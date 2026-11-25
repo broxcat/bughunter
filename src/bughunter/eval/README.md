@@ -1,0 +1,122 @@
+# `eval/` — Evaluation (100% model-agnostic)
+
+This package holds the evaluation machinery for bughunter agent runs. It is
+**model-agnostic**: every record is tagged with the model-card `id` (`model_id`),
+nothing assumes a specific model, and comparing e.g. a 27B dense model vs. a MoE is
+done by swapping `--model` only.
+
+Status by phase (see `PLAN.md` §10, §12):
+
+| Component | Module | Phase | Status |
+|---|---|---|---|
+| Trajectory logger | `logger.py` | **P0** | **implemented** |
+| Benchmark harness (`BenchAdapter` Protocol + adapters) | `harness.py`, `adapters/` | P2 | planned |
+| Metrics (solve-rate, steps, false-positive rate, cost, context-overflow) | `metrics.py` | P2 | planned |
+| DPO/KTO pair export | `export_pairs.py` | P2+ | planned |
+
+> No model-weight training is ever launched from this package. The DPO/KTO export
+> only *prepares* preference data; fine-tuning is out of scope here.
+
+---
+
+## Trajectory logger (`logger.py`) — P0
+
+Append-only JSONL, **one object per agent step**, written from the very first ReAct
+loop. A caller supplies the path (e.g. `state/<target>/trajectories.jsonl`), a
+`run_id`, and the `model_id` from the model card. Each line is flushed immediately,
+and the file is opened in append mode, so an interrupted run never truncates earlier
+steps. The same stream serves both debugging and future fine-tune data.
+
+### Record schema (PLAN.md §10)
+
+Each line is exactly:
+
+```json
+{
+  "run_id": "run-2026-...",
+  "step": 0,
+  "ts": "2026-11-25T12:00:00Z",
+  "agent": "hunter",
+  "model_id": "qwen-27b-dense",
+  "state_slice_ref": "state/<target>/slice-0.json",
+  "action": {"tool": "http_get", "args": {"url": "https://t/api/1"}},
+  "observation_summary": "200 OK, small JSON user object",
+  "observation_raw_ref": "state/<target>/obs/0001.raw",
+  "result": "candidate IDOR on /api/{id}",
+  "tokens": {"prompt": 812, "completion": 64},
+  "latency_ms": 430,
+  "outcome": "continue"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `run_id` | Stable id for one agent run; fixed for the logger's lifetime. |
+| `step` | Monotonic step index from `0`; auto-incremented unless passed explicitly (for replay). |
+| `ts` | ISO-8601 UTC timestamp (`...Z`); auto-generated unless passed explicitly. |
+| `agent` | Which agent took the step (e.g. `recon`, `hunter`, `validator`). |
+| `model_id` | Model-card `id`; stamped on **every** record. Opaque string. |
+| `state_slice_ref` | Pointer to the state slice the agent acted on (path/ref, not the body). |
+| `action.tool` / `action.args` | Tool name + its JSON-serializable argument dict. |
+| `observation_summary` | Short human-readable summary of the observation. |
+| `observation_raw_ref` | Pointer (path / content hash) to the raw observation body. |
+| `result` | What the step concluded / produced. |
+| `tokens.prompt` / `tokens.completion` | Token accounting for the step. |
+| `latency_ms` | Step wall-clock latency in milliseconds. |
+| `outcome` | Step disposition (e.g. `continue`, `finding`, `error`, `done`). |
+
+### Secrets discipline
+
+The logger writes **summaries and refs only, never raw bodies**. Raw observations
+(HTTP responses that may carry session tokens / PII of test accounts) live behind
+`observation_raw_ref`; they are not ingested into the trajectory stream. `logger.py`
+is standalone (stdlib + `json`); it does not import `security`/`tools`, and must not
+be handed raw bodies to deep-ingest. The `action.args` dict is stored verbatim
+because it is the agent's own small decision payload, not a target response.
+
+### Usage
+
+```python
+from bughunter.eval.logger import TrajectoryLogger, Action, TokenUsage
+
+with TrajectoryLogger(
+    "state/<target>/trajectories.jsonl",
+    run_id="run-1",
+    model_id=card.id,
+) as log:
+    log.log_step(
+        agent="hunter",
+        state_slice_ref="state/<target>/slice-0.json",
+        action=Action("http_get", {"url": "https://t/api/1"}),
+        observation_summary="200 OK, small JSON user object",
+        observation_raw_ref="state/<target>/obs/0001.raw",
+        result="candidate IDOR",
+        tokens=TokenUsage(prompt=812, completion=64),
+        latency_ms=430,
+        outcome="continue",
+    )
+```
+
+Validation is strict: empty `run_id`/`model_id`, empty tool name, non-dict or
+non-JSON-serializable `action.args`, negative or non-`int` token counts, and
+negative or non-`int` `latency_ms` all raise cleanly (`TypeError`/`ValueError`) and
+write nothing.
+
+---
+
+## Harness, metrics, DPO/KTO export — P2+ (planned, not built here)
+
+The following are documented for direction only and are **not** implemented in P0:
+
+- **Harness (`harness.py`)** — a `BenchAdapter` Protocol with concrete adapters:
+  DVWA + Juice Shop (smoke), XBOW 104 local Docker (primary — the cleaned, hint-free
+  version with a private hold-out), and stubs for Cybench / NYU CTF Bench /
+  BountyBench. Challenge content is **never committed**; adapters read a configurable
+  local path / base URL that is in scope and respects `scope_guard`.
+- **Metrics (`metrics.py`)** — solve-rate, steps-to-solution, **false-positive
+  rate**, cost (tokens + wall-clock), context-overflow rate. Success **requires
+  effectively captured evidence** (flag/diff), never a deduction.
+- **DPO/KTO export (`export_pairs.py`)** — for a given challenge, pair trajectories
+  (success vs. failure-or-hallucination) into the preference format, keyed on the
+  logged `model_id`. This step **only prepares preference data**; **no weight
+  training is launched here** — fine-tuning is out of scope.
