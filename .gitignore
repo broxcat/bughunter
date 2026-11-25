@@ -24,3 +24,6 @@ build/
 .idea/
 .vscode/
 .DS_Store
+
+# --- Claude Code local worktrees (other sessions; never commit) ---
+.claude/worktrees/
