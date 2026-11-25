@@ -49,14 +49,17 @@ _ERROR_EXCERPT = 160  # chars of an exception message kept in an observation
 
 
 def _observation(text: str, ctx: RunCtx) -> str:
-    """The single gate for ANY text fed back to the model or written to a trajectory.
+    """The single gate for ANY free-text fed back to the model or written to a trajectory.
 
-    Scrub credentials, THEN cap to ``tool_output_max_tokens`` with the model-bound
-    counter (in that order, so redaction cannot push a capped summary over the cap).
+    Cap first to bound the work on possibly huge raw text, then run the credential
+    regex net (the secondary filet, after the cap), then re-cap so a placeholder that is
+    longer than the short value it replaced cannot push the summary back over the cap.
     Applies to tool output, scope denials, unknown tools, tool errors and failures.
     """
-    capped, _truncated = cap_summary(redact_observation_text(text), ctx)
-    return capped
+    capped, _ = cap_summary(text, ctx)
+    scrubbed = redact_observation_text(capped)
+    final, _ = cap_summary(scrubbed, ctx)
+    return final
 
 
 def _request(card: ModelCard, messages: list[ChatMessage]) -> CompletionRequest:
@@ -91,18 +94,27 @@ class _Regenerator:
         self._budget = budget
         self._messages = messages
         self.last_text = last_text
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
 
     def __call__(self, prompt: str) -> str:
         visible = strip_reasoning(self.last_text, self._template).strip()
-        repair_msgs = [
+        reserve = self._card.max_output_tokens
+        with_echo = [
             *self._messages,
             ChatMessage(role="assistant", content=visible or "(no visible output)"),
             ChatMessage(role="user", content=prompt),
         ]
-        # Same rule as a normal turn: the prompt PLUS the output reserve must fit.
-        if not self._budget.fits(repair_msgs, self._card.max_output_tokens):
-            raise BudgetExceeded("repair prompt would overflow the KV-cache budget")
+        # The prompt PLUS the output reserve must fit. If the echo of the failed output
+        # is what overflows, drop it; raise only if even the bare repair prompt is over.
+        if self._budget.fits(with_echo, reserve):
+            repair_msgs = with_echo
+        else:
+            repair_msgs = [*self._messages, ChatMessage(role="user", content=prompt)]
+            self._budget.enforce(repair_msgs)
         retry = self._provider.complete(_request(self._card, repair_msgs))
+        self.prompt_tokens += retry.prompt_tokens
+        self.completion_tokens += retry.completion_tokens
         self.last_text = retry.text
         return retry.text
 
@@ -179,12 +191,15 @@ def run_react(
         started = time.monotonic()
         result = provider.complete(_request(card, messages))
         regenerate = _Regenerator(provider, card, template, budget, messages, result.text)
-
-        tokens = TokenUsage(prompt=result.prompt_tokens, completion=result.completion_tokens)
         try:
             call = parse_with_repair(result.text, regenerate, template)
         except (RepairExhausted, BudgetExceeded) as exc:
             failure = "budget_exceeded" if isinstance(exc, BudgetExceeded) else "parse_failed"
+            # The step's cost includes every repair turn, not just the first completion.
+            tokens = TokenUsage(
+                prompt=result.prompt_tokens + regenerate.prompt_tokens,
+                completion=result.completion_tokens + regenerate.completion_tokens,
+            )
             latency = int((time.monotonic() - started) * 1000)
             logger.log_step(
                 agent=task.agent,
@@ -199,6 +214,10 @@ def run_react(
             results.append(StepResult(step, ToolCall("<unparsed>", {}), None, str(exc), True))
             break
 
+        tokens = TokenUsage(
+            prompt=result.prompt_tokens + regenerate.prompt_tokens,
+            completion=result.completion_tokens + regenerate.completion_tokens,
+        )
         latency = int((time.monotonic() - started) * 1000)
 
         if call.tool == "final":

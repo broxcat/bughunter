@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable
 from pathlib import Path
 
 import httpx
+import pytest
 
 from bughunter.agents.base import HUNTER
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.llm import (
     Budget,
+    BudgetExceeded,
+    ChatMessage,
     CompletionRequest,
     CompletionResult,
     ToolCall,
@@ -19,7 +23,7 @@ from bughunter.llm import (
     get_template,
 )
 from bughunter.llm.model_card import load_model_card
-from bughunter.orchestrator.react import StepResult, run_react
+from bughunter.orchestrator.react import StepResult, _observation, _Regenerator, run_react
 from bughunter.orchestrator.tools_registry import build_tools, tool_specs
 from bughunter.security import ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
@@ -251,18 +255,53 @@ def test_history_holds_corrected_action_after_repair(tmp_path: Path) -> None:
 
 
 def test_repair_turn_is_budget_enforced(tmp_path: Path) -> None:
+    # Even the echoless repair prompt overflows -> BudgetExceeded, nothing sent.
     class _Spiky:
         source = "server"
 
         def count(self, text: str) -> int:
-            return 10**7 if "OVERFLOW" in text else len(text.split())
+            return 10**7 if "could not be parsed" in text else len(text.split())
 
-    h = _Harness(tmp_path, ["OVERFLOW not json", _FINAL], counter=_Spiky())
+    h = _Harness(tmp_path, ["not valid json", _FINAL], counter=_Spiky())
     steps = h.run()
     assert h.provider.calls == 1  # the over-budget repair prompt was never sent
     assert steps[-1].done and steps[-1].error is not None
     outcome = json.loads(h.traj.read_text(encoding="utf-8").splitlines()[-1])["outcome"]
     assert outcome == "budget_exceeded"
+
+
+def test_repair_tokens_are_counted_in_the_step(tmp_path: Path) -> None:
+    # Initial completion (10/5) + one repair completion (10/5) = 20/10 for the step.
+    h = _Harness(tmp_path, ["not json", _PROBE, _FINAL])
+    h.run()
+    first = json.loads(h.traj.read_text(encoding="utf-8").splitlines()[0])
+    assert first["tokens"] == {"prompt": 20, "completion": 10}
+
+
+def _regenerator(kv_budget: int, provider: _ScriptedProvider, last_text: str) -> _Regenerator:
+    card = dataclasses.replace(
+        load_model_card(_MODEL_CARD), kv_cache_budget_tokens=kv_budget, max_output_tokens=10
+    )
+    msgs = [ChatMessage(role="system", content="sys prompt")]
+    return _Regenerator(
+        provider, card, get_template("qwen3"), Budget(card, _WordCounter()), msgs, last_text
+    )
+
+
+def test_repair_drops_oversized_echo_to_fit_budget() -> None:
+    provider = _ScriptedProvider([_FINAL])
+    regen = _regenerator(60, provider, "junk " * 200)
+    assert regen("please fix") == _FINAL
+    sent = "\n".join(m.content for m in provider.requests[0].messages)
+    assert "junk" not in sent and "please fix" in sent
+
+
+def test_repair_raises_when_even_the_bare_prompt_overflows() -> None:
+    provider = _ScriptedProvider([_FINAL])
+    regen = _regenerator(30, provider, "x")
+    with pytest.raises(BudgetExceeded):
+        regen("word " * 100)
+    assert provider.requests == []
 
 
 def test_trajectory_args_are_scrubbed(tmp_path: Path) -> None:
@@ -371,3 +410,13 @@ def test_parse_failure_summary_goes_through_the_observation_gate(tmp_path: Path)
     record = json.loads(h.traj.read_text(encoding="utf-8").splitlines()[-1])
     assert record["outcome"] == "parse_failed"
     assert "truncated" in record["observation_summary"]  # capped, not the raw exception
+
+
+def test_observation_recaps_when_scrubbing_expands_past_the_cap(tmp_path: Path) -> None:
+    # Short values -> longer "[REDACTED]" placeholders can grow the text; the cap holds.
+    ctx = RunCtx(
+        target="t", raw_dir=tmp_path / "raw", tool_output_max_tokens=200, count_tokens=len
+    )
+    out = _observation("a_token=1&" * 60, ctx)  # scrubs to ~272 chars before the re-cap
+    assert len(out) <= 200
+    assert "a_token=1" not in out

@@ -125,13 +125,21 @@ def test_closed_think_then_json_executes() -> None:
 
 
 def test_unclosed_think_is_not_executable() -> None:
-    # Everything after an unclosed <think> is reasoning, even a well-formed action.
+    # Everything after an unclosed <think> is reasoning; no visible action remains.
     outcome = parse_tool_call(f"<think>I could call {_PROBE} maybe", QWEN)
     assert not outcome.ok
     assert outcome.call is None
-    assert outcome.error is not None and "unterminated" in outcome.error
-    assert QWEN.reasoning_violation(f"<think>still thinking {_PROBE}") is not None
+    # A closed block before a valid action is fine (no violation).
     assert QWEN.reasoning_violation(f"<think>ok</think>{_PROBE}") is None
+
+
+def test_trailing_unclosed_block_after_a_valid_action_executes() -> None:
+    # A complete action, then a NEW reasoning block truncated at max_tokens. The action
+    # precedes the opener, so it is visible and executes; the truncated reasoning (with
+    # its EVIL JSON) is stripped and never runs. (worktree p0-correctif2 case)
+    outcome = parse_tool_call(f"<think>plan</think>{_PROBE}\n<think>more {_EVIL}", QWEN)
+    assert outcome.ok and outcome.call is not None
+    assert outcome.call.tool == "http_probe"
 
 
 def test_two_think_blocks_no_reasoning_json_executed() -> None:

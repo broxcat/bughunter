@@ -95,7 +95,11 @@ def _analyse(text: str) -> tuple[list[str], list[str], str | None]:
         None,
     )
     if opener is not None:
-        violation = violation or "unterminated reasoning block"
+        # Everything after an unclosed opener is reasoning, so it is stripped. This is
+        # NOT a hard violation: a valid action BEFORE the opener (in the visible prefix)
+        # still executes; if nothing valid precedes it, parsing fails on "no JSON" and a
+        # repair is requested anyway. This avoids false refusals when reasoning is
+        # truncated at max_tokens right after a complete action.
         parts.append(text[opener.end() :].strip())
         spans.append((opener.start(), len(text)))
 
