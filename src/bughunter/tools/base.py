@@ -28,6 +28,34 @@ class ScopeViolation(RuntimeError):
         super().__init__(f"scope denied [{decision.reason}]: {decision.detail}")
 
 
+@dataclass(frozen=True)
+class Identity:
+    """An authenticated identity. ``headers`` carry its credential (e.g. a bearer).
+
+    Tools receive identities by LABEL (via a :class:`SessionStore`), so a raw token
+    never travels through a tool-call's ``args`` and never reaches a trajectory.
+    """
+
+    label: str
+    headers: dict[str, str]
+
+
+class SessionStore:
+    """Holds identities by label for the duration of a run."""
+
+    def __init__(self) -> None:
+        self._by_label: dict[str, Identity] = {}
+
+    def set(self, identity: Identity) -> None:
+        self._by_label[identity.label] = identity
+
+    def get(self, label: str) -> Identity:
+        try:
+            return self._by_label[label]
+        except KeyError:
+            raise KeyError(f"unknown identity label: {label!r}") from None
+
+
 @dataclass
 class ToolResult:
     """What a tool returns. ``summary`` is scrubbed and ≤ ``tool_output_max_tokens``."""

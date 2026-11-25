@@ -1,0 +1,102 @@
+"""idor_probe — deterministic cross-user object-reference test (WSTG-ATHZ-04).
+
+Given an object URL template and two identities, it issues three reads and decides,
+by code, whether one identity can read the other's object. The raw HTTP of all three
+is written to disk as evidence; the summary/facts never carry a token.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from bughunter.security import ScopeGuard
+from bughunter.security.policy import TestCategory
+
+from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
+from ..http import HttpClient, HttpResponse
+from ..safety import redact_observation_text
+
+
+def _dump(label: str, url: str, resp: HttpResponse) -> str:
+    head = f"# {label}: GET {url} -> {resp.status} {resp.reason}\n"
+    head += "\n".join(f"{k}: {v}" for k, v in resp.headers.items())
+    body = resp.body.decode("utf-8", errors="replace")
+    return redact_observation_text(f"{head}\n\n{body}")
+
+
+class IdorProbe:
+    """Read self's own object, the other's object AS self (the attempt), and as other."""
+
+    name = "idor_probe"
+    category: TestCategory = "AUTHENTICATED_TESTING"
+
+    def __init__(self, http: HttpClient, sessions: SessionStore) -> None:
+        self._http = http
+        self._sessions = sessions
+
+    def run(self, args: dict[str, Any], guard: ScopeGuard, ctx: RunCtx) -> ToolResult:
+        del guard  # the injected HttpClient holds the authoritative guard
+        template = args["url_template"]
+        if "{id}" not in str(template):
+            raise ValueError("idor_probe requires a 'url_template' containing '{id}'")
+        id_self, id_other = args["id_self"], args["id_other"]
+        actor = self._sessions.get(str(args["identity_self"]))
+        victim = self._sessions.get(str(args["identity_other"]))
+
+        url_self = str(template).replace("{id}", str(id_self))
+        url_other = str(template).replace("{id}", str(id_other))
+        r_self_own = self._http.get(url_self, self.category, headers=dict(actor.headers))
+        r_self_other = self._http.get(url_other, self.category, headers=dict(actor.headers))
+        r_other_own = self._http.get(url_other, self.category, headers=dict(victim.headers))
+        r_anon_other = self._http.get(url_other, self.category)  # no identity: authz control
+
+        # Cross-user access requires ALL of:
+        #  - the object is actually access-controlled (anonymous read is denied), so a
+        #    public per-id resource is NOT mistaken for an IDOR;
+        #  - the attacker (self) gets 200 on the victim's object;
+        #  - the victim can legitimately read it (200);
+        #  - what the attacker got equals the victim's own view (it IS the victim's data);
+        #  - it is not merely the attacker's own object again (excludes shared/empties).
+        cross = (
+            r_anon_other.status in (401, 403)
+            and r_self_other.status == 200
+            and r_other_own.status == 200
+            and r_self_other.body == r_other_own.body
+            and r_self_own.body != r_self_other.body
+        )
+
+        evidence = (
+            _dump("attacker reads own object", url_self, r_self_own)
+            + "\n\n" + _dump("attacker reads VICTIM object (IDOR attempt)", url_other, r_self_other)
+            + "\n\n" + _dump("victim reads own object (control)", url_other, r_other_own)
+            + "\n\n"
+            + _dump("anonymous reads VICTIM object (authz control)", url_other, r_anon_other)
+        )
+        response_ref = write_raw(ctx, self.name, evidence, "http")
+        request_ref = write_raw(
+            ctx, self.name,
+            f"GET {url_other} as {actor.label} (attacker) vs as {victim.label} (victim)",
+            "txt",
+        )
+        diff = (
+            f"attacker@own={r_self_own.status} attacker@victim={r_self_other.status} "
+            f"victim@own={r_other_own.status}; attacker_got_victim_data={cross}"
+        )
+        facts: dict[str, Any] = {
+            "cross_user_access": cross,
+            "status_self_own": r_self_own.status,
+            "status_self_other": r_self_other.status,
+            "status_other_own": r_other_own.status,
+            "status_anon_other": r_anon_other.status,
+            "captured": True,
+            "request_ref": request_ref,
+            "response_ref": response_ref,
+            "diff": diff,
+        }
+        verdict = "IDOR CONFIRMED" if cross else "no cross-user access"
+        summary, truncated = cap_summary(
+            redact_observation_text(f"idor_probe {url_other}: {verdict}\n{diff}"), ctx
+        )
+        return ToolResult(
+            tool=self.name, summary=summary, facts=facts, raw_ref=response_ref, truncated=truncated
+        )
