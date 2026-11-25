@@ -11,9 +11,12 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+import httpx
+
 from bughunter.eval.logger import Action, TokenUsage, TrajectoryLogger
 from bughunter.llm import (
     Budget,
+    BudgetExceeded,
     ChatMessage,
     ChatTemplate,
     CompletionRequest,
@@ -22,10 +25,13 @@ from bughunter.llm import (
     RepairExhausted,
     ToolCall,
     ToolSpec,
+    canonical_action_json,
     parse_with_repair,
+    strip_reasoning,
 )
 from bughunter.security import ScopeGuard
-from bughunter.tools import RunCtx, ScopeViolation, Tool, ToolResult
+from bughunter.tools import RunCtx, ScopeViolation, Tool, ToolResult, cap_summary
+from bughunter.tools.safety import redact_args, redact_observation_text
 
 from .context import Task, build_context
 
@@ -39,6 +45,20 @@ class StepResult:
     done: bool
 
 
+_ERROR_EXCERPT = 160  # chars of an exception message kept in an observation
+
+
+def _observation(text: str, ctx: RunCtx) -> str:
+    """The single gate for ANY text fed back to the model or written to a trajectory.
+
+    Scrub credentials, THEN cap to ``tool_output_max_tokens`` with the model-bound
+    counter (in that order, so redaction cannot push a capped summary over the cap).
+    Applies to tool output, scope denials, unknown tools, tool errors and failures.
+    """
+    capped, _truncated = cap_summary(redact_observation_text(text), ctx)
+    return capped
+
+
 def _request(card: ModelCard, messages: list[ChatMessage]) -> CompletionRequest:
     return CompletionRequest(
         messages=messages,
@@ -50,22 +70,38 @@ def _request(card: ModelCard, messages: list[ChatMessage]) -> CompletionRequest:
 
 
 class _Regenerator:
-    """Callable[[str], str] for parse_with_repair: re-asks the model with a repair prompt."""
+    """Callable[[str], str] for parse_with_repair: re-asks the model with a repair prompt.
+
+    The repair turn shows the model only the VISIBLE part of its failed output (all
+    reasoning stripped) and is budget-enforced like any other prompt.
+    """
 
     def __init__(
-        self, provider: Provider, card: ModelCard, messages: list[ChatMessage], last_text: str
+        self,
+        provider: Provider,
+        card: ModelCard,
+        template: ChatTemplate,
+        budget: Budget,
+        messages: list[ChatMessage],
+        last_text: str,
     ) -> None:
         self._provider = provider
         self._card = card
+        self._template = template
+        self._budget = budget
         self._messages = messages
         self.last_text = last_text
 
     def __call__(self, prompt: str) -> str:
+        visible = strip_reasoning(self.last_text, self._template).strip()
         repair_msgs = [
             *self._messages,
-            ChatMessage(role="assistant", content=self.last_text),
+            ChatMessage(role="assistant", content=visible or "(no visible output)"),
             ChatMessage(role="user", content=prompt),
         ]
+        # Same rule as a normal turn: the prompt PLUS the output reserve must fit.
+        if not self._budget.fits(repair_msgs, self._card.max_output_tokens):
+            raise BudgetExceeded("repair prompt would overflow the KV-cache budget")
         retry = self._provider.complete(_request(self._card, repair_msgs))
         self.last_text = retry.text
         return retry.text
@@ -142,22 +178,23 @@ def run_react(
         )
         started = time.monotonic()
         result = provider.complete(_request(card, messages))
-        regenerate = _Regenerator(provider, card, messages, result.text)
+        regenerate = _Regenerator(provider, card, template, budget, messages, result.text)
 
         tokens = TokenUsage(prompt=result.prompt_tokens, completion=result.completion_tokens)
         try:
             call = parse_with_repair(result.text, regenerate, template)
-        except RepairExhausted as exc:
+        except (RepairExhausted, BudgetExceeded) as exc:
+            failure = "budget_exceeded" if isinstance(exc, BudgetExceeded) else "parse_failed"
             latency = int((time.monotonic() - started) * 1000)
             logger.log_step(
                 agent=task.agent,
                 action=Action(tool="<unparsed>", args={}),
-                observation_summary=str(exc),
+                observation_summary=_observation(str(exc), ctx),
                 observation_raw_ref="",
-                result="parse_failed",
+                result=failure,
                 tokens=tokens,
                 latency_ms=latency,
-                outcome="parse_failed",
+                outcome=failure,
             )
             results.append(StepResult(step, ToolCall("<unparsed>", {}), None, str(exc), True))
             break
@@ -167,7 +204,7 @@ def run_react(
         if call.tool == "final":
             logger.log_step(
                 agent=task.agent,
-                action=Action(tool="final", args=call.args),
+                action=Action(tool="final", args=redact_args(call.args)),
                 observation_summary="",
                 observation_raw_ref="",
                 result="final",
@@ -191,13 +228,18 @@ def run_react(
             except ScopeViolation as sv:
                 summary = f"scope denied [{sv.decision.reason}]: {sv.decision.detail}"
                 raw_ref, result_str, outcome = "", "scope_denied", "scope_denied"
-            except (ValueError, RuntimeError) as ex:
-                summary = f"tool error: {ex}"
+            except (ValueError, RuntimeError, httpx.HTTPError) as ex:
+                # Error messages can quote raw target bytes (httpx protocol errors embed
+                # header lines): keep the type and a short excerpt only.
+                summary = f"tool error: {type(ex).__name__}: {str(ex)[:_ERROR_EXCERPT]}"
                 raw_ref, result_str, outcome = "", "error", "tool_error"
+
+        summary = _observation(summary, ctx)
 
         logger.log_step(
             agent=task.agent,
-            action=Action(tool=call.tool, args=call.args),
+            # The tool ran with the real args; only the persisted copy is scrubbed.
+            action=Action(tool=call.tool, args=redact_args(call.args)),
             observation_summary=summary,
             observation_raw_ref=raw_ref,
             result=result_str,
@@ -205,7 +247,9 @@ def run_react(
             latency_ms=latency,
             outcome=outcome,
         )
-        history.append((result.text, summary))
+        # History holds ONLY the canonical parsed action: never the raw completion,
+        # never reasoning, and after a repair it is the CORRECTED action.
+        history.append((canonical_action_json(call), summary))
         results.append(StepResult(step, call, observation, None, False))
 
     return results
