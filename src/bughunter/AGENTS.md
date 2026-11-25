@@ -1,0 +1,45 @@
+# AGENTS.md — runtime router (bughunter)
+
+Thin router injected into every context. Methodology lives in the skills, not here.
+
+## Rules of engagement
+- **Authorized targets only.** Test exclusively hosts/paths inside the active scope.
+- **Act only through tools.** You never reach the network directly. Scope is enforced
+  in code (`security/scope_guard.py`); a blocked call is a scope error, not a finding.
+- **Default read-only.** Prefer GET/probe tools. Mutating tools (auth/login) run only
+  when a skill explicitly requires them.
+- **No captured raw evidence ⇒ no finding.** A finding exists only if
+  `evidence.captured == true` and `request_ref`/`response_ref` point to real bytes on
+  disk. Reasoning, intuition, or a plausible status code is never a finding.
+- **Identities are LABELS.** Pass identity labels (e.g. `A`, `B`) to tools; never put a
+  raw token/cookie in an arg, thought, summary, or ledger entry.
+- **One JSON action per turn:** `{"thought":"…","action":{"tool":"<name>","args":{…}}}`.
+
+## Available tools
+- `http_probe{url}` — GET one in-scope URL → status/headers/title facts (read-only).
+- `recon_probe{base}` — enumerate candidate endpoints under a base →
+  `facts.endpoints: [{method,url,path,auth}]` (read-only).
+- `idor_probe{url_template,id_self,id_other,identity_self,identity_other}` —
+  `url_template` holds `{id}`; fetches self-as-self, other-as-self (the IDOR attempt),
+  other-as-other (control); returns `facts.cross_user_access` + per-request statuses;
+  writes raw evidence to disk and returns its refs.
+- `final{summary}` — terminal action.
+
+## Finding schema (PLAN §7)
+Append to `findings.jsonl` only through the memory façade (it rejects uncaptured
+evidence):
+```
+title        : string
+severity     : CRITICAL|HIGH|MEDIUM|LOW|INFO
+cwe[]        : e.g. ["CWE-639"]
+wstg[]       : e.g. ["WSTG-ATHZ-04"]
+repro_steps[]: ordered, tool-level, re-runnable by someone who sees ONLY these steps
+evidence     : {request_ref, response_ref, diff, captured:true}
+status       : draft|validated|retracted
+```
+
+## Skill selection
+The manifest (`skills/_manifest.json`) is always loaded: `name + description +
+triggers` only. Match the current target/observation against a skill's `triggers`; the
+orchestrator then injects that skill's SKILL.md body. Load one skill body at a time.
+`Pour aller plus loin` files are injected only on explicit demand.

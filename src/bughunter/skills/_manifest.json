@@ -1,0 +1,26 @@
+[
+  {
+    "name": "recon",
+    "description": "Enumerate in-scope endpoints and record them (method, url, path, auth) to the endpoints ledger so hunters have targets.",
+    "triggers": ["new target", "empty endpoints ledger", "base url", "enumerate", "map attack surface"],
+    "wstg": ["WSTG-INFO-07", "WSTG-INFO-08", "WSTG-INFO-09"],
+    "budget_tokens": 2200,
+    "path": "recon/SKILL.md"
+  },
+  {
+    "name": "idor",
+    "description": "Test an authenticated object-id endpoint for cross-user access (IDOR). Confirm only with captured cross-user evidence.",
+    "triggers": ["authz", "object id", "idor", "/{id}", "/orders/{id}", "/basket/{id}", "broken access control"],
+    "wstg": ["WSTG-ATHZ-04"],
+    "budget_tokens": 2800,
+    "path": "vuln/idor/SKILL.md"
+  },
+  {
+    "name": "validate",
+    "description": "Independently re-test a draft finding from its claim + repro_steps only. Emit CONFIRMED / REJECTED / INCONCLUSIVE with its own captured evidence.",
+    "triggers": ["draft finding", "validate", "re-test", "verdict", "second opinion"],
+    "wstg": ["WSTG-ATHZ-04"],
+    "budget_tokens": 2400,
+    "path": "validate/SKILL.md"
+  }
+]
