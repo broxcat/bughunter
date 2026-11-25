@@ -106,7 +106,7 @@ class ServerTokenCounter:
             )
             resp.raise_for_status()
             data = resp.json()
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, ValueError) as exc:  # ValueError: non-JSON body
             raise TokenizerUnavailable(
                 f"server tokenizer unavailable at {self._url}: {exc}"
             ) from exc

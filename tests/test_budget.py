@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json as _json
+
+import httpx
 import pytest
 
 from bughunter.llm.budget import (
     Budget,
     BudgetExceeded,
+    ServerTokenCounter,
     TokenizerUnavailable,
     make_counter,
 )
@@ -92,3 +96,48 @@ def test_budget_source_is_model_bound() -> None:
     for src in ("hf", "server"):
         budget = Budget(make_card(), FakeCounter(source=src))
         assert budget.counter.source == src
+
+
+# --- /tokenize against a simulated server (P0 decision, point 5) ---------------
+
+def test_server_tokenize_posts_and_counts_exactly() -> None:
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"tokens": [101, 7, 7, 42, 9]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    counter = ServerTokenCounter("http://llm.test/v1", "/tokenize", client=client)
+    assert counter.count("hello tokenizer") == 5
+    assert len(seen) == 1
+    assert seen[0].method == "POST"
+    assert str(seen[0].url) == "http://llm.test/v1/tokenize"
+    assert _json.loads(seen[0].content) == {"content": "hello tokenizer"}
+
+
+def test_server_tokenize_http_500_raises_unavailable() -> None:
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(500, text="boom"))
+    )
+    counter = ServerTokenCounter("http://llm.test/v1", "/tokenize", client=client)
+    with pytest.raises(TokenizerUnavailable):
+        counter.count("anything")
+
+
+def test_server_tokenize_malformed_body_raises_unavailable() -> None:
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"n": 3}))
+    )
+    counter = ServerTokenCounter("http://llm.test/v1", "/tokenize", client=client)
+    with pytest.raises(TokenizerUnavailable):
+        counter.count("anything")
+
+
+def test_server_tokenize_non_json_body_raises_unavailable() -> None:
+    client = httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>oops</html>"))
+    )
+    counter = ServerTokenCounter("http://llm.test/v1", "/tokenize", client=client)
+    with pytest.raises(TokenizerUnavailable):
+        counter.count("anything")
