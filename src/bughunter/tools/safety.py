@@ -41,14 +41,47 @@ _CREDENTIAL_SUFFIXES = ("token", "secret", "password", "passwd", "passcode")
 _CAMEL = re.compile(r"([a-z0-9])([A-Z])")
 _KEY_SPLIT = re.compile(r"[^A-Za-z0-9]+")
 
+# A sensitive key component -> the TYPE label used in a <REDACTED:type> placeholder.
+_KIND_BY_PART: dict[str, str] = {
+    "auth": "authorization", "authorization": "authorization", "bearer": "authorization",
+    "token": "token", "tokens": "token",
+    "secret": "secret", "secrets": "secret", "secretkey": "secret", "clientsecret": "secret",
+    "cipher": "secret",
+    "password": "password", "passwd": "password", "passphrase": "password",
+    "pwd": "password", "pass": "password",
+    "cookie": "cookie", "cookies": "cookie",
+    "session": "session", "sessionid": "session", "sessid": "session",
+    "phpsessid": "session", "jsessionid": "session", "sid": "session",
+    "jwt": "jwt", "otp": "otp", "totp": "otp",
+    "csrf": "csrf", "xsrf": "csrf", "signature": "signature",
+    "apikey": "api_key", "privatekey": "key", "accesskey": "key",
+    "credential": "credential", "credentials": "credential",
+    "databaseurl": "credential", "redisurl": "credential",
+}
+_SUFFIX_KIND = {
+    "token": "token", "secret": "secret", "password": "password",
+    "passwd": "password", "passcode": "password",
+}
+
+
+def _sensitive_kind(key: str) -> str | None:
+    """The credential TYPE a key denotes (component-wise), or None if it is benign."""
+    parts = [p for p in _KEY_SPLIT.split(_CAMEL.sub(r"\1_\2", key).lower()) if p]
+    for part in parts:
+        if part in _KIND_BY_PART:
+            return _KIND_BY_PART[part]
+    for part in parts:
+        for suffix in _CREDENTIAL_SUFFIXES:
+            if part.endswith(suffix):
+                return _SUFFIX_KIND[suffix]
+    for first, second in zip(parts, parts[1:], strict=False):
+        if first + second in _KIND_BY_PART:
+            return _KIND_BY_PART[first + second]
+    return None
+
 
 def _is_sensitive_key(key: str) -> bool:
-    parts = [p for p in _KEY_SPLIT.split(_CAMEL.sub(r"\1_\2", key).lower()) if p]
-    if any(part in _SENSITIVE_PARTS for part in parts):
-        return True
-    if any(part.endswith(_CREDENTIAL_SUFFIXES) for part in parts):
-        return True
-    return any(a + b in _SENSITIVE_PARTS for a, b in zip(parts, parts[1:], strict=False))
+    return _sensitive_kind(key) is not None
 
 
 _FLAG_CRED = re.compile(
@@ -284,16 +317,40 @@ def _scrub(data: Any, depth: int = 0) -> Any:
     return data
 
 
-def redact_args(args: dict[str, Any]) -> dict[str, Any]:
-    """Scrub a tool-call's args before they are written to a trajectory.
+def _redact_tree(data: Any, depth: int = 0) -> Any:
+    if depth > 16:
+        return "<REDACTED:nested>"
+    if isinstance(data, dict):
+        out: dict[Any, Any] = {}
+        for key, value in data.items():
+            kind = _sensitive_kind(str(key))
+            out[key] = f"<REDACTED:{kind}>" if kind else _redact_tree(value, depth + 1)
+        return out
+    if isinstance(data, list):
+        # A [name, value] header pair: judge the value by its name.
+        if len(data) == 2 and isinstance(data[0], str):
+            kind = _sensitive_kind(data[0])
+            if kind:
+                return [data[0], f"<REDACTED:{kind}>"]
+        return [_redact_tree(item, depth + 1) for item in data]
+    if isinstance(data, str):
+        # Secondary net on a benign-keyed free-text value: scrubs an embedded secret,
+        # leaves bare identifiers (an IDOR id 123->124) untouched.
+        return _plain(data)
+    return data  # int/float/bool/None kept verbatim: manipulated ids stay in clear
 
-    Sensitive keys (password, token, cookie, authorization…) are masked at any depth,
-    and secrets inside string values (bearer, JWT, ``password=…`` bodies, credentials
-    or query values in URLs) are redacted. Returns a NEW dict: the caller still
-    executes with the original args, and only the logged copy is scrubbed.
+
+def redact_args(args: dict[str, Any]) -> dict[str, Any]:
+    """Field-level scrub of a tool-call's args before they are written to a trajectory.
+
+    PRIMARY: a sensitive key (password, token, cookie, authorization, api_key…) becomes
+    a typed placeholder ``<REDACTED:kind>`` at any depth; the structure is preserved for
+    fine-tuning. Non-sensitive scalar values are kept verbatim (a manipulated IDOR id
+    stays in clear). Non-sensitive STRING values pass through the free-text net as a
+    secondary filet. Returns a NEW dict: the caller still executes with the real args.
     """
-    scrubbed = _scrub(args)
-    if not isinstance(scrubbed, dict):  # pragma: no cover - _scrub preserves dicts
+    scrubbed = _redact_tree(args)
+    if not isinstance(scrubbed, dict):  # pragma: no cover - _redact_tree preserves dicts
         raise TypeError("redact_args expects a dict")
     return scrubbed
 

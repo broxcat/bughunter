@@ -73,10 +73,10 @@ def test_redact_args_masks_sensitive_keys_at_any_depth() -> None:
         "nested": [{"api_key": "K"}],
     }
     out = redact_args(args)
-    assert out["password"] == "[REDACTED CREDENTIAL]"
-    assert out["headers"]["Authorization"] == "[REDACTED CREDENTIAL]"
-    assert out["headers"]["Cookie"] == "[REDACTED CREDENTIAL]"
-    assert out["nested"][0]["api_key"] == "[REDACTED CREDENTIAL]"
+    assert out["password"] == "<REDACTED:password>"
+    assert out["headers"]["Authorization"] == "<REDACTED:authorization>"
+    assert out["headers"]["Cookie"] == "<REDACTED:cookie>"
+    assert out["nested"][0]["api_key"] == "<REDACTED:api_key>"
 
 
 def test_redact_args_scrubs_secrets_inside_values() -> None:
@@ -398,3 +398,34 @@ def test_a_closer_inside_an_unquoted_value_does_not_end_it() -> None:
         assert "LEAK" not in out, (text, out)
     out = redact_observation_text("User(password=Ab)9x, name=bob)")
     assert out == "User(password=[REDACTED], name=bob)"
+
+
+# --- field-level typed-placeholder redaction (P1 point 1) ---------------------
+
+
+def test_redact_args_uses_typed_placeholders_and_keeps_ids() -> None:
+    out = redact_args(
+        {
+            "endpoint": "/rest/basket/{id}",
+            "id_self": 1,
+            "id_other": 2,            # a manipulated IDOR id stays in clear
+            "password": "hunter2",
+            "headers": [["Authorization", "Bearer SEK"], ["X-Request-Id", "abc"]],
+            "session_token": "ST",
+            "note": "fetch id 124",
+        }
+    )
+    assert out["id_self"] == 1 and out["id_other"] == 2
+    assert out["endpoint"] == "/rest/basket/{id}"
+    assert out["note"] == "fetch id 124"       # benign free text kept
+    assert out["password"] == "<REDACTED:password>"
+    assert out["session_token"] == "<REDACTED:session>"
+    assert out["headers"][0] == ["Authorization", "<REDACTED:authorization>"]
+    assert out["headers"][1] == ["X-Request-Id", "abc"]
+
+
+def test_redact_args_is_the_only_redaction_and_preserves_structure() -> None:
+    # Structure (keys, nesting, list shape) is preserved for fine-tuning.
+    args = {"filter": {"status": "active", "id": 124}, "tokens": ["a", "b"]}
+    out = redact_args(args)
+    assert out == {"filter": {"status": "active", "id": 124}, "tokens": "<REDACTED:token>"}
