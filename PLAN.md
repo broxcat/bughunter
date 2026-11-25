@@ -1,10 +1,32 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : VALIDÉ (v1.1) — GO P0.** Ce document gèle les **interfaces**, les
+> **Statut : v1.3 — P0 complété (correctif n°2 appliqué), en attente de validation avant P1.** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.3 (2026-11-26, P0 complété)** — Correctif n°2 réellement appliqué : tous les blocs
+  de raisonnement retirés, bloc non fermé ou marqueur entre guillemets ⇒ réparation
+  sans exécution, action extraite obligatoirement verbatim, historique = action
+  canonique (corrigée après réparation). Suivis P1 de v1.2 traités dès P0 : la
+  réparation est budgétée (avec réserve de sortie) et `action.args` + tous les
+  résumés sont scrubbés puis plafonnés avant la trajectoire. Interfaces :
+  `reasoning_violation`, `visible_segments`, `canonical_action_json`, `redact_args`
+  (§3, §6). **Suivis P1** : `Location` relatif résolu avant scrub (aujourd'hui
+  `[REDACTED URL]`, le hunter ne voit pas la cible d'une redirection) ; toutes les
+  valeurs de query sont masquées (perte des IDOR par query dans la trajectoire) ;
+  formats de secrets non couverts (chaînes de connexion non-http, `ghp_`/`xoxb-`/
+  `sk_live_`, PEM, XML `<password>…</password>`, multipart `name="password"`, HTML
+  `<input name="password" value=…>`, JSON échappé dans une chaîne JS, scalaires YAML
+  en bloc, `mysql -p…`, clés `dbpass`, paires HAR `{"name":"password","value":…}`,
+  segment de chemin après un JWT, flags `--api_key`/`--client-secret`/`--access-token`,
+  `[` non équilibré avant un Bearer, fermant suivi d'un terminateur (espace, `,`, `;`,
+  guillemet) à l'intérieur d'un secret, texte littéral `[REDACTED]…` renvoyé par la
+  cible, URL mal formée en tête de valeur (`[REDACTED URL]` contient un espace), SQL
+  `IDENTIFIED BY` / `WITH PASSWORD` / `SET PASSWORD … =` / `INSERT … VALUES`
+  positionnel) ; sur-redaction de `WWW-Authenticate: Bearer realm=…` ; ambiguïté connue : une valeur non quotée
+  contenant `&`/`;`/`,` suivi de `clé=` est coupée là ; sur-redaction de `curl -d` /
+  `-H 'Cookie: …'` (fin de ligne) ; tokens des tours de réparation non comptés.
 - **v1.2 (2026-11-25, fin P0)** — Réconciliation de dérive après revue P0 (reviewer :
   PASS) : signatures réelles de `run_react`/`Task`/`StepResult` (§4) et de `ScopeGuard`
   (`check_redirect`, `clock=None`) (§5). **Suivis P1** : (a) le tour de réparation JSON
@@ -215,8 +237,14 @@ class ChatTemplate(Protocol):
     name: str
     def system_preamble(self, reasoning: str) -> str: ...      # toggle thinking
     def wrap_tool_catalog(self, tools: list[ToolSpec]) -> str: ...  # mode prompted
-    def parse_reasoning(self, text: str) -> tuple[str|None, str]: ...  # (think, visible)
+    def parse_reasoning(self, text: str) -> tuple[str|None, str]: ...  # (think, visible) — retire TOUS les blocs
+    def visible_segments(self, text: str) -> list[str]: ...           # tranches VERBATIM hors raisonnement
+    def reasoning_violation(self, text: str) -> str | None: ...       # raison de non-exécution, ou None
 ```
+`reasoning_violation` signale un tour **non exécutable** : bloc ouvert jamais fermé
+(tout ce qui suit l'ouvrant est du raisonnement), ou marqueur de fin isolé situé dans
+une chaîne entre guillemets (indiscernable d'une donnée d'action). Le tour est alors
+réparé, jamais exécuté.
 `qwen3.py` (tokens `<|im_*|>`, balises `<think>`), `generic.py` (neutre). Le serveur
 OpenAI-compatible applique son propre chat-template côté modèle ; l'adaptateur ici
 gouverne **le toggle de raisonnement, le catalogue d'outils en mode `prompted`, et le
@@ -240,7 +268,12 @@ def strip_reasoning(text: str, template: ChatTemplate) -> str:
     # ou équivalent Qwen3 hybrid) AVANT l'extraction JSON. 27B et MoE diffèrent
     # selon le mode thinking ; on normalise ici. Le think retiré est loggué séparément.
     ...
-def parse_tool_call(text: str, template: ChatTemplate) -> ParseOutcome: ...  # strip_reasoning -> fence ```json / 1er objet équilibré
+def parse_tool_call(text: str, template: ChatTemplate) -> ParseOutcome: ...
+    # 1. template.reasoning_violation -> refus ; 2. strip_reasoning ; 3. fence ```json /
+    # 1er objet équilibré ; 4. le JSON extrait doit tenir dans UN SEUL segment visible
+    # (template.visible_segments), sinon refus : le harnais n'exécute jamais une action
+    # recousue à travers un bloc retiré ; 5. action.tool doit matcher [a-z_][a-z0-9_]{0,63}.
+def canonical_action_json(call: ToolCall) -> str: ...  # SEULE forme admise en historique ReAct
 def repair_prompt(error: str) -> str: ...             # re-prompt sur échec
 
 MAX_REPAIR_ATTEMPTS = 2   # correctif n°2 : CAP dur. Au-delà -> échec propre loggué
@@ -420,9 +453,21 @@ class Tool(Protocol):
   déterministe produit `summary`+`facts` sous le plafond. Le brut n'est relu que sur
   demande ciblée (outil `fetch_raw(raw_ref, selector)`).
 - `safety.py` : port Python de `observationSafety.ts` —
-  `is_safe_read_url`, `safe_observation_url`, `redact_observation_text`. Toute
-  observation est scrubbée (bearer/JWT/cookies/Set-Cookie/api-keys/mots de passe)
-  **avant** d'entrer en contexte ou sur disque de trajectoire.
+  `is_safe_read_url`, `safe_observation_url`, `redact_observation_text`, plus
+  `redact_args(args) -> dict`. Toute observation est scrubbée
+  (bearer/Basic/Digest/JWT/cookies/api-keys/mots de passe/clés AWS/`curl -u`)
+  **avant** d'entrer en contexte ou sur disque de trajectoire. Une clé est sensible si
+  l'un de ses **composants** l'est (`X-Auth-Token`, `client_secret`, `apiKey`…).
+- Trajectoire : `action.args` passe par `redact_args`. **Tout** texte renvoyé au modèle
+  ou écrit en trajectoire (sortie d'outil, refus de scope, erreurs, échecs de parsing)
+  passe par une porte unique `react._observation` : scrub PUIS plafond
+  `tool_output_max_tokens` (compteur lié au modèle). Les messages d'exception sont
+  réduits au type + un extrait court (ils peuvent citer des octets bruts de la cible).
+  L'outil, lui, s'exécute avec les vrais args.
+- Historique ReAct : uniquement `canonical_action_json(call)` + l'observation scrubbée ;
+  jamais le texte brut ni le raisonnement ; après réparation, l'action **corrigée**.
+  Le tour de réparation ne renvoie au modèle que la partie visible de sa sortie et
+  doit tenir dans le budget **avec** la réserve de sortie.
 - Posture par défaut **read-only** ; une requête mutante exige `mutating=True` validé
   par la skill + la policy.
 
