@@ -1,0 +1,26 @@
+# --- Secrets & evidence (PLAN.md correctif n°4) ---
+.env
+.env.*
+!.env.example
+# Per-target state holds RAW HTTP evidence: session tokens, test-account PII, scans.
+state/
+# Benchmark datasets / challenge content are never committed.
+eval/datasets/
+**/xbow/
+*.flag
+
+# --- Python / uv ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+.DS_Store
