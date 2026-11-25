@@ -19,7 +19,96 @@ IM_END = "<|im_end|>"
 THINK_OPEN = "<think>"
 THINK_CLOSE = "</think>"
 
-_THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
+# Tolerate whitespace inside the tags (``<think >``, ``< /think>``) and any case.
+_OPEN = r"<\s*think\s*>"
+_CLOSE = r"<\s*/\s*think\s*>"
+_THINK_RE = re.compile(rf"{_OPEN}(.*?){_CLOSE}", re.DOTALL | re.IGNORECASE)
+_THINK_OPEN_RE = re.compile(_OPEN, re.IGNORECASE)
+_THINK_CLOSE_RE = re.compile(_CLOSE, re.IGNORECASE)
+_UNESCAPED_QUOTE = re.compile(r'(?<!\\)"')
+
+
+Span = tuple[int, int]
+
+
+def _covered(pos: int, spans: list[Span]) -> bool:
+    return any(a <= pos < b for a, b in spans)
+
+
+def _inside_quotes(text: str, pos: int, spans: list[Span]) -> bool:
+    """True if ``pos`` sits inside a double-quoted string on its line (odd quote count),
+    ignoring quotes that belong to closed reasoning blocks."""
+    line_start = text.rfind("\n", 0, pos) + 1
+    quotes = [
+        m.start()
+        for m in _UNESCAPED_QUOTE.finditer(text, line_start, pos)
+        if not _covered(m.start(), spans)
+    ]
+    return len(quotes) % 2 == 1
+
+
+def _merge(spans: list[Span]) -> list[Span]:
+    merged: list[Span] = []
+    for a, b in sorted(spans):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _analyse(text: str) -> tuple[list[str], list[str], str | None]:
+    """Return (reasoning parts, verbatim visible segments, violation or None).
+
+    Works on positions in the ORIGINAL text:
+    1. Every closed ``<think>…</think>`` block is reasoning.
+    2. A leftover ``</think>`` with no opener means the opener was injected in the
+       generation prompt: everything before the last one is reasoning. If such a
+       stray closer sits inside a quoted string it may be action data rather than a
+       terminator: the turn is ambiguous (violation).
+    3. A leftover ``<think>`` with no closer: everything after it is reasoning and
+       the turn is unterminated (violation).
+    """
+    parts: list[str] = []
+    closed: list[Span] = []
+    for m in _THINK_RE.finditer(text):
+        closed.append(m.span())
+        parts.append(m.group(1).strip())
+    spans = list(closed)
+    violation: str | None = None
+
+    strays = [c for c in _THINK_CLOSE_RE.finditer(text) if not _covered(c.start(), closed)]
+    if any(_inside_quotes(text, c.start(), closed) for c in strays):
+        violation = "reasoning marker inside a quoted string"
+    prefix_end = 0
+    if strays:
+        prefix_end = strays[-1].end()
+        parts.insert(0, text[: strays[-1].start()].strip())
+        spans.append((0, prefix_end))
+
+    opener = next(
+        (
+            o
+            for o in _THINK_OPEN_RE.finditer(text)
+            if o.start() >= prefix_end and not _covered(o.start(), closed)
+        ),
+        None,
+    )
+    if opener is not None:
+        violation = violation or "unterminated reasoning block"
+        parts.append(text[opener.end() :].strip())
+        spans.append((opener.start(), len(text)))
+
+    segments: list[str] = []
+    cursor = 0
+    for a, b in _merge(spans):
+        if a > cursor:
+            segments.append(text[cursor:a])
+        cursor = max(cursor, b)
+    if cursor < len(text):
+        segments.append(text[cursor:])
+    return [p for p in parts if p], segments, violation
+
 
 _TOOL_CALL_SHAPE = (
     '{"thought": "...", "action": {"tool": "<tool_name>", "args": {...}}}'
@@ -50,10 +139,12 @@ class Qwen3Template:
         return "Available tools (JSON):\n" + json.dumps(catalog, indent=2)
 
     def parse_reasoning(self, text: str) -> tuple[str | None, str]:
-        """Isolate the first ``<think>…</think>`` block; return (think, visible)."""
-        match = _THINK_RE.search(text)
-        if not match:
-            return None, text
-        think = match.group(1).strip()
-        visible = _THINK_RE.sub("", text, count=1).strip()
-        return (think or None), visible
+        """Remove ALL reasoning blocks; return (joined reasoning, visible)."""
+        parts, segments, _violation = _analyse(text)
+        return ("\n\n".join(parts) or None), "".join(segments).strip()
+
+    def visible_segments(self, text: str) -> list[str]:
+        return _analyse(text)[1]
+
+    def reasoning_violation(self, text: str) -> str | None:
+        return _analyse(text)[2]

@@ -12,6 +12,7 @@ extraction; the repair loop is capped at ``MAX_REPAIR_ATTEMPTS`` and raises
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -19,6 +20,10 @@ from typing import Any
 from .templates.base import ChatTemplate
 
 MAX_REPAIR_ATTEMPTS = 2
+
+# Registered tool names are snake_case; anything else (prose, a pasted token) is not a
+# tool and must never reach the trajectory as one.
+_TOOL_NAME = re.compile(r"[a-z_][a-z0-9_]{0,63}")
 
 
 class RepairExhausted(RuntimeError):
@@ -104,8 +109,10 @@ def _build_call(data: Any) -> ParseOutcome:
     if not isinstance(action, dict):
         return ParseOutcome(False, None, "missing 'action' object")
     tool = action.get("tool")
-    if not isinstance(tool, str) or not tool:
-        return ParseOutcome(False, None, "'action.tool' must be a non-empty string")
+    if not isinstance(tool, str) or not _TOOL_NAME.fullmatch(tool):
+        return ParseOutcome(
+            False, None, "'action.tool' must be a tool name like http_probe ([a-z_][a-z0-9_]*)"
+        )
     args = action.get("args", {})
     if not isinstance(args, dict):
         return ParseOutcome(False, None, "'action.args' must be an object")
@@ -114,12 +121,43 @@ def _build_call(data: Any) -> ParseOutcome:
     return ParseOutcome(True, ToolCall(tool=tool, args=args, thought=thought_str), None)
 
 
+def canonical_action_json(call: ToolCall) -> str:
+    """The ONLY form of a model turn that may enter ReAct history.
+
+    Never the raw completion, never reasoning, never the broken pre-repair text: just
+    the parsed action, serialized deterministically.
+    """
+    return json.dumps(
+        {"action": {"tool": call.tool, "args": call.args}},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+
+
 def parse_tool_call(text: str, template: ChatTemplate) -> ParseOutcome:
-    """Strip reasoning, then parse a ```json fence or the first balanced object."""
+    """Strip reasoning, then parse a ```json fence or the first balanced object.
+
+    Refused (repair requested, nothing executed) when:
+    - the template reports a reasoning violation (e.g. an unclosed block: everything
+      after the opener is reasoning, even well-formed JSON);
+    - the extracted action is not a verbatim slice of the raw output, i.e. removing
+      reasoning stitched the action together from pieces. The harness never executes
+      an action the model did not literally emit.
+    """
+    violation = template.reasoning_violation(text)
+    if violation is not None:
+        return ParseOutcome(False, None, f"{violation}: nothing to execute this turn")
     visible = strip_reasoning(text, template)
     candidate = _extract_fenced(visible) or _extract_balanced_object(visible)
     if candidate is None:
         return ParseOutcome(False, None, "no JSON object found in model output")
+    if not any(candidate in segment for segment in template.visible_segments(text)):
+        return ParseOutcome(
+            False,
+            None,
+            "action JSON was altered by reasoning removal (reasoning marker inside the "
+            "action): nothing to execute this turn",
+        )
     try:
         data = json.loads(candidate)
     except json.JSONDecodeError as exc:

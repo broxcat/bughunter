@@ -33,5 +33,25 @@ class ChatTemplate(Protocol):
         ...
 
     def parse_reasoning(self, text: str) -> tuple[str | None, str]:
-        """Split a raw completion into (reasoning, visible). Reasoning may be None."""
+        """Split a raw completion into (reasoning, visible). Reasoning may be None.
+
+        ALL reasoning blocks are removed from ``visible``, not just the first one.
+        """
+        ...
+
+    def visible_segments(self, text: str) -> list[str]:
+        """The maximal non-reasoning slices of ``text``, each VERBATIM from the raw output.
+
+        An executable action must lie entirely inside ONE of them: JSON that only
+        exists once reasoning is cut out (stitched across a removed block) is refused.
+        """
+        ...
+
+    def reasoning_violation(self, text: str) -> str | None:
+        """Why this turn's reasoning markup makes it non-executable, or None.
+
+        E.g. a block opened but never closed (everything after the opener is
+        reasoning), or a marker sitting inside a quoted string where it cannot be
+        told apart from action data. The caller must request a repair, never execute.
+        """
         ...

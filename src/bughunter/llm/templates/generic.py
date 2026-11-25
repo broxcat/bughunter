@@ -31,3 +31,9 @@ class GenericTemplate:
     def parse_reasoning(self, text: str) -> tuple[str | None, str]:
         # A neutral template exposes no reasoning markers.
         return None, text
+
+    def visible_segments(self, text: str) -> list[str]:
+        return [text]
+
+    def reasoning_violation(self, text: str) -> str | None:
+        return None

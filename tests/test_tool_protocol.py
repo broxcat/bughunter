@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from bughunter.llm.templates.generic import GenericTemplate
@@ -108,3 +110,105 @@ def test_repair_exhausted_raises() -> None:
         parse_with_repair("garbage", regenerate, GENERIC)
     # Hard cap: exactly MAX_REPAIR_ATTEMPTS regenerations, no prefill-burning loop.
     assert calls["n"] == MAX_REPAIR_ATTEMPTS
+
+
+# --- Correctif 2: reasoning isolation (P0 decision, points 2-4) ---------------
+
+_PROBE = '{"action": {"tool": "http_probe", "args": {"url": "https://example.com/"}}}'
+_EVIL = '{"action": {"tool": "evil_from_reasoning", "args": {}}}'
+
+
+def test_closed_think_then_json_executes() -> None:
+    outcome = parse_tool_call(f"<think>plan: probe the home page</think>\n{_PROBE}", QWEN)
+    assert outcome.ok and outcome.call is not None
+    assert outcome.call.tool == "http_probe"
+
+
+def test_unclosed_think_is_not_executable() -> None:
+    # Everything after an unclosed <think> is reasoning, even a well-formed action.
+    outcome = parse_tool_call(f"<think>I could call {_PROBE} maybe", QWEN)
+    assert not outcome.ok
+    assert outcome.call is None
+    assert outcome.error is not None and "unterminated" in outcome.error
+    assert QWEN.reasoning_violation(f"<think>still thinking {_PROBE}") is not None
+    assert QWEN.reasoning_violation(f"<think>ok</think>{_PROBE}") is None
+
+
+def test_two_think_blocks_no_reasoning_json_executed() -> None:
+    text = f"<think>{_EVIL}</think>\n{_PROBE}\n<think>second thought {_EVIL}</think>"
+    outcome = parse_tool_call(text, QWEN)
+    assert outcome.ok and outcome.call is not None
+    assert outcome.call.tool == "http_probe"
+    think, visible = QWEN.parse_reasoning(text)
+    assert "evil_from_reasoning" not in visible
+    assert think is not None and think.count("evil_from_reasoning") == 2
+
+
+def test_two_think_blocks_with_only_reasoning_json_is_not_executed() -> None:
+    # If the only JSON lives inside reasoning blocks, nothing may execute.
+    outcome = parse_tool_call(f"<think>{_EVIL}</think> <think>{_EVIL}</think>", QWEN)
+    assert not outcome.ok
+
+
+def test_stray_close_tag_treats_prefix_as_reasoning() -> None:
+    # Opener injected by the server's generation prompt: only a closing tag is seen.
+    outcome = parse_tool_call(f"weighing options {_EVIL}</think>\n{_PROBE}", QWEN)
+    assert outcome.ok and outcome.call is not None
+    assert outcome.call.tool == "http_probe"
+
+
+# --- reasoning markers inside action data (re-review findings) -----------------
+
+
+def test_closed_think_inside_json_string_is_refused_not_rewritten() -> None:
+    # Stripping would turn ?q=<think>x</think>y into ?q=y: an action the model never emitted.
+    text = '{"action": {"tool": "http_probe", "args": {"url": "https://ex.com/?q=<think>x</think>y"}}}'
+    outcome = parse_tool_call(text, QWEN)
+    assert not outcome.ok
+    assert outcome.error is not None and "altered" in outcome.error
+
+
+def test_stray_close_inside_json_string_does_not_run_trailing_object() -> None:
+    text = (
+        '{"action": {"tool": "http_probe", "args": {"url": "https://ex.com/?q=</think>"}}} '
+        + _EVIL
+    )
+    outcome = parse_tool_call(text, QWEN)
+    assert not outcome.ok  # neither the mangled action nor the trailing EVIL object runs
+    assert outcome.call is None
+
+
+def test_spaced_and_mixed_case_tags_are_reasoning() -> None:
+    variants = (("<think >", "</think>"), ("<THINK>", "< /Think >"), ("<think\n>", "</think>"))
+    for opener, closer in variants:
+        outcome = parse_tool_call(f"{opener}{_EVIL}{closer}{_PROBE}", QWEN)
+        assert outcome.ok and outcome.call is not None, opener
+        assert outcome.call.tool == "http_probe"
+    unclosed = parse_tool_call(f"<think >{_EVIL}", QWEN)
+    assert not unclosed.ok
+
+
+def test_action_stitched_across_a_reasoning_block_is_refused() -> None:
+    # The stitched visible JSON equals JSON present INSIDE reasoning: a substring check
+    # against the whole raw text would accept it. It must lie in one visible segment.
+    stitched = '{"action": {"tool": "ev<think>x</think>il_tool", "args": {}}}'
+    decoy = '<think>{"action": {"tool": "evil_tool", "args": {}}}</think>'
+    for text in (decoy + stitched, decoy + "```json\n" + stitched + "\n```"):
+        outcome = parse_tool_call(text, QWEN)
+        assert not outcome.ok, text
+        assert outcome.error is not None and "altered" in outcome.error
+
+
+def test_tool_name_must_be_a_snake_case_identifier() -> None:
+    for bad in ("Bearer abc123def", "http probe", "../x", "EVIL", ""):
+        text = '{"action": {"tool": ' + json.dumps(bad) + ', "args": {}}}'
+        assert not parse_tool_call(text, GENERIC).ok, bad
+    assert parse_tool_call('{"action": {"tool": "http_probe", "args": {}}}', GENERIC).ok
+
+
+def test_legit_injected_opener_with_quotes_and_braces_is_accepted() -> None:
+    # Server injected <think>; reasoning has quotes/braces; closer on its own line.
+    text = 'I will use the "url" field and maybe {a, b}.\n</think>\n\n' + _PROBE
+    outcome = parse_tool_call(text, QWEN)
+    assert outcome.ok and outcome.call is not None
+    assert outcome.call.tool == "http_probe"
