@@ -1,0 +1,19 @@
+# Qwen3 27B dense (Q4_K_M), llama.cpp HIP / ROCm on an RX 7900 XTX.
+id: qwen3-27b-q4km            # unique id; tags trajectories
+endpoint: http://localhost:8080/v1
+api_key_env: BUGHUNTER_LLM_API_KEY   # NAME of the env var, never the key itself
+model: null                   # server-side model name if required (else null)
+context_window: 32768
+max_output_tokens: 4096
+kv_cache_budget_tokens: 24000 # HARD cap enforced before emission
+tool_output_max_tokens: 1500  # cap on a tool summary injected into context
+tokenizer: server             # hf | server — token-count source (never tiktoken)
+hf_tokenizer_id: null         # e.g. "Qwen/Qwen3-27B" when tokenizer: hf
+tokenize_endpoint: /tokenize  # server path (llama.cpp) when tokenizer: server
+chat_template: qwen3          # selects llm/templates/qwen3.py
+tool_calling: prompted        # prompted | native
+reasoning: hybrid             # hybrid (toggle think) | always | never
+temperature: 0.2
+top_p: 0.9
+stop: ["<|im_end|>"]
+request_timeout_s: 600        # slow prefill assumed (RX 7900 XTX / ROCm)

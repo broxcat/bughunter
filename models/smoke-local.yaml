@@ -1,0 +1,23 @@
+# P0 smoke card: a small, fast local model to exercise the plumbing (ReAct,
+# tool_protocol, scope_guard, budget) — NOT the production Qwen.
+# Default endpoint is Ollama's OpenAI-compatible server (`ollama serve` + a 7B).
+# It also works against a llama.cpp server on http://localhost:8080/v1 — just
+# change the endpoint below. Token counting uses the server's own /tokenize.
+id: smoke-local
+endpoint: http://localhost:11434/v1   # Ollama; llama.cpp: http://localhost:8080/v1
+api_key_env: BUGHUNTER_LLM_API_KEY    # NAME of the env var (local servers usually ignore it)
+model: qwen2.5:7b                     # server-side model name Ollama should serve
+context_window: 8192
+max_output_tokens: 1024
+kv_cache_budget_tokens: 6000          # HARD cap enforced before emission
+tool_output_max_tokens: 1000          # cap on a tool summary injected into context
+tokenizer: server                     # hf | server — token-count source (never tiktoken)
+hf_tokenizer_id: null                 # unused when tokenizer: server
+tokenize_endpoint: /tokenize          # llama.cpp /tokenize; Ollama users: point at a llama.cpp sidecar
+chat_template: generic                # neutral adapter for the smoke model
+tool_calling: prompted                # prompted | native
+reasoning: never                      # keep the smoke run terse
+temperature: 0.2
+top_p: 0.9
+stop: []
+request_timeout_s: 120

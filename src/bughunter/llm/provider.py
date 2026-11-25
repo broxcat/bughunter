@@ -1,0 +1,131 @@
+"""LLM provider — a single OpenAI-compatible chat client.
+
+``base_url`` comes from ``card.endpoint``; the API key is read from the environment
+variable NAMED by ``card.api_key_env`` (never hard-coded). Honors the card's stop
+tokens, temperature, top_p and request timeout. Token counts are populated from the
+response ``usage`` block when present.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+import httpx
+
+from .model_card import ModelCard
+
+
+@dataclass
+class ChatMessage:
+    role: str  # "system" | "user" | "assistant" | "tool"
+    content: str
+    name: str | None = None
+    tool_call_id: str | None = None
+
+
+@dataclass
+class CompletionRequest:
+    messages: list[ChatMessage]
+    max_tokens: int
+    stop: list[str]
+    temperature: float
+    top_p: float
+    tools: list[dict[str, Any]] | None = None  # native path only
+
+
+@dataclass
+class CompletionResult:
+    text: str
+    prompt_tokens: int
+    completion_tokens: int
+    finish_reason: str
+    tool_calls: list[dict[str, Any]] | None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+class Provider(Protocol):
+    def complete(self, req: CompletionRequest) -> CompletionResult: ...
+
+
+class ProviderError(RuntimeError):
+    """Raised on a transport or protocol failure talking to the LLM endpoint."""
+
+
+def _message_payload(msg: ChatMessage) -> dict[str, Any]:
+    payload: dict[str, Any] = {"role": msg.role, "content": msg.content}
+    if msg.name is not None:
+        payload["name"] = msg.name
+    if msg.tool_call_id is not None:
+        payload["tool_call_id"] = msg.tool_call_id
+    return payload
+
+
+class OpenAICompatibleProvider:
+    """POSTs to ``{card.endpoint}/chat/completions`` (llama.cpp / Ollama / any compat)."""
+
+    def __init__(self, card: ModelCard, client: httpx.Client | None = None) -> None:
+        self.card = card
+        self._base_url = card.endpoint.rstrip("/")
+        self._owns_client = client is None
+        self._client = client or httpx.Client(timeout=card.request_timeout_s)
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.card.api_key_env:
+            key = os.environ.get(self.card.api_key_env)
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+        return headers
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        payload: dict[str, Any] = {
+            "messages": [_message_payload(m) for m in req.messages],
+            "max_tokens": req.max_tokens,
+            "temperature": req.temperature,
+            "top_p": req.top_p,
+        }
+        if self.card.model is not None:
+            payload["model"] = self.card.model
+        stop = req.stop or self.card.stop
+        if stop:
+            payload["stop"] = stop
+        if req.tools is not None:
+            payload["tools"] = req.tools
+
+        try:
+            resp = self._client.post(
+                f"{self._base_url}/chat/completions",
+                json=payload,
+                headers=self._headers(),
+            )
+            resp.raise_for_status()
+            data: dict[str, Any] = resp.json()
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"LLM request failed: {exc}") from exc
+
+        choices = data.get("choices") or []
+        if not choices:
+            raise ProviderError("LLM response contained no choices")
+        choice = choices[0]
+        message = choice.get("message") or {}
+        usage = data.get("usage") or {}
+        return CompletionResult(
+            text=message.get("content") or "",
+            prompt_tokens=int(usage.get("prompt_tokens", 0)),
+            completion_tokens=int(usage.get("completion_tokens", 0)),
+            finish_reason=str(choice.get("finish_reason") or ""),
+            tool_calls=message.get("tool_calls"),
+            raw=data,
+        )
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> OpenAICompatibleProvider:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
