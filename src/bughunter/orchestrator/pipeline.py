@@ -1,0 +1,210 @@
+"""P1 pipeline: recon -> hunt -> independent validate, persisting to the ledgers.
+
+Each phase runs its agent as a ReAct subtask (model-agnostic) and the orchestrator —
+not the LLM — persists the structured results and generates the filtered views.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from bughunter.agents.base import HUNTER, RECON, VALIDATOR
+from bughunter.eval.logger import TrajectoryLogger
+from bughunter.llm import Budget, ChatTemplate, ModelCard, Provider, ToolSpec
+from bughunter.memory import (
+    Endpoint,
+    Evidence,
+    Finding,
+    Hypothesis,
+    Memory,
+    ValidatorVerdict,
+    draft_findings,
+    untested_endpoints,
+)
+from bughunter.security import ScopeGuard
+from bughunter.tools.base import RunCtx, Tool
+
+from .context import build_validator_context, load_agents_md, load_skill_md
+from .react import StepResult, run_react
+
+
+@dataclass
+class RuntimeDeps:
+    card: ModelCard
+    provider: Provider
+    template: ChatTemplate
+    budget: Budget
+    guard: ScopeGuard
+    ctx: RunCtx
+    memory: Memory
+    logger: TrajectoryLogger
+    tools: dict[str, Tool]
+    tool_specs: list[ToolSpec]
+    pkg_root: Path
+    skills_root: Path
+
+
+def _subtask(
+    deps: RuntimeDeps, agent: str, skill: str, goal: str, state: dict[str, Any],
+    *, base_messages: list[Any] | None = None,
+) -> list[StepResult]:
+    task = (
+        {"recon": RECON, "hunter": HUNTER, "validator": VALIDATOR}[agent]
+    ).make_task(goal, state)
+    return run_react(
+        task,
+        card=deps.card,
+        provider=deps.provider,
+        template=deps.template,
+        budget=deps.budget,
+        guard=deps.guard,
+        tools=deps.tools,
+        tool_specs=deps.tool_specs,
+        ctx=deps.ctx,
+        logger=deps.logger,
+        agents_md=load_agents_md(deps.pkg_root),
+        skill_md=load_skill_md(deps.skills_root, skill),
+        reasoning=deps.card.reasoning,
+        skills_root=deps.skills_root,
+        base_messages=base_messages,
+    )
+
+
+def _last_facts(steps: list[StepResult], tool: str) -> dict[str, Any] | None:
+    for step in reversed(steps):
+        if step.action.tool == tool and step.observation is not None:
+            return step.observation.facts
+    return None
+
+
+def run_recon(deps: RuntimeDeps, base: str) -> list[Endpoint]:
+    """Recon agent enumerates endpoints; the orchestrator writes them to the ledger."""
+    steps = _subtask(
+        deps, "recon", "recon",
+        f"Enumerate the in-scope target at {base} with recon_probe, then finish.",
+        {"base": base},
+    )
+    recorded: list[Endpoint] = []
+    for step in steps:
+        if step.action.tool != "recon_probe" or step.observation is None:
+            continue
+        for entry in step.observation.facts.get("endpoints", []):
+            url = str(entry.get("url", ""))
+            ep = Endpoint(
+                id=deps.memory.new_id("ep"), ts="", method=str(entry.get("method", "GET")),
+                url=url, host=urlsplit(url).hostname or "", path=str(entry.get("path", "")),
+                params=[{"name": "id", "in": "path"}] if entry.get("has_id") else [],
+                auth=bool(entry.get("auth", False)), source="recon",
+                status=entry.get("status"), tested_for=[],
+            )
+            recorded.append(deps.memory.add_endpoint(ep))
+    return recorded
+
+
+def run_hunt(
+    deps: RuntimeDeps, *, attacker: str, victim: str, id_map: dict[str, tuple[int, int]]
+) -> list[Finding]:
+    """Hunt IDOR on each untested auth object-id endpoint; persist hypotheses/findings."""
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "idor", auth=True):
+        if ep.path not in id_map:
+            continue
+        id_self, id_other = id_map[ep.path]
+        steps = _subtask(
+            deps, "hunter", "idor",
+            f"Test {ep.path} for IDOR (WSTG-ATHZ-04) with idor_probe using identities "
+            f"{attacker} (self) and {victim} (other). Make one test, then finish.",
+            {
+                "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url, "auth": ep.auth},
+                "url_template": ep.url, "id_self": id_self, "id_other": id_other,
+                "identity_self": attacker, "identity_other": victim, "family": "idor",
+            },
+        )
+        facts = _last_facts(steps, "idor_probe")
+        # The endpoint is now tested for idor (append-only update; folds last-wins).
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "idor"}))
+        )
+        if facts is None:
+            continue
+        cross = bool(facts.get("cross_user_access"))
+        hyp = deps.memory.add_hypothesis(
+            Hypothesis(
+                id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="idor",
+                wstg=["WSTG-ATHZ-04"], state="confirmed" if cross else "rejected",
+                rationale=str(facts.get("diff", "")),
+                reject_reason=None if cross else "no cross-user access",
+                skill="idor", agent="hunter", model_id=deps.card.id,
+            )
+        )
+        if not (cross and facts.get("captured")):
+            continue
+        url_other = ep.url.replace("{id}", str(id_other))
+        finding = Finding(
+            id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+            title=f"IDOR on {ep.path}", severity="HIGH", cwe=["CWE-639"],
+            wstg=["WSTG-ATHZ-04"],
+            repro_steps=[
+                f"Authenticate as two users ({attacker}, {victim}).",
+                f"As {attacker}, GET {url_other} ({victim}'s object).",
+                f"Observe HTTP {facts.get('status_self_other')}: the response equals "
+                f"{victim}'s own view of the object (cross-user read).",
+            ],
+            evidence=Evidence(
+                request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+                diff=str(facts.get("diff", "")), captured=True,
+            ),
+            validator=None, status="draft",
+        )
+        findings.append(deps.memory.add_finding(finding))
+    return findings
+
+
+def run_validate(
+    deps: RuntimeDeps, *, attacker: str, victim: str, id_map: dict[str, tuple[int, int]]
+) -> list[Finding]:
+    """Independent validator re-tests each draft finding (never sees hunter reasoning)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    validate_skill = load_skill_md(deps.skills_root, "validate")
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if ep is None or ep.path not in id_map:
+            continue
+        id_self, id_other = id_map[ep.path]
+        claim = {
+            "family": "idor", "wstg": ["WSTG-ATHZ-04"], "url_template": ep.url,
+            "id_self": id_self, "id_other": id_other,
+            "identity_self": attacker, "identity_other": victim,
+            "expected_signal": "the acting identity receives HTTP 200 with the other "
+            "identity's object (cross-user access)",
+        }
+        vctx = build_validator_context(
+            claim, finding.repro_steps, validate_skill, deps.template, deps.card.reasoning,
+            tool_specs=deps.tool_specs,
+        )
+        steps = _subtask(
+            deps, "validator", "validate",
+            "Re-test this claim independently and emit a verdict.", {},
+            base_messages=vctx,
+        )
+        facts = _last_facts(steps, "idor_probe")
+        confirmed = bool(facts and facts.get("cross_user_access") and facts.get("captured"))
+        verdict = ValidatorVerdict(
+            verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+            model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+        )
+        out.append(
+            deps.memory.add_finding(
+                replace(
+                    finding, ts="", validator=verdict,
+                    status="validated" if confirmed else "retracted",
+                )
+            )
+        )
+    return out

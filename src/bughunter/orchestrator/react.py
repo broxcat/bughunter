@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -130,14 +131,23 @@ def _assemble(
     history: list[tuple[str, str]],
     budget: Budget,
     reserve_output: int,
+    skills_root: Path | None = None,
+    base_messages: list[ChatMessage] | None = None,
 ) -> list[ChatMessage]:
-    base = build_context(
-        task,
-        template=template,
-        tool_specs=tool_specs,
-        agents_md=agents_md,
-        skill_md=skill_md,
-        reasoning=reasoning,
+    # A caller may supply a pre-built base (e.g. the validator's independent context);
+    # otherwise assemble the normal fresh context, including the skill manifest.
+    base = (
+        list(base_messages)
+        if base_messages is not None
+        else build_context(
+            task,
+            template=template,
+            tool_specs=tool_specs,
+            agents_md=agents_md,
+            skill_md=skill_md,
+            reasoning=reasoning,
+            skills_root=skills_root,
+        )
     )
 
     def materialise(hist: list[tuple[str, str]]) -> list[ChatMessage]:
@@ -172,6 +182,8 @@ def run_react(
     agents_md: str = "",
     skill_md: str = "",
     reasoning: str = "never",
+    skills_root: Path | None = None,
+    base_messages: list[ChatMessage] | None = None,
 ) -> list[StepResult]:
     results: list[StepResult] = []
     history: list[tuple[str, str]] = []
@@ -187,6 +199,8 @@ def run_react(
             history=history,
             budget=budget,
             reserve_output=card.max_output_tokens,
+            skills_root=skills_root,
+            base_messages=base_messages,
         )
         started = time.monotonic()
         result = provider.complete(_request(card, messages))
