@@ -1,0 +1,106 @@
+"""Runtime configuration: env, per-target paths, and policy/guard assembly.
+
+CLI + files only — no server, no DB. State lives under ``state/<target>/`` (gitignored).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from bughunter.security import Scope, ScopeError, ScopeGuard, detect_scope_asset
+from bughunter.security.policy import FALLBACK_USER_AGENT, ExecutionPolicy
+
+
+def load_dotenv(path: str | Path = ".env") -> None:
+    """Minimal .env loader (no dependency). Existing env vars win."""
+    p = Path(path)
+    if not p.exists():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip())
+
+
+def state_root() -> Path:
+    return Path(os.environ.get("BUGHUNTER_STATE_DIR", "state"))
+
+
+def target_dir(target: str) -> Path:
+    return state_root() / target
+
+
+def raw_dir(target: str) -> Path:
+    return target_dir(target) / "raw"
+
+
+def trajectories_path(target: str) -> Path:
+    return target_dir(target) / "trajectories.jsonl"
+
+
+def scope_path(target: str) -> Path:
+    return target_dir(target) / "scope.json"
+
+
+def required_user_agent() -> str:
+    return os.environ.get("BUGHUNTER_USER_AGENT") or FALLBACK_USER_AGENT
+
+
+def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
+    """Classify flat scope.json exclusions into (host rules, url path prefixes)."""
+    host_rules: list[str] = []
+    url_prefixes: list[str] = []
+    for raw in exclusions:
+        try:
+            asset = detect_scope_asset(raw)
+        except ScopeError:
+            host_rules.append(raw)
+            continue
+        if asset.fmt == "URL":
+            url_prefixes.append(urlsplit(asset.normalized).path or "/")
+        else:
+            host_rules.append(asset.normalized)
+    return host_rules, url_prefixes
+
+
+def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
+    """ExecutionPolicy from env identity + scope exclusions (inherited rate defaults)."""
+    host_rules: list[str] = []
+    url_prefixes: list[str] = []
+    if scope is not None:
+        host_rules, url_prefixes = _split_exclusions(scope.exclusions)
+    headers: list[tuple[str, str]] = []
+    username = os.environ.get("BUGHUNTER_HUNTER_USERNAME")
+    if username:
+        headers.append(("X-Bughunter-Researcher", username))
+    return ExecutionPolicy(
+        required_user_agent=required_user_agent(),
+        required_headers=headers,
+        host_exclusions=host_rules,
+        url_exclusions=url_prefixes,
+    )
+
+
+def build_guard(scope: Scope, target: str) -> ScopeGuard:
+    """Assemble the mandatory scope guard for a target (local rate limiter, file-locked)."""
+    from bughunter.security import RateLimiter
+
+    policy = build_policy(scope)
+    limiter = RateLimiter.from_policy(policy, path=target_dir(target) / ".ratelimit")
+    return ScopeGuard(scope.assets, policy, limiter=limiter)
+
+
+def seed_urls(scope: Scope) -> list[str]:
+    """Derive concrete probe seeds from executable scope assets."""
+    seeds: list[str] = []
+    for asset in scope.assets:
+        if asset.fmt == "URL":
+            seeds.append(asset.normalized)
+        elif asset.fmt in ("DOMAIN", "SUBDOMAIN", "HOSTNAME") and asset.hostname:
+            seeds.append(f"https://{asset.hostname}/")
+    # de-duplicate, preserve order
+    return list(dict.fromkeys(seeds))
