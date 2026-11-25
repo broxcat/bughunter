@@ -1,0 +1,96 @@
+"""Tool contract shared by every bughunter tool.
+
+A tool NEVER lets raw output reach the LLM: the full raw bytes are written to disk
+(``raw_dir``), and only a deterministic, credential-scrubbed ``summary`` capped to
+``tool_output_max_tokens`` is returned for context. The token count is MODEL-BOUND:
+``RunCtx.count_tokens`` is injected by the orchestrator from the active model card's
+counter, never a private heuristic.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+from bughunter.security import Decision, ScopeGuard
+from bughunter.security.policy import TestCategory
+
+
+class ScopeViolation(RuntimeError):
+    """Raised when a tool tries to act without an allowing :class:`Decision`."""
+
+    def __init__(self, decision: Decision) -> None:
+        self.decision = decision
+        super().__init__(f"scope denied [{decision.reason}]: {decision.detail}")
+
+
+@dataclass
+class ToolResult:
+    """What a tool returns. ``summary`` is scrubbed and ≤ ``tool_output_max_tokens``."""
+
+    tool: str
+    summary: str
+    facts: dict[str, Any]
+    raw_ref: str
+    truncated: bool
+
+
+@dataclass
+class RunCtx:
+    """Per-run context handed to every tool call."""
+
+    target: str
+    raw_dir: Path
+    tool_output_max_tokens: int
+    count_tokens: Callable[[str], int]
+    clock: Callable[[], float] = time.time
+
+
+@runtime_checkable
+class Tool(Protocol):
+    """Uniform tool interface. Every network egress inside ``run`` goes through ``guard``."""
+
+    name: str
+    category: TestCategory
+
+    def run(self, args: dict[str, Any], guard: ScopeGuard, ctx: RunCtx) -> ToolResult: ...
+
+
+def write_raw(ctx: RunCtx, tool: str, data: bytes | str, ext: str) -> str:
+    """Write raw tool output to ``state/<target>/raw/<tool>/`` and return its path."""
+    directory = ctx.raw_dir / tool
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = f"{ctx.clock():.6f}".replace(".", "_")
+    path = directory / f"{stamp}-{uuid.uuid4().hex[:8]}.{ext}"
+    if isinstance(data, str):
+        path.write_text(data, encoding="utf-8")
+    else:
+        path.write_bytes(data)
+    return str(path)
+
+
+_TRUNCATION_MARKER = "\n…[truncated — fetch_raw for the full output]"
+
+
+def cap_summary(text: str, ctx: RunCtx) -> tuple[str, bool]:
+    """Truncate ``text`` to fit ``tool_output_max_tokens`` using the model-bound counter."""
+    if ctx.count_tokens(text) <= ctx.tool_output_max_tokens:
+        return text, False
+    cut = text
+    # Geometric shrink; the counter is the single source of truth for the budget.
+    while cut and ctx.count_tokens(cut + _TRUNCATION_MARKER) > ctx.tool_output_max_tokens:
+        cut = cut[: max(1, int(len(cut) * 0.8))]
+        if len(cut) == 1:
+            break
+    return cut + _TRUNCATION_MARKER, True
+
+
+# Convenience default for simple token accounting in tests / offline use. This is NOT
+# used for LLM budgeting (that path is model-bound via make_counter); it only lets a
+# tool be exercised without a live tokenizer. Orchestrator always injects the real one.
+def whitespace_token_count(text: str) -> int:
+    return len(text.split())

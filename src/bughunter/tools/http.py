@@ -1,0 +1,97 @@
+"""Scope-guarded HTTP client — the ONLY outbound network path.
+
+Two non-negotiables (PLAN §5/§6, correctif n°3):
+- Refuses to emit unless ``ScopeGuard.check_url`` returns an allowing Decision.
+- Never auto-follows a 3xx (``follow_redirects=False``). A ``Location`` is returned
+  in the response; following it requires a new call that re-runs ``check_redirect``.
+Mandatory identification headers (User-Agent + program headers) are forced on every
+request via ``guard.identify``.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+import httpx
+
+from bughunter.security import ScopeGuard
+from bughunter.security.policy import TestCategory
+
+from .base import ScopeViolation
+
+
+@dataclass
+class HttpResponse:
+    status: int
+    reason: str
+    headers: dict[str, str]
+    body: bytes
+    url: str
+    location: str | None
+    elapsed_ms: int
+
+
+class HttpClient:
+    """Minimal HTTP client that cannot send an un-checked request."""
+
+    def __init__(
+        self,
+        guard: ScopeGuard,
+        *,
+        client: httpx.Client | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        self._guard = guard
+        self._owned = client is None
+        self._client = client or httpx.Client(follow_redirects=False, timeout=timeout)
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        category: TestCategory,
+        *,
+        headers: dict[str, str] | None = None,
+        mutating: bool = False,
+        content: bytes | None = None,
+    ) -> HttpResponse:
+        decision = self._guard.check_url(url, category, mutating=mutating)
+        if not decision.allow:
+            raise ScopeViolation(decision)
+        sent_headers = self._guard.identify(headers or {})
+        started = time.monotonic()
+        # follow_redirects forced False per-request, regardless of how the client was built.
+        resp = self._client.request(
+            method, url, headers=sent_headers, content=content, follow_redirects=False
+        )
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        location = resp.headers.get("location")
+        return HttpResponse(
+            status=resp.status_code,
+            reason=resp.reason_phrase,
+            headers={k: v for k, v in resp.headers.items()},
+            body=resp.content,
+            url=str(resp.request.url),
+            location=location,
+            elapsed_ms=elapsed_ms,
+        )
+
+    def get(
+        self,
+        url: str,
+        category: TestCategory,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> HttpResponse:
+        return self.request("GET", url, category, headers=headers, mutating=False)
+
+    def close(self) -> None:
+        if self._owned:
+            self._client.close()
+
+    def __enter__(self) -> HttpClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
