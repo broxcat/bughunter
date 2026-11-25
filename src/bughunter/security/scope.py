@@ -1,0 +1,340 @@
+"""Scope parsing / normalisation — Python port of the bughunter-web scope logic.
+
+Ported (rewritten, never copied) from:
+  ../bughunter-web/src/lib/bountyProgram.ts  (normalizeFqdn, matchesHost, isExcluded)
+  ../bughunter-web/src/lib/scopeAssets.ts    (detectScopeAsset, assetAllowsHost,
+                                              assetAllowsUrl)
+
+Everything here is deterministic and side-effect free. No network, no model.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, get_args
+from urllib.parse import urlsplit
+
+AssetFormat = Literal[
+    "URL", "WILDCARD_DOMAIN", "DOMAIN", "SUBDOMAIN", "HOSTNAME", "IP", "CIDR"
+]
+
+_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
+_IPV4_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+_OCTET_RE = re.compile(r"^(0|[1-9]\d{0,2})$")
+_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
+_ESCAPE_RE = re.compile(r"\\([*.])")
+_FORBIDDEN_CHARS_RE = re.compile(r"[\s\x00-\x1f\x7f\\]")
+_AMBIGUOUS_ENCODING_RE = re.compile(r"%2e|%2f|%5c|%25", re.IGNORECASE)
+_IPV4_AS_FQDN_RE = re.compile(r"^\d+(\.\d+){3}$")
+
+
+class ScopeError(ValueError):
+    """Raised when a value cannot be parsed into a valid scope asset."""
+
+
+@dataclass(frozen=True)
+class ScopeAsset:
+    """A single authorised scope entry, after deterministic classification."""
+
+    original: str
+    normalized: str
+    fmt: AssetFormat
+    hostname: str | None
+    executable: bool
+
+
+def _detect_ip(value: str) -> str | None:
+    """Return the canonical IP string if ``value`` is an IPv4/IPv6 literal, else None."""
+    if _IPV4_RE.match(value):
+        parts = value.split(".")
+        if all(_OCTET_RE.match(p) and int(p) <= 255 for p in parts):
+            return value
+        return None
+    if ":" in value:
+        try:
+            return str(ipaddress.ip_address(value.strip("[]")))
+        except ValueError:
+            return None
+    return None
+
+
+def normalize_fqdn(s: str) -> str:
+    """Lowercase, strip a trailing dot, validate labels; reject IP-as-FQDN and URLs.
+
+    Preserves a leading ``*.`` wildcard without expanding it. Rejects anything that
+    is not a plain FQDN (scheme/port/path/query/whitespace all rejected).
+    """
+    host = s.lower().rstrip(".")
+    domain = host[2:] if host.startswith("*.") else host
+    if (
+        len(host) > 253
+        or re.search(r"\s", s)
+        or "." not in domain
+        or _IPV4_AS_FQDN_RE.match(domain)
+        or not all(_LABEL_RE.match(label) for label in domain.split("."))
+    ):
+        raise ScopeError(
+            "Enter a FQDN such as api.example.com or *.example.com, "
+            "without scheme, port, path, query or spaces"
+        )
+    return host
+
+
+def _normalize_url(value: str) -> tuple[str, str]:
+    """Validate a scope URL and return (normalized_url, hostname).
+
+    Mirrors scopeAssets.ts: rejects credentials, query, fragment and ambiguous
+    percent-encodings in the path.
+    """
+    path_part = re.split(r"[?#]", value, maxsplit=1)[0]
+    if _AMBIGUOUS_ENCODING_RE.search(path_part):
+        raise ScopeError("Ambiguous encoded scope path")
+
+    parts = value.split("/")
+    authority = parts[2] if len(parts) > 2 else ""
+    if any(ord(ch) > 0x7F for ch in authority):
+        raise ScopeError("IDN must be supplied in its explicit ASCII/punycode form")
+
+    split = urlsplit(value)
+    if (
+        split.username
+        or split.password
+        or split.query
+        or split.fragment
+        or _AMBIGUOUS_ENCODING_RE.search(split.path)
+    ):
+        raise ScopeError(
+            "Scope URLs must not contain credentials, queries, fragments "
+            "or ambiguous encoded paths"
+        )
+    hostname = split.hostname or ""
+    if not hostname:
+        raise ScopeError("Scope URL is missing a hostname")
+    if not _detect_ip(hostname):
+        normalize_fqdn(hostname)
+
+    scheme = split.scheme.lower()
+    host = hostname.lower()
+    port = f":{split.port}" if split.port is not None else ""
+    path = split.path or "/"
+    normalized = f"{scheme}://{host}{port}{path}"
+    if len(normalized) > 2048:
+        raise ScopeError("Normalized URL is too long")
+    return normalized, host
+
+
+def detect_scope_asset(value: str) -> ScopeAsset:
+    """Classify a raw scope value into a :class:`ScopeAsset`.
+
+    Rejects whitespace, control chars, backslashes, credentials, queries and
+    fragments. Only document escapes of ``*`` and ``.`` are unescaped.
+    """
+    original = value
+    cleaned = _ESCAPE_RE.sub(r"\1", value.strip())
+    if not cleaned or len(cleaned) > 2048 or _FORBIDDEN_CHARS_RE.search(cleaned):
+        raise ScopeError(
+            "Enter one domain, wildcard, HTTP(S) URL, IP or CIDR; "
+            "spaces and ambiguous escapes are unsupported"
+        )
+
+    hostname: str | None
+    fmt: AssetFormat
+
+    if _SCHEME_RE.match(cleaned):
+        normalized, hostname = _normalize_url(cleaned)
+        fmt = "URL"
+    elif "/" in cleaned:
+        pieces = cleaned.split("/")
+        address = _detect_ip(pieces[0]) if len(pieces) == 2 else None
+        if (
+            len(pieces) != 2
+            or address is None
+            or not re.match(r"^\d{1,3}$", pieces[1])
+            or int(pieces[1]) > (128 if ":" in address else 32)
+        ):
+            raise ScopeError("Invalid CIDR")
+        normalized = f"{address}/{int(pieces[1])}"
+        fmt = "CIDR"
+        hostname = None
+    elif _detect_ip(cleaned):
+        normalized = _detect_ip(cleaned) or cleaned
+        fmt = "IP"
+        hostname = normalized
+    elif "." not in cleaned and _LABEL_RE.match(cleaned):
+        normalized = cleaned.lower()
+        fmt = "HOSTNAME"
+        hostname = normalized
+    else:
+        normalized = normalize_fqdn(cleaned)
+        if normalized.startswith("*."):
+            fmt = "WILDCARD_DOMAIN"
+            hostname = None
+        elif len(normalized.split(".")) > 2:
+            fmt = "SUBDOMAIN"
+            hostname = normalized
+        else:
+            fmt = "DOMAIN"
+            hostname = normalized
+
+    executable = fmt in ("WILDCARD_DOMAIN", "DOMAIN", "SUBDOMAIN") or (
+        fmt == "URL" and hostname is not None and _detect_ip(hostname) is None
+    )
+    return ScopeAsset(
+        original=original,
+        normalized=normalized,
+        fmt=fmt,
+        hostname=hostname,
+        executable=executable,
+    )
+
+
+def matches_host(host: str, rule: str) -> bool:
+    """Wildcard ``*.`` matches subdomains ONLY (never the apex); else exact match."""
+    if rule.startswith("*."):
+        suffix = rule[1:]  # ".example.com"
+        return host.endswith(suffix) and host != rule[2:]
+    return host == rule
+
+
+def is_excluded(host: str, exclusions: list[str]) -> bool:
+    """Deny wins: a host is excluded if any exclusion rule matches it.
+
+    A wildcard host that overlaps an exclusion also counts as excluded.
+    """
+    for rule in exclusions:
+        if matches_host(host, rule):
+            return True
+        if host.startswith("*.") and matches_host(rule, host):
+            return True
+    return False
+
+
+# --- authorisation predicates (port of assetAllowsHost / assetAllowsUrl) -----
+
+
+@dataclass(frozen=True)
+class _ParsedUrl:
+    scheme: str
+    username: str
+    password: str
+    hostname: str
+    port: int | None
+    path: str
+    query: str
+    fragment: str
+
+
+def _origin(split: _ParsedUrl) -> str:
+    port = split.port
+    if (split.scheme == "http" and port == 80) or (
+        split.scheme == "https" and port == 443
+    ):
+        port = None
+    return f"{split.scheme}://{split.hostname}" + (
+        f":{port}" if port is not None else ""
+    )
+
+
+def parse_http_url(value: str) -> _ParsedUrl | None:
+    """Parse an http(s) URL used at runtime. Returns None when structurally unsafe."""
+    if re.search(r"[\\\x00-\x20\x7f]", value):
+        return None
+    path_part = re.split(r"[?#]", value, maxsplit=1)[0]
+    if _AMBIGUOUS_ENCODING_RE.search(path_part):
+        return None
+    try:
+        split = urlsplit(value)
+    except ValueError:
+        return None
+    scheme = split.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+    hostname = split.hostname
+    if not hostname:
+        return None
+    try:
+        port = split.port
+    except ValueError:
+        return None
+    return _ParsedUrl(
+        scheme=scheme,
+        username=split.username or "",
+        password=split.password or "",
+        hostname=hostname.lower(),
+        port=port,
+        path=split.path or "/",
+        query=split.query,
+        fragment=split.fragment,
+    )
+
+
+def asset_allows_host(asset: ScopeAsset, hostname: str) -> bool:
+    """True if ``asset`` authorises requests to ``hostname``."""
+    try:
+        host = hostname.lower()
+        if asset.fmt == "URL":
+            split = parse_http_url(asset.normalized)
+            return split is not None and split.hostname == host
+        if asset.fmt in ("DOMAIN", "SUBDOMAIN", "HOSTNAME", "WILDCARD_DOMAIN"):
+            normalized_host = host if asset.fmt == "HOSTNAME" else normalize_fqdn(host)
+            return matches_host(normalized_host, asset.normalized)
+        return False
+    except ScopeError:
+        return False
+
+
+def asset_allows_url(asset: ScopeAsset, value: str) -> bool:
+    """True if ``asset`` authorises the full URL (origin + path-prefix for URL assets)."""
+    split = parse_http_url(value)
+    if split is None or split.username or split.password:
+        return False
+    if not asset_allows_host(asset, split.hostname):
+        return False
+    if asset.fmt != "URL":
+        return True
+    allowed = parse_http_url(asset.normalized)
+    if allowed is None:
+        return False
+    path = allowed.path.rstrip("/")
+    return _origin(split) == _origin(allowed) and (
+        not path or split.path == path or split.path.startswith(f"{path}/")
+    )
+
+
+# --- scope.json loader -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Scope:
+    """A loaded ``scope.json``: authorised assets + deny-wins exclusions."""
+
+    assets: list[ScopeAsset]
+    exclusions: list[str]
+
+    def allows_host(self, host: str) -> bool:
+        return any(asset_allows_host(a, host) for a in self.assets)
+
+    def allows_url(self, url: str) -> bool:
+        return any(asset_allows_url(a, url) for a in self.assets)
+
+
+def load_scope(path: str | Path) -> Scope:
+    """Load and validate ``scope.json`` ({"assets": [...], "exclusions": [...]})."""
+    raw = Path(path).read_text(encoding="utf-8")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ScopeError("scope.json must be a JSON object")
+    assets_raw = data.get("assets", [])
+    exclusions_raw = data.get("exclusions", [])
+    if not isinstance(assets_raw, list) or not isinstance(exclusions_raw, list):
+        raise ScopeError("scope.json 'assets' and 'exclusions' must be arrays")
+    assets = [detect_scope_asset(str(a)) for a in assets_raw]
+    exclusions = [str(e) for e in exclusions_raw]
+    return Scope(assets=assets, exclusions=exclusions)
+
+
+ASSET_FORMATS: tuple[str, ...] = get_args(AssetFormat)
