@@ -5,6 +5,15 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.4 (2026-11-26, P1 livré)** — Verticale IDOR de bout en bout : ledgers JSONL + vues
+  filtrées (script), disclosure progressive via `_manifest.json`, validator indépendant
+  (`build_validator_context`, sans raisonnement du hunter), outils `recon_probe`/`idor_probe`
+  + auth par labels. Démo réelle sur Juice Shop (`/rest/basket/{id}`, CWE-639) trouvée puis
+  re-validée, evidence capturée (règle « pas d'evidence = pas de finding » en code).
+  Durcissement post-revue : `idor_probe` ajoute une lecture **anonyme** de contrôle (authz)
+  — une ressource publique par-id n'est plus un faux positif ; le contexte validator reçoit
+  le catalogue d'outils (prêt pour un vrai modèle en P2). Suivi P2 : `idor_probe` ignore le
+  `guard` passé par ReAct (inoffensif : un seul chemin d'egress, via le guard du HttpClient).
 - **v1.3 (2026-11-26, P0 complété)** — Correctif n°2 réellement appliqué : tous les blocs
   de raisonnement retirés, bloc non fermé ou marqueur entre guillemets ⇒ réparation
   sans exécution, action extraite obligatoirement verbatim, historique = action
@@ -642,3 +651,46 @@ Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité c
 
 Aucun code web (UI/serveur/DB) n'est repris. Rien n'est écrit dans `../bughunter-web`.
 ```
+
+---
+
+## P1 — Verticale IDOR (contrats figés)
+
+### Mémoire (`memory/ledger.py`, `memory/views.py`)
+Dataclasses conformes au §7 : `Endpoint`, `Hypothesis`, `Evidence(request_ref,
+response_ref, diff, captured)`, `ValidatorVerdict(verdict, independent, model_id,
+evidence_ref)`, `Finding(…, evidence: Evidence, validator: ValidatorVerdict | None,
+status)`. Façade `Memory(target_dir)` : `add_endpoint/endpoints`,
+`add_hypothesis/hypotheses` (JSONL append-only, dernier état par id),
+`add_finding/findings`, `new_id(prefix)`. **Règle dure en code** :
+`add_finding` lève `NoEvidence` si `finding.evidence.captured` est faux
+(pas d'evidence capturée = pas de finding). `views.untested_endpoints(memory, family,
+auth=None)` = filtre **déterministe** (script, jamais le LLM).
+
+### Disclosure progressive + Validator (`orchestrator/context.py`)
+`SkillInfo`, `load_manifest(skills_root)` (lit `_manifest.json`),
+`render_manifest(infos)` = **name+description+triggers seulement**, toujours chargé ;
+le corps d'une SKILL.md n'est injecté qu'au déclenchement. `build_context` inclut le
+manifest. `build_validator_context(claim, repro_steps, validate_skill_md, template,
+reasoning)` = contexte FRAIS ne contenant **que** la claim + les repro_steps + la skill
+validate ; **jamais** le raisonnement/les hypothèses du hunter.
+
+### Outils (`tools/`)
+`Identity(label, headers)` + `SessionStore` (dans `tools/base.py`, pas de token dans les
+args : on passe des LABELS). `tools/auth.py` : `register_juiceshop`, `login_juiceshop`
+(POST, mutating). `tools/recon/enumerate.py` → outil `recon_probe` (énumère des chemins
+candidats déterministes, `facts.endpoints`). `tools/vuln/idor_probe.py` → outil
+`idor_probe` (args : `url_template`, `id_self`, `id_other`, `identity_self`,
+`identity_other` ; GET self→self, self→other (tentative IDOR), other→other (contrôle) ;
+`facts.cross_user_access`, statuts, evidence brute sur disque + diff). Catégorie
+`AUTHENTICATED_TESTING`. Jamais de token en clair dans summary/facts.
+
+### Agents & orchestrateur
+`run_recon` → remplit `endpoints.jsonl` depuis les `facts` de `recon_probe`.
+`run_hunt` → pour chaque endpoint auth non testé IDOR (vue filtrée), sous-tâche hunter ;
+si `cross_user_access` et evidence capturée → `Hypothesis(confirmed)` + `Finding`.
+`run_validate` → pour chaque finding `draft`, sous-tâche validator à contexte
+indépendant qui re-teste ; écrit `validator` + `status=validated|retracted`.
+Démo P1 : IDOR réel sur Juice Shop (`/rest/basket/{id}`), evidence = diff HTTP
+cross-user, re-validé. Pilote LLM scriptable (pas d'endpoint Qwen dans le sandbox) ;
+l'exploit, l'evidence et la validation sont réels.
