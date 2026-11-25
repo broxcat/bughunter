@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 from bughunter.security import is_safe_read_url
 
-__all__ = ["is_safe_read_url", "redact_observation_text", "safe_observation_url"]
+__all__ = ["is_safe_read_url", "redact_args", "redact_observation_text", "safe_observation_url"]
 
 _JWT_IN_PATH = re.compile(r"eyJ[A-Za-z0-9_-]+\.")
 _UUID = re.compile(r"^[0-9a-f-]{36}$", re.IGNORECASE)
@@ -23,27 +23,73 @@ _SECRET_PREV_SEGMENT = re.compile(
 )
 _VALID_QUERY_KEY = re.compile(r"^[a-z_][a-z0-9_.\[\]-]{0,63}$", re.IGNORECASE)
 
-_SENSITIVE_KEY = re.compile(
-    r"^(?:authorization|proxy-authorization|cookies?|set-cookie|password|secret|token"
-    r"|(?:x[-_])?(?:csrf|xsrf)(?:[-_]?token)?|x[-_]api[-_]key|api[_ -]?key|access_token"
-    r"|refresh_token|session[_ -]?(?:id|token)|sid|AUTH_SECRET|DATABASE_URL|REDIS_URL"
-    r"|CREDENTIALS_ENCRYPTION_KEY)$|cipher$",
-    re.IGNORECASE,
+# A key carries a credential if one of its COMPONENTS (split on -_. and camelCase) is
+# in this set, or two adjacent components join into one (api_key, private_key).
+# So X-Auth-Token, client_secret, apiKey, PHPSESSID, connect.sid all match, while
+# author, passenger or sort_key do not.
+_SENSITIVE_PARTS = frozenset(
+    {
+        "auth", "authorization", "bearer", "token", "tokens", "secret", "secrets",
+        "password", "passwd", "passphrase", "pwd", "pass", "cookie", "cookies",
+        "session", "sessionid", "sessid", "phpsessid", "jsessionid", "sid", "jwt", "otp",
+        "totp", "csrf", "xsrf", "credential", "credentials", "signature", "cipher",
+        "apikey", "privatekey", "accesskey", "secretkey", "clientsecret",
+        "databaseurl", "redisurl",
+    }
 )
+_CREDENTIAL_SUFFIXES = ("token", "secret", "password", "passwd", "passcode")
+_CAMEL = re.compile(r"([a-z0-9])([A-Z])")
+_KEY_SPLIT = re.compile(r"[^A-Za-z0-9]+")
+
+
+def _is_sensitive_key(key: str) -> bool:
+    parts = [p for p in _KEY_SPLIT.split(_CAMEL.sub(r"\1_\2", key).lower()) if p]
+    if any(part in _SENSITIVE_PARTS for part in parts):
+        return True
+    if any(part.endswith(_CREDENTIAL_SUFFIXES) for part in parts):
+        return True
+    return any(a + b in _SENSITIVE_PARTS for a, b in zip(parts, parts[1:], strict=False))
+
 
 _FLAG_CRED = re.compile(
-    r"(--(?:password|passwd|token|api-key|secret|cookie|authorization))"
-    r"(?:=|\s+)(?:\"[^\"]*\"|'[^']*'|[^\s]+)",
+    r"(--(?:password|passwd|pass|token|api-key|apikey|secret|cookie|authorization|user)"
+    r"|(?<!\S)-u)(?:=|\s++)(?!\[REDACTED[ \]])(?:\"[^\"]*\"|'[^']*'|\S+)",
     re.IGNORECASE,
 )
-_BEARER = re.compile(r"\bBearer\s+[A-Za-z0-9_.~+/-]+=*", re.IGNORECASE)
+_QUOTED = r"(?:\"(?:[^\"\\]|\\.)*+\"|'(?:[^'\\]|\\.)*+')"
+# Header-style credentials whose value runs to the end of the line (or the closing
+# quote): Authorization carries scheme + token; Cookie / Set-Cookie carry SEVERAL
+# name=value pairs, so redacting only the first one would leak the rest.
+# A quoted value ends the match only if it is the WHOLE value: followed by , } ] when
+# the key is itself quoted (JSON/dict), by end of line otherwise.
+_AUTH_HEADER = re.compile(
+    r"\b((?:proxy-)?authorization|set-cookie|cookies?)(?P<kq>[\"'])?(\s*+(?>=>|[:=])\s*+)"
+    rf"(?!\[REDACTED[ \]])(?:{_QUOTED}(?(kq)(?=[ \t]*(?:[,}}\]\r\n]|$))|(?=[ \t]*(?:[\r\n]|$)))"
+    r"|[^\r\n]+)",
+    re.IGNORECASE,
+)
+# Possessive \s++ everywhere a scheme is followed by its token: no backtracking.
+_BEARER = re.compile(r"\bBearer\s++(?!\[REDACTED[ \]])[A-Za-z0-9_.~+/-]+=*", re.IGNORECASE)
+# One linear match per line; the auth-parameter check runs in a callback (a lookahead
+# rescanning the line at every "Digest" was quadratic on hostile titles).
+_DIGEST = re.compile(r"\bDigest\s++(?!\[REDACTED[ \]])[^\r\n]+", re.IGNORECASE)
+_DIGEST_PARAMS = re.compile(r"\b(?:username|realm|nonce|response)\s*+=", re.IGNORECASE)
+_TOKEN_SCHEME = re.compile(r"\b(Basic|Negotiate|NTLM)\s++([A-Za-z0-9+/]{4,}={0,2})")
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
-_KV_CRED = re.compile(
-    r"\b(?:authorization|proxy-authorization|cookies?|set-cookie|password|secret|token"
-    r"|(?:x[-_])?(?:csrf|xsrf)(?:[-_]?token)?|x[-_]api[-_]key|api[_ -]?key|access_token"
-    r"|refresh_token|session[_ -]?(?:id|token)|sid)[\"']?\s*[:=]\s*[^\r\n]+",
-    re.IGNORECASE,
+_AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
+# key<sep>value where key is checked with _is_sensitive_key; only the VALUE is
+# replaced (no more eating the rest of the line).
+# key<sep> finder. Every key is visited (a harmless key consumes nothing), and only
+# for a SENSITIVE key does _value_end decide how far the value goes.
+# Separators: key: / key= / key => (PHP, Ruby, Perl); 'key'] = (PHP array index);
+# 'key', (PHP define('DB_PASSWORD', '...')). Atomic (?>…) so a second pass cannot
+# backtrack "=>" into "=" and eat the ">".
+_KV_KEY = re.compile(
+    r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,64})"
+    r"((?:[\"']\]?)?\s*+(?>=>|[:=])\s*+|[\"']\s*+,\s*+)"
 )
+_NEXT_KEY = re.compile(r"\s*[\"']?[A-Za-z0-9_.-]{1,64}[\"']?\s*[:=]")
+_MIRROR = {'"': '"', "'": "'", "{": "}", "[": "]", "(": ")"}
 _URL = re.compile(r"https?://[^\s<>\"`]+", re.IGNORECASE)
 
 
@@ -85,12 +131,135 @@ def safe_observation_url(value: str) -> str:
         return "[REDACTED URL]"
 
 
+def _looks_encoded(token: str) -> bool:
+    """A Basic/NTLM credential, not a word like "Basic Settings", "iPhone" or "2024"."""
+    if len(token) < 8:
+        return False
+    return any(c.isdigit() or c in "+/=" for c in token) or (
+        any(c.islower() for c in token) and any(c.isupper() for c in token[1:])
+    )
+
+
+def _redact_token_scheme(m: re.Match[str]) -> str:
+    if _looks_encoded(m.group(2)):
+        return f"[REDACTED_{m.group(1).upper()}]"
+    return m.group(0)
+
+
+def _context_closer(text: str, key_start: int, key_quoted: bool) -> str | None:
+    """The character that closes the structure the key sits in, if any.
+
+    ``"password=x"`` -> ``"``; ``{"password": x}`` / ``{password: x}`` -> ``}``;
+    ``[token=x]`` -> ``]``; a bare ``password=x`` on a line -> None.
+    """
+    j = key_start - 1
+    if key_quoted and j >= 0 and text[j] in "\"'":
+        j -= 1
+    while j >= 0 and text[j] in " \t":
+        j -= 1
+    return _MIRROR.get(text[j]) if j >= 0 else None
+
+
+_QUOTE_TERMINATORS = " \t\r\n,;&)}]"
+
+
+def _value_end(text: str, start: int, closer: str | None) -> int:
+    """Where a credential value starting at ``start`` ends. Single iterative pass.
+
+    Quoted: backslash escapes and doubled quotes (YAML/SQL ``'it''s'``) stay inside.
+    The closing quote ends the value only if a real terminator follows it (space,
+    ``,`` ``;`` ``&`` ``)`` ``}`` ``]``, ``closer`` or end of text); a quoted part glued
+    to more text (``"abc"tail``) continues as unquoted, so the tail is redacted too.
+    Unquoted: values may contain spaces and punctuation (YAML, .properties, generated
+    passwords), so run to end of line, or to ``closer`` (the character closing the
+    structure the KEY opened, never just any quote/brace); stop at ``&`` ``;`` ``,``
+    only when another ``key=``/``key:`` follows (query string, cookie list).
+    """
+    n = len(text)
+    i = start
+    quote = text[i] if i < n and text[i] in "\"'" else None
+    if quote is not None:
+        i += 1
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch in "\r\n":
+                return i
+            if ch == quote:
+                if i + 1 < n and text[i + 1] == quote:  # doubled-quote escape
+                    i += 2
+                    continue
+                if i + 1 >= n or text[i + 1] in _QUOTE_TERMINATORS or text[i + 1] == closer:
+                    return i + 1
+                quote = None  # glued tail: keep going as unquoted
+            i += 1
+            continue
+        if ch in "\r\n":
+            return i
+        # A closer ends the value only if a terminator follows it: "Ab)9x" in
+        # User(password=Ab)9x, name=…) is one value (Lombok/Kotlin toString).
+        if ch == closer and (
+            i + 1 >= n or text[i + 1] in _QUOTE_TERMINATORS or text[i + 1] in "\"'"
+        ):
+            return i
+        if ch in "&;," and _NEXT_KEY.match(text, i + 1):
+            return i
+        i += 1
+    return n
+
+
+def _redact_digest(m: re.Match[str]) -> str:
+    return "[REDACTED DIGEST]" if _DIGEST_PARAMS.search(m.group(0)) else m.group(0)
+
+
+def _redact_auth_header(m: re.Match[str]) -> str:
+    return f"{m.group(1)}{m.group('kq') or ''}{m.group(3)}[REDACTED CREDENTIAL]"
+
+
+def _redact_kvs(text: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in _KV_KEY.finditer(text):
+        if m.start() < pos or not _is_sensitive_key(m.group(1)):
+            continue
+        value_start = m.end()
+        # Skip values a rule ALREADY redacted ("[REDACTED]" / "[REDACTED …]"), but not
+        # the "[REDACTED_JWT]"/"[REDACTED_AWS_KEY]" pre-pass markers: those only cover the
+        # start of the value (AKIA…:secret, <jwt>:secret) and the rest must still go.
+        if text.startswith("[REDACTED", value_start) and not text.startswith(
+            "[REDACTED_", value_start
+        ):
+            continue
+        key_quoted = m.group(2)[:1] in ("\"", "'")
+        closer = _context_closer(text, m.start(1), key_quoted)
+        value_end = _value_end(text, value_start, closer)
+        if value_end == value_start:
+            continue
+        quote = text[value_start] if text[value_start] in "\"'" else ""
+        out.append(text[pos:value_start])
+        out.append(f"{quote}[REDACTED]{quote}")
+        pos = value_end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _plain(text: str) -> str:
-    text = _FLAG_CRED.sub(r"\1 [REDACTED CREDENTIAL]", text)
-    text = _BEARER.sub("[REDACTED BEARER]", text)
-    text = _JWT.sub("[REDACTED JWT]", text)
-    text = _KV_CRED.sub("[REDACTED CREDENTIAL]", text)
+    # Space-free markers: they run before _URL, and a space would end the URL match and
+    # let every later query value / fragment escape URL scrubbing.
+    text = _JWT.sub("[REDACTED_JWT]", text)
+    text = _AWS_KEY.sub("[REDACTED_AWS_KEY]", text)
     text = _URL.sub(lambda m: safe_observation_url(m.group(0)), text)
+    text = _FLAG_CRED.sub(r"\1 [REDACTED CREDENTIAL]", text)
+    text = _DIGEST.sub(_redact_digest, text)
+    text = _AUTH_HEADER.sub(_redact_auth_header, text)
+    # Partial-value markers are space-free ("[REDACTED_…]") like the JWT/AWS ones, so
+    # _redact_kvs still redacts whatever follows them (Bearer abc:secret).
+    text = _BEARER.sub("[REDACTED_BEARER]", text)
+    text = _TOKEN_SCHEME.sub(_redact_token_scheme, text)
+    text = _redact_kvs(text)
     return text
 
 
@@ -100,11 +269,14 @@ def _scrub(data: Any, depth: int = 0) -> Any:
     if isinstance(data, str):
         return _plain(data)
     if isinstance(data, list):
+        # A header given as a [name, value] pair: judge the value by its name.
+        if len(data) == 2 and isinstance(data[0], str) and _is_sensitive_key(data[0]):
+            return [data[0], "[REDACTED CREDENTIAL]"]
         return [_scrub(item, depth + 1) for item in data]
     if isinstance(data, dict):
         result: dict[Any, Any] = {}
         for key, val in data.items():
-            if _SENSITIVE_KEY.search(str(key)):
+            if _is_sensitive_key(str(key)):
                 result[key] = "[REDACTED CREDENTIAL]"
             else:
                 result[key] = _scrub(val, depth + 1)
@@ -112,12 +284,26 @@ def _scrub(data: Any, depth: int = 0) -> Any:
     return data
 
 
+def redact_args(args: dict[str, Any]) -> dict[str, Any]:
+    """Scrub a tool-call's args before they are written to a trajectory.
+
+    Sensitive keys (password, token, cookie, authorization…) are masked at any depth,
+    and secrets inside string values (bearer, JWT, ``password=…`` bodies, credentials
+    or query values in URLs) are redacted. Returns a NEW dict: the caller still
+    executes with the original args, and only the logged copy is scrubbed.
+    """
+    scrubbed = _scrub(args)
+    if not isinstance(scrubbed, dict):  # pragma: no cover - _scrub preserves dicts
+        raise TypeError("redact_args expects a dict")
+    return scrubbed
+
+
 def redact_observation_text(value: str) -> str:
     """Scrub credentials from free text or JSON before it enters a summary/trajectory."""
     try:
         data = json.loads(value)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):  # e.g. "[" * 100000 from a target
         return _plain(value)
     if isinstance(data, (dict, list)):
-        return json.dumps(_scrub(data))
+        return json.dumps(_scrub(data), ensure_ascii=False)
     return _plain(value)
