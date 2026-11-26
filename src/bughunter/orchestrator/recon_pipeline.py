@@ -1,0 +1,219 @@
+"""Deterministic, NON-LLM recon pipeline (inspired by Agentic-Bug-Hunter's recon).
+
+subdomain enum (subfinder) -> live hosts (httpx) -> URL/endpoint crawl (katana, gau) ->
+optional light signal sweep (nuclei). Every discovered host/URL is re-checked against the
+scope guard before it is probed or recorded, and the structured result is written to
+``endpoints.jsonl``. It burns NO model tokens.
+
+Graceful gating: any absent tool is a skipped step with a logged note; the pipeline still
+records the scope seeds, so ``recon`` always produces an ``endpoints.jsonl``.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from bughunter.memory import Endpoint, Memory
+from bughunter.security import Scope, ScopeGuard
+from bughunter.tools.base import RunCtx
+from bughunter.tools.recon.external import (
+    CommandRunner,
+    ReconIdentity,
+    ReconStep,
+    SubprocessRunner,
+    run_gau,
+    run_httpx,
+    run_katana,
+    run_nuclei,
+    run_subfinder,
+)
+
+# Bound the crawl fan-out so a large live surface cannot explode the step count.
+_MAX_CRAWL_TARGETS = 25
+# A path segment that is all digits or a UUID is treated as an object id (IDOR candidate).
+_ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,})$")
+
+
+@dataclass
+class ReconReport:
+    """What the deterministic recon produced, for the CLI summary + status line."""
+
+    steps: list[ReconStep]
+    endpoints: list[Endpoint]
+    hosts: list[str]
+    scope_assets: int = 0
+
+    def tool_lines(self) -> list[str]:
+        lines = []
+        for step in self.steps:
+            if step.ran:
+                lines.append(f"  [ran ] {step.tool}: {step.note}")
+            else:
+                lines.append(f"  [skip] {step.tool}: {step.note}")
+        return lines
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(items))
+
+
+def _templated(path: str) -> tuple[str, bool]:
+    """Return (path-with-{id}, has_id): replace numeric/UUID segments with ``{id}``."""
+    has_id = False
+    segs = []
+    for seg in path.split("/"):
+        if seg and _ID_SEGMENT.match(seg):
+            has_id = True
+            segs.append("{id}")
+        else:
+            segs.append(seg)
+    return "/".join(segs), has_id
+
+
+def _endpoint_record(
+    url: str, *, status: int | None = None, auth: bool = False
+) -> dict[str, object]:
+    split = urlsplit(url)
+    path = split.path or "/"
+    templated, has_id = _templated(path)
+    return {
+        "method": "GET",
+        "url": url,
+        "path": path,
+        "templated_path": templated,
+        "host": split.hostname or "",
+        "auth": auth,
+        "status": status,
+        "has_id": has_id,
+    }
+
+
+def _seed_targets(scope: Scope) -> tuple[list[str], list[str], list[str]]:
+    """Classify scope assets into (enum_domains, direct_hosts, url_seeds)."""
+    enum_domains: list[str] = []
+    direct_hosts: list[str] = []
+    url_seeds: list[str] = []
+    for asset in scope.assets:
+        if asset.fmt == "WILDCARD_DOMAIN":
+            # *.example.com -> enumerate the apex; its hostname is None by design.
+            apex = asset.normalized[2:] if asset.normalized.startswith("*.") else asset.normalized
+            if apex:
+                enum_domains.append(apex)
+                direct_hosts.append(apex)
+            continue
+        host = asset.hostname or ""
+        if not host:
+            continue
+        if asset.fmt == "DOMAIN":
+            enum_domains.append(host)
+            direct_hosts.append(host)
+        elif asset.fmt in ("SUBDOMAIN", "HOSTNAME", "IP", "CIDR"):
+            direct_hosts.append(host)
+        elif asset.fmt == "URL":
+            direct_hosts.append(host)
+            url_seeds.append(asset.normalized)
+    return _dedupe(enum_domains), _dedupe(direct_hosts), _dedupe(url_seeds)
+
+
+def run_recon_pipeline(
+    *,
+    scope: Scope,
+    guard: ScopeGuard,
+    ctx: RunCtx,
+    memory: Memory,
+    runner: CommandRunner | None = None,
+    identity: ReconIdentity | None = None,
+    light_nuclei: bool = False,
+    crawl: bool = True,
+) -> ReconReport:
+    runner = runner or SubprocessRunner()
+    identity = identity or ReconIdentity.from_guard(guard)
+    steps: list[ReconStep] = []
+
+    enum_domains, direct_hosts, url_seeds = _seed_targets(scope)
+
+    # 1. subdomain enumeration; every discovered host is re-filtered by the guard inside
+    #    run_subfinder, so an out-of-scope subdomain is dropped before it is probed.
+    discovered: set[str] = set(direct_hosts)
+    for domain in enum_domains:
+        step = run_subfinder(runner, guard, ctx, domain)
+        steps.append(step)
+        discovered.update(step.hosts)
+    candidate_hosts = sorted(h for h in discovered if guard.check_host(h).allow)
+
+    # Always seed endpoints from the in-scope hosts so recon yields output even with no
+    # external tools installed.
+    records: dict[tuple[str, str], dict[str, object]] = {}
+
+    def _record(rec: dict[str, object]) -> None:
+        key = (str(rec["method"]), str(rec["url"]))
+        if key in records:
+            # Prefer a concrete status / auth signal over a bare seed.
+            if rec.get("status") is not None:
+                records[key] = rec
+        else:
+            records[key] = rec
+
+    for host in candidate_hosts:
+        _record(_endpoint_record(f"https://{host}/"))
+
+    # 2. live-host probing.
+    httpx_step = run_httpx(runner, guard, ctx, candidate_hosts, identity)
+    steps.append(httpx_step)
+    for ep in httpx_step.endpoints:
+        _record(
+            _endpoint_record(
+                str(ep["url"]), status=ep.get("status"), auth=bool(ep.get("auth"))  # type: ignore[arg-type]
+            )
+        )
+    live_urls = httpx_step.urls or [f"https://{h}/" for h in candidate_hosts]
+
+    # 3. URL/endpoint discovery (katana per live URL, gau per apex domain).
+    if crawl:
+        for url in _dedupe([*url_seeds, *live_urls])[:_MAX_CRAWL_TARGETS]:
+            katana_step = run_katana(runner, guard, ctx, url, identity)
+            steps.append(katana_step)
+            for found in katana_step.urls:
+                _record(_endpoint_record(found))
+        for domain in enum_domains:
+            gau_step = run_gau(runner, guard, ctx, domain)
+            steps.append(gau_step)
+            for found in gau_step.urls:
+                _record(_endpoint_record(found))
+
+    # 4. optional light signal sweep — recon signals, NEVER findings (PLAN §9).
+    if light_nuclei:
+        sweep_urls = _dedupe([str(r["url"]) for r in records.values()]) or live_urls
+        nuclei_step = run_nuclei(runner, guard, ctx, sweep_urls, identity)
+        steps.append(nuclei_step)
+        for signal in nuclei_step.endpoints:
+            matched = str(signal.get("matched_at", ""))
+            if not matched:
+                continue
+            note = f"nuclei:{signal.get('template', '')}({signal.get('severity', '')})"
+            rec = _endpoint_record(matched)
+            key = (str(rec["method"]), str(rec["url"]))
+            existing = records.get(key, rec)
+            prior = str(existing.get("notes", ""))
+            existing["notes"] = f"{prior}; {note}".strip("; ")
+            records[key] = existing
+
+    # 5. persist deterministically (stable order by url).
+    persisted: list[Endpoint] = []
+    for _, rec in sorted(records.items(), key=lambda kv: kv[0][1]):
+        params = [{"name": "id", "in": "path"}] if rec.get("has_id") else []
+        status_val = rec.get("status")
+        endpoint = Endpoint(
+            id=memory.new_id("ep"), ts="", method=str(rec["method"]),
+            url=str(rec["url"]), host=str(rec["host"]), path=str(rec["path"]),
+            params=params, auth=bool(rec.get("auth", False)), source="recon",
+            status=int(status_val) if isinstance(status_val, int) else None,
+            tested_for=[], notes=str(rec.get("notes", "")),
+        )
+        persisted.append(memory.add_endpoint(endpoint))
+
+    return ReconReport(
+        steps=steps, endpoints=persisted, hosts=candidate_hosts, scope_assets=len(scope.assets)
+    )
