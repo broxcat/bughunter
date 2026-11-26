@@ -27,6 +27,8 @@ from bughunter.llm import (
     ToolCall,
     ToolSpec,
     canonical_action_json,
+    native_tool_schema,
+    parse_native_tool_calls,
     parse_with_repair,
     strip_reasoning,
 )
@@ -63,13 +65,18 @@ def _observation(text: str, ctx: RunCtx) -> str:
     return final
 
 
-def _request(card: ModelCard, messages: list[ChatMessage]) -> CompletionRequest:
+def _request(
+    card: ModelCard,
+    messages: list[ChatMessage],
+    tools: list[dict[str, object]] | None = None,
+) -> CompletionRequest:
     return CompletionRequest(
         messages=messages,
         max_tokens=card.max_output_tokens,
         stop=list(card.stop),
         temperature=card.temperature,
         top_p=card.top_p,
+        tools=tools,
     )
 
 
@@ -118,6 +125,29 @@ class _Regenerator:
         self.completion_tokens += retry.completion_tokens
         self.last_text = retry.text
         return retry.text
+
+
+def _parse_completion(
+    result: object,
+    regenerate: _Regenerator,
+    template: ChatTemplate,
+    *,
+    native: bool,
+) -> ToolCall:
+    """Resolve ONE tool call, for both ``tool_calling`` modes.
+
+    Native: if the server returned structured ``tool_calls``, use the first. Otherwise
+    (prompted card, or a native server that answered with content) fall back to the
+    prompted JSON-envelope parser with its reasoning-stripping + repair loop. Both modes
+    therefore parse — switching modes is a model-card lever, not a code change.
+    """
+    if native:
+        tool_calls = getattr(result, "tool_calls", None)
+        if tool_calls:
+            calls = parse_native_tool_calls(tool_calls)
+            if calls:
+                return calls[0]
+    return parse_with_repair(getattr(result, "text", ""), regenerate, template)
 
 
 def _assemble(
@@ -187,6 +217,8 @@ def run_react(
 ) -> list[StepResult]:
     results: list[StepResult] = []
     history: list[tuple[str, str]] = []
+    native = card.tool_calling == "native"
+    native_tools = native_tool_schema(tool_specs) if native else None
 
     for step in range(1, task.max_steps + 1):
         messages = _assemble(
@@ -203,10 +235,10 @@ def run_react(
             base_messages=base_messages,
         )
         started = time.monotonic()
-        result = provider.complete(_request(card, messages))
+        result = provider.complete(_request(card, messages, native_tools))
         regenerate = _Regenerator(provider, card, template, budget, messages, result.text)
         try:
-            call = parse_with_repair(result.text, regenerate, template)
+            call = _parse_completion(result, regenerate, template, native=native)
         except (RepairExhausted, BudgetExceeded) as exc:
             failure = "budget_exceeded" if isinstance(exc, BudgetExceeded) else "parse_failed"
             # The step's cost includes every repair turn, not just the first completion.

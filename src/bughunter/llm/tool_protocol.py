@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .templates.base import ChatTemplate
+from .templates.base import ChatTemplate, ToolSpec
 
 MAX_REPAIR_ATTEMPTS = 2
 
@@ -197,6 +197,35 @@ def parse_with_repair(
         outcome = parse_tool_call(new_text, template)
     assert outcome.call is not None
     return outcome.call
+
+
+def native_tool_schema(specs: list[ToolSpec]) -> list[dict[str, Any]]:
+    """Render the tool catalog as OpenAI ``tools`` function schemas (native path).
+
+    The SAME ``ToolSpec`` list drives both the prompted catalog and the native schema,
+    so switching ``tool_calling`` is a model-card lever and never a code/skill change.
+    """
+    schemas: list[dict[str, Any]] = []
+    for spec in specs:
+        properties = {
+            name: {"type": "string", "description": str(desc)}
+            for name, desc in spec.parameters.items()
+        }
+        schemas.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": spec.name,
+                    "description": spec.description,
+                    "parameters": {
+                        "type": "object",
+                        "properties": properties,
+                        "required": list(properties),
+                    },
+                },
+            }
+        )
+    return schemas
 
 
 def parse_native_tool_calls(tool_calls: list[dict[str, Any]]) -> list[ToolCall]:
