@@ -8,6 +8,14 @@
     "path": "recon/SKILL.md"
   },
   {
+    "name": "surface",
+    "description": "Rank the script-generated attack-surface view and prioritise endpoints for hunting. Reorders only; never invents endpoints.",
+    "triggers": ["prioritise", "rank surface", "attack surface", "which endpoint first", "triage"],
+    "wstg": ["WSTG-INFO-09"],
+    "budget_tokens": 2000,
+    "path": "surface/SKILL.md"
+  },
+  {
     "name": "idor",
     "description": "Test an authenticated object-id endpoint for cross-user access (IDOR). Confirm only with captured cross-user evidence.",
     "triggers": ["authz", "object id", "idor", "/{id}", "/orders/{id}", "/basket/{id}", "broken access control"],

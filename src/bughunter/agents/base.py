@@ -30,6 +30,7 @@ class RuntimeAgent:
 
 
 RECON = RuntimeAgent("recon", "recon")
+SURFACE = RuntimeAgent("surface", "surface")
 HUNTER = RuntimeAgent("hunter", "idor")
 VALIDATOR = RuntimeAgent("validator", "validate")
 REPORTER = RuntimeAgent("reporter", "report")

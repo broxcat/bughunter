@@ -6,12 +6,13 @@ not the LLM — persists the structured results and generates the filtered views
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from bughunter.agents.base import HUNTER, RECON, VALIDATOR
+from bughunter.agents.base import HUNTER, RECON, SURFACE, VALIDATOR
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.llm import Budget, ChatTemplate, ModelCard, Provider, ToolSpec
 from bughunter.memory import (
@@ -22,6 +23,7 @@ from bughunter.memory import (
     Memory,
     ValidatorVerdict,
     draft_findings,
+    surface_candidates,
     untested_endpoints,
 )
 from bughunter.security import ScopeGuard
@@ -52,7 +54,7 @@ def _subtask(
     *, base_messages: list[Any] | None = None,
 ) -> list[StepResult]:
     task = (
-        {"recon": RECON, "hunter": HUNTER, "validator": VALIDATOR}[agent]
+        {"recon": RECON, "surface": SURFACE, "hunter": HUNTER, "validator": VALIDATOR}[agent]
     ).make_task(goal, state)
     return run_react(
         task,
@@ -102,6 +104,51 @@ def run_recon(deps: RuntimeDeps, base: str) -> list[Endpoint]:
             )
             recorded.append(deps.memory.add_endpoint(ep))
     return recorded
+
+
+def _final_args(steps: list[StepResult]) -> dict[str, Any]:
+    for step in steps:
+        if step.done and step.action.tool == "final":
+            return dict(step.action.args)
+    return {}
+
+
+def run_surface(deps: RuntimeDeps, *, limit: int = 50) -> list[dict[str, Any]]:
+    """Surface agent: rank the SCRIPT-generated attack-surface view for hunting.
+
+    The view (candidate endpoints) is produced deterministically by ``surface_candidates``;
+    the PRIORITY ORDER is the model's decision. Returns the ranking as
+    ``[{endpoint_id, reason}]`` and persists it to ``surface.json`` in the target dir.
+    """
+    view = surface_candidates(deps.memory, limit=limit)
+    if not view:
+        return []
+    ids = {str(c["id"]) for c in view}
+    steps = _subtask(
+        deps, "surface", "surface",
+        "Rank these endpoints by IDOR/broken-access-control attack-surface priority. "
+        "Emit final with args {\"ranking\": [{\"endpoint_id\": \"<id>\", \"reason\": "
+        "\"<one line>\"}, ...]}, highest priority first; include only ids from the view.",
+        {"endpoints": view},
+    )
+    raw = _final_args(steps).get("ranking", [])
+    ranking: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        eid = str(item.get("endpoint_id", ""))
+        if eid in ids and eid not in seen:  # never trust an id the view did not offer
+            ranking.append({"endpoint_id": eid, "reason": str(item.get("reason", ""))})
+            seen.add(eid)
+    # Any un-ranked candidate is appended in the script's stable order (no endpoint lost).
+    for cand in view:
+        eid = str(cand["id"])
+        if eid not in seen:
+            ranking.append({"endpoint_id": eid, "reason": "(unranked; script order)"})
+    out_path = deps.memory.endpoints_path.parent / "surface.json"
+    out_path.write_text(json.dumps(ranking, indent=2, ensure_ascii=False), encoding="utf-8")
+    return ranking
 
 
 def run_hunt(
