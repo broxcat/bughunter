@@ -38,7 +38,11 @@ Two shapes matter:
 
 # Méthode pas-à-pas
 1. Call `cmdi_probe` with:
-   `{"url":"…", "param":"<name>", "method":"GET|POST", "identity":"<label or omit>"}`.
+   `{"url":"…", "param":"<name>", "method":"GET|POST", "identity":"<label or omit>",
+     "extra_params":{"<co-required field>":"<value>"}}`.
+   Set `extra_params` to any co-required form fields the endpoint needs for its handler to
+   run (e.g. a form's `{"Submit":"Submit"}`); they are sent alongside the injected param on
+   every request, baseline included. Omit when there are none.
    The tool sends a benign BASELINE value, then injects, through each separator in turn
    (`;` `|` `&` `&&` newline `$()` backticks), a payload that asks the shell to COMPUTE a
    random arithmetic product (`echo $((A*B))`). It writes the raw request/response bytes of

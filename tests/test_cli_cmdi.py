@@ -74,7 +74,10 @@ class _Brain:
         else:
             action = {
                 "tool": "cmdi_probe",
-                "args": {k: state.get(k) for k in ("url", "param", "method", "identity")},
+                "args": {
+                    k: state.get(k)
+                    for k in ("url", "param", "method", "identity", "extra_params")
+                },
             }
         return CompletionResult(
             text=json.dumps({"thought": "t", "action": action}),
@@ -193,6 +196,70 @@ def test_cli_cmdi_fully_filtered_yields_no_finding(monkeypatch: pytest.MonkeyPat
     _write_scope_and_accounts()
     assert main(["--model", CARD, "hunt", TARGET]) == 0
     assert _findings() == []  # a WAF block is not a confirmation
+
+
+def _mock_dvwa() -> httpx.MockTransport:
+    """POST /api/exec runs the shell ONLY when the co-required field Submit=Submit is present.
+
+    Models DVWA /vulnerabilities/exec/: without $_POST['Submit'] the handler never runs, so
+    no separator can execute — exactly the case the extra_params fix exists for.
+    """
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/exec":
+            return httpx.Response(404)
+        parsed = parse_qs(request.content.decode())
+        if "Submit" not in parsed:
+            return httpx.Response(200, text="form page (press submit)")
+        value = " ".join(x for k, vals in parsed.items() if k != "Submit" for x in vals)
+        products = compute_markers(value)
+        if products:
+            return httpx.Response(200, text="ping output\n" + "\n".join(products))
+        return httpx.Response(200, text=f"ping {value}")
+
+    return httpx.MockTransport(handle)
+
+
+def _write_cmdi_point(point: dict[str, object]) -> None:
+    scope_file = config.scope_path(TARGET)
+    scope_file.parent.mkdir(parents=True, exist_ok=True)
+    scope_file.write_text(json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8")
+    accounts = {"cmdi": {"points": [point]}}
+    (config.target_dir(TARGET) / "accounts.json").write_text(
+        json.dumps(accounts), encoding="utf-8"
+    )
+
+
+def test_cli_cmdi_co_required_field_confirms_submit_gated_sink(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _wire(monkeypatch, _mock_dvwa())
+    _write_cmdi_point(
+        {
+            "endpoint": "/api/exec", "param": "ip", "method": "POST",
+            "extra_params": {"Submit": "Submit"},
+        }
+    )
+    assert main(["--model", CARD, "hunt", TARGET]) == 0
+    drafts = _findings()
+    assert len(drafts) == 1, "extra_params not merged: Submit-gated handler never ran"
+    assert drafts[0]["title"] == "Command injection on /api/exec [ip]"
+
+    assert main(["--model", CARD, "validate", TARGET]) == 0
+    folded = {r["id"]: r for r in _findings()}
+    assert [r for r in folded.values() if r["status"] == "validated"]
+
+
+def test_cli_cmdi_without_co_required_field_misses_the_sink(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Same Submit-gated server, but the config omits extra_params: the handler never runs,
+    # so there is no finding. This is what made the vuln invisible before the fix, and it
+    # pins that the fix (not luck) is what produces the finding in the test above.
+    _wire(monkeypatch, _mock_dvwa())
+    _write_cmdi_point({"endpoint": "/api/exec", "param": "ip", "method": "POST"})
+    assert main(["--model", CARD, "hunt", TARGET]) == 0
+    assert _findings() == []
 
 
 def test_cli_cmdi_two_params_same_path_both_tested(monkeypatch: pytest.MonkeyPatch) -> None:

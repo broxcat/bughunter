@@ -7,7 +7,7 @@ not the LLM — persists the structured results and generates the filtered views
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -35,11 +35,16 @@ from .react import StepResult, run_react
 
 @dataclass(frozen=True)
 class CmdiPoint:
-    """One configured command-injection point: a parameter on an endpoint + method."""
+    """One configured command-injection point: a parameter on an endpoint + method.
+
+    ``extra_params`` are co-required form fields (e.g. ``{"Submit": "Submit"}``) that the
+    endpoint needs for its handler to run; they are sent alongside the injected param.
+    """
 
     endpoint: str  # the endpoint PATH (ledger key), e.g. "/api/ping"
     param: str
     method: str = "GET"
+    extra_params: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -304,7 +309,8 @@ def run_hunt_cmdi(
             {
                 "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
                 "url": ep.url, "param": point.param, "method": point.method,
-                "identity": identity, "family": "cmdi",
+                "identity": identity, "extra_params": dict(point.extra_params),
+                "family": "cmdi",
             },
         )
         facts = _last_facts(steps, "cmdi_probe")
@@ -371,6 +377,7 @@ def run_validate_cmdi(
         claim = {
             "family": "cmdi", "wstg": ["WSTG-INPV-12"], "url": ep.url,
             "param": point.param, "method": point.method, "identity": identity,
+            "extra_params": dict(point.extra_params),
             "expected_signal": "a benign command's COMPUTED arithmetic result appears in "
             "the response and was never present in the payload (proven execution, not "
             "reflection)",

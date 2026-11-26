@@ -220,7 +220,13 @@ def _cmdi_config(
         method = str(entry.get("method", "GET")).upper()
         if method not in ("GET", "POST"):
             return None
-        points.append(CmdiPoint(endpoint=endpoint, param=param, method=method))
+        raw_extra = entry.get("extra_params", {})
+        if not isinstance(raw_extra, dict):
+            return None
+        extra = {str(k): str(v) for k, v in raw_extra.items()}
+        points.append(
+            CmdiPoint(endpoint=endpoint, param=param, method=method, extra_params=extra)
+        )
     identity_raw = raw.get("identity")
     identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
     return identity, points

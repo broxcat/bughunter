@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 import httpx
+import pytest
 
 from bughunter.security import ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
@@ -116,6 +117,73 @@ def test_post_body_injection(tmp_path: Path) -> None:
     probe, guard, ctx = _env(_make_target(), tmp_path)
     facts = probe.run(_args(method="POST"), guard, ctx).facts
     assert facts["executed"] is True
+
+
+def _submit_gated_target() -> httpx.MockTransport:
+    """Executes only when the co-required 'Submit' field is present (on ANY request)."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/ping":
+            return httpx.Response(404)
+        params = dict(request.url.params)
+        if "Submit" not in params:
+            return httpx.Response(200, text="form page")
+        value = params.get("host", "")
+        products = compute_markers(value)
+        return httpx.Response(200, text="PING\n" + "\n".join(products) if products else "PING")
+
+    return httpx.MockTransport(handle)
+
+
+def test_extra_params_reach_a_co_required_field_sink(tmp_path: Path) -> None:
+    probe, guard, ctx = _env(_submit_gated_target(), tmp_path)
+    facts = probe.run({**_args(), "extra_params": {"Submit": "Submit"}}, guard, ctx).facts
+    assert facts["executed"] is True
+
+
+def test_without_extra_params_a_gated_sink_is_missed(tmp_path: Path) -> None:
+    # No co-field -> the handler never runs -> no execution proven (the bug being fixed).
+    probe, guard, ctx = _env(_submit_gated_target(), tmp_path)
+    facts = probe.run(_args(), guard, ctx).facts
+    assert facts["executed"] is False
+
+
+def _submit_required_404_target() -> httpx.MockTransport:
+    """Returns 404 for ANY request missing the co-field; executes only when it is present."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/ping":
+            return httpx.Response(404)
+        params = dict(request.url.params)
+        if "Submit" not in params:
+            return httpx.Response(404, text="not found")
+        products = compute_markers(params.get("host", ""))
+        return httpx.Response(200, text="PING\n" + "\n".join(products) if products else "PING")
+
+    return httpx.MockTransport(handle)
+
+
+def test_baseline_also_carries_extra_params(tmp_path: Path) -> None:
+    # Pins that the BASELINE request includes extra_params: with the co-field it reaches the
+    # handler (baseline=200); drop extra from the baseline call only and baseline would 404.
+    probe, guard, ctx = _env(_submit_required_404_target(), tmp_path)
+    facts = probe.run({**_args(), "extra_params": {"Submit": "Submit"}}, guard, ctx).facts
+    assert facts["executed"] is True
+    assert "baseline=200" in facts["diff"]
+
+
+def test_injected_param_in_extra_params_is_not_doubled(tmp_path: Path) -> None:
+    # If an operator also lists the injected param in extra_params, the injected value wins
+    # and is sent once (no confusing double-send); execution is still proven.
+    probe, guard, ctx = _env(_make_target(), tmp_path)
+    facts = probe.run({**_args(), "extra_params": {"host": "ignored"}}, guard, ctx).facts
+    assert facts["executed"] is True
+
+
+def test_missing_url_or_param_is_a_clean_error(tmp_path: Path) -> None:
+    probe, guard, ctx = _env(_make_target(), tmp_path)
+    with pytest.raises(ValueError, match="non-empty"):
+        probe.run({"param": "host"}, guard, ctx)
 
 
 def test_marker_is_never_in_the_payload(tmp_path: Path) -> None:

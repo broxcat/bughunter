@@ -23,8 +23,10 @@ Thin router injected into every context. Methodology lives in the skills, not he
   `url_template` holds `{id}`; fetches self-as-self, other-as-self (the IDOR attempt),
   other-as-other (control); returns `facts.cross_user_access` + per-request statuses;
   writes raw evidence to disk and returns its refs.
-- `cmdi_probe{url,param,method,identity}` — OS command-injection test (CWE-78). Injects a
-  BENIGN arithmetic payload on `param` through several shell separators; returns
+- `cmdi_probe{url,param,method,identity,extra_params}` — OS command-injection test
+  (CWE-78). Injects a BENIGN arithmetic payload on `param` through several shell separators;
+  `extra_params` are co-required fields (e.g. `{"Submit":"Submit"}`) sent alongside the
+  injected param on every request so the form handler actually runs. Returns
   `facts.executed` (true only when the server-COMPUTED result is in the response and was
   absent from the payload — execution, not reflection) + `separator_used`; writes raw
   evidence to disk. Only offered when the cmdi skill is active; never sends an armed payload.

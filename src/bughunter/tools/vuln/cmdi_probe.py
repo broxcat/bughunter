@@ -53,11 +53,18 @@ _SEPARATORS: tuple[tuple[str, Callable[[str], str]], ...] = (
 _ARITH_CMD = "echo $(({a}*{b}))"
 
 
-def _inject_url(url: str, param: str, value: str) -> str:
-    """Return ``url`` with query parameter ``param`` set to ``value`` (url-encoded)."""
+def _inject_url(url: str, param: str, value: str, extra: dict[str, str]) -> str:
+    """Return ``url`` with query ``param`` set to ``value`` plus any co-required ``extra``.
+
+    ``extra`` carries the co-required form fields many real endpoints demand (e.g. DVWA's
+    ``Submit=Submit``); without them the server-side handler never runs.
+    """
     parts = urlsplit(url)
-    # Replace/append the single injected param; drop any prior copy so one value is sent.
-    kept = [(k, v) for k, v in _parse_query(parts.query) if k != param]
+    # Replace/append the injected param and the extra fields; drop prior copies so one
+    # value per name is sent.
+    drop = {param, *extra}
+    kept = [(k, v) for k, v in _parse_query(parts.query) if k not in drop]
+    kept.extend(extra.items())
     kept.append((param, value))
     # quote_via=quote so a space becomes %20 (not +) and the shell metacharacters are
     # percent-encoded unambiguously in the query component.
@@ -99,17 +106,19 @@ class CmdiProbe:
         return dict(self._sessions.get(str(identity)).headers)
 
     def _send(
-        self, method: str, url: str, param: str, value: str, headers: dict[str, str]
+        self, method: str, url: str, param: str, value: str,
+        headers: dict[str, str], extra: dict[str, str],
     ) -> HttpResponse:
         if method == "GET":
             # The injection is deliberate (not a passive read): mark it mutating so the
             # guard's action-shaped-URL heuristic does not reject the probe. Scope,
             # exclusions, category and rate limit are still enforced.
             return self._http.request(
-                "GET", _inject_url(url, param, value), self.category,
+                "GET", _inject_url(url, param, value, extra), self.category,
                 headers=headers, mutating=True,
             )
-        body = urlencode([(param, value)]).encode("utf-8")
+        # Co-required fields go in the body ALONGSIDE the injected param.
+        body = urlencode([*extra.items(), (param, value)]).encode("utf-8")
         hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
         return self._http.request(
             method, url, self.category, headers=hdrs, mutating=True, content=body,
@@ -130,6 +139,17 @@ class CmdiProbe:
         method = str(args.get("method", "GET")).upper()
         identity = args.get("identity")
         headers = self._headers(identity)
+        extra_raw = args.get("extra_params") or {}
+        # Co-required fields (e.g. {"Submit": "Submit"}); sent on EVERY request, baseline
+        # included, so the server-side handler runs identically for the comparison.
+        extra = (
+            {str(k): str(v) for k, v in extra_raw.items()}
+            if isinstance(extra_raw, dict)
+            else {}
+        )
+        # The injected param always wins and is sent exactly once: never let a co-field of
+        # the same name double it up (config footgun).
+        extra.pop(param, None)
 
         a = self._rng.randint(1000, 9999)
         b = self._rng.randint(1000, 9999)
@@ -138,10 +158,10 @@ class CmdiProbe:
 
         # Baseline: a benign, non-injecting value. The marker must be absent here so a
         # server that happens to always contain the number cannot be mistaken for execution.
-        r_base = self._send(method, url, param, _BASE_VALUE, headers)
+        r_base = self._send(method, url, param, _BASE_VALUE, headers, extra)
         baseline_has_marker = marker in _body_text(r_base)
 
-        dumps = [_dump(f"baseline ({method})", method, url, param, _BASE_VALUE, r_base)]
+        dumps = [_dump(f"baseline ({method})", method, url, param, _BASE_VALUE, extra, r_base)]
         executed = False
         computed_marker_present = False
         separator_used: str | None = None
@@ -150,13 +170,13 @@ class CmdiProbe:
 
         for label, build in _SEPARATORS:
             payload = build(cmd)
-            resp = self._send(method, url, param, payload, headers)
+            resp = self._send(method, url, param, payload, headers, extra)
             last_status = resp.status
             body = _body_text(resp)
             marker_in_body = marker in body
             marker_in_payload = marker in payload  # structurally always False; verified
             attempts.append(f"{label}:{resp.status}:{'Y' if marker_in_body else 'n'}")
-            dumps.append(_dump(f"inject [{label}]", method, url, param, payload, resp))
+            dumps.append(_dump(f"inject [{label}]", method, url, param, payload, extra, resp))
             # Proven execution: the shell COMPUTED the arithmetic (product in the body),
             # the product was NOT in what we sent (so it is not reflection), and it was
             # not already present in the baseline (so it is not pre-existing content).
@@ -168,9 +188,11 @@ class CmdiProbe:
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
+        co_fields = ",".join(sorted(extra)) or "(none)"
         request_ref = write_raw(
             ctx, self.name,
-            f"{method} {url} param={param} as {identity or '(anonymous)'}: "
+            f"{method} {url} param={param} as {identity or '(anonymous)'} "
+            f"co-fields=[{co_fields}]: "
             f"benign arithmetic injection via {len(_SEPARATORS)} separators "
             f"(marker is the COMPUTED product, absent from every payload)",
             "txt",
@@ -209,10 +231,13 @@ def _body_text(resp: HttpResponse) -> str:
 
 
 def _dump(
-    label: str, method: str, url: str, param: str, value: str, resp: HttpResponse
+    label: str, method: str, url: str, param: str, value: str,
+    extra: dict[str, str], resp: HttpResponse,
 ) -> str:
     head = f"# {label}: {method} {url} [{param}] -> {resp.status} {resp.reason}\n"
     head += f"injected-value: {value!r}\n"
+    if extra:
+        head += f"co-fields: {extra!r}\n"
     head += "\n".join(f"{k}: {v}" for k, v in resp.headers.items())
     return redact_observation_text(f"{head}\n\n{_body_text(resp)}")
 

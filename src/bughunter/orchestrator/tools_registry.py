@@ -56,6 +56,10 @@ _CMDI_PROBE = ToolSpec(
         "param": "name of the parameter to inject",
         "method": "HTTP method: GET (query) or POST (form body); default GET",
         "identity": "optional label of an authenticated identity (session)",
+        "extra_params": (
+            "optional object of co-required fields sent alongside the injected param on "
+            'every request (e.g. {"Submit":"Submit"} for a form that needs them)'
+        ),
     },
 )
 
