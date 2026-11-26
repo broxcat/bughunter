@@ -44,3 +44,34 @@ def draft_findings(memory: Memory) -> list[Finding]:
     """Findings still in ``draft`` status (awaiting validation). Stable order by id."""
     result = [f for f in memory.findings() if f.status == "draft"]
     return sorted(result, key=lambda f: f.id)
+
+
+def surface_candidates(memory: Memory, *, limit: int = 50) -> list[dict[str, object]]:
+    """Compact, SCRIPT-generated view of the attack surface for the surface agent.
+
+    Pure and deterministic: the script selects and shapes the candidates (every endpoint
+    not yet tested for IDOR), the LLM decides their PRIORITY. Object-id endpoints behind
+    auth are surfaced first as a stable pre-sort, but the ranking is the model's job.
+    """
+    candidates = []
+    for ep in memory.endpoints():
+        if "idor" in ep.tested_for:
+            continue
+        has_id = any(p.get("in") == "path" for p in ep.params)
+        candidates.append(
+            {
+                "id": ep.id,
+                "method": ep.method,
+                "path": ep.path,
+                "host": ep.host,
+                "auth": ep.auth,
+                "has_id": has_id,
+                "status": ep.status,
+                "notes": ep.notes,
+            }
+        )
+    # Stable pre-sort (auth+object-id first), then id; the agent re-orders by judgement.
+    candidates.sort(
+        key=lambda c: (not (c["auth"] and c["has_id"]), not c["has_id"], str(c["id"]))
+    )
+    return candidates[:limit]

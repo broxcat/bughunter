@@ -223,10 +223,15 @@ class Memory:
         target_dir: Path,
         *,
         clock: Callable[[], float] = time.time,
+        rotate_max_bytes: int = 0,
+        rotate_backups: int = 3,
     ) -> None:
         self._dir = Path(target_dir)
         self._dir.mkdir(parents=True, exist_ok=True)
         self._clock = clock
+        # 0 disables size-triggered compaction (the default; tests opt in explicitly).
+        self._rotate_max_bytes = rotate_max_bytes
+        self._rotate_backups = rotate_backups
         self.endpoints_path = self._dir / "endpoints.jsonl"
         self.hypotheses_path = self._dir / "hypotheses.jsonl"
         self.findings_path = self._dir / "findings.jsonl"
@@ -247,6 +252,22 @@ class Memory:
         line = json.dumps(record, ensure_ascii=False, sort_keys=True)
         with path.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
+        if self._rotate_max_bytes and path.stat().st_size >= self._rotate_max_bytes:
+            # Correctness-preserving: folds superseded records only (last-wins), so the
+            # current state is unchanged. See memory/rotation.py.
+            from .rotation import compact_ledger
+
+            compact_ledger(path, backups=self._rotate_backups)
+
+    def compact(self) -> dict[str, Any]:
+        """Fold every ledger now (manual maintenance). Returns per-ledger drop counts."""
+        from .rotation import compact_ledger
+
+        out: dict[str, Any] = {}
+        for path in (self.endpoints_path, self.hypotheses_path, self.findings_path):
+            res = compact_ledger(path, backups=self._rotate_backups)
+            out[path.name] = res.dropped
+        return out
 
     def _read(self, path: Path) -> list[dict[str, Any]]:
         if not path.exists():

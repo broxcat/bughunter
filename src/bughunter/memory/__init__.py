@@ -11,9 +11,16 @@ from .ledger import (
     NoEvidence,
     ValidatorVerdict,
 )
-from .views import draft_findings, open_hypotheses, untested_endpoints
+from .rotation import CompactionResult, compact_ledger
+from .views import (
+    draft_findings,
+    open_hypotheses,
+    surface_candidates,
+    untested_endpoints,
+)
 
 __all__ = [
+    "CompactionResult",
     "Endpoint",
     "Evidence",
     "Finding",
@@ -21,7 +28,9 @@ __all__ = [
     "Memory",
     "NoEvidence",
     "ValidatorVerdict",
+    "compact_ledger",
     "draft_findings",
     "open_hypotheses",
+    "surface_candidates",
     "untested_endpoints",
 ]
