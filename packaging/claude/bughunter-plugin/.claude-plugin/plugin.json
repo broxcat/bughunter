@@ -1,0 +1,20 @@
+{
+  "name": "bughunter",
+  "version": "0.1.0",
+  "description": "Authorized IDOR bug-bounty research via the bughunter MCP server (shared engine, scope enforced in code, stdio only).",
+  "author": { "name": "bughunter" },
+  "keywords": ["security", "bug-bounty", "idor", "mcp", "authorized-testing"],
+  "userConfig": {
+    "target": {
+      "type": "string",
+      "title": "Target",
+      "description": "In-scope asset that already has state/<target>/scope.json (the server refuses to start without it)."
+    },
+    "model": {
+      "type": "string",
+      "title": "Model card",
+      "description": "Path to a model card YAML (27B dense or MoE). Omit to run probe/recon tools only.",
+      "default": "models/qwen3-27b.yaml"
+    }
+  }
+}

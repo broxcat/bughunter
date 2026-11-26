@@ -1,0 +1,19 @@
+{
+  "$comment": [
+    "ChatGPT MCP connector config for bughunter. This drives the SAME stdio MCP server",
+    "as packaging/claude/ and as `bughunter mcp serve` (Livrable A) — it is NOT a second",
+    "integration. bughunter is stdio-only by design (zero web stack: no HTTP server, no",
+    "socket), so this config launches the local server by command, exactly like Claude.",
+    "Replace <TARGET> with an in-scope asset that already has state/<target>/scope.json.",
+    "Add `--enable-mutation` ONLY to allow auth/login tools; it is off by default."
+  ],
+  "mcpServers": {
+    "bughunter": {
+      "command": "bughunter",
+      "args": ["--model", "models/qwen3-27b.yaml", "mcp", "serve", "<TARGET>"],
+      "env": {
+        "BUGHUNTER_USER_AGENT": "bughunter-research/1.0 (authorized testing)"
+      }
+    }
+  }
+}

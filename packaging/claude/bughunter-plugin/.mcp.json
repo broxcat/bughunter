@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "bughunter": {
+      "type": "stdio",
+      "command": "bughunter",
+      "args": [
+        "--model", "${user_config.model}",
+        "mcp", "serve", "${user_config.target}"
+      ],
+      "env": {
+        "BUGHUNTER_USER_AGENT": "bughunter-research/1.0 (authorized testing)"
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "bughunter": {
+      "type": "stdio",
+      "command": "bughunter",
+      "args": [
+        "--model", "${BUGHUNTER_MODEL:-models/qwen3-27b.yaml}",
+        "mcp", "serve", "${BUGHUNTER_TARGET}"
+      ],
+      "env": {
+        "BUGHUNTER_USER_AGENT": "bughunter-research/1.0 (authorized testing)"
+      }
+    }
+  }
+}
