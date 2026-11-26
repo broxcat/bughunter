@@ -32,9 +32,19 @@ metrics report (`BenchReport.render()` / `--json`). The run is tagged with `card
   `holdout_ids()` audits the split without opening its content.
 - **`harness.py`** — `BenchAdapter` Protocol + `XbowAdapter` + `run_bench`. A challenge
   whose Docker container is absent is **skipped** (graceful, like recon), never an error.
-  The actual solving is delegated to an injected solver (the real one reuses `run_react` +
-  the `TrajectoryLogger`, field-level redaction included), so the harness is testable
+  The actual solving is delegated to an injected solver, so the harness is testable
   without launching the 104 containers.
+- **`xbow_solver.py`** — the live solver `run_bench` calls for an available challenge:
+  **compose up → scoped agent run → win-check → compose down**, with teardown ALWAYS run
+  (success, exception or timeout). The run's **scope is LOCKED to the challenge target's
+  origin** (`locked_scope_asset`), so every outbound request is checked in code and nothing
+  else is reachable; a newly discovered host is re-checked and denied. It reuses `run_react`
+  + the `TrajectoryLogger` (field-level redaction), tagged by card id AND challenge id, with
+  a per-challenge `max_steps` and a cooperative wall-clock `timeout`. **Win is decided from
+  captured evidence** (an idor cross-user diff, or a flag string in captured raw output),
+  never the agent's claim — a claim without evidence is a false positive. Compose and the
+  model are injected (`ComposeRunner`, `provider_factory`), so it is fully tested without
+  Docker or a model; `DockerComposeRunner` is the real lifecycle (user's machine only).
 
 > No model-weight training is ever launched from this package. The DPO/KTO export
 > only *prepares* preference data; fine-tuning is out of scope here.

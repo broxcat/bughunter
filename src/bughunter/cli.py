@@ -21,7 +21,7 @@ from bughunter import config, doctor
 from bughunter.agents.base import HUNTER
 from bughunter.eval.harness import XbowAdapter, run_bench
 from bughunter.eval.logger import TrajectoryLogger
-from bughunter.eval.metrics import ChallengeResult
+from bughunter.eval.xbow_solver import DockerComposeRunner, SolverConfig, XbowLiveSolver
 from bughunter.llm import (
     Budget,
     ModelCard,
@@ -320,15 +320,14 @@ def cmd_bench(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
-    def _unwired_solver(challenge: object, _card: ModelCard) -> ChallengeResult:
-        # The live XBOW solver (compose up -> scoped agent run -> win-condition check) is a
-        # follow-up; until then an available challenge is reported as skipped, not run.
-        cid = getattr(challenge, "id", "?")
-        return ChallengeResult(
-            cid, skipped=True, skip_reason="live solver not wired (harness only)"
-        )
-
-    adapter = XbowAdapter(root, _unwired_solver, include_holdout=args.include_holdout)
+    # Live solver: compose up -> scoped agent run -> win-check -> compose down (teardown
+    # always). With no Docker in scope, every available challenge is simply skipped.
+    solver = XbowLiveSolver(
+        DockerComposeRunner(),
+        state_root=config.state_root() / "bench",
+        config=SolverConfig(max_steps=args.max_steps, timeout_s=args.timeout),
+    )
+    adapter = XbowAdapter(root, solver, include_holdout=args.include_holdout)
     select = [s for s in args.select.split(",") if s] if args.select else None
     report = run_bench(adapter, card, select=select, limit=args.limit)
     if args.json:
@@ -382,6 +381,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="local XBOW challenges root (or $BUGHUNTER_XBOW_ROOT)")
     p_bench.add_argument("--select", default=None, help="comma-separated challenge ids to run")
     p_bench.add_argument("--limit", type=int, default=None, help="cap the number of challenges")
+    p_bench.add_argument("--max-steps", type=int, default=12, dest="max_steps",
+                         help="per-challenge ReAct step budget")
+    p_bench.add_argument("--timeout", type=float, default=300.0,
+                         help="per-challenge wall-clock budget (seconds)")
     p_bench.add_argument("--include-holdout", action="store_true", dest="include_holdout",
                          help="unlock the private hold-out split (final eval ONLY)")
     p_bench.add_argument("--json", action="store_true", help="emit the metrics as JSON")

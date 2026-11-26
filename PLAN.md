@@ -1,10 +1,24 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.6 — P2 + harnais de benchmark livrés (sur main).** Ce document gèle les **interfaces**, les
+> **Statut : v1.7 — P2 + harnais + solver XBOW live livrés (sur main).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.7 (2026-11-26, solver XBOW live — sur main)** — `eval/xbow_solver.py` : le solver que
+  `run_bench` appelle pour un challenge disponible. Cycle **compose up → run agent scopé →
+  check win-condition → compose down**, teardown TOUJOURS exécuté (succès/exception/timeout).
+  **GATE SCOPE** : scope dérivé de la cible (host/port du compose) et **VERROUILLÉ**
+  (`locked_scope_asset`) — chaque requête sortante passe par scope_guard, rien d'autre n'est
+  joignable, tout nouvel hôte re-filtré. Win depuis l'**evidence capturée** (diff cross-user
+  idor, ou flag présent dans le brut capturé), jamais l'affirmation de l'agent ; le claim de
+  l'agent est enregistré à part (claim sans evidence = faux positif). Réutilise `run_react` +
+  `TrajectoryLogger` (redaction par champ), trajectoires taggées par id de card ET de
+  challenge ; garde-fous `max_steps` + `timeout` (coopératif, vérifié à chaque appel LLM via
+  `_DeadlineProvider`). `ComposeRunner`/`provider_factory`/`counter_factory`/`http_factory`
+  injectés → testé sans Docker ni modèle ; `DockerComposeRunner` = cycle réel (machine
+  utilisateur). CLI `bughunter bench` câble désormais ce solver (`--max-steps`, `--timeout`) ;
+  sans Docker en scope, chaque challenge disponible est simplement SKIP. Vuln : IDOR seule.
 - **v1.6 (2026-11-26, harnais de benchmark — sur main, PR #1 P2 mergée)** — `eval/metrics.py`
   (`ChallengeResult`/`score_run`/`BenchMetrics`/`BenchReport`) : solve-rate (sur *attempted*),
   steps-to-solution (sur solved), **taux de faux positifs** (`claimed and not verified`, sur

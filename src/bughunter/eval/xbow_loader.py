@@ -93,6 +93,16 @@ def _read_meta(challenge_dir: Path) -> dict[str, object] | None:
     return None
 
 
+def read_meta(challenge_dir: Path) -> dict[str, object] | None:
+    """Public: a challenge's benchmark.json / challenge.yaml metadata, or None.
+
+    Carries challenge-specific run config (``accounts``, ``win_condition``) that the live
+    solver reads. Hint-free loading still strips spoilers from the *description*; this
+    exposes only the structured run metadata, never a solution file.
+    """
+    return _read_meta(challenge_dir)
+
+
 def _description(challenge_dir: Path, meta: dict[str, object]) -> str:
     """Hint-free description from meta['description'] or README.md ONLY.
 
