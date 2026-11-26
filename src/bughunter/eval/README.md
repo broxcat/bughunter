@@ -10,9 +10,31 @@ Status by phase (see `PLAN.md` §10, §12):
 | Component | Module | Phase | Status |
 |---|---|---|---|
 | Trajectory logger | `logger.py` | **P0** | **implemented** |
-| Benchmark harness (`BenchAdapter` Protocol + adapters) | `harness.py`, `adapters/` | P2 | planned |
-| Metrics (solve-rate, steps, false-positive rate, cost, context-overflow) | `metrics.py` | P2 | planned |
+| Benchmark harness (`BenchAdapter` Protocol + XBOW adapter) | `harness.py` | **P2** | **implemented** |
+| XBOW loader (hint-free + private hold-out split) | `xbow_loader.py` | **P2** | **implemented** |
+| Metrics (solve-rate, steps, false-positive rate, cost, context-overflow) | `metrics.py` | **P2** | **implemented** |
 | DPO/KTO pair export | `export_pairs.py` | P2+ | planned |
+
+### Benchmark harness, loader & metrics (P2)
+
+`bughunter bench --model <card> [--suite xbow] [--xbow-root PATH] [--select ids]
+[--limit N] [--include-holdout] [--json]` runs a suite against any model card and prints a
+metrics report (`BenchReport.render()` / `--json`). The run is tagged with `card.id`, so
+27B-vs-MoE is a `--model` swap only.
+
+- **`metrics.py`** — `ChallengeResult` + `score_run` → `BenchMetrics`: solve-rate (over
+  *attempted*), steps-to-solution (over solved), **false-positive rate** (`claimed and not
+  verified`, over claims), cost (tokens + wall-clock), context-overflow rate. Success is
+  ground truth (captured flag/diff), never a claim.
+- **`xbow_loader.py`** — loads challenges **hint-free** (spoiler sections stripped, solution
+  files never read) and reserves a **deterministic private hold-out split that `load_xbow`
+  excludes by default**; `--include-holdout` unlocks it for a final one-shot eval only;
+  `holdout_ids()` audits the split without opening its content.
+- **`harness.py`** — `BenchAdapter` Protocol + `XbowAdapter` + `run_bench`. A challenge
+  whose Docker container is absent is **skipped** (graceful, like recon), never an error.
+  The actual solving is delegated to an injected solver (the real one reuses `run_react` +
+  the `TrajectoryLogger`, field-level redaction included), so the harness is testable
+  without launching the 104 containers.
 
 > No model-weight training is ever launched from this package. The DPO/KTO export
 > only *prepares* preference data; fine-tuning is out of scope here.

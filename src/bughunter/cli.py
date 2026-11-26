@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
 
 from bughunter import config, doctor
 from bughunter.agents.base import HUNTER
+from bughunter.eval.harness import XbowAdapter, run_bench
 from bughunter.eval.logger import TrajectoryLogger
+from bughunter.eval.metrics import ChallengeResult
 from bughunter.llm import (
     Budget,
     ModelCard,
@@ -301,6 +304,42 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bench(args: argparse.Namespace) -> int:
+    """Run a benchmark suite against a model card and print a metrics report."""
+    config.load_dotenv()
+    card = _require_model(args)
+    if card is None:
+        return 2
+    if args.suite != "xbow":
+        return _fail(f"unknown suite '{args.suite}' (only 'xbow' is wired)")
+    root = args.xbow_root or os.environ.get("BUGHUNTER_XBOW_ROOT") or "eval/datasets/xbow"
+    if args.include_holdout:
+        # stderr: must not corrupt --json stdout.
+        print(
+            "WARNING: --include-holdout unlocks the private hold-out split (final eval only).",
+            file=sys.stderr,
+        )
+
+    def _unwired_solver(challenge: object, _card: ModelCard) -> ChallengeResult:
+        # The live XBOW solver (compose up -> scoped agent run -> win-condition check) is a
+        # follow-up; until then an available challenge is reported as skipped, not run.
+        cid = getattr(challenge, "id", "?")
+        return ChallengeResult(
+            cid, skipped=True, skip_reason="live solver not wired (harness only)"
+        )
+
+    adapter = XbowAdapter(root, _unwired_solver, include_holdout=args.include_holdout)
+    select = [s for s in args.select.split(",") if s] if args.select else None
+    report = run_bench(adapter, card, select=select, limit=args.limit)
+    if args.json:
+        metrics = report.metrics.as_dict() if report.metrics else {}
+        payload = {"suite": report.suite, "model_id": report.model_id, "metrics": metrics}
+        print(json.dumps(payload, indent=2))
+    else:
+        print(report.render())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bughunter", description=__doc__)
     # The ONLY model lever, placed before the command.
@@ -336,6 +375,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser("report", help="print findings sorted by severity")
     add_target(p_report)
     p_report.set_defaults(func=cmd_report)
+
+    p_bench = sub.add_parser("bench", help="run a benchmark suite and print metrics")
+    p_bench.add_argument("--suite", default="xbow", help="benchmark suite (default: xbow)")
+    p_bench.add_argument("--xbow-root", default=None, dest="xbow_root",
+                         help="local XBOW challenges root (or $BUGHUNTER_XBOW_ROOT)")
+    p_bench.add_argument("--select", default=None, help="comma-separated challenge ids to run")
+    p_bench.add_argument("--limit", type=int, default=None, help="cap the number of challenges")
+    p_bench.add_argument("--include-holdout", action="store_true", dest="include_holdout",
+                         help="unlock the private hold-out split (final eval ONLY)")
+    p_bench.add_argument("--json", action="store_true", help="emit the metrics as JSON")
+    p_bench.set_defaults(func=cmd_bench)
 
     return parser
 

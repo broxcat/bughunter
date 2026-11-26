@@ -74,3 +74,22 @@ def test_recon_on_non_asset_target_is_a_clean_error(
 ) -> None:
     assert main(["recon", "this is not a host"]) == 2
     assert "no usable scope" in capsys.readouterr().err
+
+
+def test_bench_needs_a_model(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["bench"]) == 2
+    assert "needs a model card" in capsys.readouterr().err
+
+
+def test_bench_runs_and_emits_json_metrics(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # No XBOW root / no docker in the sandbox -> everything skips gracefully, but the
+    # harness still runs and emits a metrics report.
+    code = main(["--model", "models/qwen3-27b.yaml", "bench",
+                 "--xbow-root", str(tmp_path / "nope"), "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["suite"] == "xbow"
+    assert payload["model_id"] == "qwen3-27b-q4km"
+    assert payload["metrics"]["attempted"] == 0  # nothing to run, cleanly

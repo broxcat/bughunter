@@ -1,10 +1,25 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.5 — P2 livré (recon CLI + agents sur deux cards), en attente de validation avant P3.** Ce document gèle les **interfaces**, les
+> **Statut : v1.6 — P2 + harnais de benchmark livrés (sur main).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.6 (2026-11-26, harnais de benchmark — sur main, PR #1 P2 mergée)** — `eval/metrics.py`
+  (`ChallengeResult`/`score_run`/`BenchMetrics`/`BenchReport`) : solve-rate (sur *attempted*),
+  steps-to-solution (sur solved), **taux de faux positifs** (`claimed and not verified`, sur
+  les claims), coût (tokens + temps réel), taux d'overflow de contexte ; succès = evidence
+  capturée, jamais une affirmation. `eval/xbow_loader.py` : chargement **hint-free** (sections
+  spoiler retirées, fichiers solution jamais lus) + **split hold-out privé déterministe exclu
+  par défaut** (`load_xbow` ; `include_holdout=True` = eval finale ; `holdout_ids` audite sans
+  ouvrir). `eval/harness.py` : `BenchAdapter` (Protocol) + `XbowAdapter` + `run_bench` ;
+  challenge sans conteneur Docker = **SKIP gracieux** (comme le gating recon) ; solving délégué
+  à un solver injecté (le vrai réutilise `run_react` + `TrajectoryLogger`, redaction par champ).
+  CLI `bughunter bench --model <card> [--suite xbow] [--xbow-root] [--select] [--limit]
+  [--include-holdout] [--json]` tourne contre n'importe quelle card. **Suivi** : solver XBOW
+  live (compose up → run agent scopé → check win-condition) à câbler ; aujourd'hui une cible
+  disponible est reportée SKIP ("live solver not wired"). Tests : scoring + loader + split +
+  harnais, sans lancer les 104 conteneurs ; rapport de mini-run simulé validé.
 - **v1.5 (2026-11-26, P2 livré)** — Recon CLI déterministe (non-LLM) + validation des
   agents sur les DEUX model cards. (A) Wrappers d'outils externes (subfinder/httpx/katana/
   gau/nuclei) derrière `CommandRunner` : entrées in-scope seulement, **re-filtrage par
