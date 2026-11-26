@@ -92,6 +92,47 @@ def test_matches_host_wildcard_subdomains_only() -> None:
     assert matches_host("api.example.com", "example.com") is False
 
 
+@pytest.mark.parametrize(
+    "value,normalized",
+    [
+        ("http://localhost:3000", "http://localhost:3000/"),
+        ("http://localhost:3000/app", "http://localhost:3000/app"),
+        ("http://localhost", "http://localhost/"),
+    ],
+)
+def test_single_label_host_is_accepted_as_a_scope_url(value: str, normalized: str) -> None:
+    asset = detect_scope_asset(value)
+    assert asset.fmt == "URL"
+    assert asset.hostname == "localhost"
+    assert asset.normalized == normalized
+
+
+def test_localhost_url_locks_the_origin() -> None:
+    asset = detect_scope_asset("http://localhost:3000")
+    # the exact origin (scheme + host + port) is allowed, path-prefixed...
+    assert asset_allows_url(asset, "http://localhost:3000/rest/basket/1") is True
+    assert asset_allows_url(asset, "http://localhost:3000/") is True
+    assert asset_allows_host(asset, "localhost") is True
+    # ...and the origin lock still holds: a different scheme/port/host is rejected.
+    assert asset_allows_url(asset, "https://localhost:3000/") is False  # scheme
+    assert asset_allows_url(asset, "http://localhost:3001/") is False  # port
+    assert asset_allows_url(asset, "http://evil.test/") is False  # host
+    assert asset_allows_host(asset, "evil.test") is False
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://bad_host:3000",  # underscore is not a valid DNS label
+        "http://-leading.test/",  # label cannot start with a hyphen
+        "http://ho!st/",  # illegal character
+    ],
+)
+def test_genuinely_invalid_url_host_is_still_rejected(value: str) -> None:
+    with pytest.raises(ScopeError):
+        detect_scope_asset(value)
+
+
 def test_asset_allows_host_and_url() -> None:
     wildcard = detect_scope_asset("*.example.com")
     assert asset_allows_host(wildcard, "api.example.com") is True

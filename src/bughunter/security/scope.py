@@ -115,7 +115,15 @@ def _normalize_url(value: str) -> tuple[str, str]:
     if not hostname:
         raise ScopeError("Scope URL is missing a hostname")
     if not _detect_ip(hostname):
-        normalize_fqdn(hostname)
+        try:
+            normalize_fqdn(hostname)
+        except ScopeError:
+            # A single-label host (e.g. ``localhost``) is a legitimate URL authority even
+            # though it is not an FQDN. Accept it only when it is a well-formed DNS label;
+            # a genuinely malformed hostname still raises. The origin lock (scheme+host+
+            # port) is unchanged — this only widens what counts as a valid URL hostname.
+            if not _LABEL_RE.match(hostname):
+                raise
 
     scheme = split.scheme.lower()
     host = hostname.lower()
