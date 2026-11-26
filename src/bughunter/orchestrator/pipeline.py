@@ -185,12 +185,16 @@ def run_hunt(
             },
         )
         facts = _last_facts(steps, "idor_probe")
-        # The endpoint is now tested for idor (append-only update; folds last-wins).
+        if facts is None:
+            # The probe was scope-denied, errored, or never sent a request (no captured
+            # facts). Do NOT mark the endpoint tested — that would freeze it and a later
+            # run (e.g. after the rate limit clears) would silently never retry it.
+            continue
+        # A real probe result (positive or negative) marks the endpoint tested for idor
+        # (append-only update; folds last-wins).
         deps.memory.add_endpoint(
             replace(ep, ts="", tested_for=sorted({*ep.tested_for, "idor"}))
         )
-        if facts is None:
-            continue
         cross = bool(facts.get("cross_user_access"))
         hyp = deps.memory.add_hypothesis(
             Hypothesis(
@@ -314,12 +318,16 @@ def run_hunt_cmdi(
             },
         )
         facts = _last_facts(steps, "cmdi_probe")
-        # Mark the endpoint tested for cmdi regardless of outcome (append-only; folds).
+        if facts is None:
+            # Scope-denied / errored / no request sent: don't freeze the endpoint, so a
+            # later run (e.g. after the rate limit clears) retries it instead of silently
+            # skipping it forever.
+            continue
+        # A real probe result (positive or negative) marks the endpoint tested for cmdi
+        # (append-only update; folds last-wins).
         deps.memory.add_endpoint(
             replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
         )
-        if facts is None:
-            continue
         executed = bool(facts.get("executed"))
         hyp = deps.memory.add_hypothesis(
             Hypothesis(

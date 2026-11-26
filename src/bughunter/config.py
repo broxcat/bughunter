@@ -12,7 +12,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from bughunter.security import Scope, ScopeError, ScopeGuard, detect_scope_asset, load_scope
-from bughunter.security.policy import FALLBACK_USER_AGENT, ExecutionPolicy
+from bughunter.security.policy import (
+    DEFAULT_REQUESTS_PER_SECOND,
+    FALLBACK_USER_AGENT,
+    ExecutionPolicy,
+)
 
 # A target name becomes a directory under state/; keep it to a safe charset so a scope
 # like "*.example.com" cannot smuggle path separators or globs into a filesystem path.
@@ -61,6 +65,24 @@ def required_user_agent() -> str:
     return os.environ.get("BUGHUNTER_USER_AGENT") or FALLBACK_USER_AGENT
 
 
+def requests_per_second() -> float:
+    """Outbound request budget from ``BUGHUNTER_RPS`` (default 5/s).
+
+    A vulnerability probe can fire several requests per endpoint (cmdi escalates to ~11
+    benign payloads), so the default 5/s throttles it against an authorised test target.
+    Raise it only with the program's permission. A non-positive / unparseable value falls
+    back to the default.
+    """
+    raw = os.environ.get("BUGHUNTER_RPS")
+    if not raw:
+        return DEFAULT_REQUESTS_PER_SECOND
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_REQUESTS_PER_SECOND
+    return value if value > 0 else DEFAULT_REQUESTS_PER_SECOND
+
+
 def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
     """Classify flat scope.json exclusions into (host rules, url path prefixes)."""
     host_rules: list[str] = []
@@ -91,6 +113,7 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     return ExecutionPolicy(
         required_user_agent=required_user_agent(),
         required_headers=headers,
+        requests_per_second=requests_per_second(),
         host_exclusions=host_rules,
         url_exclusions=url_prefixes,
     )

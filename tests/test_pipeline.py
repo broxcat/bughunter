@@ -16,8 +16,15 @@ from bughunter.llm import CompletionRequest, CompletionResult
 from bughunter.llm.budget import Budget
 from bughunter.llm.model_card import load_model_card
 from bughunter.llm.templates import get_template
-from bughunter.memory import Memory
-from bughunter.orchestrator.pipeline import RuntimeDeps, run_hunt, run_recon, run_validate
+from bughunter.memory import Endpoint, Memory
+from bughunter.orchestrator.pipeline import (
+    CmdiPoint,
+    RuntimeDeps,
+    run_hunt,
+    run_hunt_cmdi,
+    run_recon,
+    run_validate,
+)
 from bughunter.orchestrator.tools_registry import build_runtime_tools
 from bughunter.security import ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
@@ -177,6 +184,81 @@ def test_validator_sees_no_hunter_reasoning(tmp_path: Path) -> None:
     )
     assert "HUNTER_SECRET_RATIONALE" not in validator_prompts
     assert "VALIDATION TASK" in validator_prompts  # it did run the validator context
+
+
+class _CmdiBrain:
+    """Emits cmdi_probe from the state slice (for the cmdi vertical)."""
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        done = any(m.role == "user" and m.content.startswith("OBSERVATION:") for m in req.messages)
+        user = [m for m in req.messages if m.role == "user"][-1].content
+        state = _balanced(user, "STATE SLICE:") or {}
+        if done or "param" not in state:
+            action: dict[str, object] = {"tool": "final", "args": {}}
+        else:
+            action = {"tool": "cmdi_probe", "args": {
+                k: state.get(k) for k in ("url", "param", "method", "identity")
+            }}
+        return CompletionResult(
+            text=json.dumps({"action": action}), prompt_tokens=5, completion_tokens=5,
+            finish_reason="stop", tool_calls=None,
+        )
+
+
+def test_scope_denied_cmdi_probe_does_not_freeze_the_endpoint(tmp_path: Path) -> None:
+    # A probe that is scope-denied (here: an out-of-scope endpoint URL) must NOT mark the
+    # endpoint tested_for cmdi, or a later run would silently never retry it.
+    deps, memory, sessions, http = _deps(tmp_path)
+    tools, specs = build_runtime_tools(http, sessions, include_cmdi=True)
+    deps.tools, deps.tool_specs = tools, specs
+    deps.provider = _CmdiBrain()  # type: ignore[assignment]
+    memory.add_endpoint(Endpoint(
+        id=memory.new_id("ep"), ts="", method="GET", url="https://evil.test/x",
+        host="evil.test", path="/x", params=[{"name": "q", "in": "query"}],
+        auth=True, source="test", tested_for=[],
+    ))
+    points = [CmdiPoint(endpoint="/x", param="q", method="GET")]
+    with http, deps.logger:
+        findings = run_hunt_cmdi(deps, identity=None, points=points)
+    assert findings == []
+    ep = next(e for e in memory.endpoints() if e.path == "/x")
+    assert "cmdi" not in ep.tested_for, "scope-denied probe wrongly froze the endpoint"
+
+
+def test_clean_cmdi_probe_still_marks_endpoint_tested(tmp_path: Path) -> None:
+    # The flip side of the poisoning fix: a REAL probe result (here a clean negative — the
+    # in-scope sink returns 404, no computed marker) MUST still mark the endpoint tested, so
+    # a tested-and-clean endpoint is not re-probed forever.
+    deps, memory, sessions, http = _deps(tmp_path)
+    tools, specs = build_runtime_tools(http, sessions, include_cmdi=True)
+    deps.tools, deps.tool_specs = tools, specs
+    deps.provider = _CmdiBrain()  # type: ignore[assignment]
+    memory.add_endpoint(Endpoint(
+        id=memory.new_id("ep"), ts="", method="GET", url=f"{BASE}/api/ping",
+        host="shop.test", path="/api/ping", params=[{"name": "q", "in": "query"}],
+        auth=True, source="test", tested_for=[],
+    ))
+    points = [CmdiPoint(endpoint="/api/ping", param="q", method="GET")]
+    with http, deps.logger:
+        findings = run_hunt_cmdi(deps, identity=None, points=points)
+    assert findings == []  # not vulnerable -> no finding
+    ep = next(e for e in memory.endpoints() if e.path == "/api/ping")
+    assert "cmdi" in ep.tested_for  # but a real result DID mark it tested
+
+
+def test_scope_denied_idor_probe_does_not_freeze_the_endpoint(tmp_path: Path) -> None:
+    deps, memory, _, http = _deps(tmp_path)
+    memory.add_endpoint(Endpoint(
+        id=memory.new_id("ep"), ts="", method="GET", url="https://evil.test/obj/{id}",
+        host="evil.test", path="/obj/{id}", params=[{"name": "id", "in": "path"}],
+        auth=True, source="test", tested_for=[],
+    ))
+    id_map = {"/obj/{id}": (1, 2)}
+    with http, deps.logger:
+        findings = run_hunt(deps, attacker="alice", victim="bob", id_map=id_map)
+    assert findings == []
+    ep = next(e for e in memory.endpoints() if e.path == "/obj/{id}")
+    assert "idor" not in ep.tested_for, "scope-denied probe wrongly froze the endpoint"
 
 
 def test_validator_rejects_when_the_bug_no_longer_reproduces(tmp_path: Path) -> None:
