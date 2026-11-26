@@ -1,181 +1,341 @@
-"""bughunter CLI — recon | hunt | validate | report | bench.
+"""bughunter CLI — status | recon | surface | hunt | validate | report.
 
-The ONLY lever to switch models is ``--model <card.yaml>`` (27B dense ↔ MoE).
+Model selection is a SINGLE global lever placed BEFORE the command:
+    bughunter --model models/qwen3-moe-a3b.yaml recon target.com
+Swapping ``--model`` is the only change needed to run on a different model (27B ↔ MoE).
+
+`recon` is deterministic and NON-LLM (it burns no model tokens); `surface`/`hunt`/
+`validate` drive the local model through the model-agnostic ReAct loop.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import uuid
 from pathlib import Path
 
-from bughunter import config
+from bughunter import config, doctor
 from bughunter.agents.base import HUNTER
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.llm import (
     Budget,
+    ModelCard,
     OpenAICompatibleProvider,
     get_template,
     load_model_card,
     make_counter,
 )
+from bughunter.memory import Memory
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
+from bughunter.orchestrator.pipeline import RuntimeDeps, run_surface, run_validate
 from bughunter.orchestrator.react import run_react
-from bughunter.orchestrator.tools_registry import build_tools, tool_specs
-from bughunter.security import ScopeError, load_scope
-from bughunter.tools.base import RunCtx
+from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
+from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_specs
+from bughunter.security import Scope, ScopeError
+from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
 
 _PKG_ROOT = Path(__file__).resolve().parent
 _SKILLS_ROOT = _PKG_ROOT / "skills"
+_MODELS_DIR = Path("models")
+# Ledger rotation: compact a ledger once it passes this size (correctness-preserving).
+_LEDGER_MAX_BYTES = 2_000_000
 
 
-def _load_scope_or_exit(target: str) -> object:
+def _fail(msg: str, code: int = 2) -> int:
+    print(f"error: {msg}", file=sys.stderr)
+    return code
+
+
+def _resolve_scope(target: str, *, create: bool) -> Scope | None:
+    """Load (optionally derive) the target's scope, or print guidance and return None."""
     path = config.scope_path(target)
-    if not path.exists():
+    try:
+        return config.resolve_scope(target, create=create)
+    except ScopeError as exc:
         print(
-            f"error: no scope for target '{target}'.\n"
-            f"       create {path} : {{\"assets\": [\"example.com\"], \"exclusions\": []}}",
+            f"error: no usable scope for '{target}': {exc}\n"
+            f"       create {path} : {{\"assets\": [\"example.com\"], \"exclusions\": []}}\n"
+            f"       or pass a target that is itself an asset (domain, *.wildcard, URL, IP).",
             file=sys.stderr,
         )
-        raise SystemExit(2)
-    try:
-        return load_scope(path)
-    except (ScopeError, ValueError) as exc:
+        return None
+    except (ValueError, OSError) as exc:
         print(f"error: invalid scope.json: {exc}", file=sys.stderr)
-        raise SystemExit(2) from exc
+        return None
 
 
-def cmd_recon(args: argparse.Namespace) -> int:
-    """Offline: print the resolved scope and the probe seeds (no LLM)."""
-    scope = _load_scope_or_exit(args.target)
-    seeds = config.seed_urls(scope)  # type: ignore[arg-type]
-    print(f"target: {args.target}")
-    print(f"assets: {len(scope.assets)}  exclusions: {len(scope.exclusions)}")  # type: ignore[attr-defined]
-    for asset in scope.assets:  # type: ignore[attr-defined]
-        print(f"  - {asset.normalized} [{asset.fmt}] executable={asset.executable}")
-    print(f"seeds ({len(seeds)}):")
-    for seed in seeds:
-        print(f"  - {seed}")
-    print("\nRun `bughunter hunt` to probe them with a model.")
-    return 0
+def _require_model(args: argparse.Namespace) -> ModelCard | None:
+    if not getattr(args, "model", None):
+        print(
+            "error: this command needs a model card. Put --model BEFORE the command:\n"
+            "       bughunter --model models/qwen3-27b.yaml "
+            f"{args.command} <target>",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        return load_model_card(args.model)
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        print(f"error: cannot load model card {args.model}: {exc}", file=sys.stderr)
+        return None
 
 
-def cmd_hunt(args: argparse.Namespace) -> int:
-    config.load_dotenv()
-    card = load_model_card(args.model)
-    scope = _load_scope_or_exit(args.target)
-    guard = config.build_guard(scope, args.target)  # type: ignore[arg-type]
-    seeds = config.seed_urls(scope)[:10]  # type: ignore[arg-type]
+def _load_accounts(target: str) -> dict[str, object] | None:
+    """Optional test-account config at state/<target>/accounts.json (gitignored)."""
+    path = config.target_dir(target) / "accounts.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    return data if isinstance(data, dict) else None
 
+
+def _memory(target: str) -> Memory:
+    return Memory(
+        config.target_dir(target),
+        rotate_max_bytes=_LEDGER_MAX_BYTES,
+        rotate_backups=3,
+    )
+
+
+def _build_deps(
+    args: argparse.Namespace, scope: Scope, card: ModelCard
+) -> tuple[RuntimeDeps, HttpClient]:
+    """Assemble RuntimeDeps + the HttpClient (caller manages their lifecycles)."""
+    guard = config.build_guard(scope, args.target)
     provider = OpenAICompatibleProvider(card)
     template = get_template(card.chat_template)
     counter = make_counter(card, provider)
     budget = Budget(card, counter)
-
     http = HttpClient(guard)
-    tools = build_tools(http)
+    sessions = SessionStore()
+    accounts = _load_accounts(args.target) or {}
+    identities = accounts.get("identities", {})
+    if isinstance(identities, dict):
+        for label, headers in identities.items():
+            if isinstance(headers, dict):
+                sessions.set(Identity(str(label), {str(k): str(v) for k, v in headers.items()}))
+    tools, specs = build_runtime_tools(http, sessions)
     ctx = RunCtx(
         target=args.target,
         raw_dir=config.raw_dir(args.target),
         tool_output_max_tokens=card.tool_output_max_tokens,
         count_tokens=counter.count,
     )
-
     traj = config.trajectories_path(args.target)
     traj.parent.mkdir(parents=True, exist_ok=True)
-    run_id = uuid.uuid4().hex
-    logger = TrajectoryLogger(traj, run_id=run_id, model_id=card.id)
+    logger = TrajectoryLogger(traj, run_id=uuid.uuid4().hex, model_id=card.id)
+    deps = RuntimeDeps(
+        card=card, provider=provider, template=template, budget=budget, guard=guard,
+        ctx=ctx, memory=_memory(args.target), logger=logger, tools=tools, tool_specs=specs,
+        pkg_root=_PKG_ROOT, skills_root=_SKILLS_ROOT,
+    )
+    return deps, http
 
+
+# --- commands ----------------------------------------------------------------
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    """Doctor: list model cards + which external recon tools are present."""
+    config.load_dotenv()
+    report = doctor.build_report(_MODELS_DIR)
+    print(report.render())
+    return 0
+
+
+def cmd_recon(args: argparse.Namespace) -> int:
+    """Deterministic, NON-LLM recon pipeline → endpoints.jsonl (burns no model tokens)."""
+    config.load_dotenv()
+    scope = _resolve_scope(args.target, create=True)
+    if scope is None:
+        return 2
+    guard = config.build_guard(scope, args.target)
+    memory = _memory(args.target)
+    # recon output is deterministic text written to disk; no model tokenizer involved.
+    ctx = RunCtx(
+        target=args.target, raw_dir=config.raw_dir(args.target),
+        tool_output_max_tokens=10_000, count_tokens=lambda s: len(s.split()),
+    )
+    print(f"target: {args.target}  assets: {len(scope.assets)}")
+    report = run_recon_pipeline(
+        scope=scope, guard=guard, ctx=ctx, memory=memory,
+        light_nuclei=args.nuclei, crawl=not args.no_crawl,
+    )
+    for line in report.tool_lines():
+        print(line)
+    print(f"endpoints recorded: {len(report.endpoints)} -> {memory.endpoints_path}")
+    return 0
+
+
+def cmd_surface(args: argparse.Namespace) -> int:
+    """LLM ranks the script-generated attack surface to prioritise hunting."""
+    config.load_dotenv()
+    card = _require_model(args)
+    if card is None:
+        return 2
+    scope = _resolve_scope(args.target, create=False)
+    if scope is None:
+        return 2
+    deps, http = _build_deps(args, scope, card)
+    print(f"target={args.target} model={card.id}")
+    try:
+        with http, deps.logger:
+            ranking = run_surface(deps)
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        return _fail(f"surface aborted: {type(exc).__name__}: {exc}", 1)
+    if not ranking:
+        print("no untested endpoints to rank (run `recon` first).")
+        return 0
+    for i, item in enumerate(ranking, start=1):
+        print(f"  {i}. {item['endpoint_id']}: {item['reason']}")
+    print(f"ranking written: {deps.memory.endpoints_path.parent / 'surface.json'}")
+    return 0
+
+
+def cmd_hunt(args: argparse.Namespace) -> int:
+    """Drive the local model through the ReAct loop over the in-scope seeds."""
+    config.load_dotenv()
+    card = _require_model(args)
+    if card is None:
+        return 2
+    scope = _resolve_scope(args.target, create=False)
+    if scope is None:
+        return 2
+    deps, http = _build_deps(args, scope, card)
+    seeds = config.seed_urls(scope)[:10]
     goal = args.goal or (
         "Probe each in-scope seed URL with http_probe and report status, server and "
         "title. When you have probed them, finish with a short summary."
     )
     task = HUNTER.make_task(goal, state_slice={"seeds": seeds}, max_steps=args.max_steps)
-
-    print(f"target={args.target} model={card.id} endpoint={card.endpoint} run={run_id}")
+    print(
+        f"target={args.target} model={card.id} endpoint={card.endpoint} "
+        f"tool_calling={card.tool_calling}"
+    )
     try:
-        with http, logger:
+        with http, deps.logger:
             steps = run_react(
-                task,
-                card=card,
-                provider=provider,
-                template=template,
-                budget=budget,
-                guard=guard,
-                tools=tools,
-                tool_specs=tool_specs(),
-                ctx=ctx,
-                logger=logger,
-                agents_md=load_agents_md(_PKG_ROOT),
-                skill_md=load_skill_md(_SKILLS_ROOT, task.skill),
-                reasoning=card.reasoning,
+                task, card=card, provider=deps.provider, template=deps.template,
+                budget=deps.budget, guard=deps.guard, tools=deps.tools, tool_specs=tool_specs(),
+                ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
+                skill_md=load_skill_md(_SKILLS_ROOT, task.skill), reasoning=card.reasoning,
+                skills_root=_SKILLS_ROOT,
             )
-    except Exception as exc:  # noqa: BLE001 - CLI boundary: report, don't traceback
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
         print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
         return 1
-
     for step in steps:
         tag = "final" if step.done and step.action.tool == "final" else step.action.tool
         print(f"  step {step.step}: {tag}")
-    print(f"trajectory: {traj}")
+    print(f"trajectory: {config.trajectories_path(args.target)}")
     return 0
 
 
-def _not_yet(name: str, phase: str) -> int:
-    print(f"`{name}` is planned for {phase}. See PLAN.md §12.", file=sys.stderr)
-    return 1
-
-
 def cmd_validate(args: argparse.Namespace) -> int:
-    return _not_yet("validate", "P2")
+    """Independent re-test of draft findings (needs accounts.json for the IDOR vertical)."""
+    config.load_dotenv()
+    card = _require_model(args)
+    if card is None:
+        return 2
+    scope = _resolve_scope(args.target, create=False)
+    if scope is None:
+        return 2
+    accounts = _load_accounts(args.target)
+    if not accounts or "attacker" not in accounts or "id_map" not in accounts:
+        print(
+            "validate needs test accounts. Create "
+            f"{config.target_dir(args.target) / 'accounts.json'} :\n"
+            '  {"attacker":"A","victim":"B","identities":{"A":{"Authorization":"Bearer .."},'
+            '"B":{"Authorization":"Bearer .."}},"id_map":{"/rest/basket/{id}":[6,7]}}',
+            file=sys.stderr,
+        )
+        return 2
+    raw_map = accounts["id_map"]
+    if not isinstance(raw_map, dict):
+        return _fail("accounts.json 'id_map' must be an object of path -> [id_self, id_other]")
+    id_map: dict[str, tuple[int, int]] = {}
+    for key, pair in raw_map.items():
+        seq = list(pair) if isinstance(pair, (list, tuple)) else []
+        if len(seq) != 2:
+            return _fail(f"accounts.json id_map['{key}'] must be [id_self, id_other]")
+        id_map[str(key)] = (int(seq[0]), int(seq[1]))
+    deps, http = _build_deps(args, scope, card)
+    print(f"target={args.target} model={card.id}")
+    try:
+        with http, deps.logger:
+            validated = run_validate(
+                deps, attacker=str(accounts["attacker"]), victim=str(accounts["victim"]),
+                id_map=id_map,
+            )
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        return _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
+    for f in validated:
+        verdict = f.validator.verdict if f.validator else "?"
+        print(f"  {f.id}: {f.title} -> {verdict} (status={f.status})")
+    print(f"findings: {deps.memory.findings_path}")
+    return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    return _not_yet("report", "P3")
-
-
-def cmd_bench(args: argparse.Namespace) -> int:
-    return _not_yet("bench", "P2")
+    """Print validated/draft findings sorted by severity (full triage is P3)."""
+    config.load_dotenv()
+    memory = _memory(args.target)
+    order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+    findings = sorted(
+        memory.findings(), key=lambda f: (order.get(f.severity, 9), f.id)
+    )
+    if not findings:
+        print("no findings yet.")
+        return 0
+    for f in findings:
+        verdict = f.validator.verdict if f.validator else "unvalidated"
+        cwes = ", ".join(f.cwe)
+        print(f"[{f.severity}] {f.title} ({cwes}) status={f.status} validator={verdict}")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bughunter", description=__doc__)
+    # The ONLY model lever, placed before the command.
+    parser.add_argument("--model", default=None, help="path to a model card YAML (global)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_target(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--target", required=True, help="target name -> state/<target>/")
+        p.add_argument("target", help="target name / asset (domain, *.wildcard, URL, IP)")
 
-    def add_model(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--model", required=True, help="path to a model card YAML")
+    p_status = sub.add_parser("status", help="list model cards + external recon tools")
+    p_status.set_defaults(func=cmd_status)
 
-    p_recon = sub.add_parser("recon", help="show resolved scope + probe seeds (offline)")
+    p_recon = sub.add_parser("recon", aliases=["r"], help="deterministic recon -> endpoints.jsonl")
     add_target(p_recon)
+    p_recon.add_argument("--nuclei", action="store_true", help="add a light nuclei signal sweep")
+    p_recon.add_argument("--no-crawl", action="store_true", help="skip katana/gau crawling")
     p_recon.set_defaults(func=cmd_recon)
 
-    p_hunt = sub.add_parser("hunt", help="run the ReAct loop against the local endpoint")
+    p_surface = sub.add_parser("surface", help="LLM ranks the attack surface for hunting")
+    add_target(p_surface)
+    p_surface.set_defaults(func=cmd_surface)
+
+    p_hunt = sub.add_parser("hunt", aliases=["h"], help="run the ReAct loop against the model")
     add_target(p_hunt)
-    add_model(p_hunt)
     p_hunt.add_argument("--goal", default=None, help="override the hunt goal")
     p_hunt.add_argument("--max-steps", type=int, default=6, dest="max_steps")
-    p_hunt.add_argument("--family", default=None, help="vuln family (P1+)")
     p_hunt.set_defaults(func=cmd_hunt)
 
-    p_validate = sub.add_parser("validate", help="(P2) independent re-test of findings")
+    p_validate = sub.add_parser("validate", aliases=["v"], help="independent re-test of findings")
     add_target(p_validate)
-    add_model(p_validate)
     p_validate.set_defaults(func=cmd_validate)
 
-    p_report = sub.add_parser("report", help="(P3) sortable final report")
+    p_report = sub.add_parser("report", help="print findings sorted by severity")
     add_target(p_report)
     p_report.set_defaults(func=cmd_report)
-
-    p_bench = sub.add_parser("bench", help="(P2) benchmark harness")
-    add_model(p_bench)
-    p_bench.add_argument("--suite", default="dvwa")
-    p_bench.set_defaults(func=cmd_bench)
 
     return parser
 
@@ -183,8 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    func = args.func
-    return int(func(args))
+    return int(args.func(args))
 
 
 if __name__ == "__main__":

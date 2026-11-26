@@ -5,12 +5,23 @@ CLI + files only — no server, no DB. State lives under ``state/<target>/`` (gi
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from bughunter.security import Scope, ScopeError, ScopeGuard, detect_scope_asset
+from bughunter.security import Scope, ScopeError, ScopeGuard, detect_scope_asset, load_scope
 from bughunter.security.policy import FALLBACK_USER_AGENT, ExecutionPolicy
+
+# A target name becomes a directory under state/; keep it to a safe charset so a scope
+# like "*.example.com" cannot smuggle path separators or globs into a filesystem path.
+_UNSAFE_TARGET = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def safe_target_name(target: str) -> str:
+    name = _UNSAFE_TARGET.sub("_", target.strip()).strip("._-")
+    return name or "target"
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
@@ -31,7 +42,7 @@ def state_root() -> Path:
 
 
 def target_dir(target: str) -> Path:
-    return state_root() / target
+    return state_root() / safe_target_name(target)
 
 
 def raw_dir(target: str) -> Path:
@@ -94,12 +105,42 @@ def build_guard(scope: Scope, target: str) -> ScopeGuard:
     return ScopeGuard(scope.assets, policy, limiter=limiter)
 
 
+def ensure_scope_file(target: str) -> tuple[Path, bool]:
+    """Ensure ``state/<target>/scope.json`` exists; derive it from the target if not.
+
+    Returns ``(path, created)``. The target must itself parse as a scope asset (domain,
+    wildcard, URL, IP or CIDR) for auto-creation; scope stays enforced in code, and this
+    only materialises the asset the user named on the command line. Raises ``ScopeError``
+    if the target is not a valid asset and no scope file exists yet.
+    """
+    path = scope_path(target)
+    if path.exists():
+        return path, False
+    asset = detect_scope_asset(target)  # raises ScopeError on a non-asset target
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"assets": [asset.normalized], "exclusions": []}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return path, True
+
+
+def resolve_scope(target: str, *, create: bool) -> Scope:
+    """Load the target's scope, optionally deriving it from the target name first."""
+    if create:
+        ensure_scope_file(target)
+    return load_scope(scope_path(target))
+
+
 def seed_urls(scope: Scope) -> list[str]:
     """Derive concrete probe seeds from executable scope assets."""
     seeds: list[str] = []
     for asset in scope.assets:
         if asset.fmt == "URL":
             seeds.append(asset.normalized)
+        elif asset.fmt == "WILDCARD_DOMAIN" and asset.normalized.startswith("*."):
+            # A wildcard (*.example.com) seeds its apex; subdomain enum finds the rest.
+            seeds.append(f"https://{asset.normalized[2:]}/")
         elif asset.fmt in ("DOMAIN", "SUBDOMAIN", "HOSTNAME") and asset.hostname:
             seeds.append(f"https://{asset.hostname}/")
     # de-duplicate, preserve order

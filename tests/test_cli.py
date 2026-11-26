@@ -1,0 +1,76 @@
+"""CLI: global --model placement, aliases, deterministic recon, scope derivation, report."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from bughunter import config
+from bughunter.cli import main
+
+
+@pytest.fixture(autouse=True)
+def _state_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
+    return tmp_path
+
+
+def test_status_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "model cards:" in out
+    assert "external recon tools:" in out
+
+
+def test_recon_derives_scope_and_records_seed(capsys: pytest.CaptureFixture[str]) -> None:
+    # No external tools installed in the sandbox -> every step skipped gracefully, but the
+    # in-scope seed is still recorded and scope.json is derived from the target.
+    assert main(["recon", "example.com"]) == 0
+    scope_file = config.scope_path("example.com")
+    assert scope_file.exists()
+    derived = json.loads(scope_file.read_text())
+    assert derived["assets"] == ["example.com"]
+    endpoints = config.target_dir("example.com") / "endpoints.jsonl"
+    assert endpoints.exists()
+    recs = [json.loads(line) for line in endpoints.read_text().splitlines()]
+    assert any(r["url"] == "https://example.com/" for r in recs)
+    assert "[skip]" in capsys.readouterr().out  # tools gated
+
+
+def test_recon_alias_r_works() -> None:
+    assert main(["r", "example.com"]) == 0
+
+
+def test_target_name_is_sanitised_for_wildcard() -> None:
+    assert main(["recon", "*.example.com"]) == 0
+    # "*.example.com" -> safe dir name (no glob / separators)
+    assert config.safe_target_name("*.example.com") == "example.com"
+    assert config.target_dir("*.example.com").name == "example.com"
+
+
+def test_report_with_no_findings(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["report", "example.com"]) == 0
+    assert "no findings yet" in capsys.readouterr().out
+
+
+def test_commands_needing_a_model_fail_clearly_without_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # --model is a GLOBAL lever before the command; omitting it is a clean error, not a crash.
+    assert main(["surface", "example.com"]) == 2
+    err = capsys.readouterr().err
+    assert "needs a model card" in err and "--model BEFORE the command" in err
+
+
+def test_global_model_is_parsed_before_command() -> None:
+    # Placing --model before the command is accepted (status ignores it, but it parses).
+    assert main(["--model", "models/qwen3-27b.yaml", "status"]) == 0
+
+
+def test_recon_on_non_asset_target_is_a_clean_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["recon", "this is not a host"]) == 2
+    assert "no usable scope" in capsys.readouterr().err
