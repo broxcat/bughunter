@@ -1,50 +1,159 @@
 # bughunter
 
 CLI assistant for **authorized** web vulnerability research (bug-bounty, YesWeHack
-style). The hunting is performed by RUNTIME agents (Recon / Hunter / Validator /
-Reporter) running on **your local LLM** (Qwen or any OpenAI-compatible endpoint).
-No web UI, no server, no server database — CLI + files only.
+style). Hunting is performed by RUNTIME agents (Recon / Surface / Hunter / Validator)
+running on **your local LLM** (Qwen, or any OpenAI-compatible endpoint). No web UI, no
+server, no server database — CLI + JSONL/MD/YAML files only.
 
-> Use only against targets you are explicitly authorized to test. Scope is enforced
-> in code by a mandatory `scope_guard`; the LLM cannot structurally leave scope.
+> ⚠️ **Authorized testing only.** Test exclusively targets you have explicit written
+> permission to test (your own systems, or an in-scope bug-bounty program). Scope is
+> enforced **in code** by a mandatory `scope_guard`; the LLM cannot structurally leave
+> scope. You are responsible for staying within your authorization and rate limits.
 
 ## Install
 
+`uv` manages Python 3.12 + dependencies.
+
 ```bash
-# uv manages Python + deps (see .python-version -> 3.12)
-uv sync
+# uv is a standalone binary; it may live in ~/.local/bin, which is not on PATH by default
+export PATH="$HOME/.local/bin:$PATH"
+
+uv sync                 # create the venv + install deps
 uv run bughunter --help
+uv run bughunter status # what will run: model cards + which recon tools are present
 ```
 
-## Model-agnostic by design
+### External recon tools (optional — skipped if absent)
 
-The **only** thing that changes between models is the `--model <card.yaml>` file.
+`bughunter recon` can drive the standard ProjectDiscovery / recon toolchain. All are
+**optional**: any tool that is not installed is *gracefully skipped* with a logged note,
+and `bughunter status` shows you which are present before you run.
+
+Install [Go](https://go.dev/dl/) first, then:
 
 ```bash
-# 27B dense
-uv run bughunter hunt --target acme --model models/qwen3-27b.yaml
-
-# Same command, MoE — change ONLY --model
-uv run bughunter hunt --target acme --model models/qwen3-moe-a3b.yaml
+go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest  # subdomains
+go install github.com/projectdiscovery/httpx/cmd/httpx@latest             # live hosts
+go install github.com/projectdiscovery/katana/cmd/katana@latest           # crawl
+go install github.com/lc/gau/v2/cmd/gau@latest                            # historical URLs
+go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest        # light signals
+export PATH="$PATH:$(go env GOPATH)/bin"
+# optional: export CHAOS_API_KEY=... to enrich subdomain enumeration
 ```
 
-## Local endpoint for the P0 smoke test
+> Note: the Python `httpx` package also ships an `httpx` CLI. bughunter ignores a
+> `httpx` found inside a Python environment so it never masquerades as ProjectDiscovery's.
 
-P0 exercises the plumbing (ReAct loop, tool protocol, scope_guard, budget) with a
-**small fast model**, not the big Qwen. The endpoint URL always comes from the model
-card (`endpoint:`), default `http://localhost:8080/v1`.
+## Serving Qwen locally
 
-- **llama.cpp (HIP/ROCm)**: serve an OpenAI-compatible endpoint on `:8080`.
-- **Ollama variant**: `ollama serve` + a 7B; point the card at
-  `http://localhost:11434/v1`.
+The endpoint and tokenizer always come from the **model card** (`models/*.yaml`); the
+card is the only lever. Two reference setups:
 
-Switch to the real Qwen in P1.
+**27B dense — llama.cpp (HIP / ROCm):** serve an OpenAI-compatible endpoint on `:8080`
+with the built-in `/tokenize` route (exact token counts).
+
+```bash
+llama-server -m qwen3-27b-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 32768
+# -> models/qwen3-27b.yaml : endpoint http://localhost:8080/v1, tokenizer: server
+```
+
+**MoE A3B — Ollama:** OpenAI-compatible endpoint on `:11434`. Ollama has no `/tokenize`,
+so this card counts tokens with the HF tokenizer (install the optional `tokenizers` dep).
+
+```bash
+ollama pull qwen3:30b-a3b && ollama serve
+uv sync --extra hf    # provides the 'tokenizers' package for tokenizer: hf
+# -> models/qwen3-moe-a3b.yaml : endpoint http://localhost:11434/v1, tokenizer: hf
+```
+
+Point a card at your server by editing its `endpoint:` / `model:` / `tokenizer:` fields.
+If your endpoint needs a key: `export BUGHUNTER_LLM_API_KEY=...` (the card names the env
+var, never the key).
+
+## Commands
+
+The model is a **single global lever placed BEFORE the command**:
+
+```bash
+bughunter --model <card.yaml> <command> <target>
+```
+
+`recon` is deterministic and **burns no model tokens**; `surface` / `hunt` / `validate`
+drive the model.
+
+```bash
+# 1. Recon — deterministic enumeration into endpoints.jsonl (no LLM). Scope is derived
+#    from the target if state/<target>/scope.json does not exist yet.
+uv run bughunter recon acme.com           # alias: r
+uv run bughunter recon '*.acme.com'       # wildcard: subdomain-enum + crawl, in scope only
+uv run bughunter recon acme.com --nuclei  # add a light nuclei signal sweep
+uv run bughunter recon acme.com --no-crawl
+
+# 2. Surface — the model ranks the (script-generated) attack surface for hunting.
+uv run bughunter --model models/qwen3-27b.yaml surface acme.com
+
+# 3. Hunt — run the ReAct loop. Only --model changes between the two Qwen models:
+uv run bughunter --model models/qwen3-27b.yaml     hunt acme.com   # 27B dense ; alias: h
+uv run bughunter --model models/qwen3-moe-a3b.yaml hunt acme.com   # MoE — SAME command
+
+# 4. Validate — independent re-test of draft findings (needs test accounts, below).
+uv run bughunter --model models/qwen3-27b.yaml validate acme.com   # alias: v
+
+# 5. Report — findings sorted by severity.
+uv run bughunter report acme.com
+```
+
+### Scope
+
+`state/<target>/scope.json` is the single source of truth, enforced in code:
+
+```json
+{ "assets": ["*.acme.com", "https://api.acme.com"], "exclusions": ["admin.acme.com"] }
+```
+
+A bare `recon acme.com` auto-creates it from the target. A wildcard `*.acme.com` matches
+**sub**domains only (not the apex), the YesWeHack convention. Every host a recon tool
+discovers is re-checked against the scope before it is probed.
+
+### Rules of engagement & rate limiting
+
+- Every outbound request passes the mandatory `scope_guard` (host + path + category +
+  rate limit + no-follow redirects). Out of scope ⇒ the request is never sent.
+- Identity headers are forced on every request: set a mandatory User-Agent with
+  `BUGHUNTER_USER_AGENT`, and an optional researcher tag with `BUGHUNTER_HUNTER_USERNAME`.
+- Rate limit defaults are conservative; recon tools inherit the same rate + headers.
+- **No captured raw evidence ⇒ no finding.** A finding requires on-disk request/response
+  bytes and is re-tested by an independent validator.
+
+### Test accounts (for `validate` / the IDOR vertical)
+
+`validate` re-tests cross-user findings, which needs two authenticated identities. Put
+them in `state/<target>/accounts.json` (gitignored — never committed):
+
+```json
+{
+  "attacker": "A", "victim": "B",
+  "identities": { "A": {"Authorization": "Bearer ..."}, "B": {"Authorization": "Bearer ..."} },
+  "id_map": { "/rest/basket/{id}": [6, 7] }
+}
+```
+
+## Model-agnostic & constrained context
+
+Switching models is a card swap, nothing else. Token counting is bound to the card
+(`tokenizer: server` or `hf`, never tiktoken/heuristics); raw tool output never enters
+the model — a deterministic parser writes raw to disk and feeds back only a capped,
+credential-scrubbed summary; each subtask rebuilds a fresh minimal context under the
+card's hard KV-cache budget, trimming oldest history to fit.
+
+## Validating on the real Qwen
+
+The sandbox has no Qwen endpoint, so the test suite drives the agents with a
+deterministic brain (the exploit/evidence/validation are real). **Running the full chain
+against your real 27B dense and MoE models on your own machine is your shakedown** — use
+the commands above, changing only `--model`.
 
 ## Layout
 
 See [`PLAN.md`](PLAN.md) for the frozen interfaces, data schemas and the model-card
-contract. Build is performed by the Agent Team in `.claude/agents/`.
-
-## Status
-
-**P0 — Fondations** (in progress). See `PLAN.md` §12 for the roadmap.
+contract. The codebase is built by the Agent Team in `.claude/agents/`.

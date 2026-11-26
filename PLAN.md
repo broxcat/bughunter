@@ -1,10 +1,29 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.3 — P0 complété (correctif n°2 appliqué), en attente de validation avant P1.** Ce document gèle les **interfaces**, les
+> **Statut : v1.5 — P2 livré (recon CLI + agents sur deux cards), en attente de validation avant P3.** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.5 (2026-11-26, P2 livré)** — Recon CLI déterministe (non-LLM) + validation des
+  agents sur les DEUX model cards. (A) Wrappers d'outils externes (subfinder/httpx/katana/
+  gau/nuclei) derrière `CommandRunner` : entrées in-scope seulement, **re-filtrage par
+  scope_guard de tout hôte/URL découvert** avant sondage, parsing déterministe, brut sur
+  disque, rate-limit + headers d'identité partagés, **gating gracieux** (outil absent =
+  étape sautée + note). `SubprocessRunner` exclut les console-scripts Python (collision
+  `httpx`). `run_recon_pipeline` : sous-domaines → hôtes vivants → crawl → signaux nuclei
+  légers (signaux, **jamais** findings) ; gère le wildcard `*.domaine` (apex) ; persiste
+  des endpoints dédupliqués dans `endpoints.jsonl`. Rotation/compaction des ledgers
+  (`compact_ledger`, fold last-wins préservant l'état, backups plafonnés ; `Memory` a un
+  déclencheur par taille). (B) Tool-calling **natif** câblé dans ReAct (lève `card.tool_calling`
+  ; schéma OpenAI depuis les mêmes `ToolSpec` ; repli prompted) — prompted ET natif parsent.
+  Agent `surface` : classe la vue d'attaque générée **par script** (`surface_candidates`),
+  décision d'ordre par le LLM, ids filtrés sur la vue, persiste `surface.json`. Tests sur
+  **qwen3-27b.yaml ET qwen3-moe-a3b.yaml** (chaîne identique, budget serré → compaction
+  d'historique). (C) CLI : positionnel `target`, `--model` global AVANT la commande, sous-
+  commandes + alias `status|recon(r)|surface|hunt(h)|validate(v)|report`, scope dérivé du
+  target, noms de target assainis. Carte MoE pointée sur Ollama `:11434` + `tokenizer: hf`.
+  Shakedown sur le vrai Qwen = étape utilisateur (pas d'endpoint dans le sandbox).
 - **v1.4 (2026-11-26, P1 livré)** — Verticale IDOR de bout en bout : ledgers JSONL + vues
   filtrées (script), disclosure progressive via `_manifest.json`, validator indépendant
   (`build_validator_context`, sans raisonnement du hunter), outils `recon_probe`/`idor_probe`
@@ -694,3 +713,52 @@ indépendant qui re-teste ; écrit `validator` + `status=validated|retracted`.
 Démo P1 : IDOR réel sur Juice Shop (`/rest/basket/{id}`), evidence = diff HTTP
 cross-user, re-validé. Pilote LLM scriptable (pas d'endpoint Qwen dans le sandbox) ;
 l'exploit, l'evidence et la validation sont réels.
+
+## P2 — Recon CLI + agents sur deux cards (contrats figés)
+
+### Recon déterministe (`tools/recon/external.py`, `orchestrator/recon_pipeline.py`)
+`CommandRunner` (protocole) isole le subprocess ; `SubprocessRunner` résout par PATH,
+sans shell, et **ignore un binaire trouvé dans un répertoire de console-scripts Python**
+(collision `httpx`). `ReconIdentity.from_guard` dérive rate-limit + User-Agent + headers
+du policy du guard, partagés par tous les outils. Chaque `run_<tool>` → `ReconStep`
+(`ran`, `note`, `hosts`, `urls`, `endpoints`, `raw_ref`, `dropped_out_of_scope`) :
+entrée in-scope seulement ; **tout hôte/URL découvert est re-vérifié par le guard** ;
+parsing déterministe ; brut écrit via `write_raw` ; outil absent ⇒ `ran=False` + note.
+`run_recon_pipeline(scope, guard, ctx, memory, runner=None, identity=None, light_nuclei,
+crawl)` → `ReconReport(steps, endpoints, hosts)` ; enchaîne subfinder (apex d'un
+`*.wildcard`) → httpx → katana/gau → nuclei (signaux, **pas** de finding) ; persiste des
+`Endpoint(source="recon")` dédupliqués (seeds in-scope seuls si aucun outil).
+
+### Rotation mémoire (`memory/rotation.py`)
+`compact_ledger(path, backups=3) -> CompactionResult` : fold **last-wins** (identique aux
+lecteurs), réécrit le fichier vif, backups `.bak.N` plafonnés ; no-op si rien n'est
+superseded (préserve l'état courant exactement). `Memory(..., rotate_max_bytes=0,
+rotate_backups=3)` : déclencheur par taille à l'`_append` (0 = off, défaut) ; `Memory.compact()`.
+
+### Tool-calling natif (`llm/tool_protocol.py`, `orchestrator/react.py`)
+`native_tool_schema(specs)` rend le catalogue en fonctions OpenAI depuis les **mêmes**
+`ToolSpec` que le prompté. `run_react` lève `card.tool_calling` : natif ⇒ avance `tools`
+au serveur et lit `tool_calls` (`parse_native_tool_calls`) ; sinon (ou serveur natif
+répondant en contenu) repli sur l'enveloppe promptée (strip raisonnement + réparation).
+Prompted ET natif résolvent un appel — bascule = levier de model card, pas de code/skill.
+
+### Agent surface (`memory/views.py`, `orchestrator/pipeline.py`)
+`surface_candidates(memory, limit)` : vue **script** (endpoints non testés IDOR,
+auth+object-id pré-triés). `run_surface(deps, limit)` : l'agent `surface` émet un `final`
+`{"ranking":[{endpoint_id, reason}]}` ; ids filtrés sur la vue (id inventé rejeté),
+candidats non classés ajoutés en queue (aucun perdu), persisté dans `surface.json`.
+
+### CLI (`cli.py`) + config
+`bughunter --model <card> <commande> <target>` (`--model` global AVANT la commande).
+Sous-commandes + alias : `status`, `recon`(r), `surface`, `hunt`(h), `validate`(v),
+`report`. `recon` = pipeline déterministe → `endpoints.jsonl` (ne brûle pas le modèle),
+dérive `scope.json` du target si absent. `config.safe_target_name` assainit le nom de
+target (un `*.wildcard` ne peut pas injecter un séparateur de chemin) ; `resolve_scope`
+dérive/charge ; `seed_urls` gère l'apex d'un wildcard. `validate` lit un
+`accounts.json` optionnel (gitignoré). `status` = doctor (model cards + outils recon).
+
+### Validation deux cards (`tests/test_two_cards.py`)
+La chaîne recon→hunt→validate donne le MÊME résultat (tag `model_id` par carte) sur
+`qwen3-27b.yaml` et `qwen3-moe-a3b.yaml` ; un budget KV serré déclenche la compaction
+d'historique model-bound. Carte MoE : Ollama `:11434`, `tokenizer: hf` (pas de `/tokenize`).
+**Shakedown sur le vrai Qwen (27B + MoE) = étape utilisateur** ; le sandbox n'a pas d'endpoint.

@@ -1,18 +1,20 @@
-# Qwen3 MoE A3B (active 3B experts), llama.cpp HIP / ROCm.
-# Swap-in target: `bughunter hunt --model models/qwen3-moe-a3b.yaml ...` with no other change.
+# Qwen3 MoE A3B (active 3B experts), served by Ollama's OpenAI-compatible API.
+# Swap-in target: `bughunter --model models/qwen3-moe-a3b.yaml <cmd> <target>` — no other change.
 id: qwen3-moe-a3b             # unique id; tags trajectories
-endpoint: http://localhost:8080/v1
+endpoint: http://localhost:11434/v1   # Ollama OpenAI-compatible endpoint
 api_key_env: BUGHUNTER_LLM_API_KEY   # NAME of the env var, never the key itself
-model: null                   # server-side model name if required (else null)
+model: qwen3:30b-a3b          # Ollama model tag (served name); set to your pulled tag
 context_window: 40960
 max_output_tokens: 4096
 kv_cache_budget_tokens: 32000 # HARD cap enforced before emission
 tool_output_max_tokens: 1500  # cap on a tool summary injected into context
-tokenizer: server             # hf | server — token-count source (never tiktoken)
-hf_tokenizer_id: null         # e.g. "Qwen/Qwen3-30B-A3B" when tokenizer: hf
-tokenize_endpoint: /tokenize  # server path (llama.cpp) when tokenizer: server
+# Ollama exposes no llama.cpp /tokenize, so count exactly with the HF tokenizer instead
+# (install the optional 'tokenizers' dep). No silent heuristic fallback.
+tokenizer: hf                 # hf | server — token-count source (never tiktoken)
+hf_tokenizer_id: Qwen/Qwen3-30B-A3B   # HF repo whose tokenizer matches the served model
+tokenize_endpoint: /tokenize  # unused when tokenizer: hf
 chat_template: qwen3          # selects llm/templates/qwen3.py
-tool_calling: prompted        # prompted | native
+tool_calling: prompted        # prompted | native (flip to 'native' if your server does it)
 reasoning: hybrid             # hybrid (toggle think) | always | never
 temperature: 0.2
 top_p: 0.9
