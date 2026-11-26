@@ -32,9 +32,17 @@ from bughunter.llm import (
     make_counter,
 )
 from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
-from bughunter.memory import Endpoint, Memory
+from bughunter.memory import Endpoint, Finding, Memory
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
-from bughunter.orchestrator.pipeline import RuntimeDeps, run_hunt, run_surface, run_validate
+from bughunter.orchestrator.pipeline import (
+    CmdiPoint,
+    RuntimeDeps,
+    run_hunt,
+    run_hunt_cmdi,
+    run_surface,
+    run_validate,
+    run_validate_cmdi,
+)
 from bughunter.orchestrator.react import run_react
 from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
 from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_specs
@@ -177,6 +185,88 @@ def _seed_id_map_endpoints(
     return seeded
 
 
+def _cmdi_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[CmdiPoint]] | None:
+    """Extract (identity, points) from accounts.json for the command-injection vertical.
+
+    Shape::
+
+        "cmdi": {"identity": "A",
+                 "points": [{"endpoint": "/api/ping", "param": "host", "method": "GET"}]}
+
+    Returns None when absent/malformed (the caller then skips the cmdi vertical). A valid
+    config has at least one point with an ``endpoint`` and a ``param``; ``method`` defaults
+    to GET. ``identity`` is optional (cmdi may be unauthenticated).
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("cmdi")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[CmdiPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        param = entry.get("param")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(param, str) or not param:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        points.append(CmdiPoint(endpoint=endpoint, param=param, method=method))
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_cmdi_endpoints(
+    memory: Memory, scope: Scope, points: list[CmdiPoint]
+) -> int:
+    """Seed each cmdi point's endpoint path as an untested-for-cmdi endpoint template.
+
+    ``run_hunt_cmdi`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these injection points, so
+    without seeding the cmdi vertical would have nothing to hunt. Idempotent: a path already
+    in the ledger is left alone (folds last-wins).
+    """
+    # Key by (path, param): two parameters on the same path are each seeded (and tested),
+    # never collapsed to one. Idempotent across re-runs.
+    existing = {
+        (ep.path, str(p.get("name", "")))
+        for ep in memory.endpoints()
+        for p in (ep.params or [{}])
+    }
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if (path, point.param) in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": point.param, "in": "query" if point.method == "GET" else "body"}],
+                auth=True, source="cmdi_config", tested_for=[],
+            )
+        )
+        existing.add((path, point.param))
+        seeded += 1
+    return seeded
+
+
 def _memory(target: str) -> Memory:
     return Memory(
         config.target_dir(target),
@@ -202,7 +292,7 @@ def _build_deps(
         for label, headers in identities.items():
             if isinstance(headers, dict):
                 sessions.set(Identity(str(label), {str(k): str(v) for k, v in headers.items()}))
-    tools, specs = build_runtime_tools(http, sessions)
+    tools, specs = build_runtime_tools(http, sessions, include_cmdi=True)
     ctx = RunCtx(
         target=args.target,
         raw_dir=config.raw_dir(args.target),
@@ -297,17 +387,29 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     if scope is None:
         return 2
     deps, http = _build_deps(args, scope, card)
-    idor = None if args.goal else _idor_inputs(_load_accounts(args.target))
-    if idor is not None:
-        attacker, victim, id_map = idor
-        _seed_id_map_endpoints(deps.memory, scope, id_map)
-        print(
-            f"target={args.target} model={card.id} mode=idor "
-            f"endpoints={len(id_map)} attacker={attacker} victim={victim}"
-        )
+    accounts = None if args.goal else _load_accounts(args.target)
+    idor = _idor_inputs(accounts) if accounts is not None else None
+    cmdi = _cmdi_config(accounts) if accounts is not None else None
+    if idor is not None or cmdi is not None:
+        findings = []
         try:
             with http, deps.logger:
-                findings = run_hunt(deps, attacker=attacker, victim=victim, id_map=id_map)
+                if idor is not None:
+                    attacker, victim, id_map = idor
+                    _seed_id_map_endpoints(deps.memory, scope, id_map)
+                    print(
+                        f"target={args.target} model={card.id} mode=idor "
+                        f"endpoints={len(id_map)} attacker={attacker} victim={victim}"
+                    )
+                    findings += run_hunt(deps, attacker=attacker, victim=victim, id_map=id_map)
+                if cmdi is not None:
+                    identity, points = cmdi
+                    _seed_cmdi_endpoints(deps.memory, scope, points)
+                    print(
+                        f"target={args.target} model={card.id} mode=cmdi "
+                        f"points={len(points)} identity={identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_cmdi(deps, identity=identity, points=points)
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
             print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
@@ -348,7 +450,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    """Independent re-test of draft findings (needs accounts.json for the IDOR vertical)."""
+    """Independent re-test of draft findings (IDOR and/or cmdi, by accounts.json config)."""
     config.load_dotenv()
     card = _require_model(args)
     if card is None:
@@ -357,32 +459,33 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if scope is None:
         return 2
     accounts = _load_accounts(args.target)
-    if not accounts or "attacker" not in accounts or "id_map" not in accounts:
+    idor = _idor_inputs(accounts)
+    cmdi = _cmdi_config(accounts)
+    if idor is None and cmdi is None:
         print(
-            "validate needs test accounts. Create "
-            f"{config.target_dir(args.target) / 'accounts.json'} :\n"
-            '  {"attacker":"A","victim":"B","identities":{"A":{"Authorization":"Bearer .."},'
-            '"B":{"Authorization":"Bearer .."}},"id_map":{"/rest/basket/{id}":[6,7]}}',
+            "validate needs a test-account config. Create "
+            f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR and/or a "
+            "cmdi vertical:\n"
+            '  IDOR: {"attacker":"A","victim":"B","identities":{"A":{"Authorization":'
+            '"Bearer .."},"B":{...}},"id_map":{"/rest/basket/{id}":[6,7]}}\n'
+            '  cmdi: {"identities":{"A":{"Cookie":"session=.."}},"cmdi":{"identity":"A",'
+            '"points":[{"endpoint":"/api/ping","param":"host","method":"GET"}]}}',
             file=sys.stderr,
         )
         return 2
-    raw_map = accounts["id_map"]
-    if not isinstance(raw_map, dict):
-        return _fail("accounts.json 'id_map' must be an object of path -> [id_self, id_other]")
-    id_map: dict[str, tuple[int, int]] = {}
-    for key, pair in raw_map.items():
-        seq = list(pair) if isinstance(pair, (list, tuple)) else []
-        if len(seq) != 2:
-            return _fail(f"accounts.json id_map['{key}'] must be [id_self, id_other]")
-        id_map[str(key)] = (int(seq[0]), int(seq[1]))
     deps, http = _build_deps(args, scope, card)
     print(f"target={args.target} model={card.id}")
+    validated: list[Finding] = []
     try:
         with http, deps.logger:
-            validated = run_validate(
-                deps, attacker=str(accounts["attacker"]), victim=str(accounts["victim"]),
-                id_map=id_map,
-            )
+            if idor is not None:
+                attacker, victim, id_map = idor
+                validated += run_validate(
+                    deps, attacker=attacker, victim=victim, id_map=id_map
+                )
+            if cmdi is not None:
+                identity, points = cmdi
+                validated += run_validate_cmdi(deps, identity=identity, points=points)
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         return _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
     for f in validated:

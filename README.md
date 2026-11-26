@@ -185,3 +185,15 @@ the commands above, changing only `--model`.
 
 See [`PLAN.md`](PLAN.md) for the frozen interfaces, data schemas and the model-card
 contract. The codebase is built by the Agent Team in `.claude/agents/`.
+
+## Acknowledgements / Crédits
+
+The vulnerability-class skills (`skills/vuln/**/SKILL.md`) adapt the detection
+*methodology* — what each class is, where it appears, separators/contexts, and
+filter-bypass techniques — from two open-source Claude security skill collections. The
+methodology was reformulated into bughunter's binary, evidence-first criteria and its
+benign-confirmation-only constraint; no payloads were copied, and no armed payloads are
+shipped.
+
+- **Claude-Red** — https://github.com/SnailSploit/claude-red
+- **Claude-BugHunter** — https://github.com/elementalsouls/Claude-BugHunter

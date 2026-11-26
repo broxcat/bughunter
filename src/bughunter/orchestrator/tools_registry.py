@@ -8,6 +8,7 @@ from bughunter.tools.base import SessionStore
 from bughunter.tools.http import HttpClient
 from bughunter.tools.recon.enumerate import ReconProbe
 from bughunter.tools.recon.http_probe import HttpProbe
+from bughunter.tools.vuln.cmdi_probe import CmdiProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
 
 _HTTP_PROBE = ToolSpec(
@@ -41,6 +42,22 @@ _IDOR_PROBE = ToolSpec(
         "identity_other": "label of the other identity",
     },
 )
+_CMDI_PROBE = ToolSpec(
+    name="cmdi_probe",
+    description=(
+        "OS command-injection test (WSTG-INPV-12, CWE-78) on one parameter. Injects a "
+        "BENIGN arithmetic payload through several shell separators (; | & && newline "
+        "$() backticks) and returns facts.executed: proven only when the COMPUTED result "
+        "appears in the response and was never in the payload (execution, not reflection). "
+        "Writes raw evidence; identities are LABELS. No armed payload is ever sent."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL carrying the injectable parameter",
+        "param": "name of the parameter to inject",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+    },
+)
 
 
 def build_tools(http: HttpClient) -> dict[str, Tool]:
@@ -55,12 +72,21 @@ def tool_specs() -> list[ToolSpec]:
 
 
 def build_runtime_tools(
-    http: HttpClient, sessions: SessionStore
+    http: HttpClient, sessions: SessionStore, *, include_cmdi: bool = False
 ) -> tuple[dict[str, Tool], list[ToolSpec]]:
-    """Full P1 tool set (recon + idor + http_probe) and its catalog."""
+    """Full P1 tool set (recon + idor + http_probe) and its catalog.
+
+    ``include_cmdi`` adds the command-injection probe. It is OFF by default so the MCP
+    runtime (the Claude/ChatGPT brain) keeps IDOR as its only vulnerability family — the
+    CLI cmdi vertical opts in explicitly. No new offensive tool reaches the MCP surface.
+    """
     tools: dict[str, Tool] = {
         "http_probe": HttpProbe(http),
         "recon_probe": ReconProbe(http),
         "idor_probe": IdorProbe(http, sessions),
     }
-    return tools, [_HTTP_PROBE, _RECON_PROBE, _IDOR_PROBE]
+    specs = [_HTTP_PROBE, _RECON_PROBE, _IDOR_PROBE]
+    if include_cmdi:
+        tools["cmdi_probe"] = CmdiProbe(http, sessions)
+        specs.append(_CMDI_PROBE)
+    return tools, specs

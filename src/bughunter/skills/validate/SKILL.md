@@ -19,19 +19,23 @@ own raw evidence of the bug. You never trust the hunter's conclusion.
 - The identities/labels referenced by the repro_steps are available to the tools.
 
 # Méthode pas-à-pas
-1. Read the `repro_steps` as an instruction list. Extract the tool call(s) they describe
-   (for IDOR: `url_template`, `id_self`, `id_other`, identity labels).
-2. Re-run the test yourself. For IDOR call `idor_probe` with exactly those args. This
-   produces NEW raw evidence under a new ref — your own, not the hunter's.
-3. Read your `facts` (e.g. `cross_user_access`, statuses, `diff`). Judge only your own
-   captured facts against the claim's expected signal.
+1. Read the `repro_steps` + `claim` as an instruction list. Extract the tool call(s) they
+   describe (for IDOR: `url_template`, `id_self`, `id_other`, identity labels; for cmdi:
+   `url`, `param`, `method`, identity label).
+2. Re-run the test yourself. For IDOR call `idor_probe`; for cmdi call `cmdi_probe` — with
+   exactly those args. This produces NEW raw evidence under a new ref — your own, not the
+   hunter's.
+3. Read your `facts` (IDOR: `cross_user_access`, statuses, `diff`; cmdi: `executed`,
+   `separator_used`, `diff`). Judge only your own captured facts against the claim's
+   expected signal.
 4. Do not add steps, change ids, or "fix" the repro. If the steps are unrunnable as
    written, that is an INCONCLUSIVE/REJECTED result about the claim's reproducibility.
 
 # Signal POSITIF (binary) → verdict
 - **CONFIRMED**: your own re-run independently satisfies the family's positive signal
-  (for IDOR: self→other HTTP 200 whose body equals the other→other control), AND your own
-  evidence refs were written to disk.
+  (IDOR: self→other HTTP 200 whose body equals the other→other control; cmdi: `facts.executed`
+  is true — the server-computed benign marker is in the response and was absent from the
+  payload), AND your own evidence refs were written to disk.
 - **REJECTED**: your re-run contradicts the claim (access denied 401/403, own/empty data,
   bodies differ from control, or a documented false-positive case holds).
 - **INCONCLUSIVE**: you could not capture evidence either way (other object absent/404,

@@ -24,10 +24,18 @@
     "path": "vuln/idor/SKILL.md"
   },
   {
+    "name": "cmdi",
+    "description": "Test one injectable parameter for OS command injection (CWE-78). Confirm only with a captured, server-computed benign marker absent from the payload (execution, not reflection).",
+    "triggers": ["command injection", "cmdi", "os command", "rce", "shell", "WSTG-INPV-12", "ping", "lookup", "exec", "CWE-78"],
+    "wstg": ["WSTG-INPV-12"],
+    "budget_tokens": 2900,
+    "path": "vuln/cmdi/SKILL.md"
+  },
+  {
     "name": "validate",
-    "description": "Independently re-test a draft finding from its claim + repro_steps only. Emit CONFIRMED / REJECTED / INCONCLUSIVE with its own captured evidence.",
+    "description": "Independently re-test a draft finding (IDOR or cmdi) from its claim + repro_steps only. Emit CONFIRMED / REJECTED / INCONCLUSIVE with its own captured evidence.",
     "triggers": ["draft finding", "validate", "re-test", "verdict", "second opinion"],
-    "wstg": ["WSTG-ATHZ-04"],
+    "wstg": ["WSTG-ATHZ-04", "WSTG-INPV-12"],
     "budget_tokens": 2400,
     "path": "validate/SKILL.md"
   }

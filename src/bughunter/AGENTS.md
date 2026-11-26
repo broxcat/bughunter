@@ -23,6 +23,11 @@ Thin router injected into every context. Methodology lives in the skills, not he
   `url_template` holds `{id}`; fetches self-as-self, other-as-self (the IDOR attempt),
   other-as-other (control); returns `facts.cross_user_access` + per-request statuses;
   writes raw evidence to disk and returns its refs.
+- `cmdi_probe{url,param,method,identity}` — OS command-injection test (CWE-78). Injects a
+  BENIGN arithmetic payload on `param` through several shell separators; returns
+  `facts.executed` (true only when the server-COMPUTED result is in the response and was
+  absent from the payload — execution, not reflection) + `separator_used`; writes raw
+  evidence to disk. Only offered when the cmdi skill is active; never sends an armed payload.
 - `final{summary}` — terminal action.
 
 ## Finding schema (PLAN §7)
@@ -31,8 +36,8 @@ evidence):
 ```
 title        : string
 severity     : CRITICAL|HIGH|MEDIUM|LOW|INFO
-cwe[]        : e.g. ["CWE-639"]
-wstg[]       : e.g. ["WSTG-ATHZ-04"]
+cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (command injection)
+wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (command injection)
 repro_steps[]: ordered, tool-level, re-runnable by someone who sees ONLY these steps
 evidence     : {request_ref, response_ref, diff, captured:true}
 status       : draft|validated|retracted

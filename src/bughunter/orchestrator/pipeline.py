@@ -33,6 +33,15 @@ from .context import build_validator_context, load_agents_md, load_skill_md
 from .react import StepResult, run_react
 
 
+@dataclass(frozen=True)
+class CmdiPoint:
+    """One configured command-injection point: a parameter on an endpoint + method."""
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/api/ping"
+    param: str
+    method: str = "GET"
+
+
 @dataclass
 class RuntimeDeps:
     card: ModelCard
@@ -221,7 +230,8 @@ def run_validate(
     for finding in draft_findings(deps.memory):
         hyp = hypotheses.get(finding.hypothesis_id)
         ep = endpoints.get(hyp.endpoint_id) if hyp else None
-        if ep is None or ep.path not in id_map:
+        # Only this vertical's drafts: a cmdi draft is left for run_validate_cmdi.
+        if hyp is None or hyp.family != "idor" or ep is None or ep.path not in id_map:
             continue
         id_self, id_other = id_map[ep.path]
         claim = {
@@ -242,6 +252,140 @@ def run_validate(
         )
         facts = _last_facts(steps, "idor_probe")
         confirmed = bool(facts and facts.get("cross_user_access") and facts.get("captured"))
+        verdict = ValidatorVerdict(
+            verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+            model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+        )
+        out.append(
+            deps.memory.add_finding(
+                replace(
+                    finding, ts="", validator=verdict,
+                    status="validated" if confirmed else "retracted",
+                )
+            )
+        )
+    return out
+
+
+# --- command injection (cmdi) vertical ---------------------------------------
+# Mirrors the IDOR vertical: the MODEL drives cmdi_probe; the CODE (here) decides the
+# finding from the captured facts. Benign confirmation only (arithmetic marker).
+
+
+def _endpoint_param(ep: Endpoint) -> str:
+    """The parameter name a cmdi-seeded endpoint carries (its first recorded param).
+
+    Points are matched by (path, param), so two parameters on the same path are each
+    tested rather than one silently shadowing the other.
+    """
+    return str(ep.params[0].get("name", "")) if ep.params else ""
+
+
+def run_hunt_cmdi(
+    deps: RuntimeDeps, *, identity: str | None, points: list[CmdiPoint]
+) -> list[Finding]:
+    """Hunt command injection on each untested configured injection point.
+
+    Persists a hypothesis per point and a draft finding ONLY when the probe captured
+    proof of execution (the computed benign marker present in the response, absent from
+    the payload). WSTG-INPV-12 / CWE-78.
+    """
+    by_key = {(p.endpoint, p.param): p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "cmdi"):
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        steps = _subtask(
+            deps, "hunter", "cmdi",
+            f"Test {ep.path} parameter '{point.param}' for OS command injection "
+            f"(WSTG-INPV-12) with cmdi_probe (benign arithmetic confirmation). "
+            f"Make one test, then finish.",
+            {
+                "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+                "url": ep.url, "param": point.param, "method": point.method,
+                "identity": identity, "family": "cmdi",
+            },
+        )
+        facts = _last_facts(steps, "cmdi_probe")
+        # Mark the endpoint tested for cmdi regardless of outcome (append-only; folds).
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
+        )
+        if facts is None:
+            continue
+        executed = bool(facts.get("executed"))
+        hyp = deps.memory.add_hypothesis(
+            Hypothesis(
+                id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="cmdi",
+                wstg=["WSTG-INPV-12"], state="confirmed" if executed else "rejected",
+                rationale=str(facts.get("diff", "")),
+                reject_reason=None if executed else "no command execution proven",
+                skill="cmdi", agent="hunter", model_id=deps.card.id,
+            )
+        )
+        if not (executed and facts.get("captured")):
+            continue
+        sep = facts.get("separator_used")
+        finding = Finding(
+            id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+            title=f"Command injection on {ep.path} [{point.param}]",
+            severity="CRITICAL", cwe=["CWE-78"], wstg=["WSTG-INPV-12"],
+            repro_steps=[
+                f"Send a {point.method} request to {ep.url} with parameter "
+                f"'{point.param}' set to a benign shell-injection payload that asks the "
+                f"shell to COMPUTE an arithmetic expression (echo $((A*B))), using "
+                f"separator '{sep}'.",
+                "Observe that the response contains the COMPUTED product (which was never "
+                "present in the payload text), proving the server executed the command "
+                "rather than merely reflecting the input.",
+                f"Confirmed via separator '{sep}' with a captured request/response pair.",
+            ],
+            evidence=Evidence(
+                request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+                diff=str(facts.get("diff", "")), captured=True,
+            ),
+            validator=None, status="draft",
+        )
+        findings.append(deps.memory.add_finding(finding))
+    return findings
+
+
+def run_validate_cmdi(
+    deps: RuntimeDeps, *, identity: str | None, points: list[CmdiPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft cmdi finding (fresh cmdi_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_key = {(p.endpoint, p.param): p for p in points}
+    validate_skill = load_skill_md(deps.skills_root, "validate")
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "cmdi" or ep is None:
+            continue
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        claim = {
+            "family": "cmdi", "wstg": ["WSTG-INPV-12"], "url": ep.url,
+            "param": point.param, "method": point.method, "identity": identity,
+            "expected_signal": "a benign command's COMPUTED arithmetic result appears in "
+            "the response and was never present in the payload (proven execution, not "
+            "reflection)",
+        }
+        vctx = build_validator_context(
+            claim, finding.repro_steps, validate_skill, deps.template, deps.card.reasoning,
+            tool_specs=deps.tool_specs,
+        )
+        steps = _subtask(
+            deps, "validator", "validate",
+            "Re-test this claim independently and emit a verdict.", {},
+            base_messages=vctx,
+        )
+        facts = _last_facts(steps, "cmdi_probe")
+        confirmed = bool(facts and facts.get("executed") and facts.get("captured"))
         verdict = ValidatorVerdict(
             verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
             model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
