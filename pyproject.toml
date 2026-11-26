@@ -49,6 +49,13 @@ strict = true
 packages = ["bughunter"]
 mypy_path = "src"
 
+# 'tokenizers' is an OPTIONAL dependency (the 'hf' extra). Treat it as missing-OK so the
+# codebase type-checks identically whether or not the extra is installed — otherwise an
+# inline import ignore flips between "needed" and "unused" depending on the environment.
+[[tool.mypy.overrides]]
+module = "tokenizers.*"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]

@@ -51,7 +51,7 @@ class HfTokenCounter:
         if not hf_tokenizer_id:
             raise TokenizerUnavailable("tokenizer: hf requires 'hf_tokenizer_id'")
         try:
-            import tokenizers  # type: ignore[import-not-found]  # noqa: F401 (lazy optional dep)
+            import tokenizers  # noqa: F401 (lazy optional dep; see mypy override)
         except ImportError as exc:
             raise TokenizerUnavailable(
                 "tokenizer: hf requires the optional 'tokenizers' package "

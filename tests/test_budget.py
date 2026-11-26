@@ -61,9 +61,17 @@ def test_make_counter_server_source_matches_card() -> None:
 
 
 def test_make_counter_hf_unavailable_raises_not_heuristic() -> None:
+    # Only meaningful when the optional 'tokenizers' package is genuinely absent: this
+    # asserts there is no silent heuristic fallback. When the 'hf' extra is installed
+    # (e.g. after `uv sync --extra hf` for the shakedown) hf counting IS available, so
+    # the precondition does not hold and the case is skipped.
+    try:
+        import tokenizers  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        pytest.skip("'tokenizers' is installed; hf counting is available, nothing to assert")
     card = make_card(tokenizer="hf", hf_tokenizer_id="Qwen/Qwen3-27B")
-    # The optional 'tokenizers' package is not installed; must raise, never fall
-    # back to a generic heuristic.
     with pytest.raises(TokenizerUnavailable):
         make_counter(card)
 
