@@ -5,6 +5,22 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.9 (2026-11-26, prep shakedown — sur main)** — Deux correctifs, aucune feature. (1)
+  **Gap parseur `localhost`** : `_normalize_url` (`security/scope.py`) acceptait un hôte FQDN
+  ou IP mais rejetait un hôte mono-label (`http://localhost:3000`). Fix : si le hostname n'est
+  ni IP ni FQDN valide, on l'accepte **seulement** s'il matche `_LABEL_RE` (label DNS bien
+  formé) ; un hostname réellement invalide (`bad_host`, `-leading.test`, `ho!st`) reste
+  rejeté. L'asset reste `fmt=URL`, **le verrou d'origine (scheme+host+port) ne change pas** —
+  `asset_allows_url` verrouille toujours l'origine (mutation-testé : rejet https/autre port/
+  autre hôte tient, le test tombe si on relâche le verrou). Débloque la cible shakedown
+  `http://localhost:3000` (Juice Shop) de bout en bout (recon dérive la scope, mcp doctor la
+  voit). (2) **`SHAKEDOWN.md`** à la racine : runbook (servir chaque modèle selon sa card,
+  `uv sync --extra hf` pour le MoE, Juice Shop up, accounts.json), commandes exactes
+  recon→surface→hunt→validate pour qwen3-27b PUIS qwen3-moe-a3b (seul `--model` change), où
+  lire `state/<target>/{endpoints,surface,hypotheses,findings}.jsonl` + `trajectories.jsonl` +
+  `raw/`, chaînage `bench`, et une grille d'observation à remplir (IDOR seul o/n · étapes ·
+  latence/étape · `<think>` sous troncature · budget contexte · validator rejette le bruit ·
+  27B vs MoE) avec barre de passage.
 - **v1.8 (2026-11-26, serveur MCP + packaging Claude/ChatGPT — sur main)** — Nouveau
   **cerveau "client MCP externe"** (Claude/ChatGPT) AJOUTÉ sans retirer ni dégrader le
   cerveau Qwen local (`hunt`) : moteur, `scope_guard` et skills **partagés**. (A) `bughunter
