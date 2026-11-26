@@ -198,6 +198,41 @@ def test_cli_cmdi_fully_filtered_yields_no_finding(monkeypatch: pytest.MonkeyPat
     assert _findings() == []  # a WAF block is not a confirmation
 
 
+def _mock_dvwa_high() -> httpx.MockTransport:
+    """GET /api/ping behind a DVWA-high filter: echo-arith can't confirm; expr must."""
+
+    def _high(value: str) -> str:
+        for s in ("&&", "||", "| ", "&", ";", "$", "(", ")", "`"):
+            value = value.replace(s, "")
+        return value
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/ping":
+            return httpx.Response(404)
+        filtered = _high(request.url.params.get("host", ""))
+        products = compute_markers(filtered)
+        if products:
+            return httpx.Response(200, text="PING\n" + "\n".join(products))
+        return httpx.Response(200, text=f"PING {filtered}")
+
+    return httpx.MockTransport(handle)
+
+
+def test_cli_cmdi_confirms_under_dvwa_high_filter(monkeypatch: pytest.MonkeyPatch) -> None:
+    # End-to-end on a hard filter: the vertical must still produce a validated finding,
+    # which is only possible via the $()-free expr marker added for this regime.
+    _wire(monkeypatch, _mock_dvwa_high())
+    _write_scope_and_accounts()
+    assert main(["--model", CARD, "hunt", TARGET]) == 0
+    drafts = _findings()
+    assert len(drafts) == 1, "DVWA-high sink not confirmed (expr escalation missing?)"
+    assert main(["--model", CARD, "validate", TARGET]) == 0
+    folded = {r["id"]: r for r in _findings()}
+    validated = [r for r in folded.values() if r["status"] == "validated"]
+    assert len(validated) == 1
+    assert "PING" in Path(validated[0]["evidence"]["response_ref"]).read_text(encoding="utf-8")
+
+
 def _mock_dvwa() -> httpx.MockTransport:
     """POST /api/exec runs the shell ONLY when the co-required field Submit=Submit is present.
 

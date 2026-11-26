@@ -148,6 +148,50 @@ def test_without_extra_params_a_gated_sink_is_missed(tmp_path: Path) -> None:
     assert facts["executed"] is False
 
 
+def _dvwa_filter(value: str, level: str) -> str:
+    """Emulate DVWA's command-injection blacklists."""
+    if level == "low":
+        return value
+    if level == "medium":  # str_replace(['&&', ';'], '')
+        return value.replace("&&", "").replace(";", "")
+    # high: strips the blacklist; a BARE '|' (no trailing space) survives, as does newline.
+    for s in ("&&", "||", "| ", "&", ";", "$", "(", ")", "`"):
+        value = value.replace(s, "")
+    return value
+
+
+def _make_dvwa(level: str) -> httpx.MockTransport:
+    """A sink that runs `ping -c1 <host>` through a shell after a DVWA-level filter."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/ping":
+            return httpx.Response(404)
+        filtered = _dvwa_filter(request.url.params.get("host", ""), level)
+        products = compute_markers(filtered)  # what the shell would compute post-filter
+        if products:
+            return httpx.Response(200, text="PING\n" + "\n".join(products))
+        return httpx.Response(200, text=f"PING {filtered}")
+
+    return httpx.MockTransport(handle)
+
+
+def test_dvwa_low_confirmed_via_arith(tmp_path: Path) -> None:
+    probe, guard, ctx = _env(_make_dvwa("low"), tmp_path)
+    facts = probe.run(_args(), guard, ctx).facts
+    assert facts["executed"] is True
+    assert facts["marker_form"] == "arith"
+
+
+def test_dvwa_high_requires_the_dollar_free_expr_marker(tmp_path: Path) -> None:
+    # DVWA high strips $ ( ) ; & ` || -> echo-arith can never compute. Confirmation is only
+    # possible with the $()-free expr form through a surviving separator (bare | / newline).
+    probe, guard, ctx = _env(_make_dvwa("high"), tmp_path)
+    facts = probe.run(_args(), guard, ctx).facts
+    assert facts["executed"] is True
+    assert facts["marker_form"] in ("expr", "expr-split")
+    assert facts["separator_used"] in ("|", "newline")
+
+
 def _submit_required_404_target() -> httpx.MockTransport:
     """Returns 404 for ANY request missing the co-field; executes only when it is present."""
 

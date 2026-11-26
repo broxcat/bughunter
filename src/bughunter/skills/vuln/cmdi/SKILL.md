@@ -43,12 +43,15 @@ Two shapes matter:
    Set `extra_params` to any co-required form fields the endpoint needs for its handler to
    run (e.g. a form's `{"Submit":"Submit"}`); they are sent alongside the injected param on
    every request, baseline included. Omit when there are none.
-   The tool sends a benign BASELINE value, then injects, through each separator in turn
-   (`;` `|` `&` `&&` newline `$()` backticks), a payload that asks the shell to COMPUTE a
-   random arithmetic product (`echo $((A*B))`). It writes the raw request/response bytes of
-   the baseline and every attempt to disk.
-2. Read `facts.executed` (bool), `facts.separator_used`, `facts.status`, and the
-   tool-provided `diff`.
+   The tool sends a benign BASELINE value, then escalates (simplest → most evasive; the
+   first that computes the product wins): (phase A) `echo $((A*B))` through each separator in
+   turn (`;` `|` `&` `&&` newline `$()` backticks); (phase B, for hard filters that strip
+   `$ ( ) ; & \` ||`) a `$()`-free `expr A '*' B` (and a quote-split `e''xpr`) through the
+   separators that survive such a filter (a bare `|` and a newline). Both forms make the
+   shell COMPUTE the same product. It writes the raw request/response bytes of the baseline
+   and every attempt to disk.
+2. Read `facts.executed` (bool), `facts.separator_used`, `facts.marker_form` (arith / expr /
+   expr-split), `facts.status`, and the tool-provided `diff`.
 3. The confirmation is arithmetic because the server computing `A*B` proves a shell ran:
    the payload only ever contains the EXPRESSION `A*B`, never the PRODUCT, so a product in
    the response cannot come from reflecting the input back.
