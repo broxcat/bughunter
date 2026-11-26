@@ -47,6 +47,22 @@ class CmdiPoint:
     extra_params: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class CsrfPoint:
+    """One configured CSRF point: a state-changing endpoint + how to prove/reverse it.
+
+    ``fields`` are the benign values the forged request sets; ``success`` is the signal
+    that appears in the response only when the change actually happened; ``restore`` puts
+    the prior state back (reversibility). The action is MUTATING by nature.
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/account/password"
+    method: str = "GET"
+    fields: dict[str, str] = field(default_factory=dict)
+    success: str = ""
+    restore: dict[str, str] = field(default_factory=dict)
+
+
 @dataclass
 class RuntimeDeps:
     card: ModelCard
@@ -401,6 +417,150 @@ def run_validate_cmdi(
         )
         facts = _last_facts(steps, "cmdi_probe")
         confirmed = bool(facts and facts.get("executed") and facts.get("captured"))
+        verdict = ValidatorVerdict(
+            verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+            model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+        )
+        out.append(
+            deps.memory.add_finding(
+                replace(
+                    finding, ts="", validator=verdict,
+                    status="validated" if confirmed else "retracted",
+                )
+            )
+        )
+    return out
+
+
+# --- cross-site request forgery (csrf) vertical ------------------------------
+# MUTATING family: the MODEL drives csrf_probe; the CODE (here) decides the finding from the
+# captured facts. The probe replays a BENIGN, REVERSIBLE state change without the anti-CSRF
+# token and RESTORES it. Confirmed only when the change succeeded without a valid token and
+# no SameSite cookie would have blocked it (WSTG-SESS-05 / CWE-352).
+
+
+def run_hunt_csrf(
+    deps: RuntimeDeps, *, identity: str | None, points: list[CsrfPoint]
+) -> list[Finding]:
+    """Hunt CSRF on each untested configured point; persist hypotheses/findings.
+
+    A draft finding is created ONLY when the probe captured proof that the state change
+    succeeded WITHOUT a valid anti-CSRF token (``facts.confirmed``). A token-protected
+    endpoint whose tokenless request is rejected yields a rejected hypothesis and NO finding
+    (true negative — the hard zero-false-positive bar for the DVWA-high regime).
+    """
+    by_path = {p.endpoint: p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "csrf"):
+        point = by_path.get(ep.path)
+        if point is None:
+            continue
+        steps = _subtask(
+            deps, "hunter", "csrf",
+            f"Test {ep.path} for Cross-Site Request Forgery (WSTG-SESS-05) with csrf_probe: "
+            f"replay the benign state change without the anti-CSRF token, verify it, then "
+            f"restore. Make one test, then finish.",
+            {
+                "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+                "url": ep.url, "method": point.method, "fields": dict(point.fields),
+                "success": point.success, "restore": dict(point.restore),
+                "identity": identity, "family": "csrf",
+            },
+        )
+        facts = _last_facts(steps, "csrf_probe")
+        if facts is None:
+            # Scope-denied / errored / no request sent: don't freeze the endpoint.
+            continue
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "csrf"}))
+        )
+        confirmed = bool(facts.get("confirmed"))
+        hyp = deps.memory.add_hypothesis(
+            Hypothesis(
+                id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="csrf",
+                wstg=["WSTG-SESS-05"], state="confirmed" if confirmed else "rejected",
+                rationale=str(facts.get("diff", "")),
+                reject_reason=None if confirmed else "no state change without a valid token",
+                skill="csrf", agent="hunter", model_id=deps.card.id,
+            )
+        )
+        if not (confirmed and facts.get("captured")):
+            continue
+        bypass = facts.get("bypass_used")
+        # The reversibility step is reported ONLY when restore actually ran (SKILL Signal
+        # POSITIF); never claim a restore that did not happen.
+        restore_step = (
+            "The probe then restored the prior value; a captured request/response pair "
+            "is on disk."
+            if facts.get("restore_attempted")
+            else "A captured request/response pair is on disk (no restore value was "
+            "configured — restore manually)."
+        )
+        finding = Finding(
+            id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+            title=f"CSRF on {ep.path}",
+            severity="MEDIUM", cwe=["CWE-352"], wstg=["WSTG-SESS-05"],
+            repro_steps=[
+                f"Authenticate as {identity or 'the test user'} and load the form at "
+                f"{ep.url}.",
+                f"Replay the {point.method} state-changing request to {ep.url} with the "
+                f"benign fields {sorted(point.fields)} but with the anti-CSRF token "
+                f"REMOVED"
+                + (
+                    " and a forged Referer that merely contains the target host"
+                    if bypass == "referer" else ""
+                )
+                + ".",
+                f"Observe the success signal '{point.success}' in the response: the state "
+                f"changed with no valid token (bypass '{bypass}'), proving a cross-site "
+                f"attacker could forge it.",
+                restore_step,
+            ],
+            evidence=Evidence(
+                request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+                diff=str(facts.get("diff", "")), captured=True,
+            ),
+            validator=None, status="draft",
+        )
+        findings.append(deps.memory.add_finding(finding))
+    return findings
+
+
+def run_validate_csrf(
+    deps: RuntimeDeps, *, identity: str | None, points: list[CsrfPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft csrf finding (fresh csrf_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_path = {p.endpoint: p for p in points}
+    validate_skill = load_skill_md(deps.skills_root, "validate")
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "csrf" or ep is None:
+            continue
+        point = by_path.get(ep.path)
+        if point is None:
+            continue
+        claim = {
+            "family": "csrf", "wstg": ["WSTG-SESS-05"], "url": ep.url,
+            "method": point.method, "fields": dict(point.fields), "success": point.success,
+            "restore": dict(point.restore), "identity": identity,
+            "expected_signal": "the benign state change succeeds (the success signal "
+            "appears) when the request is replayed WITHOUT a valid anti-CSRF token",
+        }
+        vctx = build_validator_context(
+            claim, finding.repro_steps, validate_skill, deps.template, deps.card.reasoning,
+            tool_specs=deps.tool_specs,
+        )
+        steps = _subtask(
+            deps, "validator", "validate",
+            "Re-test this claim independently and emit a verdict.", {},
+            base_messages=vctx,
+        )
+        facts = _last_facts(steps, "csrf_probe")
+        confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
         verdict = ValidatorVerdict(
             verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
             model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),

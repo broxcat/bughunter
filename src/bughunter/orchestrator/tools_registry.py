@@ -9,6 +9,7 @@ from bughunter.tools.http import HttpClient
 from bughunter.tools.recon.enumerate import ReconProbe
 from bughunter.tools.recon.http_probe import HttpProbe
 from bughunter.tools.vuln.cmdi_probe import CmdiProbe
+from bughunter.tools.vuln.csrf_probe import CsrfProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
 
 _HTTP_PROBE = ToolSpec(
@@ -62,6 +63,26 @@ _CMDI_PROBE = ToolSpec(
         ),
     },
 )
+_CSRF_PROBE = ToolSpec(
+    name="csrf_probe",
+    description=(
+        "MUTATING Cross-Site Request Forgery test (WSTG-SESS-05, CWE-352). Fetches the "
+        "form, detects and STRIPS the anti-CSRF token, replays the BENIGN state-changing "
+        "action without it (and with a forged Referer to defeat a weak Referer check), "
+        "verifies the change via the 'success' signal, then RESTORES the prior value. "
+        "Returns facts.confirmed: true ONLY when the change succeeds without a valid token "
+        "and no SameSite cookie would block it. Off the MCP surface; needs --enable-mutation. "
+        "Identities are LABELS; no armed payload — only the operator's reversible change."
+    ),
+    parameters={
+        "url": "absolute in-scope URL of the state-changing endpoint (and its form)",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "fields": "object of benign field->value for the state change (e.g. a new value)",
+        "success": "a string that appears in the response ONLY when the change succeeded",
+        "restore": "object of field->value that restores the prior state (reversibility)",
+        "identity": "label of the authenticated identity whose session is being forged",
+    },
+)
 
 
 def build_tools(http: HttpClient) -> dict[str, Tool]:
@@ -76,13 +97,19 @@ def tool_specs() -> list[ToolSpec]:
 
 
 def build_runtime_tools(
-    http: HttpClient, sessions: SessionStore, *, include_cmdi: bool = False
+    http: HttpClient,
+    sessions: SessionStore,
+    *,
+    include_cmdi: bool = False,
+    include_csrf: bool = False,
 ) -> tuple[dict[str, Tool], list[ToolSpec]]:
     """Full P1 tool set (recon + idor + http_probe) and its catalog.
 
-    ``include_cmdi`` adds the command-injection probe. It is OFF by default so the MCP
-    runtime (the Claude/ChatGPT brain) keeps IDOR as its only vulnerability family — the
-    CLI cmdi vertical opts in explicitly. No new offensive tool reaches the MCP surface.
+    ``include_cmdi`` adds the command-injection probe; ``include_csrf`` adds the MUTATING
+    CSRF probe. Both are OFF by default so the MCP runtime (the Claude/ChatGPT brain) keeps
+    IDOR as its only vulnerability family — the CLI verticals opt in explicitly, and the MCP
+    runtime calls this positionally so neither ever reaches the MCP surface. ``csrf`` is
+    mutating and is only enabled by the CLI behind ``--enable-mutation``.
     """
     tools: dict[str, Tool] = {
         "http_probe": HttpProbe(http),
@@ -93,4 +120,7 @@ def build_runtime_tools(
     if include_cmdi:
         tools["cmdi_probe"] = CmdiProbe(http, sessions)
         specs.append(_CMDI_PROBE)
+    if include_csrf:
+        tools["csrf_probe"] = CsrfProbe(http, sessions)
+        specs.append(_CSRF_PROBE)
     return tools, specs

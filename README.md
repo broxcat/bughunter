@@ -121,7 +121,9 @@ uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow a
 ```
 
 Exposed tools: `status`, `recon`, `surface`, `hunt`, `validate`, `http_probe`,
-`idor_probe`, and (only with `--enable-mutation`) `auth_login`. **Every `tools/call`
+`idor_probe`, and (only with `--enable-mutation`) `auth_login`. The CLI-only offensive
+verticals (`cmdi_probe`, and the mutating `csrf_probe`) are **never** exposed over MCP —
+IDOR stays the only MCP vulnerability family. **Every `tools/call`
 passes the scope gate in code before any network egress** — an out-of-scope host/path is
 refused before a single request is sent, the server refuses to start without a loaded
 scope, mutating tools are off by default, and credentials never leave the server (probes
@@ -153,18 +155,48 @@ discovers is re-checked against the scope before it is probed.
 - **No captured raw evidence ⇒ no finding.** A finding requires on-disk request/response
   bytes and is re-tested by an independent validator.
 
-### Test accounts (for `validate` / the IDOR vertical)
+### Test accounts & vulnerability verticals (`hunt` / `validate`)
 
-`validate` re-tests cross-user findings, which needs two authenticated identities. Put
-them in `state/<target>/accounts.json` (gitignored — never committed):
+`hunt`/`validate` drive config-defined verticals, each decided by the CODE from captured
+evidence. Put the config in `state/<target>/accounts.json` (gitignored — never committed):
 
 ```json
 {
   "attacker": "A", "victim": "B",
   "identities": { "A": {"Authorization": "Bearer ..."}, "B": {"Authorization": "Bearer ..."} },
-  "id_map": { "/rest/basket/{id}": [6, 7] }
+  "id_map": { "/rest/basket/{id}": [6, 7] },
+
+  "cmdi": {
+    "identity": "A",
+    "points": [{ "endpoint": "/api/ping", "param": "host", "method": "GET",
+                 "extra_params": { "Submit": "Submit" } }]
+  },
+
+  "csrf": {
+    "identity": "A",
+    "points": [{
+      "endpoint": "/vulnerabilities/csrf/",
+      "method": "GET",
+      "fields":  { "password_new": "bhx-Pw-1", "password_conf": "bhx-Pw-1", "Change": "Change" },
+      "success": "Password Changed",
+      "restore": { "password_new": "<original>", "password_conf": "<original>", "Change": "Change" }
+    }]
+  }
 }
 ```
+
+- **IDOR** (CWE-639) — cross-user object access; needs `attacker`/`victim`/`id_map`.
+- **cmdi** (CWE-78) — OS command injection; benign computed-arithmetic confirmation.
+- **CSRF** (CWE-352, WSTG-SESS-05) — **MUTATING**: it replays a *benign, reversible* state
+  change with the anti-CSRF token stripped, verifies it via `success`, then **restores** the
+  prior value (`restore`). It is OFF by default and OUT of the MCP surface; run it explicitly
+  with `--enable-mutation`:
+  ```bash
+  uv run bughunter --model <card> hunt     <target> --enable-mutation
+  uv run bughunter --model <card> validate <target> --enable-mutation
+  ```
+  Regimes it distinguishes: no token → CONFIRMED; weak Referer check → CONFIRMED via a forged
+  Referer; an unpredictable required token → **no finding** (true negative).
 
 ## Model-agnostic & constrained context
 

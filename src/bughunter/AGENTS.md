@@ -30,6 +30,13 @@ Thin router injected into every context. Methodology lives in the skills, not he
   `facts.executed` (true only when the server-COMPUTED result is in the response and was
   absent from the payload — execution, not reflection) + `separator_used`; writes raw
   evidence to disk. Only offered when the cmdi skill is active; never sends an armed payload.
+- `csrf_probe{url,method,fields,success,restore,identity}` — MUTATING Cross-Site Request
+  Forgery test (CWE-352, WSTG-SESS-05). Fetches the form, DETECTS and STRIPS the anti-CSRF
+  token, replays the BENIGN state change without it (and with a forged Referer to defeat a
+  weak Referer check), verifies it via the `success` signal, then RESTORES the prior value.
+  Returns `facts.confirmed` (true only when the change succeeds without a valid token and no
+  SameSite cookie would block it). Benign & REVERSIBLE only; off the MCP surface; runs only
+  behind `--enable-mutation`. Only offered when the csrf skill is active.
 - `final{summary}` — terminal action.
 
 ## Finding schema (PLAN §7)
@@ -38,8 +45,8 @@ evidence):
 ```
 title        : string
 severity     : CRITICAL|HIGH|MEDIUM|LOW|INFO
-cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (command injection)
-wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (command injection)
+cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (command injection), ["CWE-352"] (CSRF)
+wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (cmdi), ["WSTG-SESS-05"] (CSRF)
 repro_steps[]: ordered, tool-level, re-runnable by someone who sees ONLY these steps
 evidence     : {request_ref, response_ref, diff, captured:true}
 status       : draft|validated|retracted

@@ -36,12 +36,15 @@ from bughunter.memory import Endpoint, Finding, Memory
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
 from bughunter.orchestrator.pipeline import (
     CmdiPoint,
+    CsrfPoint,
     RuntimeDeps,
     run_hunt,
     run_hunt_cmdi,
+    run_hunt_csrf,
     run_surface,
     run_validate,
     run_validate_cmdi,
+    run_validate_csrf,
 )
 from bughunter.orchestrator.react import run_react
 from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
@@ -273,6 +276,104 @@ def _seed_cmdi_endpoints(
     return seeded
 
 
+def _csrf_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[CsrfPoint]] | None:
+    """Extract (identity, points) from accounts.json for the CSRF (mutating) vertical.
+
+    Shape::
+
+        "csrf": {"identity": "A",
+                 "points": [{"endpoint": "/account/password", "method": "GET",
+                             "fields": {"password_new": "bhx-Pw-1", "password_conf":
+                             "bhx-Pw-1", "Change": "Change"},
+                             "success": "Password Changed",
+                             "restore": {"password_new": "<orig>", "password_conf":
+                             "<orig>", "Change": "Change"}}]}
+
+    Returns None when absent/malformed (the caller then skips the csrf vertical). A valid
+    point has a non-empty ``endpoint``, ``fields`` and a ``success`` signal; ``method``
+    defaults to GET; ``restore`` is optional but strongly recommended (reversibility).
+    ``identity`` is optional but CSRF normally needs an authenticated session.
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("csrf")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[CsrfPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        raw_fields = entry.get("fields")
+        if not isinstance(raw_fields, dict) or not raw_fields:
+            return None
+        fields = {str(k): str(v) for k, v in raw_fields.items()}
+        success = entry.get("success")
+        if not isinstance(success, str) or not success:
+            return None
+        # Reversibility is a hard constraint for this MUTATING vertical: a point MUST carry a
+        # non-empty 'restore' so the benign change is always put back (never leave state
+        # mutated). A missing/empty restore makes the whole config invalid (vertical skipped).
+        raw_restore = entry.get("restore")
+        if not isinstance(raw_restore, dict) or not raw_restore:
+            return None
+        restore = {str(k): str(v) for k, v in raw_restore.items()}
+        points.append(
+            CsrfPoint(
+                endpoint=endpoint, method=method, fields=fields,
+                success=success, restore=restore,
+            )
+        )
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_csrf_endpoints(
+    memory: Memory, scope: Scope, points: list[CsrfPoint]
+) -> int:
+    """Seed each csrf point's endpoint path as an untested-for-csrf endpoint template.
+
+    ``run_hunt_csrf`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these action endpoints, so
+    without seeding the csrf vertical would have nothing to hunt. Idempotent: a path already
+    in the ledger is left alone (folds last-wins).
+    """
+    existing = {ep.path for ep in memory.endpoints()}
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if path in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": "csrf", "in": "form"}], auth=True, source="csrf_config",
+                tested_for=[],
+            )
+        )
+        existing.add(path)
+        seeded += 1
+    return seeded
+
+
 def _memory(target: str) -> Memory:
     return Memory(
         config.target_dir(target),
@@ -298,7 +399,12 @@ def _build_deps(
         for label, headers in identities.items():
             if isinstance(headers, dict):
                 sessions.set(Identity(str(label), {str(k): str(v) for k, v in headers.items()}))
-    tools, specs = build_runtime_tools(http, sessions, include_cmdi=True)
+    # CSRF is a MUTATING family: only wire it when --enable-mutation was explicitly passed
+    # (and it never reaches the MCP surface, which calls build_runtime_tools positionally).
+    include_csrf = bool(getattr(args, "enable_mutation", False))
+    tools, specs = build_runtime_tools(
+        http, sessions, include_cmdi=True, include_csrf=include_csrf
+    )
     ctx = RunCtx(
         target=args.target,
         raw_dir=config.raw_dir(args.target),
@@ -396,7 +502,15 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     accounts = None if args.goal else _load_accounts(args.target)
     idor = _idor_inputs(accounts) if accounts is not None else None
     cmdi = _cmdi_config(accounts) if accounts is not None else None
-    if idor is not None or cmdi is not None:
+    mutation = bool(getattr(args, "enable_mutation", False))
+    csrf = _csrf_config(accounts) if (accounts is not None and mutation) else None
+    if accounts is not None and not mutation and _csrf_config(accounts) is not None:
+        print(
+            "note: accounts.json has a 'csrf' block but CSRF is MUTATING and off by "
+            "default; re-run with --enable-mutation to test it.",
+            file=sys.stderr,
+        )
+    if idor is not None or cmdi is not None or csrf is not None:
         findings = []
         try:
             with http, deps.logger:
@@ -416,6 +530,17 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                         f"points={len(points)} identity={identity or '(anonymous)'}"
                     )
                     findings += run_hunt_cmdi(deps, identity=identity, points=points)
+                if csrf is not None:
+                    csrf_identity, csrf_points = csrf
+                    _seed_csrf_endpoints(deps.memory, scope, csrf_points)
+                    print(
+                        f"target={args.target} model={card.id} mode=csrf (mutating) "
+                        f"points={len(csrf_points)} "
+                        f"identity={csrf_identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_csrf(
+                        deps, identity=csrf_identity, points=csrf_points
+                    )
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
             print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
@@ -467,15 +592,28 @@ def cmd_validate(args: argparse.Namespace) -> int:
     accounts = _load_accounts(args.target)
     idor = _idor_inputs(accounts)
     cmdi = _cmdi_config(accounts)
-    if idor is None and cmdi is None:
+    mutation = bool(getattr(args, "enable_mutation", False))
+    csrf = _csrf_config(accounts) if mutation else None
+    if accounts is not None and not mutation and _csrf_config(accounts) is not None:
+        print(
+            "note: accounts.json has a 'csrf' block but CSRF is MUTATING and off by "
+            "default; re-run validate with --enable-mutation to re-test it.",
+            file=sys.stderr,
+        )
+    if idor is None and cmdi is None and csrf is None:
         print(
             "validate needs a test-account config. Create "
-            f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR and/or a "
-            "cmdi vertical:\n"
+            f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi and/or "
+            "csrf vertical:\n"
             '  IDOR: {"attacker":"A","victim":"B","identities":{"A":{"Authorization":'
             '"Bearer .."},"B":{...}},"id_map":{"/rest/basket/{id}":[6,7]}}\n'
             '  cmdi: {"identities":{"A":{"Cookie":"session=.."}},"cmdi":{"identity":"A",'
-            '"points":[{"endpoint":"/api/ping","param":"host","method":"GET"}]}}',
+            '"points":[{"endpoint":"/api/ping","param":"host","method":"GET"}]}}\n'
+            '  csrf (needs --enable-mutation): {"identities":{"A":{"Cookie":"session=.."}},'
+            '"csrf":{"identity":"A","points":[{"endpoint":"/account/password","method":'
+            '"GET","fields":{"password_new":"bhx1","password_conf":"bhx1","Change":"Change"},'
+            '"success":"Password Changed","restore":{"password_new":"orig","password_conf":'
+            '"orig","Change":"Change"}}]}}',
             file=sys.stderr,
         )
         return 2
@@ -492,6 +630,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
             if cmdi is not None:
                 identity, points = cmdi
                 validated += run_validate_cmdi(deps, identity=identity, points=points)
+            if csrf is not None:
+                csrf_identity, csrf_points = csrf
+                validated += run_validate_csrf(
+                    deps, identity=csrf_identity, points=csrf_points
+                )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         return _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
     for f in validated:
@@ -642,10 +785,18 @@ def build_parser() -> argparse.ArgumentParser:
     add_target(p_hunt)
     p_hunt.add_argument("--goal", default=None, help="override the hunt goal")
     p_hunt.add_argument("--max-steps", type=int, default=6, dest="max_steps")
+    p_hunt.add_argument(
+        "--enable-mutation", action="store_true", dest="enable_mutation",
+        help="enable MUTATING verticals (CSRF: benign, reversible state change); off by default",
+    )
     p_hunt.set_defaults(func=cmd_hunt)
 
     p_validate = sub.add_parser("validate", aliases=["v"], help="independent re-test of findings")
     add_target(p_validate)
+    p_validate.add_argument(
+        "--enable-mutation", action="store_true", dest="enable_mutation",
+        help="enable MUTATING verticals (CSRF re-test); off by default",
+    )
     p_validate.set_defaults(func=cmd_validate)
 
     p_report = sub.add_parser("report", help="print findings sorted by severity")
