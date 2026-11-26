@@ -245,6 +245,25 @@ class ScopeGuard:
             return Decision(False, "RATE_LIMITED", "local rate limit reached")
         return Decision(True, "ALLOW")
 
+    def covers_url(self, url: str) -> bool:
+        """Scope MEMBERSHIP for recon enumeration (axis 1), at URL granularity.
+
+        True iff ``url`` is covered by an asset AND not excluded — enforced at PATH
+        granularity for URL assets (``asset_allows_url``), so a path-restricted scope
+        (``https://host/app/``) rejects sibling paths. Unlike :meth:`check_url` it does
+        NOT consume the rate limit, check the category/time window or the read-safety
+        heuristic: the external recon tool performs the egress, this only decides whether
+        a discovered host/URL is in scope before we hand it to that tool or persist it.
+        """
+        split = parse_http_url(url)
+        if split is None:
+            return False
+        if is_excluded(split.hostname, self.policy.host_exclusions):
+            return False
+        if self._url_excluded(split.path):
+            return False
+        return any(asset_allows_url(a, url) for a in self.assets)
+
     # -- axis 2 ---------------------------------------------------------------
 
     def check_callback(self, url_or_host: str) -> Decision:

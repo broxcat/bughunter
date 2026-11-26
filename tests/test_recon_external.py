@@ -133,6 +133,20 @@ def test_nuclei_signals_are_in_scope_only(tmp_path: Path) -> None:
     assert step.dropped_out_of_scope == 1
 
 
+def test_katana_refilter_is_path_granular_for_url_assets(tmp_path: Path) -> None:
+    # A URL-path scope asset rejects sibling paths at the recon re-filter (not just host).
+    guard = ScopeGuard(
+        [detect_scope_asset("https://example.com/app/")],
+        ExecutionPolicy(required_user_agent="bh/1.0", requests_per_second=5),
+    )
+    out = "https://example.com/app/a\nhttps://example.com/other/b\nhttps://example.com/\n"
+    runner = FakeRunner({"katana": out})
+    identity = ReconIdentity.from_guard(guard)
+    step = run_katana(runner, guard, _ctx(tmp_path), "https://example.com/app/", identity)
+    assert step.urls == ["https://example.com/app/a"]
+    assert step.dropped_out_of_scope == 2  # /other/b and the bare host
+
+
 def test_available_excludes_python_console_scripts(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     # A tool whose which() resolves inside the Python scripts dir (e.g. the httpx CLI from
     # the httpx package) must NOT be treated as the Go recon tool of the same name.

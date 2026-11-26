@@ -728,6 +728,16 @@ parsing déterministe ; brut écrit via `write_raw` ; outil absent ⇒ `ran=Fals
 crawl)` → `ReconReport(steps, endpoints, hosts)` ; enchaîne subfinder (apex d'un
 `*.wildcard`) → httpx → katana/gau → nuclei (signaux, **pas** de finding) ; persiste des
 `Endpoint(source="recon")` dédupliqués (seeds in-scope seuls si aucun outil).
+Le re-filtrage des URLs découvertes est **au niveau PATH** via `ScopeGuard.covers_url`
+(membership axis-1 sans consommer le rate limit) : un asset URL path-restreint
+(`https://host/app/`) rejette les chemins frères et l'hôte nu ; un asset URL n'est donc
+PAS élargi à son hôte (seedé tel quel, jamais sondé en `https://host/`).
+
+Suivis P3 (non bloquants, revue P2) : déclencheur de compaction par taille re-folde à
+chaque append une fois le cap franchi si tous les ids sont uniques (correct mais
+inefficace — gater via un compteur de superseded) ; `native_tool_schema` marque tous les
+params `required` (OK aujourd'hui, à paramétrer via `ToolSpec` pour un futur arg optionnel) ;
+ajouter `--` (fin d'options) aux argv recon par défense en profondeur.
 
 ### Rotation mémoire (`memory/rotation.py`)
 `compact_ledger(path, backups=3) -> CompactionResult` : fold **last-wins** (identique aux

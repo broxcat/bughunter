@@ -112,7 +112,8 @@ def _seed_targets(scope: Scope) -> tuple[list[str], list[str], list[str]]:
         elif asset.fmt in ("SUBDOMAIN", "HOSTNAME", "IP", "CIDR"):
             direct_hosts.append(host)
         elif asset.fmt == "URL":
-            direct_hosts.append(host)
+            # A URL asset is PATH-restricted: seed the URL itself, but do NOT widen it to
+            # its bare host (probing https://host/ could leave the authorised path scope).
             url_seeds.append(asset.normalized)
     return _dedupe(enum_domains), _dedupe(direct_hosts), _dedupe(url_seeds)
 
@@ -158,6 +159,11 @@ def run_recon_pipeline(
 
     for host in candidate_hosts:
         _record(_endpoint_record(f"https://{host}/"))
+    # URL-path assets are seeded directly (they are not probed as a bare host); they are
+    # in scope by construction, but re-check keeps a single enforcement path.
+    for seed in url_seeds:
+        if guard.covers_url(seed):
+            _record(_endpoint_record(seed))
 
     # 2. live-host probing.
     httpx_step = run_httpx(runner, guard, ctx, candidate_hosts, identity)

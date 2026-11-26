@@ -83,6 +83,23 @@ def test_all_tools_absent_still_records_in_scope_seeds(tmp_path: Path) -> None:
     assert {e.url for e in report.endpoints} == {"https://example.com/"}  # seed still recorded
 
 
+def test_url_path_scope_rejects_sibling_paths(tmp_path: Path) -> None:
+    # A path-restricted URL asset must enforce at PATH granularity: sibling paths and the
+    # bare host are out of scope and never probed/persisted (reviewer BLOCK-1).
+    outputs = {"katana": "https://example.com/app/users/1\nhttps://example.com/admin/secret\n"}
+    runner = FakeRunner(outputs)
+    memory = Memory(tmp_path / "state")
+    report = run_recon_pipeline(
+        scope=_scope("https://example.com/app/"), guard=_guard("https://example.com/app/"),
+        ctx=_ctx(tmp_path), memory=memory, runner=runner,
+    )
+    urls = {e.url for e in report.endpoints}
+    assert "https://example.com/app/users/1" in urls  # in-path discovery kept
+    assert "https://example.com/app/" in urls         # the seed itself
+    assert "https://example.com/admin/secret" not in urls  # sibling path dropped
+    assert "https://example.com/" not in urls              # bare host never probed
+
+
 def test_crawl_disabled_skips_katana_and_gau(tmp_path: Path) -> None:
     runner = FakeRunner(
         {"subfinder": "api.example.com\n", "httpx": "", "katana": "x", "gau": "y"}

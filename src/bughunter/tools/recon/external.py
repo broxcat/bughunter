@@ -160,12 +160,9 @@ def _in_scope_host(guard: ScopeGuard, host: str) -> bool:
 
 
 def _in_scope_url(guard: ScopeGuard, url: str) -> bool:
-    # Read-only enumeration: a non-mutating check (rate limit is evaluated here too, but
-    # recon egress is the tool's own; we only use the guard to decide scope membership).
-    split = urlsplit(url)
-    if split.scheme not in ("http", "https") or not split.hostname:
-        return False
-    return guard.check_host(split.hostname).allow
+    # URL-granular membership (path-prefix for URL assets), WITHOUT consuming the rate
+    # limit — the external tool performs the egress, we only decide scope membership.
+    return guard.covers_url(url)
 
 
 def _nonblank_lines(text: str) -> list[str]:
