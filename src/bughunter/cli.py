@@ -30,6 +30,7 @@ from bughunter.llm import (
     load_model_card,
     make_counter,
 )
+from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
 from bughunter.memory import Memory
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
 from bughunter.orchestrator.pipeline import RuntimeDeps, run_surface, run_validate
@@ -84,6 +85,21 @@ def _require_model(args: argparse.Namespace) -> ModelCard | None:
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: cannot load model card {args.model}: {exc}", file=sys.stderr)
         return None
+
+
+def _optional_model(args: argparse.Namespace) -> tuple[ModelCard | None, bool]:
+    """Load a model card if --model was given. Returns (card_or_None, ok).
+
+    ``ok`` is False only when a card path was given but could not be loaded. No card is a
+    valid state for the MCP server (the probe/recon tools still run; LLM tools are gated).
+    """
+    if not getattr(args, "model", None):
+        return None, True
+    try:
+        return load_model_card(args.model), True
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        print(f"error: cannot load model card {args.model}: {exc}", file=sys.stderr)
+        return None, False
 
 
 def _load_accounts(target: str) -> dict[str, object] | None:
@@ -304,6 +320,68 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp_serve(args: argparse.Namespace) -> int:
+    """Serve the scope-gated bughunter tools over stdio MCP (the Claude/ChatGPT brain).
+
+    Requires an EXPLICITLY loaded scope (state/<target>/scope.json). The model card is
+    optional: without one, recon/http_probe/idor_probe still run and the LLM-backed tools
+    report a clear error when called. stdout is the JSON-RPC channel — all human-facing
+    messages go to stderr.
+    """
+    config.load_dotenv()
+    if not config.scope_path(args.target).exists():
+        print(
+            f"error: mcp serve refuses to start without a loaded scope.\n"
+            f"       create {config.scope_path(args.target)} first, e.g. "
+            f"`bughunter recon {args.target}` (derives it) or write it by hand.",
+            file=sys.stderr,
+        )
+        return 2
+    scope = _resolve_scope(args.target, create=False)
+    if scope is None:
+        return 2
+    card, ok = _optional_model(args)
+    if not ok:
+        return 2
+    guard = config.build_guard(scope, args.target)
+    runtime = McpRuntime(
+        target=args.target, scope=scope, guard=guard, card=card,
+        enable_mutation=args.enable_mutation, models_dir=_MODELS_DIR,
+    )
+    server = McpServer(runtime)
+    print(
+        f"bughunter mcp: target={args.target} assets={len(scope.assets)} "
+        f"model={card.id if card else '(none)'} mutation={args.enable_mutation} "
+        f"— serving over stdio (ctrl-d to stop)",
+        file=sys.stderr,
+    )
+    try:
+        with runtime:
+            server.serve(StdioTransport())
+    except KeyboardInterrupt:  # pragma: no cover - interactive
+        pass
+    return 0
+
+
+def cmd_mcp_doctor(args: argparse.Namespace) -> int:
+    """List what the MCP server WOULD expose and run its preflight checks (no serving)."""
+    config.load_dotenv()
+    scope = None
+    if config.scope_path(args.target).exists():
+        scope = _resolve_scope(args.target, create=False)
+        if scope is None:
+            return 2
+    card, ok = _optional_model(args)
+    if not ok:
+        return 2
+    report = build_mcp_report(
+        target=args.target, scope=scope, card=card,
+        enable_mutation=args.enable_mutation, models_dir=_MODELS_DIR,
+    )
+    print(report.render())
+    return 0
+
+
 def cmd_bench(args: argparse.Namespace) -> int:
     """Run a benchmark suite against a model card and print a metrics report."""
     config.load_dotenv()
@@ -374,6 +452,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser("report", help="print findings sorted by severity")
     add_target(p_report)
     p_report.set_defaults(func=cmd_report)
+
+    p_mcp = sub.add_parser("mcp", help="MCP server: expose the engine to Claude/ChatGPT")
+    mcp_sub = p_mcp.add_subparsers(dest="mcp_command", required=True)
+    p_serve = mcp_sub.add_parser("serve", help="serve the scope-gated tools over stdio")
+    add_target(p_serve)
+    p_serve.add_argument(
+        "--enable-mutation", action="store_true", dest="enable_mutation",
+        help="allow mutating tools (auth/login); off by default",
+    )
+    p_serve.set_defaults(func=cmd_mcp_serve)
+    p_mcp_doctor = mcp_sub.add_parser("doctor", help="list exposed tools + preflight checks")
+    add_target(p_mcp_doctor)
+    p_mcp_doctor.add_argument(
+        "--enable-mutation", action="store_true", dest="enable_mutation",
+        help="show mutating tools as exposed",
+    )
+    p_mcp_doctor.set_defaults(func=cmd_mcp_doctor)
 
     p_bench = sub.add_parser("bench", help="run a benchmark suite and print metrics")
     p_bench.add_argument("--suite", default="xbow", help="benchmark suite (default: xbow)")
