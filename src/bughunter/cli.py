@@ -16,6 +16,7 @@ import os
 import sys
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from bughunter import config, doctor
 from bughunter.agents.base import HUNTER
@@ -31,9 +32,9 @@ from bughunter.llm import (
     make_counter,
 )
 from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
-from bughunter.memory import Memory
+from bughunter.memory import Endpoint, Memory
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
-from bughunter.orchestrator.pipeline import RuntimeDeps, run_surface, run_validate
+from bughunter.orchestrator.pipeline import RuntimeDeps, run_hunt, run_surface, run_validate
 from bughunter.orchestrator.react import run_react
 from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
 from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_specs
@@ -112,6 +113,68 @@ def _load_accounts(target: str) -> dict[str, object] | None:
     except (ValueError, OSError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _idor_inputs(
+    accounts: dict[str, object] | None,
+) -> tuple[str, str, dict[str, tuple[int, int]]] | None:
+    """Extract (attacker, victim, id_map) from accounts.json for the IDOR vertical.
+
+    Returns None when the config is absent, incomplete, or malformed — the caller then
+    falls back to the generic probe loop. A well-formed ``id_map`` is an object of
+    ``path -> [id_self, id_other]`` with at least one entry.
+    """
+    if not isinstance(accounts, dict):
+        return None
+    if not all(k in accounts for k in ("attacker", "victim", "id_map")):
+        return None
+    raw_map = accounts["id_map"]
+    if not isinstance(raw_map, dict) or not raw_map:
+        return None
+    id_map: dict[str, tuple[int, int]] = {}
+    for key, pair in raw_map.items():
+        seq = list(pair) if isinstance(pair, (list, tuple)) else []
+        if len(seq) != 2:
+            return None
+        try:
+            id_map[str(key)] = (int(seq[0]), int(seq[1]))
+        except (TypeError, ValueError):
+            return None
+    return str(accounts["attacker"]), str(accounts["victim"]), id_map
+
+
+def _seed_id_map_endpoints(
+    memory: Memory, scope: Scope, id_map: dict[str, tuple[int, int]]
+) -> int:
+    """Seed each id_map path as an auth, untested-for-idor endpoint template.
+
+    ``run_hunt`` only tests endpoints already recorded in the ledger whose ``path`` is a
+    key of ``id_map`` (``untested_endpoints(... 'idor', auth=True)``). Recon records the
+    CONCRETE ids it observes (``/rest/basket/1``), never the ``{id}`` template, so without
+    this the CLI IDOR vertical would have nothing to hunt. Idempotent: a path already in
+    the ledger is left alone (re-runs don't duplicate it; folds last-wins on id).
+    """
+    existing = {ep.path for ep in memory.endpoints()}
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for path in id_map:
+        if path in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method="GET", url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": "id", "in": "path"}], auth=True, source="id_map",
+                tested_for=[],
+            )
+        )
+        seeded += 1
+    return seeded
 
 
 def _memory(target: str) -> Memory:
@@ -218,7 +281,14 @@ def cmd_surface(args: argparse.Namespace) -> int:
 
 
 def cmd_hunt(args: argparse.Namespace) -> int:
-    """Drive the local model through the ReAct loop over the in-scope seeds."""
+    """Hunt for IDOR via the model when accounts.json gives an id_map; else probe seeds.
+
+    With ``state/<target>/accounts.json`` providing attacker/victim/id_map (and unless
+    ``--goal`` overrides), the real IDOR vertical runs: each id_map path is seeded as an
+    endpoint, then the model-driven ``run_hunt`` persists draft findings for
+    ``validate`` to re-test independently. Without an id_map (or behind ``--goal``) it
+    falls back to the generic probe-and-summarise loop.
+    """
     config.load_dotenv()
     card = _require_model(args)
     if card is None:
@@ -227,6 +297,26 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     if scope is None:
         return 2
     deps, http = _build_deps(args, scope, card)
+    idor = None if args.goal else _idor_inputs(_load_accounts(args.target))
+    if idor is not None:
+        attacker, victim, id_map = idor
+        _seed_id_map_endpoints(deps.memory, scope, id_map)
+        print(
+            f"target={args.target} model={card.id} mode=idor "
+            f"endpoints={len(id_map)} attacker={attacker} victim={victim}"
+        )
+        try:
+            with http, deps.logger:
+                findings = run_hunt(deps, attacker=attacker, victim=victim, id_map=id_map)
+        except Exception as exc:  # noqa: BLE001 - CLI boundary
+            print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
+            return 1
+        for f in findings:
+            print(f"  draft {f.id}: {f.title} (status={f.status})")
+        print(f"draft findings: {len(findings)} -> {deps.memory.findings_path}")
+        print(f"next: bughunter --model {args.model} validate {args.target}")
+        return 0
     seeds = config.seed_urls(scope)[:10]
     goal = args.goal or (
         "Probe each in-scope seed URL with http_probe and report status, server and "
