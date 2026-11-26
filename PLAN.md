@@ -5,6 +5,32 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.8 (2026-11-26, serveur MCP + packaging Claude/ChatGPT — sur main)** — Nouveau
+  **cerveau "client MCP externe"** (Claude/ChatGPT) AJOUTÉ sans retirer ni dégrader le
+  cerveau Qwen local (`hunt`) : moteur, `scope_guard` et skills **partagés**. (A) `bughunter
+  mcp serve <target>` : un **unique** serveur stdio JSON-RPC 2.0 (zéro stack web — pas de
+  socket, pas de serveur HTTP) exposant les capacités EXISTANTES en outils MCP — `status`,
+  `recon`, `surface`, `hunt`, `validate`, `http_probe`, `idor_probe`, plus `auth_login`
+  (mutant, caché par défaut). **GATE SCOPE (priorité reviewer)** : CHAQUE `tools/call` passe
+  par `ScopeGate.authorize` AVANT le handler (`mcp/gate.py`) — (1) refuse tout outil scopé
+  sans scope chargée, (2) refuse en code un hôte/chemin hors scope AVANT tout envoi (via
+  `guard.covers_url`, path-granulaire, sans consommer le rate-limit ; l'egress réel re-passe
+  `check_url` dans le tool = défense en profondeur), (3) outils mutants OFF par défaut (cachés
+  de `tools/list` ET refusés), activables seulement via `--enable-mutation`, (4) outils LLM
+  refusés sans card. `auth_login` garde le bearer **côté serveur** (ne renvoie que le label).
+  Transport injectable (`InMemoryTransport`) → testé sans vrai client MCP. Serve exige
+  `state/<target>/scope.json` (refus de démarrer sinon) ; stdout = canal JSON-RPC, humain sur
+  stderr. `mcp doctor` : liste les outils exposés/cachés, scope chargée ?, recon tools
+  présents, card active. (B) Packaging Claude (`packaging/claude/`) : `.mcp.json` projet +
+  plugin (`.claude-plugin/plugin.json` + `userConfig` + `.mcp.json` racine) ; **réutilise**
+  AGENTS.md + skills existants (ne les duplique pas). (C) Connecteur ChatGPT
+  (`packaging/chatgpt/`) : config + préambule, documenté comme le **MÊME** serveur que (A)
+  (note transport : stdio-only, bridge tiers si URL hébergée requise). Vuln : IDOR seule ;
+  **aucun nouvel outil offensif** (on expose l'existant). Tests : framing/transport,
+  dispatch, **enforcement scope mutation-testé** (handler espion : un appel hors scope DOIT
+  être refusé avant dispatch → le test tombe si on relâche le gate), doctor, probes bout-à-bout
+  sur httpx mocké (idor cross-user confirmé depuis evidence capturée, bearer non divulgué),
+  validité des configs de packaging. 310 tests + 1 skip, ruff+mypy verts.
 - **v1.7 (2026-11-26, solver XBOW live — sur main)** — `eval/xbow_solver.py` : le solver que
   `run_bench` appelle pour un challenge disponible. Cycle **compose up → run agent scopé →
   check win-condition → compose down**, teardown TOUJOURS exécuté (succès/exception/timeout).
@@ -801,3 +827,68 @@ La chaîne recon→hunt→validate donne le MÊME résultat (tag `model_id` par 
 `qwen3-27b.yaml` et `qwen3-moe-a3b.yaml` ; un budget KV serré déclenche la compaction
 d'historique model-bound. Carte MoE : Ollama `:11434`, `tokenizer: hf` (pas de `/tokenize`).
 **Shakedown sur le vrai Qwen (27B + MoE) = étape utilisateur** ; le sandbox n'a pas d'endpoint.
+
+## Incrément MCP — Serveur unique + packaging Claude/ChatGPT (contrats figés)
+
+Cerveau "client MCP externe" AJOUTÉ au cerveau Qwen local, jamais à sa place. Un seul
+serveur sert Claude ET ChatGPT ; moteur, `scope_guard`, skills partagés. Aucun nouvel
+outil offensif (on expose l'existant). IDOR reste la seule famille.
+
+### Protocole & transport (`mcp/protocol.py`)
+JSON-RPC 2.0 stdio, délimité par newline. `Transport` (Protocol) : `read_message() ->
+dict|None` (None = EOF), `write_message(dict)`. `StdioTransport` (stdin/stdout injectables),
+`InMemoryTransport` (file entrante + `sent` sortant) pour tester **sans vrai client**.
+`parse_request` valide l'enveloppe (`jsonrpc`=="2.0", `method`, `params` objet ; `id`
+absent ⇒ notification). `JsonRpcError` (code/message/data) ≠ erreur d'outil. Méthodes :
+`initialize`, `ping`, `notifications/*` (sans réponse), `tools/list`, `tools/call`.
+`PROTOCOL_VERSION = "2024-11-05"`.
+
+### Gate scope (`mcp/gate.py`) — invariant prioritaire reviewer
+`ScopeGate(guard|None, *, enable_mutation, has_model).authorize(tool, args) ->
+GateDecision(allow, reason, detail)`. Ordre : (1) `MUTATION_DISABLED` si `tool.mutating` et
+non activé ; (2) `MODEL_NOT_LOADED` si `tool.requires_model` sans card ; (3)
+`SCOPE_NOT_LOADED` si `tool.requires_scope` et guard absent ; (4) `OUT_OF_SCOPE` si une
+`tool.scope_targets(args)` n'est pas `guard.covers_url` (path-granulaire, **sans** consommer
+le rate-limit). La décision est prise AVANT dispatch ; l'egress réel re-passe le `check_url`
+complet du HttpClient (défense en profondeur). Retirer le gate ⇒ un handler hors scope
+tourne ⇒ le test mutation tombe.
+
+### Tools (`mcp/tools.py`) — capacités existantes exposées
+`McpTool(name, description, input_schema, handler, requires_scope=True,
+requires_model=False, mutating=False, targets=_no_targets)`. `scope_targets(args)` renvoie
+les URL concrètes que l'appel toucherait (http_probe: `url` ; idor_probe: template×{id_self,
+id_other} ; auth_login: `base/rest/user/login`) pour le gate ; args malformés ⇒ cible
+inparseable ⇒ refus. `build_registry()` : status(no-scope), recon, http_probe, idor_probe,
+surface(model), hunt(model), validate(model), auth_login(mutating). Mutants cachés de
+`tools/list` tant que non activés.
+
+### Runtime (`mcp/runtime.py`) — liaison au moteur
+`McpRuntime(target, scope, guard, card=None, enable_mutation=False, models_dir, http_factory,
+provider_factory, counter_factory)` : HttpClient scope-gardé unique (injectable → testable
+sans réseau), `SessionStore` préchargé depuis `accounts.json` (identités = LABELS), `Memory`
+lazy. Une méthode par capacité, chacune enveloppant du code DÉJÀ livré (recon_pipeline,
+run_surface/run_validate, run_react+HUNTER, HttpProbe/IdorProbe, login_juiceshop).
+`ToolOutcome(text, is_error=False, structured=None)`. `auth_login` garde le bearer
+côté serveur (ne renvoie que label/basket_id/status).
+
+### Server (`mcp/server.py`)
+`McpServer(runtime, *, registry=None).serve(transport)` : boucle lire→répondre jusqu'à EOF ;
+notification ⇒ pas de réponse ; input illisible ⇒ `PARSE_ERROR` (id null). `tools/call` :
+outil inconnu ⇒ résultat `isError` (pas une erreur protocole) ; gate refuse ⇒ `isError` avec
+le motif (le modèle le lit) ; `ScopeViolation`/`ValueError`/`KeyError` du handler ⇒ `isError`
+scrubé. Résultat = `{content:[{type:"text",text}], isError, structuredContent?}`.
+
+### Doctor (`mcp/doctor.py`) & CLI
+`build_mcp_report(target, scope|None, card|None, enable_mutation, models_dir)` → outils
+exposés/cachés, scope chargée ?, recon tools présents, card active. CLI : `bughunter [--model
+<card>] mcp serve <target> [--enable-mutation]` (exige `scope.json`, refus de démarrer sinon ;
+model optionnel) et `mcp doctor <target> [--enable-mutation]` (scope optionnelle, inspection
+pure).
+
+### Packaging (`packaging/`)
+B — `packaging/claude/` : `.mcp.json` projet (`type:stdio`, `${VAR:-défaut}`) + plugin
+(`bughunter-plugin/.claude-plugin/plugin.json` avec `userConfig`, + `.mcp.json` racine
+`${user_config.*}`) ; **réutilise** AGENTS.md + skills existants. C — `packaging/chatgpt/` :
+`connector.json` + `instructions.md`, documenté comme le MÊME serveur (stdio-only ; bridge
+tiers si URL hébergée requise — on ne livre pas de serveur HTTP). Test anti-dérive : chaque
+config enregistre un serveur stdio `bughunter` lançant `mcp serve`, mutation OFF.

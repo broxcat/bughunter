@@ -103,6 +103,34 @@ uv run bughunter --model models/qwen3-27b.yaml validate acme.com   # alias: v
 uv run bughunter report acme.com
 ```
 
+### MCP server — drive the same engine from Claude / ChatGPT
+
+bughunter is a model-agnostic engine with **interchangeable brains**. Besides the local
+Qwen `hunt` loop, it can be driven by an **external MCP client** (Claude Code, ChatGPT)
+over a single stdio server — the engine, the `scope_guard` and the skills are shared, and
+nothing about the Qwen path changes.
+
+```bash
+# Preview what WOULD be exposed (and what is hidden until --enable-mutation):
+uv run bughunter --model models/qwen3-27b.yaml mcp doctor acme.com
+
+# Serve the scope-gated tools over stdio (JSON-RPC; stdout is the protocol channel):
+uv run bughunter --model models/qwen3-27b.yaml mcp serve acme.com
+uv run bughunter mcp serve acme.com            # no model: probe/recon tools only
+uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow auth/login
+```
+
+Exposed tools: `status`, `recon`, `surface`, `hunt`, `validate`, `http_probe`,
+`idor_probe`, and (only with `--enable-mutation`) `auth_login`. **Every `tools/call`
+passes the scope gate in code before any network egress** — an out-of-scope host/path is
+refused before a single request is sent, the server refuses to start without a loaded
+scope, mutating tools are off by default, and credentials never leave the server (probes
+take identity **labels**). It is stdio JSON-RPC — no HTTP server, no socket, no DB.
+
+Ready-made client bundles (one server, two front-ends — see [`packaging/`](packaging/)):
+[`packaging/claude/`](packaging/claude/) (project `.mcp.json`, `claude mcp add`, or a
+plugin) and [`packaging/chatgpt/`](packaging/chatgpt/) (connector config + preamble).
+
 ### Scope
 
 `state/<target>/scope.json` is the single source of truth, enforced in code:
