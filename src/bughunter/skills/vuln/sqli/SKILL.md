@@ -113,6 +113,11 @@ runs `WHERE user_id='<stored>' LIMIT 1`.
   error signal is a known SQL error (from `999'`) absent from the reader's baseline. Confirmed
   only when the widening TRUE diverges AND the FALSE stays at the baseline, reproducibly over 2
   trials, and/or the error signal fires.
+- **Divergence is measured size-independently**: the reader surfaces at most ONE `LIMIT`-bounded
+  row (~tens of chars) inside a full page of chrome (a DVWA reader is ~4 KB), so the whole-page
+  similarity ratio used single-request would read that one-row delta as "same page" and MISS it.
+  The second-order path instead counts the DIFFERING characters (independent of how much identical
+  chrome surrounds them), so a true 1/0 divergence is caught on a real target.
 - **Session continuity (load-bearing)**: the setter→reader pair runs in ONE session context. EVERY
   request carries the WHOLE identity — the session cookie AND every other identity cookie, notably
   DVWA's `security=high` — merged with any session the setter mints (`Set-Cookie`) into one explicit

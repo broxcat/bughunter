@@ -37,7 +37,11 @@ string, its ``LIMIT 1`` stays in force → ONE bounded row, a reproducible diver
 because it keeps the result bounded (a 0/1 oracle that discloses nothing); the ``-- -`` / ``#``
 comment variants are a FALLBACK only, tried when a filter defeats the inline form — a trailing
 comment also comments out the ``LIMIT``, unbounding the result set. ``facts`` then carry
-``second_order=true`` with ``setter_endpoint`` + ``reader_endpoint``. The ``OR`` pair is the
+``second_order=true`` with ``setter_endpoint`` + ``reader_endpoint``. The reader-side divergence is
+judged by a size-INDEPENDENT differing-character count (``_content_diverges``), not the whole-page
+ratio the single-request flow uses: the oracle surfaces at most ONE bounded row, which the ratio
+drowns in the surrounding page chrome on a real target (a false negative on a genuinely injectable
+sink). The ``OR`` pair is the
 standard boolean DETECTION payload, read ONLY as a 0/1 divergence oracle on a DATA reader — never
 reads columns, never a dump, and NOT a login/auth bypass. With no setter the behaviour is
 byte-for-byte the single-request flow above. The setter only ever writes these benign
@@ -97,7 +101,19 @@ _BASE_VALUE = "1"
 _BOOLEAN_TRIALS = 2
 
 # Response-body similarity threshold (character-level ratio). >= this ⇒ "same page".
+# Used by the SINGLE-REQUEST boolean signal, where the injected value drives the WHOLE page.
 _SIM_THRESHOLD = 0.95
+
+# Second-order widening oracle: a size-INDEPENDENT divergence floor (characters that differ). The
+# single-request ratio is unusable second-order: the oracle surfaces at most ONE LIMIT-bounded row,
+# whose text (e.g. ~60 chars) is swamped by the surrounding page chrome on a real target (a DVWA
+# reader page is ~4 KB → a one-row delta leaves the ratio at ~0.99, above _SIM_THRESHOLD, so the
+# real divergence reads as "same page" and a genuinely injectable sink is missed). Counting the
+# DIFFERING characters instead is independent of how much identical chrome surrounds them. The floor
+# absorbs trivial per-request noise (whitespace, a short reflected token) while a real result row is
+# far larger. Load-bearing: a mutation test sets it absurdly high and shows the real differential is
+# then missed.
+_DIFF_FLOOR = 16
 
 # Only strip a reflected injected value from a body before comparing when it is distinctive
 # enough that removing it cannot mangle the page (never strip a bare "1").
@@ -287,15 +303,45 @@ def build_widening_variants() -> list[SqlWideningVariant]:
     ]
 
 
+def _diff_chars(a: str, b: str) -> int:
+    """Number of characters that DIFFER between two (already-normalized) bodies.
+
+    Sums the spans of every non-``equal`` opcode (both sides), so it measures the absolute size of
+    the change — independent of how much identical text surrounds it. Two pages that differ only by
+    a single result row score the row's size whether the page is 200 bytes or 200 KB; the ratio
+    (``similar``) cannot, because common chrome dominates it.
+    """
+    matcher = SequenceMatcher(None, a, b)
+    return sum(
+        (i2 - i1) + (j2 - j1)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes()
+        if tag != "equal"
+    )
+
+
+def _content_diverges(a: str, b: str) -> bool:
+    """True iff two (already-normalized) bodies differ by MORE than ``_DIFF_FLOOR`` characters.
+
+    Size-independent counterpart of ``not similar(...)`` for the second-order widening oracle: a
+    one-row divergence is caught even when it is a tiny fraction of a large page.
+    """
+    return _diff_chars(a, b) > _DIFF_FLOOR
+
+
 def widening_trial(true_norm: str, false_norm: str, base_norm: str) -> bool:
     """One second-order DVWA-high trial: the widening TRUE predicate DIVERGES from the benign
     non-existent-id baseline while the non-widening FALSE predicate STAYS at it (and the two
     differ) — the mirror of ``boolean_trial`` for the ``999``/OR polarity. Reproduced over
-    ``_BOOLEAN_TRIALS`` trials by the caller."""
+    ``_BOOLEAN_TRIALS`` trials by the caller.
+
+    Uses the size-INDEPENDENT ``_content_diverges`` (differing-character count), not the ratio
+    ``similar``: the oracle surfaces at most one LIMIT-bounded row, which the ratio drowns in the
+    surrounding page chrome on a real target (a false negative on a genuinely injectable sink).
+    """
     return (
-        not similar(true_norm, base_norm)
-        and similar(false_norm, base_norm)
-        and not similar(true_norm, false_norm)
+        _content_diverges(true_norm, base_norm)
+        and not _content_diverges(false_norm, base_norm)
+        and _content_diverges(true_norm, false_norm)
     )
 
 

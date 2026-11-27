@@ -145,6 +145,37 @@ def _classify_limit(v: str) -> str:
 SETTER_PATH = "/vulnerabilities/sqli/session-input.php"
 READER_PATH = "/vulnerabilities/sqli/"
 
+# A real DVWA reader page is ~4 KB of nav/menu/footer chrome that is IDENTICAL across requests; the
+# only thing a widening boolean oracle changes is at most ONE result row (~40 chars). We reproduce
+# that here with ~2 KB of identical chrome so a one-row delta is a tiny fraction of the page — the
+# exact condition under which the old whole-page similarity RATIO reads the real divergence as "same
+# page" (ratio stays ~0.99, above the threshold). A size-independent differing-character count sees
+# it; this mock makes the probe prove it, not just assert it.
+_CHROME = (
+    "<html><head><title>Damn Vulnerable Web Application (DVWA) :: SQL Injection</title></head>"
+    "<body><div id='header'><h1>DVWA</h1></div><div id='nav'><ul>"
+    + "".join(f"<li><a href='/vulnerabilities/x{i}/'>Module number {i} in the left menu</a></li>"
+            for i in range(24))
+    + "</ul></div><div id='main_body'><div class='body_padded'>"
+    "<h1>Vulnerability: SQL Injection</h1><div class='vulnerable_code_area'>"
+    "<form action='#' method='GET'><p>User ID:</p></form>"
+)
+_CHROME_FOOT = (
+    "</div></div></div><div id='system_info'></div>"
+    "<div class='footer'><p>Damn Vulnerable Web Application (DVWA) v1.10 *Development*</p></div>"
+    "</body></html>"
+)
+# The ONE result row a matched (widening) query renders — absent from a zero-row page. It is pulled
+# from the DB, NOT an echo of the submitted id, so a zero-row page is byte-identical to the baseline
+# (diff == 0), exactly like the real reader.
+_RESULT_ROW = "<pre>First name: admin\nSurname: admin</pre>"
+
+
+def _reader_page(*, row: bool = False, error: bool = False) -> str:
+    """A reader response: the large common chrome + the result row and/or SQL error if present."""
+    middle = (_RESULT_ROW if row else "") + (f"<p>{_MYSQL_ERROR}</p>" if error else "")
+    return _CHROME + middle + _CHROME_FOOT
+
 
 # DVWA's level is carried by a NON-session identity cookie (``security=high``). It is NOT the PHP
 # session cookie and is NOT minted by any Set-Cookie — it only ever rides on the identity header, so
@@ -231,16 +262,11 @@ def _second_order_transport(
                 # (PDO) default — so the stored payload is bound, never injected: zero divergence, a
                 # true negative. This is the regression the jar-only fix missed (it modelled only
                 # the session cookie): it confirms only when the FULL identity reaches the reader.
-                exists = v in _EXISTING_IDS
-                msg = ("User ID exists in the database." if exists
-                       else "User ID is MISSING from the database.")
-                return httpx.Response(
-                    200, text=f"<html><body><p>ID: {v}</p><p>{msg}</p></body></html>",
-                    headers={"content-type": "text/html"})
+                return httpx.Response(200, text=_reader_page(row=v in _EXISTING_IDS),
+                                      headers={"content-type": "text/html"})
             if error_always:  # the reader ALWAYS shows a SQL error (baseline included)
-                return httpx.Response(
-                    200, text=f"<html><body><pre>ID: {v}</pre><p>{_MYSQL_ERROR}</p></body></html>",
-                    headers={"content-type": "text/html"})
+                return httpx.Response(200, text=_reader_page(error=True),
+                                      headers={"content-type": "text/html"})
             cat = _classify_limit(v)
             # PDO reader: the bound value matches only an existing literal id; else the query runs.
             exists = (v in _EXISTING_IDS) if reader == "safe" else (cat == "row")
@@ -250,11 +276,11 @@ def _second_order_transport(
                 exists = not flip["done"]
                 flip["done"] = True
             if reader == "inband" and cat == "error":
-                body = f"<html><body><pre>ID: {v}</pre><p>{_MYSQL_ERROR}</p></body></html>"
+                body = _reader_page(error=True)
             else:
-                msg = ("User ID exists in the database." if exists
-                       else "User ID is MISSING from the database.")
-                body = f"<html><body><p>ID: {v}</p><p>{msg}</p></body></html>"
+                # A matched (widening) query renders ONE result row; a zero-row page is the bare
+                # chrome — byte-identical to the baseline, so only a genuine divergence shows up.
+                body = _reader_page(row=exists)
             return httpx.Response(200, text=body, headers={"content-type": "text/html"})
         return httpx.Response(404)
 
@@ -477,6 +503,36 @@ def test_second_order_setter_no_effect_guard_is_load_bearing(
     monkeypatch.setattr(sqli_mod, "widening_trial", lambda t, f, b: similar(f, b))
     probe2, guard2, ctx2 = _env(_second_order_transport("blind", setter_noop=True), tmp_path)
     assert probe2.run(_so_args(), guard2, ctx2).facts["confirmed"] is True  # false positive
+
+
+def test_second_order_divergence_is_size_independent(tmp_path: Path) -> None:
+    # The REAL DVWA-high miss behind this fix: the widening oracle surfaces ONE result row (~40
+    # chars) inside ~2 KB of identical page chrome, so the whole-page similarity RATIO stays ABOVE
+    # _SIM_THRESHOLD — the old metric reads the genuine divergence as "same page" and misses a
+    # genuinely injectable sink. First prove the mock reproduces that condition:
+    from difflib import SequenceMatcher
+    base_norm = " ".join(_reader_page(row=False).split())
+    true_norm = " ".join(_reader_page(row=True).split())
+    ratio = SequenceMatcher(None, true_norm, base_norm).ratio()
+    assert ratio >= sqli_mod._SIM_THRESHOLD, (
+        f"ratio {ratio} must be >= {sqli_mod._SIM_THRESHOLD}: the old whole-page ratio would call "
+        "the one-row divergence 'same page' — that IS the real-DVWA bug this guards"
+    )
+    # …yet the probe CONFIRMS, because the second-order metric counts DIFFERING characters (a count
+    # that is independent of how much identical chrome surrounds the row):
+    probe, guard, ctx = _env(_second_order_transport("blind"), tmp_path)
+    assert probe.run(_so_args(), guard, ctx).facts["confirmed"] is True
+
+
+def test_second_order_diff_floor_is_load_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Raise the differing-char floor far above the one-row delta → the real divergence no longer
+    # clears it → NO finding. Proves the floor/size-independent metric is what makes detection work
+    # (and that a too-coarse threshold, like the old page-size-dependent ratio, misses the signal).
+    monkeypatch.setattr(sqli_mod, "_DIFF_FLOOR", 1_000_000)
+    probe, guard, ctx = _env(_second_order_transport("blind"), tmp_path)
+    assert probe.run(_so_args(), guard, ctx).facts["confirmed"] is False
 
 
 # --- CLI end-to-end ----------------------------------------------------------------------------
