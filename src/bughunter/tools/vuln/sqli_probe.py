@@ -45,9 +45,14 @@ differential/error payloads — never UNION, never ``information_schema``, never
 destructive statement.
 
 The setter→reader pair runs in ONE session context (a shared cookie jar seeded from the identity):
-the setter POST carries the same identity cookies as the reader, and any session the setter
-establishes or regenerates (``Set-Cookie``) is reused on the reader GET — without which an
-injectable stored sink reads a different/empty session and is missed (a false negative).
+EVERY request carries the WHOLE identity — the session cookie AND every other identity cookie,
+notably DVWA's ``security=high`` — merged with any session the setter establishes/regenerates
+(``Set-Cookie``) into ONE explicit ``Cookie`` header (so httpx never has to merge jar + header, the
+merge it refuses). Without the session cookie the reader reads an empty/other session; without a
+non-session identity cookie like ``security`` the reader reads at the WRONG level (DVWA falls back
+to the parameterised default) — either way the injectable stored sink is missed (a false negative).
+The ``facts`` carry ``setter_cookie_names``/``reader_cookie_names`` (cookie NAMES only, never
+values — redaction-safe) so a run shows immediately whether the full identity actually travelled.
 
 INTERDITS (benign-by-construction; the probe emits NONE of these and the reviewer blocks any
 armed payload in the repo):
@@ -144,32 +149,54 @@ def _parse_set_cookie(set_cookie_values: list[str]) -> list[tuple[str, str]]:
 class _CookieJar:
     """A per-run cookie jar for the SECOND-ORDER setter→reader pair (session continuity).
 
-    Seeded from the identity's ``Cookie`` header so the setter POST carries exactly the same
-    identity cookies as the reader, then updated from each setter response's ``Set-Cookie`` so a
-    session the setter establishes or regenerates is reused by the reader GET. The probe MUST
-    thread this itself: httpx will not merge its own jar into a request that already carries an
-    explicit ``Cookie`` header, so without this the setter's session is lost on the reader and a
-    genuinely injectable stored sink reads an empty/other session (a false negative).
+    Every request of the setter→reader pair must carry the WHOLE identity — not just the session
+    cookie. The jar keeps two layers:
+
+    * ``_identity`` — the STATIC identity cookies parsed once from the identity's ``Cookie`` header
+      (``PHPSESSID`` seed, DVWA's ``security=high``, and any other). This base is NEVER dropped, so
+      a non-session identity cookie (e.g. ``security``) can never be lost — not even if a setter
+      response's ``Set-Cookie`` tried to clear it.
+    * ``_session`` — the session cookie(s) a setter MINTS or regenerates via ``Set-Cookie``. They
+      are OVERLAID on the identity base (a regenerated ``PHPSESSID`` wins over the seed).
+
+    ``header_value()`` emits ONE complete ``Cookie`` header merging both layers. The probe sends
+    that explicitly on every request, so httpx never has to merge its own jar into a request that
+    already carries a ``Cookie`` header — the merge httpx refuses, which silently drops the
+    setter's session (and, before this, risked dropping other identity cookies) on the reader and
+    makes a genuinely injectable stored sink read an empty/wrong session (a false negative).
     """
 
     def __init__(self, cookie_header: str) -> None:
-        self._cookies: dict[str, str] = {}
+        # STATIC identity cookies (base, never dropped).
+        self._identity: dict[str, str] = {}
         for name, value in _parse_cookie_pairs(cookie_header):
-            self._cookies[name] = value
+            self._identity[name] = value
+        # Session cookie(s) the setter establishes/regenerates (overlaid on the identity base).
+        self._session: dict[str, str] = {}
 
     def update_from_response(self, resp: HttpResponse) -> None:
         for name, value in _parse_set_cookie(resp.set_cookies):
-            self._cookies[name] = value
+            self._session[name] = value
+
+    def _merged(self) -> dict[str, str]:
+        merged = dict(self._identity)  # base = ALL static identity cookies (security included)
+        merged.update(self._session)  # setter-minted session cookie(s) win for a shared name
+        return merged
 
     def header_value(self) -> str:
-        return "; ".join(f"{name}={value}" for name, value in self._cookies.items())
+        return "; ".join(f"{name}={value}" for name, value in self._merged().items())
+
+    def names(self) -> list[str]:
+        """The ordered NAMES of the cookies this jar emits (names only — redaction-safe)."""
+        return list(self._merged().keys())
 
 
 def _headers_with_jar(base: dict[str, str], jar: _CookieJar) -> dict[str, str]:
     """``base`` identity headers with the ``Cookie`` replaced by the jar's merged cookies.
 
     Any pre-existing ``Cookie`` (whatever its casing) is dropped and re-emitted from the jar, so
-    identity cookies and setter-established session cookies travel together as ONE header.
+    the FULL identity (session + ``security`` + every other identity cookie) and the
+    setter-established session cookie travel together as ONE explicit header.
     """
     merged = {key: value for key, value in base.items() if key.lower() != "cookie"}
     cookie = jar.header_value()
@@ -498,23 +525,34 @@ class SqliProbe:
 
         dumps: list[str] = []
         attempts: list[str] = []
+        # Redaction-safe self-verification: the NAMES (never the values) of the cookies actually
+        # sent on the setter POST and the reader GET of the last setter→reader pair. A run shows
+        # immediately whether the FULL identity travelled — e.g. that DVWA's ``security`` reached
+        # the reader (without it the reader reads at the wrong level → no divergence → false
+        # negative). Second-order only; None in the single-request flow.
+        setter_cookie_names: list[str] | None = None
+        reader_cookie_names: list[str] | None = None
 
         def _do_payload(tag: str, payload: str) -> HttpResponse:
             """Send one payload and return the response to ANALYSE (reader in second-order)."""
+            nonlocal setter_cookie_names, reader_cookie_names
             if setter is not None:
                 assert jar is not None  # created above whenever a setter is present
                 s_headers = _headers_with_jar(headers, jar)
+                setter_cookie_names = jar.names()  # names sent on THIS setter POST (redaction-safe)
                 sresp = self._send(
                     setter["method"], setter["url"], setter["param"], payload,
                     s_headers, setter["extra"],
                 )
                 # Continuity: carry any session cookie the setter set onto the reader GET.
                 jar.update_from_response(sresp)
+                r_headers = _headers_with_jar(headers, jar)
+                reader_cookie_names = jar.names()  # names sent on THIS reader GET (redaction-safe)
                 dumps.append(_dump(
                     f"setter [{tag}]", setter["method"], setter["url"], setter["param"],
                     payload, setter["extra"], sresp,
                 ))
-                rresp = self._read_reader(method, url, _headers_with_jar(headers, jar), extra)
+                rresp = self._read_reader(method, url, r_headers, extra)
                 dumps.append(_dump(
                     f"reader [{tag}]", method, url, "(reader)", "(reads stored value)",
                     extra, rresp,
@@ -636,11 +674,16 @@ class SqliProbe:
             f"stacked/destructive queries.",
             "txt",
         )
+        cookie_diff = (
+            f" setter_cookies={setter_cookie_names} reader_cookies={reader_cookie_names}"
+            if second_order
+            else ""
+        )
         diff = (
             f"baseline={r_base.status} base_has_error={base_has_error} "
             f"second_order={second_order}; attempts=[{' '.join(attempts)}]; "
             f"confirmed={confirmed} signal_type={signal_type or '-'} "
-            f"variant_used={variant_used or '-'} engine={engine or '-'}"
+            f"variant_used={variant_used or '-'} engine={engine or '-'}{cookie_diff}"
         )
         facts: dict[str, Any] = {
             "confirmed": confirmed,
@@ -650,6 +693,10 @@ class SqliProbe:
             "second_order": second_order,
             "setter_endpoint": setter["url"] if setter is not None else None,
             "reader_endpoint": url,
+            # Names (never values) of the cookies actually sent on the setter POST / reader GET —
+            # second-order self-verification; None in the single-request flow.
+            "setter_cookie_names": setter_cookie_names,
+            "reader_cookie_names": reader_cookie_names,
             "timing_attempted": timing_attempted,
             "captured": True,
             "status": last_status,

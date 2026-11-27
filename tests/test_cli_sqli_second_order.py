@@ -146,6 +146,12 @@ SETTER_PATH = "/vulnerabilities/sqli/session-input.php"
 READER_PATH = "/vulnerabilities/sqli/"
 
 
+# DVWA's level is carried by a NON-session identity cookie (``security=high``). It is NOT the PHP
+# session cookie and is NOT minted by any Set-Cookie — it only ever rides on the identity header, so
+# it is exactly the cookie the old jar-only fix risked dropping on the reader.
+_LEVEL_COOKIE = "security"
+
+
 def _session_of(request: httpx.Request) -> str | None:
     """The PHPSESSID value the request presents (the server's session key), or None."""
     for part in str(request.headers.get("cookie", "")).split(";"):
@@ -153,6 +159,15 @@ def _session_of(request: httpx.Request) -> str | None:
         if name == "PHPSESSID":
             return value
     return None
+
+
+def _has_cookie(request: httpx.Request, want: str) -> bool:
+    """True iff the request's ``Cookie`` header carries a cookie named ``want``."""
+    for part in str(request.headers.get("cookie", "")).split(";"):
+        name, _sep, _value = part.strip().partition("=")
+        if name == want:
+            return True
+    return False
 
 
 def _second_order_transport(
@@ -170,6 +185,12 @@ def _second_order_transport(
     ESTABLISHES one and returns it via ``Set-Cookie`` — so the reader sees the stored value only if
     the probe reuses that cookie (session continuity). A probe that lets the setter's session cookie
     drop on the reader reads an empty/other session → no divergence → false negative.
+
+    The reader also requires a SECOND, NON-session identity cookie (``security``, DVWA's level): a
+    reader missing it reads at the wrong (parameterised/PDO) level → no divergence → true negative.
+    So the mock only confirms when the FULL identity (session cookie + ``security`` + the
+    setter-minted session) reaches the reader — modelling the real DVWA-high miss the jar-only fix
+    left behind (it propagated only the session cookie).
 
     ``reader`` ∈ {blind, inband, safe}. Optional captures: ``calls`` counts setter POSTs; ``posted``
     records each written id value; ``setter_cookies``/``reader_cookies`` record each request's raw
@@ -203,6 +224,19 @@ def _second_order_transport(
                 reader_cookies.append(request.headers.get("cookie"))
             sid = _session_of(request)
             v = store.get(sid, "") if sid is not None else ""  # only this session's stored value
+            if not _has_cookie(request, _LEVEL_COOKIE):
+                # TWO cookies are required to see the injection: the PHP session cookie (above) AND
+                # the non-session identity cookie that selects DVWA's level. A reader that loses the
+                # non-session cookie reads at the WRONG level — DVWA falls back to the parameterised
+                # (PDO) default — so the stored payload is bound, never injected: zero divergence, a
+                # true negative. This is the regression the jar-only fix missed (it modelled only
+                # the session cookie): it confirms only when the FULL identity reaches the reader.
+                exists = v in _EXISTING_IDS
+                msg = ("User ID exists in the database." if exists
+                       else "User ID is MISSING from the database.")
+                return httpx.Response(
+                    200, text=f"<html><body><p>ID: {v}</p><p>{msg}</p></body></html>",
+                    headers={"content-type": "text/html"})
             if error_always:  # the reader ALWAYS shows a SQL error (baseline included)
                 return httpx.Response(
                     200, text=f"<html><body><pre>ID: {v}</pre><p>{_MYSQL_ERROR}</p></body></html>",
@@ -241,7 +275,7 @@ def _env(transport: httpx.MockTransport, tmp_path: Path) -> tuple[SqliProbe, Sco
     )
     http = HttpClient(guard, client=httpx.Client(transport=transport, follow_redirects=False))
     sessions = SessionStore()
-    sessions.set(Identity("A", {"Cookie": "session=SECRET-TOKEN"}))
+    sessions.set(Identity("A", {"Cookie": "session=SECRET-TOKEN; security=high"}))
     ctx = RunCtx(target="t", raw_dir=tmp_path / "raw", tool_output_max_tokens=500, count_tokens=len)
     return SqliProbe(http, sessions), guard, ctx
 
@@ -322,6 +356,59 @@ def test_second_order_propagates_identity_and_reuses_setter_session(tmp_path: Pa
         c is not None and "PHPSESSID=PHPSESS-" in c and "session=SECRET-TOKEN" in c
         for c in reader_cookies
     )
+
+
+def test_second_order_propagates_all_identity_cookies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The actual DVWA-high regression: it is NOT enough to propagate only the SESSION cookie — the
+    # reader must ALSO carry the NON-session identity cookie (``security``) that selects DVWA's
+    # level, or it reads at the parameterised (PDO) default and never diverges. The cookie-sensitive
+    # mock now REQUIRES both, so this only confirms when the FULL identity reaches the reader.
+    setter_cookies: list[str | None] = []
+    reader_cookies: list[str | None] = []
+    probe, guard, ctx = _env(
+        _second_order_transport("blind", setter_cookies=setter_cookies,
+                                reader_cookies=reader_cookies),
+        tmp_path,
+    )
+    facts = probe.run(_so_args(), guard, ctx).facts
+    assert facts["confirmed"] is True  # confirmed ONLY because the full identity reached the reader
+
+    # (1) the raw requests carried the non-session identity cookie on the setter AND the reader:
+    assert setter_cookies and all(c is not None and "security=high" in c for c in setter_cookies)
+    assert reader_cookies and all(c is not None and "security=high" in c for c in reader_cookies)
+    # (2) redaction-safe self-verification: the NAMES (never values) are reported in facts, and the
+    # non-session identity cookie is present on both legs. This FAILS the moment ``security`` is
+    # dropped from the reader/setter — the exact signal a real DVWA-high run needs to see.
+    assert facts["setter_cookie_names"] is not None and "security" in facts["setter_cookie_names"]
+    assert facts["reader_cookie_names"] is not None and "security" in facts["reader_cookie_names"]
+    assert "PHPSESSID" in facts["reader_cookie_names"]  # + the setter-minted session (continuity)
+    # names only — no value ever leaks into the (redactable) facts:
+    assert "high" not in str(facts["reader_cookie_names"])
+    assert "SECRET-TOKEN" not in str(facts["setter_cookie_names"])
+
+    # Mutation ("test des tests"): drop ONLY the non-session identity cookie from the emitted header
+    # (keep the session + the setter's minted session) → the reader reads at the wrong DVWA level →
+    # zero divergence → a (false) NEGATIVE. Proves the non-session cookie is load-bearing.
+    _orig_headers_with_jar = sqli_mod._headers_with_jar
+
+    def _drop_security(base: dict[str, str], jar: sqli_mod._CookieJar) -> dict[str, str]:
+        merged = _orig_headers_with_jar(base, jar)
+        cookie = merged.get("Cookie", "")
+        kept = "; ".join(
+            p.strip() for p in cookie.split(";")
+            if p.strip() and not p.strip().startswith("security=")
+        )
+        if kept:
+            merged["Cookie"] = kept
+        else:
+            merged.pop("Cookie", None)
+        return merged
+
+    monkeypatch.setattr(sqli_mod, "_headers_with_jar", _drop_security)
+    probe2, guard2, ctx2 = _env(_second_order_transport("blind"), tmp_path)
+    assert probe2.run(_so_args(), guard2, ctx2).facts["confirmed"] is False  # wrong level → miss
 
 
 def test_second_order_setter_without_identity_cookie_misses(
@@ -475,7 +562,7 @@ def _write_scope_and_accounts() -> None:
     scope_file.parent.mkdir(parents=True, exist_ok=True)
     scope_file.write_text(json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8")
     accounts = {
-        "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+        "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice; security=high"}},
         "sqli": {
             "identity": "alice",
             "points": [{

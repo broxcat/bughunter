@@ -49,7 +49,14 @@ Thin router injected into every context. Methodology lives in the skills, not he
   **SECOND-ORDER**: when `setter{url,param,method,extra_params}` is given, each payload is first
   POSTed to the setter (a state WRITE), THEN the reader (`url`) is read and the SAME confirmation
   applied to the READER's response; `facts.second_order`+`setter_endpoint`+`reader_endpoint` are
-  added. It is only passed by the CLI behind `--enable-second-order`; with no `setter` the
+  added. The setter→reader pair runs in ONE session context: EVERY request carries the WHOLE
+  identity (session cookie AND every other identity cookie, e.g. DVWA's `security=high`) merged
+  with any setter-minted session into one explicit `Cookie` header. `facts.setter_cookie_names`
+  and `facts.reader_cookie_names` report the NAMES (never values — redaction-safe) of the cookies
+  actually sent on each leg, so a run shows immediately whether the full identity travelled (a
+  reader missing `security` reads at the wrong level → no divergence → false negative); both are
+  `null` in the single-request flow. It is only passed by the CLI behind `--enable-second-order`;
+  with no `setter` the
   single-request behaviour is unchanged. NEVER extracts data (no UNION, no information_schema, no
   auth bypass, no stacked/destructive queries) — the setter writes only the same benign
   differential/error payloads. Read-only confirmation; **OFF the MCP surface** (MCP carries only

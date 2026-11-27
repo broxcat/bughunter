@@ -113,8 +113,18 @@ runs `WHERE user_id='<stored>' LIMIT 1`.
   error signal is a known SQL error (from `999'`) absent from the reader's baseline. Confirmed
   only when the widening TRUE diverges AND the FALSE stays at the baseline, reproducibly over 2
   trials, and/or the error signal fires.
+- **Session continuity (load-bearing)**: the setter→reader pair runs in ONE session context. EVERY
+  request carries the WHOLE identity — the session cookie AND every other identity cookie, notably
+  DVWA's `security=high` — merged with any session the setter mints (`Set-Cookie`) into one explicit
+  `Cookie` header. If only the session cookie travels, the reader reads at the WRONG level (DVWA
+  falls back to the parameterised default) → no divergence → false negative. Verify this on a run:
+  `facts.setter_cookie_names` / `facts.reader_cookie_names` list the cookie NAMES actually sent
+  (names only — never values, redaction-safe). On a real DVWA-high target `reader_cookie_names` MUST
+  contain both `PHPSESSID` and `security`; if `security` is missing, the reader is reading at the
+  wrong level and a zero result is a measurement artefact, NOT a true negative.
 - **Signal POSITIF** is identical to the single-request case, measured on the reader, and
-  `facts` additionally carry `second_order=true`, `setter_endpoint`, `reader_endpoint`.
+  `facts` additionally carry `second_order=true`, `setter_endpoint`, `reader_endpoint`,
+  `setter_cookie_names`, `reader_cookie_names`.
 - **Faux positifs à EXCLURE** (same binary bar, on the reader): a flaky reader, a one-off
   non-reproducible divergence, a SQL error already present in the reader's baseline, OR a setter
   whose write has no effect on the reader (no divergence) — all ⇒ no finding. A PDO/prepared
