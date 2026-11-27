@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from .base import ToolSpec
+from .base import ThinkingSwitch, ToolSpec
 
 _TOOL_CALL_SHAPE = (
     '{"thought": "...", "action": {"tool": "<tool_name>", "args": {...}}}'
@@ -20,6 +20,10 @@ class GenericTemplate:
             "act using exactly one tool per turn. Emit a single JSON object of the form "
             f"{_TOOL_CALL_SHAPE}. Use the terminal tool 'final' when the task is done."
         )
+
+    def thinking_off(self) -> ThinkingSwitch:
+        # No thinking mode to disable: an empty switch leaves requests untouched.
+        return ThinkingSwitch()
 
     def wrap_tool_catalog(self, tools: list[ToolSpec]) -> str:
         catalog = [

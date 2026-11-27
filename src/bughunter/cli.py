@@ -30,6 +30,7 @@ from bughunter.llm import (
     get_template,
     load_model_card,
     make_counter,
+    thinking_label,
 )
 from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
 from bughunter.memory import Endpoint, Finding, Memory
@@ -693,7 +694,7 @@ def cmd_surface(args: argparse.Namespace) -> int:
     if scope is None:
         return 2
     deps, http = _build_deps(args, scope, card)
-    print(f"target={args.target} model={card.id}")
+    print(f"target={args.target} model={card.id} {thinking_label(card)}")
     try:
         with http, deps.logger:
             ranking = run_surface(deps)
@@ -761,7 +762,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     attacker, victim, id_map = idor
                     _seed_id_map_endpoints(deps.memory, scope, id_map)
                     print(
-                        f"target={args.target} model={card.id} mode=idor "
+                        f"target={args.target} model={card.id} {thinking_label(card)} mode=idor "
                         f"endpoints={len(id_map)} attacker={attacker} victim={victim}"
                     )
                     findings += run_hunt(deps, attacker=attacker, victim=victim, id_map=id_map)
@@ -769,7 +770,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     identity, points = cmdi
                     _seed_cmdi_endpoints(deps.memory, scope, points)
                     print(
-                        f"target={args.target} model={card.id} mode=cmdi "
+                        f"target={args.target} model={card.id} {thinking_label(card)} mode=cmdi "
                         f"points={len(points)} identity={identity or '(anonymous)'}"
                     )
                     findings += run_hunt_cmdi(deps, identity=identity, points=points)
@@ -777,7 +778,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     xss_identity, xss_points = xss
                     _seed_xss_endpoints(deps.memory, scope, xss_points)
                     print(
-                        f"target={args.target} model={card.id} mode=xss "
+                        f"target={args.target} model={card.id} {thinking_label(card)} mode=xss "
                         f"points={len(xss_points)} identity={xss_identity or '(anonymous)'}"
                     )
                     findings += run_hunt_xss(deps, identity=xss_identity, points=xss_points)
@@ -785,7 +786,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     sqli_identity, sqli_points = sqli
                     _seed_sqli_endpoints(deps.memory, scope, sqli_points)
                     print(
-                        f"target={args.target} model={card.id} mode=sqli "
+                        f"target={args.target} model={card.id} {thinking_label(card)} mode=sqli "
                         f"points={len(sqli_points)} identity={sqli_identity or '(anonymous)'} "
                         f"timing={'on' if enable_timing else 'off'} "
                         f"second_order={'on' if enable_second_order else 'off'}"
@@ -799,7 +800,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     csrf_identity, csrf_points = csrf
                     _seed_csrf_endpoints(deps.memory, scope, csrf_points)
                     print(
-                        f"target={args.target} model={card.id} mode=csrf (mutating) "
+                        f"target={args.target} model={card.id} {thinking_label(card)} "
+                        f"mode=csrf (mutating) "
                         f"points={len(csrf_points)} "
                         f"identity={csrf_identity or '(anonymous)'}"
                     )
@@ -822,7 +824,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     )
     task = HUNTER.make_task(goal, state_slice={"seeds": seeds}, max_steps=args.max_steps)
     print(
-        f"target={args.target} model={card.id} endpoint={card.endpoint} "
+        f"target={args.target} model={card.id} {thinking_label(card)} endpoint={card.endpoint} "
         f"tool_calling={card.tool_calling}"
     )
     try:
@@ -892,7 +894,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         )
         return 2
     deps, http = _build_deps(args, scope, card)
-    print(f"target={args.target} model={card.id}")
+    print(f"target={args.target} model={card.id} {thinking_label(card)}")
     validated: list[Finding] = []
     try:
         with http, deps.logger:
@@ -979,7 +981,8 @@ def cmd_mcp_serve(args: argparse.Namespace) -> int:
     server = McpServer(runtime)
     print(
         f"bughunter mcp: target={args.target} assets={len(scope.assets)} "
-        f"model={card.id if card else '(none)'} mutation={args.enable_mutation} "
+        f"model={card.id if card else '(none)'} "
+        f"{thinking_label(card) + ' ' if card else ''}mutation={args.enable_mutation} "
         f"— serving over stdio (ctrl-d to stop)",
         file=sys.stderr,
     )

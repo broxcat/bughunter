@@ -20,3 +20,6 @@ temperature: 0.2
 top_p: 0.9
 stop: ["<|im_end|>"]
 request_timeout_s: 600        # slow prefill assumed (RX 7900 XTX / ROCm)
+# OPTIONAL (default false). true => every request hard-disables Qwen3 thinking
+# (chat_template_kwargs.enable_thinking=false + '/no_think' soft-switch) for faster runs.
+# disable_thinking: true

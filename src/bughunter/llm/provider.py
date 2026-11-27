@@ -3,7 +3,9 @@
 ``base_url`` comes from ``card.endpoint``; the API key is read from the environment
 variable NAMED by ``card.api_key_env`` (never hard-coded). Honors the card's stop
 tokens, temperature, top_p and request timeout. Token counts are populated from the
-response ``usage`` block when present.
+response ``usage`` block when present. When the card sets ``disable_thinking: true``,
+EVERY request carries the template's thinking-off switch (extra body fields + the
+system-prompt soft-switch); otherwise the request is unchanged.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from typing import Any, Protocol
 import httpx
 
 from .model_card import ModelCard
+from .thinking import apply_thinking_directive, thinking_request_fields
 
 
 @dataclass
@@ -80,8 +83,9 @@ class OpenAICompatibleProvider:
         return headers
 
     def complete(self, req: CompletionRequest) -> CompletionResult:
+        messages = apply_thinking_directive(req.messages, self.card)
         payload: dict[str, Any] = {
-            "messages": [_message_payload(m) for m in req.messages],
+            "messages": [_message_payload(m) for m in messages],
             "max_tokens": req.max_tokens,
             "temperature": req.temperature,
             "top_p": req.top_p,
@@ -93,6 +97,12 @@ class OpenAICompatibleProvider:
             payload["stop"] = stop
         if req.tools is not None:
             payload["tools"] = req.tools
+        for key, value in thinking_request_fields(self.card).items():
+            current = payload.get(key)
+            if isinstance(current, dict) and isinstance(value, dict):
+                payload[key] = {**current, **value}
+            else:
+                payload[key] = value
 
         try:
             resp = self._client.post(

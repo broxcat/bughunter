@@ -5,6 +5,22 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.10 (2026-11-27, interrupteur de raisonnement — sur main)** — Champ de model card
+  OPTIONNEL `disable_thinking: true|false` (défaut `false` ⇒ rétro-compatible : un card sans
+  le champ produit une requête **octet pour octet** identique). Quand `true`, CHAQUE requête
+  OpenAI-compatible porte l'interrupteur de l'adaptateur de template
+  (`ChatTemplate.thinking_off() -> ThinkingSwitch`) : pour `qwen3`, champ de corps
+  `chat_template_kwargs={"enable_thinking": false}` (équivalent HTTP brut de l'`extra_body`
+  du SDK ; vLLM / LM Studio / llama.cpp récent) **plus** le soft-switch `/no_think` ajouté
+  en FIN de system prompt (repli si le serveur ignore le kwarg ; idempotent, placé après un
+  éventuel `/think` du préambule donc prioritaire). `generic` (pas de mode thinking) renvoie
+  un switch vide ⇒ aucun changement. Model-agnostic : aucun kwarg/token hors de l'adaptateur ;
+  `llm/thinking.py` décide seulement SI on l'applique. Point d'application unique :
+  `OpenAICompatibleProvider.complete` ; `Budget.count_messages` compte le prompt tel
+  qu'émis (directive incluse) ⇒ le plafond `kv_cache_budget_tokens` reste exact. L'en-tête
+  de run CLI (`target=… model=…`) expose le flag effectif `thinking=on|off` (off seulement si
+  un switch est réellement envoyé). Objectif :
+  accélérer les runs (pas de bloc `<think>` à générer).
 - **v1.9 (2026-11-26, prep shakedown — sur main)** — Deux correctifs, aucune feature. (1)
   **Gap parseur `localhost`** : `_normalize_url` (`security/scope.py`) acceptait un hôte FQDN
   ou IP mais rejetait un hôte mono-label (`http://localhost:3000`). Fix : si le hostname n'est
@@ -186,6 +202,7 @@ bughunter-cli/
         base.py  qwen3.py  generic.py
       tool_protocol.py        # tool-call JSON strict (prompted) + parseur tolérant + réparation ; native optionnel
       budget.py               # comptage tokens + application kv_cache_budget_tokens
+      thinking.py             # applique card.disable_thinking via ChatTemplate.thinking_off() (provider + budget)
     tools/
       __init__.py
       base.py                 # ToolResult + contrat run(args, guard, ctx)
@@ -257,6 +274,7 @@ temperature: 0.2
 top_p: 0.9
 stop: ["<|im_end|>"]
 request_timeout_s: 600        # prefill lent assumé (RX 7900 XTX / ROCm)
+disable_thinking: false       # OPTIONNEL (défaut false) — true coupe le raisonnement à chaque requête
 ```
 
 `models/qwen3-moe-a3b.yaml` : idem avec `id: qwen3-moe-a3b`, `chat_template: qwen3`,
@@ -285,6 +303,7 @@ class ModelCard:
     top_p: float
     stop: list[str]
     request_timeout_s: int
+    disable_thinking: bool = False       # OPTIONNEL ; true => ChatTemplate.thinking_off() à CHAQUE requête
 
 def load_model_card(path: str | Path) -> ModelCard: ...   # valide, lève sur champ manquant
 ```
@@ -310,6 +329,9 @@ class CompletionRequest:
     temperature: float
     top_p: float
     tools: list[dict] | None = None     # chemin native uniquement
+# complete() : si card.disable_thinking, (1) apply_thinking_directive(messages) ajoute la
+# directive du template en FIN du system prompt, (2) thinking_request_fields(card) est
+# fusionné au niveau racine du corps JSON (= extra_body). Sinon : requête inchangée.
 
 @dataclass
 class CompletionResult:
@@ -335,11 +357,21 @@ tout serveur compatible). `base_url` = `card.endpoint`, clé lue via `card.api_k
 class ChatTemplate(Protocol):
     name: str
     def system_preamble(self, reasoning: str) -> str: ...      # toggle thinking
+    def thinking_off(self) -> ThinkingSwitch: ...              # (request_fields, system_directive) — vide si pas de thinking
     def wrap_tool_catalog(self, tools: list[ToolSpec]) -> str: ...  # mode prompted
     def parse_reasoning(self, text: str) -> tuple[str|None, str]: ...  # (think, visible) — retire TOUS les blocs
     def visible_segments(self, text: str) -> list[str]: ...           # tranches VERBATIM hors raisonnement
     def reasoning_violation(self, text: str) -> str | None: ...       # raison de non-exécution, ou None
+
+@dataclass(frozen=True)
+class ThinkingSwitch:
+    request_fields: dict[str, Any] = field(default_factory=dict)  # fusionné à la racine du corps (qwen3: chat_template_kwargs.enable_thinking=false)
+    system_directive: str | None = None    # soft-switch en fin de system prompt (qwen3: "/no_think")
 ```
+`llm/thinking.py` : `thinking_enabled(card)` = flag EFFECTIF (off seulement si
+`disable_thinking` ET switch non vide), `thinking_label(card)` -> `thinking=on|off`
+(en-tête de run CLI), `thinking_request_fields(card)`, `apply_thinking_directive(msgs, card)`.
+
 `reasoning_violation` signale un tour **non exécutable** : bloc ouvert jamais fermé
 (tout ce qui suit l'ouvrant est du raisonnement), ou marqueur de fin isolé situé dans
 une chaîne entre guillemets (indiscernable d'une donnée d'action). Le tour est alors
@@ -402,6 +434,7 @@ def make_counter(card: ModelCard, provider: Provider | None = None) -> TokenCoun
 
 class Budget:
     def __init__(self, card: ModelCard, counter: TokenCounter): ...
+    def count_messages(self, messages) -> int: ...   # compte le prompt TEL QU'ÉMIS (apply_thinking_directive inclus)
     def fits(self, messages: list[ChatMessage], reserve_output: int) -> bool: ...
     def enforce(self, messages) -> None: ...   # lève BudgetExceeded avant overflow (pas de troncation silencieuse du sens)
 ```

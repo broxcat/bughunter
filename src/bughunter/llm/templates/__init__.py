@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import ChatTemplate, ToolSpec
+from .base import ChatTemplate, ThinkingSwitch, ToolSpec
 from .generic import GenericTemplate
 from .qwen3 import Qwen3Template
 
@@ -30,6 +30,7 @@ __all__ = [
     "ChatTemplate",
     "GenericTemplate",
     "Qwen3Template",
+    "ThinkingSwitch",
     "ToolSpec",
     "UnknownTemplateError",
     "get_template",

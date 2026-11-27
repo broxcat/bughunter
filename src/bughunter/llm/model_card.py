@@ -46,6 +46,11 @@ class ModelCard:
     top_p: float
     stop: list[str]
     request_timeout_s: int
+    # OPTIONAL (default False => byte-for-byte the pre-existing behaviour). When True,
+    # every chat request hard-disables the model's thinking mode through the chat
+    # template adapter's own switch (see ``llm/thinking.py``): no model-specific kwarg
+    # or token lives here.
+    disable_thinking: bool = False
 
 
 _REQUIRED_KEYS = (
@@ -79,6 +84,16 @@ def _require_float(data: dict[str, Any], key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ModelCardError(f"'{key}' must be a number")
     return float(value)
+
+
+def _optional_bool(data: dict[str, Any], key: str, default: bool) -> bool:
+    """An optional boolean: absent or ``null`` -> ``default``; anything but a bool raises."""
+    value = data.get(key)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ModelCardError(f"'{key}' must be true or false")
+    return value
 
 
 def load_model_card(path: str | Path) -> ModelCard:
@@ -129,4 +144,5 @@ def load_model_card(path: str | Path) -> ModelCard:
         top_p=_require_float(data, "top_p"),
         stop=list(stop_raw),
         request_timeout_s=_require_int(data, "request_timeout_s"),
+        disable_thinking=_optional_bool(data, "disable_thinking", False),
     )

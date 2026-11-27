@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import httpx
 
 from .model_card import ModelCard
+from .thinking import apply_thinking_directive
 
 if TYPE_CHECKING:
     from .provider import ChatMessage, Provider
@@ -145,8 +146,10 @@ class Budget:
         self.counter = counter
 
     def count_messages(self, messages: list[ChatMessage]) -> int:
+        # Count the prompt EXACTLY as the provider will emit it (incl. any
+        # thinking-off soft-switch appended to the system prompt).
         total = 0
-        for msg in messages:
+        for msg in apply_thinking_directive(messages, self.card):
             total += self.counter.count(msg.content) + _PER_MESSAGE_OVERHEAD
         return total
 

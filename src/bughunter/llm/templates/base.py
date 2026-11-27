@@ -20,12 +20,31 @@ class ToolSpec:
     parameters: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ThinkingSwitch:
+    """How a model family HARD-disables its thinking mode (card ``disable_thinking``).
+
+    ``request_fields`` are merged into the top level of every OpenAI-compatible chat
+    request body (the raw-HTTP equivalent of the SDK's ``extra_body``).
+    ``system_directive`` is a soft-switch appended at the END of the system prompt, as a
+    fallback for servers that ignore ``request_fields``. A family without a thinking
+    mode returns an empty switch, so the request stays byte-for-byte unchanged.
+    """
+
+    request_fields: dict[str, Any] = field(default_factory=dict)
+    system_directive: str | None = None
+
+
 @runtime_checkable
 class ChatTemplate(Protocol):
     name: str
 
     def system_preamble(self, reasoning: str) -> str:
         """Return the system preamble, toggling the model's thinking mode."""
+        ...
+
+    def thinking_off(self) -> ThinkingSwitch:
+        """The request fields + system soft-switch that turn thinking OFF."""
         ...
 
     def wrap_tool_catalog(self, tools: list[ToolSpec]) -> str:

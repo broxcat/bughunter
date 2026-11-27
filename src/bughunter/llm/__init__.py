@@ -17,7 +17,13 @@ from .provider import (
     OpenAICompatibleProvider,
     Provider,
 )
-from .templates import ChatTemplate, ToolSpec, get_template
+from .templates import ChatTemplate, ThinkingSwitch, ToolSpec, get_template
+from .thinking import (
+    apply_thinking_directive,
+    thinking_enabled,
+    thinking_label,
+    thinking_request_fields,
+)
 from .tool_protocol import (
     MAX_REPAIR_ATTEMPTS,
     ParseOutcome,
@@ -48,8 +54,10 @@ __all__ = [
     "RepairExhausted",
     "TokenCounter",
     "TokenizerUnavailable",
+    "ThinkingSwitch",
     "ToolCall",
     "ToolSpec",
+    "apply_thinking_directive",
     "canonical_action_json",
     "get_template",
     "load_model_card",
@@ -60,4 +68,7 @@ __all__ = [
     "parse_with_repair",
     "repair_prompt",
     "strip_reasoning",
+    "thinking_enabled",
+    "thinking_label",
+    "thinking_request_fields",
 ]

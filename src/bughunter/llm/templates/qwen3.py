@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 
-from .base import ToolSpec
+from .base import ThinkingSwitch, ToolSpec
 
 # Qwen3 turn delimiters — referenced only inside this adapter.
 IM_START = "<|im_start|>"
@@ -134,6 +134,15 @@ class Qwen3Template:
         if reasoning == "always":
             return f"{base} /think"
         return base  # hybrid: let the model decide per turn
+
+    def thinking_off(self) -> ThinkingSwitch:
+        # Hard switch: Qwen3's own chat template reads ``enable_thinking`` from the
+        # server's ``chat_template_kwargs`` (vLLM, LM Studio, recent llama.cpp).
+        # Soft switch fallback: ``/no_think`` for servers that drop that kwarg.
+        return ThinkingSwitch(
+            request_fields={"chat_template_kwargs": {"enable_thinking": False}},
+            system_directive="/no_think",
+        )
 
     def wrap_tool_catalog(self, tools: list[ToolSpec]) -> str:
         catalog = [
