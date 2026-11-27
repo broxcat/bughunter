@@ -11,7 +11,7 @@ request via ``guard.identify``.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -30,6 +30,10 @@ class HttpResponse:
     url: str
     location: str | None
     elapsed_ms: int
+    # Every ``Set-Cookie`` header verbatim (NOT collapsed like ``headers``, which keeps only the
+    # last value for a repeated name). Needed to carry session continuity across a request pair —
+    # e.g. a second-order setter that establishes/regenerates the session the reader must reuse.
+    set_cookies: list[str] = field(default_factory=list)
 
 
 class HttpClient:
@@ -75,6 +79,8 @@ class HttpClient:
             url=str(resp.request.url),
             location=location,
             elapsed_ms=elapsed_ms,
+            # split_commas defaults False so a cookie with a comma'd Expires date stays intact.
+            set_cookies=list(resp.headers.get_list("set-cookie")),
         )
 
     def get(

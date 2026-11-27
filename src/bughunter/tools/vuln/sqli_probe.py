@@ -31,14 +31,23 @@ setter WRITES server state): when a ``setter`` {url, param, method, extra_params
 payload is first POSTed to the setter (the write), THEN the reader (``url``) is read, and the
 error/boolean confirmation is applied to the READER's response. This is the DVWA-high flow: the
 baseline is a benign NON-EXISTENT id (``999`` → the reader returns ZERO rows), and the oracle is
-the widening boolean pair ``999' OR '1'='1' -- -`` (→ ONE LIMIT-bounded row, a reproducible
-divergence) vs ``999' OR '1'='2' -- -`` (→ still zero rows, like the baseline). ``facts`` then
-carry ``second_order=true`` with ``setter_endpoint`` + ``reader_endpoint``. The ``OR`` pair is the
-standard boolean DETECTION payload, read ONLY as a 0/1 divergence oracle on a DATA reader — it is
-bounded by the reader's ``LIMIT`` (one row, not a dump), never reads columns, and is NOT a
-login/auth bypass. With no setter the behaviour is byte-for-byte the single-request flow above.
-The setter only ever writes these benign differential/error payloads — never UNION, never
-``information_schema``, never a stacked or destructive statement.
+the widening boolean pair — INLINE ``999' OR '1'='1`` (the reader's own trailing quote closes the
+string, its ``LIMIT 1`` stays in force → ONE bounded row, a reproducible divergence) vs
+``999' OR '1'='2`` (→ still zero rows, like the baseline). The inline form is the PRIMARY signal
+because it keeps the result bounded (a 0/1 oracle that discloses nothing); the ``-- -`` / ``#``
+comment variants are a FALLBACK only, tried when a filter defeats the inline form — a trailing
+comment also comments out the ``LIMIT``, unbounding the result set. ``facts`` then carry
+``second_order=true`` with ``setter_endpoint`` + ``reader_endpoint``. The ``OR`` pair is the
+standard boolean DETECTION payload, read ONLY as a 0/1 divergence oracle on a DATA reader — never
+reads columns, never a dump, and NOT a login/auth bypass. With no setter the behaviour is
+byte-for-byte the single-request flow above. The setter only ever writes these benign
+differential/error payloads — never UNION, never ``information_schema``, never a stacked or
+destructive statement.
+
+The setter→reader pair runs in ONE session context (a shared cookie jar seeded from the identity):
+the setter POST carries the same identity cookies as the reader, and any session the setter
+establishes or regenerates (``Set-Cookie``) is reused on the reader GET — without which an
+injectable stored sink reads a different/empty session and is missed (a false negative).
 
 INTERDITS (benign-by-construction; the probe emits NONE of these and the reviewer blocks any
 armed payload in the repo):
@@ -92,6 +101,81 @@ _MIN_STRIP_LEN = 4
 # A bounded sleep for the (gated) time-based signal, in seconds. Clamped to <= _MAX_SLEEP.
 _DEFAULT_SLEEP_SECONDS = 2.0
 _MAX_SLEEP_SECONDS = 3.0
+
+
+def _cookie_header_of(headers: dict[str, str]) -> str:
+    """Return the request ``Cookie`` header value (case-insensitive key), or ''."""
+    for key, value in headers.items():
+        if key.lower() == "cookie":
+            return value
+    return ""
+
+
+def _parse_cookie_pairs(cookie_header: str) -> list[tuple[str, str]]:
+    """Parse a request ``Cookie`` header (``a=1; b=2``) into ordered name/value pairs."""
+    pairs: list[tuple[str, str]] = []
+    for part in cookie_header.split(";"):
+        token = part.strip()
+        if not token:
+            continue
+        name, _sep, value = token.partition("=")
+        name = name.strip()
+        if name:
+            pairs.append((name, value.strip()))
+    return pairs
+
+
+def _parse_set_cookie(set_cookie_values: list[str]) -> list[tuple[str, str]]:
+    """Parse each ``Set-Cookie`` value into its name/value, dropping attributes.
+
+    Only the leading ``name=value`` of each header matters for continuity; ``Path``/``HttpOnly``/
+    ``Expires``/… attributes are ignored (we never persist to disk, only replay within the run).
+    """
+    pairs: list[tuple[str, str]] = []
+    for raw in set_cookie_values:
+        first = raw.split(";", 1)[0].strip()
+        name, sep, value = first.partition("=")
+        name = name.strip()
+        if name and sep:
+            pairs.append((name, value.strip()))
+    return pairs
+
+
+class _CookieJar:
+    """A per-run cookie jar for the SECOND-ORDER setter→reader pair (session continuity).
+
+    Seeded from the identity's ``Cookie`` header so the setter POST carries exactly the same
+    identity cookies as the reader, then updated from each setter response's ``Set-Cookie`` so a
+    session the setter establishes or regenerates is reused by the reader GET. The probe MUST
+    thread this itself: httpx will not merge its own jar into a request that already carries an
+    explicit ``Cookie`` header, so without this the setter's session is lost on the reader and a
+    genuinely injectable stored sink reads an empty/other session (a false negative).
+    """
+
+    def __init__(self, cookie_header: str) -> None:
+        self._cookies: dict[str, str] = {}
+        for name, value in _parse_cookie_pairs(cookie_header):
+            self._cookies[name] = value
+
+    def update_from_response(self, resp: HttpResponse) -> None:
+        for name, value in _parse_set_cookie(resp.set_cookies):
+            self._cookies[name] = value
+
+    def header_value(self) -> str:
+        return "; ".join(f"{name}={value}" for name, value in self._cookies.items())
+
+
+def _headers_with_jar(base: dict[str, str], jar: _CookieJar) -> dict[str, str]:
+    """``base`` identity headers with the ``Cookie`` replaced by the jar's merged cookies.
+
+    Any pre-existing ``Cookie`` (whatever its casing) is dropped and re-emitted from the jar, so
+    identity cookies and setter-established session cookies travel together as ONE header.
+    """
+    merged = {key: value for key, value in base.items() if key.lower() != "cookie"}
+    cookie = jar.header_value()
+    if cookie:
+        merged["Cookie"] = cookie
+    return merged
 
 
 @dataclass(frozen=True)
@@ -155,18 +239,24 @@ class SqlWideningVariant:
 
 
 def build_widening_variants() -> list[SqlWideningVariant]:
-    """The second-order widening oracle (brief's DVWA-high flow), simplest → most filter-evasive.
+    """The second-order widening oracle (brief's DVWA-high flow), least → most disclosing.
 
-    Each pair is `OR '1'='1'` (widen → one LIMIT-bounded row) vs `OR '1'='2'` (no widen → zero
-    rows, like the baseline). This is the classic boolean DETECTION payload from the source
-    skills, bounded by the reader's LIMIT and read only as a yes/no oracle — no UNION, no column
-    read, no auth-login bypass, no stacked/destructive statement.
+    Each pair is `OR '1'='1'` (widen → the reader returns a row) vs `OR '1'='2'` (no widen → zero
+    rows, like the baseline) — the classic boolean DETECTION payload from the source skills, read
+    only as a yes/no oracle, never to read columns, never a login/auth bypass, never a
+    stacked/destructive statement.
+
+    The PRIMARY variant is INLINE (no comment): the reader's own trailing quote closes the string
+    and its ``LIMIT 1`` stays in force, so the TRUE predicate yields ONE bounded row — a minimal
+    0/1 signal that discloses nothing. The ``-- -`` / ``#`` comment variants are a FALLBACK only:
+    a trailing comment also comments out the ``LIMIT``, which would unbound the result set (broad
+    disclosure), so they are tried only when a filter defeats the inline form.
     """
     b = _SO_BASE_VALUE
     return [
+        SqlWideningVariant("or-inline", f"{b}' OR '1'='1", f"{b}' OR '1'='2"),
         SqlWideningVariant("or-comment-dash", f"{b}' OR '1'='1'-- -", f"{b}' OR '1'='2'-- -"),
         SqlWideningVariant("or-comment-hash", f"{b}' OR '1'='1'#", f"{b}' OR '1'='2'#"),
-        SqlWideningVariant("or-inline", f"{b}' OR '1'='1", f"{b}' OR '1'='2"),
     ]
 
 
@@ -398,21 +488,33 @@ class SqliProbe:
         setter = _parse_setter(args.get("setter"))
         second_order = setter is not None
 
+        # SECOND-ORDER session continuity: one cookie jar for the WHOLE run, seeded from the
+        # identity's cookies and shared by the setter→reader pair. The setter POST and the reader
+        # GET then run in ONE session context — the setter carries the identity cookies, and any
+        # session the setter establishes/regenerates (Set-Cookie) is reused by the reader — so the
+        # reader actually sees the value the setter stored. Baseline, oracle TRUE and oracle FALSE
+        # all flow through this same jar. (None in single-request mode → that path is unchanged.)
+        jar = _CookieJar(_cookie_header_of(headers)) if second_order else None
+
         dumps: list[str] = []
         attempts: list[str] = []
 
         def _do_payload(tag: str, payload: str) -> HttpResponse:
             """Send one payload and return the response to ANALYSE (reader in second-order)."""
             if setter is not None:
+                assert jar is not None  # created above whenever a setter is present
+                s_headers = _headers_with_jar(headers, jar)
                 sresp = self._send(
                     setter["method"], setter["url"], setter["param"], payload,
-                    headers, setter["extra"],
+                    s_headers, setter["extra"],
                 )
+                # Continuity: carry any session cookie the setter set onto the reader GET.
+                jar.update_from_response(sresp)
                 dumps.append(_dump(
                     f"setter [{tag}]", setter["method"], setter["url"], setter["param"],
                     payload, setter["extra"], sresp,
                 ))
-                rresp = self._read_reader(method, url, headers, extra)
+                rresp = self._read_reader(method, url, _headers_with_jar(headers, jar), extra)
                 dumps.append(_dump(
                     f"reader [{tag}]", method, url, "(reader)", "(reads stored value)",
                     extra, rresp,

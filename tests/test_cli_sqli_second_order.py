@@ -146,30 +146,63 @@ SETTER_PATH = "/vulnerabilities/sqli/session-input.php"
 READER_PATH = "/vulnerabilities/sqli/"
 
 
+def _session_of(request: httpx.Request) -> str | None:
+    """The PHPSESSID value the request presents (the server's session key), or None."""
+    for part in str(request.headers.get("cookie", "")).split(";"):
+        name, _sep, value = part.strip().partition("=")
+        if name == "PHPSESSID":
+            return value
+    return None
+
+
 def _second_order_transport(
     reader: str, *, flaky: bool = False, error_always: bool = False, setter_noop: bool = False,
     calls: dict[str, int] | None = None, posted: list[str] | None = None,
+    setter_cookies: list[str | None] | None = None,
+    reader_cookies: list[str | None] | None = None,
 ) -> httpx.MockTransport:
-    """Stateful setter→reader mock. ``reader`` ∈ {blind, inband, safe}. ``calls`` (optional)
-    records how many times the setter was POSTed; ``posted`` (optional) records each id value
-    written to the setter, so a test can prove no write happened and inspect the benign payloads."""
-    store = {"id": ""}
+    """Stateful, COOKIE-SENSITIVE setter→reader mock modelling DVWA's PHP session continuity.
+
+    ``session-input.php`` writes ``$_SESSION['id']`` into the PHP session identified by the
+    request's ``PHPSESSID``. We model that faithfully: the write is stored under the setter's
+    session, and the reader only sees it if it presents the SAME ``PHPSESSID``. When the setter POST
+    arrives WITHOUT a ``PHPSESSID`` (the identity cookie alone is not a session yet), the setter
+    ESTABLISHES one and returns it via ``Set-Cookie`` — so the reader sees the stored value only if
+    the probe reuses that cookie (session continuity). A probe that lets the setter's session cookie
+    drop on the reader reads an empty/other session → no divergence → false negative.
+
+    ``reader`` ∈ {blind, inband, safe}. Optional captures: ``calls`` counts setter POSTs; ``posted``
+    records each written id value; ``setter_cookies``/``reader_cookies`` record each request's raw
+    ``Cookie`` header so a test can prove the identity cookie travels and the session is reused."""
+    store: dict[str, str] = {}
     flip = {"done": False}
+    minted = {"n": 0}
 
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == SETTER_PATH and request.method == "POST":
             if calls is not None:
                 calls["setter"] = calls.get("setter", 0) + 1
+            if setter_cookies is not None:
+                setter_cookies.append(request.headers.get("cookie"))
+            resp_headers = {"content-type": "text/html"}
+            sid = _session_of(request)
+            if sid is None:  # no PHP session yet → establish one (session_start) and hand it back
+                minted["n"] += 1
+                sid = f"PHPSESS-{minted['n']}"
+                resp_headers["set-cookie"] = f"PHPSESSID={sid}; path=/; HttpOnly"
             posted_id = parse_qs(request.content.decode()).get("id", [""])[0]
             if posted is not None:
                 posted.append(posted_id)
             if not setter_noop:  # setter_noop models a write with no effect on the reader
-                store["id"] = posted_id
+                store[sid] = posted_id
             return httpx.Response(200, text="<html><body>stored</body></html>",
-                                  headers={"content-type": "text/html"})
+                                  headers=resp_headers)
         if path == READER_PATH and request.method == "GET":
-            v = store["id"]
+            if reader_cookies is not None:
+                reader_cookies.append(request.headers.get("cookie"))
+            sid = _session_of(request)
+            v = store.get(sid, "") if sid is not None else ""  # only this session's stored value
             if error_always:  # the reader ALWAYS shows a SQL error (baseline included)
                 return httpx.Response(
                     200, text=f"<html><body><pre>ID: {v}</pre><p>{_MYSQL_ERROR}</p></body></html>",
@@ -238,25 +271,72 @@ def test_second_order_blind_reader_confirmed_boolean(tmp_path: Path) -> None:
 
 def test_second_order_dvwa_high_differential(tmp_path: Path) -> None:
     # DVWA-high second-order validation, decided on the READER, with the brief's exact differential:
-    # pose 999 (reader → 0 rows) then 999' OR '1'='1' -- - (reader → 1 LIMIT-bounded row) vs
-    # 999' OR '1'='2' -- - (reader → 0 rows) ⇒ a reproducible divergence = CONFIRMED.
+    # pose 999 (reader → 0 rows) then the INLINE widening oracle 999' OR '1'='1 (reader → 1
+    # LIMIT-bounded row) vs 999' OR '1'='2 (reader → 0 rows) ⇒ reproducible divergence = CONFIRMED.
     posted: list[str] = []
     probe, guard, ctx = _env(_second_order_transport("blind", posted=posted), tmp_path)
     facts = probe.run(_so_args(), guard, ctx).facts
     assert facts["confirmed"] is True
     assert facts["second_order"] is True
     assert facts["signal_type"] == "boolean"  # the reproducible widening differential on the reader
+    # the INLINE variant is the primary oracle: it preserves the reader's LIMIT 1 (one bounded row,
+    # no broad disclosure) so it wins before the comment fallback is ever tried.
+    assert facts["variant_used"] == "or-inline"
     # the exact DVWA-high payloads were written to the setter (the non-existent-id baseline + the
-    # widening OR oracle, bounded by the reader's LIMIT 1):
+    # inline widening OR oracle, bounded by the reader's LIMIT 1):
     assert "999" in posted
-    assert "999' OR '1'='1'-- -" in posted
-    assert "999' OR '1'='2'-- -" in posted
+    assert "999' OR '1'='1" in posted
+    assert "999' OR '1'='2" in posted
+    # the LIMIT-commenting fallback was NOT needed (it would unbound the result set):
+    assert "999' OR '1'='1'-- -" not in posted
     # still benign: never a column-reading / dumping / stacked payload
     joined = " ".join(posted).lower()
     assert "union" not in joined and "information_schema" not in joined
     assert ";" not in joined  # no stacked queries
     for bad in ("drop", "delete", "update", "insert", "outfile", "load_file"):
         assert bad not in joined
+
+
+def test_second_order_propagates_identity_and_reuses_setter_session(tmp_path: Path) -> None:
+    # The fix, made load-bearing by the cookie-sensitive mock: the setter→reader pair must run in
+    # ONE session context. (1) every setter POST must carry the identity cookie; (2) the reader must
+    # reuse the session the setter established (Set-Cookie) — otherwise it reads an empty/other PHP
+    # session and the genuinely injectable stored sink is missed. BEFORE the fix the probe let the
+    # setter's Set-Cookie drop on the reader (httpx will not merge its jar into a request that
+    # already carries an explicit Cookie header), so this would NOT confirm.
+    setter_cookies: list[str | None] = []
+    reader_cookies: list[str | None] = []
+    probe, guard, ctx = _env(
+        _second_order_transport("blind", setter_cookies=setter_cookies,
+                                reader_cookies=reader_cookies),
+        tmp_path,
+    )
+    facts = probe.run(_so_args(), guard, ctx).facts
+    assert facts["confirmed"] is True  # continuity restored → the stored write is seen
+    # (1) identity propagated to EVERY setter POST (the state write runs as the authenticated user):
+    assert setter_cookies and all(
+        c is not None and "session=SECRET-TOKEN" in c for c in setter_cookies
+    )
+    # (2) the reader REUSED the session the setter established (continuity), alongside the identity:
+    assert reader_cookies and all(
+        c is not None and "PHPSESSID=PHPSESS-" in c and "session=SECRET-TOKEN" in c
+        for c in reader_cookies
+    )
+
+
+def test_second_order_setter_without_identity_cookie_misses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Mutation ("test des tests"): if the probe did NOT thread the identity + session cookie onto
+    # the setter→reader pair (reverting the fix — send only the raw identity headers, no jar), the
+    # setter's established session is lost on the reader → the injectable sink is MISSED. Proves the
+    # cookie threading is what makes the confirmation possible.
+    import bughunter.tools.vuln.sqli_probe as mod
+
+    # a no-op jar whose header never carries the setter's Set-Cookie back to the reader
+    monkeypatch.setattr(mod, "_headers_with_jar", lambda base, jar: dict(base))
+    probe, guard, ctx = _env(_second_order_transport("blind"), tmp_path)
+    assert probe.run(_so_args(), guard, ctx).facts["confirmed"] is False  # false negative w/o fix
 
 
 def test_second_order_inband_reader_confirmed_error(tmp_path: Path) -> None:
