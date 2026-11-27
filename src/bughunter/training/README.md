@@ -83,8 +83,8 @@ nothing to grade. They produce no KTO row and are counted in
 `metadata` (provenance, on every row): `schema_version, target, run_id, episode, model_id,
 agent, vuln_class, level, endpoint, label, reason, split, steps, tokens, fingerprint`.
 Datasets drops unused columns by default (`remove_unused_columns`). Otherwise use
-`ds.remove_columns("metadata")`. If Arrow struct unification on `tools` is a problem for your
-`datasets` version, store that column as `json.dumps(tools)`.
+`ds.remove_columns("metadata")`. TRL also accepts `tools` stored as a JSON string, if your `datasets` version
+mangles nested schemas.
 
 ## Labels — deterministic, the CODE decides (no evidence ⇒ no finding)
 
@@ -212,6 +212,14 @@ The same inputs always give byte-identical outputs.
 - **The split is stable within one export.** A group's side can change when new runs join it.
   Freeze a held-out set by keeping its files and manifest. Distinct targets are assumed not
   to share endpoints.
-- **TRL compatibility is checked only against TRL's documented formats, not by running TRL here.**
-  - Check that your TRL version's `KTOTrainer` passes the `tools` column to the chat template.
-  - Check that non-Qwen chat templates accept `arguments` as a JSON string.
+- **TRL compatibility.** Verified offline with TRL 1.19.0, transformers 5.24.1 and datasets 5.2.0 on a real
+  export. The trainers were only built (`.train()` was never called), with a random model and a
+  local tokenizer.
+  - SFT: `load_dataset("json")` → `SFTTrainer(assistant_only_loss=True)` tokenizes every row and
+    reads the per-row `tools` column. Its `labels` are `-100` on every system, user and tool token;
+    only the assistant `tool_calls` are trained.
+  - KTO: `KTOTrainer` tokenizes `prompt`/`completion`/`label` and renders `tools` into the prompt.
+    KTO needs a per-device batch size > 1.
+  - The chat template must have `{% generation %}` markers for `assistant_only_loss`, and must
+    accept `arguments` as a JSON string (Qwen3's template does). Check that for any other model
+    family's template.
