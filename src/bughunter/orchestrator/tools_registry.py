@@ -147,6 +147,18 @@ def tool_specs() -> list[ToolSpec]:
     return [_HTTP_PROBE]
 
 
+def all_tool_specs() -> list[ToolSpec]:
+    """The FULL runtime catalog (every family), as data only — no tool is instantiated.
+
+    Used by the offline training export to advertise the same ``tools`` the runtime can
+    offer, without building an HttpClient or touching a target.
+    """
+    return [
+        _HTTP_PROBE, _RECON_PROBE, _IDOR_PROBE, _CMDI_PROBE, _XSS_PROBE, _SQLI_PROBE,
+        _CSRF_PROBE,
+    ]
+
+
 def build_runtime_tools(
     http: HttpClient,
     sessions: SessionStore,

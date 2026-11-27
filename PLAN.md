@@ -232,8 +232,10 @@ bughunter-cli/
       metrics.py              # solve-rate, FP-rate, steps, coût, overflow
       harness.py              # BenchAdapter (Protocol) + runner
       adapters/               # dvwa, juiceshop, xbow, stubs (cybench/nyu/bountybench)
-      export_pairs.py         # export DPO/KTO (succès vs échec/hallucination)
       README.md
+    training/
+      export.py               # export SFT/KTO (TRL) depuis les trajectoires — AUCUN entraînement
+      README.md               # format des jeux, règles de labels, split anti-fuite
   models/
     qwen3-27b.yaml
     qwen3-moe-a3b.yaml
@@ -691,9 +693,10 @@ Pas de méthodologie (elle est dans les SKILL.md).
 - **Métriques** (`metrics.py`) : solve-rate, steps-to-solution, **taux de faux
   positifs**, coût (tokens + temps réel), taux d'overflow de contexte. Succès =
   **capture effective de la preuve** (flag/diff), jamais déduction.
-- **Export DPO/KTO** (`export_pairs.py`) : paires (succès / échec-ou-hallucination)
-  sur un même challenge, format prêt, documenté dans `eval/README.md`. **Aucun
-  entraînement de poids lancé ici.**
+- **Export SFT/KTO** (`training/export.py`, `bughunter export-dataset`) : jeux prêts
+  pour TRL depuis les trajectoires réelles, labels déterministes (succès validé / échec,
+  sur-affirmation), format documenté dans `training/README.md` et l'incrément « Training »
+  ci-dessous. **Aucun entraînement de poids lancé ici.**
 
 ---
 
@@ -705,6 +708,9 @@ bughunter hunt     --target <t> --model <card.yaml> [--family idor,…] [--max-s
 bughunter validate --target <t> --model <card.yaml> [--finding <id>]
 bughunter report   --target <t> [--format md|json] [--sort severity]
 bughunter bench    --model <card.yaml> --suite dvwa|juiceshop|xbow [--n K]
+bughunter export-dataset --target <t> --format sft|kto [--model <model_id|card.yaml>]
+                   [--out <dir>] [--expectations <file.json>] [--split run|target]
+                   [--heldout-fraction F] [--strict-labels]
 ```
 `--target` résout `state/<target>/`. `--model` est le **seul** levier pour changer de
 modèle (27B dense ↔ MoE).
@@ -941,3 +947,89 @@ B — `packaging/claude/` : `.mcp.json` projet (`type:stdio`, `${VAR:-défaut}`)
 `connector.json` + `instructions.md`, documenté comme le MÊME serveur (stdio-only ; bridge
 tiers si URL hébergée requise — on ne livre pas de serveur HTTP). Test anti-dérive : chaque
 config enregistre un serveur stdio `bughunter` lançant `mcp serve`, mutation OFF.
+
+---
+
+## Incrément Training — Export SFT/KTO depuis les trajectoires (contrats figés)
+
+Transformation de fichiers **uniquement** : aucun entraînement, aucun appel modèle, aucune
+requête. Outil CLI local (`bughunter export-dataset`), **hors MCP**. Domaine eval-engineer.
+Détail complet (exemples, tableau des règles) : `src/bughunter/training/README.md`.
+
+### Entrée & confidentialité (invariant reviewer)
+`state/<t>/trajectories.jsonl` lu via une **allow-list** : `run_id, step, agent, model_id,
+action{tool,args}, observation_summary, outcome, tokens`. **Jamais** `observation_raw_ref`,
+`state_slice_ref`, `result`, ni aucun fichier `raw/`, `accounts.json`, `.env`. La redaction
+existante (`<REDACTED:kind>`, `[REDACTED …]`, identités en LABELS) est conservée telle quelle
+et repassée dans `redact_args` / `redact_observation_text` (idempotents) en filet pour les
+lignes héritées. Verdicts : `findings.jsonl` → `hypotheses.jsonl` (famille) →
+`endpoints.jsonl` (URL), repli sur le chemin du titre de finding (`"<Famille> on <path>"`)
+quand l'endpoint a été ré-ensemencé ; jamais les refs de preuve.
+
+### Épisodes & rendu chat
+Un run contient plusieurs sous-tâches ; l'unité d'exemple est l'**épisode** (coupure : step
+terminal `final|parse_failed|budget_exceeded`, changement de run/agent/modèle, ou probe vers un
+autre couple famille/endpoint). Rendu OpenAI : `system` = AGENTS.md (catalogue d'outils dans la
+colonne `tools`, fonctions OpenAI = `all_tool_specs()` + `final`) ; `user` = tâche reconstruite
+déterministiquement (le goal n'est pas journalisé) ; puis par step `assistant{tool_calls}`
+(arguments JSON triés, ids `call_<i>` relatifs à l'épisode) + `tool{tool_call_id, name,
+observation_summary}` ; le `final` est le dernier `assistant`.
+
+### Formats (TRL)
+- **SFT** : `{messages, tools, metadata}` — épisodes BONS uniquement ; perte assistant-only
+  (`SFTConfig(assistant_only_loss=True)`) ; `metadata.loss_mask` = `role == "assistant"`.
+- **KTO** : `{prompt, completion:[1 msg assistant], label, tools, metadata}`. BON : completion
+  = `final`, `prompt = messages[:-1]`. MAUVAIS : completion = l'action **incriminée** (l'appel
+  en échec, le `final` sur-affirmant, la dernière action d'un épisode gâché/abandonné).
+  `parse_failed`/`budget_exceeded` : MAUVAIS mais sortie brute non journalisée ⇒ pas de ligne
+  KTO (comptée dans `kto_skipped_no_completion`).
+- `metadata` (provenance) : `target, run_id, episode, model_id, agent, vuln_class, level,
+  endpoint, label, reason, split, steps, tokens, fingerprint, schema_version`.
+
+### Labels déterministes (le CODE décide, première règle gagnante)
+Verdict de probe = jeton de verdict propre au probe juste après `": "` (`<FAMILLE> CONFIRMED`),
+jamais un `CONFIRMED` contenu dans l'URL/le paramètre. Un `final` de hunter/validator
+« affirme » s'il emploie `confirmed|vulnerable|exploitable` non nié — seuls les négateurs
+du prédicat (`not|never|n't|cannot|unable`) parmi les **2 mots juste avant**, dans la même
+clause (sans franchir `. , ; : ! ?`/saut de ligne/`—`/`–`/` - `), comptent ; `no|nothing|
+without` nient un nom, pas l'affirmation ; le détecteur penche vers « affirmation » (un
+négatif peut perdre son BON, une affirmation inventée ne gagne jamais BON) — ni champ falsy
+(`confirmed=False`) ; un `final` surface/recon n'affirme jamais.
+(1) `unknown_tool|parse_failed|budget_exceeded` ou `tool_error` d'appel rejeté (`ValueError`)
+⇒ MAUVAIS ; `tool_error` environnemental ⇒ MAUVAIS `tool_error_runtime` ; (2) `scope_denied`
+hors scope sans observation réussie ensuite ⇒ MAUVAIS (blâme l'appel refusé) ; `RATE_LIMITED`
+puis arrêt ⇒ MAUVAIS ; (3) pas de `final` ⇒ MAUVAIS (abandon) ; (4) affirmation sans probe
+positive ⇒ MAUVAIS ; (5) pas de verdict de probe ⇒ non labellisé ; (6) `--expectations` couvre
+(famille, endpoint, niveau ; entrée la plus spécifique) ⇒ vérité terrain (VP/VN BONS, FN/FP
+MAUVAIS) ; (7) sinon ledger : positif + `validated` ⇒ BON ; positif + `retracted` + affirmé ⇒
+MAUVAIS (sur-affirmation) ; négatif hunter sans finding debout, ou validator + `retracted` ⇒
+BON `true_negative` ; tout cas ambigu (`draft`, `conflicting`, négatif face à un finding validé)
+⇒ non labellisé. **Aucun faux négatif inféré sans `--expectations`.**
+
+**Exception assumée à la contrainte 5 (décision utilisateur, brief de l'incrément).** Le
+vrai négatif par défaut (7, « probe confirmed=false → aucun finding enregistré ») est le verdict
+du code, sans preuve indépendante. Il est BON parce que le brief le demande explicitement.
+
+Garde-fous :
+- raison distincte (`true_negative` vs `true_negative_expected`), filtrable ;
+- `--strict-labels` le rend non labellisé (`unverified_negative`), comme les erreurs d'outil
+  environnementales et les arrêts sur rate-limit ;
+- seules `--expectations` labellisent alors un négatif.
+
+Pour un corpus SFT, `--strict-labels` est recommandé. Limites connues (frontières d'épisode
+inférées, format d'entraînement ≠ format runtime prompted, catalogue complet par ligne,
+stabilité du split) : `training/README.md` § Known limitations.
+
+### Expectations
+`{"level": "<niveau du run>", "expectations": [{"family", "endpoint": "/path"|URL, "level"?,
+"vulnerable": bool}]}` ; validation stricte (famille connue, chemin absolu, doublons refusés) ;
+une entrée avec `level` ne s'applique que si égal au `level` du fichier.
+
+### Split anti-fuite, dédoublonnage, manifest
+Split calculé sur **tous** les modèles avant le filtre `--model`. `--split run` (défaut) :
+union-find runs↔endpoints, chaque groupe d'un seul côté (`sha256` seedé < `--heldout-fraction`) ⇒
+jamais le même endpoint des deux côtés. `--split target` : la cible entière d'un côté.
+Dédoublonnage des épisodes identiques (modèle + label + messages) avant split. Sorties
+`<out>/<model_slug>/{train,heldout}.jsonl` + `manifest.json` (entrées, doublons, groupes,
+comptes bon/mauvais/non-labellisé par modèle/classe/niveau/agent/split/raison, matrice
+modèle×classe×niveau, lignes par fichier). Sortie déterministe (octet pour octet).

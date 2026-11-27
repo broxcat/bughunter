@@ -60,6 +60,7 @@ from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_spec
 from bughunter.security import Scope, ScopeError
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
+from bughunter.training import export_dataset, load_expectations
 
 _PKG_ROOT = Path(__file__).resolve().parent
 _SKILLS_ROOT = _PKG_ROOT / "skills"
@@ -1048,6 +1049,51 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export_model_id(args: argparse.Namespace) -> str | None:
+    """``--model`` of export-dataset: a model_id, or a card YAML whose id is used.
+
+    Falls back to the GLOBAL ``--model <card.yaml>`` when given, so the usual model
+    lever also selects which model's trajectories are exported.
+    """
+    value = args.model_filter or args.model
+    if not value:
+        return None
+    if value.endswith((".yaml", ".yml")):
+        if not Path(value).is_file():
+            raise ValueError(f"model card not found: {value}")
+        return load_model_card(value).id
+    return str(value)
+
+
+def cmd_export_dataset(args: argparse.Namespace) -> int:
+    """Offline: trajectories.jsonl (+ ledgers) -> SFT/KTO JSONL + manifest. Never trains."""
+    try:
+        model_id = _export_model_id(args)
+        expectations = (
+            load_expectations(Path(args.expectations)) if args.expectations else None
+        )
+        target_dir = config.target_dir(args.target)
+        out = Path(args.out) if args.out else target_dir / "datasets" / args.fmt
+        result = export_dataset(
+            target=args.target, target_dir=target_dir, fmt=args.fmt, out_dir=out,
+            model_id=model_id, expectations=expectations, split=args.split,
+            heldout_fraction=args.heldout_fraction, strict=args.strict_labels,
+        )
+    except (OSError, ValueError) as exc:
+        return _fail(f"export-dataset: {exc}", 2)
+    counts = result.manifest["counts"]["total"]
+    inputs = result.manifest["inputs"]
+    print(
+        f"target={args.target} format={args.fmt} model={model_id or 'all'} "
+        f"episodes={inputs['episodes']} duplicates_removed={inputs['duplicates_removed']}"
+    )
+    print(f"labels: good={counts['good']} bad={counts['bad']} unlabeled={counts['unlabeled']}")
+    for rel, n in sorted(result.files.items()):
+        print(f"  {out / rel}: {n} rows")
+    print(f"manifest: {out / 'manifest.json'}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bughunter", description=__doc__)
     # The ONLY model lever, placed before the command.
@@ -1124,6 +1170,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="show mutating tools as exposed",
     )
     p_mcp_doctor.set_defaults(func=cmd_mcp_doctor)
+
+    p_export = sub.add_parser(
+        "export-dataset",
+        help="export SFT/KTO training data from trajectories (files only, no training)",
+    )
+    p_export.add_argument("--target", required=True, help="target name (reads state/<target>/)")
+    p_export.add_argument("--format", required=True, choices=["sft", "kto"], dest="fmt")
+    p_export.add_argument(
+        "--model", default=None, dest="model_filter",
+        help="export only this model_id (or the id of this model card YAML)",
+    )
+    p_export.add_argument(
+        "--out", default=None, help="output dir (default: state/<target>/datasets/<format>)"
+    )
+    p_export.add_argument(
+        "--expectations", default=None,
+        help="ground-truth JSON (family/endpoint/level -> vulnerable) for false-negative labels",
+    )
+    p_export.add_argument(
+        "--split", choices=["run", "target"], default="run",
+        help="held-out unit: run groups (endpoint-disjoint, default) or the whole target",
+    )
+    p_export.add_argument(
+        "--heldout-fraction", type=float, default=0.2, dest="heldout_fraction",
+        help="deterministic share of groups/targets sent to held-out (default 0.2)",
+    )
+    p_export.add_argument(
+        "--strict-labels", action="store_true", dest="strict_labels",
+        help="no GOOD without independent proof: unverified negatives, environmental tool "
+        "errors and rate-limit stops become unlabeled",
+    )
+    p_export.set_defaults(func=cmd_export_dataset)
 
     p_bench = sub.add_parser("bench", help="run a benchmark suite and print metrics")
     p_bench.add_argument("--suite", default="xbow", help="benchmark suite (default: xbow)")

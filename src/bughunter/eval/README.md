@@ -13,7 +13,7 @@ Status by phase (see `PLAN.md` §10, §12):
 | Benchmark harness (`BenchAdapter` Protocol + XBOW adapter) | `harness.py` | **P2** | **implemented** |
 | XBOW loader (hint-free + private hold-out split) | `xbow_loader.py` | **P2** | **implemented** |
 | Metrics (solve-rate, steps, false-positive rate, cost, context-overflow) | `metrics.py` | **P2** | **implemented** |
-| DPO/KTO pair export | `export_pairs.py` | P2+ | planned |
+| SFT/KTO dataset export | `../training/export.py` (`bughunter export-dataset`) | Training | **implemented** — see `training/README.md` |
 
 ### Benchmark harness, loader & metrics (P2)
 
@@ -46,8 +46,9 @@ metrics report (`BenchReport.render()` / `--json`). The run is tagged with `card
   model are injected (`ComposeRunner`, `provider_factory`), so it is fully tested without
   Docker or a model; `DockerComposeRunner` is the real lifecycle (user's machine only).
 
-> No model-weight training is ever launched from this package. The DPO/KTO export
-> only *prepares* preference data; fine-tuning is out of scope here.
+> No model-weight training is ever launched from this package. The SFT/KTO export
+> lives in `src/bughunter/training/` (`bughunter export-dataset`, see its README) and only
+> *prepares* data; fine-tuning is out of scope here.
 
 ---
 
@@ -136,7 +137,7 @@ write nothing.
 
 ---
 
-## Harness, metrics, DPO/KTO export — P2+ (planned, not built here)
+## Harness & metrics — original P0 direction notes (since implemented, see above)
 
 The following are documented for direction only and are **not** implemented in P0:
 
@@ -148,7 +149,4 @@ The following are documented for direction only and are **not** implemented in P
 - **Metrics (`metrics.py`)** — solve-rate, steps-to-solution, **false-positive
   rate**, cost (tokens + wall-clock), context-overflow rate. Success **requires
   effectively captured evidence** (flag/diff), never a deduction.
-- **DPO/KTO export (`export_pairs.py`)** — for a given challenge, pair trajectories
-  (success vs. failure-or-hallucination) into the preference format, keyed on the
-  logged `model_id`. This step **only prepares preference data**; **no weight
-  training is launched here** — fine-tuning is out of scope.
+
