@@ -1,7 +1,7 @@
 ---
 name: sqli
 description: Test one parameter for SQL injection. Confirm only with a captured, benign injectability signal — a reproducible boolean differential, or a known SQL error signature absent from the baseline (never data extraction).
-triggers: ["sql injection", "sqli", "WSTG-INPV-05", "CWE-89", "boolean blind", "error-based", "time-based", "union", "id param", "sleep", "' OR", "database error", "mysql", "postgres", "mssql", "oracle", "sqlite"]
+triggers: ["sql injection", "sqli", "WSTG-INPV-05", "CWE-89", "boolean blind", "error-based", "time-based", "second-order", "stored", "union", "id param", "sleep", "' OR", "database error", "mysql", "postgres", "mssql", "oracle", "sqlite"]
 wstg: ["WSTG-INPV-05"]
 budget_tokens: 3000
 version: 1
@@ -93,6 +93,39 @@ If Signal POSITIF does NOT hold, write `Hypothesis(state="rejected", reject_reas
 **No captured raw evidence ⇒ no finding** — the memory façade rejects a finding whose
 `evidence.captured` is not `true`; never fabricate refs, never report from a status code, a
 one-off differential, or an error that already lived in the baseline.
+
+# Second-order (stored-then-executed) — WSTG-INPV-05
+Some sinks don't execute the input where it is submitted: the value is STORED at one endpoint
+(the *setter*, a state WRITE) and only later interpolated into a SQL query when a DIFFERENT
+endpoint (the *reader*) renders it. DVWA-high is the canonical shape:
+`POST /vulnerabilities/sqli/session-input.php` stores `id`, then `GET /vulnerabilities/sqli/`
+runs `WHERE user_id='<stored>' LIMIT 1`.
+
+- **Gated**: because the setter WRITES server state, second-order mode is OFF by default and runs
+  only behind the CLI's `--enable-second-order`. The accounts.json point adds an optional
+  `setter{endpoint,param,method,extra_params}`; its own `endpoint`/`param` then describe the
+  reader. Without a `setter`, the point stays single-request (unchanged).
+- **Method (DVWA-high)**: `sqli_probe` POSTs each benign payload to the setter, then reads the
+  reader, and applies the binary confirmation to the READER's response. The baseline is a benign
+  **non-existent id** (`999`) posted via the setter then read → the reader returns ZERO rows.
+  The boolean oracle is the widening pair `999' OR '1'='1' -- -` (→ ONE `LIMIT`-bounded row — a
+  reproducible divergence) vs `999' OR '1'='2' -- -` (→ still zero rows, like the baseline); the
+  error signal is a known SQL error (from `999'`) absent from the reader's baseline. Confirmed
+  only when the widening TRUE diverges AND the FALSE stays at the baseline, reproducibly over 2
+  trials, and/or the error signal fires.
+- **Signal POSITIF** is identical to the single-request case, measured on the reader, and
+  `facts` additionally carry `second_order=true`, `setter_endpoint`, `reader_endpoint`.
+- **Faux positifs à EXCLURE** (same binary bar, on the reader): a flaky reader, a one-off
+  non-reproducible divergence, a SQL error already present in the reader's baseline, OR a setter
+  whose write has no effect on the reader (no divergence) — all ⇒ no finding. A PDO/prepared
+  reader is a true negative (zero false positive).
+- **Still benign**: the `OR '1'='1'` / `OR '1'='2'` pair is the standard boolean DETECTION
+  payload (see the source skills), used here ONLY as a 0/1 divergence oracle on a DATA reader and
+  **bounded by the reader's `LIMIT`** — it surfaces at most one row, never reads a column, never
+  dumps a table, and is NOT a login/auth bypass (that — "an auth bypass that connects" — stays
+  forbidden; it is a different, out-of-scope target). The setter only ever writes these benign
+  differential/error payloads — no UNION, no `information_schema`, no stacked or destructive
+  statement.
 
 # Pour aller plus loin
 On demand, load `vuln/sqli/payloads.md` for per-context benign probes (string / numeric /

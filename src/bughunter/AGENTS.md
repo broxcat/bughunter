@@ -38,16 +38,23 @@ Thin router injected into every context. Methodology lives in the skills, not he
   HTML response and were absent from the baseline — reflection, NOT browser-verified
   execution) + `variant_used`; writes raw evidence to disk. Read-only (no state change); only
   offered when the xss skill is active; never sends an armed payload.
-- `sqli_probe{url,param,method,identity,extra_params,enable_timing}` — SQL-injection
+- `sqli_probe{url,param,method,identity,extra_params,enable_timing,setter}` — SQL-injection
   INJECTABILITY test (CWE-89, WSTG-INPV-05). Sends a BENIGN boolean differential
   (`AND 1=1` vs `AND 1=2`) and a syntax-breaking quote across context variants (string/numeric/
   comment styles); `extra_params` are co-required fields sent on every request. Returns
   `facts.confirmed` (true only when a TRUE payload matches the baseline while a FALSE payload
   diverges REPRODUCIBLY, OR a known SQL error signature appears that was ABSENT from the
   baseline) + `facts.signal_type` (boolean/error/timing) + `facts.variant_used`. The bounded
-  `SLEEP` time-based signal runs only when `enable_timing` is set. NEVER extracts data (no
-  UNION, no information_schema, no auth bypass, no stacked/destructive queries). Read-only; off
-  the MCP surface; only offered when the sqli skill is active; never sends an armed payload.
+  `SLEEP` time-based signal runs only when `enable_timing` is set.
+  **SECOND-ORDER**: when `setter{url,param,method,extra_params}` is given, each payload is first
+  POSTed to the setter (a state WRITE), THEN the reader (`url`) is read and the SAME confirmation
+  applied to the READER's response; `facts.second_order`+`setter_endpoint`+`reader_endpoint` are
+  added. It is only passed by the CLI behind `--enable-second-order`; with no `setter` the
+  single-request behaviour is unchanged. NEVER extracts data (no UNION, no information_schema, no
+  auth bypass, no stacked/destructive queries) — the setter writes only the same benign
+  differential/error payloads. Read-only confirmation; **OFF the MCP surface** (MCP carries only
+  recon/read tools, never a payload-sending or state-writing probe); only offered when the sqli
+  skill is active; never sends an armed payload.
 - `csrf_probe{url,method,fields,success,restore,identity}` — MUTATING Cross-Site Request
   Forgery test (CWE-352, WSTG-SESS-05). Fetches the form, DETECTS and STRIPS the anti-CSRF
   token, replays the BENIGN state change without it (and with a forged Referer to defeat a
@@ -69,6 +76,11 @@ repro_steps[]: ordered, tool-level, re-runnable by someone who sees ONLY these s
 evidence     : {request_ref, response_ref, diff, captured:true}
 status       : draft|validated|retracted
 ```
+A SECOND-ORDER SQLi finding is titled `Second-order SQL injection on <reader> [<param>]` and its
+`repro_steps[0]` names the `setter` endpoint the payload is written to and the reader it is read
+back from (the accounts.json `sqli` point carries an optional `setter{endpoint,param,method,
+extra_params}`; the point's own `endpoint`/`param` then describe the reader). sqli — single- or
+second-order — is never exposed over MCP.
 
 ## Skill selection
 The manifest (`skills/_manifest.json`) is always loaded: `name + description +

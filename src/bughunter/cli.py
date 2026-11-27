@@ -39,6 +39,7 @@ from bughunter.orchestrator.pipeline import (
     CsrfPoint,
     RuntimeDeps,
     SqliPoint,
+    SqliSetter,
     XssPoint,
     run_hunt,
     run_hunt_cmdi,
@@ -374,16 +375,25 @@ def _sqli_config(
 ) -> tuple[str | None, list[SqliPoint]] | None:
     """Extract (identity, points) from accounts.json for the SQL-injection vertical.
 
-    Shape::
+    Shape (single-request)::
 
         "sqli": {"identity": "A",
                  "points": [{"endpoint": "/vulnerabilities/sqli/", "param": "id",
                              "method": "GET", "extra_params": {"Submit": "Submit"}}]}
 
+    Shape (SECOND-ORDER — add an optional ``setter``; endpoint/param/method then describe the
+    READER)::
+
+        "points": [{"endpoint": "/vulnerabilities/sqli/", "param": "id", "method": "GET",
+                    "setter": {"endpoint": "/vulnerabilities/sqli/session-input.php",
+                               "param": "id", "method": "POST",
+                               "extra_params": {"Submit": "Submit"}}}]
+
     Returns None when absent/malformed (the caller then skips the sqli vertical). A valid
     config has at least one point with an ``endpoint`` and a ``param``; ``method`` defaults to
-    GET. ``identity`` is optional (the sink may be unauthenticated). The time-based signal is a
-    run-level choice (``--enable-timing``), not a per-point field.
+    GET. ``identity`` is optional. The time-based signal (``--enable-timing``) and second-order
+    mode (``--enable-second-order``) are run-level flags; a point WITHOUT a ``setter`` keeps the
+    single-request behaviour unchanged (backward compatible).
     """
     if not isinstance(accounts, dict):
         return None
@@ -410,12 +420,43 @@ def _sqli_config(
         if not isinstance(raw_extra, dict):
             return None
         extra = {str(k): str(v) for k, v in raw_extra.items()}
+        try:
+            setter = _sqli_setter(entry.get("setter"))
+        except ValueError:
+            return None  # a present-but-malformed setter rejects the whole config
         points.append(
-            SqliPoint(endpoint=endpoint, param=param, method=method, extra_params=extra)
+            SqliPoint(
+                endpoint=endpoint, param=param, method=method, extra_params=extra,
+                setter=setter,
+            )
         )
     identity_raw = raw.get("identity")
     identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
     return identity, points
+
+
+def _sqli_setter(raw: object) -> SqliSetter | None:
+    """Parse an optional second-order ``setter`` object. None when absent; ValueError when
+    present-but-malformed (so the caller rejects the whole sqli config rather than silently
+    downgrading an intended second-order point to single-request)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("sqli setter must be an object")
+    endpoint = raw.get("endpoint")
+    param = raw.get("param")
+    if not isinstance(endpoint, str) or not endpoint:
+        raise ValueError("sqli setter needs a non-empty 'endpoint'")
+    if not isinstance(param, str) or not param:
+        raise ValueError("sqli setter needs a non-empty 'param'")
+    method = str(raw.get("method", "POST")).upper()
+    if method not in ("GET", "POST"):
+        raise ValueError("sqli setter 'method' must be GET or POST")
+    raw_extra = raw.get("extra_params", {})
+    if not isinstance(raw_extra, dict):
+        raise ValueError("sqli setter 'extra_params' must be an object")
+    extra = {str(k): str(v) for k, v in raw_extra.items()}
+    return SqliSetter(endpoint=endpoint, param=param, method=method, extra_params=extra)
 
 
 def _seed_sqli_endpoints(
@@ -690,6 +731,17 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     xss = _xss_config(accounts) if accounts is not None else None
     sqli = _sqli_config(accounts) if accounts is not None else None
     enable_timing = bool(getattr(args, "enable_timing", False))
+    enable_second_order = bool(getattr(args, "enable_second_order", False))
+    if (
+        sqli is not None and not enable_second_order
+        and any(p.setter is not None for p in sqli[1])
+    ):
+        print(
+            "note: accounts.json has a second-order 'sqli' point (with a 'setter') but "
+            "second-order is OFF by default (its setter WRITES server state); re-run with "
+            "--enable-second-order to test it.",
+            file=sys.stderr,
+        )
     mutation = bool(getattr(args, "enable_mutation", False))
     csrf = _csrf_config(accounts) if (accounts is not None and mutation) else None
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
@@ -735,11 +787,13 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     print(
                         f"target={args.target} model={card.id} mode=sqli "
                         f"points={len(sqli_points)} identity={sqli_identity or '(anonymous)'} "
-                        f"timing={'on' if enable_timing else 'off'}"
+                        f"timing={'on' if enable_timing else 'off'} "
+                        f"second_order={'on' if enable_second_order else 'off'}"
                     )
                     findings += run_hunt_sqli(
                         deps, identity=sqli_identity, points=sqli_points,
                         enable_timing=enable_timing,
+                        enable_second_order=enable_second_order,
                     )
                 if csrf is not None:
                     csrf_identity, csrf_points = csrf
@@ -806,6 +860,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     xss = _xss_config(accounts)
     sqli = _sqli_config(accounts)
     enable_timing = bool(getattr(args, "enable_timing", False))
+    enable_second_order = bool(getattr(args, "enable_second_order", False))
     mutation = bool(getattr(args, "enable_mutation", False))
     csrf = _csrf_config(accounts) if mutation else None
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
@@ -859,6 +914,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
                 validated += run_validate_sqli(
                     deps, identity=sqli_identity, points=sqli_points,
                     enable_timing=enable_timing,
+                    enable_second_order=enable_second_order,
                 )
             if csrf is not None:
                 csrf_identity, csrf_points = csrf
@@ -1023,6 +1079,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--enable-timing", action="store_true", dest="enable_timing",
         help="enable the SQLi time-based (bounded SLEEP) signal; off by default (loads server)",
     )
+    p_hunt.add_argument(
+        "--enable-second-order", action="store_true", dest="enable_second_order",
+        help="enable SQLi second-order points (the setter WRITES server state); off by default",
+    )
     p_hunt.set_defaults(func=cmd_hunt)
 
     p_validate = sub.add_parser("validate", aliases=["v"], help="independent re-test of findings")
@@ -1034,6 +1094,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_validate.add_argument(
         "--enable-timing", action="store_true", dest="enable_timing",
         help="enable the SQLi time-based (bounded SLEEP) signal on re-test; off by default",
+    )
+    p_validate.add_argument(
+        "--enable-second-order", action="store_true", dest="enable_second_order",
+        help="enable SQLi second-order re-test (the setter WRITES server state); off by default",
     )
     p_validate.set_defaults(func=cmd_validate)
 

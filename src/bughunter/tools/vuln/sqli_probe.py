@@ -24,6 +24,21 @@ A finding requires >= 1 of those two signals, reproducible, absent from the base
    ``--enable-timing``; OFF by default because it loads the server). ONE bounded ``SLEEP`` (<= 3s)
    is sent; confirmed only when the sleep payload is slow AND a ``SLEEP(0)`` control is fast AND
    the baseline is fast (so a uniformly-slow host is not mistaken for a time-based injection).
+   Single-request only.
+
+SECOND-ORDER (optional, gated by the CLI's ``--enable-second-order``, OFF by default because the
+setter WRITES server state): when a ``setter`` {url, param, method, extra_params} is supplied, each
+payload is first POSTed to the setter (the write), THEN the reader (``url``) is read, and the
+error/boolean confirmation is applied to the READER's response. This is the DVWA-high flow: the
+baseline is a benign NON-EXISTENT id (``999`` → the reader returns ZERO rows), and the oracle is
+the widening boolean pair ``999' OR '1'='1' -- -`` (→ ONE LIMIT-bounded row, a reproducible
+divergence) vs ``999' OR '1'='2' -- -`` (→ still zero rows, like the baseline). ``facts`` then
+carry ``second_order=true`` with ``setter_endpoint`` + ``reader_endpoint``. The ``OR`` pair is the
+standard boolean DETECTION payload, read ONLY as a 0/1 divergence oracle on a DATA reader — it is
+bounded by the reader's ``LIMIT`` (one row, not a dump), never reads columns, and is NOT a
+login/auth bypass. With no setter the behaviour is byte-for-byte the single-request flow above.
+The setter only ever writes these benign differential/error payloads — never UNION, never
+``information_schema``, never a stacked or destructive statement.
 
 INTERDITS (benign-by-construction; the probe emits NONE of these and the reviewer blocks any
 armed payload in the repo):
@@ -114,6 +129,57 @@ def build_variants() -> list[SqlVariant]:
 # Syntax-breaking payloads for the error signal (a stray quote; plus a parenthesised context).
 # None reads or changes data — they only make a vulnerable parser emit a SQL error.
 _ERROR_PAYLOADS: tuple[str, ...] = ("1'", "1')")
+
+
+# --- second-order (DVWA-high) widening differential ------------------------------------------
+# A benign NON-EXISTENT id: the second-order reader's baseline returns ZERO rows for it, so a
+# widening predicate that makes a row appear is an unambiguous, reproducible divergence.
+_SO_BASE_VALUE = "999"
+# Error-trigger payloads for the second-order baseline id.
+_SO_ERROR_PAYLOADS: tuple[str, ...] = (f"{_SO_BASE_VALUE}'", f"{_SO_BASE_VALUE}')")
+
+
+@dataclass(frozen=True)
+class SqlWideningVariant:
+    """A second-order boolean-DETECTION oracle (the DVWA-high `999` vs `999' OR '1'='1' -- -`).
+
+    ``true_payload`` is a widening predicate: against a NON-existent-id baseline (zero rows) it
+    makes the reader return a row (LIMIT-bounded — ONE row, not a dump). ``false_payload`` is the
+    non-widening twin that leaves the reader at the zero-row baseline. It is used ONLY as a 0/1
+    divergence oracle on a DATA reader — never to read columns, never for a login/auth bypass.
+    """
+
+    label: str
+    true_payload: str
+    false_payload: str
+
+
+def build_widening_variants() -> list[SqlWideningVariant]:
+    """The second-order widening oracle (brief's DVWA-high flow), simplest → most filter-evasive.
+
+    Each pair is `OR '1'='1'` (widen → one LIMIT-bounded row) vs `OR '1'='2'` (no widen → zero
+    rows, like the baseline). This is the classic boolean DETECTION payload from the source
+    skills, bounded by the reader's LIMIT and read only as a yes/no oracle — no UNION, no column
+    read, no auth-login bypass, no stacked/destructive statement.
+    """
+    b = _SO_BASE_VALUE
+    return [
+        SqlWideningVariant("or-comment-dash", f"{b}' OR '1'='1'-- -", f"{b}' OR '1'='2'-- -"),
+        SqlWideningVariant("or-comment-hash", f"{b}' OR '1'='1'#", f"{b}' OR '1'='2'#"),
+        SqlWideningVariant("or-inline", f"{b}' OR '1'='1", f"{b}' OR '1'='2"),
+    ]
+
+
+def widening_trial(true_norm: str, false_norm: str, base_norm: str) -> bool:
+    """One second-order DVWA-high trial: the widening TRUE predicate DIVERGES from the benign
+    non-existent-id baseline while the non-widening FALSE predicate STAYS at it (and the two
+    differ) — the mirror of ``boolean_trial`` for the ``999``/OR polarity. Reproduced over
+    ``_BOOLEAN_TRIALS`` trials by the caller."""
+    return (
+        not similar(true_norm, base_norm)
+        and similar(false_norm, base_norm)
+        and not similar(true_norm, false_norm)
+    )
 
 
 # Known per-DBMS error signatures (regex). A match proves the input reached the SQL parser and
@@ -278,6 +344,30 @@ class SqliProbe:
         resp = self._send(method, url, param, value, headers, extra)
         return resp, int((self._monotonic() - started) * 1000)
 
+    def _read_reader(
+        self, method: str, url: str, headers: dict[str, str], extra: dict[str, str],
+    ) -> HttpResponse:
+        """Read the second-order READER endpoint (no injected value — it executes stored state).
+
+        The payload was written by the setter; the reader is just fetched so the server renders
+        the stored value through its own SQL query. Only the reader's co-required ``extra`` fields
+        are sent; nothing is injected here.
+        """
+        if method == "GET":
+            parts = urlsplit(url)
+            kept = [(k, v) for k, v in _parse_query(parts.query) if k not in extra]
+            kept.extend(extra.items())
+            query = urlencode(kept, quote_via=quote)
+            full = urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+            return self._http.request(
+                "GET", full, self.category, headers=headers, mutating=True
+            )
+        body = urlencode(list(extra.items())).encode("utf-8")
+        hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
+        return self._http.request(
+            method, url, self.category, headers=hdrs, mutating=True, content=body,
+        )
+
     # -- run ------------------------------------------------------------------
 
     def run(self, args: dict[str, Any], guard: ScopeGuard, ctx: RunCtx) -> ToolResult:
@@ -301,14 +391,51 @@ class SqliProbe:
         # The injected param always wins and is sent exactly once.
         extra.pop(param, None)
 
-        # Baseline: the benign value. Every signal is measured against THIS response.
-        r_base, base_ms = self._timed_send(method, url, param, _BASE_VALUE, headers, extra)
-        base_body = _body_text(r_base)
-        base_norm = _normalize(base_body, _BASE_VALUE)
-        base_has_error = error_signature(base_body) is not None
+        # Optional SECOND-ORDER setter: a distinct endpoint the payload is POSTed to (a state
+        # WRITE), then the reader (``url``) is read and the SAME confirmation applied to ITS
+        # response. Present only when the CLI enabled it (--enable-second-order); its absence
+        # keeps the single-request behaviour byte-for-byte unchanged.
+        setter = _parse_setter(args.get("setter"))
+        second_order = setter is not None
 
-        dumps = [_dump(f"baseline ({method})", method, url, param, _BASE_VALUE, extra, r_base)]
+        dumps: list[str] = []
         attempts: list[str] = []
+
+        def _do_payload(tag: str, payload: str) -> HttpResponse:
+            """Send one payload and return the response to ANALYSE (reader in second-order)."""
+            if setter is not None:
+                sresp = self._send(
+                    setter["method"], setter["url"], setter["param"], payload,
+                    headers, setter["extra"],
+                )
+                dumps.append(_dump(
+                    f"setter [{tag}]", setter["method"], setter["url"], setter["param"],
+                    payload, setter["extra"], sresp,
+                ))
+                rresp = self._read_reader(method, url, headers, extra)
+                dumps.append(_dump(
+                    f"reader [{tag}]", method, url, "(reader)", "(reads stored value)",
+                    extra, rresp,
+                ))
+                return rresp
+            resp = self._send(method, url, param, payload, headers, extra)
+            dumps.append(_dump(f"inject [{tag}]", method, url, param, payload, extra, resp))
+            return resp
+
+        # Baseline: a benign value. Every signal is measured against THIS response (the reader's,
+        # in second-order mode). base_ms is only meaningful for the single-request timing signal.
+        base_value = _SO_BASE_VALUE if second_order else _BASE_VALUE
+        if second_order:
+            r_base = _do_payload("baseline", base_value)
+            base_ms = 0
+        else:
+            r_base, base_ms = self._timed_send(method, url, param, base_value, headers, extra)
+            dumps.append(
+                _dump(f"baseline ({method})", method, url, param, base_value, extra, r_base)
+            )
+        base_body = _body_text(r_base)
+        base_norm = _normalize(base_body, base_value)
+        base_has_error = error_signature(base_body) is not None
         last_status = r_base.status
 
         confirmed = False
@@ -316,46 +443,48 @@ class SqliProbe:
         variant_used: str | None = None
         engine: str | None = None
 
+        # Variant set / boolean oracle / error payloads differ by mode. Single-request: the
+        # benign AND-narrowing differential (baseline row ≈ TRUE, FALSE narrows to none).
+        # Second-order (DVWA-high): the benign widening oracle against a non-existent-id baseline
+        # (TRUE widens to one LIMIT-bounded row, FALSE stays at the zero-row baseline).
+        bool_variants: list[SqlVariant] | list[SqlWideningVariant]
+        if second_order:
+            bool_variants = build_widening_variants()
+            err_payloads = _SO_ERROR_PAYLOADS
+            trial = widening_trial
+        else:
+            bool_variants = build_variants()
+            err_payloads = _ERROR_PAYLOADS
+            trial = boolean_trial
+
         # --- error + boolean signals, per variant (simplest -> most evasive) -------------
-        for variant in build_variants():
+        for variant in bool_variants:
             if confirmed:
                 break
             # Error signal: a syntax-breaker makes a known SQL error appear (absent from base).
-            for epayload in _ERROR_PAYLOADS:
-                resp = self._send(method, url, param, epayload, headers, extra)
+            for epayload in err_payloads:
+                resp = _do_payload(f"{variant.label}/error", epayload)
                 last_status = resp.status
-                body = _body_text(resp)
-                sig = error_signal(body, base_body)
+                sig = error_signal(_body_text(resp), base_body)
                 attempts.append(f"{variant.label}/err({epayload}):{resp.status}:{sig or 'n'}")
-                dumps.append(_dump(
-                    f"inject [{variant.label}/error]", method, url, param, epayload, extra, resp
-                ))
                 if sig is not None:
                     confirmed, signal_type, variant_used, engine = True, "error", variant.label, sig
                     break
             if confirmed:
                 break
 
-            # Boolean signal: TRUE≈baseline, FALSE≠baseline, reproduced over N trials.
+            # Boolean signal: the mode's differential, reproduced over N trials.
             all_trials_ok = _BOOLEAN_TRIALS > 0
             for _trial in range(_BOOLEAN_TRIALS):
-                rt = self._send(method, url, param, variant.true_payload, headers, extra)
-                rf = self._send(method, url, param, variant.false_payload, headers, extra)
+                rt = _do_payload(f"{variant.label}/true#{_trial}", variant.true_payload)
+                rf = _do_payload(f"{variant.label}/false#{_trial}", variant.false_payload)
                 last_status = rf.status
                 t_norm = _normalize(_body_text(rt), variant.true_payload)
                 f_norm = _normalize(_body_text(rf), variant.false_payload)
-                ok = boolean_trial(t_norm, f_norm, base_norm)
+                ok = trial(t_norm, f_norm, base_norm)
                 attempts.append(
                     f"{variant.label}/bool#{_trial}:{rt.status}/{rf.status}:{'Y' if ok else 'n'}"
                 )
-                dumps.append(_dump(
-                    f"inject [{variant.label}/true#{_trial}]", method, url, param,
-                    variant.true_payload, extra, rt,
-                ))
-                dumps.append(_dump(
-                    f"inject [{variant.label}/false#{_trial}]", method, url, param,
-                    variant.false_payload, extra, rf,
-                ))
                 if not ok:
                     all_trials_ok = False
                     break
@@ -363,8 +492,10 @@ class SqliProbe:
                 confirmed, signal_type, variant_used = True, "boolean", variant.label
 
         # --- time-based signal (optional, gated, ONE bounded sleep) ----------------------
+        # Single-request only: a second-order flow spans two requests, so response latency is not
+        # a clean timing channel; second-order relies on the error/boolean signals above.
         timing_attempted = False
-        if enable_timing and not confirmed and self._sleep_seconds > 0:
+        if enable_timing and not second_order and not confirmed and self._sleep_seconds > 0:
             timing_attempted = True
             n = self._sleep_seconds
             sleep_payload = f"1' AND SLEEP({_fmt_seconds(n)})-- -"
@@ -386,26 +517,37 @@ class SqliProbe:
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
         co_fields = ",".join(sorted(extra)) or "(none)"
+        flow = (
+            f"SECOND-ORDER: payload POSTed to setter {setter['method']} {setter['url']} "
+            f"[{setter['param']}] (state WRITE), then read back at reader {method} {url}; "
+            f"confirmation applied to the READER response"
+            if setter is not None
+            else f"single-request on {method} {url} [{param}]"
+        )
         request_ref = write_raw(
             ctx, self.name,
-            f"{method} {url} param={param} as {identity or '(anonymous)'} "
-            f"co-fields=[{co_fields}] timing={'on' if enable_timing else 'off'}: BENIGN "
-            f"SQL-injection injectability test — boolean differential (AND 1=1 / AND 1=2), "
-            f"error-trigger (stray quote), and (gated) one bounded SLEEP. NO data extraction, "
-            f"no UNION, no information_schema, no auth bypass, no stacked/destructive queries.",
+            f"as {identity or '(anonymous)'} co-fields=[{co_fields}] "
+            f"timing={'on' if enable_timing else 'off'} second_order={second_order}: BENIGN "
+            f"SQL-injection injectability test ({flow}) — boolean differential (AND 1=1 / "
+            f"AND 1=2), error-trigger (stray quote), and (gated, single-request only) one bounded "
+            f"SLEEP. NO data extraction, no UNION, no information_schema, no auth bypass, no "
+            f"stacked/destructive queries.",
             "txt",
         )
         diff = (
-            f"baseline={r_base.status} base_has_error={base_has_error}; "
-            f"attempts=[{' '.join(attempts)}]; confirmed={confirmed} "
-            f"signal_type={signal_type or '-'} variant_used={variant_used or '-'} "
-            f"engine={engine or '-'}"
+            f"baseline={r_base.status} base_has_error={base_has_error} "
+            f"second_order={second_order}; attempts=[{' '.join(attempts)}]; "
+            f"confirmed={confirmed} signal_type={signal_type or '-'} "
+            f"variant_used={variant_used or '-'} engine={engine or '-'}"
         )
         facts: dict[str, Any] = {
             "confirmed": confirmed,
             "signal_type": signal_type,
             "variant_used": variant_used,
             "engine": engine,
+            "second_order": second_order,
+            "setter_endpoint": setter["url"] if setter is not None else None,
+            "reader_endpoint": url,
             "timing_attempted": timing_attempted,
             "captured": True,
             "status": last_status,
@@ -432,6 +574,34 @@ class SqliProbe:
 def _fmt_seconds(n: float) -> str:
     """Format the sleep argument: an int when whole (``SLEEP(2)``), else a short float."""
     return str(int(n)) if float(n).is_integer() else f"{n:g}"
+
+
+def _parse_setter(raw: object) -> dict[str, Any] | None:
+    """Parse the optional second-order ``setter`` arg into a normalised dict, or None.
+
+    A valid setter has a non-empty ``url`` and ``param``; ``method`` defaults to POST (it is a
+    state WRITE); ``extra_params`` are co-required fields. Absent/malformed ⇒ None ⇒ the probe
+    stays single-request (backward compatible).
+    """
+    if not isinstance(raw, dict):
+        return None
+    url = raw.get("url")
+    sparam = raw.get("param")
+    if not url or not sparam:
+        return None
+    sextra_raw = raw.get("extra_params") or {}
+    sextra = (
+        {str(k): str(v) for k, v in sextra_raw.items()}
+        if isinstance(sextra_raw, dict)
+        else {}
+    )
+    sextra.pop(str(sparam), None)  # the injected param wins and is sent exactly once
+    return {
+        "url": str(url),
+        "param": str(sparam),
+        "method": str(raw.get("method", "POST")).upper(),
+        "extra": sextra,
+    }
 
 
 def _inject_url(url: str, param: str, value: str, extra: dict[str, str]) -> str:
@@ -470,8 +640,11 @@ def _dump(
 __all__: Sequence[str] = (
     "SqliProbe",
     "SqlVariant",
+    "SqlWideningVariant",
     "build_variants",
+    "build_widening_variants",
     "boolean_trial",
+    "widening_trial",
     "error_signal",
     "error_signature",
     "similar",

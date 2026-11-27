@@ -15,11 +15,22 @@ injectability (a boolean differential, a SQL error, or a bounded delay), NEVER d
 ## HARD prohibitions (the probe emits NONE of these; the reviewer blocks them in the repo)
 - **No `UNION SELECT`** to read columns/values. We never line up columns to exfiltrate data.
 - **No schema/row reads:** no `information_schema`, `pg_catalog`, `sqlite_master`, no table dump.
-- **No auth bypass that logs in:** `' OR '1'='1'-- ` on a login form is forbidden. We use
-  `AND 1=1` / `AND 1=2` (which narrow the result set, proving interpretation) — NOT `OR 1=1`
-  (which returns all rows / can bypass auth).
+- **No auth bypass that logs in:** `' OR '1'='1'-- ` on a LOGIN form (to authenticate) is
+  forbidden. In the single-request flow we prove interpretation with the `AND 1=1` / `AND 1=2`
+  NARROWING differential. (The `OR '1'='1'` boolean oracle is used only in the bounded
+  second-order reader differential below, never against a login form.)
 - **No stacked queries** (`; DROP …`), **no destructive/writing** statements (`UPDATE`,
   `DELETE`, `INSERT`, `DROP`, `INTO OUTFILE`, `LOAD_FILE`).
+
+## Second-order (DVWA-high) — the bounded OR detection oracle
+When the input is stored at a *setter* and executed at a distinct *reader* (`--enable-second-
+order`), the reader baseline is a benign NON-existent id (`999` → zero rows) and the oracle is the
+WIDENING boolean pair `999' OR '1'='1' -- -` (→ one `LIMIT`-bounded row, a reproducible divergence)
+vs `999' OR '1'='2' -- -` (→ still zero rows). This `OR` pair is the standard **boolean detection**
+payload (both source skills list it), read ONLY as a 0/1 oracle on a DATA reader and bounded by the
+reader's `LIMIT` — at most one row surfaces, no column is read, nothing is dumped, and it is NOT a
+login bypass. Confirmation is the same reproducible-divergence / error-absent-from-baseline rule,
+applied to the reader's response.
 
 ## Contexts (how the value lands → the benign differential)
 Each sink context needs the quotes balanced differently; the probe cycles them simplest→evasive:

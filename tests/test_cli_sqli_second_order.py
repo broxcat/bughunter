@@ -1,0 +1,475 @@
+"""SECOND-ORDER SQL injection: setter (POST, state WRITE) -> reader (distinct endpoint).
+
+A stateful mock mimics DVWA-high's two-step flow: ``POST /vulnerabilities/sqli/session-input.php``
+stores ``id`` server-side, then ``GET /vulnerabilities/sqli/`` runs ``WHERE user_id='<stored>'
+LIMIT 1`` and renders the result. The probe writes a benign payload via the setter, reads the
+reader, and applies the SAME error/boolean confirmation to the READER's response.
+
+Proven (not asserted):
+- second-order high (blind reader) -> CONFIRMED via the boolean differential on the reader;
+- second-order high (in-band reader) -> CONFIRMED via the SQL-error signal on the reader;
+- a PDO/prepared reader -> NO finding (true negative; zero false positive);
+- a setter configured but --enable-second-order NOT passed -> the point is skipped, nothing is
+  written, no finding (and single-request points are untouched → see test_cli_sqli.py for
+  backward-compat of the single-request flow).
+
+Mutation tests ("test des tests") reintroduce a second-order false positive and show the guard
+that prevents it: a flaky reader (reproducibility), an error already in the reader's baseline
+(error-absent-from-baseline), and a setter with no effect on the reader (boolean divergence).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+
+import bughunter.tools.vuln.sqli_probe as sqli_mod
+from bughunter import cli, config
+from bughunter.cli import main
+from bughunter.llm import CompletionRequest, CompletionResult
+from bughunter.security import ScopeGuard, detect_scope_asset
+from bughunter.security.policy import ExecutionPolicy
+from bughunter.tools.base import Identity, RunCtx, SessionStore
+from bughunter.tools.http import HttpClient
+from bughunter.tools.vuln.sqli_probe import SqliProbe, similar
+
+_MYSQL_ERROR = (
+    "You have an error in your SQL syntax; check the manual that corresponds to your "
+    "MySQL server version for the right syntax to use near '''' at line 1"
+)
+
+
+# --- quoted-sink emulator (WHERE user_id='<v>' LIMIT 1) ---------------------------------------
+
+
+def _strip_sql_comment(stmt: str) -> str:
+    out: list[str] = []
+    in_q = False
+    i = 0
+    while i < len(stmt):
+        ch = stmt[i]
+        if ch == "'":
+            in_q = not in_q
+            out.append(ch)
+            i += 1
+            continue
+        if not in_q and (stmt.startswith("--", i) or ch == "#"):
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_top_and(stmt: str) -> list[str]:
+    parts: list[str] = []
+    cur: list[str] = []
+    in_q = False
+    i = 0
+    while i < len(stmt):
+        ch = stmt[i]
+        if ch == "'":
+            in_q = not in_q
+            cur.append(ch)
+            i += 1
+            continue
+        if not in_q and stmt[i : i + 5].upper() == " AND ":
+            parts.append("".join(cur))
+            cur = []
+            i += 5
+            continue
+        cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
+    return parts
+
+
+_EXISTING_IDS = {"1", "2", "3", "4", "5"}  # the reader's user_id column holds 1..5
+
+
+def _split_top_or(stmt: str) -> list[str]:
+    parts: list[str] = []
+    cur: list[str] = []
+    in_q = False
+    i = 0
+    while i < len(stmt):
+        ch = stmt[i]
+        if ch == "'":
+            in_q = not in_q
+            cur.append(ch)
+            i += 1
+            continue
+        if not in_q and stmt[i : i + 4].upper() == " OR ":
+            parts.append("".join(cur))
+            cur = []
+            i += 4
+            continue
+        cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
+    return parts
+
+
+def _eval_cond(cond: str) -> bool:
+    m = re.fullmatch(r"\s*(.+?)\s*=\s*(.+?)\s*", cond)
+    if not m:
+        return True
+    left = m.group(1).strip().strip("'")
+    right = m.group(2).strip().strip("'")
+    if left.lower() == "user_id":
+        return right in _EXISTING_IDS  # the query matches a real row only for an existing id
+    return left == right
+
+
+def _matches(where: str) -> bool:
+    """Does the WHERE clause (OR of AND-groups) select at least one row?"""
+    return any(
+        all(_eval_cond(c) for c in _split_top_and(group))
+        for group in _split_top_or(where)
+    )
+
+
+def _classify_limit(v: str) -> str:
+    """'error' | 'row' | 'norow' for WHERE user_id='<v>' LIMIT 1 (supports AND and OR)."""
+    stripped = _strip_sql_comment(f"user_id='{v}' LIMIT 1")
+    if stripped.count("'") % 2 != 0:
+        return "error"
+    stripped = re.sub(r"\s+LIMIT\s+\d+\s*$", "", stripped, flags=re.IGNORECASE)
+    return "row" if _matches(stripped) else "norow"
+
+
+SETTER_PATH = "/vulnerabilities/sqli/session-input.php"
+READER_PATH = "/vulnerabilities/sqli/"
+
+
+def _second_order_transport(
+    reader: str, *, flaky: bool = False, error_always: bool = False, setter_noop: bool = False,
+    calls: dict[str, int] | None = None, posted: list[str] | None = None,
+) -> httpx.MockTransport:
+    """Stateful setter→reader mock. ``reader`` ∈ {blind, inband, safe}. ``calls`` (optional)
+    records how many times the setter was POSTed; ``posted`` (optional) records each id value
+    written to the setter, so a test can prove no write happened and inspect the benign payloads."""
+    store = {"id": ""}
+    flip = {"done": False}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == SETTER_PATH and request.method == "POST":
+            if calls is not None:
+                calls["setter"] = calls.get("setter", 0) + 1
+            posted_id = parse_qs(request.content.decode()).get("id", [""])[0]
+            if posted is not None:
+                posted.append(posted_id)
+            if not setter_noop:  # setter_noop models a write with no effect on the reader
+                store["id"] = posted_id
+            return httpx.Response(200, text="<html><body>stored</body></html>",
+                                  headers={"content-type": "text/html"})
+        if path == READER_PATH and request.method == "GET":
+            v = store["id"]
+            if error_always:  # the reader ALWAYS shows a SQL error (baseline included)
+                return httpx.Response(
+                    200, text=f"<html><body><pre>ID: {v}</pre><p>{_MYSQL_ERROR}</p></body></html>",
+                    headers={"content-type": "text/html"})
+            cat = _classify_limit(v)
+            # PDO reader: the bound value matches only an existing literal id; else the query runs.
+            exists = (v in _EXISTING_IDS) if reader == "safe" else (cat == "row")
+            if flaky and exists:
+                # The widening (diverging) read succeeds on the FIRST trial only, then stops: the
+                # differential is a one-off, so no variant reproduces across both trials.
+                exists = not flip["done"]
+                flip["done"] = True
+            if reader == "inband" and cat == "error":
+                body = f"<html><body><pre>ID: {v}</pre><p>{_MYSQL_ERROR}</p></body></html>"
+            else:
+                msg = ("User ID exists in the database." if exists
+                       else "User ID is MISSING from the database.")
+                body = f"<html><body><p>ID: {v}</p><p>{msg}</p></body></html>"
+            return httpx.Response(200, text=body, headers={"content-type": "text/html"})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handle)
+
+
+# --- probe-level env ---------------------------------------------------------------------------
+
+_HOST = "api.test"
+_READER_URL = f"https://{_HOST}{READER_PATH}"
+_SETTER_URL = f"https://{_HOST}{SETTER_PATH}"
+
+
+def _env(transport: httpx.MockTransport, tmp_path: Path) -> tuple[SqliProbe, ScopeGuard, RunCtx]:
+    guard = ScopeGuard(
+        [detect_scope_asset(_HOST)],
+        ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=1000),
+    )
+    http = HttpClient(guard, client=httpx.Client(transport=transport, follow_redirects=False))
+    sessions = SessionStore()
+    sessions.set(Identity("A", {"Cookie": "session=SECRET-TOKEN"}))
+    ctx = RunCtx(target="t", raw_dir=tmp_path / "raw", tool_output_max_tokens=500, count_tokens=len)
+    return SqliProbe(http, sessions), guard, ctx
+
+
+def _so_args() -> dict[str, object]:
+    return {
+        "url": _READER_URL, "param": "id", "method": "GET", "identity": "A",
+        "setter": {"url": _SETTER_URL, "param": "id", "method": "POST",
+                   "extra_params": {"Submit": "Submit"}},
+    }
+
+
+# --- probe-level: positive, true negative, mutation --------------------------------------------
+
+
+def test_second_order_blind_reader_confirmed_boolean(tmp_path: Path) -> None:
+    probe, guard, ctx = _env(_second_order_transport("blind"), tmp_path)
+    facts = probe.run(_so_args(), guard, ctx).facts
+    assert facts["confirmed"] is True
+    assert facts["second_order"] is True
+    assert facts["signal_type"] == "boolean"
+    assert facts["setter_endpoint"] == _SETTER_URL
+    assert facts["reader_endpoint"] == _READER_URL
+    # the stored payload is executed by the reader; the session cookie never leaks to evidence
+    assert "SECRET-TOKEN" not in Path(facts["response_ref"]).read_text(encoding="utf-8")
+
+
+def test_second_order_dvwa_high_differential(tmp_path: Path) -> None:
+    # DVWA-high second-order validation, decided on the READER, with the brief's exact differential:
+    # pose 999 (reader → 0 rows) then 999' OR '1'='1' -- - (reader → 1 LIMIT-bounded row) vs
+    # 999' OR '1'='2' -- - (reader → 0 rows) ⇒ a reproducible divergence = CONFIRMED.
+    posted: list[str] = []
+    probe, guard, ctx = _env(_second_order_transport("blind", posted=posted), tmp_path)
+    facts = probe.run(_so_args(), guard, ctx).facts
+    assert facts["confirmed"] is True
+    assert facts["second_order"] is True
+    assert facts["signal_type"] == "boolean"  # the reproducible widening differential on the reader
+    # the exact DVWA-high payloads were written to the setter (the non-existent-id baseline + the
+    # widening OR oracle, bounded by the reader's LIMIT 1):
+    assert "999" in posted
+    assert "999' OR '1'='1'-- -" in posted
+    assert "999' OR '1'='2'-- -" in posted
+    # still benign: never a column-reading / dumping / stacked payload
+    joined = " ".join(posted).lower()
+    assert "union" not in joined and "information_schema" not in joined
+    assert ";" not in joined  # no stacked queries
+    for bad in ("drop", "delete", "update", "insert", "outfile", "load_file"):
+        assert bad not in joined
+
+
+def test_second_order_inband_reader_confirmed_error(tmp_path: Path) -> None:
+    probe, guard, ctx = _env(_second_order_transport("inband"), tmp_path)
+    facts = probe.run(_so_args(), guard, ctx).facts
+    assert facts["confirmed"] is True
+    assert facts["second_order"] is True
+    assert facts["signal_type"] == "error"
+    assert facts["engine"] == "mysql"
+
+
+def test_second_order_pdo_reader_is_true_negative(tmp_path: Path) -> None:
+    probe, guard, ctx = _env(_second_order_transport("safe"), tmp_path)
+    facts = probe.run(_so_args(), guard, ctx).facts
+    assert facts["confirmed"] is False
+    assert facts["second_order"] is True
+
+
+def test_second_order_reproducibility_guard_is_load_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Reader diverges on trial 1 only (flaky): real code needs BOTH trials → no finding.
+    probe, guard, ctx = _env(_second_order_transport("blind", flaky=True), tmp_path)
+    assert probe.run(_so_args(), guard, ctx).facts["confirmed"] is False
+    monkeypatch.setattr(sqli_mod, "_BOOLEAN_TRIALS", 1)
+    probe2, guard2, ctx2 = _env(_second_order_transport("blind", flaky=True), tmp_path)
+    assert probe2.run(_so_args(), guard2, ctx2).facts["confirmed"] is True  # false positive
+
+
+def test_second_order_error_in_reader_baseline_guard_is_load_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The reader always shows a SQL error (baseline included) → real code: NO finding.
+    probe, guard, ctx = _env(_second_order_transport("blind", error_always=True), tmp_path)
+    assert probe.run(_so_args(), guard, ctx).facts["confirmed"] is False
+    monkeypatch.setattr(
+        sqli_mod, "error_signal",
+        lambda attempt, baseline: sqli_mod.error_signature(attempt),
+    )
+    probe2, guard2, ctx2 = _env(_second_order_transport("blind", error_always=True), tmp_path)
+    assert probe2.run(_so_args(), guard2, ctx2).facts["confirmed"] is True  # false positive
+
+
+def test_second_order_setter_no_effect_guard_is_load_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The setter write has NO effect on the reader (reader stays at the zero-row baseline) → the
+    # widening TRUE never diverges → real code: NO finding. Dropping the TRUE-diverges guard → FP.
+    probe, guard, ctx = _env(_second_order_transport("blind", setter_noop=True), tmp_path)
+    assert probe.run(_so_args(), guard, ctx).facts["confirmed"] is False
+    monkeypatch.setattr(sqli_mod, "widening_trial", lambda t, f, b: similar(f, b))
+    probe2, guard2, ctx2 = _env(_second_order_transport("blind", setter_noop=True), tmp_path)
+    assert probe2.run(_so_args(), guard2, ctx2).facts["confirmed"] is True  # false positive
+
+
+# --- CLI end-to-end ----------------------------------------------------------------------------
+
+TARGET = "http://localhost:3000"
+CARD = "models/smoke-local.yaml"
+
+
+@pytest.fixture(autouse=True)
+def _state_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
+    return tmp_path
+
+
+def _balanced(text: str, marker: str) -> dict[str, object] | None:
+    idx = text.find(marker)
+    if idx == -1 or text.find("{", idx) == -1:
+        return None
+    start = text.find("{", idx)
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                obj = json.loads(text[start : i + 1])
+                return obj if isinstance(obj, dict) else None
+    return None
+
+
+class _Brain:
+    """Deterministic stand-in: drives sqli_probe from the state slice / claim, incl. setter."""
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        done = any(
+            m.role == "user" and m.content.startswith("OBSERVATION:") for m in req.messages
+        )
+        user = [m for m in req.messages if m.role == "user"][-1].content
+        state = _balanced(user, "STATE SLICE:") or _balanced(user, "CLAIM:") or {}
+        if done or "param" not in state:
+            action: dict[str, object] = {"tool": "final", "args": {}}
+        else:
+            action = {
+                "tool": "sqli_probe",
+                "args": {
+                    k: state.get(k)
+                    for k in ("url", "param", "method", "identity", "extra_params",
+                              "enable_timing", "setter")
+                },
+            }
+        return CompletionResult(
+            text=json.dumps({"thought": "t", "action": action}),
+            prompt_tokens=5, completion_tokens=5, finish_reason="stop", tool_calls=None,
+        )
+
+
+class _Counter:
+    source = "server"
+
+    def count(self, text: str) -> int:
+        return len(text.split())
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport) -> None:
+    def _fake_http(guard: ScopeGuard, **_kw: object) -> HttpClient:
+        return HttpClient(guard, client=httpx.Client(transport=transport, follow_redirects=False))
+
+    def _fast_guard(scope: object, target: str) -> ScopeGuard:
+        return ScopeGuard(
+            scope.assets,  # type: ignore[attr-defined]
+            ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=1000),
+        )
+
+    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: _Brain())
+    monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Counter())
+    monkeypatch.setattr(cli, "HttpClient", _fake_http)
+    monkeypatch.setattr(config, "build_guard", _fast_guard)
+
+
+def _write_scope_and_accounts() -> None:
+    scope_file = config.scope_path(TARGET)
+    scope_file.parent.mkdir(parents=True, exist_ok=True)
+    scope_file.write_text(json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8")
+    accounts = {
+        "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+        "sqli": {
+            "identity": "alice",
+            "points": [{
+                "endpoint": READER_PATH, "param": "id", "method": "GET",
+                "setter": {"endpoint": SETTER_PATH, "param": "id", "method": "POST",
+                           "extra_params": {"Submit": "Submit"}},
+            }],
+        },
+    }
+    (config.target_dir(TARGET) / "accounts.json").write_text(
+        json.dumps(accounts), encoding="utf-8"
+    )
+
+
+def _findings() -> list[dict[str, object]]:
+    path = config.target_dir(TARGET) / "findings.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_cli_second_order_hunt_then_validate_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    _wire(monkeypatch, _second_order_transport("blind"))
+    _write_scope_and_accounts()
+
+    assert main(["--model", CARD, "hunt", TARGET, "--enable-second-order"]) == 0
+    drafts = _findings()
+    assert len(drafts) == 1, "cmd_hunt did not wire second-order run_hunt_sqli"
+    d = drafts[0]
+    assert d["title"] == f"Second-order SQL injection on {READER_PATH} [id]"
+    assert d["cwe"] == ["CWE-89"] and d["wstg"] == ["WSTG-INPV-05"]
+    assert any("setter" in step.lower() and "read" in step.lower() for step in d["repro_steps"])
+
+    assert main(["--model", CARD, "validate", TARGET, "--enable-second-order"]) == 0
+    validated = [r for r in {x["id"]: x for x in _findings()}.values()
+                 if r["status"] == "validated"]
+    assert len(validated) == 1
+    assert validated[0]["validator"]["verdict"] == "CONFIRMED"
+    evidence = Path(validated[0]["evidence"]["response_ref"]).read_text(encoding="utf-8")
+    assert "TOK-alice" not in evidence  # the session cookie never leaked
+
+
+def test_cli_second_order_pdo_reader_zero_finding(monkeypatch: pytest.MonkeyPatch) -> None:
+    _wire(monkeypatch, _second_order_transport("safe"))
+    _write_scope_and_accounts()
+    assert main(["--model", CARD, "hunt", TARGET, "--enable-second-order"]) == 0
+    assert _findings() == []
+
+
+def test_cli_second_order_disabled_by_default_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Without --enable-second-order a setter-bearing point is SKIPPED: no finding, and the setter
+    # is never POSTed (no state write). A real confirmable reader is used to prove the skip is the
+    # reason for zero findings (not a dud sink), and the setter POST count must be exactly 0.
+    calls: dict[str, int] = {}
+    _wire(monkeypatch, _second_order_transport("blind", calls=calls))
+    _write_scope_and_accounts()
+    assert main(["--model", CARD, "hunt", TARGET]) == 0  # flag omitted
+    assert _findings() == []
+    assert calls.get("setter", 0) == 0  # the setter (a state WRITE) was never POSTed
+
+
+def test_sqli_config_rejects_malformed_setter() -> None:
+    # A present-but-malformed setter must reject the WHOLE sqli config (fail closed), never
+    # silently downgrade an intended second-order point to single-request.
+    base = {"sqli": {"identity": "A", "points": [
+        {"endpoint": READER_PATH, "param": "id", "method": "GET", "setter": None},
+    ]}}
+    # a valid point with setter=None parses (single-request):
+    assert cli._sqli_config(base) is not None
+    for bad in ({"param": "id"}, {"endpoint": "/s"}, {"endpoint": "/s", "param": "id",
+                "method": "PUT"}, {"endpoint": "/s", "param": "id", "extra_params": "x"}, "nope"):
+        cfg = {"sqli": {"points": [
+            {"endpoint": READER_PATH, "param": "id", "method": "GET", "setter": bad},
+        ]}}
+        assert cli._sqli_config(cfg) is None, f"malformed setter not rejected: {bad!r}"

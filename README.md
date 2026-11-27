@@ -220,7 +220,10 @@ evidence. Put the config in `state/<target>/accounts.json` (gitignored — never
   (string, error + boolean) → CONFIRMED; medium (numeric context, quotes escaped) → CONFIRMED
   via the numeric variant; high (string + `LIMIT 1`) → CONFIRMED; blind (boolean only, no error)
   → CONFIRMED; a trailing-clause filter → CONFIRMED only via the comment variant; a PDO/prepared
-  -statement sink → **no finding** (true negative).
+  -statement sink → **no finding** (true negative). **Second-order** (stored-then-executed, e.g.
+  DVWA-high `session-input.php` → reader): add an optional `setter` to the `sqli` point and run
+  with `--enable-second-order` (OFF by default — the setter WRITES state); the payload is posted
+  to the setter and the same confirmation is applied to the reader's response.
 - **CSRF** (CWE-352, WSTG-SESS-05) — **MUTATING**: it replays a *benign, reversible* state
   change with the anti-CSRF token stripped, verifies it via `success`, then **restores** the
   prior value (`restore`). It is OFF by default and OUT of the MCP surface; run it explicitly

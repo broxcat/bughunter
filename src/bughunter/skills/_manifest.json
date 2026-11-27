@@ -42,7 +42,7 @@
   {
     "name": "sqli",
     "description": "Test one parameter for SQL injection (CWE-89). Confirm only with a captured, benign injectability signal — a reproducible boolean differential, or a known SQL error signature absent from the baseline (never data extraction).",
-    "triggers": ["sql injection", "sqli", "WSTG-INPV-05", "CWE-89", "boolean blind", "error-based", "time-based", "union", "id param", "sleep", "' OR", "database error", "mysql", "postgres", "mssql", "oracle", "sqlite"],
+    "triggers": ["sql injection", "sqli", "WSTG-INPV-05", "CWE-89", "boolean blind", "error-based", "time-based", "second-order", "stored", "union", "id param", "sleep", "' OR", "database error", "mysql", "postgres", "mssql", "oracle", "sqlite"],
     "wstg": ["WSTG-INPV-05"],
     "budget_tokens": 3000,
     "path": "vuln/sqli/SKILL.md"

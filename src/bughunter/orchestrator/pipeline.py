@@ -78,18 +78,37 @@ class CsrfPoint:
 
 
 @dataclass(frozen=True)
+class SqliSetter:
+    """The second-order WRITE endpoint: where the payload is POSTed before the reader is read.
+
+    ``endpoint`` is the setter PATH; ``param`` the field the payload goes into; ``method``
+    defaults to POST (a state write); ``extra_params`` are its co-required fields.
+    """
+
+    endpoint: str
+    param: str
+    method: str = "POST"
+    extra_params: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class SqliPoint:
     """One configured SQL-injection point: a parameter on an endpoint + method.
 
     ``extra_params`` are co-required fields (e.g. ``{"Submit": "Submit"}``) sent alongside the
     injected value so the querying handler actually runs. Read-only, benign (no data read). The
     time-based signal is only attempted when ``enable_timing`` is set at run time (CLI flag).
+
+    ``setter`` (optional) turns this into a SECOND-ORDER point: ``endpoint``/``param``/``method``
+    then describe the READER, and the payload is written via the setter first. It is only acted
+    on when the CLI passes ``--enable-second-order`` (the setter writes server state).
     """
 
-    endpoint: str  # the endpoint PATH (ledger key), e.g. "/vulnerabilities/sqli/"
+    endpoint: str  # the endpoint PATH (ledger key = the READER), e.g. "/vulnerabilities/sqli/"
     param: str
     method: str = "GET"
     extra_params: dict[str, str] = field(default_factory=dict)
+    setter: SqliSetter | None = None
 
 
 @dataclass
@@ -741,9 +760,21 @@ def run_validate_csrf(
 # error signature / gated bounded-sleep timing) — NEVER data extraction. WSTG-INPV-05 / CWE-89.
 
 
+def _sqli_setter_state(ep: Endpoint, setter: SqliSetter) -> dict[str, Any]:
+    """Build the probe's second-order ``setter`` arg, URL resolved against the reader origin."""
+    parts = urlsplit(ep.url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    s_path = setter.endpoint
+    s_url = s_path if s_path.lower().startswith(("http://", "https://")) else f"{origin}{s_path}"
+    return {
+        "url": s_url, "param": setter.param, "method": setter.method,
+        "extra_params": dict(setter.extra_params),
+    }
+
+
 def run_hunt_sqli(
     deps: RuntimeDeps, *, identity: str | None, points: list[SqliPoint],
-    enable_timing: bool = False,
+    enable_timing: bool = False, enable_second_order: bool = False,
 ) -> list[Finding]:
     """Hunt SQL injection on each untested configured injection point.
 
@@ -751,6 +782,10 @@ def run_hunt_sqli(
     reproducible injectability signal (``facts.confirmed`` — boolean differential, a SQL error
     signature absent from the baseline, or the gated time-based signal). A parameterised/escaped
     sink yields a rejected hypothesis and NO finding (true negative; zero false positive).
+
+    A point carrying a ``setter`` is SECOND-ORDER (the payload is POSTed to the setter — a state
+    WRITE — then the reader is read). Such a point is tested ONLY when ``enable_second_order`` is
+    set; otherwise it is skipped (not frozen), so nothing is written to the server by default.
     """
     by_key = {(p.endpoint, p.param): p for p in points}
     findings: list[Finding] = []
@@ -758,18 +793,31 @@ def run_hunt_sqli(
         point = by_key.get((ep.path, _endpoint_param(ep)))
         if point is None:
             continue
-        steps = _subtask(
-            deps, "hunter", "sqli",
+        if point.setter is not None and not enable_second_order:
+            # Second-order writes server state: skip (don't freeze) until --enable-second-order.
+            continue
+        state: dict[str, Any] = {
+            "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+            "url": ep.url, "param": point.param, "method": point.method,
+            "identity": identity, "extra_params": dict(point.extra_params),
+            "enable_timing": enable_timing, "family": "sqli",
+        }
+        second_order = point.setter is not None and enable_second_order
+        if second_order:
+            assert point.setter is not None  # narrowed; for mypy
+            state["setter"] = _sqli_setter_state(ep, point.setter)
+        goal = (
             f"Test {ep.path} parameter '{point.param}' for SQL injection (WSTG-INPV-05) "
             f"with sqli_probe (benign injectability proof: boolean differential and SQL-error "
-            f"signal; no data extraction). Make one test, then finish.",
-            {
-                "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
-                "url": ep.url, "param": point.param, "method": point.method,
-                "identity": identity, "extra_params": dict(point.extra_params),
-                "enable_timing": enable_timing, "family": "sqli",
-            },
+            f"signal; no data extraction)."
         )
+        if second_order:
+            goal += (
+                " This is SECOND-ORDER: the payload is written via the configured setter, then "
+                "read back at this reader; apply the confirmation to the reader's response."
+            )
+        goal += " Make one test, then finish."
+        steps = _subtask(deps, "hunter", "sqli", goal, state)
         facts = _last_facts(steps, "sqli_probe")
         if facts is None:
             # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
@@ -793,7 +841,16 @@ def run_hunt_sqli(
         signal = facts.get("signal_type")
         variant = facts.get("variant_used")
         engine = facts.get("engine")
-        if signal == "boolean":
+        is_so = bool(facts.get("second_order"))
+        if signal == "boolean" and is_so:
+            how = (
+                f"against a benign non-existent-id baseline (the reader returns no row), a "
+                f"widening predicate (variant '{variant}', e.g. OR '1'='1') makes the reader "
+                f"return a LIMIT-bounded row while its non-widening twin (OR '1'='2') leaves the "
+                f"reader at the empty baseline, reproducibly — the stored value is interpreted "
+                f"as SQL by the reader."
+            )
+        elif signal == "boolean":
             how = (
                 f"a TRUE predicate (variant '{variant}', e.g. AND 1=1) makes the page match "
                 f"the benign baseline while a FALSE predicate (AND 1=2) makes it diverge, "
@@ -810,14 +867,27 @@ def run_hunt_sqli(
                 "a bounded time-based payload (AND SLEEP(n)) is slow while a SLEEP(0) control "
                 "and the baseline are fast — the parameter is interpreted as SQL (blind)."
             )
-        finding = Finding(
-            id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-            title=f"SQL injection on {ep.path} [{point.param}]",
-            severity="HIGH", cwe=["CWE-89"], wstg=["WSTG-INPV-05"],
-            repro_steps=[
+        setter_ep = facts.get("setter_endpoint")
+        if is_so:
+            title = f"Second-order SQL injection on {ep.path} [{point.param}]"
+            step1 = (
+                f"Write a benign SQL-injection probe value (variant '{variant}', {signal} "
+                f"signal) by POSTing it to the setter endpoint {setter_ep}, then read it back "
+                f"with a {point.method} request to the reader {ep.url}."
+            )
+        else:
+            title = f"SQL injection on {ep.path} [{point.param}]"
+            step1 = (
                 f"Send a {point.method} request to {ep.url} with parameter "
                 f"'{point.param}' set to a benign SQL-injection probe value (variant "
-                f"'{variant}', {signal} signal).",
+                f"'{variant}', {signal} signal)."
+            )
+        finding = Finding(
+            id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+            title=title,
+            severity="HIGH", cwe=["CWE-89"], wstg=["WSTG-INPV-05"],
+            repro_steps=[
+                step1,
                 f"Observe that {how}",
                 "Note: this confirms INJECTABILITY with benign, data-free payloads — no data "
                 "was extracted (no UNION, no information_schema). Escalation to data impact is "
@@ -835,9 +905,14 @@ def run_hunt_sqli(
 
 def run_validate_sqli(
     deps: RuntimeDeps, *, identity: str | None, points: list[SqliPoint],
-    enable_timing: bool = False,
+    enable_timing: bool = False, enable_second_order: bool = False,
 ) -> list[Finding]:
-    """Independent validator re-tests each draft sqli finding (fresh sqli_probe run)."""
+    """Independent validator re-tests each draft sqli finding (fresh sqli_probe run).
+
+    A second-order draft (its point carries a ``setter``) is re-tested ONLY when
+    ``enable_second_order`` is set; otherwise it is left as a draft (re-testing it would write
+    server state).
+    """
     endpoints = {e.id: e for e in deps.memory.endpoints()}
     hypotheses = {h.id: h for h in deps.memory.hypotheses()}
     by_key = {(p.endpoint, p.param): p for p in points}
@@ -851,6 +926,8 @@ def run_validate_sqli(
         point = by_key.get((ep.path, _endpoint_param(ep)))
         if point is None:
             continue
+        if point.setter is not None and not enable_second_order:
+            continue  # second-order re-test writes state; skip until --enable-second-order
         claim = {
             "family": "sqli", "wstg": ["WSTG-INPV-05"], "url": ep.url,
             "param": point.param, "method": point.method, "identity": identity,
@@ -859,6 +936,9 @@ def run_validate_sqli(
             "AND 1=2 diverges, reproducibly) OR a known SQL error signature absent from the "
             "baseline — injectability, NOT data extraction",
         }
+        if point.setter is not None and enable_second_order:
+            claim["setter"] = _sqli_setter_state(ep, point.setter)
+            claim["second_order"] = True
         vctx = build_validator_context(
             claim, finding.repro_steps, validate_skill, deps.template, deps.card.reasoning,
             tool_specs=deps.tool_specs,
