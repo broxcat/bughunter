@@ -2,7 +2,7 @@
 name: validate
 description: Independently re-test a draft finding from its claim + repro_steps only. Emit CONFIRMED / REJECTED / INCONCLUSIVE with its own captured evidence.
 triggers: ["draft finding", "validate", "re-test", "verdict", "second opinion"]
-wstg: ["WSTG-ATHZ-04", "WSTG-INPV-12", "WSTG-SESS-05"]
+wstg: ["WSTG-ATHZ-04", "WSTG-INPV-12", "WSTG-INPV-01", "WSTG-SESS-05"]
 budget_tokens: 2400
 version: 1
 ---
@@ -21,15 +21,16 @@ own raw evidence of the bug. You never trust the hunter's conclusion.
 # Méthode pas-à-pas
 1. Read the `repro_steps` + `claim` as an instruction list. Extract the tool call(s) they
    describe (for IDOR: `url_template`, `id_self`, `id_other`, identity labels; for cmdi:
-   `url`, `param`, `method`, identity label; for csrf: `url`, `method`, `fields`, `success`,
-   `restore`, identity label).
+   `url`, `param`, `method`, identity label; for xss: `url`, `param`, `method`, identity
+   label; for csrf: `url`, `method`, `fields`, `success`, `restore`, identity label).
 2. Re-run the test yourself. For IDOR call `idor_probe`; for cmdi call `cmdi_probe`; for
-   csrf call `csrf_probe` — with exactly those args. This produces NEW raw evidence under a
-   new ref — your own, not the hunter's.
+   xss call `xss_probe`; for csrf call `csrf_probe` — with exactly those args. This produces
+   NEW raw evidence under a new ref — your own, not the hunter's.
 3. Read your `facts` (IDOR: `cross_user_access`, statuses, `diff`; cmdi: `executed`,
-   `separator_used`, `diff`; csrf: `confirmed`, `state_changed`, `bypass_used`,
-   `token_detected`, `restore_attempted`, `diff`). Judge only your own captured facts
-   against the claim's expected signal.
+   `separator_used`, `diff`; xss: `reflected_unescaped`, `variant_used`, `reflected_escaped`,
+   `diff`; csrf: `confirmed`, `state_changed`, `bypass_used`, `token_detected`,
+   `restore_attempted`, `diff`). Judge only your own captured facts against the claim's
+   expected signal.
 4. Do not add steps, change ids, or "fix" the repro. If the steps are unrunnable as
    written, that is an INCONCLUSIVE/REJECTED result about the claim's reproducibility.
 
@@ -37,8 +38,11 @@ own raw evidence of the bug. You never trust the hunter's conclusion.
 - **CONFIRMED**: your own re-run independently satisfies the family's positive signal
   (IDOR: self→other HTTP 200 whose body equals the other→other control; cmdi: `facts.executed`
   is true — the server-computed benign marker is in the response and was absent from the
-  payload; csrf: `facts.confirmed` is true — the benign state change succeeded WITHOUT a valid
-  anti-CSRF token and was restored), AND your own evidence refs were written to disk.
+  payload; xss: `facts.reflected_unescaped` is true — the benign inert marker's `<`/`>` came
+  back un-escaped in an HTML response and were absent from the baseline, i.e. reflection, not
+  browser-verified execution; csrf: `facts.confirmed` is true — the benign state change
+  succeeded WITHOUT a valid anti-CSRF token and was restored), AND your own evidence refs were
+  written to disk.
 - **REJECTED**: your re-run contradicts the claim (access denied 401/403, own/empty data,
   bodies differ from control, or a documented false-positive case holds).
 - **INCONCLUSIVE**: you could not capture evidence either way (other object absent/404,

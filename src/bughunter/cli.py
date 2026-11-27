@@ -38,13 +38,16 @@ from bughunter.orchestrator.pipeline import (
     CmdiPoint,
     CsrfPoint,
     RuntimeDeps,
+    XssPoint,
     run_hunt,
     run_hunt_cmdi,
     run_hunt_csrf,
+    run_hunt_xss,
     run_surface,
     run_validate,
     run_validate_cmdi,
     run_validate_csrf,
+    run_validate_xss,
 )
 from bughunter.orchestrator.react import run_react
 from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
@@ -276,6 +279,93 @@ def _seed_cmdi_endpoints(
     return seeded
 
 
+def _xss_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[XssPoint]] | None:
+    """Extract (identity, points) from accounts.json for the reflected-XSS vertical.
+
+    Shape::
+
+        "xss": {"identity": "A",
+                "points": [{"endpoint": "/search", "param": "q", "method": "GET",
+                            "extra_params": {"Submit": "Submit"}}]}
+
+    Returns None when absent/malformed (the caller then skips the xss vertical). A valid
+    config has at least one point with an ``endpoint`` and a ``param``; ``method`` defaults to
+    GET. ``identity`` is optional (reflected XSS is often unauthenticated).
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("xss")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[XssPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        param = entry.get("param")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(param, str) or not param:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        raw_extra = entry.get("extra_params", {})
+        if not isinstance(raw_extra, dict):
+            return None
+        extra = {str(k): str(v) for k, v in raw_extra.items()}
+        points.append(
+            XssPoint(endpoint=endpoint, param=param, method=method, extra_params=extra)
+        )
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_xss_endpoints(
+    memory: Memory, scope: Scope, points: list[XssPoint]
+) -> int:
+    """Seed each xss point's endpoint path as an untested-for-xss endpoint template.
+
+    ``run_hunt_xss`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these injection points, so
+    without seeding the xss vertical would have nothing to hunt. Idempotent: a path already in
+    the ledger is left alone (folds last-wins). Keyed by (path, param) like cmdi.
+    """
+    existing = {
+        (ep.path, str(p.get("name", "")))
+        for ep in memory.endpoints()
+        for p in (ep.params or [{}])
+    }
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if (path, point.param) in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": point.param, "in": "query" if point.method == "GET" else "body"}],
+                auth=True, source="xss_config", tested_for=[],
+            )
+        )
+        existing.add((path, point.param))
+        seeded += 1
+    return seeded
+
+
 def _csrf_config(
     accounts: dict[str, object] | None,
 ) -> tuple[str | None, list[CsrfPoint]] | None:
@@ -402,8 +492,11 @@ def _build_deps(
     # CSRF is a MUTATING family: only wire it when --enable-mutation was explicitly passed
     # (and it never reaches the MCP surface, which calls build_runtime_tools positionally).
     include_csrf = bool(getattr(args, "enable_mutation", False))
+    # cmdi and xss are read-only (active but no state change): always wired in the CLI. csrf is
+    # MUTATING and gated behind --enable-mutation. The MCP runtime calls build_runtime_tools
+    # positionally, so none of these three ever reaches the MCP surface.
     tools, specs = build_runtime_tools(
-        http, sessions, include_cmdi=True, include_csrf=include_csrf
+        http, sessions, include_cmdi=True, include_xss=True, include_csrf=include_csrf
     )
     ctx = RunCtx(
         target=args.target,
@@ -502,6 +595,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     accounts = None if args.goal else _load_accounts(args.target)
     idor = _idor_inputs(accounts) if accounts is not None else None
     cmdi = _cmdi_config(accounts) if accounts is not None else None
+    xss = _xss_config(accounts) if accounts is not None else None
     mutation = bool(getattr(args, "enable_mutation", False))
     csrf = _csrf_config(accounts) if (accounts is not None and mutation) else None
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
@@ -510,7 +604,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
             "default; re-run with --enable-mutation to test it.",
             file=sys.stderr,
         )
-    if idor is not None or cmdi is not None or csrf is not None:
+    if idor is not None or cmdi is not None or xss is not None or csrf is not None:
         findings = []
         try:
             with http, deps.logger:
@@ -530,6 +624,14 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                         f"points={len(points)} identity={identity or '(anonymous)'}"
                     )
                     findings += run_hunt_cmdi(deps, identity=identity, points=points)
+                if xss is not None:
+                    xss_identity, xss_points = xss
+                    _seed_xss_endpoints(deps.memory, scope, xss_points)
+                    print(
+                        f"target={args.target} model={card.id} mode=xss "
+                        f"points={len(xss_points)} identity={xss_identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_xss(deps, identity=xss_identity, points=xss_points)
                 if csrf is not None:
                     csrf_identity, csrf_points = csrf
                     _seed_csrf_endpoints(deps.memory, scope, csrf_points)
@@ -581,7 +683,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    """Independent re-test of draft findings (IDOR and/or cmdi, by accounts.json config)."""
+    """Independent re-test of draft findings (IDOR, cmdi, xss and/or csrf, per accounts.json)."""
     config.load_dotenv()
     card = _require_model(args)
     if card is None:
@@ -592,6 +694,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     accounts = _load_accounts(args.target)
     idor = _idor_inputs(accounts)
     cmdi = _cmdi_config(accounts)
+    xss = _xss_config(accounts)
     mutation = bool(getattr(args, "enable_mutation", False))
     csrf = _csrf_config(accounts) if mutation else None
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
@@ -600,15 +703,17 @@ def cmd_validate(args: argparse.Namespace) -> int:
             "default; re-run validate with --enable-mutation to re-test it.",
             file=sys.stderr,
         )
-    if idor is None and cmdi is None and csrf is None:
+    if idor is None and cmdi is None and xss is None and csrf is None:
         print(
             "validate needs a test-account config. Create "
-            f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi and/or "
-            "csrf vertical:\n"
+            f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi, xss "
+            "and/or csrf vertical:\n"
             '  IDOR: {"attacker":"A","victim":"B","identities":{"A":{"Authorization":'
             '"Bearer .."},"B":{...}},"id_map":{"/rest/basket/{id}":[6,7]}}\n'
             '  cmdi: {"identities":{"A":{"Cookie":"session=.."}},"cmdi":{"identity":"A",'
             '"points":[{"endpoint":"/api/ping","param":"host","method":"GET"}]}}\n'
+            '  xss:  {"xss":{"identity":"A","points":[{"endpoint":"/search","param":"q",'
+            '"method":"GET"}]}}\n'
             '  csrf (needs --enable-mutation): {"identities":{"A":{"Cookie":"session=.."}},'
             '"csrf":{"identity":"A","points":[{"endpoint":"/account/password","method":'
             '"GET","fields":{"password_new":"bhx1","password_conf":"bhx1","Change":"Change"},'
@@ -630,6 +735,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
             if cmdi is not None:
                 identity, points = cmdi
                 validated += run_validate_cmdi(deps, identity=identity, points=points)
+            if xss is not None:
+                xss_identity, xss_points = xss
+                validated += run_validate_xss(
+                    deps, identity=xss_identity, points=xss_points
+                )
             if csrf is not None:
                 csrf_identity, csrf_points = csrf
                 validated += run_validate_csrf(

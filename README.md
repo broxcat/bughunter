@@ -122,8 +122,8 @@ uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow a
 
 Exposed tools: `status`, `recon`, `surface`, `hunt`, `validate`, `http_probe`,
 `idor_probe`, and (only with `--enable-mutation`) `auth_login`. The CLI-only offensive
-verticals (`cmdi_probe`, and the mutating `csrf_probe`) are **never** exposed over MCP —
-IDOR stays the only MCP vulnerability family. **Every `tools/call`
+verticals (`cmdi_probe`, `xss_probe`, and the mutating `csrf_probe`) are **never** exposed over
+MCP — IDOR stays the only MCP vulnerability family. **Every `tools/call`
 passes the scope gate in code before any network egress** — an out-of-scope host/path is
 refused before a single request is sent, the server refuses to start without a loaded
 scope, mutating tools are off by default, and credentials never leave the server (probes
@@ -172,6 +172,12 @@ evidence. Put the config in `state/<target>/accounts.json` (gitignored — never
                  "extra_params": { "Submit": "Submit" } }]
   },
 
+  "xss": {
+    "identity": "A",
+    "points": [{ "endpoint": "/search", "param": "q", "method": "GET",
+                 "extra_params": { "Submit": "Submit" } }]
+  },
+
   "csrf": {
     "identity": "A",
     "points": [{
@@ -187,6 +193,15 @@ evidence. Put the config in `state/<target>/accounts.json` (gitignored — never
 
 - **IDOR** (CWE-639) — cross-user object access; needs `attacker`/`victim`/`id_map`.
 - **cmdi** (CWE-78) — OS command injection; benign computed-arithmetic confirmation.
+- **XSS** (CWE-79, WSTG-INPV-01) — **reflected** cross-site scripting; read-only. It injects a
+  *benign, inert* nonce-named marker through several context variants (raw tag, attribute
+  breakout, case, non-`script` event handler) and confirms only when the marker's `<`/`>` come
+  back **un-escaped** in an HTML response, absent from the baseline. Honest by design: this is
+  *reflection*, not browser-verified execution (bughunter has no DOM) — the finding says so, so
+  replay in a browser to confirm. No armed payload: never steals data, redirects or exfiltrates.
+  Regimes it distinguishes (DVWA reflected): low (no filter) → CONFIRMED; medium (`<script>`
+  stripped) → CONFIRMED via a non-`script` variant; high (aggressive `script` stripping) →
+  CONFIRMED via an event-handler tag; escaped everywhere → **no finding** (true negative).
 - **CSRF** (CWE-352, WSTG-SESS-05) — **MUTATING**: it replays a *benign, reversible* state
   change with the anti-CSRF token stripped, verifies it via `success`, then **restores** the
   prior value (`restore`). It is OFF by default and OUT of the MCP surface; run it explicitly

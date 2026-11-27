@@ -48,6 +48,20 @@ class CmdiPoint:
 
 
 @dataclass(frozen=True)
+class XssPoint:
+    """One configured reflected-XSS point: a parameter on an endpoint + method.
+
+    ``extra_params`` are co-required fields (e.g. ``{"Submit": "Submit"}``) sent alongside
+    the injected marker so the reflecting handler actually runs. Read-only (no state change).
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/search"
+    param: str
+    method: str = "GET"
+    extra_params: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class CsrfPoint:
     """One configured CSRF point: a state-changing endpoint + how to prove/reverse it.
 
@@ -417,6 +431,136 @@ def run_validate_cmdi(
         )
         facts = _last_facts(steps, "cmdi_probe")
         confirmed = bool(facts and facts.get("executed") and facts.get("captured"))
+        verdict = ValidatorVerdict(
+            verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+            model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+        )
+        out.append(
+            deps.memory.add_finding(
+                replace(
+                    finding, ts="", validator=verdict,
+                    status="validated" if confirmed else "retracted",
+                )
+            )
+        )
+    return out
+
+
+# --- reflected cross-site scripting (xss) vertical ---------------------------
+# Mirrors the cmdi vertical: the MODEL drives xss_probe; the CODE (here) decides the finding
+# from the captured facts. Read-only, benign confirmation only (an inert nonce-tag reflected
+# un-escaped). A positive is REFLECTION, not browser-verified execution — the finding says so.
+
+
+def run_hunt_xss(
+    deps: RuntimeDeps, *, identity: str | None, points: list[XssPoint]
+) -> list[Finding]:
+    """Hunt reflected XSS on each untested configured injection point.
+
+    Persists a hypothesis per point and a draft finding ONLY when the probe captured proof
+    that the benign marker's ``<`` ``>`` were reflected UN-escaped in an HTML context
+    (``facts.reflected_unescaped``). An input that is escaped/encoded everywhere yields a
+    rejected hypothesis and NO finding (true negative). WSTG-INPV-01 / CWE-79.
+    """
+    by_key = {(p.endpoint, p.param): p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "xss"):
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        steps = _subtask(
+            deps, "hunter", "xss",
+            f"Test {ep.path} parameter '{point.param}' for reflected XSS (WSTG-INPV-01) "
+            f"with xss_probe (benign inert-marker confirmation). Make one test, then finish.",
+            {
+                "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+                "url": ep.url, "param": point.param, "method": point.method,
+                "identity": identity, "extra_params": dict(point.extra_params),
+                "family": "xss",
+            },
+        )
+        facts = _last_facts(steps, "xss_probe")
+        if facts is None:
+            # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+            # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+            continue
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
+        )
+        reflected = bool(facts.get("reflected_unescaped"))
+        hyp = deps.memory.add_hypothesis(
+            Hypothesis(
+                id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="xss",
+                wstg=["WSTG-INPV-01"], state="confirmed" if reflected else "rejected",
+                rationale=str(facts.get("diff", "")),
+                reject_reason=None if reflected else "no un-escaped reflection in HTML",
+                skill="xss", agent="hunter", model_id=deps.card.id,
+            )
+        )
+        if not (reflected and facts.get("captured")):
+            continue
+        variant = facts.get("variant_used")
+        finding = Finding(
+            id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+            title=f"Reflected XSS on {ep.path} [{point.param}]",
+            severity="MEDIUM", cwe=["CWE-79"], wstg=["WSTG-INPV-01"],
+            repro_steps=[
+                f"Send a {point.method} request to {ep.url} with parameter "
+                f"'{point.param}' set to a benign, inert nonce-tag marker (variant "
+                f"'{variant}', e.g. an unknown tag or a non-script event-handler tag).",
+                "Observe that the marker's '<' and '>' are reflected into the HTML response "
+                "UN-escaped (not as &lt;/&gt;) and were absent from the baseline — the input "
+                "broke out of its context.",
+                "Note: confirmation is un-escaped reflection in an HTML context; browser "
+                "EXECUTION was not verified (bughunter has no DOM). Replay in a browser to "
+                "confirm script execution.",
+            ],
+            evidence=Evidence(
+                request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+                diff=str(facts.get("diff", "")), captured=True,
+            ),
+            validator=None, status="draft",
+        )
+        findings.append(deps.memory.add_finding(finding))
+    return findings
+
+
+def run_validate_xss(
+    deps: RuntimeDeps, *, identity: str | None, points: list[XssPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft xss finding (fresh xss_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_key = {(p.endpoint, p.param): p for p in points}
+    validate_skill = load_skill_md(deps.skills_root, "validate")
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "xss" or ep is None:
+            continue
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        claim = {
+            "family": "xss", "wstg": ["WSTG-INPV-01"], "url": ep.url,
+            "param": point.param, "method": point.method, "identity": identity,
+            "extra_params": dict(point.extra_params),
+            "expected_signal": "a benign inert marker's '<' '>' are reflected UN-escaped in "
+            "an HTML response and were absent from the baseline (reflection, not "
+            "browser-verified execution)",
+        }
+        vctx = build_validator_context(
+            claim, finding.repro_steps, validate_skill, deps.template, deps.card.reasoning,
+            tool_specs=deps.tool_specs,
+        )
+        steps = _subtask(
+            deps, "validator", "validate",
+            "Re-test this claim independently and emit a verdict.", {},
+            base_messages=vctx,
+        )
+        facts = _last_facts(steps, "xss_probe")
+        confirmed = bool(facts and facts.get("reflected_unescaped") and facts.get("captured"))
         verdict = ValidatorVerdict(
             verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
             model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),

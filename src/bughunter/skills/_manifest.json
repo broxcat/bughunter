@@ -32,6 +32,14 @@
     "path": "vuln/cmdi/SKILL.md"
   },
   {
+    "name": "xss",
+    "description": "Test one parameter for reflected XSS (CWE-79). Confirm only with a captured, benign, inert marker whose '<' '>' are reflected UN-escaped in a rendered-HTML context (reflection, not browser-verified execution).",
+    "triggers": ["xss", "cross-site scripting", "reflected", "reflection", "html injection", "WSTG-INPV-01", "CWE-79", "search param", "echo", "script", "onerror", "unescaped"],
+    "wstg": ["WSTG-INPV-01"],
+    "budget_tokens": 2900,
+    "path": "vuln/xss/SKILL.md"
+  },
+  {
     "name": "csrf",
     "description": "Test a state-changing action for Cross-Site Request Forgery (CWE-352). Confirm only with a captured, benign, reversible change replayed WITHOUT a valid anti-CSRF token, then restored. MUTATING.",
     "triggers": ["csrf", "cross-site request forgery", "state change", "no token", "anti-csrf", "SameSite", "referer check", "WSTG-SESS-05", "CWE-352", "change password", "update profile"],
@@ -41,9 +49,9 @@
   },
   {
     "name": "validate",
-    "description": "Independently re-test a draft finding (IDOR, cmdi or csrf) from its claim + repro_steps only. Emit CONFIRMED / REJECTED / INCONCLUSIVE with its own captured evidence.",
+    "description": "Independently re-test a draft finding (IDOR, cmdi, xss or csrf) from its claim + repro_steps only. Emit CONFIRMED / REJECTED / INCONCLUSIVE with its own captured evidence.",
     "triggers": ["draft finding", "validate", "re-test", "verdict", "second opinion"],
-    "wstg": ["WSTG-ATHZ-04", "WSTG-INPV-12", "WSTG-SESS-05"],
+    "wstg": ["WSTG-ATHZ-04", "WSTG-INPV-12", "WSTG-INPV-01", "WSTG-SESS-05"],
     "budget_tokens": 2400,
     "path": "validate/SKILL.md"
   }

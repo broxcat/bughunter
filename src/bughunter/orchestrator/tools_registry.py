@@ -11,6 +11,7 @@ from bughunter.tools.recon.http_probe import HttpProbe
 from bughunter.tools.vuln.cmdi_probe import CmdiProbe
 from bughunter.tools.vuln.csrf_probe import CsrfProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
+from bughunter.tools.vuln.xss_probe import XssProbe
 
 _HTTP_PROBE = ToolSpec(
     name="http_probe",
@@ -63,6 +64,27 @@ _CMDI_PROBE = ToolSpec(
         ),
     },
 )
+_XSS_PROBE = ToolSpec(
+    name="xss_probe",
+    description=(
+        "Reflected XSS test (WSTG-INPV-01, CWE-79) on one parameter. Injects a BENIGN, inert "
+        "nonce-named marker through several context variants (raw tag, attribute breakout, "
+        "mixed case, non-script event-handler tags) and returns facts.reflected_unescaped: "
+        "true only when the marker's '<' '>' come back UN-ESCAPED in an HTML response and were "
+        "absent from the baseline (reflection, NOT browser-verified execution). Reports "
+        "facts.variant_used; writes raw evidence; identities are LABELS. No armed payload."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL carrying the reflecting parameter",
+        "param": "name of the parameter to inject the marker into",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+        "extra_params": (
+            "optional object of co-required fields sent alongside the injected param on "
+            'every request (e.g. {"Submit":"Submit"} for a form that needs them)'
+        ),
+    },
+)
 _CSRF_PROBE = ToolSpec(
     name="csrf_probe",
     description=(
@@ -102,14 +124,16 @@ def build_runtime_tools(
     *,
     include_cmdi: bool = False,
     include_csrf: bool = False,
+    include_xss: bool = False,
 ) -> tuple[dict[str, Tool], list[ToolSpec]]:
     """Full P1 tool set (recon + idor + http_probe) and its catalog.
 
-    ``include_cmdi`` adds the command-injection probe; ``include_csrf`` adds the MUTATING
-    CSRF probe. Both are OFF by default so the MCP runtime (the Claude/ChatGPT brain) keeps
-    IDOR as its only vulnerability family — the CLI verticals opt in explicitly, and the MCP
-    runtime calls this positionally so neither ever reaches the MCP surface. ``csrf`` is
-    mutating and is only enabled by the CLI behind ``--enable-mutation``.
+    ``include_cmdi`` adds the command-injection probe; ``include_xss`` adds the reflected-XSS
+    probe (both read-only but active); ``include_csrf`` adds the MUTATING CSRF probe. All are
+    OFF by default so the MCP runtime (the Claude/ChatGPT brain) keeps IDOR as its only
+    vulnerability family — the CLI verticals opt in explicitly, and the MCP runtime calls this
+    positionally so none ever reaches the MCP surface. ``csrf`` is mutating and is only
+    enabled by the CLI behind ``--enable-mutation``.
     """
     tools: dict[str, Tool] = {
         "http_probe": HttpProbe(http),
@@ -120,6 +144,9 @@ def build_runtime_tools(
     if include_cmdi:
         tools["cmdi_probe"] = CmdiProbe(http, sessions)
         specs.append(_CMDI_PROBE)
+    if include_xss:
+        tools["xss_probe"] = XssProbe(http, sessions)
+        specs.append(_XSS_PROBE)
     if include_csrf:
         tools["csrf_probe"] = CsrfProbe(http, sessions)
         specs.append(_CSRF_PROBE)
