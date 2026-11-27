@@ -38,6 +38,16 @@ Thin router injected into every context. Methodology lives in the skills, not he
   HTML response and were absent from the baseline — reflection, NOT browser-verified
   execution) + `variant_used`; writes raw evidence to disk. Read-only (no state change); only
   offered when the xss skill is active; never sends an armed payload.
+- `sqli_probe{url,param,method,identity,extra_params,enable_timing}` — SQL-injection
+  INJECTABILITY test (CWE-89, WSTG-INPV-05). Sends a BENIGN boolean differential
+  (`AND 1=1` vs `AND 1=2`) and a syntax-breaking quote across context variants (string/numeric/
+  comment styles); `extra_params` are co-required fields sent on every request. Returns
+  `facts.confirmed` (true only when a TRUE payload matches the baseline while a FALSE payload
+  diverges REPRODUCIBLY, OR a known SQL error signature appears that was ABSENT from the
+  baseline) + `facts.signal_type` (boolean/error/timing) + `facts.variant_used`. The bounded
+  `SLEEP` time-based signal runs only when `enable_timing` is set. NEVER extracts data (no
+  UNION, no information_schema, no auth bypass, no stacked/destructive queries). Read-only; off
+  the MCP surface; only offered when the sqli skill is active; never sends an armed payload.
 - `csrf_probe{url,method,fields,success,restore,identity}` — MUTATING Cross-Site Request
   Forgery test (CWE-352, WSTG-SESS-05). Fetches the form, DETECTS and STRIPS the anti-CSRF
   token, replays the BENIGN state change without it (and with a forged Referer to defeat a
@@ -53,8 +63,8 @@ evidence):
 ```
 title        : string
 severity     : CRITICAL|HIGH|MEDIUM|LOW|INFO
-cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (cmdi), ["CWE-79"] (reflected XSS), ["CWE-352"] (CSRF)
-wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (cmdi), ["WSTG-INPV-01"] (XSS), ["WSTG-SESS-05"] (CSRF)
+cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (cmdi), ["CWE-79"] (reflected XSS), ["CWE-89"] (SQLi), ["CWE-352"] (CSRF)
+wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (cmdi), ["WSTG-INPV-01"] (XSS), ["WSTG-INPV-05"] (SQLi), ["WSTG-SESS-05"] (CSRF)
 repro_steps[]: ordered, tool-level, re-runnable by someone who sees ONLY these steps
 evidence     : {request_ref, response_ref, diff, captured:true}
 status       : draft|validated|retracted

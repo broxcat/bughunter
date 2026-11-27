@@ -38,15 +38,18 @@ from bughunter.orchestrator.pipeline import (
     CmdiPoint,
     CsrfPoint,
     RuntimeDeps,
+    SqliPoint,
     XssPoint,
     run_hunt,
     run_hunt_cmdi,
     run_hunt_csrf,
+    run_hunt_sqli,
     run_hunt_xss,
     run_surface,
     run_validate,
     run_validate_cmdi,
     run_validate_csrf,
+    run_validate_sqli,
     run_validate_xss,
 )
 from bughunter.orchestrator.react import run_react
@@ -366,6 +369,94 @@ def _seed_xss_endpoints(
     return seeded
 
 
+def _sqli_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[SqliPoint]] | None:
+    """Extract (identity, points) from accounts.json for the SQL-injection vertical.
+
+    Shape::
+
+        "sqli": {"identity": "A",
+                 "points": [{"endpoint": "/vulnerabilities/sqli/", "param": "id",
+                             "method": "GET", "extra_params": {"Submit": "Submit"}}]}
+
+    Returns None when absent/malformed (the caller then skips the sqli vertical). A valid
+    config has at least one point with an ``endpoint`` and a ``param``; ``method`` defaults to
+    GET. ``identity`` is optional (the sink may be unauthenticated). The time-based signal is a
+    run-level choice (``--enable-timing``), not a per-point field.
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("sqli")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[SqliPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        param = entry.get("param")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(param, str) or not param:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        raw_extra = entry.get("extra_params", {})
+        if not isinstance(raw_extra, dict):
+            return None
+        extra = {str(k): str(v) for k, v in raw_extra.items()}
+        points.append(
+            SqliPoint(endpoint=endpoint, param=param, method=method, extra_params=extra)
+        )
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_sqli_endpoints(
+    memory: Memory, scope: Scope, points: list[SqliPoint]
+) -> int:
+    """Seed each sqli point's endpoint path as an untested-for-sqli endpoint template.
+
+    ``run_hunt_sqli`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these injection points, so
+    without seeding the sqli vertical would have nothing to hunt. Idempotent; keyed by
+    (path, param) like cmdi/xss so two params on one path are each tested.
+    """
+    existing = {
+        (ep.path, str(p.get("name", "")))
+        for ep in memory.endpoints()
+        for p in (ep.params or [{}])
+    }
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if (path, point.param) in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": point.param, "in": "query" if point.method == "GET" else "body"}],
+                auth=True, source="sqli_config", tested_for=[],
+            )
+        )
+        existing.add((path, point.param))
+        seeded += 1
+    return seeded
+
+
 def _csrf_config(
     accounts: dict[str, object] | None,
 ) -> tuple[str | None, list[CsrfPoint]] | None:
@@ -492,11 +583,12 @@ def _build_deps(
     # CSRF is a MUTATING family: only wire it when --enable-mutation was explicitly passed
     # (and it never reaches the MCP surface, which calls build_runtime_tools positionally).
     include_csrf = bool(getattr(args, "enable_mutation", False))
-    # cmdi and xss are read-only (active but no state change): always wired in the CLI. csrf is
-    # MUTATING and gated behind --enable-mutation. The MCP runtime calls build_runtime_tools
-    # positionally, so none of these three ever reaches the MCP surface.
+    # cmdi, xss and sqli are read-only (active but no state change): always wired in the CLI.
+    # csrf is MUTATING and gated behind --enable-mutation. The MCP runtime calls
+    # build_runtime_tools positionally, so none of these ever reaches the MCP surface.
     tools, specs = build_runtime_tools(
-        http, sessions, include_cmdi=True, include_xss=True, include_csrf=include_csrf
+        http, sessions, include_cmdi=True, include_xss=True, include_sqli=True,
+        include_csrf=include_csrf,
     )
     ctx = RunCtx(
         target=args.target,
@@ -596,6 +688,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     idor = _idor_inputs(accounts) if accounts is not None else None
     cmdi = _cmdi_config(accounts) if accounts is not None else None
     xss = _xss_config(accounts) if accounts is not None else None
+    sqli = _sqli_config(accounts) if accounts is not None else None
+    enable_timing = bool(getattr(args, "enable_timing", False))
     mutation = bool(getattr(args, "enable_mutation", False))
     csrf = _csrf_config(accounts) if (accounts is not None and mutation) else None
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
@@ -604,7 +698,10 @@ def cmd_hunt(args: argparse.Namespace) -> int:
             "default; re-run with --enable-mutation to test it.",
             file=sys.stderr,
         )
-    if idor is not None or cmdi is not None or xss is not None or csrf is not None:
+    if (
+        idor is not None or cmdi is not None or xss is not None
+        or sqli is not None or csrf is not None
+    ):
         findings = []
         try:
             with http, deps.logger:
@@ -632,6 +729,18 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                         f"points={len(xss_points)} identity={xss_identity or '(anonymous)'}"
                     )
                     findings += run_hunt_xss(deps, identity=xss_identity, points=xss_points)
+                if sqli is not None:
+                    sqli_identity, sqli_points = sqli
+                    _seed_sqli_endpoints(deps.memory, scope, sqli_points)
+                    print(
+                        f"target={args.target} model={card.id} mode=sqli "
+                        f"points={len(sqli_points)} identity={sqli_identity or '(anonymous)'} "
+                        f"timing={'on' if enable_timing else 'off'}"
+                    )
+                    findings += run_hunt_sqli(
+                        deps, identity=sqli_identity, points=sqli_points,
+                        enable_timing=enable_timing,
+                    )
                 if csrf is not None:
                     csrf_identity, csrf_points = csrf
                     _seed_csrf_endpoints(deps.memory, scope, csrf_points)
@@ -695,6 +804,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
     idor = _idor_inputs(accounts)
     cmdi = _cmdi_config(accounts)
     xss = _xss_config(accounts)
+    sqli = _sqli_config(accounts)
+    enable_timing = bool(getattr(args, "enable_timing", False))
     mutation = bool(getattr(args, "enable_mutation", False))
     csrf = _csrf_config(accounts) if mutation else None
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
@@ -703,17 +814,20 @@ def cmd_validate(args: argparse.Namespace) -> int:
             "default; re-run validate with --enable-mutation to re-test it.",
             file=sys.stderr,
         )
-    if idor is None and cmdi is None and xss is None and csrf is None:
+    if idor is None and cmdi is None and xss is None and sqli is None and csrf is None:
         print(
             "validate needs a test-account config. Create "
-            f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi, xss "
-            "and/or csrf vertical:\n"
+            f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi, xss, "
+            "sqli and/or csrf vertical:\n"
             '  IDOR: {"attacker":"A","victim":"B","identities":{"A":{"Authorization":'
             '"Bearer .."},"B":{...}},"id_map":{"/rest/basket/{id}":[6,7]}}\n'
             '  cmdi: {"identities":{"A":{"Cookie":"session=.."}},"cmdi":{"identity":"A",'
             '"points":[{"endpoint":"/api/ping","param":"host","method":"GET"}]}}\n'
             '  xss:  {"xss":{"identity":"A","points":[{"endpoint":"/search","param":"q",'
             '"method":"GET"}]}}\n'
+            '  sqli: {"sqli":{"identity":"A","points":[{"endpoint":"/vulnerabilities/sqli/",'
+            '"param":"id","method":"GET","extra_params":{"Submit":"Submit"}}]}}'
+            " (time-based signal needs --enable-timing)\n"
             '  csrf (needs --enable-mutation): {"identities":{"A":{"Cookie":"session=.."}},'
             '"csrf":{"identity":"A","points":[{"endpoint":"/account/password","method":'
             '"GET","fields":{"password_new":"bhx1","password_conf":"bhx1","Change":"Change"},'
@@ -739,6 +853,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
                 xss_identity, xss_points = xss
                 validated += run_validate_xss(
                     deps, identity=xss_identity, points=xss_points
+                )
+            if sqli is not None:
+                sqli_identity, sqli_points = sqli
+                validated += run_validate_sqli(
+                    deps, identity=sqli_identity, points=sqli_points,
+                    enable_timing=enable_timing,
                 )
             if csrf is not None:
                 csrf_identity, csrf_points = csrf
@@ -899,6 +1019,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="enable MUTATING verticals (CSRF: benign, reversible state change); off by default",
     )
+    p_hunt.add_argument(
+        "--enable-timing", action="store_true", dest="enable_timing",
+        help="enable the SQLi time-based (bounded SLEEP) signal; off by default (loads server)",
+    )
     p_hunt.set_defaults(func=cmd_hunt)
 
     p_validate = sub.add_parser("validate", aliases=["v"], help="independent re-test of findings")
@@ -906,6 +1030,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_validate.add_argument(
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="enable MUTATING verticals (CSRF re-test); off by default",
+    )
+    p_validate.add_argument(
+        "--enable-timing", action="store_true", dest="enable_timing",
+        help="enable the SQLi time-based (bounded SLEEP) signal on re-test; off by default",
     )
     p_validate.set_defaults(func=cmd_validate)
 

@@ -22,15 +22,16 @@ own raw evidence of the bug. You never trust the hunter's conclusion.
 1. Read the `repro_steps` + `claim` as an instruction list. Extract the tool call(s) they
    describe (for IDOR: `url_template`, `id_self`, `id_other`, identity labels; for cmdi:
    `url`, `param`, `method`, identity label; for xss: `url`, `param`, `method`, identity
-   label; for csrf: `url`, `method`, `fields`, `success`, `restore`, identity label).
+   label; for sqli: `url`, `param`, `method`, identity label; for csrf: `url`, `method`,
+   `fields`, `success`, `restore`, identity label).
 2. Re-run the test yourself. For IDOR call `idor_probe`; for cmdi call `cmdi_probe`; for
-   xss call `xss_probe`; for csrf call `csrf_probe` — with exactly those args. This produces
-   NEW raw evidence under a new ref — your own, not the hunter's.
+   xss call `xss_probe`; for sqli call `sqli_probe`; for csrf call `csrf_probe` — with exactly
+   those args. This produces NEW raw evidence under a new ref — your own, not the hunter's.
 3. Read your `facts` (IDOR: `cross_user_access`, statuses, `diff`; cmdi: `executed`,
    `separator_used`, `diff`; xss: `reflected_unescaped`, `variant_used`, `reflected_escaped`,
-   `diff`; csrf: `confirmed`, `state_changed`, `bypass_used`, `token_detected`,
-   `restore_attempted`, `diff`). Judge only your own captured facts against the claim's
-   expected signal.
+   `diff`; sqli: `confirmed`, `signal_type`, `variant_used`, `engine`, `diff`; csrf:
+   `confirmed`, `state_changed`, `bypass_used`, `token_detected`, `restore_attempted`, `diff`).
+   Judge only your own captured facts against the claim's expected signal.
 4. Do not add steps, change ids, or "fix" the repro. If the steps are unrunnable as
    written, that is an INCONCLUSIVE/REJECTED result about the claim's reproducibility.
 

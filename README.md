@@ -122,8 +122,8 @@ uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow a
 
 Exposed tools: `status`, `recon`, `surface`, `hunt`, `validate`, `http_probe`,
 `idor_probe`, and (only with `--enable-mutation`) `auth_login`. The CLI-only offensive
-verticals (`cmdi_probe`, `xss_probe`, and the mutating `csrf_probe`) are **never** exposed over
-MCP — IDOR stays the only MCP vulnerability family. **Every `tools/call`
+verticals (`cmdi_probe`, `xss_probe`, `sqli_probe`, and the mutating `csrf_probe`) are **never**
+exposed over MCP — IDOR stays the only MCP vulnerability family. **Every `tools/call`
 passes the scope gate in code before any network egress** — an out-of-scope host/path is
 refused before a single request is sent, the server refuses to start without a loaded
 scope, mutating tools are off by default, and credentials never leave the server (probes
@@ -178,6 +178,12 @@ evidence. Put the config in `state/<target>/accounts.json` (gitignored — never
                  "extra_params": { "Submit": "Submit" } }]
   },
 
+  "sqli": {
+    "identity": "A",
+    "points": [{ "endpoint": "/vulnerabilities/sqli/", "param": "id", "method": "GET",
+                 "extra_params": { "Submit": "Submit" } }]
+  },
+
   "csrf": {
     "identity": "A",
     "points": [{
@@ -202,6 +208,19 @@ evidence. Put the config in `state/<target>/accounts.json` (gitignored — never
   Regimes it distinguishes (DVWA reflected): low (no filter) → CONFIRMED; medium (`<script>`
   stripped) → CONFIRMED via a non-`script` variant; high (aggressive `script` stripping) →
   CONFIRMED via an event-handler tag; escaped everywhere → **no finding** (true negative).
+- **SQLi** (CWE-89, WSTG-INPV-05) — SQL injection; read-only and **benign by construction: it
+  proves *injectability*, never extracts data**. It sends a boolean differential (`AND 1=1` vs
+  `AND 1=2`) and a syntax-breaking quote across context variants (string / numeric / `-- -` /
+  `#` comment) and confirms only when a TRUE payload matches the baseline while a FALSE payload
+  diverges **reproducibly**, OR a known per-DBMS SQL error signature appears that was **absent
+  from the baseline**. No UNION reads, no `information_schema`/table dumps, no auth bypass, no
+  stacked or destructive queries. The time-based (bounded `SLEEP`) signal is OFF by default —
+  enable it with `--enable-timing` (it loads the server). Regimes it distinguishes (DVWA
+  `/vulnerabilities/sqli/` and `/vulnerabilities/sqli_blind/`), each covered by a test: low
+  (string, error + boolean) → CONFIRMED; medium (numeric context, quotes escaped) → CONFIRMED
+  via the numeric variant; high (string + `LIMIT 1`) → CONFIRMED; blind (boolean only, no error)
+  → CONFIRMED; a trailing-clause filter → CONFIRMED only via the comment variant; a PDO/prepared
+  -statement sink → **no finding** (true negative).
 - **CSRF** (CWE-352, WSTG-SESS-05) — **MUTATING**: it replays a *benign, reversible* state
   change with the anti-CSRF token stripped, verifies it via `success`, then **restores** the
   prior value (`restore`). It is OFF by default and OUT of the MCP surface; run it explicitly
@@ -235,12 +254,15 @@ contract. The codebase is built by the Agent Team in `.claude/agents/`.
 
 ## Acknowledgements / Crédits
 
-The vulnerability-class skills (`skills/vuln/**/SKILL.md`) adapt the detection
-*methodology* — what each class is, where it appears, separators/contexts, and
-filter-bypass techniques — from two open-source Claude security skill collections. The
-methodology was reformulated into bughunter's binary, evidence-first criteria and its
-benign-confirmation-only constraint; no payloads were copied, and no armed payloads are
-shipped.
+The vulnerability-class skills (`skills/vuln/**/SKILL.md`) — IDOR, command injection,
+reflected XSS, **SQL injection**, and CSRF — adapt the detection *methodology* (what each
+class is, where it appears, separators/contexts, and filter-bypass techniques) from two
+open-source Claude security skill collections. Only the **detection** layer was taken; their
+extraction/exploitation layers were deliberately dropped. The methodology was reformulated
+into bughunter's binary, evidence-first criteria and its benign-confirmation-only constraint;
+no payloads were copied, and no armed payloads are shipped.
 
-- **Claude-Red** — https://github.com/SnailSploit/claude-red
-- **Claude-BugHunter** — https://github.com/elementalsouls/Claude-BugHunter
+- **Claude-Red** — https://github.com/SnailSploit/claude-red — SQLi from
+  `Skills/web/offensive-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `Skills/web/offensive-*`).
+- **Claude-BugHunter** — https://github.com/elementalsouls/Claude-BugHunter — SQLi from
+  `skills/hunt-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `skills/hunt-*`).

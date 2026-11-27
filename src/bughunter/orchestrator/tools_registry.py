@@ -11,6 +11,7 @@ from bughunter.tools.recon.http_probe import HttpProbe
 from bughunter.tools.vuln.cmdi_probe import CmdiProbe
 from bughunter.tools.vuln.csrf_probe import CsrfProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
+from bughunter.tools.vuln.sqli_probe import SqliProbe
 from bughunter.tools.vuln.xss_probe import XssProbe
 
 _HTTP_PROBE = ToolSpec(
@@ -85,6 +86,34 @@ _XSS_PROBE = ToolSpec(
         ),
     },
 )
+_SQLI_PROBE = ToolSpec(
+    name="sqli_probe",
+    description=(
+        "SQL-injection INJECTABILITY test (WSTG-INPV-05, CWE-89) on one parameter. Sends a "
+        "BENIGN boolean differential (AND 1=1 vs AND 1=2) and a syntax-breaking quote across "
+        "context variants (string / numeric / comment styles), and returns facts.confirmed: "
+        "true only when a TRUE payload matches the baseline while a FALSE payload diverges "
+        "REPRODUCIBLY, or a known SQL error signature appears that was absent from the "
+        "baseline. Reports facts.signal_type (boolean/error/timing) and facts.variant_used. "
+        "A bounded SLEEP time-based signal runs ONLY when enable_timing is set. NEVER extracts "
+        "data (no UNION, no information_schema, no auth bypass, no stacked/destructive queries). "
+        "Writes raw evidence; identities are LABELS. No armed payload."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL carrying the injectable parameter",
+        "param": "name of the parameter to inject",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+        "extra_params": (
+            "optional object of co-required fields sent alongside the injected param on "
+            'every request (e.g. {"Submit":"Submit"} for a form that needs them)'
+        ),
+        "enable_timing": (
+            "optional bool; when true, also try ONE bounded time-based (SLEEP) signal "
+            "(off by default — it loads the server)"
+        ),
+    },
+)
 _CSRF_PROBE = ToolSpec(
     name="csrf_probe",
     description=(
@@ -125,15 +154,16 @@ def build_runtime_tools(
     include_cmdi: bool = False,
     include_csrf: bool = False,
     include_xss: bool = False,
+    include_sqli: bool = False,
 ) -> tuple[dict[str, Tool], list[ToolSpec]]:
     """Full P1 tool set (recon + idor + http_probe) and its catalog.
 
     ``include_cmdi`` adds the command-injection probe; ``include_xss`` adds the reflected-XSS
-    probe (both read-only but active); ``include_csrf`` adds the MUTATING CSRF probe. All are
-    OFF by default so the MCP runtime (the Claude/ChatGPT brain) keeps IDOR as its only
-    vulnerability family — the CLI verticals opt in explicitly, and the MCP runtime calls this
-    positionally so none ever reaches the MCP surface. ``csrf`` is mutating and is only
-    enabled by the CLI behind ``--enable-mutation``.
+    probe; ``include_sqli`` adds the SQL-injection probe (all three read-only but active);
+    ``include_csrf`` adds the MUTATING CSRF probe. All are OFF by default so the MCP runtime
+    (the Claude/ChatGPT brain) keeps IDOR as its only vulnerability family — the CLI verticals
+    opt in explicitly, and the MCP runtime calls this positionally so none ever reaches the MCP
+    surface. ``csrf`` is mutating and is only enabled by the CLI behind ``--enable-mutation``.
     """
     tools: dict[str, Tool] = {
         "http_probe": HttpProbe(http),
@@ -147,6 +177,9 @@ def build_runtime_tools(
     if include_xss:
         tools["xss_probe"] = XssProbe(http, sessions)
         specs.append(_XSS_PROBE)
+    if include_sqli:
+        tools["sqli_probe"] = SqliProbe(http, sessions)
+        specs.append(_SQLI_PROBE)
     if include_csrf:
         tools["csrf_probe"] = CsrfProbe(http, sessions)
         specs.append(_CSRF_PROBE)

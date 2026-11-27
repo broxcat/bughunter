@@ -77,6 +77,21 @@ class CsrfPoint:
     restore: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class SqliPoint:
+    """One configured SQL-injection point: a parameter on an endpoint + method.
+
+    ``extra_params`` are co-required fields (e.g. ``{"Submit": "Submit"}``) sent alongside the
+    injected value so the querying handler actually runs. Read-only, benign (no data read). The
+    time-based signal is only attempted when ``enable_timing`` is set at run time (CLI flag).
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/vulnerabilities/sqli/"
+    param: str
+    method: str = "GET"
+    extra_params: dict[str, str] = field(default_factory=dict)
+
+
 @dataclass
 class RuntimeDeps:
     card: ModelCard
@@ -704,6 +719,156 @@ def run_validate_csrf(
             base_messages=vctx,
         )
         facts = _last_facts(steps, "csrf_probe")
+        confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
+        verdict = ValidatorVerdict(
+            verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+            model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+        )
+        out.append(
+            deps.memory.add_finding(
+                replace(
+                    finding, ts="", validator=verdict,
+                    status="validated" if confirmed else "retracted",
+                )
+            )
+        )
+    return out
+
+
+# --- SQL injection (sqli) vertical -------------------------------------------
+# Mirrors the cmdi/xss verticals: the MODEL drives sqli_probe; the CODE (here) decides the
+# finding from captured facts. Benign INJECTABILITY proof only (boolean differential / SQL
+# error signature / gated bounded-sleep timing) — NEVER data extraction. WSTG-INPV-05 / CWE-89.
+
+
+def run_hunt_sqli(
+    deps: RuntimeDeps, *, identity: str | None, points: list[SqliPoint],
+    enable_timing: bool = False,
+) -> list[Finding]:
+    """Hunt SQL injection on each untested configured injection point.
+
+    Persists a hypothesis per point and a draft finding ONLY when the probe captured a
+    reproducible injectability signal (``facts.confirmed`` — boolean differential, a SQL error
+    signature absent from the baseline, or the gated time-based signal). A parameterised/escaped
+    sink yields a rejected hypothesis and NO finding (true negative; zero false positive).
+    """
+    by_key = {(p.endpoint, p.param): p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "sqli"):
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        steps = _subtask(
+            deps, "hunter", "sqli",
+            f"Test {ep.path} parameter '{point.param}' for SQL injection (WSTG-INPV-05) "
+            f"with sqli_probe (benign injectability proof: boolean differential and SQL-error "
+            f"signal; no data extraction). Make one test, then finish.",
+            {
+                "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+                "url": ep.url, "param": point.param, "method": point.method,
+                "identity": identity, "extra_params": dict(point.extra_params),
+                "enable_timing": enable_timing, "family": "sqli",
+            },
+        )
+        facts = _last_facts(steps, "sqli_probe")
+        if facts is None:
+            # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+            # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+            continue
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
+        )
+        confirmed = bool(facts.get("confirmed"))
+        hyp = deps.memory.add_hypothesis(
+            Hypothesis(
+                id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="sqli",
+                wstg=["WSTG-INPV-05"], state="confirmed" if confirmed else "rejected",
+                rationale=str(facts.get("diff", "")),
+                reject_reason=None if confirmed else "no reproducible injectability signal",
+                skill="sqli", agent="hunter", model_id=deps.card.id,
+            )
+        )
+        if not (confirmed and facts.get("captured")):
+            continue
+        signal = facts.get("signal_type")
+        variant = facts.get("variant_used")
+        engine = facts.get("engine")
+        if signal == "boolean":
+            how = (
+                f"a TRUE predicate (variant '{variant}', e.g. AND 1=1) makes the page match "
+                f"the benign baseline while a FALSE predicate (AND 1=2) makes it diverge, "
+                f"reproducibly — the parameter is interpreted as SQL."
+            )
+        elif signal == "error":
+            how = (
+                f"a syntax-breaking value (a stray quote) makes a known {engine} SQL error "
+                f"appear that is absent from the baseline — the parameter reaches the SQL "
+                f"parser unsafely (variant '{variant}')."
+            )
+        else:  # timing
+            how = (
+                "a bounded time-based payload (AND SLEEP(n)) is slow while a SLEEP(0) control "
+                "and the baseline are fast — the parameter is interpreted as SQL (blind)."
+            )
+        finding = Finding(
+            id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+            title=f"SQL injection on {ep.path} [{point.param}]",
+            severity="HIGH", cwe=["CWE-89"], wstg=["WSTG-INPV-05"],
+            repro_steps=[
+                f"Send a {point.method} request to {ep.url} with parameter "
+                f"'{point.param}' set to a benign SQL-injection probe value (variant "
+                f"'{variant}', {signal} signal).",
+                f"Observe that {how}",
+                "Note: this confirms INJECTABILITY with benign, data-free payloads — no data "
+                "was extracted (no UNION, no information_schema). Escalation to data impact is "
+                "left to a human, in scope.",
+            ],
+            evidence=Evidence(
+                request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+                diff=str(facts.get("diff", "")), captured=True,
+            ),
+            validator=None, status="draft",
+        )
+        findings.append(deps.memory.add_finding(finding))
+    return findings
+
+
+def run_validate_sqli(
+    deps: RuntimeDeps, *, identity: str | None, points: list[SqliPoint],
+    enable_timing: bool = False,
+) -> list[Finding]:
+    """Independent validator re-tests each draft sqli finding (fresh sqli_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_key = {(p.endpoint, p.param): p for p in points}
+    validate_skill = load_skill_md(deps.skills_root, "validate")
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "sqli" or ep is None:
+            continue
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        claim = {
+            "family": "sqli", "wstg": ["WSTG-INPV-05"], "url": ep.url,
+            "param": point.param, "method": point.method, "identity": identity,
+            "extra_params": dict(point.extra_params), "enable_timing": enable_timing,
+            "expected_signal": "a benign boolean differential (AND 1=1 matches the baseline, "
+            "AND 1=2 diverges, reproducibly) OR a known SQL error signature absent from the "
+            "baseline — injectability, NOT data extraction",
+        }
+        vctx = build_validator_context(
+            claim, finding.repro_steps, validate_skill, deps.template, deps.card.reasoning,
+            tool_specs=deps.tool_specs,
+        )
+        steps = _subtask(
+            deps, "validator", "validate",
+            "Re-test this claim independently and emit a verdict.", {},
+            base_messages=vctx,
+        )
+        facts = _last_facts(steps, "sqli_probe")
         confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
         verdict = ValidatorVerdict(
             verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
