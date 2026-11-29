@@ -1,0 +1,38 @@
+# Local dev runner for bughunter (CLI + Go recon toolchain).
+#
+#   docker compose build
+#   docker compose run --rm bughunter status
+#   docker compose run --rm bughunter --model models/qwen3-moe-a3b.yaml recon example.com
+#
+# `docker compose up` runs the default command (status) and exits 0 — bughunter is a
+# CLI, not a daemon, so use `docker compose run --rm` for real commands.
+
+services:
+  bughunter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bughunter:dev
+    # Program identity + LLM endpoint come from .env (copied from .env.example).
+    # .env is gitignored; never bake secrets into the image.
+    env_file:
+      - .env
+    environment:
+      BUGHUNTER_STATE_DIR: /app/state
+    # Reach a model server running on the HOST from inside the container: set the model
+    # card's `endpoint` to http://host.docker.internal:<port>.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Raw evidence persists on the host (gitignored); models are read-only.
+      - ./state:/app/state
+      - ./models:/app/models:ro
+    # Default to the no-network preview. Override per invocation with `run`.
+    command: ["status"]
+    # Egress is open for now (recon needs outbound access; scope_guard gates every
+    # request in code). To restrict egress later, attach a locked-down network here:
+    # networks: [egress]
+#
+# networks:
+#   egress:
+#     # e.g. an allowlisting proxy / firewalled bridge, added when we harden egress.
