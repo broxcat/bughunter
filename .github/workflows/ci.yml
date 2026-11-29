@@ -1,9 +1,15 @@
 name: CI
 
+# Auto-run is PAUSED. The account's Actions billing / spending limit blocks runs (jobs
+# stay "not started"), and this private repo bills Actions minutes. Until billing is
+# resolved, the local quality gate (make check / the pre-push hook) is the gate — see
+# README "Quality gate (local)". Trigger this manually from the Actions tab when needed;
+# restore the push / pull_request triggers below to re-enable automatic runs.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  # pull_request:
 
 # No secrets, no network targets: the suite is hermetic. The recon tests drive a
 # FakeRunner (no Go binaries needed) and the Juice Shop integration test self-skips
