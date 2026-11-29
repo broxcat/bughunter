@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Versioned pre-push quality gate. Blocks the push when ruff / mypy / pytest fail.
+#
+# Enable once per clone:  make hooks   (sets git config core.hooksPath .githooks)
+# git does not clone hook configuration, so each clone must run that once.
+#
+# git passes <remote-name> <remote-url> as args and the ref list on stdin; this gate
+# ignores them and always runs the full local check. A non-zero exit aborts the push.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec "$repo_root/scripts/check.sh"
