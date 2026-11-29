@@ -1,5 +1,7 @@
 # bughunter
 
+[![CI](https://github.com/broxcat/bughunter/actions/workflows/ci.yml/badge.svg)](https://github.com/broxcat/bughunter/actions/workflows/ci.yml)
+
 CLI assistant for **authorized** web vulnerability research (bug-bounty, YesWeHack
 style). Hunting is performed by RUNTIME agents (Recon / Surface / Hunter / Validator)
 running on **your local LLM** (Qwen, or any OpenAI-compatible endpoint). No web UI, no
@@ -43,6 +45,24 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 > Note: the Python `httpx` package also ships an `httpx` CLI. bughunter ignores a
 > `httpx` found inside a Python environment so it never masquerades as ProjectDiscovery's.
+
+### Run in Docker (optional)
+
+A `Dockerfile` + `docker-compose.yml` bundle the Python CLI with the Go recon
+toolchain, so you don't install Go tools on the host. The LLM is **not** in the image:
+point the model card's `endpoint` at your host (`http://host.docker.internal:<port>` —
+compose wires that alias).
+
+```bash
+cp .env.example .env            # program identity + endpoint (no secrets committed)
+docker compose build
+docker compose run --rm bughunter status
+docker compose run --rm bughunter --model models/qwen3-moe-a3b.yaml recon example.com
+```
+
+`state/` (raw evidence) is a host-mounted volume and stays gitignored. Egress is open for
+now — `scope_guard` gates every request in code — with a commented network placeholder in
+the compose file for locking egress down later.
 
 ## Serving Qwen locally
 
@@ -269,3 +289,9 @@ no payloads were copied, and no armed payloads are shipped.
   `Skills/web/offensive-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `Skills/web/offensive-*`).
 - **Claude-BugHunter** — https://github.com/elementalsouls/Claude-BugHunter — SQLi from
   `skills/hunt-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `skills/hunt-*`).
+
+## License
+
+Proprietary — all rights reserved. See [`LICENSE`](LICENSE). Use the tool only against
+targets you are explicitly authorized to test; unauthorized access is illegal (in France,
+arts. 323-1 et seq. of the Code pénal).
