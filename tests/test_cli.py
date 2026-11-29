@@ -17,6 +17,36 @@ def _state_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def _no_external_recon_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hermeticity guard: the deterministic ``recon`` pipeline must NEVER shell out to a
+    real recon tool during the test suite — not even on a machine where subfinder / httpx /
+    katana / gau / nuclei happen to be installed.
+
+    The CLI builds the pipeline with the default ``SubprocessRunner``
+    (``runner or SubprocessRunner()``), which resolves tools via ``PATH``. On a box where
+    the Go tools are present, ``main(["recon", "example.com"])`` would otherwise make live
+    outbound requests to the target (e.g. ``gau --subs example.com``) and break the
+    ``[skip]`` assertion. Replace that default with a runner that reports every tool absent,
+    so each step skips gracefully and no request is ever sent, regardless of the host.
+    """
+
+    class _NoToolsRunner:
+        def available(self, tool: str) -> bool:
+            return False
+
+        def run(
+            self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0
+        ) -> object:
+            raise AssertionError(
+                "recon tests must not spawn a real subprocess (hermeticity guard)"
+            )
+
+    monkeypatch.setattr(
+        "bughunter.orchestrator.recon_pipeline.SubprocessRunner", _NoToolsRunner
+    )
+
+
 def test_status_runs(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["status"]) == 0
     out = capsys.readouterr().out
