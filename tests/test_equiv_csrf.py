@@ -216,6 +216,7 @@ def test_hunt_matches_on_path_only(memory: Memory, hunt_spy: _HuntSpy) -> None:
     memory.add_endpoint(_ep("ep_4", "/other", "f"))
     memory.add_endpoint(_ep("ep_5", "/third", "f"))   # nothing configured: no call
     memory.add_endpoint(_ep("ep_6", "/action/x"))     # prefix is not a match: no call
+    memory.add_endpoint(_ep("ep_7", "/action/"))      # no trailing-slash folding: no call
     run_hunt_csrf(_deps(memory), identity="A", points=[action, other])
     assert hunt_spy.endpoint_ids == ["ep_1", "ep_2", "ep_3", "ep_4"]
     assert hunt_spy.points == [action, action, action, other]
@@ -268,7 +269,8 @@ def test_hunt_returns_non_null_findings_in_ledger_order(memory: Memory,
     # (7) exactly the non-null outcome.finding objects, in endpoint id order.
     for eid in ("ep_4", "ep_2", "ep_1", "ep_3"):
         memory.add_endpoint(_ep(eid, "/action"))
-    f1, f3, f4 = _draft("fd_x", "hy_1"), _draft("fd_y", "hy_3"), _draft("fd_a", "hy_4")
+    # f1 and f3 share a hypothesis: both are returned (no dedupe by hypothesis).
+    f1, f3, f4 = _draft("fd_x", "hy_1"), _draft("fd_y", "hy_1"), _draft("fd_a", "hy_4")
     hunt_spy.results = {"ep_1": f1, "ep_2": None, "ep_3": f3, "ep_4": f4}
     out = run_hunt_csrf(_deps(memory), identity="A", points=[_pt()])
     assert hunt_spy.endpoint_ids == ["ep_1", "ep_2", "ep_3", "ep_4"]
@@ -340,6 +342,8 @@ def test_validate_matches_on_path_only(memory: Memory, validate_spy: _ValidateSp
     _seed_draft(memory, "3", "/action", None)
     _seed_draft(memory, "4", "/other", "f")
     _seed_draft(memory, "5", "/third", "f")
+    _seed_draft(memory, "6", "/action/x", "f")   # exact path only: no prefix match
+    _seed_draft(memory, "7", "/action/", "f")    # no trailing-slash folding
     run_validate_csrf(_deps(memory), identity="A", points=[action, other])
     assert validate_spy.finding_ids == ["fd_1", "fd_2", "fd_3", "fd_4"]
     assert validate_spy.points == [action, action, action, other]
@@ -456,6 +460,8 @@ def test_vertical_point_last_wins_and_path_matching() -> None:
     assert vert._point(_ep("ep_3", "/action", None)) == last
     assert vert._point(_ep("ep_4", "/other")) == other
     assert vert._point(_ep("ep_5", "/third", "f")) is None
+    assert vert._point(_ep("ep_6", "/action/x", "f")) is None   # no prefix match
+    assert vert._point(_ep("ep_7", "/action/", "f")) is None    # no trailing-slash folding
 
 
 def test_vertical_leads_keep_matched_endpoints(memory: Memory) -> None:

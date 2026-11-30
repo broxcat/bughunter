@@ -53,7 +53,7 @@ _UNPROBED = FactsDigest(family="cmdi", probed=False, signal=False, fields=())
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*_a: object, **_k: object) -> None:
-        raise AssertionError("network access in a cmdi equivalence test")
+        pytest.fail("network access in a cmdi equivalence test")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
@@ -213,6 +213,9 @@ def test_hunt_matches_path_and_param(memory: Memory, hunt_spy: _HuntSpy) -> None
     memory.add_endpoint(_ep("ep_3", "/c", "z"))   # path configured, param not => no call
     memory.add_endpoint(_ep("ep_4", "/d", "p"))   # param configured, path not => no call
     memory.add_endpoint(_ep("ep_5", "/c", None))  # no recorded param => no call
+    memory.add_endpoint(_ep("ep_7", "/c/x", "p"))  # exact path only: no prefix match
+    memory.add_endpoint(_ep("ep_8", "/c/", "p"))   # no trailing-slash folding
+    memory.add_endpoint(_ep("ep_9", "/c", "P"))    # param is case-sensitive
     memory.add_endpoint(_ep("ep_6", "/e", "p"))   # nothing configured => no call
     run_hunt_cmdi(_deps(memory), identity="A", points=[p_point, q_point])
     assert hunt_spy.endpoint_ids == ["ep_1", "ep_2"]
@@ -280,7 +283,8 @@ def test_hunt_returns_non_null_findings_in_selection_order(memory: Memory,
     # (7) exactly the non-null outcome.finding objects, in selection (endpoint id) order.
     for eid in ("ep_4", "ep_2", "ep_1", "ep_3"):
         memory.add_endpoint(_ep(eid, "/c", "p"))
-    f1, f3, f4 = _draft("fd_x", "hy_1"), _draft("fd_y", "hy_3"), _draft("fd_a", "hy_4")
+    # f1 and f3 share a hypothesis: both are returned (no dedupe by hypothesis).
+    f1, f3, f4 = _draft("fd_x", "hy_1"), _draft("fd_y", "hy_1"), _draft("fd_a", "hy_4")
     hunt_spy.results.update({"ep_1": f1, "ep_2": None, "ep_3": f3, "ep_4": f4})
     out = run_hunt_cmdi(_deps(memory), identity="A", points=[CmdiPoint("/c", "p")])
     assert hunt_spy.endpoint_ids == ["ep_1", "ep_2", "ep_3", "ep_4"]
@@ -342,6 +346,9 @@ def test_validate_matches_path_and_param(memory: Memory, validate_spy: _Validate
     _seed_draft(memory, "3", "/c", "z")
     _seed_draft(memory, "4", "/d", "p")
     _seed_draft(memory, "5", "/c", None)
+    _seed_draft(memory, "6", "/c/x", "p")   # exact path only: no prefix match
+    _seed_draft(memory, "7", "/c/", "p")    # no trailing-slash folding
+    _seed_draft(memory, "8", "/c", "P")     # param is case-sensitive
     run_validate_cmdi(_deps(memory), identity="A", points=[p_point, q_point])
     assert validate_spy.finding_ids == ["fd_1", "fd_2"]
     assert validate_spy.points == [q_point, p_point]
@@ -443,6 +450,9 @@ def test_vertical_point_last_wins_and_pair_matching() -> None:
     assert vert._point(_ep("ep_3", "/c", "z")) is None   # path alone is not enough
     assert vert._point(_ep("ep_4", "/d", "p")) is None
     assert vert._point(_ep("ep_5", "/c", None)) is None
+    assert vert._point(_ep("ep_6", "/c/x", "p")) is None   # no prefix match
+    assert vert._point(_ep("ep_7", "/c/", "p")) is None    # no trailing-slash folding
+    assert vert._point(_ep("ep_8", "/c", "P")) is None     # param is case-sensitive
 
 
 def test_vertical_leads_select_matched_endpoints(memory: Memory) -> None:
@@ -455,6 +465,8 @@ def test_vertical_leads_select_matched_endpoints(memory: Memory) -> None:
     assert "cmdi" in leads[1].endpoint.tested_for
     assert [lead.endpoint.id for lead in leads] == ["ep_1", "ep_3"]
     assert [lead.key for lead in leads] == ["cmdi:GET:/c:p", "cmdi:GET:/c:q"]
+    assert [lead.targets for lead in leads] == [(lead.endpoint.url,) for lead in leads]
+    assert leads[0].targets == ("https://example.test/c",)
 
 
 @pytest.mark.parametrize(("feedback", "max_steps"), [((), None), (("v",), 2)])
