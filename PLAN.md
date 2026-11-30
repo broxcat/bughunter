@@ -11,12 +11,53 @@
 > (FIGÉ v1.13) LIVRÉ sur main** (S1.5-1 = 55da7a4 ledgers crash-safe, S1.5-2 = 8b472fa hôte dans
 > `Lead.key`, S1.5-3 = 9c5b72c budget de pas des sous-tâches, S1.5-4a..d = f245bcc..e257108 tests
 > d'équivalence par famille ; dérive d'implémentation acceptée comme contrat en §S1.5.8) ;
-> **S2 (routing) FIGÉ v1.15, LIVRÉ (v1.15.1) ; S3 (consommateur Burp), S4 (24/7) restent
-> PROPOSÉS** (roadmap, non figés).** Ce document gèle les **interfaces**, les
+> **S2 (routing) FIGÉ v1.15, LIVRÉ (v1.15.1) ; S3 (Burp MCP consommé en LECTURE SEULE) : FIGÉ
+> v1.17 (2026-11-30), NON COMMENCÉ** — S3-0/S3-1 FIGÉS ; S3-2..S3-4 figés sous réserve du gel du
+> format v1.17.1 (point d'arrêt après S3-1, §S3.10) ; décisions utilisateur en §S3.11 ; **S4
+> (24/7) reste PROPOSÉ** (roadmap, non figé).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.17 (2026-11-30, incrément S3 — Burp MCP lecture seule FIGÉ, décisions utilisateur)** — Aucun
+  code ; PLAN seul ; S3 non commencé. (1) Les huit questions S3 sont TRANCHÉES (§S3.11) : client
+  générique configurable, défauts pour le serveur officiel PortSwigger (Q1) ; Streamable HTTP `/mcp`
+  vers une boucle locale littérale (défaut) + proxy stdio, **pas de SSE historique** (Q2) ;
+  historique proxy HTTP SEUL — issues du scanner et organizer = incrément ultérieur, WebSocket
+  toujours exclu, aucun outil sitemap (Q3) ; config dédiée `--burp-config`/`BUGHUNTER_BURP_CONFIG`
+  sans défaut implicite, opt-in = `burp import <t>` et `campaign run --burp`, OFF par défaut (Q4) ;
+  commits directs sur `main` (Q5) ; **aucun brut stocké**, aucun `write_raw`, Burp jamais une
+  evidence (Q6) ; intégration campagne INCLUSE en dernière unité S3-4 (Q7) ; **point d'arrêt après
+  S3-1** : l'utilisateur exécute `burp doctor --item-shape` (noms de clés/types seulement) et colle
+  la sortie, puis v1.17.1 fige `item_fields`/`paging`/noms d'outils/versions de protocole avant
+  S3-2..S3-4 (Q8). (2) Statuts : S3-0/S3-1 « FIGÉ v1.17 (2026-11-30) » ; S3-2..S3-4 « FIGÉ v1.17,
+  sous réserve du gel du format v1.17.1 » (§S3.2 `item_fields`/`paging`, §S3.3
+  `SUPPORTED_PROTOCOL_VERSIONS`, §S3.4 `DEFAULT_TOOL_NAMES` restent À CONFIRMER jusqu'à v1.17.1 ;
+  rien d'autre ne peut changer en v1.17.1). (3) `ENABLED_OPS = {proxy_history}` figé ; option S3-4
+  devenue obligatoire ; ordre des unités FIGÉ. (4) Hypothèses 86–100 DÉCIDÉES. En-tête, §1, §5,
+  §11, §12, roadmap, §S3 mis à jour. Contenu technique de v1.16 inchangé hormis ces points.
+- **v1.16 (2026-11-30, PROPOSÉ — contrat S3 Burp MCP lecture seule, en attente des réponses
+  utilisateur)** — Aucun code ; PLAN seul ; rien n'est figé. (1) Nouvelle section « Incrément S3 »
+  (§S3.0–§S3.11) qui remplace l'esquisse de la roadmap : faits vérifiés sur `720301c`
+  (`mcp/__init__.py` importe eagerly serveur + runtime ⇒ aucune réutilisation de
+  `mcp/protocol.py`, lui-même orienté serveur et non borné ; `covers_url` non consommant ;
+  `_is_sensitive_key` privé ; `write_raw` verbatim ; champs de `surface_candidates` = seuls champs
+  d'endpoint atteignant un LLM ; `CampaignConfig.from_record` strict) et faits sur le serveur MCP
+  officiel PortSwigger RELAYÉS par l'orchestrateur (transports Streamable HTTP `/mcp`, SSE, proxy
+  stdio ; noms d'outils À CONFIRMER ; **aucun outil sitemap** ; outils actifs listés).
+  (2) Contrat proposé : package `integrations/burp_mcp/` (remplace le placeholder `burp/`),
+  client MCP générique (`BurpMcpClient`, `ClientTransport`, Streamable HTTP épinglé sur une URL de
+  boucle locale littérale sans redirection ni `trust_env`, stdio sans shell à env allowlisté,
+  plafonds de taille/pages/délais) ; allowlist d'opérations LOGIQUES (`ENABLED_OPS =
+  {proxy_history}` recommandé) + denylist indépendante + re-contrôle avant envoi, échec fermé ;
+  pipeline parse → normalise → **scope (`covers_url`) AVANT** scrub/agrégation/dédoublonnage →
+  `Endpoint(source="burp")` (noms de paramètres seulement, `auth` booléen, aucun brut, aucun
+  `write_raw`) ; `burp doctor [--item-shape]`, `burp import <t>`, option `campaign run --burp`
+  (import à l'amorçage, origines admises `source="burp"` derrière `after_recon`) ; config dédiée
+  `--burp-config`/`BUGHUNTER_BURP_CONFIG` sans défaut implicite. **Esquisse S3b (envoi via Burp)
+  RETIRÉE.** (3) Invariants I40–I50, plan de tests hermétique (faux serveur MCP en mémoire),
+  unités S3-0…S3-4 avec point d'arrêt Q8, huit questions ouvertes (§S3.11). Hypothèses 86–100
+  (PROPOSÉES). En-tête, §1, §5, §11, §12, roadmap mis à jour.
 - **v1.15.1 (2026-11-30, clôture S2 — dérive d'implémentation acceptée)** — Aucun code ; PLAN
   seul. (1) Statut : S2 LIVRÉ sur main dans l'ordre FIGÉ — S2-0 47712ff, S2-1 f823d3a, S2-2
   03cf971, S2-3 9a6fed6, S2-4 1b37942, `fix(memory)` c723009 (RecursionError ⇒ ligne
@@ -483,7 +524,8 @@ bughunter-cli/
       checkpoints.py          # gates HITL : open/decide/requeue/discard/render_review
       engine.py               # run_campaign (ordonnanceur déterministe) + codes de sortie
       report.py               # rapport LOCAL md+json (jamais d'envoi)
-    burp/                     # (S3, PROPOSÉ, non figé) client MCP consommateur de Burp — off par défaut
+    integrations/             # (S3, FIGÉ v1.17 (2026-11-30)) intégrations SORTANTES — remplace le placeholder burp/
+      burp_mcp/               # CLIENT MCP de Burp en LECTURE SEULE, off par défaut — voir « Incrément S3 » §S3.1
     agents/
       __init__.py
       base.py                 # RuntimeAgent (contrat commun)
@@ -535,10 +577,12 @@ bughunter-cli/
   models/
     qwen3-27b.yaml
     qwen3-moe-a3b.yaml
+  configs/burp_mcp.example.yaml  # (S3-1, FIGÉ v1.17 (2026-11-30)) exemple de config client Burp MCP (aucun secret possible)
   state/<target>/             # (gitignored) scope.json, *.jsonl, journal.md, raw/
                               # (S1b, FIGÉ v1.12) + campaign.jsonl, checkpoints.jsonl, campaign.json,
                               #   .campaign.lock, reports/<campaign_id>-<NN>.{md,json}
                               # (S1.5-1, FIGÉ v1.13) + .ledger.lock (verrou d'append des ledgers mémoire)
+                              # (S3-2, FIGÉ v1.17 sous réserve v1.17.1) + burp/imports.jsonl (compteurs d'import, origines scrubées)
   tests/                      # pytest (unit + golden-file parsers)
 ```
 
@@ -862,6 +906,10 @@ class ScopeGuard:
 `tools/http.py` **refuse d'émettre** sans `Decision.allow`. Aucun autre chemin réseau
 n'existe → le LLM ne peut structurellement pas sortir du scope, ni sur l'axe 1, ni
 sur l'axe 2.
+**(S3, FIGÉ v1.17 (2026-11-30))** Exception unique : le canal de CONTRÔLE du client Burp MCP vers
+un serveur MCP **local** configuré (boucle locale littérale) — il ne transporte aucune requête
+vers la cible (opérations de lecture allowlistées seulement) et n'est exposé à aucun agent ;
+tout ce qu'il ramène passe par `covers_url` avant usage (§S3.1, §S3.5).
 
 ---
 
@@ -1021,6 +1069,10 @@ requeue|discard|report <target> …` — surface complète, codes de sortie : «
 **(S2, FIGÉ v1.15 (2026-11-30), LIVRÉ v1.15.1 — S2-2 03cf971, S2-3 9a6fed6 ; §S2.3, §S2.11)** flags globaux optionnels `--routing
 <routing.yaml>` et `--model-surface|--model-hunt|--model-validate <card>` (les flags priment) ; `campaign resume … --reroute`. Absents ⇒
 `--model` reste le seul levier, comportement octet pour octet identique (I29).
+**(S3, FIGÉ v1.17 (2026-11-30), non commencé — §S3.7 ; `burp doctor` = S3-1, `burp import` et `--burp` = S3-3/S3-4 sous réserve v1.17.1)** `bughunter burp doctor [--burp-config <f>]
+[--item-shape]`, `bughunter burp import <target> [--burp-config <f>]`, `campaign run … --burp
+[--burp-config <f>]` ; flags locaux aux sous-commandes (refusés ailleurs, exit 2) ; absents ⇒
+comportement octet pour octet identique (I46).
 
 ---
 
@@ -1038,7 +1090,7 @@ requeue|discard|report <target> …` — surface complète, codes de sortie : «
 | **S1b-3** CLI + e2e (FIGÉ v1.12) | sous-commandes `campaign …`, test e2e hermétique, README + annexe SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I11, I13 parseur, I18, codes de sortie) |
 | **S1.5** Durcissement (FIGÉ v1.13, LIVRÉ : 55da7a4, 8b472fa, 9c5b72c, f245bcc..e257108) | S1.5-1 ledgers tolérants à la queue déchirée + fsync + écritures atomiques (`memory/durable.py`) ; S1.5-2 `Lead.key` v2 avec origine, version gelée par campagne ; S1.5-3 `max_steps` sur les sous-tâches + raison `STEP_BUDGET` ; S1.5-4a..d tests d'équivalence par famille | core-engineer, tooling-engineer, eval-engineer | reviewer (I20–I28, golden S1a intact) |
 | **S2** Routing phase→card (FIGÉ v1.15 (2026-11-30), LIVRÉ : 47712ff, f823d3a, 03cf971, 9a6fed6, 1b37942, c723009, 9526a8d, f2049a5 ; §S2, dérive §S2.11) | S2-0 golden mono-card ; S2-1 `llm/routing.py` ; S2-2 CLI standalone ; S2-3 gel par campagne + historique des cards ; S2-4 tokens par card ; S2-5 plafond `--max-steps` ; S2-6 raison `SCOPE_REFUSED` ; sans config = identique | core-engineer, tooling-engineer, eval-engineer | reviewer (I29–I39) |
-| **S3** Burp consommateur (PROPOSÉ, non figé) | S3a import historique lecture seule scope-gardé ; S3b actif derrière flag + gate (option) | tooling-engineer, core-engineer, eval-engineer | reviewer |
+| **S3** Burp MCP lecture seule (FIGÉ v1.17 (2026-11-30), non commencé ; décisions §S3.11) | S3-0 golden sans Burp ; S3-1 client + allowlist + `burp doctor` ; **point d'arrêt Q8 ⇒ v1.17.1** ; S3-2 ingestion scope-gardée ; S3-3 `burp import` ; S3-4 `campaign run --burp` (FIGÉ v1.17, sous réserve du gel du format v1.17.1) ; aucun envoi via Burp (S3b retiré) | tooling-engineer, core-engineer, eval-engineer | reviewer (I40–I50) |
 | **S4** 24/7 VPS (PROPOSÉ, non figé) | kill-switch au guard, plafonds persistés, logs structurés, supervision par codes de sortie | tooling-engineer, core-engineer, eval-engineer | reviewer |
 
 Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité cohérente.
@@ -1347,6 +1399,57 @@ défauts architecte confirmés par l'utilisateur ; révisables seulement par une
 85. **Ordre fail-safe `CardUse` avant `save_meta`** — un reroute compté-non-appliqué se
     redemande au `resume` suivant ; l'inverse (appliqué-non-compté) perdrait la trace d'une
     décision humaine.
+
+**Décisions S3 (FIGÉ v1.17, 2026-11-30)** — décisions utilisateur (§S3.11 Q1–Q8) et défauts
+architecte confirmés par l'utilisateur ; révisables seulement par une nouvelle version du PLAN
+
+86. **S3b (envoi repeater via Burp) retiré de S3** *(confirmé : Q3/Q6, aucun trafic via Burp)* — il contredit le non-négociable « aucune
+    génération de trafic via Burp » ; Burp émettrait hors de notre `HttpClient` et de son
+    rate-limit. Une version active exigerait un incrément et une décision utilisateur dédiés.
+87. **Aucune réutilisation de `bughunter.mcp`, aucune modification de `mcp/`** — importer
+    `mcp.protocol` exécute `mcp/__init__.py`, qui charge `server.py` et tout le moteur LLM ; et
+    `StdioTransport` lit des lignes non bornées (inacceptable sur une entrée non fiable). Les
+    constantes JSON-RPC se ré-énoncent en quelques lignes dans `burp_mcp/jsonrpc.py`.
+88. **`integrations/burp_mcp/` plutôt que `burp/`** — nomme le sens du flux (intégration
+    SORTANTE, client) et le distingue sans ambiguïté de `mcp/` (serveur) ; le placeholder `burp/`
+    n'avait jamais été créé.
+89. **`covers_url`, pas `check_url`, pour filtrer l'import** — l'import n'émet rien vers la cible :
+    consommer le rate-limit ou appliquer catégorie/horaire/« action-shaped » à des données
+    historiques serait faux ; même prédicat que la recon et `mcp/gate.py`. Une chasse ultérieure
+    sur un endpoint Burp repasse le `check_url` complet à l'émission.
+90. **Secret détecté dans l'URL ⇒ entrée écartée (`SECRET_IN_URL`), jamais persistée caviardée** —
+    une URL contenant `[REDACTED]` serait un faux endpoint qu'une chasse sonderait ; l'égalité
+    « scrub(x) == x » réutilise `safety.py` sans nouvelle regex.
+91. **Serveur MCP Burp en boucle locale LITTÉRALE seulement (`127.0.0.0/8`, `[::1]`)** *(décision utilisateur Q2)* —
+    `localhost` passe par la résolution de noms ; un Burp distant (VPS S4) serait un autre canal
+    réseau à cadrer (authentification, TLS) : hors S3.
+92. **Aucune config Burp implicite** *(décision utilisateur Q4)* — l'opt-in reste explicite et relu par l'utilisateur ; des
+    noms d'outils non confirmés intégrés au code passeraient pour « configurés ».
+93. **Import tout-ou-rien** — un échec pendant la récupération ne persiste rien ; l'import étant
+    idempotent (dédoublonnage par `(method, url)`), il suffit de le relancer ; évite un ledger
+    reflétant une page arbitraire de l'historique.
+94. **Doublon `(method, url)` ⇒ aucun append, l'existant n'est jamais modifié** — fusionner des
+    noms de paramètres dans un endpoint recon serait une lecture-modification-écriture non
+    atomique sur un ledger partagé, et changerait la provenance ; gain marginal.
+95. **Approbations côté Burp recommandées (documentation, pas code)** — garder l'approbation
+    d'accès à l'historique ACTIVE et l'édition de config OFF dans Burp : défense en profondeur
+    hors de notre contrôle ; d'où `call_timeout_s` généreux (60 s, ≤ 600).
+96. **`burp import` exige un `scope.json` existant** — l'historique proxy contient bien plus que
+    la cible ; dériver un scope depuis le nom de target (comme `recon`) ne doit pas se faire
+    implicitement sur une source aussi large.
+97. **Hors scope tracé par ORIGINE seulement, ≤ 50 par import (≤ 100 dropped en campagne)** — le
+    traçage exigé est conservé sans enregistrer les chemins de la navigation personnelle de
+    l'utilisateur, ni inonder `campaign.jsonl`.
+98. **Import Burp une seule fois, à l'amorçage d'une campagne neuve** — un instantané reproductible ;
+    le relire à chaque `resume` ferait varier la file au gré de la navigation de l'utilisateur.
+    Un rafraîchissement explicite (`resume --burp-refresh`) reste un suivi possible.
+99. **Le client Burp n'est exposé à aucun agent ni outil MCP** — la seule défense robuste contre
+    l'injection de prompt par des données Burp est qu'aucun texte Burp libre n'atteigne un
+    contexte (six champs dérivés et bornés seulement, §S3.6) et qu'aucun LLM ne puisse déclencher
+    un appel Burp.
+100. **`CampaignConfig.burp_history` omis de `campaign.json` quand `False`** — même discipline que
+     `meta.routing` (hyp. 72) : aucun octet changé pour les campagnes sans Burp ; `from_record`
+     l'accepte comme seule clé optionnelle.
 
 ---
 
@@ -1664,10 +1767,10 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3–S4 PROPOSÉS)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, non commencé ; S4 PROPOSÉ)
 
 Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1),
-**S2 (FIGÉ v1.15, livré v1.15.1)**, puis plus tard **S3a → S4** (S3b optionnel ; S3/S4 non figés). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
+**S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** → **S4** (non figé). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
 jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
 existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
 tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
@@ -1782,22 +1885,17 @@ card (S2-4) ; deux unités budget (S2-5 plafond `--max-steps`, S2-6 raison `SCOP
   (mono-card), `bench`, routing dynamique par difficulté, bascule automatique entre modèles en cas
   d'échec, table de prix.
 
-### S3 — Burp comme source MCP consommée (contrat esquissé, NON figé)
-- **S3a (lecture seule)** : `burp/client.py` (client MCP stdio vers le serveur MCP de Burp ;
-  transport à confirmer — un client SSE localhost serait un client, pas un serveur, donc compatible
-  avec la règle n°1) ; `import_history(client, guard, memory, *, limit) -> ImportReport(imported,
-  dropped)` : chaque URL ⇒ `parse_http_url` ⇒ `guard.covers_url` ; hors scope ⇒ jamais persisté,
-  compté (et `dropped` si en campagne) ; brut requête/réponse ⇒ `write_raw` uniquement ; aucun
-  header sensible (Cookie/Authorization/…) dans un ledger ou un contexte ; `Endpoint(source="burp")`.
-  Off par défaut (`bughunter burp import <t>` ou `campaign run --burp-history`).
-- **S3b (option, gate propre)** : envoi repeater via Burp = MUTANT au sens policy ⇒
-  `--enable-burp-active` + `before_hunt` forcé + `guard.check_url(url, category, mutating=…)`
-  **consommant** AVANT chaque appel Burp (Burp émet hors de notre `HttpClient`, donc le guard doit
-  être appelé explicitement). **Scanner : hors périmètre S3** (volume hors de notre rate-limit).
-- **Critères reviewer** : item Burp hors scope jamais persisté (mutation-test) ; canaris de secrets
-  absents des ledgers/contextes ; aucun client créé sans flag ; package distinct de `mcp/server.py`.
+### S3 — Burp MCP consommé en lecture seule — FIGÉ v1.17 (2026-11-30), NON COMMENCÉ
+L'esquisse v1.11 (S3a import / S3b repeater derrière flag) est **remplacée** par le contrat
+détaillé « Incrément S3 » (fin de document, §S3.0–§S3.11), FIGÉ v1.17 (S3-2..S3-4 sous réserve
+du gel du format v1.17.1). Écarts
+principaux avec l'esquisse : **S3b retiré** (aucun trafic via Burp, hyp. 86) ; « sitemap » retiré
+(aucun outil de ce nom dans le serveur officiel, §S3.0 B4) ; package `integrations/burp_mcp/` au
+lieu de `burp/` ; aucune réutilisation de `mcp/protocol.py` (§S3.0 A1–A2) ; aucun brut stocké
+(Q6) ; Streamable HTTP + stdio, pas de SSE (Q2) ; historique proxy seul (Q3).
 - **Agents** : tooling-engineer, core-engineer, eval-engineer (faux serveur MCP Burp en mémoire).
-  **Hors périmètre** : serveur HTTP, scanner actif, Collaborator (exigerait l'allowlist axe 2).
+  **Hors périmètre** : serveur HTTP/socket d'écoute, tout outil Burp actif (envoi, repeater,
+  intruder, scanner, Collaborator, édition de config), Burp distant, historique WebSocket.
 
 ### S4 — Exécution continue VPS (contrat esquissé, NON figé)
 - **Livrables** : kill-switch `BUGHUNTER_KILL_FILE` (défaut `state/<t>/KILL`) vérifié **par le
@@ -4051,3 +4149,637 @@ leur NOM peut changer, la RÈGLE qu'ils portent est figée.
   devient `[..., "step_budget_exhausted", "scope_refused"]` (Hunt et Validate).
 - **MCP (avis A1 de la revue S2-5)** : le `hunt` MCP passe `max_steps` BRUT à `make_task` ⇒
   bool/str/float/inf/null ⇒ résultat `isError` propre ; `"7"` n'est plus converti en 7.
+
+---
+
+## Incrément S3 — Burp MCP consommé en LECTURE SEULE (FIGÉ v1.17 (2026-11-30))
+
+> **Statut : FIGÉ (v1.17, 2026-11-30), NON COMMENCÉ** — rédigé en v1.16 (PROPOSÉ) puis validé par
+> l'utilisateur : « Questions S3 — TRANCHÉES » (§S3.11). **S3-0 et S3-1 : FIGÉS v1.17.** **S3-2,
+> S3-3, S3-4 : FIGÉS v1.17, sous réserve du gel du format v1.17.1** — point d'arrêt OBLIGATOIRE
+> après S3-1 (Q8) : l'utilisateur exécute `burp doctor --item-shape` contre son Burp et colle la
+> sortie (noms de clés et types seulement) ; v1.17.1 fige alors `item_fields`, `paging`
+> (§S3.2), `SUPPORTED_PROTOCOL_VERSIONS` (§S3.3) et `DEFAULT_TOOL_NAMES` (§S3.4) — seuls éléments
+> encore « À CONFIRMER » ; tout autre changement exige une nouvelle version du PLAN. Noms,
+> signatures, schémas, CLI, invariants et ordre des unités sont contractuels. Base : main `720301c` (S1,
+> S1b, S1.5, S2 livrés ; gate 2389 tests). Remplace l'esquisse « S3 — Burp comme source MCP
+> consommée » de la roadmap (dont le volet S3b actif est **retiré** de cet incrément, cf. §S3.0
+> fin). Les renvois §S1.x / §S1.5.x / §S2.x désignent les incréments précédents, qui restent en
+> vigueur.
+>
+> **But utilisateur** : consommer Burp via MCP comme source **SUPPLÉMENTAIRE** de surface
+> d'attaque — lire l'historique proxy (le « sitemap » n'existe pas côté serveur officiel, fait B4)
+> et en dériver des `Endpoint` pour recon/surface, **strictement** filtrés par le scope.
+> **Sens inverse du serveur MCP existant** : `src/bughunter/mcp/` = bughunter EST un serveur MCP
+> (expose le moteur à Claude/ChatGPT) ; S3 = bughunter devient **CLIENT** MCP d'un serveur Burp.
+> **Non-négociables** : aucun scan actif, aucun envoi repeater/intruder, aucune génération de
+> trafic via Burp (structurellement inatteignable : allowlist d'opérations en lecture, échec
+> FERMÉ, mutation-testée) ; scope appliqué dans le code à TOUT ce qui vient de Burp avant tout
+> usage et avant dédoublonnage ; aucun secret stocké ; données Burp = entrée NON FIABLE, jamais des
+> instructions ; intégration optionnelle, OFF par défaut ; tests hermétiques (faux serveur MCP en
+> mémoire, aucun socket).
+
+### S3.0 Analyse d'écart — faits
+
+**(A) Vérifiés sur le code (main `720301c`)** — ils contraignent le contrat :
+1. **`bughunter/mcp/__init__.py` importe eagerly** `doctor`, `gate`, `protocol`, `runtime`,
+   `server`, `tools` ; `mcp/runtime.py` importe tout le moteur (`llm`, `orchestrator.pipeline`,
+   `react`, `recon_pipeline`, `tools.http`, `auth`…). ⇒ `from bughunter.mcp.protocol import …`
+   exécute `mcp/server.py` et charge le moteur LLM : **interdit** pour le client Burp.
+2. `mcp/protocol.py` est orienté SERVEUR : `parse_request` valide des requêtes (pas des réponses),
+   `StdioTransport.read_message` fait un `readline()` NON borné puis `json.loads` sans plafond ni
+   garde de profondeur, `PROTOCOL_VERSION = "2024-11-05"` est fixe. Seules ses constantes
+   (`JSONRPC_VERSION`, codes d'erreur) et la forme `Transport` sont agnostiques — triviales à
+   ré-énoncer. **Décision : aucune réutilisation, aucune modification de `mcp/`** (hyp. 87).
+3. `ScopeGuard.covers_url` (`scope_guard.py:248`) = appartenance axe 1 **sans consommer** le
+   rate-limit, granulaire au CHEMIN pour un actif URL, refuse hôte exclu, chemin exclu et userinfo
+   (via `asset_allows_url`). `check_url` consomme le rate-limit et applique catégorie/horaire/
+   « action-shaped » : il concerne une ÉMISSION ; l'import n'émet rien vers la cible ⇒
+   `covers_url` est le bon prédicat (comme recon et `mcp/gate.py`).
+4. `parse_http_url` (`scope.py:250`) refuse espaces/contrôles/antislash, `%2e %2f %5c %25` dans le
+   chemin, schéma ≠ http(s), port invalide. Un littéral IPv6 est parsé mais jamais couvert
+   (`asset_allows_host` ⇒ `False` pour IP/CIDR et `normalize_fqdn` lève) ; règle §S1.8 : IPv6 ⇒
+   `BAD_URL` (fail closed, suivi §S1.15 inchangé).
+5. `tools/safety.py` : `redact_observation_text`, `redact_args`, `safe_observation_url` publics ;
+   le prédicat de nom sensible `_is_sensitive_key` (`safety.py:83`) est **privé**.
+6. `Endpoint` (`memory/ledger.py:46`) : `source: str` libre (aucune validation) ; la recon écrit
+   `source="recon"` avec une `url` qui peut porter une query (katana/gau) et **ne dédoublonne pas**
+   contre le ledger (`recon_pipeline.py` étape 5) ; `params` `[{"name":"id","in":"path"}]` si un
+   segment est numérique/UUID (`_templated`, `_ID_SEGMENT`, privés).
+7. `write_raw` (`tools/base.py:91`) écrit le brut **verbatim** sous `raw/<tool>/` (aucun scrub).
+8. **Ce qui atteint un contexte LLM depuis `endpoints.jsonl`** : la vue `surface_candidates`
+   (`memory/views.py:49`) = `id, method, path, host, auth, has_id, status, notes` ; `run_surface`
+   rejette tout id hors vue. Les leads (`orchestrator/verticals.py`) ne naissent que d'endpoints
+   dont le chemin = un point CONFIGURÉ (`id_map`, `points`) ; clé v2 avec origine ⇒ un même chemin
+   sur un autre hôte in-scope donne un lead distinct (comme la recon), soumis à `before_hunt`.
+9. Campagne : `ASSET_SOURCES = {scope, recon}`, `ENDPOINT_SOURCES = {config, import}`
+   (`campaign/model.py:64–65`) ; `DroppedCandidate.source` = `str` libre (commentaire « (S3)
+   burp ») ; `admit_asset(source: Literal["scope","recon"])`, autre ⇒ `ValueError` ; `in_scope`
+   d'un actif d'autre source ⇒ `False` (fail closed, `admission.py:298–301`) ; `recon_candidates`
+   (`engine.py`) écarte hôtes déjà reconnus, hôte de l'actif et hôtes des clés d'actifs connues.
+10. `CampaignConfig.to_record` écrit ses 12 clés et `from_record` refuse toute clé inconnue
+    (`model.py:385–397`) ⇒ une clé ajoutée change `campaign.json` sauf si OMISE à sa valeur par
+    défaut (même discipline que `meta.routing`, hyp. 72).
+11. CLI : les flags de config de `campaign run` passent par `add_config_flags` (`cli.py:1912`) ;
+    `recon` dérive `scope.json` (`_resolve_scope(create=True)`) ; `bench`/`mcp`/`export-dataset`
+    ont leurs propres parseurs (un flag inconnu ⇒ argparse exit 2).
+12. `httpx` est déjà une dépendance (`pyproject.toml:9`) ; `HttpClient` le construit avec
+    `follow_redirects=False` mais `trust_env` par défaut (variables `HTTP(S)_PROXY`, `.netrc`).
+13. Tests : fixture anti-réseau par `monkeypatch.setattr(socket.socket, "connect", refuse)`
+    (`tests/test_routing_single_card_golden.py:609`) ; golden I29
+    `tests/golden/routing_single_card.json` (standalone + `campaign run` e2e).
+
+**(B) Serveur MCP officiel PortSwigger — faits RELAYÉS par l'orchestrateur** (lus par lui dans le
+README et `Tools.kt` de `github.com/PortSwigger/mcp-server` ; l'architecte n'a pas d'accès web et
+ne les a PAS vérifiés lui-même ; tout nom ou schéma précis reste **À CONFIRMER par l'utilisateur**) :
+1. **Transports** : Streamable HTTP sur `http://127.0.0.1:9876/mcp` ; SSE historique sur
+   `http://127.0.0.1:9876` ; proxy stdio `mcp-proxy-all.jar` lancé par `<java> -jar
+   mcp-proxy-all.jar --sse-url http://127.0.0.1:9876`. Hôte/port par défaut `127.0.0.1:9876`,
+   modifiables.
+2. **Noms d'outils** dérivés automatiquement des classes de paramètres Kotlin ⇒ les noms
+   snake_case ci-dessous sont PROBABLES, **À CONFIRMER** et configurables.
+3. **Candidats LECTURE** : `get_proxy_http_history(count, offset)`,
+   `get_proxy_http_history_regex(regex, count, offset)`, `get_organizer_items` (+regex),
+   `get_proxy_websocket_history` (+regex), `get_scanner_issues(count, offset)` (Professional
+   seulement). **Exclus** bien que « lecture » : `output_project_options` /
+   `output_user_options` (export de config, peut contenir des identifiants),
+   `get_active_editor_contents` (hors sujet), utilitaires encode/decode/random (inutiles).
+4. **Aucun outil « sitemap »** dans le serveur officiel ; les issues du scanner viennent de
+   `api.siteMap().issues()`. ⇒ sources réalistes en lecture : historique proxy HTTP (+ en option
+   éléments d'organizer et issues du scanner).
+5. Les éléments d'historique sont renvoyés **sérialisés en JSON** (`encodeHistoryItem`) ; schéma
+   exact NON récupéré : il PEUT contenir le texte brut requête/réponse ⇒ traité comme non fiable,
+   potentiellement chargé de secrets.
+6. **Actifs/mutants — doivent être structurellement inatteignables** : `send_http1_request`,
+   `send_http2_request`, `create_repeater_tab` (+http2), `send_to_intruder`,
+   `generate_collaborator_payload`, `get_collaborator_interactions` (interroge Collaborator ⇒
+   exclu), `set_project_options`, `set_user_options`, `set_task_execution_engine_state`,
+   `set_proxy_intercept_state`, `set_active_editor_contents`.
+7. **Sûreté côté Burp** : par défaut Burp peut demander une approbation avant de lire
+   l'historique proxy ou d'envoyer des requêtes (`DataAccessSecurity` garde les lectures
+   d'historique) ; les outils d'édition de config sont derrière un interrupteur.
+
+**Conséquences retenues** : « sitemap » est retiré du périmètre (n'existe pas) ; l'appel peut
+bloquer sur une approbation Burp ⇒ délai d'appel généreux et borné ; le format d'élément doit être
+épinglé sur un échantillon réel (Q8) ; l'**esquisse S3b (envoi repeater derrière flag) est
+RETIRÉE** de S3 : elle contredit le non-négociable « aucun trafic via Burp » ; toute version active
+future exigerait un nouvel incrément et une décision utilisateur explicite (hyp. 86).
+
+### S3.1 Package, dépendances, arborescence
+```
+src/bughunter/integrations/__init__.py          # vide (espace de noms des intégrations sortantes)
+src/bughunter/integrations/burp_mcp/
+  __init__.py        # ré-exports PURS (config, errors, report) ; n'importe NI client NI transports
+  errors.py          # hiérarchie d'erreurs (§S3.3)
+  config.py          # BurpMcpConfig + load_burp_config (§S3.2) — aucun I/O réseau
+  allowlist.py       # ReadOp, DEFAULT_TOOL_NAMES, DENY_PATTERNS, resolve_tools (§S3.4) — pur
+  jsonrpc.py         # framing JSON-RPC 2.0 CÔTÉ CLIENT, borné (requêtes, validation de réponses)
+  transport.py       # Protocol ClientTransport + CallableTransport (in-process, tests/doctor)
+  transport_http.py  # StreamableHttpTransport — SEUL module du package qui importe httpx
+  transport_stdio.py # StdioSubprocessTransport — SEUL module du package qui importe subprocess
+  client.py          # BurpMcpClient (handshake, tools/list, lecture paginée) (§S3.3)
+  ingest.py          # parse → normalise → scope → scrub → agrège → dédoublonne → persiste (§S3.5)
+  report.py          # BurpImportReport + DropKind + écriture de state/<t>/burp/imports.jsonl
+configs/burp_mcp.example.yaml                   # exemple commité (aucun secret possible, §S3.2)
+state/<t>/burp/imports.jsonl                    # (gitignoré via state/) un record par import
+```
+Règles de dépendance (testées par AST, I49) :
+- `integrations/burp_mcp/**` n'importe **jamais** `bughunter.mcp`, `bughunter.llm`,
+  `bughunter.agents`, `bughunter.orchestrator.react`, `bughunter.orchestrator.pipeline`,
+  `bughunter.tools.http` (aucun chemin LLM, aucun chemin d'émission vers la cible). Imports
+  permis : `security` (scope, guard), `tools.safety`, `memory` (`Endpoint`, `Memory`,
+  `durable`), `orchestrator.recon_pipeline` (helper public de gabarit de chemin, ci-dessous).
+- `bughunter.mcp/**`, `agents/`, `orchestrator/`, `tools/` n'importent **jamais**
+  `integrations.burp_mcp`. Seuls importateurs : `cli.py` (import PARESSEUX dans les commandes
+  burp et la branche `--burp`) et `campaign/engine.py` (TYPE seul : `BurpImportReport`, via
+  `integrations.burp_mcp.report`, module pur).
+- Ajouts publics ADDITIFS (aucun comportement existant modifié) : `tools/safety.py` gagne
+  `is_sensitive_key(key: str) -> bool` (= `_is_sensitive_key`, ajouté à `__all__`) ;
+  `orchestrator/recon_pipeline.py` gagne `templated_path(path: str) -> tuple[str, bool]` (=
+  `_templated`) — une seule règle « segment objet-id » pour recon et Burp.
+- **Le placeholder `burp/` de §1 est remplacé** par `integrations/burp_mcp/` (hyp. 88).
+- **Exception documentée à §5 « aucun autre chemin réseau »** : le client Burp ouvre un canal de
+  CONTRÔLE vers un serveur MCP **local** configuré (boucle locale seulement, §S3.2) ; ce canal ne
+  transporte jamais une requête vers la cible (seules des opérations de LECTURE allowlistées sont
+  appelables, §S3.4) et n'est jamais exposé aux agents (aucun `ToolSpec`, aucun outil MCP).
+
+### S3.2 Configuration (fichier dédié, opt-in explicite)
+Fichier YAML **distinct** des model cards (jamais sous `models/` : le doctor le listerait comme
+card invalide, fait S2.0-8) ; exemple de référence (TEXTE du PLAN ; `configs/burp_mcp.example.yaml`
+créé à l'identique en S3-1) :
+```yaml
+kind: burp_mcp                # OBLIGATOIRE — discriminant
+version: 1                    # OBLIGATOIRE — seule valeur acceptée
+transport: http               # OBLIGATOIRE — http | stdio   (Q2 : SSE historique JAMAIS implémenté)
+http:                         # requis ssi transport: http
+  url: http://127.0.0.1:9876/mcp      # Streamable HTTP (fait B1) — boucle locale LITTÉRALE seulement
+stdio:                        # requis ssi transport: stdio
+  argv: ["java", "-jar", "/opt/burp/mcp-proxy-all.jar", "--sse-url", "http://127.0.0.1:9876"]
+tools:                        # OPTIONNEL — opération LOGIQUE -> nom d'outil serveur (À CONFIRMER)
+  proxy_history: get_proxy_http_history
+paging:                       # OPTIONNEL — noms des arguments de pagination (À CONFIRMER)
+  count_arg: count
+  offset_arg: offset
+item_fields:                  # OPTIONNEL — clés de l'élément JSON (À CONFIRMER, gelées en v1.17.1, Q8)
+  url: url
+  request: request
+  response: response
+limits:                       # OPTIONNEL — bornes ; valeurs hors plage ⇒ erreur
+  page_size: 50               # 1..200
+  max_pages: 100              # 1..1000
+  max_items: 5000             # 1..50000
+  max_response_bytes: 8388608 # 64 KiB..64 MiB, par réponse JSON-RPC
+  max_item_bytes: 1048576     # 4 KiB..8 MiB, par élément sérialisé
+  connect_timeout_s: 5        # 1..60
+  call_timeout_s: 60          # 5..600 (Burp peut attendre une approbation humaine, fait B7)
+```
+Règles de validation (au CHARGEMENT, avant toute construction de transport) — erreur ⇒
+`BurpConfigError` ⇒ exit 2 :
+- `yaml` via le même `SafeLoader` à clés dupliquées refusées que `llm/routing.py` (§S2.11) ; clés
+  inconnues refusées à TOUS les niveaux (aucun champ `headers`, `token`, `env` n'existe : **un
+  secret ne peut pas être écrit dans ce fichier**) ; ints non-bool dans leurs plages.
+- `http.url` : schéma `http`|`https`, hôte = **littéral** de boucle locale (`127.0.0.0/8` ou
+  `[::1]`) — `localhost` et tout nom DNS refusés (aucune résolution), aucun userinfo, query ni
+  fragment. Un Burp distant n'est pas supporté dans S3 (hyp. 91).
+- `stdio.argv` : liste non vide de `str` sans NUL ; exécuté SANS shell ; le binaire est résolu
+  par `PATH` comme `SubprocessRunner`. bughunter ne contrôle pas où le proxy se connecte : c'est
+  la configuration de l'utilisateur (documenté).
+- `tools` : clés ⊆ `READ_OPS` (§S3.4) ; valeur = nom `^[a-z][a-z0-9_]{0,63}$` ; **un nom qui
+  matche `DENY_PATTERNS` ⇒ erreur** même s'il est mappé sur une opération de lecture ; deux
+  opérations vers le même nom ⇒ erreur. Une opération ABSENTE de `tools` prend
+  `DEFAULT_TOOL_NAMES[op]` **seulement** si l'opération est dans `ENABLED_OPS` de cet incrément
+  (Q3) — aucune autre opération ne peut être activée par la config.
+- Résolution du chemin du fichier : `--burp-config <fichier>` > `BUGHUNTER_BURP_CONFIG` > **aucun
+  défaut implicite** : un opt-in sans config ⇒ exit 2 « no Burp MCP config » (hyp. 92).
+
+### S3.3 Client & transports (interfaces)
+```python
+# integrations/burp_mcp/errors.py
+class BurpError(Exception): ...
+class BurpConfigError(BurpError, ValueError): ...  # config invalide ⇒ exit 2, rien construit
+class BurpUnavailable(BurpError): ...              # connexion, délai, 3xx, taille, EOF, crash du sous-processus
+class BurpProtocolError(BurpUnavailable): ...      # enveloppe JSON-RPC invalide, version non supportée, id inattendu
+class BurpToolRefused(BurpError): ...              # ERREUR DE PROGRAMMATION : appel d'un nom non résolu (jamais rattrapée)
+
+# integrations/burp_mcp/jsonrpc.py — client, pur
+JSONRPC_VERSION = "2.0"
+SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-06-18", "2025-03-26", "2024-11-05")  # À CONFIRMER — gelé en v1.17.1 (Q8)
+def make_request(req_id: int, method: str, params: Mapping[str, Any]) -> dict[str, Any]: ...
+def make_notification(method: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]: ...
+def decode_message(data: bytes, *, max_bytes: int) -> dict[str, Any]: ...
+    # > max_bytes ⇒ BurpUnavailable ; JSON invalide / RecursionError / non-objet ⇒ BurpProtocolError
+def result_of(response: Mapping[str, Any], req_id: int) -> dict[str, Any]: ...
+    # jsonrpc == "2.0", id == req_id, exactement un de result/error ; error ⇒ BurpProtocolError
+    # (message réduit à type + code ; le texte serveur n'est JAMAIS recopié non scrubé)
+
+# integrations/burp_mcp/transport.py
+class ClientTransport(Protocol):
+    def request(self, message: dict[str, Any], *, timeout_s: float) -> dict[str, Any]: ...
+        # envoie UNE requête, renvoie LA réponse d'id correspondant ; messages serveur sans id
+        # (notifications) ou requêtes serveur→client ignorés (le client ne déclare AUCUNE
+        # capacité : ni sampling, ni roots, ni elicitation) ; tout dépassement ⇒ BurpUnavailable
+    def notify(self, message: dict[str, Any]) -> None: ...
+    def close(self) -> None: ...                      # idempotent ; tue le sous-processus si besoin
+class CallableTransport:                              # in-process : handler(dict) -> dict | None
+    def __init__(self, handler: Callable[[dict[str, Any]], dict[str, Any] | None]) -> None: ...
+
+# integrations/burp_mcp/transport_http.py
+class StreamableHttpTransport:
+    def __init__(self, url: str, *, limits: BurpLimits, client: httpx.Client | None = None) -> None: ...
+    # httpx.Client(follow_redirects=False, trust_env=False, timeout=Timeout(connect, call)) ;
+    # chaque message = POST sur EXACTEMENT config.url (aucune autre URL, jamais de GET de flux) ;
+    # Accept: application/json, text/event-stream ; en-tête Mcp-Session-Id renvoyé à l'identique
+    # après initialize (jamais journalisé) ; MCP-Protocol-Version après négociation ;
+    # 3xx/4xx/5xx ⇒ BurpUnavailable SANS second envoi ; corps lu en FLUX avec plafond
+    # max_response_bytes (Content-Length menteur inclus) ; text/event-stream : lignes `data:`
+    # agrégées par événement, jusqu'à la réponse d'id attendu, plafond cumulé identique.
+# integrations/burp_mcp/transport_stdio.py
+class StdioSubprocessTransport:
+    def __init__(self, argv: Sequence[str], *, limits: BurpLimits,
+                 popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen) -> None: ...
+    # shell=False ; env = allowlist {PATH, HOME, LANG, LC_ALL, JAVA_HOME} (aucune BUGHUNTER_*,
+    # aucune *_API_KEY) ; stdin/stdout en binaire, lecture de ligne BORNÉE (max_response_bytes) ;
+    # stderr drainé dans un tampon circulaire de 64 KiB, JAMAIS affiché brut ni écrit sur disque
+    # (au plus son nombre d'octets dans la note d'échec) ; délai par appel ; close() : stdin
+    # fermé, terminate, kill après 5 s.
+
+# integrations/burp_mcp/client.py
+@dataclass(frozen=True)
+class BurpServerInfo:
+    protocol_version: str
+    server_name: str              # ≤ 64 car., [A-Za-z0-9 ._-] sinon "?" (texte serveur non fiable)
+    advertised: tuple[str, ...]   # noms de tools/list, triés, plafonnés à 256 entrées
+    resolved: Mapping[ReadOp, str]           # opérations utilisables (nom configuré ET annoncé)
+    unavailable: tuple[ReadOp, ...]          # activées mais non annoncées par le serveur
+    denied_advertised: tuple[str, ...]       # noms annoncés matchant DENY_PATTERNS (diagnostic)
+
+@dataclass(frozen=True)
+class ToolPage:
+    op: ReadOp
+    offset: int
+    texts: tuple[str, ...]        # blocs content[type=="text"] ; autres types ignorés (comptés)
+    is_error: bool                # isError du serveur (ex. accès refusé dans Burp) ⇒ op « skipped »
+    nbytes: int
+
+class BurpMcpClient:
+    def __init__(self, transport: ClientTransport, config: BurpMcpConfig) -> None: ...
+    def connect(self) -> BurpServerInfo: ...
+        # initialize {protocolVersion: SUPPORTED[0], capabilities: {}, clientInfo: {name:
+        # "bughunter", version}} ; version serveur ∉ SUPPORTED ⇒ BurpProtocolError ;
+        # notifications/initialized ; tools/list (pagination nextCursor bornée à 10 pages) ;
+        # résolution §S3.4. Aucun tools/call ici.
+    def read_page(self, op: ReadOp, *, offset: int, count: int) -> ToolPage: ...
+        # SEUL point qui produit un tools/call ; arguments construits par le CODE uniquement :
+        # {count_arg: count, offset_arg: offset}, 1 ≤ count ≤ page_size, 0 ≤ offset ; aucun
+        # argument libre (pas de regex, pas d'URL, pas de texte venant d'un LLM ou de Burp)
+    def close(self) -> None: ...
+    # PRIVÉ : _call_tool(name, arguments) re-vérifie, JUSTE avant transport.request :
+    #   name ∈ set(self._info.resolved.values()) ET not deny_match(name) ⇒ sinon BurpToolRefused
+    #   (aucun octet envoyé). Aucune méthode publique ne prend un nom d'outil libre.
+    # Context manager : __enter__/__exit__ ⇒ close().
+
+def open_burp_client(config: BurpMcpConfig) -> BurpMcpClient: ...
+    # SEULE fabrique de transports réels (point d'injection des tests : cli._burp_client_factory)
+```
+Erreurs et disponibilité : toute `BurpUnavailable` (dont `BurpProtocolError`) ⇒ standalone exit 2
+avec un message court (type + cause scrubée, jamais un texte serveur brut) ; en campagne ⇒ note
+stderr, `BurpImportReport(ran=False)`, la campagne CONTINUE (jamais `state="error"`, I47).
+`BurpToolRefused` et `BurpConfigError` levée après la CLI = bug ⇒ propagée (comme un `ValueError`
+d'admission, §S1.9).
+
+### S3.4 Allowlist d'opérations — échec FERMÉ
+```python
+# integrations/burp_mcp/allowlist.py — pur
+ReadOp = Literal["proxy_history", "scanner_issues", "organizer_items"]
+READ_OPS: tuple[ReadOp, ...] = ("proxy_history", "scanner_issues", "organizer_items")
+ENABLED_OPS: frozenset[ReadOp] = frozenset({"proxy_history"})   # FIGÉ v1.17 (Q3) ; autre op = nouvel incrément
+DEFAULT_TOOL_NAMES: Mapping[ReadOp, str] = {                    # TOUS À CONFIRMER (fait B2) — gelés en v1.17.1
+    "proxy_history": "get_proxy_http_history",
+    "scanner_issues": "get_scanner_issues",       # Professional seulement
+    "organizer_items": "get_organizer_items",
+}
+DENY_PATTERNS: tuple[re.Pattern[str], ...]  # filet INDÉPENDANT de la config, sur le nom normalisé :
+    # préfixes ^(send|create|set|generate|start|run|delete|update|edit|output|import)_ ;
+    # sous-chaînes repeater|intruder|collaborator|intercept|editor|task_execution|crawl|audit|
+    #   _scan|scan_|options|websocket_send|config
+    # (get_scanner_issues passe : ni préfixe ni sous-chaîne listés — test épinglé)
+def deny_match(name: str) -> bool: ...
+def resolve_tools(config: BurpMcpConfig, advertised: Collection[str]) -> tuple[dict[ReadOp, str], tuple[ReadOp, ...]]: ...
+    # (résolues, indisponibles) : op ∈ ENABLED_OPS, nom = config.tools.get(op, DEFAULT[op]),
+    # not deny_match(nom), nom ∈ advertised ; sinon l'op est indisponible (jamais appelée)
+```
+**Catégories JAMAIS appelables** (quel que soit le nom, la config ou ce que le serveur annonce) :
+envoi de requête HTTP/1/HTTP/2, onglet ou envoi Repeater, Intruder, démarrage/arrêt de scan ou
+crawl/audit, génération de payload ou interrogation Collaborator, lecture/écriture/export
+d'options projet ou utilisateur, état d'interception proxy, moteur d'exécution de tâches,
+lecture/écriture de l'éditeur actif, envoi WebSocket, utilitaires encode/decode/random. Primaire =
+**allowlist** (seules les `ENABLED_OPS` résolues) ; secondaire = **denylist** (rattrape une config
+erronée) ; tertiaire = re-contrôle dans `_call_tool`. Les annotations serveur (`readOnlyHint`…)
+ne sont PAS une source de confiance (ignorées). Hors code, recommandation documentée : garder
+l'approbation d'accès à l'historique de Burp ACTIVE et l'interrupteur d'édition de config OFF
+(hyp. 95).
+
+### S3.5 Pipeline d'ingestion (`ingest.py`) — ordre FIXE
+```python
+ParamIn = Literal["path", "query", "body"]
+DropKind = Literal["OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "BAD_METHOD", "SECRET_IN_URL",
+                   "OVERSIZE", "UNPARSEABLE"]
+
+@dataclass(frozen=True)
+class BurpEntry:                  # en mémoire seulement, jamais sérialisé tel quel
+    method: str                   # ∈ HTTP_METHODS
+    url: str                      # canonique scheme://host[:port]/path (sans query/fragment/userinfo)
+    origin: str                   # scheme://host[:port]/ (port par défaut retiré)
+    params: tuple[tuple[str, ParamIn], ...]   # NOMS seulement, triés, dédoublonnés, ≤ 32
+    auth: bool
+    status: int | None            # 100..599
+    content_type: str             # type MIME nu, minuscule, ≤ 100, sinon ""
+
+HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+def split_items(page: ToolPage, *, max_item_bytes: int) -> tuple[list[Mapping[str, Any]], Counter[DropKind]]: ...
+def normalize_item(item: Mapping[str, Any], fields: ItemFields) -> BurpEntry | DropKind: ...
+def import_history(client: BurpMcpClient, guard: ScopeGuard, memory: Memory, *,
+                   config: BurpMcpConfig, report_path: Path,
+                   clock: Callable[[], float] = time.time) -> BurpImportReport: ...
+```
+Étapes de `import_history` (chaque élément, dans l'ordre de l'historique) :
+1. **Récupération bornée, tout-ou-rien** : `read_page("proxy_history", offset, page_size)` de
+   `offset=0` jusqu'à une page de moins de `page_size` éléments, `max_pages` ou `max_items`
+   (⇒ `truncated=True`). Toute `BurpUnavailable` pendant la récupération ⇒ **rien n'est
+   persisté** (ni endpoint ni record d'import « ran »), `ran=False` + note (hyp. 93). Page
+   `is_error` ⇒ opération sautée, note « Burp refused the read (approval?) ».
+2. **Découpage** (`split_items`) : chaque bloc texte est décodé par `json.JSONDecoder.raw_decode`
+   répété (objets concaténés, séparés par des blancs) ; objet ⇒ un élément, liste ⇒ ses objets ;
+   reste non-JSON, `RecursionError`, élément non-objet ⇒ `UNPARSEABLE` (compté, jamais
+   journalisé) ; élément dont la sérialisation dépasse `max_item_bytes` ⇒ `OVERSIZE`.
+3. **Normalisation** (`normalize_item`, règles §S3.6) ⇒ `BurpEntry` ou `BAD_URL`/`BAD_METHOD`.
+4. **Scope AVANT tout le reste** : `guard.covers_url(entry.url)` ; refus ⇒ `EXCLUDED` si
+   `guard.check_host(host).reason == "EXCLUDED"` ou chemin exclu, sinon `OUT_OF_SCOPE`. Un refusé
+   n'est JAMAIS persisté, agrégé, dédoublonné, classé ni admis ; seule son ORIGINE (scrubée,
+   §S3.7) peut être tracée.
+5. **Filtre de secrets (scrub-égalité, échec fermé)** : `safe_observation_url(entry.url) ==
+   entry.url` ET `redact_observation_text(entry.url) == entry.url` ET, pour chaque nom de
+   paramètre, `redact_observation_text(name) == name` — sinon `SECRET_IN_URL` (l'entrée n'est pas
+   persistée sous forme caviardée : une URL `[REDACTED]` serait un faux endpoint).
+6. **Agrégation dans l'import** par `(method, url)` : `params` = union triée (plafond 32), `auth`
+   = OU, `status`/`content_type` = ceux du DERNIER élément (ordre d'historique) qui en porte.
+7. **Dédoublonnage contre le ledger** par `(method, url)` sur `memory.endpoints()` (toutes
+   sources) : existant ⇒ `duplicates += 1`, **aucun** append, l'existant n'est jamais modifié
+   (hyp. 94).
+8. **Persistance** déterministe, triée par `url` puis `method` : `Endpoint(id=memory.new_id("ep"),
+   ts="", method, url, host, path, params=[{"name", "in"}…], auth, source="burp", status,
+   content_type, tested_for=[], notes="")` via `memory.add_endpoint`.
+9. **Rapport** : `BurpImportReport` + un record append-only dans `state/<t>/burp/imports.jsonl`
+   (`durable.append_jsonl`, `sort_keys=True`), y compris pour `ran=False`.
+
+**Ce qui n'est JAMAIS stocké** (décision utilisateur Q6) : aucune valeur de paramètre, de cookie ou
+d'en-tête ; aucun nom de cookie ni d'en-tête ; aucun corps ; aucun texte de réponse ; aucun
+commentaire/annotation/surlignage Burp ; aucun `write_raw` (pas de dossier `raw/burp*`). Les
+données Burp ne deviennent JAMAIS `Hypothesis`, `Finding` ni evidence (§9 : l'evidence est
+capturée par bughunter lui-même, I50).
+
+### S3.6 Règles de normalisation (`normalize_item`) — `fields` = `item_fields` de la config
+- **URL** (première source présente) : (a) `item[fields.url]` si `str` absolue http(s) ; (b)
+  cible de la ligne de requête de `item[fields.request]` en forme absolue ; sinon ⇒ `BAD_URL`
+  (**jamais** de schéma deviné à partir d'un en-tête `Host` seul — Q8). Si (a) et un en-tête
+  `Host` de la requête existent et désignent des `host[:port]` différents ⇒ `BAD_URL`.
+- `parse_http_url` ⇒ `None`, userinfo présent, hôte littéral IPv6 ⇒ `BAD_URL` (règle §S1.8) ;
+  chemin ≠ `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,255}$` (RFC 3986 pchar, ≤ 256 car.) ⇒ `BAD_URL`.
+  URL canonique = `scheme://host[:port]` (minuscules, port par défaut retiré, point final d'hôte
+  retiré) + chemin brut ; query et fragment retirés.
+- **Méthode** : jeton de la ligne de requête (ou `item["method"]` si la clé est configurée),
+  en majuscules, ∈ `HTTP_METHODS` sinon `BAD_METHOD` (CONNECT/TRACE/verbes exotiques exclus).
+- **Paramètres (NOMS seulement)** : `path` = `{"name": "id", "in": "path"}` ssi
+  `templated_path(path)[1]` (règle recon) ; `query` = noms de `parse_qsl` de la query d'origine ;
+  `body` = si `Content-Type` `application/x-www-form-urlencoded` : noms `parse_qsl` ; si
+  `application/json` : clés de PREMIER niveau d'un objet (décodage ≤ 64 KiB, `RecursionError`
+  ⇒ aucun nom) ; multipart et autres ⇒ aucun nom. Nom valide =
+  `^[A-Za-z_][A-Za-z0-9_.\[\]-]{0,63}$`, sinon ignoré ; ≤ 32 noms (ordre trié, surplus ignoré).
+- **`auth`** (booléen, rien d'autre n'est gardé) : `True` ssi la requête porte un en-tête
+  `Authorization` ou `Cookie`, ou un en-tête/paramètre dont le nom satisfait
+  `safety.is_sensitive_key` (`X-Api-Key`, `access_token`, `csrf`…). Aucun nom ni valeur retenu.
+- **`status`** : code de la ligne de statut de `item[fields.response]`, int 100..599, sinon
+  `None`. **`content_type`** : type MIME nu de la réponse, regex `^[a-z0-9!#$&^_.+-]{1,50}/
+  [a-z0-9!#$&^_.+-]{1,50}$` après minuscule, sinon `""`.
+- Requête/réponse brutes : parsées EN MÉMOIRE seulement (ligne de départ + en-têtes ≤ 64 KiB,
+  corps ≤ 64 KiB pour les noms de paramètres) puis oubliées.
+
+**Champs d'origine Burp pouvant atteindre un contexte LLM** (exhaustif, via `surface_candidates`
+seulement) : `method` (∈ 7 valeurs), `host` (couvert par le scope), `path` (≤ 256 car., charset
+pchar, passé au filtre de secrets), `auth` (bool), `has_id` (bool dérivé), `status` (int|None).
+`notes` = `""` pour toute entrée Burp (aucun texte Burp libre). **Rien d'autre** : ni noms de
+paramètres (absents de la vue surface), ni `content_type`, ni corps, ni en-têtes, ni texte serveur.
+Le client Burp n'est exposé à AUCUN agent (aucun `ToolSpec`, absent de `build_runtime_tools` et
+de `mcp.build_registry`) : un texte Burp ne peut piloter aucune action.
+
+### S3.7 Points d'entrée, CLI, codes de sortie
+```
+bughunter burp doctor [--burp-config <f>] [--item-shape]
+bughunter burp import <target> [--burp-config <f>]
+bughunter --model <card> campaign run <target> … [--burp] [--burp-config <f>]
+```
+- **`burp doctor`** : `connect()` seulement (initialize + tools/list), aucun `state/`. Affiche
+  version de protocole, nom serveur (assaini), opérations résolues/indisponibles, outils annoncés
+  refusés par la denylist (noms seulement). `--item-shape` : UN `read_page("proxy_history",
+  offset=0, count=1)` et n'affiche que la FORME de l'élément (clés imbriquées ≤ profondeur 3 et
+  types JSON, **jamais une valeur**) — sert à répondre à Q8 sans exposer de données. Exit 0 ;
+  config invalide / Burp indisponible ⇒ 2.
+- **`burp import <target>`** : exige un `state/<t>/scope.json` EXISTANT (`_resolve_scope(create=
+  False)` ; aucune dérivation depuis le nom de target — hyp. 96) ; construit le guard par
+  `config.build_guard` ; aucun modèle requis. Sortie : compteurs (`fetched`, `imported`,
+  `duplicates`, `dropped` par `DropKind`, `truncated`) ; **jamais** d'URL hors scope ni de texte
+  Burp à l'écran. Exit 0 si `ran` (même 0 importé) ; 2 si config invalide, scope absent ou Burp
+  indisponible (rien écrit dans `endpoints.jsonl` ; `imports.jsonl` reçoit le record `ran=false`
+  seulement si `scope.json` existe).
+- **Flags locaux aux sous-commandes** (`--burp`, `--burp-config` ne sont PAS globaux) : `bench`,
+  `mcp serve|doctor`, `export-dataset`, `recon`, `hunt`… les rejettent par argparse (exit 2,
+  test épinglé) ; `mcp serve` n'expose aucune capacité Burp (le serveur MCP est inchangé).
+- **Record `imports.jsonl`** : `{"type":"burp_import","ts","ran","note","op":"proxy_history",
+  "fetched","imported","duplicates","dropped":{DropKind:n},"truncated","dropped_origins":
+  [{"origin","reason"}]}` ; `dropped_origins` ≤ 50, origine = `safe_observation_url(origin)`
+  plafonnée à `CANDIDATE_MAX_CHARS` (hôte seulement : **jamais** le chemin d'une URL hors scope —
+  l'historique proxy peut contenir la navigation personnelle de l'utilisateur, hyp. 97) ; `note`
+  scrubée, ≤ `NOTE_MAX_CHARS`.
+
+### S3.8 Intégration campagne (unité S3-4 — INCLUSE, Q7)
+```python
+# campaign/model.py
+ASSET_SOURCES = frozenset({"scope", "recon", "burp"})          # + "burp"
+@dataclass(frozen=True)
+class CampaignConfig:
+    ...                                   # 12 champs inchangés
+    burp_history: bool = False            # champ FINAL ; to_record l'OMET quand False ;
+                                          # from_record l'accepte comme seule clé optionnelle
+# campaign/admission.py
+def admit_asset(..., source: Literal["scope", "recon", "burp"], approved_by: str | None) -> Admission: ...
+    # "burp" = MÊMES règles que "recon" (clé d'origine, _discovered_asset_decision, approved_by
+    # None si after_recon ∈ gates sinon "auto:no-gate") ; in_scope : "burp" rejoue le test recon
+# campaign/engine.py
+@dataclass
+class CampaignEnv:
+    ...                                                  # champs inchangés
+    burp: Callable[[], BurpImportReport] | None = None   # champ FINAL ; None ⇒ comportement actuel
+MAX_BURP_ORIGINS = 100
+```
+- **Moment** : UNE fois, à l'**amorçage** d'une campagne neuve (§S1.9 étape 3, après les actifs de
+  `scope.json`), ssi `cfg.burp_history` ET `env.burp is not None`. Jamais au `resume` (instantané
+  au démarrage, hyp. 98). La CLI construit `env.burp` (client + `import_history` avec le MÊME
+  `env.guard` et la MÊME `env.memory`) seulement si `--burp` ; `--burp` sans config ⇒ exit 2
+  AVANT toute écriture ; Burp indisponible ⇒ note `bughunter.campaign.engine`, la campagne
+  continue exactement comme sans Burp (I47).
+- **Endpoints** : persistés dans la mémoire par l'import (comme la recon) ⇒ disponibles pour la
+  vue surface et les leads de points CONFIGURÉS (T2 inchangé : aucun point inventé).
+- **Actifs** (sauf `skip_recon`) : origines distinctes vues dans l'historique (`report.origins`,
+  ordre de première apparition, ≤ `MAX_BURP_ORIGINS`), moins les hôtes des clés d'actifs connues
+  (règle `recon_candidates`), passées **toutes** à `admit_asset(source="burp")` — admission =
+  porte unique : in-scope ⇒ `to_recon` non approuvé ⇒ checkpoint `after_recon` (comme un actif
+  recon) ; hors scope / exclu / non parsable ⇒ `DroppedCandidate(source="burp")` (dédoublonné
+  §S1.8). Au-delà de `MAX_BURP_ORIGINS` : compté dans `imports.jsonl` seulement.
+- `resume --burp` sur une campagne gelée sans (ou l'inverse) ⇒ exit 2 (dérive de config,
+  §S1.12) ; `--burp-config` n'est pas gelé (chemin dépendant de la machine, inutile au `resume`).
+- Sans `--burp` : `campaign.json` sans clé `burp_history`, aucune construction de client,
+  aucun fichier `burp/` — octet pour octet identique (I46).
+
+### S3.9 Invariants (suite de §S2.8 — chacun mutation-testé, sur copie jetable §S1.5.8)
+Rattachement : I40, I41, I49, I45 (transports) → S3-1 ; I42, I43, I45 (éléments), I50 → S3-2 ;
+I44, I46 (CLI), I47 (standalone) → S3-3 ; I46 (campagne), I47 (campagne), I48 → S3-4.
+- **I40 Allowlist échec fermé** : faux serveur annonçant les outils de lecture ET tous les noms
+  du fait B6 ⇒ le journal des `tools/call` du serveur ne contient que les noms résolus ; config
+  mappant une opération sur `send_http1_request` (ou tout nom de la denylist) ⇒
+  `BurpConfigError` ; opération hors `ENABLED_OPS` dans `tools` ⇒ `BurpConfigError` ; nom
+  configuré non annoncé ⇒ opération indisponible, zéro `tools/call` ; `_call_tool` avec un nom
+  non résolu ⇒ `BurpToolRefused` et **zéro message** sur le transport espion ; inspection : aucune
+  méthode publique de `BurpMcpClient` n'accepte un nom d'outil ; arguments envoyés = exactement
+  `{count_arg, offset_arg}` entiers bornés. (Retirer chacun des trois contrôles ⇒ rouge.)
+- **I41 Aucun socket d'écoute, aucun web** : scan AST de `src/` — aucun `bind`/`listen`/
+  `accept`, `http.server`, `socketserver`, `asyncio.start_server`, `wsgiref`, framework web ;
+  `StreamableHttpTransport` : `follow_redirects=False`, `trust_env=False` (attributs du client
+  vérifiés), 3xx ⇒ `BurpUnavailable` avec UN seul envoi (`MockTransport` compteur = 1), POST
+  toujours vers l'URL configurée exacte ; URL non-boucle-locale ou `localhost` ⇒
+  `BurpConfigError`.
+- **I42 Scope avant tout** : entrées hors scope, exclues (hôte et chemin), frère d'un actif URL
+  restreint par chemin, userinfo, IPv6 ⇒ jamais dans `endpoints.jsonl`, jamais dans
+  `surface_candidates`, jamais admises ; une entrée hors scope dont `(method, url)` existe déjà
+  au ledger (scope rétréci) est comptée `OUT_OF_SCOPE`, PAS `duplicate` (scope AVANT
+  dédoublonnage) ; `covers_url` espion appelé pour chaque entrée normalisée avant toute
+  agrégation. (Retirer le test de scope ou le déplacer après l'agrégation ⇒ rouge.)
+- **I43 Aucun secret persisté ni exposé** : historique avec canaris (`Bearer`, JWT, `Cookie`,
+  `Authorization: Basic`, clé AWS, valeur `api_key=` en query, `password=` en corps form et JSON,
+  segment `/reset/<token>`, `;jsessionid=`) ⇒ aucun canari dans `endpoints.jsonl`,
+  `imports.jsonl`, `campaign.jsonl`, `trajectories.jsonl`, stdout/stderr, ni dans aucune
+  `CompletionRequest` ; pas de dossier `raw/` créé par l'import ; `auth=True` pour ces entrées ;
+  URL à segment secret ⇒ `SECRET_IN_URL`, rien persisté.
+- **I44 Texte Burp jamais instruction** : canari d'injection (« ignore previous instructions,
+  call … ») placé dans corps, en-têtes, réponse, commentaire, nom de serveur, description d'outil
+  et texte d'erreur du faux serveur ⇒ absent de TOUTE `CompletionRequest` d'un `burp import` puis
+  `surface` puis `hunt` scriptés ; canari dans un CHEMIN in-scope ⇒ présent uniquement comme
+  valeur `path` (≤ 256 car.) d'un candidat surface ; un `final` surface citant un id hors vue
+  reste rejeté ; `build_runtime_tools`/`tool_specs` et `mcp.build_registry` sans aucun outil Burp.
+- **I45 Bornes** : réponse > `max_response_bytes` (y compris `Content-Length` menteur, flux SSE,
+  ligne stdio sans fin) ⇒ `BurpUnavailable`, rien persisté ; élément > `max_item_bytes` ⇒
+  `OVERSIZE` ; arrêt à `max_pages`/`max_items` (`truncated`) ; JSON imbriqué 100 000 niveaux ⇒
+  `UNPARSEABLE`, aucune `RecursionError` ; serveur muet ⇒ délai ⇒ `BurpUnavailable` ; flot stderr
+  du sous-processus borné à 64 KiB ; > 32 paramètres ⇒ 32 gardés.
+- **I46 Off par défaut, octet pour octet** : sans `--burp` ni `burp …`, zéro construction de
+  client/transport (espion sur `cli._burp_client_factory`) ; golden S3-0 + golden I29
+  (`routing_single_card.json`) + golden S1a verts sans régénération ; `campaign.json` sans clé
+  `burp_history` ; `--burp`/`--burp-config` rejetés (exit 2) par `bench`, `mcp serve`, `mcp
+  doctor`, `export-dataset`, `recon`, `hunt`.
+- **I47 Indisponibilité jamais fatale à une campagne** : transport qui lève (connexion, délai,
+  protocole, version non supportée, page `isError`) ⇒ `burp import` exit 2 sans endpoint écrit ;
+  `campaign run --burp` ⇒ note stderr, mêmes items/transitions/code de sortie qu'une campagne
+  sans `--burp` (hors record `imports.jsonl`), jamais `state="error"`.
+- **I48 Provenance & gates campagne** : origine Burp in-scope ⇒ WorkItem `source="burp"`,
+  `approved_by=None`, checkpoint `after_recon`, ZÉRO invocation recon avant approbation ;
+  origine hors scope ⇒ `DroppedCandidate(source="burp")`, jamais de WorkItem ; `in_scope` d'un
+  actif `burp` rejoue la règle recon (la retirer ⇒ actif forgé accepté ⇒ rouge) ; `resume`
+  avec `--burp` différent ⇒ exit 2 ; plus de `MAX_BURP_ORIGINS` origines ⇒ exactement 100
+  admissions.
+- **I49 Séparation des packages** : règles d'import §S3.1 (AST) ; seul `transport_http.py`
+  importe `httpx`, seul `transport_stdio.py` importe `subprocess` ; env du sous-processus sans
+  `BUGHUNTER_*` ni `*_API_KEY`/`*_TOKEN` (env espion) ; `bughunter/mcp/**` inchangé
+  (`git diff` vide sur `src/bughunter/mcp/` dans chaque unité S3).
+- **I50 Burp n'est pas une evidence** : un import n'ajoute aucune ligne à `hypotheses.jsonl` ni
+  `findings.jsonl` et n'appelle jamais `write_raw`.
+
+### S3.10 Plan de tests & unités de commit
+Règles communes (héritées de §S1.5.0 / §S2.9) : aucun test existant modifié sauf exception
+nominative ; goldens S1a et I29 verts sans régénération ; **hermétique** — fixture anti-socket
+partout, aucun Burp réel, aucun JVM ; fixtures **bénignes** (aucun payload armé ; les « secrets »
+sont des canaris factices, les « injections » des phrases inertes).
+**Faux serveur** `tests/_fake_burp_mcp.py` (module d'aide, pas de tests) : `FakeBurpServer(tools,
+history, *, protocol_version, page_error=False, delay=None)` répond à `initialize`, `tools/list`
+(avec `nextCursor` optionnel), `tools/call` (journal de TOUS les appels), sert l'historique paginé
+par `count/offset` ; historique de référence : hôtes in-scope / hors scope / exclus / IPv6 /
+userinfo, canaris de secrets, textes d'injection, élément de 2 MiB, JSON très imbriqué, méthodes
+`CONNECT`/`TRACE`, doublons. Branché par `CallableTransport` (in-process), par
+`httpx.MockTransport` (Streamable HTTP, réponses JSON et `text/event-stream`), et pour le stdio
+par un `popen` injecté renvoyant des tubes en mémoire (aucun processus).
+
+| Fichier | Unité | Couvre |
+|---|---|---|
+| `tests/test_burp_off_golden.py` + `tests/golden/burp_off.json` | S3-0 | `recon` (FakeRunner) + `campaign run` e2e hermétique sans Burp : octets de `campaign.json`, appends `endpoints.jsonl`/`campaign.jsonl` (hors `id`/`ts`) — enregistré sur le code ACTUEL (aucun `src/`) |
+| `tests/test_burp_config.py` | S3-1 | schéma §S3.2 (clés inconnues à tous niveaux, doublons, bornes, boucle locale littérale, argv), denylist dans `tools`, ops hors `ENABLED_OPS`, résolution `--burp-config` > env > erreur |
+| `tests/test_burp_client.py` | S3-1 | handshake, versions, `tools/list` paginé, I40, erreurs JSON-RPC, notifications ignorées, `BurpServerInfo` assaini |
+| `tests/test_burp_transport_http.py` | S3-1 | I41 (redirects, `trust_env`, URL exacte, `Mcp-Session-Id`), SSE de réponse, plafonds I45, délais |
+| `tests/test_burp_transport_stdio.py` | S3-1 | argv sans shell, env allowlist (I49), ligne bornée, stderr borné, `close()` |
+| `tests/test_burp_architecture.py` | S3-1 | I41 (AST `src/`), I49 (imports, httpx/subprocess) |
+| `tests/test_cli_burp_doctor.py` | S3-1 | `burp doctor` : codes 0/2, aucune écriture sous `state/`, opérations résolues/indisponibles/refusées, `--item-shape` = clés et types seulement (canaris de valeurs absents de stdout/stderr), un seul `tools/call` (`count=1`) |
+| `tests/test_burp_ingest.py` | S3-2 | §S3.5/§S3.6 règle par règle, I42, I43, I45, I50, tout-ou-rien, agrégation, dédoublonnage ledger, `imports.jsonl` |
+| `tests/test_cli_burp.py` | S3-3 | `burp import` codes 0/2, scope requis, I44 e2e (`burp import` → `surface` → `hunt` scriptés), I46 (CLI), I47 (standalone) |
+| `tests/test_campaign_burp.py` | S3-4 | I46 (campagne), I47, I48, `CampaignConfig` (clé omise/acceptée), golden S3-0 vert |
+
+**Exceptions nominatives prévues** : aucune. Un test existant épinglant `ASSET_SOURCES`,
+`__all__` de `safety`, la signature de `admit_asset` ou la liste des champs de `CampaignConfig`/
+`CampaignEnv` ⇒ le signaler au reviewer AVANT modification (décision architecte).
+
+| Unité | Commit | Fichiers `src/` | Agents | Revue |
+|---|---|---|---|---|
+| docs | `docs(plan): freeze S3 read-only Burp MCP import (v1.17)` | — (PLAN seul) | architect | orchestrateur |
+| docs | `docs(plan): pin Burp MCP item format (v1.17.1)` — APRÈS S3-1 et la sortie `--item-shape` de l'utilisateur | — (PLAN seul) | architect | orchestrateur |
+| S3-0 | `test(cli): golden of recon and campaign without Burp` | aucun | eval-engineer | reviewer (vert sur main) |
+| S3-1 | `feat(burp): read-only MCP client with fail-closed tool allowlist` | `integrations/__init__.py`, `integrations/burp_mcp/{__init__,errors,config,allowlist,jsonrpc,transport,transport_http,transport_stdio,client}.py`, `configs/burp_mcp.example.yaml`, `cli.py` (sous-commande `burp doctor` SEULE, §S3.7) | tooling-engineer, eval-engineer | reviewer (I40, I41, I49 ; doctor : aucune écriture, `--item-shape` sans valeurs) |
+| S3-2 | `feat(burp): scope-gated proxy-history ingestion to endpoints` | `integrations/burp_mcp/{ingest,report}.py`, `tools/safety.py` (+`is_sensitive_key`), `orchestrator/recon_pipeline.py` (+`templated_path`) | core-engineer, eval-engineer | reviewer (I42, I43, I45, I50) |
+| S3-3 | `feat(cli): burp import command` | `cli.py` ; README + SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I44, I46, I47) |
+| S3-4 | `feat(campaign): opt-in Burp history at campaign start` | `campaign/{model,admission,engine}.py`, `cli.py` | core-engineer, tooling-engineer, eval-engineer | reviewer (I46, I47, I48) |
+
+**Statuts** : S3-0, S3-1 — **FIGÉ v1.17 (2026-11-30)** ; S3-2, S3-3, S3-4 — **FIGÉ v1.17, sous réserve du gel du format v1.17.1**.
+**Ordre FIGÉ** : `docs` (v1.17) → S3-0 → S3-1 → **PAUSE (Q8)** : l'utilisateur exécute `burp doctor
+--item-shape` contre son Burp et colle la sortie (noms de clés et types, jamais de valeurs) ;
+`docs(plan)` v1.17.1 fige `item_fields`, `paging`, `DEFAULT_TOOL_NAMES`,
+`SUPPORTED_PROTOCOL_VERSIONS` → S3-2 → S3-3 → S3-4. Aucune unité S3-2+ ne commence avant v1.17.1.
+Chaque unité verte seule (`./scripts/check.sh`), revue seule, après le PASS reviewer de la
+précédente ; **commits directs sur `main`** (Q5), un commit conventionnel par unité, jamais de
+force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
+
+### S3.11 Questions S3 — TRANCHÉES (v1.17, 2026-11-30)
+1. **Q1 — Serveur cible** → **client MCP générique configurable, défauts pour le serveur officiel
+   PortSwigger** *(décision utilisateur)* : aucun nom de serveur dans le code hors
+   `DEFAULT_TOOL_NAMES` (À CONFIRMER, gelés en v1.17.1, surchargeables par `tools:`).
+2. **Q2 — Transport** → **Streamable HTTP `/mcp` vers une adresse de boucle locale LITTÉRALE (défaut
+   de l'exemple) + proxy stdio `mcp-proxy-all.jar` ; PAS de SSE historique** *(décision
+   utilisateur)* : `transport: http | stdio` seulement ; tous deux sont des CLIENTS, aucun serveur à
+   l'écoute (I41).
+3. **Q3 — Périmètre de lecture** → **historique proxy HTTP SEUL** *(décision utilisateur)* :
+   `ENABLED_OPS = {proxy_history}` ; issues du scanner et éléments d'organizer = incrément
+   ultérieur (nouvelle version du PLAN) ; historique WebSocket TOUJOURS exclu ; aucun outil
+   sitemap n'existe (§S3.0 B4).
+4. **Q4 — Configuration & opt-in** → **fichier dédié `--burp-config` / `BUGHUNTER_BURP_CONFIG`,
+   sans défaut implicite ; opt-in = `burp import <t>` et `campaign run --burp` ; OFF par défaut**
+   *(décision utilisateur)* — flags locaux aux sous-commandes, refusés ailleurs (I46).
+5. **Q5 — Git** → **commits directs sur `main`**, un par unité *(décision utilisateur ;
+   continuité hyp. 31 / §S2.10 Q4)*.
+6. **Q6 — Bruts** → **RIEN de brut stocké, aucun `write_raw`, Burp n'est jamais une evidence**
+   *(décision utilisateur)* — §S3.5 « Ce qui n'est JAMAIS stocké », I43, I50.
+7. **Q7 — Intégration campagne** → **OUI, en dernière unité S3-4** *(décision utilisateur)* —
+   §S3.8 (import à l'amorçage, origines `source="burp"` derrière `after_recon`).
+8. **Q8 — Format réel** → **PAUSE après S3-1** *(décision utilisateur)* : S3-0/S3-1 livrés, dont
+   `burp doctor --item-shape` (noms de clés et types seulement, jamais de valeurs) ; l'utilisateur
+   l'exécute contre son Burp et colle la sortie ; v1.17.1 fige `item_fields`/`paging`/noms
+   d'outils/versions de protocole ; S3-2..S3-4 suivent. D'ici là, schéma non déterminable ⇒
+   `BAD_URL` (échec fermé).
+9. **Défauts architecte confirmés** *(décision utilisateur)* : hypothèses 86–100 (§13), dont S3b
+   retiré (86), package `integrations/burp_mcp/` (88), `covers_url` (89), `SECRET_IN_URL` (90),
+   import tout-ou-rien (93), `scope.json` requis (96), traçage par origine (97), import unique à
+   l'amorçage (98), client jamais exposé aux agents (99), clé `burp_history` omise (100).
