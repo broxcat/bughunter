@@ -31,7 +31,7 @@ from typing import Any, Literal
 import yaml
 
 from bughunter import config, doctor
-from bughunter.agents.base import HUNTER
+from bughunter.agents.base import HUNTER, MAX_STEPS_CAP
 from bughunter.campaign import (
     DEFAULT_GATES,
     EXIT_CAP,
@@ -564,6 +564,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     ``validate`` to re-test independently. Without an id_map (or behind ``--goal``) it
     falls back to the generic probe-and-summarise loop.
     """
+    if not 1 <= args.max_steps <= MAX_STEPS_CAP:  # S2-5: before any card/provider/request
+        return _fail(f"--max-steps must be in 1..{MAX_STEPS_CAP}, got {args.max_steps}")
     config.load_dotenv()
     chosen = _command_card(args, "hunt")
     if chosen is None:
@@ -1192,6 +1194,10 @@ def _load_campaign(store: CampaignStore, *, writable: bool = False) -> CampaignM
         meta = store.load_meta()
     except (ValueError, TypeError, KeyError) as exc:
         print(f"error: unreadable {store.meta_path}: {exc}", file=sys.stderr)
+        # One-line remedy (S2-5): nothing ever overwrites or abandons an unreadable meta.
+        path = shlex.quote(str(store.meta_path))
+        print(f"       remedy: move it aside, e.g. `mv {path} {path}.bak`, then `campaign run`",
+              file=sys.stderr)
         return None
     if meta is None:
         print(f"error: no campaign in {store.meta_path.parent}", file=sys.stderr)
@@ -1913,9 +1919,9 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
         p.add_argument("--retest", action="store_const", const=True, default=None,
                        help=h("also re-enqueue leads already tested"))
         p.add_argument("--max-steps", type=int, default=None, dest="max_steps",
-                       help=h("ReAct steps per hunt/validate subtask (default 6); running "
-                              "out without a probe result counts as a failed attempt "
-                              "(reason STEP_BUDGET)"))
+                       help=h(f"ReAct steps per hunt/validate subtask (default 6, at most "
+                              f"{MAX_STEPS_CAP}); running out without a probe result counts "
+                              "as a failed attempt (reason STEP_BUDGET)"))
         p.add_argument("--enable-mutation", action="store_const", const=True, default=None,
                        dest="enable_mutation",
                        help=h("enable MUTATING verticals (csrf); requires the before_hunt gate"))
@@ -2033,7 +2039,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_hunt = sub.add_parser("hunt", aliases=["h"], help="run the ReAct loop against the model")
     add_target(p_hunt)
     p_hunt.add_argument("--goal", default=None, help="override the hunt goal")
-    p_hunt.add_argument("--max-steps", type=int, default=6, dest="max_steps")
+    p_hunt.add_argument("--max-steps", type=int, default=6, dest="max_steps",
+                        help=f"ReAct steps of the generic probe loop (default 6, at most "
+                             f"{MAX_STEPS_CAP})")
     p_hunt.add_argument(
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="enable MUTATING verticals (CSRF: benign, reversible state change); off by default",

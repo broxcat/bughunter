@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
+from bughunter.agents.base import MAX_STEPS_CAP as MAX_STEPS_CAP  # S2-5; next to MAX_ATTEMPTS_CAP
 from bughunter.llm.routing import ROUTABLE_PHASES, RoutablePhase
 from bughunter.llm.routing import Phase as Phase  # moved to llm/routing (S2-1); re-exported
 from bughunter.orchestrator.pipeline import Family
@@ -419,7 +420,9 @@ class CampaignConfig:
 
 def validate_config(config: CampaignConfig) -> None:
     """``ValueError``: mutation or second-order without ``before_hunt`` (an empty gate set
-    included), bounds ≤ 0, unknown gate/family."""
+    included), bounds ≤ 0, ``max_attempts > MAX_ATTEMPTS_CAP``, ``max_steps > MAX_STEPS_CAP``
+    (S2-5: also replayed by ``from_record``, so a frozen ``campaign.json`` beyond the cap is
+    unreadable), unknown gate/family."""
     unknown_gates = set(config.gates) - _GATES
     if unknown_gates:
         raise ValueError(f"unknown gate(s): {sorted(unknown_gates)}")
@@ -432,6 +435,8 @@ def validate_config(config: CampaignConfig) -> None:
             raise ValueError(f"{name} must be a positive int, got {value!r}")
     if config.max_attempts > MAX_ATTEMPTS_CAP:
         raise ValueError(f"max_attempts must be <= {MAX_ATTEMPTS_CAP}")
+    if config.max_steps > MAX_STEPS_CAP:
+        raise ValueError(f"max_steps must be <= {MAX_STEPS_CAP}")
     # Both write server state (csrf; the second-order sqli setter) => a human decides on the
     # lot before any hunt: before_hunt is mandatory, so `--gates none` is refused (v1.12.2).
     for flag in ("enable_mutation", "enable_second_order"):

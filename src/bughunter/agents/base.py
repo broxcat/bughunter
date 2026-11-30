@@ -14,6 +14,12 @@ from bughunter.orchestrator.context import Task
 # The ReAct step budget of a subtask when the caller passes none (PLAN §S1.5.3). Equal to
 # ``CampaignConfig().max_steps`` (a test pins it): a default campaign emits today's Task.
 DEFAULT_MAX_STEPS = 6
+# Upper bound of a configured step budget (PLAN §S2.7, S2-5; symmetric with
+# ``campaign.model.MAX_ATTEMPTS_CAP``): ``RuntimeAgent.make_task`` (the choke point),
+# ``validate_config``, ``pipeline._step_budget`` and ``hunt --max-steps`` refuse more.
+# Beyond ~20 steps the ReAct history is trimmed oldest-first on a 32-64K card, and the
+# provider cost per subtask stays bounded.
+MAX_STEPS_CAP = 20
 
 
 @dataclass(frozen=True)
@@ -25,6 +31,12 @@ class RuntimeAgent:
         self, goal: str, state_slice: dict[str, Any] | None = None,
         max_steps: int = DEFAULT_MAX_STEPS,
     ) -> Task:
+        """``ValueError`` unless ``max_steps`` is an ``int`` in ``1..MAX_STEPS_CAP`` (``bool``
+        refused): the single choke point of every runtime Task (CLI hunt, MCP hunt, the
+        ``*_one`` via ``pipeline._step_budget``). ``bench`` builds its Task directly."""
+        if (isinstance(max_steps, bool) or not isinstance(max_steps, int)
+                or not 1 <= max_steps <= MAX_STEPS_CAP):
+            raise ValueError(f"max_steps must be an int in 1..{MAX_STEPS_CAP}, got {max_steps!r}")
         return Task(
             agent=self.name,
             skill=self.skill,

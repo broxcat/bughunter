@@ -14,7 +14,14 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from bughunter.agents.base import DEFAULT_MAX_STEPS, HUNTER, RECON, SURFACE, VALIDATOR
+from bughunter.agents.base import (
+    DEFAULT_MAX_STEPS,
+    HUNTER,
+    MAX_STEPS_CAP,
+    RECON,
+    SURFACE,
+    VALIDATOR,
+)
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.llm import Budget, ChatTemplate, ModelCard, Provider, ToolSpec
 from bughunter.memory import (
@@ -236,13 +243,16 @@ class RuntimeDeps:
 def _step_budget(max_steps: int | None) -> int:
     """The effective step budget of a per-item subtask (PLAN §S1.5.3).
 
-    ``None`` => :data:`DEFAULT_MAX_STEPS` (today's Task). Anything else must be an ``int`` >= 1
-    (``bool`` refused) — checked by every ``*_one`` BEFORE any request.
+    ``None`` => :data:`DEFAULT_MAX_STEPS` (today's Task). Anything else must be an ``int`` in
+    ``1..MAX_STEPS_CAP`` (``bool`` refused) — checked by every ``*_one`` BEFORE any request
+    (the cap: S2-5, defence in depth behind ``validate_config``).
     """
     if max_steps is None:
         return DEFAULT_MAX_STEPS
     if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
         raise ValueError(f"max_steps must be an int >= 1 or None, got {max_steps!r}")
+    if max_steps > MAX_STEPS_CAP:
+        raise ValueError(f"max_steps must be <= {MAX_STEPS_CAP}, got {max_steps!r}")
     return max_steps
 
 
