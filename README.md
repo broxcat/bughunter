@@ -32,11 +32,11 @@ and `bughunter status` shows you which are present before you run.
 Install [Go](https://go.dev/dl/) first, then:
 
 ```bash
-go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest  # subdomains
-go install github.com/projectdiscovery/httpx/cmd/httpx@latest             # live hosts
-go install github.com/projectdiscovery/katana/cmd/katana@latest           # crawl
-go install github.com/lc/gau/v2/cmd/gau@latest                            # historical URLs
-go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest        # light signals
+go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.17.0  # subdomains
+go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0             # live hosts
+go install github.com/projectdiscovery/katana/cmd/katana@v1.8.0            # crawl
+go install github.com/lc/gau/v2/cmd/gau@v2.2.4                             # historical URLs
+go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1        # light signals
 export PATH="$PATH:$(go env GOPATH)/bin"
 # optional: export CHAOS_API_KEY=... to enrich subdomain enumeration
 ```

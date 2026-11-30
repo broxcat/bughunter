@@ -6,16 +6,18 @@
 # http://host.docker.internal:<port> (docker-compose wires that host alias for you).
 
 # ---- Stage 1: build the Go recon tools -------------------------------------
-# Pinning to @latest mirrors README.md. For reproducible images, pin each tool to
-# an explicit version tag (e.g. subfinder/v2@v2.6.6) once you've chosen them.
+# Versions are pinned to explicit tags for reproducible images (kept in sync with the
+# README install lines). To bump a tool, resolve its latest stable tag
+# (e.g. `go list -m github.com/projectdiscovery/nuclei/v3@latest`) and update both here
+# and README.md.
 FROM golang:1.23-bookworm AS gotools
 ENV GOBIN=/out
 RUN mkdir -p /out \
-    && go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest \
-    && go install github.com/projectdiscovery/httpx/cmd/httpx@latest \
-    && go install github.com/projectdiscovery/katana/cmd/katana@latest \
-    && go install github.com/lc/gau/v2/cmd/gau@latest \
-    && go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+    && go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.17.0 \
+    && go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0 \
+    && go install github.com/projectdiscovery/katana/cmd/katana@v1.8.0 \
+    && go install github.com/lc/gau/v2/cmd/gau@v2.2.4 \
+    && go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1
 
 # ---- Stage 2: Python runtime ----------------------------------------------
 FROM python:3.12-slim-bookworm AS runtime
