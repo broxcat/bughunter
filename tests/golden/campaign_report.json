@@ -1,0 +1,96 @@
+{
+  "banner": "NOT SUBMITTED — NON SOUMIS : manual review and MANUAL submission only; bughunter sends nothing to any platform.",
+  "campaign_id": "cp_report",
+  "excluded": [
+    {
+      "item_id": "wi_3",
+      "reason": "finding is not confirmable (validated + CONFIRMED + independent + evidence_ref)"
+    },
+    {
+      "item_id": "wi_4",
+      "reason": "finding is not confirmable (validated + CONFIRMED + independent + evidence_ref)"
+    },
+    {
+      "item_id": "wi_5",
+      "reason": "finding is not confirmable (validated + CONFIRMED + independent + evidence_ref)"
+    },
+    {
+      "item_id": "wi_6",
+      "reason": "status is to_validate"
+    },
+    {
+      "item_id": "wi_404",
+      "reason": "unknown item"
+    }
+  ],
+  "findings": [
+    {
+      "campaign_id": "cp_report",
+      "cwe": [
+        "CWE-639"
+      ],
+      "diff": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "evidence": {
+        "request_ref": "raw/idor_probe/req-2.txt",
+        "response_ref": "raw/idor_probe/res-2.txt",
+        "validator_ref": "raw/idor_probe/res-2.txt"
+      },
+      "family": "idor",
+      "finding_id": "fd_2",
+      "hunter_model_id": "hunter-card",
+      "item_id": "wi_2",
+      "method": "GET",
+      "repro_steps": [
+        "Authenticate as two users.",
+        "Send header Authorization: [REDACTED CREDENTIAL]"
+      ],
+      "severity": "CRITICAL",
+      "title": "IDOR on /items/2",
+      "url": "https://shop.example/items/2?sid=[REDACTED]",
+      "validator_model_id": "validator-card",
+      "verdict": "CONFIRMED",
+      "wstg": [
+        "WSTG-ATHZ-04"
+      ]
+    },
+    {
+      "campaign_id": "cp_report",
+      "cwe": [
+        "CWE-639"
+      ],
+      "diff": "status 200 vs 403",
+      "evidence": {
+        "request_ref": "raw/idor_probe/req-1.txt",
+        "response_ref": "raw/idor_probe/res-1.txt",
+        "validator_ref": "raw/idor_probe/res-1.txt"
+      },
+      "family": "idor",
+      "finding_id": "fd_1",
+      "hunter_model_id": "hunter-card",
+      "item_id": "wi_1",
+      "method": "GET",
+      "repro_steps": [
+        "Authenticate as two users.",
+        "Fetch the object as the other user."
+      ],
+      "severity": "MEDIUM",
+      "title": "IDOR on /items/1",
+      "url": "https://shop.example/items/1?sid=[REDACTED]",
+      "validator_model_id": "validator-card",
+      "verdict": "CONFIRMED",
+      "wstg": [
+        "WSTG-ATHZ-04"
+      ]
+    }
+  ],
+  "requested_ids": [
+    "wi_1",
+    "wi_2",
+    "wi_3",
+    "wi_4",
+    "wi_5",
+    "wi_6",
+    "wi_404"
+  ],
+  "seq": 1
+}

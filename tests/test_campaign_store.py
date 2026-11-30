@@ -30,7 +30,7 @@ from bughunter.campaign.model import (
     validate_config,
 )
 from bughunter.campaign.store import CampaignLocked, CampaignStore
-from bughunter.campaign.transitions import transition, with_approval
+from bughunter.campaign.transitions import IllegalTransition, transition, with_approval
 from bughunter.memory import compact_ledger
 
 
@@ -179,10 +179,18 @@ def test_state_writing_flags_force_before_hunt(flag: str) -> None:
     validate_config(CampaignConfig(gates=frozenset()))  # --gates none without them: accepted
 
 
+def _decided(store: CampaignStore, ck_id: str, *approved: str, campaign: str = "cp_1") -> None:
+    """A decided checkpoint approving ``approved`` — what ``decide`` writes FIRST."""
+    store.put_checkpoint(Checkpoint(id=ck_id, ts="", campaign_id=campaign, gate="before_hunt",
+                                    state="decided", item_ids=tuple(approved),
+                                    approved_ids=tuple(approved), decided_ts="z"))
+
+
 # --- compaction -------------------------------------------------------------------
 
 def test_compact_ledger_preserves_state(store: CampaignStore) -> None:
     a = store.put(_new_item(store, "k:a", approved_by=None), create=True)
+    _decided(store, "ck_1", a.id)
     a = store.put(with_approval(a, "ck_1"))
     a = store.put(transition(a, "HUNT_NEGATIVE", actor="engine", step=1, feedback="f1"))
     store.put(_new_item(store, "k:b"), create=True)
@@ -376,12 +384,14 @@ def test_first_approval_only_once_and_valid(store: CampaignStore) -> None:
     a = store.put(_new_item(store, approved_by=None), create=True)
     with pytest.raises(ValueError):                               # not a valid approver
         store.put(replace(a, ts="", approved_by="root"))
+    _decided(store, "ck_9", a.id)
+    _decided(store, "ck_10", a.id)
     b = store.put(replace(a, ts="", approved_by="ck_9"))
     with pytest.raises(ValueError):                               # cannot be re-approved
         store.put(replace(b, ts="", approved_by="ck_10"))
     v = store.put(transition(b, "HUNT_POSITIVE", actor="engine", step=1,
                              finding=_draft()))  # type: ignore[arg-type]
-    with pytest.raises(ValueError):                               # approval only on to_hunt/recon
+    with pytest.raises(ValueError):                               # never withdrawn
         store.put(replace(v, ts="", approved_by=None))
 
 
@@ -544,13 +554,49 @@ def test_put_dropped_dedupes_and_returns_the_existing_record(store: CampaignStor
     assert third != first and len(store.dropped("cp_1")) == 2
 
 
-def test_approval_only_on_recon_or_hunt(store: CampaignStore) -> None:
+def test_first_approval_on_to_validate_is_accepted_once(store: CampaignStore) -> None:
+    """PLAN amendment (after S1b-2): an imported draft (e.g. of a mutating vertical) gated
+    at before_hunt is approved before its replay — a first approval on to_validate."""
     v = store.put(replace(_new_item(store, approved_by=None), status="to_validate",
                           finding_id="fd_1", last=Transition(
                               src=None, dst="to_validate", event="CREATED",
                               reason="CREATED", actor="engine", step=0)), create=True)
-    with pytest.raises(ValueError):            # a draft under re-test needs no hunt approval
-        store.put(replace(v, ts="", approved_by="ck_1"))
+    with pytest.raises(ValueError):                               # not a valid approver
+        store.put(replace(v, ts="", approved_by="root"))
+    _decided(store, "ck_1", v.id)
+    _decided(store, "ck_2", v.id)
+    approved = store.put(with_approval(v, "ck_1"))
+    assert (approved.status, approved.approved_by, approved.last) == ("to_validate", "ck_1",
+                                                                      v.last)
+    with pytest.raises(ValueError):                               # cannot be re-approved
+        store.put(replace(approved, ts="", approved_by="ck_2"))
+    with pytest.raises(ValueError):                               # nor withdrawn
+        store.put(replace(approved, ts="", approved_by=None))
+
+
+@pytest.mark.parametrize(("kind", "status"), [
+    ("endpoint", "confirmed"), ("endpoint", "discarded"), ("endpoint", "needs_human"),
+    ("asset", "done"), ("asset", "discarded"), ("asset", "needs_human"),
+])
+def test_first_approval_refused_outside_recon_hunt_validate(
+    store: CampaignStore, kind: str, status: str
+) -> None:
+    key = f"https://{status}.example/" if kind == "asset" else f"idor:GET:/{status}:id"
+    item = WorkItem(
+        id=store.new_id("wi"), ts="", campaign_id="cp_1", kind=kind, key=key,  # type: ignore[arg-type]
+        ref_id=key if kind == "asset" else "ep_1", family=None if kind == "asset" else "idor",
+        status=status, approved_by=None,  # type: ignore[arg-type]
+        finding_id="fd_1" if status == "confirmed" else None,
+        source="recon" if kind == "asset" else "config",
+        last=Transition(src=None, dst=status, event="CREATED", reason="CREATED",  # type: ignore[arg-type]
+                        actor="engine", step=0))
+    stored = store.put(item, create=True)
+    _decided(store, "ck_1", stored.id)                    # even WITH a checkpoint: refused
+    with pytest.raises(ValueError):
+        store.put(replace(stored, ts="", approved_by="ck_1"))
+    with pytest.raises(IllegalTransition):
+        with_approval(stored, "ck_1")
+    assert store.items("cp_1") == [stored]
 
 
 def test_stale_replay_of_a_no_feedback_row_is_refused(store: CampaignStore) -> None:
@@ -654,3 +700,96 @@ def test_non_exhausted_transition_reason_is_the_event(store: CampaignStore) -> N
     assert w.last is not None
     with pytest.raises(ValueError):
         store.put(replace(w, last=replace(w.last, reason="EXHAUSTED_NEGATIVE")))
+
+
+# --- review hardening: a same-state approval IS a decided checkpoint ---------------------
+
+@pytest.mark.parametrize("approver", ["scope", "import", "auto:no-gate", "human"])
+def test_same_state_approval_must_be_a_checkpoint_id(store: CampaignStore, approver: str) -> None:
+    a = store.put(_new_item(store, approved_by=None), create=True)
+    with pytest.raises(ValueError):          # admission/requeue approvers never come this way
+        store.put(replace(a, ts="", approved_by=approver))
+    assert store.items("cp_1") == [a]
+
+
+def test_same_state_approval_needs_a_decided_checkpoint_approving_the_item(
+    store: CampaignStore,
+) -> None:
+    a = store.put(_new_item(store, approved_by=None), create=True)
+    b = store.put(_new_item(store, "k:b", approved_by=None), create=True)
+    with pytest.raises(ValueError, match="no decided checkpoint"):       # no checkpoint at all
+        store.put(replace(a, ts="", approved_by="ck_1"))
+    store.put_checkpoint(Checkpoint(id="ck_1", ts="", campaign_id="cp_1", gate="before_hunt",
+                                    state="pending", item_ids=(a.id, b.id)))
+    with pytest.raises(ValueError, match="no decided checkpoint"):       # still pending
+        store.put(replace(a, ts="", approved_by="ck_1"))
+    store.put_checkpoint(Checkpoint(id="ck_1", ts="", campaign_id="cp_1", gate="before_hunt",
+                                    state="decided", item_ids=(a.id, b.id),
+                                    approved_ids=(b.id,), rejected_ids=(a.id,),
+                                    decided_ts="z"))
+    with pytest.raises(ValueError, match="no decided checkpoint"):       # a was REJECTED
+        store.put(replace(a, ts="", approved_by="ck_1"))
+    _decided(store, "ck_other", a.id, campaign="cp_2")
+    with pytest.raises(ValueError, match="no decided checkpoint"):       # other campaign
+        store.put(replace(a, ts="", approved_by="ck_other"))
+    assert store.put(replace(b, ts="", approved_by="ck_1")).approved_by == "ck_1"
+    assert {i.id: i.approved_by for i in store.items("cp_1")} == {a.id: None, b.id: "ck_1"}
+
+
+def test_check_successor_first_approval_is_a_ck_id_only() -> None:
+    from bughunter.campaign.transitions import check_successor
+
+    item = WorkItem(id="wi_1", ts="", campaign_id="cp_1", kind="endpoint", key="k",
+                    ref_id="ep_1", family="idor", status="to_hunt", source="config",
+                    last=Transition(src=None, dst="to_hunt", event="CREATED", reason="CREATED",
+                                    actor="engine", step=0))
+    check_successor(item, replace(item, approved_by="ck_1"))
+    for approver in ("scope", "import", "auto:no-gate", "human"):
+        with pytest.raises(ValueError):
+            check_successor(item, replace(item, approved_by=approver))
+
+
+def test_approved_by_is_never_rewritten_by_replace_outside_transitions() -> None:
+    """Only transitions.py may ``replace(..., approved_by=...)``: elsewhere an approval is
+    produced by with_approval / transition() (or set at creation by admission)."""
+    import ast
+
+    import bughunter
+
+    root = Path(bughunter.__file__).parent
+    offenders: set[str] = set()
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else (
+                func.id if isinstance(func, ast.Name) else "")
+            if name == "replace" and any(k.arg == "approved_by" or k.arg is None
+                                         for k in node.keywords):
+                offenders.add(rel)
+    assert offenders <= {"campaign/transitions.py"}, offenders
+    assert "campaign/transitions.py" in offenders            # the scan does see real uses
+
+
+def test_torn_flag_comes_from_the_bytes_that_were_parsed(
+    store: CampaignStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer finishing its append between two reads must not make the reader parse a
+    torn line as if it were complete: one read decides both the records and the torn flag."""
+    a = store.put(_new_item(store), create=True)
+    whole = store.campaign_path.read_bytes()
+    line = json.dumps(replace(a, id="wi_late", key="k:late").to_record(), sort_keys=True)
+    torn, complete = whole + line[:20].encode(), whole + (line + "\n").encode()
+    store.campaign_path.write_bytes(torn)
+    real, reads = Path.read_bytes, [0]
+
+    def racing(self: Path) -> bytes:
+        if self == store.campaign_path:
+            reads[0] += 1
+            return torn if reads[0] == 1 else complete       # the append lands meanwhile
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", racing)
+    assert store.items("cp_1") == [a]

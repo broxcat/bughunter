@@ -350,7 +350,7 @@ def test_i7_human_event_by_engine_raises(status: str, event: str) -> None:
 
 # --- with_approval ------------------------------------------------------------------
 
-@pytest.mark.parametrize("status", ["to_recon", "to_hunt"])
+@pytest.mark.parametrize("status", ["to_recon", "to_hunt", "to_validate"])
 def test_with_approval_sets_approver_only(status: str) -> None:
     item = _item(status, approved_by=None)
     out = with_approval(item, "ck_abc")
@@ -361,7 +361,9 @@ def test_with_approval_sets_approver_only(status: str) -> None:
 def test_with_approval_refusals() -> None:
     with pytest.raises(IllegalTransition):
         with_approval(_item("to_hunt", approved_by="ck_1"), "ck_2")       # already approved
-    for status in ("to_validate", "needs_human", "confirmed", "discarded", "done"):
+    with pytest.raises(IllegalTransition):
+        with_approval(_item("to_validate", approved_by="ck_1"), "ck_2")   # already approved
+    for status in ("needs_human", "confirmed", "discarded", "done"):
         with pytest.raises(IllegalTransition):
             with_approval(_item(status, approved_by=None), "ck_2")
     for bad in ("", "ck_", "root", "auto"):

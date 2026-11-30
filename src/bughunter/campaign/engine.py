@@ -1,0 +1,574 @@
+"""Deterministic campaign engine (PLAN §S1.9, FIGÉ v1.12).
+
+``run_campaign`` drives the work queue under the campaign lock held by its caller:
+
+0. preconditions — lock held, ``meta`` matches the store (id, target directory), the SAME
+   guard in every LLM phase; a ``pending`` checkpoint returns at once (no work);
+1. reconciliation with the ledgers (crash-safe, idempotent): a ``to_hunt`` item whose
+   newer captured draft exists (for ITS endpoint AND family) => ``HUNT_POSITIVE``; a
+   ``to_validate`` item whose finding is already confirmable/retracted =>
+   ``VALIDATE_CONFIRMED``/``VALIDATE_REJECTED``. A torn last JSONL line (kill -9 during an
+   append) is skipped by the store and noted here;
+2. scope/config re-check of every non-terminal item (``needs_human`` excepted) =>
+   ``WITHDRAWN`` (``SCOPE_REVOKED`` / ``CONFIG_REMOVED``);
+3. bootstrap of an empty campaign from ``scope.json`` (unless ``skip_recon``);
+4. the loop: lead seeding (only via ``initial_lead_status`` -> ``admit_lead``), surface
+   ranking (non fatal), selection, human gates, local report, then ONE dispatch per
+   iteration — ``meta.iterations`` is persisted BEFORE it, ``in_scope`` is replayed right
+   before it, and ``max_iterations`` bounds every dispatch.
+
+Writes: only through :class:`CampaignStore`, and only items returned by ``transition()``
+/ ``with_approval()`` / admission — plus the one same-state write the PLAN reserves for a
+surface ``priority`` (§S1.5(b)). Feedback reaches ``Vertical.hunt`` only;
+``Vertical.validate`` has no such parameter and receives the ledger draft untouched.
+Nothing here submits anything anywhere.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import get_args
+from urllib.parse import urlsplit
+
+from bughunter.config import safe_target_name
+from bughunter.memory import Finding, Hypothesis, Memory
+from bughunter.orchestrator.pipeline import FactsDigest, RuntimeDeps, run_surface
+from bughunter.orchestrator.recon_pipeline import ReconReport
+from bughunter.orchestrator.verticals import Lead, Vertical
+from bughunter.security import Scope, ScopeGuard, detect_scope_asset
+from bughunter.security.scope import parse_http_url
+
+from .admission import admit_asset, admit_lead, in_scope
+from .checkpoints import open_checkpoint
+from .feedback import derive_feedback
+from .model import (
+    TERMINAL,
+    CampaignConfig,
+    CampaignMeta,
+    CampaignState,
+    Gate,
+    Phase,
+    Status,
+    WorkItem,
+    validate_config,
+)
+from .report import _requested_ids, write_report
+from .store import CampaignStore, _iso_utc, _torn_tail
+from .transitions import (
+    Event,
+    _is_capturable_draft,
+    initial_lead_status,
+    is_confirmable,
+    transition,
+)
+
+EXIT_DONE, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
+EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
+EXIT_INTERRUPTED = 130
+
+_LOG = logging.getLogger(__name__)
+_LLM_PHASES: tuple[Phase, ...] = ("surface", "hunt", "validate")
+_STATUSES: tuple[Status, ...] = get_args(Status)
+
+
+@dataclass
+class CampaignEnv:
+    scope: Scope
+    guard: ScopeGuard                          # ONE instance: admission, recon, every phase
+    memory: Memory
+    store: CampaignStore
+    verticals: list[Vertical]
+    deps_for: Callable[[Phase], RuntimeDeps]   # S1: lambda _p: deps (the --model card)
+    recon: Callable[[Scope], ReconReport]      # S1: run_recon_pipeline(scope=s, guard=env.guard…)
+    report_dir: Path                           # state/<t>/reports
+
+
+@dataclass(frozen=True)
+class CampaignResult:
+    exit_code: int
+    state: CampaignState
+    iterations: int
+    counts: Mapping[Status, int]
+    pending_checkpoint: str | None
+    report_paths: tuple[Path, ...] = ()
+
+
+def new_campaign(
+    store: CampaignStore, target: str, config: CampaignConfig, *, card_id: str
+) -> CampaignMeta:
+    """Create and persist a new campaign (lock required). An unfinished campaign on the
+    same target is never overwritten (``run --new`` abandons it explicitly first)."""
+    if safe_target_name(target) != store.meta_path.parent.name:
+        raise ValueError(f"target {target!r} does not own {store.meta_path.parent}")
+    existing = store.load_meta()
+    if existing is not None and existing.state not in ("done", "abandoned"):
+        raise ValueError(f"campaign {existing.id} is {existing.state}: abandon it first")
+    validate_config(config)
+    meta = CampaignMeta(id=store.new_id("cp"), target=target,
+                        created_ts=_iso_utc(time.time()), config=config,
+                        state="running", card_id=card_id)
+    store.save_meta(meta)
+    return meta
+
+
+def run_campaign(env: CampaignEnv, meta: CampaignMeta) -> CampaignResult:
+    """Run the campaign until a gate, a cap, an error, ``needs_human`` or completion."""
+    return _Engine(env, meta).run()
+
+
+def _belongs(hyp: Hypothesis | None, endpoint_id: str, family: str | None) -> bool:
+    """A finding (through its hypothesis) is bound to ONE (endpoint, family) lead."""
+    return hyp is not None and hyp.endpoint_id == endpoint_id and hyp.family == family
+
+
+def _priority_key(item: WorkItem) -> tuple[bool, int, str]:
+    return (item.priority is None, item.priority or 0, item.id)
+
+
+class _Engine:
+    def __init__(self, env: CampaignEnv, meta: CampaignMeta) -> None:
+        self.env = env
+        self.meta = meta
+        self.store = env.store
+        self.memory = env.memory
+        self.cfg = meta.config
+        families = set(meta.config.families)
+        self.verticals: dict[str, Vertical] = {
+            v.family: v for v in env.verticals if not families or v.family in families
+        }
+        self.deps: dict[Phase, RuntimeDeps] = {}
+        self.need_seed = True
+        self.report_paths: list[Path] = []
+
+    # -- plumbing -----------------------------------------------------------------------
+
+    def items(self) -> list[WorkItem]:
+        return self.store.items(self.meta.id)
+
+    def put(self, item: WorkItem) -> WorkItem:
+        return self.store.put(item)
+
+    def save(self, meta: CampaignMeta) -> None:
+        self.meta = meta
+        self.store.save_meta(meta)
+
+    def counts(self) -> dict[Status, int]:
+        counts: dict[Status, int] = dict.fromkeys(_STATUSES, 0)
+        for item in self.items():
+            counts[item.status] += 1
+        return counts
+
+    def result(self, code: int, state: CampaignState, pending: str | None) -> CampaignResult:
+        return CampaignResult(exit_code=code, state=state, iterations=self.meta.iterations,
+                              counts=self.counts(), pending_checkpoint=pending,
+                              report_paths=tuple(self.report_paths))
+
+    def finish(self, code: int, state: CampaignState, pending: str | None = None
+               ) -> CampaignResult:
+        self.save(replace(self.meta, state=state, last_exit=code))
+        return self.result(code, state, pending)
+
+    def fail(self, exc: Exception) -> CampaignResult:
+        """Provider/runtime failure: no transition for the item, resumable."""
+        _LOG.error("campaign %s: runtime error (%s); state=error, resume possible",
+                   self.meta.id, type(exc).__name__)
+        return self.finish(EXIT_ERROR, "error")
+
+    def lead_for(self, item: WorkItem) -> Lead | None:
+        vertical = self.verticals.get(str(item.family))
+        if vertical is None:
+            return None
+        for lead in vertical.leads(self.memory):
+            if lead.key == item.key and lead.endpoint.id == item.ref_id:
+                return lead
+        return None
+
+    def withdraw(self, item: WorkItem, reason: str) -> None:
+        self.put(transition(item, "WITHDRAWN", actor="engine", step=self.meta.iterations,
+                            reason=reason))
+
+    def findings(self) -> dict[str, Finding]:
+        return {f.id: f for f in self.memory.findings()}
+
+    def hypotheses(self) -> dict[str, Hypothesis]:
+        return {h.id: h for h in self.memory.hypotheses()}
+
+    # -- 0. preconditions ---------------------------------------------------------------
+
+    def preconditions(self) -> None:
+        if not self.store.locked:
+            raise RuntimeError("run_campaign needs the campaign lock held by the caller")
+        target_dir = self.store.meta_path.parent
+        if safe_target_name(self.meta.target) != target_dir.name:
+            raise RuntimeError(f"campaign target {self.meta.target!r} does not match "
+                               f"{target_dir}")
+        stored = self.store.load_meta()
+        if stored is None or stored.id != self.meta.id:
+            raise RuntimeError("meta is not the campaign persisted in this store")
+        if self.meta.state == "abandoned":
+            raise RuntimeError(f"campaign {self.meta.id} was abandoned")
+        validate_config(self.cfg)
+        for phase in _LLM_PHASES:
+            deps = self.env.deps_for(phase)
+            if deps.guard is not self.env.guard:
+                raise RuntimeError(f"deps_for({phase!r}) uses another ScopeGuard instance")
+            self.deps[phase] = deps
+        for path in (self.store.campaign_path, self.store.checkpoints_path):
+            if _torn_tail(path):
+                _LOG.warning("%s: torn last line (interrupted append) skipped", path.name)
+
+    # -- run ----------------------------------------------------------------------------
+
+    def run(self) -> CampaignResult:
+        self.preconditions()
+        pending = self.store.pending_checkpoint(self.meta.id)
+        if pending is not None:
+            return self.result(EXIT_CHECKPOINT, "paused", pending.id)  # no work at all
+        try:
+            self.save(replace(self.meta, state="running"))
+            self.reconcile()
+            self.recheck()
+            self.bootstrap()
+            return self.loop()
+        except KeyboardInterrupt:
+            return self.finish(EXIT_INTERRUPTED, "paused")
+
+    # -- 1. reconciliation --------------------------------------------------------------
+
+    def reconcile(self) -> None:
+        findings, hyps = self.findings(), self.hypotheses()
+        step = self.meta.iterations
+        for item in self.items():
+            if item.kind != "endpoint":
+                continue
+            if item.status == "to_hunt" and item.approved_by is not None:
+                newer = [f for f in findings.values()
+                         if _is_capturable_draft(f) and f.ts >= item.ts
+                         and _belongs(hyps.get(f.hypothesis_id), item.ref_id, item.family)]
+                if newer:
+                    draft = max(newer, key=lambda f: f.id)
+                    self.put(transition(item, "HUNT_POSITIVE", actor="engine", step=step,
+                                        finding=draft))
+            elif item.status == "to_validate" and item.finding_id is not None:
+                current = findings.get(item.finding_id)
+                if current is None:
+                    continue
+                if is_confirmable(current):
+                    self.put(transition(item, "VALIDATE_CONFIRMED", actor="engine",
+                                        step=step, finding=current))
+                elif current.status == "retracted":
+                    # The validator's digest died with the crash: an honest, fact-less entry.
+                    assert item.family is not None  # an endpoint item always has one
+                    digest = FactsDigest(family=item.family, probed=True, signal=False,
+                                         fields=())
+                    entry = derive_feedback("VALIDATE_REJECTED", digest,
+                                            attempt=item.attempts + 1)
+                    self.put(transition(item, "VALIDATE_REJECTED", actor="engine", step=step,
+                                        finding=current, feedback=entry))
+
+    # -- 2. scope / config re-check -----------------------------------------------------
+
+    def recheck(self) -> None:
+        for item in self.items():
+            if item.status in TERMINAL or item.status == "needs_human":
+                continue
+            self.check_dispatchable(item)
+
+    def check_dispatchable(self, item: WorkItem) -> tuple[bool, Lead | None]:
+        """Replay scope (and config) for ``item``: ``(True, lead)`` (``lead`` is ``None``
+        for an asset), or the item is WITHDRAWN and ``(False, None)`` is returned."""
+        if item.kind == "asset":
+            if not in_scope(self.env.guard, item, None):
+                self.withdraw(item, "SCOPE_REVOKED")
+                return False, None
+            return True, None
+        lead = self.lead_for(item)
+        if lead is None:
+            self.withdraw(item, "CONFIG_REMOVED")
+            return False, None
+        if not in_scope(self.env.guard, item, lead):
+            self.withdraw(item, "SCOPE_REVOKED")
+            return False, None
+        return True, lead
+
+    # -- 3. bootstrap -------------------------------------------------------------------
+
+    def bootstrap(self) -> None:
+        if self.items() or self.cfg.skip_recon:
+            return
+        for asset in self.env.scope.assets:
+            admit_asset(self.store, self.env.guard, self.meta, asset.normalized,
+                        source="scope", approved_by="scope")
+
+    # -- 4. loop ------------------------------------------------------------------------
+
+    def loop(self) -> CampaignResult:
+        while True:
+            items = self.items()
+            if self.need_seed and not self.recon_ready(items):
+                self.seed_leads()
+                self.need_seed = False
+                self.rank_surface()
+                items = self.items()
+            pick = self.select(items)
+            if pick is None:
+                return self.idle(items)
+            if self.meta.iterations >= self.cfg.max_iterations:
+                return self.finish(EXIT_CAP, "capped")
+            failed = self.dispatch(pick)
+            if failed is not None:
+                return failed
+
+    @staticmethod
+    def recon_ready(items: list[WorkItem]) -> list[WorkItem]:
+        return sorted((i for i in items if i.status == "to_recon" and i.approved_by),
+                      key=lambda i: i.id)
+
+    def mutating(self, item: WorkItem) -> bool:
+        vertical = self.verticals.get(str(item.family))
+        return vertical is not None and vertical.mutating
+
+    def validate_ready(self, item: WorkItem) -> bool:
+        """A mutating vertical's replay needs a human approval, like a hunt (I19)."""
+        return item.status == "to_validate" and (
+            item.approved_by is not None or not self.mutating(item)
+        )
+
+    def select(self, items: list[WorkItem]) -> WorkItem | None:
+        recon = self.recon_ready(items)
+        if recon:
+            return recon[0]
+        validate = sorted((i for i in items if self.validate_ready(i)), key=_priority_key)
+        if validate:
+            return validate[0]
+        hunt = sorted((i for i in items if i.status == "to_hunt" and i.approved_by),
+                      key=_priority_key)
+        return hunt[0] if hunt else None
+
+    # -- 4b. leads + surface ------------------------------------------------------------
+
+    def seed_leads(self) -> None:
+        gated = "before_hunt" in self.cfg.gates
+        for vertical in self.verticals.values():
+            vertical.seed(self.memory, self.env.scope)
+            findings, hyps = self.findings(), self.hypotheses()
+            for lead in vertical.leads(self.memory):
+                mine = [f for f in findings.values()
+                        if _belongs(hyps.get(f.hypothesis_id), lead.endpoint.id, lead.family)]
+                last = max(mine, key=lambda f: f.id) if mine else None
+                initial = initial_lead_status(tested=lead.family in lead.endpoint.tested_for,
+                                              last_finding=last, retest=self.cfg.retest)
+                if initial is None:
+                    continue
+                status, finding_id, event = initial
+                if event == "IMPORTED":
+                    admit_lead(self.store, self.env.guard, self.meta, lead, status=status,
+                               finding_id=finding_id, approved_by="import", source="import")
+                else:
+                    admit_lead(self.store, self.env.guard, self.meta, lead, status=status,
+                               finding_id=finding_id,
+                               approved_by=None if gated else "auto:no-gate", source="config")
+
+    def rank_surface(self) -> None:
+        if not self.cfg.surface:
+            return
+        items = self.items()
+        unranked = sorted((i for i in items if i.kind == "endpoint" and i.priority is None
+                           and i.status not in TERMINAL), key=lambda i: i.id)
+        if not unranked:
+            return
+        ranked_ids: list[str] = []
+        try:
+            ranking = run_surface(self.deps["surface"])
+            ranked_ids = [str(r.get("endpoint_id", "")) for r in ranking]
+        except Exception as exc:  # non fatal: script order (PLAN §S1.9 4b)
+            _LOG.warning("campaign %s: surface ranking failed (%s); script order kept",
+                         self.meta.id, type(exc).__name__)
+        rank = {eid: n for n, eid in enumerate(dict.fromkeys(ranked_ids))}
+        known = [i.priority for i in items if i.priority is not None]
+        offset = max(known) + 1 if known else 0
+        tail = offset + len(rank)
+        for item in unranked:
+            if item.ref_id in rank:
+                priority = offset + rank[item.ref_id]
+            else:
+                priority, tail = tail, tail + 1
+            self.put(replace(item, ts="", priority=priority))  # same-state write (§S1.5(b))
+
+    # -- 4d. nothing executable: gates, report, end -------------------------------------
+
+    def idle(self, items: list[WorkItem]) -> CampaignResult:
+        gates = self.cfg.gates
+        recon_wait = sorted((i for i in items if i.status == "to_recon"
+                             and i.approved_by is None), key=lambda i: i.id)
+        if recon_wait and "after_recon" in gates:
+            return self.gate("after_recon", recon_wait)
+        hunt_wait = sorted(
+            (i for i in items if i.approved_by is None and (
+                i.status == "to_hunt" or (i.status == "to_validate" and self.mutating(i)))),
+            key=_priority_key,
+        )
+        if hunt_wait and "before_hunt" in gates:
+            return self.gate("before_hunt", hunt_wait)
+        paused = self.reports(items)
+        if paused is not None:
+            return paused
+        if any(i.status == "needs_human" for i in items):
+            return self.finish(EXIT_NEEDS_HUMAN, "blocked")
+        return self.finish(EXIT_DONE, "done")
+
+    def gate(self, gate: Gate, waiting: list[WorkItem]) -> CampaignResult:
+        ck = open_checkpoint(self.store, self.meta, gate, [i.id for i in waiting])
+        return self.finish(EXIT_CHECKPOINT, "paused", ck.id)
+
+    def reported_ids(self) -> set[str]:
+        base = self.store.meta_path.parent
+        ids: set[str] = set()
+        for rel in self.meta.reports:
+            if rel.endswith(".json"):
+                ids |= _requested_ids(base / rel)
+        return ids
+
+    def write(self, item_ids: list[str]) -> set[str]:
+        seq = sum(1 for r in self.meta.reports if r.endswith(".md")) + 1
+        md, js = write_report(self.memory, self.store, self.meta, item_ids,
+                              out_dir=self.env.report_dir, seq=seq)
+        base = self.store.meta_path.parent.resolve()
+        rels = tuple(p.resolve().relative_to(base).as_posix() for p in (md, js))
+        self.report_paths += [md, js]
+        if any(r not in self.meta.reports for r in rels):
+            added = tuple(r for r in rels if r not in self.meta.reports)
+            self.save(replace(self.meta, reports=(*self.meta.reports, *added)))
+        return set(item_ids)
+
+    def reports(self, items: list[WorkItem]) -> CampaignResult | None:
+        reported = self.reported_ids()
+        report_cks = [c for c in self.store.checkpoints(self.meta.id)
+                      if c.gate == "before_report"]
+        for ck in report_cks:
+            if ck.state == "decided" and ck.approved_ids and not (
+                set(ck.approved_ids) <= reported
+            ):
+                reported |= self.write(list(ck.approved_ids))
+        held = {i for c in report_cks for i in c.item_ids}
+        fresh = [i for i in items if i.status == "confirmed" and i.id not in held
+                 and i.id not in reported]
+        if not fresh:
+            return None
+        if "before_report" in self.cfg.gates:
+            return self.gate("before_report", fresh)
+        self.write([i.id for i in fresh])  # no gate: direct local report
+        return None
+
+    # -- 4e. one iteration --------------------------------------------------------------
+
+    def dispatch(self, item: WorkItem) -> CampaignResult | None:
+        self.save(replace(self.meta, iterations=self.meta.iterations + 1))  # BEFORE dispatch
+        allowed, lead = self.check_dispatchable(item)   # in_scope right before (I16)
+        if not allowed:
+            return None
+        if lead is None:
+            self.recon_asset(item)
+            return None
+        vertical = self.verticals[str(item.family)]
+        if item.status == "to_hunt":
+            return self.hunt(item, vertical, lead)
+        return self.validate(item, vertical, lead)
+
+    def recon_asset(self, item: WorkItem) -> None:
+        step = self.meta.iterations
+        try:
+            sub = Scope(assets=[detect_scope_asset(item.ref_id)],
+                        exclusions=list(self.env.scope.exclusions))
+            report = self.env.recon(sub)
+        except Exception as exc:  # a recon failure is the item's, not the campaign's
+            self.put(transition(item, "RECON_FAILED", actor="engine", step=step,
+                                feedback=type(exc).__name__))
+            return
+        approver = None if "after_recon" in self.cfg.gates else "auto:no-gate"
+        for candidate in self.recon_candidates(item, report):
+            # An admission ValueError is a programming error: it propagates.
+            admit_asset(self.store, self.env.guard, self.meta, candidate, source="recon",
+                        approved_by=approver)
+        self.put(transition(item, "RECON_DONE", actor="engine", step=step))
+        self.need_seed = True
+
+    def recon_candidates(self, item: WorkItem, report: ReconReport) -> list[str]:
+        """Origins of the endpoints this recon persisted, minus the hosts already
+        reconned in this run, the asset's own host and the hosts of known asset keys."""
+        skip = {h.lower() for h in report.hosts}
+        for key in [item.key, *(i.key for i in self.items() if i.kind == "asset")]:
+            split = parse_http_url(key)
+            skip.add(split.hostname if split is not None else key.lower())
+        out: list[str] = []
+        for ep in report.endpoints:
+            host = (ep.host or "").lower()
+            if not host or host in skip:
+                continue
+            try:
+                parts = urlsplit(ep.url)
+                candidate = f"{parts.scheme}://{parts.netloc}/"
+            except ValueError:
+                candidate = ep.url  # admission drops it as BAD_URL
+            if candidate not in out:
+                out.append(candidate)
+        return out
+
+    def hunt(self, item: WorkItem, vertical: Vertical, lead: Lead) -> CampaignResult | None:
+        try:
+            out = vertical.hunt(self.deps["hunt"], lead, item.feedback)
+        except Exception as exc:
+            return self.fail(exc)
+        if out.endpoint_id != item.ref_id or out.family != item.family:
+            return self.fail(RuntimeError("hunt outcome is not this lead's"))
+        step = self.meta.iterations
+        if out.finding is not None:
+            if not _belongs(self.hypotheses().get(out.finding.hypothesis_id), item.ref_id,
+                            item.family):
+                return self.fail(RuntimeError("hunt draft is bound to another lead"))
+            self.put(transition(item, "HUNT_POSITIVE", actor="engine", step=step,
+                                finding=out.finding))
+            return None
+        event: Event = "HUNT_UNPROBED" if not out.probed else "HUNT_NEGATIVE"
+        entry = derive_feedback(event, out.digest, attempt=item.attempts + 1)
+        self.put(transition(item, event, actor="engine", step=step, feedback=entry))
+        return None
+
+    def validate(self, item: WorkItem, vertical: Vertical, lead: Lead
+                 ) -> CampaignResult | None:
+        if self.mutating(item) and item.approved_by is None:  # selection never gets here
+            raise RuntimeError(f"{item.id}: unapproved replay of a mutating vertical")
+        draft = self.findings().get(item.finding_id or "")
+        if draft is None or draft.status != "draft":
+            return self.fail(RuntimeError(f"{item.id}: current finding is not a draft"))
+        try:
+            # NO feedback here (structural): the validator gets the ledger draft only.
+            out = vertical.validate(self.deps["validate"], lead, draft, persist_unprobed=False)
+        except Exception as exc:
+            return self.fail(exc)
+        if out.finding_id != draft.id or out.family != item.family:
+            return self.fail(RuntimeError("validate outcome is not this finding's"))
+        step = self.meta.iterations
+        if out.confirmed:
+            self.put(transition(item, "VALIDATE_CONFIRMED", actor="engine", step=step,
+                                finding=out.finding))
+        elif not out.probed:
+            current = self.findings().get(draft.id, draft)  # the draft, left unwritten
+            self.put(transition(item, "VALIDATE_UNPROBED", actor="engine", step=step,
+                                finding=current))
+        else:
+            entry = derive_feedback("VALIDATE_REJECTED", out.digest, attempt=item.attempts + 1)
+            self.put(transition(item, "VALIDATE_REJECTED", actor="engine", step=step,
+                                finding=out.finding, feedback=entry))
+        return None
+
+
+__all__ = [
+    "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR", "EXIT_INTERRUPTED",
+    "EXIT_LOCKED", "EXIT_NEEDS_HUMAN", "EXIT_USAGE", "CampaignEnv", "CampaignResult",
+    "new_campaign", "run_campaign",
+]

@@ -48,18 +48,49 @@ def _iso_utc(ts: float) -> str:
     )
 
 
+def _complete_record(fragment: bytes) -> bool:
+    """``fragment`` decodes to ONE JSON object (a line whose only loss is its newline)."""
+    try:
+        return isinstance(json.loads(fragment.decode("utf-8")), dict)
+    except (UnicodeDecodeError, ValueError):
+        return False
+
+
+def _torn(data: bytes) -> bool:
+    """True iff ``data`` ends with an INCOMPLETE record (kill -9 during an append, §S1.15).
+
+    Only the bytes after the last newline can be torn: every earlier line was fully
+    written. A tail that still decodes to a whole JSON object merely lost its newline.
+    Decided on the SAME bytes the caller parses (no second read: no race with a writer).
+    """
+    if not data or data.endswith(b"\n"):
+        return False
+    tail = data[data.rfind(b"\n") + 1:]
+    return bool(tail.strip()) and not _complete_record(tail)
+
+
+def _torn_tail(path: Path) -> bool:
+    """:func:`_torn` on the current content of ``path`` (diagnostics only)."""
+    return path.exists() and _torn(path.read_bytes())
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """Strict JSONL read, except an incomplete LAST line (torn append) which is skipped."""
     if not path.exists():
         return []
+    data = path.read_bytes()                  # ONE read: parse and torn flag share it
+    lines = data.split(b"\n")
+    torn = _torn(data)
     records: list[dict[str, Any]] = []
-    with path.open(encoding="utf-8") as fh:
-        for raw in fh:
-            raw = raw.strip()
-            if raw:
-                record = json.loads(raw)
-                if not isinstance(record, dict):
-                    raise ValueError(f"{path.name}: a record must be a JSON object")
-                records.append(record)
+    for index, raw_line in enumerate(lines):
+        if torn and index == len(lines) - 1:
+            break  # never acknowledged to its writer: as if the append never happened
+        raw = raw_line.decode("utf-8").strip()
+        if raw:
+            record = json.loads(raw)
+            if not isinstance(record, dict):
+                raise ValueError(f"{path.name}: a record must be a JSON object")
+            records.append(record)
     return records
 
 
@@ -135,9 +166,28 @@ class CampaignStore:
 
     def _append(self, path: Path, record: dict[str, Any]) -> None:
         self._require_lock()
+        self._repair_tail(path)
         line = json.dumps(record, ensure_ascii=False, sort_keys=True)
         with path.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
+
+    @staticmethod
+    def _repair_tail(path: Path) -> None:
+        """Under the lock, before appending: drop a torn last record (never acknowledged),
+        or terminate a complete one that only lost its newline — otherwise the new line
+        would be glued to it and corrupt BOTH records."""
+        if not path.exists():
+            return
+        data = path.read_bytes()
+        if not data or data.endswith(b"\n"):
+            return
+        keep = data.rfind(b"\n") + 1
+        if _torn(data):
+            with path.open("r+b") as fh:
+                fh.truncate(keep)
+        else:
+            with path.open("ab") as fh:
+                fh.write(b"\n")
 
     # -- meta ---------------------------------------------------------------
 
@@ -194,9 +244,22 @@ class CampaignStore:
             if previous is None:
                 raise KeyError(item.id)
             check_successor(previous, item)  # identity, edges, attempts, feedback, approval
+            if item.last == previous.last and item.approved_by != previous.approved_by:
+                self._check_approval_checkpoint(item)
         stamped = replace(item, ts=self._stamp(item.ts))
         self._append(self.campaign_path, stamped.to_record())
         return stamped
+
+    def _check_approval_checkpoint(self, item: WorkItem) -> None:
+        """A same-state FIRST approval is a human decision: ``approved_by`` must name a
+        DECIDED checkpoint of this campaign whose ``approved_ids`` list the item (``decide``
+        writes the checkpoint first). Admission approvals (scope/import/auto:no-gate) are
+        set at creation and ``"human"`` by the HUMAN_REQUEUE transition: never here."""
+        if not any(c.id == item.approved_by and c.campaign_id == item.campaign_id
+                   and c.state == "decided" and item.id in c.approved_ids
+                   for c in self._all_checkpoints()):
+            raise ValueError(f"work item {item.id}: approval {item.approved_by!r} has no "
+                             "decided checkpoint approving it")
 
     def items(self, campaign_id: str) -> list[WorkItem]:
         """Fold last-wins, this campaign only, ordered by id."""

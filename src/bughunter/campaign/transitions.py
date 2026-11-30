@@ -261,9 +261,17 @@ def transition(
     )
 
 
+# Statuses on which a FIRST approval (None -> valid approver) may be recorded. ``to_validate``
+# (PLAN amendment after S1b-2): an imported draft of a ``mutating`` vertical is gated at
+# ``before_hunt`` before its replay; the store cannot know ``mutating`` and an approval only
+# ever adds gating, so it is accepted for any vertical.
+_APPROVABLE: frozenset[Status] = frozenset({"to_recon", "to_hunt", "to_validate"})
+
+
 def with_approval(item: WorkItem, approver: str) -> WorkItem:
-    """Record an approval on a ``to_recon``/``to_hunt`` item not yet approved (status unchanged)."""
-    if item.status not in ("to_recon", "to_hunt"):
+    """Record a first approval on a ``to_recon``/``to_hunt``/``to_validate`` item (status
+    unchanged)."""
+    if item.status not in _APPROVABLE:
         raise IllegalTransition(f"cannot approve an item in {item.status}")
     if item.approved_by is not None:
         raise IllegalTransition(f"item already approved by {item.approved_by}")
@@ -302,9 +310,10 @@ def check_successor(previous: WorkItem, item: WorkItem) -> None:
     """``ValueError`` unless ``item`` is a legal update of the stored ``previous`` (PURE).
 
     Same state (``last`` unchanged): only ``ts``, ``priority`` and a first approval
-    (``None`` -> valid approver, on ``to_recon``/``to_hunt``) may change. Transition:
-    ``(last.src, last.event, last.actor, status)`` is in :data:`LEGAL_EDGES` from the stored
-    status, ``attempts`` = previous + bump (0 for HUMAN_REQUEUE) with the exhausted
+    (``None`` -> a ``ck_…`` checkpoint id, on an :data:`_APPROVABLE` status) may change;
+    the store additionally requires that checkpoint to be decided and to approve the item.
+    Transition: ``(last.src, last.event, last.actor, status)`` is in :data:`LEGAL_EDGES`
+    from the stored status, ``attempts`` = previous + bump (0 for HUMAN_REQUEUE) with the exhausted
     destination iff ``attempts >= max_attempts``, and feedback / ``finding_id`` /
     ``approved_by`` / ``priority`` follow the row. A replay built from a stale copy fails.
     """
@@ -318,8 +327,9 @@ def check_successor(previous: WorkItem, item: WorkItem) -> None:
         same("status", "attempts", "finding_id", "feedback")
         if item.approved_by != previous.approved_by and not (
             previous.approved_by is None
-            and previous.status in ("to_recon", "to_hunt")
+            and previous.status in _APPROVABLE
             and is_valid_approver(item.approved_by)
+            and str(item.approved_by).startswith("ck_")   # a checkpoint decision, only
         ):
             raise ValueError(f"work item {item.id}: approved_by may only be set once")
         return
