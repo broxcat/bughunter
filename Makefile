@@ -1,4 +1,4 @@
-# Local quality gate (stands in for the paused GitHub Actions CI).
+# Local quality gate — the project's only quality gate (no GitHub CI).
 .PHONY: check hooks check-all
 
 # Run the full gate (ruff + mypy + pytest) on the default interpreter.

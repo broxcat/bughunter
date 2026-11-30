@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local quality gate — mirrors the (paused) GitHub Actions CI.
+# Local quality gate — the project's only quality gate (no GitHub CI).
 # Runs lint -> type-check -> tests on the default interpreter, stopping at the first
 # failure. No network, nothing outside the repo.
 set -euo pipefail

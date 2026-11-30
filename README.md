@@ -1,7 +1,5 @@
 # bughunter
 
-[![CI](https://github.com/broxcat/bughunter/actions/workflows/ci.yml/badge.svg)](https://github.com/broxcat/bughunter/actions/workflows/ci.yml)
-
 CLI assistant for **authorized** web vulnerability research (bug-bounty, YesWeHack
 style). Hunting is performed by RUNTIME agents (Recon / Surface / Hunter / Validator)
 running on **your local LLM** (Qwen, or any OpenAI-compatible endpoint). No web UI, no
@@ -64,15 +62,12 @@ docker compose run --rm bughunter --model models/qwen3-moe-a3b.yaml recon exampl
 now — `scope_guard` gates every request in code — with a commented network placeholder in
 the compose file for locking egress down later.
 
-## Quality gate (local)
+## Quality gate (local only)
 
-> ℹ️ **GitHub Actions auto-run is paused** (Actions billing / spending limit on a private
-> repo). The workflow in `.github/workflows/ci.yml` is `workflow_dispatch`-only — run it
-> manually from the Actions tab, or restore its `push` / `pull_request` triggers once
-> billing is resolved. Until then, the gate below is the check that runs on every push.
-
-Same checks as CI (`ruff check` → `mypy` → `pytest`), enforced locally by a versioned
-`pre-push` hook that **blocks the push** if anything fails.
+**There is no GitHub CI.** This is a private repo (Actions minutes are billed), and a local
+gate covers the whole suite in ~2s, so the quality gate lives entirely in the repo: a
+versioned `pre-push` hook that runs `ruff check` → `mypy` → `pytest` and **blocks the push**
+if anything fails.
 
 ```bash
 make hooks     # once per clone: git config core.hooksPath .githooks (arms the pre-push gate)
@@ -80,7 +75,8 @@ make check     # run the gate now (ruff + mypy + pytest, default Python)
 make check-all # optional: run it across Python 3.11 / 3.12 / 3.13 (slower; not in the hook)
 ```
 
-The hook runs `scripts/check.sh` (no network, nothing outside the repo). To push past a
+The hook runs `scripts/check.sh` (no network, nothing outside the repo). `make hooks` is
+required once per clone — git does not clone hook configuration. To push past a
 known-broken gate in an emergency, `git push --no-verify` skips it.
 
 ## Serving Qwen locally
