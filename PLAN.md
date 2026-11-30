@@ -1,13 +1,24 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.12.6 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
+> **Statut : v1.12.7 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
 > Training + interrupteur de raisonnement livrés (sur main) ; contrats S1a/S1b (campagne semi-autonome)
-> FIGÉS (v1.12, 2026-11-30, précisés v1.12.2–v1.12.6) ; S1a livré (S1a-1/2/3 sur main), S1b-1 livré
-> (commit 0f019e3) ; S1b-2 implémenté, en revue ; S1b-3 à venir ; S2–S4 restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
+> FIGÉS (v1.12, 2026-11-30, précisés v1.12.2–v1.12.7) ; S1a, S1b-1 et S1b-2 livrés sur main (jusqu'à
+> 96138e8) ; S1b-3 (CLI `campaign`) implémenté, en revue finale — son commit clôt l'incrément S1 ;
+> S2 (routing), S3 (consommateur Burp), S4 (24/7) restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.12.7 (2026-11-30, clôture S1 — surface CLI `campaign` telle qu'implémentée)** — Aucun code.
+  (1) Statut : S1a, S1b-1, S1b-2 livrés (jusqu'à 96138e8) ; S1b-3 implémenté, en revue finale ;
+  son commit clôt l'incrément S1 ; S2/S3/S4 restent PROPOSÉS. (2) §S1.12 : surface CLI
+  implémentée enregistrée (flags de `run`, sous-commandes, `resume` acceptant des flags ÉGAUX à
+  la config gelée, exit 2 sans campagne / `campaign.json` illisible / campagne abandonnée,
+  changement de card au `resume` = simple note, sémantique de `report`, notes moteur sur stderr
+  via le logger `bughunter.campaign` et JSON pur pour `--json`, `scope.json` préalable requis).
+  (3) §S1.15 consolidé (liste unique) : + `max_steps` non consommé, `meta.card_id` après un
+  `resume` multi-modèles, repli de `report` quand le JSON d'un rapport manque ; transmission du
+  feedback des 4 familles marquée SOLDÉE (S1b-2). Hypothèses 51–52.
 - **v1.12.6 (2026-11-30, durcissement approbation + exigences S1b-3)** — Aucun code.
   (1) **Première approbation = checkpoint décidé** (§S1.5(b), §S1.6, I15) : en « même état »,
   `check_successor` n'accepte qu'un id `ck_…`, et `store.put(create=False)` exige en plus un
@@ -1079,6 +1090,16 @@ n'a pas été tranchée — révisables seulement par une nouvelle version du PL
     sont concurrents d'un `run` ; détecter la queue sur d'autres octets que ceux parsés créerait
     des faux positifs de corruption.
 
+**Précisions DÉCIDÉES v1.12.7** (clôture S1, surface CLI implémentée)
+
+51. **`resume` accepte des flags de config égaux aux valeurs gelées** (masqués dans l'aide) — on
+    peut relancer la même ligne de commande que `run` sans erreur ; seule une DIFFÉRENCE est une
+    tentative d'escalade (exit 2). Hyp. 17 inchangée sur le fond.
+52. **Changer de card `--model` au `resume` n'est pas refusé** (note seulement) — la card ne fait
+    pas partie de `CampaignConfig` (le PLAN reste model-agnostique et S2 routera par phase) ; la
+    provenance est assurée par finding (`model_id` hunter/validator) ; `meta.card_id` incomplet =
+    suivi §S1.15.
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
@@ -1393,7 +1414,7 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, S2–S4 PROPOSÉS)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, livré sauf S1b-3 en revue finale v1.12.7 ; S2–S4 PROPOSÉS)
 
 Ordre : **S1a → S1b** (incrément courant, FIGÉ v1.12), puis plus tard **S2 → S3a → S4** (S3b
 optionnel). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
@@ -1533,8 +1554,8 @@ def build_phase_deps(routing: PhaseRouting | None, default_card: ModelCard, *,
 ## Incrément S1 — contrats FIGÉS (v1.12, 2026-11-30)
 
 > **Statut : FIGÉ (v1.12, 2026-11-30)** — validé par l'utilisateur (« Questions S1 — TRANCHÉES »).
-> État (v1.12.5) : S1a-1/2/3 livrés sur main ; S1b-1 livré (0f019e3) ; S1b-2 implémenté,
-> en revue ; S1b-3 à venir. Les précisions v1.12.2–v1.12.6 (§S1.4–§S1.15) font partie du contrat. Noms, signatures, schémas, table de transitions, CLI et codes de
+> État (v1.12.7) : S1a-1/2/3, S1b-1 (0f019e3) et S1b-2 (96138e8) livrés sur main ; S1b-3
+> implémenté, en revue finale — son commit clôt l'incrément S1. Les précisions v1.12.2–v1.12.7 (§S1.4–§S1.15) font partie du contrat. Noms, signatures, schémas, table de transitions, CLI et codes de
 > sortie ci-dessous sont le contrat : toute dérive se corrige ICI d'abord (rôle `architect`, nouvelle
 > version du PLAN), puis dans le code. Ordre d'implémentation : S1a-1 → S1a-2 → S1a-3 → S1b-1 →
 > S1b-2 → S1b-3 (cf. roadmap).
@@ -2334,6 +2355,26 @@ bughunter campaign report  <target>          # ré-écrit le dernier rapport app
   (toute écriture du store l'exige, §S1.5) ; verrou tenu ailleurs ⇒ exit 13 sans rien écrire.
   `report` en a besoin parce qu'il met à jour `meta.reports`.
 
+**Surface implémentée (S1b-3, v1.12.7)** — fait foi avec le bloc de code ci-dessus :
+- `run <target>` : `--gates a,b|none`, `--max-attempts`, `--max-iterations`, `--max-items`,
+  `--families`, `--no-surface`, `--skip-recon`, `--retest`, `--max-steps`, `--enable-mutation`,
+  `--enable-timing`, `--enable-second-order`, `--new`. Exige un `state/<t>/scope.json` existant
+  (ex. produit par `bughunter recon <t>`), sinon exit 2.
+- `resume <target> [--extend N]` ; `status`/`review [<ck>] [--json]` ; `approve <ck>
+  (--all|--only SEL|--reject SEL) [--note]` ; `reject <ck> [--note]` ; `requeue <wi> [--note]` ;
+  `discard <wi,…> [--note]` ; `report`.
+- `resume` accepte les flags de config **ÉGAUX** aux valeurs gelées (masqués dans son aide) ;
+  seul un flag DIFFÉRENT ⇒ exit 2 (`--extend N` restant la seule modification admise).
+- Pas de campagne, ou `campaign.json` illisible ⇒ exit 2. Campagne `abandoned` refusée par
+  `resume|approve|reject|requeue|discard|report` ⇒ exit 2.
+- `resume` avec une **autre card `--model`** : simple note (la card n'est pas dans
+  `CampaignConfig` ; la provenance est gardée par le `model_id` de chaque finding, hunter et
+  validator) — pas un refus.
+- `report` : écrit la dernière sélection `before_report` approuvée si elle n'est pas encore
+  couverte par un rapport, sinon ré-écrit le dernier rapport ; jamais d'envoi.
+- Notes moteur ⇒ **stderr** via le logger `bughunter.campaign` (dont `bughunter.campaign.engine`) ;
+  `status --json`/`review --json` impriment du JSON PUR sur stdout (aucune note mêlée).
+
 **Exigences S1b-3 (FIGÉES v1.12.6)** — chacune couverte par `tests/test_cli_campaign.py` :
 - **Guard unique pour la recon** : le callable `CampaignEnv.recon` appelle `run_recon_pipeline`
   avec la MÊME instance que `env.guard` (`is`, pas une copie ni un guard reconstruit) ; un test
@@ -2469,44 +2510,61 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/_campaign_fakes.py` | S1b-2 | (v1.12.5, module d'aide, pas de tests) faux providers/verticales/runner recon partagés par les tests campagne ; fixtures minimales et bénignes |
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
 
-### S1.15 Suivis S1 (non bloquants, v1.12.2)
+### S1.15 Suivis S1 (non bloquants ; liste consolidée v1.12.7)
+**Tests / couverture**
 - **Équivalence par famille faible** (note reviewer S1a-2) : pour cmdi/xss/sqli/csrf, 11/22
   mutants ont survécu ; l'équivalence S1a a été prouvée par comparaison instruction par
   instruction, pas par les tests. Suivi : renforcer les tests par famille (règle « un fichier par
   famille », fixtures minimales et bénignes), sans fixture multi-familles concentrée.
-- **Transmission du feedback** épinglée pour **idor seulement** (S1a-2) : épingler les 4 autres
-  familles dans les tests moteur S1b-2 (`test_campaign_engine.py`, §S1.14).
 - **`_point` last-wins** épinglé pour **cmdi seulement** : à épingler pour xss/sqli/csrf.
+- ~~**Transmission du feedback** épinglée pour idor seulement~~ — **SOLDÉ (S1b-2)** :
+  `test_campaign_engine.py` épingle la transmission par les verticales réelles cmdi/xss/sqli/csrf.
+
+**Admission / clés**
+- **Support IPv6** (v1.12.4) : les candidats à littéral IPv6 (URL `http://[::1]:8080/` ou hôte
+  nu) sont droppés `BAD_URL` (la clé normalisée ne redonne pas le même `host:port`). Suivi :
+  normalisation IPv6 aller-retour (crochets, forme compressée canonique) dans la clé ET dans
+  `detect_scope_asset`, puis tests d'admission/`in_scope` IPv6.
 - **Écart de clé `:443`** (§S1.8) : un actif `scope.json` avec port par défaut explicite et une
   origine recon sans port ne se dédoublonnent pas (doublon inoffensif, les deux contrôlés en
   scope). Suivi : normaliser le port par défaut dans la clé des deux côtés.
+- **Point final d'hôte** : `x.example.` et `x.example` ne se dédoublonnent pas par clé (même
+  nature d'écart que `:443`, doublon inoffensif, les deux contrôlés en scope).
+- **`Lead.key` sans hôte** (`<family>:<METHOD>:<path>:<param>`) : un lead de même chemin sur un
+  AUTRE hôte in-scope est `DUPLICATE` et n'est jamais chassé. Suivi : ajouter l'hôte à la clé
+  (change §S1.3 ⇒ nouvelle version du PLAN + migration des clés existantes).
+- **Hôte nu IP découvert** : `asset_allows_host` renvoie `False` pour `IP`/`CIDR`, donc la règle
+  v1.12.3 (§S1.8) droppe toujours un hôte nu IP, même couvert par un actif IP/CIDR (fail closed) ;
+  à revoir si des programmes à scope IP apparaissent.
 
-Ajouts v1.12.3 (revue S1b-1) :
+**Persistance**
 - **Coût du store** : `put` re-folde tout `campaign.jsonl` à chaque écriture (O(n²) sur la vie
   d'une campagne) ; acceptable sous `max_items ≤ 500`, à remplacer par un index en mémoire
   invalidé à l'append.
-- ~~**Ligne finale déchirée**~~ — **SOLDÉ v1.12.5** : tolérance dans le store (§S1.5), testée.
+- **Pas de fsync du répertoire** après `os.replace` dans `save_meta` : la durabilité du renommage
+  n'est pas garantie après une coupure d'alimentation ; ajouter un fsync du dossier parent.
 - **Ledger mémoire déchiré** (v1.12.6) : une dernière ligne incomplète dans `findings.jsonl`,
   `hypotheses.jsonl` ou `endpoints.jsonl` (kill -9 pendant un append de `Memory`) fait toujours
   lever `Memory` au chargement. Préexistant (hors S1), mais la campagne en dépend désormais à la
   réconciliation (§S1.9 étape 1) : un crash au mauvais moment bloque le `resume`. Suivi : même
   tolérance que le store campagne (queue ignorée, réparée sous verrou), dans `memory/ledger.py`.
-- **Pas de fsync du répertoire** après `os.replace` dans `save_meta` : la durabilité du renommage
-  n'est pas garantie après une coupure d'alimentation ; ajouter un fsync du dossier parent.
-- **`Lead.key` sans hôte** (`<family>:<METHOD>:<path>:<param>`) : un lead de même chemin sur un
-  AUTRE hôte in-scope est `DUPLICATE` et n'est jamais chassé. Suivi : ajouter l'hôte à la clé
-  (change §S1.3 ⇒ nouvelle version du PLAN + migration des clés existantes).
-- **Point final d'hôte** : `x.example.` et `x.example` ne se dédoublonnent pas par clé (même
-  nature d'écart que `:443`, doublon inoffensif, les deux contrôlés en scope).
-- **Hôte nu IP découvert** : `asset_allows_host` renvoie `False` pour `IP`/`CIDR`, donc la règle
-  v1.12.3 (§S1.8) droppe toujours un hôte nu IP, même couvert par un actif IP/CIDR (fail closed) ;
-  à revoir si des programmes à scope IP apparaissent.
+- ~~**Ligne finale déchirée** (store campagne)~~ — **SOLDÉ v1.12.5** : tolérance dans le store
+  (§S1.5), testée.
 
-Ajout v1.12.4 :
-- **Support IPv6** : les candidats à littéral IPv6 (URL `http://[::1]:8080/` ou hôte nu) sont
-  aujourd'hui droppés `BAD_URL` (la clé normalisée ne redonne pas le même `host:port`). Suivi :
-  normalisation IPv6 aller-retour (crochets, forme compressée canonique) dans la clé ET dans
-  `detect_scope_asset`, puis tests d'admission/`in_scope` IPv6.
+**Moteur / CLI (v1.12.7)**
+- **`CampaignConfig.max_steps` enregistré mais non consommé** : gelé dans `campaign.json` et
+  comparé au `resume`, mais aucune signature `Vertical.hunt/validate` ni `*_one` ne prend de
+  budget de pas (les tâches agents gardent leur défaut). Suivi : ajouter un paramètre de budget
+  aux signatures §S1.2/§S1.3 (nouvelle version du PLAN, golden S1a à préserver).
+- **`meta.card_id` après un `resume` multi-modèles** : reste la card d'origine alors que des
+  items ont pu être traités par une autre card (la provenance réelle est dans le `model_id` de
+  chaque finding). Suivi : historique des cards par run (ex. `meta.cards` ou journal), à trancher
+  avec le routing S2.
+- **Repli de `report` sans JSON** : si le `.json` d'un rapport listé dans `meta.reports` manque
+  (supprimé à la main), les `requested_ids` de ce rapport sont perdus — la détection « déjà
+  couvert » et donc le choix « écrire la sélection approuvée / ré-écrire le dernier » se fondent
+  sur des données incomplètes. Suivi : traiter un JSON manquant explicitement (avertissement +
+  règle déterministe, test dédié).
 
 ---
 
