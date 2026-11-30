@@ -3,6 +3,10 @@
 Model selection is a SINGLE global lever placed BEFORE the command:
     bughunter --model models/qwen3-moe-a3b.yaml recon target.com
 Swapping ``--model`` is the only change needed to run on a different model (27B ↔ MoE).
+Optionally, one card per LLM phase (surface / hunt / validate), also BEFORE the command:
+``--routing models/routing/<file>.yaml`` and/or ``--model-surface|--model-hunt|
+--model-validate <card.yaml>`` (per phase: flag > routing phases > routing default >
+``--model``). Without them, behaviour is byte-for-byte the single ``--model`` one.
 
 `recon` is deterministic and NON-LLM (it burns no model tokens); `surface`/`hunt`/
 `validate` drive the local model through the model-agnostic ReAct loop. `campaign` chains
@@ -20,7 +24,7 @@ import sys
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -62,10 +66,21 @@ from bughunter.llm import (
     Budget,
     ModelCard,
     OpenAICompatibleProvider,
+    ToolSpec,
     get_template,
     load_model_card,
     make_counter,
     thinking_label,
+)
+from bughunter.llm.routing import (
+    ROUTABLE_PHASES,
+    PhaseRouting,
+    ResolvedRouting,
+    RoutablePhase,
+    RoutingError,
+    load_phase_routing,
+    phase_resolver,
+    resolve_routing,
 )
 from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
 from bughunter.memory import Finding, Memory
@@ -102,7 +117,8 @@ from bughunter.orchestrator.verticals import (
     _xss_config,
     build_verticals,
 )
-from bughunter.security import Scope, ScopeError
+from bughunter.security import Scope, ScopeError, ScopeGuard
+from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
 from bughunter.tools.safety import redact_observation_text
@@ -197,15 +213,24 @@ def _recon_ctx(target: str) -> RunCtx:
     )
 
 
-def _build_deps(
-    args: argparse.Namespace, scope: Scope, card: ModelCard
-) -> tuple[RuntimeDeps, HttpClient]:
-    """Assemble RuntimeDeps + the HttpClient (caller manages their lifecycles)."""
+@dataclass
+class _SharedRuntime:
+    """Everything of a command that does NOT depend on the model card (PLAN §S2.4): built
+    ONCE per command, shared by IDENTITY by every per-card RuntimeDeps (one scope
+    authority, one rate limit, one ledger façade)."""
+
+    guard: ScopeGuard
+    http: HttpClient
+    sessions: SessionStore
+    tools: dict[str, Tool]
+    tool_specs: list[ToolSpec]
+    memory: Memory
+
+
+def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime:
+    """The card-independent half of a command's runtime: ONE ``config.build_guard`` call,
+    ONE ``HttpClient`` (so one rate limit), one session store, one tool set, one Memory."""
     guard = config.build_guard(scope, args.target)
-    provider = OpenAICompatibleProvider(card)
-    template = get_template(card.chat_template)
-    counter = make_counter(card, provider)
-    budget = Budget(card, counter)
     http = HttpClient(guard)
     sessions = SessionStore()
     accounts = _load_accounts(args.target) or {}
@@ -224,21 +249,215 @@ def _build_deps(
         http, sessions, include_cmdi=True, include_xss=True, include_sqli=True,
         include_csrf=include_csrf,
     )
+    return _SharedRuntime(guard=guard, http=http, sessions=sessions, tools=tools,
+                          tool_specs=specs, memory=_memory(args.target))
+
+
+def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeDeps:
+    """The card-bound half: provider, template, counter, budget, RunCtx (its token budget
+    and counter are the card's) and a TrajectoryLogger with ITS OWN run_id, tagged with the
+    card id. guard / memory / tools / tool_specs are ``shared``'s, by identity."""
+    provider = OpenAICompatibleProvider(card)
+    template = get_template(card.chat_template)
+    counter = make_counter(card, provider)
+    budget = Budget(card, counter)
     ctx = RunCtx(
-        target=args.target,
-        raw_dir=config.raw_dir(args.target),
+        target=target,
+        raw_dir=config.raw_dir(target),
         tool_output_max_tokens=card.tool_output_max_tokens,
         count_tokens=counter.count,
     )
-    traj = config.trajectories_path(args.target)
+    traj = config.trajectories_path(target)
     traj.parent.mkdir(parents=True, exist_ok=True)
     logger = TrajectoryLogger(traj, run_id=uuid.uuid4().hex, model_id=card.id)
-    deps = RuntimeDeps(
-        card=card, provider=provider, template=template, budget=budget, guard=guard,
-        ctx=ctx, memory=_memory(args.target), logger=logger, tools=tools, tool_specs=specs,
-        pkg_root=_PKG_ROOT, skills_root=_SKILLS_ROOT,
+    return RuntimeDeps(
+        card=card, provider=provider, template=template, budget=budget, guard=shared.guard,
+        ctx=ctx, memory=shared.memory, logger=logger, tools=shared.tools,
+        tool_specs=shared.tool_specs, pkg_root=_PKG_ROOT, skills_root=_SKILLS_ROOT,
     )
-    return deps, http
+
+
+def _build_deps(
+    args: argparse.Namespace, scope: Scope, card: ModelCard
+) -> tuple[RuntimeDeps, HttpClient]:
+    """Assemble RuntimeDeps + the HttpClient (caller manages their lifecycles).
+
+    The single-card path of every command (standalone surface/hunt/validate get the card
+    routed to their phase): exactly one shared runtime and one card-bound half."""
+    shared = _shared_runtime(args, scope)
+    return _card_deps(shared, card, args.target), shared.http
+
+
+def _routed_deps(
+    args: argparse.Namespace, scope: Scope, resolved: ResolvedRouting
+) -> tuple[Callable[[Phase], RuntimeDeps], HttpClient, tuple[TrajectoryLogger, ...]]:
+    """One shared runtime + one ``_card_deps`` per DISTINCT routed card (eager, in
+    ``resolved.distinct()`` order). Two phases on the same card get the SAME deps; the
+    loggers (one per distinct card, each with its own run_id) come in that same order."""
+    shared = _shared_runtime(args, scope)
+    loggers: list[TrajectoryLogger] = []
+
+    def make(card: ModelCard) -> RuntimeDeps:
+        deps = _card_deps(shared, card, args.target)
+        loggers.append(deps.logger)
+        return deps
+
+    deps_for = phase_resolver(resolved, make)
+    return deps_for, shared.http, tuple(loggers)
+
+
+# --- phase -> card routing (PLAN §S2.3) ----------------------------------------------
+
+# Global routing flags: (args attribute, spelling). ``--model`` is NOT one of them: it is
+# the historic single lever and keeps its exact behaviour when no routing flag is given.
+_PHASE_FLAG: dict[RoutablePhase, tuple[str, str]] = {
+    "surface": ("model_surface", "--model-surface"),
+    "hunt": ("model_hunt", "--model-hunt"),
+    "validate": ("model_validate", "--model-validate"),
+}
+_ROUTING_FLAGS: tuple[tuple[str, str], ...] = (
+    ("routing", "--routing"), *(_PHASE_FLAG[p] for p in ROUTABLE_PHASES),
+)
+
+
+def _given_routing_flags(args: argparse.Namespace) -> list[str]:
+    """Spellings of the routing flags present on the command line (``--model`` excluded)."""
+    return [flag for attr, flag in _ROUTING_FLAGS if getattr(args, attr, None)]
+
+
+def _refuse_routing(args: argparse.Namespace, command: str) -> int | None:
+    """Single-card commands (bench, mcp, export-dataset) fail CLOSED on routing flags:
+    exit 2, never silently ignored. ``None`` = no routing flag, proceed."""
+    given = _given_routing_flags(args)
+    if not given:
+        return None
+    return _fail(
+        f"routing is not supported by {command} ({', '.join(given)} given): it runs on a "
+        "single model card — use --model",
+        EXIT_USAGE,
+    )
+
+
+def _load_card_flag(path: str, flag: str) -> ModelCard | None:
+    try:
+        return load_model_card(path)
+    except Exception as exc:  # noqa: BLE001 - CLI boundary (RecursionError on nested YAML too)
+        print(f"error: cannot load model card {path} ({flag}): {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return None
+
+
+def _warn_shadowed_model(global_card: ModelCard, model_path: str,
+                         resolved: ResolvedRouting) -> None:
+    """``--model X`` unused because every required phase is routed elsewhere, and one of
+    those cards carries X's id with a DIFFERENT content: the run is legal (the resolved set
+    is consistent) but trajectories/findings will show an id the user associates with X."""
+    if any(card == global_card for card in resolved.cards.values()):
+        return
+    phases = [p for p, card in resolved.cards.items()
+              if card.id == global_card.id and card != global_card]
+    if phases:
+        print(
+            f"warning: --model {model_path} (id {global_card.id!r}) is not used: the card "
+            f"routed to {','.join(phases)} has the same id but a different content; "
+            f"provenance (trajectories, findings) will name {global_card.id!r} for that card",
+            file=sys.stderr,
+        )
+
+
+@dataclass(frozen=True)
+class _Routed:
+    """A command's resolved cards, plus the routing file they came from (if any)."""
+
+    resolved: ResolvedRouting
+    routing: PhaseRouting | None = None
+
+
+def _resolve_cards(
+    args: argparse.Namespace, required: tuple[RoutablePhase, ...], command: str
+) -> _Routed | None:
+    """Resolve the cards of ``required`` (§S2.3: ``--model-<phase>`` > routing ``phases`` >
+    routing ``default`` > ``--model``). Every failure prints and returns ``None`` (exit 2)
+    BEFORE any guard, provider, HTTP client or state write exists."""
+    unused = [flag for p, (attr, flag) in _PHASE_FLAG.items()
+              if p not in required and getattr(args, attr, None)]
+    if unused:
+        print(
+            f"error: {', '.join(unused)} not used by `{command}` (it only runs the "
+            f"{', '.join(required)} phase); drop it, or use --routing <file> to keep "
+            "per-phase cards in one place",
+            file=sys.stderr,
+        )
+        return None
+    global_card: ModelCard | None = None
+    if getattr(args, "model", None):
+        global_card = _load_card_flag(args.model, "--model")
+        if global_card is None:
+            return None
+    routing: PhaseRouting | None = None
+    if getattr(args, "routing", None):
+        try:
+            routing = load_phase_routing(args.routing)
+        except Exception as exc:  # noqa: BLE001 - CLI boundary (RecursionError on nested YAML)
+            print(f"error: invalid routing file {args.routing}: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+            return None
+    overrides: dict[RoutablePhase, ModelCard] = {}
+    for phase in required:
+        attr, flag = _PHASE_FLAG[phase]
+        path = getattr(args, attr, None)
+        if not path:
+            continue  # only flags actually given (never a None value)
+        card = _load_card_flag(path, flag)
+        if card is None:
+            return None
+        overrides[phase] = card
+    try:
+        resolved = resolve_routing(required=required, global_card=global_card,
+                                   routing=routing, overrides=overrides)
+    except RoutingError as exc:
+        print(f"error: model routing: {exc}\n"
+              "       per phase, the first given wins (BEFORE the command): "
+              "--model-<phase> <card.yaml> > --routing <file> (phases, then default) > "
+              "--model <card.yaml>", file=sys.stderr)
+        return None
+    if global_card is not None:
+        _warn_shadowed_model(global_card, args.model, resolved)
+    return _Routed(resolved, routing)
+
+
+def _command_card(
+    args: argparse.Namespace, phase: RoutablePhase
+) -> tuple[ModelCard, PhaseRouting | None] | None:
+    """The card of a standalone LLM command (one phase) and the routing file it may come
+    from. Without any routing flag this is exactly the historic ``--model`` path (same
+    messages)."""
+    if not _given_routing_flags(args):
+        card = _require_model(args)
+        return None if card is None else (card, None)
+    routed = _resolve_cards(args, (phase,), phase)
+    if routed is None:
+        return None
+    return routed.resolved.card_for(phase), routed.routing
+
+
+def _card_flags_for(args: argparse.Namespace, phase: RoutablePhase,
+                    routing: PhaseRouting | None) -> str:
+    """The global card flags to echo in a ``next:`` hint for a command running ``phase``:
+    the given ``--model`` / ``--routing`` / ``--model-<phase>``, in that order (another
+    phase's flag would be refused there), plus a ``--model-<phase> <card.yaml>`` placeholder
+    when none of them gives ``phase`` a card."""
+    attr, flag = _PHASE_FLAG[phase]
+    model, own = getattr(args, "model", None), getattr(args, attr, None)
+    parts: list[str] = []
+    for value, spelling in ((model, "--model"), (getattr(args, "routing", None), "--routing"),
+                            (own, flag)):
+        if value:
+            parts += [spelling, shlex.quote(str(value))]
+    routed = routing is not None and (phase in routing.phases or routing.default is not None)
+    if not (model or own or routed):
+        parts += [flag, "<card.yaml>"]
+    return " ".join(parts)
 
 
 # --- commands ----------------------------------------------------------------
@@ -276,9 +495,10 @@ def cmd_recon(args: argparse.Namespace) -> int:
 def cmd_surface(args: argparse.Namespace) -> int:
     """LLM ranks the script-generated attack surface to prioritise hunting."""
     config.load_dotenv()
-    card = _require_model(args)
-    if card is None:
+    chosen = _command_card(args, "surface")
+    if chosen is None:
         return 2
+    card, _routing = chosen
     scope = _resolve_scope(args.target, create=False)
     if scope is None:
         return 2
@@ -308,9 +528,10 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     falls back to the generic probe-and-summarise loop.
     """
     config.load_dotenv()
-    card = _require_model(args)
-    if card is None:
+    chosen = _command_card(args, "hunt")
+    if chosen is None:
         return 2
+    card, routing = chosen
     scope = _resolve_scope(args.target, create=False)
     if scope is None:
         return 2
@@ -404,7 +625,11 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         for f in findings:
             print(f"  draft {f.id}: {f.title} (status={f.status})")
         print(f"draft findings: {len(findings)} -> {deps.memory.findings_path}")
-        print(f"next: bughunter --model {args.model} validate {args.target}")
+        if _given_routing_flags(args):
+            print(f"next: bughunter {_card_flags_for(args, 'validate', routing)} "
+                  f"validate {args.target}")
+        else:
+            print(f"next: bughunter --model {args.model} validate {args.target}")
         return 0
     seeds = config.seed_urls(scope)[:10]
     goal = args.goal or (
@@ -439,9 +664,10 @@ def cmd_hunt(args: argparse.Namespace) -> int:
 def cmd_validate(args: argparse.Namespace) -> int:
     """Independent re-test of draft findings (IDOR, cmdi, xss and/or csrf, per accounts.json)."""
     config.load_dotenv()
-    card = _require_model(args)
-    if card is None:
+    chosen = _command_card(args, "validate")
+    if chosen is None:
         return 2
+    card, _routing = chosen
     scope = _resolve_scope(args.target, create=False)
     if scope is None:
         return 2
@@ -547,6 +773,9 @@ def cmd_mcp_serve(args: argparse.Namespace) -> int:
     report a clear error when called. stdout is the JSON-RPC channel — all human-facing
     messages go to stderr.
     """
+    refused = _refuse_routing(args, "mcp serve")
+    if refused is not None:
+        return refused
     config.load_dotenv()
     if not config.scope_path(args.target).exists():
         print(
@@ -585,6 +814,9 @@ def cmd_mcp_serve(args: argparse.Namespace) -> int:
 
 def cmd_mcp_doctor(args: argparse.Namespace) -> int:
     """List what the MCP server WOULD expose and run its preflight checks (no serving)."""
+    refused = _refuse_routing(args, "mcp doctor")
+    if refused is not None:
+        return refused
     config.load_dotenv()
     scope = None
     if config.scope_path(args.target).exists():
@@ -604,6 +836,9 @@ def cmd_mcp_doctor(args: argparse.Namespace) -> int:
 
 def cmd_bench(args: argparse.Namespace) -> int:
     """Run a benchmark suite against a model card and print a metrics report."""
+    refused = _refuse_routing(args, "bench")
+    if refused is not None:
+        return refused
     config.load_dotenv()
     card = _require_model(args)
     if card is None:
@@ -655,6 +890,9 @@ def _export_model_id(args: argparse.Namespace) -> str | None:
 
 def cmd_export_dataset(args: argparse.Namespace) -> int:
     """Offline: trajectories.jsonl (+ ledgers) -> SFT/KTO JSONL + manifest. Never trains."""
+    refused = _refuse_routing(args, "export-dataset")
+    if refused is not None:
+        return refused
     try:
         model_id = _export_model_id(args)
         expectations = (
@@ -765,6 +1003,31 @@ def _campaign_card(args: argparse.Namespace) -> ModelCard | None:
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: cannot load model card {args.model}: {exc}", file=sys.stderr)
         return None
+
+
+def _campaign_routed_card(args: argparse.Namespace) -> ModelCard | None:
+    """The card of ``campaign run|resume``. Without routing flags: the historic ``--model``
+    path. With them, the three phases are resolved (§S2.3) and must lead to ONE card: the
+    campaign then runs exactly as with ``--model <that card>``. Per-phase cards in a
+    campaign (frozen routing, card-use history) arrive with S2-3 — until then a multi-card
+    routing is refused (exit 2), never silently narrowed to one card."""
+    if not _given_routing_flags(args):
+        return _campaign_card(args)
+    command = f"campaign {args.campaign_command}"
+    routed = _resolve_cards(args, ROUTABLE_PHASES, command)
+    if routed is None:
+        return None
+    resolved = routed.resolved
+    if not resolved.single:
+        per_phase = ",".join(f"{p}:{i}" for p, i in resolved.ids().items())
+        print(
+            f"error: {command} does not support per-phase model cards yet (routing="
+            f"{per_phase}); route every phase to one card, or run the phases standalone "
+            "(surface / hunt / validate)",
+            file=sys.stderr,
+        )
+        return None
+    return resolved.distinct()[0]
 
 
 def _campaign_scope(target: str) -> Scope | None:
@@ -940,7 +1203,7 @@ def cmd_campaign_run(args: argparse.Namespace) -> int:
     cfg = _campaign_config(args)
     if cfg is None:
         return EXIT_USAGE
-    card = _campaign_card(args)
+    card = _campaign_routed_card(args)
     if card is None:
         return EXIT_USAGE
     scope = _campaign_scope(args.target)
@@ -982,7 +1245,7 @@ def cmd_campaign_resume(args: argparse.Namespace) -> int:
         given = _config_overrides(args)
     except ValueError as exc:
         return _fail(f"resume: {exc}", EXIT_USAGE)
-    card = _campaign_card(args)
+    card = _campaign_routed_card(args)
     if card is None:
         return EXIT_USAGE
     scope = _campaign_scope(args.target)
@@ -1426,6 +1689,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bughunter", description=__doc__)
     # The ONLY model lever, placed before the command.
     parser.add_argument("--model", default=None, help="path to a model card YAML (global)")
+    # Phase -> card routing (PLAN §S2.3), global like --model. Per phase, the first present
+    # source wins: --model-<phase> > --routing phases > --routing default > --model.
+    parser.add_argument("--routing", default=None,
+                        help="routing file (models/routing/*.yaml): one model card per phase")
+    for phase in ROUTABLE_PHASES:
+        attr, flag = _PHASE_FLAG[phase]
+        parser.add_argument(flag, default=None, dest=attr,
+                            help=f"model card YAML for the {phase} phase (beats --routing)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_target(p: argparse.ArgumentParser) -> None:
