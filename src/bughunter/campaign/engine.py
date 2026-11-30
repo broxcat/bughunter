@@ -40,7 +40,13 @@ from bughunter.config import safe_target_name
 from bughunter.llm.routing import ROUTABLE_PHASES, RoutablePhase
 from bughunter.memory import Finding, Hypothesis, Memory
 from bughunter.memory.durable import torn_tail
-from bughunter.orchestrator.pipeline import FactsDigest, RuntimeDeps, run_surface
+from bughunter.orchestrator.pipeline import (
+    FactsDigest,
+    HuntOutcome,
+    RuntimeDeps,
+    ValidateOutcome,
+    run_surface,
+)
 from bughunter.orchestrator.recon_pipeline import ReconReport
 from bughunter.orchestrator.verticals import CURRENT_LEAD_KEY_VERSION, Lead, Vertical
 from bughunter.security import Scope, ScopeGuard, detect_scope_asset
@@ -563,13 +569,16 @@ class _Engine:
                                 finding=out.finding))
             return None
         if not out.probed:
-            # Unprobed: reason STEP_BUDGET iff the subtask ran out of steps (rows 5/8 only),
-            # with the dedicated fixed hint; otherwise today's HUNT_UNPROBED.
+            # Unprobed (rows 5/8 only): reason SCOPE_REFUSED iff every tool call was refused
+            # by the scope guard (S2-6; the existing HUNT_UNPROBED hint is exact there), else
+            # STEP_BUDGET iff the subtask ran out of steps (with its dedicated fixed hint),
+            # else today's HUNT_UNPROBED. ``cause`` is only for STEP_BUDGET (scope_refused
+            # implies not step_budget_exhausted, checked by HuntOutcome).
             cause: Cause | None = "STEP_BUDGET" if out.step_budget_exhausted else None
             entry = derive_feedback("HUNT_UNPROBED", out.digest, attempt=item.attempts + 1,
                                     cause=cause)
             self.put(transition(item, "HUNT_UNPROBED", actor="engine", step=step,
-                                feedback=entry, reason=cause))
+                                feedback=entry, reason=_unprobed_reason(out)))
             return None
         entry = derive_feedback("HUNT_NEGATIVE", out.digest, attempt=item.attempts + 1)
         self.put(transition(item, "HUNT_NEGATIVE", actor="engine", step=step, feedback=entry))
@@ -598,13 +607,19 @@ class _Engine:
             current = self.findings().get(draft.id, draft)  # the draft, left unwritten
             # Row 8 never carries feedback; the step-budget cause is only its reason.
             self.put(transition(item, "VALIDATE_UNPROBED", actor="engine", step=step,
-                                finding=current,
-                                reason="STEP_BUDGET" if out.step_budget_exhausted else None))
+                                finding=current, reason=_unprobed_reason(out)))
         else:
             entry = derive_feedback("VALIDATE_REJECTED", out.digest, attempt=item.attempts + 1)
             self.put(transition(item, "VALIDATE_REJECTED", actor="engine", step=step,
                                 finding=out.finding, feedback=entry))
         return None
+
+
+def _unprobed_reason(out: HuntOutcome | ValidateOutcome) -> str | None:
+    """Caller reason of rows 5/8 (§S2.7): the most precise cause wins."""
+    if out.scope_refused:
+        return "SCOPE_REFUSED"
+    return "STEP_BUDGET" if out.step_budget_exhausted else None
 
 
 __all__ = [

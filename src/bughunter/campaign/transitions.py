@@ -114,6 +114,19 @@ def _scrub_note(note: str) -> str:
     return redact_observation_text(note)[:NOTE_MAX_CHARS]
 
 
+# Caller-supplied causes of an unprobed attempt (rows 5/8 only) -> (reason, exhausted reason).
+_UNPROBED_CAUSES: dict[str, tuple[str, str]] = {
+    "STEP_BUDGET": ("STEP_BUDGET", "EXHAUSTED_STEP_BUDGET"),        # v1.13, §S1.5.3
+    "SCOPE_REFUSED": ("SCOPE_REFUSED", "EXHAUSTED_SCOPE_REFUSED"),  # v1.15, S2-6 §S2.7
+}
+
+
+def _unprobed_reasons(event: str, reason: str | None) -> tuple[str, str]:
+    """(reason while attempts remain, reason once exhausted) of rows 5/8 (only used there;
+    a WITHDRAWN reason is not a cause)."""
+    return _UNPROBED_CAUSES.get(reason or "", (event, "EXHAUSTED_UNPROBED"))
+
+
 def transition(
     item: WorkItem,
     event: Event,
@@ -145,12 +158,13 @@ def transition(
     if feedback is not None and not isinstance(feedback, str):
         raise IllegalTransition("feedback must be ONE str entry")
     # Caller-supplied reason (v1.13): WITHDRAWN => a withdraw reason (row 9); rows 5/8 =>
-    # None or "STEP_BUDGET" (the step budget ran out, §S1.5.3); any other event => None.
+    # None, "STEP_BUDGET" (the step budget ran out, §S1.5.3) or "SCOPE_REFUSED" (every tool
+    # call refused by the scope guard, S2-6 §S2.7); any other event => None.
     if reason is not None and event != "WITHDRAWN" and not (
-        event in UNPROBED_EVENTS and reason == "STEP_BUDGET"
+        event in UNPROBED_EVENTS and reason in _UNPROBED_CAUSES
     ):
         raise IllegalTransition(f"{event} takes no caller-supplied reason {reason!r}")
-    step_budget = reason == "STEP_BUDGET"
+    unprobed_reason, unprobed_exhausted = _unprobed_reasons(event, reason)
 
     takes_finding = event in ("HUNT_POSITIVE", "VALIDATE_CONFIRMED", "VALIDATE_REJECTED",
                               "VALIDATE_UNPROBED")
@@ -215,8 +229,8 @@ def transition(
         need_approval()
         entries = push_feedback(entries, need_feedback())
         dst = "to_hunt"
-        out_reason = "STEP_BUDGET" if step_budget else event
-        bump("needs_human", "EXHAUSTED_STEP_BUDGET" if step_budget else "EXHAUSTED_UNPROBED")
+        out_reason = unprobed_reason
+        bump("needs_human", unprobed_exhausted)
     elif src == "to_validate" and event == "VALIDATE_CONFIRMED":         # row 6
         if not is_confirmable(need_current(finding)):
             raise IllegalTransition(
@@ -234,8 +248,8 @@ def transition(
         if need_current(finding).status != "draft":
             raise IllegalTransition("VALIDATE_UNPROBED requires the finding to still be draft")
         dst = "to_validate"
-        out_reason = "STEP_BUDGET" if step_budget else event
-        bump("needs_human", "EXHAUSTED_STEP_BUDGET" if step_budget else "EXHAUSTED_UNPROBED")
+        out_reason = unprobed_reason
+        bump("needs_human", unprobed_exhausted)
     elif src in ("to_recon", "to_hunt", "to_validate") and event == "WITHDRAWN":  # row 9
         if reason not in WITHDRAW_REASONS:
             raise IllegalTransition(f"WITHDRAWN requires reason in {sorted(WITHDRAW_REASONS)}")
@@ -370,8 +384,9 @@ def check_successor(previous: WorkItem, item: WorkItem) -> None:
         if (item.status == exhausted_dst) != exhausted:
             raise ValueError(f"work item {item.id}: exhaustion does not match attempts")
         expected = {why if exhausted else event}
-        if event in UNPROBED_EVENTS:  # rows 5/8 also accept the step-budget cause (§S1.5.3)
-            expected.add("EXHAUSTED_STEP_BUDGET" if exhausted else "STEP_BUDGET")
+        if event in UNPROBED_EVENTS:  # rows 5/8 also accept a cause (§S1.5.3, S2-6)
+            expected |= {exhausted_why if exhausted else why_now
+                         for why_now, exhausted_why in _UNPROBED_CAUSES.values()}
         if last.reason not in expected:
             raise ValueError(f"work item {item.id}: reason must be one of {sorted(expected)}")
     elif event == "WITHDRAWN":

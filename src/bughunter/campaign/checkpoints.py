@@ -31,6 +31,7 @@ from .admission import in_scope
 from .feedback import push_feedback
 from .model import (
     NOTE_MAX_CHARS,
+    SCOPE_REFUSED_REASONS,
     STEP_BUDGET_REASONS,
     CampaignMeta,
     Checkpoint,
@@ -254,8 +255,9 @@ def render_review(
 
     Per item: ``#n``, id, kind, family, METHOD + URL (``safe_observation_url``), priority +
     surface reason, attempts, feedback, last reason (``step budget reached`` for a
-    ``STEP_BUDGET*`` one); ``before_report`` adds title / severity / CWE / WSTG,
-    hunter & validator model ids and evidence refs. ``after_recon``/``before_hunt`` also list,
+    ``STEP_BUDGET*`` one, ``scope refused`` for a ``*SCOPE_REFUSED`` one, S2-6);
+    ``before_report`` adds title / severity / CWE / WSTG, hunter & validator model ids and
+    evidence refs. ``after_recon``/``before_hunt`` also list,
     for information, discovered endpoints that no work item covers.
     """
     by_id = {i.id: i for i in items}
@@ -329,6 +331,8 @@ def render_review(
         lines += [f"    feedback: {entry}" for entry in row["feedback"]]
         if row["last_reason"] in STEP_BUDGET_REASONS:
             lines.append(f"    last: {row['last_reason']} — step budget reached")
+        if row["last_reason"] in SCOPE_REFUSED_REASONS:
+            lines.append(f"    last: {row['last_reason']} — scope refused")
         if "title" in row:
             lines.append(f"    [{row['severity']}] {row['title']} "
                          f"CWE={','.join(row['cwe']) or '-'} WSTG={','.join(row['wstg']) or '-'}")

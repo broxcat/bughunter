@@ -46,6 +46,10 @@ class StepResult:
     observation: ToolResult | None
     error: str | None
     done: bool
+    # S2-6 (PLAN §S2.7): the ``outcome`` already logged for this step ("observed",
+    # "scope_denied", "unknown_tool", "tool_error", "done", "parse_failed",
+    # "budget_exceeded"). FINAL and defaulted: positional construction is unchanged.
+    outcome: str = ""
 
 
 _ERROR_EXCERPT = 160  # chars of an exception message kept in an observation
@@ -257,7 +261,8 @@ def run_react(
                 latency_ms=latency,
                 outcome=failure,
             )
-            results.append(StepResult(step, ToolCall("<unparsed>", {}), None, str(exc), True))
+            results.append(StepResult(step, ToolCall("<unparsed>", {}), None, str(exc), True,
+                                      outcome=failure))
             break
 
         tokens = TokenUsage(
@@ -277,7 +282,7 @@ def run_react(
                 latency_ms=latency,
                 outcome="done",
             )
-            results.append(StepResult(step, call, None, None, True))
+            results.append(StepResult(step, call, None, None, True, outcome="done"))
             break
 
         observation: ToolResult | None = None
@@ -315,6 +320,6 @@ def run_react(
         # History holds ONLY the canonical parsed action: never the raw completion,
         # never reasoning, and after a repair it is the CORRECTED action.
         history.append((canonical_action_json(call), summary))
-        results.append(StepResult(step, call, observation, None, False))
+        results.append(StepResult(step, call, observation, None, False, outcome=outcome))
 
     return results

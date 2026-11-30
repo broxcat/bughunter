@@ -62,7 +62,11 @@ from bughunter.campaign import (
     run_campaign,
     write_report,
 )
-from bughunter.campaign.model import STEP_BUDGET_REASONS, _canonical_routing
+from bughunter.campaign.model import (
+    SCOPE_REFUSED_REASONS,
+    STEP_BUDGET_REASONS,
+    _canonical_routing,
+)
 from bughunter.campaign.transitions import _APPROVABLE  # single source of truth
 from bughunter.campaign.usage import read_token_usage
 from bughunter.eval.harness import XbowAdapter, run_bench
@@ -1572,6 +1576,9 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta,
                                 for i in items if i.status == "needs_human"},
         "step_budget": [i.id for i in items
                         if i.last is not None and i.last.reason in STEP_BUDGET_REASONS],
+        # S2-6 (§S2.7): every item whose LAST attempt had all its tool calls scope-refused.
+        "scope_refused": [i.id for i in items
+                          if i.last is not None and i.last.reason in SCOPE_REFUSED_REASONS],
         "dropped": len(store.dropped(meta.id)),
         "pending_checkpoint": None if pending is None else {
             "id": pending.id, "gate": pending.gate, "items": len(pending.item_ids),
@@ -1645,6 +1652,8 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
         suffix = f" ({reason})" if reason else ""
         if reason in STEP_BUDGET_REASONS:
             suffix += f" — step budget reached (max_steps={cfg.max_steps})"
+        if reason in SCOPE_REFUSED_REASONS:
+            suffix += " — scope refused (every tool call was denied by the scope guard)"
         print(f"  needs_human: {item_id}{suffix}")
     if payload["step_budget"]:
         print(f"  step budget reached: {len(payload['step_budget'])} item(s)")

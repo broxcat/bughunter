@@ -242,7 +242,9 @@ class McpRuntime:
             "Probe each in-scope seed URL with http_probe and report status, server and "
             "title. When you have probed them, finish with a short summary."
         ))
-        max_steps = int(args.get("max_steps", 6))
+        # Passed RAW (S2-6 A1): make_task refuses bool/str/float/out-of-range as ValueError,
+        # which the server turns into a clean isError result (no int() coercion).
+        max_steps = args.get("max_steps", 6)
         task = HUNTER.make_task(goal, state_slice={"seeds": list(seeds)}, max_steps=max_steps)
         deps, _ = self._deps(card)
         with deps.logger:
