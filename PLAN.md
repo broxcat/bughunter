@@ -1,10 +1,45 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.7 — P2 + harnais + solver XBOW live livrés (sur main).** Ce document gèle les **interfaces**, les
+> **Statut : v1.12 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
+> Training + interrupteur de raisonnement livrés (sur main) ; contrats S1a/S1b (campagne semi-autonome)
+> FIGÉS (v1.12, 2026-11-30), implémentation à venir ; S2–S4 restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.12 (2026-11-30, contrats S1 FIGÉS — décisions utilisateur)** — Aucun code. Les contrats
+  « Incrément S1 » (S1a + S1b) passent de PROPOSÉ à **FIGÉ (v1.12, 2026-11-30)**. Décisions
+  utilisateur : (1) un seul incrément **S1a PUIS S1b**, S1a en commits séparés revus et verts seuls,
+  S1b par-dessus ; (2) routing = **S2 plus tard**, Burp = **S3 plus tard** (roadmap inchangée ; S1
+  ne fournit que le hook `deps_for(phase)`) ; (3) gates par défaut = **les TROIS** (`after_recon`,
+  `before_hunt`, `before_report`), `after_recon` actif pour toute scope ; (4) git = **commits
+  directs sur main**, un commit conventionnel par unité cohérente, jamais de force-push. Défauts
+  retenus pour les questions non tranchées (§13, 26–31) : `max_attempts=2`, `max_iterations=200`,
+  `max_items=500` ; négatif propre re-chassé UNE fois ; approbation par item avec `--all/--only/
+  --reject` explicite ; `--gates none` seulement sans mutation ; `campaign_status` MCP différé
+  (roadmap). Découpage en unités de commit : S1a-1/2/3, S1b-1/2/3 (roadmap + §12), invariants et
+  plan de tests rattachés à chaque unité. Ajouts : invariant **I17** (gate `after_recon`) et
+  **I18** (gates par défaut) ; le paragraphe « Feedback » prévu dans `AGENTS.md` est ABANDONNÉ
+  (il aurait modifié TOUS les prompts existants) — la consigne voyage dans les entrées de feedback
+  elles-mêmes (`hint:`), présentes seulement quand il y a du feedback. §« Questions ouvertes S1 »
+  → §« Questions S1 — TRANCHÉES ».
+- **v1.11 (2026-11-30, analyse d'écart + roadmap semi-autonome — PROPOSÉ, en attente validation
+  utilisateur)** — **Aucun code, aucun stub.** Cible : faire de bughunter un assistant bug-bounty
+  SEMI-AUTONOME à humain dans la boucle (l'agent PROPOSE, l'humain DÉCIDE). Ajouts : §« Analyse
+  d'écart — semi-autonome » (existant vs cible pour (1) campagne, (2) boucle de feedback, (3)
+  checkpoints humains, (4) routing phase→model card, (5) consommateur MCP Burp, (6) exécution 24/7,
+  références de fichiers) ; §« Roadmap semi-autonome par phases » (S1a refacto per-item à
+  comportement constant, S1b campagne + feedback + HITL, S2 routing, S3 Burp lecture seule, S4
+  supervision 24/7 ; livrables, agents BUILD, critères reviewer, hors périmètre) ; §« Incrément S1 —
+  contrats PROPOSÉS » (file `campaign.jsonl` + `checkpoints.jsonl` + `campaign.json`, `WorkItem`,
+  table de transitions PURE, admission scope-gardée unique, feedback déterministe vu du hunter
+  seulement, gates fichiers+CLI, codes de sortie, invariants mutation-testés, plan de tests) ;
+  §« Questions ouvertes S1 ». Hypothèses 9–25 (§13). §1/§11/§12 complétés (marqués PROPOSÉ).
+  **Inchangés** : schémas des ledgers §7, signatures existantes (§3–§9), règle evidence-first,
+  posture read-only. Corrections doc : en-tête resynchronisé (affichait v1.7) ; fence Markdown
+  orpheline après l'Annexe A retirée (tout le reste du fichier s'affichait en bloc de code).
+  **Dette notée** (hors S1) : les verticales cmdi/xss/sqli/csrf livrées sur main n'ont pas de section
+  de contrat dans ce PLAN (documentées dans `AGENTS.md`/README seulement).
 - **v1.10 (2026-11-27, interrupteur de raisonnement — sur main)** — Champ de model card
   OPTIONNEL `disable_thinking: true|false` (défaut `false` ⇒ rétro-compatible : un card sans
   le champ produit une requête **octet pour octet** identique). Quand `true`, CHAQUE requête
@@ -189,6 +224,19 @@ bughunter-cli/
       planner.py              # map-reduce sur la surface d'attaque
       context.py              # assemblage de CONTEXTE FRAIS minimal par sous-tâche
       react.py                # boucle ReAct partagée (observe→think→act)
+      pipeline.py             # (existant) run_hunt*/run_validate* ; (S1a, FIGÉ v1.12) + *_one per-item, FactsDigest, Hunt/ValidateOutcome
+      verticals.py            # (S1a, FIGÉ v1.12) Vertical/Lead + build_verticals (configs/seed déplacés de cli.py)
+    campaign/                 # (S1b, FIGÉ v1.12) mode campagne semi-autonome — voir « Incrément S1 »
+      __init__.py
+      model.py                # WorkItem, Transition, Checkpoint, DroppedCandidate, CampaignConfig/Meta
+      transitions.py          # table de transitions PURE + transition() + with_approval() + initial_lead_status()
+      store.py                # CampaignStore : campaign.jsonl / checkpoints.jsonl / campaign.json + verrou flock
+      admission.py            # SEULE porte d'entrée dans la file (scope re-check, dédoublonnage, cap)
+      feedback.py             # feedback DÉTERMINISTE (whitelist de facts), scrubbé, borné
+      checkpoints.py          # gates HITL : open/decide/requeue/discard/render_review
+      engine.py               # run_campaign (ordonnanceur déterministe) + codes de sortie
+      report.py               # rapport LOCAL md+json (jamais d'envoi)
+    burp/                     # (S3, PROPOSÉ, non figé) client MCP consommateur de Burp — off par défaut
     agents/
       __init__.py
       base.py                 # RuntimeAgent (contrat commun)
@@ -240,6 +288,8 @@ bughunter-cli/
     qwen3-27b.yaml
     qwen3-moe-a3b.yaml
   state/<target>/             # (gitignored) scope.json, *.jsonl, journal.md, raw/
+                              # (S1b, FIGÉ v1.12) + campaign.jsonl, checkpoints.jsonl, campaign.json,
+                              #   .campaign.lock, reports/<campaign_id>-<NN>.{md,json}
   tests/                      # pytest (unit + golden-file parsers)
 ```
 
@@ -715,6 +765,11 @@ bughunter export-dataset --target <t> --format sft|kto [--model <model_id|card.y
 `--target` résout `state/<target>/`. `--model` est le **seul** levier pour changer de
 modèle (27B dense ↔ MoE).
 
+**(S1b, FIGÉ v1.12)** `bughunter [--model <card>] campaign run|resume|status|review|approve|reject|
+requeue|discard|report <target> …` — surface complète, codes de sortie : « Incrément S1 » §S1.12.
+**(S2, PROPOSÉ)** `--routing <routing.yaml>` global optionnel (phase → card) ; absent ⇒ `--model`
+reste le seul levier, comportement identique.
+
 ---
 
 ## 12. Workflow Agent Team ↔ ROADMAP
@@ -725,6 +780,13 @@ modèle (27B dense ↔ MoE).
 | **P1** Verticale IDOR | `AGENTS.md` + `recon/SKILL.md` + `idor/SKILL.md` + agents recon/hunter + ledgers + vues ; IDOR bout-en-bout sur Juice Shop, finding avec evidence | skill-author, core-engineer, tooling-engineer | reviewer |
 | **P2** Validator + couverture | Validator indépendant + SSRF/XSS/auth-bypass ; harnais XBOW local + baseline chiffrée | core-engineer, skill-author, eval-engineer | reviewer |
 | **P3** Durcissement | compaction mémoire, business-logic, rapport final triable, doc multi-modèles (27B vs MoE), métriques comparées | tous | reviewer |
+| **S1a** Refacto per-item (FIGÉ v1.12 ; commits S1a-1/2/3) | `*_one` per-item + `FactsDigest`/`HuntOutcome`/`ValidateOutcome` ; `run_hunt*`/`run_validate*` = boucles minces ; `orchestrator/verticals.py` (déplacement pur depuis `cli.py`, alias conservés) ; golden d'équivalence | core-engineer, eval-engineer | reviewer (équivalence octet pour octet) |
+| **S1b-1** Noyau campagne (FIGÉ v1.12) | `campaign/{model,transitions,feedback,admission,store}.py` + tests unitaires | core-engineer, tooling-engineer, eval-engineer | reviewer (I1, I2, I7, I8, I10, I14, I15) |
+| **S1b-2** Moteur + HITL + rapport (FIGÉ v1.12) | `campaign/{engine,checkpoints,report}.py` + tests moteur hermétiques | core-engineer, eval-engineer | reviewer (I3–I6, I9, I13 rapport, I16, I17) |
+| **S1b-3** CLI + e2e (FIGÉ v1.12) | sous-commandes `campaign …`, test e2e hermétique, README + annexe SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I11, I13 parseur, I18, codes de sortie) |
+| **S2** Routing phase→card (PROPOSÉ) | `llm/routing.py` + `--routing` ; sans config = identique | core-engineer, eval-engineer | reviewer |
+| **S3** Burp consommateur (PROPOSÉ) | S3a import historique lecture seule scope-gardé ; S3b actif derrière flag + gate (option) | tooling-engineer, core-engineer, eval-engineer | reviewer |
+| **S4** 24/7 VPS (PROPOSÉ) | kill-switch au guard, plafonds persistés, logs structurés, supervision par codes de sortie | tooling-engineer, core-engineer, eval-engineer | reviewer |
 
 Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité cohérente.
 
@@ -751,6 +813,61 @@ Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité c
    `findings.jsonl` contiennent de l'evidence HTTP brute — tokens de session, PII de
    comptes de test), `.env`, et les datasets de bench. Clé LLM / user-agent / hunter
    username via `.env` (gitignored) ; `.env.example` documente les variables.
+
+**Hypothèses S1 (proposées v1.11, FIGÉES v1.12 — cf. « Questions S1 — TRANCHÉES »)**
+
+9. **File de travail séparée** (`campaign.jsonl`) ; ledgers §7 **inchangés** — rétro-compat totale,
+   les ledgers restent la vérité des preuves, la file n'est qu'un état de pilotage.
+10. **Kinds `asset|endpoint`, pas de kind `finding`** — l'id de `Finding` change à chaque re-chasse
+    (nouveau draft) ; l'unité qui porte `feedback`/`attempts` est le *lead* (endpoint × famille),
+    qui référence le draft courant via `finding_id`.
+11. **Statut terminal supplémentaire `done`** (asset dont la recon est faite) — aucun des 6 statuts
+    cibles n'a ce sens pour un actif ; `done` est interdit aux items `endpoint`.
+12. **Épuisement différencié** : négatifs cohérents ⇒ `discarded` (`EXHAUSTED_NEGATIVE`) ; désaccord
+    hunter/validator ou « non sondé » ⇒ `needs_human` — n'inonde pas l'humain de vrais négatifs.
+13. **`attempts` = nombre d'essais en échec ; épuisé ssi `attempts >= max_attempts` ; défaut 2**
+    (1 reformulation) — coût LLM local ; les probes actuelles sont largement déterministes.
+14. **`approved_by` obligatoire pour toute recon/chasse** (`ck_…`|`human`|`scope`|`auto:no-gate`|
+    `import`) — un seul invariant vérifiable quelle que soit la config des gates.
+15. **Gates = fichiers + CLI, jamais stdin** ; `approve` exige une sélection explicite
+    (`--all|--only|--reject`) — pas d'approbation implicite d'un lot.
+16. **`before_hunt` forcé si `--enable-mutation`** — aucune requête mutante sans décision humaine
+    sur le lot.
+17. **Config gelée à `campaign run`** ; `resume` avec des flags différents ⇒ refus (exit 2) — pas
+    d'escalade en cours de campagne, même humaine (nouvelle campagne `--new`).
+18. **`max_iterations` cumulatif sur la vie de la campagne** (persisté, incrémenté AVANT dispatch) ;
+    prolongation uniquement par `resume --extend N` (décision humaine).
+19. **Validator « non sondé » en campagne : draft conservé** (`persist_unprobed=False`) au lieu de
+    `retracted` — le mode CLI historique garde son comportement (REJECTED + retracted).
+20. **Feedback = dérivé déterministe d'une whitelist de facts** (scalaires courts) + phrase fixe,
+    jamais du texte LLM ; injecté dans la slice du HUNTER seulement ; aucune signature `validate_*`
+    n'accepte de feedback (indépendance structurelle).
+21. **Recon d'un actif = `run_recon_pipeline` sur une sous-`Scope` mono-actif avec le guard
+    COMPLET** — aucune modification de `recon_pipeline.py`, une seule autorité de scope.
+22. **Verrou `flock` POSIX** (`.campaign.lock`) ; plateforme sans `fcntl` ⇒ `campaign` refusé (exit 2).
+23. **Rapport sous `state/<t>/reports/`** (gitignoré) ; aucune commande ni code de soumission.
+24. **Une seule campagne active par target** ; `run --new` abandonne explicitement la précédente.
+25. **Hook de routing dès S1** : `CampaignEnv.deps_for(phase)` renvoie la même `RuntimeDeps` en S1,
+    S2 devient un ajout pur.
+
+**Défauts DÉCIDÉS v1.12** (décisions utilisateur, ou défaut recommandé adopté quand la question
+n'a pas été tranchée — révisables seulement par une nouvelle version du PLAN)
+
+26. **Gates par défaut = `{after_recon, before_hunt, before_report}`** (décision utilisateur), pour
+    toute scope. `after_recon` ne s'ouvre que s'il existe des actifs DÉCOUVERTS non approuvés (rien
+    à décider sinon ; `before_hunt` suit alors immédiatement la recon).
+27. **Bornes** `max_attempts=2`, `max_iterations=200`, `max_items=500` ; un négatif propre est
+    re-chassé **une** fois (2 essais) puis `discarded` (défaut adopté).
+28. **Approbation par item**, sélection explicite obligatoire `--all|--only|--reject` (défaut adopté).
+29. **`--gates none` autorisé seulement sans `--enable-mutation`** (refus exit 2 sinon) ; toute
+    config avec mutation garde au moins `before_hunt` (défaut adopté).
+30. **MCP `campaign_status` différé** (roadmap, hors S1) ; **routing = S2 plus tard, Burp = S3 plus
+    tard** (décision utilisateur).
+31. **Git : commits directs sur `main`** (décision utilisateur), un commit conventionnel par unité
+    S1a-1…S1b-3, chacun vert seul (`./scripts/check.sh`), jamais de force-push ; l'utilisateur
+    commite. **Pas de paragraphe « Feedback » dans `AGENTS.md`** : il modifierait tous les prompts
+    existants (et le rendu des exports Training) ; la consigne voyage dans chaque entrée de feedback
+    (`hint:`), absente quand il n'y a pas de feedback.
 
 ---
 
@@ -779,7 +896,6 @@ Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité c
 | `src/lib/rateLimit.ts` (idée INCR+TTL, **sans Redis**) | `security/scope_guard.py::RateLimiter` | fenêtre glissante locale + verrou fichier |
 
 Aucun code web (UI/serveur/DB) n'est repris. Rien n'est écrit dans `../bughunter-web`.
-```
 
 ---
 
@@ -1033,3 +1149,726 @@ Dédoublonnage des épisodes identiques (modèle + label + messages) avant split
 `<out>/<model_slug>/{train,heldout}.jsonl` + `manifest.json` (entrées, doublons, groupes,
 comptes bon/mauvais/non-labellisé par modèle/classe/niveau/agent/split/raison, matrice
 modèle×classe×niveau, lignes par fichier). Sortie déterministe (octet pour octet).
+
+---
+
+## Analyse d'écart — semi-autonome (v1.11)
+
+Cible : assistant bug-bounty **semi-autonome, humain dans la boucle**. L'agent enchaîne et
+PROPOSE ; l'humain DÉCIDE aux points critiques (lot à chasser, rapport). **Jamais** de soumission
+à une plateforme, **jamais** d'action hors scope, **jamais** d'escalade autonome (famille, flag
+mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests + 1 skip).
+
+| Brique | Existant (fichiers) | Cible | Écart / travail |
+|---|---|---|---|
+| **(1) Campagne** | Une commande par phase : `cmd_recon`/`cmd_surface`/`cmd_hunt`/`cmd_validate`/`cmd_report` (`cli.py:664–951`), chaînées à la main (SHAKEDOWN §2). `run_hunt*` (`pipeline.py:232,357,489,620,775`) et `run_validate*` (`:295,432,562,707,906`) bouclent chacun sur TOUTE la vue de leur famille (`untested_endpoints`/`draft_findings`, `memory/views.py`) : **aucun point d'entrée par item**. État de pilotage implicite, éclaté sur 3 ledgers (`Endpoint.tested_for`, `Hypothesis.state`, `Finding.status`, `memory/ledger.py`). Configs de famille (`_idor_inputs`, `_cmdi_config`…, `_seed_*_endpoints`) privées à `cli.py:138–598`. Aucun verrou de campagne (seul `.ratelimit`). | `campaign run <t>` enchaîne recon → surface → hunt → validate → report sur un état partagé piloté par `status` ∈ {to_recon, to_hunt, to_validate, confirmed, discarded, needs_human}. | File dédiée + moteur déterministe ; extraction per-item (S1a) ; extraction des configs de famille vers `orchestrator/verticals.py` ; verrou ; **dédoublonnage des leads** (la recon ré-émet de nouveaux ids `ep_` à chaque run : `recon_pipeline.py` étape 5, pas de dédup contre le ledger). |
+| **(2) Feedback** | Aucun. `tested_for` **gèle** un endpoint après une probe réelle (plus jamais re-chassé) ; `rejected`/`retracted` terminaux. Le validator **code** n'émet que CONFIRMED/REJECTED : facts absents (refus scope, rate-limit, erreur) ⇒ REJECTED + `retracted` (un vrai positif est perdu sur incident transitoire). La recon re-filtre hôtes/URLs découverts (`check_host`/`covers_url`, `recon_pipeline.py:145,165`) mais n'ENFILE jamais un actif découvert pour sa propre recon. | Échec de PoC ⇒ retour `to_hunt` + `feedback` (reformuler, pas recommencer) ; actif découvert ⇒ `to_recon` **après** re-check scope (hors scope ⇒ jamais enfilé, tracé `dropped`) ; `attempts` borné ⇒ `needs_human` ; convergence garantie + cap global. | Machine d'états PURE + compteur ; feedback dérivé de facts whitelistés ; admission unique scope-gardée ; « non sondé ≠ rejeté » en campagne (`persist_unprobed=False`). |
+| **(3) HITL** | Aucun checkpoint. `cmd_report` imprime sur stdout (`cli.py:936`). Aucune soumission (à conserver). Les mutations ne sont gardées que par flag (`--enable-mutation`, `cli.py:626–635`). | Checkpoints (approbation du lot avant hunt, revue avant rapport, approbation des actifs découverts après recon — les trois actifs par défaut) ; l'humain approuve/rejette par item ; rapport = fichier local. | Checkpoints fichiers + CLI (pas de stdin), codes de sortie distincts, `approved_by` obligatoire, `before_hunt` forcé si mutation, rapport md/json local. |
+| **(4) Routing** | `RuntimeDeps` porte UNE card/provider/budget (`pipeline.py:114`), assemblée à 2 endroits : `cli._build_deps` (`cli.py:609`) et `McpRuntime._deps` (`mcp/runtime.py:167`). `--model` = seul levier. | Config optionnelle phase → card (léger pour surface/triage, fort pour hunt/validate) ; sans config ⇒ comportement octet pour octet identique. | Hook `deps_for(phase)` dès S1 ; `PhaseRouting` en S2 (CLI seulement ; MCP reste mono-card). |
+| **(5) Burp** | Rien. Le seul MCP est un **serveur** (`mcp/server.py`, stdio) exposant le moteur. | **Consommateur** MCP de Burp (historique proxy, repeater, scanner), strictement scope-gardé, off par défaut. | Client MCP distinct (`burp/`) ; S3a import historique lecture seule filtré par le guard ; S3b actif derrière flag + gate ; scanner hors périmètre S3. |
+| **(6) 24/7** | Runs CLI ponctuels ; image Docker (outils recon) ; plages horaires + rate-limit dans `ExecutionPolicy`/`ScopeGuard` ; trajectoires JSONL. Ni kill-switch, ni plafonds journaliers, ni heartbeat, ni logs de supervision. | Exécution continue sur VPS : supervision, logs structurés, kill-switch, plafonds ; scope guard toujours central. | S4 : reprise idempotente (`campaign resume`) pilotée par codes de sortie, kill-switch AU GUARD, plafonds persistés. |
+
+**Écarts transverses** (pris en compte dans les contrats) :
+- **T1 — Valeur réelle du feedback S1.** Les verticales testent des POINTS configurés
+  (`accounts.json` : `id_map`/`points`) avec des probes largement déterministes : re-chasser avec
+  les mêmes args reproduit le même résultat. Le feedback sert surtout (a) les incidents
+  transitoires (non sondé), (b) le désaccord hunter/validator, (c) le choix d'args laissé au modèle
+  (ordre d'identités, variante). D'où `max_attempts=2` et négatif épuisé ⇒ `discarded`.
+- **T2 — Pont découverte → chasse.** Un endpoint découvert par recon n'est chassable que s'il matche
+  une config de famille. La campagne n'invente **aucun** point (ce serait une escalade) : la revue
+  `before_hunt` liste à titre informatif les endpoints découverts non configurés.
+- **T3 — MCP.** La campagne n'est pas exposée en MCP en S1 (un `campaign_status` lecture seule
+  pourra l'être plus tard).
+- **T4 — Dette doc** : verticales cmdi/xss/sqli/csrf sans section de contrat ici (cf. v1.11).
+
+---
+
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, S2–S4 PROPOSÉS)
+
+Ordre : **S1a → S1b** (incrément courant, FIGÉ v1.12), puis plus tard **S2 → S3a → S4** (S3b
+optionnel). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
+jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
+existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
+tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
+qu'après le PASS reviewer de la précédente.
+
+### S1a — Refacto per-item à comportement constant (prérequis) — FIGÉ (v1.12, 2026-11-30)
+- **Livrables** : `*_one` per-item + `FactsDigest`/`HuntOutcome`/`ValidateOutcome` dans
+  `orchestrator/pipeline.py` ; `run_hunt*`/`run_validate*` réduits à des boucles minces (sélection
+  inchangée → `*_one` → accumulation) ; `orchestrator/verticals.py` (déplacement PUR des helpers de
+  config/seed de `cli.py`, alias conservés dans `cli.py` — `tests` utilise `cli._sqli_config`) ;
+  test golden d'équivalence.
+- **Agents BUILD** : core-engineer (pipeline, verticals), eval-engineer (golden).
+- **Critères reviewer** : (1) golden enregistré **sur main AVANT la refacto** : pour les 5 familles,
+  la suite des `CompletionRequest` envoyées au provider et la suite des appends ledgers (champs hors
+  `id`/`ts`) sont identiques après ; (2) aucun test existant modifié ; (3) aucune signature publique
+  existante changée ; (4) slice d'état du hunter sans clé `feedback` quand `feedback=()`.
+- **Unités de commit** (chacune verte seule) :
+  - **S1a-1** `test(pipeline): golden equivalence fixture` — enregistre le golden sur le code
+    ACTUEL (aucun changement `src/`) ; `tests/test_pipeline_item_equivalence.py` vert sur main.
+  - **S1a-2** `refactor(pipeline): per-item hunt/validate entry points` — `*_one`, `FactsDigest`,
+    `HuntOutcome`/`ValidateOutcome`, boucles minces ; le golden S1a-1 reste vert SANS être régénéré.
+  - **S1a-3** `refactor(orchestrator): extract family verticals from cli` — `verticals.py`,
+    alias dans `cli.py`, `tests/test_verticals.py` ; golden toujours vert.
+- **Hors périmètre** : tout comportement nouveau (campagne, feedback, checkpoints).
+
+### S1b — Campagne + boucle de feedback + checkpoints humains — FIGÉ (v1.12, 2026-11-30)
+- **Livrables** : package `campaign/` (model, transitions, store, admission, feedback, checkpoints,
+  engine, report) ; CLI `campaign run|resume|status|review|approve|reject|requeue|discard|report` ;
+  section README + annexe SHAKEDOWN « campagne ». **`AGENTS.md` inchangé** (hypothèse 31).
+- **Agents BUILD** : core-engineer (transitions, store, engine, report), tooling-engineer (admission
+  scope, verrou, CLI), eval-engineer (tests d'invariants, fixture anti-réseau, faux providers
+  adversariaux), reviewer.
+- **Critères reviewer (communs)** : invariants **I1–I18** (§S1.13) mutation-testés, chacun dans
+  l'unité qui introduit le code concerné ; borne de convergence vérifiée par un provider
+  adversarial ; aucun changement de schéma §7 ; aucun nouvel outil ni payload ; aucune commande
+  `submit` ; golden S1a toujours vert (aucune requête provider des commandes existantes ne change).
+- **Unités de commit** (frontières strictes ; une unité ne modifie pas les fichiers d'une unité
+  déjà revue sauf correctif signalé au reviewer) :
+  - **S1b-1** `feat(campaign): work-queue model, pure transitions, feedback, scope admission, store`
+    — `campaign/{__init__,model,transitions,feedback,admission,store}.py` ; tests
+    `test_campaign_{transitions,feedback,admission,store}.py`. Aucun appel LLM, aucun I/O hors
+    `store.py`. Invariants : I1, I2, I7, I8, I10, I14, I15. Agents : core-engineer (model,
+    transitions, feedback, store), tooling-engineer (admission, verrou), eval-engineer.
+  - **S1b-2** `feat(campaign): deterministic engine, human checkpoints, local report` —
+    `campaign/{engine,checkpoints,report}.py` ; tests `test_campaign_{engine,checkpoints,report}.py`
+    sur `CampaignEnv` injecté. Pas encore de CLI. Invariants : I3, I4, I5, I6, I9, I13 (rapport),
+    I16, I17. Agents : core-engineer, eval-engineer.
+  - **S1b-3** `feat(cli): campaign subcommands + hermetic end-to-end test` — câblage `cli.py`
+    (sous-parseur `campaign`, réutilise `_build_deps` et l'assemblage recon de `cmd_recon`),
+    `tests/test_cli_campaign.py` (e2e hermétique : recon FakeRunner → checkpoints `after_recon` →
+    `before_hunt` → `before_report` → rapport, via `main([...])`), README + annexe SHAKEDOWN.
+    Invariants : I11, I13 (parseur), I18, codes de sortie. Agents : tooling-engineer, eval-engineer.
+- **Hors périmètre** : routing (S2), Burp (S3), daemon/24/7 (S4), exposition MCP (dont
+  `campaign_status`, différé), création
+  automatique de points d'injection, nouvelles familles, auto-soumission (**jamais**).
+
+### S2 — Routing phase → model card (contrat esquissé, NON figé)
+```python
+# llm/routing.py
+# Phase : défini en S1 dans campaign/model.py ; S2 le DÉPLACE ici et campaign/model.py le ré-exporte
+# (aucune dépendance llm/ -> campaign/). recon/report : non-LLM, ignorés (note).
+@dataclass(frozen=True)
+class PhaseRouting:
+    default: Path | None                 # sinon la card --model
+    phases: Mapping[Phase, Path]         # ex. {"surface": moe-a3b.yaml, "hunt": 27b.yaml, "validate": 27b.yaml}
+def load_phase_routing(path: str | Path) -> PhaseRouting: ...        # phase inconnue / card invalide ⇒ lève AU CHARGEMENT
+def build_phase_deps(routing: PhaseRouting | None, default_card: ModelCard, *,
+                     make_deps: Callable[[ModelCard], RuntimeDeps]) -> Callable[[Phase], RuntimeDeps]: ...
+```
+- `routing is None` ⇒ `make_deps` appelé **une fois**, chaque phase reçoit **le même objet** ⇒
+  requêtes octet pour octet identiques (test : capture des requêtes avec/sans le module chargé).
+- Une `RuntimeDeps` (provider, counter, budget, template, logger taggé `model_id`) par card
+  distincte ; **guard, memory, ctx.raw_dir partagés (identité d'objet vérifiée)** ;
+  `Hypothesis.model_id` = card hunt, `ValidatorVerdict.model_id` = card validate (déjà le cas via
+  `deps.card.id`).
+- Flag global `--routing` (campaign + surface/hunt/validate) ; `status` affiche la résolution.
+- **Agents** : core-engineer, eval-engineer. **Hors périmètre** : MCP runtime (mono-card), routing
+  dynamique par difficulté, bascule automatique entre modèles en cas d'échec.
+
+### S3 — Burp comme source MCP consommée (contrat esquissé, NON figé)
+- **S3a (lecture seule)** : `burp/client.py` (client MCP stdio vers le serveur MCP de Burp ;
+  transport à confirmer — un client SSE localhost serait un client, pas un serveur, donc compatible
+  avec la règle n°1) ; `import_history(client, guard, memory, *, limit) -> ImportReport(imported,
+  dropped)` : chaque URL ⇒ `parse_http_url` ⇒ `guard.covers_url` ; hors scope ⇒ jamais persisté,
+  compté (et `dropped` si en campagne) ; brut requête/réponse ⇒ `write_raw` uniquement ; aucun
+  header sensible (Cookie/Authorization/…) dans un ledger ou un contexte ; `Endpoint(source="burp")`.
+  Off par défaut (`bughunter burp import <t>` ou `campaign run --burp-history`).
+- **S3b (option, gate propre)** : envoi repeater via Burp = MUTANT au sens policy ⇒
+  `--enable-burp-active` + `before_hunt` forcé + `guard.check_url(url, category, mutating=…)`
+  **consommant** AVANT chaque appel Burp (Burp émet hors de notre `HttpClient`, donc le guard doit
+  être appelé explicitement). **Scanner : hors périmètre S3** (volume hors de notre rate-limit).
+- **Critères reviewer** : item Burp hors scope jamais persisté (mutation-test) ; canaris de secrets
+  absents des ledgers/contextes ; aucun client créé sans flag ; package distinct de `mcp/server.py`.
+- **Agents** : tooling-engineer, core-engineer, eval-engineer (faux serveur MCP Burp en mémoire).
+  **Hors périmètre** : serveur HTTP, scanner actif, Collaborator (exigerait l'allowlist axe 2).
+
+### S4 — Exécution continue VPS (contrat esquissé, NON figé)
+- **Livrables** : kill-switch `BUGHUNTER_KILL_FILE` (défaut `state/<t>/KILL`) vérifié **par le
+  guard** (nouvelle raison `Decision.reason="KILL_SWITCH"` — extension §5) ET par le moteur avant
+  chaque itération ; plafonds persistés (`state/<t>/caps.json` : requêtes/jour, tokens LLM/jour,
+  durée max d'itération) ⇒ `EXIT_CAP` ; logs structurés `campaign.log.jsonl` (événement, item,
+  transition, durée, card) + heartbeat ; exemples systemd timer/cron appelant `campaign resume`
+  (supervision par codes de sortie, backoff sur `EXIT_ERROR`) ; hook `--on-checkpoint <cmd>`
+  (commande LOCALE de l'utilisateur pour notifier) ; durcissement egress du compose.
+- **Critères reviewer** : KILL posé ⇒ zéro requête sortante suivante (test guard) ; plafond ⇒
+  arrêt propre ; reprise après `kill -9` cohérente (réconciliation §S1.9) ; un checkpoint reste
+  `pending` indéfiniment (aucune approbation automatique) ; plages horaires respectées.
+- **Agents** : tooling-engineer, core-engineer, eval-engineer. **Hors périmètre** : dashboard web,
+  API distante, approbation à distance intégrée, auto-soumission.
+
+---
+
+## Incrément S1 — contrats FIGÉS (v1.12, 2026-11-30)
+
+> **Statut : FIGÉ (v1.12, 2026-11-30)** — validé par l'utilisateur (« Questions S1 — TRANCHÉES »).
+> Rien n'est encore implémenté. Noms, signatures, schémas, table de transitions, CLI et codes de
+> sortie ci-dessous sont le contrat : toute dérive se corrige ICI d'abord (rôle `architect`, nouvelle
+> version du PLAN), puis dans le code. Ordre d'implémentation : S1a-1 → S1a-2 → S1a-3 → S1b-1 →
+> S1b-2 → S1b-3 (cf. roadmap).
+
+### S1.1 Non-négociables encodés
+- Scope en code AVANT chaque requête : admission (`covers_url`/`check_host`) à l'entrée de la file,
+  re-check au `resume` et avant chaque dispatch, puis `check_url` complet du `HttpClient` à l'egress
+  (inchangé). **Aucun chemin** ne crée un item sans passer par `campaign/admission.py`.
+- L'agent propose, l'humain décide : `approved_by` requis pour toute recon/chasse ; `needs_human`
+  ne se quitte que par commande humaine ; `before_hunt` forcé avec mutation.
+- Evidence-first : `HUNT_POSITIVE` exige un draft à evidence capturée ; `confirmed` exige un
+  `Finding` `validated` + `validator.independent` + `evidence_ref` (règles §9 RÉUTILISÉES, pas
+  ré-implémentées : `Memory.add_finding` reste la seule écriture).
+- Read-only par défaut ; flags mutants identiques à `hunt`/`validate`, gelés dans la config.
+- Aucun nouvel outil, aucun payload ; aucune soumission.
+
+### S1.2 Per-item (`orchestrator/pipeline.py`, S1a)
+```python
+Family = Literal["idor", "cmdi", "xss", "sqli", "csrf"]
+
+@dataclass(frozen=True)
+class FactsDigest:
+    """Extrait DÉTERMINISTE et sûr des facts d'une probe (whitelist par famille, scalaires courts)."""
+    family: Family
+    probed: bool                               # False <=> facts absents (refus scope/rate-limit/erreur/aucune requête)
+    signal: bool                               # cross_user_access | executed | reflected_unescaped | confirmed
+    fields: tuple[tuple[str, str], ...] = ()   # (clé whitelistée, valeur) en ordre fixe
+
+def digest_facts(family: Family, facts: Mapping[str, Any] | None) -> FactsDigest: ...
+
+@dataclass(frozen=True)
+class HuntOutcome:
+    endpoint_id: str
+    family: Family
+    probed: bool                     # False => endpoint NON gelé (comportement actuel conservé)
+    positive: bool                   # signal de la famille
+    hypothesis: Hypothesis | None    # écrite ssi probed
+    finding: Finding | None          # draft écrit ssi positive ET facts.captured
+    digest: FactsDigest
+
+@dataclass(frozen=True)
+class ValidateOutcome:
+    finding_id: str
+    family: Family
+    probed: bool
+    confirmed: bool
+    finding: Finding | None          # version écrite (validated|retracted) ; None ssi not probed et not persist_unprobed
+    digest: FactsDigest
+
+def hunt_idor_one(deps: RuntimeDeps, ep: Endpoint, *, attacker: str, victim: str,
+                  id_pair: tuple[int, int], feedback: Sequence[str] = ()) -> HuntOutcome: ...
+def validate_idor_one(deps: RuntimeDeps, finding: Finding, ep: Endpoint, *, attacker: str, victim: str,
+                      id_pair: tuple[int, int], persist_unprobed: bool = True) -> ValidateOutcome: ...
+def hunt_cmdi_one(deps: RuntimeDeps, ep: Endpoint, point: CmdiPoint, *, identity: str | None,
+                  feedback: Sequence[str] = ()) -> HuntOutcome: ...
+def validate_cmdi_one(deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: CmdiPoint, *,
+                      identity: str | None, persist_unprobed: bool = True) -> ValidateOutcome: ...
+# xss (XssPoint) et csrf (CsrfPoint) : mêmes formes que cmdi.
+def hunt_sqli_one(deps: RuntimeDeps, ep: Endpoint, point: SqliPoint, *, identity: str | None,
+                  enable_timing: bool = False, enable_second_order: bool = False,
+                  feedback: Sequence[str] = ()) -> HuntOutcome: ...
+def validate_sqli_one(deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: SqliPoint, *,
+                      identity: str | None, enable_timing: bool = False,
+                      enable_second_order: bool = False, persist_unprobed: bool = True) -> ValidateOutcome: ...
+```
+Règles :
+- **Équivalence** : avec `feedback=()` et `persist_unprobed=True`, mêmes requêtes provider et même
+  suite d'appends ledgers que le code actuel. `state_slice["feedback"]` n'existe **que** si
+  `feedback` est non vide ; le `goal` ne change jamais.
+- **Indépendance structurelle** : aucun `validate_*_one` n'a de paramètre feedback ; le contexte
+  validator reste construit UNIQUEMENT par `build_validator_context(claim, finding.repro_steps, …)`.
+- `*_one` ne fait PAS la sélection (filtre `tested_for`, appariement de point, gating second-ordre) :
+  c'est l'appelant. `hunt_sqli_one`/`validate_sqli_one` sur un point à `setter` sans
+  `enable_second_order` ⇒ `ValueError` (refus explicite, jamais silencieux).
+- **Whitelist `digest_facts`** : idor `cross_user_access, status_self_own, status_self_other,
+  status_other_own, status_anon_other` ; cmdi `executed, separator_used` ; xss
+  `reflected_unescaped, variant_used` ; sqli `confirmed, signal_type, variant_used, engine,
+  second_order` ; csrf `confirmed, bypass_used, restore_attempted`. Valeurs : bool, int, ou str
+  matchant `^[A-Za-z0-9_.:-]{1,32}$` ; toute autre valeur est omise. **Jamais** `diff`, refs,
+  corps, en-têtes.
+
+### S1.3 Verticales (`orchestrator/verticals.py`, S1a)
+```python
+@dataclass(frozen=True)
+class Lead:
+    family: Family
+    endpoint: Endpoint
+    key: str                         # "<family>:<METHOD>:<path>:<param>" — clé de dédoublonnage
+    targets: tuple[str, ...]         # URL CONCRÈTES touchées (idor : template × {id_self,id_other} ;
+                                     # sqli second-ordre : + URL du setter) — vérifiées par l'admission
+
+class Vertical(Protocol):
+    family: Family
+    mutating: bool                   # csrf ; sqli si second-ordre activé avec ≥1 setter
+    def seed(self, memory: Memory, scope: Scope) -> int: ...        # = _seed_*_endpoints actuel (idempotent)
+    def leads(self, memory: Memory) -> list[Lead]: ...              # endpoints configurés, SANS filtre tested_for, ordre id
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome: ...
+    def validate(self, deps: RuntimeDeps, lead: Lead, finding: Finding, *,
+                 persist_unprobed: bool) -> ValidateOutcome: ...     # PAS de feedback
+
+def build_verticals(accounts: Mapping[str, object] | None, *, enable_mutation: bool,
+                    enable_timing: bool, enable_second_order: bool,
+                    families: Collection[Family] | None = None) -> list[Vertical]: ...
+# csrf absent sans enable_mutation ; points sqli à setter absents sans enable_second_order (= règles CLI actuelles).
+```
+
+### S1.4 Modèle (`campaign/model.py`)
+```python
+Kind = Literal["asset", "endpoint"]
+Status = Literal["to_recon", "to_hunt", "to_validate", "confirmed", "discarded", "needs_human", "done"]
+Gate = Literal["after_recon", "before_hunt", "before_report"]
+Actor = Literal["engine", "human"]
+Phase = Literal["recon", "surface", "hunt", "validate", "report"]
+CampaignState = Literal["running", "paused", "blocked", "capped", "done", "error", "abandoned"]
+TERMINAL: frozenset[Status] = frozenset({"confirmed", "discarded", "done"})
+ASSET_STATUSES = frozenset({"to_recon", "done", "discarded", "needs_human"})
+ENDPOINT_STATUSES = frozenset({"to_hunt", "to_validate", "confirmed", "discarded", "needs_human"})
+FEEDBACK_MAX_ENTRIES = 4
+FEEDBACK_MAX_CHARS = 240
+NOTE_MAX_CHARS = 200
+
+@dataclass(frozen=True)
+class Transition:
+    src: Status | None               # None = création
+    dst: Status
+    event: str                       # Event, ou "CREATED" / "IMPORTED"
+    reason: str                      # = event, ou EXHAUSTED_{NEGATIVE,DISPUTED,UNPROBED,RECON}, SCOPE_REVOKED, CONFIG_REMOVED
+    actor: Actor
+    step: int                        # meta.iterations au moment de la transition
+    note: str = ""                   # humain seulement ; scrubbée + plafonnée
+
+@dataclass(frozen=True)
+class WorkItem:
+    id: str                          # "wi_…" (même générateur que Memory.new_id)
+    ts: str                          # "" => tamponné par le store
+    campaign_id: str
+    kind: Kind
+    key: str                         # asset : actif normalisé (scope) ou origine "scheme://host[:port]/" ; endpoint : Lead.key
+    ref_id: str                      # asset : = key ; endpoint : "ep_…"
+    family: Family | None            # None ssi kind == "asset"
+    status: Status
+    attempts: int = 0
+    max_attempts: int = 2            # copié de la config à la création
+    finding_id: str | None = None    # draft/validated courant (endpoint)
+    approved_by: str | None = None   # "ck_…" | "human" | "scope" | "auto:no-gate" | "import"
+    priority: int | None = None      # rang surface (0 = premier) ; None = non classé
+    source: str = ""                 # scope | recon | config | import
+    feedback: tuple[str, ...] = ()   # ≤ FEEDBACK_MAX_ENTRIES, chacune ≤ FEEDBACK_MAX_CHARS, scrubbées
+    last: Transition | None = None   # l'historique complet = les lignes successives du JSONL
+    def to_record(self) -> dict[str, Any]: ...           # {"type": "work_item", …}
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> WorkItem: ...   # valide kind/status (ASSET_/ENDPOINT_STATUSES)
+
+@dataclass(frozen=True)
+class DroppedCandidate:
+    id: str                          # "dr_…"
+    ts: str
+    campaign_id: str
+    candidate: str                   # safe_observation_url(...) puis plafonné à 200
+    source: str                      # recon | (S3) burp
+    reason: Literal["OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]
+    detail: str = ""
+
+@dataclass(frozen=True)
+class Checkpoint:
+    id: str                          # "ck_…"
+    ts: str
+    campaign_id: str
+    gate: Gate
+    state: Literal["pending", "decided"]
+    item_ids: tuple[str, ...]        # ordre FIGÉ : sélecteurs "#1".."#n" de la CLI
+    approved_ids: tuple[str, ...] = ()
+    rejected_ids: tuple[str, ...] = ()
+    note: str = ""
+    decided_ts: str | None = None
+
+@dataclass(frozen=True)
+class CampaignConfig:
+    gates: frozenset[Gate] = frozenset({"after_recon", "before_hunt", "before_report"})  # DEFAULT_GATES (v1.12)
+    max_attempts: int = 2
+    max_iterations: int = 200
+    max_items: int = 500
+    families: tuple[Family, ...] = ()  # () = toutes celles configurées dans accounts.json
+    surface: bool = True
+    skip_recon: bool = False
+    retest: bool = False             # ré-enfile aussi les leads déjà testés (rejetés/rétractés)
+    enable_mutation: bool = False
+    enable_timing: bool = False
+    enable_second_order: bool = False
+    max_steps: int = 6
+
+DEFAULT_GATES: frozenset[Gate] = frozenset({"after_recon", "before_hunt", "before_report"})
+def validate_config(config: CampaignConfig) -> None: ...   # ValueError : mutation sans before_hunt, bornes ≤ 0
+
+@dataclass(frozen=True)
+class CampaignMeta:
+    id: str                          # "cp_…"
+    target: str
+    created_ts: str
+    config: CampaignConfig
+    state: CampaignState
+    iterations: int = 0
+    card_id: str = ""                # S1 : card --model ; S2 : id de routing
+    reports: tuple[str, ...] = ()    # chemins relatifs à state/<t>/
+    last_exit: int | None = None
+```
+
+### S1.5 Schémas fichiers (`state/<t>/`, gitignorés)
+**`campaign.jsonl`** — append-only, fold last-wins par `id` (préfixes `wi_`/`dr_` disjoints ⇒
+`compact_ledger` réutilisable tel quel), `sort_keys=True` comme `Memory._append` :
+```json
+{"type":"work_item","id":"wi_…","ts":"…","campaign_id":"cp_…","kind":"endpoint",
+ "key":"idor:GET:/rest/basket/{id}:id","ref_id":"ep_…","family":"idor","status":"to_hunt",
+ "attempts":1,"max_attempts":2,"finding_id":null,"approved_by":"ck_…","priority":0,"source":"config",
+ "feedback":["a1 VALIDATE_REJECTED idor: cross_user_access=false status_self_other=403; hint: …"],
+ "last":{"src":"to_validate","dst":"to_hunt","event":"VALIDATE_REJECTED","reason":"VALIDATE_REJECTED",
+         "actor":"engine","step":7,"note":""}}
+{"type":"dropped","id":"dr_…","ts":"…","campaign_id":"cp_…","candidate":"https://other.example/",
+ "source":"recon","reason":"OUT_OF_SCOPE","detail":"no asset covers https://other.example/"}
+```
+**`checkpoints.jsonl`** — append-only, fold last-wins (`pending` puis `decided`) :
+```json
+{"type":"checkpoint","id":"ck_…","ts":"…","campaign_id":"cp_…","gate":"before_hunt","state":"decided",
+ "item_ids":["wi_a","wi_b","wi_c"],"approved_ids":["wi_a","wi_c"],"rejected_ids":["wi_b"],
+ "note":"b hors programme","decided_ts":"…"}
+```
+**`campaign.json`** — `CampaignMeta` sérialisé, réécrit ATOMIQUEMENT (tmp + `os.replace`) ; pas
+d'evidence. **`.campaign.lock`** — `flock(LOCK_EX|LOCK_NB)` tenu toute la durée d'un
+`run|resume|approve|reject|requeue|discard` (contenu : pid + ts, diagnostic seulement).
+
+```python
+# campaign/store.py
+class CampaignLocked(RuntimeError): ...
+class CampaignStore:
+    def __init__(self, target_dir: Path, *, clock: Callable[[], float] = time.time) -> None: ...
+    campaign_path: Path; checkpoints_path: Path; meta_path: Path; lock_path: Path
+    def lock(self) -> AbstractContextManager[None]: ...   # lève CampaignLocked si tenu ; plateforme sans fcntl => RuntimeError
+    @property
+    def locked(self) -> bool: ...
+    def new_id(self, prefix: str) -> str: ...
+    def load_meta(self) -> CampaignMeta | None: ...
+    def save_meta(self, meta: CampaignMeta) -> None: ...  # atomique
+    def put(self, item: WorkItem, *, create: bool = False) -> WorkItem: ...
+        # append (tamponne ts). create=True : id ET key inconnus exigés — SEUL admission.py le passe ;
+        # create=False : id connu exigé (mise à jour issue de transition()/with_approval()), sinon KeyError
+    def items(self, campaign_id: str) -> list[WorkItem]: ...        # fold last-wins, ordre id
+    def put_dropped(self, rec: DroppedCandidate) -> None: ...
+    def dropped(self, campaign_id: str) -> list[DroppedCandidate]: ...
+    def put_checkpoint(self, ck: Checkpoint) -> Checkpoint: ...
+    def checkpoints(self, campaign_id: str) -> list[Checkpoint]: ...
+    def pending_checkpoint(self, campaign_id: str) -> Checkpoint | None: ...
+```
+
+### S1.6 Machine d'états (`campaign/transitions.py`) — fonction PURE
+```python
+Event = Literal["RECON_DONE", "RECON_FAILED", "HUNT_POSITIVE", "HUNT_NEGATIVE", "HUNT_UNPROBED",
+                "VALIDATE_CONFIRMED", "VALIDATE_REJECTED", "VALIDATE_UNPROBED", "WITHDRAWN",
+                "HUMAN_REQUEUE", "HUMAN_DISCARD"]
+class IllegalTransition(ValueError): ...
+
+def transition(item: WorkItem, event: Event, *, actor: Actor, step: int,
+               finding: Finding | None = None, feedback: str | None = None,
+               reason: str | None = None, note: str = "") -> WorkItem: ...
+    # PURE : ni I/O ni horloge (ts="" ; le store tamponne). Toute ligne absente de la table => IllegalTransition.
+def with_approval(item: WorkItem, approver: str) -> WorkItem: ...
+    # seulement to_recon|to_hunt avec approved_by None ; sinon IllegalTransition. Ne change pas le statut.
+def initial_lead_status(*, tested: bool, last_finding: Finding | None,
+                        retest: bool) -> tuple[Status, str | None, str] | None: ...
+    # (status, finding_id, "CREATED"|"IMPORTED") ou None (non admis) :
+    # non testé => to_hunt ; testé + dernier finding draft => to_validate ;
+    # testé + validated & independent => confirmed (IMPORTED) ; testé sinon => None (to_hunt si retest)
+```
+
+| # | De | Événement | Acteur | Vers (épuisé ⇒) | attempts | Garde (sinon `IllegalTransition`) |
+|---|---|---|---|---|---|---|
+| 1 | to_recon | RECON_DONE | engine | done | = | `approved_by` non nul |
+| 2 | to_recon | RECON_FAILED | engine | to_recon (⇒ needs_human, `EXHAUSTED_RECON`) | +1 | `approved_by` non nul |
+| 3 | to_hunt | HUNT_POSITIVE | engine | to_validate | = | `approved_by` non nul ; `finding` fourni, `status=="draft"`, `evidence.captured`, refs non vides ; `finding_id := finding.id` ; feedback inchangé |
+| 4 | to_hunt | HUNT_NEGATIVE | engine | to_hunt + feedback (⇒ discarded, `EXHAUSTED_NEGATIVE`) | +1 | `approved_by` non nul ; `feedback` fourni |
+| 5 | to_hunt | HUNT_UNPROBED | engine | to_hunt + feedback (⇒ needs_human, `EXHAUSTED_UNPROBED`) | +1 | `approved_by` non nul ; `feedback` fourni |
+| 6 | to_validate | VALIDATE_CONFIRMED | engine | confirmed | = | `finding.id == item.finding_id`, `status=="validated"`, `validator.verdict=="CONFIRMED"`, `validator.independent`, `validator.evidence_ref` non vide |
+| 7 | to_validate | VALIDATE_REJECTED | engine | to_hunt + feedback, `finding_id := None` (⇒ needs_human, `EXHAUSTED_DISPUTED`) | +1 | `finding.id == item.finding_id`, `status=="retracted"` ; `feedback` fourni |
+| 8 | to_validate | VALIDATE_UNPROBED | engine | to_validate (⇒ needs_human, `EXHAUSTED_UNPROBED`) | +1 | finding toujours `draft` |
+| 9 | to_recon, to_hunt, to_validate | WITHDRAWN | engine | discarded | = | `reason ∈ {SCOPE_REVOKED, CONFIG_REMOVED}` |
+| 10 | needs_human | HUMAN_REQUEUE | human | to_recon (asset) / to_hunt (endpoint) ; `approved_by := "human"`, `finding_id := None` | **:= 0** | admission scope re-passée par l'appelant (§S1.10) |
+| 11 | to_recon, to_hunt, to_validate, needs_human | HUMAN_DISCARD | human | discarded | = | — |
+| 12 | confirmed, discarded, done | * | * | — | — | terminal : tout événement lève |
+
+- **Épuisement** : après incrément, `attempts >= max_attempts` ⇒ destination « épuisé ». `feedback`
+  passe par `push_feedback` (§S1.7). Événement `HUMAN_*` avec `actor="engine"`, ou événement moteur
+  avec `actor="human"` ⇒ `IllegalTransition`. Aucun événement moteur ne sort de `needs_human`.
+- **Convergence (preuve à tester)** : chaque itération soit fait progresser l'item strictement
+  (to_recon→done ; to_hunt→to_validate→confirmed ; →discarded), soit incrémente `attempts`. La seule
+  arête arrière (7) incrémente. ⇒ ≤ `max_attempts` itérations par asset, ≤ `2·max_attempts` par
+  lead ; nombre d'items ≤ `max_items` (dédoublonnage par `key`, au-delà ⇒ `dropped CAP_ITEMS`) ;
+  et `max_iterations` borne tout, même avec `max_attempts` arbitraire. Remise à zéro de `attempts`
+  : uniquement `HUMAN_REQUEUE`.
+
+### S1.7 Feedback (`campaign/feedback.py`)
+```python
+def derive_feedback(event: Event, digest: FactsDigest, *, attempt: int) -> str: ...
+    # "a{attempt} {EVENT} {family}: k=v k=v; hint: <phrase FIXE (event, family)>"
+    # k=v issus de digest.fields UNIQUEMENT ; puis redact_observation_text ; puis plafond FEEDBACK_MAX_CHARS
+def push_feedback(existing: tuple[str, ...], entry: str) -> tuple[str, ...]: ...   # garde les FEEDBACK_MAX_ENTRIES derniers
+```
+- Phrases fixes (anglais, comme les prompts) : `HUNT_NEGATIVE` « previous attempt was negative with
+  these facts; change ONE thing (identity order, variant, parameter form) instead of repeating the
+  same call » ; `VALIDATE_REJECTED` « an independent re-test did NOT reproduce the signal;
+  reformulate the hypothesis, do not re-send the identical request » ; `*_UNPROBED` « no request
+  was sent (scope/rate-limit/error); make exactly one in-scope probe call ».
+- Le verdict du validator entre dans le feedback **seulement** comme `digest` de SES facts (le
+  hunter peut connaître le résultat du re-test ; l'inverse est interdit). Jamais de texte libre du
+  validator ni du hunter.
+- Injection : `Vertical.hunt(deps, lead, item.feedback)` ⇒ `state_slice["feedback"]` du HUNTER.
+  Le moteur ne passe jamais `item.feedback` à `Vertical.validate` (signature sans paramètre).
+
+### S1.8 Admission (`campaign/admission.py`) — seule porte d'entrée
+```python
+@dataclass(frozen=True)
+class Admission:
+    admitted: bool
+    item: WorkItem | None            # nouveau, ou existant si DUPLICATE
+    dropped: DroppedCandidate | None
+    reason: Literal["ALLOW", "DUPLICATE", "OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]
+
+def admit_asset(store: CampaignStore, guard: ScopeGuard, meta: CampaignMeta, candidate: str, *,
+                source: Literal["scope", "recon"], approved_by: str | None) -> Admission: ...
+def admit_lead(store: CampaignStore, guard: ScopeGuard, meta: CampaignMeta, lead: Lead, *,
+               status: Status, finding_id: str | None, approved_by: str | None,
+               source: Literal["config", "import"]) -> Admission: ...
+def in_scope(guard: ScopeGuard, item: WorkItem, lead: Lead | None) -> bool: ...
+```
+- `source="scope"` : `candidate` doit être ∈ `{a.normalized for a in guard.assets}` (sinon refus).
+- `source="recon"` : URL http(s) ⇒ origine `scheme://host[:port]/` ⇒ `guard.covers_url(origine)` ;
+  hôte nu ⇒ `guard.check_host(host).allow` (ni l'un ni l'autre ne consomme le rate-limit). Refus ⇒
+  `DroppedCandidate` (raison du guard : OUT_OF_SCOPE / EXCLUDED / BAD_URL), **jamais** de WorkItem.
+  Candidats : hôtes des endpoints persistés par la recon de l'actif, moins `ReconReport.hosts` (déjà
+  reconnus dans le même run), moins les `key` d'actifs connus. Un asset URL path-restreint n'est
+  jamais élargi (son origine n'est pas couverte ⇒ pas de candidat).
+- Lead : **toutes** `lead.targets` doivent être `covers_url` (même logique que `mcp/gate.py`).
+- Dédoublonnage par `key` (item existant renvoyé, `DUPLICATE`) ; nombre d'items ≥ `max_items` ⇒
+  `CAP_ITEMS` + dropped.
+- `in_scope` = même test, rejoué au `resume` (⇒ `WITHDRAWN/SCOPE_REVOKED` si échec) et avant
+  chaque dispatch (⇒ idem, aucune requête).
+
+### S1.9 Moteur (`campaign/engine.py`)
+```python
+EXIT_DONE, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
+EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
+EXIT_INTERRUPTED = 130
+
+@dataclass
+class CampaignEnv:
+    scope: Scope
+    guard: ScopeGuard                          # instance UNIQUE : admission, recon, toutes les phases
+    memory: Memory
+    store: CampaignStore
+    verticals: list[Vertical]
+    deps_for: Callable[[Phase], RuntimeDeps]   # S1 : lambda _p: deps (une seule card --model) ; S2 : routing
+    recon: Callable[[Scope], ReconReport]      # S1 : run_recon_pipeline(scope=s, guard=env.guard, ctx, memory, runner)
+    report_dir: Path                           # state/<t>/reports
+
+@dataclass(frozen=True)
+class CampaignResult:
+    exit_code: int
+    state: CampaignState
+    iterations: int
+    counts: Mapping[Status, int]
+    pending_checkpoint: str | None
+    report_paths: tuple[Path, ...] = ()
+
+def new_campaign(store: CampaignStore, target: str, config: CampaignConfig, *, card_id: str) -> CampaignMeta: ...
+def run_campaign(env: CampaignEnv, meta: CampaignMeta) -> CampaignResult: ...
+```
+Algorithme (déterministe, reproductible) :
+0. **Préconditions** : `env.store.locked` ; `env.deps_for(p).guard is env.guard` pour
+   surface/hunt/validate (sinon `RuntimeError`) ; checkpoint `pending` ⇒ retour immédiat
+   `EXIT_CHECKPOINT`, aucun travail.
+1. **Réconciliation** (crash-safe, idempotente) avec les ledgers : `to_hunt` dont un draft
+   capturé plus récent existe pour (endpoint, famille) ⇒ `HUNT_POSITIVE` ; `to_validate` dont le
+   finding est déjà `validated`/`retracted` ⇒ `VALIDATE_CONFIRMED`/`VALIDATE_REJECTED`.
+2. **Re-check scope/config** des items non terminaux hors `needs_human` ⇒ `WITHDRAWN`.
+3. **Amorçage** (campagne vide) : chaque actif de `scope.json` ⇒ `admit_asset(source="scope",
+   approved_by="scope")` ; `skip_recon` ⇒ pas d'asset, leads directement.
+4. **Boucle** : (a) `meta.iterations >= max_iterations` ⇒ `capped`, `EXIT_CAP`. (b) Quand plus
+   aucun `to_recon` exécutable : `seed_leads` = `vertical.seed` puis `vertical.leads` ⇒
+   `initial_lead_status` ⇒ `admit_lead` (`approved_by=None` si `before_hunt` ∈ gates, sinon
+   `"auto:no-gate"` ; `"import"` pour IMPORTED) ; puis, si `config.surface` et des leads
+   `priority=None` existent, `run_surface(env.deps_for("surface"))` ⇒ `priority` (rang ; non classés
+   = ordre script après les classés ; échec surface ⇒ ordre script + note, non fatal). (c) Sélection
+   : `to_recon` approuvés (ordre id) → `to_validate` → `to_hunt` approuvés, chacun par
+   `(priority, id)`. (d) **Aucun exécutable** : `to_recon` non approuvés et `after_recon` ∈ gates ⇒
+   checkpoint `after_recon` ; sinon `to_hunt` non approuvés ⇒ checkpoint `before_hunt` ;
+   ⇒ `paused`, `EXIT_CHECKPOINT`. Sinon des `confirmed` non encore rapportés : `before_report` ∈
+   gates ⇒ checkpoint `before_report` (`EXIT_CHECKPOINT`), sinon rapport direct ; checkpoint
+   `before_report` décidé et non rapporté ⇒ `write_report(approved_ids)`. Puis `needs_human > 0`
+   ⇒ `blocked`, `EXIT_NEEDS_HUMAN`, sinon `done`, `EXIT_DONE`. (e) **Une itération** :
+   `meta.iterations += 1` persisté AVANT dispatch ; `in_scope` sinon `WITHDRAWN` ; dispatch :
+   - asset : `env.recon(Scope(assets=[detect_scope_asset(item.ref_id)], exclusions=scope.exclusions))`
+     ⇒ candidats ⇒ `admit_asset(source="recon", approved_by=None si after_recon ∈ gates sinon
+     "auto:no-gate")` ⇒ `RECON_DONE` ; exception de recon ⇒ `RECON_FAILED` (feedback = nom de type).
+   - `to_hunt` : `out = vertical.hunt(env.deps_for("hunt"), lead, item.feedback)` ⇒
+     `HUNT_POSITIVE` ssi `out.finding` ; `HUNT_UNPROBED` ssi `not out.probed` ; sinon
+     `HUNT_NEGATIVE` (signal sans capture inclus — pas d'evidence, pas de finding).
+   - `to_validate` : `out = vertical.validate(env.deps_for("validate"), lead, finding,
+     persist_unprobed=False)` ⇒ `VALIDATE_CONFIRMED` ssi `out.confirmed` ; `VALIDATE_UNPROBED` ssi
+     `not out.probed` ; sinon `VALIDATE_REJECTED`.
+   - Exception provider/runtime (LLM injoignable…) ⇒ aucune transition pour l'item, `state="error"`,
+     `EXIT_ERROR` (reprise possible ; l'itération reste comptée). `KeyboardInterrupt` ⇒ état
+     persisté, `EXIT_INTERRUPTED`.
+
+### S1.10 Checkpoints HITL (`campaign/checkpoints.py`)
+Sémantique des gates : **`after_recon`** = approuver les actifs DÉCOUVERTS (`source="recon"`) avant
+leur propre recon (élargissement de surface) — les actifs de `scope.json` sont approuvés par
+construction (`approved_by="scope"`) ; s'il n'y a aucun actif découvert non approuvé, le gate ne
+s'ouvre pas (rien à décider) ; **`before_hunt`** = approuver chaque lead avant sa première
+chasse (un lead ré-enfilé par feedback garde son approbation ; un lead nouveau ouvre un nouveau
+checkpoint) ; **`before_report`** = choisir les `confirmed` qui entrent dans le rapport local.
+Les TROIS sont actifs par défaut (`DEFAULT_GATES`, v1.12). Parcours par défaut d'une campagne :
+recon des actifs de scope → `after_recon` (si actifs découverts) → recon des actifs approuvés →
+leads + surface → `before_hunt` → chasse/validation avec feedback → `before_report` → rapport.
+```python
+def open_checkpoint(store: CampaignStore, meta: CampaignMeta, gate: Gate,
+                    item_ids: Sequence[str]) -> Checkpoint: ...
+def resolve_selector(ck: Checkpoint, tokens: Sequence[str]) -> list[str]: ...   # "wi_…" ou "#n" (1-based) ; inconnu => ValueError
+def decide(store: CampaignStore, meta: CampaignMeta, checkpoint_id: str, *,
+           approve: Collection[str] | Literal["all"] | None = None,
+           reject: Collection[str] | Literal["all"] | None = None, note: str = "") -> Checkpoint: ...
+    # exactement UN de approve/reject ; le complément prend l'autre décision ; checkpoint non pending => ValueError
+    # after_recon/before_hunt : approuvés => with_approval(item, ck.id) ; rejetés => HUMAN_DISCARD (actor="human")
+    # before_report : aucune transition (confirmed est terminal) ; fixe le CONTENU du rapport
+def requeue(store: CampaignStore, meta: CampaignMeta, guard: ScopeGuard, memory: Memory,
+            verticals: Sequence[Vertical], item_id: str, *, note: str = "") -> WorkItem: ...
+    # HUMAN_REQUEUE ; in_scope re-vérifié AVANT (échec => ValueError, item inchangé)
+def discard(store: CampaignStore, meta: CampaignMeta, item_ids: Sequence[str], *, note: str = "") -> list[WorkItem]: ...
+def render_review(ck: Checkpoint, items: Sequence[WorkItem], memory: Memory, *, as_json: bool) -> str: ...
+    # par item : #n, id, kind, famille, METHOD + URL (safe_observation_url), priorité + raison surface,
+    # attempts, feedback ; before_report : titre/sévérité/CWE/WSTG, model_id hunter & validator,
+    # refs d'evidence. Endpoints découverts NON configurés : liste informative (T2). Jamais de brut.
+```
+
+### S1.11 Rapport local (`campaign/report.py`)
+```python
+def write_report(memory: Memory, store: CampaignStore, meta: CampaignMeta, item_ids: Sequence[str], *,
+                 out_dir: Path, seq: int) -> tuple[Path, Path]: ...
+    # reports/<campaign_id>-<seq:02d>.md + .json ; déterministe (tri sévérité puis id)
+```
+Contenu : bandeau « NON SOUMIS — relecture et soumission MANUELLES ; bughunter n'envoie rien à
+aucune plateforme » ; par finding : titre, sévérité, CWE/WSTG, METHOD + URL scrubbée,
+`repro_steps`, refs d'evidence (chemins relatifs), `diff` scrubbé plafonné à 400 caractères,
+verdict + `model_id` validator, `model_id` hunter, ids campagne/item. Revérifie à l'écriture :
+item `confirmed` ET finding `validated` + `independent` (sinon exclu + avertissement). Aucune
+requête réseau.
+
+### S1.12 CLI + codes de sortie
+```
+bughunter --model <card> campaign run <target> [--gates after_recon,before_hunt,before_report|none]
+          [--max-attempts 2] [--max-iterations 200] [--max-items 500] [--families idor,cmdi,…]
+          [--no-surface] [--skip-recon] [--retest] [--max-steps 6]
+          [--enable-mutation] [--enable-timing] [--enable-second-order] [--new]
+bughunter --model <card> campaign resume  <target> [--extend N]
+bughunter campaign status  <target> [--json]
+bughunter campaign review  <target> [<ck_id>] [--json]
+bughunter campaign approve <target> <ck_id> (--all | --only SEL[,SEL…] | --reject SEL[,SEL…]) [--note "…"]
+bughunter campaign reject  <target> <ck_id> [--note "…"]
+bughunter campaign requeue <target> <wi_id> [--note "…"]
+bughunter campaign discard <target> <wi_id>[,<wi_id>…] [--note "…"]
+bughunter campaign report  <target>          # ré-écrit le dernier rapport approuvé ; jamais d'envoi
+```
+- `run` avec une campagne non terminée (`state` ≠ done/abandoned) sans `--new` ⇒ exit 2 ; `--new`
+  la passe `abandoned` (items conservés pour audit).
+- `--gates` absent ⇒ `DEFAULT_GATES` = `after_recon,before_hunt,before_report` (l'aide CLI affiche
+  ce défaut) ; une liste explicite REMPLACE le défaut (gate inconnu ⇒ exit 2).
+- `run`/`resume` exigent `--model` et `scope.json` ; assemblent `RuntimeDeps` via `cli._build_deps`
+  (assemblage identique à `hunt`) et le callable recon comme `cmd_recon`. `--gates none` refusé
+  avec `--enable-mutation` ; `--gates` sans `before_hunt` avec mutation ⇒ exit 2.
+- `resume` relit la config gelée ; tout flag de config différent ⇒ exit 2 ; `--extend N` ajoute N
+  à `max_iterations` (seule modification admise, décision humaine).
+- `status`/`review` : sans modèle, sans réseau, sans verrou. Aucun sous-verbe `submit`/`send`.
+
+| Code | Nom | Sens |
+|---|---|---|
+| 0 | EXIT_DONE | tout terminal (rapport écrit s'il y avait des `confirmed` approuvés) |
+| 1 | EXIT_ERROR | erreur d'exécution (LLM injoignable…) ; état cohérent, `resume` possible |
+| 2 | EXIT_USAGE | usage/config invalide, pas de campagne, sélection ambiguë, flags ≠ config gelée |
+| 10 | EXIT_CHECKPOINT | en pause sur un checkpoint `pending` : `review` puis `approve`/`reject` |
+| 11 | EXIT_NEEDS_HUMAN | plus rien d'exécutable, ≥ 1 item `needs_human` (`requeue`/`discard`) |
+| 12 | EXIT_CAP | `max_iterations` atteint ; `resume --extend N` |
+| 13 | EXIT_LOCKED | verrou tenu par une autre exécution sur la même target |
+| 130 | EXIT_INTERRUPTED | SIGINT ; état persisté |
+
+### S1.13 Invariants — chacun mutation-testé par le reviewer (relâcher le code ⇒ le test tombe)
+Unité de rattachement : I12 → S1a ; I1, I2, I7, I8, I10, I14, I15 → S1b-1 ; I3–I6, I9, I13
+(rapport), I16, I17 → S1b-2 ; I11, I13 (parseur), I18 → S1b-3.
+
+- **I1** Actif découvert hors scope ⇒ jamais de WorkItem, un `dropped` tracé (retirer `covers_url`
+  / `check_host` de `admit_asset` ⇒ test rouge).
+- **I2** Lead dont une `target` n'est pas couverte ⇒ refusé ; scope rétréci entre deux runs ⇒
+  `WITHDRAWN/SCOPE_REVOKED` au `resume`, zéro requête vers lui.
+- **I3** Contexte validator exempt de feedback et de raisonnement hunter : feedback sentinelle
+  `"FEEDBACK_SENTINEL_…"` + `thought` sentinelle du hunter ⇒ absents de TOUTES les requêtes provider
+  de la phase validate (injecter le feedback dans le claim ⇒ test rouge).
+- **I4** Cap `attempts` : provider adversarial (hunter toujours positif capturé, validator toujours
+  REJECTED) ⇒ `needs_human` après exactement `max_attempts` rejets, ≤ `2·max_attempts` itérations ;
+  négatifs cohérents ⇒ `discarded` (`EXHAUSTED_NEGATIVE`).
+- **I5** `max_iterations` arrête (`EXIT_CAP`) même avec `max_attempts=10**6`.
+- **I6** Gate `before_hunt` : sans approbation ⇒ zéro appel provider hunter et zéro requête HTTP
+  (compteur `MockTransport` = 0), `EXIT_CHECKPOINT` ; après `approve --only #1`, seul #1 est chassé,
+  les autres sont `discarded` et jamais dispatchés.
+- **I7** `needs_human` : `transition` lève pour tout événement moteur ; un run avec des items
+  `needs_human` ne les dispatch jamais ; `HUMAN_*` avec `actor="engine"` lève.
+- **I8** `confirmed` exige finding `validated` + `independent` + `evidence_ref` : faux finding
+  (`independent=False` ou `status="draft"`) ⇒ `IllegalTransition` (retirer la garde ⇒ test rouge).
+- **I9** Aucun réseau dans les tests campagne : fixture qui fait lever `socket.socket.connect` ;
+  toute la suite campagne passe avec.
+- **I10** Verrou : deux `run` concurrents sur la même target ⇒ le second sort en 13 sans écrire.
+- **I11** Pas d'escalade : `resume` avec `--enable-mutation` (absent de la config) ⇒ exit 2 ;
+  csrf jamais câblé sans flag ; mutation sans `before_hunt` ⇒ exit 2 ; le feedback ne modifie
+  aucun flag de la slice.
+- **I12** Équivalence S1a : golden requêtes provider + appends ledgers identiques avant/après.
+- **I13** Rapport : écrit uniquement sous `state/<t>/reports/`, seulement les `confirmed`
+  approuvés au `before_report` ; le parseur n'a aucun sous-verbe `submit`/`send` ; aucun réseau.
+- **I14** Feedback sûr : facts contenant un canari (`Bearer eyJ…`, corps HTML, `diff`) ⇒ absent du
+  feedback (whitelist + regex de valeur) ; longueur ≤ `FEEDBACK_MAX_CHARS`, ≤ 4 entrées.
+- **I15** Une seule porte : `put(create=False)` d'un id inconnu ⇒ `KeyError` ; test d'architecture
+  (AST) : `admission.py` est le SEUL module qui passe `create=True`.
+- **I16** Avant chaque dispatch hunt/validate, `in_scope` est appelé (guard espion) ; guard
+  différent dans `deps_for(p)` ⇒ `RuntimeError` au démarrage.
+- **I17** Gate `after_recon` : un actif découvert IN-scope n'est pas reconnu sans approbation —
+  `FakeRunner` de recon : zéro invocation pour lui, checkpoint `after_recon` ouvert,
+  `EXIT_CHECKPOINT` ; après `reject`, il est `discarded` et jamais reconnu ; sans actif découvert,
+  aucun checkpoint `after_recon` n'est ouvert.
+- **I18** Défauts : `CampaignConfig().gates == DEFAULT_GATES == {after_recon, before_hunt,
+  before_report}` et `campaign run` sans `--gates` les applique (lu dans `campaign.json`) ;
+  `--gates none --enable-mutation` ⇒ exit 2 ; `--gates none` sans mutation ⇒ accepté.
+
+### S1.14 Plan de tests (nouveaux fichiers ; les 512 existants inchangés)
+| Fichier | Unité | Couvre |
+|---|---|---|
+| `tests/test_pipeline_item_equivalence.py` | S1a-1 | I12 : golden 5 familles (fixture enregistrée sur main avant refacto) ; slice sans `feedback` par défaut ; `ValueError` sqli second-ordre non activé |
+| `tests/test_verticals.py` | S1a-3 | `build_verticals` = règles CLI actuelles (csrf/second-ordre gatés) ; `Lead.key`/`targets` ; alias `cli._*_config` intacts |
+| `tests/test_campaign_transitions.py` | S1b-1 | table complète (chaque ligne légale + toutes les illégales générées), épuisement, I7, I8, `initial_lead_status`, pureté (pas d'I/O) |
+| `tests/test_campaign_store.py` | S1b-1 | fold last-wins, round-trip records, `campaign.json` atomique, `compact_ledger` sur `campaign.jsonl` préserve l'état, I10 |
+| `tests/test_campaign_admission.py` | S1b-1 | I1, I2, dédoublonnage, `CAP_ITEMS`, asset URL path-restreint non élargi, I15 |
+| `tests/test_campaign_feedback.py` | S1b-1 | dérivation déterministe (golden), I14 |
+| `tests/test_campaign_engine.py` | S1b-2 | bout-en-bout sur `CampaignEnv` injecté (FakeRunner recon, provider scripté, `MockTransport`) : chaîne complète idor+cmdi, I3, I4, I5, I6, I16, I17, parcours par défaut à trois gates, réconciliation après crash simulé, surface en échec non fatale, I9 (fixture anti-socket) |
+| `tests/test_campaign_checkpoints.py` | S1b-2 | `decide` (`--all/--only/--reject`, `#n`), checkpoint non pending, `requeue` hors scope refusé, `render_review` scrubbé |
+| `tests/test_campaign_report.py` | S1b-2 | golden md/json, exclusion des non validés, bandeau, I13 |
+| `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
+
+---
+
+## Questions S1 — TRANCHÉES (v1.12, 2026-11-30)
+
+1. **Premier incrément** → **S1a PUIS S1b dans cet incrément** ; S1a en commits séparés
+   (S1a-1/2/3), revus et verts seuls ; S1b (S1b-1/2/3) par-dessus. *(décision utilisateur)*
+2. **Routing par phase** → **S2, plus tard** ; S1 ne fournit que le hook `deps_for(phase)`.
+   *(décision utilisateur)*
+3. **Burp** → **S3, plus tard** ; roadmap S3a/S3b conservée telle quelle (transport à trancher à
+   l'ouverture de S3). *(décision utilisateur)*
+4. **Checkpoints** → **les trois gates actifs par défaut** (`after_recon`, `before_hunt`,
+   `before_report`), `after_recon` pour toute scope *(décision utilisateur)* ; approbation **par
+   item** avec `--all|--only|--reject` explicite ; `--gates none` seulement sans mutation
+   *(défauts adoptés, hyp. 28–29)*.
+5. **Bornes** → `max_attempts=2`, `max_iterations=200`, `max_items=500` ; négatif propre re-chassé
+   **une** fois *(défauts adoptés, hyp. 27)*.
+6. **Git** → **commits directs sur `main`**, un commit conventionnel par unité cohérente, jamais de
+   force-push ; l'utilisateur commite. *(décision utilisateur)*
+7. **MCP `campaign_status`** → **différé** (roadmap, hors S1) *(défaut adopté, hyp. 30)*.
