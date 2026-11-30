@@ -1,0 +1,1122 @@
+{
+ "_doc": "S1a-1 IDOR orchestration golden (tests/test_pipeline_item_equivalence.py). Regenerate only on purpose: BUGHUNTER_REGEN_GOLDEN=1 uv run pytest tests/test_pipeline_item_equivalence.py",
+ "hunt": {
+  "ledger_writes": [
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_1>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/notes/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [
+      "idor"
+     ],
+     "url": "https://shop.test/api/notes/{id}"
+    }
+   },
+   {
+    "ledger": "hypothesis",
+    "record": {
+     "agent": "hunter",
+     "endpoint_id": "<ep_1>",
+     "family": "idor",
+     "id": "<hy_1>",
+     "model_id": "smoke-local",
+     "rationale": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "reject_reason": null,
+     "skill": "idor",
+     "state": "confirmed",
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "finding",
+    "record": {
+     "cwe": [
+      "CWE-639"
+     ],
+     "evidence": {
+      "captured": true,
+      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "request_ref": "<raw_1.txt>",
+      "response_ref": "<raw_2.http>"
+     },
+     "hypothesis_id": "<hy_1>",
+     "id": "<fd_1>",
+     "repro_steps": [
+      "Authenticate as two users (alice, bob).",
+      "As alice, GET https://shop.test/api/notes/11 (bob's object).",
+      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+     ],
+     "severity": "HIGH",
+     "status": "draft",
+     "title": "IDOR on /api/notes/{id}",
+     "validator": null,
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_2>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/profile/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [
+      "idor"
+     ],
+     "url": "https://shop.test/api/profile/{id}"
+    }
+   },
+   {
+    "ledger": "hypothesis",
+    "record": {
+     "agent": "hunter",
+     "endpoint_id": "<ep_2>",
+     "family": "idor",
+     "id": "<hy_2>",
+     "model_id": "smoke-local",
+     "rationale": "attacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False",
+     "reject_reason": "no cross-user access",
+     "skill": "idor",
+     "state": "rejected",
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_3>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/orders/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [
+      "idor"
+     ],
+     "url": "https://shop.test/api/orders/{id}"
+    }
+   },
+   {
+    "ledger": "hypothesis",
+    "record": {
+     "agent": "hunter",
+     "endpoint_id": "<ep_3>",
+     "family": "idor",
+     "id": "<hy_3>",
+     "model_id": "smoke-local",
+     "rationale": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "reject_reason": null,
+     "skill": "idor",
+     "state": "confirmed",
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "finding",
+    "record": {
+     "cwe": [
+      "CWE-639"
+     ],
+     "evidence": {
+      "captured": true,
+      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "request_ref": "<raw_3.txt>",
+      "response_ref": "<raw_4.http>"
+     },
+     "hypothesis_id": "<hy_3>",
+     "id": "<fd_2>",
+     "repro_steps": [
+      "Authenticate as two users (alice, bob).",
+      "As alice, GET https://shop.test/api/orders/31 (bob's object).",
+      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+     ],
+     "severity": "HIGH",
+     "status": "draft",
+     "title": "IDOR on /api/orders/{id}",
+     "validator": null,
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_4>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/files/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [
+      "idor"
+     ],
+     "url": "https://shop.test/api/files/{id}"
+    }
+   },
+   {
+    "ledger": "hypothesis",
+    "record": {
+     "agent": "hunter",
+     "endpoint_id": "<ep_4>",
+     "family": "idor",
+     "id": "<hy_4>",
+     "model_id": "smoke-local",
+     "rationale": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "reject_reason": null,
+     "skill": "idor",
+     "state": "confirmed",
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "finding",
+    "record": {
+     "cwe": [
+      "CWE-639"
+     ],
+     "evidence": {
+      "captured": true,
+      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "request_ref": "<raw_5.txt>",
+      "response_ref": "<raw_6.http>"
+     },
+     "hypothesis_id": "<hy_4>",
+     "id": "<fd_3>",
+     "repro_steps": [
+      "Authenticate as two users (alice, bob).",
+      "As alice, GET https://shop.test/api/files/41 (bob's object).",
+      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+     ],
+     "severity": "HIGH",
+     "status": "draft",
+     "title": "IDOR on /api/files/{id}",
+     "validator": null,
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   }
+  ],
+  "requests": [
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/notes/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_1>\",\n    \"path\": \"/api/notes/{id}\",\n    \"url\": \"https://shop.test/api/notes/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/notes/{id}\",\n  \"id_self\": 10,\n  \"id_other\": 11,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/notes/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_1>\",\n    \"path\": \"/api/notes/{id}\",\n    \"url\": \"https://shop.test/api/notes/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/notes/{id}\",\n  \"id_self\": 10,\n  \"id_other\": 11,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 11, \"id_self\": 10, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://shop.test/api/notes/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\nidor_probe https://shop.test/api/notes/11: IDOR CONFIRMED\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/profile/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_2>\",\n    \"path\": \"/api/profile/{id}\",\n    \"url\": \"https://shop.test/api/profile/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/profile/{id}\",\n  \"id_self\": 20,\n  \"id_other\": 21,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/profile/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_2>\",\n    \"path\": \"/api/profile/{id}\",\n    \"url\": \"https://shop.test/api/profile/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/profile/{id}\",\n  \"id_self\": 20,\n  \"id_other\": 21,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 21, \"id_self\": 20, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://shop.test/api/profile/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\nidor_probe https://shop.test/api/profile/21: no cross-user access\nattacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/orders/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_3>\",\n    \"path\": \"/api/orders/{id}\",\n    \"url\": \"https://shop.test/api/orders/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/orders/{id}\",\n  \"id_self\": 30,\n  \"id_other\": 31,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/orders/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_3>\",\n    \"path\": \"/api/orders/{id}\",\n    \"url\": \"https://shop.test/api/orders/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/orders/{id}\",\n  \"id_self\": 30,\n  \"id_other\": 31,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 31, \"id_self\": 30, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://shop.test/api/orders/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\nidor_probe https://shop.test/api/orders/31: IDOR CONFIRMED\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/files/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_4>\",\n    \"path\": \"/api/files/{id}\",\n    \"url\": \"https://shop.test/api/files/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/files/{id}\",\n  \"id_self\": 40,\n  \"id_other\": 41,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/files/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_4>\",\n    \"path\": \"/api/files/{id}\",\n    \"url\": \"https://shop.test/api/files/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://shop.test/api/files/{id}\",\n  \"id_self\": 40,\n  \"id_other\": 41,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 41, \"id_self\": 40, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://shop.test/api/files/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\nidor_probe https://shop.test/api/files/41: IDOR CONFIRMED\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/docs/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_5>\",\n    \"path\": \"/api/docs/{id}\",\n    \"url\": \"https://other.test/api/docs/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://other.test/api/docs/{id}\",\n  \"id_self\": 50,\n  \"id_other\": 51,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<AGENTS_MD>\n\n<SKILL_MANIFEST>\n\n<SKILL:idor>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "TASK (hunter / skill:idor)\nTest /api/docs/{id} for IDOR (WSTG-ATHZ-04) with idor_probe using identities alice (self) and bob (other). Make one test, then finish.\n\nSTATE SLICE:\n{\n  \"endpoint\": {\n    \"id\": \"<ep_5>\",\n    \"path\": \"/api/docs/{id}\",\n    \"url\": \"https://other.test/api/docs/{id}\",\n    \"auth\": true\n  },\n  \"url_template\": \"https://other.test/api/docs/{id}\",\n  \"id_self\": 50,\n  \"id_other\": 51,\n  \"identity_self\": \"alice\",\n  \"identity_other\": \"bob\",\n  \"family\": \"idor\"\n}\n\nRespond with ONE JSON object: {\"thought\": \"...\", \"action\": {\"tool\": \"<name>\", \"args\": {...}}}. When done, use {\"action\": {\"tool\": \"final\", \"args\": {\"summary\": \"...\"}}}.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 51, \"id_self\": 50, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://other.test/api/docs/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\nscope denied [OUT_OF_SCOPE]: no asset covers https://other.test/api/docs/50",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   }
+  ],
+  "returned": [
+   {
+    "cwe": [
+     "CWE-639"
+    ],
+    "evidence": {
+     "captured": true,
+     "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "request_ref": "<raw_1.txt>",
+     "response_ref": "<raw_2.http>"
+    },
+    "hypothesis_id": "<hy_1>",
+    "id": "<fd_1>",
+    "repro_steps": [
+     "Authenticate as two users (alice, bob).",
+     "As alice, GET https://shop.test/api/notes/11 (bob's object).",
+     "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+    ],
+    "severity": "HIGH",
+    "status": "draft",
+    "title": "IDOR on /api/notes/{id}",
+    "validator": null,
+    "wstg": [
+     "WSTG-ATHZ-04"
+    ]
+   },
+   {
+    "cwe": [
+     "CWE-639"
+    ],
+    "evidence": {
+     "captured": true,
+     "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "request_ref": "<raw_3.txt>",
+     "response_ref": "<raw_4.http>"
+    },
+    "hypothesis_id": "<hy_3>",
+    "id": "<fd_2>",
+    "repro_steps": [
+     "Authenticate as two users (alice, bob).",
+     "As alice, GET https://shop.test/api/orders/31 (bob's object).",
+     "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+    ],
+    "severity": "HIGH",
+    "status": "draft",
+    "title": "IDOR on /api/orders/{id}",
+    "validator": null,
+    "wstg": [
+     "WSTG-ATHZ-04"
+    ]
+   },
+   {
+    "cwe": [
+     "CWE-639"
+    ],
+    "evidence": {
+     "captured": true,
+     "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "request_ref": "<raw_5.txt>",
+     "response_ref": "<raw_6.http>"
+    },
+    "hypothesis_id": "<hy_4>",
+    "id": "<fd_3>",
+    "repro_steps": [
+     "Authenticate as two users (alice, bob).",
+     "As alice, GET https://shop.test/api/files/41 (bob's object).",
+     "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+    ],
+    "severity": "HIGH",
+    "status": "draft",
+    "title": "IDOR on /api/files/{id}",
+    "validator": null,
+    "wstg": [
+     "WSTG-ATHZ-04"
+    ]
+   }
+  ]
+ },
+ "seed": {
+  "ledger_writes": [
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_1>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/notes/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [],
+     "url": "https://shop.test/api/notes/{id}"
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_2>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/profile/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [],
+     "url": "https://shop.test/api/profile/{id}"
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_3>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/orders/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [],
+     "url": "https://shop.test/api/orders/{id}"
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_4>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/files/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [],
+     "url": "https://shop.test/api/files/{id}"
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "other.test",
+     "id": "<ep_5>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/docs/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [],
+     "url": "https://other.test/api/docs/{id}"
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": true,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_6>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/misc/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [],
+     "url": "https://shop.test/api/misc/{id}"
+    }
+   },
+   {
+    "ledger": "endpoint",
+    "record": {
+     "auth": false,
+     "content_type": "",
+     "host": "shop.test",
+     "id": "<ep_7>",
+     "method": "GET",
+     "notes": "",
+     "params": [
+      {
+       "in": "path",
+       "name": "id"
+      }
+     ],
+     "path": "/api/open/{id}",
+     "source": "test",
+     "status": null,
+     "tested_for": [],
+     "url": "https://shop.test/api/open/{id}"
+    }
+   }
+  ],
+  "requests": []
+ },
+ "validate": {
+  "ledger_writes": [
+   {
+    "ledger": "finding",
+    "record": {
+     "cwe": [
+      "CWE-639"
+     ],
+     "evidence": {
+      "captured": true,
+      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "request_ref": "<raw_1.txt>",
+      "response_ref": "<raw_2.http>"
+     },
+     "hypothesis_id": "<hy_1>",
+     "id": "<fd_1>",
+     "repro_steps": [
+      "Authenticate as two users (alice, bob).",
+      "As alice, GET https://shop.test/api/notes/11 (bob's object).",
+      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+     ],
+     "severity": "HIGH",
+     "status": "validated",
+     "title": "IDOR on /api/notes/{id}",
+     "validator": {
+      "evidence_ref": "<raw_7.http>",
+      "independent": true,
+      "model_id": "smoke-local",
+      "verdict": "CONFIRMED"
+     },
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "finding",
+    "record": {
+     "cwe": [
+      "CWE-639"
+     ],
+     "evidence": {
+      "captured": true,
+      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "request_ref": "<raw_3.txt>",
+      "response_ref": "<raw_4.http>"
+     },
+     "hypothesis_id": "<hy_3>",
+     "id": "<fd_2>",
+     "repro_steps": [
+      "Authenticate as two users (alice, bob).",
+      "As alice, GET https://shop.test/api/orders/31 (bob's object).",
+      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+     ],
+     "severity": "HIGH",
+     "status": "retracted",
+     "title": "IDOR on /api/orders/{id}",
+     "validator": {
+      "evidence_ref": "<raw_8.http>",
+      "independent": true,
+      "model_id": "smoke-local",
+      "verdict": "REJECTED"
+     },
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   },
+   {
+    "ledger": "finding",
+    "record": {
+     "cwe": [
+      "CWE-639"
+     ],
+     "evidence": {
+      "captured": true,
+      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "request_ref": "<raw_5.txt>",
+      "response_ref": "<raw_6.http>"
+     },
+     "hypothesis_id": "<hy_4>",
+     "id": "<fd_3>",
+     "repro_steps": [
+      "Authenticate as two users (alice, bob).",
+      "As alice, GET https://shop.test/api/files/41 (bob's object).",
+      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+     ],
+     "severity": "HIGH",
+     "status": "retracted",
+     "title": "IDOR on /api/files/{id}",
+     "validator": {
+      "evidence_ref": "",
+      "independent": true,
+      "model_id": "smoke-local",
+      "verdict": "REJECTED"
+     },
+     "wstg": [
+      "WSTG-ATHZ-04"
+     ]
+    }
+   }
+  ],
+  "requests": [
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<SKILL:validate>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "VALIDATION TASK — re-test this claim INDEPENDENTLY.\n\nCLAIM:\n{\n  \"expected_signal\": \"the acting identity receives HTTP 200 with the other identity's object (cross-user access)\",\n  \"family\": \"idor\",\n  \"id_other\": 11,\n  \"id_self\": 10,\n  \"identity_other\": \"bob\",\n  \"identity_self\": \"alice\",\n  \"url_template\": \"https://shop.test/api/notes/{id}\",\n  \"wstg\": [\n    \"WSTG-ATHZ-04\"\n  ]\n}\n\nREPRO STEPS:\n1. Authenticate as two users (alice, bob).\n2. As alice, GET https://shop.test/api/notes/11 (bob's object).\n3. Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\n\nRe-execute the deterministic test yourself, capture your OWN evidence, and emit a verdict in {CONFIRMED, REJECTED, INCONCLUSIVE}. Do not assume the claim is true.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<SKILL:validate>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "VALIDATION TASK — re-test this claim INDEPENDENTLY.\n\nCLAIM:\n{\n  \"expected_signal\": \"the acting identity receives HTTP 200 with the other identity's object (cross-user access)\",\n  \"family\": \"idor\",\n  \"id_other\": 11,\n  \"id_self\": 10,\n  \"identity_other\": \"bob\",\n  \"identity_self\": \"alice\",\n  \"url_template\": \"https://shop.test/api/notes/{id}\",\n  \"wstg\": [\n    \"WSTG-ATHZ-04\"\n  ]\n}\n\nREPRO STEPS:\n1. Authenticate as two users (alice, bob).\n2. As alice, GET https://shop.test/api/notes/11 (bob's object).\n3. Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\n\nRe-execute the deterministic test yourself, capture your OWN evidence, and emit a verdict in {CONFIRMED, REJECTED, INCONCLUSIVE}. Do not assume the claim is true.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 11, \"id_self\": 10, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://shop.test/api/notes/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\nidor_probe https://shop.test/api/notes/11: IDOR CONFIRMED\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<SKILL:validate>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "VALIDATION TASK — re-test this claim INDEPENDENTLY.\n\nCLAIM:\n{\n  \"expected_signal\": \"the acting identity receives HTTP 200 with the other identity's object (cross-user access)\",\n  \"family\": \"idor\",\n  \"id_other\": 31,\n  \"id_self\": 30,\n  \"identity_other\": \"bob\",\n  \"identity_self\": \"alice\",\n  \"url_template\": \"https://shop.test/api/orders/{id}\",\n  \"wstg\": [\n    \"WSTG-ATHZ-04\"\n  ]\n}\n\nREPRO STEPS:\n1. Authenticate as two users (alice, bob).\n2. As alice, GET https://shop.test/api/orders/31 (bob's object).\n3. Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\n\nRe-execute the deterministic test yourself, capture your OWN evidence, and emit a verdict in {CONFIRMED, REJECTED, INCONCLUSIVE}. Do not assume the claim is true.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<SKILL:validate>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "VALIDATION TASK — re-test this claim INDEPENDENTLY.\n\nCLAIM:\n{\n  \"expected_signal\": \"the acting identity receives HTTP 200 with the other identity's object (cross-user access)\",\n  \"family\": \"idor\",\n  \"id_other\": 31,\n  \"id_self\": 30,\n  \"identity_other\": \"bob\",\n  \"identity_self\": \"alice\",\n  \"url_template\": \"https://shop.test/api/orders/{id}\",\n  \"wstg\": [\n    \"WSTG-ATHZ-04\"\n  ]\n}\n\nREPRO STEPS:\n1. Authenticate as two users (alice, bob).\n2. As alice, GET https://shop.test/api/orders/31 (bob's object).\n3. Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\n\nRe-execute the deterministic test yourself, capture your OWN evidence, and emit a verdict in {CONFIRMED, REJECTED, INCONCLUSIVE}. Do not assume the claim is true.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 31, \"id_self\": 30, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://shop.test/api/orders/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\nidor_probe https://shop.test/api/orders/31: no cross-user access\nattacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<SKILL:validate>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "VALIDATION TASK — re-test this claim INDEPENDENTLY.\n\nCLAIM:\n{\n  \"expected_signal\": \"the acting identity receives HTTP 200 with the other identity's object (cross-user access)\",\n  \"family\": \"idor\",\n  \"id_other\": 41,\n  \"id_self\": 40,\n  \"identity_other\": \"bob\",\n  \"identity_self\": \"alice\",\n  \"url_template\": \"https://shop.test/api/files/{id}\",\n  \"wstg\": [\n    \"WSTG-ATHZ-04\"\n  ]\n}\n\nREPRO STEPS:\n1. Authenticate as two users (alice, bob).\n2. As alice, GET https://shop.test/api/files/41 (bob's object).\n3. Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\n\nRe-execute the deterministic test yourself, capture your OWN evidence, and emit a verdict in {CONFIRMED, REJECTED, INCONCLUSIVE}. Do not assume the claim is true.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   },
+   {
+    "max_tokens": 1024,
+    "messages": [
+     {
+      "content": "You are an autonomous security-research agent. Think step by step, then act using exactly one tool per turn. Emit a single JSON object of the form {\"thought\": \"...\", \"action\": {\"tool\": \"<tool_name>\", \"args\": {...}}}. Use the terminal tool 'final' when the task is done.\n\n<SKILL:validate>\n\n<TOOL_CATALOG>",
+      "name": null,
+      "role": "system",
+      "tool_call_id": null
+     },
+     {
+      "content": "VALIDATION TASK — re-test this claim INDEPENDENTLY.\n\nCLAIM:\n{\n  \"expected_signal\": \"the acting identity receives HTTP 200 with the other identity's object (cross-user access)\",\n  \"family\": \"idor\",\n  \"id_other\": 41,\n  \"id_self\": 40,\n  \"identity_other\": \"bob\",\n  \"identity_self\": \"alice\",\n  \"url_template\": \"https://shop.test/api/files/{id}\",\n  \"wstg\": [\n    \"WSTG-ATHZ-04\"\n  ]\n}\n\nREPRO STEPS:\n1. Authenticate as two users (alice, bob).\n2. As alice, GET https://shop.test/api/files/41 (bob's object).\n3. Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\n\nRe-execute the deterministic test yourself, capture your OWN evidence, and emit a verdict in {CONFIRMED, REJECTED, INCONCLUSIVE}. Do not assume the claim is true.",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     },
+     {
+      "content": "{\"action\": {\"args\": {\"id_other\": 41, \"id_self\": 40, \"identity_other\": \"bob\", \"identity_self\": \"alice\", \"url_template\": \"https://shop.test/api/files/{id}\"}, \"tool\": \"idor_probe\"}}",
+      "name": null,
+      "role": "assistant",
+      "tool_call_id": null
+     },
+     {
+      "content": "OBSERVATION:\ntool error: ConnectError: mock: files service unreachable",
+      "name": null,
+      "role": "user",
+      "tool_call_id": null
+     }
+    ],
+    "stop": [],
+    "temperature": 0.2,
+    "tools": null,
+    "top_p": 0.9
+   }
+  ],
+  "returned": [
+   {
+    "cwe": [
+     "CWE-639"
+    ],
+    "evidence": {
+     "captured": true,
+     "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "request_ref": "<raw_1.txt>",
+     "response_ref": "<raw_2.http>"
+    },
+    "hypothesis_id": "<hy_1>",
+    "id": "<fd_1>",
+    "repro_steps": [
+     "Authenticate as two users (alice, bob).",
+     "As alice, GET https://shop.test/api/notes/11 (bob's object).",
+     "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+    ],
+    "severity": "HIGH",
+    "status": "validated",
+    "title": "IDOR on /api/notes/{id}",
+    "validator": {
+     "evidence_ref": "<raw_7.http>",
+     "independent": true,
+     "model_id": "smoke-local",
+     "verdict": "CONFIRMED"
+    },
+    "wstg": [
+     "WSTG-ATHZ-04"
+    ]
+   },
+   {
+    "cwe": [
+     "CWE-639"
+    ],
+    "evidence": {
+     "captured": true,
+     "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "request_ref": "<raw_3.txt>",
+     "response_ref": "<raw_4.http>"
+    },
+    "hypothesis_id": "<hy_3>",
+    "id": "<fd_2>",
+    "repro_steps": [
+     "Authenticate as two users (alice, bob).",
+     "As alice, GET https://shop.test/api/orders/31 (bob's object).",
+     "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+    ],
+    "severity": "HIGH",
+    "status": "retracted",
+    "title": "IDOR on /api/orders/{id}",
+    "validator": {
+     "evidence_ref": "<raw_8.http>",
+     "independent": true,
+     "model_id": "smoke-local",
+     "verdict": "REJECTED"
+    },
+    "wstg": [
+     "WSTG-ATHZ-04"
+    ]
+   },
+   {
+    "cwe": [
+     "CWE-639"
+    ],
+    "evidence": {
+     "captured": true,
+     "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "request_ref": "<raw_5.txt>",
+     "response_ref": "<raw_6.http>"
+    },
+    "hypothesis_id": "<hy_4>",
+    "id": "<fd_3>",
+    "repro_steps": [
+     "Authenticate as two users (alice, bob).",
+     "As alice, GET https://shop.test/api/files/41 (bob's object).",
+     "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
+    ],
+    "severity": "HIGH",
+    "status": "retracted",
+    "title": "IDOR on /api/files/{id}",
+    "validator": {
+     "evidence_ref": "",
+     "independent": true,
+     "model_id": "smoke-local",
+     "verdict": "REJECTED"
+    },
+    "wstg": [
+     "WSTG-ATHZ-04"
+    ]
+   }
+  ]
+ }
+}
