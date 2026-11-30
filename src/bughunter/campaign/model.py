@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
+from bughunter.llm.routing import Phase as Phase  # moved to llm/routing (S2-1); re-exported
 from bughunter.orchestrator.pipeline import Family
 from bughunter.orchestrator.verticals import LEAD_KEY_VERSIONS, LeadKeyVersion
 
@@ -21,7 +22,6 @@ Status = Literal[
 ]
 Gate = Literal["after_recon", "before_hunt", "before_report"]
 Actor = Literal["engine", "human"]
-Phase = Literal["recon", "surface", "hunt", "validate", "report"]
 CampaignState = Literal["running", "paused", "blocked", "capped", "done", "error", "abandoned"]
 DropReason = Literal["OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]
 CheckpointState = Literal["pending", "decided"]
