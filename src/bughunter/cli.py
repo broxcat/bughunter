@@ -28,6 +28,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+import yaml
+
 from bughunter import config, doctor
 from bughunter.agents.base import HUNTER
 from bughunter.campaign import (
@@ -46,10 +48,13 @@ from bughunter.campaign import (
     CampaignMeta,
     CampaignResult,
     CampaignStore,
+    CardUse,
+    CardUseEvent,
     Checkpoint,
     Phase,
     decide,
     discard,
+    effective_routing,
     new_campaign,
     render_review,
     requeue,
@@ -57,7 +62,7 @@ from bughunter.campaign import (
     run_campaign,
     write_report,
 )
-from bughunter.campaign.model import STEP_BUDGET_REASONS
+from bughunter.campaign.model import STEP_BUDGET_REASONS, _canonical_routing
 from bughunter.campaign.transitions import _APPROVABLE  # single source of truth
 from bughunter.eval.harness import XbowAdapter, run_bench
 from bughunter.eval.logger import TrajectoryLogger
@@ -66,6 +71,7 @@ from bughunter.llm import (
     Budget,
     ModelCard,
     OpenAICompatibleProvider,
+    TokenizerUnavailable,
     ToolSpec,
     get_template,
     load_model_card,
@@ -82,6 +88,7 @@ from bughunter.llm.routing import (
     phase_resolver,
     resolve_routing,
 )
+from bughunter.llm.templates import UnknownTemplateError
 from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
 from bughunter.memory import Finding, Memory
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
@@ -253,23 +260,33 @@ def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime:
                           tool_specs=specs, memory=_memory(args.target))
 
 
+def _close_provider(provider: object) -> None:
+    """Close a provider that owns a client (the real one does; test fakes may not)."""
+    close = getattr(provider, "close", None)
+    if callable(close):
+        close()
+
+
 def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeDeps:
     """The card-bound half: provider, template, counter, budget, RunCtx (its token budget
     and counter are the card's) and a TrajectoryLogger with ITS OWN run_id, tagged with the
     card id. guard / memory / tools / tool_specs are ``shared``'s, by identity."""
     provider = OpenAICompatibleProvider(card)
-    template = get_template(card.chat_template)
-    counter = make_counter(card, provider)
-    budget = Budget(card, counter)
-    ctx = RunCtx(
-        target=target,
-        raw_dir=config.raw_dir(target),
-        tool_output_max_tokens=card.tool_output_max_tokens,
-        count_tokens=counter.count,
-    )
-    traj = config.trajectories_path(target)
-    traj.parent.mkdir(parents=True, exist_ok=True)
-    logger = TrajectoryLogger(traj, run_id=uuid.uuid4().hex, model_id=card.id)
+    with ExitStack() as cleanup:
+        cleanup.callback(_close_provider, provider)  # this card's counter/logger may fail
+        template = get_template(card.chat_template)
+        counter = make_counter(card, provider)
+        budget = Budget(card, counter)
+        ctx = RunCtx(
+            target=target,
+            raw_dir=config.raw_dir(target),
+            tool_output_max_tokens=card.tool_output_max_tokens,
+            count_tokens=counter.count,
+        )
+        traj = config.trajectories_path(target)
+        traj.parent.mkdir(parents=True, exist_ok=True)
+        logger = TrajectoryLogger(traj, run_id=uuid.uuid4().hex, model_id=card.id)
+        cleanup.pop_all()
     return RuntimeDeps(
         card=card, provider=provider, template=template, budget=budget, guard=shared.guard,
         ctx=ctx, memory=shared.memory, logger=logger, tools=shared.tools,
@@ -293,16 +310,23 @@ def _routed_deps(
 ) -> tuple[Callable[[Phase], RuntimeDeps], HttpClient, tuple[TrajectoryLogger, ...]]:
     """One shared runtime + one ``_card_deps`` per DISTINCT routed card (eager, in
     ``resolved.distinct()`` order). Two phases on the same card get the SAME deps; the
-    loggers (one per distinct card, each with its own run_id) come in that same order."""
+    loggers (one per distinct card, each with its own run_id) come in that same order.
+
+    All or nothing: if a later card's provider/counter/logger fails, the HTTP client and
+    the providers already built are closed before the error propagates."""
     shared = _shared_runtime(args, scope)
     loggers: list[TrajectoryLogger] = []
+    with ExitStack() as cleanup:
+        cleanup.callback(shared.http.close)
 
-    def make(card: ModelCard) -> RuntimeDeps:
-        deps = _card_deps(shared, card, args.target)
-        loggers.append(deps.logger)
-        return deps
+        def make(card: ModelCard) -> RuntimeDeps:
+            deps = _card_deps(shared, card, args.target)
+            cleanup.callback(_close_provider, deps.provider)
+            loggers.append(deps.logger)
+            return deps
 
-    deps_for = phase_resolver(resolved, make)
+        deps_for = phase_resolver(resolved, make)
+        cleanup.pop_all()  # success: the caller owns http (and the loggers) from here
     return deps_for, shared.http, tuple(loggers)
 
 
@@ -321,8 +345,15 @@ _ROUTING_FLAGS: tuple[tuple[str, str], ...] = (
 
 
 def _given_routing_flags(args: argparse.Namespace) -> list[str]:
-    """Spellings of the routing flags present on the command line (``--model`` excluded)."""
-    return [flag for attr, flag in _ROUTING_FLAGS if getattr(args, attr, None)]
+    """Spellings of the routing flags present on the command line (``--model`` excluded),
+    an EMPTY value included (it is refused, never read as "absent")."""
+    return [flag for attr, flag in _ROUTING_FLAGS if getattr(args, attr, None) is not None]
+
+
+def _empty_card_flags(args: argparse.Namespace) -> list[str]:
+    """Card/routing flags given with an EMPTY value (``--routing ""``): fail closed."""
+    attrs = (("model", "--model"), *_ROUTING_FLAGS)
+    return [flag for attr, flag in attrs if getattr(args, attr, None) == ""]
 
 
 def _refuse_routing(args: argparse.Namespace, command: str) -> int | None:
@@ -379,8 +410,13 @@ def _resolve_cards(
     """Resolve the cards of ``required`` (§S2.3: ``--model-<phase>`` > routing ``phases`` >
     routing ``default`` > ``--model``). Every failure prints and returns ``None`` (exit 2)
     BEFORE any guard, provider, HTTP client or state write exists."""
+    empty = _empty_card_flags(args)
+    if empty:
+        print(f"error: empty value for {', '.join(empty)} (a card or routing file path is "
+              "required; omit the flag instead)", file=sys.stderr)
+        return None
     unused = [flag for p, (attr, flag) in _PHASE_FLAG.items()
-              if p not in required and getattr(args, attr, None)]
+              if p not in required and getattr(args, attr, None) is not None]
     if unused:
         print(
             f"error: {', '.join(unused)} not used by `{command}` (it only runs the "
@@ -1005,29 +1041,125 @@ def _campaign_card(args: argparse.Namespace) -> ModelCard | None:
         return None
 
 
-def _campaign_routed_card(args: argparse.Namespace) -> ModelCard | None:
-    """The card of ``campaign run|resume``. Without routing flags: the historic ``--model``
-    path. With them, the three phases are resolved (§S2.3) and must lead to ONE card: the
-    campaign then runs exactly as with ``--model <that card>``. Per-phase cards in a
-    campaign (frozen routing, card-use history) arrive with S2-3 — until then a multi-card
-    routing is refused (exit 2), never silently narrowed to one card."""
+def _campaign_routing(args: argparse.Namespace) -> _Routed | None:
+    """The cards of ``campaign run|resume`` (the three phases: the engine is eager).
+    Without routing flags: the historic ``--model`` path (same messages), as a single-card
+    routing. With them: resolved per phase (§S2.3); any failure => ``None`` (exit 2) before
+    any guard, provider or state write."""
     if not _given_routing_flags(args):
-        return _campaign_card(args)
-    command = f"campaign {args.campaign_command}"
-    routed = _resolve_cards(args, ROUTABLE_PHASES, command)
-    if routed is None:
-        return None
+        card = _campaign_card(args)
+        if card is None:
+            return None
+        return _Routed(resolve_routing(required=ROUTABLE_PHASES, global_card=card))
+    return _resolve_cards(args, ROUTABLE_PHASES, f"campaign {args.campaign_command}")
+
+
+def _routing_label(resolved: ResolvedRouting) -> str:
+    """``surface:<id>(thinking=…),hunt:<id>(…),validate:<id>(…)`` (multi-card header)."""
+    return ",".join(f"{phase}:{card.id}({thinking_label(card)})"
+                    for phase, card in resolved.cards.items())
+
+
+def _ids_label(routing: dict[RoutablePhase, str]) -> str:
+    return ",".join(f"{phase}:{routing[phase]}" for phase in ROUTABLE_PHASES)
+
+
+def _routing_file_card_paths(routing: PhaseRouting | None) -> dict[RoutablePhase, Path]:
+    """Per phase, the card path the (already validated) routing file gives it — for the
+    card-use ``sources`` hint ONLY. Best effort: any problem => no path (never an error)."""
+    if routing is None:
+        return {}
+    try:
+        data = yaml.safe_load(routing.source.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a display hint must never fail the command
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    tiers, phases = data.get("tiers") or {}, data.get("phases") or {}
+    if not isinstance(tiers, dict) or not isinstance(phases, dict):
+        return {}
+    out: dict[RoutablePhase, Path] = {}
+    for phase in ROUTABLE_PHASES:
+        value = phases.get(phase, data.get("default"))
+        if isinstance(value, str) and not value.endswith((".yaml", ".yml")):
+            value = tiers.get(value)
+        if isinstance(value, str) and value:
+            path = Path(value)
+            out[phase] = path if path.is_absolute() else routing.source.parent / path
+    return out
+
+
+def _card_sources(args: argparse.Namespace, routed: _Routed) -> tuple[tuple[str, str], ...]:
+    """``(card_id, resolved card path)`` per distinct card, in ``distinct()`` order: where
+    each card came from (flag, --model or routing file). Display/hint only (§S2.5)."""
     resolved = routed.resolved
-    if not resolved.single:
-        per_phase = ",".join(f"{p}:{i}" for p, i in resolved.ids().items())
-        print(
-            f"error: {command} does not support per-phase model cards yet (routing="
-            f"{per_phase}); route every phase to one card, or run the phases standalone "
-            "(surface / hunt / validate)",
-            file=sys.stderr,
-        )
+    from_file = _routing_file_card_paths(routed.routing)
+    out: dict[str, str] = {}
+    for phase, card in resolved.cards.items():
+        if card.id in out:
+            continue
+        origin = resolved.origin[phase]
+        raw: str | Path | None
+        if origin == "flag":
+            raw = getattr(args, _PHASE_FLAG[phase][0], None)
+        elif origin == "model":
+            raw = getattr(args, "model", None)
+        else:
+            raw = from_file.get(phase)
+        if raw:
+            try:
+                out[card.id] = str(Path(raw).resolve())
+            except (OSError, ValueError):
+                continue
+    return tuple(out.items())
+
+
+def _given_card_flags(args: argparse.Namespace) -> str:
+    """The global card flags actually given, quoted, in a stable order (for hints)."""
+    parts: list[str] = []
+    for attr, flag in (("model", "--model"), *_ROUTING_FLAGS):
+        value = getattr(args, attr, None)
+        if value:
+            parts += [flag, shlex.quote(str(value))]
+    return " ".join(parts)
+
+
+_RESUME_FLAGS_SINGLE = "--model <card.yaml>"  # historic hint (single card: unchanged)
+
+
+def _resume_flags(args: argparse.Namespace, resolved: ResolvedRouting) -> str:
+    """Card flags of the ``campaign resume`` hints of a run/resume: unchanged for a single
+    card; for per-phase cards, the flags given (a plain --model would be refused)."""
+    return _RESUME_FLAGS_SINGLE if resolved.single else _given_card_flags(args)
+
+
+def _flags_from_sources(frozen: dict[RoutablePhase, str], uses: list[CardUse]) -> str | None:
+    """Card flags that rebuild ``frozen`` from the LAST card use's ``sources`` (hint only):
+    ``--model P`` for one card, ``--model-<phase> P`` per phase otherwise; ``None`` if a
+    path is unknown."""
+    if not uses:
         return None
-    return resolved.distinct()[0]
+    sources = dict(uses[-1].sources)
+    if any(card not in sources for card in frozen.values()):
+        return None
+    if len(set(frozen.values())) == 1:
+        return f"--model {shlex.quote(sources[frozen['hunt']])}"
+    return " ".join(f"{_PHASE_FLAG[phase][1]} {shlex.quote(sources[frozen[phase]])}"
+                    for phase in ROUTABLE_PHASES)
+
+
+def _stored_resume_flags(store: CampaignStore, meta: CampaignMeta) -> str:
+    """Card flags of a ``campaign resume`` hint printed by a command without card flags
+    (approve/requeue): unchanged for a single-card campaign; for per-phase cards, the paths
+    of the last card use (or a ``--routing`` placeholder)."""
+    frozen = effective_routing(meta)
+    if frozen is None or len(set(frozen.values())) == 1:
+        return _RESUME_FLAGS_SINGLE
+    try:
+        uses = store.card_uses(meta.id)
+    except (ValueError, TypeError, KeyError):
+        uses = []
+    return _flags_from_sources(frozen, uses) or "--routing <routing.yaml>"
 
 
 def _campaign_scope(target: str) -> Scope | None:
@@ -1115,24 +1247,54 @@ def _campaign_verticals(target: str, cfg: CampaignConfig) -> list[Vertical]:
     )
 
 
+class _RuntimeBuildError(RuntimeError):
+    """A card's provider / token counter / logger could not be built (nothing written)."""
+
+
+# The EXPECTED ways a card-bound runtime fails to build: the card's token counter is
+# unavailable, its chat template unknown, a value refused (card / logger / routing errors are
+# ValueErrors), the state dir unwritable. Anything else is a programming error: it propagates
+# with its traceback (``_routed_deps`` still closes what it built).
+_BUILD_ERRORS: tuple[type[Exception], ...] = (
+    TokenizerUnavailable, UnknownTemplateError, ValueError, OSError,
+)
+
+
+def _close_runtime(env: CampaignEnv, http: HttpClient) -> None:
+    """Close the HTTP client and every distinct provider of ``env`` (failure path only:
+    nothing reached ``_drive_campaign``, which owns them otherwise)."""
+    http.close()
+    providers = {id(d.provider): d.provider for d in map(env.deps_for, ROUTABLE_PHASES)}
+    for provider in providers.values():
+        _close_provider(provider)
+
+
 def _campaign_env(
-    target: str, scope: Scope, card: ModelCard, cfg: CampaignConfig, store: CampaignStore
-) -> tuple[CampaignEnv, HttpClient, TrajectoryLogger]:
-    """Assemble the CampaignEnv: RuntimeDeps exactly like `hunt` (csrf tools only with the
-    frozen enable_mutation), ONE guard for admission, recon and every LLM phase."""
-    deps, http = _build_deps(
-        argparse.Namespace(target=target, enable_mutation=cfg.enable_mutation), scope, card
-    )
-    guard, memory, recon_ctx = deps.guard, deps.memory, _recon_ctx(target)
+    target: str, scope: Scope, resolved: ResolvedRouting, cfg: CampaignConfig,
+    store: CampaignStore,
+) -> tuple[CampaignEnv, HttpClient, tuple[TrajectoryLogger, ...]]:
+    """Assemble the CampaignEnv: one shared runtime (csrf tools only with the frozen
+    enable_mutation; ONE guard for admission, recon and every LLM phase; one Memory) and
+    one card-bound RuntimeDeps per DISTINCT routed card (§S2.4). A single card builds
+    exactly today's objects. Builds everything BEFORE the caller writes anything."""
+    try:
+        deps_for, http, loggers = _routed_deps(
+            argparse.Namespace(target=target, enable_mutation=cfg.enable_mutation), scope,
+            resolved,
+        )
+    except _BUILD_ERRORS as exc:  # reported as a usage error, nothing written
+        raise _RuntimeBuildError(f"{type(exc).__name__}: {exc}") from exc
+    shared = deps_for("hunt")
+    guard, memory, recon_ctx = shared.guard, shared.memory, _recon_ctx(target)
 
     def recon(sub: Scope) -> ReconReport:
         # The SAME guard instance as env.guard (never rebuilt): one scope authority.
         return run_recon_pipeline(scope=sub, guard=guard, ctx=recon_ctx, memory=memory)
 
-    def deps_for(_phase: Phase) -> RuntimeDeps:
-        return deps  # S1: the single --model card for every phase (S2: routing)
-
-    verticals = _campaign_verticals(target, cfg)
+    with ExitStack() as cleanup:
+        cleanup.callback(http.close)  # e.g. an accounts.json error below
+        verticals = _campaign_verticals(target, cfg)
+        cleanup.pop_all()
     if not verticals:
         print(
             "note: no vertical configured in accounts.json (or none selected by --families): "
@@ -1143,10 +1305,23 @@ def _campaign_env(
         scope=scope, guard=guard, memory=memory, store=store, verticals=verticals,
         deps_for=deps_for, recon=recon, report_dir=store.meta_path.parent / "reports",
     )
-    return env, http, deps.logger
+    return env, http, loggers
 
 
-def _print_campaign_result(target: str, store: CampaignStore, result: CampaignResult) -> None:
+def _card_use(
+    meta: CampaignMeta, event: CardUseEvent, resolved: ResolvedRouting,
+    loggers: tuple[TrajectoryLogger, ...], sources: tuple[tuple[str, str], ...],
+) -> CardUse:
+    """The card-use line of THIS execution: routing, the run id of each card's logger."""
+    return CardUse(
+        campaign_id=meta.id, ts="", event=event, iteration=meta.iterations,
+        routing=tuple(resolved.ids().items()),
+        run_ids=tuple((lg.model_id, lg.run_id) for lg in loggers), sources=sources,
+    )
+
+
+def _print_campaign_result(target: str, store: CampaignStore, result: CampaignResult,
+                           card_flags: str = _RESUME_FLAGS_SINGLE) -> None:
     meta = store.load_meta()
     cid = meta.id if meta is not None else "?"
     cap = meta.config.max_iterations if meta is not None else "?"
@@ -1166,12 +1341,12 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
         print(f"  next: bughunter campaign review {t}")
         print(f"        bughunter campaign approve {t} {result.pending_checkpoint} "
               "--all | --only #1[,#2…] | --reject #n[,…]")
-        print(f"        bughunter --model <card.yaml> campaign resume {t}")
+        print(f"        bughunter {card_flags} campaign resume {t}")
     elif code == EXIT_NEEDS_HUMAN:
         print(f"  needs_human items wait for you: bughunter campaign status {t}, then "
               f"`campaign requeue {t} <wi_id>` or `campaign discard {t} <wi_id>`")
     elif code == EXIT_CAP:
-        print(f"  max_iterations reached: bughunter --model <card.yaml> campaign resume {t} "
+        print(f"  max_iterations reached: bughunter {card_flags} campaign resume {t} "
               "--extend N")
     elif code == EXIT_ERROR:
         print(f"  runtime error (state is consistent): fix it (LLM endpoint?) then "
@@ -1182,18 +1357,24 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
 
 def _drive_campaign(
     target: str, env: CampaignEnv, meta: CampaignMeta, http: HttpClient,
-    logger: TrajectoryLogger,
+    loggers: tuple[TrajectoryLogger, ...], card_flags: str = _RESUME_FLAGS_SINGLE,
 ) -> int:
-    """run_campaign under the caller's lock. Runtime errors are the engine's EXIT_ERROR; an
-    escaping exception (e.g. an admission ValueError) is a programming error: it propagates."""
+    """run_campaign under the caller's lock, with the HTTP client and EVERY per-card logger
+    open (all closed on the way out, exception included). Runtime errors are the engine's
+    EXIT_ERROR; an escaping exception (e.g. an admission ValueError) is a programming
+    error: it propagates."""
     try:
-        with http, logger, _engine_notes():
+        with ExitStack() as stack:
+            stack.enter_context(http)
+            for logger in loggers:
+                stack.enter_context(logger)
+            stack.enter_context(_engine_notes())
             result = run_campaign(env, meta)
     except KeyboardInterrupt:
         print("interrupted: campaign state is on disk; `campaign resume` continues",
               file=sys.stderr)
         return EXIT_INTERRUPTED
-    _print_campaign_result(target, env.store, result)
+    _print_campaign_result(target, env.store, result, card_flags)
     return result.exit_code
 
 
@@ -1203,9 +1384,10 @@ def cmd_campaign_run(args: argparse.Namespace) -> int:
     cfg = _campaign_config(args)
     if cfg is None:
         return EXIT_USAGE
-    card = _campaign_routed_card(args)
-    if card is None:
+    routed = _campaign_routing(args)
+    if routed is None:
         return EXIT_USAGE
+    resolved = routed.resolved
     scope = _campaign_scope(args.target)
     if scope is None:
         return EXIT_USAGE
@@ -1223,15 +1405,34 @@ def cmd_campaign_run(args: argparse.Namespace) -> int:
                 "`campaign run --new` abandons it and starts over",
                 EXIT_USAGE,
             )
-        env, http, logger = _campaign_env(args.target, scope, card, cfg, store)
-        if previous is not None and unfinished:
-            store.save_meta(replace(previous, state="abandoned"))
-            print(f"campaign {previous.id} abandoned (its items are kept for audit)",
-                  file=sys.stderr)
-        meta = new_campaign(store, args.target, cfg, card_id=card.id)
-        print(f"campaign {meta.id} target={args.target} model={card.id} {thinking_label(card)} "
-              f"gates={','.join(sorted(cfg.gates)) or 'none'}")
-        return _drive_campaign(args.target, env, meta, http, logger)
+        # Every card is built BEFORE the first write: a failure leaves state/ untouched.
+        try:
+            env, http, loggers = _campaign_env(args.target, scope, resolved, cfg, store)
+        except _RuntimeBuildError as exc:
+            return _fail(f"cannot build the model runtime: {exc}", EXIT_USAGE)
+        with ExitStack() as cleanup:  # an error before _drive_campaign closes the runtime
+            cleanup.callback(_close_runtime, env, http)
+            if previous is not None and unfinished:
+                store.save_meta(replace(previous, state="abandoned"))
+                print(f"campaign {previous.id} abandoned (its items are kept for audit)",
+                      file=sys.stderr)
+            if resolved.single:
+                card = resolved.distinct()[0]
+                meta = new_campaign(store, args.target, cfg, card_id=card.id)  # unchanged
+                cards = f"model={card.id} {thinking_label(card)}"
+            else:
+                # card_id = the hunt card (legacy display field); meta.routing is authoritative
+                meta = new_campaign(store, args.target, cfg,
+                                    card_id=resolved.card_for("hunt").id,
+                                    routing=resolved.ids())
+                cards = f"routing={_routing_label(resolved)}"
+            store.append_card_use(_card_use(meta, "run", resolved, loggers,
+                                            _card_sources(args, routed)))
+            print(f"campaign {meta.id} target={args.target} {cards} "
+                  f"gates={','.join(sorted(cfg.gates)) or 'none'}")
+            cleanup.pop_all()
+        return _drive_campaign(args.target, env, meta, http, loggers,
+                               _resume_flags(args, resolved))
 
     return _with_campaign_lock(store, body)
 
@@ -1245,9 +1446,10 @@ def cmd_campaign_resume(args: argparse.Namespace) -> int:
         given = _config_overrides(args)
     except ValueError as exc:
         return _fail(f"resume: {exc}", EXIT_USAGE)
-    card = _campaign_routed_card(args)
-    if card is None:
+    routed = _campaign_routing(args)
+    if routed is None:
         return EXIT_USAGE
+    resolved = routed.resolved
     scope = _campaign_scope(args.target)
     if scope is None:
         return EXIT_USAGE
@@ -1266,21 +1468,85 @@ def cmd_campaign_resume(args: argparse.Namespace) -> int:
                 + "; ".join(drift) + ". Start a new campaign with `campaign run --new`.",
                 EXIT_USAGE,
             )
-        if meta.card_id and card.id != meta.card_id:
-            print(f"note: campaign {meta.id} was started with model {meta.card_id}; "
-                  f"resuming with {card.id}", file=sys.stderr)
-        env, http, logger = _campaign_env(args.target, scope, card, meta.config, store)
-        if args.extend:
-            cfg = replace(meta.config, max_iterations=meta.config.max_iterations + args.extend)
-            meta = replace(meta, config=cfg)
-            store.save_meta(meta)
-            print(f"max_iterations extended to {cfg.max_iterations}", file=sys.stderr)
-        return _drive_campaign(args.target, env, meta, http, logger)
+        # Frozen routing (§S2.5, replaces hyp. 52): a CHECK, never a source of cards.
+        routed_ids = resolved.ids()
+        frozen = effective_routing(meta)
+        event: CardUseEvent = "resume"
+        if frozen is None:
+            print(f"note: campaign {meta.id} has no recorded model card; resuming with "
+                  f"routing={_ids_label(routed_ids)}", file=sys.stderr)
+            if args.reroute:
+                event = "reroute"
+        elif routed_ids != frozen:
+            if not args.reroute:
+                return _routing_mismatch(args, store, meta, frozen, routed_ids)
+            event = "reroute"
+        elif args.reroute:
+            print(f"note: routing unchanged ({_ids_label(routed_ids)}); --reroute ignored",
+                  file=sys.stderr)
+        try:
+            env, http, loggers = _campaign_env(args.target, scope, resolved, meta.config, store)
+        except _RuntimeBuildError as exc:
+            return _fail(f"cannot build the model runtime: {exc}", EXIT_USAGE)
+        with ExitStack() as cleanup:  # an error before _drive_campaign closes the runtime
+            cleanup.callback(_close_runtime, env, http)
+            updated = meta
+            if event == "reroute":
+                # The ONE admitted routing change (human decision): card_id, config and
+                # lead_key_version untouched.
+                updated = replace(updated,
+                                  routing=_canonical_routing(meta.card_id, routed_ids))
+            if args.extend:
+                updated = replace(updated, config=replace(
+                    meta.config, max_iterations=meta.config.max_iterations + args.extend))
+            # Fail-safe order: the card use (a reroute is always COUNTED) before the ONE
+            # campaign.json rewrite carrying the reroute and/or the extension.
+            store.append_card_use(_card_use(meta, event, resolved, loggers,
+                                            _card_sources(args, routed)))
+            if updated != meta:
+                store.save_meta(updated)
+            if event == "reroute":
+                print(f"campaign {meta.id} rerouted: routing={_ids_label(routed_ids)} "
+                      f"(was {_ids_label(frozen) if frozen else 'none'})", file=sys.stderr)
+            if args.extend:
+                print(f"max_iterations extended to {updated.config.max_iterations}",
+                      file=sys.stderr)
+            meta = updated
+            cleanup.pop_all()
+        return _drive_campaign(args.target, env, meta, http, loggers,
+                               _resume_flags(args, resolved))
 
     return _with_campaign_lock(store, body)
 
 
-def _status_payload(store: CampaignStore, meta: CampaignMeta) -> dict[str, Any]:
+def _routing_mismatch(
+    args: argparse.Namespace, store: CampaignStore, meta: CampaignMeta,
+    frozen: dict[RoutablePhase, str], given: dict[RoutablePhase, str],
+) -> int:
+    """``resume`` with another routing than the frozen one, without ``--reroute``: exit 2,
+    nothing written, no provider built; frozen vs given per phase + a command hint."""
+    lines = [f"error: campaign {meta.id} runs a FROZEN model routing; the cards given differ "
+             "(resume never changes it silently):"]
+    for phase in ROUTABLE_PHASES:
+        mark = "" if frozen[phase] == given[phase] else "   <- differs"
+        lines.append(f"       {phase}: frozen {frozen[phase]}, given {given[phase]}{mark}")
+    try:
+        uses = store.card_uses(meta.id)
+    except (ValueError, TypeError, KeyError):
+        uses = []
+    flags = _flags_from_sources(frozen, uses)
+    t = shlex.quote(args.target)
+    if flags is not None:
+        lines.append(f"       resume with the frozen cards: bughunter {flags} campaign resume {t}")
+    else:
+        lines.append("       resume with the cards whose ids are frozen above")
+    lines.append("       or accept the new routing (human decision, recorded): add --reroute")
+    print("\n".join(lines), file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _status_payload(store: CampaignStore, meta: CampaignMeta,
+                    uses: list[CardUse]) -> dict[str, Any]:
     items = store.items(meta.id)
     counts: dict[str, int] = {}
     for item in items:
@@ -1304,6 +1570,9 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta) -> dict[str, Any]:
             "id": pending.id, "gate": pending.gate, "items": len(pending.item_ids),
         },
         "reports": list(meta.reports), "lead_key_version": meta.lead_key_version,
+        # S2-3 (§S2.5): the EFFECTIVE routing (null: no card recorded) + card-use history
+        "routing": effective_routing(meta), "card_uses": len(uses),
+        "reroutes": sum(1 for u in uses if u.event == "reroute"),
     }
 
 
@@ -1315,14 +1584,25 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
     meta = _load_campaign(store)
     if meta is None:
         return EXIT_USAGE
-    payload = _status_payload(store, meta)
+    try:
+        uses = store.card_uses(meta.id)
+    except (ValueError, TypeError, KeyError) as exc:
+        return _fail(f"unreadable {store.cards_path}: {exc}", EXIT_USAGE)
+    payload = _status_payload(store, meta, uses)
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2))
         return EXIT_DONE
     cfg = meta.config
+    routing = payload["routing"]
+    if routing is not None and len(set(routing.values())) > 1:
+        cards = f"routing={_ids_label(routing)}"
+    else:  # single card: the historic line (the effective id)
+        cards = f"model={(next(iter(routing.values())) if routing else '') or '-'}"
     print(f"campaign {meta.id} target={redact_observation_text(meta.target)} "
           f"state={meta.state} last_exit={meta.last_exit} "
-          f"iterations={meta.iterations}/{cfg.max_iterations} model={meta.card_id or '-'}")
+          f"iterations={meta.iterations}/{cfg.max_iterations} {cards}")
+    if payload["reroutes"]:
+        print(f"  reroutes: {payload['reroutes']}")
     print(f"  gates={','.join(sorted(cfg.gates)) or 'none'} "
           f"families={','.join(cfg.families) or 'all configured'} "
           f"max_attempts={cfg.max_attempts} mutation={'on' if cfg.enable_mutation else 'off'} "
@@ -1447,7 +1727,7 @@ def _campaign_decide(
             decided = decide(store, meta, ck.id, reject=chosen, note=args.note)
         print(f"checkpoint {decided.id} ({decided.gate}) decided: "
               f"approved={len(decided.approved_ids)} rejected={len(decided.rejected_ids)}")
-        print(f"next: bughunter --model <card.yaml> campaign resume "
+        print(f"next: bughunter {_stored_resume_flags(store, meta)} campaign resume "
               f"{shlex.quote(args.target)}")
         return EXIT_DONE
 
@@ -1493,7 +1773,8 @@ def cmd_campaign_requeue(args: argparse.Namespace) -> int:
         except ValueError as exc:
             return _fail(f"requeue refused: {exc}", EXIT_USAGE)
         print(f"{item.id} requeued -> {item.status} (attempts reset)")
-        print(f"next: bughunter --model <card.yaml> campaign resume {shlex.quote(args.target)}")
+        print(f"next: bughunter {_stored_resume_flags(store, meta)} campaign resume "
+              f"{shlex.quote(args.target)}")
         return EXIT_DONE
 
     return _with_campaign_lock(store, body)
@@ -1629,12 +1910,16 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
 
     p_resume = csub.add_parser(
         "resume", help="resume with the frozen config (needs --model); only --extend N",
-        description="Resume the campaign with its FROZEN config. Any config flag that differs "
-        "from it is refused (exit 2); --extend N adds N to max_iterations.",
+        description="Resume the campaign with its FROZEN config and model routing. Any config "
+        "flag that differs from it is refused (exit 2); --extend N adds N to max_iterations; "
+        "other model cards than the frozen ones need --reroute (exit 2 otherwise).",
     )
     add_target(p_resume)
     p_resume.add_argument("--extend", type=int, default=None,
                           help="add N iterations to max_iterations (human decision)")
+    p_resume.add_argument("--reroute", action="store_true",
+                          help="accept model cards that differ from the campaign's frozen "
+                               "routing (human decision, recorded in campaign_cards.jsonl)")
     add_config_flags(p_resume, hidden=True)
     p_resume.set_defaults(func=cmd_campaign_resume)
 

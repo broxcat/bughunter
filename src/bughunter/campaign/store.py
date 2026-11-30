@@ -5,6 +5,8 @@
 * ``checkpoints.jsonl`` — append-only, fold last-wins (``pending`` then ``decided``).
 * ``campaign.json`` — :class:`CampaignMeta`, rewritten ATOMICALLY (tmp + fsync +
   ``os.replace`` + fsync of the directory, ``memory.durable.atomic_write_text``).
+* ``campaign_cards.jsonl`` — append-only (S2-3, §S2.5): ONE :class:`CardUse` per run/resume
+  (the cards actually used, their trajectory run ids); O(1) per execution, never rewritten.
 * ``.campaign.lock`` — ``flock(LOCK_EX|LOCK_NB)`` held for a whole run/resume/decision.
 
 The torn-tail rules and the durable append are the shared ones of ``memory/durable.py``
@@ -31,7 +33,14 @@ from typing import IO, Any
 
 from bughunter.memory.durable import append_jsonl, atomic_write_text, read_jsonl
 
-from .model import CampaignMeta, Checkpoint, DroppedCandidate, WorkItem, validate_config
+from .model import (
+    CampaignMeta,
+    CardUse,
+    Checkpoint,
+    DroppedCandidate,
+    WorkItem,
+    validate_config,
+)
 from .transitions import check_successor
 
 try:  # flock is POSIX-only; campaigns are refused on platforms without it (hyp. 22).
@@ -72,6 +81,7 @@ class CampaignStore:
         self.campaign_path: Path = self._dir / "campaign.jsonl"
         self.checkpoints_path: Path = self._dir / "checkpoints.jsonl"
         self.meta_path: Path = self._dir / "campaign.json"
+        self.cards_path: Path = self._dir / "campaign_cards.jsonl"
         self.lock_path: Path = self._dir / ".campaign.lock"
         self._lock_fh: IO[str] | None = None
 
@@ -251,3 +261,18 @@ class CampaignStore:
     def pending_checkpoint(self, campaign_id: str) -> Checkpoint | None:
         pending = [c for c in self.checkpoints(campaign_id) if c.state == "pending"]
         return pending[0] if pending else None
+
+    # -- card-use history (S2-3, §S2.5) --------------------------------------------
+
+    def append_card_use(self, use: CardUse) -> CardUse:
+        """Append ONE card-use line (stamps ``ts``); the lock is required like any write."""
+        self._require_lock()
+        stamped = replace(use, ts=self._stamp(use.ts))
+        self._append(self.cards_path, stamped.to_record())
+        return stamped
+
+    def card_uses(self, campaign_id: str) -> list[CardUse]:
+        """This campaign's card uses, in file order (no lock; a torn last line is skipped,
+        any other bad line raises)."""
+        uses = [CardUse.from_record(r) for r in read_jsonl(self.cards_path)]
+        return [u for u in uses if u.campaign_id == campaign_id]

@@ -3,7 +3,8 @@
 ``run_campaign`` drives the work queue under the campaign lock held by its caller:
 
 0. preconditions — lock held, ``meta`` matches the store (id, target directory), the SAME
-   guard in every LLM phase; a ``pending`` checkpoint returns at once (no work);
+   guard AND the same Memory in every LLM phase, each phase on the card id frozen by
+   ``meta.routing`` (when set); a ``pending`` checkpoint returns at once (no work);
 1. reconciliation with the ledgers (crash-safe, idempotent): a ``to_hunt`` item whose
    newer captured draft exists (for ITS endpoint AND family) => ``HUNT_POSITIVE``; a
    ``to_validate`` item whose finding is already confirmable/retracted =>
@@ -36,6 +37,7 @@ from typing import get_args
 from urllib.parse import urlsplit
 
 from bughunter.config import safe_target_name
+from bughunter.llm.routing import ROUTABLE_PHASES, RoutablePhase
 from bughunter.memory import Finding, Hypothesis, Memory
 from bughunter.memory.durable import torn_tail
 from bughunter.orchestrator.pipeline import FactsDigest, RuntimeDeps, run_surface
@@ -56,6 +58,7 @@ from .model import (
     Phase,
     Status,
     WorkItem,
+    _canonical_routing,
     validate_config,
 )
 from .report import _requested_ids, write_report
@@ -72,7 +75,7 @@ EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
 EXIT_INTERRUPTED = 130
 
 _LOG = logging.getLogger(__name__)
-_LLM_PHASES: tuple[Phase, ...] = ("surface", "hunt", "validate")
+_LLM_PHASES: tuple[RoutablePhase, ...] = ROUTABLE_PHASES  # single source (S2-3, §S2.4)
 _STATUSES: tuple[Status, ...] = get_args(Status)
 
 
@@ -91,7 +94,7 @@ class CampaignEnv:
     memory: Memory
     store: CampaignStore
     verticals: list[Vertical]
-    deps_for: Callable[[Phase], RuntimeDeps]   # S1: lambda _p: deps (the --model card)
+    deps_for: Callable[[Phase], RuntimeDeps]   # S2: one deps per DISTINCT routed card
     recon: Callable[[Scope], ReconReport]      # S1: run_recon_pipeline(scope=s, guard=env.guard…)
     report_dir: Path                           # state/<t>/reports
 
@@ -107,10 +110,16 @@ class CampaignResult:
 
 
 def new_campaign(
-    store: CampaignStore, target: str, config: CampaignConfig, *, card_id: str
+    store: CampaignStore, target: str, config: CampaignConfig, *, card_id: str,
+    routing: Mapping[RoutablePhase, str] | None = None,
 ) -> CampaignMeta:
     """Create and persist a new campaign (lock required). An unfinished campaign on the
-    same target is never overwritten (``run --new`` abandons it explicitly first)."""
+    same target is never overwritten (``run --new`` abandons it explicitly first).
+
+    ``routing`` (S2-3): the TOTAL phase -> card id map of a multi-card run, frozen in
+    ``meta.routing``; ``None`` or ``card_id`` on every phase stores ``()`` (single card:
+    ``campaign.json`` unchanged)."""
+    frozen = _canonical_routing(card_id, routing)  # before any read/write: fail early
     if safe_target_name(target) != store.meta_path.parent.name:
         raise ValueError(f"target {target!r} does not own {store.meta_path.parent}")
     existing = store.load_meta()
@@ -120,7 +129,7 @@ def new_campaign(
     meta = CampaignMeta(id=store.new_id("cp"), target=target,
                         created_ts=_iso_utc(time.time()), config=config,
                         state="running", card_id=card_id,
-                        lead_key_version=CURRENT_LEAD_KEY_VERSION)
+                        lead_key_version=CURRENT_LEAD_KEY_VERSION, routing=frozen)
     store.save_meta(meta)
     return meta
 
@@ -222,10 +231,16 @@ class _Engine:
         if self.meta.state == "abandoned":
             raise RuntimeError(f"campaign {self.meta.id} was abandoned")
         validate_config(self.cfg)
+        frozen = dict(self.meta.routing)  # () => no per-phase constraint (single card)
         for phase in _LLM_PHASES:
             deps = self.env.deps_for(phase)
             if deps.guard is not self.env.guard:
                 raise RuntimeError(f"deps_for({phase!r}) uses another ScopeGuard instance")
+            if deps.memory is not self.env.memory:  # I31: one ledger façade per campaign
+                raise RuntimeError(f"deps_for({phase!r}) uses another Memory instance")
+            if frozen and deps.card.id != frozen[phase]:  # I33: the frozen routing holds
+                raise RuntimeError(f"deps_for({phase!r}) runs card {deps.card.id!r} but the "
+                                   f"campaign routing freezes {frozen[phase]!r}")
             self.deps[phase] = deps
         for path in (self.store.campaign_path, self.store.checkpoints_path,
                      self.memory.endpoints_path, self.memory.hypotheses_path,

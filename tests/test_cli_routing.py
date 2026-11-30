@@ -412,13 +412,13 @@ def _flag_cases(world: World) -> dict[str, tuple[list[str], str]]:
         "campaign --model vs routing id collision": (
             ["--model", hn, "--routing", twin_surface, "campaign", "run", "cp.example"],
             "share the id"),
-        # campaigns take ONE card until S2-3 (never silently narrowed)
-        "campaign multi-card routing": (["--routing", r3, "campaign", "run", "cp.example"],
-                                        "does not support per-phase model cards yet"),
+        # S2-3 (named exception): a multi-card campaign run is now legal (covered by
+        # tests/test_campaign_routing.py); resuming a single-card campaign with another
+        # routing is refused by the FROZEN routing check (exit 2, nothing built/written).
         "campaign resume multi-card": (
             ["--model", hn, "--model-validate", str(world.paths["vd-card"]),
              "campaign", "resume", "cp.example"],
-            "does not support per-phase model cards yet"),
+            "runs a FROZEN model routing"),
     }
 
 
@@ -426,7 +426,7 @@ _FLAG_CASE_IDS = [
     "pathological --model-hunt", "pathological --model", "missing --model-hunt",
     "missing --routing", "hunt --model-validate", "surface --model-hunt",
     "validate --model-surface,--model-hunt", "campaign --model vs routing id collision",
-    "campaign multi-card routing", "campaign resume multi-card",
+    "campaign resume multi-card",
 ]
 
 
@@ -435,12 +435,18 @@ def test_bad_flags_exit_2_before_anything_is_built(world: World, case: str) -> N
     _broken_cards(world)
     _setup_target("cp.example", ["cp.example"])
     argv, fragment = _flag_cases(world)[case]
+    run_ = None
     if argv[-3:-1] == ["campaign", "resume"]:
         # an existing campaign to resume (started with one card, like before S2)
         started = world.run(["--model", str(world.paths["hn-card"]), "campaign", "run",
                              "cp.example", "--skip-recon"])
         assert started.code not in (1, 2), started.err
-    _assert_refused(world.run(argv), fragment)
+        # S2-3: the frozen-routing check runs under the campaign lock, whose diagnostic
+        # file (pid + ts) is rewritten; every OTHER byte under state/ is unchanged.
+        run_ = world.run(argv)
+        run_.before = {k: v for k, v in run_.before.items() if not k.endswith(".campaign.lock")}
+        run_.after = {k: v for k, v in run_.after.items() if not k.endswith(".campaign.lock")}
+    _assert_refused(run_ or world.run(argv), fragment)
     assert sorted(_FLAG_CASE_IDS) == sorted(_flag_cases(world))
 
 

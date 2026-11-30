@@ -107,6 +107,14 @@ uv run bughunter campaign status  "$T"            # state=done, report under sta
 Check: no hunt request before the `before_hunt` approval (trajectories), the report lists
 only the findings approved at `before_report`, and it is marked NOT SUBMITTED.
 
+Per-phase cards (optional): the same chain with `--routing models/routing/example.yaml`
+(surface on the MoE, hunt/validate on the 27B) instead of `--model` on `campaign run` AND
+every `campaign resume` (another routing is refused, exit 2, unless `--reroute`). Check:
+`campaign status "$T"` shows `routing=surface:…,hunt:…,validate:…`; each line of
+`state/<t>/campaign_cards.jsonl` maps every card to its trajectory `run_id`; in
+`trajectories.jsonl` the `surface` agent steps carry the MoE `model_id`, the `hunter`/
+`validator` ones the 27B's.
+
 ### Optional — drive the same engine from Claude/ChatGPT (MCP)
 
 ```bash

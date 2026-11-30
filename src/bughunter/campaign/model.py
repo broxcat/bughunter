@@ -9,9 +9,11 @@ never be built — neither in code nor by ``from_record`` on a hand-edited ledge
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
+from bughunter.llm.routing import ROUTABLE_PHASES, RoutablePhase
 from bughunter.llm.routing import Phase as Phase  # moved to llm/routing (S2-1); re-exported
 from bughunter.orchestrator.pipeline import Family
 from bughunter.orchestrator.verticals import LEAD_KEY_VERSIONS, LeadKeyVersion
@@ -455,6 +457,10 @@ class CampaignMeta:
     # v1.13 (S1.5-2, §S1.5.2): Lead.key format frozen for the WHOLE campaign — absent from an
     # older campaign.json => 1; new_campaign sets CURRENT_LEAD_KEY_VERSION; never changed after.
     lead_key_version: LeadKeyVersion = 1
+    # v1.15 (S2-3, §S2.5): phase -> card id frozen for the campaign. () <=> card_id on the three
+    # phases (ONE representation; campaign.json then has no "routing" key, byte-identical to a
+    # pre-S2 file); otherwise TOTAL on ROUTABLE_PHASES, in that order, and not all == card_id.
+    routing: tuple[tuple[RoutablePhase, str], ...] = ()
 
     def __post_init__(self) -> None:
         # Validated on EVERY construction (not only from_record): a bool, another int or a
@@ -463,15 +469,25 @@ class CampaignMeta:
         if (isinstance(version, bool) or not isinstance(version, int)
                 or version not in LEAD_KEY_VERSIONS):
             raise ValueError(f"unknown lead_key_version: {version!r}")
+        if not isinstance(self.routing, tuple):
+            raise TypeError(f"routing must be a tuple, not {type(self.routing).__name__}")
+        if self.routing:
+            _check_routing(self.routing, "routing")
+            if all(card == self.card_id for _, card in self.routing):
+                raise ValueError("routing equal to card_id on every phase must be () "
+                                 "(one representation)")
 
     def to_record(self) -> dict[str, Any]:
-        return {
+        record: dict[str, Any] = {
             "id": self.id, "target": self.target, "created_ts": self.created_ts,
             "config": self.config.to_record(), "state": self.state,
             "iterations": self.iterations, "card_id": self.card_id,
             "reports": list(self.reports), "last_exit": self.last_exit,
             "lead_key_version": self.lead_key_version,
         }
+        if self.routing:  # written only when non-empty: a single-card campaign.json unchanged
+            record["routing"] = dict(self.routing)
+        return record
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> CampaignMeta:
@@ -486,6 +502,9 @@ class CampaignMeta:
         if last_exit is not None and bad_exit:
             raise TypeError("last_exit must be int or null")
         key_version = record.get("lead_key_version", 1)  # checked by __post_init__
+        routing: tuple[tuple[RoutablePhase, str], ...] = ()
+        if "routing" in record:  # absent => () ; present => a TOTAL mapping (never {} / null)
+            routing = _routing_from_record(record["routing"], "routing")
         return cls(
             id=str(record["id"]), target=str(record["target"]),
             created_ts=str(record["created_ts"]),
@@ -493,5 +512,155 @@ class CampaignMeta:
             state=cast(CampaignState, state), iterations=iterations,
             card_id=str(record.get("card_id", "")),
             reports=_str_tuple(record.get("reports", []), "reports"),
-            last_exit=last_exit, lead_key_version=key_version,
+            last_exit=last_exit, lead_key_version=key_version, routing=routing,
+        )
+
+
+# --- S2-3 (§S2.5): frozen routing + card-use history --------------------------------------
+
+def _check_routing(routing: object, what: str) -> None:
+    """A TOTAL routing: ``((phase, card_id), …)`` over ROUTABLE_PHASES, in that order, with
+    non-empty str ids."""
+    if not isinstance(routing, tuple) or not all(
+        isinstance(e, tuple) and len(e) == 2 and isinstance(e[0], str) and isinstance(e[1], str)
+        for e in routing
+    ):
+        raise TypeError(f"{what} must be a tuple of (phase, card_id) str pairs")
+    phases = tuple(phase for phase, _ in routing)
+    if phases != ROUTABLE_PHASES:
+        raise ValueError(f"{what} must map exactly {', '.join(ROUTABLE_PHASES)} in that order, "
+                         f"got {list(phases)}")
+    if any(not card for _, card in routing):
+        raise ValueError(f"{what}: empty card id")
+
+
+def _routing_from_record(raw: object, what: str) -> tuple[tuple[RoutablePhase, str], ...]:
+    """JSON ``{phase: card_id}`` (TOTAL) -> the canonical ordered tuple."""
+    if not isinstance(raw, dict):
+        raise TypeError(f"{what} must be a JSON object {{phase: card_id}}")
+    if set(raw) != set(ROUTABLE_PHASES):
+        raise ValueError(f"{what} must map exactly {', '.join(ROUTABLE_PHASES)}, "
+                         f"got {sorted(map(str, raw))}")
+    out = tuple((phase, raw[phase]) for phase in ROUTABLE_PHASES)
+    _check_routing(out, what)
+    return out
+
+
+def _canonical_routing(
+    card_id: str, routing: Mapping[RoutablePhase, str] | None
+) -> tuple[tuple[RoutablePhase, str], ...]:
+    """The ONE stored form of a campaign routing: ``()`` for None or ``card_id`` on every
+    phase; otherwise the TOTAL ordered tuple (``ValueError``/``TypeError`` if not total)."""
+    if routing is None:
+        return ()
+    if set(routing) != set(ROUTABLE_PHASES):
+        raise ValueError(f"a campaign routing maps exactly {', '.join(ROUTABLE_PHASES)}, "
+                         f"got {sorted(routing)}")
+    out = tuple((phase, routing[phase]) for phase in ROUTABLE_PHASES)
+    _check_routing(out, "routing")
+    return () if all(card == card_id for _, card in out) else out
+
+
+def effective_routing(meta: CampaignMeta) -> dict[RoutablePhase, str] | None:
+    """``meta.routing`` if non-empty; else ``card_id`` on the three phases; else ``None``
+    (a forged meta without any card)."""
+    if meta.routing:
+        return dict(meta.routing)
+    if meta.card_id:
+        return dict.fromkeys(ROUTABLE_PHASES, meta.card_id)
+    return None
+
+
+CardUseEvent = Literal["run", "resume", "reroute"]
+_CARD_USE_EVENTS: frozenset[str] = frozenset(get_args(CardUseEvent))
+_CARD_USE_KEYS: frozenset[str] = frozenset(
+    {"type", "campaign_id", "ts", "event", "iteration", "routing", "run_ids", "sources"}
+)
+
+
+def _distinct_ids(routing: tuple[tuple[RoutablePhase, str], ...]) -> list[str]:
+    """Card ids of a routing, first appearance in ROUTABLE_PHASES order (= distinct())."""
+    return list(dict.fromkeys(card for _, card in routing))
+
+
+def _check_pairs(pairs: object, what: str) -> list[str]:
+    if not isinstance(pairs, tuple) or not all(
+        isinstance(e, tuple) and len(e) == 2 and isinstance(e[0], str) and isinstance(e[1], str)
+        and e[0] and e[1] for e in pairs
+    ):
+        raise TypeError(f"{what} must be a tuple of non-empty (card_id, value) str pairs")
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"{what}: duplicate card id")
+    return keys
+
+
+def _pairs_from_record(raw: object, order: list[str], what: str) -> tuple[tuple[str, str], ...]:
+    """JSON ``{card_id: str}`` -> pairs in the routing's distinct order (sort_keys-proof)."""
+    if not isinstance(raw, dict):
+        raise TypeError(f"{what} must be a JSON object {{card_id: str}}")
+    unknown = set(raw) - set(order)
+    if unknown:
+        raise ValueError(f"{what}: card id(s) not in the routing: {sorted(map(str, unknown))}")
+    return tuple((card, raw[card]) for card in order if card in raw)
+
+
+@dataclass(frozen=True)
+class CardUse:
+    """One line of ``state/<t>/campaign_cards.jsonl``: the cards ONE run/resume used."""
+
+    campaign_id: str
+    ts: str                          # "" => stamped by the store
+    event: CardUseEvent
+    iteration: int                   # meta.iterations when the execution started
+    routing: tuple[tuple[RoutablePhase, str], ...]   # TOTAL, single card too (THIS execution)
+    run_ids: tuple[tuple[str, str], ...]             # (card_id, logger run_id), one per card
+    sources: tuple[tuple[str, str], ...] = ()        # (card_id, resolved path) — hint ONLY
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.campaign_id, str) or not self.campaign_id:
+            raise ValueError("campaign_id must be a non-empty str")
+        if not isinstance(self.ts, str):
+            raise TypeError("ts must be a str")
+        if self.event not in _CARD_USE_EVENTS:
+            raise ValueError(f"unknown card-use event: {self.event!r}")
+        it: object = self.iteration
+        if isinstance(it, bool) or not isinstance(it, int) or it < 0:
+            raise ValueError("iteration must be an int >= 0")
+        _check_routing(self.routing, "routing")
+        order = _distinct_ids(self.routing)
+        if _check_pairs(self.run_ids, "run_ids") != order:
+            raise ValueError(f"run_ids must map exactly the routed cards {order}, in order")
+        sources = _check_pairs(self.sources, "sources")
+        if sources != [card for card in order if card in sources]:
+            raise ValueError(f"sources must be a subset of the routed cards {order}, in order")
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "type": "card_use", "campaign_id": self.campaign_id, "ts": self.ts,
+            "event": self.event, "iteration": self.iteration, "routing": dict(self.routing),
+            "run_ids": dict(self.run_ids), "sources": dict(self.sources),
+        }
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> CardUse:
+        if record.get("type") != "card_use":
+            raise ValueError("not a card_use record")
+        unknown = set(record) - _CARD_USE_KEYS
+        if unknown:
+            raise ValueError(f"unknown card_use key(s): {sorted(unknown)}")
+        for name in ("campaign_id", "ts", "event"):
+            if not isinstance(record.get(name), str):
+                raise TypeError(f"{name} must be a str")
+        iteration = record.get("iteration")
+        if isinstance(iteration, bool) or not isinstance(iteration, int):
+            raise TypeError("iteration must be an int")
+        routing = _routing_from_record(record.get("routing"), "routing")
+        order = _distinct_ids(routing)
+        run_ids = _pairs_from_record(record.get("run_ids"), order, "run_ids")
+        sources = _pairs_from_record(record.get("sources", {}), order, "sources")
+        return cls(
+            campaign_id=record["campaign_id"], ts=record["ts"],
+            event=cast(CardUseEvent, record["event"]), iteration=iteration,
+            routing=routing, run_ids=run_ids, sources=sources,
         )

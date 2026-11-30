@@ -122,8 +122,10 @@ def _read_yaml(path: Path) -> dict[Any, Any]:
         raise RoutingError(f"cannot read routing file {path}: {exc}") from exc
     try:
         data = yaml.load(raw, Loader=_UniqueKeyLoader)  # SafeLoader subclass
-    except yaml.YAMLError as exc:
-        raise RoutingError(f"routing file {path} is not valid YAML: {exc}") from exc
+    except (yaml.YAMLError, RecursionError) as exc:  # RecursionError: pathological nesting
+        raise RoutingError(
+            f"routing file {path} is not valid YAML: {type(exc).__name__}: {exc}"
+        ) from exc
     if not isinstance(data, dict):
         raise RoutingError(f"routing file {path} must be a YAML mapping")
     return data
@@ -180,8 +182,13 @@ class _CardPool:
             return cached
         try:
             card = load_model_card(path)
-        except (ModelCardError, ValueError, OSError, yaml.YAMLError) as exc:
-            raise RoutingError(f"{where}: invalid model card {path}: {exc}") from exc
+        # RecursionError (pathological nesting) and the loader's unexpected type errors are
+        # routing errors too: the CLI boundary must never be the only net.
+        except (ModelCardError, ValueError, TypeError, AttributeError, OSError,
+                yaml.YAMLError, RecursionError) as exc:
+            raise RoutingError(
+                f"{where}: invalid model card {path}: {type(exc).__name__}: {exc}"
+            ) from exc
         card = self._dedup(card, path)
         self._by_path[path] = card
         return card

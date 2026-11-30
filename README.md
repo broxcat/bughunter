@@ -175,12 +175,48 @@ uv run bughunter campaign report  acme.com              # (re)write state/<t>/re
   (default 200) per campaign, `--max-items` (default 500).
 - One writer per target: `run|resume|approve|reject|requeue|discard|report` take
   `state/<t>/.campaign.lock`; `status`/`review` work while a campaign is running.
+- **Per-phase model cards (optional)**: `surface`, `hunt` and `validate` can each run on
+  their own card, with flags placed BEFORE the command, like `--model`:
+  `--routing models/routing/<file>.yaml` (free tier labels -> cards, see
+  `models/routing/example.yaml`) and/or `--model-surface|--model-hunt|--model-validate
+  <card.yaml>`. Per phase the first given wins: `--model-<phase>` > routing `phases` >
+  routing `default` > `--model`. `recon` and the report never call a model. Without these
+  flags (or when every phase resolves to one card) the requests, ledgers and
+  `campaign.json` are exactly those of the single `--model`. An empty value
+  (`--routing ""`) is refused (exit 2) by the commands that use these flags; `bench`,
+  `mcp` and `export-dataset` refuse them (single card), the non-LLM commands ignore them.
+- **Frozen routing**: when several cards are used, `campaign run` freezes the phase ->
+  card ids in `campaign.json` (a single-card `campaign.json` is unchanged). `resume` must
+  be given cards with the same ids (another routing: exit 2, no model contacted, campaign
+  state untouched; the error lists frozen vs given card per phase and, when known, the card
+  paths last used as a ready-to-run command). `resume --reroute` accepts other cards (human
+  decision, recorded as a `reroute`); with an unchanged routing `--reroute` is ignored
+  (note on stderr). Each accepted `run`/`resume` appends one line to
+  `state/<t>/campaign_cards.jsonl` (cards per phase, the trajectory `run_id` of each card,
+  card paths). `campaign status` shows `routing=surface:<id>,hunt:<id>,validate:<id>`
+  instead of `model=<id>` when the phases use different cards, plus `reroutes: <k>` once
+  a reroute happened (`--json`: `routing`, `card_uses`, `reroutes`).
+
+```bash
+R=models/routing/example.yaml   # surface on the MoE card, hunt/validate on the 27B card
+uv run bughunter --routing $R campaign run acme.com
+uv run bughunter --routing $R campaign resume acme.com
+uv run bughunter --routing $R --model-validate models/qwen3-moe-a3b.yaml \
+    campaign resume acme.com --reroute          # validate moves to the MoE: explicit, recorded
+uv run bughunter --routing $R --model-validate models/qwen3-moe-a3b.yaml \
+    campaign resume acme.com                    # the new routing is now the frozen one
+```
+
+Troubleshooting: `campaign status` exits 2 (`unreadable …/campaign_cards.jsonl`) if a line
+in the middle of that history is corrupt (a torn LAST line from a crash is skipped); fix or
+remove the bad line by hand — the history is display/accounting only, `campaign.json`
+holds the frozen routing.
 
 | Exit | Meaning |
 |---|---|
 | 0 | done (local report written if confirmed findings were approved) |
 | 1 | runtime error (e.g. LLM unreachable) — state is consistent, `resume` |
-| 2 | usage / invalid config / no campaign / flags differ from the frozen config |
+| 2 | usage / invalid config / no campaign / flags or model cards differ from the frozen ones |
 | 10 | paused on a pending checkpoint — `review`, then `approve`/`reject`, then `resume` |
 | 11 | only `needs_human` items left — `requeue` or `discard` them |
 | 12 | `max_iterations` reached — `resume --extend N` |

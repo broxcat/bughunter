@@ -44,6 +44,8 @@ from .model import (
     CampaignConfig,
     CampaignMeta,
     CampaignState,
+    CardUse,
+    CardUseEvent,
     Checkpoint,
     DroppedCandidate,
     Gate,
@@ -52,6 +54,7 @@ from .model import (
     Status,
     Transition,
     WorkItem,
+    effective_routing,
     validate_config,
 )
 from .report import write_report
@@ -83,6 +86,8 @@ __all__ = [
     "CampaignResult",
     "CampaignState",
     "CampaignStore",
+    "CardUse",
+    "CardUseEvent",
     "Checkpoint",
     "DroppedCandidate",
     "Event",
@@ -98,6 +103,7 @@ __all__ = [
     "decide",
     "derive_feedback",
     "discard",
+    "effective_routing",
     "in_scope",
     "initial_lead_status",
     "new_campaign",
