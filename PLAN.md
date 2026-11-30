@@ -1,12 +1,85 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.12 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
+> **Statut : v1.12.4 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
 > Training + interrupteur de raisonnement livrés (sur main) ; contrats S1a/S1b (campagne semi-autonome)
-> FIGÉS (v1.12, 2026-11-30), implémentation à venir ; S2–S4 restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
+> FIGÉS (v1.12, 2026-11-30, précisés v1.12.2–v1.12.4) ; S1a livré (S1a-1/2/3 sur main), S1b-1 : rework 2 fait,
+> en re-revue, S1b-2/S1b-3 à venir ; S2–S4 restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.12.4 (2026-11-30, alignement final S1b-1 après rework)** — Aucun code. (1) **I5** : la
+  borne `max_attempts ≤ MAX_ATTEMPTS_CAP = 10` rend caduque la formulation `max_attempts=10**6` ;
+  le test I5 utilise `max_attempts=10` et un petit `max_iterations` (c'est `max_iterations` qui
+  arrête). (2) **IPv6** : tout candidat URL/hôte à littéral IPv6 ⇒ dropped `BAD_URL` (fail closed :
+  la clé normalisée doit redonner le même `host:port`, ce que les littéraux IPv6 ne font pas) ;
+  remplace la règle « crochets » de v1.12.3 ; support IPv6 en suivi §S1.15. (3) **Scrub du
+  feedback** : `derive_feedback` ne scrubbe QUE la section `k=v` (le préfixe = entier + littéraux,
+  le hint est fixe) — le scrubber prenait le littéral `csrf:` pour une clé de jeton et
+  caviardait toute entrée csrf ; le re-scrub défensif de `push_feedback` préserve le préfixe fixe
+  `a{n} {EVENT} {family}: ` d'une entrée dérivée ; golden csrf. (4) **`transitions.
+  check_successor(previous, item)`** (pure), appelée par `store.put(create=False)`, implémente
+  §S1.5(b) ; `max_attempts` immuable ; même état = `ts`, `priority`, première approbation (sur
+  `to_recon`/`to_hunt` seulement) ; transition : règles v1.12.3 + `step` monotone + `priority`
+  inchangée ; `transition()` affirme aussi l'appartenance à `LEGAL_EDGES`. `is_valid_approver`
+  déplacé dans `model.py` (avec `TRANSITION_EVENTS` & co.). (5) Modèle strict : `WorkItem.source`
+  `""` invalide ; `Transition.reason` conforme à son événement ; `Checkpoint` : `item_ids` uniques,
+  `decided` ⇒ décide TOUS les items + `decided_ts`, `pending` ⇒ aucune décision (à respecter par
+  `decide` en S1b-2). (6) `put_dropped -> DroppedCandidate` (le record existant si doublon).
+  (7) Test d'architecture I15 élargi (tout `create=` non-`False`, `**kwargs` vers `put`, clé de
+  dict `"create"` ; liste blanche `cli.py` `resolve_scope`/`_resolve_scope`). Ajouts « rework 2 » :
+  (8) `push_feedback` ne garde tête/queue verbatim que si l'entrée ENTIÈRE se re-valide comme
+  dérivée, sinon scrub intégral (jamais de « promotion » en canonique) ; (9) `check_successor`
+  exige `prev.approved_by` sur les lignes 1–5, `prev.finding_id` sur 6–8 (plancher I8 au store),
+  et `reason` exacte (= event ; `EXHAUSTED_*` ⟺ épuisé ; raison de retrait pour WITHDRAWN) ;
+  (10) test d'architecture : `Transition(` construit seulement dans `transitions.py`/`admission.py`,
+  `Transition.from_record` appelé seulement dans `model.py` ; (11) `MAX_ATTEMPTS_CAP=10` =
+  décision coordinateur (hyp. 45). Hypothèses 42–45.
+- **v1.12.3 (2026-11-30, correctifs du BLOCK reviewer S1b-1)** — Aucun code (l'ingénieur corrige
+  en parallèle). Contrats durcis : (1) **Hôte nu découvert** (§S1.8, I1) : admis seulement si
+  `guard.check_host(h).allow` ET un actif de scope NON-URL l'autorise (`a.fmt != "URL" and
+  asset_allows_host(a, h)`) — un actif URL (éventuellement restreint par chemin) ne s'élargit
+  jamais à son hôte nu ; même règle au rejeu `in_scope` ; IPv6 entre crochets à la reconstruction
+  des clés ; tout `ValueError` pendant la construction d'une clé ⇒ dropped `BAD_URL`, jamais un
+  crash. (2) **`put(create=False)`** (§S1.5(b), hyp. 35) : soit même état (tous les champs égaux
+  hors `ts`/`priority`/`approved_by`, ce dernier seulement `None` → approbateur valide), soit une
+  transition dont `(src, event, actor, dst)` ∈ `LEGAL_EDGES` (ensemble statique exporté par
+  `transitions.py`, destinations d'épuisement incluses), `attempts` = précédent + incrément de la
+  ligne (0 pour `HUMAN_REQUEUE`), `feedback`/`finding_id` cohérents avec la ligne ; rejeux périmés
+  et arêtes forgées refusés. (3) Validations ajoutées : `save_meta` valide la config ;
+  `derive_feedback` ré-applique la whitelist §S1.2 ; `WorkItem` valide `approved_by`/`source`/
+  `last.event` ; `Checkpoint` (ids approuvés/rejetés = sous-ensembles disjoints de `item_ids`,
+  `decided` ⇒ `decided_ts`) ; `CampaignConfig.from_record` refuse les clés inconnues ; dropped
+  dédoublonnés sur `(candidate, reason, source)` ; `max_attempts ≤ 10`. Marge du hint corrigée
+  (§S1.7). (4) Règles moteur S1b-2 (§S1.9–§S1.11) : import `confirmed` alimenté UNIQUEMENT par
+  `initial_lead_status` ; re-contrôle du rapport = `is_confirmable` complet ; draft d'un lead
+  `to_validate` CREATED lié à (endpoint, famille) ; VALIDATE d'une verticale `mutating` exige
+  `approved_by` ; `decide` n'approuve qu'avec un id `ck_…` et scrubbe + plafonne la note.
+  (5) §S1.15 : 5 suivis ajoutés. (6) Process : PLAN v1.12.3 dans son propre commit `docs(plan)`
+  AVANT le commit `feat(campaign)` S1b-1. Hypothèses 38–41 ajoutées (§13).
+- **v1.12.2 (2026-11-30, réconciliation des contrats S1b-1 avec l'implémentation)** — Aucun code
+  (l'implémentation S1b-1 en revue les applique déjà). Précisions et durcissements FIGÉS, issus de
+  l'implémentation S1b-1 : (1) **Feedback** (§S1.7) : le `hint:` fixe n'est **jamais** tronqué ;
+  c'est la section `k=v` qui est raccourcie (paires entières retirées par la fin, marqueur `…`)
+  pour que l'entrée COMPLÈTE tienne dans `FEEDBACK_MAX_CHARS=240` ; scrub avant plafond ; un hint
+  qui ne tiendrait pas seul est une erreur de programmation (`ValueError`, couverte par un test sur
+  tous les couples (event, family)). (2) **`enable_second_order`** (le setter sqli écrit l'état
+  serveur) est traité comme `enable_mutation` pour les gates : `before_hunt` forcé, `--gates none`
+  refusé (`validate_config`, §S1.12, I11, I18, hyp. 16/29). (3) **Store** (§S1.5) : TOUTE écriture
+  (`put`, `put_dropped`, `put_checkpoint`, `save_meta`) exige le verrou (`RuntimeError` sinon) ⇒
+  `campaign report` prend le verrou (liste §S1.5/§S1.12) ; `put(create=False)` refuse les mises à
+  jour périmées et les changements d'identité ; checkpoint décidé = final, au plus un `pending`
+  par campagne, `gate`/`item_ids` immuables. (4) **Transitions** (§S1.6) : argument inattendu ⇒
+  `IllegalTransition` ; ligne 8 exige le finding courant ; l'épuisement conserve les effets de la
+  ligne ; feedback de `RECON_FAILED` optionnel ; `initial_lead_status` n'importe en `confirmed`
+  qu'avec le contrôle complet ligne 6/I8. (5) **Admission** (§S1.8) : `approved_by` vérifié contre
+  `meta.config.gates` (`ValueError`, rien d'écrit) ; `admitted` vrai seulement pour `ALLOW` ; refus
+  de lead / d'actif de scope ⇒ `DroppedCandidate` aussi ; scope AVANT dédoublonnage ; cibles vides
+  ou `str` nue ⇒ `BAD_URL` ; clé d'actif recon = `detect_scope_asset(origine).normalized` sans port
+  par défaut ; hôte nu limité à DOMAIN/SUBDOMAIN/HOSTNAME/IP. Écart connu noté (`:443` explicite).
+  (6) Ajouts publics hors signatures figées, autorisés (§S1.4). (7) Nouveau §S1.15 « Suivis S1 »
+  (tests d'équivalence par famille faibles, transmission du feedback et `_point` last-wins épinglés
+  pour une seule famille). Hypothèses 32–37 ajoutées (§13).
 - **v1.12.1 (2026-11-30, correctif de périmètre des tests S1a — décision utilisateur)** — Aucun
   code ; contrats S1 inchangés hormis la vérification S1a. (1) Le golden S1a-1 est restreint à la
   **famille IDOR SEULE** (lecture cross-user, aucun payload d'injection) : il valide le CÂBLAGE de
@@ -844,8 +917,9 @@ Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité c
     `import`) — un seul invariant vérifiable quelle que soit la config des gates.
 15. **Gates = fichiers + CLI, jamais stdin** ; `approve` exige une sélection explicite
     (`--all|--only|--reject`) — pas d'approbation implicite d'un lot.
-16. **`before_hunt` forcé si `--enable-mutation`** — aucune requête mutante sans décision humaine
-    sur le lot.
+16. **`before_hunt` forcé si `--enable-mutation` ou `--enable-second-order`** (v1.12.2 pour le
+    second) — aucune requête qui écrit l'état serveur (csrf, setter sqli second-ordre) sans
+    décision humaine sur le lot.
 17. **Config gelée à `campaign run`** ; `resume` avec des flags différents ⇒ refus (exit 2) — pas
     d'escalade en cours de campagne, même humaine (nouvelle campagne `--new`).
 18. **`max_iterations` cumulatif sur la vie de la campagne** (persisté, incrémenté AVANT dispatch) ;
@@ -872,8 +946,9 @@ n'a pas été tranchée — révisables seulement par une nouvelle version du PL
 27. **Bornes** `max_attempts=2`, `max_iterations=200`, `max_items=500` ; un négatif propre est
     re-chassé **une** fois (2 essais) puis `discarded` (défaut adopté).
 28. **Approbation par item**, sélection explicite obligatoire `--all|--only|--reject` (défaut adopté).
-29. **`--gates none` autorisé seulement sans `--enable-mutation`** (refus exit 2 sinon) ; toute
-    config avec mutation garde au moins `before_hunt` (défaut adopté).
+29. **`--gates none` autorisé seulement sans `--enable-mutation` ni `--enable-second-order`**
+    (refus exit 2 sinon) ; toute config avec l'un d'eux garde au moins `before_hunt` (défaut
+    adopté ; second-ordre ajouté v1.12.2).
 30. **MCP `campaign_status` différé** (roadmap, hors S1) ; **routing = S2 plus tard, Burp = S3 plus
     tard** (décision utilisateur).
 31. **Git : commits directs sur `main`** (décision utilisateur), un commit conventionnel par unité
@@ -881,6 +956,66 @@ n'a pas été tranchée — révisables seulement par une nouvelle version du PL
     commite. **Pas de paragraphe « Feedback » dans `AGENTS.md`** : il modifierait tous les prompts
     existants (et le rendu des exports Training) ; la consigne voyage dans chaque entrée de feedback
     (`hint:`), absente quand il n'y a pas de feedback.
+
+**Précisions DÉCIDÉES v1.12.2** (issues de l'implémentation S1b-1, acceptées comme contrat)
+
+32. **Le `hint:` fixe n'est jamais tronqué** ; seule la section `k=v` est raccourcie (paires
+    entières retirées par la fin, marqueur `…`) — la consigne est la partie utile au hunter, une
+    paire coupée serait un fait faux ; hint trop long = erreur de programmation testée. Le hint
+    `VALIDATE_UNPROBED` reste dans `HINTS` mais est inerte (ligne 8 sans feedback).
+33. **`enable_second_order` ≡ `enable_mutation` pour les gates** — le setter second-ordre écrit
+    l'état serveur, exactement le risque que hyp. 16 couvre.
+34. **Toute écriture du store exige le verrou** (`RuntimeError` sinon), `campaign report` inclus —
+    l'invariant I10 devient structurel (impossible d'écrire sans verrou), pas une discipline
+    d'appelant.
+35. **Store défensif** : `put(create=False)` refuse mises à jour périmées et changements
+    d'identité ; checkpoint décidé final, un seul `pending`, `gate`/`item_ids` immuables — le JSONL
+    append-only ne peut pas être corrompu par une copie obsolète ni réécrire une décision humaine.
+36. **Table de transitions stricte** : tout argument inattendu ⇒ `IllegalTransition` ; effets de
+    ligne conservés à l'épuisement ; `RECON_FAILED` à feedback optionnel ; import `confirmed` =
+    prédicat `is_confirmable` complet — fail-closed, un appel mal formé ne passe jamais en silence.
+37. **Admission stricte** : `approved_by` dérivé des gates gelés et vérifié (`ValueError`, rien
+    d'écrit) ; scope AVANT dédoublonnage ; doublon sans effet ; tout refus tracé ; cibles vides/`str`
+    nue ⇒ `BAD_URL` ; clé d'actif recon sans port par défaut ; ajouts publics (§S1.4) contractuels —
+    une seule source de vérité pour l'approbation ; écart `:443` noté en suivi (§S1.15). Côté
+    moteur (S1b-2), un `ValueError` d'admission est une erreur de programmation : propagé, jamais
+    converti en `RECON_FAILED` ni en `state="error"`.
+
+**Précisions DÉCIDÉES v1.12.3** (BLOCK reviewer S1b-1)
+
+38. **Hôte nu seulement via un actif NON-URL** (`a.fmt != "URL" and asset_allows_host(a, h)`, en
+    plus de `check_host`) — un actif URL est une autorisation d'ORIGINE + préfixe, pas d'hôte ;
+    l'élargir à l'hôte nu ferait reconnaître des chemins hors programme. IP nu droppé (fail closed).
+39. **`put(create=False)` validé contre `LEGAL_EDGES`** (+ `attempts`/`feedback`/`finding_id`/
+    `approved_by` cohérents avec la ligne) — la table §S1.6 devient vérifiable au niveau du
+    stockage, pas seulement dans `transition()` ; une écriture forgée ou rejouée ne peut pas
+    contourner la machine d'états ni l'épuisement. Complète hyp. 35.
+40. **Validation à toutes les frontières** (`save_meta` ⇒ `validate_config`, `from_record` strict
+    sur les clés de config, `WorkItem`/`Checkpoint` auto-validés, whitelist §S1.2 rejouée par
+    `derive_feedback`, `max_attempts ≤ 10`, dropped dédoublonnés) — les fichiers `state/` sont
+    éditables à la main : rien n'est cru sur parole ; la borne 10 garde le coût LLM et le préfixe de
+    feedback bornés.
+41. **Approbation explicite avant tout rejeu mutant** (VALIDATE `mutating` exige `approved_by` ;
+    `decide` n'approuve qu'avec `ck_…` ; import `confirmed` seulement via `initial_lead_status` ;
+    rapport = `is_confirmable` complet ; draft lié à (endpoint, famille)) — étend hyp. 16/33 à la
+    phase validate, qui rejoue la requête mutante.
+
+**Précisions DÉCIDÉES v1.12.4** (alignement final S1b-1 après rework)
+
+42. **IPv6 ⇒ `BAD_URL` tant que la clé ne fait pas l'aller-retour** (remplace la règle
+    « crochets » de v1.12.3) — une clé qui ne redonne pas le même `host:port` pourrait désigner
+    un autre hôte que celui contrôlé ; fail closed, support en suivi.
+43. **Scrub du feedback limité à la section `k=v`** (préfixe et hint sont du texte fixe ; le
+    re-scrub de `push_feedback` préserve le préfixe) — le scrubber prenait `csrf:` pour une clé de
+    jeton ; scrubber du texte constant n'apporte aucune sûreté et détruisait l'information.
+44. **`check_successor` pur dans `transitions.py`, `is_valid_approver` dans `model.py`** — la
+    règle §S1.5(b) vit à côté de la table qu'elle protège et se teste sans I/O ; le modèle valide
+    ses propres champs sans importer `transitions.py` (pas de cycle). `MAX_ATTEMPTS_CAP = 10`
+    nommé publiquement (I5 et la marge §S1.7 en dépendent).
+45. **`MAX_ATTEMPTS_CAP = 10` — décision coordinateur** (borne de sûreté) : l'utilisateur a
+    accepté le défaut `max_attempts=2` (hyp. 27) sans fixer de borne haute ; la borne 10 garde
+    coût LLM, convergence (I4/I5) et préfixe de feedback (§S1.7) bornés. Révisable par
+    l'utilisateur (nouvelle version du PLAN).
 
 ---
 
@@ -1247,7 +1382,7 @@ fichier de fixtures concentré multi-familles. Fixtures minimales et bénignes (
 - **Agents BUILD** : core-engineer (transitions, store, engine, report), tooling-engineer (admission
   scope, verrou, CLI), eval-engineer (tests d'invariants, fixture anti-réseau, faux providers
   adversariaux), reviewer.
-- **Critères reviewer (communs)** : invariants **I1–I18** (§S1.13) mutation-testés, chacun dans
+- **Critères reviewer (communs)** : invariants **I1–I19** (§S1.13) mutation-testés, chacun dans
   l'unité qui introduit le code concerné ; borne de convergence vérifiée par un provider
   adversarial ; aucun changement de schéma §7 ; aucun nouvel outil ni payload ; aucune commande
   `submit` ; golden S1a toujours vert (aucune requête provider des commandes existantes ne change).
@@ -1258,10 +1393,13 @@ fichier de fixtures concentré multi-familles. Fixtures minimales et bénignes (
     `test_campaign_{transitions,feedback,admission,store}.py`. Aucun appel LLM, aucun I/O hors
     `store.py`. Invariants : I1, I2, I7, I8, I10, I14, I15. Agents : core-engineer (model,
     transitions, feedback, store), tooling-engineer (admission, verrou), eval-engineer.
+    **Process (v1.12.3)** : le PLAN v1.12.3 est commité SEUL (`docs(plan): …`) AVANT le commit
+    `feat(campaign)` de S1b-1 — le contrat précède le code qui l'applique (commits gérés par
+    l'orchestrateur/l'utilisateur).
   - **S1b-2** `feat(campaign): deterministic engine, human checkpoints, local report` —
     `campaign/{engine,checkpoints,report}.py` ; tests `test_campaign_{engine,checkpoints,report}.py`
     sur `CampaignEnv` injecté. Pas encore de CLI. Invariants : I3, I4, I5, I6, I9, I13 (rapport),
-    I16, I17. Agents : core-engineer, eval-engineer.
+    I16, I17, I19 (v1.12.3). Agents : core-engineer, eval-engineer.
   - **S1b-3** `feat(cli): campaign subcommands + hermetic end-to-end test` — câblage `cli.py`
     (sous-parseur `campaign`, réutilise `_build_deps` et l'assemblage recon de `cmd_recon`),
     `tests/test_cli_campaign.py` (e2e hermétique : recon FakeRunner → checkpoints `after_recon` →
@@ -1330,7 +1468,8 @@ def build_phase_deps(routing: PhaseRouting | None, default_card: ModelCard, *,
 ## Incrément S1 — contrats FIGÉS (v1.12, 2026-11-30)
 
 > **Statut : FIGÉ (v1.12, 2026-11-30)** — validé par l'utilisateur (« Questions S1 — TRANCHÉES »).
-> Rien n'est encore implémenté. Noms, signatures, schémas, table de transitions, CLI et codes de
+> État (v1.12.4) : S1a-1/2/3 livrés sur main ; S1b-1 : rework 2 fait, en re-revue ; S1b-2/3 à venir.
+> Les précisions v1.12.2–v1.12.4 (§S1.4–§S1.15) font partie du contrat. Noms, signatures, schémas, table de transitions, CLI et codes de
 > sortie ci-dessous sont le contrat : toute dérive se corrige ICI d'abord (rôle `architect`, nouvelle
 > version du PLAN), puis dans le code. Ordre d'implémentation : S1a-1 → S1a-2 → S1a-3 → S1b-1 →
 > S1b-2 → S1b-3 (cf. roadmap).
@@ -1340,7 +1479,8 @@ def build_phase_deps(routing: PhaseRouting | None, default_card: ModelCard, *,
   re-check au `resume` et avant chaque dispatch, puis `check_url` complet du `HttpClient` à l'egress
   (inchangé). **Aucun chemin** ne crée un item sans passer par `campaign/admission.py`.
 - L'agent propose, l'humain décide : `approved_by` requis pour toute recon/chasse ; `needs_human`
-  ne se quitte que par commande humaine ; `before_hunt` forcé avec mutation.
+  ne se quitte que par commande humaine ; `before_hunt` forcé avec mutation **ou second-ordre**
+  (v1.12.2 : `enable_mutation` et `enable_second_order` écrivent tous deux l'état serveur).
 - Evidence-first : `HUNT_POSITIVE` exige un draft à evidence capturée ; `confirmed` exige un
   `Finding` `validated` + `validator.independent` + `evidence_ref` (règles §9 RÉUTILISÉES, pas
   ré-implémentées : `Memory.add_finding` reste la seule écriture).
@@ -1452,6 +1592,9 @@ ENDPOINT_STATUSES = frozenset({"to_hunt", "to_validate", "confirmed", "discarded
 FEEDBACK_MAX_ENTRIES = 4
 FEEDBACK_MAX_CHARS = 240
 NOTE_MAX_CHARS = 200
+CANDIDATE_MAX_CHARS = 200            # v1.12.2 : plafond de DroppedCandidate.candidate ET .detail
+DropReason = Literal["OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]   # v1.12.2 (alias public)
+CheckpointState = Literal["pending", "decided"]                            # v1.12.2 (alias public)
 
 @dataclass(frozen=True)
 class Transition:
@@ -1459,6 +1602,9 @@ class Transition:
     dst: Status
     event: str                       # Event, ou "CREATED" / "IMPORTED"
     reason: str                      # = event, ou EXHAUSTED_{NEGATIVE,DISPUTED,UNPROBED,RECON}, SCOPE_REVOKED, CONFIG_REMOVED
+    # v1.12.4 (__post_init__) : src None ⇒ event ∈ CREATION_EVENTS et reason == event ; sinon
+    # event ∈ TRANSITION_EVENTS et reason ∈ {event} ∪ EXHAUSTED_REASONS, sauf WITHDRAWN ⇒
+    # reason ∈ WITHDRAW_REASONS (l'adéquation exacte ligne ↔ raison d'épuisement : check_successor)
     actor: Actor
     step: int                        # meta.iterations au moment de la transition
     note: str = ""                   # humain seulement ; scrubbée + plafonnée
@@ -1478,22 +1624,25 @@ class WorkItem:
     finding_id: str | None = None    # draft/validated courant (endpoint)
     approved_by: str | None = None   # "ck_…" | "human" | "scope" | "auto:no-gate" | "import"
     priority: int | None = None      # rang surface (0 = premier) ; None = non classé
-    source: str = ""                 # scope | recon | config | import
+    source: str = ""                 # scope | recon | config | import ; v1.12.4 : "" (défaut) INVALIDE à la construction
     feedback: tuple[str, ...] = ()   # ≤ FEEDBACK_MAX_ENTRIES, chacune ≤ FEEDBACK_MAX_CHARS, scrubbées
     last: Transition | None = None   # l'historique complet = les lignes successives du JSONL
     def to_record(self) -> dict[str, Any]: ...           # {"type": "work_item", …}
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> WorkItem: ...   # valide kind/status (ASSET_/ENDPOINT_STATUSES)
+    # v1.12.3 (__post_init__, donc aussi à la construction) : approved_by None ou is_valid_approver ;
+    # source ∈ ASSET_SOURCES={scope, recon} (asset) / ENDPOINT_SOURCES={config, import} (endpoint) ;
+    # last.event ∈ TRANSITION_EVENTS ∪ CREATION_EVENTS ; 1 ≤ max_attempts ≤ MAX_ATTEMPTS_CAP
 
 @dataclass(frozen=True)
 class DroppedCandidate:
     id: str                          # "dr_…"
     ts: str
     campaign_id: str
-    candidate: str                   # safe_observation_url(...) puis plafonné à 200
-    source: str                      # recon | (S3) burp
-    reason: Literal["OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]
-    detail: str = ""
+    candidate: str                   # safe_observation_url(...) (hôte nu : minuscule ; sinon "[REDACTED]") puis ≤ CANDIDATE_MAX_CHARS
+    source: str                      # recon | scope | config | import (v1.12.2 : tout refus d'admission) | (S3) burp
+    reason: DropReason
+    detail: str = ""                 # scrubbé, ≤ CANDIDATE_MAX_CHARS
 
 @dataclass(frozen=True)
 class Checkpoint:
@@ -1501,17 +1650,19 @@ class Checkpoint:
     ts: str
     campaign_id: str
     gate: Gate
-    state: Literal["pending", "decided"]
+    state: CheckpointState
     item_ids: tuple[str, ...]        # ordre FIGÉ : sélecteurs "#1".."#n" de la CLI
     approved_ids: tuple[str, ...] = ()
     rejected_ids: tuple[str, ...] = ()
     note: str = ""
     decided_ts: str | None = None
-
+    # v1.12.3 : approved_ids et rejected_ids ⊆ item_ids et disjoints ; state == "decided" ⇒ decided_ts non nul
+    # v1.12.4 : item_ids uniques ; decided ⇒ approved_ids ∪ rejected_ids == item_ids (TOUT item décidé) ;
+    # pending ⇒ approved_ids == rejected_ids == () et decided_ts None (aucune décision portée)
 @dataclass(frozen=True)
 class CampaignConfig:
     gates: frozenset[Gate] = frozenset({"after_recon", "before_hunt", "before_report"})  # DEFAULT_GATES (v1.12)
-    max_attempts: int = 2
+    max_attempts: int = 2            # 1 ≤ max_attempts ≤ MAX_ATTEMPTS_CAP = 10 (validate_config)
     max_iterations: int = 200
     max_items: int = 500
     families: tuple[Family, ...] = ()  # () = toutes celles configurées dans accounts.json
@@ -1524,7 +1675,12 @@ class CampaignConfig:
     max_steps: int = 6
 
 DEFAULT_GATES: frozenset[Gate] = frozenset({"after_recon", "before_hunt", "before_report"})
-def validate_config(config: CampaignConfig) -> None: ...   # ValueError : mutation sans before_hunt, bornes ≤ 0
+def validate_config(config: CampaignConfig) -> None: ...
+    # ValueError : enable_mutation OU enable_second_order (v1.12.2) sans before_hunt (ensemble de
+    # gates vide inclus, i.e. --gates none) ; bornes ≤ 0 ; gate ou famille inconnus ;
+    # v1.12.3 : max_attempts > MAX_ATTEMPTS_CAP (= 10 ; coût LLM et longueur du préfixe de feedback)
+# CampaignConfig.from_record (v1.12.3) : clé inconnue ⇒ ValueError (pas d'ignorance silencieuse
+# d'un flag mal orthographié dans campaign.json), puis validate_config.
 
 @dataclass(frozen=True)
 class CampaignMeta:
@@ -1538,6 +1694,27 @@ class CampaignMeta:
     reports: tuple[str, ...] = ()    # chemins relatifs à state/<t>/
     last_exit: int | None = None
 ```
+**Ajouts publics autorisés (v1.12.2)** — au-delà des signatures figées ci-dessus et sans en
+modifier aucune : `to_record()`/`from_record()` sur `Transition`, `DroppedCandidate`, `Checkpoint`,
+`CampaignConfig`, `CampaignMeta` (même discipline que `WorkItem` : `from_record` valide
+littéraux et types et lève `ValueError`/`TypeError` ; `CampaignConfig.from_record` rejoue
+`validate_config`) ; dans `model.py` : `CANDIDATE_MAX_CHARS`, `DropReason`,
+`CheckpointState` ; dans `transitions.py` : `EVENTS`, `HUMAN_EVENTS`, `WITHDRAW_REASONS`,
+`is_valid_approver(approver) -> bool` (`ck_…` non vide | `human` | `scope` | `auto:no-gate` |
+`import`), `is_confirmable(finding) -> bool` (prédicat UNIQUE ligne 6 / I8 / import) ; dans
+`feedback.py` : `HINTS` (phrase fixe par événement, identique pour toutes les familles) et
+`TRUNCATION_MARKER = "…"` ; dans `admission.py` : `AdmissionReason` (alias du `Literal` de
+`Admission.reason`). Ces noms sont désormais contractuels (renommage = nouvelle version du PLAN).
+Ajout v1.12.3 : `transitions.LEGAL_EDGES: frozenset[tuple[Status, Event, Actor, Status]]` —
+l'ensemble STATIQUE des 22 arêtes `(src, event, actor, dst)` de la table §S1.6, destinations
+d'épuisement incluses (cf. §S1.6) ; utilisé par `CampaignStore.put` (§S1.5) et par le test
+« table complète ».
+Ajouts v1.12.4 : dans `model.py` : `MAX_ATTEMPTS_CAP = 10`, `TRANSITION_EVENTS` (les 11
+événements ; un test épingle l'égalité avec `get_args(transitions.Event)`, `model.py` n'important
+pas `transitions.py`), `CREATION_EVENTS = {CREATED, IMPORTED}`, `EXHAUSTED_REASONS`,
+`WITHDRAW_REASONS`, `ASSET_SOURCES`, `ENDPOINT_SOURCES`, et **`is_valid_approver` y est
+déplacé** (`transitions.py` le ré-importe ; chemin `transitions.is_valid_approver` toujours
+valide) ; dans `transitions.py` : `check_successor(previous, item) -> None` (§S1.5(b), §S1.6).
 
 ### S1.5 Schémas fichiers (`state/<t>/`, gitignorés)
 **`campaign.jsonl`** — append-only, fold last-wins par `id` (préfixes `wi_`/`dr_` disjoints ⇒
@@ -1560,7 +1737,9 @@ class CampaignMeta:
 ```
 **`campaign.json`** — `CampaignMeta` sérialisé, réécrit ATOMIQUEMENT (tmp + `os.replace`) ; pas
 d'evidence. **`.campaign.lock`** — `flock(LOCK_EX|LOCK_NB)` tenu toute la durée d'un
-`run|resume|approve|reject|requeue|discard` (contenu : pid + ts, diagnostic seulement).
+`run|resume|approve|reject|requeue|discard|report` (contenu : pid + ts, diagnostic seulement ;
+v1.12.2 : `report` ajouté, il met à jour `meta.reports`). `status`/`review` ne l'ouvrent jamais
+(lecture seule).
 
 ```python
 # campaign/store.py
@@ -1568,22 +1747,68 @@ class CampaignLocked(RuntimeError): ...
 class CampaignStore:
     def __init__(self, target_dir: Path, *, clock: Callable[[], float] = time.time) -> None: ...
     campaign_path: Path; checkpoints_path: Path; meta_path: Path; lock_path: Path
-    def lock(self) -> AbstractContextManager[None]: ...   # lève CampaignLocked si tenu ; plateforme sans fcntl => RuntimeError
+    def lock(self) -> AbstractContextManager[None]: ...   # lève CampaignLocked si tenu (y compris par CE store : non ré-entrant) ; plateforme sans fcntl => RuntimeError
     @property
     def locked(self) -> bool: ...
     def new_id(self, prefix: str) -> str: ...
     def load_meta(self) -> CampaignMeta | None: ...
     def save_meta(self, meta: CampaignMeta) -> None: ...  # atomique
     def put(self, item: WorkItem, *, create: bool = False) -> WorkItem: ...
-        # append (tamponne ts). create=True : id ET key inconnus exigés — SEUL admission.py le passe ;
-        # create=False : id connu exigé (mise à jour issue de transition()/with_approval()), sinon KeyError
+        # append (tamponne ts). create=True : id ET key (dans la campagne) inconnus exigés, et
+        # last.src None — SEUL admission.py le passe ; create=False : id connu exigé (mise à jour
+        # issue de transition()/with_approval()), sinon KeyError ; règles v1.12.2 ci-dessous
     def items(self, campaign_id: str) -> list[WorkItem]: ...        # fold last-wins, ordre id
-    def put_dropped(self, rec: DroppedCandidate) -> None: ...
+    def put_dropped(self, rec: DroppedCandidate) -> DroppedCandidate: ...   # v1.12.4 : record tamponné, ou l'EXISTANT si doublon
     def dropped(self, campaign_id: str) -> list[DroppedCandidate]: ...
     def put_checkpoint(self, ck: Checkpoint) -> Checkpoint: ...
     def checkpoints(self, campaign_id: str) -> list[Checkpoint]: ...
     def pending_checkpoint(self, campaign_id: str) -> Checkpoint | None: ...
 ```
+Règles d'écriture (FIGÉES v1.12.2, issues de S1b-1) :
+- **Verrou obligatoire** : `put`, `put_dropped`, `put_checkpoint`, `save_meta` lèvent
+  `RuntimeError` si CE store ne tient pas `lock()`. Les lectures (`load_meta`, `items`, `dropped`,
+  `checkpoints`, `pending_checkpoint`) n'exigent rien. Conséquence : toute commande qui écrit
+  (dont `campaign report`, qui met à jour `meta.reports`) prend le verrou (§S1.12).
+- **`put(create=False)`** — implémenté par la fonction PURE `transitions.check_successor(prev,
+  new)` (v1.12.4 ; `ValueError` sinon), appelée par le store avant tout append : (a) champs
+  d'identité immuables — `id`, `campaign_id`, `kind`, `key`, `ref_id`, `family`, `source`, et
+  `max_attempts` (v1.12.4) — égaux à l'état stocké ; (b) **(durci v1.12.3/v1.12.4)** l'item écrit
+  `new` doit être, par rapport à l'item stocké `prev`, EXACTEMENT l'un de :
+  - **même état** (`new.last == prev.last`) : tous les champs égaux sauf `ts`, `priority` et
+    `approved_by` ; `approved_by` égal, ou **première approbation** : `prev.approved_by is None`,
+    `prev.status ∈ {to_recon, to_hunt}` et `is_valid_approver(new.approved_by)` (jamais une
+    ré-approbation, un retrait, ni une approbation d'un autre statut) ;
+  - **une transition** : `new.last` non nul, `(new.last.src, new.last.event, new.last.actor,
+    new.last.dst) ∈ LEGAL_EDGES`, `new.last.src == prev.status`, `new.status == new.last.dst` ;
+    `new.attempts == prev.attempts + 1` pour les lignes qui incrémentent (2, 4, 5, 7, 8),
+    `== 0` pour `HUMAN_REQUEUE`, `== prev.attempts` sinon ; destination d'épuisement ⟺
+    `new.attempts >= new.max_attempts` (lignes 2, 4, 5, 7, 8) ; `feedback` : `push_feedback(
+    prev.feedback, e)` pour UNE entrée `e` aux lignes 4, 5, 7 (ligne 2 : cela ou inchangé),
+    inchangé ailleurs ; `finding_id` : non nul à la ligne 3, `None` aux lignes 7 et 10, inchangé
+    ailleurs ; `approved_by` : `"human"` à la ligne 10, inchangé ailleurs ; v1.12.4 :
+    `new.last.step >= prev.last.step` (step monotone) et `priority` **inchangée** (une priorité
+    se fixe seulement par une écriture « même état ») ; les autres champs (hors `ts`, `last`)
+    inchangés. **Rework 2 (v1.12.4)** : lignes de dispatch 1–5 (`RECON_*`, `HUNT_*`) ⇒
+    `prev.approved_by` non nul ; lignes `VALIDATE_*` 6–8 ⇒ `prev.finding_id` non nul — plancher
+    I8 à la frontière du store (le contrôle COMPLET `is_confirmable` reste dans `transition()`,
+    le store n'a pas le `Finding`) ; `new.last.reason == new.last.event`, sauf sur les lignes
+    qui incrémentent (2, 4, 5, 7, 8) où `reason` est la raison `EXHAUSTED_*` DE LA LIGNE ⟺
+    épuisé (sinon `= event`), et `WITHDRAWN` où `reason ∈ WITHDRAW_REASONS`.
+
+  Tout le reste ⇒ `ValueError`. Un rejeu périmé (item construit depuis une copie obsolète :
+  `last.src` ou `attempts` incohérent avec `prev`) et une arête forgée (absente de
+  `LEGAL_EDGES`, ou effets incohérents avec la ligne) sont donc refusés, même sous verrou.
+- **`put_checkpoint`** : un checkpoint `decided` est final (toute nouvelle écriture du même id ⇒
+  `ValueError`) ; au plus UN `pending` par campagne ; `campaign_id`, `gate`, `item_ids` immuables
+  entre `pending` et `decided`. (v1.12.3) Un `Checkpoint` valide en outre, à la construction :
+  `approved_ids`/`rejected_ids` ⊆ `item_ids` et disjoints ; `state == "decided"` ⇒ `decided_ts`
+  non nul.
+- **`save_meta`** (v1.12.3) : rejoue `validate_config(meta.config)` avant d'écrire (une config
+  invalide n'atteint jamais `campaign.json`).
+- **`put_dropped`** (v1.12.3) : dédoublonné sur `(candidate, reason, source)` dans la campagne —
+  un candidat déjà tracé avec la même raison et la même source n'est pas réécrit ; le journal
+  d'audit ne grossit pas à chaque recon répétée. v1.12.4 : renvoie le `DroppedCandidate` tamponné,
+  ou le record EXISTANT en cas de doublon (l'admission le renvoie tel quel dans `Admission.dropped`).
 
 ### S1.6 Machine d'états (`campaign/transitions.py`) — fonction PURE
 ```python
@@ -1596,25 +1821,31 @@ def transition(item: WorkItem, event: Event, *, actor: Actor, step: int,
                finding: Finding | None = None, feedback: str | None = None,
                reason: str | None = None, note: str = "") -> WorkItem: ...
     # PURE : ni I/O ni horloge (ts="" ; le store tamponne). Toute ligne absente de la table => IllegalTransition.
+    # v1.12.4 : affirme aussi (src, event, actor, dst) ∈ LEGAL_EDGES avant de renvoyer (défense en profondeur)
 def with_approval(item: WorkItem, approver: str) -> WorkItem: ...
     # seulement to_recon|to_hunt avec approved_by None ; sinon IllegalTransition. Ne change pas le statut.
+def check_successor(previous: WorkItem, item: WorkItem) -> None: ...
+    # v1.12.4, PURE : ValueError sauf si item est une mise à jour légale de previous (§S1.5(b)) ;
+    # seul appelant en production : CampaignStore.put(create=False)
 def initial_lead_status(*, tested: bool, last_finding: Finding | None,
                         retest: bool) -> tuple[Status, str | None, str] | None: ...
     # (status, finding_id, "CREATED"|"IMPORTED") ou None (non admis) :
     # non testé => to_hunt ; testé + dernier finding draft => to_validate ;
-    # testé + validated & independent => confirmed (IMPORTED) ; testé sinon => None (to_hunt si retest)
+    # testé + is_confirmable(dernier finding) => confirmed (IMPORTED) ; testé sinon => None (to_hunt si retest)
+    # v1.12.2 : l'import en confirmed exige le contrôle COMPLET ligne 6 / I8 (is_confirmable :
+    # validated + verdict CONFIRMED + independent + evidence_ref non vide), jamais un sous-ensemble.
 ```
 
 | # | De | Événement | Acteur | Vers (épuisé ⇒) | attempts | Garde (sinon `IllegalTransition`) |
 |---|---|---|---|---|---|---|
 | 1 | to_recon | RECON_DONE | engine | done | = | `approved_by` non nul |
-| 2 | to_recon | RECON_FAILED | engine | to_recon (⇒ needs_human, `EXHAUSTED_RECON`) | +1 | `approved_by` non nul |
+| 2 | to_recon | RECON_FAILED | engine | to_recon + feedback s'il est fourni (⇒ needs_human, `EXHAUSTED_RECON`) | +1 | `approved_by` non nul ; `feedback` **optionnel** (v1.12.2) |
 | 3 | to_hunt | HUNT_POSITIVE | engine | to_validate | = | `approved_by` non nul ; `finding` fourni, `status=="draft"`, `evidence.captured`, refs non vides ; `finding_id := finding.id` ; feedback inchangé |
 | 4 | to_hunt | HUNT_NEGATIVE | engine | to_hunt + feedback (⇒ discarded, `EXHAUSTED_NEGATIVE`) | +1 | `approved_by` non nul ; `feedback` fourni |
 | 5 | to_hunt | HUNT_UNPROBED | engine | to_hunt + feedback (⇒ needs_human, `EXHAUSTED_UNPROBED`) | +1 | `approved_by` non nul ; `feedback` fourni |
 | 6 | to_validate | VALIDATE_CONFIRMED | engine | confirmed | = | `finding.id == item.finding_id`, `status=="validated"`, `validator.verdict=="CONFIRMED"`, `validator.independent`, `validator.evidence_ref` non vide |
 | 7 | to_validate | VALIDATE_REJECTED | engine | to_hunt + feedback, `finding_id := None` (⇒ needs_human, `EXHAUSTED_DISPUTED`) | +1 | `finding.id == item.finding_id`, `status=="retracted"` ; `feedback` fourni |
-| 8 | to_validate | VALIDATE_UNPROBED | engine | to_validate (⇒ needs_human, `EXHAUSTED_UNPROBED`) | +1 | finding toujours `draft` |
+| 8 | to_validate | VALIDATE_UNPROBED | engine | to_validate (⇒ needs_human, `EXHAUSTED_UNPROBED`) | +1 | `finding` fourni, `finding.id == item.finding_id` (v1.12.2), toujours `draft` ; pas de feedback |
 | 9 | to_recon, to_hunt, to_validate | WITHDRAWN | engine | discarded | = | `reason ∈ {SCOPE_REVOKED, CONFIG_REMOVED}` |
 | 10 | needs_human | HUMAN_REQUEUE | human | to_recon (asset) / to_hunt (endpoint) ; `approved_by := "human"`, `finding_id := None` | **:= 0** | admission scope re-passée par l'appelant (§S1.10) |
 | 11 | to_recon, to_hunt, to_validate, needs_human | HUMAN_DISCARD | human | discarded | = | — |
@@ -1627,21 +1858,93 @@ def initial_lead_status(*, tested: bool, last_finding: Finding | None,
   (to_recon→done ; to_hunt→to_validate→confirmed ; →discarded), soit incrémente `attempts`. La seule
   arête arrière (7) incrémente. ⇒ ≤ `max_attempts` itérations par asset, ≤ `2·max_attempts` par
   lead ; nombre d'items ≤ `max_items` (dédoublonnage par `key`, au-delà ⇒ `dropped CAP_ITEMS`) ;
-  et `max_iterations` borne tout, même avec `max_attempts` arbitraire. Remise à zéro de `attempts`
+  et `max_iterations` borne tout, quel que soit `max_attempts` (≤ `MAX_ATTEMPTS_CAP = 10`, v1.12.4). Remise à zéro de `attempts`
   : uniquement `HUMAN_REQUEUE`.
+- **Arguments inattendus (v1.12.2)** ⇒ `IllegalTransition`, jamais ignorés en silence : `feedback`
+  sur une ligne qui n'en prend pas (seules 2, 4, 5, 7 en prennent ; obligatoire et non blanc pour
+  4, 5, 7, optionnel pour 2) ; `reason` fourni par l'appelant hors `WITHDRAWN` ; `note` sur un
+  événement moteur (la note est réservée aux décisions humaines) ; `finding` sur une ligne qui
+  n'en prend pas (seules 3, 6, 7, 8 en prennent) ; `feedback` qui n'est pas UNE `str` ; `step`
+  non entier ou < 0 ; événement ou acteur inconnu.
+- **`LEGAL_EDGES` (v1.12.3)** — export statique de `transitions.py`, dérivé de cette table et
+  testé contre elle (chaque arête atteignable par `transition()`, aucune autre) ; 22 arêtes :
+  `(to_recon, RECON_DONE, engine, done)` ; `(to_recon, RECON_FAILED, engine, to_recon|needs_human)` ;
+  `(to_hunt, HUNT_POSITIVE, engine, to_validate)` ; `(to_hunt, HUNT_NEGATIVE, engine,
+  to_hunt|discarded)` ; `(to_hunt, HUNT_UNPROBED, engine, to_hunt|needs_human)` ;
+  `(to_validate, VALIDATE_CONFIRMED, engine, confirmed)` ; `(to_validate, VALIDATE_REJECTED,
+  engine, to_hunt|needs_human)` ; `(to_validate, VALIDATE_UNPROBED, engine,
+  to_validate|needs_human)` ; `({to_recon,to_hunt,to_validate}, WITHDRAWN, engine, discarded)` ;
+  `(needs_human, HUMAN_REQUEUE, human, to_recon|to_hunt)` (selon `kind`, validé par
+  `ASSET_/ENDPOINT_STATUSES`) ; `({to_recon,to_hunt,to_validate,needs_human}, HUMAN_DISCARD,
+  human, discarded)`.
+- **Finding courant (v1.12.2)** : lignes 6, 7 ET 8 exigent `finding` fourni avec
+  `finding.id == item.finding_id` (non nul).
+- **Épuisement et effets (v1.12.2)** : quand l'épuisement redirige la destination, les effets de
+  la ligne sont CONSERVÉS — le feedback est quand même poussé (2, 4, 5, 7) et la ligne 7 remet
+  quand même `finding_id := None` ; seuls `dst` et `reason` (`EXHAUSTED_*`) changent.
 
 ### S1.7 Feedback (`campaign/feedback.py`)
 ```python
+HINTS: dict[str, str]                # phrase FIXE par événement (identique pour toutes les familles)
+TRUNCATION_MARKER = "…"
 def derive_feedback(event: Event, digest: FactsDigest, *, attempt: int) -> str: ...
-    # "a{attempt} {EVENT} {family}: k=v k=v; hint: <phrase FIXE (event, family)>"
-    # k=v issus de digest.fields UNIQUEMENT ; puis redact_observation_text ; puis plafond FEEDBACK_MAX_CHARS
-def push_feedback(existing: tuple[str, ...], entry: str) -> tuple[str, ...]: ...   # garde les FEEDBACK_MAX_ENTRIES derniers
+    # "a{attempt} {EVENT} {family}: <k=v…>; hint: <HINTS[event]>"  (v1.12.2 : le hint n'est JAMAIS tronqué)
+    # k=v issus de digest.fields UNIQUEMENT, après RÉ-APPLICATION de la whitelist §S1.2 (v1.12.3) ;
+    # scrub de la SEULE section k=v (v1.12.4), AVANT plafond ; entrée complète ≤ FEEDBACK_MAX_CHARS
+    # ValueError : événement sans hint (POSITIVE/CONFIRMED/RECON_*/WITHDRAWN/HUMAN_*), attempt < 1 ou
+    # bool, digest.probed incohérent avec l'événement (UNPROBED <=> not probed), digest.family hors
+    # Family ou digest forgé hors whitelist §S1.2 (v1.12.3) ; TypeError : digest non FactsDigest
+def push_feedback(existing: tuple[str, ...], entry: str) -> tuple[str, ...]: ...
+    # re-scrub + plafond dur de l'entrée (filet de sécurité pour les entrées hors derive_feedback,
+    # ex. nom de type d'exception de RECON_FAILED) ; v1.12.4 : tête "a{n} {EVENT} {family}: " et queue
+    # "; hint: HINTS[event]" gardées verbatim SEULEMENT si l'entrée entière se re-valide comme dérivée,
+    # sinon scrub intégral ; garde les FEEDBACK_MAX_ENTRIES derniers ;
+    # existing en str nue / éléments non-str ⇒ TypeError
 ```
+- **Rendu et plafond (FIGÉ v1.12.2, scrub précisé v1.12.4)** : la section `<k=v…>` est la
+  jointure par espaces des paires `key=value` de `digest.fields`, section vide si aucune paire ;
+  **seule cette section** passe par `redact_observation_text` (le préfixe n'est fait que d'un
+  entier et de littéraux, le hint est une constante) — scrubber l'entrée entière caviardait toute
+  entrée csrf, le scrubber lisant le littéral `csrf:` comme une clé de jeton. Si l'entrée complète
+  (section scrubbée) dépasse `FEEDBACK_MAX_CHARS=240`,
+  on retire des **paires entières par la fin** (jamais une coupe au milieu d'une paire) et on
+  ajoute le jeton `…` (`TRUNCATION_MARKER`, dernier élément de la section, seul si plus aucune
+  paire ne tient), jusqu'à ce que l'entrée complète tienne. Le préfixe `a{attempt} {EVENT}
+  {family}: ` et le suffixe `; hint: <hint>` sont **intacts** dans tous les cas. Aucun marqueur
+  si rien n'a été retiré. Si même `préfixe + "…" + hint` ne tient pas, c'est une **erreur de
+  programmation** : `ValueError` (jamais de troncature du hint) — rendue inatteignable par un test
+  sur TOUS les couples (event ∈ `HINTS`, family ∈ `Family`) avec un `attempt` pire cas. Marge
+  (corrigée v1.12.3) : `attempt ≤ max_attempts ≤ 10`, le pire `préfixe + "…" + hint` fait 174
+  caractères, soit une **marge minimale de 66 caractères** sous le plafond de 240 — le chiffre
+  « ~183 » de v1.12.2 était une longueur, pas une marge. Ajouter ou allonger un hint ⇒ ce test.
+- **Whitelist ré-appliquée (v1.12.3, défense en profondeur)** : `derive_feedback` ne fait pas
+  confiance à son `FactsDigest` (il peut avoir été construit à la main, hors `digest_facts`) ; il
+  rejoue la whitelist §S1.2 et **refuse** (`ValueError`, aucune entrée produite) tout digest
+  forgé : `digest.family` hors `Family` ; `fields` qui n'est pas un tuple de paires ; clé non
+  whitelistée pour CETTE famille ou répétée ; valeur (déjà rendue en `str` dans
+  `FactsDigest.fields`) qui n'est pas une `str` matchant `[A-Za-z0-9_.:-]{1,32}` en `fullmatch`.
+  Une sortie de `digest_facts` passe toujours ; un refus est donc une erreur de programmation
+  (fail loud plutôt qu'une omission silencieuse). Le scrub reste appliqué ensuite.
+  La whitelist est la table `_DIGEST_FIELDS` de `orchestrator/pipeline.py` (source UNIQUE,
+  réutilisée, jamais recopiée).
+- `push_feedback` sur une entrée produite par `derive_feedback` est un no-op de contenu (déjà
+  scrubbée, déjà ≤ plafond) : le plafond dur n'y tronque donc jamais un hint. Son re-scrub
+  défensif **préserve la tête fixe** `a{n} {EVENT} {family}: ` et la queue d'une entrée dérivée
+  (v1.12.4 : sinon `csrf:` y serait caviardé à son tour) — **seulement si l'entrée ENTIÈRE se
+  re-valide comme dérivée** (rework 2) : `n` entier ≥ 1, `EVENT ∈ HINTS`, `family` ∈ `Family`,
+  chaque `k=v` whitelisté pour cette famille, unique, valeur matchant la regex §S1.2, jeton `…`
+  optionnel en dernière position, et queue EXACTE `; hint: HINTS[event]`. Sinon l'entrée
+  entière est scrubbée (puis plafonnée) comme du texte quelconque ; une entrée malformée n'est
+  **jamais** réécrite en forme canonique (pas de « promotion »). **Golden csrf** (`test_campaign_feedback.py`) :
+  `a1 HUNT_NEGATIVE csrf: confirmed=false bypass_used=none restore_attempted=true; hint: <hint>`
+  exact (aucun caviardage du préfixe) ; `push_feedback` doit le laisser inchangé (contrat).
 - Phrases fixes (anglais, comme les prompts) : `HUNT_NEGATIVE` « previous attempt was negative with
   these facts; change ONE thing (identity order, variant, parameter form) instead of repeating the
   same call » ; `VALIDATE_REJECTED` « an independent re-test did NOT reproduce the signal;
   reformulate the hypothesis, do not re-send the identical request » ; `*_UNPROBED` « no request
-  was sent (scope/rate-limit/error); make exactly one in-scope probe call ».
+  was sent (scope/rate-limit/error); make exactly one in-scope probe call ». `HINTS` porte aussi
+  `VALIDATE_UNPROBED`, mais la ligne 8 ne prend pas de feedback (§S1.6) : le moteur ne la pousse
+  pas (aucune chasse ne suit un validate non sondé) — entrée conservée, inerte en S1.
 - Le verdict du validator entre dans le feedback **seulement** comme `digest` de SES facts (le
   hunter peut connaître le résultat du re-test ; l'inverse est interdit). Jamais de texte libre du
   validator ni du hunter.
@@ -1650,12 +1953,14 @@ def push_feedback(existing: tuple[str, ...], entry: str) -> tuple[str, ...]: ...
 
 ### S1.8 Admission (`campaign/admission.py`) — seule porte d'entrée
 ```python
+AdmissionReason = Literal["ALLOW", "DUPLICATE", "OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]
+
 @dataclass(frozen=True)
 class Admission:
-    admitted: bool
-    item: WorkItem | None            # nouveau, ou existant si DUPLICATE
-    dropped: DroppedCandidate | None
-    reason: Literal["ALLOW", "DUPLICATE", "OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]
+    admitted: bool                   # True SSI reason == "ALLOW" (un NOUVEL item créé) ; DUPLICATE => False
+    item: WorkItem | None            # nouveau (ALLOW), ou existant inchangé (DUPLICATE), sinon None
+    dropped: DroppedCandidate | None # renseigné ssi refus (OUT_OF_SCOPE/EXCLUDED/BAD_URL/CAP_ITEMS)
+    reason: AdmissionReason
 
 def admit_asset(store: CampaignStore, guard: ScopeGuard, meta: CampaignMeta, candidate: str, *,
                 source: Literal["scope", "recon"], approved_by: str | None) -> Admission: ...
@@ -1666,7 +1971,8 @@ def in_scope(guard: ScopeGuard, item: WorkItem, lead: Lead | None) -> bool: ...
 ```
 - `source="scope"` : `candidate` doit être ∈ `{a.normalized for a in guard.assets}` (sinon refus).
 - `source="recon"` : URL http(s) ⇒ origine `scheme://host[:port]/` ⇒ `guard.covers_url(origine)` ;
-  hôte nu ⇒ `guard.check_host(host).allow` (ni l'un ni l'autre ne consomme le rate-limit). Refus ⇒
+  hôte nu ⇒ `guard.check_host(host).allow` ET un actif NON-URL l'autorise (règle durcie v1.12.3,
+  ci-dessous) (ni l'un ni l'autre ne consomme le rate-limit). Refus ⇒
   `DroppedCandidate` (raison du guard : OUT_OF_SCOPE / EXCLUDED / BAD_URL), **jamais** de WorkItem.
   Candidats : hôtes des endpoints persistés par la recon de l'actif, moins `ReconReport.hosts` (déjà
   reconnus dans le même run), moins les `key` d'actifs connus. Un asset URL path-restreint n'est
@@ -1676,6 +1982,56 @@ def in_scope(guard: ScopeGuard, item: WorkItem, lead: Lead | None) -> bool: ...
   `CAP_ITEMS` + dropped.
 - `in_scope` = même test, rejoué au `resume` (⇒ `WITHDRAWN/SCOPE_REVOKED` si échec) et avant
   chaque dispatch (⇒ idem, aucune requête).
+
+Précisions FIGÉES v1.12.2 (issues de S1b-1) :
+- **`approved_by` vérifié contre `meta.config.gates`** (sinon `ValueError`, **rien n'est écrit**,
+  ni item ni dropped) : actif `source="scope"` ⇒ `"scope"` ; actif `source="recon"` ⇒ `None` si
+  `after_recon` ∈ gates, sinon `"auto:no-gate"` ; lead `source="config"` ⇒ `None` si
+  `before_hunt` ∈ gates, sinon `"auto:no-gate"` ; lead `source="import"` ⇒ `"import"`. Lead :
+  `status ∈ {to_hunt, to_validate, confirmed}`, `finding_id is None ⟺ status == "to_hunt"`, et
+  `status == "confirmed" ⟺ source == "import"` (sinon `ValueError`). Valeur non reconnue par
+  `is_valid_approver` ⇒ `ValueError`.
+- **Ordre** : contrôle de scope AVANT dédoublonnage (un candidat hors scope est toujours tracé en
+  `dropped`, jamais replié sur un item existant), puis dédoublonnage par `key`, puis `max_items`.
+  Un `DUPLICATE` ne modifie **jamais** l'item existant (il garde le `ref_id`/les cibles contrôlés
+  à SA propre admission).
+- **Tout refus produit un `DroppedCandidate`** — y compris un lead refusé et un actif `scope`
+  absent de `guard.assets` (`source` du dropped = celle de l'appel).
+- **Cibles de lead** : `lead.targets` vide, ou qui n'est pas un tuple/list (une `str` nue
+  itérerait des caractères), ou contenant une non-`str` ⇒ `BAD_URL` (fail closed). Cible non
+  couverte ⇒ `EXCLUDED` si l'hôte est exclu, `BAD_URL` si non parsable, sinon `OUT_OF_SCOPE`.
+- **Clé d'actif recon** : URL http(s) (sans userinfo, sinon `BAD_URL`) ⇒
+  `detect_scope_asset("scheme://host[:port]/").normalized`, **port par défaut retiré** (80/http,
+  443/https) ; hôte nu ⇒ `detect_scope_asset(host).normalized` limité aux formats
+  `DOMAIN`/`SUBDOMAIN`/`HOSTNAME`/`IP` (wildcard/CIDR/URL déguisés en hôte ⇒ `BAD_URL`).
+- **`in_scope`** échoue FERMÉ : actif ⇒ `lead` doit être `None` ; actif `scope` encore dans
+  `guard.assets`, actif `recon` repasse le test origine/hôte, autre source ⇒ `False` ; endpoint ⇒
+  `lead` non nul et lié à l'item (même `key`, `family`, `endpoint.id == ref_id`) et toutes ses
+  cibles (non vides) couvertes.
+- **Écart connu (suivi §S1.15, non corrigé)** : un actif de `scope.json` écrit avec un `:443`
+  explicite et une origine recon sans port ne se dédoublonnent pas par `key` (doublon inoffensif :
+  les deux sont contrôlés en scope).
+
+Précisions FIGÉES v1.12.3 (BLOCK reviewer S1b-1) :
+- **Hôte nu découvert** : admis SEULEMENT si `guard.check_host(h).allow` **ET** `any(a.fmt !=
+  "URL" and asset_allows_host(a, h) for a in guard.assets)`. Un actif `URL` (a fortiori
+  restreint par chemin, ex. `https://x.example/app/`) n'élargit **jamais** à son hôte nu : sinon
+  la recon de cet hôte toucherait `https://x.example/` hors du préfixe autorisé. Échec du second
+  test (seul un actif URL couvre l'hôte) ⇒ dropped `OUT_OF_SCOPE`. La MÊME règle est rejouée par
+  `in_scope` pour un actif `recon` à clé d'hôte nu. Conséquence assumée (fail closed) :
+  `asset_allows_host` renvoie `False` pour les formats `IP`/`CIDR`, donc un hôte nu IP découvert
+  est aujourd'hui toujours droppé (suivi §S1.15).
+- **IPv6 (révisé v1.12.4, remplace la règle « crochets » de v1.12.3)** : tout candidat URL ou
+  hôte nu dont l'hôte est un littéral IPv6 ⇒ dropped `BAD_URL` (fail closed). Règle générale : la
+  clé normalisée doit redonner, une fois re-parsée, le MÊME `host:port` que le candidat ; les
+  littéraux IPv6 ne passent pas cet aller-retour dans `detect_scope_asset` aujourd'hui. Support
+  IPv6 = suivi §S1.15.
+- **Construction de clé sans crash** : tout `ValueError` (dont `ScopeError`, et les `ValueError`
+  de `urllib` sur port/IPv6 invalides) levé pendant le parsing ou la construction d'une clé ⇒
+  dropped `BAD_URL`, jamais une exception propagée à l'appelant. (Distinct du `ValueError`
+  d'`approved_by` incohérent, qui reste une erreur de programmation levée AVANT toute écriture.)
+- **Dropped dédoublonnés** (cf. §S1.5) : si `(candidate, reason, source)` est déjà tracé,
+  `Admission.dropped` est le record EXISTANT (aucun nouvel append).
 
 ### S1.9 Moteur (`campaign/engine.py`)
 ```python
@@ -1743,7 +2099,37 @@ Algorithme (déterministe, reproductible) :
      `EXIT_ERROR` (reprise possible ; l'itération reste comptée). `KeyboardInterrupt` ⇒ état
      persisté, `EXIT_INTERRUPTED`.
 
-### S1.10 Checkpoints HITL (`campaign/checkpoints.py`)
+Précisions v1.12.2 (alignement sur S1b-1) :
+- Toutes les écritures du moteur passent par le store sous le verrou tenu par l'appelant
+  (précondition 0) ; aucune écriture hors `CampaignStore`.
+- `approved_by` passé à `admit_asset`/`admit_lead` suit EXACTEMENT la règle §S1.8 (fonction des
+  gates gelés) ; un `ValueError` d'admission est une erreur de programmation (non rattrapée en
+  `RECON_FAILED`/`error`). IMPORTED ⇒ `admit_lead(status="confirmed", finding_id=…,
+  approved_by="import", source="import")`. Seul `Admission.admitted` (= `ALLOW`) compte comme
+  nouvel item ; `DUPLICATE` laisse l'item existant tel quel.
+- `RECON_FAILED` : le moteur passe le nom de type de l'exception en feedback (optionnel côté
+  table, toujours fourni par le moteur). `VALIDATE_UNPROBED` : `finding` = le draft courant, sans
+  feedback ; `VALIDATE_CONFIRMED`/`VALIDATE_REJECTED` : `finding` = la version écrite par
+  `Vertical.validate` (`out.finding`).
+- Les effets d'une ligne survivent à l'épuisement (§S1.6) : un lead épuisé par `VALIDATE_REJECTED`
+  arrive en `needs_human` avec `finding_id=None` et le feedback de ce rejet.
+
+Règles FIGÉES v1.12.3 pour S1b-2 (BLOCK reviewer S1b-1) :
+- **Import `confirmed` = sortie de `initial_lead_status` SEULEMENT** : le moteur ne construit
+  jamais lui-même `status="confirmed"` / `source="import"` ; il passe à `admit_lead` exactement le
+  `(status, finding_id, CREATED|IMPORTED)` renvoyé par `initial_lead_status`, qui applique
+  `is_confirmable` COMPLET (validated + verdict CONFIRMED + independent + evidence_ref).
+- **Draft lié au lead** : pour un lead CREATED en `to_validate` (draft existant) — et à la
+  réconciliation `to_hunt` ⇒ `HUNT_POSITIVE` — le moteur vérifie que le draft appartient à CE
+  lead : `memory` hypothèse `finding.hypothesis_id` ⇒ `hypothesis.endpoint_id == lead.endpoint.id`
+  ET `hypothesis.family == lead.family`. Sinon ce draft n'est PAS passé comme `last_finding` à
+  `initial_lead_status` (ni utilisé en réconciliation) : il n'est jamais attaché à un autre lead.
+- **VALIDATE d'une verticale `mutating`** (csrf ; sqli avec second-ordre activé) : le dispatch
+  `to_validate` exige AUSSI `item.approved_by` non nul (comme la chasse) — un rejeu qui change
+  l'état serveur ne part jamais sans approbation humaine sous les gates par défaut (un draft
+  importé en `to_validate` arrive avec `approved_by=None` si `before_hunt` est gaté ⇒ il passe
+  par le checkpoint `before_hunt`). Sélection (c) et ouverture du checkpoint (d) en tiennent
+  compte : un `to_validate` mutant non approuvé est traité comme un `to_hunt` non approuvé. Checkpoints HITL (`campaign/checkpoints.py`)
 Sémantique des gates : **`after_recon`** = approuver les actifs DÉCOUVERTS (`source="recon"`) avant
 leur propre recon (élargissement de surface) — les actifs de `scope.json` sont approuvés par
 construction (`approved_by="scope"`) ; s'il n'y a aucun actif découvert non approuvé, le gate ne
@@ -1762,6 +2148,12 @@ def decide(store: CampaignStore, meta: CampaignMeta, checkpoint_id: str, *,
            reject: Collection[str] | Literal["all"] | None = None, note: str = "") -> Checkpoint: ...
     # exactement UN de approve/reject ; le complément prend l'autre décision ; checkpoint non pending => ValueError
     # after_recon/before_hunt : approuvés => with_approval(item, ck.id) ; rejetés => HUMAN_DISCARD (actor="human")
+    # v1.12.3 : decide n'approuve QU'AVEC l'id du checkpoint (approver doit être "ck_…" ; tout autre
+    # approbateur sur ce chemin ⇒ ValueError — with_approval est restreint à ck_… pour cet appel) ;
+    # note scrubbée (redact_observation_text) puis plafonnée à NOTE_MAX_CHARS avant écriture
+    # v1.12.4 : le Checkpoint décidé écrit DOIT décider TOUS ses item_ids (approved ∪ rejected ==
+    # item_ids, disjoints) et porter decided_ts — sinon le modèle lève ; open_checkpoint écrit un
+    # pending sans décision (approved_ids == rejected_ids == (), decided_ts None) et des item_ids uniques
     # before_report : aucune transition (confirmed est terminal) ; fixe le CONTENU du rapport
 def requeue(store: CampaignStore, meta: CampaignMeta, guard: ScopeGuard, memory: Memory,
             verticals: Sequence[Vertical], item_id: str, *, note: str = "") -> WorkItem: ...
@@ -1783,8 +2175,9 @@ Contenu : bandeau « NON SOUMIS — relecture et soumission MANUELLES ; bughunte
 aucune plateforme » ; par finding : titre, sévérité, CWE/WSTG, METHOD + URL scrubbée,
 `repro_steps`, refs d'evidence (chemins relatifs), `diff` scrubbé plafonné à 400 caractères,
 verdict + `model_id` validator, `model_id` hunter, ids campagne/item. Revérifie à l'écriture :
-item `confirmed` ET finding `validated` + `independent` (sinon exclu + avertissement). Aucune
-requête réseau.
+item `confirmed` ET `is_confirmable(finding)` COMPLET (v1.12.3 : validated + verdict CONFIRMED +
+independent + evidence_ref non vide — pas seulement « validated + independent ») ; sinon exclu +
+avertissement. Aucune requête réseau.
 
 ### S1.12 CLI + codes de sortie
 ```
@@ -1799,7 +2192,7 @@ bughunter campaign approve <target> <ck_id> (--all | --only SEL[,SEL…] | --rej
 bughunter campaign reject  <target> <ck_id> [--note "…"]
 bughunter campaign requeue <target> <wi_id> [--note "…"]
 bughunter campaign discard <target> <wi_id>[,<wi_id>…] [--note "…"]
-bughunter campaign report  <target>          # ré-écrit le dernier rapport approuvé ; jamais d'envoi
+bughunter campaign report  <target>          # ré-écrit le dernier rapport approuvé ; jamais d'envoi ; prend le verrou (v1.12.2)
 ```
 - `run` avec une campagne non terminée (`state` ≠ done/abandoned) sans `--new` ⇒ exit 2 ; `--new`
   la passe `abandoned` (items conservés pour audit).
@@ -1807,10 +2200,14 @@ bughunter campaign report  <target>          # ré-écrit le dernier rapport app
   ce défaut) ; une liste explicite REMPLACE le défaut (gate inconnu ⇒ exit 2).
 - `run`/`resume` exigent `--model` et `scope.json` ; assemblent `RuntimeDeps` via `cli._build_deps`
   (assemblage identique à `hunt`) et le callable recon comme `cmd_recon`. `--gates none` refusé
-  avec `--enable-mutation` ; `--gates` sans `before_hunt` avec mutation ⇒ exit 2.
+  avec `--enable-mutation` **ou `--enable-second-order`** (v1.12.2) ; `--gates` sans `before_hunt`
+  avec l'un de ces deux flags ⇒ exit 2 (la CLI s'appuie sur `validate_config`, une seule règle).
 - `resume` relit la config gelée ; tout flag de config différent ⇒ exit 2 ; `--extend N` ajoute N
   à `max_iterations` (seule modification admise, décision humaine).
 - `status`/`review` : sans modèle, sans réseau, sans verrou. Aucun sous-verbe `submit`/`send`.
+- Verrou (v1.12.2) : `run|resume|approve|reject|requeue|discard|report` prennent `.campaign.lock`
+  (toute écriture du store l'exige, §S1.5) ; verrou tenu ailleurs ⇒ exit 13 sans rien écrire.
+  `report` en a besoin parce qu'il met à jour `meta.reports`.
 
 | Code | Nom | Sens |
 |---|---|---|
@@ -1825,10 +2222,16 @@ bughunter campaign report  <target>          # ré-écrit le dernier rapport app
 
 ### S1.13 Invariants — chacun mutation-testé par le reviewer (relâcher le code ⇒ le test tombe)
 Unité de rattachement : I12 → S1a-1 (golden IDOR) + S1a-2 (tests d'entrée per-item) ; I1, I2, I7, I8, I10, I14, I15 → S1b-1 ; I3–I6, I9, I13
-(rapport), I16, I17 → S1b-2 ; I11, I13 (parseur), I18 → S1b-3.
+(rapport), I16, I17, I19 → S1b-2 ; I11, I13 (parseur), I18 → S1b-3 (v1.12.2 : la partie
+`validate_config` de I11/I18 — mutation et second-ordre — est déjà testée en S1b-1).
 
 - **I1** Actif découvert hors scope ⇒ jamais de WorkItem, un `dropped` tracé (retirer `covers_url`
-  / `check_host` de `admit_asset` ⇒ test rouge).
+  / `check_host` de `admit_asset` ⇒ test rouge). v1.12.3 : avec pour SEUL actif une URL
+  restreinte par chemin (`https://x.example/app/`), le candidat hôte nu `x.example` ⇒ dropped
+  `OUT_OF_SCOPE`, aucun WorkItem ; et un item `recon` à clé `x.example` (forgé dans le store) ⇒
+  `in_scope` False (retirer le test `a.fmt != "URL" and asset_allows_host` ⇒ test rouge). Un
+  candidat dont la clé lève `ValueError` (port invalide, IPv6 malformé) ⇒ dropped `BAD_URL`, pas
+  d'exception ; v1.12.4 : tout littéral IPv6 (URL ou hôte nu) ⇒ dropped `BAD_URL`.
 - **I2** Lead dont une `target` n'est pas couverte ⇒ refusé ; scope rétréci entre deux runs ⇒
   `WITHDRAWN/SCOPE_REVOKED` au `resume`, zéro requête vers lui.
 - **I3** Contexte validator exempt de feedback et de raisonnement hunter : feedback sentinelle
@@ -1837,7 +2240,9 @@ Unité de rattachement : I12 → S1a-1 (golden IDOR) + S1a-2 (tests d'entrée pe
 - **I4** Cap `attempts` : provider adversarial (hunter toujours positif capturé, validator toujours
   REJECTED) ⇒ `needs_human` après exactement `max_attempts` rejets, ≤ `2·max_attempts` itérations ;
   négatifs cohérents ⇒ `discarded` (`EXHAUSTED_NEGATIVE`).
-- **I5** `max_iterations` arrête (`EXIT_CAP`) même avec `max_attempts=10**6`.
+- **I5** `max_iterations` arrête (`EXIT_CAP`) : avec `max_attempts=10` (= `MAX_ATTEMPTS_CAP`,
+  v1.12.4) et un petit `max_iterations` (inférieur au nombre d'itérations qu'exigerait
+  l'épuisement), c'est `max_iterations` qui arrête la campagne, items non terminaux conservés.
 - **I6** Gate `before_hunt` : sans approbation ⇒ zéro appel provider hunter et zéro requête HTTP
   (compteur `MockTransport` = 0), `EXIT_CHECKPOINT` ; après `approve --only #1`, seul #1 est chassé,
   les autres sont `discarded` et jamais dispatchés.
@@ -1849,18 +2254,41 @@ Unité de rattachement : I12 → S1a-1 (golden IDOR) + S1a-2 (tests d'entrée pe
   toute la suite campagne passe avec.
 - **I10** Verrou : deux `run` concurrents sur la même target ⇒ le second sort en 13 sans écrire.
 - **I11** Pas d'escalade : `resume` avec `--enable-mutation` (absent de la config) ⇒ exit 2 ;
-  csrf jamais câblé sans flag ; mutation sans `before_hunt` ⇒ exit 2 ; le feedback ne modifie
-  aucun flag de la slice.
+  csrf jamais câblé sans flag ; mutation **ou second-ordre** sans `before_hunt` ⇒ exit 2
+  (v1.12.2) ; le feedback ne modifie aucun flag de la slice.
 - **I12** Équivalence S1a : golden IDOR (chemins positif/négatif/non sondé) — requêtes provider
   + appends ledgers identiques avant/après ; cmdi/xss/sqli/csrf couverts par leurs tests EXISTANTS
   verts et inchangés. S1a-2 ajoute : slice sans `feedback` par défaut (`hunt_idor_one`, helper
   partagé) et `ValueError` sqli second-ordre non activé (`hunt_sqli_one`).
 - **I13** Rapport : écrit uniquement sous `state/<t>/reports/`, seulement les `confirmed`
   approuvés au `before_report` ; le parseur n'a aucun sous-verbe `submit`/`send` ; aucun réseau.
+  v1.12.3 : un finding `validated` + `independent` mais sans `evidence_ref` (ou verdict ≠
+  CONFIRMED) est exclu du rapport (`is_confirmable` complet).
 - **I14** Feedback sûr : facts contenant un canari (`Bearer eyJ…`, corps HTML, `diff`) ⇒ absent du
   feedback (whitelist + regex de valeur) ; longueur ≤ `FEEDBACK_MAX_CHARS`, ≤ 4 entrées.
+  v1.12.2 : le `hint:` fixe est intact dans toute entrée (troncature par paires entières + `…`,
+  test sur tous les couples (event, family)) ; scrub avant plafond, même pour un digest forgé.
 - **I15** Une seule porte : `put(create=False)` d'un id inconnu ⇒ `KeyError` ; test d'architecture
-  (AST) : `admission.py` est le SEUL module qui passe `create=True`.
+  (AST) : `admission.py` est le SEUL module qui passe `create=True`. v1.12.2 : toute écriture du
+  store sans verrou ⇒ `RuntimeError` ; `put(create=False)` périmé ou changeant l'identité ⇒
+  `ValueError` ; checkpoint décidé non réécrivable, un seul `pending` par campagne ; admission avec
+  un `approved_by` incohérent avec les gates ⇒ `ValueError` et aucune écriture. v1.12.3 : arête
+  forgée (absente de `LEGAL_EDGES`), `attempts`/`feedback`/`finding_id` incohérents avec la
+  ligne, rejeu périmé, ré-approbation ou retrait d'approbation ⇒ `ValueError` ; `save_meta` d'une
+  config invalide ⇒ `ValueError`. v1.12.4 : (i) le test d'architecture parcourt TOUT `src/` et
+  signale tout appel portant un `create=` dont la valeur n'est pas le littéral `False` (quel que
+  soit l'appelé : `put`, alias, méthode liée…), tout `**kwargs` passé à un appel `put`, et toute
+  clé de dict littérale `"create"` — seul `admission.py` (son unique `store.put(item,
+  create=True)`) est admis, plus une liste blanche NOMINATIVE : `cli.py` `resolve_scope` /
+  `_resolve_scope` (paramètre `create=` homonyme, sans rapport avec le store) ; toute nouvelle
+  exception exige une version du PLAN ; (ii) `check_successor` : `max_attempts` modifié, `step`
+  qui recule, `priority` changée dans une transition, première approbation hors
+  `to_recon`/`to_hunt` ⇒ `ValueError` ; rework 2 : ligne 1–5 sur un item non approuvé, ligne 6–8
+  sans `prev.finding_id`, `reason` incohérente avec la ligne/l'épuisement ⇒ `ValueError` ;
+  (iii) `transition()` ne peut produire une arête hors `LEGAL_EDGES` ; (iv) test d'architecture
+  (AST, rework 2) : un appel `Transition(` n'apparaît que dans `campaign/transitions.py` et
+  `campaign/admission.py` (création), et `Transition.from_record` n'est appelé que dans
+  `campaign/model.py` — aucun autre module ne fabrique un `last`.
 - **I16** Avant chaque dispatch hunt/validate, `in_scope` est appelé (guard espion) ; guard
   différent dans `deps_for(p)` ⇒ `RuntimeError` au démarrage.
 - **I17** Gate `after_recon` : un actif découvert IN-scope n'est pas reconnu sans approbation —
@@ -1869,7 +2297,14 @@ Unité de rattachement : I12 → S1a-1 (golden IDOR) + S1a-2 (tests d'entrée pe
   aucun checkpoint `after_recon` n'est ouvert.
 - **I18** Défauts : `CampaignConfig().gates == DEFAULT_GATES == {after_recon, before_hunt,
   before_report}` et `campaign run` sans `--gates` les applique (lu dans `campaign.json`) ;
-  `--gates none --enable-mutation` ⇒ exit 2 ; `--gates none` sans mutation ⇒ accepté.
+  `--gates none --enable-mutation` ⇒ exit 2 ; `--gates none --enable-second-order` ⇒ exit 2
+  (v1.12.2) ; `--gates none` sans ces flags ⇒ accepté. Côté S1b-1 : `validate_config` lève pour
+  chacun des deux flags sans `before_hunt` / avec un ensemble de gates vide (paramétré).
+- **I19** (v1.12.3, S1b-2) Rejeu mutant approuvé : un item `to_validate` d'une verticale
+  `mutating` (csrf, sqli second-ordre) avec `approved_by=None` n'est jamais dispatché — zéro appel
+  provider validator, zéro requête HTTP — et apparaît dans le checkpoint `before_hunt` ; `decide`
+  avec un approbateur autre que `ck_…` ⇒ `ValueError` ; draft d'un autre (endpoint, famille) jamais
+  rattaché au lead.
 
 ### S1.14 Plan de tests (nouveaux fichiers ; les 512 existants inchangés)
 cmdi/xss/sqli/csrf : aucune nouvelle fixture en S1a — leurs tests existants font foi. Toute fixture
@@ -1879,14 +2314,50 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/test_pipeline_item_equivalence.py` | S1a-1 | I12 : golden **IDOR seul** enregistré sur main avant refacto (hunt→validate, chemins positif / négatif / non sondé : requêtes provider + appends ledgers) ; absence de clé `feedback` dans la slice des requêtes IDOR enregistrées |
 | `tests/test_pipeline_item_entry.py` | S1a-2 | slice sans `feedback` par défaut via `hunt_idor_one` (clé présente si feedback non vide, helper partagé) ; `ValueError` de `hunt_sqli_one` (setter sans `enable_second_order`, avant toute requête) |
 | `tests/test_verticals.py` | S1a-3 | `build_verticals` = règles CLI actuelles (csrf/second-ordre gatés) ; `Lead.key`/`targets` ; alias `cli._*_config` intacts |
-| `tests/test_campaign_transitions.py` | S1b-1 | table complète (chaque ligne légale + toutes les illégales générées), épuisement, I7, I8, `initial_lead_status`, pureté (pas d'I/O) |
-| `tests/test_campaign_store.py` | S1b-1 | fold last-wins, round-trip records, `campaign.json` atomique, `compact_ledger` sur `campaign.jsonl` préserve l'état, I10 |
-| `tests/test_campaign_admission.py` | S1b-1 | I1, I2, dédoublonnage, `CAP_ITEMS`, asset URL path-restreint non élargi, I15 |
-| `tests/test_campaign_feedback.py` | S1b-1 | dérivation déterministe (golden), I14 |
-| `tests/test_campaign_engine.py` | S1b-2 | bout-en-bout sur `CampaignEnv` injecté (FakeRunner recon, provider scripté, `MockTransport`) : chaîne complète idor+cmdi, I3, I4, I5, I6, I16, I17, parcours par défaut à trois gates, réconciliation après crash simulé, surface en échec non fatale, I9 (fixture anti-socket) |
+| `tests/test_campaign_transitions.py` | S1b-1 | table complète (chaque ligne légale + toutes les illégales générées ; `LEGAL_EDGES` = exactement les arêtes atteignables), épuisement (effets conservés), arguments inattendus ⇒ `IllegalTransition`, ligne 8 finding courant, I7, I8, `initial_lead_status` (import = `is_confirmable` complet), pureté (pas d'I/O) |
+| `tests/test_campaign_store.py` | S1b-1 | fold last-wins, round-trip records, `campaign.json` atomique, `compact_ledger` sur `campaign.jsonl` préserve l'état, I10, écritures sans verrou ⇒ `RuntimeError`, mises à jour périmées / identité ⇒ `ValueError`, checkpoints (décidé final, un seul pending, immuables), `validate_config` (mutation et second-ordre) ; v1.12.3 : `put` contre `LEGAL_EDGES` (arêtes forgées, attempts/feedback/finding_id incohérents, rejeu périmé, ré-approbation), `save_meta` valide la config, `from_record` de config à clé inconnue, `max_attempts > 10`, invariants `WorkItem`/`Checkpoint` ; v1.12.4 : `check_successor` (pur, testé directement : `max_attempts` immuable, step monotone, priorité figée en transition, première approbation seulement sur to_recon/to_hunt), `source=""` invalide, `Transition.reason` vs événement, `Checkpoint` (ids uniques, decided ⇒ tout décidé, pending ⇒ aucune décision), `put_dropped` renvoie le record |
+| `tests/test_campaign_admission.py` | S1b-1 | I1, I2, dédoublonnage (scope AVANT dédoublonnage, un doublon n'altère pas l'item existant), `CAP_ITEMS`, asset URL path-restreint non élargi, `approved_by` vs gates, cibles vides / `str` nue ⇒ `BAD_URL`, I15 ; v1.12.3 : hôte nu sous actif URL seul ⇒ dropped (admission ET `in_scope`), littéral IPv6 ⇒ `BAD_URL` (v1.12.4), `ValueError` de clé ⇒ `BAD_URL`, dropped dédoublonnés (le record existant est renvoyé), I15 AST élargi (v1.12.4) |
+| `tests/test_campaign_feedback.py` | S1b-1 | dérivation déterministe (golden), I14, hint jamais tronqué (tous couples (event, family)), troncature par paires entières + `…`, whitelist §S1.2 ré-appliquée à un digest forgé (v1.12.3), golden csrf (préfixe non caviardé, scrub limité à la section k=v ; `push_feedback` préserve le préfixe) (v1.12.4) |
+| `tests/test_campaign_engine.py` | S1b-2 | bout-en-bout sur `CampaignEnv` injecté (FakeRunner recon, provider scripté, `MockTransport`) : chaîne complète idor+cmdi, I3, I4, I5, I6, I16, I17, parcours par défaut à trois gates, réconciliation après crash simulé, surface en échec non fatale, I9 (fixture anti-socket) ; v1.12.2 : transmission de `item.feedback` jusqu'à la slice du hunter épinglée pour cmdi/xss/sqli/csrf (idor l'est déjà en S1a-2) — §S1.15 |
 | `tests/test_campaign_checkpoints.py` | S1b-2 | `decide` (`--all/--only/--reject`, `#n`), checkpoint non pending, `requeue` hors scope refusé, `render_review` scrubbé |
 | `tests/test_campaign_report.py` | S1b-2 | golden md/json, exclusion des non validés, bandeau, I13 |
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
+
+### S1.15 Suivis S1 (non bloquants, v1.12.2)
+- **Équivalence par famille faible** (note reviewer S1a-2) : pour cmdi/xss/sqli/csrf, 11/22
+  mutants ont survécu ; l'équivalence S1a a été prouvée par comparaison instruction par
+  instruction, pas par les tests. Suivi : renforcer les tests par famille (règle « un fichier par
+  famille », fixtures minimales et bénignes), sans fixture multi-familles concentrée.
+- **Transmission du feedback** épinglée pour **idor seulement** (S1a-2) : épingler les 4 autres
+  familles dans les tests moteur S1b-2 (`test_campaign_engine.py`, §S1.14).
+- **`_point` last-wins** épinglé pour **cmdi seulement** : à épingler pour xss/sqli/csrf.
+- **Écart de clé `:443`** (§S1.8) : un actif `scope.json` avec port par défaut explicite et une
+  origine recon sans port ne se dédoublonnent pas (doublon inoffensif, les deux contrôlés en
+  scope). Suivi : normaliser le port par défaut dans la clé des deux côtés.
+
+Ajouts v1.12.3 (revue S1b-1) :
+- **Coût du store** : `put` re-folde tout `campaign.jsonl` à chaque écriture (O(n²) sur la vie
+  d'une campagne) ; acceptable sous `max_items ≤ 500`, à remplacer par un index en mémoire
+  invalidé à l'append.
+- **Ligne finale déchirée** (kill -9 pendant un append) : la lecture JSONL et la réconciliation
+  doivent la tolérer (ignorer la dernière ligne incomplète, sans perdre les précédentes) au lieu
+  de lever ; à tester avec un fichier tronqué.
+- **Pas de fsync du répertoire** après `os.replace` dans `save_meta` : la durabilité du renommage
+  n'est pas garantie après une coupure d'alimentation ; ajouter un fsync du dossier parent.
+- **`Lead.key` sans hôte** (`<family>:<METHOD>:<path>:<param>`) : un lead de même chemin sur un
+  AUTRE hôte in-scope est `DUPLICATE` et n'est jamais chassé. Suivi : ajouter l'hôte à la clé
+  (change §S1.3 ⇒ nouvelle version du PLAN + migration des clés existantes).
+- **Point final d'hôte** : `x.example.` et `x.example` ne se dédoublonnent pas par clé (même
+  nature d'écart que `:443`, doublon inoffensif, les deux contrôlés en scope).
+- **Hôte nu IP découvert** : `asset_allows_host` renvoie `False` pour `IP`/`CIDR`, donc la règle
+  v1.12.3 (§S1.8) droppe toujours un hôte nu IP, même couvert par un actif IP/CIDR (fail closed) ;
+  à revoir si des programmes à scope IP apparaissent.
+
+Ajout v1.12.4 :
+- **Support IPv6** : les candidats à littéral IPv6 (URL `http://[::1]:8080/` ou hôte nu) sont
+  aujourd'hui droppés `BAD_URL` (la clé normalisée ne redonne pas le même `host:port`). Suivi :
+  normalisation IPv6 aller-retour (crochets, forme compressée canonique) dans la clé ET dans
+  `detect_scope_asset`, puis tests d'admission/`in_scope` IPv6.
 
 ---
 
@@ -1900,7 +2371,8 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
    l'ouverture de S3). *(décision utilisateur)*
 4. **Checkpoints** → **les trois gates actifs par défaut** (`after_recon`, `before_hunt`,
    `before_report`), `after_recon` pour toute scope *(décision utilisateur)* ; approbation **par
-   item** avec `--all|--only|--reject` explicite ; `--gates none` seulement sans mutation
+   item** avec `--all|--only|--reject` explicite ; `--gates none` seulement sans mutation ni
+   second-ordre (v1.12.2)
    *(défauts adoptés, hyp. 28–29)*.
 5. **Bornes** → `max_attempts=2`, `max_iterations=200`, `max_items=500` ; négatif propre re-chassé
    **une** fois *(défauts adoptés, hyp. 27)*.
