@@ -7,6 +7,19 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.12.1 (2026-11-30, correctif de périmètre des tests S1a — décision utilisateur)** — Aucun
+  code ; contrats S1 inchangés hormis la vérification S1a. (1) Le golden S1a-1 est restreint à la
+  **famille IDOR SEULE** (lecture cross-user, aucun payload d'injection) : il valide le CÂBLAGE de
+  l'orchestration (suite des requêtes provider hunt→validate + écritures ledgers, chemins positif /
+  négatif / non sondé), pas la couverture par famille. La préservation de cmdi/xss/sqli/csrf en
+  S1a-2/S1a-3 repose sur leurs fichiers de tests EXISTANTS, verts et inchangés ; une fixture
+  multi-familles concentrée est **interdite** ; fixtures minimales et bénignes. (2) Les deux tests
+  qui exigent les fonctions per-item (slice sans `feedback` par défaut via `hunt_*_one`, `ValueError`
+  sqli second-ordre non activé via `hunt_sqli_one`) passent en **S1a-2** (nouveau
+  `tests/test_pipeline_item_entry.py`) ; S1a-1 n'affirme que l'absence de clé `feedback` dans la
+  slice actuelle, lue sur les requêtes IDOR enregistrées. (3) Règle de process : une unité qui doit
+  écrire beaucoup de fixtures est découpée en petites unités, **un fichier par famille**, jamais un
+  gros fichier concentré. §12, roadmap S1a, §S1.2 (vérification), §S1.13 (I12), §S1.14 mis à jour.
 - **v1.12 (2026-11-30, contrats S1 FIGÉS — décisions utilisateur)** — Aucun code. Les contrats
   « Incrément S1 » (S1a + S1b) passent de PROPOSÉ à **FIGÉ (v1.12, 2026-11-30)**. Décisions
   utilisateur : (1) un seul incrément **S1a PUIS S1b**, S1a en commits séparés revus et verts seuls,
@@ -780,7 +793,7 @@ reste le seul levier, comportement identique.
 | **P1** Verticale IDOR | `AGENTS.md` + `recon/SKILL.md` + `idor/SKILL.md` + agents recon/hunter + ledgers + vues ; IDOR bout-en-bout sur Juice Shop, finding avec evidence | skill-author, core-engineer, tooling-engineer | reviewer |
 | **P2** Validator + couverture | Validator indépendant + SSRF/XSS/auth-bypass ; harnais XBOW local + baseline chiffrée | core-engineer, skill-author, eval-engineer | reviewer |
 | **P3** Durcissement | compaction mémoire, business-logic, rapport final triable, doc multi-modèles (27B vs MoE), métriques comparées | tous | reviewer |
-| **S1a** Refacto per-item (FIGÉ v1.12 ; commits S1a-1/2/3) | `*_one` per-item + `FactsDigest`/`HuntOutcome`/`ValidateOutcome` ; `run_hunt*`/`run_validate*` = boucles minces ; `orchestrator/verticals.py` (déplacement pur depuis `cli.py`, alias conservés) ; golden d'équivalence | core-engineer, eval-engineer | reviewer (équivalence octet pour octet) |
+| **S1a** Refacto per-item (FIGÉ v1.12 ; commits S1a-1/2/3) | `*_one` per-item + `FactsDigest`/`HuntOutcome`/`ValidateOutcome` ; `run_hunt*`/`run_validate*` = boucles minces ; `orchestrator/verticals.py` (déplacement pur depuis `cli.py`, alias conservés) ; golden de câblage IDOR seul (S1a-1) + tests d'entrée per-item (S1a-2) ; autres familles = tests existants inchangés | core-engineer, eval-engineer | reviewer (équivalence octet pour octet) |
 | **S1b-1** Noyau campagne (FIGÉ v1.12) | `campaign/{model,transitions,feedback,admission,store}.py` + tests unitaires | core-engineer, tooling-engineer, eval-engineer | reviewer (I1, I2, I7, I8, I10, I14, I15) |
 | **S1b-2** Moteur + HITL + rapport (FIGÉ v1.12) | `campaign/{engine,checkpoints,report}.py` + tests moteur hermétiques | core-engineer, eval-engineer | reviewer (I3–I6, I9, I13 rapport, I16, I17) |
 | **S1b-3** CLI + e2e (FIGÉ v1.12) | sous-commandes `campaign …`, test e2e hermétique, README + annexe SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I11, I13 parseur, I18, codes de sortie) |
@@ -1190,26 +1203,41 @@ optionnel). **Commits directs sur `main`**, un commit conventionnel par unité (
 jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
 existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
 tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
-qu'après le PASS reviewer de la précédente.
+qu'après le PASS reviewer de la précédente. **Règle fixtures (v1.12.1)** : une unité qui doit écrire
+beaucoup de fixtures est découpée en petites unités, **un fichier par famille** ; jamais un gros
+fichier de fixtures concentré multi-familles. Fixtures minimales et bénignes (aucun payload armé).
 
 ### S1a — Refacto per-item à comportement constant (prérequis) — FIGÉ (v1.12, 2026-11-30)
 - **Livrables** : `*_one` per-item + `FactsDigest`/`HuntOutcome`/`ValidateOutcome` dans
   `orchestrator/pipeline.py` ; `run_hunt*`/`run_validate*` réduits à des boucles minces (sélection
   inchangée → `*_one` → accumulation) ; `orchestrator/verticals.py` (déplacement PUR des helpers de
   config/seed de `cli.py`, alias conservés dans `cli.py` — `tests` utilise `cli._sqli_config`) ;
-  test golden d'équivalence.
-- **Agents BUILD** : core-engineer (pipeline, verticals), eval-engineer (golden).
-- **Critères reviewer** : (1) golden enregistré **sur main AVANT la refacto** : pour les 5 familles,
+  golden de câblage IDOR (S1a-1) ; tests d'entrée per-item (S1a-2).
+- **Agents BUILD** : core-engineer (pipeline, verticals), eval-engineer (golden IDOR, tests d'entrée).
+- **Critères reviewer** : (1) golden **IDOR SEUL** enregistré **sur main AVANT la refacto** (lecture
+  cross-user, aucun payload d'injection) : chemins positif / négatif / non sondé de hunt→validate ;
   la suite des `CompletionRequest` envoyées au provider et la suite des appends ledgers (champs hors
-  `id`/`ts`) sont identiques après ; (2) aucun test existant modifié ; (3) aucune signature publique
-  existante changée ; (4) slice d'état du hunter sans clé `feedback` quand `feedback=()`.
+  `id`/`ts`) sont identiques après. Il valide le câblage de l'orchestration, PAS la couverture par
+  famille ; (2) cmdi/xss/sqli/csrf : préservation prouvée par leurs fichiers de tests EXISTANTS
+  (`test_cli_{cmdi,xss,sqli,sqli_second_order,csrf}.py`, `test_pipeline.py`, `test_*_probe.py`),
+  verts et **non modifiés** ; **interdit** : une fixture multi-familles concentrée ; (3) aucun test
+  existant modifié ; (4) aucune signature publique existante changée ; (5) slice d'état du hunter
+  sans clé `feedback` quand `feedback=()` (S1a-1 : sur les requêtes IDOR enregistrées ; S1a-2 : via
+  `hunt_idor_one`, la clé étant ajoutée par UN helper partagé par tous les `hunt_*_one`, testé
+  unitairement).
 - **Unités de commit** (chacune verte seule) :
-  - **S1a-1** `test(pipeline): golden equivalence fixture` — enregistre le golden sur le code
-    ACTUEL (aucun changement `src/`) ; `tests/test_pipeline_item_equivalence.py` vert sur main.
+  - **S1a-1** `test(pipeline): IDOR orchestration golden` — enregistre le golden IDOR sur le code
+    ACTUEL (aucun changement `src/`) ; `tests/test_pipeline_item_equivalence.py` vert sur main ;
+    affirme seulement, sur les requêtes IDOR enregistrées, que la slice actuelle n'a pas de clé
+    `feedback`. Fixture minimale et bénigne (provider scripté + `MockTransport`, 2 identités).
   - **S1a-2** `refactor(pipeline): per-item hunt/validate entry points` — `*_one`, `FactsDigest`,
-    `HuntOutcome`/`ValidateOutcome`, boucles minces ; le golden S1a-1 reste vert SANS être régénéré.
+    `HuntOutcome`/`ValidateOutcome`, boucles minces ; le golden S1a-1 reste vert SANS être
+    régénéré ; tests existants des 4 autres familles verts et inchangés ; nouveau
+    `tests/test_pipeline_item_entry.py` : slice sans `feedback` par défaut via `hunt_idor_one` (+ clé
+    présente si feedback non vide, via le helper partagé) et `ValueError` de `hunt_sqli_one` sur un
+    point à `setter` sans `enable_second_order` (levé AVANT toute requête : aucune fixture HTTP).
   - **S1a-3** `refactor(orchestrator): extract family verticals from cli` — `verticals.py`,
-    alias dans `cli.py`, `tests/test_verticals.py` ; golden toujours vert.
+    alias dans `cli.py`, `tests/test_verticals.py` ; golden IDOR et tests existants toujours verts.
 - **Hors périmètre** : tout comportement nouveau (campagne, feedback, checkpoints).
 
 ### S1b — Campagne + boucle de feedback + checkpoints humains — FIGÉ (v1.12, 2026-11-30)
@@ -1371,7 +1399,8 @@ def validate_sqli_one(deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: 
 Règles :
 - **Équivalence** : avec `feedback=()` et `persist_unprobed=True`, mêmes requêtes provider et même
   suite d'appends ledgers que le code actuel. `state_slice["feedback"]` n'existe **que** si
-  `feedback` est non vide ; le `goal` ne change jamais.
+  `feedback` est non vide ; le `goal` ne change jamais. *Vérification (v1.12.1)* : golden de câblage
+  IDOR seul + tests existants par famille inchangés (aucune fixture multi-familles concentrée).
 - **Indépendance structurelle** : aucun `validate_*_one` n'a de paramètre feedback ; le contexte
   validator reste construit UNIQUEMENT par `build_validator_context(claim, finding.repro_steps, …)`.
 - `*_one` ne fait PAS la sélection (filtre `tested_for`, appariement de point, gating second-ordre) :
@@ -1795,7 +1824,7 @@ bughunter campaign report  <target>          # ré-écrit le dernier rapport app
 | 130 | EXIT_INTERRUPTED | SIGINT ; état persisté |
 
 ### S1.13 Invariants — chacun mutation-testé par le reviewer (relâcher le code ⇒ le test tombe)
-Unité de rattachement : I12 → S1a ; I1, I2, I7, I8, I10, I14, I15 → S1b-1 ; I3–I6, I9, I13
+Unité de rattachement : I12 → S1a-1 (golden IDOR) + S1a-2 (tests d'entrée per-item) ; I1, I2, I7, I8, I10, I14, I15 → S1b-1 ; I3–I6, I9, I13
 (rapport), I16, I17 → S1b-2 ; I11, I13 (parseur), I18 → S1b-3.
 
 - **I1** Actif découvert hors scope ⇒ jamais de WorkItem, un `dropped` tracé (retirer `covers_url`
@@ -1822,7 +1851,10 @@ Unité de rattachement : I12 → S1a ; I1, I2, I7, I8, I10, I14, I15 → S1b-1 ;
 - **I11** Pas d'escalade : `resume` avec `--enable-mutation` (absent de la config) ⇒ exit 2 ;
   csrf jamais câblé sans flag ; mutation sans `before_hunt` ⇒ exit 2 ; le feedback ne modifie
   aucun flag de la slice.
-- **I12** Équivalence S1a : golden requêtes provider + appends ledgers identiques avant/après.
+- **I12** Équivalence S1a : golden IDOR (chemins positif/négatif/non sondé) — requêtes provider
+  + appends ledgers identiques avant/après ; cmdi/xss/sqli/csrf couverts par leurs tests EXISTANTS
+  verts et inchangés. S1a-2 ajoute : slice sans `feedback` par défaut (`hunt_idor_one`, helper
+  partagé) et `ValueError` sqli second-ordre non activé (`hunt_sqli_one`).
 - **I13** Rapport : écrit uniquement sous `state/<t>/reports/`, seulement les `confirmed`
   approuvés au `before_report` ; le parseur n'a aucun sous-verbe `submit`/`send` ; aucun réseau.
 - **I14** Feedback sûr : facts contenant un canari (`Bearer eyJ…`, corps HTML, `diff`) ⇒ absent du
@@ -1840,9 +1872,12 @@ Unité de rattachement : I12 → S1a ; I1, I2, I7, I8, I10, I14, I15 → S1b-1 ;
   `--gates none --enable-mutation` ⇒ exit 2 ; `--gates none` sans mutation ⇒ accepté.
 
 ### S1.14 Plan de tests (nouveaux fichiers ; les 512 existants inchangés)
+cmdi/xss/sqli/csrf : aucune nouvelle fixture en S1a — leurs tests existants font foi. Toute fixture
+supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | Fichier | Unité | Couvre |
 |---|---|---|
-| `tests/test_pipeline_item_equivalence.py` | S1a-1 | I12 : golden 5 familles (fixture enregistrée sur main avant refacto) ; slice sans `feedback` par défaut ; `ValueError` sqli second-ordre non activé |
+| `tests/test_pipeline_item_equivalence.py` | S1a-1 | I12 : golden **IDOR seul** enregistré sur main avant refacto (hunt→validate, chemins positif / négatif / non sondé : requêtes provider + appends ledgers) ; absence de clé `feedback` dans la slice des requêtes IDOR enregistrées |
+| `tests/test_pipeline_item_entry.py` | S1a-2 | slice sans `feedback` par défaut via `hunt_idor_one` (clé présente si feedback non vide, helper partagé) ; `ValueError` de `hunt_sqli_one` (setter sans `enable_second_order`, avant toute requête) |
 | `tests/test_verticals.py` | S1a-3 | `build_verticals` = règles CLI actuelles (csrf/second-ordre gatés) ; `Lead.key`/`targets` ; alias `cli._*_config` intacts |
 | `tests/test_campaign_transitions.py` | S1b-1 | table complète (chaque ligne légale + toutes les illégales générées), épuisement, I7, I8, `initial_lead_status`, pureté (pas d'I/O) |
 | `tests/test_campaign_store.py` | S1b-1 | fold last-wins, round-trip records, `campaign.json` atomique, `compact_ledger` sur `campaign.jsonl` préserve l'état, I10 |
