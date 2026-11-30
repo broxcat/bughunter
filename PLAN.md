@@ -1,13 +1,50 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.12.4 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
+> **Statut : v1.12.6 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
 > Training + interrupteur de raisonnement livrés (sur main) ; contrats S1a/S1b (campagne semi-autonome)
-> FIGÉS (v1.12, 2026-11-30, précisés v1.12.2–v1.12.4) ; S1a livré (S1a-1/2/3 sur main), S1b-1 : rework 2 fait,
-> en re-revue, S1b-2/S1b-3 à venir ; S2–S4 restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
+> FIGÉS (v1.12, 2026-11-30, précisés v1.12.2–v1.12.6) ; S1a livré (S1a-1/2/3 sur main), S1b-1 livré
+> (commit 0f019e3) ; S1b-2 implémenté, en revue ; S1b-3 à venir ; S2–S4 restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.12.6 (2026-11-30, durcissement approbation + exigences S1b-3)** — Aucun code.
+  (1) **Première approbation = checkpoint décidé** (§S1.5(b), §S1.6, I15) : en « même état »,
+  `check_successor` n'accepte qu'un id `ck_…`, et `store.put(create=False)` exige en plus un
+  checkpoint `decided` de la MÊME campagne, d'id `new.approved_by`, qui liste l'item dans
+  `approved_ids` (`decide` écrit le checkpoint d'abord, v1.12.5). Les approbateurs d'admission
+  (`scope`/`import`/`auto:no-gate`) sont posés à la création ; `"human"` uniquement par la
+  transition ligne 10. Test AST : `replace(` avec `approved_by=` ou `**kwargs` interdit hors
+  `campaign/transitions.py`. (2) **Détection de queue déchirée sur les octets parsés** (§S1.5) :
+  une seule lecture par opération, pas de course « lu deux fois » pour les lecteurs sans verrou
+  (`status`/`review`). (3) **Exigences S1b-3** enregistrées (§S1.12) : même instance de guard
+  pour la recon (test CLI), verrou/codes de sortie par sous-commande, `resume` gelé sauf
+  `--extend`, `run` sans `--new`, `ValueError` d'admission = crash, gating mutation/second-ordre,
+  `DEFAULT_GATES` écrits, `config.families` → `build_verticals`, `--max-attempts > 10` ⇒ exit 2.
+  (4) §S1.15 : ledger mémoire déchiré fait toujours lever `Memory` (préexistant, désormais sur le
+  chemin de réconciliation). (5) Note de mutation-testing pour le reviewer (roadmap S1b) : purge
+  de `__pycache__` + `PYTHONDONTWRITEBYTECODE=1` entre mutants. Hypothèses 49–50.
+- **v1.12.5 (2026-11-30, réconciliation S1b-2 — moteur, checkpoints, rapport)** — Aucun code.
+  (1) **Incohérence corrigée** : §S1.9/I19 envoyait un `to_validate` mutant non approuvé au
+  checkpoint `before_hunt`, mais `with_approval` (§S1.6) et `check_successor` (§S1.5(b)) ne
+  permettaient une première approbation que sur `to_recon`/`to_hunt`. Décision : la première
+  approbation (`None` → approbateur valide) est AUSSI permise sur `to_validate`, pour toute
+  verticale (le store ignore `mutating` ; une approbation n'ajoute que du gating) ; règle moteur
+  I19 inchangée. (2) Choix d'implémentation S1b-2 acceptés comme contrat (§S1.5, §S1.8–§S1.11,
+  §S1.14) : tolérance de la ligne finale déchirée dans le store (lecture qui l'ignore, réparation
+  sous verrou avant append, ligne corrompue au milieu ⇒ erreur) ; `max_iterations` contrôlé juste
+  avant chaque dispatch ; Ctrl-C ⇒ `paused`, `last_exit=130` ; checkpoint pending au démarrage ⇒
+  `EXIT_CHECKPOINT` sans écriture ; l'écriture de priorité surface est l'unique écriture moteur
+  « même état » ; candidats recon = origines des endpoints trouvés moins `ReconReport.hosts`,
+  l'hôte de l'actif et les clés d'actifs connues ; rapport JSON avec `requested_ids`, `seq` =
+  rapports existants + 1, `write_report` sous verrou et seulement sous `state/<t>/reports` ;
+  notes moteur sur le logger `bughunter.campaign.engine` ; fail-closed (incohérence
+  outcome/item, `to_validate` dont le finding courant n'est pas draft ⇒ `EXIT_ERROR` ; campagne
+  abandonnée ou meta/store/target incohérents refusés ; `new_campaign` n'écrase pas une campagne
+  active) ; `decide` (`#n`, calcul complet avant écriture, checkpoint décidé écrit en premier,
+  rejet d'un item déjà `discarded` = no-op) ; constantes de sortie dans `engine.py` ; fichiers de
+  test additionnels `tests/_campaign_fakes.py` et goldens `tests/golden/campaign_report.{md,json}`
+  autorisés. Suivi « ligne déchirée » (§S1.15) soldé. Hypothèses 46–48.
 - **v1.12.4 (2026-11-30, alignement final S1b-1 après rework)** — Aucun code. (1) **I5** : la
   borne `max_attempts ≤ MAX_ATTEMPTS_CAP = 10` rend caduque la formulation `max_attempts=10**6` ;
   le test I5 utilise `max_attempts=10` et un petit `max_iterations` (c'est `max_iterations` qui
@@ -1017,6 +1054,31 @@ n'a pas été tranchée — révisables seulement par une nouvelle version du PL
     coût LLM, convergence (I4/I5) et préfixe de feedback (§S1.7) bornés. Révisable par
     l'utilisateur (nouvelle version du PLAN).
 
+**Précisions DÉCIDÉES v1.12.5** (réconciliation S1b-2)
+
+46. **Première approbation permise aussi sur `to_validate`, pour toute verticale** — nécessaire à
+    I19 (rejeu mutant approuvé au `before_hunt`) ; le store ne connaît pas `mutating` et une
+    approbation ne fait qu'ajouter du gating, donc l'autoriser partout ne relâche rien.
+47. **Robustesse fail-closed du moteur** : ligne finale déchirée réparée sous verrou (corruption
+    au milieu ⇒ erreur), `max_iterations` contrôlé au dispatch, Ctrl-C ⇒ `paused`/130, pending au
+    démarrage ⇒ aucune écriture, incohérence outcome/item ou finding non draft ⇒ `EXIT_ERROR`,
+    campagne abandonnée ou meta/target incohérents refusés, `new_campaign` n'écrase rien — l'état
+    reste toujours reprenable et jamais silencieusement faux.
+48. **`decide` écrit le checkpoint décidé AVANT les items** (après calcul complet) — la décision
+    humaine est la donnée la plus coûteuse à reperdre ; un crash entre les deux est rattrapable,
+    l'inverse (items approuvés sans décision tracée) violerait l'audit. Notes moteur sur un logger
+    (pas de champ dans `CampaignResult`, signature figée inchangée).
+
+**Précisions DÉCIDÉES v1.12.6**
+
+49. **Une première approbation n'existe que adossée à un checkpoint `decided` qui la liste** —
+    l'approbation est LA décision humaine du système ; la rendre vérifiable au store (et non
+    seulement dans `decide`) empêche toute écriture d'approbation sans trace d'audit ; les autres
+    approbateurs sont structurels (création, ligne 10) et ne passent jamais par une mise à jour.
+50. **Une lecture par opération dans le store** — les lecteurs sans verrou (`status`/`review`)
+    sont concurrents d'un `run` ; détecter la queue sur d'autres octets que ceux parsés créerait
+    des faux positifs de corruption.
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
@@ -1386,6 +1448,9 @@ fichier de fixtures concentré multi-familles. Fixtures minimales et bénignes (
   l'unité qui introduit le code concerné ; borne de convergence vérifiée par un provider
   adversarial ; aucun changement de schéma §7 ; aucun nouvel outil ni payload ; aucune commande
   `submit` ; golden S1a toujours vert (aucune requête provider des commandes existantes ne change).
+  **Mutation-testing (v1.12.6)** : entre deux mutants, purger les `__pycache__` et exporter
+  `PYTHONDONTWRITEBYTECODE=1` — un mutant de même taille restauré dans la même seconde peut
+  sinon faire exécuter un `.pyc` périmé (mtime+taille identiques) et fausser le verdict.
 - **Unités de commit** (frontières strictes ; une unité ne modifie pas les fichiers d'une unité
   déjà revue sauf correctif signalé au reviewer) :
   - **S1b-1** `feat(campaign): work-queue model, pure transitions, feedback, scope admission, store`
@@ -1468,8 +1533,8 @@ def build_phase_deps(routing: PhaseRouting | None, default_card: ModelCard, *,
 ## Incrément S1 — contrats FIGÉS (v1.12, 2026-11-30)
 
 > **Statut : FIGÉ (v1.12, 2026-11-30)** — validé par l'utilisateur (« Questions S1 — TRANCHÉES »).
-> État (v1.12.4) : S1a-1/2/3 livrés sur main ; S1b-1 : rework 2 fait, en re-revue ; S1b-2/3 à venir.
-> Les précisions v1.12.2–v1.12.4 (§S1.4–§S1.15) font partie du contrat. Noms, signatures, schémas, table de transitions, CLI et codes de
+> État (v1.12.5) : S1a-1/2/3 livrés sur main ; S1b-1 livré (0f019e3) ; S1b-2 implémenté,
+> en revue ; S1b-3 à venir. Les précisions v1.12.2–v1.12.6 (§S1.4–§S1.15) font partie du contrat. Noms, signatures, schémas, table de transitions, CLI et codes de
 > sortie ci-dessous sont le contrat : toute dérive se corrige ICI d'abord (rôle `architect`, nouvelle
 > version du PLAN), puis dans le code. Ordre d'implémentation : S1a-1 → S1a-2 → S1a-3 → S1b-1 →
 > S1b-2 → S1b-3 (cf. roadmap).
@@ -1776,8 +1841,16 @@ Règles d'écriture (FIGÉES v1.12.2, issues de S1b-1) :
   `new` doit être, par rapport à l'item stocké `prev`, EXACTEMENT l'un de :
   - **même état** (`new.last == prev.last`) : tous les champs égaux sauf `ts`, `priority` et
     `approved_by` ; `approved_by` égal, ou **première approbation** : `prev.approved_by is None`,
-    `prev.status ∈ {to_recon, to_hunt}` et `is_valid_approver(new.approved_by)` (jamais une
-    ré-approbation, un retrait, ni une approbation d'un autre statut) ;
+    `prev.status ∈ {to_recon, to_hunt, to_validate}` (to_validate : v1.12.5, toute verticale — le
+    store ignore `mutating`) et `new.approved_by` est un id **`ck_…`** (v1.12.6 ;
+    `is_valid_approver` ne suffit plus) (jamais une ré-approbation, un retrait, ni une
+    approbation d'un autre statut). **v1.12.6, côté store** (`check_successor` est pur et ne voit
+    pas les checkpoints) : `put(create=False)` d'une première approbation exige en plus un
+    checkpoint `decided` de la MÊME campagne, d'id `new.approved_by`, avec `new.id ∈
+    approved_ids` — sinon `ValueError`. Ordre garanti par `decide` (checkpoint écrit d'abord,
+    v1.12.5). Les autres approbateurs ne s'obtiennent JAMAIS par une mise à jour : `scope`/
+    `import`/`auto:no-gate` sont posés à la création (admission, §S1.8), `"human"` uniquement par
+    la transition ligne 10 (`HUMAN_REQUEUE`) ;
   - **une transition** : `new.last` non nul, `(new.last.src, new.last.event, new.last.actor,
     new.last.dst) ∈ LEGAL_EDGES`, `new.last.src == prev.status`, `new.status == new.last.dst` ;
     `new.attempts == prev.attempts + 1` pour les lignes qui incrémentent (2, 4, 5, 7, 8),
@@ -1809,6 +1882,17 @@ Règles d'écriture (FIGÉES v1.12.2, issues de S1b-1) :
   un candidat déjà tracé avec la même raison et la même source n'est pas réécrit ; le journal
   d'audit ne grossit pas à chaque recon répétée. v1.12.4 : renvoie le `DroppedCandidate` tamponné,
   ou le record EXISTANT en cas de doublon (l'admission le renvoie tel quel dans `Admission.dropped`).
+- **Ligne finale déchirée (v1.12.5, privé au store)** : un append interrompu (kill -9) ne peut
+  abîmer que les octets après le dernier `\n`. Lecture : une DERNIÈRE ligne incomplète est
+  ignorée (une queue qui décode encore en un objet JSON entier n'a perdu que son `\n` et est
+  lue) ; une ligne corrompue AILLEURS qu'en dernière position lève toujours (`ValueError`).
+  Écriture : sous le verrou, AVANT tout append, le store tronque un record déchiré (jamais
+  acquitté) ou ajoute le `\n` manquant. Le moteur journalise la réparation (logger, §S1.9).
+  Aucune API publique nouvelle. **v1.12.6** : la détection de queue déchirée travaille sur les
+  MÊMES octets que ceux parsés — une seule lecture du fichier par opération (pas de « lire pour
+  parser, relire pour détecter la queue ») : un lecteur sans verrou (`status`/`review`) ne peut
+  pas voir une queue différente entre les deux, ni prendre un append concurrent pour une
+  corruption au milieu.
 
 ### S1.6 Machine d'états (`campaign/transitions.py`) — fonction PURE
 ```python
@@ -1823,7 +1907,10 @@ def transition(item: WorkItem, event: Event, *, actor: Actor, step: int,
     # PURE : ni I/O ni horloge (ts="" ; le store tamponne). Toute ligne absente de la table => IllegalTransition.
     # v1.12.4 : affirme aussi (src, event, actor, dst) ∈ LEGAL_EDGES avant de renvoyer (défense en profondeur)
 def with_approval(item: WorkItem, approver: str) -> WorkItem: ...
-    # seulement to_recon|to_hunt avec approved_by None ; sinon IllegalTransition. Ne change pas le statut.
+    # v1.12.6 : seul un approver "ck_…" est persistable (le store exige le checkpoint décidé correspondant) ;
+    # seulement to_recon|to_hunt|to_validate (to_validate : v1.12.5) avec approved_by None ; sinon
+    # IllegalTransition. Ne change pas le statut. Permis pour toute verticale (le moteur n'en a
+    # besoin que pour les to_validate mutants, I19 ; une approbation n'ajoute que du gating).
 def check_successor(previous: WorkItem, item: WorkItem) -> None: ...
     # v1.12.4, PURE : ValueError sauf si item est une mise à jour légale de previous (§S1.5(b)) ;
     # seul appelant en production : CampaignStore.put(create=False)
@@ -1974,8 +2061,9 @@ def in_scope(guard: ScopeGuard, item: WorkItem, lead: Lead | None) -> bool: ...
   hôte nu ⇒ `guard.check_host(host).allow` ET un actif NON-URL l'autorise (règle durcie v1.12.3,
   ci-dessous) (ni l'un ni l'autre ne consomme le rate-limit). Refus ⇒
   `DroppedCandidate` (raison du guard : OUT_OF_SCOPE / EXCLUDED / BAD_URL), **jamais** de WorkItem.
-  Candidats : hôtes des endpoints persistés par la recon de l'actif, moins `ReconReport.hosts` (déjà
-  reconnus dans le même run), moins les `key` d'actifs connus. Un asset URL path-restreint n'est
+  Candidats (précisé v1.12.5) : origines `scheme://netloc/` des endpoints persistés par la recon de
+  l'actif, moins les hôtes de `ReconReport.hosts` (déjà reconnus dans le même run), moins l'hôte
+  de l'actif lui-même, moins les hôtes des `key` d'actifs connus (§S1.9). Un asset URL path-restreint n'est
   jamais élargi (son origine n'est pas couverte ⇒ pas de candidat).
 - Lead : **toutes** `lead.targets` doivent être `covers_url` (même logique que `mcp/gate.py`).
 - Dédoublonnage par `key` (item existant renvoyé, `DUPLICATE`) ; nombre d'items ≥ `max_items` ⇒
@@ -2065,14 +2153,18 @@ def run_campaign(env: CampaignEnv, meta: CampaignMeta) -> CampaignResult: ...
 Algorithme (déterministe, reproductible) :
 0. **Préconditions** : `env.store.locked` ; `env.deps_for(p).guard is env.guard` pour
    surface/hunt/validate (sinon `RuntimeError`) ; checkpoint `pending` ⇒ retour immédiat
-   `EXIT_CHECKPOINT`, aucun travail.
+   `EXIT_CHECKPOINT`, aucun travail et **aucune écriture** (v1.12.5). v1.12.5 : `meta` doit
+   correspondre au store (même id que `campaign.json`, `safe_target_name(meta.target)` == dossier
+   du store) et ne pas être `abandoned` — sinon `RuntimeError`.
 1. **Réconciliation** (crash-safe, idempotente) avec les ledgers : `to_hunt` dont un draft
    capturé plus récent existe pour (endpoint, famille) ⇒ `HUNT_POSITIVE` ; `to_validate` dont le
    finding est déjà `validated`/`retracted` ⇒ `VALIDATE_CONFIRMED`/`VALIDATE_REJECTED`.
 2. **Re-check scope/config** des items non terminaux hors `needs_human` ⇒ `WITHDRAWN`.
 3. **Amorçage** (campagne vide) : chaque actif de `scope.json` ⇒ `admit_asset(source="scope",
    approved_by="scope")` ; `skip_recon` ⇒ pas d'asset, leads directement.
-4. **Boucle** : (a) `meta.iterations >= max_iterations` ⇒ `capped`, `EXIT_CAP`. (b) Quand plus
+4. **Boucle** : (a) `meta.iterations >= max_iterations` ⇒ `capped`, `EXIT_CAP` — contrôlé
+   **juste avant chaque dispatch** (v1.12.5), après la sélection (c) : une campagne qui n'a plus
+   rien à dispatcher au moment où elle atteint le cap termine normalement (`done`, etc.). (b) Quand plus
    aucun `to_recon` exécutable : `seed_leads` = `vertical.seed` puis `vertical.leads` ⇒
    `initial_lead_status` ⇒ `admit_lead` (`approved_by=None` si `before_hunt` ∈ gates, sinon
    `"auto:no-gate"` ; `"import"` pour IMPORTED) ; puis, si `config.surface` et des leads
@@ -2097,7 +2189,7 @@ Algorithme (déterministe, reproductible) :
      `not out.probed` ; sinon `VALIDATE_REJECTED`.
    - Exception provider/runtime (LLM injoignable…) ⇒ aucune transition pour l'item, `state="error"`,
      `EXIT_ERROR` (reprise possible ; l'itération reste comptée). `KeyboardInterrupt` ⇒ état
-     persisté, `EXIT_INTERRUPTED`.
+     persisté, `state="paused"`, `last_exit=130`, `EXIT_INTERRUPTED` (v1.12.5).
 
 Précisions v1.12.2 (alignement sur S1b-1) :
 - Toutes les écritures du moteur passent par le store sous le verrou tenu par l'appelant
@@ -2129,7 +2221,31 @@ Règles FIGÉES v1.12.3 pour S1b-2 (BLOCK reviewer S1b-1) :
   l'état serveur ne part jamais sans approbation humaine sous les gates par défaut (un draft
   importé en `to_validate` arrive avec `approved_by=None` si `before_hunt` est gaté ⇒ il passe
   par le checkpoint `before_hunt`). Sélection (c) et ouverture du checkpoint (d) en tiennent
-  compte : un `to_validate` mutant non approuvé est traité comme un `to_hunt` non approuvé. Checkpoints HITL (`campaign/checkpoints.py`)
+  compte : un `to_validate` mutant non approuvé est traité comme un `to_hunt` non approuvé
+  (`decide` l'approuve via `with_approval`, permis sur `to_validate` depuis v1.12.5).
+
+Précisions v1.12.5 (S1b-2 implémenté, acceptées comme contrat) :
+- **Constantes de sortie** `EXIT_*` définies dans `campaign/engine.py` (la CLI S1b-3 les importe).
+- **Écritures moteur** : toutes sont des transitions (`transition()` ⇒ `put`), des admissions,
+  des checkpoints ou `save_meta` ; l'UNIQUE écriture « même état » du moteur est la priorité
+  surface (`replace(item, priority=rang)` ⇒ `put`), acceptée par `check_successor`.
+- **Candidats recon** (§S1.8) = origines `scheme://netloc/` des endpoints persistés par la recon
+  de l'actif, MOINS les hôtes de `ReconReport.hosts`, l'hôte de l'actif lui-même et les hôtes des
+  clés d'actifs déjà connues ; ordre d'apparition, sans doublon ; une URL non parsable est
+  transmise telle quelle (l'admission la droppe en `BAD_URL`).
+- **Notes** (échec surface non fatal, réparation de ligne déchirée, draft non rattaché…) :
+  logger `bughunter.campaign.engine` ; `CampaignResult` n'a PAS de champ notes (signature §S1.9
+  inchangée) ; la CLI S1b-3 les affiche.
+- **Fail-closed ⇒ `EXIT_ERROR`** (`state="error"`, aucune transition de l'item) : outcome
+  incohérent avec l'item (`endpoint_id`/`family`/`finding_id` qui ne correspondent pas) ; item
+  `to_validate` dont le finding courant n'est pas `draft` (ni réconciliable par l'étape 1).
+- **`new_campaign`** refuse (`ValueError`) une target qui ne possède pas le dossier du store, et
+  n'écrase JAMAIS une campagne active (`state` ∉ {done, abandoned}) : `run --new` la passe
+  d'abord `abandoned` explicitement.
+- **Rapport** : `seq` = nombre de rapports déjà écrits (entrées `.md` de `meta.reports`) + 1 ;
+  les items « déjà rapportés » = union des `requested_ids` des `.json` de `meta.reports` ; le
+  moteur appelle `write_report` sous le verrou (§S1.11) puis ajoute les deux chemins relatifs à
+  `meta.reports`. Checkpoints HITL (`campaign/checkpoints.py`)
 Sémantique des gates : **`after_recon`** = approuver les actifs DÉCOUVERTS (`source="recon"`) avant
 leur propre recon (élargissement de surface) — les actifs de `scope.json` sont approuvés par
 construction (`approved_by="scope"`) ; s'il n'y a aucun actif découvert non approuvé, le gate ne
@@ -2154,6 +2270,11 @@ def decide(store: CampaignStore, meta: CampaignMeta, checkpoint_id: str, *,
     # v1.12.4 : le Checkpoint décidé écrit DOIT décider TOUS ses item_ids (approved ∪ rejected ==
     # item_ids, disjoints) et porter decided_ts — sinon le modèle lève ; open_checkpoint écrit un
     # pending sans décision (approved_ids == rejected_ids == (), decided_ts None) et des item_ids uniques
+    # v1.12.5 : sélecteurs "wi_…" ou "#n" (resolve_selector) ; "all" ou une collection (str nue ⇒
+    # TypeError) ; TOUTES les mises à jour sont calculées (transition/with_approval) AVANT la
+    # moindre écriture ; le checkpoint décidé est écrit EN PREMIER, puis les items (un crash entre
+    # les deux laisse une décision humaine enregistrée, rejouable) ; rejeter un item déjà
+    # `discarded` = no-op (aucune transition) ; approbation d'un to_validate permise (v1.12.5)
     # before_report : aucune transition (confirmed est terminal) ; fixe le CONTENU du rapport
 def requeue(store: CampaignStore, meta: CampaignMeta, guard: ScopeGuard, memory: Memory,
             verticals: Sequence[Vertical], item_id: str, *, note: str = "") -> WorkItem: ...
@@ -2177,7 +2298,11 @@ aucune plateforme » ; par finding : titre, sévérité, CWE/WSTG, METHOD + URL 
 verdict + `model_id` validator, `model_id` hunter, ids campagne/item. Revérifie à l'écriture :
 item `confirmed` ET `is_confirmable(finding)` COMPLET (v1.12.3 : validated + verdict CONFIRMED +
 independent + evidence_ref non vide — pas seulement « validated + independent ») ; sinon exclu +
-avertissement. Aucune requête réseau.
+avertissement. Aucune requête réseau. **v1.12.5** : `write_report` exige le verrou du store
+(`RuntimeError` sinon) et `out_dir` résolu == `state/<t>/reports` de CE store (`ValueError`
+sinon) ; écriture atomique des deux fichiers ; le JSON porte `banner`, `campaign_id`, `seq`,
+`findings`, `excluded` et `requested_ids` (ids demandés, scrubbés s'ils sont inconnus — sert au
+moteur à savoir ce qui a déjà été rapporté). Goldens : `tests/golden/campaign_report.{md,json}`.
 
 ### S1.12 CLI + codes de sortie
 ```
@@ -2208,6 +2333,23 @@ bughunter campaign report  <target>          # ré-écrit le dernier rapport app
 - Verrou (v1.12.2) : `run|resume|approve|reject|requeue|discard|report` prennent `.campaign.lock`
   (toute écriture du store l'exige, §S1.5) ; verrou tenu ailleurs ⇒ exit 13 sans rien écrire.
   `report` en a besoin parce qu'il met à jour `meta.reports`.
+
+**Exigences S1b-3 (FIGÉES v1.12.6)** — chacune couverte par `tests/test_cli_campaign.py` :
+- **Guard unique pour la recon** : le callable `CampaignEnv.recon` appelle `run_recon_pipeline`
+  avec la MÊME instance que `env.guard` (`is`, pas une copie ni un guard reconstruit) ; un test
+  CLI l'affirme (runner/recon espion).
+- **Verrou** : `run|resume|approve|reject|requeue|discard|report` prennent `.campaign.lock` ;
+  verrou tenu ⇒ exit 13 **sans aucune écriture** ; `status`/`review` : ni verrou, ni modèle, ni
+  réseau (ils marchent pendant un `run` en cours).
+- **`resume`** : tout flag différent de la config gelée ⇒ exit 2, seule exception `--extend N`.
+- **`run`** sur une campagne non terminée sans `--new` ⇒ exit 2 ; `--new` la passe
+  `abandoned` (puis `new_campaign`).
+- **`ValueError` d'admission = crash** (traceback, erreur de programmation, §S1.9) — jamais
+  converti en exit 1 (`EXIT_ERROR` est réservé aux erreurs d'exécution reprenables).
+- **Config** : csrf jamais câblé sans `--enable-mutation` ; `--gates none` avec mutation ou
+  second-ordre ⇒ exit 2 ; sans `--gates` ⇒ `DEFAULT_GATES` écrits dans `campaign.json` ;
+  `config.families` passé à `build_verticals(families=…)` ; `--max-attempts > 10`
+  (`MAX_ATTEMPTS_CAP`) ⇒ exit 2 (via `validate_config`).
 
 | Code | Nom | Sens |
 |---|---|---|
@@ -2283,12 +2425,15 @@ Unité de rattachement : I12 → S1a-1 (golden IDOR) + S1a-2 (tests d'entrée pe
   `_resolve_scope` (paramètre `create=` homonyme, sans rapport avec le store) ; toute nouvelle
   exception exige une version du PLAN ; (ii) `check_successor` : `max_attempts` modifié, `step`
   qui recule, `priority` changée dans une transition, première approbation hors
-  `to_recon`/`to_hunt` ⇒ `ValueError` ; rework 2 : ligne 1–5 sur un item non approuvé, ligne 6–8
+  `to_recon`/`to_hunt`/`to_validate` (v1.12.5) ⇒ `ValueError` ; rework 2 : ligne 1–5 sur un item non approuvé, ligne 6–8
   sans `prev.finding_id`, `reason` incohérente avec la ligne/l'épuisement ⇒ `ValueError` ;
   (iii) `transition()` ne peut produire une arête hors `LEGAL_EDGES` ; (iv) test d'architecture
   (AST, rework 2) : un appel `Transition(` n'apparaît que dans `campaign/transitions.py` et
   `campaign/admission.py` (création), et `Transition.from_record` n'est appelé que dans
-  `campaign/model.py` — aucun autre module ne fabrique un `last`.
+  `campaign/model.py` — aucun autre module ne fabrique un `last` ; (v) v1.12.6 : première
+  approbation non-`ck_…`, ou sans checkpoint `decided` de la même campagne listant l'item dans
+  `approved_ids` ⇒ `ValueError` au `put` ; test AST : aucun `replace(` portant `approved_by=` ou
+  `**kwargs` hors `campaign/transitions.py`.
 - **I16** Avant chaque dispatch hunt/validate, `in_scope` est appelé (guard espion) ; guard
   différent dans `deps_for(p)` ⇒ `RuntimeError` au démarrage.
 - **I17** Gate `after_recon` : un actif découvert IN-scope n'est pas reconnu sans approbation —
@@ -2315,12 +2460,13 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/test_pipeline_item_entry.py` | S1a-2 | slice sans `feedback` par défaut via `hunt_idor_one` (clé présente si feedback non vide, helper partagé) ; `ValueError` de `hunt_sqli_one` (setter sans `enable_second_order`, avant toute requête) |
 | `tests/test_verticals.py` | S1a-3 | `build_verticals` = règles CLI actuelles (csrf/second-ordre gatés) ; `Lead.key`/`targets` ; alias `cli._*_config` intacts |
 | `tests/test_campaign_transitions.py` | S1b-1 | table complète (chaque ligne légale + toutes les illégales générées ; `LEGAL_EDGES` = exactement les arêtes atteignables), épuisement (effets conservés), arguments inattendus ⇒ `IllegalTransition`, ligne 8 finding courant, I7, I8, `initial_lead_status` (import = `is_confirmable` complet), pureté (pas d'I/O) |
-| `tests/test_campaign_store.py` | S1b-1 | fold last-wins, round-trip records, `campaign.json` atomique, `compact_ledger` sur `campaign.jsonl` préserve l'état, I10, écritures sans verrou ⇒ `RuntimeError`, mises à jour périmées / identité ⇒ `ValueError`, checkpoints (décidé final, un seul pending, immuables), `validate_config` (mutation et second-ordre) ; v1.12.3 : `put` contre `LEGAL_EDGES` (arêtes forgées, attempts/feedback/finding_id incohérents, rejeu périmé, ré-approbation), `save_meta` valide la config, `from_record` de config à clé inconnue, `max_attempts > 10`, invariants `WorkItem`/`Checkpoint` ; v1.12.4 : `check_successor` (pur, testé directement : `max_attempts` immuable, step monotone, priorité figée en transition, première approbation seulement sur to_recon/to_hunt), `source=""` invalide, `Transition.reason` vs événement, `Checkpoint` (ids uniques, decided ⇒ tout décidé, pending ⇒ aucune décision), `put_dropped` renvoie le record |
+| `tests/test_campaign_store.py` | S1b-1 | fold last-wins, round-trip records, `campaign.json` atomique, `compact_ledger` sur `campaign.jsonl` préserve l'état, I10, écritures sans verrou ⇒ `RuntimeError`, mises à jour périmées / identité ⇒ `ValueError`, checkpoints (décidé final, un seul pending, immuables), `validate_config` (mutation et second-ordre) ; v1.12.3 : `put` contre `LEGAL_EDGES` (arêtes forgées, attempts/feedback/finding_id incohérents, rejeu périmé, ré-approbation), `save_meta` valide la config, `from_record` de config à clé inconnue, `max_attempts > 10`, invariants `WorkItem`/`Checkpoint` ; v1.12.4 : `check_successor` (pur, testé directement : `max_attempts` immuable, step monotone, priorité figée en transition, première approbation seulement sur to_recon/to_hunt/to_validate — v1.12.5), `source=""` invalide, `Transition.reason` vs événement, `Checkpoint` (ids uniques, decided ⇒ tout décidé, pending ⇒ aucune décision), `put_dropped` renvoie le record |
 | `tests/test_campaign_admission.py` | S1b-1 | I1, I2, dédoublonnage (scope AVANT dédoublonnage, un doublon n'altère pas l'item existant), `CAP_ITEMS`, asset URL path-restreint non élargi, `approved_by` vs gates, cibles vides / `str` nue ⇒ `BAD_URL`, I15 ; v1.12.3 : hôte nu sous actif URL seul ⇒ dropped (admission ET `in_scope`), littéral IPv6 ⇒ `BAD_URL` (v1.12.4), `ValueError` de clé ⇒ `BAD_URL`, dropped dédoublonnés (le record existant est renvoyé), I15 AST élargi (v1.12.4) |
 | `tests/test_campaign_feedback.py` | S1b-1 | dérivation déterministe (golden), I14, hint jamais tronqué (tous couples (event, family)), troncature par paires entières + `…`, whitelist §S1.2 ré-appliquée à un digest forgé (v1.12.3), golden csrf (préfixe non caviardé, scrub limité à la section k=v ; `push_feedback` préserve le préfixe) (v1.12.4) |
 | `tests/test_campaign_engine.py` | S1b-2 | bout-en-bout sur `CampaignEnv` injecté (FakeRunner recon, provider scripté, `MockTransport`) : chaîne complète idor+cmdi, I3, I4, I5, I6, I16, I17, parcours par défaut à trois gates, réconciliation après crash simulé, surface en échec non fatale, I9 (fixture anti-socket) ; v1.12.2 : transmission de `item.feedback` jusqu'à la slice du hunter épinglée pour cmdi/xss/sqli/csrf (idor l'est déjà en S1a-2) — §S1.15 |
-| `tests/test_campaign_checkpoints.py` | S1b-2 | `decide` (`--all/--only/--reject`, `#n`), checkpoint non pending, `requeue` hors scope refusé, `render_review` scrubbé |
-| `tests/test_campaign_report.py` | S1b-2 | golden md/json, exclusion des non validés, bandeau, I13 |
+| `tests/test_campaign_checkpoints.py` | S1b-2 | `decide` (`--all/--only/--reject`, `#n`), checkpoint non pending, `requeue` hors scope refusé, `render_review` scrubbé ; v1.12.5 : checkpoint écrit avant les items, rejet d'un item déjà discarded = no-op, approbation d'un `to_validate` mutant, note scrubbée/plafonnée |
+| `tests/test_campaign_report.py` | S1b-2 | golden md/json (`tests/golden/campaign_report.{md,json}`, v1.12.5), exclusion des non validés (`is_confirmable` complet), bandeau, `requested_ids`, verrou exigé, `out_dir` hors `state/<t>/reports` refusé, I13 |
+| `tests/_campaign_fakes.py` | S1b-2 | (v1.12.5, module d'aide, pas de tests) faux providers/verticales/runner recon partagés par les tests campagne ; fixtures minimales et bénignes |
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
 
 ### S1.15 Suivis S1 (non bloquants, v1.12.2)
@@ -2339,9 +2485,12 @@ Ajouts v1.12.3 (revue S1b-1) :
 - **Coût du store** : `put` re-folde tout `campaign.jsonl` à chaque écriture (O(n²) sur la vie
   d'une campagne) ; acceptable sous `max_items ≤ 500`, à remplacer par un index en mémoire
   invalidé à l'append.
-- **Ligne finale déchirée** (kill -9 pendant un append) : la lecture JSONL et la réconciliation
-  doivent la tolérer (ignorer la dernière ligne incomplète, sans perdre les précédentes) au lieu
-  de lever ; à tester avec un fichier tronqué.
+- ~~**Ligne finale déchirée**~~ — **SOLDÉ v1.12.5** : tolérance dans le store (§S1.5), testée.
+- **Ledger mémoire déchiré** (v1.12.6) : une dernière ligne incomplète dans `findings.jsonl`,
+  `hypotheses.jsonl` ou `endpoints.jsonl` (kill -9 pendant un append de `Memory`) fait toujours
+  lever `Memory` au chargement. Préexistant (hors S1), mais la campagne en dépend désormais à la
+  réconciliation (§S1.9 étape 1) : un crash au mauvais moment bloque le `resume`. Suivi : même
+  tolérance que le store campagne (queue ignorée, réparée sous verrou), dans `memory/ledger.py`.
 - **Pas de fsync du répertoire** après `os.replace` dans `save_meta` : la durabilité du renommage
   n'est pas garantie après une coupure d'alimentation ; ajouter un fsync du dossier parent.
 - **`Lead.key` sans hôte** (`<family>:<METHOD>:<path>:<param>`) : un lead de même chemin sur un
