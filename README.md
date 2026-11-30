@@ -150,7 +150,7 @@ each dispatch, and every request still goes through the scope guard. It needs an
 ```bash
 M=models/qwen3-27b.yaml
 uv run bughunter --model $M campaign run acme.com      # config is FROZEN here
-uv run bughunter campaign status acme.com [--json]      # read-only, no model, no lock
+uv run bughunter campaign status acme.com [--json] [--tokens]  # read-only, no model/lock
 uv run bughunter campaign review acme.com [<ck_id>] [--json]
 uv run bughunter campaign approve acme.com <ck_id> --all          # or --only #1,#3
 uv run bughunter campaign approve acme.com <ck_id> --reject #2    # approve the rest
@@ -196,6 +196,14 @@ uv run bughunter campaign report  acme.com              # (re)write state/<t>/re
   card paths). `campaign status` shows `routing=surface:<id>,hunt:<id>,validate:<id>`
   instead of `model=<id>` when the phases use different cards, plus `reroutes: <k>` once
   a reroute happened (`--json`: `routing`, `card_uses`, `reroutes`).
+- **Tokens per card**: `campaign status <t> --tokens` adds one line per card used by THIS
+  campaign — `tokens: <id> prompt=<n> completion=<m> steps=<s>` — summing the
+  server-reported usage (0 when the server omits it) of the trajectory records whose
+  `run_id` is in `campaign_cards.jsonl`; other campaigns and standalone commands of the
+  same target are not counted, a card with no step shows zeros. No price table (prices are
+  provider-specific). `--json` adds `"tokens": {id: {"prompt", "completion", "steps"}}` and
+  `"tokens_malformed"` (trajectory lines that could not be counted; a torn last line is
+  skipped). Without `--tokens` nothing more is read and the output is unchanged.
 
 ```bash
 R=models/routing/example.yaml   # surface on the MoE card, hunt/validate on the 27B card

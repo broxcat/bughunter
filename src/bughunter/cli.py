@@ -64,6 +64,7 @@ from bughunter.campaign import (
 )
 from bughunter.campaign.model import STEP_BUDGET_REASONS, _canonical_routing
 from bughunter.campaign.transitions import _APPROVABLE  # single source of truth
+from bughunter.campaign.usage import read_token_usage
 from bughunter.eval.harness import XbowAdapter, run_bench
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.eval.xbow_solver import DockerComposeRunner, SolverConfig, XbowLiveSolver
@@ -1576,8 +1577,22 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta,
     }
 
 
+def _print_tokens(totals: dict[str, dict[str, int]], malformed: int) -> None:
+    """``status --tokens`` text: one line per card, then what the numbers are."""
+    for card_id, t in totals.items():
+        print(f"  tokens: {card_id} prompt={t['prompt']} completion={t['completion']} "
+              f"steps={t['steps']}")
+    if not totals:
+        print("  tokens: (no card use recorded)")
+    print("  tokens: server-reported usage (0 when the server omits it)")
+    if malformed:
+        print(f"  tokens: {malformed} malformed trajectory line(s) not counted")
+
+
 def cmd_campaign_status(args: argparse.Namespace) -> int:
-    """Read-only summary (no lock, no model, no network): works during a running campaign."""
+    """Read-only summary (no lock, no model, no network): works during a running campaign.
+    ``--tokens`` (S2-4, §S2.6) adds the per-card server-reported usage of THIS campaign's
+    trajectory run ids; without it nothing more is read and the output is unchanged."""
     store = _campaign_store(args.target)
     if store is None:
         return EXIT_USAGE
@@ -1589,6 +1604,14 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
     except (ValueError, TypeError, KeyError) as exc:
         return _fail(f"unreadable {store.cards_path}: {exc}", EXIT_USAGE)
     payload = _status_payload(store, meta, uses)
+    if args.tokens:
+        traj = config.trajectories_path(args.target)
+        try:
+            usage = read_token_usage(uses, traj)
+        except OSError as exc:
+            return _fail(f"unreadable {traj}: {exc}", EXIT_USAGE)
+        payload["tokens"] = {cid: t.to_record() for cid, t in usage.totals.items()}
+        payload["tokens_malformed"] = usage.malformed
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2))
         return EXIT_DONE
@@ -1626,6 +1649,8 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
               f"{shlex.quote(args.target)}")
     for rel in meta.reports:
         print(f"  report: {store.meta_path.parent / rel}")
+    if args.tokens:
+        _print_tokens(payload["tokens"], payload["tokens_malformed"])
     return EXIT_DONE
 
 
@@ -1926,6 +1951,11 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
     p_cstatus = csub.add_parser("status", help="campaign summary (read-only, no model)")
     add_target(p_cstatus)
     p_cstatus.add_argument("--json", action="store_true", help="machine-readable JSON")
+    p_cstatus.add_argument(
+        "--tokens", action="store_true",
+        help="per-card server-reported token usage of this campaign (from its trajectories; "
+             "no price table)",
+    )
     p_cstatus.set_defaults(func=cmd_campaign_status)
 
     p_review = csub.add_parser("review", help="show a checkpoint (default: the pending one)")
