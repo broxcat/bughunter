@@ -11,6 +11,10 @@ from typing import Any
 
 from bughunter.orchestrator.context import Task
 
+# The ReAct step budget of a subtask when the caller passes none (PLAN §S1.5.3). Equal to
+# ``CampaignConfig().max_steps`` (a test pins it): a default campaign emits today's Task.
+DEFAULT_MAX_STEPS = 6
+
 
 @dataclass(frozen=True)
 class RuntimeAgent:
@@ -18,7 +22,8 @@ class RuntimeAgent:
     skill: str
 
     def make_task(
-        self, goal: str, state_slice: dict[str, Any] | None = None, max_steps: int = 6
+        self, goal: str, state_slice: dict[str, Any] | None = None,
+        max_steps: int = DEFAULT_MAX_STEPS,
     ) -> Task:
         return Task(
             agent=self.name,

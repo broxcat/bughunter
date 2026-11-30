@@ -46,7 +46,7 @@ from bughunter.security.scope import parse_http_url
 
 from .admission import admit_asset, admit_lead, in_scope
 from .checkpoints import open_checkpoint
-from .feedback import derive_feedback
+from .feedback import Cause, derive_feedback
 from .model import (
     TERMINAL,
     CampaignConfig,
@@ -61,7 +61,6 @@ from .model import (
 from .report import _requested_ids, write_report
 from .store import CampaignStore, _iso_utc
 from .transitions import (
-    Event,
     _is_capturable_draft,
     initial_lead_status,
     is_confirmable,
@@ -533,7 +532,9 @@ class _Engine:
 
     def hunt(self, item: WorkItem, vertical: Vertical, lead: Lead) -> CampaignResult | None:
         try:
-            out = vertical.hunt(self.deps["hunt"], lead, item.feedback)
+            # The frozen --max-steps bounds EVERY subtask (PLAN §S1.5.3); always passed.
+            out = vertical.hunt(self.deps["hunt"], lead, item.feedback,
+                                max_steps=self.meta.config.max_steps)
         except Exception as exc:
             return self.fail(exc)
         if out.endpoint_id != item.ref_id or out.family != item.family:
@@ -546,9 +547,17 @@ class _Engine:
             self.put(transition(item, "HUNT_POSITIVE", actor="engine", step=step,
                                 finding=out.finding))
             return None
-        event: Event = "HUNT_UNPROBED" if not out.probed else "HUNT_NEGATIVE"
-        entry = derive_feedback(event, out.digest, attempt=item.attempts + 1)
-        self.put(transition(item, event, actor="engine", step=step, feedback=entry))
+        if not out.probed:
+            # Unprobed: reason STEP_BUDGET iff the subtask ran out of steps (rows 5/8 only),
+            # with the dedicated fixed hint; otherwise today's HUNT_UNPROBED.
+            cause: Cause | None = "STEP_BUDGET" if out.step_budget_exhausted else None
+            entry = derive_feedback("HUNT_UNPROBED", out.digest, attempt=item.attempts + 1,
+                                    cause=cause)
+            self.put(transition(item, "HUNT_UNPROBED", actor="engine", step=step,
+                                feedback=entry, reason=cause))
+            return None
+        entry = derive_feedback("HUNT_NEGATIVE", out.digest, attempt=item.attempts + 1)
+        self.put(transition(item, "HUNT_NEGATIVE", actor="engine", step=step, feedback=entry))
         return None
 
     def validate(self, item: WorkItem, vertical: Vertical, lead: Lead
@@ -560,7 +569,8 @@ class _Engine:
             return self.fail(RuntimeError(f"{item.id}: current finding is not a draft"))
         try:
             # NO feedback here (structural): the validator gets the ledger draft only.
-            out = vertical.validate(self.deps["validate"], lead, draft, persist_unprobed=False)
+            out = vertical.validate(self.deps["validate"], lead, draft, persist_unprobed=False,
+                                    max_steps=self.meta.config.max_steps)
         except Exception as exc:
             return self.fail(exc)
         if out.finding_id != draft.id or out.family != item.family:
@@ -571,8 +581,10 @@ class _Engine:
                                 finding=out.finding))
         elif not out.probed:
             current = self.findings().get(draft.id, draft)  # the draft, left unwritten
+            # Row 8 never carries feedback; the step-budget cause is only its reason.
             self.put(transition(item, "VALIDATE_UNPROBED", actor="engine", step=step,
-                                finding=current))
+                                finding=current,
+                                reason="STEP_BUDGET" if out.step_budget_exhausted else None))
         else:
             entry = derive_feedback("VALIDATE_REJECTED", out.digest, attempt=item.attempts + 1)
             self.put(transition(item, "VALIDATE_REJECTED", actor="engine", step=step,

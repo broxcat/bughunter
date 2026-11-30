@@ -236,7 +236,8 @@ class _RealLeads:
     def leads(self, memory: Memory, *, key_version: Any = 1) -> list[Lead]:
         return self.inner.leads(memory, key_version=key_version)
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Any) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Any, *,
+             max_steps: int | None = None) -> HuntOutcome:
         self.hunted.append((lead.endpoint.id, lead.key))
         memory = cast(Any, deps).memory
         memory.add_endpoint(replace(lead.endpoint, ts="", tested_for=["cmdi"]))
@@ -244,7 +245,7 @@ class _RealLeads:
                            hypothesis=None, finding=None, digest=digest("cmdi", probed=True))
 
     def validate(self, deps: RuntimeDeps, lead: Lead, finding: Finding, *,
-                 persist_unprobed: bool) -> ValidateOutcome:
+                 persist_unprobed: bool, max_steps: int | None = None) -> ValidateOutcome:
         raise AssertionError("no draft => no validation")
 
 

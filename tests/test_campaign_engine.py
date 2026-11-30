@@ -607,13 +607,14 @@ class _PipelineIdor:
                 for ep in sorted(memory.endpoints(), key=lambda e: e.id)
                 if ep.path == "/rest/basket/{id}"]
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Any) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Any, *,
+             max_steps: int | None = None) -> HuntOutcome:
         self.hunts += 1
         return hunt_idor_one(deps, lead.endpoint, attacker="alice", victim="bob",
                              id_pair=(1, 2), feedback=feedback)
 
     def validate(self, deps: RuntimeDeps, lead: Lead, finding: Finding, *,
-                 persist_unprobed: bool) -> ValidateOutcome:
+                 persist_unprobed: bool, max_steps: int | None = None) -> ValidateOutcome:
         return validate_idor_one(deps, finding, lead.endpoint, attacker="alice", victim="bob",
                                  id_pair=(1, 2), persist_unprobed=persist_unprobed)
 
@@ -799,7 +800,8 @@ def test_e10_iterations_are_persisted_before_each_dispatch(tmp_path: Path) -> No
 class _WrongOutcome(FakeVertical):
     wrong: str = ""
 
-    def hunt(self, deps: Any, lead: Any, feedback: Any) -> HuntOutcome:
+    def hunt(self, deps: Any, lead: Any, feedback: Any, *,
+             max_steps: int | None = None) -> HuntOutcome:
         out = super().hunt(deps, lead, feedback)
         if self.wrong == "endpoint":
             return replace(out, endpoint_id="ep_someone_else")

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from bughunter.agents.base import HUNTER, RECON, SURFACE, VALIDATOR
+from bughunter.agents.base import DEFAULT_MAX_STEPS, HUNTER, RECON, SURFACE, VALIDATOR
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.llm import Budget, ChatTemplate, ModelCard, Provider, ToolSpec
 from bughunter.memory import (
@@ -177,6 +177,15 @@ class HuntOutcome:
     hypothesis: Hypothesis | None    # written iff probed
     finding: Finding | None          # draft written iff positive AND facts.captured
     digest: FactsDigest
+    # v1.13 (S1.5-3, §S1.5.3): the subtask used its whole step budget without a probe result.
+    step_budget_exhausted: bool = False
+
+    def __post_init__(self) -> None:
+        if self.step_budget_exhausted and (
+            self.probed or self.hypothesis is not None or self.finding is not None
+        ):
+            raise ValueError("step_budget_exhausted implies an unprobed outcome "
+                             "(probed=False, no hypothesis, no finding)")
 
 
 @dataclass(frozen=True)
@@ -187,6 +196,13 @@ class ValidateOutcome:
     confirmed: bool
     finding: Finding | None          # written (validated|retracted); None iff unprobed & dropped
     digest: FactsDigest
+    # v1.13 (S1.5-3): unprobed because the step budget ran out. ``finding`` may still be set
+    # with persist_unprobed=True (the historical CLI path writes ``retracted`` as before).
+    step_budget_exhausted: bool = False
+
+    def __post_init__(self) -> None:
+        if self.step_budget_exhausted and self.probed:
+            raise ValueError("step_budget_exhausted implies probed=False")
 
 
 def _feedback_slice(state: dict[str, Any], feedback: Sequence[str]) -> dict[str, Any]:
@@ -217,13 +233,39 @@ class RuntimeDeps:
     skills_root: Path
 
 
+def _step_budget(max_steps: int | None) -> int:
+    """The effective step budget of a per-item subtask (PLAN §S1.5.3).
+
+    ``None`` => :data:`DEFAULT_MAX_STEPS` (today's Task). Anything else must be an ``int`` >= 1
+    (``bool`` refused) — checked by every ``*_one`` BEFORE any request.
+    """
+    if max_steps is None:
+        return DEFAULT_MAX_STEPS
+    if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 1:
+        raise ValueError(f"max_steps must be an int >= 1 or None, got {max_steps!r}")
+    return max_steps
+
+
+def _budget_exhausted(
+    steps: list[StepResult], facts: Mapping[str, Any] | None, max_steps: int | None
+) -> bool:
+    """PURE detection on the StepResults (``run_react`` unchanged): no probe facts, every step
+    of the budget used, and the last step did not end the loop. A ``final`` (even on the last
+    step), a parse failure or a context ``BudgetExceeded`` (all ``done``) is NOT exhaustion,
+    nor is a probe that returned facts (even on the last step)."""
+    return (facts is None and len(steps) == _step_budget(max_steps)
+            and not steps[-1].done)
+
+
 def _subtask(
     deps: RuntimeDeps, agent: str, skill: str, goal: str, state: dict[str, Any],
-    *, base_messages: list[Any] | None = None,
+    *, base_messages: list[Any] | None = None, max_steps: int | None = None,
 ) -> list[StepResult]:
-    task = (
-        {"recon": RECON, "surface": SURFACE, "hunter": HUNTER, "validator": VALIDATOR}[agent]
-    ).make_task(goal, state)
+    agent_obj = {"recon": RECON, "surface": SURFACE, "hunter": HUNTER,
+                 "validator": VALIDATOR}[agent]
+    # None => EXACTLY today's call (same Task); an int => that budget (PLAN §S1.5.3).
+    task = (agent_obj.make_task(goal, state) if max_steps is None
+            else agent_obj.make_task(goal, state, max_steps=_step_budget(max_steps)))
     return run_react(
         task,
         card=deps.card,
@@ -321,9 +363,10 @@ def run_surface(deps: RuntimeDeps, *, limit: int = 50) -> list[dict[str, Any]]:
 
 def hunt_idor_one(
     deps: RuntimeDeps, ep: Endpoint, *, attacker: str, victim: str,
-    id_pair: tuple[int, int], feedback: Sequence[str] = (),
+    id_pair: tuple[int, int], feedback: Sequence[str] = (), max_steps: int | None = None,
 ) -> HuntOutcome:
     """Hunt IDOR on ONE object-id endpoint (PLAN §S1.2). No selection; the caller filters."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     id_self, id_other = id_pair
     state = {
         "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url, "auth": ep.auth},
@@ -335,6 +378,7 @@ def hunt_idor_one(
         f"Test {ep.path} for IDOR (WSTG-ATHZ-04) with idor_probe using identities "
         f"{attacker} (self) and {victim} (other). Make one test, then finish.",
         _feedback_slice(state, feedback),
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "idor_probe")
     digest = digest_facts("idor", facts)
@@ -343,7 +387,8 @@ def hunt_idor_one(
         # facts). Do NOT mark the endpoint tested — that would freeze it and a later
         # run (e.g. after the rate limit clears) would silently never retry it.
         return HuntOutcome(ep.id, "idor", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest)
+                           hypothesis=None, finding=None, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     # A real probe result (positive or negative) marks the endpoint tested for idor
     # (append-only update; folds last-wins).
     deps.memory.add_endpoint(
@@ -386,9 +431,10 @@ def hunt_idor_one(
 
 def validate_idor_one(
     deps: RuntimeDeps, finding: Finding, ep: Endpoint, *, attacker: str, victim: str,
-    id_pair: tuple[int, int], persist_unprobed: bool = True,
+    id_pair: tuple[int, int], persist_unprobed: bool = True, max_steps: int | None = None,
 ) -> ValidateOutcome:
     """Independently re-test ONE draft IDOR finding (PLAN §S1.2; no hunter reasoning/feedback)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     id_self, id_other = id_pair
     claim = {
         "family": "idor", "wstg": ["WSTG-ATHZ-04"], "url_template": ep.url,
@@ -405,13 +451,15 @@ def validate_idor_one(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "idor_probe")
     digest = digest_facts("idor", facts)
     confirmed = bool(facts and facts.get("cross_user_access") and facts.get("captured"))
     if facts is None and not persist_unprobed:
         return ValidateOutcome(finding.id, "idor", probed=False, confirmed=False,
-                               finding=None, digest=digest)
+                               finding=None, digest=digest,
+                               step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
         model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
@@ -421,7 +469,8 @@ def validate_idor_one(
                 status="validated" if confirmed else "retracted")
     )
     return ValidateOutcome(finding.id, "idor", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest)
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
 
 
 def run_hunt(
@@ -475,9 +524,10 @@ def _endpoint_param(ep: Endpoint) -> str:
 
 def hunt_cmdi_one(
     deps: RuntimeDeps, ep: Endpoint, point: CmdiPoint, *, identity: str | None,
-    feedback: Sequence[str] = (),
+    feedback: Sequence[str] = (), max_steps: int | None = None,
 ) -> HuntOutcome:
     """Hunt command injection on ONE configured point (PLAN §S1.2). WSTG-INPV-12 / CWE-78."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     state = {
         "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
         "url": ep.url, "param": point.param, "method": point.method,
@@ -490,6 +540,7 @@ def hunt_cmdi_one(
         f"(WSTG-INPV-12) with cmdi_probe (benign arithmetic confirmation). "
         f"Make one test, then finish.",
         _feedback_slice(state, feedback),
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "cmdi_probe")
     digest = digest_facts("cmdi", facts)
@@ -498,7 +549,8 @@ def hunt_cmdi_one(
         # later run (e.g. after the rate limit clears) retries it instead of silently
         # skipping it forever.
         return HuntOutcome(ep.id, "cmdi", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest)
+                           hypothesis=None, finding=None, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     # A real probe result (positive or negative) marks the endpoint tested for cmdi
     # (append-only update; folds last-wins).
     deps.memory.add_endpoint(
@@ -545,9 +597,10 @@ def hunt_cmdi_one(
 
 def validate_cmdi_one(
     deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: CmdiPoint, *,
-    identity: str | None, persist_unprobed: bool = True,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
 ) -> ValidateOutcome:
     """Independently re-test ONE draft cmdi finding (fresh cmdi_probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     claim = {
         "family": "cmdi", "wstg": ["WSTG-INPV-12"], "url": ep.url,
         "param": point.param, "method": point.method, "identity": identity,
@@ -564,13 +617,15 @@ def validate_cmdi_one(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "cmdi_probe")
     digest = digest_facts("cmdi", facts)
     confirmed = bool(facts and facts.get("executed") and facts.get("captured"))
     if facts is None and not persist_unprobed:
         return ValidateOutcome(finding.id, "cmdi", probed=False, confirmed=False,
-                               finding=None, digest=digest)
+                               finding=None, digest=digest,
+                               step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
         model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
@@ -580,7 +635,8 @@ def validate_cmdi_one(
                 status="validated" if confirmed else "retracted")
     )
     return ValidateOutcome(finding.id, "cmdi", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest)
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
 
 
 def run_hunt_cmdi(
@@ -634,9 +690,10 @@ def run_validate_cmdi(
 
 def hunt_xss_one(
     deps: RuntimeDeps, ep: Endpoint, point: XssPoint, *, identity: str | None,
-    feedback: Sequence[str] = (),
+    feedback: Sequence[str] = (), max_steps: int | None = None,
 ) -> HuntOutcome:
     """Hunt reflected XSS on ONE configured point (PLAN §S1.2). WSTG-INPV-01 / CWE-79."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     state = {
         "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
         "url": ep.url, "param": point.param, "method": point.method,
@@ -648,6 +705,7 @@ def hunt_xss_one(
         f"Test {ep.path} parameter '{point.param}' for reflected XSS (WSTG-INPV-01) "
         f"with xss_probe (benign inert-marker confirmation). Make one test, then finish.",
         _feedback_slice(state, feedback),
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "xss_probe")
     digest = digest_facts("xss", facts)
@@ -655,7 +713,8 @@ def hunt_xss_one(
         # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
         # run (e.g. after the rate limit clears) retries it instead of skipping forever.
         return HuntOutcome(ep.id, "xss", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest)
+                           hypothesis=None, finding=None, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     deps.memory.add_endpoint(
         replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
     )
@@ -701,9 +760,10 @@ def hunt_xss_one(
 
 def validate_xss_one(
     deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: XssPoint, *,
-    identity: str | None, persist_unprobed: bool = True,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
 ) -> ValidateOutcome:
     """Independently re-test ONE draft xss finding (fresh xss_probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     claim = {
         "family": "xss", "wstg": ["WSTG-INPV-01"], "url": ep.url,
         "param": point.param, "method": point.method, "identity": identity,
@@ -720,13 +780,15 @@ def validate_xss_one(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "xss_probe")
     digest = digest_facts("xss", facts)
     confirmed = bool(facts and facts.get("reflected_unescaped") and facts.get("captured"))
     if facts is None and not persist_unprobed:
         return ValidateOutcome(finding.id, "xss", probed=False, confirmed=False,
-                               finding=None, digest=digest)
+                               finding=None, digest=digest,
+                               step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
         model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
@@ -736,7 +798,8 @@ def validate_xss_one(
                 status="validated" if confirmed else "retracted")
     )
     return ValidateOutcome(finding.id, "xss", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest)
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
 
 
 def run_hunt_xss(
@@ -792,9 +855,10 @@ def run_validate_xss(
 
 def hunt_csrf_one(
     deps: RuntimeDeps, ep: Endpoint, point: CsrfPoint, *, identity: str | None,
-    feedback: Sequence[str] = (),
+    feedback: Sequence[str] = (), max_steps: int | None = None,
 ) -> HuntOutcome:
     """Hunt CSRF on ONE configured point (PLAN §S1.2). MUTATING. WSTG-SESS-05 / CWE-352."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     state = {
         "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
         "url": ep.url, "method": point.method, "fields": dict(point.fields),
@@ -807,13 +871,15 @@ def hunt_csrf_one(
         f"replay the benign state change without the anti-CSRF token, verify it, then "
         f"restore. Make one test, then finish.",
         _feedback_slice(state, feedback),
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "csrf_probe")
     digest = digest_facts("csrf", facts)
     if facts is None:
         # Scope-denied / errored / no request sent: don't freeze the endpoint.
         return HuntOutcome(ep.id, "csrf", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest)
+                           hypothesis=None, finding=None, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     deps.memory.add_endpoint(
         replace(ep, ts="", tested_for=sorted({*ep.tested_for, "csrf"}))
     )
@@ -873,9 +939,10 @@ def hunt_csrf_one(
 
 def validate_csrf_one(
     deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: CsrfPoint, *,
-    identity: str | None, persist_unprobed: bool = True,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
 ) -> ValidateOutcome:
     """Independently re-test ONE draft csrf finding (fresh csrf_probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     claim = {
         "family": "csrf", "wstg": ["WSTG-SESS-05"], "url": ep.url,
         "method": point.method, "fields": dict(point.fields), "success": point.success,
@@ -891,13 +958,15 @@ def validate_csrf_one(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "csrf_probe")
     digest = digest_facts("csrf", facts)
     confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
     if facts is None and not persist_unprobed:
         return ValidateOutcome(finding.id, "csrf", probed=False, confirmed=False,
-                               finding=None, digest=digest)
+                               finding=None, digest=digest,
+                               step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
         model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
@@ -907,7 +976,8 @@ def validate_csrf_one(
                 status="validated" if confirmed else "retracted")
     )
     return ValidateOutcome(finding.id, "csrf", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest)
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
 
 
 def run_hunt_csrf(
@@ -975,7 +1045,7 @@ def _sqli_setter_state(ep: Endpoint, setter: SqliSetter) -> dict[str, Any]:
 def hunt_sqli_one(
     deps: RuntimeDeps, ep: Endpoint, point: SqliPoint, *, identity: str | None,
     enable_timing: bool = False, enable_second_order: bool = False,
-    feedback: Sequence[str] = (),
+    feedback: Sequence[str] = (), max_steps: int | None = None,
 ) -> HuntOutcome:
     """Hunt SQL injection on ONE configured point (PLAN §S1.2). WSTG-INPV-05 / CWE-89.
 
@@ -984,6 +1054,7 @@ def hunt_sqli_one(
     ``enable_second_order`` raises ``ValueError`` BEFORE any request (explicit refusal, never
     silent); the caller must gate it out.
     """
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     if point.setter is not None and not enable_second_order:
         raise ValueError(
             "second-order sqli point requires enable_second_order (setter writes server state)"
@@ -1009,14 +1080,16 @@ def hunt_sqli_one(
             "read back at this reader; apply the confirmation to the reader's response."
         )
     goal += " Make one test, then finish."
-    steps = _subtask(deps, "hunter", "sqli", goal, _feedback_slice(state, feedback))
+    steps = _subtask(deps, "hunter", "sqli", goal, _feedback_slice(state, feedback),
+                     max_steps=max_steps)
     facts = _last_facts(steps, "sqli_probe")
     digest = digest_facts("sqli", facts)
     if facts is None:
         # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
         # run (e.g. after the rate limit clears) retries it instead of skipping forever.
         return HuntOutcome(ep.id, "sqli", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest)
+                           hypothesis=None, finding=None, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     deps.memory.add_endpoint(
         replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
     )
@@ -1102,7 +1175,7 @@ def hunt_sqli_one(
 def validate_sqli_one(
     deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: SqliPoint, *,
     identity: str | None, enable_timing: bool = False, enable_second_order: bool = False,
-    persist_unprobed: bool = True,
+    persist_unprobed: bool = True, max_steps: int | None = None,
 ) -> ValidateOutcome:
     """Independently re-test ONE draft sqli finding (fresh sqli_probe run; PLAN §S1.2).
 
@@ -1110,6 +1183,7 @@ def validate_sqli_one(
     ``enable_second_order`` raises ``ValueError`` before any request (re-testing it would
     write server state); the caller must gate it out.
     """
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
     if point.setter is not None and not enable_second_order:
         raise ValueError(
             "second-order sqli point requires enable_second_order (setter writes server state)"
@@ -1133,13 +1207,15 @@ def validate_sqli_one(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
+        max_steps=max_steps,
     )
     facts = _last_facts(steps, "sqli_probe")
     digest = digest_facts("sqli", facts)
     confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
     if facts is None and not persist_unprobed:
         return ValidateOutcome(finding.id, "sqli", probed=False, confirmed=False,
-                               finding=None, digest=digest)
+                               finding=None, digest=digest,
+                               step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
         model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
@@ -1149,7 +1225,8 @@ def validate_sqli_one(
                 status="validated" if confirmed else "retracted")
     )
     return ValidateOutcome(finding.id, "sqli", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest)
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           step_budget_exhausted=_budget_exhausted(steps, facts, max_steps))
 
 
 def run_hunt_sqli(

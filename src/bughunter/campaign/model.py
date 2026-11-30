@@ -50,6 +50,11 @@ EXHAUSTED_REASONS: frozenset[str] = frozenset(
     {"EXHAUSTED_NEGATIVE", "EXHAUSTED_DISPUTED", "EXHAUSTED_UNPROBED", "EXHAUSTED_RECON"}
 )
 WITHDRAW_REASONS: frozenset[str] = frozenset({"SCOPE_REVOKED", "CONFIG_REMOVED"})
+# v1.13 (S1.5-3, §S1.5.3): an unprobed attempt whose subtask ran out of ReAct steps. Item-level
+# reasons of rows 5/8 ONLY (no new edge, no new exit code): STEP_BUDGET while attempts remain,
+# EXHAUSTED_STEP_BUDGET once exhausted (keeps "EXHAUSTED_* <=> exhausted").
+STEP_BUDGET_REASONS: frozenset[str] = frozenset({"STEP_BUDGET", "EXHAUSTED_STEP_BUDGET"})
+UNPROBED_EVENTS: frozenset[str] = frozenset({"HUNT_UNPROBED", "VALIDATE_UNPROBED"})
 ASSET_SOURCES: frozenset[str] = frozenset({"scope", "recon"})
 ENDPOINT_SOURCES: frozenset[str] = frozenset({"config", "import"})
 _FIXED_APPROVERS: frozenset[str] = frozenset({"human", "scope", "auto:no-gate", "import"})
@@ -105,7 +110,8 @@ class Transition:
     src: Status | None               # None = creation
     dst: Status
     event: str                       # Event, or "CREATED" / "IMPORTED"
-    reason: str                      # = event, or EXHAUSTED_*, SCOPE_REVOKED, CONFIG_REMOVED
+    reason: str                      # = event, or EXHAUSTED_*, SCOPE_REVOKED, CONFIG_REMOVED,
+                                     # or (rows 5/8 only) STEP_BUDGET / EXHAUSTED_STEP_BUDGET
     actor: Actor
     step: int                        # meta.iterations at transition time
     note: str = ""                   # human only; scrubbed + capped
@@ -127,6 +133,8 @@ class Transition:
             if self.event not in TRANSITION_EVENTS:
                 raise ValueError(f"unknown transition event: {self.event!r}")
             allowed = {self.event} | EXHAUSTED_REASONS
+            if self.event in UNPROBED_EVENTS:
+                allowed |= STEP_BUDGET_REASONS
             if self.event == "WITHDRAWN":
                 allowed = set(WITHDRAW_REASONS)
             if self.reason not in allowed:
@@ -448,6 +456,14 @@ class CampaignMeta:
     # older campaign.json => 1; new_campaign sets CURRENT_LEAD_KEY_VERSION; never changed after.
     lead_key_version: LeadKeyVersion = 1
 
+    def __post_init__(self) -> None:
+        # Validated on EVERY construction (not only from_record): a bool, another int or a
+        # str can never become a campaign's frozen key format.
+        version: object = self.lead_key_version
+        if (isinstance(version, bool) or not isinstance(version, int)
+                or version not in LEAD_KEY_VERSIONS):
+            raise ValueError(f"unknown lead_key_version: {version!r}")
+
     def to_record(self) -> dict[str, Any]:
         return {
             "id": self.id, "target": self.target, "created_ts": self.created_ts,
@@ -469,10 +485,7 @@ class CampaignMeta:
         bad_exit = isinstance(last_exit, bool) or not isinstance(last_exit, int)
         if last_exit is not None and bad_exit:
             raise TypeError("last_exit must be int or null")
-        key_version = record.get("lead_key_version", 1)
-        if (isinstance(key_version, bool) or not isinstance(key_version, int)
-                or key_version not in LEAD_KEY_VERSIONS):
-            raise ValueError(f"unknown lead_key_version: {key_version!r}")
+        key_version = record.get("lead_key_version", 1)  # checked by __post_init__
         return cls(
             id=str(record["id"]), target=str(record["target"]),
             created_ts=str(record["created_ts"]),

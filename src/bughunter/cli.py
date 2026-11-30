@@ -53,6 +53,7 @@ from bughunter.campaign import (
     run_campaign,
     write_report,
 )
+from bughunter.campaign.model import STEP_BUDGET_REASONS
 from bughunter.campaign.transitions import _APPROVABLE  # single source of truth
 from bughunter.eval.harness import XbowAdapter, run_bench
 from bughunter.eval.logger import TrajectoryLogger
@@ -1029,6 +1030,12 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta) -> dict[str, Any]:
         "max_iterations": meta.config.max_iterations, "card_id": meta.card_id,
         "config": meta.config.to_record(), "counts": dict(sorted(counts.items())),
         "needs_human": [i.id for i in items if i.status == "needs_human"],
+        # v1.13 (§S1.5.3): why each needs_human item stopped, and every item (any status)
+        # whose LAST attempt ran out of ReAct steps.
+        "needs_human_reasons": {i.id: (i.last.reason if i.last is not None else None)
+                                for i in items if i.status == "needs_human"},
+        "step_budget": [i.id for i in items
+                        if i.last is not None and i.last.reason in STEP_BUDGET_REASONS],
         "dropped": len(store.dropped(meta.id)),
         "pending_checkpoint": None if pending is None else {
             "id": pending.id, "gate": pending.gate, "items": len(pending.item_ids),
@@ -1062,7 +1069,13 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
     counts = " ".join(f"{k}={v}" for k, v in payload["counts"].items())
     print(f"  items: {counts or '(none)'}  dropped: {payload['dropped']}")
     for item_id in payload["needs_human"]:
-        print(f"  needs_human: {item_id}")
+        reason = payload["needs_human_reasons"].get(item_id)
+        suffix = f" ({reason})" if reason else ""
+        if reason in STEP_BUDGET_REASONS:
+            suffix += f" — step budget reached (max_steps={cfg.max_steps})"
+        print(f"  needs_human: {item_id}{suffix}")
+    if payload["step_budget"]:
+        print(f"  step budget reached: {len(payload['step_budget'])} item(s)")
     pending = payload["pending_checkpoint"]
     if pending is not None:
         print(f"  pending checkpoint: {pending['id']} ({pending['gate']}, "
@@ -1331,8 +1344,9 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
         p.add_argument("--retest", action="store_const", const=True, default=None,
                        help=h("also re-enqueue leads already tested"))
         p.add_argument("--max-steps", type=int, default=None, dest="max_steps",
-                       help=h("ReAct step budget, recorded in the frozen config; "
-                              "not yet applied to campaign subtasks (PLAN S1.15)"))
+                       help=h("ReAct steps per hunt/validate subtask (default 6); running "
+                              "out without a probe result counts as a failed attempt "
+                              "(reason STEP_BUDGET)"))
         p.add_argument("--enable-mutation", action="store_const", const=True, default=None,
                        dest="enable_mutation",
                        help=h("enable MUTATING verticals (csrf); requires the before_hunt gate"))

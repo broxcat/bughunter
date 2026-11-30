@@ -29,7 +29,14 @@ from bughunter.tools.safety import redact_observation_text, safe_observation_url
 
 from .admission import in_scope
 from .feedback import push_feedback
-from .model import NOTE_MAX_CHARS, CampaignMeta, Checkpoint, Gate, WorkItem
+from .model import (
+    NOTE_MAX_CHARS,
+    STEP_BUDGET_REASONS,
+    CampaignMeta,
+    Checkpoint,
+    Gate,
+    WorkItem,
+)
 from .store import CampaignStore, _iso_utc
 from .transitions import transition, with_approval
 
@@ -246,7 +253,8 @@ def render_review(
     """Human review of a checkpoint (text or JSON). Scrubbed; never any raw evidence.
 
     Per item: ``#n``, id, kind, family, METHOD + URL (``safe_observation_url``), priority +
-    surface reason, attempts, feedback; ``before_report`` adds title / severity / CWE / WSTG,
+    surface reason, attempts, feedback, last reason (``step budget reached`` for a
+    ``STEP_BUDGET*`` one); ``before_report`` adds title / severity / CWE / WSTG,
     hunter & validator model ids and evidence refs. ``after_recon``/``before_hunt`` also list,
     for information, discovered endpoints that no work item covers.
     """
@@ -271,6 +279,8 @@ def render_review(
             "priority": item.priority, "surface_reason": reasons.get(item.ref_id, ""),
             "attempts": item.attempts, "max_attempts": item.max_attempts,
             "feedback": [push_feedback((), e)[0] for e in item.feedback],
+            # v1.13 (§S1.5.3): the cause of the LAST transition (a fixed literal, or None).
+            "last_reason": item.last.reason if item.last is not None else None,
         })
         finding = findings.get(item.finding_id) if item.finding_id else None
         if ck.gate == "before_report" and finding is not None:
@@ -317,6 +327,8 @@ def render_review(
         if row["surface_reason"]:
             lines.append(f"    surface: {row['surface_reason']}")
         lines += [f"    feedback: {entry}" for entry in row["feedback"]]
+        if row["last_reason"] in STEP_BUDGET_REASONS:
+            lines.append(f"    last: {row['last_reason']} — step budget reached")
         if "title" in row:
             lines.append(f"    [{row['severity']}] {row['title']} "
                          f"CWE={','.join(row['cwe']) or '-'} WSTG={','.join(row['wstg']) or '-'}")

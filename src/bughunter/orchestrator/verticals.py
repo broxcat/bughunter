@@ -590,9 +590,11 @@ class Vertical(Protocol):
 
     def seed(self, memory: Memory, scope: Scope) -> int: ...
     def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]: ...
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome: ...
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome: ...
     def validate(
-        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
     ) -> ValidateOutcome: ...
 
 
@@ -618,18 +620,21 @@ class _IdorVertical:
             out.append(Lead("idor", ep, key, targets))
         return out
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
         return hunt_idor_one(
             deps, lead.endpoint, attacker=self.attacker, victim=self.victim,
-            id_pair=self.id_map[lead.endpoint.path], feedback=feedback,
+            id_pair=self.id_map[lead.endpoint.path], feedback=feedback, max_steps=max_steps,
         )
 
     def validate(
-        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
     ) -> ValidateOutcome:
         return validate_idor_one(
             deps, finding, lead.endpoint, attacker=self.attacker, victim=self.victim,
             id_pair=self.id_map[lead.endpoint.path], persist_unprobed=persist_unprobed,
+            max_steps=max_steps,
         )
 
 
@@ -659,19 +664,22 @@ class _CmdiVertical:
             out.append(Lead("cmdi", ep, key, (ep.url,)))
         return out
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
         point = self._point(lead.endpoint)
         assert point is not None  # leads() only yields matched endpoints
-        return hunt_cmdi_one(deps, lead.endpoint, point, identity=self.identity, feedback=feedback)
+        return hunt_cmdi_one(deps, lead.endpoint, point, identity=self.identity, feedback=feedback,
+                             max_steps=max_steps)
 
     def validate(
-        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
     ) -> ValidateOutcome:
         point = self._point(lead.endpoint)
         assert point is not None
         return validate_cmdi_one(
             deps, finding, lead.endpoint, point, identity=self.identity,
-            persist_unprobed=persist_unprobed,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
         )
 
 
@@ -701,19 +709,22 @@ class _XssVertical:
             out.append(Lead("xss", ep, key, (ep.url,)))
         return out
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
         point = self._point(lead.endpoint)
         assert point is not None
-        return hunt_xss_one(deps, lead.endpoint, point, identity=self.identity, feedback=feedback)
+        return hunt_xss_one(deps, lead.endpoint, point, identity=self.identity, feedback=feedback,
+                             max_steps=max_steps)
 
     def validate(
-        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
     ) -> ValidateOutcome:
         point = self._point(lead.endpoint)
         assert point is not None
         return validate_xss_one(
             deps, finding, lead.endpoint, point, identity=self.identity,
-            persist_unprobed=persist_unprobed,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
         )
 
 
@@ -752,24 +763,26 @@ class _SqliVertical:
             out.append(Lead("sqli", ep, key, targets))
         return out
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
         point = self._point(lead.endpoint)
         assert point is not None
         return hunt_sqli_one(
             deps, lead.endpoint, point, identity=self.identity,
             enable_timing=self.enable_timing, enable_second_order=self.enable_second_order,
-            feedback=feedback,
+            feedback=feedback, max_steps=max_steps,
         )
 
     def validate(
-        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
     ) -> ValidateOutcome:
         point = self._point(lead.endpoint)
         assert point is not None
         return validate_sqli_one(
             deps, finding, lead.endpoint, point, identity=self.identity,
             enable_timing=self.enable_timing, enable_second_order=self.enable_second_order,
-            persist_unprobed=persist_unprobed,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
         )
 
 
@@ -797,19 +810,22 @@ class _CsrfVertical:
             out.append(Lead("csrf", ep, key, (ep.url,)))
         return out
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
         point = self._point(lead.endpoint)
         assert point is not None
-        return hunt_csrf_one(deps, lead.endpoint, point, identity=self.identity, feedback=feedback)
+        return hunt_csrf_one(deps, lead.endpoint, point, identity=self.identity, feedback=feedback,
+                             max_steps=max_steps)
 
     def validate(
-        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
     ) -> ValidateOutcome:
         point = self._point(lead.endpoint)
         assert point is not None
         return validate_csrf_one(
             deps, finding, lead.endpoint, point, identity=self.identity,
-            persist_unprobed=persist_unprobed,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
         )
 
 

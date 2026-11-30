@@ -165,7 +165,8 @@ class FakeVertical:
         seq = plan.get(path) or [default]
         return seq[min(calls, len(seq) - 1)]
 
-    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
         memory = cast(Any, deps).memory
         path = lead.endpoint.path
         n = sum(1 for p, _ in self.hunt_calls if p == path)
@@ -193,7 +194,7 @@ class FakeVertical:
                            finding=None, digest=digest(self.family, probed=True))
 
     def validate(self, deps: RuntimeDeps, lead: Lead, finding: Finding, *,
-                 persist_unprobed: bool) -> ValidateOutcome:
+                 persist_unprobed: bool, max_steps: int | None = None) -> ValidateOutcome:
         assert persist_unprobed is False  # campaign mode: an unprobed draft stays a draft
         memory = cast(Any, deps).memory
         path = lead.endpoint.path

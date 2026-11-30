@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from bughunter.orchestrator.pipeline import (
     _DIGEST_FIELDS,  # the §S1.2 whitelist: ONE source of truth, re-applied here
@@ -25,7 +25,7 @@ from bughunter.orchestrator.pipeline import (
 )
 from bughunter.tools.safety import redact_observation_text
 
-from .model import FEEDBACK_MAX_CHARS, FEEDBACK_MAX_ENTRIES
+from .model import FEEDBACK_MAX_CHARS, FEEDBACK_MAX_ENTRIES, UNPROBED_EVENTS
 
 if TYPE_CHECKING:  # transitions imports this module (push_feedback); avoid the cycle.
     from .transitions import Event
@@ -47,26 +47,48 @@ HINTS: dict[str, str] = {
     "VALIDATE_UNPROBED": _UNPROBED_HINT,
 }
 _PROBED_EVENTS = frozenset({"HUNT_NEGATIVE", "VALIDATE_REJECTED"})
+# v1.13 (S1.5-3, §S1.5.3): FIXED hint per CAUSE of an unprobed attempt (English, benign,
+# identical for every family). It replaces HINTS[event] for ``HUNT_UNPROBED`` /
+# ``VALIDATE_UNPROBED`` only; ``HINTS`` itself is unchanged.
+CAUSE_HINTS: dict[str, str] = {
+    "STEP_BUDGET": (
+        "the step budget ran out before any probe result; call the probe tool in your first "
+        "step, then finish"
+    ),
+}
+Cause = Literal["STEP_BUDGET"]
 
 
 # The fixed head of a derived entry: attempt int + event literal + family literal.
 _DERIVED_HEAD_RE = re.compile(r"a([1-9][0-9]{0,8}) ([A-Z_]{1,32}) ([a-z]{1,16}): ")
 
 
+def _hints_for(event: str) -> tuple[str, ...]:
+    """The fixed hints a derived entry of ``event`` may end with: ``HINTS[event]``, plus every
+    ``CAUSE_HINTS`` value for an unprobed event (§S1.5.3)."""
+    hint = HINTS.get(event)
+    if hint is None:
+        return ()
+    if event in UNPROBED_EVENTS:
+        return (hint, *CAUSE_HINTS.values())
+    return (hint,)
+
+
 def _derived_parts(entry: str) -> tuple[str, str, str] | None:
     """``(head, kv, tail)`` iff the WHOLE entry re-validates as a ``derive_feedback`` entry:
     event in HINTS, family whitelisted, every ``k=v`` whitelisted for that family (once)
     with a value fullmatching the digest regex, an optional trailing ``…``, and the tail
-    exactly ``; hint: HINTS[event]``. Anything else => ``None``."""
+    exactly ``; hint: HINTS[event]`` — or, for an unprobed event, ``; hint: <a CAUSE_HINTS
+    value>``. Anything else => ``None``."""
     match = _DERIVED_HEAD_RE.match(entry)
     if match is None:
         return None
     event, family = match.group(2), match.group(3)
-    hint, allowed = HINTS.get(event), _DIGEST_FIELDS.get(cast("Family", family))
-    if hint is None or allowed is None:
-        return None
-    head, tail = match.group(0), f"; hint: {hint}"
-    if not entry.endswith(tail) or len(entry) < len(head) + len(tail):
+    allowed = _DIGEST_FIELDS.get(cast("Family", family))
+    head = match.group(0)
+    tail = next((t for t in (f"; hint: {h}" for h in _hints_for(event)) if entry.endswith(t)),
+                None)
+    if tail is None or allowed is None or len(entry) < len(head) + len(tail):
         return None
     kv = entry[len(head):len(entry) - len(tail)]
     tokens = kv.split(" ") if kv else []
@@ -120,7 +142,9 @@ def _render(attempt: int, event: str, family: str, facts: str, hint: str) -> str
     return f"a{attempt} {event} {family}: {facts}; hint: {hint}"
 
 
-def derive_feedback(event: Event, digest: FactsDigest, *, attempt: int) -> str:
+def derive_feedback(
+    event: Event, digest: FactsDigest, *, attempt: int, cause: Cause | None = None
+) -> str:
     """``"a{attempt} {EVENT} {family}: k=v k=v; hint: <fixed phrase>"`` — scrubbed, capped.
 
     ``k=v`` come from ``digest.fields`` ONLY, re-checked against the §S1.2 whitelist
@@ -130,10 +154,18 @@ def derive_feedback(event: Event, digest: FactsDigest, *, attempt: int) -> str:
     fits. The scrub (``redact_observation_text``, on the k=v section) runs before the cap.
     An event without a hint (positive/confirmed/recon/human) has no feedback =>
     ``ValueError``; so does a digest whose ``probed`` flag contradicts the event.
+    ``cause`` (v1.13, §S1.5.3) swaps the fixed hint for ``CAUSE_HINTS[cause]``; only an
+    unprobed event (``HUNT_UNPROBED``/``VALIDATE_UNPROBED``) takes one, else ``ValueError``.
     """
     hint = HINTS.get(event)
     if hint is None:
         raise ValueError(f"no feedback for event {event!r}")
+    if cause is not None:
+        if event not in UNPROBED_EVENTS:
+            raise ValueError(f"cause {cause!r} is only for an unprobed event, not {event!r}")
+        if cause not in CAUSE_HINTS:
+            raise ValueError(f"unknown feedback cause: {cause!r}")
+        hint = CAUSE_HINTS[cause]
     if not isinstance(digest, FactsDigest):
         raise TypeError("digest must be a FactsDigest")
     if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
