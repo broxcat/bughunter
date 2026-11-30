@@ -15,12 +15,12 @@ ever referenced by its path, relative to the target state directory.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from bughunter.memory import Endpoint, Finding, Hypothesis, Memory
+from bughunter.memory.durable import atomic_write_text
 from bughunter.tools.safety import redact_observation_text, safe_observation_url
 
 from .model import CampaignMeta, WorkItem
@@ -124,19 +124,6 @@ def _render_md(meta: CampaignMeta, seq: int, entries: list[dict[str, Any]],
     return "\n".join(lines)
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{path.name}.tmp")
-    try:
-        with tmp.open("w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-
-
 def write_report(
     memory: Memory, store: CampaignStore, meta: CampaignMeta, item_ids: Sequence[str], *,
     out_dir: Path, seq: int,
@@ -190,7 +177,7 @@ def write_report(
         "excluded": excluded,
         "requested_ids": [i if i in items else _scrub(i) for i in requested],
     }
-    _atomic_write(md_path, _render_md(meta, seq, entries, excluded))
-    _atomic_write(json_path, json.dumps(payload, ensure_ascii=False, sort_keys=True,
-                                        indent=2) + "\n")
+    atomic_write_text(md_path, _render_md(meta, seq, entries, excluded))
+    atomic_write_text(json_path, json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                            indent=2) + "\n")
     return md_path, json_path

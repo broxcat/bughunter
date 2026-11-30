@@ -8,13 +8,23 @@ file, so the current state is byte-for-byte equivalent while the dead history is
 
 The pre-compaction file is preserved as a capped ring of ``.bak.N`` backups for audit.
 Compaction is correctness-preserving; it never drops a record that is still current.
+
+Durability (PLAN §S1.5.1): the live file is NEVER renamed — ``.bak.1`` is a hard link to it
+(fallback: an fsync-ed copy) and the fold replaces it via ``durable.atomic_write_text``, so at
+any instant ``path`` holds either the whole old state or the whole new one. A torn last line
+(never acknowledged) is not copied. The caller holds the writers' lock (``Memory``: the
+ledger lock).
 """
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
+
+from .durable import atomic_write_text, read_jsonl
 
 
 @dataclass(frozen=True)
@@ -27,16 +37,6 @@ class CompactionResult:
     @property
     def dropped(self) -> int:
         return self.records_before - self.records_after
-
-
-def _read_records(path: Path) -> list[dict[str, object]]:
-    records: list[dict[str, object]] = []
-    with path.open(encoding="utf-8") as fh:
-        for raw in fh:
-            raw = raw.strip()
-            if raw:
-                records.append(json.loads(raw))
-    return records
 
 
 def _fold_last_wins(records: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -60,29 +60,41 @@ def _rotate_backups(path: Path, backups: int) -> None:
             src.rename(path.with_name(f"{path.name}.bak.{i + 1}"))
 
 
+def _backup_live(path: Path, backup: Path) -> None:
+    """``backup`` = the live file, which stays in place: a hard link (same inode, so the
+    later ``os.replace`` of ``path`` leaves it holding the old state), else an fsync-ed copy."""
+    try:
+        os.link(path, backup)
+    except OSError:
+        shutil.copyfile(path, backup)
+        with backup.open("rb+") as fh:
+            os.fsync(fh.fileno())
+
+
 def compact_ledger(path: Path, *, backups: int = 3) -> CompactionResult:
     """Fold a ledger in place (last-wins). No-op when nothing is superseded.
 
-    The prior file is moved to ``<name>.bak.1`` (older backups shift up, capped at
-    ``backups``) before the folded records are written atomically.
+    Older backups shift up (capped at ``backups``), the live file is backed up as
+    ``<name>.bak.1`` WITHOUT being moved, then the folded records replace it atomically.
+    The caller holds the ledger's writers' lock.
     """
     path = Path(path)
     if not path.exists():
         return CompactionResult(path, 0, 0, compacted=False)
-    records = _read_records(path)
+    records = read_jsonl(path)
     folded = _fold_last_wins(records)
     if len(folded) == len(records):
         # Nothing superseded: compaction would not shrink the file, so leave it (and its
         # current state) untouched rather than churn backups.
         return CompactionResult(path, len(records), len(records), compacted=False)
 
-    _rotate_backups(path, backups)
     if backups > 0:
-        path.rename(path.with_name(f"{path.name}.bak.1"))
+        _rotate_backups(path, backups)
+        backup = path.with_name(f"{path.name}.bak.1")
+        backup.unlink(missing_ok=True)  # already shifted to .bak.2 / dropped by the rotation
+        _backup_live(path, backup)
 
-    tmp = path.with_name(f"{path.name}.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        for record in folded:
-            fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
-    tmp.replace(path)
+    atomic_write_text(path, "".join(
+        json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n" for record in folded
+    ))
     return CompactionResult(path, len(records), len(folded), compacted=True)

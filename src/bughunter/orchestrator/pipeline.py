@@ -28,6 +28,7 @@ from bughunter.memory import (
     surface_candidates,
     untested_endpoints,
 )
+from bughunter.memory.durable import atomic_write_text
 from bughunter.security import ScopeGuard
 from bughunter.tools.base import RunCtx, Tool
 
@@ -314,7 +315,7 @@ def run_surface(deps: RuntimeDeps, *, limit: int = 50) -> list[dict[str, Any]]:
         if eid not in seen:
             ranking.append({"endpoint_id": eid, "reason": "(unranked; script order)"})
     out_path = deps.memory.endpoints_path.parent / "surface.json"
-    out_path.write_text(json.dumps(ranking, indent=2, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(out_path, json.dumps(ranking, indent=2, ensure_ascii=False))
     return ranking
 
 

@@ -7,11 +7,16 @@ as a *new record with the same id* — readers fold by id, last record wins.
 
 Hard rule (PLAN §9): no captured raw evidence => no finding. ``add_finding`` refuses
 a finding whose evidence was not captured, or whose request/response refs are empty.
+
+Durability (PLAN §S1.5.1): reads tolerate a torn LAST line (``durable.read_jsonl``: an
+interrupted append is ignored, a corrupt middle line raises ``ValueError``); every append is
+fsync-ed under the dedicated ``<target_dir>/.ledger.lock`` and repairs a torn tail first
+(without ``fcntl``: no lock, so no repair — a concurrent writer could be mid-line).
 """
 
 from __future__ import annotations
 
-import json
+import logging
 import time
 import uuid
 from collections.abc import Callable
@@ -19,6 +24,10 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from .durable import append_jsonl, ledger_lock, read_jsonl
+
+_LOG = logging.getLogger("bughunter.memory")
 
 
 class NoEvidence(ValueError):
@@ -249,15 +258,19 @@ class Memory:
     # -- low-level io ------------------------------------------------------
 
     def _append(self, path: Path, record: dict[str, Any]) -> None:
-        line = json.dumps(record, ensure_ascii=False, sort_keys=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-        if self._rotate_max_bytes and path.stat().st_size >= self._rotate_max_bytes:
-            # Correctness-preserving: folds superseded records only (last-wins), so the
-            # current state is unchanged. See memory/rotation.py.
-            from .rotation import compact_ledger
+        # ONE ledger lock per append, also held for the compaction it may trigger. Without
+        # fcntl (held=False) the tail is never repaired: truncating without the lock could
+        # cut a concurrent writer's line.
+        with ledger_lock(self._dir) as held:
+            result = append_jsonl(path, record, repair=held)
+            if result != "clean":
+                _LOG.warning("%s: interrupted append repaired (%s)", path.name, result)
+            if self._rotate_max_bytes and path.stat().st_size >= self._rotate_max_bytes:
+                # Correctness-preserving: folds superseded records only (last-wins), so the
+                # current state is unchanged. See memory/rotation.py.
+                from .rotation import compact_ledger
 
-            compact_ledger(path, backups=self._rotate_backups)
+                compact_ledger(path, backups=self._rotate_backups)
 
     def compact(self) -> dict[str, Any]:
         """Fold every ledger now (manual maintenance). Returns per-ledger drop counts."""
@@ -265,20 +278,13 @@ class Memory:
 
         out: dict[str, Any] = {}
         for path in (self.endpoints_path, self.hypotheses_path, self.findings_path):
-            res = compact_ledger(path, backups=self._rotate_backups)
+            with ledger_lock(self._dir):
+                res = compact_ledger(path, backups=self._rotate_backups)
             out[path.name] = res.dropped
         return out
 
     def _read(self, path: Path) -> list[dict[str, Any]]:
-        if not path.exists():
-            return []
-        records: list[dict[str, Any]] = []
-        with path.open(encoding="utf-8") as fh:
-            for raw in fh:
-                raw = raw.strip()
-                if raw:
-                    records.append(json.loads(raw))
-        return records
+        return read_jsonl(path)
 
     def _stamp(self, ts: str) -> str:
         return ts if ts else self.now_iso()

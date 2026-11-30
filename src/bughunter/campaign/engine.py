@@ -8,7 +8,8 @@
    newer captured draft exists (for ITS endpoint AND family) => ``HUNT_POSITIVE``; a
    ``to_validate`` item whose finding is already confirmable/retracted =>
    ``VALIDATE_CONFIRMED``/``VALIDATE_REJECTED``. A torn last JSONL line (kill -9 during an
-   append) is skipped by the store and noted here;
+   append) — campaign store AND memory ledgers — is skipped by the readers and noted here
+   (read-only detection; the next append under the writers' lock repairs it, §S1.5.1);
 2. scope/config re-check of every non-terminal item (``needs_human`` excepted) =>
    ``WITHDRAWN`` (``SCOPE_REVOKED`` / ``CONFIG_REMOVED``);
 3. bootstrap of an empty campaign from ``scope.json`` (unless ``skip_recon``);
@@ -36,6 +37,7 @@ from urllib.parse import urlsplit
 
 from bughunter.config import safe_target_name
 from bughunter.memory import Finding, Hypothesis, Memory
+from bughunter.memory.durable import torn_tail
 from bughunter.orchestrator.pipeline import FactsDigest, RuntimeDeps, run_surface
 from bughunter.orchestrator.recon_pipeline import ReconReport
 from bughunter.orchestrator.verticals import Lead, Vertical
@@ -57,7 +59,7 @@ from .model import (
     validate_config,
 )
 from .report import _requested_ids, write_report
-from .store import CampaignStore, _iso_utc, _torn_tail
+from .store import CampaignStore, _iso_utc
 from .transitions import (
     Event,
     _is_capturable_draft,
@@ -73,6 +75,14 @@ EXIT_INTERRUPTED = 130
 _LOG = logging.getLogger(__name__)
 _LLM_PHASES: tuple[Phase, ...] = ("surface", "hunt", "validate")
 _STATUSES: tuple[Status, ...] = get_args(Status)
+
+
+def _torn_file(path: Path) -> bool:
+    """Read-only diagnostic: ``path`` currently ends with a torn line (never repaired here)."""
+    try:
+        return torn_tail(path.read_bytes())
+    except FileNotFoundError:
+        return False
 
 
 @dataclass
@@ -217,8 +227,10 @@ class _Engine:
             if deps.guard is not self.env.guard:
                 raise RuntimeError(f"deps_for({phase!r}) uses another ScopeGuard instance")
             self.deps[phase] = deps
-        for path in (self.store.campaign_path, self.store.checkpoints_path):
-            if _torn_tail(path):
+        for path in (self.store.campaign_path, self.store.checkpoints_path,
+                     self.memory.endpoints_path, self.memory.hypotheses_path,
+                     self.memory.findings_path):
+            if _torn_file(path):
                 _LOG.warning("%s: torn last line (interrupted append) skipped", path.name)
 
     # -- run ----------------------------------------------------------------------------

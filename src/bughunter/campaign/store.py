@@ -3,12 +3,17 @@
 * ``campaign.jsonl`` — append-only, fold last-wins by ``id`` (``wi_`` work items and ``dr_``
   dropped candidates; disjoint prefixes, so ``memory.compact_ledger`` folds it as is).
 * ``checkpoints.jsonl`` — append-only, fold last-wins (``pending`` then ``decided``).
-* ``campaign.json`` — :class:`CampaignMeta`, rewritten ATOMICALLY (tmp + ``os.replace``).
+* ``campaign.json`` — :class:`CampaignMeta`, rewritten ATOMICALLY (tmp + fsync +
+  ``os.replace`` + fsync of the directory, ``memory.durable.atomic_write_text``).
 * ``.campaign.lock`` — ``flock(LOCK_EX|LOCK_NB)`` held for a whole run/resume/decision.
 
-Records are written with ``sort_keys=True`` like ``Memory._append``. Every WRITE requires
-this store to hold the lock (a second concurrent run can therefore never write), and
-``put(create=True)`` — the creation path — is reserved to ``campaign/admission.py``.
+The torn-tail rules and the durable append are the shared ones of ``memory/durable.py``
+(PLAN §S1.5.1): a torn LAST line is skipped on read and repaired (truncated, or terminated
+when complete) by the next append under the lock; each append is fsync-ed; a corrupt middle
+line raises. Records are written with ``sort_keys=True`` like ``Memory._append``. Every
+WRITE requires this store to hold the lock (a second concurrent run can therefore never
+write), and ``put(create=True)`` — the creation path — is reserved to
+``campaign/admission.py``.
 """
 
 from __future__ import annotations
@@ -24,6 +29,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
+from bughunter.memory.durable import append_jsonl, atomic_write_text, read_jsonl
+
 from .model import CampaignMeta, Checkpoint, DroppedCandidate, WorkItem, validate_config
 from .transitions import check_successor
 
@@ -33,7 +40,6 @@ try:  # flock is POSIX-only; campaigns are refused on platforms without it (hyp.
     _HAVE_FCNTL = True
 except ImportError:  # pragma: no cover - non-POSIX
     _HAVE_FCNTL = False
-
 
 
 class CampaignLocked(RuntimeError):
@@ -46,52 +52,6 @@ def _iso_utc(ts: float) -> str:
         datetime.fromtimestamp(ts, tz=UTC).isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")
     )
-
-
-def _complete_record(fragment: bytes) -> bool:
-    """``fragment`` decodes to ONE JSON object (a line whose only loss is its newline)."""
-    try:
-        return isinstance(json.loads(fragment.decode("utf-8")), dict)
-    except (UnicodeDecodeError, ValueError):
-        return False
-
-
-def _torn(data: bytes) -> bool:
-    """True iff ``data`` ends with an INCOMPLETE record (kill -9 during an append, §S1.15).
-
-    Only the bytes after the last newline can be torn: every earlier line was fully
-    written. A tail that still decodes to a whole JSON object merely lost its newline.
-    Decided on the SAME bytes the caller parses (no second read: no race with a writer).
-    """
-    if not data or data.endswith(b"\n"):
-        return False
-    tail = data[data.rfind(b"\n") + 1:]
-    return bool(tail.strip()) and not _complete_record(tail)
-
-
-def _torn_tail(path: Path) -> bool:
-    """:func:`_torn` on the current content of ``path`` (diagnostics only)."""
-    return path.exists() and _torn(path.read_bytes())
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    """Strict JSONL read, except an incomplete LAST line (torn append) which is skipped."""
-    if not path.exists():
-        return []
-    data = path.read_bytes()                  # ONE read: parse and torn flag share it
-    lines = data.split(b"\n")
-    torn = _torn(data)
-    records: list[dict[str, Any]] = []
-    for index, raw_line in enumerate(lines):
-        if torn and index == len(lines) - 1:
-            break  # never acknowledged to its writer: as if the append never happened
-        raw = raw_line.decode("utf-8").strip()
-        if raw:
-            record = json.loads(raw)
-            if not isinstance(record, dict):
-                raise ValueError(f"{path.name}: a record must be a JSON object")
-            records.append(record)
-    return records
 
 
 def _fold(records: list[dict[str, Any]], rtype: str) -> list[dict[str, Any]]:
@@ -165,29 +125,11 @@ class CampaignStore:
         return ts if ts else _iso_utc(self._clock())
 
     def _append(self, path: Path, record: dict[str, Any]) -> None:
+        """Under the lock: repair a torn tail (truncate a never-acknowledged record, or
+        terminate a complete one that only lost its newline — otherwise the new line would
+        be glued to it and corrupt BOTH records), then ONE fsync-ed append."""
         self._require_lock()
-        self._repair_tail(path)
-        line = json.dumps(record, ensure_ascii=False, sort_keys=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-
-    @staticmethod
-    def _repair_tail(path: Path) -> None:
-        """Under the lock, before appending: drop a torn last record (never acknowledged),
-        or terminate a complete one that only lost its newline — otherwise the new line
-        would be glued to it and corrupt BOTH records."""
-        if not path.exists():
-            return
-        data = path.read_bytes()
-        if not data or data.endswith(b"\n"):
-            return
-        keep = data.rfind(b"\n") + 1
-        if _torn(data):
-            with path.open("r+b") as fh:
-                fh.truncate(keep)
-        else:
-            with path.open("ab") as fh:
-                fh.write(b"\n")
+        append_jsonl(path, record, repair=True)
 
     # -- meta ---------------------------------------------------------------
 
@@ -200,25 +142,16 @@ class CampaignStore:
         return CampaignMeta.from_record(data)
 
     def save_meta(self, meta: CampaignMeta) -> None:
-        """Atomic rewrite: tmp file in the same dir, fsync, ``os.replace``."""
+        """Atomic rewrite: tmp file in the same dir, fsync, ``os.replace``, fsync of the dir."""
         self._require_lock()
         validate_config(meta.config)
         payload = json.dumps(meta.to_record(), ensure_ascii=False, sort_keys=True, indent=2)
-        tmp = self.meta_path.with_name(f".{self.meta_path.name}.tmp")
-        try:
-            with tmp.open("w", encoding="utf-8") as fh:
-                fh.write(payload + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, self.meta_path)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+        atomic_write_text(self.meta_path, payload + "\n")
 
     # -- work items -----------------------------------------------------------
 
     def _all_items(self) -> list[WorkItem]:
-        return [WorkItem.from_record(r) for r in _fold(_read_jsonl(self.campaign_path),
+        return [WorkItem.from_record(r) for r in _fold(read_jsonl(self.campaign_path),
                                                        "work_item")]
 
     def put(self, item: WorkItem, *, create: bool = False) -> WorkItem:
@@ -283,14 +216,14 @@ class CampaignStore:
 
     def dropped(self, campaign_id: str) -> list[DroppedCandidate]:
         recs = [DroppedCandidate.from_record(r)
-                for r in _fold(_read_jsonl(self.campaign_path), "dropped")]
+                for r in _fold(read_jsonl(self.campaign_path), "dropped")]
         return sorted((r for r in recs if r.campaign_id == campaign_id), key=lambda r: r.id)
 
     # -- checkpoints --------------------------------------------------------------
 
     def _all_checkpoints(self) -> list[Checkpoint]:
         return [Checkpoint.from_record(r)
-                for r in _fold(_read_jsonl(self.checkpoints_path), "checkpoint")]
+                for r in _fold(read_jsonl(self.checkpoints_path), "checkpoint")]
 
     def put_checkpoint(self, ck: Checkpoint) -> Checkpoint:
         """Append (stamps ``ts``). A decided checkpoint is final; one pending per campaign."""
