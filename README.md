@@ -138,6 +138,55 @@ uv run bughunter --model models/qwen3-27b.yaml validate acme.com   # alias: v
 uv run bughunter report acme.com
 ```
 
+### Campaign mode (semi-autonomous, human-in-the-loop)
+
+`campaign` chains recon → leads → hunt/validate (with deterministic feedback between
+attempts) on its own, and **pauses at human checkpoints**. It **never submits anything**
+(there is no submit/send command; the report is a local file to review and submit by hand)
+and **never leaves scope**: every item is admitted against `scope.json`, re-checked before
+each dispatch, and every request still goes through the scope guard. It needs an explicit
+`state/<target>/scope.json` (and `accounts.json` for the verticals, below).
+
+```bash
+M=models/qwen3-27b.yaml
+uv run bughunter --model $M campaign run acme.com      # config is FROZEN here
+uv run bughunter campaign status acme.com [--json]      # read-only, no model, no lock
+uv run bughunter campaign review acme.com [<ck_id>] [--json]
+uv run bughunter campaign approve acme.com <ck_id> --all          # or --only #1,#3
+uv run bughunter campaign approve acme.com <ck_id> --reject #2    # approve the rest
+uv run bughunter campaign reject  acme.com <ck_id> [--note "…"]   # reject every item
+uv run bughunter --model $M campaign resume acme.com [--extend N]
+uv run bughunter campaign requeue acme.com <wi_id>      # a needs_human item, scope re-checked
+uv run bughunter campaign discard acme.com <wi_id>[,<wi_id>…]
+uv run bughunter campaign report  acme.com              # (re)write state/<t>/reports/…
+```
+
+- **Default gates** (`--gates` absent): `after_recon` (approve newly *discovered* assets
+  before their own recon; only opens if something was discovered), `before_hunt` (approve
+  each lead before its first hunt), `before_report` (choose the confirmed findings that go
+  into the local report). `--gates a,b` replaces the default; `--gates none` is refused
+  with `--enable-mutation` or `--enable-second-order`, which always need `before_hunt`.
+- **Workflow**: `run` → exit 10 → `review` → `approve`/`reject` → `resume` … until exit 0.
+  The report lands in `state/<target>/reports/<campaign>-NN.{md,json}`, marked NOT SUBMITTED.
+- **Frozen config**: `resume` refuses any flag that differs from the config frozen by `run`
+  (exit 2); only `--extend N` (more iterations) is allowed. `run` on an unfinished campaign
+  needs `--new`, which marks the old one `abandoned` (its items are kept for audit).
+- **Bounds**: `--max-attempts` (default 2, at most 10) per lead, `--max-iterations`
+  (default 200) per campaign, `--max-items` (default 500).
+- One writer per target: `run|resume|approve|reject|requeue|discard|report` take
+  `state/<t>/.campaign.lock`; `status`/`review` work while a campaign is running.
+
+| Exit | Meaning |
+|---|---|
+| 0 | done (local report written if confirmed findings were approved) |
+| 1 | runtime error (e.g. LLM unreachable) — state is consistent, `resume` |
+| 2 | usage / invalid config / no campaign / flags differ from the frozen config |
+| 10 | paused on a pending checkpoint — `review`, then `approve`/`reject`, then `resume` |
+| 11 | only `needs_human` items left — `requeue` or `discard` them |
+| 12 | `max_iterations` reached — `resume --extend N` |
+| 13 | another command holds the campaign lock for this target |
+| 130 | interrupted (Ctrl-C) — state is on disk, `resume` |
+
 ### MCP server — drive the same engine from Claude / ChatGPT
 
 bughunter is a model-agnostic engine with **interchangeable brains**. Besides the local

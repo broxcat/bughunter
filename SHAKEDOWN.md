@@ -88,6 +88,25 @@ uv run bughunter report "$T"
 Tip: to keep the two runs' trajectories separate, archive the target dir between runs
 (`mv state/http_localhost_3000 state/run-27b`) — both are tagged by `model_id` regardless.
 
+### Optional — campaign mode (semi-autonomous, human checkpoints)
+
+Same target, same `accounts.json`. `campaign run` refuses to start without an explicit
+`state/<t>/scope.json` (exit 2), so if you archived the target dir (tip above), derive the
+scope again with `recon` and put `accounts.json` (§1.3) back before running. The campaign
+pauses (exit 10) at each default gate (`after_recon` only if recon discovered a new asset,
+`before_hunt`, `before_report`); nothing is ever submitted and the report is a local file.
+```bash
+uv run bughunter recon "$T"                                  # derives state/http_localhost_3000/scope.json
+cp state/run-27b/accounts.json state/http_localhost_3000/    # wherever you archived it (§1.3)
+uv run bughunter --model models/qwen3-27b.yaml campaign run    "$T"   # -> exit 10
+uv run bughunter campaign review  "$T"                                # read the checkpoint
+uv run bughunter campaign approve "$T" <ck_id> --all                  # or --only #1,#2
+uv run bughunter --model models/qwen3-27b.yaml campaign resume "$T"   # repeat until exit 0
+uv run bughunter campaign status  "$T"            # state=done, report under state/<t>/reports/
+```
+Check: no hunt request before the `before_hunt` approval (trajectories), the report lists
+only the findings approved at `before_report`, and it is marked NOT SUBMITTED.
+
 ### Optional — drive the same engine from Claude/ChatGPT (MCP)
 
 ```bash

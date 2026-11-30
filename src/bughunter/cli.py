@@ -1,24 +1,59 @@
-"""bughunter CLI — status | recon | surface | hunt | validate | report.
+"""bughunter CLI — status | recon | surface | hunt | validate | report | campaign.
 
 Model selection is a SINGLE global lever placed BEFORE the command:
     bughunter --model models/qwen3-moe-a3b.yaml recon target.com
 Swapping ``--model`` is the only change needed to run on a different model (27B ↔ MoE).
 
 `recon` is deterministic and NON-LLM (it burns no model tokens); `surface`/`hunt`/
-`validate` drive the local model through the model-agnostic ReAct loop.
+`validate` drive the local model through the model-agnostic ReAct loop. `campaign` chains
+them semi-autonomously behind human checkpoints; it never submits anything anywhere.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
+import shlex
 import sys
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
+from typing import Any, Literal
 
 from bughunter import config, doctor
 from bughunter.agents.base import HUNTER
+from bughunter.campaign import (
+    DEFAULT_GATES,
+    EXIT_CAP,
+    EXIT_CHECKPOINT,
+    EXIT_DONE,
+    EXIT_ERROR,
+    EXIT_INTERRUPTED,
+    EXIT_LOCKED,
+    EXIT_NEEDS_HUMAN,
+    EXIT_USAGE,
+    CampaignConfig,
+    CampaignEnv,
+    CampaignLocked,
+    CampaignMeta,
+    CampaignResult,
+    CampaignStore,
+    Checkpoint,
+    Phase,
+    decide,
+    discard,
+    new_campaign,
+    render_review,
+    requeue,
+    resolve_selector,
+    run_campaign,
+    write_report,
+)
+from bughunter.campaign.transitions import _APPROVABLE  # single source of truth
 from bughunter.eval.harness import XbowAdapter, run_bench
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.eval.xbow_solver import DockerComposeRunner, SolverConfig, XbowLiveSolver
@@ -49,9 +84,10 @@ from bughunter.orchestrator.pipeline import (
     run_validate_xss,
 )
 from bughunter.orchestrator.react import run_react
-from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
+from bughunter.orchestrator.recon_pipeline import ReconReport, run_recon_pipeline
 from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_specs
 from bughunter.orchestrator.verticals import (
+    Vertical,
     _cmdi_config,
     _csrf_config,
     _idor_inputs,
@@ -63,10 +99,12 @@ from bughunter.orchestrator.verticals import (
     _sqli_config,
     _sqli_setter,  # noqa: F401  # re-exported for back-compat (tests import cli._sqli_setter)
     _xss_config,
+    build_verticals,
 )
 from bughunter.security import Scope, ScopeError
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
+from bughunter.tools.safety import redact_observation_text
 from bughunter.training import export_dataset, load_expectations
 
 _PKG_ROOT = Path(__file__).resolve().parent
@@ -150,6 +188,14 @@ def _memory(target: str) -> Memory:
     )
 
 
+def _recon_ctx(target: str) -> RunCtx:
+    """RunCtx of the deterministic recon: output is text written to disk, no tokenizer."""
+    return RunCtx(
+        target=target, raw_dir=config.raw_dir(target),
+        tool_output_max_tokens=10_000, count_tokens=lambda s: len(s.split()),
+    )
+
+
 def _build_deps(
     args: argparse.Namespace, scope: Scope, card: ModelCard
 ) -> tuple[RuntimeDeps, HttpClient]:
@@ -214,10 +260,7 @@ def cmd_recon(args: argparse.Namespace) -> int:
     guard = config.build_guard(scope, args.target)
     memory = _memory(args.target)
     # recon output is deterministic text written to disk; no model tokenizer involved.
-    ctx = RunCtx(
-        target=args.target, raw_dir=config.raw_dir(args.target),
-        tool_output_max_tokens=10_000, count_tokens=lambda s: len(s.split()),
-    )
+    ctx = _recon_ctx(args.target)
     print(f"target: {args.target}  assets: {len(scope.assets)}")
     report = run_recon_pipeline(
         scope=scope, guard=guard, ctx=ctx, memory=memory,
@@ -638,6 +681,732 @@ def cmd_export_dataset(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- campaign (S1b, PLAN §S1.12) ---------------------------------------------------
+#
+# Semi-autonomous mode: the engine (campaign/engine.py) proposes, the human decides at
+# checkpoints. Every command that WRITES campaign state takes the campaign lock first
+# (held elsewhere => exit 13, nothing written); status/review are read-only: no lock, no
+# model, no network. There is no submit/send verb: a report is a local file.
+
+_CAMPAIGN_LOGGER = "bughunter.campaign"  # engine notes (bughunter.campaign.engine) -> stderr
+_GATES_DEFAULT = ",".join(sorted(DEFAULT_GATES))
+# Config flags shared by `run` (build the config) and `resume` (must EQUAL the frozen one).
+_CONFIG_FLAGS: tuple[str, ...] = (
+    "gates", "max_attempts", "max_iterations", "max_items", "families", "surface",
+    "skip_recon", "retest", "max_steps", "enable_mutation", "enable_timing",
+    "enable_second_order",
+)
+_FLAG_NAMES = {"surface": "--no-surface"}
+
+
+def _flag_name(field: str) -> str:
+    return _FLAG_NAMES.get(field, "--" + field.replace("_", "-"))
+
+
+def _split_csv(raw: str, what: str) -> list[str]:
+    tokens = list(dict.fromkeys(t.strip() for t in raw.split(",") if t.strip()))
+    if not tokens:
+        raise ValueError(f"{what} needs at least one value")
+    return tokens
+
+
+def _config_overrides(args: argparse.Namespace) -> dict[str, Any]:
+    """The config flags actually GIVEN on the command line, in config-record form."""
+    out: dict[str, Any] = {}
+    for name in _CONFIG_FLAGS:
+        value = getattr(args, name, None)
+        if value is None:
+            continue
+        if name == "gates":
+            value = [] if value.strip() == "none" else sorted(_split_csv(value, "--gates"))
+        elif name == "families":
+            value = _split_csv(value, "--families")
+        out[name] = value
+    return out
+
+
+def _campaign_config(args: argparse.Namespace) -> CampaignConfig | None:
+    """Build the config of a NEW campaign; ``from_record`` replays ``validate_config`` (the
+    single rule: mutation/second-order need before_hunt, bounds, max_attempts cap…)."""
+    try:
+        return CampaignConfig.from_record(_config_overrides(args))
+    except (ValueError, TypeError) as exc:
+        print(f"error: invalid campaign config: {exc}", file=sys.stderr)
+        return None
+
+
+def _config_drift(frozen: CampaignConfig, given: dict[str, Any]) -> list[str]:
+    """Flags given to ``resume`` that differ from the frozen config (none allowed)."""
+    record = frozen.to_record()
+    drift: list[str] = []
+    for name, value in given.items():
+        current = record[name]
+        if name in ("gates", "families"):
+            same = sorted(set(value)) == sorted(set(current))
+        else:
+            same = type(value) is type(current) and value == current
+        if not same:
+            drift.append(f"{_flag_name(name)}={value!r} (frozen: {current!r})")
+    return drift
+
+
+def _campaign_card(args: argparse.Namespace) -> ModelCard | None:
+    if not getattr(args, "model", None):
+        print(
+            "error: campaign run/resume need a model card. Put --model BEFORE the command:\n"
+            f"       bughunter --model models/qwen3-27b.yaml campaign {args.campaign_command} "
+            "<target>",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        return load_model_card(args.model)
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        print(f"error: cannot load model card {args.model}: {exc}", file=sys.stderr)
+        return None
+
+
+def _campaign_scope(target: str) -> Scope | None:
+    """A campaign needs an EXPLICIT scope.json (never derived on the fly)."""
+    if not config.scope_path(target).is_file():
+        print(
+            f"error: a campaign needs an explicit scope: create {config.scope_path(target)}\n"
+            f"       (e.g. `bughunter recon {shlex.quote(target)}` derives it, or write it).",
+            file=sys.stderr,
+        )
+        return None
+    return _resolve_scope(target, create=False)
+
+
+def _campaign_store(target: str) -> CampaignStore | None:
+    """The store of an EXISTING campaign (creates nothing: status/review are read-only)."""
+    if not (config.target_dir(target) / "campaign.json").is_file():
+        print(
+            f"error: no campaign for '{target}'. Start one with:\n"
+            f"       bughunter --model <card.yaml> campaign run {shlex.quote(target)}",
+            file=sys.stderr,
+        )
+        return None
+    return CampaignStore(config.target_dir(target))
+
+
+def _load_campaign(store: CampaignStore, *, writable: bool = False) -> CampaignMeta | None:
+    try:
+        meta = store.load_meta()
+    except (ValueError, TypeError, KeyError) as exc:
+        print(f"error: unreadable {store.meta_path}: {exc}", file=sys.stderr)
+        return None
+    if meta is None:
+        print(f"error: no campaign in {store.meta_path.parent}", file=sys.stderr)
+        return None
+    if writable and meta.state == "abandoned":
+        print(f"error: campaign {meta.id} was abandoned", file=sys.stderr)
+        return None
+    return meta
+
+
+def _with_campaign_lock(store: CampaignStore, body: Callable[[], int]) -> int:
+    """Run ``body`` holding ``.campaign.lock``; held elsewhere => exit 13, nothing written."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(store.lock())
+        except CampaignLocked:
+            print(
+                f"error: another campaign command holds {store.lock_path} (exit "
+                f"{EXIT_LOCKED}); nothing was written",
+                file=sys.stderr,
+            )
+            return EXIT_LOCKED
+        except RuntimeError as exc:  # no POSIX flock on this platform (hyp. 22)
+            return _fail(f"campaign mode unavailable: {exc}", EXIT_USAGE)
+        return body()
+    raise AssertionError("unreachable")  # pragma: no cover - ExitStack never swallows
+
+
+@contextmanager
+def _engine_notes() -> Iterator[None]:
+    """Surface the engine's log notes (surface failure, torn line, runtime error…) on
+    stderr for the duration of a run; stdout keeps only the result summary."""
+    logger = logging.getLogger(_CAMPAIGN_LOGGER)
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("note: %(message)s"))
+    previous = logger.level
+    logger.addHandler(handler)
+    if logger.getEffectiveLevel() > logging.INFO:
+        logger.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous)
+
+
+def _campaign_verticals(target: str, cfg: CampaignConfig) -> list[Vertical]:
+    """Verticals from accounts.json under the FROZEN config flags (csrf only with
+    enable_mutation, second-order sqli points only with enable_second_order)."""
+    return build_verticals(
+        _load_accounts(target), enable_mutation=cfg.enable_mutation,
+        enable_timing=cfg.enable_timing, enable_second_order=cfg.enable_second_order,
+        families=cfg.families or None,
+    )
+
+
+def _campaign_env(
+    target: str, scope: Scope, card: ModelCard, cfg: CampaignConfig, store: CampaignStore
+) -> tuple[CampaignEnv, HttpClient, TrajectoryLogger]:
+    """Assemble the CampaignEnv: RuntimeDeps exactly like `hunt` (csrf tools only with the
+    frozen enable_mutation), ONE guard for admission, recon and every LLM phase."""
+    deps, http = _build_deps(
+        argparse.Namespace(target=target, enable_mutation=cfg.enable_mutation), scope, card
+    )
+    guard, memory, recon_ctx = deps.guard, deps.memory, _recon_ctx(target)
+
+    def recon(sub: Scope) -> ReconReport:
+        # The SAME guard instance as env.guard (never rebuilt): one scope authority.
+        return run_recon_pipeline(scope=sub, guard=guard, ctx=recon_ctx, memory=memory)
+
+    def deps_for(_phase: Phase) -> RuntimeDeps:
+        return deps  # S1: the single --model card for every phase (S2: routing)
+
+    verticals = _campaign_verticals(target, cfg)
+    if not verticals:
+        print(
+            "note: no vertical configured in accounts.json (or none selected by --families): "
+            "the campaign only runs recon.",
+            file=sys.stderr,
+        )
+    env = CampaignEnv(
+        scope=scope, guard=guard, memory=memory, store=store, verticals=verticals,
+        deps_for=deps_for, recon=recon, report_dir=store.meta_path.parent / "reports",
+    )
+    return env, http, deps.logger
+
+
+def _print_campaign_result(target: str, store: CampaignStore, result: CampaignResult) -> None:
+    meta = store.load_meta()
+    cid = meta.id if meta is not None else "?"
+    cap = meta.config.max_iterations if meta is not None else "?"
+    t = shlex.quote(target)
+    print(f"campaign {cid} state={result.state} exit={result.exit_code} "
+          f"iterations={result.iterations}/{cap}")
+    counts = " ".join(f"{k}={v}" for k, v in result.counts.items() if v)
+    print(f"  items: {counts or '(none)'}")
+    for path in result.report_paths:
+        print(f"  report (local file, NOT submitted): {path}")
+    code = result.exit_code
+    if code == EXIT_CHECKPOINT and result.pending_checkpoint:
+        ck = store.pending_checkpoint(cid)
+        gate = ck.gate if ck is not None else "?"
+        n = len(ck.item_ids) if ck is not None else 0
+        print(f"  checkpoint {result.pending_checkpoint} ({gate}, {n} item(s)) is pending")
+        print(f"  next: bughunter campaign review {t}")
+        print(f"        bughunter campaign approve {t} {result.pending_checkpoint} "
+              "--all | --only #1[,#2…] | --reject #n[,…]")
+        print(f"        bughunter --model <card.yaml> campaign resume {t}")
+    elif code == EXIT_NEEDS_HUMAN:
+        print(f"  needs_human items wait for you: bughunter campaign status {t}, then "
+              f"`campaign requeue {t} <wi_id>` or `campaign discard {t} <wi_id>`")
+    elif code == EXIT_CAP:
+        print(f"  max_iterations reached: bughunter --model <card.yaml> campaign resume {t} "
+              "--extend N")
+    elif code == EXIT_ERROR:
+        print(f"  runtime error (state is consistent): fix it (LLM endpoint?) then "
+              f"`campaign resume {t}`")
+    elif code == EXIT_DONE:
+        print("  campaign done")
+
+
+def _drive_campaign(
+    target: str, env: CampaignEnv, meta: CampaignMeta, http: HttpClient,
+    logger: TrajectoryLogger,
+) -> int:
+    """run_campaign under the caller's lock. Runtime errors are the engine's EXIT_ERROR; an
+    escaping exception (e.g. an admission ValueError) is a programming error: it propagates."""
+    try:
+        with http, logger, _engine_notes():
+            result = run_campaign(env, meta)
+    except KeyboardInterrupt:
+        print("interrupted: campaign state is on disk; `campaign resume` continues",
+              file=sys.stderr)
+        return EXIT_INTERRUPTED
+    _print_campaign_result(target, env.store, result)
+    return result.exit_code
+
+
+def cmd_campaign_run(args: argparse.Namespace) -> int:
+    """Start a campaign (config FROZEN here). An unfinished one needs --new (abandons it)."""
+    config.load_dotenv()
+    cfg = _campaign_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    card = _campaign_card(args)
+    if card is None:
+        return EXIT_USAGE
+    scope = _campaign_scope(args.target)
+    if scope is None:
+        return EXIT_USAGE
+    store = CampaignStore(config.target_dir(args.target))
+
+    def body() -> int:
+        previous = _load_campaign(store) if store.meta_path.exists() else None
+        if store.meta_path.exists() and previous is None:
+            return EXIT_USAGE
+        unfinished = previous is not None and previous.state not in ("done", "abandoned")
+        if previous is not None and unfinished and not args.new:
+            return _fail(
+                f"campaign {previous.id} on '{args.target}' is {previous.state}: "
+                f"`campaign resume {shlex.quote(args.target)}` continues it, "
+                "`campaign run --new` abandons it and starts over",
+                EXIT_USAGE,
+            )
+        env, http, logger = _campaign_env(args.target, scope, card, cfg, store)
+        if previous is not None and unfinished:
+            store.save_meta(replace(previous, state="abandoned"))
+            print(f"campaign {previous.id} abandoned (its items are kept for audit)",
+                  file=sys.stderr)
+        meta = new_campaign(store, args.target, cfg, card_id=card.id)
+        print(f"campaign {meta.id} target={args.target} model={card.id} {thinking_label(card)} "
+              f"gates={','.join(sorted(cfg.gates)) or 'none'}")
+        return _drive_campaign(args.target, env, meta, http, logger)
+
+    return _with_campaign_lock(store, body)
+
+
+def cmd_campaign_resume(args: argparse.Namespace) -> int:
+    """Resume the campaign with its FROZEN config; only --extend N may change it."""
+    config.load_dotenv()
+    if args.extend is not None and args.extend < 1:
+        return _fail("--extend needs a positive number of iterations", EXIT_USAGE)
+    try:
+        given = _config_overrides(args)
+    except ValueError as exc:
+        return _fail(f"resume: {exc}", EXIT_USAGE)
+    card = _campaign_card(args)
+    if card is None:
+        return EXIT_USAGE
+    scope = _campaign_scope(args.target)
+    if scope is None:
+        return EXIT_USAGE
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+
+    def body() -> int:
+        meta = _load_campaign(store, writable=True)
+        if meta is None:
+            return EXIT_USAGE
+        drift = _config_drift(meta.config, given)
+        if drift:
+            return _fail(
+                "resume never changes a frozen campaign config (only --extend N): "
+                + "; ".join(drift) + ". Start a new campaign with `campaign run --new`.",
+                EXIT_USAGE,
+            )
+        if meta.card_id and card.id != meta.card_id:
+            print(f"note: campaign {meta.id} was started with model {meta.card_id}; "
+                  f"resuming with {card.id}", file=sys.stderr)
+        env, http, logger = _campaign_env(args.target, scope, card, meta.config, store)
+        if args.extend:
+            cfg = replace(meta.config, max_iterations=meta.config.max_iterations + args.extend)
+            meta = replace(meta, config=cfg)
+            store.save_meta(meta)
+            print(f"max_iterations extended to {cfg.max_iterations}", file=sys.stderr)
+        return _drive_campaign(args.target, env, meta, http, logger)
+
+    return _with_campaign_lock(store, body)
+
+
+def _status_payload(store: CampaignStore, meta: CampaignMeta) -> dict[str, Any]:
+    items = store.items(meta.id)
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.status] = counts.get(item.status, 0) + 1
+    pending = store.pending_checkpoint(meta.id)
+    return {
+        "campaign_id": meta.id, "target": redact_observation_text(meta.target),
+        "state": meta.state,
+        "last_exit": meta.last_exit, "iterations": meta.iterations,
+        "max_iterations": meta.config.max_iterations, "card_id": meta.card_id,
+        "config": meta.config.to_record(), "counts": dict(sorted(counts.items())),
+        "needs_human": [i.id for i in items if i.status == "needs_human"],
+        "dropped": len(store.dropped(meta.id)),
+        "pending_checkpoint": None if pending is None else {
+            "id": pending.id, "gate": pending.gate, "items": len(pending.item_ids),
+        },
+        "reports": list(meta.reports),
+    }
+
+
+def cmd_campaign_status(args: argparse.Namespace) -> int:
+    """Read-only summary (no lock, no model, no network): works during a running campaign."""
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+    meta = _load_campaign(store)
+    if meta is None:
+        return EXIT_USAGE
+    payload = _status_payload(store, meta)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2))
+        return EXIT_DONE
+    cfg = meta.config
+    print(f"campaign {meta.id} target={redact_observation_text(meta.target)} "
+          f"state={meta.state} last_exit={meta.last_exit} "
+          f"iterations={meta.iterations}/{cfg.max_iterations} model={meta.card_id or '-'}")
+    print(f"  gates={','.join(sorted(cfg.gates)) or 'none'} "
+          f"families={','.join(cfg.families) or 'all configured'} "
+          f"max_attempts={cfg.max_attempts} mutation={'on' if cfg.enable_mutation else 'off'} "
+          f"timing={'on' if cfg.enable_timing else 'off'} "
+          f"second_order={'on' if cfg.enable_second_order else 'off'}")
+    counts = " ".join(f"{k}={v}" for k, v in payload["counts"].items())
+    print(f"  items: {counts or '(none)'}  dropped: {payload['dropped']}")
+    for item_id in payload["needs_human"]:
+        print(f"  needs_human: {item_id}")
+    pending = payload["pending_checkpoint"]
+    if pending is not None:
+        print(f"  pending checkpoint: {pending['id']} ({pending['gate']}, "
+              f"{pending['items']} item(s)) — bughunter campaign review "
+              f"{shlex.quote(args.target)}")
+    for rel in meta.reports:
+        print(f"  report: {store.meta_path.parent / rel}")
+    return EXIT_DONE
+
+
+def _find_checkpoint(store: CampaignStore, meta: CampaignMeta, ck_id: str) -> Checkpoint | None:
+    return next((c for c in store.checkpoints(meta.id) if c.id == ck_id), None)
+
+
+def cmd_campaign_review(args: argparse.Namespace) -> int:
+    """Render a checkpoint for human review (read-only; scrubbed; never raw evidence)."""
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+    meta = _load_campaign(store)
+    if meta is None:
+        return EXIT_USAGE
+    if args.checkpoint:
+        ck = _find_checkpoint(store, meta, args.checkpoint)
+        if ck is None:
+            return _fail(f"unknown checkpoint {args.checkpoint} for campaign {meta.id}",
+                         EXIT_USAGE)
+    else:
+        ck = store.pending_checkpoint(meta.id)
+        if ck is None:
+            if args.json:
+                print(json.dumps({"checkpoint": None}))
+            else:
+                print(f"no pending checkpoint (campaign {meta.id} state={meta.state})")
+            return EXIT_DONE
+    print(render_review(ck, store.items(meta.id), _memory(args.target), as_json=args.json))
+    if not args.json and ck.state == "pending":
+        t = shlex.quote(args.target)
+        print(f"decide: bughunter campaign approve {t} {ck.id} --all | --only #1[,#2…] | "
+              f"--reject #n[,…]   (or: bughunter campaign reject {t} {ck.id})")
+    return EXIT_DONE
+
+
+
+def _not_approvable(
+    store: CampaignStore, meta: CampaignMeta, ck: Checkpoint, *, mode: str,
+    chosen: list[str] | Literal["all"],
+) -> list[str]:
+    """Items this decision would APPROVE that are no longer approvable (status outside
+    to_recon/to_hunt/to_validate, or already approved), described for the user. A
+    before_report decision transitions nothing, so it has none."""
+    if ck.gate == "before_report":
+        return []
+    picked = list(ck.item_ids) if chosen == "all" else chosen
+    approved = picked if mode == "approve" else [i for i in ck.item_ids if i not in picked]
+    current = {i.id: i for i in store.items(meta.id)}
+    out: list[str] = []
+    for item_id in approved:
+        item = current.get(item_id)
+        if item is None:
+            out.append(f"{item_id} (unknown)")
+        elif item.status not in _APPROVABLE or item.approved_by is not None:
+            out.append(f"{item_id} ({item.status}"
+                       f"{', approved' if item.approved_by is not None else ''})")
+    return out
+
+
+def _campaign_decide(
+    args: argparse.Namespace, *, mode: str, tokens: list[str] | None
+) -> int:
+    """approve/reject: decide ONE pending checkpoint under the lock (all-or-nothing)."""
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+
+    def body() -> int:
+        meta = _load_campaign(store, writable=True)
+        if meta is None:
+            return EXIT_USAGE
+        ck = _find_checkpoint(store, meta, args.checkpoint)
+        if ck is None:
+            return _fail(f"unknown checkpoint {args.checkpoint} for campaign {meta.id}",
+                         EXIT_USAGE)
+        if ck.state != "pending":
+            return _fail(f"checkpoint {ck.id} is already decided", EXIT_USAGE)
+        chosen: list[str] | Literal["all"] = "all"
+        if tokens is not None:
+            try:
+                chosen = resolve_selector(ck, tokens)
+            except ValueError as exc:  # unknown / out-of-range selector: nothing decided
+                return _fail(f"{exc}", EXIT_USAGE)
+        ineligible = _not_approvable(store, meta, ck, mode=mode, chosen=chosen)
+        if ineligible:
+            return _fail(
+                f"checkpoint {ck.id}: cannot approve {', '.join(ineligible)} (no longer "
+                "awaiting approval, e.g. discarded meanwhile); nothing was decided — "
+                "use --only/--reject to leave them out, or `campaign reject`",
+                EXIT_USAGE,
+            )
+        # Past a valid selection, an error inside decide (illegal transition, store refusal)
+        # is NOT a usage error: it propagates (decide computes every update before its
+        # first write, so such a failure normally leaves the files untouched).
+        if mode == "approve":
+            decided = decide(store, meta, ck.id, approve=chosen, note=args.note)
+        else:
+            decided = decide(store, meta, ck.id, reject=chosen, note=args.note)
+        print(f"checkpoint {decided.id} ({decided.gate}) decided: "
+              f"approved={len(decided.approved_ids)} rejected={len(decided.rejected_ids)}")
+        print(f"next: bughunter --model <card.yaml> campaign resume "
+              f"{shlex.quote(args.target)}")
+        return EXIT_DONE
+
+    return _with_campaign_lock(store, body)
+
+
+def cmd_campaign_approve(args: argparse.Namespace) -> int:
+    """Approve the selection (--all | --only SEL | --reject SEL: the complement is approved)."""
+    tokens: list[str] | None = None
+    if not args.all:
+        flag, raw = ("--only", args.only) if args.only is not None else ("--reject", args.reject)
+        try:
+            tokens = _split_csv(raw, flag)
+        except ValueError as exc:  # empty selection list
+            return _fail(str(exc), EXIT_USAGE)
+    return _campaign_decide(args, mode="reject" if args.reject is not None else "approve",
+                            tokens=tokens)
+
+
+def cmd_campaign_reject(args: argparse.Namespace) -> int:
+    """Reject every item of a pending checkpoint."""
+    return _campaign_decide(args, mode="reject", tokens=None)
+
+
+def cmd_campaign_requeue(args: argparse.Namespace) -> int:
+    """HUMAN_REQUEUE a needs_human item (its scope is re-checked first)."""
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+    scope = _campaign_scope(args.target)
+    if scope is None:
+        return EXIT_USAGE
+
+    def body() -> int:
+        meta = _load_campaign(store, writable=True)
+        if meta is None:
+            return EXIT_USAGE
+        guard = config.build_guard(scope, args.target)
+        memory = _memory(args.target)
+        verticals = _campaign_verticals(args.target, meta.config)
+        try:
+            item = requeue(store, meta, guard, memory, verticals, args.item, note=args.note)
+        except ValueError as exc:
+            return _fail(f"requeue refused: {exc}", EXIT_USAGE)
+        print(f"{item.id} requeued -> {item.status} (attempts reset)")
+        print(f"next: bughunter --model <card.yaml> campaign resume {shlex.quote(args.target)}")
+        return EXIT_DONE
+
+    return _with_campaign_lock(store, body)
+
+
+def cmd_campaign_discard(args: argparse.Namespace) -> int:
+    """HUMAN_DISCARD one or more items (all validated before any write)."""
+    try:
+        ids = _split_csv(args.items, "discard")
+    except ValueError as exc:
+        return _fail(str(exc), EXIT_USAGE)
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+
+    def body() -> int:
+        meta = _load_campaign(store, writable=True)
+        if meta is None:
+            return EXIT_USAGE
+        try:
+            items = discard(store, meta, ids, note=args.note)
+        except ValueError as exc:
+            return _fail(f"discard refused: {exc}", EXIT_USAGE)
+        for item in items:
+            print(f"{item.id} -> {item.status}")
+        return EXIT_DONE
+
+    return _with_campaign_lock(store, body)
+
+
+def _report_requested(path: Path) -> list[str]:
+    """Ordered ``requested_ids`` of a written JSON report ([] if missing/unreadable)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    ids = data.get("requested_ids") if isinstance(data, dict) else None
+    return [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+
+
+def cmd_campaign_report(args: argparse.Namespace) -> int:
+    """(Re)write the latest approved local report under state/<t>/reports. Sends nothing."""
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+
+    def body() -> int:
+        meta = _load_campaign(store, writable=True)
+        if meta is None:
+            return EXIT_USAGE
+        base = store.meta_path.parent
+        written = [r for r in meta.reports if r.endswith(".md")]
+        reported = {i for r in meta.reports if r.endswith(".json")
+                    for i in _report_requested(base / r)}
+        approved = [c for c in store.checkpoints(meta.id)
+                    if c.gate == "before_report" and c.state == "decided" and c.approved_ids]
+        if approved and not set(approved[-1].approved_ids) <= reported:
+            seq, ids = len(written) + 1, list(approved[-1].approved_ids)   # not written yet
+        elif written:
+            seq = len(written)                                             # rewrite in place
+            ids = _report_requested(base / (written[-1][: -len(".md")] + ".json"))
+            if not ids and approved:
+                ids = list(approved[-1].approved_ids)
+        else:
+            ids = []
+        if not ids:
+            return _fail(
+                f"no approved report for campaign {meta.id} yet (approve a before_report "
+                "checkpoint, or resume a campaign without that gate)", EXIT_USAGE)
+        md, js = write_report(_memory(args.target), store, meta, ids,
+                              out_dir=base / "reports", seq=seq)
+        rels = tuple(p.resolve().relative_to(base.resolve()).as_posix() for p in (md, js))
+        added = tuple(r for r in rels if r not in meta.reports)
+        if added:
+            store.save_meta(replace(meta, reports=(*meta.reports, *added)))
+        print(f"report (local files, NOT submitted — review and submit manually): {md}")
+        print(f"                                                                  {js}")
+        return EXIT_DONE
+
+    return _with_campaign_lock(store, body)
+
+
+def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser], None]) -> None:
+    p_campaign = sub.add_parser(
+        "campaign",
+        help="semi-autonomous campaign behind human checkpoints (never submits anything)",
+        description="Semi-autonomous campaign: recon -> leads -> hunt/validate with feedback, "
+        "paused at human checkpoints. Reports are LOCAL files; nothing is ever submitted.",
+    )
+    csub = p_campaign.add_subparsers(dest="campaign_command", required=True)
+
+    def add_config_flags(p: argparse.ArgumentParser, *, hidden: bool) -> None:
+        def h(text: str) -> str:
+            return argparse.SUPPRESS if hidden else text
+
+        p.add_argument("--gates", default=None, help=h(
+            f"human checkpoints, comma list or 'none' (default: {_GATES_DEFAULT})"))
+        p.add_argument("--max-attempts", type=int, default=None, dest="max_attempts",
+                       help=h("failed attempts per lead before it is exhausted "
+                              "(default 2, at most 10)"))
+        p.add_argument("--max-iterations", type=int, default=None, dest="max_iterations",
+                       help=h("dispatches over the campaign's life (default 200)"))
+        p.add_argument("--max-items", type=int, default=None, dest="max_items",
+                       help=h("work items admitted at most (default 500)"))
+        p.add_argument("--families", default=None,
+                       help=h("comma list (idor,cmdi,xss,sqli,csrf); default: all configured"))
+        p.add_argument("--no-surface", action="store_const", const=False, default=None,
+                       dest="surface", help=h("skip the LLM surface ranking"))
+        p.add_argument("--skip-recon", action="store_const", const=True, default=None,
+                       dest="skip_recon", help=h("no recon: leads from accounts.json only"))
+        p.add_argument("--retest", action="store_const", const=True, default=None,
+                       help=h("also re-enqueue leads already tested"))
+        p.add_argument("--max-steps", type=int, default=None, dest="max_steps",
+                       help=h("ReAct step budget, recorded in the frozen config; "
+                              "not yet applied to campaign subtasks (PLAN S1.15)"))
+        p.add_argument("--enable-mutation", action="store_const", const=True, default=None,
+                       dest="enable_mutation",
+                       help=h("enable MUTATING verticals (csrf); requires the before_hunt gate"))
+        p.add_argument("--enable-timing", action="store_const", const=True, default=None,
+                       dest="enable_timing", help=h("enable the SQLi time-based signal"))
+        p.add_argument("--enable-second-order", action="store_const", const=True, default=None,
+                       dest="enable_second_order",
+                       help=h("enable SQLi second-order points (setter WRITES server state); "
+                              "requires the before_hunt gate"))
+
+    p_run = csub.add_parser("run", help="start a campaign (config frozen here; needs --model)")
+    add_target(p_run)
+    add_config_flags(p_run, hidden=False)
+    p_run.add_argument("--new", action="store_true",
+                       help="abandon an unfinished campaign on this target and start over")
+    p_run.set_defaults(func=cmd_campaign_run)
+
+    p_resume = csub.add_parser(
+        "resume", help="resume with the frozen config (needs --model); only --extend N",
+        description="Resume the campaign with its FROZEN config. Any config flag that differs "
+        "from it is refused (exit 2); --extend N adds N to max_iterations.",
+    )
+    add_target(p_resume)
+    p_resume.add_argument("--extend", type=int, default=None,
+                          help="add N iterations to max_iterations (human decision)")
+    add_config_flags(p_resume, hidden=True)
+    p_resume.set_defaults(func=cmd_campaign_resume)
+
+    p_cstatus = csub.add_parser("status", help="campaign summary (read-only, no model)")
+    add_target(p_cstatus)
+    p_cstatus.add_argument("--json", action="store_true", help="machine-readable JSON")
+    p_cstatus.set_defaults(func=cmd_campaign_status)
+
+    p_review = csub.add_parser("review", help="show a checkpoint (default: the pending one)")
+    add_target(p_review)
+    p_review.add_argument("checkpoint", nargs="?", default=None, help="ck_… id")
+    p_review.add_argument("--json", action="store_true", help="machine-readable JSON")
+    p_review.set_defaults(func=cmd_campaign_review)
+
+    p_approve = csub.add_parser("approve", help="decide a pending checkpoint")
+    add_target(p_approve)
+    p_approve.add_argument("checkpoint", help="ck_… id")
+    choice = p_approve.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--all", action="store_true", help="approve every item")
+    choice.add_argument("--only", default=None,
+                        help="approve only these (#n or wi_… ids, comma list); reject the rest")
+    choice.add_argument("--reject", default=None,
+                        help="reject these (#n or wi_… ids, comma list); approve the rest")
+    p_approve.add_argument("--note", default="", help="human note (scrubbed, capped)")
+    p_approve.set_defaults(func=cmd_campaign_approve)
+
+    p_reject = csub.add_parser("reject", help="reject every item of a pending checkpoint")
+    add_target(p_reject)
+    p_reject.add_argument("checkpoint", help="ck_… id")
+    p_reject.add_argument("--note", default="", help="human note (scrubbed, capped)")
+    p_reject.set_defaults(func=cmd_campaign_reject)
+
+    p_requeue = csub.add_parser("requeue", help="requeue a needs_human item")
+    add_target(p_requeue)
+    p_requeue.add_argument("item", help="wi_… id")
+    p_requeue.add_argument("--note", default="", help="human note (scrubbed, capped)")
+    p_requeue.set_defaults(func=cmd_campaign_requeue)
+
+    p_discard = csub.add_parser("discard", help="discard work items")
+    add_target(p_discard)
+    p_discard.add_argument("items", help="wi_… id(s), comma list")
+    p_discard.add_argument("--note", default="", help="human note (scrubbed, capped)")
+    p_discard.set_defaults(func=cmd_campaign_discard)
+
+    p_creport = csub.add_parser(
+        "report", help="(re)write the latest approved LOCAL report; never sends anything")
+    add_target(p_creport)
+    p_creport.set_defaults(func=cmd_campaign_report)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bughunter", description=__doc__)
     # The ONLY model lever, placed before the command.
@@ -761,6 +1530,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="unlock the private hold-out split (final eval ONLY)")
     p_bench.add_argument("--json", action="store_true", help="emit the metrics as JSON")
     p_bench.set_defaults(func=cmd_bench)
+
+    _add_campaign_parser(sub, add_target)
 
     return parser
 
