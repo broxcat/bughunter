@@ -53,10 +53,12 @@ _TAIL_BLOCK = 4096  # repair_tail walks back from the end by blocks of this size
 
 
 def _complete_record(fragment: bytes) -> bool:
-    """``fragment`` decodes to ONE JSON object (a line whose only loss is its newline)."""
+    """``fragment`` decodes to ONE JSON object (a line whose only loss is its newline).
+
+    Too deeply nested to decode (``RecursionError``) is undecodable, like a ``ValueError``."""
     try:
         return isinstance(json.loads(fragment.decode("utf-8")), dict)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return False
 
 
@@ -79,7 +81,8 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     ONE read of the bytes (the records and the torn flag come from the same bytes, so a
     writer finishing its append meanwhile cannot make a torn line parse as complete). A
     missing file is empty; a complete last record without ``\\n`` is read; blank lines are
-    ignored; any other undecodable / non-JSON / non-object line raises ``ValueError``.
+    ignored; any other undecodable / non-JSON / non-object line raises ``ValueError`` — a
+    line too deeply nested to decode included (never a raw ``RecursionError``).
     """
     try:
         data = path.read_bytes()
@@ -93,7 +96,12 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
             break  # never acknowledged to its writer: as if the append never happened
         raw = raw_line.decode("utf-8").strip()
         if raw:
-            record = json.loads(raw)
+            try:
+                record = json.loads(raw)
+            except RecursionError as exc:
+                raise ValueError(
+                    f"{path.name}: line {index + 1}: JSON nested too deeply to decode"
+                ) from exc
             if not isinstance(record, dict):
                 raise ValueError(f"{path.name}: line {index + 1}: a record must be a JSON object")
             records.append(record)
