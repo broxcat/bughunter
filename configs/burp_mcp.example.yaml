@@ -1,0 +1,24 @@
+kind: burp_mcp                # OBLIGATOIRE — discriminant
+version: 1                    # OBLIGATOIRE — seule valeur acceptée
+transport: http               # OBLIGATOIRE — http | stdio   (Q2 : SSE historique JAMAIS implémenté)
+http:                         # requis ssi transport: http
+  url: http://127.0.0.1:9876/mcp      # Streamable HTTP (fait B1) — boucle locale LITTÉRALE seulement
+stdio:                        # requis ssi transport: stdio
+  argv: ["java", "-jar", "/opt/burp/mcp-proxy-all.jar", "--sse-url", "http://127.0.0.1:9876"]
+tools:                        # OPTIONNEL — opération LOGIQUE -> nom d'outil serveur (À CONFIRMER)
+  proxy_history: get_proxy_http_history
+paging:                       # OPTIONNEL — noms des arguments de pagination (À CONFIRMER)
+  count_arg: count
+  offset_arg: offset
+item_fields:                  # OPTIONNEL — clés de l'élément JSON (À CONFIRMER, gelées en v1.17.1, Q8)
+  url: url
+  request: request
+  response: response
+limits:                       # OPTIONNEL — bornes ; valeurs hors plage ⇒ erreur
+  page_size: 50               # 1..200
+  max_pages: 100              # 1..1000
+  max_items: 5000             # 1..50000
+  max_response_bytes: 8388608 # 64 KiB..64 MiB, par réponse JSON-RPC
+  max_item_bytes: 1048576     # 4 KiB..8 MiB, par élément sérialisé
+  connect_timeout_s: 5        # 1..60
+  call_timeout_s: 60          # 5..600 (Burp peut attendre une approbation humaine, fait B7)

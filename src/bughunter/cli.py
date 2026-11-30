@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -135,6 +135,10 @@ from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
 from bughunter.tools.safety import redact_observation_text
 from bughunter.training import export_dataset, load_expectations
+
+if TYPE_CHECKING:  # Burp MCP client: typing only, imported LAZILY at run time (PLAN §S3.1)
+    from bughunter.integrations.burp_mcp.client import BurpMcpClient
+    from bughunter.integrations.burp_mcp.config import BurpMcpConfig
 
 _PKG_ROOT = Path(__file__).resolve().parent
 _SKILLS_ROOT = _PKG_ROOT / "skills"
@@ -874,6 +878,72 @@ def cmd_mcp_doctor(args: argparse.Namespace) -> int:
         enable_mutation=args.enable_mutation, models_dir=_MODELS_DIR,
     )
     print(report.render())
+    return 0
+
+
+def _burp_client_factory(cfg: BurpMcpConfig) -> BurpMcpClient:
+    """The ONLY way the CLI builds a Burp MCP client (I46: tests spy on this module-global
+    name, looked up at call time). Lazy import: no Burp code is loaded without a burp
+    command or flag."""
+    from bughunter.integrations.burp_mcp.client import open_burp_client
+
+    return open_burp_client(cfg)
+
+
+def _burp_doctor_lines(cfg: BurpMcpConfig, client: BurpMcpClient,
+                       item_shape: bool) -> tuple[list[str], str | None]:
+    """(report lines, failure or None). Only bughunter's own text, sanitized server names
+    and, with ``item_shape``, key NAMES and JSON TYPES — never a value."""
+    from bughunter.integrations.burp_mcp.client import item_shape as shape_of
+
+    info = client.connect()
+    resolved = ", ".join(f"{op} -> {name}" for op, name in info.resolved.items())
+    lines = [
+        f"burp mcp: transport={cfg.transport} protocol={info.protocol_version} "
+        f"server={info.server_name}",
+        f"advertised tools ({len(info.advertised)}): {', '.join(info.advertised) or '(none)'}",
+        f"resolved read operations: {resolved or '(none)'}",
+        f"unavailable read operations: {', '.join(info.unavailable) or '(none)'}",
+        "advertised but denied (never callable): "
+        f"{', '.join(info.denied_advertised) or '(none)'}",
+    ]
+    if not item_shape:
+        return lines, None
+    if "proxy_history" not in info.resolved:
+        return lines, ("cannot read the item shape: proxy_history is unavailable (tool not "
+                       "advertised by the server, or denied)")
+    page = client.read_page("proxy_history", offset=0, count=1)
+    lines += ["proxy_history item shape (key names and JSON types only):",
+              *(f"  {line}" for line in shape_of(page))]
+    if page.is_error:
+        return lines, "Burp refused the read (approval pending or denied in Burp?)"
+    return lines, None
+
+
+def cmd_burp_doctor(args: argparse.Namespace) -> int:
+    """Connect to the configured Burp MCP server (initialize + tools/list), print what is
+    resolved/unavailable/denied; ``--item-shape`` reads ONE history item and prints its
+    shape only. Writes nothing (no state/). Config invalid / Burp unavailable => exit 2."""
+    from bughunter.integrations.burp_mcp import (
+        BurpConfigError,
+        BurpUnavailable,
+        load_burp_config,
+        resolve_burp_config_path,
+    )
+
+    config.load_dotenv()
+    try:
+        cfg = load_burp_config(resolve_burp_config_path(args.burp_config))
+    except BurpConfigError as exc:
+        return _fail(f"Burp MCP config: {exc}")
+    try:
+        with _burp_client_factory(cfg) as client:
+            lines, failure = _burp_doctor_lines(cfg, client, args.item_shape)
+    except BurpUnavailable as exc:
+        return _fail(f"Burp MCP unavailable: {type(exc).__name__}: {exc}")
+    print("\n".join(lines))
+    if failure is not None:
+        return _fail(failure)
     return 0
 
 
@@ -2101,6 +2171,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="show mutating tools as exposed",
     )
     p_mcp_doctor.set_defaults(func=cmd_mcp_doctor)
+
+    p_burp = sub.add_parser("burp", help="read-only Burp MCP client (off by default)")
+    burp_sub = p_burp.add_subparsers(dest="burp_command", required=True)
+    p_burp_doctor = burp_sub.add_parser(
+        "doctor", help="connect to Burp MCP and list resolved/unavailable/denied tools")
+    p_burp_doctor.add_argument(
+        "--burp-config", default=None, dest="burp_config",
+        help="Burp MCP config YAML (else $BUGHUNTER_BURP_CONFIG; no implicit default)")
+    p_burp_doctor.add_argument(
+        "--item-shape", action="store_true", dest="item_shape",
+        help="read ONE proxy-history item and print its key names and JSON types only")
+    p_burp_doctor.set_defaults(func=cmd_burp_doctor)
 
     p_export = sub.add_parser(
         "export-dataset",
