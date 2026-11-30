@@ -1,16 +1,51 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.13.1 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
+> **Statut : v1.15 — contrat S2 (routing phase → card) FIGÉ v1.15 (2026-11-30), NON COMMENCÉ
+> (§S2 ; décisions utilisateur en §S2.10).** Base v1.13.1 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
 > Training + interrupteur de raisonnement livrés (sur main) ; incrément S1 (campagne semi-autonome,
 > contrats FIGÉS v1.12–v1.12.7) LIVRÉ sur main (S1b-3 = bbdfbc7) ; incrément **S1.5 — durcissement
 > (FIGÉ v1.13) LIVRÉ sur main** (S1.5-1 = 55da7a4 ledgers crash-safe, S1.5-2 = 8b472fa hôte dans
 > `Lead.key`, S1.5-3 = 9c5b72c budget de pas des sous-tâches, S1.5-4a..d = f245bcc..e257108 tests
 > d'équivalence par famille ; dérive d'implémentation acceptée comme contrat en §S1.5.8) ;
-> **S2 (routing), S3 (consommateur Burp), S4 (24/7) restent PROPOSÉS** (roadmap, non figés).** Ce document gèle les **interfaces**, les
+> **S2 (routing) FIGÉ v1.15, non commencé ; S3 (consommateur Burp), S4 (24/7) restent PROPOSÉS**
+> (roadmap, non figés).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.15 (2026-11-30, incrément S2 — routing FIGÉ, décisions utilisateur)** — Aucun code ; PLAN
+  seul ; S2 non commencé. (1) Les six questions S2 sont TRANCHÉES (§S2.10) : tiers nommés libres
+  (Q1) ; fichier `--routing` ET flags `--model-surface|--model-hunt|--model-validate`, les flags
+  priment (Q2) ; S2-5 `MAX_STEPS_CAP = 20` et S2-6 raison `SCOPE_REFUSED` inclus (Q3) ; commits
+  directs sur `main` (Q4) ; `report` hors routing, pas d'étape LLM de rapport (Q5) ; triage =
+  `surface`, sans alias — une clé `triage` est une erreur explicite comme `recon`/`report` (Q6).
+  S2-4 (`status --tokens`) INCLUS (n'est plus optionnel). (2) Défauts architecte confirmés : routing
+  gelé = contrainte (ids), pas une source ; `--reroute` (hyp. 52 REMPLACÉE par hyp. 75) ;
+  `campaign_cards.jsonl` ; fichiers de routing sous `models/routing/` (exemple de référence en
+  §S2.1, fichier créé par l'engineer en S2-1) ; `bench`/`mcp`/`export-dataset` refusent
+  `--routing`. (3) Ordre de commits FIGÉ : docs → S2-0 → S2-1 → S2-2 → S2-3 → S2-4 → S2-5 → S2-6.
+  (4) Marqueurs « PROPOSÉ v1.14 » de S2 ⇒ « FIGÉ v1.15 (2026-11-30) » (en-tête, §11, §12, roadmap,
+  §13, §S1.15, §S2) ; hypothèses 67–80 DÉCIDÉES. Contenu technique de v1.14 inchangé hormis : clé
+  `triage` ⇒ erreur explicite, S2-4/S2-5/S2-6 obligatoires et séquencés.
+- **v1.14 (2026-11-30, PROPOSÉ — contrat S2 routing, en attente des réponses utilisateur)** — Aucun
+  code ; PLAN seul ; rien n'est figé. (1) Nouvelle section « Incrément S2 » (§S2.0–§S2.10), qui
+  remplace l'esquisse de la roadmap : analyse d'écart vérifiée sur `64aeef3` (seules
+  surface/hunt/validate appellent un LLM ; recon et report sont déterministes ; « triage » n'est pas
+  une phase ; `RunCtx` lié à la card ; un `run_id` de trajectoire par logger, dédoublonnage
+  `(run_id, step)` de l'export Training ; doctor qui scanne `models/*.yaml`). (2) Contrat proposé :
+  fichier de routing `kind: routing` (tiers optionnels, `default`, `phases` ⊆ surface/hunt/validate,
+  `recon`/`report` ⇒ erreur, chemins relatifs au fichier, collision d'id ⇒ erreur) sous
+  `models/routing/` ; `llm/routing.py` (`Phase` déplacé et ré-exporté, `ROUTABLE_PHASES`,
+  `load_phase_routing`, `resolve_routing`, `phase_resolver`) ; ordre flag par phase > routing >
+  default > `--model` ; assemblage partagé (guard, http, tools, memory) vs lié à la card (provider,
+  counter, budget, `RunCtx`, logger) ; routing gelé par campagne (`CampaignMeta.routing`, omis en
+  mono-card), `resume` différent ⇒ exit 2 sauf `--reroute` (remplace hyp. 52), historique
+  `state/<t>/campaign_cards.jsonl` (`CardUse`, solde le suivi `card_id`) ; tokens par card
+  optionnels (`status --tokens`). (3) Deux unités budget optionnelles : `MAX_STEPS_CAP = 20`
+  (S2-5) et raison `SCOPE_REFUSED` (S2-6, `StepResult.outcome`, hint existant réutilisé, aucune
+  arête nouvelle). (4) Invariants I29–I39, plan de tests hermétique, unités S2-0…S2-6, six
+  questions ouvertes (tiers, surface de config, suivis budget, git, phase report, triage).
+  Hypothèses 67–80 (PROPOSÉES). En-tête, §11, §12, roadmap, §S1.15 mis à jour.
 - **v1.13.1 (2026-11-30, clôture S1.5 — dérive d'implémentation acceptée)** — Aucun code ; PLAN
   seul. (1) Statut : S1 et S1.5 LIVRÉS sur main (S1.5-1 55da7a4, S1.5-2 8b472fa, S1.5-3 9c5b72c,
   S1.5-4a..d f245bcc/9328514/8863ae0/e257108 ; un commit de suivi `test(equiv)` épinglant
@@ -952,8 +987,9 @@ modèle (27B dense ↔ MoE).
 
 **(S1b, FIGÉ v1.12)** `bughunter [--model <card>] campaign run|resume|status|review|approve|reject|
 requeue|discard|report <target> …` — surface complète, codes de sortie : « Incrément S1 » §S1.12.
-**(S2, PROPOSÉ)** `--routing <routing.yaml>` global optionnel (phase → card) ; absent ⇒ `--model`
-reste le seul levier, comportement identique.
+**(S2, FIGÉ v1.15 (2026-11-30), non commencé, §S2.3)** flags globaux optionnels `--routing
+<routing.yaml>` et `--model-surface|--model-hunt|--model-validate <card>` (les flags priment) ; `campaign resume … --reroute`. Absents ⇒
+`--model` reste le seul levier, comportement octet pour octet identique (I29).
 
 ---
 
@@ -970,7 +1006,7 @@ reste le seul levier, comportement identique.
 | **S1b-2** Moteur + HITL + rapport (FIGÉ v1.12) | `campaign/{engine,checkpoints,report}.py` + tests moteur hermétiques | core-engineer, eval-engineer | reviewer (I3–I6, I9, I13 rapport, I16, I17) |
 | **S1b-3** CLI + e2e (FIGÉ v1.12) | sous-commandes `campaign …`, test e2e hermétique, README + annexe SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I11, I13 parseur, I18, codes de sortie) |
 | **S1.5** Durcissement (FIGÉ v1.13, LIVRÉ : 55da7a4, 8b472fa, 9c5b72c, f245bcc..e257108) | S1.5-1 ledgers tolérants à la queue déchirée + fsync + écritures atomiques (`memory/durable.py`) ; S1.5-2 `Lead.key` v2 avec origine, version gelée par campagne ; S1.5-3 `max_steps` sur les sous-tâches + raison `STEP_BUDGET` ; S1.5-4a..d tests d'équivalence par famille | core-engineer, tooling-engineer, eval-engineer | reviewer (I20–I28, golden S1a intact) |
-| **S2** Routing phase→card (PROPOSÉ) | `llm/routing.py` + `--routing` ; sans config = identique | core-engineer, eval-engineer | reviewer |
+| **S2** Routing phase→card (FIGÉ v1.15 (2026-11-30), non commencé, §S2) | S2-0 golden mono-card ; S2-1 `llm/routing.py` ; S2-2 CLI standalone ; S2-3 gel par campagne + historique des cards ; S2-4 tokens par card ; S2-5 plafond `--max-steps` ; S2-6 raison `SCOPE_REFUSED` ; sans config = identique | core-engineer, tooling-engineer, eval-engineer | reviewer (I29–I39) |
 | **S3** Burp consommateur (PROPOSÉ) | S3a import historique lecture seule scope-gardé ; S3b actif derrière flag + gate (option) | tooling-engineer, core-engineer, eval-engineer | reviewer |
 | **S4** 24/7 VPS (PROPOSÉ) | kill-switch au guard, plafonds persistés, logs structurés, supervision par codes de sortie | tooling-engineer, core-engineer, eval-engineer | reviewer |
 
@@ -1150,7 +1186,8 @@ n'a pas été tranchée — révisables seulement par une nouvelle version du PL
 52. **Changer de card `--model` au `resume` n'est pas refusé** (note seulement) — la card ne fait
     pas partie de `CampaignConfig` (le PLAN reste model-agnostique et S2 routera par phase) ; la
     provenance est assurée par finding (`model_id` hunter/validator) ; `meta.card_id` incomplet =
-    suivi §S1.15.
+    suivi §S1.15. **(v1.15 : REMPLACÉE par hyp. 75 — S2 FIGÉ ; effective à la
+    livraison de S2-3 : `resume` avec une autre card ⇒ exit 2 sauf `--reroute`.)**
 
 **Décisions S1.5 (v1.13, 2026-11-30)** — décisions utilisateur (53, 58, 60) et défauts architecte
 
@@ -1215,6 +1252,51 @@ n'a pas été tranchée — révisables seulement par une nouvelle version du PL
 66. **Mutation-testing sur copie jetable uniquement** — plusieurs agents travaillent sur le même
     dépôt ; un mutant laissé dans l'arbre vivant (interruption, `.pyc` périmé) pourrait être
     commité ou fausser la revue d'une autre unité ; copie/`git worktree` dans le scratchpad.
+
+**Décisions S2 (FIGÉ v1.15, 2026-11-30)** — décisions utilisateur (§S2.10 : Q1–Q6, S2-4 inclus) et
+défauts architecte confirmés par l'utilisateur ; révisables seulement par une nouvelle version du PLAN
+
+67. **Clés de routing = `surface`/`hunt`/`validate` seulement ; `recon`/`report`/`triage` ⇒
+    erreur** *(décision utilisateur Q5/Q6)* — recon et report n'appellent aucun LLM (§S2.0) et
+    triage EST la phase `surface` ; un routing ignoré en silence ferait croire qu'un modèle
+    « qualité » agit, un alias créerait deux noms pour une phase.
+68. **Fichier de routing distinct (`kind: routing`, `version: 1`) sous `models/routing/`** — le
+    doctor scanne `models/*.yaml` (non récursif) et listerait un routing comme card invalide ; le
+    discriminant empêche de confondre les deux formats.
+69. **Chemins de cards relatifs au dossier du fichier de routing** — le fichier reste valide quel
+    que soit le cwd ; `--model` (argument CLI) garde la règle cwd.
+70. **Identité de card = égalité de `ModelCard` ; même `id` avec contenu différent ⇒ erreur** —
+    l'`id` est la clé de provenance (trajectoires, `model_id` des findings) ; deux modèles sous un
+    même id rendraient la provenance fausse.
+71. **Le routing gelé est une contrainte (ids), pas une source** — les chemins dépendent de la
+    machine et une card modifiée sous le même id passerait inaperçue si on la rechargeait.
+72. **Mono-card ⇒ `routing` omis de `campaign.json` et `new_campaign` appelé comme aujourd'hui** —
+    une seule représentation, aucun octet changé pour l'usage actuel, aucun test existant touché.
+73. **`card_id` = card `hunt` à la création si multi-card, jamais modifié** — champ d'affichage
+    hérité ; `routing` + l'historique font foi.
+74. **Historique dans `state/<t>/campaign_cards.jsonl` (append-only) plutôt que `meta.cards`** —
+    `save_meta` réécrit `campaign.json` à chaque itération et les reprises périodiques S4 le
+    feraient croître sans borne.
+75. **`resume` avec un routing différent ⇒ exit 2 sauf `--reroute` (remplace hyp. 52)** — même
+    traitement que la dérive de config : changer de modèle en cours de campagne est une décision
+    humaine explicite, tracée (`CardUse("reroute")`).
+76. **Un `TrajectoryLogger` (donc un `run_id`) par card distincte** — l'export Training
+    dédoublonne `(run_id, step)` avec un compteur de pas par logger ; partager un `run_id` perdrait
+    des pas.
+77. **Toutes les deps routées sont construites au démarrage (eager)** — le moteur les demande déjà
+    toutes en précondition ; une card inutilisable (tokenizer HF absent…) échoue avant la première
+    requête, pas au milieu d'une campagne.
+78. **Le moteur vérifie aussi `deps.memory is env.memory` et `deps.card.id == meta.routing[p]`** —
+    le gel et le partage sont garantis dans le code du moteur, pas seulement par la CLI.
+79. **Commandes mono-card (`bench`, `mcp`, `export-dataset`) : `--routing` ⇒ exit 2 ; MCP hors
+    S2** — fail closed plutôt qu'ignorer ; le MCP choisit déjà sa card par capacité.
+    Tiers nommés libres *(Q1)*, fichier + flags par phase, flags prioritaires *(Q2)*, commits
+    directs sur `main` *(Q4)* : décisions utilisateur, cf. §S2.10.
+80. **Tokens par card = usage déclaré par le serveur, sans prix (S2-4 inclus) ; `MAX_STEPS_CAP =
+    20` ; `SCOPE_REFUSED` prioritaire sur `STEP_BUDGET` avec le hint existant** *(décisions
+    utilisateur Q3a/Q3b)* — une table de
+    prix serait propre au fournisseur ; 20 pas couvrent ce que la fenêtre 32–64K retient (§S2.7) ;
+    le hint `HUNT_UNPROBED` décrit déjà exactement un run tout-refusé, sans toucher `CAUSE_HINTS`.
 
 ---
 
@@ -1532,10 +1614,10 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2–S4 PROPOSÉS)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, non commencé ; S3–S4 PROPOSÉS)
 
 Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1), puis plus
-tard **S2 → S3a → S4** (S3b optionnel ; aucun n'est figé). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
+tard **S2 (FIGÉ v1.15, non commencé) → S3a → S4** (S3b optionnel ; S3/S4 non figés). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
 jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
 existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
 tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
@@ -1635,28 +1717,17 @@ fichier de fixtures concentré multi-familles. Fixtures minimales et bénignes (
   final, O(n²) du store, historique `card_id`, repli rapport sans JSON, hôte nu IP (§S1.15, restent
   ouverts) ; `trajectories.jsonl` ; nouveau code de sortie.
 
-### S2 — Routing phase → model card (contrat esquissé, NON figé)
-```python
-# llm/routing.py
-# Phase : défini en S1 dans campaign/model.py ; S2 le DÉPLACE ici et campaign/model.py le ré-exporte
-# (aucune dépendance llm/ -> campaign/). recon/report : non-LLM, ignorés (note).
-@dataclass(frozen=True)
-class PhaseRouting:
-    default: Path | None                 # sinon la card --model
-    phases: Mapping[Phase, Path]         # ex. {"surface": moe-a3b.yaml, "hunt": 27b.yaml, "validate": 27b.yaml}
-def load_phase_routing(path: str | Path) -> PhaseRouting: ...        # phase inconnue / card invalide ⇒ lève AU CHARGEMENT
-def build_phase_deps(routing: PhaseRouting | None, default_card: ModelCard, *,
-                     make_deps: Callable[[ModelCard], RuntimeDeps]) -> Callable[[Phase], RuntimeDeps]: ...
-```
-- `routing is None` ⇒ `make_deps` appelé **une fois**, chaque phase reçoit **le même objet** ⇒
-  requêtes octet pour octet identiques (test : capture des requêtes avec/sans le module chargé).
-- Une `RuntimeDeps` (provider, counter, budget, template, logger taggé `model_id`) par card
-  distincte ; **guard, memory, ctx.raw_dir partagés (identité d'objet vérifiée)** ;
-  `Hypothesis.model_id` = card hunt, `ValidatorVerdict.model_id` = card validate (déjà le cas via
-  `deps.card.id`).
-- Flag global `--routing` (campaign + surface/hunt/validate) ; `status` affiche la résolution.
-- **Agents** : core-engineer, eval-engineer. **Hors périmètre** : MCP runtime (mono-card), routing
-  dynamique par difficulté, bascule automatique entre modèles en cas d'échec.
+### S2 — Routing phase → model card — FIGÉ v1.15 (2026-11-30), non commencé
+L'esquisse v1.11 est **remplacée** par le contrat détaillé « Incrément S2 » (fin de document,
+§S2.0–§S2.10), FIGÉ v1.15 (décisions utilisateur : « Questions S2 — TRANCHÉES », §S2.10). Écarts
+principaux avec l'esquisse : `recon`/`report`/`triage` dans le fichier de routing ⇒
+**erreur** (et non « ignorés ») ; `RunCtx` est lié à la card (seul `ctx.raw_dir` est partagé) ;
+routing **gelé par campagne** (ids), changement au `resume` seulement par `--reroute` ; historique
+des cards dans `state/<t>/campaign_cards.jsonl` ; un `run_id` de trajectoire par card ; tokens par
+card (S2-4) ; deux unités budget (S2-5 plafond `--max-steps`, S2-6 raison `SCOPE_REFUSED`).
+- **Agents** : core-engineer, tooling-engineer, eval-engineer. **Hors périmètre** : MCP runtime
+  (mono-card), `bench`, routing dynamique par difficulté, bascule automatique entre modèles en cas
+  d'échec, table de prix.
 
 ### S3 — Burp comme source MCP consommée (contrat esquissé, NON figé)
 - **S3a (lecture seule)** : `burp/client.py` (client MCP stdio vers le serveur MCP de Burp ;
@@ -2672,6 +2743,8 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
 
 ### S1.15 Suivis S1 / S1.5 (non bloquants ; liste consolidée v1.12.7, statut v1.13.1)
+> **v1.15** : trois suivis OUVERTS sont pris en charge par le contrat S2 FIGÉ v1.15 (marqués
+> « OUVERT → S2-n ») ; ils restent ouverts jusqu'à la livraison de l'unité.
 > **v1.13.1** : les six suivis pris en charge par S1.5 sont **SOLDÉS** (hash du commit indiqué).
 > Restent OUVERTS : support IPv6, écart `:443` et point final d'hôte (clés d'ACTIF), hôte nu IP,
 > coût O(n²) du store, `meta.card_id` multi-modèles, repli de `report` sans JSON. Nouveaux suivis
@@ -2729,7 +2802,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   comparé au `resume`, mais aucune signature `Vertical.hunt/validate` ni `*_one` ne prend de
   budget de pas (les tâches agents gardent leur défaut). Suivi : ajouter un paramètre de budget
   aux signatures §S1.2/§S1.3 (nouvelle version du PLAN, golden S1a à préserver).
-- **OUVERT** — **`meta.card_id` après un `resume` multi-modèles** : reste la card d'origine alors que des
+- **OUVERT → S2-3 (FIGÉ v1.15, §S2.5 : routing gelé + `campaign_cards.jsonl`)** — **`meta.card_id` après un `resume` multi-modèles** : reste la card d'origine alors que des
   items ont pu être traités par une autre card (la provenance réelle est dans le `model_id` de
   chaque finding). Suivi : historique des cards par run (ex. `meta.cards` ou journal), à trancher
   avec le routing S2.
@@ -2749,7 +2822,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   `test_vertical_vs_run_hunt_on_shadowed_plain_point`). Suivi : choisir UNE règle (filtrer puis
   last-wins, ou config ambiguë refusée au parsing), nouvelle version du PLAN, puis mettre à jour
   ces deux tests explicitement (exception nominative). Inoffensif côté scope (sous-chasse CLI).
-- **OUVERT** — **`STEP_BUDGET` peut mal étiqueter un run dont toutes les probes sont refusées par
+- **OUVERT → S2-6 (FIGÉ v1.15, §S2.7)** — **`STEP_BUDGET` peut mal étiqueter un run dont toutes les probes sont refusées par
   le scope** (raffinement) : la détection §S1.5.3 (pas de facts, budget consommé, dernier pas non
   `done`) ne distingue pas « le modèle n'a jamais appelé la probe » de « chaque appel a été refusé
   par `scope_guard` » ; la consigne `CAUSE_HINTS["STEP_BUDGET"]` (« call the probe tool in your
@@ -2762,7 +2835,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   step_budget_exhausted=True, probed=False, …)` est accepté) et `confirmed ⇒ probed`
   (`ValidateOutcome`). Suivi : ajouter ces deux contrôles (`ValueError`) + tests, sans changer
   les valeurs produites par les `*_one`.
-- **OUVERT** — **Pas de plafond supérieur à `--max-steps`** : `validate_config` et
+- **OUVERT → S2-5 (FIGÉ v1.15, §S2.7)** — **Pas de plafond supérieur à `--max-steps`** : `validate_config` et
   `_step_budget` exigent un `int ≥ 1` (bool refusé) mais, contrairement à `max_attempts`
   (`MAX_ATTEMPTS_CAP`), aucune borne haute (coût provider par sous-tâche non borné par la config ;
   le contexte reste borné par `budget.py`). Suivi : `MAX_STEPS_CAP` documenté dans
@@ -3239,3 +3312,509 @@ désormais CONTRAT (un changement exige une nouvelle version du PLAN) ; tout le 
   sur une copie de travail jetable** (copie du dépôt ou `git worktree` dans le scratchpad), jamais
   sur l'arbre vivant `/home/bughunter` ; purge des `__pycache__` + `PYTHONDONTWRITEBYTECODE=1`
   entre mutants (v1.12.6) ; l'arbre vivant doit rester `git status` propre pendant toute la revue.
+
+---
+
+## Incrément S2 — Routing phase → model card (FIGÉ v1.15 (2026-11-30))
+
+> **Statut : FIGÉ (v1.15, 2026-11-30), NON COMMENCÉ.** Rédigé en v1.14 (PROPOSÉ) puis validé par
+> l'utilisateur : « Questions S2 — TRANCHÉES » (§S2.10) ; les défauts architecte non questionnés
+> sont confirmés. Noms, signatures, schémas, CLI, invariants et ordre des unités sont désormais
+> contractuels (changement = nouvelle version du PLAN). Base : main `64aeef3`
+> (S1, S1b, S1.5 livrés ; gate 1799 tests). Remplace l'esquisse de la roadmap. Les renvois §S1.x /
+> §S1.5.x désignent les incréments précédents, qui restent en vigueur sauf mention contraire ici.
+>
+> **But utilisateur** : une model card par phase pour arbitrer coût/capacité — phases de volume
+> (surface ; « recon/triage », cf. §S2.0) sur un modèle léger, hunt/validate (raisonnement) sur un
+> modèle fort ; « report » reste déterministe, hors routing (décision Q5). **100 % model-agnostique** (aucun nom
+> de fournisseur, de modèle ni de tier dans le code). **Dégradation gracieuse** : une seule card ⇒
+> tout le monde l'utilise, requêtes provider, appends ledgers et trajectoires octet pour octet
+> identiques à aujourd'hui.
+
+### S2.0 Analyse d'écart — faits vérifiés sur le code (main `64aeef3`)
+
+| Phase | Appel LLM aujourd'hui ? | Où (fichier:ligne) | Effet d'un routing |
+|---|---|---|---|
+| `recon` | **NON** | campagne : `CampaignEnv.recon` = `run_recon_pipeline` (`cli.py:865–867`), déterministe (outils externes + parseurs) ; `cmd_recon` « NON-LLM, burns no model tokens » (`cli.py:255`) ; MCP `McpRuntime.run_recon` → `run_recon_pipeline` (`mcp/runtime.py:202`). L'agent LLM `pipeline.run_recon` (`pipeline.py:295`) n'a **aucun appelant** dans `src/`. | aucun ⇒ clé **refusée** |
+| `surface` | **OUI** — agent `surface`, une sous-tâche ReAct de classement | `run_surface` (`pipeline.py:326`) ; moteur `rank_surface` → `self.deps["surface"]` (`engine.py:388–398`) ; `cmd_surface` (`cli.py:276–285`) | routable |
+| `hunt` | **OUI** — agent `hunter`, ReAct par lead | `Vertical.hunt` → `hunt_*_one` (`engine.py:533–537`, `self.deps["hunt"]`) ; `cmd_hunt` (`cli.py:301–317`, + chemin générique `HUNTER.make_task`, `cli.py:414`) | routable |
+| `validate` | **OUI** — agent `validator`, ReAct ; contexte `build_validator_context(…, deps.template, deps.card.reasoning, …)` | `engine.py:563–574` (`self.deps["validate"]`) ; `cmd_validate` (`cli.py:439–485`) | routable |
+| `report` | **NON** | `campaign/report.py` `write_report` déterministe (aucun provider) ; `cmd_report` imprime le ledger (`cli.py:524`) ; `campaign report` n'exige aucun modèle | aucun ⇒ clé **refusée** (Q5 : pas d'étape LLM de rapport) |
+| `triage` | **n'existe pas** | pas de `Phase` ; le mot n'apparaît que comme déclencheur du skill `surface` (`skills/_manifest.json:13`, `skills/surface/SKILL.md:4`) et dans la docstring « full triage is P3 » de `cmd_report` | = `surface` (Q6) ⇒ clé `triage` **refusée** |
+
+Autres faits (contraignent le contrat) :
+1. `Phase = Literal["recon","surface","hunt","validate","report"]` (`campaign/model.py:24`). Le
+   moteur ne demande `deps_for` que pour `_LLM_PHASES = ("surface","hunt","validate")`
+   (`engine.py:75`), **eager** en précondition (`engine.py:225–229`, avec la garde d'identité du
+   guard I16) : même avec `--no-surface`, la deps `surface` est construite.
+2. `RuntimeDeps` (`pipeline.py:220–233`) mêle objets partagés et objets liés à la card ;
+   `_build_deps` (`cli.py:200–243`) construit TOUT en un appel : guard (`config.build_guard`),
+   provider, template, counter, budget, `HttpClient`, sessions, tools/specs, `RunCtx`, logger,
+   `Memory`. **`RunCtx` est lié à la card** (`tool_output_max_tokens=card.…`,
+   `count_tokens=counter.count`, `cli.py:227–231`) : il ne peut PAS être partagé par identité, seul
+   `ctx.raw_dir` l'est (égalité). Appeler `_build_deps` une fois par card créerait plusieurs guards
+   (violation I16), plusieurs `HttpClient` (rate-limit dédoublé) et plusieurs `Memory`.
+3. `_campaign_env` (`cli.py:855–883`) : `deps_for = lambda _p: deps` ; un seul logger rendu et
+   ouvert par `_drive_campaign` (`with http, logger`, `cli.py:927`).
+4. **Provenance déjà correcte par construction** : `Hypothesis.model_id` et
+   `ValidatorVerdict.model_id` = `deps.card.id` (`pipeline.py:404`, `:465` et équivalents des 4
+   autres familles) ; le rapport affiche les deux (`campaign/report.py:96–97`). Aucun changement de
+   ledger requis.
+5. **Trajectoires** : `TrajectoryLogger` fixe `run_id` ET `model_id` pour sa durée de vie, compteur
+   de pas PAR instance (`eval/logger.py:185–188`) ; l'export Training dédoublonne sur `(run_id,
+   step)` en gardant la première occurrence (`training/export.py:199–222`) et coupe les épisodes au
+   changement de `model_id` (`export.py:290–295`). ⇒ un logger par card distincte, chacun avec SON
+   `run_id` : deux loggers sur un même `run_id` perdraient des pas à l'export.
+6. `meta.card_id` (`campaign/model.py:452`) = card `--model` de `run` (`cli.py:968`) ; `resume`
+   avec une autre card = simple note (`cli.py:1006–1008`, hyp. 52) ; `status` affiche
+   `model=<card_id>` (`cli.py:1062`) et `"card_id"` en JSON (`cli.py:1030`). Rien ne relie les
+   trajectoires d'une campagne à la campagne.
+7. **Coût** : `CompletionResult.prompt_tokens/completion_tokens` (usage serveur, 0 s'il est absent,
+   `provider.py:123–129`) est journalisé par pas dans `trajectories.jsonl` (`react.py:245–276`) ;
+   **aucun compteur agrégé** n'existe.
+8. **Doctor** : `scan_model_cards` parcourt `models/*.yaml` (non récursif, `doctor.py:62`) — un
+   fichier de routing posé à la racine de `models/` serait listé comme card invalide.
+9. **Injection en test** : `monkeypatch` de `cli.OpenAICompatibleProvider(card)`,
+   `cli.make_counter(card, provider)`, `config.build_guard` (`tests/test_cli_campaign.py:160–163`)
+   ⇒ le nouvel assemblage DOIT continuer à passer par ces noms (une construction par card distincte,
+   `build_guard` une fois par commande).
+10. **MCP** : `McpRuntime._deps(card)` (`mcp/runtime.py:167`) assemble sa deps par capacité, sur
+    une card choisie par l'appelant — indépendant de S2.
+11. **Budget** : `validate_config` et `_step_budget` n'exigent que `int ≥ 1` (`campaign/model.py:404,
+    427`, `pipeline.py:236`) ; `hunt --max-steps` (`cli.py:1450`) n'est pas borné ; `bench
+    --max-steps` (`cli.py:1540`) est un autre paramètre (`SolverConfig`). `StepResult`
+    (`react.py:43–48`) ne porte aucune issue : un `ScopeViolation` (`react.py:293–295`) donne
+    `observation=None, error=None, done=False`, **indiscernable** d'un outil inconnu ou d'une
+    erreur d'outil (l'issue `scope_denied` n'existe que dans la trajectoire).
+
+### S2.1 Fichier de routing (schéma)
+Exemple de référence (TEXTE du PLAN ; le fichier `models/routing/example.yaml` est créé par
+l'engineer en S2-1, à l'identique aux commentaires près, et sert de fixture au test de chargement) :
+```yaml
+# models/routing/example.yaml — SOUS-DOSSIER : jamais scanné comme card par le doctor (fait 8)
+kind: routing                 # OBLIGATOIRE — discriminant : un fichier de routing n'est jamais une card
+version: 1                    # OBLIGATOIRE — seule valeur acceptée
+tiers:                        # OPTIONNEL — étiquettes LIBRES de l'utilisateur (Q1) -> chemin de card
+  light: ../qwen3-moe-a3b.yaml
+  heavy: ../qwen3-27b.yaml
+default: heavy                # OPTIONNEL — tier ou chemin ; phase non listée ⇒ default, puis --model
+phases:                       # OPTIONNEL — sous-ensemble de ROUTABLE_PHASES -> tier ou chemin
+  surface: light
+  hunt: heavy
+  validate: heavy
+```
+Règles de validation (toutes AU CHARGEMENT, avant toute construction de provider) :
+- YAML `safe_load` ⇒ mapping ; clés de premier niveau ⊆ `{kind, version, tiers, default, phases}`
+  (inconnue ⇒ erreur, même discipline que `CampaignConfig.from_record`) ; `kind == "routing"`,
+  `version == 1` (int non-bool).
+- **Valeur = tier ou chemin, sans ambiguïté** : finit par `.yaml`/`.yml` ⇒ chemin ; sinon doit
+  matcher `^[a-z][a-z0-9_-]{0,31}$` et être un tier défini ⇒ tier ; sinon erreur. Un nom de tier
+  ne peut pas finir par `.yaml`/`.yml`.
+- **Chemins relatifs au dossier du fichier de routing** (pas au cwd) ; absolus acceptés ; aucun
+  développement de `~` ni de variable d'environnement.
+- Clés de `phases` ⊆ `ROUTABLE_PHASES = (surface, hunt, validate)`. `recon`/`report` ⇒ erreur
+  explicite « phase without any LLM call » (l'esquisse disait « ignorés (note) » : un routing sans
+  effet ferait croire qu'un modèle « qualité » écrit le rapport) ; `triage` ⇒ erreur explicite
+  « triage is the surface phase: use `surface` » (Q6 : pas d'alias) ; toute autre clé ⇒ « unknown
+  phase ».
+- Toutes les cards des `tiers` ET des valeurs-chemins sont chargées par `load_model_card` (une card
+  de tier inutilisée est quand même validée : une faute de frappe échoue tôt). `ModelCardError` /
+  `OSError` ⇒ `RoutingError` chaînée.
+- **Identité** : cards dédoublonnées par égalité de `ModelCard` (dataclass frozen) ; deux cards
+  **non égales de même `id`** ⇒ erreur (l'`id` est la clé de provenance des trajectoires et
+  findings, §2) ; une même card atteinte par deux chemins/tiers ⇒ une seule card.
+- Le fichier ne contient QUE des phases, des étiquettes de tier choisies par l'utilisateur et des
+  chemins de cards : aucun endpoint, nom de modèle ni de fournisseur (ils restent dans les cards).
+
+### S2.2 Interface `llm/routing.py` (NOUVEAU, unité S2-1)
+```python
+# llm/routing.py — aucune dépendance vers orchestrator/ ni campaign/
+Phase = Literal["recon", "surface", "hunt", "validate", "report"]
+    # DÉPLACÉ depuis campaign/model.py, qui le RÉ-EXPORTE (chemin campaign.model.Phase inchangé)
+RoutablePhase = Literal["surface", "hunt", "validate"]
+ROUTABLE_PHASES: tuple[RoutablePhase, ...] = ("surface", "hunt", "validate")
+    # source UNIQUE : engine._LLM_PHASES devient un alias importé
+ROUTING_KIND = "routing"
+ROUTING_VERSION = 1
+
+class RoutingError(ValueError): ...   # schéma, phase, tier, card illisible/invalide, collision d'id
+
+@dataclass(frozen=True)
+class PhaseRouting:                   # le FICHIER, validé (§S2.1)
+    source: Path                      # chemin résolu du fichier
+    tiers: Mapping[str, ModelCard]
+    default: ModelCard | None
+    phases: Mapping[RoutablePhase, ModelCard]          # entrées explicites seulement
+
+def load_phase_routing(path: str | Path) -> PhaseRouting: ...
+
+RouteOrigin = Literal["flag", "routing", "routing-default", "model"]
+
+@dataclass(frozen=True)
+class ResolvedRouting:
+    cards: Mapping[RoutablePhase, ModelCard]           # TOTAL sur les phases requises
+    origin: Mapping[RoutablePhase, RouteOrigin]        # diagnostic / affichage seulement
+    def card_for(self, phase: RoutablePhase) -> ModelCard: ...   # phase non requise ⇒ RoutingError
+    def distinct(self) -> tuple[ModelCard, ...]: ...   # 1re apparition dans l'ordre ROUTABLE_PHASES
+    def ids(self) -> dict[RoutablePhase, str]: ...     # {phase: card.id} — forme gelée (§S2.5)
+    @property
+    def single(self) -> bool: ...                      # len(distinct()) == 1
+
+def resolve_routing(*, required: Sequence[RoutablePhase], global_card: ModelCard | None,
+                    routing: PhaseRouting | None = None,
+                    overrides: Mapping[RoutablePhase, ModelCard] | None = None
+                    ) -> ResolvedRouting: ...
+    # par phase requise : overrides[p] > routing.phases[p] > routing.default > global_card ;
+    # aucune source ⇒ RoutingError ; « même id ⇒ même card » re-vérifié sur l'ENSEMBLE résolu
+    # (une card --model et une card de routing de même id mais différentes ⇒ RoutingError)
+
+T = TypeVar("T")
+def phase_resolver(resolved: ResolvedRouting, make: Callable[[ModelCard], T]
+                   ) -> Callable[[Phase], T]: ...
+    # appelle make() EXACTEMENT une fois par card distincte, IMMÉDIATEMENT (eager), dans l'ordre
+    # de distinct() ; la fonction rendue renvoie le MÊME objet pour deux phases de même card ;
+    # phase non routable (recon/report) ou non requise ⇒ RoutingError
+```
+
+### S2.3 Ordre de résolution & surface CLI
+Par phase requise, la première source présente gagne :
+1. `--model-<phase> <card.yaml>` (Q2 : les flags priment sur le fichier) ;
+2. `--routing <fichier>` : `phases[<phase>]` ;
+3. `--routing <fichier>` : `default` ;
+4. `--model <card.yaml>` global ;
+5. sinon ⇒ exit 2 (« no model card for phase <p> »).
+
+**Le routing gelé d'une campagne n'est PAS une source mais une CONTRAINTE** (contrôle d'égalité au
+`resume`, §S2.5) : il est stocké en ids (les chemins dépendent de la machine) et une card ne se
+reconstruit pas à partir d'un id. Alternative écartée par défaut (réversible en v1.15) : stocker
+les chemins et recharger les cards au `resume` sans flag — plus confortable, mais une card modifiée
+sur disque sous le même id passerait silencieusement.
+
+```
+bughunter [--model <card>] [--routing <routing.yaml>]
+          [--model-surface <card>] [--model-hunt <card>] [--model-validate <card>]
+          <commande> …
+bughunter … campaign resume <target> [--extend N] [--reroute]
+```
+- Flags **globaux**, avant la commande, comme `--model` (hyp. du §11 : un seul endroit pour le
+  modèle).
+- Phases requises : `surface` ⇒ {surface} ; `hunt` ⇒ {hunt} ; `validate` ⇒ {validate} ; `campaign
+  run|resume` ⇒ les trois (moteur eager, fait 1).
+- `recon`, `report`, `status`, `campaign status|review|approve|reject|requeue|discard|report` :
+  ignorent les flags de routing comme ils ignorent `--model` aujourd'hui (inchangé).
+- `bench`, `mcp serve|doctor`, `export-dataset` (mono-card) : `--routing` ou `--model-<phase>` ⇒
+  exit 2 « routing is not supported by <cmd> » (fail closed, jamais ignoré en silence).
+- Toute `RoutingError` ⇒ exit 2 AVANT toute construction de provider et toute écriture sous
+  `state/` (aucun `campaign.json` créé).
+- En-tête : routing mono-card ⇒ ligne **inchangée** (`model=<id> thinking=…`) ; sinon
+  `routing=surface:<id>(thinking=on|off),hunt:<id>(…),validate:<id>(…)`. Les indices « next: »
+  (`cmd_hunt`, `cli.py:407`) reproduisent les flags de routing donnés.
+
+### S2.4 Assemblage — partagé vs lié à la card (`cli.py`, `campaign/engine.py`)
+```python
+# cli.py (S2-2) — helpers PRIVÉS (forme libre), règles FIGÉES ci-dessous
+@dataclass
+class _SharedRuntime:                 # construit UNE fois par commande
+    guard: ScopeGuard                 # config.build_guard(scope, target) — UN SEUL appel
+    http: HttpClient                  # HttpClient(guard) — un seul rate-limit
+    sessions: SessionStore
+    tools: dict[str, Tool]            # build_runtime_tools(http, sessions, …) — inchangé
+    tool_specs: list[ToolSpec]
+    memory: Memory
+def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime: ...
+def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeDeps: ...
+    # provider = OpenAICompatibleProvider(card) ; template = get_template(card.chat_template) ;
+    # counter = make_counter(card, provider) ; Budget(card, counter) ;
+    # RunCtx(target, raw_dir, card.tool_output_max_tokens, counter.count)   — LIÉ À LA CARD
+    # TrajectoryLogger(traj, run_id=uuid4().hex, model_id=card.id)          — UN run_id PAR CARD
+    # guard / memory / tools / tool_specs / pkg_root / skills_root = ceux de `shared` (IDENTITÉ)
+def _build_deps(args, scope, card) -> tuple[RuntimeDeps, HttpClient]: ...
+    # SIGNATURE INCHANGÉE = _card_deps(_shared_runtime(args, scope), card, args.target) : c'est
+    # le chemin de toute commande mono-card (standalone surface/hunt/validate : card_for(phase))
+def _routed_deps(args, scope, resolved: ResolvedRouting
+                 ) -> tuple[Callable[[Phase], RuntimeDeps], HttpClient, tuple[TrajectoryLogger, ...]]: ...
+    # shared = _shared_runtime(...) ; phase_resolver(resolved, lambda c: _card_deps(shared, c, t)) ;
+    # loggers dans l'ordre de distinct()
+```
+- `_campaign_env` utilise `_routed_deps` ; `_drive_campaign` ouvre `http` + **tous** les loggers
+  (`ExitStack`) et les ferme tous. Routing mono-card ⇒ un seul `_card_deps` ⇒ exactement les
+  objets d'aujourd'hui.
+- Le callable recon garde la MÊME instance de guard (exigence S1b-3 inchangée) ; il n'utilise
+  aucune card.
+- **Moteur** (S2-3) : `_LLM_PHASES` = `ROUTABLE_PHASES` (importé). Précondition 0 étendue : pour
+  chaque phase routable, `deps.guard is env.guard` (existant, I16), **`deps.memory is env.memory`**
+  (nouveau) et, si `meta.routing` est non vide, **`deps.card.id == dict(meta.routing)[phase]`**
+  (nouveau) — sinon `RuntimeError`, avant toute écriture. Signatures `CampaignEnv`,
+  `run_campaign`, `Vertical.*` inchangées.
+- Validator : `build_validator_context` reçoit `deps.template`/`deps.card.reasoning` de la card
+  `validate` (correct : le contexte est rendu pour le modèle qui le lit) ; ses ENTRÉES (claim,
+  `repro_steps`, skill `validate`, specs d'outils) sont inchangées et ne dépendent pas de la card
+  hunt.
+
+### S2.5 Gel par campagne, historique des cards, reprise
+```python
+# campaign/model.py (S2-3)
+@dataclass(frozen=True)
+class CampaignMeta:                   # champs §S1.4 / §S1.5.2 inchangés, + en DERNIER :
+    routing: tuple[tuple[RoutablePhase, str], ...] = ()
+    # () ⟺ routing effectif = card_id sur les trois phases (UNE seule représentation) ; sinon
+    # TOTAL sur ROUTABLE_PHASES, dans cet ordre, ids non vides, et pas « tous == card_id » ;
+    # validé par __post_init__ (donc aussi à from_record et à replace)
+def effective_routing(meta: CampaignMeta) -> dict[RoutablePhase, str] | None: ...
+    # routing non vide ⇒ dict(routing) ; sinon card_id non vide ⇒ {p: card_id ∀ p} ; sinon None
+
+CardUseEvent = Literal["run", "resume", "reroute"]
+@dataclass(frozen=True)
+class CardUse:                        # une ligne de state/<t>/campaign_cards.jsonl
+    campaign_id: str
+    ts: str
+    event: CardUseEvent
+    iteration: int                    # meta.iterations au démarrage de l'exécution
+    routing: tuple[tuple[RoutablePhase, str], ...]   # TOTAL, même mono-card (vérité de CETTE exécution)
+    run_ids: tuple[tuple[str, str], ...]             # (card_id, run_id du logger), une par card distincte
+    sources: tuple[tuple[str, str], ...] = ()        # (card_id, chemin résolu) — affichage/indice SEULEMENT
+    def to_record(self) -> dict[str, Any]: ...       # {"type": "card_use", …}, sort_keys
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> CardUse: ...   # strict (ValueError/TypeError)
+
+# campaign/store.py (S2-3)
+class CampaignStore:
+    cards_path: Path                                 # state/<t>/campaign_cards.jsonl (gitignoré : state/)
+    def append_card_use(self, use: CardUse) -> CardUse: ...
+        # verrou exigé (RuntimeError sinon, comme toute écriture du store) ;
+        # durable.append_jsonl(cards_path, use.to_record(), repair=True)
+    def card_uses(self, campaign_id: str) -> list[CardUse]: ...
+        # durable.read_jsonl (queue déchirée ignorée), ordre du fichier, sans verrou
+
+# campaign/engine.py (S2-3)
+def new_campaign(store, target, config, *, card_id: str,
+                 routing: Mapping[RoutablePhase, str] | None = None) -> CampaignMeta: ...
+    # None, ou routing égal à card_id partout ⇒ meta.routing = () ; reste inchangé
+```
+```json
+{"type":"card_use","campaign_id":"cp_…","ts":"…","event":"run","iteration":0,
+ "routing":{"surface":"<id-a>","hunt":"<id-b>","validate":"<id-b>"},
+ "run_ids":{"<id-a>":"<hex>","<id-b>":"<hex>"},"sources":{"<id-a>":"/…/a.yaml","<id-b>":"/…/b.yaml"}}
+```
+- **`campaign.json`** : `routing` écrit seulement s'il est non vide ⇒ une campagne mono-card a un
+  `campaign.json` **identique** à aujourd'hui ; `from_record` : clé absente ⇒ `()`.
+- **`card_id`** : mono-card ⇒ inchangé ; multi-card ⇒ id de la card `hunt` à la création (champ
+  d'affichage hérité ; `routing` fait foi) ; jamais modifié ensuite (pas même par `--reroute`).
+- La CLI appelle `new_campaign(…, routing=resolved.ids())` **seulement si `not resolved.single`** :
+  l'appel mono-card est identique à aujourd'hui.
+- **Historique** (solde le suivi §S1.15 « `meta.card_id` après un `resume` multi-modèles ») : la
+  CLI écrit UNE ligne `CardUse` par exécution (`run` ⇒ `"run"`, `resume` ⇒ `"resume"` ou
+  `"reroute"`), sous le verrou, APRÈS les contrôles de reprise et AVANT `run_campaign`. Fichier
+  append-only séparé plutôt que `meta.cards` dans `campaign.json` : `save_meta` réécrit
+  `campaign.json` à chaque itération, et les reprises périodiques S4 le feraient croître sans borne
+  (ici O(1) par exécution).
+- **Reprise** (S2-3 ; **remplace hyp. 52**) :
+  1. routing CLI résolu (§S2.3, trois phases requises) ;
+  2. `frozen = effective_routing(meta)` ; `None` (meta forgée sans card) ⇒ accepté, note ;
+  3. `resolved.ids() != frozen` **sans `--reroute`** ⇒ exit 2, aucune écriture, aucun provider
+     construit ; message : routing gelé vs donné par phase + chemins de la dernière `CardUse`
+     (`sources`) comme indice de commande ;
+  4. avec `--reroute` ⇒ accepté : `meta.routing` ← nouveau (forme canonique, `()` si tout ==
+     `card_id`), `CardUse(event="reroute")`. `--reroute` ne touche ni `CampaignConfig` ni
+     `lead_key_version` ; c'est la seule modification de routing admise (décision humaine, comme
+     `--extend`) ; il n'élargit ni le scope ni les mutations, donc aucun gate ;
+  5. égalité ⇒ `CardUse(event="resume")`.
+  Campagne antérieure à S2 (`routing` absent, `card_id = X`) : `resume --model X` inchangé ;
+  `resume --model Y` ⇒ **exit 2 sauf `--reroute`** (était une note).
+- **Affichage** (lecture seule, sans verrou, modèle ni réseau) : `status` texte — routing effectif
+  mono-card ⇒ ligne **inchangée** (`model=<id>`) ; sinon `model=<card_id>` devient
+  `routing=surface:<a>,hunt:<b>,validate:<b>` ; ajoute `reroutes: <k>` seulement si k > 0.
+  `status --json` ajoute `"routing": {phase: id} | null` (effectif), `"card_uses": <n>`,
+  `"reroutes": <k>` (ajouts de clés). `review` : inchangé (le `before_report` montre déjà les
+  `model_id` hunter/validator).
+
+### S2.6 Comptage de tokens par card (unité S2-4, INCLUSE)
+- `bughunter campaign status <t> --tokens [--json]` : lit `campaign_cards.jsonl` (les `run_ids` de
+  la campagne) puis `trajectories.jsonl` en flux, de façon tolérante (ligne malformée comptée, comme
+  `training.read_steps`), et somme `tokens.prompt`/`tokens.completion` des records dont `run_id` ∈
+  run_ids de la campagne, groupés par `model_id`. Texte : `tokens: <id> prompt=<n> completion=<m>
+  steps=<s>` + note « server-reported usage (0 when the server omits it) » ; JSON `"tokens": {id:
+  {"prompt", "completion", "steps"}}`.
+- Fonction pure `campaign/usage.py: card_token_totals(uses: Sequence[CardUse], trajectories: Path)
+  -> dict[str, TokenTotals]`. Sans `--tokens` : rien n'est lu, sortie inchangée. Ni verrou, ni
+  réseau, ni modèle. **Aucune table de prix** (spécifique au fournisseur ⇒ hors model-agnostique).
+- Prérequis : S2-3 (sans `run_ids`, les trajectoires ne sont pas rattachables à la campagne).
+
+### S2.7 Suivis budget (unités S2-5 et S2-6, INCLUSES — Q3) — indépendantes du routing
+**S2-5 — plafond de `--max-steps` (suivi §S1.15 « pas de plafond supérieur »)**
+```python
+# agents/base.py
+DEFAULT_MAX_STEPS = 6                 # inchangé
+MAX_STEPS_CAP = 20                    # NOUVEAU — symétrique de MAX_ATTEMPTS_CAP = 10
+```
+- `validate_config` : `max_steps > MAX_STEPS_CAP` ⇒ `ValueError` (⇒ `campaign run` exit 2 ;
+  `CampaignConfig.from_record` le rejoue : un `campaign.json` gelé au-delà ⇒ illisible ⇒ exit 2,
+  remède `run --new` — S1.5-3 livré le même jour, exposition minimale). `_step_budget` : même borne
+  (`ValueError` avant toute requête, défense en profondeur des `*_one`). `hunt --max-steps > 20` ⇒
+  exit 2 (chemin générique, symétrie). `bench --max-steps` **non concerné** (harnais d'éval,
+  `SolverConfig` distinct).
+- **Pourquoi 20** : (1) > 3× le défaut 6 et ≥ le défaut `bench` 12 avec marge ; (2) l'historique
+  ReAct est rogné par l'ancien (`react.py` : « drop oldest history until it fits ») — avec une
+  observation pleine ≈ `tool_output_max_tokens` (1500) + action (~100) et un prompt de base ≈ 5K, une
+  card 32K (`kv_cache_budget_tokens` 24000, réserve de sortie 4096) garde ≈ 9 observations, une card
+  ~64K (~48000) ≈ 24 : au-delà de ~20 pas, sur la fenêtre cible 32–64K, les pas supplémentaires
+  travaillent sans leurs premières observations ; (3) coût borné comme `MAX_ATTEMPTS_CAP` : pire
+  cas par lead = 10 tentatives × 2 phases × 20 pas × (1 + `MAX_REPAIR_ATTEMPTS` 2) = 1200 appels.
+
+**S2-6 — raison `SCOPE_REFUSED` (suivi §S1.15 « `STEP_BUDGET` mal étiqueté »)**
+- **Détection depuis les pas** : `StepResult` (`react.py`) gagne un champ FINAL `outcome: str = ""`
+  = la valeur `outcome` déjà journalisée pour ce pas (`"observed"`, `"scope_denied"`,
+  `"unknown_tool"`, `"tool_error"`, `"done"`, `"parse_failed"`, `"budget_exceeded"`), posée aux 3
+  sites de construction ; aucune requête ni trajectoire modifiée. Helper privé pur
+  `pipeline._scope_refused(steps, facts)` : `attempted = [s for s in steps if s.outcome in
+  {"observed", "scope_denied", "tool_error"}]` ; vrai ssi `facts is None and attempted and all(
+  s.outcome == "scope_denied" for s in attempted)` (toute `DecisionReason` de refus compte :
+  hors scope, exclusion, catégorie, fenêtre horaire, rate-limit…). Un refus + une erreur d'outil ⇒
+  faux ; uniquement des outils inconnus ⇒ faux (reste `STEP_BUDGET`, I26 intact).
+- `HuntOutcome`/`ValidateOutcome` gagnent un champ FINAL `scope_refused: bool = False` ;
+  `__post_init__` : `scope_refused ⇒ not probed and not step_budget_exhausted` (HuntOutcome : +
+  `hypothesis`/`finding` None) ; dans les `*_one` : `scope_refused = _scope_refused(…)`,
+  `step_budget_exhausted = not scope_refused and _budget_exhausted(…)` — la cause la plus précise
+  l'emporte.
+- **Raisons** (`campaign/model.py`) : `SCOPE_REFUSED_REASONS = frozenset({"SCOPE_REFUSED",
+  "EXHAUSTED_SCOPE_REFUSED"})` ; `transition(..., reason=…)` accepte pour `UNPROBED_EVENTS`
+  `{None, "STEP_BUDGET", "SCOPE_REFUSED"}` ; raison écrite `SCOPE_REFUSED`, ou
+  `EXHAUSTED_SCOPE_REFUSED` si épuisé ; `Transition.__post_init__` et `check_successor` étendus
+  exactement comme pour `STEP_BUDGET` (§S1.5.3). **Table §S1.6 : aucune arête nouvelle** —
+  `LEGAL_EDGES` (22), destinations, `EXHAUSTED_REASONS`, `EXHAUSTION` inchangés ; lignes 5/8 (+1
+  tentative ; épuisement ⇒ `needs_human`, exit 11) ; aucun code de sortie nouveau.
+- **Consigne** : hunt ⇒ `derive_feedback("HUNT_UNPROBED", …, cause=None)`, donc le hint existant
+  `HINTS["HUNT_UNPROBED"]` = « no request was sent (scope/rate-limit/error); make exactly one
+  in-scope probe call » — exact dans ce cas ; **aucun hint nouveau** (`CAUSE_HINTS`, `Cause` et le
+  test qui les épingle inchangés). Alternative : `CAUSE_HINTS["SCOPE_REFUSED"]` dédié (exigerait une
+  exception nominative sur `tests/test_campaign_step_budget.py:97`). Validate : sans feedback
+  (ligne 8), raison seule.
+- Moteur : `not out.probed` ⇒ `reason = "SCOPE_REFUSED" if out.scope_refused else "STEP_BUDGET" if
+  out.step_budget_exhausted else None` ; `cause` seulement pour `STEP_BUDGET`.
+- Affichage : `status` suffixe ` — scope refused (every tool call was denied by the scope guard)`
+  sur les lignes `needs_human` concernées, JSON `"scope_refused": [ids]` ; `review` ` last:
+  <reason> — scope refused`. Aucune relâche : un refus reste un refus, la re-vérification `in_scope`
+  (I2/I16) est inchangée.
+
+### S2.8 Invariants (suite de §S1.5.5 — chacun mutation-testé, sur copie jetable §S1.5.8)
+Rattachement : I29 → S2-0/S2-2/S2-3 ; I30–I32, I34 → S2-1/S2-2 ; I33, I35, I36 → S2-3 ; I37 →
+S2-4 ; I38 → S2-5 ; I39 → S2-6.
+- **I29 Mono-card = octet pour octet** : golden `tests/golden/routing_single_card.json` enregistré
+  sur main AVANT tout changement (S2-0) — suite des `CompletionRequest` et des records de
+  trajectoire (hors `run_id`/`ts`/`latency_ms`) de `surface`, `hunt` (idor), `validate` et d'un
+  `campaign run` e2e hermétique, plus les appends ledgers ; vert sans régénération après S2-2/S2-3,
+  pour (a) `--model X` seul et (b) `--routing` dont les trois phases mènent à X (par tier, chemin
+  ou default). `deps_for("surface") is deps_for("hunt") is deps_for("validate")` ;
+  `OpenAICompatibleProvider`, `make_counter`, `TrajectoryLogger` construits **une** fois ;
+  `campaign.json` sans clé `routing`. Golden S1a (I12) vert sans régénération.
+- **I30 Chaque phase parle à SA card** : trois cards de test (`model`, endpoint `*.invalid`,
+  `temperature`, `max_output_tokens`, `stop` distincts ; l'une `disable_thinking: true`) et un
+  faux provider enregistreur par card ⇒ requêtes surface uniquement chez la card surface, hunter
+  chez hunt, validator chez validate ; `max_tokens`/`stop`/`temperature`/`top_p` de chaque requête =
+  ceux de la card routée ; au niveau payload (vrai `OpenAICompatibleProvider` + `MockTransport`
+  injecté) : URL = `endpoint` de la card routée, `model` et champs de thinking de cette card ;
+  `Hypothesis.model_id` = card hunt, `ValidatorVerdict.model_id` = card validate, `model_id` des
+  trajectoires = card de l'agent. (Permuter deux deps dans le resolver ⇒ rouge.)
+- **I31 Partage par identité** : toutes les deps d'une commande partagent `guard`, `memory`,
+  `tools`, `tool_specs` (`is`) et `ctx.raw_dir` (égalité) ; `config.build_guard` et `HttpClient`
+  construits une fois par commande ; deps à `memory` différente ⇒ `RuntimeError` en précondition
+  moteur (guard différent : I16 inchangé).
+- **I32 Rejet au chargement, avant toute requête** : `recon`/`report`/`triage` (erreurs explicites), phase inconnue,
+  tier non défini, valeur ni tier ni `.yaml`, clé de premier niveau inconnue, `kind`/`version`
+  invalides, card absente/invalide, deux cards différentes de même id (y compris `--model` vs
+  routing), phase requise sans card ⇒ `RoutingError` ; via la CLI ⇒ exit 2, **zéro**
+  construction de provider (espion), zéro requête, aucune écriture sous `state/`. `--routing` avec
+  `bench`/`mcp`/`export-dataset` ⇒ exit 2.
+- **I33 Routing gelé par campagne** : `run` multi-card écrit `meta.routing` (total) + une
+  `CardUse("run")` ; `resume` dont le routing résolu diffère ⇒ exit 2, aucune écriture, aucun
+  provider construit ; avec `--reroute` ⇒ `meta.routing` mis à jour + `CardUse("reroute")`,
+  `card_id`/config/`lead_key_version` intacts ; campagne pré-S2 + autre `--model` ⇒ exit 2 sans
+  `--reroute` ; précondition moteur : `deps.card.id` ≠ `meta.routing[phase]` ⇒ `RuntimeError`.
+  (Retirer la comparaison CLI ou moteur ⇒ rouge.)
+- **I34 Aucun nom codé en dur** : routing aux tiers nommés arbitrairement (`t1`, `zz`) et cards
+  d'ids arbitraires ⇒ fonctionne ; test de scan : aucun `id` ni `model` des `models/*.yaml`, aucun
+  nom de tier d'exemple, n'apparaît comme littéral dans `src/bughunter/` hors commentaires/
+  docstrings ; `llm/routing.py` n'importe ni `orchestrator` ni `campaign`.
+- **I35 Indépendance du validator inchangée** : I3 rejoué avec card hunt ≠ card validate —
+  sentinelles feedback et `thought` hunter absentes de TOUTES les requêtes de la card validate ; les
+  messages validator d'un run routé (hunt A, validate B) sont identiques à ceux d'un run mono-card
+  B à état de ledger égal (aucune fuite inter-card).
+- **I36 Trajectoires par card** : un logger par card distincte, `run_id` deux à deux distincts ;
+  l'export Training d'un run routé ne perd aucun pas (`(run_id, step)` uniques) ; la `CardUse`
+  de l'exécution mappe chaque card id au `run_id` de son logger ; tous les loggers sont fermés en
+  fin de commande (y compris sur exception).
+- **I37 (S2-4) Tokens** : totaux = sommes des `tokens` des trajectoires de la campagne groupées
+  par `model_id` (lignes d'autres runs ignorées, ligne malformée comptée) ; sans `--tokens`, sortie
+  `status` octet pour octet inchangée ; ni verrou, ni réseau.
+- **I38 (S2-5) Plafond** : `max_steps=21` ⇒ `validate_config` lève, `campaign run --max-steps 21` et
+  `hunt --max-steps 21` ⇒ exit 2, `_step_budget(21)` lève avant toute requête ; 20 accepté.
+- **I39 (S2-6) `SCOPE_REFUSED`** : outil espion levant `ScopeViolation` à chaque appel sur tout le
+  budget ⇒ raison `SCOPE_REFUSED` (pas `STEP_BUDGET`), hint = `HINTS["HUNT_UNPROBED"]` ;
+  épuisement ⇒ `EXHAUSTED_SCOPE_REFUSED`, `needs_human`, exit 11 ; un refus + une erreur d'outil ⇒
+  pas `SCOPE_REFUSED` ; outil inconnu seul ⇒ `STEP_BUDGET` (I26 inchangé) ;
+  `HuntOutcome(scope_refused=True, probed=True)` ou `(scope_refused=True,
+  step_budget_exhausted=True)` ⇒ `ValueError` ; `check_successor` refuse `SCOPE_REFUSED` incohérent
+  avec l'épuisement ou hors lignes 5/8 ; `LEGAL_EDGES` inchangé.
+
+### S2.9 Plan de tests & unités de commit
+Règles communes (héritées de §S1.5.0) : aucun test existant modifié sauf exception nominative ;
+golden S1a vert sans régénération ; tests **hermétiques** — I9 (anti-socket) partout, cards de test
+écrites dans `tmp_path` (endpoints `*.invalid`), faux providers **par card** injectés par
+`monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: fakes[card.id])` (+
+`make_counter`, `build_guard` espion), payloads vérifiés via `httpx.MockTransport` ; **aucun appel
+de modèle réel** ; fixtures minimales et bénignes (IDOR seul pour les e2e, comme S1a-1 ; aucun
+payload).
+
+| Fichier | Unité | Couvre |
+|---|---|---|
+| `tests/test_routing_single_card_golden.py` + `tests/golden/routing_single_card.json` | S2-0 | I29 enregistré sur le code ACTUEL (aucun `src/`) |
+| `tests/test_routing.py` | S2-1 | schéma §S2.1, `resolve_routing` (ordre, totalité, collisions d'id), `phase_resolver` (une construction par card, identité, eager, phase non routable), I32 (niveau module), I34 |
+| `tests/test_cli_routing.py` | S2-2 | standalone `surface`/`hunt`/`validate` routés (I30 niveau commande), I29 (b), I31, I32 via `main([...])` (espion provider : 0 construction), commandes mono-card refusant `--routing`, en-têtes |
+| `tests/test_campaign_routing.py` | S2-3 | I30 moteur (3 cards), I31 précondition `memory`, I33 (run/resume/`--reroute`/pré-S2), I35, I36 (export Training sur trajectoires routées), `CardUse`/`card_uses` (queue déchirée tolérée), `status`/`status --json` |
+| `tests/test_campaign_tokens.py` | S2-4 | I37 |
+| `tests/test_max_steps_cap.py` | S2-5 | I38 |
+| `tests/test_scope_refused.py` | S2-6 | I39 (outil espion bénin, aucune requête HTTP) |
+
+**Exceptions nominatives prévues** : aucune pour S2-0…S2-5 (l'appel `new_campaign` mono-card est
+inchangé, donc l'espion `tests/test_cli_campaign.py:430` aussi). S2-6 : si un test existant épingle
+l'ensemble exact des raisons acceptées pour `HUNT_UNPROBED`/`VALIDATE_UNPROBED`, ou `STEP_BUDGET`
+sur un run tout-refusé, le signaler au reviewer AVANT modification (décision architecte).
+
+| Unité | Commit | Fichiers `src/` | Agents | Revue |
+|---|---|---|---|---|
+| docs | `docs(plan): freeze S2 routing contracts (v1.15)` | — (PLAN seul) | architect | orchestrateur |
+| S2-0 | `test(cli): single-card request golden before routing` | aucun | eval-engineer | reviewer (golden vert sur main) |
+| S2-1 | `feat(llm): phase routing file and per-card resolver` | `llm/routing.py`, `campaign/model.py` (ré-export `Phase` seul), `models/routing/example.yaml` | core-engineer, eval-engineer | reviewer (I32, I34) |
+| S2-2 | `feat(cli): route surface/hunt/validate to per-phase model cards` | `cli.py` | tooling-engineer, eval-engineer | reviewer (I29, I30, I31, I32) |
+| S2-3 | `feat(campaign): routing frozen per campaign with card-use history` | `cli.py`, `campaign/{model,store,engine}.py` ; README + SHAKEDOWN | core-engineer, tooling-engineer, eval-engineer | reviewer (I30, I31, I33, I35, I36, I29) |
+| S2-4 | `feat(campaign): per-card token totals in status --tokens` | `campaign/usage.py`, `cli.py` | tooling-engineer, eval-engineer | reviewer (I37) |
+| S2-5 | `fix(campaign): cap --max-steps at MAX_STEPS_CAP` | `agents/base.py`, `campaign/model.py`, `orchestrator/pipeline.py`, `cli.py` | core-engineer, eval-engineer | reviewer (I38) |
+| S2-6 | `fix(campaign): SCOPE_REFUSED reason for all-refused unprobed subtasks` | `orchestrator/{react,pipeline}.py`, `campaign/{model,transitions,engine,checkpoints}.py`, `cli.py` | core-engineer, tooling-engineer, eval-engineer | reviewer (I39, I26/I27 intacts) |
+
+**Ordre FIGÉ** : `docs` → S2-0 (golden) → S2-1 (llm) → S2-2 (CLI standalone) → S2-3 (campagne) →
+S2-4 (tokens) → S2-5 (plafond) → S2-6 (`SCOPE_REFUSED`) ; chaque unité verte seule
+(`./scripts/check.sh`), revue seule, et ne commence qu'après le PASS reviewer de la précédente.
+**Commits directs sur `main`** (Q4), un commit conventionnel par unité, jamais de force-push ; le
+PLAN v1.15 est commité SEUL (`docs`) avant S2-0.
+
+### S2.10 Questions S2 — TRANCHÉES (v1.15, 2026-11-30)
+1. **Q1 — Tiers** → **tiers NOMMÉS LIBRES, optionnels** *(décision utilisateur)* : étiquettes
+   choisies dans le fichier, aucun nom de tier dans le code (I34) ; les chemins directs phase →
+   card restent permis. Écartés : paire fixe `cheap`/`strong`, pas de tiers.
+2. **Q2 — Surface de configuration** → **fichier `--routing` ET flags
+   `--model-surface/--model-hunt/--model-validate`, les flags priment** *(décision utilisateur)* —
+   ordre §S2.3.
+3. **Q3 — Suivis budget** → (a) **OUI** : S2-5, `MAX_STEPS_CAP = 20` *(décision utilisateur)* ;
+   (b) **OUI** : S2-6, raison `SCOPE_REFUSED` avec le hint existant `HINTS["HUNT_UNPROBED"]`
+   *(décision utilisateur)*.
+4. **Q4 — Git** → **commits directs sur `main`**, un par unité *(décision utilisateur ; continuité
+   hyp. 31)*.
+5. **Q5 — Phase `report`** → **hors routing, pas d'étape LLM de rapport** *(décision utilisateur)* :
+   clé `report` ⇒ erreur ; le rapport reste déterministe (§S1.11).
+6. **Q6 — « triage »** → **= `surface`, sans clé alias** *(décision utilisateur)* : une clé
+   `triage` est une erreur explicite, comme `recon`/`report` (§S2.1, I32).
+7. **S2-4 (`status --tokens` par card)** → **INCLUS** *(décision utilisateur)*.
+8. **Défauts architecte confirmés** *(décision utilisateur)* : routing gelé = contrainte (ids),
+   pas une source (§S2.3) ; `--reroute`, qui remplace hyp. 52 (hyp. 75) ; historique
+   `state/<t>/campaign_cards.jsonl` (hyp. 74) ; fichiers de routing sous `models/routing/`
+   (hyp. 68) ; `bench`/`mcp`/`export-dataset` refusent `--routing` (exit 2, hyp. 79).
