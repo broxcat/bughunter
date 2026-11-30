@@ -1033,7 +1033,7 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta) -> dict[str, Any]:
         "pending_checkpoint": None if pending is None else {
             "id": pending.id, "gate": pending.gate, "items": len(pending.item_ids),
         },
-        "reports": list(meta.reports),
+        "reports": list(meta.reports), "lead_key_version": meta.lead_key_version,
     }
 
 
@@ -1057,7 +1057,8 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
           f"families={','.join(cfg.families) or 'all configured'} "
           f"max_attempts={cfg.max_attempts} mutation={'on' if cfg.enable_mutation else 'off'} "
           f"timing={'on' if cfg.enable_timing else 'off'} "
-          f"second_order={'on' if cfg.enable_second_order else 'off'}")
+          f"second_order={'on' if cfg.enable_second_order else 'off'} "
+          f"lead_keys=v{meta.lead_key_version}")
     counts = " ".join(f"{k}={v}" for k, v in payload["counts"].items())
     print(f"  items: {counts or '(none)'}  dropped: {payload['dropped']}")
     for item_id in payload["needs_human"]:

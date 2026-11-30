@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.parse import urlsplit
 
 from bughunter import config
@@ -516,6 +516,55 @@ def _seed_csrf_endpoints(
 # --- Lead + Vertical contract (PLAN §S1.3) -----------------------------------
 
 
+LeadKeyVersion = Literal[1, 2]
+LEAD_KEY_VERSIONS: tuple[LeadKeyVersion, ...] = (1, 2)
+CURRENT_LEAD_KEY_VERSION: LeadKeyVersion = 2          # every NEW campaign (PLAN §S1.5.2)
+
+_DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443}
+_NO_ORIGIN = "-"
+
+
+def lead_origin(url: str) -> str:
+    """Canonical ``scheme://host[:port]`` of ``url`` for a v2 lead key (PLAN §S1.5.2).
+
+    Same shape as the recon asset key (§S1.8): scheme and host lower-cased, the scheme's
+    default port dropped, IPv6 literals bracketed — plus ONE trailing dot removed from the
+    host. NEVER raises: a non-http(s) scheme, an empty host or an invalid port yields
+    ``"-"`` (such a lead's targets are not covered either, so admission drops it before any
+    de-duplication).
+    """
+    if not isinstance(url, str):
+        return _NO_ORIGIN
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return _NO_ORIGIN
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORTS:
+        return _NO_ORIGIN
+    host = (parts.hostname or "").lower()
+    if host.endswith("."):
+        host = host[:-1]
+    if not host:
+        return _NO_ORIGIN
+    if ":" in host:
+        host = f"[{host}]"
+    suffix = "" if port is None or port == _DEFAULT_PORTS[scheme] else f":{port}"
+    return f"{scheme}://{host}{suffix}"
+
+
+def lead_key(family: Family, ep: Endpoint, param: str, *, version: LeadKeyVersion) -> str:
+    """The ONLY builder of ``Lead.key`` (PLAN §S1.5.2). v1 is byte-for-byte the S1 key;
+    v2 adds the endpoint's canonical origin so the same path on two hosts never collides."""
+    if (isinstance(version, bool) or not isinstance(version, int)
+            or version not in LEAD_KEY_VERSIONS):
+        raise ValueError(f"unknown lead key version: {version!r}")
+    if version == 1:
+        return f"{family}:{ep.method}:{ep.path}:{param}"
+    return f"{family}:{ep.method.upper()}:{lead_origin(ep.url)}{ep.path}:{param}"
+
+
 @dataclass(frozen=True)
 class Lead:
     """One deduplicated unit of work for a family: an endpoint + the CONCRETE URLs a probe
@@ -523,7 +572,8 @@ class Lead:
 
     family: Family
     endpoint: Endpoint
-    key: str                         # "<family>:<METHOD>:<path>:<param>" — dedupe key
+    key: str                         # lead_key(): v1 "<family>:<METHOD>:<path>:<param>", v2
+                                     # "<family>:<METHOD>:<scheme://host[:port]><path>:<param>"
     targets: tuple[str, ...]         # concrete URLs the probe will touch
 
 
@@ -539,15 +589,11 @@ class Vertical(Protocol):
     mutating: bool                   # csrf; sqli iff second-order active with ≥1 setter
 
     def seed(self, memory: Memory, scope: Scope) -> int: ...
-    def leads(self, memory: Memory) -> list[Lead]: ...
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]: ...
     def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome: ...
     def validate(
         self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool
     ) -> ValidateOutcome: ...
-
-
-def _lead_key(family: Family, ep: Endpoint, param: str) -> str:
-    return f"{family}:{ep.method}:{ep.path}:{param}"
 
 
 @dataclass
@@ -561,14 +607,15 @@ class _IdorVertical:
     def seed(self, memory: Memory, scope: Scope) -> int:
         return _seed_id_map_endpoints(memory, scope, self.id_map)
 
-    def leads(self, memory: Memory) -> list[Lead]:
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
         out: list[Lead] = []
         for ep in sorted(memory.endpoints(), key=lambda e: e.id):
             if not ep.auth or ep.path not in self.id_map:
                 continue
             id_self, id_other = self.id_map[ep.path]
             targets = (ep.url.replace("{id}", str(id_self)), ep.url.replace("{id}", str(id_other)))
-            out.append(Lead("idor", ep, _lead_key("idor", ep, _endpoint_param(ep)), targets))
+            key = lead_key("idor", ep, _endpoint_param(ep), version=key_version)
+            out.append(Lead("idor", ep, key, targets))
         return out
 
     def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
@@ -602,13 +649,14 @@ class _CmdiVertical:
     def seed(self, memory: Memory, scope: Scope) -> int:
         return _seed_cmdi_endpoints(memory, scope, self.points)
 
-    def leads(self, memory: Memory) -> list[Lead]:
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
         out: list[Lead] = []
         for ep in sorted(memory.endpoints(), key=lambda e: e.id):
             point = self._point(ep)
             if point is None:
                 continue
-            out.append(Lead("cmdi", ep, _lead_key("cmdi", ep, point.param), (ep.url,)))
+            key = lead_key("cmdi", ep, point.param, version=key_version)
+            out.append(Lead("cmdi", ep, key, (ep.url,)))
         return out
 
     def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
@@ -643,13 +691,14 @@ class _XssVertical:
     def seed(self, memory: Memory, scope: Scope) -> int:
         return _seed_xss_endpoints(memory, scope, self.points)
 
-    def leads(self, memory: Memory) -> list[Lead]:
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
         out: list[Lead] = []
         for ep in sorted(memory.endpoints(), key=lambda e: e.id):
             point = self._point(ep)
             if point is None:
                 continue
-            out.append(Lead("xss", ep, _lead_key("xss", ep, point.param), (ep.url,)))
+            key = lead_key("xss", ep, point.param, version=key_version)
+            out.append(Lead("xss", ep, key, (ep.url,)))
         return out
 
     def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
@@ -690,7 +739,7 @@ class _SqliVertical:
     def seed(self, memory: Memory, scope: Scope) -> int:
         return _seed_sqli_endpoints(memory, scope, self.points)
 
-    def leads(self, memory: Memory) -> list[Lead]:
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
         out: list[Lead] = []
         for ep in sorted(memory.endpoints(), key=lambda e: e.id):
             point = self._point(ep)
@@ -699,7 +748,8 @@ class _SqliVertical:
             targets: tuple[str, ...] = (ep.url,)
             if point.setter is not None and self.enable_second_order:
                 targets = (ep.url, str(_sqli_setter_state(ep, point.setter)["url"]))
-            out.append(Lead("sqli", ep, _lead_key("sqli", ep, point.param), targets))
+            key = lead_key("sqli", ep, point.param, version=key_version)
+            out.append(Lead("sqli", ep, key, targets))
         return out
 
     def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:
@@ -737,13 +787,14 @@ class _CsrfVertical:
     def seed(self, memory: Memory, scope: Scope) -> int:
         return _seed_csrf_endpoints(memory, scope, self.points)
 
-    def leads(self, memory: Memory) -> list[Lead]:
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
         out: list[Lead] = []
         for ep in sorted(memory.endpoints(), key=lambda e: e.id):
             point = self._point(ep)
             if point is None:
                 continue
-            out.append(Lead("csrf", ep, _lead_key("csrf", ep, _endpoint_param(ep)), (ep.url,)))
+            key = lead_key("csrf", ep, _endpoint_param(ep), version=key_version)
+            out.append(Lead("csrf", ep, key, (ep.url,)))
         return out
 
     def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str]) -> HuntOutcome:

@@ -601,7 +601,7 @@ class _PipelineIdor:
             source="fake:idor", tested_for=[]))
         return 1
 
-    def leads(self, memory: Memory) -> list[Lead]:
+    def leads(self, memory: Memory, *, key_version: int = 1) -> list[Lead]:
         return [Lead("idor", ep, "idor:GET:/rest/basket/{id}:id",
                      (ep.url.replace("{id}", "1"), ep.url.replace("{id}", "2")))
                 for ep in sorted(memory.endpoints(), key=lambda e: e.id)

@@ -153,7 +153,7 @@ class FakeVertical:
             seeded += 1
         return seeded
 
-    def leads(self, memory: Memory) -> list[Lead]:
+    def leads(self, memory: Memory, *, key_version: int = 1) -> list[Lead]:
         out = []
         for ep in sorted(memory.endpoints(), key=lambda e: e.id):
             if ep.source == f"fake:{self.family}" and ep.path in self.paths:

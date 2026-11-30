@@ -22,7 +22,7 @@ from dataclasses import replace
 from typing import Any, Literal
 
 from bughunter.memory import Memory
-from bughunter.orchestrator.verticals import Lead, Vertical
+from bughunter.orchestrator.verticals import Lead, LeadKeyVersion, Vertical
 from bughunter.security import ScopeGuard
 from bughunter.security.scope import parse_http_url
 from bughunter.tools.safety import redact_observation_text, safe_observation_url
@@ -162,11 +162,14 @@ def decide(
     return decided
 
 
-def _lead_for(verticals: Sequence[Vertical], memory: Memory, item: WorkItem) -> Lead | None:
+def _lead_for(
+    verticals: Sequence[Vertical], memory: Memory, item: WorkItem, *,
+    key_version: LeadKeyVersion,
+) -> Lead | None:
     for vertical in verticals:
         if vertical.family != item.family:
             continue
-        for lead in vertical.leads(memory):
+        for lead in vertical.leads(memory, key_version=key_version):
             if lead.key == item.key and lead.endpoint.id == item.ref_id:
                 return lead
     return None
@@ -184,7 +187,7 @@ def requeue(
     if item.kind == "asset":
         allowed = in_scope(guard, item, None)
     else:
-        lead = _lead_for(verticals, memory, item)
+        lead = _lead_for(verticals, memory, item, key_version=meta.lead_key_version)
         if lead is None:
             raise ValueError(f"{item_id}: its lead is no longer configured")
         allowed = in_scope(guard, item, lead)

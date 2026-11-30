@@ -40,7 +40,7 @@ from bughunter.memory import Finding, Hypothesis, Memory
 from bughunter.memory.durable import torn_tail
 from bughunter.orchestrator.pipeline import FactsDigest, RuntimeDeps, run_surface
 from bughunter.orchestrator.recon_pipeline import ReconReport
-from bughunter.orchestrator.verticals import Lead, Vertical
+from bughunter.orchestrator.verticals import CURRENT_LEAD_KEY_VERSION, Lead, Vertical
 from bughunter.security import Scope, ScopeGuard, detect_scope_asset
 from bughunter.security.scope import parse_http_url
 
@@ -120,7 +120,8 @@ def new_campaign(
     validate_config(config)
     meta = CampaignMeta(id=store.new_id("cp"), target=target,
                         created_ts=_iso_utc(time.time()), config=config,
-                        state="running", card_id=card_id)
+                        state="running", card_id=card_id,
+                        lead_key_version=CURRENT_LEAD_KEY_VERSION)
     store.save_meta(meta)
     return meta
 
@@ -192,7 +193,7 @@ class _Engine:
         vertical = self.verticals.get(str(item.family))
         if vertical is None:
             return None
-        for lead in vertical.leads(self.memory):
+        for lead in vertical.leads(self.memory, key_version=self.meta.lead_key_version):
             if lead.key == item.key and lead.endpoint.id == item.ref_id:
                 return lead
         return None
@@ -368,7 +369,7 @@ class _Engine:
         for vertical in self.verticals.values():
             vertical.seed(self.memory, self.env.scope)
             findings, hyps = self.findings(), self.hypotheses()
-            for lead in vertical.leads(self.memory):
+            for lead in vertical.leads(self.memory, key_version=self.meta.lead_key_version):
                 mine = [f for f in findings.values()
                         if _belongs(hyps.get(f.hypothesis_id), lead.endpoint.id, lead.family)]
                 last = max(mine, key=lambda f: f.id) if mine else None

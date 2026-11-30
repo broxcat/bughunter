@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
 from bughunter.orchestrator.pipeline import Family
+from bughunter.orchestrator.verticals import LEAD_KEY_VERSIONS, LeadKeyVersion
 
 Kind = Literal["asset", "endpoint"]
 Status = Literal[
@@ -443,6 +444,9 @@ class CampaignMeta:
     card_id: str = ""                # S1: --model card ; S2: routing id
     reports: tuple[str, ...] = ()    # paths relative to state/<t>/
     last_exit: int | None = None
+    # v1.13 (S1.5-2, §S1.5.2): Lead.key format frozen for the WHOLE campaign — absent from an
+    # older campaign.json => 1; new_campaign sets CURRENT_LEAD_KEY_VERSION; never changed after.
+    lead_key_version: LeadKeyVersion = 1
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -450,6 +454,7 @@ class CampaignMeta:
             "config": self.config.to_record(), "state": self.state,
             "iterations": self.iterations, "card_id": self.card_id,
             "reports": list(self.reports), "last_exit": self.last_exit,
+            "lead_key_version": self.lead_key_version,
         }
 
     @classmethod
@@ -464,6 +469,10 @@ class CampaignMeta:
         bad_exit = isinstance(last_exit, bool) or not isinstance(last_exit, int)
         if last_exit is not None and bad_exit:
             raise TypeError("last_exit must be int or null")
+        key_version = record.get("lead_key_version", 1)
+        if (isinstance(key_version, bool) or not isinstance(key_version, int)
+                or key_version not in LEAD_KEY_VERSIONS):
+            raise ValueError(f"unknown lead_key_version: {key_version!r}")
         return cls(
             id=str(record["id"]), target=str(record["target"]),
             created_ts=str(record["created_ts"]),
@@ -471,5 +480,5 @@ class CampaignMeta:
             state=cast(CampaignState, state), iterations=iterations,
             card_id=str(record.get("card_id", "")),
             reports=_str_tuple(record.get("reports", []), "reports"),
-            last_exit=last_exit,
+            last_exit=last_exit, lead_key_version=key_version,
         )
