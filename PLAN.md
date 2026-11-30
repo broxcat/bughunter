@@ -1,15 +1,38 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.13 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
+> **Statut : v1.13.1 — P2 + harnais/solver XBOW + verticales idor/cmdi/xss/sqli/csrf + serveur MCP + export
 > Training + interrupteur de raisonnement livrés (sur main) ; incrément S1 (campagne semi-autonome,
 > contrats FIGÉS v1.12–v1.12.7) LIVRÉ sur main (S1b-3 = bbdfbc7) ; incrément **S1.5 — durcissement
-> FIGÉ (v1.13, 2026-11-30), NON COMMENCÉ** (intégrité des ledgers, hôte dans `Lead.key`, budget de
-> pas des sous-tâches, tests d'équivalence par famille) ; S2 (routing), S3 (consommateur Burp),
-> S4 (24/7) restent PROPOSÉS (roadmap).** Ce document gèle les **interfaces**, les
+> (FIGÉ v1.13) LIVRÉ sur main** (S1.5-1 = 55da7a4 ledgers crash-safe, S1.5-2 = 8b472fa hôte dans
+> `Lead.key`, S1.5-3 = 9c5b72c budget de pas des sous-tâches, S1.5-4a..d = f245bcc..e257108 tests
+> d'équivalence par famille ; dérive d'implémentation acceptée comme contrat en §S1.5.8) ;
+> **S2 (routing), S3 (consommateur Burp), S4 (24/7) restent PROPOSÉS** (roadmap, non figés).** Ce document gèle les **interfaces**, les
 > **schémas de données** et le **contrat de model card**. Il est la source de vérité ;
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.13.1 (2026-11-30, clôture S1.5 — dérive d'implémentation acceptée)** — Aucun code ; PLAN
+  seul. (1) Statut : S1 et S1.5 LIVRÉS sur main (S1.5-1 55da7a4, S1.5-2 8b472fa, S1.5-3 9c5b72c,
+  S1.5-4a..d f245bcc/9328514/8863ae0/e257108 ; un commit de suivi `test(equiv)` épinglant
+  l'appariement EXACT des chemins dans les 4 fichiers d'équivalence est en cours, sans `src/`) ;
+  S2/S3/S4 restent PROPOSÉS ; en-tête, §12, roadmap, statut d'incrément mis à jour.
+  (2) Nouvelle §S1.5.8 « Dérive d'implémentation acceptée » (contrat, vérifiée sur le code) :
+  `memory/durable.py` (`LEDGER_LOCK_NAME` public ; queue BLANCHE ⇒ `"terminated"` ; aucun fsync
+  dans `repair_tail`, rendu durable par le fsync de l'append qui suit ; `fsync_dir` n'ignore que
+  EINVAL/ENOTSUP ; tmp de compaction `.<name>.tmp` ; `Memory` lève `ValueError` sur une ligne JSON
+  non-objet ; avertissements de réparation sur le logger `bughunter.memory`) ; S1.5-2 (versions
+  bool/float refusées, hôte vide après retrait du point ⇒ `"-"`, URL non-`str` ⇒ `"-"`,
+  `CampaignMeta.__post_init__` valide `lead_key_version`, fichier de tests supplémentaire
+  `tests/test_campaign_lead_key_hosts.py`) ; S1.5-3 (alias `Cause`, helpers privés
+  `_step_budget`/`_budget_exhausted`/`_hints_for`, fausses verticales `_PipelineIdor`/
+  `_WrongOutcome`/`_RealLeads` modifiées en signature seule, `tests/test_campaign_lead_match.py`,
+  champs `status`/`review`) ; S1.5-4 (noms de fichiers, approche par espion, règle « mutants sur
+  copie de travail seulement »). §S1.5.6 : exceptions nominatives étendues en conséquence.
+  (3) §S1.15 : 6 suivis passés SOLDÉ avec hash ; 6 restent OUVERTS ; 6 nouveaux suivis OUVERTS issus
+  des revues S1.5 (divergence sqli setter/last-wins, libellé `STEP_BUDGET` sur un run tout refusé
+  par le scope, invariants `HuntOutcome`/`ValidateOutcome` renforçables, pas de plafond de
+  `--max-steps`, alias `.bak.1` si `os.replace` échoue après `os.link`, queue déchirée recollée
+  sans fcntl). Hypothèses 63–66.
 - **v1.13 (2026-11-30, incrément S1.5 — durcissement FIGÉ, décisions utilisateur)** — Aucun code.
   Nouvelle section « Incrément S1.5 — durcissement (FIGÉ v1.13) », non commencée ; S2/S3/S4
   intouchés (PROPOSÉS). (1) **Intégrité des ledgers** (S1.5-1, décision « append + réparation ») :
@@ -946,7 +969,7 @@ reste le seul levier, comportement identique.
 | **S1b-1** Noyau campagne (FIGÉ v1.12) | `campaign/{model,transitions,feedback,admission,store}.py` + tests unitaires | core-engineer, tooling-engineer, eval-engineer | reviewer (I1, I2, I7, I8, I10, I14, I15) |
 | **S1b-2** Moteur + HITL + rapport (FIGÉ v1.12) | `campaign/{engine,checkpoints,report}.py` + tests moteur hermétiques | core-engineer, eval-engineer | reviewer (I3–I6, I9, I13 rapport, I16, I17) |
 | **S1b-3** CLI + e2e (FIGÉ v1.12) | sous-commandes `campaign …`, test e2e hermétique, README + annexe SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I11, I13 parseur, I18, codes de sortie) |
-| **S1.5** Durcissement (FIGÉ v1.13, non commencé ; commits docs → S1.5-1/2/3 → S1.5-4a..d) | S1.5-1 ledgers tolérants à la queue déchirée + fsync + écritures atomiques (`memory/durable.py`) ; S1.5-2 `Lead.key` v2 avec origine, version gelée par campagne ; S1.5-3 `max_steps` sur les sous-tâches + raison `STEP_BUDGET` ; S1.5-4a..d tests d'équivalence par famille | core-engineer, tooling-engineer, eval-engineer | reviewer (I20–I28, golden S1a intact) |
+| **S1.5** Durcissement (FIGÉ v1.13, LIVRÉ : 55da7a4, 8b472fa, 9c5b72c, f245bcc..e257108) | S1.5-1 ledgers tolérants à la queue déchirée + fsync + écritures atomiques (`memory/durable.py`) ; S1.5-2 `Lead.key` v2 avec origine, version gelée par campagne ; S1.5-3 `max_steps` sur les sous-tâches + raison `STEP_BUDGET` ; S1.5-4a..d tests d'équivalence par famille | core-engineer, tooling-engineer, eval-engineer | reviewer (I20–I28, golden S1a intact) |
 | **S2** Routing phase→card (PROPOSÉ) | `llm/routing.py` + `--routing` ; sans config = identique | core-engineer, eval-engineer | reviewer |
 | **S3** Burp consommateur (PROPOSÉ) | S3a import historique lecture seule scope-gardé ; S3b actif derrière flag + gate (option) | tooling-engineer, core-engineer, eval-engineer | reviewer |
 | **S4** 24/7 VPS (PROPOSÉ) | kill-switch au guard, plafonds persistés, logs structurés, supervision par codes de sortie | tooling-engineer, core-engineer, eval-engineer | reviewer |
@@ -1178,6 +1201,20 @@ n'a pas été tranchée — révisables seulement par une nouvelle version du PL
     CLI est en anglais ; la valeur machine est la raison (`STEP_BUDGET*`) dans `--json`. Tests
     d'équivalence par famille **par espion des `*_one`** (aucune requête, aucun payload),
     helpers `test_cli_<f>`/`test_pipeline` réutilisés par import si une vraie probe est requise.
+63. **La dérive d'implémentation S1.5 est acceptée comme contrat (§S1.5.8) plutôt que corrigée
+    dans le code** (v1.13.1) — chaque écart est plus strict ou neutre (validation à toute
+    construction, refus bool/float, `"-"` sans exception, queue blanche terminée sans réécriture,
+    nom de verrou public) et revu PASS ; le renverser coûterait du code sans gain de sûreté.
+64. **Pas de fsync dans `repair_tail`** — elle n'est appelée que par `append_jsonl`, dont le fsync
+    du MÊME descripteur de fichier couvre la troncature/le `\n` ; un fsync de plus par réparation
+    n'ajouterait aucune garantie (la réparation non durable est rejouée à l'identique au prochain
+    append, idempotente).
+65. **Divergence sqli « point ordinaire masqué » épinglée telle quelle, non tranchée en v1.13.1** —
+    S1.5-4 était « aucun changement `src/` » (équivalence du comportement existant) ; trancher la
+    règle change un comportement CLI ou campagne et relève d'une version ultérieure (suivi §S1.15).
+66. **Mutation-testing sur copie jetable uniquement** — plusieurs agents travaillent sur le même
+    dépôt ; un mutant laissé dans l'arbre vivant (interruption, `.pyc` périmé) pourrait être
+    commité ou fausser la revue d'une autre unité ; copie/`git worktree` dans le scratchpad.
 
 ---
 
@@ -1495,10 +1532,10 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, non commencé ; S2–S4 PROPOSÉS)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2–S4 PROPOSÉS)
 
-Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, incrément courant, FIGÉ v1.13), puis plus
-tard **S2 → S3a → S4** (S3b optionnel). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
+Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1), puis plus
+tard **S2 → S3a → S4** (S3b optionnel ; aucun n'est figé). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
 jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
 existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
 tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
@@ -1576,7 +1613,9 @@ fichier de fixtures concentré multi-familles. Fixtures minimales et bénignes (
   `campaign_status`, différé), création
   automatique de points d'injection, nouvelles familles, auto-soumission (**jamais**).
 
-### S1.5 — Durcissement — FIGÉ (v1.13, 2026-11-30), non commencé
+### S1.5 — Durcissement — FIGÉ (v1.13, 2026-11-30), LIVRÉ (v1.13.1)
+- **Livré sur main** : S1.5-1 55da7a4, S1.5-2 8b472fa, S1.5-3 9c5b72c (inclut les suivis de revue
+  S1.5-2), S1.5-4a..d f245bcc/9328514/8863ae0/e257108 ; dérive acceptée en §S1.5.8.
 - **Livrables** : contrats « Incrément S1.5 » (fin de document) : (1) intégrité des ledgers et
   reprise après crash (`memory/durable.py`, `Memory` tolérant + réparation sous `.ledger.lock`,
   fsync par append, réécritures atomiques avec fsync du dossier, `compact_ledger` sans fenêtre
@@ -2632,18 +2671,18 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/_campaign_fakes.py` | S1b-2 | (v1.12.5, module d'aide, pas de tests) faux providers/verticales/runner recon partagés par les tests campagne ; fixtures minimales et bénignes |
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
 
-### S1.15 Suivis S1 (non bloquants ; liste consolidée v1.12.7, statut v1.13)
-> **v1.13** : six suivis sont pris en charge par l'incrément S1.5 (FIGÉ, non commencé) et marqués
-> « → SOLDÉ PAR S1.5-x » ; ils passeront « SOLDÉ » au commit de l'unité. Restent OUVERTS : support
-> IPv6, écart `:443`, point final d'hôte (clés d'ACTIF), hôte nu IP, coût O(n²) du store,
-> `meta.card_id` multi-modèles, repli de `report` sans JSON.
+### S1.15 Suivis S1 / S1.5 (non bloquants ; liste consolidée v1.12.7, statut v1.13.1)
+> **v1.13.1** : les six suivis pris en charge par S1.5 sont **SOLDÉS** (hash du commit indiqué).
+> Restent OUVERTS : support IPv6, écart `:443` et point final d'hôte (clés d'ACTIF), hôte nu IP,
+> coût O(n²) du store, `meta.card_id` multi-modèles, repli de `report` sans JSON. Nouveaux suivis
+> OUVERTS issus des revues S1.5 : section « Suivis S1.5 » ci-dessous.
 
 **Tests / couverture**
-- **→ SOLDÉ PAR S1.5-4a..d** — **Équivalence par famille faible** (note reviewer S1a-2) : pour cmdi/xss/sqli/csrf, 11/22
+- **SOLDÉ (S1.5-4a..d : f245bcc, 9328514, 8863ae0, e257108)** — **Équivalence par famille faible** (note reviewer S1a-2) : pour cmdi/xss/sqli/csrf, 11/22
   mutants ont survécu ; l'équivalence S1a a été prouvée par comparaison instruction par
   instruction, pas par les tests. Suivi : renforcer les tests par famille (règle « un fichier par
   famille », fixtures minimales et bénignes), sans fixture multi-familles concentrée.
-- **→ SOLDÉ PAR S1.5-4b..d** — **`_point` last-wins** épinglé pour **cmdi seulement** : à épingler
+- **SOLDÉ (S1.5-4a..d : f245bcc..e257108)** — **`_point` last-wins** épinglé pour **cmdi seulement** : à épingler
   pour xss/sqli/csrf (§S1.5.4 point 4 ; cmdi ré-épinglé par S1.5-4a).
 - ~~**Transmission du feedback** épinglée pour idor seulement~~ — **SOLDÉ (S1b-2)** :
   `test_campaign_engine.py` épingle la transmission par les verticales réelles cmdi/xss/sqli/csrf.
@@ -2660,7 +2699,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 - **OUVERT** — **Point final d'hôte** (clé d'ACTIF ; la clé de LEAD v2 retire déjà le point
   final) : `x.example.` et `x.example` ne se dédoublonnent pas par clé (même
   nature d'écart que `:443`, doublon inoffensif, les deux contrôlés en scope).
-- **→ SOLDÉ PAR S1.5-2** (§S1.5.2 : clé v2 à origine, version gelée par campagne, campagnes
+- **SOLDÉ (S1.5-2 : 8b472fa)** (§S1.5.2 : clé v2 à origine, version gelée par campagne, campagnes
   existantes gardées en v1) — **`Lead.key` sans hôte** (`<family>:<METHOD>:<path>:<param>`) : un lead de même chemin sur un
   AUTRE hôte in-scope est `DUPLICATE` et n'est jamais chassé. Suivi : ajouter l'hôte à la clé
   (change §S1.3 ⇒ nouvelle version du PLAN + migration des clés existantes).
@@ -2672,11 +2711,11 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 - **OUVERT** — **Coût du store** : `put` re-folde tout `campaign.jsonl` à chaque écriture (O(n²) sur la vie
   d'une campagne) ; acceptable sous `max_items ≤ 500`, à remplacer par un index en mémoire
   invalidé à l'append.
-- **→ SOLDÉ PAR S1.5-1** (§S1.5.1 : `atomic_write_text` + `fsync_dir`, étendu à `surface.json`,
+- **SOLDÉ (S1.5-1 : 55da7a4)** (§S1.5.1 : `atomic_write_text` + `fsync_dir`, étendu à `surface.json`,
   rapports, `compact_ledger` ; fsync par append) — **Pas de fsync du répertoire** après
   `os.replace` dans `save_meta` : la durabilité du renommage
   n'est pas garantie après une coupure d'alimentation ; ajouter un fsync du dossier parent.
-- **→ SOLDÉ PAR S1.5-1** (§S1.5.1, I20–I23, acceptation `campaign resume`) — **Ledger mémoire
+- **SOLDÉ (S1.5-1 : 55da7a4)** (§S1.5.1, I20–I23, acceptation `campaign resume`) — **Ledger mémoire
   déchiré** (v1.12.6) : une dernière ligne incomplète dans `findings.jsonl`,
   `hypotheses.jsonl` ou `endpoints.jsonl` (kill -9 pendant un append de `Memory`) fait toujours
   lever `Memory` au chargement. Préexistant (hors S1), mais la campagne en dépend désormais à la
@@ -2686,7 +2725,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   (§S1.5), testée.
 
 **Moteur / CLI (v1.12.7)**
-- **→ SOLDÉ PAR S1.5-3** (§S1.5.3) — **`CampaignConfig.max_steps` enregistré mais non consommé** : gelé dans `campaign.json` et
+- **SOLDÉ (S1.5-3 : 9c5b72c)** (§S1.5.3) — **`CampaignConfig.max_steps` enregistré mais non consommé** : gelé dans `campaign.json` et
   comparé au `resume`, mais aucune signature `Vertical.hunt/validate` ni `*_one` ne prend de
   budget de pas (les tâches agents gardent leur défaut). Suivi : ajouter un paramètre de budget
   aux signatures §S1.2/§S1.3 (nouvelle version du PLAN, golden S1a à préserver).
@@ -2699,6 +2738,47 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   couvert » et donc le choix « écrire la sélection approuvée / ré-écrire le dernier » se fondent
   sur des données incomplètes. Suivi : traiter un JSON manquant explicitement (avertissement +
   règle déterministe, test dédié).
+
+**Suivis S1.5 (v1.13.1, issus des revues S1.5-1..4 ; tous OUVERTS, non bloquants)**
+- **OUVERT** — **Divergence sqli « point ordinaire masqué »** (S1.5-4c) : pour deux points de même
+  clé `(path, param)` `[ordinaire, à setter]` sans `enable_second_order`, `build_verticals` retire
+  les points à setter AVANT le last-wins (le point ordinaire survit : lead + chasse en campagne)
+  alors que `run_hunt_sqli` applique le last-wins sur la liste NON filtrée (le point à setter
+  gagne puis est sauté : rien n'est chassé). Comportement actuel **épinglé tel quel** par
+  `tests/test_equiv_sqli.py` (`test_hunt_last_wins_over_unfiltered_points`,
+  `test_vertical_vs_run_hunt_on_shadowed_plain_point`). Suivi : choisir UNE règle (filtrer puis
+  last-wins, ou config ambiguë refusée au parsing), nouvelle version du PLAN, puis mettre à jour
+  ces deux tests explicitement (exception nominative). Inoffensif côté scope (sous-chasse CLI).
+- **OUVERT** — **`STEP_BUDGET` peut mal étiqueter un run dont toutes les probes sont refusées par
+  le scope** (raffinement) : la détection §S1.5.3 (pas de facts, budget consommé, dernier pas non
+  `done`) ne distingue pas « le modèle n'a jamais appelé la probe » de « chaque appel a été refusé
+  par `scope_guard` » ; la consigne `CAUSE_HINTS["STEP_BUDGET"]` (« call the probe tool in your
+  first step ») est alors trompeuse. Aucun effet de sûreté (refus maintenu, item → `needs_human`
+  à l'épuisement). Suivi : cause distincte (p. ex. refus de scope observé dans les `StepResult`)
+  ou pas de consigne dans ce cas.
+- **OUVERT** — **Invariants `HuntOutcome`/`ValidateOutcome` renforçables** : `__post_init__`
+  vérifie seulement `step_budget_exhausted ⇒ non sondé` (`HuntOutcome` : + `hypothesis`/`finding`
+  `None`). Non vérifiés : `positive ⇒ not step_budget_exhausted` (`HuntOutcome(positive=True,
+  step_budget_exhausted=True, probed=False, …)` est accepté) et `confirmed ⇒ probed`
+  (`ValidateOutcome`). Suivi : ajouter ces deux contrôles (`ValueError`) + tests, sans changer
+  les valeurs produites par les `*_one`.
+- **OUVERT** — **Pas de plafond supérieur à `--max-steps`** : `validate_config` et
+  `_step_budget` exigent un `int ≥ 1` (bool refusé) mais, contrairement à `max_attempts`
+  (`MAX_ATTEMPTS_CAP`), aucune borne haute (coût provider par sous-tâche non borné par la config ;
+  le contexte reste borné par `budget.py`). Suivi : `MAX_STEPS_CAP` documenté dans
+  `validate_config`, refus explicite au-delà, à trancher avec S4 (plafonds persistés).
+- **OUVERT** — **`compact_ledger` : `.bak.1` peut ALIASER le fichier vif** : si `os.link(path,
+  .bak.1)` réussit puis `atomic_write_text` échoue avant/pendant `os.replace`, `.bak.1` reste un
+  lien dur vers le MÊME inode que le vif ; les appends suivants modifient donc aussi la
+  « sauvegarde ». Aucune perte de données (le vif est intact, I22), mais la sauvegarde n'est plus
+  un instantané. Suivi : sur échec après `os.link`, retirer `.bak.1` (ou le remplacer par une
+  copie) ; test par `os.replace` qui lève.
+- **OUVERT** — **Plateformes sans fcntl : queue déchirée recollée par l'append suivant** : sans
+  verrou, aucune réparation (choix FIGÉ §S1.5.1) ; l'append suivant écrit derrière le fragment ⇒
+  une ligne invalide terminée par `\n` ⇒ la lecture suivante lève `ValueError` (fail loud, aucune
+  résurrection ni perte silencieuse, mais le nouveau record est inutilisable et le ledger exige
+  une réparation manuelle). Hors cible (POSIX seul supporté) ; à documenter si Windows devient
+  une cible.
 
 ---
 
@@ -2725,7 +2805,10 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 
 ## Incrément S1.5 — durcissement (FIGÉ v1.13, 2026-11-30)
 
-> **Statut : FIGÉ (v1.13, 2026-11-30), NON COMMENCÉ.** Items validés par l'utilisateur
+> **Statut : FIGÉ (v1.13, 2026-11-30), LIVRÉ (v1.13.1)** — S1.5-1 55da7a4, S1.5-2 8b472fa,
+> S1.5-3 9c5b72c, S1.5-4a..d f245bcc/9328514/8863ae0/e257108 ; la dérive d'implémentation
+> acceptée est enregistrée en §S1.5.8 (elle prévaut sur le texte v1.13 là où ils diffèrent).
+> Items validés par l'utilisateur
 > (intégrité des ledgers « append + réparation », hôte dans `Lead.key`, `--max-steps` appliqué
 > aux sous-tâches de campagne avec raison d'item dédiée `STEP_BUDGET`, tests d'équivalence par
 > famille). S2/S3/S4 restent PROPOSÉS, intouchés. Base : main `bbdfbc7` (S1 complet, 1151 tests).
@@ -3063,6 +3146,19 @@ acceptent `key_version` dans `leads` (ignoré) ; S1.5-3 — les mêmes acceptent
 (`test_rotation.py`, `test_campaign_store.py`) épingle un détail d'implémentation privé (nom de
 tmp, `rename` du vif), le signaler au reviewer AVANT de le modifier (décision architecte).
 
+**v1.13.1 — fichiers et exceptions effectivement livrés** (acceptés, cf. §S1.5.8) : fichiers de
+tests supplémentaires `tests/test_campaign_lead_key_hosts.py` (S1.5-2 : même chemin sur deux hôtes
+in-scope, trois couches admission / moteur sur verticale réelle / `HostVertical`) et
+`tests/test_campaign_lead_match.py` (S1.5-3, suivis de revue S1.5-2 : appariement `lead_for` sur
+`Lead.key` ET `Lead.endpoint.id`, validation de `CampaignMeta.lead_key_version` à toute
+construction). Exceptions nominatives effectivement utilisées, toutes **en signature seule**
+(paramètre mot-clé ajouté et ignoré, aucun `assert` touché) : S1.5-2 — `FakeVertical.leads`
+(`tests/_campaign_fakes.py`) et la verticale locale de `tests/test_campaign_engine.py`
+(`key_version`) ; S1.5-3 — `FakeVertical.hunt/validate`, `_PipelineIdor` et `_WrongOutcome`
+(`tests/test_campaign_engine.py`), `_RealLeads` (`tests/test_campaign_lead_key_hosts.py`, fichier
+de S1.5-2) (`max_steps`). Aucun test existant n'épinglait le nom de tmp ni le `rename` du vif
+(`test_rotation.py`, `test_campaign_store.py` inchangés par S1.5-1).
+
 ### S1.5.7 Unités de commit
 | Unité | Commit | Fichiers `src/` | Agents | Revue |
 |---|---|---|---|---|
@@ -3071,3 +3167,75 @@ tmp, `rename` du vif), le signaler au reviewer AVANT de le modifier (décision a
 | S1.5-2 | `feat(campaign): host-aware lead keys, frozen per campaign` | `orchestrator/verticals.py`, `campaign/{model,engine,checkpoints}.py`, `cli.py` (status) | core-engineer, eval-engineer | reviewer (I24–I25, golden S1a) |
 | S1.5-3 | `feat(campaign): per-subtask step budget with STEP_BUDGET reason` | `agents/base.py`, `orchestrator/{pipeline,verticals}.py`, `campaign/{model,transitions,feedback,engine,checkpoints}.py`, `cli.py` (status/review) | core-engineer, tooling-engineer, eval-engineer | reviewer (I26–I27, golden S1a) |
 | S1.5-4a..d | `test(pipeline): <family> selection equivalence` ×4 | aucun | eval-engineer | reviewer (I28, mutants par famille) |
+
+### S1.5.8 Dérive d'implémentation acceptée (v1.13.1 — contrat, prévaut sur §S1.5.1–§S1.5.7)
+Relevée par les engineers/reviewers et vérifiée sur le code de main (e257108). Chaque point est
+désormais CONTRAT (un changement exige une nouvelle version du PLAN) ; tout le reste de
+§S1.5.1–§S1.5.7 reste en vigueur.
+
+**S1.5-1 — `memory/durable.py` (55da7a4)**
+- `LEDGER_LOCK_NAME = ".ledger.lock"` est **public** (dans `__all__`) : seule source du nom du
+  verrou d'append mémoire ; les tests l'importent au lieu de recopier la chaîne.
+- **Queue blanche ⇒ `"terminated"`** : `repair_tail` sur une queue (octets après le dernier
+  `\n`) non vide mais blanche (espaces seuls — non déchirée au sens de `torn_tail`) ajoute UN
+  `\n` et renvoie `"terminated"` (la docstring dit « complete record without `\n` (or blank) »).
+  Aucun octet existant n'est réécrit ; `read_jsonl` ignorait déjà cette ligne blanche.
+- **Aucun fsync dans `repair_tail`** : la troncature ou le `\n` ajouté sont rendus durables par
+  le `os.fsync` du fichier fait par l'`append_jsonl` qui suit TOUJOURS sous le même verrou
+  (`repair_tail` n'est appelé que depuis `append_jsonl`). Un appelant futur qui réparerait sans
+  appender devra fsyncer lui-même.
+- **`fsync_dir`** : `os.open(dossier, O_RDONLY | O_DIRECTORY si disponible)` ; n'ignore QUE
+  `OSError` d'errno `EINVAL`/`ENOTSUP` levée par `os.fsync` (FS sans fsync de dossier) ; toute
+  autre `OSError` (y compris à l'`os.open`) est propagée ; le descripteur est toujours fermé.
+- **Nom du tmp de compaction = `.<name>.tmp`** (caché, même dossier) : `compact_ledger` passe par
+  `atomic_write_text` ; l'ancien tmp `<name>.tmp` (non caché, pré-S1.5) n'est plus produit. Même
+  nom pour `campaign.json`, rapports et `surface.json`.
+- **`Memory` lève `ValueError` sur une ligne JSON non-objet** (p. ex. `[]`, `1`, `"x"`) hors
+  queue : `read_jsonl` exige un objet par ligne (message `<fichier>: line <n>: a record must be a
+  JSON object`) ; une queue non-objet sans `\n` est « déchirée » (ignorée, tronquée à l'append).
+- **Avertissements de réparation** : `Memory._append` journalise tout résultat ≠ `"clean"` sur le
+  logger **`bughunter.memory`** (niveau WARNING, `"<ledger>: interrupted append repaired
+  (<résultat>)"`, jamais de contenu de record).
+
+**S1.5-2 — `Lead.key` avec hôte (8b472fa)**
+- `lead_key(version=…)` et `CampaignMeta` refusent toute version qui n'est pas un `int` non-bool
+  ∈ `LEAD_KEY_VERSIONS` : **`True`/`False` et les flottants (`2.0`) ⇒ `ValueError`**.
+- `lead_origin` : **hôte vide après retrait du point final** (p. ex. `http://./`) ⇒ `"-"` ;
+  **argument non-`str` ⇒ `"-"`** (jamais d'exception, y compris `ValueError` de `urlsplit` ou de
+  `.port`).
+- **`CampaignMeta.__post_init__` valide `lead_key_version`** à CHAQUE construction (y compris
+  `dataclasses.replace`), pas seulement dans `from_record` (qui lit `record.get(…, 1)` et délègue
+  la vérification) — livré avec S1.5-3 (9c5b72c) comme suivi de revue S1.5-2.
+- Fichier de tests supplémentaire `tests/test_campaign_lead_key_hosts.py` (cf. §S1.5.6).
+
+**S1.5-3 — budget de pas (9c5b72c)**
+- `campaign/feedback.py` expose l'alias **`Cause = Literal["STEP_BUDGET"]`**, type du mot-clé
+  `cause` de `derive_feedback` (importé par le moteur).
+- Helpers **privés** (non contractuels, libres de changer) : `pipeline._step_budget(max_steps)`
+  (budget effectif + validation `int ≥ 1`, bool refusé), `pipeline._budget_exhausted(steps,
+  facts, max_steps)` (détection pure §S1.5.3), `feedback._hints_for(event)` (queues autorisées :
+  `HINTS[event]`, + valeurs de `CAUSE_HINTS` si `event ∈ UNPROBED_EVENTS`).
+- Fausses verticales `_PipelineIdor`/`_WrongOutcome` (`tests/test_campaign_engine.py`) et
+  `_RealLeads` (`tests/test_campaign_lead_key_hosts.py`) modifiées **en signature seule**
+  (`max_steps` ignoré) ; fichier supplémentaire `tests/test_campaign_lead_match.py` (§S1.5.6).
+- **Champs `status`/`review` livrés** : `status --json` — `"needs_human_reasons": {id: reason |
+  null}` (items `needs_human` seulement ; `null` si aucune transition), `"step_budget": [ids]`
+  (items de TOUT statut dont `last.reason ∈ STEP_BUDGET_REASONS`), `"lead_key_version"` ;
+  texte — ` (<reason>)` puis ` — step budget reached (max_steps=<n>)` sur les lignes
+  `needs_human`, ligne `  step budget reached: <n> item(s)`, `lead_keys=v<n>` sur la ligne de
+  config. `review` — champ `"last_reason"` par item (JSON, `null` si aucune transition) ; texte
+  `    last: <reason> — step budget reached` seulement pour `STEP_BUDGET*`.
+
+**S1.5-4 — équivalence par famille (f245bcc, 9328514, 8863ae0, e257108)**
+- Fichiers `tests/test_equiv_{cmdi,xss,sqli,csrf}.py` (un par famille, un commit par famille,
+  préfixe de commit réel `test(equiv): pin <f> run_*/Vertical selection and forwarding (S1.5-4)`
+  au lieu de `test(pipeline): <family> selection equivalence`) ; aucun `src/` modifié.
+- **Approche par espion** confirmée : `hunt_<f>_one`/`validate_<f>_one` remplacés par des espions
+  qui enregistrent `(deps, ep|finding, point, kwargs explicites)` et rendent un outcome construit
+  à la main ; `deps` ne porte qu'une `Memory` tmp (un espion manquant planterait sur
+  `deps.provider`) ; socket refusé (I9) ; placeholders inertes seulement. Le suivi en cours
+  (`test(equiv)`, sans `src/`) épingle l'appariement EXACT du chemin dans les 4 fichiers.
+- **Règle de mutation-testing pour les agents (FIGÉE)** : les mutants sont appliqués **uniquement
+  sur une copie de travail jetable** (copie du dépôt ou `git worktree` dans le scratchpad), jamais
+  sur l'arbre vivant `/home/bughunter` ; purge des `__pycache__` + `PYTHONDONTWRITEBYTECODE=1`
+  entre mutants (v1.12.6) ; l'arbre vivant doit rester `git status` propre pendant toute la revue.
