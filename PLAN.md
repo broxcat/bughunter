@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.20 — incrément S4 (exécution continue 24/7 sans surveillance) : première tranche
+> **Statut : v1.20.1 — amendement S4-1 (2026-12-01)** : décisions coordinateur et dérive S4-1
+> acceptée (S4-1 implémenté dans l'arbre de travail sur main `909baff`, en revue ; S4-0 commité
+> `909baff`). Kill-switch étendu aux appels modèle de `mcp serve` ; `$BUGHUNTER_KILL_FILE` AJOUTE
+> un chemin global (ne remplace jamais `state/.runner/KILL`) ; `_halts_of` rattache la source par défaut au guard (une seule `HaltSource`) ;
+> `runner kill` : avertissement cible sans scope, échec de `fsync_dir` signalé (exit 1) ;
+> §S4.4.2–§S4.4.4, I62, I63, I71, §S4.6, §S4.7, §S4.9, hyp. 134 amendés ; nouveau §S4.11
+> (dérive acceptée + suivis S4-2/S4-3/S4-4) ; hyp. 138–141. Contrat v1.20 inchangé ailleurs.
+>
+> **Historique — v1.20 : incrément S4 (exécution continue 24/7 sans surveillance) : première tranche
 > S4-0..S4-4 FIGÉE v1.20 (2026-12-01)** sur décisions utilisateur (§S4.10 « Questions S4 —
 > TRANCHÉES ») ; S4-5..S4-8 restent PROPOSÉS. Section « Incrément S4 », fin de document : faits
 > §S4.0, écart §S4.1, gating §S4.2, roadmap §S4.3, contrat FIGÉ §S4.4, invariants I59–I76, tests
@@ -43,6 +51,26 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.20.1 (2026-12-01, amendement S4-1 — décisions coordinateur, dérive acceptée)** — PLAN
+  seul ; aucun code. Vérifié contre l'arbre de travail S4-1 (`security/halt.py`,
+  `security/scope_guard.py`, `config.py`, `cli.py`, `llm/halting.py`,
+  `orchestrator/recon_pipeline.py`, `campaign/engine.py`). (1) **MCP** (§S4.4.3, §S4.4.4,
+  §S4.9, I62) : `cmd_mcp_serve` passe à `McpRuntime` une `provider_factory` qui enveloppe
+  `OpenAICompatibleProvider` dans un `HaltingProvider` (source = `_halts_of(guard, t)`) ⇒ le
+  kill-switch bloque AUSSI les appels modèle de `mcp serve` ; `mcp/**` reste inchangé ; sous kill
+  le serveur sort en 14 via `main()` (échec fermé). (2) **`$BUGHUNTER_KILL_FILE` AJOUTE** un
+  chemin global (§S4.4.2/§S4.4.3) : `global_kill_path` = TOUJOURS `<state_root>/.runner/KILL` ;
+  nouveaux `env_kill_path()` et `global_kill_paths(state_root)` ; `runner kill|unkill` sans
+  `--target` posent/lèvent ENSEMBLE le défaut et, si la variable est posée, son chemin (hyp. 138). (3) **`_halts_of` rattache,
+  ne dédouble jamais** : guard sans `HaltSource` (coutures de test seulement) ⇒ `guard.halts =
+  config.default_halts(t)` puis la rend ; HTTP, enveloppe modèle et dispatch partagent UNE
+  `HaltSource` ; aucune source détachée ; aucun test existant modifié, aucune exception
+  nominative (hyp. 139 ; décision coordinateur, remplace l'échec fermé envisagé). (4) **`runner kill`** (§S4.4.3) : `--target T` sans
+  `state/<T>/scope.json` ⇒ avertissement, flag quand même posé ; échec de `fsync_dir` après le
+  remplacement atomique ⇒ « flag engaged, directory fsync failed », exit 1 (hyp. 140). (5)
+  **Dérive S4-1 acceptée** comme contrat (§S4.11.A). (6) **Suivis** S4-2/S4-3/S4-4 (§S4.11.B),
+  dont I71 étendu : `Halt.detail` (contient chemin/nom de cible) n'atteint JAMAIS une
+  notification (hyp. 141). En-tête aligné.
 - **v1.20 (2026-12-01, incrément S4 — première tranche FIGÉE, décisions utilisateur)** — Aucun
   code ; PLAN seul ; S4 non commencé. (1) Les onze questions S4 sont TRANCHÉES (§S4.10, ex-
   « Questions ouvertes S4 ») : unit systemd durcie livrée, Docker documenté seulement (Q1) ;
@@ -1741,7 +1769,9 @@ portent sur S4-0..S4-4, FIGÉS ; ce qui concerne S4-5..S4-8 reste PROPOSÉ)*
      sinon chaque tick appendrait une `CardUse` (§S4.0 A5).
 134. **Kill-switch câblé par `build_guard` pour TOUTES les commandes** (attended compris, coût : un
      `lstat` par requête) ; le serveur MCP s'arrête sous kill (échec fermé, `mcp/**` inchangé) ;
-     `eval/xbow_solver.py` hors périmètre (S4-8).
+     `eval/xbow_solver.py` hors périmètre (S4-8). *(v1.20.1)* Les appels modèle de `mcp serve`
+     sont bloqués aussi : `cli` injecte une `provider_factory` à `HaltingProvider` dans
+     `McpRuntime` (champ existant ; `mcp/**` inchangé) ; le serveur sort en 14 via `main()`.
 135. **`TimeWindow` validé à la construction, repli UTC supprimé** *(décision utilisateur Q11)* —
      `HH:MM` hors `00:00..23:59` ou fuseau inconnu de `zoneinfo` ⇒ `ValueError` (⇒ `ScopeError` au
      chargement de `scope.json`) ; `ScopeGuard._in_window` ne remplace plus jamais un fuseau par UTC.
@@ -1754,6 +1784,26 @@ portent sur S4-0..S4-4, FIGÉS ; ce qui concerne S4-5..S4-8 reste PROPOSÉ)*
      relancement ; budget : `budget_halted` puis `budget_released` (seulement par `runner release
      --budget`).
 Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels (Q1–Q8, §S4.10).
+
+**Hypothèses S4 — v1.20.1 (2026-12-01, décisions coordinateur sur la revue S4-1)**
+138. **`$BUGHUNTER_KILL_FILE` AJOUTE un chemin global, ne remplace jamais** — le défaut
+     `<state_root>/.runner/KILL` (et le flag de cible) restent TOUJOURS contrôlés : un `runner
+     kill` d'opérateur lancé sans la variable arrête quand même un service qui l'utilise, et
+     inversement. `runner kill|unkill` sans `--target` agissent sur `global_kill_paths` : le
+     défaut ET, si la variable est posée dans LEUR environnement, son chemin (posés/levés
+     ensemble, chacun idempotent ; un échec sur l'un n'empêche pas l'autre, exit 1).
+139. **Guard sans `HaltSource` côté CLI ⇒ rattachement, jamais une source détachée** *(décision
+     coordinateur v1.20.1)* — ce cas n'existe que dans les coutures de test qui remplacent
+     `config.build_guard` par un `ScopeGuard` nu ; `_halts_of` y pose `guard.halts =
+     config.default_halts(t)` et rend CET objet : requêtes HTTP (via `guard.is_halt`), enveloppe
+     modèle et `halt_check` voient le même kill-switch et le même `window_halts` (une source
+     séparée laisserait HTTP sans fenêtre-arrêt ni kill). Aucun test existant ne change.
+140. **`runner kill` privilégie l'engagement** — cible sans `scope.json` ⇒ avertissement mais flag
+     posé (un humain qui veut arrêter n'est jamais bloqué par une faute de frappe vérifiable
+     après coup) ; `fsync_dir` qui échoue APRÈS `os.replace` ⇒ le flag EST effectif, seule sa
+     durabilité après coupure n'est pas garantie ⇒ message explicite et exit 1.
+141. **`Halt.detail` est local** — il peut contenir un chemin de kill (donc un nom de cible) :
+     messages stderr et journal local seulement, JAMAIS une charge utile de notification (I71).
 
 ---
 
@@ -5703,6 +5753,10 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
 > enregistrée ; zéro soumission. Contexte de déploiement : VPS Ubuntu 24.04 sans écran, systemd
 > présent, **Docker absent**, Tailscale actif. Base : main `2e450ed` (gate 3849 tests verts).
 > S3-2..S3-4 restent EN PAUSE (hors périmètre).
+>
+> **Amendement v1.20.1 (2026-12-01)** — S4-0 commité (`909baff`) ; S4-1 implémenté dans l'arbre
+> de travail, en revue. Décisions coordinateur intégrées en §S4.4.2–§S4.4.4, I62/I63/I71, §S4.6,
+> §S4.7, §S4.9 (marquées *(v1.20.1)*) ; dérive acceptée et suivis en §S4.11 ; hyp. 138–141.
 
 ### S4.0 Faits vérifiés sur le code (main `2e450ed`)
 
@@ -5938,13 +5992,20 @@ class Halt(BaseException):              # PAS Exception (hyp. 117) : traverse re
     detail: str                         # de scope ni coûter une tentative ; jamais de contenu cible
     def __init__(self, kind: HaltKind, detail: str = "") -> None: ...
 
+KILL_FILE_ENV = "BUGHUNTER_KILL_FILE"  # (v1.20.1) AJOUTE un chemin global, ne remplace RIEN
+RUNNER_DIRNAME, KILL_FILENAME = ".runner", "KILL"
 def global_kill_path(state_root: Path) -> Path: ...
-    # $BUGHUNTER_KILL_FILE s'il est non vide, sinon <state_root>/.runner/KILL
+    # (v1.20.1) TOUJOURS <state_root>/.runner/KILL (ne lit plus l'environnement)
+def env_kill_path() -> Path | None: ...  # (v1.20.1) $BUGHUNTER_KILL_FILE s'il est non vide, sinon None
 def target_kill_path(target_dir: Path) -> Path: ...    # <state_root>/<t>/KILL
+def global_kill_paths(state_root: Path) -> tuple[Path, ...]: ...
+    # (v1.20.1) SOURCE UNIQUE des flags globaux : (global_kill_path(state_root),) + (env_kill_path(),)
+    # si posée et différente du défaut ; utilisée par config.default_halts, `runner kill|unkill`
+    # (S4-1) et le runner (S4-3) ; ne touche pas le disque
 
 @dataclass(frozen=True)
 class KillSwitch:
-    paths: tuple[Path, ...]             # (global, cible) ; jamais vide
+    paths: tuple[Path, ...]             # (*global_kill_paths, cible) ; jamais vide (ValueError)
     def engaged(self) -> Path | None: ...
         # os.lstat de CHAQUE chemin à CHAQUE appel (aucun cache) : existe (fichier, dossier, lien,
         # même pendant) ⇒ ce chemin ; FileNotFoundError/NotADirectoryError ⇒ suivant ; toute
@@ -5986,39 +6047,71 @@ class TokenMeter:                       # S4-2 — budget GLOBAL glissant, inter
     # estimated]} ; un seau expire quand SA FIN sort de la fenêtre (arrondi conservateur) ;
     # même discipline flock (meter.lock) + atomic_write_text ; illisible ⇒ ValueError
 
-@dataclass
-class HaltSource:
+@dataclass                              # NON gelé (v1.20.1) : une instance PAR commande ;
+class HaltSource:                       # `window_halts` est posé après build_guard (§S4.11.A)
     kill: KillSwitch
     stop: StopFlag | None = None        # non-surveillé seulement
     window_halts: bool = False          # campagne : OUTSIDE_TIME_WINDOW ⇒ Halt (pas un refus)
-    hourly: HourlyCap | None = None     # non-surveillé seulement (S4-2)
-    meter: TokenMeter | None = None     # non-surveillé seulement (S4-2)
+    hourly: HourlyCap | None = None     # non-surveillé seulement (S4-2 : champ AJOUTÉ en S4-2)
+    meter: TokenMeter | None = None     # non-surveillé seulement (S4-2 : champ AJOUTÉ en S4-2)
     def check(self) -> None: ...        # Halt(KILL_SWITCH) puis Halt(STOP_REQUESTED) ; rien d'autre
 ```
+*(v1.20.1)* Publics en plus (dérive acceptée, §S4.11.A) : `HALT_KINDS` (tuple des `HaltKind`),
+`KILL_FILE_ENV`/`RUNNER_DIRNAME`/`KILL_FILENAME`, `HALT_EXIT` en `MappingProxyType` (lecture
+seule).
 
 #### S4.4.3 Kill-switch — sémantique
-- **Où** : `<state_root>/.runner/KILL` (global ; `$BUGHUNTER_KILL_FILE` le remplace) et
-  `<state_root>/<t>/KILL` (cible). Présence (au sens `lstat`) = engagé ; contenu ignoré par le
-  contrôle (diagnostic seulement : `ts` + raison scrubbée ≤ 200 car. écrits par `runner kill`).
+- **Où** : `<state_root>/.runner/KILL` (global, TOUJOURS contrôlé) ; **en plus** (v1.20.1,
+  hyp. 138) `$BUGHUNTER_KILL_FILE` s'il est non vide — un chemin global SUPPLÉMENTAIRE, jamais un
+  remplaçant ; et `<state_root>/<t>/KILL` (cible). Globaux = `global_kill_paths(state_root)` (§S4.4.2).
+  Présence (au sens `lstat`) = engagé ; contenu ignoré par le
+  contrôle (diagnostic seulement : `ts` + raison scrubbée ≤ `KILL_REASON_MAX_CHARS` = 200 car.
+  écrits par `runner kill`).
 - **Engager** : `bughunter runner kill [--target <t>] [--reason "…"]` (création atomique,
-  idempotente) ou `touch` à la main — y compris pendant qu'un run tourne : effet au PROCHAIN acte
+  idempotente : un chemin déjà présent, de tout type, est laissé tel quel ; sans `--target` ⇒
+  chaque chemin de `global_kill_paths` : TOUJOURS `<state_root>/.runner/KILL`, plus celui de
+  `$BUGHUNTER_KILL_FILE` si la variable est posée) ou `touch` à la main. *(v1.20.1, hyp. 140)* `--target T` sans `state/<T>/scope.json` ⇒ avertissement sur
+  stderr (libellé indicatif : pas de `scope.json`, nom de cible à vérifier) mais le flag est POSÉ (exit 0) ; l'écriture =
+  `mkdir -p` du parent + tmp/`fsync`/`os.replace` puis `fsync_dir` : un échec AVANT le
+  remplacement ⇒ « cannot engage », exit 1 (rien de posé) ; un échec de `fsync_dir` APRÈS ⇒
+  « flag engaged, directory fsync failed » (libellé indicatif), exit 1 (le flag est effectif, sa durabilité après
+  coupure ne l'est pas). Engagement possible y compris pendant qu'un run tourne : effet au PROCHAIN acte
   sortant de chaque processus (latence ≤ une requête/un appel LLM/un outil recon en vol ; pour
   l'immédiat absolu : `systemctl kill -s SIGKILL`, sûr par E1).
 - **Ce qu'il bloque** (contrôle AVANT l'acte, tous processus construits par `build_guard`,
   attended compris) : (1) chaque requête cible (`check_url`/`check_redirect`, raison
   `KILL_SWITCH` en PREMIER, avant parse et rate-limit : rien n'est consommé) ⇒ `HttpClient` lève
-  `Halt` AVANT `sent_count += 1` ; (2) chaque appel `complete` du LLM (`llm/halting.py`) ; (3)
+  `Halt` AVANT `sent_count += 1` ; (2) chaque appel `complete` du LLM (`llm/halting.py`) — y
+  compris *(v1.20.1)* ceux de **`mcp serve`** : `cmd_mcp_serve` construit (via `cli._mcp_runtime`) `McpRuntime(…,
+  provider_factory=lambda card: HaltingProvider(OpenAICompatibleProvider(card), _halts_of(guard,
+  t), card=card))` (champ `provider_factory` EXISTANT ; `mcp/**` inchangé) ; (3)
   chaque lancement d'outil recon (`check_launch`) ; (4) chaque dispatch du moteur
   (`CampaignEnv.halt_check`) ; (5) le démarrage du runner et de chaque enfant non surveillé (exit
   14, RIEN écrit). **Ne bloque pas** : les commandes sans égression (`status`, `review`,
   `approve`, `reject`, `requeue`, `discard`, `report`), les appels tokenizer (`llm/budget.py`,
-  aucune génération), les **notifications** (canal humain, ids seulement).
+  aucune génération — `make_counter` reçoit l'enveloppe mais ne l'appelle pas), les
+  **notifications** (canal humain, ids seulement). *(v1.20.1, hors première tranche, §S4.11.B)*
+  Ignorent aussi le kill : `bench`/solver XBOW (`eval/xbow_solver.py`, guard propre), `burp
+  doctor` (lecture seule, S3), le tokenizer serveur — documenté dans le runbook S4-4, revu en
+  S4-8.
+- **Source des arrêts côté CLI** *(v1.20.1, hyp. 139)* : `cli._halts_of(guard, t)` rend
+  `guard.halts` ; si elle est `None` (coutures de test seulement), il RATTACHE d'abord
+  `config.default_halts(t)` au guard (`guard.halts = …`) puis rend cet objet — jamais une source
+  séparée non rattachée. UNE seule `HaltSource` par commande,
+  partagée par requêtes, appels modèle, recon et dispatch.
 - **Effet campagne** : `Halt` remonte jusqu'à `_Engine.run` ⇒ `finish(14, "paused")` ; l'item
   en cours garde statut, `attempts`, feedback (aucune transition) ; l'itération reste comptée
   (comme une erreur, §S1.9). Commandes non-campagne : `main()` attrape `Halt` ⇒ message
   « halted: kill-switch engaged (<chemin>) » + `HALT_EXIT[kind]`. MCP (`cmd_mcp_serve`) : le
-  serveur s'arrête (échec fermé, documenté ; `mcp/**` inchangé).
-- **Lever** : HUMAIN seulement — `bughunter runner unkill [--target <t>]` ou `rm`. Aucun autre
+  serveur s'arrête (échec fermé, documenté ; `mcp/**` inchangé) — *(v1.20.1)* `Halt` (requête,
+  appel modèle ou lancement recon d'un outil MCP) traverse le `except Exception` du serveur,
+  `with runtime` ferme les clients, `main()` sort en **14** ; la requête JSON-RPC en vol reste
+  sans réponse (le client voit la fin du flux).
+- **Lever** : HUMAIN seulement — `bughunter runner unkill [--target <t>]` ou `rm`. Sans
+  `--target`, `unkill` lève chaque chemin de `global_kill_paths` de SON environnement (v1.20.1,
+  hyp. 138) : un `unkill` lancé sans la variable laisse donc engagé le fichier d'un service qui
+  l'a (arrêt conservé — le runbook S4-4 le dit) ; un chemin impossible à lever ⇒ message « remove
+  it by hand », exit 1, les autres sont quand même traités. Aucun autre
   code ne supprime/renomme/tronque ces chemins (AST, I63). Le runner ne redémarre pas seul :
   exit 14 + `RestartPreventExitStatus=14` ⇒ `unkill` puis `systemctl start`.
 
@@ -6030,7 +6123,8 @@ class HaltSource:
 | `ScopeGuard.is_halt(d)` (NOUVEAU) | raison ∈ `HALT_REASONS` ou (`OUTSIDE_TIME_WINDOW` et `halts.window_halts`) | — | S4-1 |
 | `HttpClient.request` | `is_halt(decision)` ⇒ `raise Halt` (sinon `ScopeViolation` inchangée), AVANT le compteur | aucune requête, `sent_count` inchangé | S4-1 |
 | `llm/halting.py: HaltingProvider.complete` | `halts.check()` ; puis (S4-2) `meter.admit(card.kv_cache_budget_tokens + card.max_output_tokens)` sinon `Halt(TOKEN_BUDGET)` ; après l'appel `meter.record(...)` (usage absent de `raw` ⇒ réserve comptée, `estimated=True`) | aucun appel `inner.complete` | S4-1/S4-2 |
-| `run_recon_pipeline` | enveloppe UNIQUE `_GuardedRunner(runner, guard, rate)` à l'entrée : `check_launch("ACTIVE_SCANNING")` avant chaque `run` ; arrêt ⇒ `raise Halt` ; refus non-arrêt ⇒ `CommandResult(present=True, returncode=126, stderr="refused [<raison>]")` ; (S4-2) après l'outil, `hourly.charge(ceil(rate × durée))` | outil jamais lancé | S4-1/S4-2 |
+| `cmd_mcp_serve` *(v1.20.1)* | `McpRuntime.provider_factory` = `HaltingProvider` autour d'`OpenAICompatibleProvider` (source `_halts_of(guard, t)`) ; HTTP/recon MCP déjà couverts par le guard | aucun appel modèle ; serveur ⇒ exit 14 via `main()` | S4-1 |
+| `run_recon_pipeline` | enveloppe UNIQUE `_GuardedRunner(runner, guard, rate)` à l'entrée : `check_launch("ACTIVE_SCANNING")` avant chaque `run` (`available(tool)` = recherche `PATH`, NON contrôlée, v1.20.1) ; arrêt ⇒ `raise Halt` ; refus non-arrêt ⇒ `CommandResult(present=True, returncode=126, stderr="refused [<raison>]")` ; (S4-2) après l'outil, `hourly.charge(ceil(rate × durée))` | outil jamais lancé | S4-1/S4-2 |
 | Moteur `_Engine.loop` | `env.halt_check()` APRÈS le contrôle `max_iterations` et AVANT `iterations += 1` | aucune itération consommée | S4-1 |
 | Moteur `_Engine.run` | `except Halt as h: return self.finish(HALT_EXIT[h.kind], "paused")` | `paused`, `last_exit` ∈ {14,15,16,17,130} | S4-1 |
 | `main()` (CLI) | `except Halt` ⇒ message + `HALT_EXIT[kind]` | — | S4-1 |
@@ -6048,10 +6142,15 @@ class ScopeGuard:
     def is_halt(self, decision: Decision) -> bool: ...
     def within_window(self) -> bool: ...                               # public (était _within_time_window)
 # config.py
+def default_halts(target: str) -> HaltSource: ...   # (v1.20.1, public) NOUVELLE instance à
+    # chaque appel : HaltSource(kill=KillSwitch((*global_kill_paths(state_root()),
+    #                                            target_kill_path(target_dir(target)))))
+    # (kill seul, attended) ; aucun accès disque à la construction (I76)
 def build_guard(scope: Scope, target: str, *, halts: HaltSource | None = None) -> ScopeGuard: ...
-    # halts None ⇒ HaltSource(kill=KillSwitch((global_kill_path(state_root()),
-    #                                         target_kill_path(target_dir(target)))))
-    # (kill seul, attended) ; build_policy(scope) lit désormais scope.time_windows (S4-2)
+    # halts None ⇒ default_halts(target) ; build_policy(scope) lit désormais scope.time_windows (S4-2)
+# security/scope_guard.py (v1.20.1, publics en plus)
+#   ScopeGuard.halts: HaltSource | None   (attribut ; None ⇒ guard pré-S4, aucun contrôle d'arrêt)
+#   def halt_for(decision: Decision) -> Halt   # refus d'arrêt ⇒ Halt ; autre raison ⇒ ValueError
 # campaign/engine.py
 EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17
 @dataclass
@@ -6062,6 +6161,12 @@ class HaltingProvider:                             # implémente Provider ; clos
     def __init__(self, inner: Provider, halts: HaltSource, *, card: ModelCard) -> None: ...
 ```
 `campaign run|resume` (attended) : `window_halts=True` et `halt_check` = kill + fenêtre ;
+*(v1.20.1)* mécanisme : `cli._campaign_halt_check(guard, t)` pose `window_halts = True` sur la
+`HaltSource` du guard construit par `config.build_guard(scope, t)` (instance propre à la
+commande ; inerte tant que S4-2 ne charge pas de fenêtres) ; ordre FIGÉ du `halt_check` :
+`halts.check()` (kill puis stop) → fenêtre (`Halt(OUTSIDE_WINDOW)`) → drain
+(`Halt(STOP_REQUESTED)`) ; S4-2 insère marge horaire puis `meter.admit` ENTRE fenêtre et drain
+(§S4.4.6 étape 5).
 `cli._card_deps` enveloppe TOUJOURS le provider (requêtes transmises inchangées : goldens S1a/I29
 intacts). Commandes autonomes (`hunt`, `validate`…) : `OUTSIDE_TIME_WINDOW` reste une
 `ScopeViolation` (comportement actuel).
@@ -6372,11 +6477,23 @@ I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour
 - **I62 Kill bloque LLM, recon, dispatch** : `HaltingProvider` ⇒ zéro `inner.complete` ;
   `FakeRunner` recon ⇒ zéro invocation (`_GuardedRunner` installé par `run_recon_pipeline`
   lui-même : passer un runner brut ne le contourne pas) ; `halt_check` avant le dispatch ⇒
-  `meta.iterations` inchangé. (Contrôle après `iterations += 1` ⇒ rouge.)
+  `meta.iterations` inchangé. (Contrôle après `iterations += 1` ⇒ rouge.) *(v1.20.1)* **MCP** :
+  `cmd_mcp_serve` sous kill, outil LLM appelé ⇒ zéro `inner.complete` (fabrique espionne
+  remplaçant `cli.OpenAICompatibleProvider`), `main()` ⇒ 14 ; (`provider_factory` non câblée par
+  `cli` ⇒ rouge). **Chemins** : flag posé SEULEMENT au défaut `state/.runner/KILL` alors que
+  `$BUGHUNTER_KILL_FILE` pointe ailleurs ⇒ engagé (remplacement au lieu d'ajout ⇒ rouge) ; flag
+  posé seulement au chemin de la variable ⇒ engagé. **Source unique** : `_halts_of` sur un guard
+  sans `HaltSource` ⇒ `guard.halts is` l'objet rendu, et le flag posé arrête HTTP, l'appel modèle
+  et le dispatch (source rendue sans rattachement au guard ⇒ rouge).
 - **I63 Levée humaine seulement** : AST — aucun `unlink`/`remove`/`rename`/`replace`/`rmdir`/
   `truncate`/ouverture en écriture visant `global_kill_path`/`target_kill_path` hors de
   `cli.cmd_runner_unkill` (et création hors `cmd_runner_kill`) ; le runner démarré sous kill sort
   en 14 sans lancement ; enfant non surveillé sous kill ⇒ 14 et arborescence identique.
+  *(v1.20.1)* Les cibles AST incluent `env_kill_path`/`global_kill_paths` ; `runner kill`
+  global avec `$BUGHUNTER_KILL_FILE` posé ⇒ les DEUX flags présents, sans la variable ⇒ le défaut
+  seul ; `runner unkill` global lève ceux de son environnement, rien d'autre ; `runner kill
+  --target` sans `scope.json` ⇒ avertissement + flag posé ; `fsync_dir` simulé en échec ⇒ flag
+  présent, message « flag engaged, directory fsync failed », exit 1.
 - **I64 Arrêt gracieux** : gestionnaire SIGTERM appelé ⇒ `StopFlag.stop` vrai, aucune exception ;
   requête suivante ⇒ `Halt(STOP_REQUESTED)` ⇒ 130 `paused` ; drain ⇒ la sous-tâche EN COURS se
   termine (transition écrite), arrêt au dispatch suivant ; runner : SIGTERM transmis aux enfants,
@@ -6411,7 +6528,9 @@ I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour
   (`-9` simulé) ⇒ relance au tick suivant ; cible en attente humaine relancée SEULEMENT après
   changement d'empreinte (aucun append `CardUse` en boucle).
 - **I71 Notifications sûres** : clés ⊆ allowlist ; canaris (nom de cible, URL, hôte, titre de
-  finding, note, valeur de `*_env`) absents de TOUTES les charges utiles d'un e2e ; notificateur
+  finding, note, valeur de `*_env`, *(v1.20.1)* `Halt.detail` d'un kill de cible — chemin
+  contenant le nom de cible — et le chemin `$BUGHUNTER_KILL_FILE`) absents de TOUTES les charges
+  utiles d'un e2e ; notificateur
   qui lève ⇒ l'arrêt/la pause est quand même persisté AVANT, `notify_failed` journalisé, boucle
   vivante ; défaut = log seul (aucun client HTTP construit).
 - **I72 Journal** : chaque ligne valide au schéma ; rotation à `events_max_bytes` en gardant
@@ -6439,8 +6558,8 @@ I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour
 |---|---|---|
 | `tests/test_s4_golden.py` (+ `tests/golden/s4_state_files.json`) | S4-0 | comportement pré-S4 (codes, gates, pending sans écriture, 130, politique sans fenêtre, fichiers d'état) |
 | `tests/test_cli_nothing_written.py` | S4-0 | I73 |
-| `tests/test_halt_killswitch.py` | S4-1 | I59, I60, I63 (AST + CLI kill/unkill) |
-| `tests/test_halt_engine.py` | S4-1 | I61, I62, I64 (moteur, react, provider, recon) |
+| `tests/test_halt_killswitch.py` | S4-1 | I59, I60, I63 (AST + CLI kill/unkill ; v1.20.1 : chemin `$BUGHUNTER_KILL_FILE` ajouté et non remplaçant, `unkill` qui ne le touche pas, avertissement cible sans scope, échec `fsync_dir` ⇒ 1) |
+| `tests/test_halt_engine.py` | S4-1 | I61, I62, I64 (moteur, react, provider, recon ; v1.20.1 : `mcp serve` sous kill ⇒ zéro appel modèle et exit 14, `_halts_of` sans `HaltSource` ⇒ rattachée au guard, `guard.halts is` la source rendue) |
 | `tests/test_hourly_cap.py` | S4-2 | I65 |
 | `tests/test_token_meter.py` | S4-2 | I66 |
 | `tests/test_time_windows.py` | S4-2 | I67 |
@@ -6458,12 +6577,16 @@ de `deps.provider` ; les tests qui remplacent `cli.OpenAICompatibleProvider` res
 l'enveloppe entoure l'objet construit ; `CampaignEnv` gagne un champ final à défaut). Tout test
 existant rouge ⇒ le signaler au reviewer AVANT modification (décision architecte).
 
+*(v1.20.1)* Aucune exception nominative S4-1 : les coutures qui remplacent `config.build_guard` par
+un `ScopeGuard` nu restent INCHANGÉES — `_halts_of` rattache `config.default_halts(t)` à leur
+guard (hyp. 139).
+
 ### S4.8 Unités de commit (première tranche)
 | Unité | Commit | Fichiers `src/` | Agents | Revue |
 |---|---|---|---|---|
 | docs | `docs(plan): freeze S4 unattended runner (v1.20)` | — | architect | orchestrateur |
 | S4-0 | `test(campaign): pin pre-S4 engine behaviour and nothing-written matrix` | aucun | eval-engineer | reviewer (I73, vert sur main) |
-| S4-1 | `feat(security): kill-switch and stop flag halt every outbound action` | `security/{halt,scope_guard,__init__}.py`, `tools/http.py`, `orchestrator/recon_pipeline.py`, `llm/halting.py`, `campaign/engine.py`, `config.py`, `cli.py` (`main` + `runner kill` / `runner unkill`) | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I64, I76) |
+| S4-1 | `feat(security): kill-switch and stop flag halt every outbound action` | `security/{halt,scope_guard,__init__}.py`, `tools/http.py`, `orchestrator/recon_pipeline.py`, `llm/halting.py`, `campaign/engine.py`, `config.py`, `cli.py` (`main` + `runner kill` / `runner unkill` ; v1.20.1 : `provider_factory` de `cmd_mcp_serve`, `_halts_of` qui rattache la source par défaut) ; aucun test existant modifié | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I64, I76) |
 | S4-2 | `feat(campaign): unattended resume with hourly cap, token budget and time windows` | `security/{halt,policy,scope,scope_guard}.py`, `config.py`, `llm/halting.py`, `runner/{__init__,config}.py`, `cli.py` (`--unattended`, `--runner-config`), `configs/runner.example.yaml` | core-engineer, tooling-engineer, eval-engineer | reviewer (I65–I68 enfant, I76) |
 | S4-3 | `feat(runner): supervisor loop, async checkpoint queue, log notifier, event log` | `runner/{plan,supervisor,events,notify,state,views}.py`, `__main__.py`, `cli.py` (sous-commandes `runner` run / status / review / stop / release) | core-engineer, tooling-engineer, eval-engineer | reviewer (I68–I72, I75, I76) |
 | S4-4 | `docs(deploy): systemd unit and VPS runbook for the runner` | aucun (`packaging/systemd/*`, README, SHAKEDOWN) | tooling-engineer, eval-engineer | reviewer (I74) |
@@ -6475,8 +6598,10 @@ ne régénère un golden existant (I76).
 
 ### S4.9 Hors périmètre de la première tranche
 Webhook/e-mail (S4-5/S4-7), journal par requête (S4-6), durcissement réseau (S4-7), pending par
-gate (S4-8), prix/coût monétaire, MCP (`mcp/**` inchangé ; kill seulement via `build_guard`),
-`eval/xbow_solver.py`, approbation à distance, tout serveur/socket d'écoute/dashboard, création
+gate (S4-8), prix/coût monétaire, MCP (`mcp/**` inchangé ; kill via `build_guard` pour HTTP/recon
+et, v1.20.1, via la `provider_factory` `HaltingProvider` injectée par `cli` pour les appels
+modèle), `eval/xbow_solver.py`, `burp doctor`, tokenizer serveur (ignorent le kill : runbook S4-4,
+revus en S4-8), approbation à distance, tout serveur/socket d'écoute/dashboard, création
 de campagne par le runner, auto-soumission (**jamais**), S3-2..S3-4 (en pause).
 
 ### S4.10 Questions S4 — TRANCHÉES (v1.20, 2026-12-01)
@@ -6514,3 +6639,53 @@ de campagne par le runner, auto-soumission (**jamais**), S3-2..S3-4 (en pause).
     validé à la construction, repli de `_in_window` supprimé) *(décision utilisateur)*.
 12. **Défauts architecte confirmés** : hypothèses 114–137 (§13) sont des DÉCISIONS pour
     S4-0..S4-4.
+
+### S4.11 Amendement v1.20.1 — dérive S4-1 acceptée et suivis (2026-12-01)
+Vérifié contre l'arbre de travail S4-1 (base main `909baff`). Les décisions coordinateur 1–4
+(MCP, `$BUGHUNTER_KILL_FILE` additif, `_halts_of` qui rattache, `runner kill`) sont intégrées
+en §S4.4.2–§S4.4.4 et hyp. 138–140 ; à la date de l'amendement, l'arbre de travail a
+1 (`cli._mcp_runtime`), 2 (`global_kill_paths`) et 4 alignés ; 3 : `_halts_of` rend encore une
+`default_halts` NON rattachée au guard — à aligner (rattachement `guard.halts = …`) AVANT le PASS
+reviewer S4-1 ; aucun test existant modifié.
+
+**A. Dérive S4-1 acceptée comme contrat**
+1. **`window_halts` posé après `build_guard`** : `cli._campaign_halt_check` met
+   `guard.halts.window_halts = True` (`HaltSource` non gelé, instance propre à la commande via
+   `default_halts`, aucune fuite entre commandes ; inerte tant que S4-2 ne charge pas de fenêtres).
+   `build_guard` garde sa signature à deux arguments positionnels pour les coutures de test.
+2. **Publics ajoutés** (hors signatures figées, autorisés comme en §S1.4) : `config.default_halts`,
+   `security.halt_for` (réexporté par `security/__init__`, avec `HALT_REASONS`, `HALT_EXIT`,
+   `Halt`, `HaltKind`, `HaltSource`, `KillSwitch`, `StopFlag`, `global_kill_path`,
+   `target_kill_path` ; S4-1 y ajoute `env_kill_path`, `global_kill_paths`), `halt.HALT_KINDS`,
+   `halt.KILL_FILE_ENV`/`RUNNER_DIRNAME`/`KILL_FILENAME`, attribut `ScopeGuard.halts`,
+   `cli.KILL_REASON_MAX_CHARS` (= 200, §S4.4.3).
+3. **`HaltSource.hourly`/`meter`** : absents en S4-1, AJOUTÉS en S4-2 (champs finaux à défaut
+   `None`, §S4.4.2).
+4. **`campaign/__init__` ne réexporte pas 14–17** : `EXIT_KILLED`, `EXIT_RATE_CAP`,
+   `EXIT_BUDGET`, `EXIT_OUTSIDE_WINDOW` s'importent de `bughunter.campaign.engine` (où ils sont
+   dans `__all__`).
+5. **`_GuardedRunner.available()` non contrôlé** : recherche `PATH` locale, aucune égression ;
+   seul `run()` passe `check_launch`.
+6. **Ordre du `halt_check` de campagne** : `halts.check()` (kill → stop) → fenêtre → drain ;
+   S4-2 insère marge horaire puis `meter.admit` entre fenêtre et drain (§S4.4.4).
+7. **MCP sous kill** : le serveur sort en 14 via `main()` (échec fermé) ; aucune réponse
+   JSON-RPC à la requête en vol ; `mcp/**` inchangé.
+
+**B. Suivis (à solder dans l'unité indiquée ; non bloquants pour S4-1)**
+- **S4-2** : `cli._print_campaign_result` — lignes de remède pour 15 (`RATE_CAP` : reprise
+  automatique à la fenêtre glissante), 16 (`TOKEN_BUDGET` : `runner release --budget`), 17
+  (`OUTSIDE_WINDOW` : prochaine ouverture) et 130 (`STOP_REQUESTED`/interruption) ; `campaign
+  status` affiche le motif d'après `last_exit` (14–17, 130) (§S4.4.10). Dans
+  `tests/test_time_windows.py` : épingler `_GuardedRunner` hors fenêtre SANS `window_halts`
+  (commande autonome `recon`) ⇒ `CommandResult(returncode=126, stderr="refused
+  [OUTSIDE_TIME_WINDOW]")`, outil jamais lancé, aucune `Halt` ; avec `window_halts` ⇒
+  `Halt(OUTSIDE_WINDOW)`.
+- **S4-3** : `Halt.detail` (chemin de kill ⇒ nom de cible ; chemin `$BUGHUNTER_KILL_FILE`) ne
+  passe JAMAIS dans `notification_payload` (clés fixes déjà sans `detail`) ; canaris I71 étendus
+  (hyp. 141). Le runner calcule son kill global par `global_kill_paths(state_root)` (même source que les
+  enfants).
+- **S4-4** : le runbook (`packaging/systemd/README.md`, annexe SHAKEDOWN) documente ce que le
+  kill-switch n'arrête PAS : `bench`/solver XBOW (`eval/xbow_solver.py`, guard propre), `burp
+  doctor`, appels tokenizer serveur (`llm/budget.py`) ; et la sémantique additive de
+  `$BUGHUNTER_KILL_FILE` (`kill`/`unkill` n'agissent sur son chemin que si la variable est
+  posée dans LEUR environnement — mettre la même `EnvironmentFile` côté opérateur). **S4-8** : réévaluer ces trois exclusions.
