@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -1266,15 +1267,47 @@ def _campaign_store(target: str) -> CampaignStore | None:
     return CampaignStore(config.target_dir(target))
 
 
+_BACKUP_CANDIDATES = 100  # `.bak`, `.bak.1` … `.bak.99` (S2.5-3, §H.3, hyp. 110)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _free_backup_suffix(meta_path: Path, *, now: Callable[[], datetime]) -> str | None:
+    """First suffix ``s`` such that NOTHING exists at ``<meta_path>s`` (S2.5-3, §H.3).
+
+    Candidates in order: ``.bak``, ``.bak.1`` … ``.bak.99``, then ``.bak.<UTC
+    %Y%m%dT%H%M%SZ>`` (``now`` is read only then); ``None`` when that one exists too.
+    ``os.path.lexists``: a dangling symlink counts as existing (``mv`` would replace it).
+    Pure query — nothing is ever written, created or renamed. Every suffix is made of
+    shell-safe characters only, so it can be appended to an already-quoted path."""
+    base = str(meta_path)
+    for i in range(_BACKUP_CANDIDATES):
+        suffix = ".bak" if i == 0 else f".bak.{i}"
+        if not os.path.lexists(base + suffix):
+            return suffix
+    suffix = ".bak." + now().astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    return None if os.path.lexists(base + suffix) else suffix
+
+
 def _load_campaign(store: CampaignStore, *, writable: bool = False) -> CampaignMeta | None:
     try:
         meta = store.load_meta()
     except (ValueError, TypeError, KeyError) as exc:
         print(f"error: unreadable {store.meta_path}: {exc}", file=sys.stderr)
         # One-line remedy (S2-5): nothing ever overwrites or abandons an unreadable meta.
+        # S2.5-3 (§H.3): the suggested target is the first FREE backup name, never an
+        # existing one; the suffix is appended to the quoted path (plain `.bak` case is
+        # byte-identical to S2-5).
         path = shlex.quote(str(store.meta_path))
-        print(f"       remedy: move it aside, e.g. `mv {path} {path}.bak`, then `campaign run`",
-              file=sys.stderr)
+        suffix = _free_backup_suffix(store.meta_path, now=_utc_now)
+        if suffix is None:
+            print("       remedy: move it aside to an unused name, then `campaign run`",
+                  file=sys.stderr)
+        else:
+            print(f"       remedy: move it aside, e.g. `mv {path} {path}{suffix}`, then "
+                  "`campaign run`", file=sys.stderr)
         return None
     if meta is None:
         print(f"error: no campaign in {store.meta_path.parent}", file=sys.stderr)
