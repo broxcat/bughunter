@@ -1,5 +1,22 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Addendum v1.22.4 (2026-12-01)** : 3e revue S4-6 BLOCK B2/B3 — mots de capacité accolés
+> (sous-chaîne ≥ 5 car.), masquage en chaîne après position de capacité, mots ajoutés ; **règle
+> d'arrêt** des heuristiques (§S4.16.13.E, §S4.15.D.9, hyp. 222–225).
+>
+> **Addendum v1.22.3 (2026-12-01)** : re-revue S4-6 BLOCK B1 — jetons de capacité masqués par
+> position (après un mot de capacité), valeurs `nom=` des segments masquées, jetons à casse mixte
+> ≥ 16 masqués ; résiduels N1/N3 acceptés (§S4.16.13.D, §S4.15.D.7–8, hyp. 218–221).
+>
+> **Amendement v1.22.2 (2026-12-01)** : revue S4-6 PASS ; F1 (secrets dans les URL journalisées :
+> paramètres de chemin, jeton en clé de query, segment hex) corrigé au contrat par un scrubbing
+> propre au journal (§S4.16.13, hyp. 214–217) ; lacunes de test F2/F3 enregistrées.
+>
+> **Amendement v1.22.1 (2026-12-01)** : S4-6 implémenté dans l'arbre de travail (non commité) ;
+> dérive acceptée et correction « valeurs contrôlées par la cible » (le journal normalise code
+> HTTP, nom d'exception et URL ASCII ; la cible ne peut plus provoquer un 18) : §S4.16.12,
+> hyp. 209–213.
+>
 > **Statut : v1.22 — tranche 2 S4 (S4-5..S4-8) FIGÉE (2026-12-01)** sur décisions utilisateur
 > (ordre S4-6 → S4-5 → S4-7a → S4-7b → S4-8 ; webhook ET e-mail opt-in, `log` toujours présent,
 > `https` sauf IP littérale bouclage/Tailscale ; drop-in « deny-internal » activé — rendu par
@@ -101,6 +118,55 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.4 (2026-12-01, 3e revue S4-6 BLOCK B2/B3 — addendum §S4.16.13.E, règle d'arrêt)** —
+  PLAN seul ; aucun code, aucun commit. **B2** : un mot de capacité de ≥ 5 car. en SOUS-CHAÎNE de
+  la tête compactée (décodée, minuscules, non-alphanumériques retirés) rend le segment porteur
+  (`/Account/ResetPassword/U`, `/reset%2Fpassword/U`…) ; mots courts en morceau exact seulement.
+  **B3** : un segment masqué par position chaîne le masquage au suivant
+  (`/reset-password/42/U` ⇒ `/reset-password/[REDACTED]/[REDACTED]`). Tête `nom=` jamais
+  porteuse. **N6** : `share`, `shared`, `join`, `forgot` + `pw`, `oauth`, `sso`. **T1** : ligne
+  `/a/<HEX32>=1/b`. Code complet (remplace §S4.16.13.D), table COMPLÈTE de 70 canaris (D + EDGE
+  de l'ingénieur + nouvelles) vérifiée en exécutant la règle contre `safe_observation_url` du
+  dépôt, notes de mutation vérifiées. **Règle d'arrêt** : toute forme future est un résiduel
+  accepté (§S4.15.D.9) sauf route de framework courante à jeton. Hyp. 222–225.
+- **v1.22.3 (2026-12-01, re-revue S4-6 BLOCK B1 — addendum §S4.16.13.D)** — PLAN seul ; aucun
+  code, aucun commit. **B1** : jeton de capacité (UUID, < 24 car., numérique) juste après un
+  segment porteur d'un mot de capacité (liste FERMÉE `CAPABILITY_WORDS`, morceaux découpés sur
+  `-_.`) ⇒ masqué quelle que soit sa forme ; un segment composé uniquement de mots de capacité
+  reste visible ; un précédent déjà `[REDACTED]` compte comme porteur (`/password/reset/<uuid>`
+  ⇒ `/password/[REDACTED]/[REDACTED]`). **N2** : `nom=valeur` dans un segment ⇒ valeur masquée
+  (`_key`). **N4** : suite alphanumérique ≥ 16 à majuscule + minuscule + chiffre ⇒ secret. Code
+  complet de la règle (remplace §S4.16.13.A), table de 31 canaris aux sorties exactes vérifiée en
+  exécutant la règle contre `safe_observation_url` du dépôt, notes de mutation vérifiées.
+  Résiduels ACCEPTÉS N1 (morceaux < 24 hors mot-clé) et N3 (double encodage) en §S4.15.D.7–8
+  (pointeur §S1.15). Hyp. 218–221.
+- **v1.22.2 (2026-12-01, revue S4-6 PASS — F1 corrigé au contrat, F2/F3)** — PLAN seul ; aucun
+  code, aucun commit. Nouveau §S4.16.13 ; `scrub_request_url` (§S4.16.2) et I78 amendés ; hyp.
+  214–217. **F1** (non-négociable « aucun secret dans un journal ») : vérifié que
+  `safe_observation_url` garde les paramètres de chemin `;jsessionid=…`, accepte un JWT ≤ 64 car.
+  comme nom de clé de query, et ne masque pas `/reset/<32 hex>` (règle de segment manquante ; les
+  lignes `refused` ne la contournent pas). Correction PROPRE au journal (`safe_observation_url`
+  inchangée) : après la conversion ASCII et avant la borne 512, tout ce qui suit `;`/`%3B` dans un
+  segment ⇒ `;[REDACTED]`, segments/étiquettes d'hôte/clés `looks_secret` (JWT, hex ≥ 24, base64
+  ≥ 24 lettres+chiffres, `%XX` compté) ⇒ `[REDACTED]`, clé de query hors
+  `[A-Za-z][A-Za-z0-9_.-]{0,31}` ⇒ `redacted_key` ; table de canaris I78 aux sorties EXACTES.
+  **F2/F3** : lacunes de test enregistrées (espion `_close_runtime` sur échec d'`open` ;
+  `elapsed_ms` hors `before_send` ; `run_id` non chaîne ⇒ `Halt` par la branche `ValueError`).
+- **v1.22.1 (2026-12-01, amendement S4-6 — dérive acceptée + correction)** — PLAN seul ; aucun
+  code, aucun commit. Vérifié contre l'arbre de travail S4-6 non commité (`tools/requestlog.py`,
+  `security/audit.py`, `tools/http.py`, `orchestrator/recon_pipeline.py`, `cli.py`). Nouveau
+  §S4.16.12 ; §S4.16.2, I77, I78 amendés *(v1.22.1)* ; hyp. 209–213. (A) Paramètre `tool` de
+  `RequestAudit` = `argv[0]` BRUT, `safe_tool` appliqué par le journal (conflit avec I78 résolu).
+  (B) `HttpClient.request` : transport en ligne dans `try … except BaseException` (même exception
+  relevée), chronomètre après `before_send`. (C) **Correction** : la cible ne peut plus provoquer
+  un 18 / une suspension `journal` — `safe_status` (hors 100..599 ⇒ `null`), `safe_error`
+  (non conforme ⇒ `"Exception"`), `scrub_request_url` rendue ASCII (`backslashreplace` ; un
+  surrogate isolé dans une URL faisait échouer l'encodage de la ligne write-ahead, vérifié),
+  `TRUNCATED_SUFFIX = "...[TRUNCATED]"` ; validation inchangée et stricte (+ `url` ASCII) ; clause
+  I77 « valeurs cibles non bloquantes ». (D) Choix d'implémentation acceptés : exceptions
+  attrapées, message stderr d'échec d'`open`, sortie de `runner requests` (1 sur fichier
+  corrompu, `-`, total incluant les invalides, indentation), noms privés, `rotated(i)` public,
+  `runner/state.py` et `except Halt` du moteur inchangés. Aucune exception nominative nouvelle.
 - **v1.22 (2026-12-01, tranche 2 S4 FIGÉE — décisions utilisateur + défauts orchestrateur)** —
   PLAN seul ; aucun code, aucun commit. Re-vérifié contre main `d23b13f` (tests épinglant
   `HALT_EXIT`, le parseur `runner`, le contenu de `state/.runner/`, le nombre de modules
@@ -2216,6 +2282,58 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      par défaut (octets inchangés) ; `_config_drift` et `from_record` ont besoin de la clé.
 208. **Un compteur `seq` par session** *(v1.22)* — requêtes et lancements partagent l'ordre total
      de la session ; `done` reprend le `seq` de son ouverture.
+209. **`tool` brut côté appelant, `safe_tool` côté journal** *(v1.22.1, dérive acceptée)* — résout
+     le conflit avec I78 (aucun import de `tools.requestlog` dans `orchestrator/`) ; l'appelant ne
+     passe que `argv[0]`, jamais un argument ni le stdin.
+210. **Transport en ligne dans un `try … except BaseException`** *(v1.22.1, dérive acceptée)* —
+     imposé par le test d'unicité de l'appel transport (S2.5) ; la même exception est relevée ;
+     le fsync est exclu de `elapsed_ms`.
+211. **Le journal normalise ce que la cible contrôle** *(v1.22.1, correction)* — un arrêt fermé
+     doit signaler une défaillance de NOTRE écriture, pas une valeur adverse : code hors
+     100..599 ⇒ `null`, nom de type non conforme ⇒ `"Exception"`, URL rendue ASCII
+     (`backslashreplace`) ; la validation reste stricte (aucun assouplissement).
+212. **`open` n'attrape que `OSError`/`ValueError`** *(v1.22.1, dérive acceptée)* — ce sont les
+     échecs d'écriture/validation attendus ; toute autre exception est un bogue, rendu visible
+     (sortie 1, rien envoyé, aucune `CardUse`).
+213. **`runner requests` en sortie 1 sur fichier corrompu** *(v1.22.1, dérive acceptée)* — une
+     ligne non finale illisible n'est pas une queue déchirée : l'opérateur doit le voir (nom de
+     type seulement, jamais le contenu).
+214. **Scrubbing supplémentaire PROPRE au journal** *(v1.22.2, F1)* — le journal est un fichier
+     durable sur disque, plus exposé qu'une observation transitoire ; modifier
+     `safe_observation_url` changerait le contexte LLM et des goldens hors périmètre S4-6.
+215. **Paramètres de chemin entièrement masqués** *(v1.22.2)* — `;jsessionid=` et les paramètres
+     matriciels portent des sessions ; la tête du segment suffit à l'audit ; `%3B` traité comme
+     `;` (un serveur peut le décoder).
+216. **Clés de query à motif court strict** *(v1.22.2)* — `[A-Za-z][A-Za-z0-9_.-]{0,31}` hors
+     `looks_secret` : couvre les noms de paramètres réels, refuse les jetons employés comme clés ;
+     `items[]` est masqué (perte d'audit acceptée, conservateur).
+217. **`looks_secret` = JWT, hex ≥ 24, base64 ≥ 24 mixte lettres+chiffres** *(v1.22.2)* — règle
+     simple, linéaire et déterministe ; garde UUID et identifiants courts (audit IDOR), masque
+     aussi les étiquettes d'hôte de cette forme.
+218. **Masquage par POSITION après un mot de capacité** *(v1.22.3, B1)* — la forme d'un jeton de
+     capacité (UUID, 6 chiffres, nanoid) est indiscernable d'un identifiant ; seule la route le
+     trahit. Liste FERMÉE et conservatrice (`auth`, `key`, `login`, `code`, `callback` inclus) ;
+     un segment fait uniquement de mots de capacité reste visible (la route sert l'audit).
+219. **Un segment déjà `[REDACTED]` est porteur de capacité** *(v1.22.3)* — `safe_observation_url`
+     masque le segment qui suit `password|token|…` ; sans cette règle le jeton suivant restait
+     clair (`/password/reset/<uuid>`).
+220. **Toute valeur `nom=valeur` d'un segment de chemin est masquée** *(v1.22.3, N2)* — même
+     politique que la query (valeurs toujours masquées) : plus simple et plus strict qu'une liste
+     de noms de session.
+221. **Casse mixte ≥ 16 = secret** *(v1.22.3, N4)* — majuscule + minuscule + chiffre sur 16
+     alphanumériques consécutifs : forme des jetons générés, rare dans les routes ; résiduels N1/N3
+     acceptés (journal local, jamais notifié ni relu par un LLM).
+222. **Sous-chaîne pour les mots de capacité ≥ 5 car.** *(v1.22.4, B2)* — les frameworks accolent
+     les mots (`ResetPassword`, `resetpassword`) ; au-dessous de 5 car. une sous-chaîne
+     produirait trop de faux positifs (`monkey`, `barcode`, `authors`), d'où morceau exact.
+223. **Un segment `nom=valeur` n'est jamais porteur** *(v1.22.4)* — sa valeur est déjà masquée par
+     `_key` ; le compter porteur masquerait à tort le segment suivant (`/a/token=…/b`).
+224. **Masquage en chaîne après un segment masqué par position** *(v1.22.4, B3)* — les routes à
+     plusieurs paramètres (`/:id/:token`) placent le jeton deux segments plus loin ; la chaîne
+     s'arrête sur un segment de route fait de mots de capacité ; perte d'audit acceptée.
+225. **Règle d'arrêt des heuristiques** *(v1.22.4)* — le journal est local et hors de tout
+     canal sortant ou contexte LLM : au-delà des routes de framework courantes, une nouvelle forme
+     est un résiduel accepté plutôt qu'un tour de plus.
 
 ---
 
@@ -3688,6 +3806,9 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 > **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
 > S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
+> **v1.22.3** : deux résiduels ACCEPTÉS du journal par requête S4-6 (N1 sous-délimiteurs, N3
+> double encodage) sont suivis en §S4.15.D.7–8 (journal local 0700, jamais notifié ni relu par
+> un LLM).
 > **v1.20.5** : ce suivi est **SOLDÉ** par S4-0 `909baff` (`tests/test_cli_nothing_written.py` :
 > `approve`, `reject`, `requeue`, `discard`, `campaign report` sur `campaign.json` illisible ⇒
 > exit 2, arborescence identique hors octets de `.campaign.lock`, zéro socket, rien hors
@@ -6197,6 +6318,9 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
 > D1–D4, décisions par défaut de l'orchestrateur D5–D6, §S4.16.11) ; exceptions nominatives
 > FERMÉES §S4.16.8 ; ordre FIGÉ docs → S4-6 → S4-5 → S4-7a → S4-7b → S4-8 ; hyp. 183–208. Aucun
 > code ; non commencé.
+>
+> **Amendement v1.22.1 (2026-12-01)** — revue S4-6 : dérive acceptée et correction des valeurs
+> contrôlées par la cible (§S4.16.12, hyp. 209–213).
 
 ### S4.0 Faits vérifiés sur le code (main `2e450ed`)
 
@@ -7774,6 +7898,17 @@ version du PLAN)**
 6. **Dossier parasite** — `/home/bughunter/scratchpad/` (non suivi, hors dépôt) a été laissé par
    un passage de relecteur : ni contrat ni livrable ; à supprimer par l'utilisateur (ne jamais
    le commiter).
+7. *(v1.22.3, résiduel ACCEPTÉ, S4-6)* **N1 — jetons découpés par sous-délimiteurs** : hors
+   position de mot de capacité, un jeton dont chaque morceau fait < 24 car. (base64) et < 16 car.
+   (casse mixte) reste clair dans `requests/*`. Raison du relecteur : journal LOCAL (0700, umask
+   0077), jamais notifié, jamais relu vers un LLM ; une règle d'entropie globale masquerait des
+   slugs/identifiants légitimes. À réévaluer si le journal devait un jour être exporté.
+8. *(v1.22.3, résiduel ACCEPTÉ, S4-6)* **N3 — paramètres de chemin doublement encodés**
+   (`%253B`) : non coupés (seuls `;`/`%3B`). Même raison ; double décodage serveur rare.
+9. *(v1.22.4, RÈGLE D'ARRÊT, S4-6)* **Formes d'URL futures** : toute forme non captée par la
+   règle §S4.16.13.E est un résiduel ACCEPTÉ ajouté ici (journal local 0700, jamais notifié ni
+   relu par un LLM), sauf route de framework courante portant un jeton d'identification ou de
+   capacité (nouvelle version de la règle, canari + mutant).
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -7928,6 +8063,9 @@ class RequestAudit(Protocol):
         # (un refus/arrêt n'est ni bloqué ni transformé) ; échec ⇒ « cassé » ; reason =
         # Decision.reason (typé str : audit.py n'importe pas scope_guard — aucun cycle)
     def before_launch(self, *, tool: str) -> int: ...          # `launch/start`, comme before_send
+        # (v1.22.1) `tool` = argv[0] BRUT (jamais un argument ni le stdin ; "" si argv vide) :
+        # l'appelant (orchestrator/) n'importe pas tools.requestlog (I78) — le JOURNAL applique
+        # safe_tool ; même sémantique pour launch_refused
     def after_launch(self, seq: int, *, returncode: int | None, error: str | None,
                      elapsed_ms: int, charged: int) -> None: ...   # `launch/done`, comme after_send
     def launch_refused(self, *, tool: str, reason: str, halt: bool) -> None: ...
@@ -7951,13 +8089,21 @@ HALT_EXIT["JOURNAL_UNAVAILABLE"] == 18
 
 # tools/requestlog.py — NOUVEAU ; SEUL écrivain de <state_root>/.runner/requests/
 REQUESTS_DIRNAME = "requests"; REQUEST_LOG_VERSION = 1; REQUEST_URL_MAX_CHARS = 512
-TRUNCATED_SUFFIX = "…[TRUNCATED]"; REQUEST_LAST_MAX = 1000
+TRUNCATED_SUFFIX = "...[TRUNCATED]"; REQUEST_LAST_MAX = 1000   # (v1.22.1) suffixe ASCII
 def request_log_path(state_root: Path, safe_target: str) -> Path: ...
     # PUR : state_root / RUNNER_DIRNAME / REQUESTS_DIRNAME / f"{safe_target}.jsonl" ; SEULE
     # fonction de requestlog qui nomme RUNNER_DIRNAME (elle n'écrit rien : règle AST I63 intacte)
 def scrub_request_url(url: str) -> str: ...
-    # s = tools.safety.safe_observation_url(url) ; len(s) ≤ 512 ⇒ s ; sinon
-    # s[:512 - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX (longueur EXACTE 512)
+    # (v1.22.1) s = tools.safety.safe_observation_url(url).encode("ascii", "backslashreplace")
+    # .decode("ascii") (TOUJOURS ASCII : surrogate isolé, C1, IDN ⇒ échappements \xNN/\uNNNN) ;
+    # (v1.22.2, remplacé v1.22.3 puis v1.22.4) PUIS le scrubbing SUPPLÉMENTAIRE propre au
+    # journal (règle EXACTE §S4.16.13.E : paramètres de chemin `;…`, jetons après un mot de
+    # capacité — accolé ou non — en chaîne, `nom=` de chemin, segments/étiquettes/clés
+    # « secrets », clés de query hors motif court) ;
+    # len(s) ≤ 512 ⇒ s ; sinon s[:512 - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX (EXACTEMENT 512)
+def safe_status(status: int) -> int | None: ...     # (v1.22.1) int non bool 100..599 ⇒ lui-même, sinon None
+def safe_error(name: str) -> str: ...               # (v1.22.1) fullmatch `[A-Za-z_][A-Za-z0-9_]{0,63}`
+                                                    # (ASCII) ⇒ lui-même, sinon "Exception"
 def safe_method(method: str) -> str: ...      # `[A-Z]{1,16}` (après upper()) sinon "OTHER"
 def safe_tool(argv0: str) -> str: ...         # basename si `[A-Za-z0-9._-]{1,32}` sinon "other"
 def validate_request_record(record: Mapping[str, Any]) -> None: ...   # ValueError (schéma EXACT)
@@ -7988,9 +8134,18 @@ audit.before_send(…)` (`Halt` possible : rien envoyé, `sent_count` inchangé)
 status=resp.status_code, error=None, elapsed_ms=…)` ; si (6) lève une `BaseException` :
 `after_send(seq, status=None, error=type(exc).__name__, elapsed_ms=…)` puis l'exception d'ORIGINE
 relevée. `audit is None` ⇒ le code exécuté est celui d'aujourd'hui. Le compteur horaire consommé
-en (1) n'est pas rendu si (4) arrête (conservateur).
+en (1) n'est pas rendu si (4) arrête (conservateur). *(v1.22.1, tel qu'implémenté)* L'appel
+transport reste EN LIGNE dans `HttpClient.request` (`tests/test_http_sent_count.py::
+test_only_http_client_request_calls_the_transport` interdit une aide) : (6) = un bloc `try`
+couvrant transport ET construction de `HttpResponse`, `except BaseException` ⇒ `after_send(seq,
+status=None, error=type(exc).__name__, …)` puis `raise` (MÊME exception) ; (7) sur le chemin
+nominal, APRÈS le bloc ; `started = time.monotonic()` est pris APRÈS le retour de `before_send`
+(le fsync n'entre ni dans `elapsed_ms` du journal ni dans `HttpResponse.elapsed_ms`) ;
+`elapsed_ms` borné ≥ 0. `HttpClient` passe le code et le nom de type BRUTS : la normalisation
+est celle du journal (ci-dessous).
 **Ordre FIGÉ dans `_GuardedRunner.run`** : `check_launch` ; refus ⇒ `audit.launch_refused(tool=
-safe_tool(argv[0]), reason=…, halt=…)` puis `Halt`/126 comme aujourd'hui ; `seq =
+argv[0], reason=…, halt=…)` *(v1.22.1 : argv[0] BRUT via `recon_pipeline._tool_name` — `""` si
+argv vide —, `safe_tool` appliqué par le journal)* puis `Halt`/126 comme aujourd'hui ; `seq =
 audit.before_launch(tool=…)` ; outil ; imputation horaire ; `after_launch(seq, returncode=…|
 None, error=…|None, elapsed_ms=…, charged=…)` appelé dans TOUS les cas (bloc `finally`), APRÈS la
 tentative d'imputation : `charged` = la valeur passée à `hourly.charge` (0 si l'imputation a
@@ -8015,11 +8170,23 @@ UN compteur par session (requêtes et lancements confondus), +1 à chaque `send`
 `halted` ; `done` reprend le `seq` de son `send`/`start` ; `method` = `safe_method` ; `url` =
 `scrub_request_url` (schéma, hôte, port, chemin scrubbé, CLÉS de query à valeurs `[REDACTED]`,
 D6) ; `category` ∈ `TestCategory` ; `mutating` bool ; `reason` ∈ `DecisionReason` (`"ALLOW"`
-pour `send`/`start`) ; `status` int 100..599 ; `error` = `type(exc).__name__` (≤ 64 car.,
-`[A-Za-z_][A-Za-z0-9_]*`) ; `elapsed_ms` int ≥ 0 (horloge monotone) ; `tool` = `safe_tool` ;
+pour `send`/`start`) ; `status` = `safe_status(code)` : int 100..599 ou `null` *(v1.22.1 :
+réponse reçue à code hors 100..599, valeur non journalisée)* ; `error` = `safe_error(type(exc).
+__name__)` (`[A-Za-z_][A-Za-z0-9_]{0,63}` ASCII, sinon `"Exception"`) ; `url` ASCII ≤ 512
+*(v1.22.1)* ; `elapsed_ms` int ≥ 0 (horloge monotone) ; `tool` = `safe_tool` ;
 `returncode` int ; `charged` int ≥ 0 ; `category` d'un lancement = `"ACTIVE_SCANNING"`.
 **Jamais** : en-tête (requête ou réponse, `identify` compris), corps, cookie, `Location`,
 `Decision.detail`, `Halt.detail`, message d'exception, argument ou stdin d'outil.
+**Normalisation des valeurs contrôlées par la cible** *(v1.22.1, §S4.16.12.C)* : une valeur que
+la cible (ou un modèle qu'elle influence) contrôle ne peut JAMAIS faire échouer l'écriture d'une
+ligne, donc jamais provoquer un 18 ni une suspension `journal`. `RequestJournal` normalise AVANT
+`validate_request_record` : `url` ⇒ `scrub_request_url` (ASCII, ≤ 512) dans `before_send` et
+`refused` ; `status` ⇒ `safe_status` dans `after_send` ; `error` ⇒ `safe_error` dans
+`after_send` et `after_launch` ; `method` ⇒ `safe_method` ; `tool` ⇒ `safe_tool`. La validation
+reste STRICTE et rejette toute autre valeur (`status` 600, `True`, `"200"` ; `error` non
+conforme ; `url` non ASCII ou > 512) : l'échec fermé (18) ne couvre plus que les vraies
+défaillances d'écriture (disque, permissions, rotation) et un enregistrement mal construit par
+NOTRE code.
 
 **Durabilité, rotation, bornes** : écrivain UNIQUE par fichier = l'enfant de la cible (verrou de
 campagne, A7 ; aucun fichier de verrou supplémentaire) ; chaque ligne = `durable.append_jsonl(…,
@@ -8392,11 +8559,23 @@ Rattachement : I77–I79, I85 → S4-6 ; I80, I81 → S4-5 (I81 rejoué en S4-7a
   (`ScopeViolation`/`Halt` d'origine) ; recon : ligne `start` avant `run`, refus ⇒ 126 + ligne
   `refused`, outil qui lève ⇒ `done` à `error` puis exception d'origine. (Écriture après le
   transport ⇒ rouge ; échec avalé ⇒ rouge ; exception de refus remplacée ⇒ rouge.)
+  *(v1.22.1)* **Valeurs cibles non bloquantes** : réponse `MockTransport` au code 0, 99, 600 ou
+  999 ⇒ ligne `done` à `"status": null`, journal NON cassé, requête SUIVANTE émise (aucun 18,
+  aucune suspension) ; transport qui lève une exception de classe à nom non ASCII
+  (`type("Érreur", (httpx.TransportError,), {})`) ou de nom > 64 car. ⇒ `"error": "Exception"`,
+  MÊME exception relevée, requête suivante émise ; URL contenant `\udcff`, `\u009b` ou un IDN ⇒
+  ligne `send` écrite (url ASCII : le caractère U+DCFF devient les six caractères ASCII `\udcff`),
+  requête présentée au transport ;
+  outil recon à `argv[0]` non conforme ⇒ `tool: "other"` ; `validate_request_record` rejette
+  toujours, sur des enregistrements construits à la main, `status` 600/`True`/`"200"`, une
+  `error` non conforme et une `url` non ASCII. (Normalisation retirée ⇒ 18 ⇒ rouge ; validation
+  assouplie ⇒ rouge.)
 - **I78 Journal sans fuite** : e2e non surveillé avec canaris (valeur d'`Authorization`, cookie,
   valeur de query, corps, chaîne n'existant que dans `Decision.detail`, `Halt.detail`, userinfo,
-  fragment, argument et stdin d'outil recon) ⇒ AUCUN octet canari dans `requests/*` ; chaque ligne
-  valide au schéma EXACT ; `url == scrub_request_url(url)` et `len ≤ 512` (URL de 2000 car. ⇒
-  exactement 512, suffixe compris) ; `error` = nom de type. AST : aucun module de `orchestrator/`,
+  fragment, argument et stdin d'outil recon ; *(v1.22.2)* les canaris de §S4.16.13.B dans des
+  lignes `send` ET `refused`/`halted`) ⇒ AUCUN octet canari dans `requests/*` ; chaque ligne
+  valide au schéma EXACT ; `url == scrub_request_url(url)`, ASCII et `len ≤ 512` (URL de 2000
+  car. ⇒ exactement 512, suffixe ASCII `...[TRUNCATED]` compris, v1.22.1) ; `error` = nom de type. AST : aucun module de `orchestrator/`,
   `llm/`, `agents/`, `memory/`, `mcp/`, `campaign/` n'importe `tools.requestlog` (jamais relu
   vers un LLM). (URL brute ⇒ rouge ; `detail` journalisé ⇒ rouge.)
 - **I79 Journal : empreinte, écrivains, rotation** : commandes attended (liste I76 (b)) ⇒ aucun
@@ -8545,3 +8724,602 @@ installation automatique du drop-in ; S3-2..S3-4 (EN PAUSE).
   (`safe_observation_url` bornée à 512) ; **échec fermé** sur écriture impossible
   (`Halt(JOURNAL_UNAVAILABLE)`, exit 18, `suspended="journal"`).
 Une révision de D5/D6 passe par une nouvelle version du PLAN AVANT l'unité concernée.
+
+#### S4.16.12 Amendement v1.22.1 — dérive S4-6 acceptée et correction (2026-12-01)
+Vérifié contre l'arbre de travail S4-6 NON commité (base main `d23b13f` + docs v1.22) :
+`tools/requestlog.py`, `security/audit.py`, `tools/http.py`, `orchestrator/recon_pipeline.py`,
+`cli.py`, `runner/{plan,config}.py`, `campaign/engine.py`. PLAN seul ; le contrat v1.22 reste
+inchangé hors des points marqués *(v1.22.1)*.
+
+**A. Conflit de contrat résolu — nom d'outil** (§S4.16.2, hyp. 209) : v1.22 demandait
+`launch_refused(tool=safe_tool(argv[0]), …)` dans `_GuardedRunner.run` alors que I78 interdit à
+`orchestrator/` d'importer `tools.requestlog`. Résolution (= implémentation) : le paramètre `tool`
+de `RequestAudit.before_launch`/`launch_refused` est `argv[0]` BRUT (`recon_pipeline._tool_name` :
+`argv[0]`, `""` si argv vide ; JAMAIS un argument ni le stdin) ; `RequestJournal` applique
+`safe_tool` lui-même. La garantie « seul le nom de l'outil » reste portée par le journal (I78).
+
+**B. `HttpClient.request` tel qu'implémenté** (§S4.16.2, hyp. 210) : appel transport EN LIGNE
+(`tests/test_http_sent_count.py::test_only_http_client_request_calls_the_transport` interdit une
+aide) ; un `try` couvre transport + construction de `HttpResponse`, `except BaseException` ⇒
+`after_send(…, error=<nom de type>)` puis `raise` de la MÊME exception ; `after_send` nominal
+après le bloc ; `started` pris APRÈS `before_send` (fsync exclu de `elapsed_ms`, journal comme
+`HttpResponse`). Accepté : sûr (aucune exception remplacée ; `after_send` ne lève jamais).
+
+**C. Correction — valeurs contrôlées par la cible** *(décision coordinateur : CORRIGER ;
+hyp. 211)* : constaté dans l'arbre de travail — `after_send` écrit le code HTTP brut, or h11
+accepte tout code à 3 chiffres (0..999) et la validation exige 100..599 ; un nom de classe
+d'exception non ASCII ou > 64 car. échoue au motif `error` ; **et en plus (relevé à la revue)**
+une URL contenant un surrogate isolé (`"\udcff"`, p. ex. issu d'un échappement JSON dans un
+argument d'outil produit par le modèle) passe `parse_http_url` puis `safe_observation_url`, mais
+fait échouer l'encodage UTF-8 de la ligne (`UnicodeEncodeError` dans `_line`/`append_jsonl`,
+vérifié) — et `before_send` étant write-ahead, c'est un 18 IMMÉDIAT. Dans les trois cas la cible
+pouvait provoquer un arrêt fermé et une suspension `journal` (déni de service du runner sur cette
+cible). Contrat corrigé (texte EXACT, intégré à §S4.16.2 et I77/I78) :
+```python
+# tools/requestlog.py (v1.22.1)
+TRUNCATED_SUFFIX = "...[TRUNCATED]"            # ASCII (remplace "…[TRUNCATED]")
+def scrub_request_url(url: str) -> str:
+    s = safe_observation_url(url).encode("ascii", "backslashreplace").decode("ascii")
+    if len(s) <= REQUEST_URL_MAX_CHARS:
+        return s
+    return s[:REQUEST_URL_MAX_CHARS - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX
+def safe_status(status: int) -> int | None:
+    return status if _is_int(status) and 100 <= status <= 599 else None
+def safe_error(name: str) -> str:
+    return name if isinstance(name, str) and _ERROR.fullmatch(name) else "Exception"
+    # _ERROR = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}") (classes ASCII : aucun drapeau re.ASCII requis)
+```
+- `RequestJournal.after_send` écrit `{"status": safe_status(status)}` quand `error is None`, sinon
+  `{"error": safe_error(error)}` ; `after_launch` écrit `{"error": safe_error(error)}` quand
+  `error` n'est pas `None` (`returncode` inchangé : un `int` du sous-processus) ; `before_send`/
+  `refused` utilisent `scrub_request_url` (désormais ASCII) ; `safe_method`/`safe_tool`
+  inchangés. `safe_status`, `safe_error` publics (dans `__all__`).
+- `validate_request_record` (`request/done`) : `status` présent ⇒ `None` OU `int` non bool dans
+  100..599 (rien d'autre) ; (`request/send|refused|halted`) : `url` str, `url.isascii()`,
+  `len(url) ≤ 512` ; `error` : motif `_ERROR` inchangé. Aucune autre règle n'est assouplie.
+- Sens de `"status": null` : une réponse a été REÇUE avec un code hors 100..599 (valeur non
+  journalisée) ; `runner requests` le compte sous `request/done/-` comme tout `done`.
+- L'échec fermé (`Halt(JOURNAL_UNAVAILABLE)`, 18, `suspended="journal"`) ne couvre plus que les
+  défaillances réelles d'écriture (OSError : disque, permissions, rotation) et un enregistrement
+  mal construit par notre propre code (régression, que la validation stricte attrape).
+Invariant : clause *(v1.22.1)* « Valeurs cibles non bloquantes » de I77, et suffixe/ASCII de I78
+(§S4.16.6). Le test d'arbre `tests/test_request_journal.py` (nouveau fichier de l'unité) suit le
+nouveau suffixe ; aucune exception nominative nouvelle.
+
+**D. Détails laissés ouverts par v1.22 — choix d'implémentation ACCEPTÉS** (hyp. 212–213) :
+1. `before_send`/`before_launch` (write-ahead) et `after_*`/`refused`/`launch_refused` (meilleur
+   effort) attrapent `Exception` ; `open` attrape EXACTEMENT `OSError`/`ValueError` (une autre
+   exception remonte : sortie 1 de l'enfant AVANT tout envoi et avant l'append `CardUse` ⇒ ligne
+   « erreur » du runner — sûr).
+2. Échec d'`open` dans l'enfant : stderr `"{_halt_message(halt)} — the request journal cannot be
+   written; nothing written under {config.target_dir(t)}/"` (le chemin de cible va à journald,
+   LOCAL, §S4.16.0 K ; `Halt.detail` = nom de type seulement), runtime fermé, exit 18.
+3. `runner requests` : fichier vivant illisible (ligne corrompue non finale : `read_jsonl` lève)
+   ⇒ exit 1, message `"<alias> (<target>): unreadable request journal (<NomDeType>)"` ; `phase`/
+   `reason` absents rendus `-` dans la clé de résumé ; `<n> record(s)` compte TOUTES les lignes
+   lues, invalides comprises ; lignes de texte indentées de 2 espaces ; JSON `ensure_ascii=False,
+   sort_keys=True, indent=2`. Sûr pour le terminal : seules des lignes VALIDES sont affichées et
+   leurs chaînes contrôlées par la cible sont désormais ASCII (`url`, C) ou à motif fermé.
+4. Noms privés : `runner/config.py` `_REQUESTS_MAX_BYTES_{MIN,MAX,DEFAULT}` ; `cli.py`
+   `_REQUESTS_LAST_DEFAULT`, `_request_key`, `_requests_entry` ; public en plus
+   `RequestJournal.rotated(i)` (chemin pur, non écrivain ; l'ensemble des écrivains I79 reste
+   `{open, _append, _rotate}`).
+5. `runner/state.py` inchangé (`SUSPENSIONS` vient de `runner/plan.py`) ; moteur : seul
+   `EXIT_JOURNAL = 18` est ajouté (le `except Halt` existant suffit, `HALT_EXIT` générique).
+Aucun de ces choix n'affaiblit une garantie ; seul C exigeait une correction (faite au contrat).
+
+#### S4.16.13 Amendement v1.22.2 — revue S4-6 (PASS) : F1 corrigé au contrat, F2/F3 (2026-12-01) ; addenda v1.22.3 (B1, N2, N4) et v1.22.4 (B2, B3, N6, règle d'arrêt)
+Vérifié contre l'arbre de travail S4-6 (PASS reviewer) et `tools/safety.py:129-164`. PLAN seul.
+**F1 (bloquant, non-négociable « aucun secret dans un journal »)** — `scrub_request_url` (via
+`safe_observation_url`) laissait passer, vérifié : (a) les paramètres de chemin —
+`https://shop.example/a;jsessionid=SESSIONCANARY1234` ressort INCHANGÉE (`urlsplit` garde `;…`
+dans `path`, aucune règle de segment ne le vise) ; (b) une clé de query sans `=` portant un jeton
+— `?eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop` ressort `?<jeton>=[REDACTED]` :
+`_VALID_QUERY_KEY` (`^[a-z_][a-z0-9_.\[\]-]{0,63}$`) accepte un JWT de ≤ 64 car. comme NOM de
+clé ; (c) `/reset/0123456789abcdef0123456789abcdef` ressort INCHANGÉE : la règle de segment de
+`safe_observation_url` ne masque qu'après `token|tokens|secret|password|session|sessions|code|
+callback` ou au-delà de 48 car. — c'est la RÈGLE qui manque le cas ; les lignes `refused`/`halted`
+ne la contournent PAS (`RequestJournal.refused` appelle le même `scrub_request_url`). `tools/
+safety.py` n'a aucune aide d'entropie réutilisable (seuls `_JWT_IN_PATH`, qui masque tout le
+chemin, et `_looks_encoded`, propre aux schémas `Basic`/`NTLM`) ⇒ règle propre au journal.
+**`safe_observation_url` reste INCHANGÉE** (chemin des observations LLM, goldens) ; le scrubbing
+supplémentaire n'existe QUE dans `tools/requestlog.py`.
+
+**A. Règle EXACTE (contrat v1.22.2, `tools/requestlog.py`)** — *(v1.22.3 : REMPLACÉE par le bloc de §S4.16.13.D ; conservée pour l'historique)*
+```python
+_HEX_RUN = re.compile(r"[0-9A-Fa-f]{24,}")
+_B64_RUN = re.compile(r"[A-Za-z0-9+_-]{24,}")
+_JWT_MARK = re.compile(r"eyJ[A-Za-z0-9_-]{4,}")
+_PCT = re.compile(r"%[0-9A-Fa-f]{2}")
+_PARAM_CUT = re.compile(r";|%3[Bb]")
+_SAFE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,31}")
+_UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+REDACTED = "[REDACTED]"
+
+def looks_secret(token: str) -> bool:
+    """Vrai si `token` (ASCII) porte un JWT, une suite hex ≥ 24, ou une suite base64/base64url
+    ≥ 24 contenant au moins un chiffre ET au moins une lettre (les %XX comptent comme un caractère
+    de la suite : un jeton encodé-pourcent n'échappe pas à la règle). Un `token` qui est
+    EXACTEMENT un UUID n'est jamais secret (identifiant gardé pour l'audit IDOR)."""
+    if _UUID.fullmatch(token):
+        return False
+    probe = _PCT.sub("A", token)
+    if _JWT_MARK.search(probe) or _HEX_RUN.search(probe):
+        return True
+    return any(any(c.isdigit() for c in m.group()) and any(c.isalpha() for c in m.group())
+               for m in _B64_RUN.finditer(probe))
+
+def _segment(segment: str) -> str:
+    cut = _PARAM_CUT.search(segment)
+    head = segment[:cut.start()] if cut else segment
+    head = REDACTED if looks_secret(head) else head
+    return head + ";" + REDACTED if cut else head      # TOUT ce qui suit `;`/`%3B` est masqué
+
+def _key(part: str) -> str:
+    key = part.split("=", 1)[0]
+    kept = _SAFE_KEY.fullmatch(key) is not None and not looks_secret(key)
+    return (key if kept else "redacted_key") + "=" + REDACTED
+
+def scrub_request_url(url: str) -> str:
+    s = safe_observation_url(url).encode("ascii", "backslashreplace").decode("ascii")
+    if s != "[REDACTED URL]":
+        try:
+            parts = urlsplit(s)
+        except ValueError:
+            s = "[REDACTED URL]"
+        else:
+            host, colon, port = parts.netloc.partition(":")
+            host = ".".join(REDACTED if looks_secret(label) else label
+                            for label in host.split("."))
+            path = "/".join(_segment(seg) for seg in parts.path.split("/"))
+            query = "&".join(_key(p) for p in parts.query.split("&")) if parts.query else ""
+            s = urlunsplit((parts.scheme, host + colon + port, path, query, ""))
+    if len(s) <= REQUEST_URL_MAX_CHARS:
+        return s
+    return s[:REQUEST_URL_MAX_CHARS - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX
+```
+Ordre FIGÉ : `safe_observation_url` → ASCII (`backslashreplace`) → scrubbing journal (hôte,
+chemin, query) → borne 512. Une clé de query, AVEC ou SANS `=` d'origine (`safe_observation_url`
+les a déjà toutes réécrites `clé=[REDACTED]`), n'est gardée que si elle matche `_SAFE_KEY` ET
+n'est pas `looks_secret` ; sinon `redacted_key=[REDACTED]` (format existant de
+`safe_observation_url`). Hôte : seules les étiquettes DNS `looks_secret` sont masquées (une IPv6,
+rendue sans crochets par `safe_observation_url`, laisse `host` vide avant le premier `:` ⇒
+inchangée) ; port conservé. Un segment/une étiquette/une clé qui est EXACTEMENT un UUID et les
+identifiants numériques de moins de 24 chiffres restent EN CLAIR (audit IDOR) ; un slug ≥ 24 car. lettres+chiffres est masqué
+(conservateur, accepté). `looks_secret` est publique (testée seule) ; `REDACTED` constante.
+Coût : linéaire en la longueur de l'URL (expressions sans retour arrière imbriqué).
+
+**B. Canaris I78 ajoutés (lignes `send` ET `refused`/`halted`, sorties EXACTES attendues)**
+| Entrée | `url` journalisée |
+|---|---|
+| `https://shop.example/a;jsessionid=SESSIONCANARY1234` | `https://shop.example/a;[REDACTED]` |
+| `https://shop.example/a;JSESSIONID=SESSIONCANARY1234` | `https://shop.example/a;[REDACTED]` |
+| `https://shop.example/a;JSESSIONID=CANARYA;foo=CANARYB/b;x=CANARYC/c` | `https://shop.example/a;[REDACTED]/b;[REDACTED]/c` |
+| `https://shop.example/a%3Bjsessionid%3DCANARYPCT/b` | `https://shop.example/a;[REDACTED]/b` |
+| `https://shop.example/x?<JWT>` (`eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop`) | `https://shop.example/x?redacted_key=[REDACTED]` |
+| `https://shop.example/x?<JWT>&a=1` | `https://shop.example/x?redacted_key=[REDACTED]&a=[REDACTED]` |
+| `https://shop.example/reset/0123456789abcdef0123456789abcdef` | `https://shop.example/reset/[REDACTED]` |
+| `https://shop.example/x?Zx9Qk2Lm8Np4Rs6Tv1Wy3Ab5=1` (clé base64 de 24) | `https://shop.example/x?redacted_key=[REDACTED]` |
+| `https://0123456789abcdef0123456789abcdef.shop.example/x` | `https://[REDACTED].shop.example/x` |
+| non-régression : `https://shop.example/api/users/123?id=5&page=2` | `https://shop.example/api/users/123?id=[REDACTED]&page=[REDACTED]` |
+| non-régression : `https://shop.example/o/123e4567-e89b-12d3-a456-426614174000` | inchangée |
+Assertions : aucun octet `SESSIONCANARY1234`, `CANARYA|B|C|PCT`, du JWT, du hex ou de la clé
+base64 dans `requests/*` ; mutants plantés (règle `;` retirée, `_SAFE_KEY` remplacé par
+`_VALID_QUERY_KEY`, `looks_secret` sans la règle hex, exemption UUID retirée ⇒ la ligne de
+non-régression UUID rouge) ⇒ rouge. `safe_observation_url` : fonction NON modifiée (ses tests
+existants inchangés). Cas limites vérifiés sur la règle exacte (exécutée hors dépôt contre
+`safe_observation_url` de main) : `http://[::1]:8080/x;a=b` ⇒ `http://::1:8080/x;[REDACTED]` ;
+`https://shop.example:8443/x/y` inchangée ; surrogate isolé suivi de `;s=1` ⇒ `…/x\udcff;
+[REDACTED]` (ASCII) ; entrée non-URL ⇒ `[REDACTED URL]` ; segment de 2000 car. ⇒ `[REDACTED]`.
+
+**C. Lacunes de test (aucun changement de contrat ; ajoutées par l'ingénieur dans
+`tests/test_request_journal.py`)** :
+- **F2** : espion sur `cli._close_runtime` — `journal.open` qui lève `Halt(JOURNAL_UNAVAILABLE)`
+  ⇒ `_close_runtime(env, http)` appelé EXACTEMENT une fois avant le retour 18 (aucune `CardUse`).
+- **F3** : (i) `time.monotonic` remplacé par une horloge scriptée qui avance PENDANT `before_send`
+  (journal espion) ⇒ `elapsed_ms` de la ligne `done` ET `HttpResponse.elapsed_ms` excluent ce
+  temps (chronomètre pris après `before_send`, hyp. 210) ; (ii) `RequestJournal.open` avec un
+  `run_id` non chaîne (p. ex. `1`) ⇒ `validate_request_record` lève `ValueError` ⇒
+  `Halt(JOURNAL_UNAVAILABLE)` (branche `ValueError` d'`open`), `_broken` posé, rien écrit.
+
+**D. Addendum v1.22.3 — re-revue S4-6 (BLOCK B1) : jetons de capacité, `=` dans le chemin,
+casse mixte (2026-12-01)** — *(v1.22.4 : code REMPLACÉ par §S4.16.13.E ; conservé pour
+l'historique)*
+**B1 (bloquant)** — constaté par le relecteur et reproduit : un jeton de capacité de forme UUID
+ou de moins de 24 car. placé JUSTE APRÈS un segment de réinitialisation/invitation/vérification
+était journalisé en clair (`/reset-password/<uuid>`, `/accept-invitation/<token_urlsafe 22>`,
+`/magic-link/<nanoid 21>`, `/verify/123456`) ; et `/password/reset/<uuid>` ressortait
+`/password/[REDACTED]/<uuid>` (`safe_observation_url` masque le segment qui suit `password` —
+`reset` — mais l'UUID suivant restait clair). **N2** : un segment de chemin `nom=valeur`
+(`/a/sid=…/b`) gardait la valeur. **N4** : un jeton alphanumérique de 16 à 23 car. hors position
+de mot-clé passait. Correction PROPRE au journal (`safe_observation_url` toujours inchangée) ;
+la règle ci-dessous REMPLACE intégralement le bloc de code de §S4.16.13.A (même ordre FIGÉ :
+`safe_observation_url` → ASCII → scrubbing journal → borne 512).
+```python
+_HEX_RUN = re.compile(r"[0-9A-Fa-f]{24,}")
+_B64_RUN = re.compile(r"[A-Za-z0-9+_-]{24,}")
+_MIXED_RUN = re.compile(r"[A-Za-z0-9]{16,}")
+_JWT_MARK = re.compile(r"eyJ[A-Za-z0-9_-]{4,}")
+_PCT = re.compile(r"%[0-9A-Fa-f]{2}")
+_PARAM_CUT = re.compile(r";|%3[Bb]")
+_SAFE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,31}")
+_UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+_PIECE_SPLIT = re.compile(r"[-_.]")
+CAPABILITY_WORDS: frozenset[str] = frozenset({
+    "reset", "password", "passwd", "pwd", "token", "tokens", "secret", "secrets", "session",
+    "sessions", "verify", "verification", "confirm", "confirmation", "activate", "activation",
+    "invite", "invites", "invitation", "invitations", "magic", "unsubscribe", "recover",
+    "recovery", "apikey", "otp", "auth", "key", "keys", "login", "code", "callback"})
+REDACTED = "[REDACTED]"
+
+def looks_secret(token: str) -> bool:
+    if _UUID.fullmatch(token):
+        return False
+    probe = _PCT.sub("A", token)
+    if _JWT_MARK.search(probe) or _HEX_RUN.search(probe):
+        return True
+    if any(any(c.isdigit() for c in m.group()) and any(c.isalpha() for c in m.group())
+           for m in _B64_RUN.finditer(probe)):
+        return True
+    return any(any(c.isupper() for c in m.group()) and any(c.islower() for c in m.group())
+               and any(c.isdigit() for c in m.group()) for m in _MIXED_RUN.finditer(probe))
+
+def _pieces(head: str) -> list[str]:
+    return [p for p in _PIECE_SPLIT.split(unquote(head).lower()) if p]
+
+def _capability(head: str) -> bool:
+    return head == REDACTED or any(p in CAPABILITY_WORDS for p in _pieces(head))
+
+def _only_capability(head: str) -> bool:
+    pieces = _pieces(head)
+    return bool(pieces) and all(p in CAPABILITY_WORDS for p in pieces)
+
+def _key(part: str) -> str:
+    key = part.split("=", 1)[0]
+    kept = _SAFE_KEY.fullmatch(key) is not None and not looks_secret(key)
+    return (key if kept else "redacted_key") + "=" + REDACTED
+
+def _segment(segment: str, after_capability: bool) -> tuple[str, str]:
+    cut = _PARAM_CUT.search(segment)
+    head = segment[:cut.start()] if cut else segment
+    if "=" in head:
+        out = _key(head)
+    elif head and ((after_capability and not _only_capability(head)) or looks_secret(head)):
+        out = REDACTED
+    else:
+        out = head
+    return (out + ";" + REDACTED if cut else out), head
+
+def _path(path: str) -> str:
+    out: list[str] = []
+    previous = ""
+    for segment in path.split("/"):
+        scrubbed, head = _segment(segment, _capability(previous))
+        out.append(scrubbed)
+        if head:
+            previous = head
+    return "/".join(out)
+
+def scrub_request_url(url: str) -> str:
+    s = safe_observation_url(url).encode("ascii", "backslashreplace").decode("ascii")
+    if s != "[REDACTED URL]":
+        try:
+            parts = urlsplit(s)
+        except ValueError:
+            s = "[REDACTED URL]"
+        else:
+            host, colon, port = parts.netloc.partition(":")
+            host = ".".join(REDACTED if looks_secret(label) else label
+                            for label in host.split("."))
+            query = "&".join(_key(p) for p in parts.query.split("&")) if parts.query else ""
+            s = urlunsplit((parts.scheme, host + colon + port, _path(parts.path), query, ""))
+    if len(s) <= REQUEST_URL_MAX_CHARS:
+        return s
+    return s[:REQUEST_URL_MAX_CHARS - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX
+```
+Sémantique EXACTE (chemin ; hôte et query inchangés par rapport à A, `looks_secret` étendue) :
+1. **Mots de capacité** = `CAPABILITY_WORDS` (liste FERMÉE ci-dessus ; `auth`, `key`, `keys`,
+   `login`, `code`, `callback` ajoutés par choix conservateur — `code`/`callback` alignés sur la
+   règle de segment de `safe_observation_url`). Les « morceaux » d'une tête de segment (avant
+   `;`/`%3B`) = la tête décodée-pourcent (`unquote`), en minuscules, découpée sur `-`, `_`, `.`,
+   morceaux vides ignorés.
+2. Un segment est **porteur de capacité** si l'un de ses morceaux est un mot de capacité, OU si
+   sa tête vaut exactement `[REDACTED]` (segment déjà masqué par `safe_observation_url` : le
+   suivant peut être le jeton — cas `/password/reset/<uuid>`).
+3. **Segment précédent** = la tête du dernier segment NON VIDE qui précède (`//` ne rompt pas le
+   lien), évaluée sur la valeur AVANT masquage par le journal.
+4. Pour chaque segment, dans cet ordre : (a) tout ce qui suit le premier `;`/`%3B` ⇒
+   `;[REDACTED]` (règle A conservée) ; (b) tête contenant `=` ⇒ `_key(tête)` : `nom=[REDACTED]`
+   si `nom` matche `_SAFE_KEY` et n'est pas `looks_secret`, sinon `redacted_key=[REDACTED]`
+   (N2 : TOUTE valeur après `=` est masquée, pas seulement pour les noms de session — plus
+   strict que demandé) ; (c) sinon, tête non vide masquée `[REDACTED]` si (le précédent est
+   porteur de capacité ET la tête n'est pas composée UNIQUEMENT de mots de capacité) OU
+   `looks_secret(tête)`. Un segment fait uniquement de mots de capacité (`reset`, `confirm`,
+   `reset-password`) est GARDÉ : c'est la route ; le segment qui le suit est masqué QUELLE QUE
+   SOIT sa forme (UUID, court, numérique). Segment vide gardé vide.
+5. `looks_secret` (hôte, segments, clés) : exemption UUID EXACT (effective hors position de
+   capacité seulement, puisque 4(c) masque d'abord par position) ; JWT ; hex ≥ 24 ; base64 ≥ 24
+   avec lettre ET chiffre ; **N4** : toute suite `[A-Za-z0-9]` ≥ 16 contenant majuscule,
+   minuscule ET chiffre.
+**Canaris I78 (v1.22.3) — table COMPLÈTE, sorties EXACTES** (préfixe `https://shop.example`
+sauf ligne hôte ; `<UUID>` = `123e4567-e89b-12d3-a456-426614174000`, `<JWT>` = `eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop`, `<HEX32>` = `0123456789abcdef0123456789abcdef`) — vérifiée en exécutant
+la règle ci-dessus, hors dépôt, contre `safe_observation_url` du dépôt : 31/31 conformes ; chaque
+ligne est exercée en `send` ET en `refused`/`halted` :
+| Origine | Entrée | `url` journalisée |
+|---|---|---|
+| v1.22.2 | `/a;jsessionid=SESSIONCANARY1234` | `/a;[REDACTED]` |
+| v1.22.2 | `/a;JSESSIONID=SESSIONCANARY1234` | `/a;[REDACTED]` |
+| v1.22.2 | `/a;JSESSIONID=CANARYA;foo=CANARYB/b;x=CANARYC/c` | `/a;[REDACTED]/b;[REDACTED]/c` |
+| v1.22.2 | `/a%3Bjsessionid%3DCANARYPCT/b` | `/a;[REDACTED]/b` |
+| v1.22.2 | `/x?<JWT>` | `/x?redacted_key=[REDACTED]` |
+| v1.22.2 | `/x?<JWT>&a=1` | `/x?redacted_key=[REDACTED]&a=[REDACTED]` |
+| v1.22.2 | `/reset/<HEX32>` | `/reset/[REDACTED]` |
+| v1.22.2 | `/x?Zx9Qk2Lm8Np4Rs6Tv1Wy3Ab5=1` | `/x?redacted_key=[REDACTED]` |
+| v1.22.2 | `https://<HEX32>.shop.example/x (hôte)` | `https://[REDACTED].shop.example/x` |
+| B1 | `/reset-password/<UUID>` | `/reset-password/[REDACTED]` |
+| B1 | `/password/reset/<UUID>` | `/password/[REDACTED]/[REDACTED]` |
+| B1 | `/account/reset/<UUID>` | `/account/reset/[REDACTED]` |
+| B1 | `/accept-invitation/Zq3vX9aBcD4eF5gH6iJ7kL` | `/accept-invitation/[REDACTED]` |
+| B1 | `/magic-link/V1StGXR8_Z5jdHi6B-myT` | `/magic-link/[REDACTED]` |
+| B1 | `/verify/123456` | `/verify/[REDACTED]` |
+| B1 | `/verify-email/abc/confirm` | `/verify-email/[REDACTED]/confirm` |
+| B1 | `/auth/reset/<UUID>;x=1` | `/auth/reset/[REDACTED];[REDACTED]` |
+| B1 | `/reset//<UUID>` | `/reset//[REDACTED]` |
+| B1 | `/reset-password/` | `/reset-password/` |
+| N2 | `/a/sid=SIDCANARY99/b` | `/a/sid=[REDACTED]/b` |
+| N2 | `/a/token=TOKCANARY/b` | `/a/token=[REDACTED]/b` |
+| N2 | `/a/page=2` | `/a/page=[REDACTED]` |
+| N2 | `/a/<JWT>=1` | `/[REDACTED]` |
+| N4 | `/files/aB3dE5fG7hJ9kL1m` | `/files/[REDACTED]` |
+| N4 | `/x?aB3dE5fG7hJ9kL1m=1` | `/x?redacted_key=[REDACTED]` |
+| non-régression | `/api/v1/users/<UUID>` | inchangée |
+| non-régression | `/o/<UUID>` | inchangée |
+| non-régression | `/users/123` | inchangée |
+| non-régression | `/docs/getting-started-guide` | inchangée |
+| non-régression | `/api/users/123?id=5&page=2` | `/api/users/123?id=[REDACTED]&page=[REDACTED]` |
+| non-régression | `/products/Widget2000/reviews` | inchangée |
+(`/a/<JWT>=1` ⇒ `/[REDACTED]` : un JWT dans le chemin fait masquer TOUT le chemin par
+`safe_observation_url`.) Le cas « N5 » cité par le coordinateur n'est pas décrit dans le brief
+reçu : aucune ligne dédiée (à fournir par le relecteur ; toute ligne ajoutée suit cette table).
+**Notes de mutation (vérifiées sur la même table)** : règle de position de capacité retirée
+(4(c) réduit à `looks_secret`) ⇒ 8 lignes rouges (dont `/reset-password/<UUID>`) ; exemption
+UUID retirée ⇒ 2 lignes rouges (`/api/v1/users/<UUID>`, `/o/<UUID>` : un UUID hors position de
+capacité reste clair) ; règle `=` retirée ⇒ 3 lignes rouges (`/a/sid=…`) ; règle de casse mixte
+(N4) retirée ⇒ 2 lignes rouges (`/files/aB3d…`) ; précédent `[REDACTED]` non compté porteur ⇒
+`/password/reset/<UUID>` rouge. Aucun canari (`SESSIONCANARY1234`, `CANARY*`, `SIDCANARY99`,
+`TOKCANARY`, l'UUID en position de capacité, le jeton de 22, le nanoid de 21, `123456` après
+`verify`, `aB3dE5fG7hJ9kL1m`) dans `requests/*`.
+**Résiduels ACCEPTÉS (non bloquants, relecteur)** — journal LOCAL (`requests/` 0700, fichiers
+sous `UMask=0077`), jamais notifié, jamais relu vers un LLM (I78) ; suivis §S4.15.D.7–8 :
+- **N1** : hors position de capacité, un jeton dont chaque morceau (découpé par les
+  sous-délimiteurs `-`, `_`, `.`, `~`, `+`…) fait < 24 car. (base64) et < 16 car. (N4) reste
+  clair (p. ex. un nanoid de 21 hors mot-clé) ; le masquer exigerait une règle d'entropie
+  globale qui masquerait aussi slugs et identifiants légitimes (perte d'audit IDOR).
+- **N3** : un paramètre de chemin DOUBLEMENT encodé (`%253B…`) n'est pas coupé (seuls `;` et
+  `%3B`) ; double décodage serveur rare, journal local.
+
+**E. Addendum v1.22.4 — 3e revue S4-6 (BLOCK B2, B3) : mots de capacité accolés, masquage en
+chaîne, mots ajoutés ; RÈGLE D'ARRÊT (2026-12-01)** — le bloc de code ci-dessous REMPLACE
+intégralement celui de §S4.16.13.D (lui-même conservé pour l'historique) ; même ordre FIGÉ
+(`safe_observation_url` → ASCII → scrubbing journal → borne 512) ; `safe_observation_url`
+toujours INCHANGÉE.
+**B2 (bloquant)** — mots de capacité accolés sans `-`/`_`/`.` (`/resetpassword/U`,
+`/Account/ResetPassword/U`, `/passwordreset/U`, `/reset~password/U`, `/reset+password/U`,
+`/reset%2Fpassword/U`) : le segment n'était pas porteur (aucun morceau EXACT), le jeton suivant
+restait clair. **B3 (bloquant)** — le masquage s'arrêtait après UN segment
+(`/reset-password/42/U` ⇒ `/reset-password/[REDACTED]/U` ; routes Express
+`/reset-password/:id/:token`, `/invite/accept/U`, `/auth/reset/42/U`). **N6** — mots manquants
+(`share`, `shared`, `join`, `forgot`). **T1** — ligne de test `name=` à nom hex. Prototype B2+B3
+du relecteur lu comme référence (`…/scratchpad/tools/proto.py`) ; la règle ci-dessous y ajoute
+l'exclusion `=` de `_capability` (sans elle `/a/token=TOKCANARY/b` masquait `b`).
+```python
+_HEX_RUN = re.compile(r"[0-9A-Fa-f]{24,}")
+_B64_RUN = re.compile(r"[A-Za-z0-9+_-]{24,}")
+_MIXED_RUN = re.compile(r"[A-Za-z0-9]{16,}")
+_JWT_MARK = re.compile(r"eyJ[A-Za-z0-9_-]{4,}")
+_PCT = re.compile(r"%[0-9A-Fa-f]{2}")
+_PARAM_CUT = re.compile(r";|%3[Bb]")
+_SAFE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,31}")
+_UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+_PIECE_SPLIT = re.compile(r"[-_.]")
+_NON_ALNUM = re.compile(r"[^a-z0-9]")
+CAPABILITY_WORDS: frozenset[str] = frozenset({
+    "reset", "password", "passwd", "pwd", "pw", "token", "tokens", "secret", "secrets",
+    "session", "sessions", "verify", "verification", "confirm", "confirmation", "activate",
+    "activation", "invite", "invites", "invitation", "invitations", "magic", "unsubscribe",
+    "recover", "recovery", "apikey", "otp", "auth", "oauth", "sso", "key", "keys", "login",
+    "code", "callback", "share", "shared", "join", "forgot"})
+CAPABILITY_SUBSTRING_MIN = 5
+_LONG_CAPABILITY_WORDS: frozenset[str] = frozenset(
+    w for w in CAPABILITY_WORDS if len(w) >= CAPABILITY_SUBSTRING_MIN)
+REDACTED = "[REDACTED]"
+
+def looks_secret(token: str) -> bool:
+    if _UUID.fullmatch(token):
+        return False
+    probe = _PCT.sub("A", token)
+    if _JWT_MARK.search(probe) or _HEX_RUN.search(probe):
+        return True
+    if any(any(c.isdigit() for c in m.group()) and any(c.isalpha() for c in m.group())
+           for m in _B64_RUN.finditer(probe)):
+        return True
+    return any(any(c.isupper() for c in m.group()) and any(c.islower() for c in m.group())
+               and any(c.isdigit() for c in m.group()) for m in _MIXED_RUN.finditer(probe))
+
+def _pieces(head: str) -> list[str]:
+    return [p for p in _PIECE_SPLIT.split(unquote(head).lower()) if p]
+
+def _capability(head: str) -> bool:
+    if "=" in head:
+        return False
+    if head == REDACTED or any(p in CAPABILITY_WORDS for p in _pieces(head)):
+        return True
+    compact = _NON_ALNUM.sub("", unquote(head).lower())
+    return any(word in compact for word in _LONG_CAPABILITY_WORDS)
+
+def _only_capability(head: str) -> bool:
+    pieces = _pieces(head)
+    return bool(pieces) and all(p in CAPABILITY_WORDS for p in pieces)
+
+def _key(part: str) -> str:
+    key = part.split("=", 1)[0]
+    kept = _SAFE_KEY.fullmatch(key) is not None and not looks_secret(key)
+    return (key if kept else "redacted_key") + "=" + REDACTED
+
+def _segment(segment: str, after_capability: bool) -> tuple[str, str]:
+    cut = _PARAM_CUT.search(segment)
+    head = segment[:cut.start()] if cut else segment
+    if "=" in head:
+        out = _key(head)
+    elif head and ((after_capability and not _only_capability(head)) or looks_secret(head)):
+        out = REDACTED
+    else:
+        out = head
+    return (out + ";" + REDACTED if cut else out), head
+
+def _path(path: str) -> str:
+    out: list[str] = []
+    previous = ""
+    for segment in path.split("/"):
+        after = _capability(previous)
+        scrubbed, head = _segment(segment, after)
+        out.append(scrubbed)
+        if head:
+            by_position = after and "=" not in head and not _only_capability(head)
+            previous = REDACTED if by_position else head
+    return "/".join(out)
+
+def scrub_request_url(url: str) -> str:
+    s = safe_observation_url(url).encode("ascii", "backslashreplace").decode("ascii")
+    if s != "[REDACTED URL]":
+        try:
+            parts = urlsplit(s)
+        except ValueError:
+            s = "[REDACTED URL]"
+        else:
+            host, colon, port = parts.netloc.partition(":")
+            host = ".".join(REDACTED if looks_secret(label) else label
+                            for label in host.split("."))
+            query = "&".join(_key(p) for p in parts.query.split("&")) if parts.query else ""
+            s = urlunsplit((parts.scheme, host + colon + port, _path(parts.path), query, ""))
+    if len(s) <= REQUEST_URL_MAX_CHARS:
+        return s
+    return s[:REQUEST_URL_MAX_CHARS - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX
+```
+Sémantique EXACTE (ce qui change par rapport à D) :
+1. `CAPABILITY_WORDS` (liste FERMÉE) = liste D + `pw`, `oauth`, `sso`, `share`, `shared`,
+   `join`, `forgot` (N6 ; `oauth`/`sso`/`pw` ajoutés par choix conservateur : flux de connexion
+   et de mot de passe ; aucune ligne de non-régression touchée).
+2. **`_capability(tête)`** : (a) tête contenant `=` ⇒ JAMAIS porteuse ; (b) sinon porteuse si
+   `tête == "[REDACTED]"`, ou si un morceau (découpe `-`/`_`/`.` de la tête décodée-pourcent en
+   minuscules) est un mot de capacité EXACT ; (c) sinon porteuse si un mot de capacité d'au moins
+   `CAPABILITY_SUBSTRING_MIN = 5` caractères est une SOUS-CHAÎNE de la forme compacte (tête
+   décodée-pourcent, minuscules, tout caractère hors `[a-z0-9]` retiré) — B2. Les mots courts
+   (`pw`, `pwd`, `otp`, `sso`, `auth`, `key`, `keys`, `code`, `join`) restent en morceau EXACT
+   seulement (`monkey`, `barcode`, `authors`, `keyboard`, `joiner` restent clairs).
+3. **`_only_capability`** INCHANGÉE (morceaux EXACTS seulement) : `ResetPassword` n'est pas
+   « uniquement capacité » ; s'il suit un segment porteur il est masqué (conservateur).
+4. **Chaînage (B3)** dans `_path` : un segment masqué PAR POSITION (le précédent est porteur,
+   sa tête est non vide, sans `=`, et n'est pas uniquement faite de mots de capacité) pose
+   `previous = "[REDACTED]"`, donc le segment suivant est lui aussi en position de capacité ; la
+   chaîne s'arrête à un segment uniquement capacité (gardé : `/reset/42/confirm/U` ⇒
+   `/reset/[REDACTED]/confirm/[REDACTED]`), à un segment `nom=valeur`, ou en fin de chemin. Un
+   segment masqué par `looks_secret` seul (hors position) ne chaîne pas. Conséquence acceptée
+   (conservatrice) : `/auth/users/123` ⇒ `/auth/[REDACTED]/[REDACTED]`.
+5. `looks_secret`, `_key`, `_segment`, hôte, query, ASCII, borne : INCHANGÉS par rapport à D.
+**Canaris I78 (v1.22.4) — table COMPLÈTE (31 lignes D + 11 lignes EDGE de l'ingénieur
+`tests/test_request_journal.py:1720-1733` + 28 nouvelles), sorties EXACTES** — préfixe
+`https://shop.example` omis ; `<UUID>` = `123e4567-e89b-12d3-a456-426614174000`, `<JWT>` =
+`eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop`, `<HEX32>` =
+`0123456789abcdef0123456789abcdef`, `<B64KEY>` = `Zx9Qk2Lm8Np4Rs6Tv1Wy3Ab5`, `\udcff` = le
+caractère U+DCFF en entrée / les six caractères ASCII en sortie. Vérifiée en exécutant la règle
+ci-dessus, hors dépôt, contre `safe_observation_url` du dépôt : **70/70 conformes** ; chaque
+ligne exercée en `send` ET en `refused`/`halted` ; aucun canari (`SESSIONCANARY1234`, `CANARY*`,
+`SIDCANARY99`, `TOKCANARY`, `PWCANARY`, jetons en position de capacité) dans `requests/*` :
+| # | Origine | Entrée | `url` journalisée |
+|---|---|---|---|
+| 1 | D | `/a;jsessionid=SESSIONCANARY1234` | `/a;[REDACTED]` |
+| 2 | D | `/a;JSESSIONID=SESSIONCANARY1234` | `/a;[REDACTED]` |
+| 3 | D | `/a;JSESSIONID=CANARYA;foo=CANARYB/b;x=CANARYC/c` | `/a;[REDACTED]/b;[REDACTED]/c` |
+| 4 | D | `/a%3Bjsessionid%3DCANARYPCT/b` | `/a;[REDACTED]/b` |
+| 5 | D | `/x?<JWT>` | `/x?redacted_key=[REDACTED]` |
+| 6 | D | `/x?<JWT>&a=1` | `/x?redacted_key=[REDACTED]&a=[REDACTED]` |
+| 7 | D | `/reset/<HEX32>` | `/reset/[REDACTED]` |
+| 8 | D | `/x?<B64KEY>=1` | `/x?redacted_key=[REDACTED]` |
+| 9 | D | `https://<HEX32>.shop.example/x` | `https://[REDACTED].shop.example/x` |
+| 10 | D | `/reset-password/<UUID>` | `/reset-password/[REDACTED]` |
+| 11 | D | `/password/reset/<UUID>` | `/password/[REDACTED]/[REDACTED]` |
+| 12 | D | `/account/reset/<UUID>` | `/account/reset/[REDACTED]` |
+| 13 | D | `/accept-invitation/Zq3vX9aBcD4eF5gH6iJ7kL` | `/accept-invitation/[REDACTED]` |
+| 14 | D | `/magic-link/V1StGXR8_Z5jdHi6B-myT` | `/magic-link/[REDACTED]` |
+| 15 | D | `/verify/123456` | `/verify/[REDACTED]` |
+| 16 | D | `/verify-email/abc/confirm` | `/verify-email/[REDACTED]/confirm` |
+| 17 | D | `/auth/reset/<UUID>;x=1` | `/auth/reset/[REDACTED];[REDACTED]` |
+| 18 | D | `/reset//<UUID>` | `/reset//[REDACTED]` |
+| 19 | D | `/reset-password/` | inchangée |
+| 20 | D | `/a/sid=SIDCANARY99/b` | `/a/sid=[REDACTED]/b` |
+| 21 | D | `/a/token=TOKCANARY/b` | `/a/token=[REDACTED]/b` |
+| 22 | D | `/a/page=2` | `/a/page=[REDACTED]` |
+| 23 | D | `/a/<JWT>=1` | `/[REDACTED]` |
+| 24 | D | `/files/aB3dE5fG7hJ9kL1m` | `/files/[REDACTED]` |
+| 25 | D | `/x?aB3dE5fG7hJ9kL1m=1` | `/x?redacted_key=[REDACTED]` |
+| 26 | D | `/api/v1/users/<UUID>` | inchangée |
+| 27 | D | `/o/<UUID>` | inchangée |
+| 28 | D | `/users/123` | inchangée |
+| 29 | D | `/docs/getting-started-guide` | inchangée |
+| 30 | D | `/api/users/123?id=5&page=2` | `/api/users/123?id=[REDACTED]&page=[REDACTED]` |
+| 31 | D | `/products/Widget2000/reviews` | inchangée |
+| 32 | EDGE | `http://[::1]:8080/x;a=b` | `http://::1:8080/x;[REDACTED]` |
+| 33 | EDGE | `https://shop.example:8443/x/y` (URL complète) | inchangée |
+| 34 | EDGE | `/x\udcff;s=1` | `/x\udcff;[REDACTED]` |
+| 35 | EDGE | `not a url` | `[REDACTED URL]` |
+| 36 | EDGE | `/<a×2000>` | `/[REDACTED]` |
+| 37 | EDGE | `/x/123456789012345678901234` | `/x/[REDACTED]` |
+| 38 | EDGE | `/users/12345678901234567890123` | inchangée |
+| 39 | EDGE | `/x?<a×40>=1` | `/x?redacted_key=[REDACTED]` |
+| 40 | EDGE | `/x?_x=1&items[0]=2&Page=3` | `/x?redacted_key=[REDACTED]&redacted_key=[REDACTED]&Page=[REDACTED]` |
+| 41 | EDGE | `/x/<B64KEY>` | `/x/[REDACTED]` |
+| 42 | EDGE | `/files/ab3de5fg7hj9kl1m` | inchangée |
+| 43 | B2 | `/resetpassword/<UUID>` | `/resetpassword/[REDACTED]` |
+| 44 | B2 | `/Account/ResetPassword/<UUID>` | `/Account/ResetPassword/[REDACTED]` |
+| 45 | B2 | `/passwordreset/<UUID>` | `/passwordreset/[REDACTED]` |
+| 46 | B2 | `/reset~password/<UUID>` | `/reset~password/[REDACTED]` |
+| 47 | B2 | `/reset+password/<UUID>` | `/reset+password/[REDACTED]` |
+| 48 | B2 | `/reset%2Fpassword/<UUID>` | `/reset%2Fpassword/[REDACTED]` |
+| 49 | B2 | `/a/password=PWCANARY/b` | `/a/password=[REDACTED]/b` |
+| 50 | B3 | `/reset-password/42/<UUID>` | `/reset-password/[REDACTED]/[REDACTED]` |
+| 51 | B3 | `/reset-password/42/Zq3vX9aBcD4eF5gH6iJ7kL` | `/reset-password/[REDACTED]/[REDACTED]` |
+| 52 | B3 | `/invite/accept/<UUID>` | `/invite/[REDACTED]/[REDACTED]` |
+| 53 | B3 | `/auth/reset/42/<UUID>` | `/auth/reset/[REDACTED]/[REDACTED]` |
+| 54 | B3 | `/auth/users/123` | `/auth/[REDACTED]/[REDACTED]` |
+| 55 | B3 | `/reset/42/confirm/<UUID>` | `/reset/[REDACTED]/confirm/[REDACTED]` |
+| 56 | N6 | `/share/AbCd1234` | `/share/[REDACTED]` |
+| 57 | N6 | `/shared/<UUID>` | `/shared/[REDACTED]` |
+| 58 | N6 | `/join/12345` | `/join/[REDACTED]` |
+| 59 | N6 | `/forgot-password/<UUID>` | `/forgot-password/[REDACTED]` |
+| 60 | N6 | `/sso/<UUID>` | `/sso/[REDACTED]` |
+| 61 | N6 | `/oauth/authorize` | `/oauth/[REDACTED]` |
+| 62 | N6 | `/pw/reset/<UUID>` | `/pw/reset/[REDACTED]` |
+| 63 | T1 | `/a/<HEX32>=1/b` | `/a/redacted_key=[REDACTED]/b` |
+| 64 | NR | `/auth/login` | inchangée |
+| 65 | NR | `/api/keys` | inchangée |
+| 66 | NR | `/monkey/42` | inchangée |
+| 67 | NR | `/barcode/42` | inchangée |
+| 68 | NR | `/authors/42` | inchangée |
+| 69 | NR | `/keyboard/42` | inchangée |
+| 70 | NR | `/joiner/42` | inchangée |
+**Notes de mutation (vérifiées sur la même table de 70 lignes)** : règle de sous-chaîne retirée
+⇒ 6 lignes B2 rouges ; mots courts admis en sous-chaîne (`CAPABILITY_SUBSTRING_MIN` → 1) ⇒ 5
+lignes de non-régression rouges (`/monkey/42`, `/barcode/42`, `/authors/42`, `/keyboard/42`,
+`/joiner/42`) ; exclusion `=` de `_capability` retirée ⇒ 2 lignes rouges (`/a/token=TOKCANARY/b`,
+`/a/password=PWCANARY/b`) ; chaînage B3 retiré (`previous = head`) ⇒ 4 lignes B3 rouges ; mots N6
+`share`/`shared`/`join`/`forgot` retirés ⇒ 3 lignes N6 rouges ; exemption UUID retirée ⇒ 2
+lignes D rouges (`/api/v1/users/<UUID>`, `/o/<UUID>`).
+**RÈGLE D'ARRÊT (v1.22.4 — dernier tour heuristique)** : après v1.22.4, toute autre forme d'URL
+qui laisserait un jeton en clair dans `requests/*` est enregistrée comme **résiduel ACCEPTÉ**
+(§S4.15.D, raison : journal LOCAL `requests/` 0700 sous `UMask=0077`, jamais notifié, jamais
+relu vers un LLM — I78), SAUF s'il s'agit d'une **route de framework courante** portant un jeton
+d'identification ou de capacité (réinitialisation, invitation, vérification, connexion magique,
+partage, désinscription, clé d'API) : seule une telle route justifie une nouvelle version de
+la règle, avec ligne de canari et mutant. Le relecteur classe chaque nouvelle trouvaille dans
+l'une des deux catégories ; la classification est tranchée par l'architecte.
