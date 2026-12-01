@@ -73,6 +73,7 @@ from bughunter.campaign import (
 )
 from bughunter.campaign.engine import (
     EXIT_BUDGET,
+    EXIT_JOURNAL,
     EXIT_KILLED,
     EXIT_OUTSIDE_WINDOW,
     EXIT_RATE_CAP,
@@ -196,6 +197,13 @@ from bughunter.security import (
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
+from bughunter.tools.requestlog import (
+    REQUEST_LAST_MAX,
+    RequestJournal,
+    read_request_log,
+    request_log_path,
+    validate_request_record,
+)
 from bughunter.tools.safety import redact_observation_text
 from bughunter.training import export_dataset, load_expectations
 
@@ -1713,6 +1721,10 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
     elif code == EXIT_OUTSIDE_WINDOW:
         print(f"  outside the authorised time window (scope.json time_windows): no attempt "
               f"lost; `campaign resume {t}` at the next opening (the runner waits for it)")
+    elif code == EXIT_JOURNAL:
+        print(f"  request journal unwritable: no request was sent without its record; fix the "
+              f"disk/permissions of the state directory, then `bughunter runner release "
+              f"--target {t}` (runner) or `campaign resume {t}`")
     elif code == EXIT_INTERRUPTED:
         print(f"  stopped (stop request, drain or interruption): the state is on disk, the "
               f"current item is untouched; `campaign resume {t}` continues")
@@ -1977,7 +1989,23 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
                                                    store, unattended=unattended)
             except _RuntimeBuildError as exc:
                 return _fail(f"cannot build the model runtime: {exc}", EXIT_USAGE)
-            # 6. today's resume path: the card use, then the engine (codes + 14..17)
+            # 5b. S4-6: the per-request journal (unattended only), opened BEFORE anything is
+            # written under state/<t>/ and before any request; unwritable => 18
+            journal = RequestJournal(
+                request_log_path(config.state_root(), config.safe_target_name(args.target)),
+                session=uuid.uuid4().hex, campaign_id=meta.id,
+                max_bytes=runner_cfg.logs.requests_max_bytes,
+                keep=runner_cfg.logs.requests_keep, clock=_unattended_clock)
+            try:
+                journal.open(tuple(lg.run_id for lg in loggers))
+            except Halt as halt:
+                _close_runtime(env, http)
+                print(f"{_halt_message(halt)} — the request journal cannot be written; "
+                      f"nothing written under {config.target_dir(args.target)}/",
+                      file=sys.stderr)
+                return HALT_EXIT[halt.kind]
+            env.guard.audit = journal
+            # 6. today's resume path: the card use, then the engine (codes + 14..18)
             with ExitStack() as cleanup:
                 cleanup.callback(_close_runtime, env, http)
                 store.append_card_use(_card_use(meta, "resume", resolved, loggers,
@@ -2077,6 +2105,8 @@ _HALT_MOTIVES: dict[int, str] = {
                  "`bughunter runner release --budget`",
     EXIT_OUTSIDE_WINDOW: "outside the authorised time window (OUTSIDE_WINDOW, exit 17) — "
                          "resumes at the next opening",
+    EXIT_JOURNAL: "request journal unwritable (JOURNAL_UNAVAILABLE, exit 18) — fix the state "
+                  "directory, then `bughunter runner release --target <t>`",
     EXIT_INTERRUPTED: "stop request or interruption (STOP_REQUESTED, exit 130)",
 }
 
@@ -2842,6 +2872,72 @@ def cmd_runner_release(args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+_REQUESTS_LAST_DEFAULT = 50
+
+
+def _request_key(record: dict[str, Any]) -> str:
+    """``<kind>/<phase>/<reason>`` of a VALID record (``-`` where it has none)."""
+    return f"{record['kind']}/{record.get('phase', '-')}/{record.get('reason', '-')}"
+
+
+def _requests_entry(target: str, alias: str, last: int) -> dict[str, Any]:
+    """One target of `runner requests`: the LIVE journal only, read-only (rotated files are
+    never read). ``OSError``/``ValueError`` (unreadable file) propagate to the caller."""
+    path = request_log_path(config.state_root(), config.safe_target_name(target))
+    records = read_request_log(path)
+    summary: dict[str, int] = {}
+    valid: list[dict[str, Any]] = []
+    for record in records:
+        try:
+            validate_request_record(record)
+        except ValueError:
+            key = "invalid"
+        else:
+            key = _request_key(record)
+            valid.append(record)
+        summary[key] = summary.get(key, 0) + 1
+    return {"target": target, "alias": alias, "exists": os.path.lexists(path),
+            "summary": dict(sorted(summary.items())), "last": valid[-last:]}
+
+
+def cmd_runner_requests(args: argparse.Namespace) -> int:
+    """The per-request journals (S4-6, §S4.16.2): read-only — no lock, no network, creates
+    NOTHING (not even state/.runner/). Local output for the operator, never notified."""
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    if not 1 <= args.last <= REQUEST_LAST_MAX:
+        return _fail(f"--last must be in 1..{REQUEST_LAST_MAX}", EXIT_USAGE)
+    if args.target is not None:
+        chosen = cfg.target(args.target)
+        if chosen is None:
+            return _fail(f"{args.target!r} is not a target of the runner config "
+                         f"{cfg.source}", EXIT_USAGE)
+        targets = [chosen]
+    else:
+        targets = list(cfg.targets)
+    entries: list[dict[str, Any]] = []
+    for tc in targets:
+        try:
+            entries.append(_requests_entry(tc.target, tc.alias, args.last))
+        except (OSError, ValueError) as exc:
+            return _fail(f"{tc.alias} ({tc.target}): unreadable request journal "
+                         f"({type(exc).__name__})", EXIT_ERROR)
+    if args.json:
+        print(json.dumps({"targets": entries}, ensure_ascii=False, sort_keys=True, indent=2))
+        return EXIT_DONE
+    for entry in entries:
+        total = sum(entry["summary"].values())
+        print(f"{entry['alias']} ({entry['target']}): {total} record(s)")
+        for key, count in entry["summary"].items():
+            print(f"  {key}: {count}")
+        for record in entry["last"]:
+            print("  " + json.dumps(record, ensure_ascii=False, sort_keys=True,
+                                    separators=(",", ":")))
+    return EXIT_DONE
+
+
 def _add_runner_parser(sub: Any) -> None:
     p_runner = sub.add_parser(
         "runner", help="unattended runner: supervisor loop, review queue, kill-switch")
@@ -2879,6 +2975,15 @@ def _add_runner_parser(sub: Any) -> None:
     which.add_argument("--budget", action="store_true", help="remove the budget halt")
     which.add_argument("--target", default=None, help="clear this target's suspension")
     p_release.set_defaults(func=cmd_runner_release)
+    p_requests = rsub.add_parser("requests", help="per-request journals of the unattended "
+                                                  "runs (read-only, local)")
+    add_config(p_requests)
+    p_requests.add_argument("--target", default=None, help="only this configured target")
+    p_requests.add_argument("--last", type=int, default=_REQUESTS_LAST_DEFAULT,
+                            help=f"show the last N valid records (1..{REQUEST_LAST_MAX}, "
+                                 f"default {_REQUESTS_LAST_DEFAULT})")
+    p_requests.add_argument("--json", action="store_true")
+    p_requests.set_defaults(func=cmd_runner_requests)
     p_kill = rsub.add_parser(
         "kill", help="engage the kill-switch (global, or one --target): stops every "
                      "request, model call and recon launch")

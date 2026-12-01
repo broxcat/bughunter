@@ -9,6 +9,10 @@ request via ``guard.identify``.
 A HALTING refusal (kill-switch, stop request…; ``guard.is_halt``) raises
 :class:`~bughunter.security.halt.Halt` instead of ``ScopeViolation`` (S4-1, §S4.4.4): it is
 not a scope refusal, and nothing is counted or sent.
+Per-request journal (S4-6, §S4.16.2): when the guard carries an ``audit`` (unattended child
+only) every request presented here is journaled — a refusal / halt BEFORE today's exception,
+an allowed request by a DURABLE write-ahead record BEFORE the counter and the transport, then
+its outcome (status, or the exception TYPE name). ``audit is None`` runs today's code.
 """
 
 from __future__ import annotations
@@ -37,6 +41,10 @@ class HttpResponse:
     # last value for a repeated name). Needed to carry session continuity across a request pair —
     # e.g. a second-order setter that establishes/regenerates the session the reader must reuse.
     set_cookies: list[str] = field(default_factory=list)
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, int((time.monotonic() - started) * 1000))
 
 
 class HttpClient:
@@ -73,32 +81,52 @@ class HttpClient:
         mutating: bool = False,
         content: bytes | None = None,
     ) -> HttpResponse:
+        audit = self._guard.audit  # S4-6: the unattended journal; None => today's code path
         decision = self._guard.check_url(url, category, mutating=mutating)
         if not decision.allow:
-            if self._guard.is_halt(decision):  # BEFORE the counter: nothing is sent
+            halting = self._guard.is_halt(decision)
+            if audit is not None:  # journaled, then EXACTLY today's exception (never blocked)
+                audit.refused(method=method, url=url, category=category, mutating=mutating,
+                              reason=decision.reason, halt=halting)
+            if halting:  # BEFORE the counter: nothing is sent
                 raise halt_for(decision)
             raise ScopeViolation(decision)
         sent_headers = self._guard.identify(headers or {})
+        # S4-6 write-ahead: the durable `send` record BEFORE the counter and the transport
+        # (Halt(JOURNAL_UNAVAILABLE) => nothing sent, sent_count unchanged).
+        seq = (audit.before_send(method=method, url=url, category=category, mutating=mutating)
+               if audit is not None else 0)
         started = time.monotonic()
         # S2.5-2: counted BEFORE the transport call (a transport error = "maybe sent").
         self._sent += 1
-        # follow_redirects forced False per-request, regardless of how the client was built.
-        resp = self._client.request(
-            method, url, headers=sent_headers, content=content, follow_redirects=False
-        )
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        location = resp.headers.get("location")
-        return HttpResponse(
-            status=resp.status_code,
-            reason=resp.reason_phrase,
-            headers={k: v for k, v in resp.headers.items()},
-            body=resp.content,
-            url=str(resp.request.url),
-            location=location,
-            elapsed_ms=elapsed_ms,
-            # split_commas defaults False so a cookie with a comma'd Expires date stays intact.
-            set_cookies=list(resp.headers.get_list("set-cookie")),
-        )
+        try:
+            # follow_redirects forced False per-request, regardless of how the client was built.
+            resp = self._client.request(
+                method, url, headers=sent_headers, content=content, follow_redirects=False
+            )
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            location = resp.headers.get("location")
+            response = HttpResponse(
+                status=resp.status_code,
+                reason=resp.reason_phrase,
+                headers={k: v for k, v in resp.headers.items()},
+                body=resp.content,
+                url=str(resp.request.url),
+                location=location,
+                elapsed_ms=elapsed_ms,
+                # split_commas defaults False so a cookie with a comma'd Expires date stays
+                # intact.
+                set_cookies=list(resp.headers.get_list("set-cookie")),
+            )
+        except BaseException as exc:  # journaled (type name only), then re-raised UNCHANGED
+            if audit is not None:
+                audit.after_send(seq, status=None, error=type(exc).__name__,
+                                 elapsed_ms=_elapsed_ms(started))
+            raise
+        if audit is not None:
+            audit.after_send(seq, status=response.status, error=None,
+                             elapsed_ms=max(0, elapsed_ms))
+        return response
 
     def get(
         self,

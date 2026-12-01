@@ -58,6 +58,10 @@ RUNNER_CONFIG_VERSION = 1
 _MAX_CONFIG_BYTES = 64 * 1024
 _MAX_TARGETS = 256
 _CHANNELS = frozenset({"log"})  # webhook = S4-5, email = S4-7 (not in this slice)
+# S4-6 (§S4.16.2): bounds of logs.requests_max_bytes (64 KiB .. 1 GiB, default 20 MiB)
+_REQUESTS_MAX_BYTES_MIN = 65536
+_REQUESTS_MAX_BYTES_MAX = 1073741824
+_REQUESTS_MAX_BYTES_DEFAULT = 20971520
 _SECRET_PARTS = frozenset({"url", "token", "password", "secret", "key"})
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
@@ -82,6 +86,9 @@ class NotifyConfig:
 class LogsConfig:
     events_max_bytes: int = 10 * 1024 * 1024
     events_keep: int = 5
+    # S4-6 (§S4.16.2): the per-request journal of each unattended child
+    requests_max_bytes: int = _REQUESTS_MAX_BYTES_DEFAULT
+    requests_keep: int = 10
 
 
 @dataclass(frozen=True)
@@ -128,7 +135,8 @@ _TOP_KEYS = frozenset({
 })
 _BUDGET_KEYS = frozenset({"tokens_per_24h", "llm_calls_per_24h"})
 _NOTIFY_KEYS = frozenset({"channels"})
-_LOGS_KEYS = frozenset({"events_max_bytes", "events_keep"})
+_LOGS_KEYS = frozenset({"events_max_bytes", "events_keep", "requests_max_bytes",
+                        "requests_keep"})
 _TARGET_KEYS = frozenset({"target", "alias", "model", "routing", "requests_per_hour"})
 
 
@@ -240,12 +248,14 @@ def _mapping(value: object, where: str, allowed: frozenset[str]) -> dict[str, An
 
 
 def _int(data: Mapping[str, Any], key: str, default: int, where: str, *,
-         maximum: int | None = None) -> int:
+         maximum: int | None = None, minimum: int | None = None) -> int:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise RunnerConfigError(f"{where}{key} must be an integer > 0")
     if maximum is not None and value > maximum:
         raise RunnerConfigError(f"{where}{key} must be at most {maximum}")
+    if minimum is not None and value < minimum:
+        raise RunnerConfigError(f"{where}{key} must be at least {minimum}")
     return value
 
 
@@ -323,7 +333,11 @@ def parse_runner_config(data: object, *, source: Path) -> RunnerConfig:
     logs_raw = _mapping(top.get("logs", {}), "logs", _LOGS_KEYS)
     logs = LogsConfig(events_max_bytes=_int(logs_raw, "events_max_bytes", 10 * 1024 * 1024,
                                             "logs."),
-                      events_keep=_int(logs_raw, "events_keep", 5, "logs.", maximum=100))
+                      events_keep=_int(logs_raw, "events_keep", 5, "logs.", maximum=100),
+                      requests_max_bytes=_int(
+                          logs_raw, "requests_max_bytes", _REQUESTS_MAX_BYTES_DEFAULT, "logs.",
+                          minimum=_REQUESTS_MAX_BYTES_MIN, maximum=_REQUESTS_MAX_BYTES_MAX),
+                      requests_keep=_int(logs_raw, "requests_keep", 10, "logs.", maximum=100))
     dispatch_reserve = _int(top, "dispatch_reserve", 60, "")
     recon_reserve = _int(top, "recon_reserve", 300, "")
     targets_raw = top.get("targets")

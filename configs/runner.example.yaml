@@ -33,6 +33,8 @@ notify:
 logs:
   events_max_bytes: 10485760
   events_keep: 5
+  requests_max_bytes: 20971520     # per-request journal of each target (65536..1073741824)
+  requests_keep: 10                # rotated files kept (1..100)
 targets:
   - target: acme.example           # name passed to `campaign resume` (campaign created by a human)
     alias: t1                      # the ONLY target identifier a notification carries

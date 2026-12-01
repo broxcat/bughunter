@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .audit import RequestAudit
 from .halt import (
     HALT_EXIT,
     Halt,
@@ -52,6 +53,7 @@ __all__ = [
     "KillSwitch",
     "MeterUsage",
     "RateLimiter",
+    "RequestAudit",
     "Scope",
     "ScopeAsset",
     "ScopeError",

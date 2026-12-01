@@ -318,9 +318,9 @@ def test_runner_dir_appears_only_with_an_unattended_child(
     if mode == "attended":
         assert runner == []
     else:
-        assert runner == [".runner", ".runner/meter.json", ".runner/meter.lock",
-                          ".runner/reqcap", f".runner/reqcap/{CAMPAIGN}.json",
-                          f".runner/reqcap/{CAMPAIGN}.lock"]
+        assert runner == [".runner", ".runner/meter.json", ".runner/meter.lock", ".runner/reqcap",
+                          f".runner/reqcap/{CAMPAIGN}.json", f".runner/reqcap/{CAMPAIGN}.lock",
+                          ".runner/requests", f".runner/requests/{CAMPAIGN}.jsonl"]
     # no new KIND of file under state/<t>/ (same top-level names as the attended resume)
     names = {k.split("/")[1] for k in step.after if k.startswith(f"{CAMPAIGN}/")}
     assert names <= {".campaign.lock", ".ledger.lock", ".ratelimit", "accounts.json",
@@ -379,3 +379,66 @@ def test_s4_3_runner_commands_footprint(tmp_path: Path, monkeypatch: pytest.Monk
     assert sorted(k for k in after if k.startswith(".runner")) == [
         ".runner", ".runner/events.jsonl", ".runner/runner.json", ".runner/runner.lock",
         ".runner/state.lock"]
+
+
+# --- S4-6 (I76 extended, I79): the per-request journal -------------------------------------
+# (b) no attended command ever BUILDS a RequestJournal nor appends to one, and every guard of an
+#     attended command has ``audit is None``; (c) ``runner requests`` creates nothing.
+
+from bughunter.security import ScopeGuard  # noqa: E402
+from bughunter.tools import requestlog  # noqa: E402
+
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_s4_6_attended_commands_never_journal_a_request(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], spy_install: Any
+) -> None:
+    rig = S4Rig()
+    root = tmp_path / name
+    state_root, flags = install_s4(root, monkeypatch, rig)
+    sc = Scenario(name, root, state_root, flags, rig)
+    capsys.readouterr()
+    journal_calls: list[str] = []
+    audits: list[object] = []
+    with monkeypatch.context() as m:
+        real_init = requestlog.RequestJournal.__init__
+
+        def init(self: Any, *a: Any, **k: Any) -> None:
+            journal_calls.append("RequestJournal")
+            real_init(self, *a, **k)
+
+        def append(*a: Any, **k: Any) -> Any:
+            journal_calls.append("append_jsonl")
+            raise AssertionError("an attended command journaled a request")
+
+        m.setattr(requestlog.RequestJournal, "__init__", init)
+        m.setattr(requestlog, "append_jsonl", append)
+        real_check = ScopeGuard.check_url
+
+        def check_url(self: ScopeGuard, *a: Any, **k: Any) -> Any:
+            audits.append(self.audit)
+            return real_check(self, *a, **k)
+
+        m.setattr(ScopeGuard, "check_url", check_url)
+        spy = spy_install(m, state_root)
+        SCENARIOS[name](Driver(sc, capsys))
+    assert journal_calls == [] and set(audits) <= {None}
+    assert spy.touched == [] and not (state_root / ".runner").exists()
+    for s in sc.steps:
+        assert not any("requests" in k for k in s.after if k.startswith(".runner")), s.argv
+
+
+def test_s4_6_runner_requests_creates_nothing(tmp_path: Path,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    from _runner_rig import make_campaign, make_rig, no_popen
+
+    no_popen(monkeypatch)
+    rig = make_rig(tmp_path, monkeypatch)
+    cfg = str(rig.config(["a.example"]).source)
+    make_campaign(rig.state, "a.example", pending=False)
+    base = tree(rig.tmp)
+    for argv in ([], ["--json"], ["--target", "a.example", "--last", "1"]):
+        assert main(["runner", "requests", "--config", cfg, *argv]) == 0
+        assert tree(rig.tmp) == base, argv
+    assert not (rig.state / ".runner").exists()

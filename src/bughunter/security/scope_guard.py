@@ -31,6 +31,7 @@ from typing import Literal
 from urllib.parse import parse_qsl, unquote
 from zoneinfo import ZoneInfo
 
+from .audit import RequestAudit
 from .halt import Halt, HaltKind, HaltSource
 from .policy import ExecutionPolicy, TestCategory, TimeWindow
 from .scope import (
@@ -208,6 +209,7 @@ class ScopeGuard:
         callback_allowlist: list[ScopeAsset] | None = None,
         *,
         halts: HaltSource | None = None,
+        audit: RequestAudit | None = None,
     ) -> None:
         self.assets = assets
         self.policy = policy
@@ -215,6 +217,10 @@ class ScopeGuard:
         self.limiter = limiter if limiter is not None else RateLimiter.from_policy(policy)
         self.callback_allowlist = callback_allowlist or []
         self.halts = halts  # None => no halt check at all (exactly the pre-S4 guard)
+        # S4-6 (§S4.16.2): the per-request journal, settable after construction. None => no
+        # journal (attended). NO guard method calls it: only HttpClient.request and the recon
+        # launcher (_GuardedRunner.run) do, around the guard's own decision.
+        self.audit = audit
 
     # -- halts (S4-1) -----------------------------------------------------------------
 

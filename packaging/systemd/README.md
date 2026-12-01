@@ -142,11 +142,25 @@ journalctl -u bughunter-runner -f           # runner + children stderr, notifica
 journalctl -u bughunter-runner -g notify    # the log notifier: one JSON line per event
 bh runner status [--json]                   # heartbeat alive|stale, kill, HALT, meter, targets
 bh runner review [--json]                   # what waits for a human (§6)
+bh runner requests [--target T] [--last N] [--json]   # per-request journals (below)
 ```
 
-`runner status`/`review` are read-only: no lock, no model, no network, they create nothing.
-The event journal is `/var/lib/bughunter/state/.runner/events.jsonl` (rotated per
+`runner status`/`review`/`requests` are read-only: no lock, no model, no network, they create
+nothing. The event journal is `/var/lib/bughunter/state/.runner/events.jsonl` (rotated per
 `logs:` in `runner.yaml`). Notifications carry only ids, counts and the target alias.
+
+**Per-request journal** (local audit, never notified, never written to journald): every
+unattended child records each target request and each recon tool launch — allowed, refused
+or halted — in `state/.runner/requests/<target>.jsonl` (directory 0700). An allowed request
+is recorded durably (fsync) BEFORE it is sent; a record carries the method, the scrubbed URL
+(no userinfo, no fragment, every query value `[REDACTED]`, at most 512 characters), the test
+category, the guard's reason, then the status or the exception TYPE — never a header, body,
+cookie, `Location`, refusal detail, exception message, tool argument or stdin. Rotated by
+size per `logs.requests_max_bytes` (default 20 MiB) keeping `logs.requests_keep` files
+(default 10): at most `requests_max_bytes × (requests_keep + 1)` per target. Attended
+commands never journal. `bh runner requests` summarises the LIVE file of each configured
+target (count per `kind/phase/reason`, invalid lines under `invalid`) and prints its last N
+valid records (default 50, at most 1000).
 
 **Runner exit codes** and what systemd does with them (`Restart=on-failure`,
 `RestartSec=30`, `RestartPreventExitStatus=2 14`):
@@ -250,7 +264,9 @@ and resumes it at its next tick (a target is relaunched only once a human acted)
 
 Child exit codes the runner reacts to (also printed by `campaign status` as `last stop:`):
 14 kill-switch, 15 hourly request cap (resumes when the sliding hour frees), 16 global token
-budget (`HALT`, §7), 17 outside the time window (resumes in the window), 130 interrupted.
+budget (`HALT`, §7), 17 outside the time window (resumes in the window), 18 request journal
+unwritable (`JOURNAL_UNAVAILABLE`: no request is ever sent without its record — the target
+is suspended `journal`, §7), 130 interrupted.
 
 ## 7. Releases (human)
 
@@ -259,10 +275,11 @@ bh runner release --target acme.example   # clears a suspension AND resets its e
 bh runner release --budget                # removes state/.runner/HALT
 ```
 
-- **Suspensions** (`runner status`: `suspended=errors|usage|cap_state`): after
+- **Suspensions** (`runner status`: `suspended=errors|usage|cap_state|journal`): after
   `max_consecutive_errors` child errors, a usage error (exit 2, e.g. invalid scope or a
-  required gate missing), or an unreadable hourly-cap file. Fix the cause, then `release
-  --target` (works while the runner runs: it takes `state/.runner/state.lock`).
+  required gate missing), an unreadable hourly-cap file, or an unwritable request journal
+  (exit 18: disk full or permissions of `state/.runner/requests/`). Fix the cause, then
+  `release --target` (works while the runner runs: it takes `state/.runner/state.lock`).
 - **Budget `HALT`**: posed when the rolling 24 h budget (`budget:` in `runner.yaml`, all
   targets) is exhausted or unreadable; children refuse to start (16) until a human runs
   `release --budget`. If the budget is **still** exhausted, the runner re-poses `HALT` at

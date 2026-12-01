@@ -419,8 +419,8 @@ def test_a_normal_unattended_resume_appends_one_card_use_and_runs(rig: URig) -> 
     assert cards_bytes(rig).startswith(cards) and len(new) == 1
     assert json.loads(new[0])["event"] == "resume"
     assert sorted(runner_files(rig.state)) == [
-        ".runner/meter.json", ".runner/meter.lock", ".runner/reqcap",
-        f".runner/reqcap/{HOST}.json", f".runner/reqcap/{HOST}.lock"]
+        ".runner/meter.json", ".runner/meter.lock", ".runner/reqcap", f".runner/reqcap/{HOST}.json",
+        f".runner/reqcap/{HOST}.lock", ".runner/requests", f".runner/requests/{HOST}.jsonl"]
 
 
 def test_the_unattended_child_never_approves(rig: URig) -> None:

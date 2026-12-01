@@ -12,6 +12,9 @@ Halts (S4-1, §S4.4.4): the pipeline wraps whatever runner it is given in ONE
 :class:`_GuardedRunner`, so every tool launch passes ``guard.check_launch`` first — a
 kill-switch / stop request raises :class:`Halt` (the tool is never launched), any other
 refusal is a ``returncode=126`` result. Passing a raw runner cannot bypass it.
+Per-launch journal (S4-6, §S4.16.2): when the guard carries an ``audit`` (unattended child
+only), a refusal / halt is journaled before today's outcome, and an allowed launch gets a
+DURABLE ``start`` record BEFORE the tool, then a ``done`` record in every case.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from bughunter.memory import Endpoint, Memory
-from bughunter.security import Halt, HourlyCap, Scope, ScopeGuard, halt_for
+from bughunter.security import Halt, HourlyCap, RequestAudit, Scope, ScopeGuard, halt_for
 from bughunter.tools.base import RunCtx
 from bughunter.tools.recon.external import (
     CommandResult,
@@ -94,13 +97,20 @@ class _GuardedRunner:
     def run(
         self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0
     ) -> CommandResult:
+        audit = self._guard.audit  # S4-6: the unattended journal; None => today's code path
         decision = self._guard.check_launch("ACTIVE_SCANNING")
         if not decision.allow:
-            if self._guard.is_halt(decision):
+            halting = self._guard.is_halt(decision)
+            if audit is not None:  # journaled, then EXACTLY today's outcome
+                audit.launch_refused(tool=_tool_name(argv), reason=decision.reason,
+                                     halt=halting)
+            if halting:
                 raise halt_for(decision)  # never launched
             return CommandResult(present=True, returncode=126, stdout="",
                                  stderr=f"refused [{decision.reason}]")
         hourly = self._guard.halts.hourly if self._guard.halts is not None else None
+        if audit is not None:
+            return self._audited_run(audit, hourly, argv, stdin=stdin, timeout=timeout)
         if hourly is None:
             return self._runner.run(argv, stdin=stdin, timeout=timeout)
         started = self._monotonic()
@@ -113,12 +123,54 @@ class _GuardedRunner:
         self._charge(hourly, started)
         return result
 
-    def _charge(self, hourly: HourlyCap, started: float) -> None:
+    def _audited_run(
+        self, audit: RequestAudit, hourly: HourlyCap | None, argv: list[str], *,
+        stdin: str | None, timeout: float,
+    ) -> CommandResult:
+        """S4-6 (§S4.16.2): the durable ``start`` record BEFORE the tool (``Halt`` => never
+        launched), the tool, the hourly charge, then — in EVERY case, after the charge
+        attempt — the ``done`` record: ``charged`` = what was booked (0 without a cap or when
+        the charge failed), ``error`` = the TYPE name of the tool's exception. The tool's own
+        exception, else the ``Halt(RATE_CAP)`` of a failed charge, propagates unchanged."""
+        seq = audit.before_launch(tool=_tool_name(argv))
+        started = self._monotonic()
+        returncode: int | None = None
+        error: str | None = None
+        charged = 0
+        try:
+            try:
+                result = self._runner.run(argv, stdin=stdin, timeout=timeout)
+            except BaseException as exc:
+                error = type(exc).__name__
+                if hourly is not None:
+                    with suppress(Halt):  # the tool's own exception wins (never masked)
+                        charged = self._charge(hourly, started)
+                raise
+            returncode = result.returncode
+            if hourly is not None:
+                charged = self._charge(hourly, started)
+            return result
+        finally:
+            elapsed = max(0.0, float(self._monotonic()) - float(started))
+            audit.after_launch(seq, returncode=returncode, error=error,
+                               elapsed_ms=int(elapsed * 1000), charged=charged)
+
+    def _charge(self, hourly: HourlyCap, started: float) -> int:
+        """Book ``ceil(rate × duration)`` requests; returns the number booked."""
         elapsed = max(0.0, float(self._monotonic()) - float(started))
+        booked = math.ceil(round(self._rate * elapsed, 6))
         try:  # rounded to 1e-6 first: float noise never adds a phantom request
-            hourly.charge(math.ceil(round(self._rate * elapsed, 6)))
+            hourly.charge(booked)
         except (OSError, ValueError):
             raise Halt("RATE_CAP", "hourly cap state unreadable (fail closed)") from None
+        return booked
+
+
+def _tool_name(argv: list[str]) -> str:
+    """``argv[0]`` only — never an argument nor stdin. The journal stores
+    ``tools.requestlog.safe_tool`` of it (that module is not imported here: no module of
+    ``orchestrator/`` imports the journal, I78)."""
+    return argv[0] if argv else ""
 
 
 def _dedupe(items: list[str]) -> list[str]:

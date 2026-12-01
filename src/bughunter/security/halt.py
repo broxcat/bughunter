@@ -34,13 +34,16 @@ from typing import Literal, get_args
 
 from . import capstore
 
-HaltKind = Literal["KILL_SWITCH", "STOP_REQUESTED", "RATE_CAP", "TOKEN_BUDGET", "OUTSIDE_WINDOW"]
+HaltKind = Literal["KILL_SWITCH", "STOP_REQUESTED", "RATE_CAP", "TOKEN_BUDGET", "OUTSIDE_WINDOW",
+                   "JOURNAL_UNAVAILABLE"]
 HALT_KINDS: tuple[HaltKind, ...] = get_args(HaltKind)
 
 # Exit code of each halt (§S4.4.10): every one leaves the campaign ``paused``.
+# JOURNAL_UNAVAILABLE (S4-6, §S4.16.2): the unattended per-request journal cannot be written
+# (fail closed: no request is sent without its record).
 HALT_EXIT: Mapping[HaltKind, int] = MappingProxyType({
     "KILL_SWITCH": 14, "RATE_CAP": 15, "TOKEN_BUDGET": 16, "OUTSIDE_WINDOW": 17,
-    "STOP_REQUESTED": 130,
+    "STOP_REQUESTED": 130, "JOURNAL_UNAVAILABLE": 18,
 })
 
 KILL_FILE_ENV = "BUGHUNTER_KILL_FILE"  # an EXTRA global flag (never replaces the default)

@@ -86,6 +86,7 @@ EXIT_DONE, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
 EXIT_INTERRUPTED = 130
 EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17  # S4, all paused
+EXIT_JOURNAL = 18  # S4-6: the unattended request journal is unwritable (paused, fail closed)
 
 _LOG = logging.getLogger(__name__)
 _LLM_PHASES: tuple[RoutablePhase, ...] = ROUTABLE_PHASES  # single source (S2-3, §S2.4)
@@ -650,7 +651,7 @@ def next_pick_is_recon(items: list[WorkItem]) -> bool:
 
 __all__ = [
     "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR",
-    "EXIT_INTERRUPTED", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
+    "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
     "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "CampaignEnv", "CampaignResult",
     "new_campaign", "next_pick_is_recon", "run_campaign",
 ]

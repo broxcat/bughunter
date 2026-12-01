@@ -19,14 +19,15 @@ from bughunter.campaign import CampaignState, Gate
 from .config import UNATTENDED_REQUIRED_GATES, RunnerConfig
 from .events import Event, EventType
 
-Suspension = Literal["errors", "usage", "cap_state"]
-SUSPENSIONS: frozenset[str] = frozenset({"errors", "usage", "cap_state"})
+Suspension = Literal["errors", "usage", "cap_state", "journal"]
+SUSPENSIONS: frozenset[str] = frozenset({"errors", "usage", "cap_state", "journal"})
 
-# Child exit codes (engine §S1.12 + S4 14..17); the runner never imports the engine's CLI.
+# Child exit codes (engine §S1.12 + S4 14..18); the runner never imports the engine's CLI.
 EXIT_DONE, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
 EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17
 EXIT_INTERRUPTED = 130
+EXIT_JOURNAL = 18   # S4-6: the child's request journal is unwritable (a human releases it)
 WAITING_ON_HUMAN: frozenset[int] = frozenset({EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP})
 FINISHED: frozenset[str] = frozenset({"done", "abandoned"})
 # A relaunch after these exits is reported (Q4: automatic resumptions are ALWAYS notified).
@@ -237,6 +238,9 @@ def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: T
     if code == EXIT_OUTSIDE_WINDOW:  # v1.20.3: eligibility waits on Snapshot.in_window
         return replace(progress, next_eligible_ts=now), (Event(
             "window_paused", now, target=target, campaign_id=cid, exit=code),)
+    if code == EXIT_JOURNAL:   # S4-6: suspended until `runner release --target` (human)
+        new, event = _suspend(done, target, "journal", now, view)
+        return new, (replace(event, exit=code),)
     if code == EXIT_INTERRUPTED and signalled:
         return replace(done, next_eligible_ts=now), ()
     # 1, any other code, a signal (negative), an unexpected 130 (hyp. 150: no special case)
@@ -253,7 +257,7 @@ def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: T
 
 __all__ = [
     "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR",
-    "EXIT_INTERRUPTED", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
+    "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
     "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "FINISHED", "SUSPENSIONS",
     "WAITING_ON_HUMAN", "CampaignView", "Snapshot", "Suspension", "TargetState", "TickPlan",
     "on_exit", "plan_tick", "reserve_need",
