@@ -1,5 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Amendement v1.22.10 (2026-12-01)** : revue S4-7b PASS — dérive approuvée (`--egress-mode`…)
+> et lacune corrigée avant commit : aucune source ne rouvre une plage jamais autorisée
+> (`NEVER_ALLOW`, métadonnées) ; runbook durci (§S4.16.4(b) *(v1.22.10)*, hyp. 240–242).
+>
 > **Livraison v1.22.9 (2026-12-01)** : **S4-7a LIVRÉ** — feat `de319d4` (gate 5425, PASS au 1er
 > passage) : §S4.16.18 ; contrat S4-7b relu (§S4.16.4(b) *(v1.22.9)* : résolveurs DNS, sémantique
 > systemd vérifiée, secrets). Prochaine unité : S4-7b.
@@ -139,6 +143,15 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.10 (2026-12-01, revue S4-7b PASS — dérive approuvée, lacune corrigée avant commit)** —
+  PLAN seul ; aucun code, aucun commit. Dérive approuvée : `--egress-mode` (au lieu de `--mode`),
+  import `pathlib`, `_ADDRESS_LABEL`, `yaml.YAMLError` attrapée, numérotation par rang de carte
+  distincte, ordre des notes, zone IPv6 retirée. **Lacune corrigée** : `NEVER_ALLOW`
+  (`0.0.0.0/8`, `169.254.0.0/16`, `224.0.0.0/4`, `240.0.0.0/4`, `fe80::/10`, `ff00::/8`) et
+  `METADATA_ADDRESSES` ne sont jamais mis en `Allow` (seule exception : résolveur lien-local EXACT
+  hors métadonnées) ; un actif interne doit être INCLUS dans une plage interne ; `_check_endpoint`
+  / `_check_asset` exacts, tests et mutants. Runbook : rendu en `mktemp -d`, `sudo` cohérent,
+  sonde dans le cgroup du service, recherche BPF conservée. Hyp. 240–242.
 - **v1.22.9 (2026-12-01, S4-7a LIVRÉ ; contrat S4-7b relu)** — PLAN seul ; aucun code, aucun
   commit. (1) **§S4.16.18** : S4-7a livré `de319d4` (docs `0e20ee6`), gate 5425 / 1 skipped,
   `tests/test_runner_email.py` 173 cas, PASS au 1er passage, exceptions 7a-1/7a-2 utilisées,
@@ -2446,6 +2459,14 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      dans une variable ; la sortie n'en porte que des IP (jamais l'URL ni le nom d'hôte).
 239. **Adresses e-mail dot-atom** *(v1.22.9)* — `From` analysé = enveloppe ; aucun octet de
      contrôle ; resserrement minime groupé avec S4-7b.
+240. **Plages jamais autorisées** *(v1.22.10)* — `Allow` l'emporte sur `Deny` : une seule entrée
+     trop large rouvrirait les métadonnées ; aucune source ne met une adresse de métadonnées en
+     `Allow`, et seuls des résolveurs lien-local EXACTS échappent à `NEVER_ALLOW`.
+241. **Actif interne admis seulement s'il est inclus dans une plage interne** *(v1.22.10)* — un
+     actif plus large que la plage (`10.0.0.0/7`, `0.0.0.0/0`) annulerait la couche ; l'opérateur
+     doit restreindre le scope.
+242. **Sonde dans le cgroup du service** *(v1.22.10)* — seule une sonde soumise au MÊME programme
+     BPF prouve que le noyau applique le drop-in au runner.
 
 ---
 
@@ -8684,7 +8705,7 @@ maintenant**, **B en opt-in seulement**, C et D documentées seulement) :
 | Option | Couvre | Limites | Statut |
 |---|---|---|---|
 | **A. Drop-in « deny-internal »** (`IPAddressDeny=` des plages internes, `IPAddressAllow=` bouclage + LLM/tokenizer/notifications internes + IP/CIDR littéraux du scope) | TOUT le cgroup : HTTP Python, LLM, **binaires Go de recon** ; ferme métadonnées cloud, lien-local, RFC 1918, CGNAT même si un hôte du scope y RÉSOUT (rebinding DNS) | statique, sans DNS des cibles ; ne restreint PAS l'Internet public (le guard le fait par nom) ; le bouclage reste joignable (LLM local, résolveur `127.0.0.53`, Burp) | **ACTIVÉE** (rendue par `runner egress`, installée par l'opérateur) |
-| **B. Drop-in « allowlist »** (`IPAddressDeny=any` + allow bouclage, LLM, tokenizer, notifications, IP résolues des hôtes EXACTS et IP/CIDR du scope) | tout le cgroup, Internet compris | instantané DNS au rendu : IP de CDN tournantes ⇒ connexions bloquées jusqu'au re-rendu (échec fermé, erreurs de transport) ; IP de CDN PARTAGÉES ⇒ n'isole pas un hôte hors scope (le guard le fait) ; impossible avec un actif `WILDCARD_DOMAIN` | **OPT-IN** (`--mode allowlist`) |
+| **B. Drop-in « allowlist »** (`IPAddressDeny=any` + allow bouclage, LLM, tokenizer, notifications, IP résolues des hôtes EXACTS et IP/CIDR du scope) | tout le cgroup, Internet compris | instantané DNS au rendu : IP de CDN tournantes ⇒ connexions bloquées jusqu'au re-rendu (échec fermé, erreurs de transport) ; IP de CDN PARTAGÉES ⇒ n'isole pas un hôte hors scope (le guard le fait) ; impossible avec un actif `WILDCARD_DOMAIN` | **OPT-IN** (`--egress-mode allowlist`, v1.22.10) |
 | **C. nftables `meta skuid`** + assistant root mettant à jour des jeux d'IP | idem B, dynamique | démon privilégié qui résout le DNS : nouvelle surface root, hors « CLI + fichiers » | documentée seulement |
 | **D. Contrôle applicatif des IP résolues** dans `HttpClient` après l'ALLOW du guard | HTTP Python seulement | TOCTOU (httpx re-résout), DNS dans le chemin chaud, pas la recon Go ; doublon de A | documentée seulement |
 Dans TOUS les cas le scope guard reste la défense primaire ; aucun code du guard ni de
@@ -8745,7 +8766,7 @@ IPAddressAllow=<allow joints par une espace>
 ```
 (commentaires sur LEURS PROPRES lignes : systemd n'admet pas de commentaire en fin de ligne ; les
 deux affectations vides remettent les listes à zéro.)
-**CLI** `bughunter runner egress --config <runner.yaml> [--mode deny-internal|allowlist]
+**CLI** `bughunter runner egress --config <runner.yaml> [--egress-mode deny-internal|allowlist]
 [--no-resolve]` (`cli.cmd_runner_egress`, défaut `deny-internal`) : endpoints = hôtes de
 `card.endpoint` et (s'il est non vide) `card.tokenize_endpoint` des cartes DISTINCTES de toutes
 les cibles (chargées par les chargeurs existants de cartes/routage, comme l'enfant ; numérotés
@@ -8829,11 +8850,11 @@ le texte (b) ci-dessus.)*
   scope n'est jamais autorisé : anti-rebinding, hyp. 205) ; en allowlist les hôtes EXACTS du
   scope le sont aussi. Couture `egress._resolve` (`socket.getaddrinfo(host, None)`, adresses
   dédupliquées, ordre conservé) ; tests : résolveur factice + anti-socket.
-- **CLI** : `bughunter runner egress --config <runner.yaml> [--mode {deny-internal,allowlist}]
+- **CLI** : `bughunter runner egress --config <runner.yaml> [--egress-mode {deny-internal,allowlist}]
   [--no-resolve]` (défaut `deny-internal`) ; ordre : `load_dotenv` → `_runner_config` (2) →
   `resolve_channels` (2) → cartes (2) → scopes (`load_scope`, illisible ⇒ `None`) →
   `resolv.conf` (illisible ⇒ `None`) → `plan_egress` (`EgressError` ⇒ 2) → `render_dropin` sur
-  stdout, exit 0. Aucun verrou, aucune écriture, aucun `state/.runner/`. `--mode` hors choix ⇒
+  stdout, exit 0. Aucun verrou, aucune écriture, aucun `state/.runner/`. `--egress-mode` hors choix ⇒
   argparse (2).
 - **Résiduel ACCEPTÉ** (§S4.15.D.16) : `INTERNAL_RANGES` ne refuse ni le préfixe NAT64 local
   (`64:ff9b:1::/48`) ni 6to4 (`2002::/16`) qui peuvent embarquer une IPv4 interne ; un VPS
@@ -8854,6 +8875,114 @@ le texte (b) ci-dessus.)*
   IPAddressDeny -p IPAddressAllow` + requête vers `169.254.169.254` qui échoue ; re-rendu à
   chaque changement de config, carte, scope, `resolv.conf` ou IP d'endpoint) — l'OUTIL n'installe
   rien, n'appelle jamais `systemctl` ; + la phrase SMTP/CA de §S4.16.18.B.2.
+
+*(v1.22.10 — revue S4-7b PASS sur l'arbre de travail ; dérive approuvée et UNE lacune corrigée
+avant commit ; ce bloc PRIME sur les blocs précédents de (b).)*
+- **Dérive approuvée par l'orchestrateur** : drapeau `--egress-mode {deny-internal,allowlist}`
+  (remplace `--mode` PARTOUT dans (b) : un préfixe `--mode` serait ambigu avec les options
+  globales `--model*` ; `allow_abbrev` de l'analyseur INCHANGÉ) ; `runner/egress.py` importe aussi
+  `pathlib` (`RESOLV_CONF`) ; nom `_ADDRESS_LABEL` pour l'étiquette DNS de l'adresse e-mail
+  (`runner/config.py`) ; le chargement des cartes attrape aussi `yaml.YAMLError` (⇒ 2) ; rôles
+  `llm endpoint #<n>` / `tokenizer endpoint #<n>` numérotés par le RANG de la carte distincte ;
+  ordre des notes = notes d'allow dans l'ordre TRIÉ de `allow`, puis avertissements dans leur
+  ordre de génération ; zone IPv6 (`%eth0`) retirée du CIDR d'un résolveur (`fe80::1/128`).
+- **LACUNE CORRIGÉE — un actif de scope ne rouvre jamais une plage interdite** *(décision
+  orchestrateur)* : constaté — en deny-internal tout actif `IP`/`CIDR` qui RECOUPE une plage
+  interne est autorisé EN ENTIER, et `Allow` l'emporte sur `Deny` : un actif `169.254.169.254`,
+  `169.0.0.0/8` ou `0.0.0.0/0` rouvrait les métadonnées (et `0.0.0.0/0` TOUTES les plages
+  internes). Règle EXACTE (`runner/egress.py`), appliquée dans LES DEUX modes, AVANT tout
+  `allow()` :
+```python
+NEVER_ALLOW: tuple[str, ...] = (
+    "0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "fe80::/10", "ff00::/8")
+METADATA_ADDRESSES: tuple[str, ...] = (
+    "169.254.169.254/32", "169.254.170.2/32", "fd00:ec2::254/128", "100.100.100.200/32")
+_NEVER: tuple[_Net, ...] = tuple(ipaddress.ip_network(n) for n in NEVER_ALLOW)
+_METADATA: tuple[_Net, ...] = tuple(ipaddress.ip_network(n) for n in METADATA_ADDRESSES)
+_LINK_LOCAL: tuple[_Net, ...] = (ipaddress.ip_network("169.254.0.0/16"),
+                                 ipaddress.ip_network("fe80::/10"))
+
+def _hits(net: _Net, ranges: Sequence[_Net]) -> bool:
+    return any(net.version == r.version and net.overlaps(r) for r in ranges)
+
+def _check_endpoint(net: _Net, role: str, *, resolver: bool) -> None:
+    """`net` = /32 ou /128 d'un endpoint (LLM, tokenizer, webhook, SMTP) ou d'un résolveur."""
+    if _hits(net, _METADATA):
+        raise EgressError(f"{role} is a cloud metadata address: never allowed"
+                          + (" (point /etc/resolv.conf at the systemd-resolved stub "
+                             "127.0.0.53)" if resolver else ""))
+    if _hits(net, _NEVER) and not (resolver and _hits(net, _LINK_LOCAL)):
+        raise EgressError(f"{role} lies in a never-allowed range "
+                          "(link-local, multicast, reserved)")
+
+def _check_asset(net: _Net, alias: str) -> None:
+    """Actif IP/CIDR/URL-à-IP, OU adresse résolue d'un hôte exact du scope (allowlist)."""
+    if _hits(net, _NEVER) or _hits(net, _METADATA):
+        raise EgressError(f"scope of {alias}: an asset overlaps a never-allowed range "
+                          "(link-local/metadata, multicast, reserved): narrow the scope")
+    if _internal(net) and not any(net.version == r.version and net.subnet_of(r)
+                                  for r in _INTERNAL):
+        raise EgressError(f"scope of {alias}: an asset spans beyond an internal range: "
+                          "narrow it to the internal part you are authorised to test")
+```
+  Câblage EXACT dans `plan_egress` : chaque `net` de `_lookup(endpoint.host, …)` passe par
+  `_check_endpoint(net, endpoint.role, resolver=endpoint.role.startswith("dns resolver #"))`
+  AVANT `allow` ; chaque `asset_net` (et, en allowlist, chaque adresse résolue d'un hôte exact du
+  scope) passe par `_check_asset(net, alias)` AVANT `allow`. Sémantique : (1) AUCUNE source
+  (actif, endpoint, résolveur) ne met dans `IPAddressAllow=` une adresse de
+  `METADATA_ADDRESSES` ; (2) seule exception à `NEVER_ALLOW` : un RÉSOLVEUR de `resolv.conf`
+  lien-local (`169.254.0.0/16`, `fe80::/10`), et seulement son adresse EXACTE (`/32`, `/128`) —
+  légitime sur certains hôtes (AWS `169.254.169.253`, RDNSS `fe80::1`) ; JAMAIS depuis un actif
+  de scope ni un endpoint ; un résolveur en `0.0.0.0/8`, multicast ou `240.0.0.0/4` ⇒ 2 ; un
+  résolveur égal à une adresse de métadonnées (GCP utilise `169.254.169.254` comme DNS) ⇒ 2 avec
+  le remède « stub systemd-resolved » (le stub tourne HORS du cgroup) ; (3) un actif qui recoupe
+  une plage interne n'est admis que s'il est INCLUS dans UNE plage interne (`subnet_of`, égalité
+  comprise : `10.0.0.0/8` admis, `10.0.0.0/7`, `172.0.0.0/8`, `0.0.0.0/0` refusés) ; (4) un actif
+  public (hors plages internes) : aucune ligne en deny-internal, autorisé en allowlist. Le
+  message nomme l'ALIAS ou le RÔLE, jamais l'adresse ni l'hôte.
+  **Tests** (`tests/test_runner_egress.py`, sorties exactes) : actif `169.254.169.254`,
+  `169.0.0.0/8`, `0.0.0.0/0`, `10.0.0.0/7`, `172.0.0.0/8`, `224.0.0.1`, URL `http://[fe80::1]/`
+  ⇒ 2 dans les DEUX modes ; actif `10.0.0.0/8` ⇒ `allow 10.0.0.0/8` ; `10.1.2.0/24` ⇒ autorisé ;
+  `203.0.113.0/24` ⇒ aucune ligne (deny-internal) / autorisé (allowlist) ; résolveur
+  `169.254.169.253` ⇒ `169.254.169.253/32` ; `fe80::1%eth0` ⇒ `fe80::1/128` ; résolveur
+  `169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`, `224.0.0.251` ⇒ 2 ; endpoint LLM
+  `169.254.10.10` ⇒ 2 ; endpoint LLM NOMMÉ résolvant en `169.254.169.254` ⇒ 2 ; hôte exact du
+  scope résolvant en `169.254.169.254` (allowlist) ⇒ 2 ; PROPRIÉTÉ sur tout plan rendu : aucune
+  entrée de `allow` ne recoupe `METADATA_ADDRESSES`, et toute entrée qui recoupe `NEVER_ALLOW`
+  est un `/32`|`/128` lien-local issu d'un résolveur. **Mutants** : `_check_asset` retiré ⇒ actif
+  `169.254.169.254` rouge ; clause `subnet_of` retirée ⇒ `10.0.0.0/7`/`172.0.0.0/8` rouges ;
+  contrôle métadonnées des résolveurs retiré ⇒ résolveur `169.254.169.254` rouge ; exception
+  lien-local des résolveurs retirée ⇒ `169.254.169.253`/`fe80::1` rouges (attendus autorisés) ;
+  `_check_endpoint` retiré ⇒ LLM `169.254.10.10` rouge ; exception étendue aux actifs ⇒ actif
+  `169.254.169.254` rouge.
+- **Runbook §9 (corrections)** : (a) rendu dans un dossier PRIVÉ, `sudo` cohérent :
+  ```bash
+  D="$(mktemp -d)"                               # 0700, propre à l'opérateur
+  sudo -u bughunter sh -c 'set -a; . /etc/bughunter/runner.env; set +a
+    export BUGHUNTER_STATE_DIR=/var/lib/bughunter/state
+    exec /opt/bughunter/.venv/bin/bughunter runner egress --config /etc/bughunter/runner.yaml' \
+    > "$D/50-egress.conf"
+  less "$D/50-egress.conf"                       # relire chaque ligne
+  sudo install -d -o root -g root -m 0755 /etc/systemd/system/bughunter-runner.service.d
+  sudo install -o root -g root -m 0644 "$D/50-egress.conf" \
+       /etc/systemd/system/bughunter-runner.service.d/50-egress.conf
+  rm -r "$D"
+  sudo systemctl daemon-reload
+  sudo systemctl restart bughunter-runner
+  sudo systemctl show bughunter-runner -p IPAddressDeny -p IPAddressAllow
+  ```
+  (b) **sonde DANS le cgroup même du runner** (le service doit tourner ; un `systemd-run`
+  séparé n'a pas le même cgroup) — la sonde rejoint le cgroup feuille du service puis abandonne
+  les privilèges :
+  ```bash
+  CG="/sys/fs/cgroup$(systemctl show -P ControlGroup bughunter-runner)"
+  sudo sh -c 'echo $$ > "$1/cgroup.procs" && exec setpriv --reuid=bughunter --regid=bughunter \
+    --clear-groups curl -sS -m 5 http://169.254.169.254/' sh "$CG"   # DOIT échouer
+  ```
+  (même procédé avec l'endpoint LLM : DOIT réussir) ; (c) la recherche de l'avertissement BPF
+  est CONSERVÉE (`journalctl -u bughunter-runner | grep -i bpf`) ; (d) shakedown sous le drop-in :
+  une recon, un appel LLM et une notification réussissent. Le test I74 (« aucun script du dépôt
+  ne nomme `systemctl` ») est inchangé : ces commandes vivent dans le runbook seulement.
 
 #### S4.16.5 S4-8 — suspension par gate, opt-in par campagne *(décision par défaut D5)*
 **Analyse** : A1 — tant qu'un item approuvé est dispatchable, aucun gate ne s'ouvre ; la perte
