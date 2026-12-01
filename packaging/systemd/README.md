@@ -52,8 +52,10 @@ UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
 /opt/bughunter/.venv/bin/bughunter --help >/dev/null && echo ok
 # no /opt/bughunter/.env: /etc/bughunter/runner.env is the service's only env source
 
-# 2.4 optional recon tools — on the system PATH, NOT in ~/go/bin (hidden by ProtectHome)
-GOBIN=/usr/local/bin go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0  # etc., README
+# 2.4 optional recon tools — on the system PATH, NOT in ~/go/bin (hidden by ProtectHome):
+#     pinned Go + the five tools (Dockerfile tags) + pinned nuclei templates, idempotent; then
+#     point the service's nuclei at the templates (SHAKEDOWN.md "Recon toolchain install (VPS)")
+sudo bash /opt/bughunter/scripts/install-recon-tools.sh
 
 # 2.5 configuration + secrets
 install -d -o root -g bughunter -m 0750 /etc/bughunter

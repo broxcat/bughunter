@@ -157,6 +157,112 @@ restarted (still inactive after `RestartSec=30`); an exit 1, if one occurs, is r
 state dir is the only tree the service wrote (`/var/lib/bughunter`); nothing was submitted
 anywhere.
 
+#### Slice 2 acceptance (S4-5..S4-8)
+
+Covers the webhook (S4-5), the per-request journal (S4-6), e-mail (S4-7a), the egress drop-in
+(S4-7b/c) and per-gate checkpoints (S4-8). The procedure lives in the runbook — follow it,
+do not improvise; this list is only what must be ticked. Prerequisite: the recon toolchain of
+[Recon toolchain install (VPS)](#recon-toolchain-install-vps) below.
+
+- [ ] **Render** the drop-in as the service user with `runner.env` loaded:
+      `bh runner egress --config /etc/bughunter/runner.yaml` (exact command block:
+      [`packaging/systemd/README.md`](packaging/systemd/README.md) §9); review every line.
+- [ ] **Install** it per §9 (`50-egress.conf` under `bughunter-runner.service.d/`,
+      `daemon-reload`, restart) and check that `systemctl show bughunter-runner -p
+      IPAddressDeny -p IPAddressAllow` shows it; `journalctl -u bughunter-runner | grep -i
+      bpf` shows no BPF warning.
+- [ ] **Metadata probe** from INSIDE the runner's cgroup (§9 block, with its empty-`ControlGroup`
+      guard; the printed `/proc/self/cgroup` is `…/bughunter-runner.service`) towards
+      `http://169.254.169.254/` fails IMMEDIATELY with `curl: (7) … Operation not permitted`.
+      A timeout (`curl: (28)`) is NOT a pass — it proves nothing on a VPS without metadata.
+- [ ] The same probe towards the LLM endpoint succeeds.
+- [ ] Under the drop-in, one **recon** run succeeds (a campaign resumed by the runner):
+      `bh runner requests --target <t> --json` shows `launch` / `done` records for the recon
+      tools (recon output is not printed to the journal, so the journal proves nothing).
+- [ ] Under the drop-in, one **LLM call** succeeds (the campaign progresses past its first
+      model step; no transport error in the journal).
+- [ ] Under the drop-in, one **notification** is delivered on every configured channel:
+      the `log` line (`journalctl -u bughunter-runner -g notify`), plus the webhook POST
+      and/or the e-mail if configured (runbook §4) — and no `notify_failed` event.
+- [ ] `bh runner requests --target <t> --last 20` shows the per-request journal of that run
+      (counts per kind/phase/reason; scrubbed URLs, query values `[REDACTED]`).
+- [ ] Optional (S4-8): a campaign started with `campaign run --gating per_gate` shows one
+      pending checkpoint per gate in `bh runner review`, each decided by its own id (runbook §6).
+
+Pass: every box ticked; a DNS or transport failure under the drop-in means a missing
+`IPAddressAllow=` (re-render per §9), never a reason to drop the drop-in.
+
+### Recon toolchain install (VPS)
+
+`scripts/install-recon-tools.sh` installs the recon toolchain reproducibly on the Ubuntu 24.04
+VPS (amd64 or arm64), instead of the hand-run `go install` lines of runbook §2.4:
+
+```bash
+sudo bash scripts/install-recon-tools.sh                      # templates in /opt/nuclei-templates
+sudo bash scripts/install-recon-tools.sh --templates-dir /srv/nuclei-templates   # elsewhere
+```
+
+What it pins (single source: the variables at the top of the script):
+
+- **Go 1.27.4** from `https://go.dev/dl/`, SHA256-checked (`sha256sum -c`) before extraction
+  into `/usr/local/go` — skipped when a Go ≥ 1.26 is already present (the tools' `go.mod`
+  need 1.26). `GOTOOLCHAIN=local`: no other toolchain is ever downloaded.
+- **subfinder / httpx / katana / gau / nuclei** at the exact tags of the Dockerfile and
+  README (`go install <pkg>@<tag>`, modules verified by `sum.golang.org`), installed to
+  `/usr/local/bin` (mode 0755) — the system PATH the service sees.
+- **nuclei-templates `v10.5.3`**, commit `06e2a782a9a17331248f1d5b970e155b825213df` (the
+  script aborts on any other), root-owned and read-only to the service. nuclei's own updater
+  (`-update-templates`) is never used.
+
+Prerequisites it does not install: `apt-get install -y ca-certificates curl git tar`.
+
+Verify (the script prints the same summary at the end; none of this runs a recon tool):
+```bash
+/usr/local/go/bin/go version
+/usr/local/go/bin/go version -m /usr/local/bin/nuclei | head -3   # path + mod … v3.11.1
+git -C /opt/nuclei-templates rev-parse HEAD                       # 06e2a782a9a1…
+```
+
+Point the SERVICE's nuclei at the pinned templates — bughunter runs `nuclei` without `-t`, so
+configure the service user (flag names from the nuclei v3.11.1 source; check once by hand):
+
+- add `NUCLEI_TEMPLATES_DIR='/opt/nuclei-templates'` to `/etc/bughunter/runner.env` (the
+  runner's children inherit it; same as `-ud`);
+- add the line `disable-update-check: true` to `/var/lib/bughunter/.config/nuclei/config.yaml`
+  (same as `-duc` / `-disable-update-check`: no template update check or download at run
+  time). The file must exist BEFORE nuclei's first run as `bughunter`: when it is missing,
+  nuclei (goflags) writes a default one and does NOT merge it on that run. Create it first:
+
+```bash
+sudo -u bughunter install -d -m 0700 /var/lib/bughunter/.config /var/lib/bughunter/.config/nuclei
+# idempotent: a duplicated YAML key makes nuclei silently ignore the WHOLE file
+F=/var/lib/bughunter/.config/nuclei/config.yaml
+sudo -u bughunter grep -qx 'disable-update-check: true' "$F" 2>/dev/null \
+  || echo 'disable-update-check: true' | sudo -u bughunter tee -a "$F" >/dev/null
+```
+
+Checks — each of them can fail (run them before and after one recon with `--nuclei`):
+```bash
+grep -c '^disable-update-check:' /var/lib/bughunter/.config/nuclei/config.yaml   # prints 1 (a
+#   duplicate key makes nuclei ignore the whole file and re-enables the update check)
+grep -x 'disable-update-check: true' /var/lib/bughunter/.config/nuclei/config.yaml   # matches
+sudo -u bughunter sh -c 'set -a; . /etc/bughunter/runner.env; set +a
+  export HOME=/var/lib/bughunter; exec nuclei -tl' 2>&1 | grep -m1 'templates for'
+#   -> "… nuclei templates for /opt/nuclei-templates" (NOT `nuclei -tv`: it runs while the
+#      flags are parsed, before NUCLEI_TEMPLATES_DIR is applied, and shows nuclei's own
+#      config directory even when the setup is right)
+git -C /opt/nuclei-templates status --porcelain    # empty: nuclei wrote nothing in it
+git -C /opt/nuclei-templates rev-parse HEAD        # still 06e2a782a9a17331248f1d5b970e155b825213df
+test ! -e /var/lib/bughunter/nuclei-templates && echo ok   # nuclei's default dir never created
+```
+
+Idempotent: re-running is a no-op when the versions match (Go ≥ 1.26 present; each tool's
+embedded build info — `go version -m` — names the pinned package and tag; the templates
+checkout is clean at the pinned commit). A mismatching tool is rebuilt and replaced; a
+mismatching templates tree is re-cloned and swapped in, the old one kept as `<dir>.prev`. To
+bump a tool, change its tag in the script, the Dockerfile and README.md together
+(`tests/test_recon_install_script.py` fails if one moves alone).
+
 ### Chaining `bench` (XBOW, optional)
 
 `bench` runs a suite against a card and prints metrics (solve-rate, steps, FP-rate, cost,
