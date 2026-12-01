@@ -11,7 +11,17 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from bughunter.security import Scope, ScopeError, ScopeGuard, detect_scope_asset, load_scope
+from bughunter.security import (
+    HaltSource,
+    KillSwitch,
+    Scope,
+    ScopeError,
+    ScopeGuard,
+    detect_scope_asset,
+    global_kill_paths,
+    load_scope,
+    target_kill_path,
+)
 from bughunter.security.policy import (
     DEFAULT_REQUESTS_PER_SECOND,
     FALLBACK_USER_AGENT,
@@ -119,13 +129,26 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     )
 
 
-def build_guard(scope: Scope, target: str) -> ScopeGuard:
-    """Assemble the mandatory scope guard for a target (local rate limiter, file-locked)."""
+def default_halts(target: str) -> HaltSource:
+    """The attended halt source of ``target``: the kill-switch alone — the global flag
+    ``<state_root>/.runner/KILL``, ``$BUGHUNTER_KILL_FILE`` when set (an EXTRA flag, A2) and
+    ``<state_root>/<t>/KILL``. Building it touches NOTHING on disk (paths only; checks are
+    ``lstat`` at use, I76)."""
+    return HaltSource(kill=KillSwitch((*global_kill_paths(state_root()),
+                                       target_kill_path(target_dir(target)))))
+
+
+def build_guard(scope: Scope, target: str, *, halts: HaltSource | None = None) -> ScopeGuard:
+    """Assemble the mandatory scope guard for a target (local rate limiter, file-locked).
+
+    ``halts`` ``None`` => :func:`default_halts` (kill-switch only): EVERY command built here
+    stops before its next outbound action once a kill flag exists (S4-1, hyp. 134)."""
     from bughunter.security import RateLimiter
 
     policy = build_policy(scope)
     limiter = RateLimiter.from_policy(policy, path=target_dir(target) / ".ratelimit")
-    return ScopeGuard(scope.assets, policy, limiter=limiter)
+    return ScopeGuard(scope.assets, policy, limiter=limiter,
+                      halts=halts if halts is not None else default_halts(target))
 
 
 def ensure_scope_file(target: str) -> tuple[Path, bool]:

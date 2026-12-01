@@ -17,7 +17,12 @@
 4. the loop: lead seeding (only via ``initial_lead_status`` -> ``admit_lead``), surface
    ranking (non fatal), selection, human gates, local report, then ONE dispatch per
    iteration — ``meta.iterations`` is persisted BEFORE it, ``in_scope`` is replayed right
-   before it, and ``max_iterations`` bounds every dispatch.
+   before it, and ``max_iterations`` bounds every dispatch;
+5. halts (S4-1, §S4.4.4): ``env.halt_check`` runs AFTER the ``max_iterations`` check and
+   BEFORE the iteration counter moves; a :class:`Halt` raised anywhere in the run (dispatch
+   check, a request, a model call, a recon launch) ends it ``paused`` with
+   ``HALT_EXIT[kind]`` — no transition for the current item (status, attempts, feedback
+   untouched); a halt is neither an error nor a scope refusal.
 
 Writes: only through :class:`CampaignStore`, and only items returned by ``transition()``
 / ``with_approval()`` / admission — plus the one same-state write the PLAN reserves for a
@@ -50,6 +55,7 @@ from bughunter.orchestrator.pipeline import (
 from bughunter.orchestrator.recon_pipeline import ReconReport
 from bughunter.orchestrator.verticals import CURRENT_LEAD_KEY_VERSION, Lead, Vertical
 from bughunter.security import Scope, ScopeGuard, detect_scope_asset
+from bughunter.security.halt import HALT_EXIT, Halt
 from bughunter.security.scope import parse_http_url
 
 from .admission import admit_asset, admit_lead, in_scope
@@ -79,6 +85,7 @@ from .transitions import (
 EXIT_DONE, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
 EXIT_INTERRUPTED = 130
+EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17  # S4, all paused
 
 _LOG = logging.getLogger(__name__)
 _LLM_PHASES: tuple[RoutablePhase, ...] = ROUTABLE_PHASES  # single source (S2-3, §S2.4)
@@ -103,6 +110,7 @@ class CampaignEnv:
     deps_for: Callable[[Phase], RuntimeDeps]   # S2: one deps per DISTINCT routed card
     recon: Callable[[Scope], ReconReport]      # S1: run_recon_pipeline(scope=s, guard=env.guard…)
     report_dir: Path                           # state/<t>/reports
+    halt_check: Callable[[], None] | None = None  # S4-1: raises Halt; None => no check
 
 
 @dataclass(frozen=True)
@@ -269,6 +277,10 @@ class _Engine:
             return self.loop()
         except KeyboardInterrupt:
             return self.finish(EXIT_INTERRUPTED, "paused")
+        except Halt as halt:  # kill / stop / caps / window: paused, the item untouched
+            _LOG.warning("campaign %s: halted (%s); state=paused, resume once lifted",
+                         self.meta.id, halt.kind)
+            return self.finish(HALT_EXIT[halt.kind], "paused")
 
     # -- 1. reconciliation --------------------------------------------------------------
 
@@ -352,6 +364,8 @@ class _Engine:
                 return self.idle(items)
             if self.meta.iterations >= self.cfg.max_iterations:
                 return self.finish(EXIT_CAP, "capped")
+            if self.env.halt_check is not None:
+                self.env.halt_check()  # BEFORE iterations += 1: a halt consumes nothing
             failed = self.dispatch(pick)
             if failed is not None:
                 return failed
@@ -628,7 +642,8 @@ def _unprobed_reason(out: HuntOutcome | ValidateOutcome) -> str | None:
 
 
 __all__ = [
-    "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR", "EXIT_INTERRUPTED",
-    "EXIT_LOCKED", "EXIT_NEEDS_HUMAN", "EXIT_USAGE", "CampaignEnv", "CampaignResult",
+    "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR",
+    "EXIT_INTERRUPTED", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
+    "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "CampaignEnv", "CampaignResult",
     "new_campaign", "run_campaign",
 ]

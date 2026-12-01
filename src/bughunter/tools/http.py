@@ -6,6 +6,9 @@ Two non-negotiables (PLAN §5/§6, correctif n°3):
   in the response; following it requires a new call that re-runs ``check_redirect``.
 Mandatory identification headers (User-Agent + program headers) are forced on every
 request via ``guard.identify``.
+A HALTING refusal (kill-switch, stop request…; ``guard.is_halt``) raises
+:class:`~bughunter.security.halt.Halt` instead of ``ScopeViolation`` (S4-1, §S4.4.4): it is
+not a scope refusal, and nothing is counted or sent.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from bughunter.security import ScopeGuard
+from bughunter.security import ScopeGuard, halt_for
 from bughunter.security.policy import TestCategory
 
 from .base import ScopeViolation
@@ -72,6 +75,8 @@ class HttpClient:
     ) -> HttpResponse:
         decision = self._guard.check_url(url, category, mutating=mutating)
         if not decision.allow:
+            if self._guard.is_halt(decision):  # BEFORE the counter: nothing is sent
+                raise halt_for(decision)
             raise ScopeViolation(decision)
         sent_headers = self._guard.identify(headers or {})
         started = time.monotonic()

@@ -2,6 +2,18 @@
 
 from __future__ import annotations
 
+from .halt import (
+    HALT_EXIT,
+    Halt,
+    HaltKind,
+    HaltSource,
+    KillSwitch,
+    StopFlag,
+    env_kill_path,
+    global_kill_path,
+    global_kill_paths,
+    target_kill_path,
+)
 from .policy import ExecutionPolicy, TestCategory, TimeWindow
 from .scope import (
     Scope,
@@ -12,21 +24,40 @@ from .scope import (
     matches_host,
     normalize_fqdn,
 )
-from .scope_guard import Decision, RateLimiter, ScopeGuard, is_safe_read_url
+from .scope_guard import (
+    HALT_REASONS,
+    Decision,
+    RateLimiter,
+    ScopeGuard,
+    halt_for,
+    is_safe_read_url,
+)
 
 __all__ = [
+    "HALT_EXIT",
+    "HALT_REASONS",
     "Decision",
     "ExecutionPolicy",
+    "Halt",
+    "HaltKind",
+    "HaltSource",
+    "KillSwitch",
     "RateLimiter",
     "Scope",
     "ScopeAsset",
     "ScopeError",
     "ScopeGuard",
+    "StopFlag",
     "TestCategory",
     "TimeWindow",
     "detect_scope_asset",
+    "env_kill_path",
+    "global_kill_path",
+    "global_kill_paths",
+    "halt_for",
     "is_safe_read_url",
     "load_scope",
     "matches_host",
     "normalize_fqdn",
+    "target_kill_path",
 ]

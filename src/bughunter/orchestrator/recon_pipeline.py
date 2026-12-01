@@ -7,6 +7,11 @@ scope guard before it is probed or recorded, and the structured result is writte
 
 Graceful gating: any absent tool is a skipped step with a logged note; the pipeline still
 records the scope seeds, so ``recon`` always produces an ``endpoints.jsonl``.
+
+Halts (S4-1, §S4.4.4): the pipeline wraps whatever runner it is given in ONE
+:class:`_GuardedRunner`, so every tool launch passes ``guard.check_launch`` first — a
+kill-switch / stop request raises :class:`Halt` (the tool is never launched), any other
+refusal is a ``returncode=126`` result. Passing a raw runner cannot bypass it.
 """
 
 from __future__ import annotations
@@ -16,9 +21,10 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from bughunter.memory import Endpoint, Memory
-from bughunter.security import Scope, ScopeGuard
+from bughunter.security import Scope, ScopeGuard, halt_for
 from bughunter.tools.base import RunCtx
 from bughunter.tools.recon.external import (
+    CommandResult,
     CommandRunner,
     ReconIdentity,
     ReconStep,
@@ -53,6 +59,29 @@ class ReconReport:
             else:
                 lines.append(f"  [skip] {step.tool}: {step.note}")
         return lines
+
+
+class _GuardedRunner:
+    """The ONE launch gate of the pipeline: ``check_launch`` before every ``run``."""
+
+    def __init__(self, runner: CommandRunner, guard: ScopeGuard, rate: int) -> None:
+        self._runner = runner
+        self._guard = guard
+        self._rate = rate  # requests/s the tools are throttled to (S4-2: hourly charge)
+
+    def available(self, tool: str) -> bool:
+        return self._runner.available(tool)  # a PATH lookup, not an egress
+
+    def run(
+        self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0
+    ) -> CommandResult:
+        decision = self._guard.check_launch("ACTIVE_SCANNING")
+        if not decision.allow:
+            if self._guard.is_halt(decision):
+                raise halt_for(decision)  # never launched
+            return CommandResult(present=True, returncode=126, stdout="",
+                                 stderr=f"refused [{decision.reason}]")
+        return self._runner.run(argv, stdin=stdin, timeout=timeout)
 
 
 def _dedupe(items: list[str]) -> list[str]:
@@ -129,8 +158,9 @@ def run_recon_pipeline(
     light_nuclei: bool = False,
     crawl: bool = True,
 ) -> ReconReport:
-    runner = runner or SubprocessRunner()
     identity = identity or ReconIdentity.from_guard(guard)
+    # Installed HERE, on any runner (injected or default): no launch escapes the guard.
+    runner = _GuardedRunner(runner or SubprocessRunner(), guard, identity.rate_per_second)
     steps: list[ReconStep] = []
 
     enum_domains, direct_hosts, url_seeds = _seed_targets(scope)

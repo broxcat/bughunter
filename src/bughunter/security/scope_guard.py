@@ -9,6 +9,12 @@ Two distinct axes (PLAN correctif n°3):
 
 ``tools/http.py`` must refuse to emit without an allowing :class:`Decision`, so the
 runtime LLM cannot structurally leave scope on either axis.
+
+Halts (S4-1, PLAN §S4.4.4): with a :class:`~bughunter.security.halt.HaltSource`, the
+kill-switch / stop request is checked FIRST in ``check_url``/``check_redirect`` (before any
+parse, before the rate limit: a halted request consumes nothing) and in the new
+``check_halt``/``check_launch``. Halts NEVER touch membership (``covers_url``,
+``check_host``): admission and ``in_scope`` stay exactly what they were (I60).
 """
 
 from __future__ import annotations
@@ -16,7 +22,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +30,7 @@ from typing import Literal
 from urllib.parse import parse_qsl, unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .halt import Halt, HaltKind, HaltSource
 from .policy import ExecutionPolicy, TestCategory, TimeWindow
 from .scope import (
     ScopeAsset,
@@ -52,7 +59,22 @@ DecisionReason = Literal[
     "BAD_URL",
     "REDIRECT_OUT_OF_SCOPE",
     "CALLBACK_NOT_ALLOWED",
+    "KILL_SWITCH",
+    "STOP_REQUESTED",
+    "HOURLY_CAP",
 ]
+
+# Reasons that are a HALT (stop everything, never a scope refusal); OUTSIDE_TIME_WINDOW is
+# one too when the guard's HaltSource says so (campaign: ``window_halts``).
+HALT_REASONS: frozenset[str] = frozenset({"KILL_SWITCH", "STOP_REQUESTED", "HOURLY_CAP"})
+
+_HALT_KIND_OF_REASON: Mapping[str, HaltKind] = {
+    "KILL_SWITCH": "KILL_SWITCH", "STOP_REQUESTED": "STOP_REQUESTED",
+    "HOURLY_CAP": "RATE_CAP", "OUTSIDE_TIME_WINDOW": "OUTSIDE_WINDOW",
+}
+_REASON_OF_HALT_KIND: Mapping[HaltKind, DecisionReason] = {
+    "KILL_SWITCH": "KILL_SWITCH", "STOP_REQUESTED": "STOP_REQUESTED",
+}
 
 
 @dataclass(frozen=True)
@@ -62,6 +84,14 @@ class Decision:
     allow: bool
     reason: DecisionReason
     detail: str = ""
+
+
+def halt_for(decision: Decision) -> Halt:
+    """The :class:`Halt` a halting refusal stands for (``ScopeGuard.is_halt`` first)."""
+    kind = _HALT_KIND_OF_REASON.get(decision.reason)
+    if kind is None:
+        raise ValueError(f"not a halt decision: {decision.reason}")
+    return Halt(kind, decision.detail)
 
 
 # --- read-url safety (port of observationSafety.isSafeReadUrl) ---------------
@@ -175,12 +205,53 @@ class ScopeGuard:
         clock: Callable[[], float] | None = None,
         limiter: RateLimiter | None = None,
         callback_allowlist: list[ScopeAsset] | None = None,
+        *,
+        halts: HaltSource | None = None,
     ) -> None:
         self.assets = assets
         self.policy = policy
         self._clock: Callable[[], float] = clock if clock is not None else time.time
         self.limiter = limiter if limiter is not None else RateLimiter.from_policy(policy)
         self.callback_allowlist = callback_allowlist or []
+        self.halts = halts  # None => no halt check at all (exactly the pre-S4 guard)
+
+    # -- halts (S4-1) -----------------------------------------------------------------
+
+    def _halted(self) -> Decision | None:
+        """The halting refusal of the CURRENT instant (kill, then stop), else ``None``."""
+        if self.halts is None:
+            return None
+        try:
+            self.halts.check()
+        except Halt as halt:
+            reason = _REASON_OF_HALT_KIND.get(halt.kind)
+            if reason is None:  # HaltSource.check raises KILL_SWITCH/STOP_REQUESTED only
+                raise
+            return Decision(False, reason, halt.detail)
+        return None
+
+    def check_halt(self) -> Decision:
+        """Kill-switch / stop request only: no scope, no rate limit, consumes nothing."""
+        return self._halted() or Decision(True, "ALLOW")
+
+    def check_launch(self, category: TestCategory) -> Decision:
+        """Before launching an external tool (recon): halts, then category, then time
+        window. No URL, no rate limit: consumes nothing."""
+        halted = self._halted()
+        if halted is not None:
+            return halted
+        if category in self.policy.forbidden_categories:
+            return Decision(False, "DENY_CATEGORY", f"category forbidden: {category}")
+        if not self.within_window():
+            return Decision(False, "OUTSIDE_TIME_WINDOW", "outside authorised hours")
+        return Decision(True, "ALLOW")
+
+    def is_halt(self, decision: Decision) -> bool:
+        """``decision`` stops the process (``Halt``) rather than refusing one request."""
+        if decision.reason in HALT_REASONS:
+            return True
+        return (decision.reason == "OUTSIDE_TIME_WINDOW" and self.halts is not None
+                and self.halts.window_halts)
 
     # -- axis 1 ---------------------------------------------------------------
 
@@ -202,7 +273,11 @@ class ScopeGuard:
         *,
         mutating: bool = False,
     ) -> Decision:
-        """Full axis-1 check. Rate limit is evaluated LAST so denials cost no tokens."""
+        """Full axis-1 check. Halts FIRST (before parse: a halted request consumes nothing);
+        rate limit LAST so denials cost no tokens."""
+        halted = self._halted()
+        if halted is not None:
+            return halted
         return self._check_url(url, category, mutating=mutating, redirect=False)
 
     def check_redirect(
@@ -216,8 +291,11 @@ class ScopeGuard:
         """Validate a 3xx ``Location`` target before any follow (no auto-follow).
 
         Resolves a relative ``location`` against ``base_url``. An out-of-scope
-        redirect yields ``REDIRECT_OUT_OF_SCOPE`` and is never followed.
+        redirect yields ``REDIRECT_OUT_OF_SCOPE`` and is never followed. Halts first.
         """
+        halted = self._halted()
+        if halted is not None:
+            return halted
         target = self._resolve_location(location, base_url)
         if target is None:
             return Decision(False, "BAD_URL", "unparseable redirect target")
@@ -237,7 +315,7 @@ class ScopeGuard:
             return Decision(False, "EXCLUDED", f"excluded: {url}")
         if category in self.policy.forbidden_categories:
             return Decision(False, "DENY_CATEGORY", f"category forbidden: {category}")
-        if not self._within_time_window():
+        if not self.within_window():
             return Decision(False, "OUTSIDE_TIME_WINDOW", "outside authorised hours")
         if not mutating and not is_safe_read_url(url):
             return Decision(False, "UNSAFE_ACTION", "action-shaped URL on a read request")
@@ -254,6 +332,8 @@ class ScopeGuard:
         NOT consume the rate limit, check the category/time window or the read-safety
         heuristic: the external recon tool performs the egress, this only decides whether
         a discovered host/URL is in scope before we hand it to that tool or persist it.
+        It never looks at a halt either (kill/stop/caps): membership is not permission to
+        emit, and a halt here would WITHDRAW items irreversibly (I60).
         """
         split = parse_http_url(url)
         if split is None:
@@ -310,7 +390,8 @@ class ScopeGuard:
                 return True
         return False
 
-    def _within_time_window(self) -> bool:
+    def within_window(self) -> bool:
+        """Inside one of the policy's time windows (no window => always)."""
         windows = self.policy.time_windows
         if not windows:
             return True

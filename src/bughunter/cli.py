@@ -11,6 +11,8 @@ Optionally, one card per LLM phase (surface / hunt / validate), also BEFORE the 
 `recon` is deterministic and NON-LLM (it burns no model tokens); `surface`/`hunt`/
 `validate` drive the local model through the model-agnostic ReAct loop. `campaign` chains
 them semi-autonomously behind human checkpoints; it never submits anything anywhere.
+`runner kill|unkill` engage / lift the kill-switch (human only): while engaged, every
+command stops before its next request, model call or recon launch (exit 14).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import json
 import logging
 import os
 import shlex
+import stat
 import sys
 import uuid
 from collections.abc import Callable, Iterator
@@ -63,6 +66,7 @@ from bughunter.campaign import (
     run_campaign,
     write_report,
 )
+from bughunter.campaign.engine import EXIT_KILLED
 from bughunter.campaign.model import (
     PARTIAL_REFUSED_REASONS,
     SCOPE_REFUSED_REASONS,
@@ -78,6 +82,7 @@ from bughunter.llm import (
     Budget,
     ModelCard,
     OpenAICompatibleProvider,
+    Provider,
     TokenizerUnavailable,
     ToolSpec,
     get_template,
@@ -85,6 +90,7 @@ from bughunter.llm import (
     make_counter,
     thinking_label,
 )
+from bughunter.llm.halting import HaltingProvider
 from bughunter.llm.routing import (
     ROUTABLE_PHASES,
     PhaseRouting,
@@ -98,6 +104,7 @@ from bughunter.llm.routing import (
 from bughunter.llm.templates import UnknownTemplateError
 from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
 from bughunter.memory import Finding, Memory
+from bughunter.memory.durable import atomic_write_text
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
 from bughunter.orchestrator.pipeline import (
     RuntimeDeps,
@@ -131,7 +138,16 @@ from bughunter.orchestrator.verticals import (
     _xss_config,
     build_verticals,
 )
-from bughunter.security import Scope, ScopeError, ScopeGuard
+from bughunter.security import (
+    HALT_EXIT,
+    Halt,
+    HaltSource,
+    Scope,
+    ScopeError,
+    ScopeGuard,
+    global_kill_paths,
+    target_kill_path,
+)
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
@@ -278,11 +294,24 @@ def _close_provider(provider: object) -> None:
         close()
 
 
+def _halts_of(guard: ScopeGuard, target: str) -> HaltSource:
+    """The guard's own halt source: ONE kill-switch for requests, model calls and dispatch.
+    A guard built without one (only a test seam: ``config.build_guard`` always sets it) gets
+    the attended default ATTACHED to itself, so HTTP is checked by that same source too
+    (coordinator decision A1, revised: fail closed without a second, detached source)."""
+    if guard.halts is None:
+        guard.halts = config.default_halts(target)
+    return guard.halts
+
+
 def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeDeps:
     """The card-bound half: provider, template, counter, budget, RunCtx (its token budget
     and counter are the card's) and a TrajectoryLogger with ITS OWN run_id, tagged with the
     card id. guard / memory / tools / tool_specs are ``shared``'s, by identity, and
-    ``sent_count`` reads the emission counter of the SAME HttpClient the tools use (S2.5-2)."""
+    ``sent_count`` reads the emission counter of the SAME HttpClient the tools use (S2.5-2).
+    The provider is ALWAYS wrapped in a :class:`HaltingProvider` (S4-1: the kill-switch is
+    checked before every model call; requests are handed over unchanged); the tokenizer
+    gets the bare provider (it generates nothing)."""
     provider = OpenAICompatibleProvider(card)
     with ExitStack() as cleanup:
         cleanup.callback(_close_provider, provider)  # this card's counter/logger may fail
@@ -299,8 +328,9 @@ def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeD
         traj.parent.mkdir(parents=True, exist_ok=True)
         logger = TrajectoryLogger(traj, run_id=uuid.uuid4().hex, model_id=card.id)
         cleanup.pop_all()
+    halting = HaltingProvider(provider, _halts_of(shared.guard, target), card=card)
     return RuntimeDeps(
-        card=card, provider=provider, template=template, budget=budget, guard=shared.guard,
+        card=card, provider=halting, template=template, budget=budget, guard=shared.guard,
         ctx=ctx, memory=shared.memory, logger=logger, tools=shared.tools,
         tool_specs=shared.tool_specs, pkg_root=_PKG_ROOT, skills_root=_SKILLS_ROOT,
         sent_count=lambda: shared.http.sent_count,
@@ -816,6 +846,21 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard | None, *,
+                 enable_mutation: bool) -> McpRuntime:
+    """The MCP runtime of ``mcp serve``: its model calls (surface / hunt / validate) go
+    through a :class:`HaltingProvider` on the GUARD's own halt source, like every other
+    command (S4-1 BLOCK-1; ``mcp/**`` unchanged — the runtime's ``provider_factory`` seam)."""
+    halts = _halts_of(guard, target)
+
+    def provider(c: ModelCard) -> Provider:
+        return HaltingProvider(OpenAICompatibleProvider(c), halts, card=c)
+
+    return McpRuntime(target=target, scope=scope, guard=guard, card=card,
+                      enable_mutation=enable_mutation, models_dir=_MODELS_DIR,
+                      provider_factory=provider)
+
+
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the scope-gated bughunter tools over stdio MCP (the Claude/ChatGPT brain).
 
@@ -843,10 +888,8 @@ def cmd_mcp_serve(args: argparse.Namespace) -> int:
     if not ok:
         return 2
     guard = config.build_guard(scope, args.target)
-    runtime = McpRuntime(
-        target=args.target, scope=scope, guard=guard, card=card,
-        enable_mutation=args.enable_mutation, models_dir=_MODELS_DIR,
-    )
+    runtime = _mcp_runtime(args.target, scope, guard, card,
+                           enable_mutation=args.enable_mutation)
     server = McpServer(runtime)
     print(
         f"bughunter mcp: target={args.target} assets={len(scope.assets)} "
@@ -1421,8 +1464,29 @@ def _campaign_env(
     env = CampaignEnv(
         scope=scope, guard=guard, memory=memory, store=store, verticals=verticals,
         deps_for=deps_for, recon=recon, report_dir=store.meta_path.parent / "reports",
+        halt_check=_campaign_halt_check(guard, target),
     )
     return env, http, loggers
+
+
+def _campaign_halt_check(guard: ScopeGuard, target: str) -> Callable[[], None]:
+    """``CampaignEnv.halt_check`` of ``campaign run|resume`` (S4-1, §S4.4.4): in a campaign
+    an out-of-window instant is a HALT (``window_halts``: paused 17, never a burnt attempt,
+    also mid-subtask through ``guard.is_halt``); before each dispatch: kill / stop, the time
+    window, then a drain request (§S4.4.6 order). The guard is built by
+    ``config.build_guard(scope, t)`` unchanged (attended: kill-switch only, no keyword: the
+    test seams keep their two-argument signature); only its halt source learns windows."""
+    halts = _halts_of(guard, target)
+    halts.window_halts = True
+
+    def halt_check() -> None:
+        halts.check()
+        if not guard.within_window():
+            raise Halt("OUTSIDE_WINDOW", "outside authorised hours")
+        if halts.stop is not None and halts.stop.drain:
+            raise Halt("STOP_REQUESTED", "drain requested")
+
+    return halt_check
 
 
 def _card_use(
@@ -1470,6 +1534,11 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
               f"`campaign resume {t}`")
     elif code == EXIT_DONE:
         print("  campaign done")
+    elif code == EXIT_KILLED:
+        print(f"  kill-switch engaged: no further request, model call or recon launch; the "
+              f"current item is untouched. "
+              f"A human lifts it (`bughunter runner unkill [--target {t}]`), then "
+              f"`campaign resume {t}`")
 
 
 def _drive_campaign(
@@ -2126,6 +2195,103 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
     p_creport.set_defaults(func=cmd_campaign_report)
 
 
+# --- runner: kill-switch (S4-1, PLAN §S4.4.3 / §S4.4.10) --------------------------------
+
+KILL_REASON_MAX_CHARS = 200
+
+
+def _kill_paths(args: argparse.Namespace) -> tuple[Path, ...]:
+    """``--target``: ``state/<t>/KILL``; global: ``state/.runner/KILL`` AND, when set,
+    ``$BUGHUNTER_KILL_FILE`` (A2: both are engaged / lifted together)."""
+    if args.target is not None:
+        return (target_kill_path(config.target_dir(args.target)),)
+    return global_kill_paths(config.state_root())
+
+
+def cmd_runner_kill(args: argparse.Namespace) -> int:
+    """Engage the kill-switch (global, or one target): atomic and idempotent. An existing
+    flag of any kind (file, directory, link) is left exactly as it is. A target without a
+    ``scope.json`` is still killed (fail safe), with a warning (A3)."""
+    config.load_dotenv()  # the same BUGHUNTER_STATE_DIR / BUGHUNTER_KILL_FILE as a run
+    if args.target is not None and not config.scope_path(args.target).exists():
+        print(f"warning: no {config.scope_path(args.target)}: is {args.target!r} the right "
+              "target name? engaging its kill-switch anyway", file=sys.stderr)
+    reason = redact_observation_text(args.reason or "")[:KILL_REASON_MAX_CHARS]
+    body = json.dumps({"ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                       "reason": reason}, sort_keys=True) + "\n"
+    code = EXIT_DONE
+    for path in _kill_paths(args):
+        try:
+            os.lstat(path)
+            engaged = True
+        except (FileNotFoundError, NotADirectoryError):
+            engaged = False
+        except OSError:
+            engaged = True  # unreadable => already engaged for every checker (fail closed)
+        if engaged:
+            print(f"kill-switch already engaged: {path}")
+            continue
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(path, body)
+        except OSError as exc:
+            try:
+                os.lstat(path)  # replaced, then the directory fsync failed (A4)
+            except OSError:
+                code = _fail(f"cannot engage the kill-switch at {path}: {exc}", EXIT_ERROR)
+                continue
+            code = _fail(f"kill-switch flag engaged at {path}, but the directory fsync "
+                         f"failed ({exc}): it may not survive a power loss", EXIT_ERROR)
+            continue
+        print(f"kill-switch engaged: {path}")
+    if code == EXIT_DONE:
+        print("  every bughunter process stops before its next request, model call or recon "
+              "launch (exit 14); lift it with `bughunter runner unkill"
+              + (f" --target {shlex.quote(args.target)}`" if args.target is not None
+                 else "`"))
+    return code
+
+
+def cmd_runner_unkill(args: argparse.Namespace) -> int:
+    """Lift the kill-switch (HUMAN only: the ONLY code that removes a kill path, I63)."""
+    config.load_dotenv()
+    code = EXIT_DONE
+    for path in _kill_paths(args):
+        try:
+            mode = os.lstat(path).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            print(f"kill-switch not engaged: {path}")
+            continue
+        except OSError as exc:
+            code = _fail(f"cannot inspect {path}: {exc}; remove it by hand", EXIT_ERROR)
+            continue
+        try:
+            if stat.S_ISDIR(mode):
+                os.rmdir(path)  # a human-made directory; a non-empty one is left to the human
+            else:
+                os.unlink(path)  # file or link (never followed)
+        except OSError as exc:
+            code = _fail(f"cannot lift the kill-switch at {path}: {exc}; remove it by hand",
+                         EXIT_ERROR)
+            continue
+        print(f"kill-switch lifted: {path}")
+    return code
+
+
+def _add_runner_parser(sub: Any) -> None:
+    p_runner = sub.add_parser("runner", help="unattended runner controls (kill-switch)")
+    rsub = p_runner.add_subparsers(dest="runner_command", required=True)
+    p_kill = rsub.add_parser(
+        "kill", help="engage the kill-switch (global, or one --target): stops every "
+                     "request, model call and recon launch")
+    p_kill.add_argument("--target", default=None, help="only this target (state/<t>/KILL)")
+    p_kill.add_argument("--reason", default="", help="diagnostic note (scrubbed, capped)")
+    p_kill.set_defaults(func=cmd_runner_kill)
+    p_unkill = rsub.add_parser("unkill", help="lift the kill-switch (human only)")
+    p_unkill.add_argument("--target", default=None, help="only this target (state/<t>/KILL)")
+    p_unkill.set_defaults(func=cmd_runner_unkill)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bughunter", description=__doc__)
     # The ONLY model lever, placed before the command.
@@ -2273,14 +2439,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.set_defaults(func=cmd_bench)
 
     _add_campaign_parser(sub, add_target)
+    _add_runner_parser(sub)
 
     return parser
+
+
+def _halt_message(halt: Halt) -> str:
+    if halt.kind == "KILL_SWITCH":
+        return f"halted: kill-switch engaged ({halt.detail})"
+    return f"halted: {halt.kind}" + (f" ({halt.detail})" if halt.detail else "")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except Halt as halt:  # a non-campaign command stopped before an outbound action
+        print(_halt_message(halt), file=sys.stderr)
+        return HALT_EXIT[halt.kind]
 
 
 if __name__ == "__main__":
