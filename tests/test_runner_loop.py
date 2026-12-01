@@ -164,7 +164,7 @@ def test_ast_runner_never_imports_nor_calls_an_approval_or_store_write() -> None
         hits += _guard_violations(tree_, path.name,
                                   popen_site="start" if path.name == "supervisor.py" else None)
     assert hits == []
-    assert len(_runner_modules()) == 8     # the walk covered every runner module
+    assert len(_runner_modules()) == 9     # the walk covered every runner module
 
 
 def test_ast_the_runner_cli_commands_pass_the_same_guard() -> None:

@@ -93,7 +93,15 @@ BUGHUNTER_HUNTER_USERNAME='your-platform-username'
 BUGHUNTER_LLM_API_KEY='replace-me'
 # optional extra global kill path (§5); uncomment to use
 # BUGHUNTER_KILL_FILE='/etc/bughunter/KILL'
+# optional webhook (§4 "Webhook"): runner.yaml names these variables (notify.webhook.url_env /
+# token_env); the URL is a secret too. Uncomment with `webhook` in notify.channels
+# BUGHUNTER_WEBHOOK_URL='https://hooks.example.net/bughunter/replace-me'
+# BUGHUNTER_WEBHOOK_TOKEN='replace-me'
 ```
+
+The webhook variables follow the SAME rule (`BUGHUNTER_WEBHOOK_URL='…'`, single quotes, no
+trailing comment): a comment after the closing quote would become part of the URL or of the
+bearer token for systemd but not for `bh`.
 
 **LLM**: local (`endpoint: http://127.0.0.1:<port>/v1` in the model card) or another box
 reached over Tailscale (`http://100.x.y.z:<port>/v1`). Model cards live under
@@ -149,6 +157,29 @@ bh runner requests [--target T] [--last N] [--json]   # per-request journals (be
 nothing. The event journal is `/var/lib/bughunter/state/.runner/events.jsonl` (rotated per
 `logs:` in `runner.yaml`). Notifications carry only ids, counts and the target alias.
 
+**Webhook (opt-in)**: `notify.channels: [log, webhook]` plus a `notify.webhook` section
+(`configs/runner.example.yaml`): `url_env` / `token_env` hold the NAMES of variables whose
+values live in `runner.env` (above) — never in `runner.yaml`. `log` stays mandatory
+(journald always has the line). Each event is ONE JSON `POST` of the same fixed keys as the
+log line (`v`, `event`, `severity`, `ts`, `runner`, `alias`, `campaign_id`, `checkpoint_id`,
+`gate`, `counts`, `exit`: never a target name, URL, finding or path) to EXACTLY the configured
+URL: `https` only (`http` only to a literal `127.x`/`::1` or Tailscale `100.64.0.0/10` /
+`fd7a:115c:a1e0::/48` IP — not a MagicDNS name), no redirect followed (a 3xx is a failure),
+no proxy variable honoured, `timeout_s` 1..10 s, optional `Authorization: Bearer <token>`,
+optional private CA (`ca_file`). Slack/Discord/ntfy formats: put a relay in between. `runner
+run` exits 2 with nothing written when a variable is missing or empty, the URL is refused,
+the endpoint lies inside a target's `scope.json` (a notification never goes to a target), or
+the client cannot be built; the message names the variable, never its value. A failed POST
+is journaled as `notify_failed` (`detail` = `webhook:<ExceptionType>` or `webhook:HTTP status
+<n>`) and retried at the next ticks (at most 3 times, to the failed channel only: the log line
+is never repeated). A notification never delays a kill, a halt or a stop: the runner first
+signals its children (SIGTERM, or SIGUSR1 for a drain), then persists the kill/stop, and only
+then notifies; the journald line of every event is written at once (the `log` channel always comes
+first, whatever the order in `notify.channels`), and the runner starts no new webhook POST
+after 10 s in one round (the rest is posted at the next ticks). `runner release` checks the
+webhook the same way BEFORE releasing anything (exit 2, nothing released, when it is
+misconfigured).
+
 **Per-request journal** (local audit, never notified, never written to journald): every
 unattended child records each target request and each recon tool launch — allowed, refused
 or halted — in `state/.runner/requests/<target>.jsonl` (directory 0700). An allowed request
@@ -169,7 +200,7 @@ valid records (default 50, at most 1000).
 |---|---|---|
 | 0 | clean stop (`systemctl stop`, `runner stop`, SIGUSR1 drain, `--once` done) | not restarted |
 | 1 | unexpected error (children got a best-effort SIGTERM) | restarted after 30 s |
-| 2 | invalid runner config (nothing written) | **not** restarted — fix `runner.yaml`, `systemctl start` |
+| 2 | invalid runner config or webhook endpoint/variable (nothing written) | **not** restarted — fix `runner.yaml` / `runner.env`, `systemctl start` |
 | 13 | another runner holds `state/.runner/runner.lock` | restarted after 30 s |
 | 14 | global kill-switch engaged (zero launch) | **not** restarted — `runner unkill`, then `systemctl start` |
 
@@ -180,7 +211,12 @@ valid records (default 50, at most 1000).
   window (below) stops before its next outbound act, state on disk, exit 130; stragglers get
   SIGKILL after `stop_grace_s` (240 s in the example) from the runner and after
   `TimeoutStopSec=300` from systemd. Keep
-  `TimeoutStopSec` above `stop_grace_s` (raise both via `systemctl edit` if needed). A
+  `TimeoutStopSec` at least `stop_grace_s` + 30 s (at shutdown the runner signals
+  its children first, then notifies in rounds that start no new webhook POST after 10 s — one
+  round for the stop/kill, one per child exit while it waits, one for `runner_stopped`; the
+  journald line is always written first; if notifications still overrun, systemd's SIGKILL at
+  `TimeoutStopSec` is the backstop, safe because every stop is persisted before any
+  notification; raise both via `systemctl edit` if needed). A
   SIGKILL is safe: campaign state is written atomically. Config changes = `systemctl
   restart` (no reload; SIGHUP is ignored).
 - `bh runner stop` — poses `state/.runner/STOP`. The runner **consumes** it: at its next
@@ -327,4 +363,4 @@ above `stop_grace_s`), and the container user's uid (10001) must own the state v
 - **Egress hardening** (systemd `IPAddressDeny=` for link-local/metadata and RFC 1918 except
   the LLM / Tailscale) is deferred to S4-7. `RestrictAddressFamilies=` only limits socket
   families; scope is enforced in code by the scope guard.
-- Webhook / e-mail notifications (S4-5 / S4-7), per-request journal (S4-6).
+- E-mail notifications (S4-7); webhook payload formats (Slack, Discord, ntfy…: use a relay).

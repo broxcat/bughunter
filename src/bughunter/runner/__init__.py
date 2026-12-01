@@ -2,6 +2,8 @@
 required-gates constant. S4-3: the pure planner (``plan``), the supervisor loop
 (``supervisor``), its files (``state``), events journal (``events``), log notifier
 (``notify``) and read-only campaign views (``views``) — import them from their modules.
+S4-5: the network channels (``channels``, webhook) — never imported here (no network import
+when the package is imported).
 
 The runner never approves anything, never creates a campaign and writes only under
 ``state/.runner/`` (§S4.4.1)."""
@@ -18,6 +20,7 @@ from .config import (
     RunnerConfig,
     RunnerConfigError,
     TargetConfig,
+    WebhookConfig,
     load_runner_config,
     parse_runner_config,
     resolve_runner_config_path,
@@ -33,6 +36,7 @@ __all__ = [
     "RunnerConfig",
     "RunnerConfigError",
     "TargetConfig",
+    "WebhookConfig",
     "load_runner_config",
     "parse_runner_config",
     "resolve_runner_config_path",

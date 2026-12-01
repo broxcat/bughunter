@@ -549,3 +549,31 @@ def test_runbook_helper_and_docker_blocks() -> None:
         assert "--restart" not in joined          # no restart loop on exit 2 / 14
         assert not re.search(r"--env-file[ =]\S*/runner\.env\b", joined)   # quoted file
         assert "runner.docker.env" in joined and "runner.docker.yaml" in joined
+
+
+# --- S4-5 (§S4.16.3, I74 extended): room for the bounded webhook notifications --------------
+
+
+def test_s4_5_timeout_stop_covers_the_grace_plus_three_notify_budgets(unit: Unit) -> None:
+    from bughunter.runner.notify import NOTIFY_SEND_BUDGET_S
+
+    example = yaml.safe_load(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+    timeout = last(unit, "Service", "TimeoutStopSec")
+    assert timeout is not None
+    assert NOTIFY_SEND_BUDGET_S == 10.0
+    assert timespan(timeout) >= example["stop_grace_s"] + 3 * NOTIFY_SEND_BUDGET_S  # 300 >= 270
+    assert timespan(timeout) < math.inf
+
+
+def test_s4_5_runbook_documents_the_webhook_variables_single_quoted() -> None:
+    text = RUNBOOK_PATH.read_text(encoding="utf-8")
+    lines = _block_after(text, "**`/etc/bughunter/runner.env`**")
+    assert env_template_violations(lines) == []
+    assignments = [line.strip().lstrip("#").strip() for line in lines]
+    for name in ("BUGHUNTER_WEBHOOK_URL", "BUGHUNTER_WEBHOOK_TOKEN"):
+        (line,) = [a for a in assignments if a.startswith(f"{name}=")]
+        assert _ENV_LINE.fullmatch(line), line
+    for phrase in ("notify.webhook", "url_env", "token_env", "notify_failed", "https",
+                   "inside a target's `scope.json`", "no redirect followed",
+                   "stop_grace_s` + 30 s"):
+        assert phrase in text, phrase

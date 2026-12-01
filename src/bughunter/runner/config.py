@@ -9,8 +9,10 @@ Validated entirely at LOAD time; any problem is a :class:`RunnerConfigError` (ex
   ``unattended_required_gates`` / ``on_breach`` are unknown keys;
 * NO SECRET can be written here: a key that names a secret (a ``_``-separated part equal to
   ``url``, ``token``, ``password``, ``secret`` or ``key``) is refused unless it ends in
-  ``_env`` (the NAME of an environment variable, S4-5) — and no ``*_env`` key exists in this
-  first slice either;
+  ``_env`` (the NAME of an environment variable): the only ones are
+  ``notify.webhook.url_env`` / ``token_env`` (S4-5), resolved by ``runner/channels.py``;
+* ``notify.channels`` always contains ``log`` (D2); ``webhook`` is opt-in and goes with its
+  ``notify.webhook`` section (one without the other is refused);
 * bounds > 0; ``max_concurrent_campaigns`` in 1..4; a target appears once (also after
   ``safe_target_name``: one state directory per target); exactly one of ``model`` /
   ``routing`` per target; each target's reserves fit in its hourly cap;
@@ -45,6 +47,7 @@ __all__ = [
     "RunnerConfig",
     "RunnerConfigError",
     "TargetConfig",
+    "WebhookConfig",
     "load_runner_config",
     "parse_runner_config",
     "resolve_runner_config_path",
@@ -57,11 +60,14 @@ RUNNER_CONFIG_ENV = "BUGHUNTER_RUNNER_CONFIG"
 RUNNER_CONFIG_VERSION = 1
 _MAX_CONFIG_BYTES = 64 * 1024
 _MAX_TARGETS = 256
-_CHANNELS = frozenset({"log"})  # webhook = S4-5, email = S4-7 (not in this slice)
+_CHANNELS = frozenset({"log", "webhook"})  # S4-5 (§S4.16.3); email = S4-7a (not yet)
 # S4-6 (§S4.16.2): bounds of logs.requests_max_bytes (64 KiB .. 1 GiB, default 20 MiB)
 _REQUESTS_MAX_BYTES_MIN = 65536
 _REQUESTS_MAX_BYTES_MAX = 1073741824
 _REQUESTS_MAX_BYTES_DEFAULT = 20971520
+# S4-5 (§S4.16.3): notify.webhook.timeout_s bounds (seconds) and default
+_WEBHOOK_TIMEOUT_MIN, _WEBHOOK_TIMEOUT_MAX, _WEBHOOK_TIMEOUT_DEFAULT = 1.0, 10.0, 5.0
+_ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 _SECRET_PARTS = frozenset({"url", "token", "password", "secret", "key"})
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
@@ -78,8 +84,20 @@ class BudgetConfig:
 
 
 @dataclass(frozen=True)
+class WebhookConfig:
+    """``notify.webhook`` (S4-5): the NAMES of the variables holding the URL / token (the
+    values live in ``runner.env``, never here)."""
+
+    url_env: str
+    token_env: str | None = None
+    timeout_s: float = _WEBHOOK_TIMEOUT_DEFAULT
+    ca_file: Path | None = None
+
+
+@dataclass(frozen=True)
 class NotifyConfig:
     channels: tuple[str, ...] = ("log",)
+    webhook: WebhookConfig | None = None      # S4-5: set iff "webhook" in channels
 
 
 @dataclass(frozen=True)
@@ -134,7 +152,8 @@ _TOP_KEYS = frozenset({
     "targets",
 })
 _BUDGET_KEYS = frozenset({"tokens_per_24h", "llm_calls_per_24h"})
-_NOTIFY_KEYS = frozenset({"channels"})
+_NOTIFY_KEYS = frozenset({"channels", "webhook"})   # S4-7a adds "email"
+_WEBHOOK_KEYS = frozenset({"url_env", "token_env", "timeout_s", "ca_file"})
 _LOGS_KEYS = frozenset({"events_max_bytes", "events_keep", "requests_max_bytes",
                         "requests_keep"})
 _TARGET_KEYS = frozenset({"target", "alias", "model", "routing", "requests_per_hour"})
@@ -300,6 +319,62 @@ def _target(raw: object, index: int, base: Path, reserves: tuple[int, int]) -> T
                         requests_per_hour=per_hour)
 
 
+def _env_name(data: Mapping[str, Any], key: str, where: str) -> str:
+    value = data[key]
+    if not isinstance(value, str) or _ENV_NAME.fullmatch(value) is None:
+        raise RunnerConfigError(
+            f"{where}{key} must be the NAME of an environment variable "
+            "([A-Z_][A-Z0-9_]{0,63})")
+    return value
+
+
+def _webhook(raw: object) -> WebhookConfig:
+    """``notify.webhook`` (S4-5, §S4.16.3): exact keys, ``url_env`` mandatory."""
+    where = "notify.webhook."
+    data = _mapping(raw, "notify.webhook", _WEBHOOK_KEYS)
+    if "url_env" not in data:
+        raise RunnerConfigError(
+            "notify.webhook.url_env is required (the NAME of the variable holding the URL)")
+    url_env = _env_name(data, "url_env", where)
+    token_env = _env_name(data, "token_env", where) if "token_env" in data else None
+    timeout = data.get("timeout_s", _WEBHOOK_TIMEOUT_DEFAULT)
+    if (isinstance(timeout, bool) or not isinstance(timeout, int | float)
+            or not math.isfinite(timeout)
+            or not _WEBHOOK_TIMEOUT_MIN <= timeout <= _WEBHOOK_TIMEOUT_MAX):
+        raise RunnerConfigError(
+            f"notify.webhook.timeout_s must be a number of seconds in "
+            f"{_WEBHOOK_TIMEOUT_MIN:g}..{_WEBHOOK_TIMEOUT_MAX:g}")
+    ca_file: Path | None = None
+    if "ca_file" in data:
+        ca_raw = data["ca_file"]
+        if (not isinstance(ca_raw, str) or not ca_raw.strip()
+                or not Path(ca_raw).is_absolute()):
+            raise RunnerConfigError("notify.webhook.ca_file must be an absolute path")
+        ca_file = Path(ca_raw)
+    return WebhookConfig(url_env=url_env, token_env=token_env, timeout_s=float(timeout),
+                         ca_file=ca_file)
+
+
+def _notify(raw: object) -> NotifyConfig:
+    """``notify`` (§S4.16.3, D2): ``log`` always present, a network channel opt-in WITH its
+    section (and a section only with its channel)."""
+    notify_raw = _mapping(raw, "notify", _NOTIFY_KEYS)
+    channels_raw = notify_raw.get("channels", ["log"])
+    if (not isinstance(channels_raw, list) or not channels_raw
+            or any(not isinstance(c, str) or c not in _CHANNELS for c in channels_raw)
+            or len(set(channels_raw)) != len(channels_raw) or "log" not in channels_raw):
+        raise RunnerConfigError(
+            f"notify.channels must be a non-empty list of {sorted(_CHANNELS)} without "
+            "duplicates, always including 'log' (email comes later)")
+    for channel in sorted(_CHANNELS - {"log"}):
+        if (channel in channels_raw) != (channel in notify_raw):
+            raise RunnerConfigError(
+                f"notify.channels: the {channel!r} channel and the notify.{channel} section "
+                "go together (one without the other is refused)")
+    webhook = _webhook(notify_raw["webhook"]) if "webhook" in channels_raw else None
+    return NotifyConfig(channels=tuple(channels_raw), webhook=webhook)
+
+
 def parse_runner_config(data: object, *, source: Path) -> RunnerConfig:
     """Validate an already-loaded document (see the module rules)."""
     try:
@@ -322,14 +397,7 @@ def parse_runner_config(data: object, *, source: Path) -> RunnerConfig:
     budget = BudgetConfig(
         tokens_per_24h=_int(budget_raw, "tokens_per_24h", 15_000_000, "budget."),
         llm_calls_per_24h=_int(budget_raw, "llm_calls_per_24h", 2000, "budget."))
-    notify_raw = _mapping(top.get("notify", {}), "notify", _NOTIFY_KEYS)
-    channels_raw = notify_raw.get("channels", ["log"])
-    if (not isinstance(channels_raw, list) or not channels_raw
-            or any(not isinstance(c, str) or c not in _CHANNELS for c in channels_raw)
-            or len(set(channels_raw)) != len(channels_raw)):
-        raise RunnerConfigError(
-            f"notify.channels must be a non-empty list of {sorted(_CHANNELS)} (webhook and "
-            "email come later)")
+    notify = _notify(top.get("notify", {}))
     logs_raw = _mapping(top.get("logs", {}), "logs", _LOGS_KEYS)
     logs = LogsConfig(events_max_bytes=_int(logs_raw, "events_max_bytes", 10 * 1024 * 1024,
                                             "logs."),
@@ -362,5 +430,5 @@ def parse_runner_config(data: object, *, source: Path) -> RunnerConfig:
         max_consecutive_errors=_int(top, "max_consecutive_errors", 5, ""),
         locked_backoff_s=_seconds(top, "locked_backoff_s", 120.0),
         dispatch_reserve=dispatch_reserve, recon_reserve=recon_reserve, budget=budget,
-        notify=NotifyConfig(channels=tuple(channels_raw)), logs=logs,
+        notify=notify, logs=logs,
     )

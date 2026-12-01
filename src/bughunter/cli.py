@@ -21,6 +21,7 @@ on a human (`runner review`); a human decides with the existing `campaign` comma
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import logging
 import os
@@ -150,6 +151,13 @@ from bughunter.orchestrator.verticals import (
     _xss_config,
     build_verticals,
 )
+from bughunter.runner.channels import (
+    ResolvedChannels,
+    _literal_ip,
+    canonical_host,
+    embedded_addresses,
+    resolve_channels,
+)
 from bughunter.runner.config import (
     UNATTENDED_REQUIRED_GATES,
     RunnerConfig,
@@ -159,8 +167,10 @@ from bughunter.runner.config import (
 )
 from bughunter.runner.events import Event, EventLog, events_path
 from bughunter.runner.notify import (
+    Notifier,
     aliases,
     build_notifier,
+    close_notifier,
     dispatch_safely,
     notification_payload,
 )
@@ -191,6 +201,7 @@ from bughunter.security import (
     budget_halt_path,
     global_kill_paths,
     hourly_cap_path,
+    load_scope,
     target_kill_path,
     token_meter_path,
 )
@@ -2642,14 +2653,53 @@ def _runner_config(args: argparse.Namespace) -> RunnerConfig | None:
         return None
 
 
+def _runner_check_endpoints(cfg: RunnerConfig, resolved: ResolvedChannels) -> None:
+    """S4-5 (§S4.16.3, rule 4): a notification endpoint is never a target —
+    ``RunnerConfigError`` when one lies inside the scope of a configured target (its host
+    allowed, its URL covered, or its literal IP — or an IPv4 it embeds — inside an IP/CIDR
+    asset; the host canonicalised first, v1.22.7). Read-only; ``[log]``
+    alone => returns at once (no ``scope.json`` read); an unreadable scope is skipped here
+    (that target's child exits 2). The message names the role and the alias only."""
+    endpoints = resolved.endpoint_hosts(cfg)
+    if not endpoints:
+        return
+    for target in cfg.targets:
+        try:
+            scope = load_scope(config.scope_path(target.target))
+            guard = ScopeGuard(scope.assets, config.build_policy(scope))
+            networks = [ipaddress.ip_network(asset.normalized, strict=False)
+                        for asset in scope.assets if asset.fmt in ("IP", "CIDR")]
+        except (OSError, ValueError):
+            continue
+        for role, raw_host in endpoints:
+            host = canonical_host(raw_host)          # v1.22.7 (§S4.16.15.E.1)
+            inside = guard.check_host(host).allow or (
+                role == "webhook endpoint" and resolved.webhook_url is not None
+                and guard.covers_url(resolved.webhook_url)) or (
+                (ip := _literal_ip(host)) is not None
+                and any(a in net for a in embedded_addresses(ip) for net in networks))
+            if inside:
+                raise RunnerConfigError(f"{role} is inside the scope of target {target.alias}")
+
+
 def cmd_runner_run(args: argparse.Namespace) -> int:
-    """The unattended supervisor (§S4.4.7): config (2, nothing written) -> runner lock (13)
-    -> global kill-switch (14, zero launch) -> ticks until a stop (0)."""
+    """The unattended supervisor (§S4.4.7, §S4.16.3): config (2, nothing written) -> channel
+    secrets (2) -> endpoints outside every scope (2) -> dependencies, clients built (2) ->
+    runner lock (13) -> global kill-switch (14, zero launch) -> ticks until a stop (0)."""
     config.load_dotenv()
     cfg = _runner_config(args)
     if cfg is None:
         return EXIT_USAGE
-    return run_runner(cfg, _runner_deps(cfg), once=args.once)
+    try:
+        resolved = resolve_channels(cfg)        # [log] alone: no environment / file access
+        _runner_check_endpoints(cfg, resolved)  # [log] alone: no scope.json read
+        deps = _runner_deps(cfg)                # build_notifier: the clients are built here
+    except RunnerConfigError as exc:
+        return _fail(f"{exc}; nothing written", EXIT_USAGE)
+    try:
+        return run_runner(cfg, deps, once=args.once)
+    finally:
+        close_notifier(deps.notifier)            # v1.22.6: no network client left open
 
 
 def _read_runner_state(root: Path) -> tuple[RunnerState | None, str | None]:
@@ -2811,65 +2861,77 @@ def _runner_record(cfg: RunnerConfig, root: Path, event: Event) -> None:
              keep=cfg.logs.events_keep).append(event)
 
 
-def _runner_notify(cfg: RunnerConfig, event: Event) -> None:
-    """AFTER persistence; a failed notification blocks nothing (I71)."""
-    dispatch_safely(build_notifier(cfg), notification_payload(
-        event, runner=cfg.runner_label, alias_of=aliases(cfg)))
+def _runner_notify(cfg: RunnerConfig, notifier: Notifier, event: Event) -> None:
+    """AFTER persistence; a failed notification blocks nothing (I71). Builds NOTHING: the
+    notifier was built before any persistence (v1.22.6, §S4.16.15.B)."""
+    dispatch_safely(notifier, notification_payload(event, runner=cfg.runner_label,
+                                                   alias_of=aliases(cfg)))
 
 
 def cmd_runner_release(args: argparse.Namespace) -> int:
     """HUMAN release (§S4.4.10, v1.20.3), under ``state.lock`` so it works while a runner
     runs: ``--budget`` removes ``HALT`` (the ONLY removal site, I66); ``--target T`` clears
-    T's suspension and resets its consecutive errors (hyp. 157)."""
+    T's suspension and resets its consecutive errors (hyp. 157). The notifier is resolved,
+    checked and built BEFORE anything is persisted (2, nothing written) and closed after
+    (v1.22.6, §S4.16.15.B)."""
     config.load_dotenv()
     cfg = _runner_config(args)
     if cfg is None:
         return EXIT_USAGE
-    root, now = config.state_root(), _runner_now()
-    if args.budget:
-        halt = budget_halt_path(root)
-        try:
-            os.lstat(halt)
-        except (FileNotFoundError, NotADirectoryError):
-            print("budget not halted: nothing to release")
-            return EXIT_DONE
-        except OSError as exc:
-            return _fail(f"cannot inspect {halt}: {exc}; remove it by hand", EXIT_ERROR)
-        event = Event("budget_released", now)
-        with state_lock(root):
+    try:
+        resolved = resolve_channels(cfg)
+        _runner_check_endpoints(cfg, resolved)
+        notifier = build_notifier(cfg)
+    except RunnerConfigError as exc:
+        return _fail(f"{exc}; nothing written", EXIT_USAGE)
+    try:
+        root, now = config.state_root(), _runner_now()
+        if args.budget:
+            halt = budget_halt_path(root)
             try:
-                os.unlink(halt)
+                os.lstat(halt)
+            except (FileNotFoundError, NotADirectoryError):
+                print("budget not halted: nothing to release")
+                return EXIT_DONE
             except OSError as exc:
-                return _fail(f"cannot release the budget halt {halt}: {exc}", EXIT_ERROR)
-            _runner_record(cfg, root, event)
-        _runner_notify(cfg, event)
-        print(f"budget released: {halt} removed; the runner launches again while the "
-              "global budget admits a call (else it halts again)")
-        return EXIT_DONE
-    target = args.target
-    if cfg.target(target) is None:
-        return _fail(f"{target!r} is not a target of the runner config {cfg.source}",
-                     EXIT_USAGE)
-    if not runner_state_path(root).is_file():
-        print(f"{target}: not suspended (no runner state yet)")
-        return EXIT_DONE
-    with state_lock(root):
-        state, error = _read_runner_state(root)
-        if state is None:
-            return _fail(f"unreadable {runner_state_path(root)} ({error}); the runner "
-                         "rebuilds it at its next tick, then retry", EXIT_ERROR)
-        current = state.targets.get(target, TargetState())
-        if current.suspended is None:
-            print(f"{target}: not suspended")
+                return _fail(f"cannot inspect {halt}: {exc}; remove it by hand", EXIT_ERROR)
+            event = Event("budget_released", now)
+            with state_lock(root):
+                try:
+                    os.unlink(halt)
+                except OSError as exc:
+                    return _fail(f"cannot release the budget halt {halt}: {exc}", EXIT_ERROR)
+                _runner_record(cfg, root, event)
+            _runner_notify(cfg, notifier, event)
+            print(f"budget released: {halt} removed; the runner launches again while the "
+                  "global budget admits a call (else it halts again)")
             return EXIT_DONE
-        state.targets[target] = replace(current, suspended=None, consecutive_errors=0)
-        save_runner_state(root, state)
-        event = Event("target_released", now, target=target, detail=current.suspended)
-        _runner_record(cfg, root, event)
-    _runner_notify(cfg, event)
-    print(f"{target}: suspension ({current.suspended}) released; the runner considers it "
-          "again at its next tick")
-    return EXIT_DONE
+        target = args.target
+        if cfg.target(target) is None:
+            return _fail(f"{target!r} is not a target of the runner config {cfg.source}",
+                         EXIT_USAGE)
+        if not runner_state_path(root).is_file():
+            print(f"{target}: not suspended (no runner state yet)")
+            return EXIT_DONE
+        with state_lock(root):
+            state, error = _read_runner_state(root)
+            if state is None:
+                return _fail(f"unreadable {runner_state_path(root)} ({error}); the runner "
+                             "rebuilds it at its next tick, then retry", EXIT_ERROR)
+            current = state.targets.get(target, TargetState())
+            if current.suspended is None:
+                print(f"{target}: not suspended")
+                return EXIT_DONE
+            state.targets[target] = replace(current, suspended=None, consecutive_errors=0)
+            save_runner_state(root, state)
+            event = Event("target_released", now, target=target, detail=current.suspended)
+            _runner_record(cfg, root, event)
+        _runner_notify(cfg, notifier, event)
+        print(f"{target}: suspension ({current.suspended}) released; the runner considers it "
+              "again at its next tick")
+        return EXIT_DONE
+    finally:
+        close_notifier(notifier)
 
 
 _REQUESTS_LAST_DEFAULT = 50

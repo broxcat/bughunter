@@ -442,3 +442,55 @@ def test_s4_6_runner_requests_creates_nothing(tmp_path: Path,
         assert main(["runner", "requests", "--config", cfg, *argv]) == 0
         assert tree(rig.tmp) == base, argv
     assert not (rig.state / ".runner").exists()
+
+
+# --- S4-5 (I76 extended): the webhook channel adds no file and writes nothing on refusal -----
+
+
+def test_s4_5_webhook_runner_footprint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # a webhook config: status/review/requests create nothing (no variable needed); a missing
+    # variable or an in-scope endpoint => exit 2 with NOTHING written; a run with a webhook
+    # creates exactly the files of a [log] run (the channel writes no file).
+    import dataclasses
+    import json
+
+    import httpx
+
+    from _runner_rig import make_campaign, make_rig, no_popen
+    from bughunter import cli as cli_mod
+    from bughunter.runner.notify import build_notifier
+
+    no_popen(monkeypatch)
+    rig = make_rig(tmp_path, monkeypatch, script=lambda t, n: (5.0, 11, {}))
+    posts: list[str] = []
+
+    def hook(request: httpx.Request) -> httpx.Response:
+        posts.append(str(request.url))
+        return httpx.Response(204)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real_client(
+        transport=httpx.MockTransport(hook), **kw))
+    monkeypatch.setattr(cli_mod, "_runner_deps", lambda c: dataclasses.replace(
+        rig.deps(), notifier=build_notifier(c)))
+    make_campaign(rig.state, "a.example", pending=False)
+    cfg = str(rig.config(["a.example"], notify={
+        "channels": ["log", "webhook"], "webhook": {"url_env": "BUGHUNTER_WEBHOOK_URL"}}).source)
+    base, base_state = tree(rig.tmp), tree(rig.state)
+    for argv in (["status"], ["review"], ["requests"]):
+        assert main(["runner", *argv, "--config", cfg]) == 0
+        assert tree(rig.tmp) == base, argv
+    assert main(["runner", "run", "--config", cfg, "--once"]) == 2          # variable unset
+    monkeypatch.setenv("BUGHUNTER_WEBHOOK_URL", "https://hooks.a.example/h")  # in a's scope
+    assert main(["runner", "run", "--config", cfg, "--once"]) == 2
+    assert tree(rig.tmp) == base and posts == []
+    monkeypatch.setenv("BUGHUNTER_WEBHOOK_URL", "https://hooks.notify.example/h")
+    assert main(["runner", "run", "--config", cfg, "--once"]) == 0
+    after = tree(rig.state)
+    assert {k: v for k, v in after.items() if not k.startswith(".runner")} == base_state
+    assert sorted(k for k in after if k.startswith(".runner")) == [
+        ".runner", ".runner/events.jsonl", ".runner/runner.json", ".runner/runner.lock",
+        ".runner/state.lock"]
+    assert posts and set(posts) == {"https://hooks.notify.example/h"}
+    assert "hooks.notify.example" not in json.dumps(
+        [after[".runner/events.jsonl"], after[".runner/runner.json"]], default=str)

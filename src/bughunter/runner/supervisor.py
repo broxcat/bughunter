@@ -54,9 +54,12 @@ from .config import RunnerConfig, TargetConfig
 from .events import Event, EventLog, events_path
 from .notify import (
     NOTIFY_MAX_RETRIES,
+    NOTIFY_SEND_BUDGET_S,
+    FanoutNotifier,
     Notifier,
     aliases,
     build_notifier,
+    dispatch_local,
     dispatch_safely,
     notification_payload,
 )
@@ -288,12 +291,25 @@ class _Supervisor:
 
     def _notify(self, now: float, events: Sequence[Event]) -> None:
         """AFTER persistence: send; failures are journaled and retried at the next ticks
-        (at most NOTIFY_MAX_RETRIES times); nothing ever raises out of here."""
+        (at most NOTIFY_MAX_RETRIES times); nothing ever raises out of here. BOUNDED (S4-5,
+        §S4.16.3, v1.22.6 §S4.16.15.A): once NOTIFY_SEND_BUDGET_S elapsed in this call, a
+        fan-out payload gets its journald line only (``dispatch_local``, same call) and its
+        network channels go back to ``retries`` with the count unchanged; ``[log]`` alone or
+        another notifier is never budgeted."""
         queue = [*self.retries, *((notification_payload(
             e, runner=self.cfg.runner_label, alias_of=self.alias_of), 0, e) for e in events)]
         self.retries = []
         failures: list[Event] = []
+        started = self.deps.clock()
+        budgeted = isinstance(self.deps.notifier, FanoutNotifier)  # [log] / fakes: never
         for payload, tries, event in queue:
+            if budgeted and self.deps.clock() - started >= NOTIFY_SEND_BUDGET_S:
+                error = dispatch_local(self.deps.notifier, payload)  # journald, SAME call
+                if error is not None:
+                    failures.append(Event("notify_failed", now, target=event.target,
+                                          detail=error))
+                self.retries.append((payload, tries, event))     # network deferred, count kept
+                continue
             error = dispatch_safely(self.deps.notifier, payload)
             if error is None:
                 continue
@@ -465,16 +481,18 @@ class _Supervisor:
         self.children.clear()  # SIGKILL-ed: the kernel releases their campaign locks
 
     def _shutdown(self, sig: int, now: float, events: list[Event], code: int, *,
-                  stop_file: bool = False) -> int:
+                  stop_file: bool = False, pending: Sequence[Event] = ()) -> int:
         """SIGTERM the children, wait <= ``stop_grace_s``, SIGKILL the rest; ``STOP`` (when it
         triggered the stop) is removed only THEN (hyp. 155: a runner killed meanwhile stops
-        again at its next start); a failed removal is reported, the exit code is kept."""
+        again at its next start); a failed removal is reported, the exit code is kept.
+        Order (v1.22.7, §S4.16.15.E.2): signals, THEN persistence, THEN every notification —
+        ``pending`` = the tick's events already persisted, whose notification waited."""
         for child in self.children.values():
-            child.send(sig)
+            child.send(sig)                              # 1. signals
         with state_lock(self.root):   # the stop/kill is persisted before anything else
             self._reload()
-            sent = self._commit(now, events)
-        self._notify(now, sent)
+            sent = self._commit(now, events)             # 2. kill_engaged persisted
+        self._notify(now, [*sent, *pending])             # 3. then everything left to notify
         self._wait_children(self.cfg.stop_grace_s)
         detail = None
         if stop_file:
@@ -544,20 +562,22 @@ class _Supervisor:
                     events.extend(decided.events)
                     spawn = decided.spawn
                 sent = self._commit(now, events)
-        self._notify(now, sent)
         if kill is not None:
             return self._shutdown(signal.SIGTERM, now, [Event(
-                "kill_engaged", now, detail=str(kill))], RUNNER_KILLED)
+                "kill_engaged", now, detail=str(kill))], RUNNER_KILLED, pending=sent)
         if stopping:
-            return self._shutdown(signal.SIGTERM, now, [], RUNNER_OK, stop_file=stop_file)
+            return self._shutdown(signal.SIGTERM, now, [], RUNNER_OK, stop_file=stop_file,
+                                  pending=sent)
         if self.stop.drain:
             for child in self.children.values():
                 if not child.signalled:
                     child.send(signal.SIGUSR1)
+            self._notify(now, sent)                      # AFTER the drain signals
             if not self.children:
                 self._record(now, [Event("runner_stopped", now, exit=RUNNER_OK)])
                 return RUNNER_OK
             return None
+        self._notify(now, sent)
         self._spawn(now, spawn)
         return None
 
