@@ -445,7 +445,13 @@ spans beyond an internal range (`10.0.0.0/7`, `172.0.0.0/8`): narrow the scope. 
 address is never allowed from any source; the only link-local entry it may write is the EXACT
 address of a DNS resolver of `/etc/resolv.conf` (e.g. AWS `169.254.169.253`). A resolver that
 IS the metadata address (GCP's `169.254.169.254`) exits 2: point `/etc/resolv.conf` at the
-systemd-resolved stub `127.0.0.53` (it runs outside the service's control group).
+systemd-resolved stub `127.0.0.53` (it runs outside the service's control group). In
+allowlist mode, a scope name that resolves into an internal range is refused: declare internal
+targets as IP/CIDR assets. An IPv6 form embedding an IPv4 (`::ffff:a.b.c.d`, `64:ff9b::…`,
+`2002::…`) is refused everywhere: write the IPv4 itself. Only `nameserver <address>` lines whose
+address is a canonical IP are read from `/etc/resolv.conf` (the address ends at whitespace or
+`;`): `10.0.0.2#53`, `10.2` or `010.0.0.2` are ignored, so allow such a resolver by hand —
+the shakedown's DNS failure would show it.
 
 **Verification is mandatory**: the filter needs cgroup v2 + BPF (Ubuntu 24.04: yes); without
 BPF systemd does NOT apply it and only logs a warning (`journalctl -u bughunter-runner | grep

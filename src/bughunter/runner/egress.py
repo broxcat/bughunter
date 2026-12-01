@@ -38,8 +38,8 @@ from typing import Literal
 from bughunter.security.scope import Scope, ScopeAsset
 
 __all__ = [
-    "INTERNAL_RANGES", "METADATA_ADDRESSES", "NEVER_ALLOW", "RESOLV_CONF", "EgressError",
-    "EgressMode", "EgressPlan", "Endpoint",
+    "EMBEDDING_PREFIXES", "INTERNAL_RANGES", "METADATA_ADDRESSES", "NEVER_ALLOW", "RESOLV_CONF",
+    "EgressError", "EgressMode", "EgressPlan", "Endpoint",
     "parse_resolv_conf", "plan_egress", "render_dropin",
 ]
 
@@ -62,7 +62,15 @@ _NEVER: tuple[_Net, ...] = tuple(ipaddress.ip_network(n) for n in NEVER_ALLOW)
 _METADATA: tuple[_Net, ...] = tuple(ipaddress.ip_network(n) for n in METADATA_ADDRESSES)
 _LINK_LOCAL: tuple[_Net, ...] = (ipaddress.ip_network("169.254.0.0/16"),
                                  ipaddress.ip_network("fe80::/10"))
-_NAMESERVER = re.compile(r"[ \t]*nameserver[ \t]+([^ \t#;]+)")
+# v1.22.11 (§S4.16.20 (b)): IPv6 forms embedding an IPv4 are REFUSED everywhere (an entry for
+# them would never match: such a packet leaves as IPv4) — `::1` excepted
+EMBEDDING_PREFIXES: tuple[str, ...] = (
+    "::/96", "::ffff:0:0/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16")
+_EMBEDDING: tuple[_Net, ...] = tuple(ipaddress.ip_network(n) for n in EMBEDDING_PREFIXES)
+_LOOPBACK6 = ipaddress.ip_network("::1/128")
+# the address token ends at whitespace or ';' — a token containing '#' (e.g. `10.0.0.2#53`) is
+# not an address: the line is ignored (v1.22.11, §S4.16.20 (c))
+_NAMESERVER = re.compile(r"[ \t]*nameserver[ \t]+([^ \t;]+)")
 _NAMED_FORMATS = ("DOMAIN", "SUBDOMAIN", "HOSTNAME")
 
 
@@ -86,14 +94,19 @@ class EgressPlan:
 
 
 def parse_resolv_conf(text: str) -> tuple[str, ...]:
-    """The ``nameserver <address>`` entries whose address is a literal IP, in order, without
-    duplicates (spaces/tabs; ``#`` / ``;`` comments and anything else ignored)."""
+    """The ``nameserver <address>`` entries whose address is a canonical literal IP, in order,
+    without duplicates. The address token ends at whitespace or ``;``; a token that is not a
+    canonical IP for ``ipaddress``, or that contains ``#`` (``10.0.0.2#53``, ``fe80::1%eth0#53``,
+    ``10.2``, ``010.0.0.2``…), is ignored, as is
+    any other line (``#`` / ``;`` comment lines included)."""
     out: list[str] = []
     for line in text.splitlines():
         match = _NAMESERVER.match(line)
         if match is None:
             continue
         value = match.group(1)
+        if "#" in value:  # an IPv6 zone id may hold '#': never an address here
+            continue
         try:
             ipaddress.ip_address(value)
         except ValueError:
@@ -130,8 +143,14 @@ def _hits(net: _Net, ranges: Sequence[_Net]) -> bool:
     return any(net.version == r.version and net.overlaps(r) for r in ranges)
 
 
+def _embeds_ipv4(net: _Net) -> bool:
+    return net.version == 6 and net != _LOOPBACK6 and _hits(net, _EMBEDDING)
+
+
 def _check_endpoint(net: _Net, role: str, *, resolver: bool) -> None:
     """``net`` = the /32 or /128 of an endpoint (LLM, tokenizer, webhook, SMTP) or a resolver."""
+    if _embeds_ipv4(net):
+        raise EgressError(f"{role} is an IPv6 form embedding an IPv4: write the IPv4 itself")
     if _hits(net, _METADATA):
         raise EgressError(f"{role} is a cloud metadata address: never allowed"
                           + (" (point /etc/resolv.conf at the systemd-resolved stub "
@@ -144,6 +163,9 @@ def _check_endpoint(net: _Net, role: str, *, resolver: bool) -> None:
 def _check_asset(net: _Net, alias: str) -> None:
     """An IP / CIDR / URL-with-IP asset, OR a resolved address of an exact scope host
     (allowlist)."""
+    if _embeds_ipv4(net):
+        raise EgressError(f"scope of {alias}: an asset is an IPv6 form embedding an IPv4: "
+                          "write the IPv4 itself")
     if _hits(net, _NEVER) or _hits(net, _METADATA):
         raise EgressError(f"scope of {alias}: an asset overlaps a never-allowed range "
                           "(link-local/metadata, multicast, reserved): narrow the scope")
@@ -236,6 +258,9 @@ def plan_egress(*, mode: EgressMode, endpoints: Sequence[Endpoint],
                                   "(the allowlist needs every address)")
             for resolved in nets:
                 _check_asset(resolved, alias)
+                if _internal(resolved):
+                    raise EgressError(f"scope of {alias}: an exact host resolves into an internal "
+                                      "range: declare internal targets as IP/CIDR assets")
                 allow(resolved, why)
     ordered = sorted(allowed, key=lambda n: (n.version, int(n.network_address), n.prefixlen))
     notes = [f"allow {net}: {allowed[net]}" for net in ordered] + warnings

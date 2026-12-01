@@ -401,7 +401,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Rig, FakeDNS
                    "localhost": ["127.0.0.1", "::1"],
                    "hooks.canaryhook.example": ["203.0.113.50"],
                    "smtp.canarysmtp.example": ["192.168.7.7"],
-                   "canary-target.example": ["10.66.0.1"],
+                   "canary-target.example": ["198.51.100.66"],
                    "api.canary-target.example": ["198.51.100.9"]})
     monkeypatch.setattr(egress, "_resolve", dns)
     resolv = tmp_path / "resolv.conf"
@@ -484,12 +484,12 @@ def test_runner_egress_allowlist_lists_the_webhook_ip_never_its_name(
                            capsys)
     assert (code, err) == (0, "")
     assert deny_line(out) == ["any"]
-    assert allow_line(out) == ["localhost", "10.3.3.3/32", "10.20.0.0/16", "10.66.0.1/32",
+    assert allow_line(out) == ["localhost", "10.3.3.3/32", "10.20.0.0/16",
                                "100.100.100.100/32", "100.101.102.103/32", "127.0.0.1/32",
                                "127.0.0.53/32", "192.0.2.0/24", "198.51.100.9/32",
-                               "203.0.113.50/32", "::1/128"]
+                               "198.51.100.66/32", "203.0.113.50/32", "::1/128"]
     assert "# allow 203.0.113.50/32: webhook endpoint" in out
-    assert "# allow 10.66.0.1/32: scope asset of t1" in out
+    assert "# allow 198.51.100.66/32: scope asset of t1" in out
     for canary in CANARIES:
         assert canary not in out, canary
 
@@ -813,3 +813,127 @@ def test_the_constants_are_exact() -> None:
                                   "fe80::/10", "ff00::/8")
     assert egress.METADATA_ADDRESSES == ("169.254.169.254/32", "169.254.170.2/32",
                                          "fd00:ec2::254/128", "100.100.100.200/32")
+
+
+# --- S4-7c (§S4.16.20): internal scope names (allowlist), IPv4-embedding IPv6, resolv.conf forms --
+
+INTERNAL_NAME_MSG = ("scope of t1: an exact host resolves into an internal range: declare "
+                     "internal targets as IP/CIDR assets")
+EMBED_ASSET_MSG = ("scope of t1: an asset is an IPv6 form embedding an IPv4: write the IPv4 "
+                   "itself")
+
+
+@pytest.mark.parametrize("address", ["10.0.0.5", "100.64.1.1", "fd12::5", "192.168.3.3"])
+def test_s4_7c_allowlist_refuses_a_scope_name_resolving_internal(address: str) -> None:
+    dns = FakeDNS({"canary-target.example": ["198.51.100.1", address]})
+    with pytest.raises(EgressError) as info:
+        plan_egress(mode="allowlist", endpoints=[],
+                    scopes={"t1": scope("canary-target.example")}, resolve=dns, resolvers=[])
+    assert str(info.value) == INTERNAL_NAME_MSG
+    assert "canary" not in str(info.value) and address not in str(info.value)
+
+
+def test_s4_7c_a_public_scope_name_stays_allowed_and_deny_internal_is_unchanged() -> None:
+    dns = FakeDNS({"canary-target.example": ["198.51.100.1"]})
+    plan = plan_egress(mode="allowlist", endpoints=[],
+                       scopes={"t1": scope("canary-target.example")}, resolve=dns, resolvers=[])
+    assert plan.allow == ("localhost", "198.51.100.1/32")
+    assert plan.notes == ("allow 198.51.100.1/32: scope asset of t1",)
+    internal = FakeDNS({"canary-target.example": ["10.0.0.5"]})
+    plan = plan_egress(mode="deny-internal", endpoints=[],
+                       scopes={"t1": scope("canary-target.example")}, resolve=internal,
+                       resolvers=[])
+    assert plan.allow == ("localhost",) and plan.notes == () and internal.queries == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("asset", [
+    "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::/48", "::ffff:10.0.0.5",
+    "::10.0.0.5", "::ffff:0:10.0.0.5", "::", "64:ff9b:1::5", "::ffff:198.51.100.1",
+    "2002:c633:6401::/48", "https://[::ffff:203.0.113.5]/x",
+])
+def test_s4_7c_an_ipv4_embedding_asset_exits_2(mode: str, asset: str) -> None:
+    with pytest.raises(EgressError) as info:
+        plan_egress(mode=mode, endpoints=[], scopes={"t1": scope(asset)},  # type: ignore[arg-type]
+                    resolve=None, resolvers=[])
+    assert str(info.value) == EMBED_ASSET_MSG
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(("resolver", "endpoint", "answers", "message"), [
+    ("::ffff:10.0.0.2", None, None,
+     "dns resolver #1 is an IPv6 form embedding an IPv4: write the IPv4 itself"),
+    (None, "64:ff9b::cb00:7105", None,
+     "llm endpoint #1 is an IPv6 form embedding an IPv4: write the IPv4 itself"),
+    (None, "::ffff:100.101.102.103", None,
+     "llm endpoint #1 is an IPv6 form embedding an IPv4: write the IPv4 itself"),
+    (None, "llm.canaryllm.example", ["203.0.113.9", "2002:cb00:7109::1"],
+     "llm endpoint #1 is an IPv6 form embedding an IPv4: write the IPv4 itself"),
+])
+def test_s4_7c_an_ipv4_embedding_endpoint_or_resolver_exits_2(
+        mode: str, resolver: str | None, endpoint: str | None, answers: list[str] | None,
+        message: str) -> None:
+    dns = FakeDNS({endpoint: answers} if endpoint and answers else {})
+    endpoints = [Endpoint("llm endpoint #1", endpoint)] if endpoint else []
+    with pytest.raises(EgressError) as info:
+        plan_egress(mode=mode, endpoints=endpoints, scopes={},  # type: ignore[arg-type]
+                    resolve=dns, resolvers=[resolver] if resolver else [])
+    assert str(info.value) == message and "canary" not in str(info.value)
+
+
+def test_s4_7c_an_exact_scope_host_resolving_to_an_embedding_form_exits_2() -> None:
+    dns = FakeDNS({"canary-target.example": ["::ffff:198.51.100.1"]})
+    with pytest.raises(EgressError) as info:
+        plan_egress(mode="allowlist", endpoints=[],
+                    scopes={"t1": scope("canary-target.example")}, resolve=dns, resolvers=[])
+    assert str(info.value) == EMBED_ASSET_MSG
+
+
+def test_s4_7c_loopback_v6_stays_admitted() -> None:
+    for mode, expected in (("deny-internal", ("localhost",)),
+                           ("allowlist", ("localhost", "::1/128"))):
+        plan = plan_egress(mode=mode, endpoints=[Endpoint("llm endpoint #1", "::1")],  # type: ignore[arg-type]
+                           scopes={}, resolve=None, resolvers=["::1"])
+        assert plan.allow == expected, mode
+    assert egress.EMBEDDING_PREFIXES == ("::/96", "::ffff:0:0/96", "::ffff:0:0:0/96",
+                                         "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16")
+
+
+def test_s4_7c_resolv_conf_address_port_and_short_forms_are_ignored() -> None:
+    text = ("nameserver 10.0.0.2#53\nnameserver 10.2\nnameserver 010.000.000.002\n"
+            "nameserver 0x0a.0.0.2\nnameserver 127.1\nnameserver 167772162\n"
+            "nameserver [fd00::53]\nnameserver 100.100.100.100\n")
+    assert parse_resolv_conf(text) == ("100.100.100.100",)
+    assert parse_resolv_conf("nameserver 10.0.0.2#53\n") == ()
+    zoned = "nameserver fe80::1%eth0#53\nnameserver fd12::1%#x\nnameserver 2::%#b\n"
+    assert parse_resolv_conf(zoned) == ()
+    for mode in MODES:
+        plan = plan_egress(mode=mode, endpoints=[], scopes={},  # type: ignore[arg-type]
+                           resolve=None, resolvers=parse_resolv_conf("nameserver 10.0.0.2#53\n"))
+        assert plan.allow == ("localhost",) and plan.notes == ()
+
+
+def test_s4_7c_runner_egress_allowlist_with_an_internal_scope_name_exits_2(
+        setup: tuple[Rig, FakeDNS, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    rig, dns, _ = setup
+    targets = _targets(rig)
+    dns.answers["canary-target.example"] = ["10.66.0.1"]
+    cfg = write_cfg(rig, targets)
+    before = tree(rig.tmp)
+    code, out, err = _run(["runner", "egress", "--config", cfg, "--egress-mode", "allowlist"],
+                          capsys)
+    assert code == 2 and out == "" and tree(rig.tmp) == before
+    assert INTERNAL_NAME_MSG in err and "canary-target" not in err and "10.66" not in err
+    code, out, _ = _run(["runner", "egress", "--config", cfg], capsys)
+    assert code == 0 and "10.66.0.1" not in out                 # deny-internal: never resolved
+
+
+def test_s4_7c_runbook_states_the_rules() -> None:
+    text = " ".join((ROOT / "packaging" / "systemd" / "README.md").read_text(
+        encoding="utf-8").split())
+    for phrase in ("allowlist mode, a scope name that resolves into an internal range is "
+                   "refused: declare internal targets as IP/CIDR assets",
+                   "An IPv6 form embedding an IPv4", "write the IPv4 itself",
+                   "the address ends at whitespace or `;`", "`10.0.0.2#53`"):
+        assert phrase in text, phrase
+    assert "glibc" not in text
