@@ -1,0 +1,313 @@
+# Unattended runner on a VPS — systemd unit and runbook
+
+This folder ships [`bughunter-runner.service`](bughunter-runner.service): a hardened systemd
+unit that keeps `bughunter runner run` alive on an Ubuntu 24.04 VPS (no Docker). The repo
+**never installs, enables or starts it** — every step below is a manual, root-run operator
+action. Contract: PLAN « Incrément S4 » §S4.4.11 (and §S4.12.D, §S4.14.C).
+
+> **Authorized targets only.** The runner only *resumes* campaigns a human started with
+> `campaign run`, with their frozen config. It never approves a checkpoint, never decides for
+> a human, never submits anything anywhere, and opens no listening socket. Scope, rate
+> limits, time windows, the hourly request cap, the 24 h token budget and the kill-switch are
+> enforced in code by the scope guard, in every child.
+
+## 1. Layout (adapt the paths together)
+
+| Path | Owner / mode | Content |
+|---|---|---|
+| `/opt/bughunter` | `root:root 0755` | the code + `.venv` (read-only to the service) |
+| `/etc/bughunter/` | `root:bughunter 0750` | operator configuration |
+| `/etc/bughunter/runner.yaml` | `root:bughunter 0640` | runner config — **no secret** in it |
+| `/etc/bughunter/runner.env` | `root:bughunter 0640` | secrets + program identity (`EnvironmentFile=`) |
+| `/var/lib/bughunter/` | `bughunter` (systemd `StateDirectory=`) | the service user's home, the only writable tree |
+| `/var/lib/bughunter/state` | `bughunter:bughunter 0700` | `BUGHUNTER_STATE_DIR` (raw evidence, campaigns, `.runner/`) |
+
+If you move anything, change `WorkingDirectory=`, `ExecStart=`, `Environment=
+BUGHUNTER_STATE_DIR=`, `ReadWritePaths=` and the config path **together** (a state dir
+outside `ReadWritePaths=` is read-only under `ProtectSystem=strict`).
+
+## 2. Install (Ubuntu 24.04, as root)
+
+```bash
+# 2.1 dedicated system user — no login shell; its home is the writable state tree
+#     (ProtectHome=yes hides /home and /root from the service).
+useradd --system --user-group --home-dir /var/lib/bughunter --no-create-home \
+        --shell /usr/sbin/nologin bughunter
+install -d -o bughunter -g bughunter -m 0750 /var/lib/bughunter
+
+# 2.2 uv (any admin account; it is only needed at install/upgrade time)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+
+# 2.3 the code, root-owned and read-only to the service
+git clone <your bughunter repo> /opt/bughunter
+cd /opt/bughunter
+# Use the SYSTEM Python 3.12: a uv-downloaded interpreter would live under /root, which the
+# service can neither read nor see (ProtectHome=yes).
+UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
+  uv sync --frozen --no-dev --python /usr/bin/python3
+# a model card with `tokenizer: hf` needs the optional extra instead:
+#   UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
+#     uv sync --frozen --no-dev --extra hf --python /usr/bin/python3
+/opt/bughunter/.venv/bin/bughunter --help >/dev/null && echo ok
+# no /opt/bughunter/.env: /etc/bughunter/runner.env is the service's only env source
+
+# 2.4 optional recon tools — on the system PATH, NOT in ~/go/bin (hidden by ProtectHome)
+GOBIN=/usr/local/bin go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0  # etc., README
+
+# 2.5 configuration + secrets
+install -d -o root -g bughunter -m 0750 /etc/bughunter
+install -o root -g bughunter -m 0640 configs/runner.example.yaml /etc/bughunter/runner.yaml
+install -o root -g bughunter -m 0640 /dev/null /etc/bughunter/runner.env
+${EDITOR:-vi} /etc/bughunter/runner.yaml /etc/bughunter/runner.env
+
+# 2.6 state directory, inside the service home created in 2.1 (the service never needs
+#     anything else writable)
+install -d -o bughunter -g bughunter -m 0700 /var/lib/bughunter/state
+
+# 2.7 the unit
+install -o root -g root -m 0644 packaging/systemd/bughunter-runner.service \
+        /etc/systemd/system/bughunter-runner.service
+systemd-analyze verify /etc/systemd/system/bughunter-runner.service
+systemctl daemon-reload
+systemd-analyze security bughunter-runner      # review the exposure score
+```
+
+**`/etc/bughunter/runner.env`** — read by systemd (`EnvironmentFile=`) AND sourced by the
+shell helper of §3; never commit it, never put any of it in the unit or in `runner.yaml`.
+**Format rule** (both readers must see the SAME values):
+
+- one `KEY='value'` per line, the value in **single quotes** (and without a `'` inside it);
+- **no trailing comment** after a value — a comment goes on its OWN line, starting with `#`.
+
+Why: systemd keeps text that follows a closing quote as part of the value, while `sh` drops
+a `# …` comment. `BUGHUNTER_KILL_FILE="/etc/bughunter/KILL"  # note` would give the service
+a different kill path than `bh`/root (a kill-switch bypass), and an API key would carry the
+comment text.
+
+```bash
+# program identity, sent on every request
+BUGHUNTER_USER_AGENT='bughunter-research/0.0 (+authorized-bug-bounty)'
+BUGHUNTER_HUNTER_USERNAME='your-platform-username'
+# the model card's api_key_env holds this NAME, never the value
+BUGHUNTER_LLM_API_KEY='replace-me'
+# optional extra global kill path (§5); uncomment to use
+# BUGHUNTER_KILL_FILE='/etc/bughunter/KILL'
+```
+
+**LLM**: local (`endpoint: http://127.0.0.1:<port>/v1` in the model card) or another box
+reached over Tailscale (`http://100.x.y.z:<port>/v1`). Model cards live under
+`/opt/bughunter/models/` and are referenced by absolute path in `runner.yaml`. A card with
+`tokenizer: hf` needs the `hf` extra (§2.3) and caches its tokenizer under the service home
+(`/var/lib/bughunter/.cache`): fetch it once beforehand, as the service user, rather than
+from the unattended service (the id is the card's `hf_tokenizer_id`):
+
+```bash
+cd /opt/bughunter && sudo -u bughunter -H /opt/bughunter/.venv/bin/python -c \
+  'from tokenizers import Tokenizer; Tokenizer.from_pretrained("Qwen/Qwen3-30B-A3B")'
+```
+
+**Targets**: for each target of `runner.yaml`, put `scope.json` (and `accounts.json` for the
+verticals) under `/var/lib/bughunter/state/<target>/`, then **start the campaign by hand**
+(`campaign run`, §3) — the runner never creates a campaign.
+
+## 3. Running commands as the service user
+
+Every human command must use the service's `BUGHUNTER_STATE_DIR` and run as `bughunter`
+(files created as root under the state dir would lock the service out). A small helper:
+
+```bash
+#!/bin/sh
+# /usr/local/bin/bh — root:root 0755; the shebang above must stay on the first line
+cd /opt/bughunter || exit 1
+exec sudo -u bughunter -- sh -c 'umask 077; set -a; . /etc/bughunter/runner.env; set +a
+  export BUGHUNTER_STATE_DIR=/var/lib/bughunter/state
+  export BUGHUNTER_RUNNER_CONFIG=/etc/bughunter/runner.yaml
+  exec /opt/bughunter/.venv/bin/bughunter "$@"' bh "$@"
+```
+
+`bh` is used below; `bh runner …` picks the config from `$BUGHUNTER_RUNNER_CONFIG`
+(equivalent to `--config /etc/bughunter/runner.yaml`).
+
+```bash
+bh --model /opt/bughunter/models/qwen3-27b.yaml campaign run acme.example   # human start, exit 10
+```
+
+## 4. Start, stop, status
+
+```bash
+systemctl enable --now bughunter-runner     # start now and at boot
+systemctl status bughunter-runner
+journalctl -u bughunter-runner -f           # runner + children stderr, notifications
+journalctl -u bughunter-runner -g notify    # the log notifier: one JSON line per event
+bh runner status [--json]                   # heartbeat alive|stale, kill, HALT, meter, targets
+bh runner review [--json]                   # what waits for a human (§6)
+```
+
+`runner status`/`review` are read-only: no lock, no model, no network, they create nothing.
+The event journal is `/var/lib/bughunter/state/.runner/events.jsonl` (rotated per
+`logs:` in `runner.yaml`). Notifications carry only ids, counts and the target alias.
+
+**Runner exit codes** and what systemd does with them (`Restart=on-failure`,
+`RestartSec=30`, `RestartPreventExitStatus=2 14`):
+
+| Exit | Meaning | systemd |
+|---|---|---|
+| 0 | clean stop (`systemctl stop`, `runner stop`, SIGUSR1 drain, `--once` done) | not restarted |
+| 1 | unexpected error (children got a best-effort SIGTERM) | restarted after 30 s |
+| 2 | invalid runner config (nothing written) | **not** restarted — fix `runner.yaml`, `systemctl start` |
+| 13 | another runner holds `state/.runner/runner.lock` | restarted after 30 s |
+| 14 | global kill-switch engaged (zero launch) | **not** restarted — `runner unkill`, then `systemctl start` |
+
+**Stopping**
+
+- `systemctl stop bughunter-runner` — SIGTERM (`KillSignal=SIGTERM`) to the whole control
+  group (`KillMode=control-group`): the runner stops gracefully; a child inside its signal
+  window (below) stops before its next outbound act, state on disk, exit 130; stragglers get
+  SIGKILL after `stop_grace_s` (240 s in the example) from the runner and after
+  `TimeoutStopSec=300` from systemd. Keep
+  `TimeoutStopSec` above `stop_grace_s` (raise both via `systemctl edit` if needed). A
+  SIGKILL is safe: campaign state is written atomically. Config changes = `systemctl
+  restart` (no reload; SIGHUP is ignored).
+- `bh runner stop` — poses `state/.runner/STOP`. The runner **consumes** it: at its next
+  tick (≤ `poll_interval_s`) it stops its children gracefully, removes `STOP`, exits 0 (the
+  unit goes inactive and stays enabled for the next boot). A `STOP` posed while no runner is
+  alive stops the **next** start (which consumes it and exits 0). Kill **and** `STOP` both
+  posed: the kill wins (exit 14) and `STOP` **stays** — after `runner unkill`, the next start
+  would stop at once: `rm /var/lib/bughunter/state/.runner/STOP` first if you want it to run.
+- **SIGUSR1 to the runner = drain**: no new launch, each live child gets SIGUSR1 (it finishes its
+  current item, then exits 130), the runner exits 0 when they are all gone. Send it to the MAIN
+  process only — `systemctl kill -s SIGUSR1 --kill-whom=main bughunter-runner` (a plain
+  `systemctl kill` signals the whole control group, children included).
+- **Children's signal window**: a child `campaign resume --unattended` installs its SIGTERM/
+  SIGUSR1 handlers only while it works under its campaign lock (after its pre-flight) and
+  restores the previous ones before exiting. A SIGUSR1 or SIGTERM that reaches a child
+  **outside** that window (loading, pre-flight, waiting for the lock, or after it finished)
+  **terminates** it by the default action — safe (state is atomic), but the runner sees a
+  "signal" exit (counted as an error, with backoff). A manual `kill -USR1 <child>` is
+  therefore not a guaranteed drain: prefer `runner stop` / `systemctl stop`.
+- Children running longer than `max_child_runtime_s` are drained (SIGUSR1), then SIGTERMed
+  after `drain_grace_s`.
+
+**`--once`** (`bh runner run --once`, service stopped — else exit 13): one planning tick
+(launches what is eligible now), then waits for those children (no new planning), then exits
+0. Kill-switch, `STOP`, budget `HALT` and windows apply as usual. Useful for a manual check;
+no timer is shipped.
+
+**Outside systemd** (runner launched by hand, e.g. in tmux): if the runner exits
+unexpectedly, its children may stay alive — on an unexpected error they get a best-effort
+SIGTERM, on a SIGKILL/OOM nothing. They remain under the scope guard, the caps and the
+kill-switch; find them with `pgrep -af 'bughunter.*campaign resume'`, then `bh runner kill`
+or `kill -TERM <pid>`. Under systemd, `KillMode=control-group` stops them with the unit.
+
+## 5. Kill-switch
+
+```bash
+bh runner kill [--reason "…"]               # global: state/.runner/KILL (+ $BUGHUNTER_KILL_FILE)
+bh runner kill --target acme.example        # one target: state/<target>/KILL
+bh runner unkill [--target acme.example]    # HUMAN only (or rm the flag)
+systemctl start bughunter-runner            # after a global unkill (exit 14 is not restarted)
+```
+
+- **Effect**: every bughunter process (runner, children, attended commands) refuses its
+  next request, model call, recon launch or dispatch (exit 14). Latency: at most the one
+  request / model call / recon tool in flight. For an immediate stop, engage the kill FIRST,
+  then `systemctl kill -s SIGKILL bughunter-runner` (the automatic restart then meets the
+  kill and exits 14).
+- **Global** kill: the runner stops its children and exits 14 (not restarted). **Target**
+  kill: that target is not relaunched, the runner keeps serving the others.
+- **`$BUGHUNTER_KILL_FILE`** adds ONE extra global path (it never replaces
+  `state/.runner/KILL`). `runner kill`/`unkill` without `--target` act on the paths of
+  **their own** environment: an `unkill` run without the variable leaves the service's
+  extra flag engaged (the stop is kept — on purpose). A root-only switch, e.g.
+  `BUGHUNTER_KILL_FILE='/etc/bughunter/KILL'`, is engaged with `touch /etc/bughunter/KILL`
+  and lifted with `rm` as root; the service user can see it but cannot remove it (so `bh
+  runner kill`/`unkill` report that path as failed, exit 1, while still handling
+  `state/.runner/KILL`).
+- **Not stopped by the kill-switch**: `bench` / the XBOW solver (`eval/xbow_solver.py`, own
+  guard), `burp doctor` (read-only), the **server tokenizer** calls (token counting, no
+  generation), the notifications (human channel), and the commands without egress
+  (`status`, `review`, `approve`, `reject`, `requeue`, `discard`, `report`). Do not run
+  `bench` on the VPS while relying on the kill-switch.
+
+## 6. Human decisions: `runner review` → `campaign review/approve/reject`
+
+The runner never decides. `bh runner review` lists, per target, what waits for a human and
+the existing commands to run:
+
+```bash
+bh runner review
+bh campaign review  acme.example <ck_id>
+bh campaign approve acme.example <ck_id> --all          # or --only '#1,#3' / --reject '#2'
+bh campaign reject  acme.example <ck_id> [--note "…"]
+bh campaign requeue acme.example <wi_id>                # needs_human items (exit 11)
+bh campaign discard acme.example <wi_id>
+bh --model /opt/bughunter/models/qwen3-27b.yaml campaign resume acme.example --extend N   # capped (12)
+```
+
+No `campaign resume` is needed after an approve/reject: the runner sees the campaign changed
+and resumes it at its next tick (a target is relaunched only once a human acted).
+
+Child exit codes the runner reacts to (also printed by `campaign status` as `last stop:`):
+14 kill-switch, 15 hourly request cap (resumes when the sliding hour frees), 16 global token
+budget (`HALT`, §7), 17 outside the time window (resumes in the window), 130 interrupted.
+
+## 7. Releases (human)
+
+```bash
+bh runner release --target acme.example   # clears a suspension AND resets its error counter
+bh runner release --budget                # removes state/.runner/HALT
+```
+
+- **Suspensions** (`runner status`: `suspended=errors|usage|cap_state`): after
+  `max_consecutive_errors` child errors, a usage error (exit 2, e.g. invalid scope or a
+  required gate missing), or an unreadable hourly-cap file. Fix the cause, then `release
+  --target` (works while the runner runs: it takes `state/.runner/state.lock`).
+- **Budget `HALT`**: posed when the rolling 24 h budget (`budget:` in `runner.yaml`, all
+  targets) is exhausted or unreadable; children refuse to start (16) until a human runs
+  `release --budget`. If the budget is **still** exhausted, the runner re-poses `HALT` at
+  its next tick (or at the next exit 16): wait for the 24 h window to free, or raise the
+  budget in `runner.yaml` and `systemctl restart`.
+- **`HALTED IN MEMORY`** (`runner status`, `memory_halt`): `HALT` could not be written
+  (disk full, permissions) — the runner launches nothing more until it is **restarted**:
+  fix the cause, `release --budget` if a `HALT` file exists, then `systemctl restart
+  bughunter-runner`.
+- **`runner.json` is a cache**, not a source of truth: deleting or losing it erases the
+  suspensions, error counters and notification de-duplication keys — suspended targets are
+  relaunched and notifications repeated. Never delete it to "unstick" a target: use `release`
+  (and a target kill to keep a target off durably). While a runner is alive it keeps its
+  state in memory and rewrites the file at its next tick, so a deletion takes effect at the
+  **next runner start**. An unreadable `runner.json` is rebuilt at the next tick.
+
+## 8. Docker (option, documented only)
+
+Docker is not used on the VPS and `docker-compose.yml` is unchanged. The same image can run
+the same command, with the state dir as a volume and a **container-specific** config:
+
+- a separate env file, e.g. `/etc/bughunter/runner.docker.env` (`root:root 0600`): Docker's
+  `--env-file` does NOT strip quotes, so there the rule is one `KEY=value` per line,
+  **unquoted**, and — as above — **no trailing comment** (a comment on its own line only);
+  never point `--env-file` at the single-quoted `runner.env` of §2;
+- a separate runner config, e.g. `/etc/bughunter/runner.docker.yaml`, whose paths are those
+  seen INSIDE the container (model cards under `/app/models/…`, not `/opt/bughunter/models`);
+- **no restart policy** (Docker's default `no`): Docker has no `RestartPreventExitStatus`,
+  so `--restart on-failure` would loop on exit 2 (invalid config) and 14 (kill-switch);
+  restart by hand after reading the exit code.
+
+```bash
+docker run -d --name bughunter-runner --init --stop-timeout 300 \
+  --env-file /etc/bughunter/runner.docker.env -e BUGHUNTER_STATE_DIR=/app/state \
+  -v /var/lib/bughunter/state:/app/state \
+  -v /etc/bughunter/runner.docker.yaml:/app/runner.yaml:ro \
+  bughunter:dev runner run --config /app/runner.yaml
+```
+
+Other differences: `docker stop` defaults to a 10 s timeout (hence `--stop-timeout 300`,
+above `stop_grace_s`), and the container user's uid (10001) must own the state volume.
+
+## 9. Not covered here
+
+- **Egress hardening** (systemd `IPAddressDeny=` for link-local/metadata and RFC 1918 except
+  the LLM / Tailscale) is deferred to S4-7. `RestrictAddressFamilies=` only limits socket
+  families; scope is enforced in code by the scope guard.
+- Webhook / e-mail notifications (S4-5 / S4-7), per-request journal (S4-6).

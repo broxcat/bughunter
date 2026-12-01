@@ -231,6 +231,41 @@ holds the frozen routing.
 | 13 | another command holds the campaign lock for this target |
 | 130 | interrupted (Ctrl-C) — state is on disk, `resume` |
 
+### Continuous run (VPS) — unattended runner
+
+`bughunter runner run` supervises the campaigns listed in a runner config (example:
+`configs/runner.example.yaml`; copy it outside the repo, no secret in it) and **resumes**
+them unattended in child processes (`campaign resume --unattended`) — only campaigns a human
+started with `campaign run`, never approving anything, never submitting anything. It pauses
+at every human gate; you decide asynchronously:
+
+```bash
+C=/etc/bughunter/runner.yaml
+uv run bughunter runner run     --config $C [--once]   # the supervisor (systemd runs it)
+uv run bughunter runner status  --config $C [--json]   # heartbeat, kill, HALT, meter, targets
+uv run bughunter runner review  --config $C [--json]   # what waits for a human, with commands
+uv run bughunter campaign review|approve|reject acme.com <ck_id> …   # your decision
+uv run bughunter runner stop    [--config $C]          # graceful stop (STOP, consumed)
+uv run bughunter runner release --config $C --target acme.com   # clear a suspension
+uv run bughunter runner release --config $C --budget            # remove the budget HALT
+uv run bughunter runner kill   [--target acme.com] [--reason "…"]   # kill-switch
+uv run bughunter runner unkill [--target acme.com]                  # human only
+```
+
+New exit codes (child `campaign resume --unattended`; also shown by `campaign status` as
+`last stop:`): **14** kill-switch engaged (`runner unkill`), **15** hourly request cap of the
+target (resumes when the sliding hour frees), **16** global 24 h token budget (`runner
+release --budget`), **17** outside the time window (resumes in the window). The runner
+itself exits 0 (clean stop), 1, 2 (invalid config), 13 (another runner) or 14.
+
+Deployment on an Ubuntu 24.04 VPS without Docker — dedicated user, `/opt/bughunter`
+(`uv sync --frozen --no-dev`), `/etc/bughunter/runner.{yaml,env}` (`root:bughunter 0640`),
+the hardened unit [`packaging/systemd/bughunter-runner.service`](packaging/systemd/bughunter-runner.service)
+(`systemctl enable --now bughunter-runner`, `journalctl -u bughunter-runner`), the stop /
+drain / kill semantics, releases and what the kill-switch does not cover — is the runbook
+[`packaging/systemd/README.md`](packaging/systemd/README.md). The repo never installs the
+unit. Docker is documented there as an option only; egress hardening comes with S4-7.
+
 ### MCP server — drive the same engine from Claude / ChatGPT
 
 bughunter is a model-agnostic engine with **interchangeable brains**. Besides the local

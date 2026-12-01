@@ -1,0 +1,57 @@
+# bughunter unattended runner — hardened systemd unit (PLAN « Incrément S4 » §S4.4.11).
+#
+# SHIPPED, NEVER INSTALLED BY THE REPO: copy it to /etc/systemd/system/ by hand
+# (see packaging/systemd/README.md). Paths below are the documented layout; adapt them
+# together (WorkingDirectory / ExecStart / config / state dir / ReadWritePaths).
+#
+#   /opt/bughunter                 code + .venv (uv sync --frozen --no-dev), root-owned, read-only
+#   /etc/bughunter/runner.yaml     runner config, root:bughunter 0640 (no secret in it)
+#   /etc/bughunter/runner.env      secrets + identity, root:bughunter 0640 (NEVER in this file)
+#   /var/lib/bughunter/state       BUGHUNTER_STATE_DIR (the only writable tree)
+#
+# Exit codes: 0 clean stop (systemctl stop / runner stop / SIGUSR1 drain) -> not restarted;
+# 1 unexpected error and 13 (another runner holds runner.lock) -> restarted after
+# RestartSec; 2 invalid config and 14 kill-switch engaged -> NOT restarted (a human fixes
+# the config / runs `runner unkill`, then `systemctl start`). TimeoutStopSec must stay
+# above stop_grace_s of runner.yaml. Secrets: runner.env, one KEY='value' per line, no
+# trailing comment (see the runbook).
+
+[Unit]
+Description=bughunter unattended runner (authorized targets only; no listener)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bughunter
+Group=bughunter
+WorkingDirectory=/opt/bughunter
+EnvironmentFile=-/etc/bughunter/runner.env
+Environment=BUGHUNTER_STATE_DIR=/var/lib/bughunter/state
+ExecStart=/opt/bughunter/.venv/bin/bughunter runner run --config /etc/bughunter/runner.yaml
+KillSignal=SIGTERM
+KillMode=control-group
+TimeoutStopSec=300
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2 14
+StateDirectory=bughunter
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/bughunter
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

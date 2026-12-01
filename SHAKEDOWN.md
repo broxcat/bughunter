@@ -123,6 +123,40 @@ uv run bughunter --model models/qwen3-27b.yaml mcp serve  "$T"          # stdio 
 ```
 See `packaging/` for the Claude and ChatGPT client bundles.
 
+### Annex — unattended runner on the VPS (S4, optional)
+
+The real launch of `runner run` under systemd is covered here, not by the test suite (which
+never touches systemd). Install per [`packaging/systemd/README.md`](packaging/systemd/README.md)
+(§2–§3, `bh` = the service-user helper), start one campaign by hand (`bh … campaign run`,
+exit 10), then check, ticking each line:
+
+```bash
+systemd-analyze verify /etc/systemd/system/bughunter-runner.service   # no error
+systemd-analyze security bughunter-runner                             # note the score
+bh runner run --once                       # service stopped: one tick, harvest, exit 0
+systemctl enable --now bughunter-runner
+bh runner status                           # heartbeat alive, kill not engaged, meter readable
+bh runner review                           # the pending checkpoint + its campaign commands
+bh campaign approve <t> <ck_id> --all      # next tick: the runner resumes it by itself
+journalctl -u bughunter-runner -g notify   # JSON lines: ids/counts/alias only, no host/URL
+bh runner kill --target <t>                # runner stays up, <t> not relaunched
+bh runner unkill --target <t>
+bh runner kill                             # runner exits 14, NOT restarted (systemctl status)
+bh runner unkill && systemctl start bughunter-runner
+systemctl kill -s SIGUSR1 --kill-whom=main bughunter-runner   # drain: children finish, exit 0
+systemctl start bughunter-runner && bh runner stop             # STOP consumed, exit 0
+systemctl start bughunter-runner && systemctl stop bughunter-runner   # < TimeoutStopSec=300
+cp -p /etc/bughunter/runner.yaml /etc/bughunter/runner.yaml.bak      # exit 2: broken config
+echo 'unexpected_option: 1' >> /etc/bughunter/runner.yaml
+systemctl start bughunter-runner; systemctl status bughunter-runner  # exited 2, NOT restarted
+mv /etc/bughunter/runner.yaml.bak /etc/bughunter/runner.yaml && systemctl start bughunter-runner
+```
+Pass: no launch while a checkpoint is pending or a kill is engaged; exit 14 and 2 are not
+restarted (still inactive after `RestartSec=30`); an exit 1, if one occurs, is restarted after
+30 s (`journalctl -u bughunter-runner`: scheduled restart); `STOP` is gone after the stop; the
+state dir is the only tree the service wrote (`/var/lib/bughunter`); nothing was submitted
+anywhere.
+
 ### Chaining `bench` (XBOW, optional)
 
 `bench` runs a suite against a card and prints metrics (solve-rate, steps, FP-rate, cost,

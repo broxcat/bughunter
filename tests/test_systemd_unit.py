@@ -1,0 +1,551 @@
+"""S4-4 — the shipped systemd unit and its runbook (PLAN « Incrément S4 » §S4.4.11, I74).
+
+STATIC only: the unit file and the docs are read and parsed from the repository. Nothing is
+installed, enabled or started, no process is spawned and ``systemctl`` is never run (the last
+test proves that no code under ``src/`` or ``tests/`` could run it).
+
+* The unit parses (a small, deterministic systemd-syntax reader: sections, ``Key=Value``,
+  ``#``/``;`` comments, ``\\`` continuations, repeated keys, an empty list assignment resets).
+* Hardening: dedicated non-root ``User=``, ``NoNewPrivileges``, ``ProtectSystem=strict``,
+  ``ProtectHome``, ``PrivateTmp`` … ; the state dir is the only writable tree and the code /
+  secrets are not in it.
+* Stop / restart: ``KillSignal=SIGTERM``, ``KillMode=control-group``, ``Restart=on-failure``,
+  ``RestartSec``, ``RestartPreventExitStatus`` ⊇ {2, 14} (1 still restarts),
+  ``TimeoutStopSec`` > ``stop_grace_s`` of ``configs/runner.example.yaml``.
+* ``ExecStart`` runs ``bughunter runner run --config <abs>`` directly: no shell wrapper, no
+  privileged prefix, no other ``Exec*``, no inline secret (secrets come from
+  ``EnvironmentFile=``).
+* Docs: the runbook, the README section and the SHAKEDOWN annex mention the key commands and
+  the unit's real paths; every ``runner``/``campaign`` verb they name exists in the CLI.
+* The runbook's ``runner.env`` template is read identically by systemd and ``sh``: one
+  ``KEY='value'`` per line, single quotes, no trailing comment (a comment after a closing quote
+  stays in the value for systemd — e.g. a different ``BUGHUNTER_KILL_FILE``: a kill bypass).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import math
+import re
+import shlex
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
+
+import pytest
+import yaml
+
+from bughunter import cli
+
+_REPO = Path(__file__).resolve().parents[1]
+UNIT_PATH = _REPO / "packaging" / "systemd" / "bughunter-runner.service"
+RUNBOOK_PATH = _REPO / "packaging" / "systemd" / "README.md"
+README_PATH = _REPO / "README.md"
+SHAKEDOWN_PATH = _REPO / "SHAKEDOWN.md"
+EXAMPLE_CONFIG = _REPO / "configs" / "runner.example.yaml"
+
+Unit = dict[str, dict[str, list[str]]]
+
+
+# --- a deterministic reader of the systemd unit syntax -----------------------------------------
+
+
+def parse_unit(text: str) -> Unit:
+    """``{section: {key: [every assignment, in order]}}``. Strict: a line that is neither a
+    comment, a section header nor ``Key=Value`` (or a key before any section) is an error."""
+    unit: Unit = {}
+    section: str | None = None
+    logical: list[str] = []
+    lines: list[str] = []
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not logical and (not stripped or stripped[0] in "#;"):
+            continue
+        if stripped.endswith("\\"):
+            logical.append(stripped[:-1])
+            continue
+        logical.append(stripped)
+        lines.append(" ".join(part.strip() for part in logical).strip())
+        logical = []
+    if logical:
+        raise ValueError("dangling line continuation at end of file")
+    for line in lines:
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+            unit.setdefault(section, {})
+            continue
+        if section is None or "=" not in line:
+            raise ValueError(f"not a unit line: {line!r}")
+        key, value = line.split("=", 1)
+        unit[section].setdefault(key.strip(), []).append(value.strip())
+    return unit
+
+
+def last(unit: Unit, section: str, key: str) -> str | None:
+    """The effective value of a single-valued directive (systemd: the last one wins)."""
+    values = unit.get(section, {}).get(key)
+    return values[-1] if values else None
+
+
+def list_value(unit: Unit, section: str, key: str) -> list[str]:
+    """The effective tokens of a list directive: assignments accumulate, an EMPTY assignment
+    resets the list (systemd semantics)."""
+    tokens: list[str] = []
+    for value in unit.get(section, {}).get(key, []):
+        if value == "":
+            tokens = []
+        else:
+            tokens.extend(value.split())
+    return tokens
+
+
+def boolean(value: str | None) -> bool:
+    """systemd boolean: 1/yes/y/true/t/on are true; anything else (or absent) is false here."""
+    return value is not None and value.lower() in {"1", "yes", "y", "true", "t", "on"}
+
+
+_SPAN_UNITS = {
+    "us": 1e-6, "usec": 1e-6, "ms": 1e-3, "msec": 1e-3,
+    "s": 1.0, "sec": 1.0, "second": 1.0, "seconds": 1.0,
+    "m": 60.0, "min": 60.0, "minute": 60.0, "minutes": 60.0,
+    "h": 3600.0, "hr": 3600.0, "hour": 3600.0, "hours": 3600.0,
+}
+
+
+def timespan(value: str) -> float:
+    """systemd time span in seconds (``300``, ``5min``, ``4m 30s``; ``infinity`` => inf)."""
+    text = value.strip().lower()
+    if text == "infinity":
+        return math.inf
+    if re.fullmatch(r"\d+(\.\d+)?", text):
+        return float(text)
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([a-z]+)", text)
+    if not parts or re.sub(r"(\d+(?:\.\d+)?)\s*([a-z]+)", "", text).strip():
+        raise ValueError(f"not a time span: {value!r}")
+    unknown = [u for _, u in parts if u not in _SPAN_UNITS]
+    if unknown:
+        raise ValueError(f"unknown time unit(s) {unknown} in {value!r}")
+    return sum(float(n) * _SPAN_UNITS[u] for n, u in parts)
+
+
+def exit_statuses(unit: Unit, key: str) -> set[int]:
+    """The numeric exit statuses of ``key`` (signal names are ignored)."""
+    return {int(t) for t in list_value(unit, "Service", key) if t.isdigit()}
+
+
+def _strip_optional(path: str) -> str:
+    """``-/path`` (missing-OK prefix of path directives) => ``/path``."""
+    return path[1:] if path.startswith("-") else path
+
+
+def _within(child: str, parent: str) -> bool:
+    c, p = PurePosixPath(child), PurePosixPath(parent)
+    return c == p or p in c.parents
+
+
+@pytest.fixture(scope="module")
+def unit() -> Unit:
+    return parse_unit(UNIT_PATH.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def service(unit: Unit) -> dict[str, list[str]]:
+    return unit["Service"]
+
+
+# --- the reader itself ---------------------------------------------------------------------------
+
+
+def test_reader_handles_continuations_comments_and_list_resets() -> None:
+    parsed = parse_unit("# c\n; c\n[Service]\nA=1 \\\n  2\nL=2\nL=\nL=14\n[Install]\nW=x\n")
+    assert parsed["Service"]["A"] == ["1 2"]
+    assert list_value(parsed, "Service", "L") == ["14"]
+    assert last(parsed, "Install", "W") == "x"
+    assert timespan("5min") == 300 and timespan("4m 30s") == 270 and timespan("300") == 300
+    for bad in ("Key=before any section\n", "[Service]\nno equals sign\n", "[S]\nA=1 \\\n"):
+        with pytest.raises(ValueError):
+            parse_unit(bad)
+    with pytest.raises(ValueError):
+        timespan("5 fortnights")
+
+
+# --- the unit ------------------------------------------------------------------------------------
+
+
+def test_unit_has_the_three_sections_and_is_a_simple_boot_service(unit: Unit) -> None:
+    assert set(unit) == {"Unit", "Service", "Install"}
+    assert last(unit, "Service", "Type") == "simple"
+    assert "multi-user.target" in list_value(unit, "Install", "WantedBy")
+    assert "network-online.target" in list_value(unit, "Unit", "After")
+    assert "network-online.target" in list_value(unit, "Unit", "Wants")
+
+
+def test_runs_as_a_dedicated_unprivileged_user(unit: Unit) -> None:
+    user, group = last(unit, "Service", "User"), last(unit, "Service", "Group")
+    assert user and user not in {"root", "0"}
+    assert group and group not in {"root", "0"}
+    assert last(unit, "Service", "CapabilityBoundingSet") == ""    # no capability at all
+    assert "AmbientCapabilities" not in unit["Service"]
+
+
+@pytest.mark.parametrize("key", [
+    "NoNewPrivileges", "ProtectHome", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables",
+    "ProtectKernelModules", "ProtectControlGroups", "RestrictNamespaces", "RestrictSUIDSGID",
+    "LockPersonality",
+])
+def test_boolean_hardening_directive_is_on(unit: Unit, key: str) -> None:
+    assert boolean(last(unit, "Service", key)), f"{key}= must be yes"
+
+
+def test_filesystem_and_process_hardening(unit: Unit) -> None:
+    assert last(unit, "Service", "ProtectSystem") == "strict"
+    assert last(unit, "Service", "UMask") == "0077"
+    assert last(unit, "Service", "SystemCallArchitectures") == "native"
+    families = set(list_value(unit, "Service", "RestrictAddressFamilies"))
+    assert families and families <= {"AF_INET", "AF_INET6", "AF_UNIX"}
+
+
+def test_state_dir_is_the_only_writable_tree(unit: Unit) -> None:
+    writable = [_strip_optional(p) for p in list_value(unit, "Service", "ReadWritePaths")]
+    assert writable and all(PurePosixPath(p).is_absolute() and p != "/" for p in writable)
+    env = dict(v.split("=", 1) for v in list_value(unit, "Service", "Environment"))
+    state_dir = env["BUGHUNTER_STATE_DIR"]
+    assert PurePosixPath(state_dir).is_absolute()
+    assert any(_within(state_dir, p) for p in writable), "state dir must be writable"
+    # the code and the secrets/config are NOT writable by the service
+    workdir = last(unit, "Service", "WorkingDirectory")
+    assert workdir is not None
+    program = shlex.split(last(unit, "Service", "ExecStart") or "")[0]
+    env_file = _strip_optional(last(unit, "Service", "EnvironmentFile") or "")
+    for path in (workdir, program, env_file):
+        assert not any(_within(path, p) for p in writable), f"{path} must stay read-only"
+
+
+def test_stop_and_restart_rules(unit: Unit) -> None:
+    assert last(unit, "Service", "KillSignal") == "SIGTERM"
+    assert last(unit, "Service", "KillMode") == "control-group"   # children stop with the unit
+    assert last(unit, "Service", "Restart") == "on-failure"
+    restart_sec = last(unit, "Service", "RestartSec")
+    assert restart_sec is not None and timespan(restart_sec) > 0
+    prevent = exit_statuses(unit, "RestartPreventExitStatus")
+    assert {2, 14} <= prevent          # invalid config / kill-switch: a human acts first
+    assert 1 not in prevent            # an unexpected error is restarted
+
+
+def test_timeout_stop_exceeds_the_example_stop_grace(unit: Unit) -> None:
+    example = yaml.safe_load(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+    grace = example["stop_grace_s"]
+    assert isinstance(grace, int | float) and not isinstance(grace, bool) and grace > 0
+    timeout = last(unit, "Service", "TimeoutStopSec")
+    assert timeout is not None
+    assert grace < timespan(timeout) < math.inf
+
+
+def test_execstart_runs_the_runner_directly(unit: Unit) -> None:
+    service = unit["Service"]
+    assert service.get("ExecStart") and len(service["ExecStart"]) == 1
+    assert {k for k in service if k.startswith("Exec")} == {"ExecStart"}
+    line = service["ExecStart"][0]
+    assert line[0] not in "@-:+!", "no special executable prefix (no privileged run)"
+    assert not re.search(r"[$`;|&<>]", line), "no shell syntax / variable expansion"
+    argv = shlex.split(line)
+    program = PurePosixPath(argv[0])
+    assert program.is_absolute()
+    assert program.name not in {"sh", "bash", "dash", "zsh", "env", "sudo", "su", "nohup"}
+    if program.name == "bughunter":
+        rest = argv[1:]
+    else:   # the venv interpreter is acceptable too: python -m bughunter …
+        assert program.name.startswith("python") and argv[1:3] == ["-m", "bughunter"]
+        rest = argv[3:]
+    assert rest[:3] == ["runner", "run", "--config"] and len(rest) == 4
+    assert PurePosixPath(rest[3]).is_absolute() and rest[3].endswith((".yaml", ".yml"))
+    assert "--once" not in argv     # the service is the long-running supervisor
+    workdir = last(unit, "Service", "WorkingDirectory")
+    assert workdir is not None and _within(str(program), workdir)   # the install's own venv
+
+
+_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|PASS|AUTH|COOKIE|CREDENTIAL|BEARER",
+                          re.IGNORECASE)
+
+
+def test_no_secret_inline_secrets_come_from_the_environment_file(unit: Unit) -> None:
+    env_file = last(unit, "Service", "EnvironmentFile")
+    assert env_file is not None and PurePosixPath(_strip_optional(env_file)).is_absolute()
+    assert not _within(_strip_optional(env_file), str(_REPO))
+    workdir = last(unit, "Service", "WorkingDirectory")
+    assert workdir is not None and not _within(_strip_optional(env_file), workdir)
+    for assignment in list_value(unit, "Service", "Environment"):
+        name = assignment.split("=", 1)[0]
+        assert not _SECRET_NAME.search(name), f"secret-looking Environment= {name}"
+    assert "EnvironmentFile" not in unit.get("Unit", {})
+    text = UNIT_PATH.read_text(encoding="utf-8")
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    for needle in ("API_KEY", "api_key", "Bearer", "PASSWORD", "TOKEN="):
+        assert needle not in body, f"{needle} must never appear in the unit"
+
+
+# --- nothing runs systemctl ----------------------------------------------------------------------
+
+_SPAWN_ATTRS = {
+    "run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput",
+    "system", "popen", "execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp",
+    "execlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "spawnl", "spawnle", "spawnlp",
+    "spawnlpe", "posix_spawn", "posix_spawnp", "create_subprocess_exec",
+    "create_subprocess_shell", "spawn",
+}
+_SPAWN_MODULES = {"subprocess", "os", "asyncio", "pty", "shutil"}
+_SYSTEMD_TOOLS = ("systemctl", "systemd-run")
+
+
+def _python_files() -> Iterator[Path]:
+    for top in ("src", "tests"):
+        yield from sorted((_REPO / top).rglob("*.py"))
+
+
+def _mentions_systemd_tool(node: ast.AST) -> bool:
+    return any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+               and any(tool in n.value for tool in _SYSTEMD_TOOLS) for n in ast.walk(node))
+
+
+def _spawn_calls(tree: ast.AST) -> list[ast.Call]:
+    calls: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else (
+            func.id if isinstance(func, ast.Name) else None)
+        if name in _SPAWN_ATTRS:
+            calls.append(node)
+    return calls
+
+
+def _docstring_nodes(tree: ast.AST) -> set[int]:
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            body = node.body
+            if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                ids.add(id(body[0].value))
+    return ids
+
+
+def _imports_spawning_module(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+                a.name.split(".")[0] in _SPAWN_MODULES for a in node.names):
+            return True
+        if (isinstance(node, ast.ImportFrom) and node.module
+                and node.module.split(".")[0] in _SPAWN_MODULES):
+            return True
+    return False
+
+
+def systemd_spawn_violations(source: str, filename: str) -> list[str]:
+    """Places where ``source`` could run systemctl / systemd-run: (a) a process-spawning call
+    whose arguments name the tool; (b) a module that names the tool in a (non-docstring)
+    string AND imports a process-spawning module (the argv could be built indirectly)."""
+    tree = ast.parse(source, filename=filename)
+    found = [f"{filename}:{call.lineno}: spawn call naming a systemd tool"
+             for call in _spawn_calls(tree) if _mentions_systemd_tool(call)]
+    docstrings = _docstring_nodes(tree)
+    mentions = [n for n in ast.walk(tree)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                and id(n) not in docstrings and any(t in n.value for t in _SYSTEMD_TOOLS)]
+    if mentions and _imports_spawning_module(tree):
+        found.append(f"{filename}:{mentions[0].lineno}: names a systemd tool in a module "
+                     "that can spawn processes")
+    return found
+
+
+def test_the_spawn_detector_catches_direct_and_indirect_systemctl() -> None:
+    assert systemd_spawn_violations(
+        "import subprocess\nsubprocess.run(['systemctl', 'start', 'x'])\n", "a.py")
+    assert systemd_spawn_violations(
+        "import os\nos.system('systemctl stop bughunter-runner')\n", "b.py")
+    assert systemd_spawn_violations(
+        "import subprocess\nCMD = ['systemd-run', 'x']\nsubprocess.check_call(CMD)\n", "c.py")
+    assert not systemd_spawn_violations(
+        "'''Mentions systemctl in a docstring.'''\nimport subprocess\n", "d.py")
+    assert not systemd_spawn_violations("MSG = 'then systemctl start'\n", "e.py")
+
+
+def test_no_code_under_src_or_tests_runs_systemctl() -> None:
+    violations: list[str] = []
+    for path in _python_files():
+        violations += systemd_spawn_violations(path.read_text(encoding="utf-8"), str(path))
+    assert violations == []
+
+
+def test_no_repo_script_installs_or_drives_the_unit() -> None:
+    scripts = [_REPO / "Makefile", *sorted((_REPO / "scripts").glob("*"))]
+    hooks = _REPO / ".githooks"
+    if hooks.is_dir():
+        scripts += sorted(p for p in hooks.iterdir() if p.is_file())
+    for path in scripts:
+        text = path.read_text(encoding="utf-8")
+        for needle in (*_SYSTEMD_TOOLS, "/etc/systemd", "bughunter-runner.service"):
+            assert needle not in text, f"{path} mentions {needle}"
+
+
+# --- docs ----------------------------------------------------------------------------------------
+
+_RUNBOOK_PHRASES = [
+    # install (Ubuntu 24.04, no Docker)
+    "uv sync --frozen --no-dev", "useradd --system", "/usr/sbin/nologin", "0640",
+    "root:bughunter", "systemctl daemon-reload", "systemd-analyze security",
+    "systemd-analyze verify", "Tailscale",
+    # start / stop / status
+    "systemctl enable --now bughunter-runner", "systemctl stop bughunter-runner",
+    "systemctl start bughunter-runner", "journalctl -u bughunter-runner",
+    "runner status", "runner review", "runner stop", "runner run --once",
+    "KillMode=control-group", "TimeoutStopSec", "stop_grace_s",
+    # human workflow
+    "campaign review", "campaign approve", "campaign reject", "campaign requeue",
+    "campaign discard", "--extend N",
+    # kill-switch
+    "runner kill", "runner unkill", "--target", "BUGHUNTER_KILL_FILE",
+    "systemctl kill -s SIGKILL", "--kill-whom=main",
+    # releases, caches, signals
+    "runner release --target", "runner release --budget", "HALT", "HALTED IN MEMORY",
+    "runner.json", "STOP", "SIGUSR1", "drain", "exit 130",
+    # not covered by the kill-switch / out of scope
+    "bench", "burp doctor", "server tokenizer", "Docker", "S4-7", "IPAddressDeny",
+    # env files: one reader-independent format; Docker gets its own file and config
+    "single quotes", "no trailing comment", "runner.docker.env", "runner.docker.yaml",
+    "/app/models", "unquoted", "no restart policy",
+    # optional hf tokenizer, quoted checkpoint item ids
+    "--extra hf", "Tokenizer.from_pretrained", "--only '#1,#3'",
+]
+
+
+@pytest.mark.parametrize("phrase", _RUNBOOK_PHRASES)
+def test_runbook_mentions(phrase: str) -> None:
+    assert phrase in RUNBOOK_PATH.read_text(encoding="utf-8")
+
+
+def test_runbook_uses_the_paths_of_the_shipped_unit(unit: Unit) -> None:
+    text = RUNBOOK_PATH.read_text(encoding="utf-8")
+    env = dict(v.split("=", 1) for v in list_value(unit, "Service", "Environment"))
+    argv = shlex.split(last(unit, "Service", "ExecStart") or "")
+    for value in (last(unit, "Service", "User"), last(unit, "Service", "WorkingDirectory"),
+                  _strip_optional(last(unit, "Service", "EnvironmentFile") or ""),
+                  env["BUGHUNTER_STATE_DIR"], argv[0], argv[-1],
+                  *(_strip_optional(p) for p in list_value(unit, "Service", "ReadWritePaths"))):
+        assert value and value in text, f"runbook does not mention {value!r}"
+
+
+def test_readme_and_shakedown_point_to_the_runbook() -> None:
+    readme = README_PATH.read_text(encoding="utf-8")
+    assert "Continuous run (VPS)" in readme
+    assert "packaging/systemd/README.md" in readme
+    assert "packaging/systemd/bughunter-runner.service" in readme
+    for phrase in ("runner run", "runner review", "runner kill", "runner release",
+                   "--budget", "runner status"):
+        assert phrase in readme
+    shakedown = SHAKEDOWN_PATH.read_text(encoding="utf-8")
+    assert "packaging/systemd/README.md" in shakedown
+    for phrase in ("runner run --once", "runner kill", "systemd-analyze security"):
+        assert phrase in shakedown
+
+
+def _choices(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    (action,) = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    return dict(action.choices)
+
+
+_DOC_COMMAND = re.compile(
+    r"\b(?:bh|bughunter)\b(?:[ \t]+--?[\w-]+(?:[ \t=](?!runner\b|campaign\b)[^\s`|]+)?)*"
+    r"[ \t]+(runner|campaign)[ \t]+([a-z][a-z-]*)")
+
+
+@pytest.mark.parametrize("path", [RUNBOOK_PATH, README_PATH, SHAKEDOWN_PATH],
+                         ids=lambda p: p.name if p != RUNBOOK_PATH else "runbook")
+def test_documented_runner_and_campaign_verbs_exist(path: Path) -> None:
+    top = _choices(cli.build_parser())
+    verbs = {group: set(_choices(top[group])) for group in ("runner", "campaign")}
+    found = _DOC_COMMAND.findall(path.read_text(encoding="utf-8"))
+    assert found, f"no documented command found in {path.name}"
+    unknown = sorted({f"{g} {v}" for g, v in found if v not in verbs[g]})
+    assert unknown == [], f"{path.name} documents commands the CLI does not have"
+
+
+# --- the env-file template of the runbook ----------------------------------------------------
+
+_ENV_LINE = re.compile(r"[A-Z_][A-Z0-9_]*='[^'\n]*'")
+
+
+def _code_blocks(text: str) -> list[list[str]]:
+    """Every fenced code block of ``text``, as its list of lines (fences excluded)."""
+    blocks: list[list[str]] = []
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if line.startswith("```"):
+            if current is None:
+                current = []
+            else:
+                blocks.append(current)
+                current = None
+        elif current is not None:
+            current.append(line)
+    return blocks
+
+
+def _block_after(text: str, marker: str) -> list[str]:
+    """The first code block that starts after the first line containing ``marker``."""
+    index = text.index(marker)
+    blocks = _code_blocks(text[text.index("\n", index):])
+    assert blocks, f"no code block after {marker!r}"
+    return blocks[0]
+
+
+def env_template_violations(lines: list[str]) -> list[str]:
+    """Lines of an env template that systemd (``EnvironmentFile=``) and ``sh`` (``.``) would
+    not read identically: anything but a blank line, a comment line, or ``KEY='value'``.
+    A commented-out assignment must be valid once uncommented."""
+    bad: list[str] = []
+    for line in lines:
+        text = line.strip()
+        if not text:
+            continue
+        if text.startswith("#"):
+            body = text.lstrip("#").strip()
+            if re.match(r"[A-Z_][A-Z0-9_]*=", body) and not _ENV_LINE.fullmatch(body):
+                bad.append(line)
+            continue
+        if not _ENV_LINE.fullmatch(text):
+            bad.append(line)
+    return bad
+
+
+def test_env_template_checker_rejects_trailing_comments_and_double_quotes() -> None:
+    assert env_template_violations(["# c", "", "A='x y (z)'", "# B='/etc/k'"]) == []
+    for line in ('A="x"', "A='x'  # note", "A=x", "# B='/etc/k'  # note", "A='x' B='y'",
+                 'A="x"  # comment', "export A='x'"):
+        assert env_template_violations([line]) == [line], line
+
+
+def test_runbook_env_template_is_read_identically_by_systemd_and_sh() -> None:
+    lines = _block_after(RUNBOOK_PATH.read_text(encoding="utf-8"),
+                         "**`/etc/bughunter/runner.env`**")
+    assert env_template_violations(lines) == []
+    names = {line.strip().lstrip("#").strip().split("=", 1)[0]
+             for line in lines if "=" in line}
+    assert {"BUGHUNTER_USER_AGENT", "BUGHUNTER_LLM_API_KEY", "BUGHUNTER_KILL_FILE"} <= names
+
+
+def test_runbook_helper_and_docker_blocks() -> None:
+    text = RUNBOOK_PATH.read_text(encoding="utf-8")
+    (helper,) = [b for b in _code_blocks(text) if any("/usr/local/bin/bh" in x for x in b)]
+    assert helper[0] == "#!/bin/sh", "the helper's shebang must be its first line"
+    section = text[text.index("## 8. Docker"):text.index("## 9.")]
+    for phrase in ("unquoted", "no trailing comment", "no restart policy", "/app/models"):
+        assert phrase in section, f"the Docker section must say {phrase!r}"
+    docker = [b for b in _code_blocks(text) if any("docker run" in x for x in b)]
+    assert docker
+    for block in docker:
+        joined = "\n".join(block)
+        assert "--restart" not in joined          # no restart loop on exit 2 / 14
+        assert not re.search(r"--env-file[ =]\S*/runner\.env\b", joined)   # quoted file
+        assert "runner.docker.env" in joined and "runner.docker.yaml" in joined
