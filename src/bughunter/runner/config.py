@@ -10,9 +10,10 @@ Validated entirely at LOAD time; any problem is a :class:`RunnerConfigError` (ex
 * NO SECRET can be written here: a key that names a secret (a ``_``-separated part equal to
   ``url``, ``token``, ``password``, ``secret`` or ``key``) is refused unless it ends in
   ``_env`` (the NAME of an environment variable): the only ones are
-  ``notify.webhook.url_env`` / ``token_env`` (S4-5), resolved by ``runner/channels.py``;
-* ``notify.channels`` always contains ``log`` (D2); ``webhook`` is opt-in and goes with its
-  ``notify.webhook`` section (one without the other is refused);
+  ``notify.webhook.url_env`` / ``token_env`` (S4-5) and ``notify.email.username_env`` /
+  ``password_env`` (S4-7a), resolved by ``runner/channels.py``;
+* ``notify.channels`` always contains ``log`` (D2); ``webhook`` and ``email`` are opt-in and
+  each goes with its ``notify.<channel>`` section (one without the other is refused);
 * bounds > 0; ``max_concurrent_campaigns`` in 1..4; a target appears once (also after
   ``safe_target_name``: one state directory per target); exactly one of ``model`` /
   ``routing`` per target; each target's reserves fit in its hourly cap;
@@ -24,6 +25,7 @@ The real file lives OUTSIDE the repository (``/etc/bughunter/runner.yaml``).
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import os
 import re
@@ -42,6 +44,7 @@ __all__ = [
     "RUNNER_CONFIG_VERSION",
     "UNATTENDED_REQUIRED_GATES",
     "BudgetConfig",
+    "EmailConfig",
     "LogsConfig",
     "NotifyConfig",
     "RunnerConfig",
@@ -60,7 +63,7 @@ RUNNER_CONFIG_ENV = "BUGHUNTER_RUNNER_CONFIG"
 RUNNER_CONFIG_VERSION = 1
 _MAX_CONFIG_BYTES = 64 * 1024
 _MAX_TARGETS = 256
-_CHANNELS = frozenset({"log", "webhook"})  # S4-5 (§S4.16.3); email = S4-7a (not yet)
+_CHANNELS = frozenset({"log", "webhook", "email"})  # S4-5 webhook, S4-7a email (§S4.16.4)
 # S4-6 (§S4.16.2): bounds of logs.requests_max_bytes (64 KiB .. 1 GiB, default 20 MiB)
 _REQUESTS_MAX_BYTES_MIN = 65536
 _REQUESTS_MAX_BYTES_MAX = 1073741824
@@ -68,6 +71,14 @@ _REQUESTS_MAX_BYTES_DEFAULT = 20971520
 # S4-5 (§S4.16.3): notify.webhook.timeout_s bounds (seconds) and default
 _WEBHOOK_TIMEOUT_MIN, _WEBHOOK_TIMEOUT_MAX, _WEBHOOK_TIMEOUT_DEFAULT = 1.0, 10.0, 5.0
 _ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
+# S4-7a (§S4.16.4, v1.22.8): notify.email bounds
+_EMAIL_TIMEOUT_MIN, _EMAIL_TIMEOUT_MAX, _EMAIL_TIMEOUT_DEFAULT = 1.0, 10.0, 5.0
+_EMAIL_SECURITIES = frozenset({"starttls", "ssl", "none"})
+_EMAIL_MAX_RECIPIENTS = 5
+_ADDRESS = re.compile(r"[^\s@<>,;:\"\\]{1,64}@[A-Za-z0-9.-]{1,253}")
+# a DNS name of [A-Za-z0-9-] labels (§S4.16.4 (a)); a literal IP is accepted separately; the
+# FORM (numeric last label, trailing dot, embedded IPv4) is checked at start-up (channels.py)
+_HOST_NAME = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.?")
 _SECRET_PARTS = frozenset({"url", "token", "password", "secret", "key"})
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
@@ -95,9 +106,25 @@ class WebhookConfig:
 
 
 @dataclass(frozen=True)
+class EmailConfig:
+    """``notify.email`` (S4-7a): the SMTP endpoint, the NAMES of the credential variables
+    (both or none; never with ``security: none``), one sender, 1..5 recipients."""
+
+    host: str
+    port: int
+    security: str                             # "starttls" | "ssl" | "none"
+    sender: str
+    recipients: tuple[str, ...]
+    username_env: str | None = None
+    password_env: str | None = None
+    timeout_s: float = _EMAIL_TIMEOUT_DEFAULT
+
+
+@dataclass(frozen=True)
 class NotifyConfig:
     channels: tuple[str, ...] = ("log",)
     webhook: WebhookConfig | None = None      # S4-5: set iff "webhook" in channels
+    email: EmailConfig | None = None          # S4-7a: set iff "email" in channels
 
 
 @dataclass(frozen=True)
@@ -152,7 +179,9 @@ _TOP_KEYS = frozenset({
     "targets",
 })
 _BUDGET_KEYS = frozenset({"tokens_per_24h", "llm_calls_per_24h"})
-_NOTIFY_KEYS = frozenset({"channels", "webhook"})   # S4-7a adds "email"
+_NOTIFY_KEYS = frozenset({"channels", "webhook", "email"})
+_EMAIL_KEYS = frozenset({"host", "port", "security", "username_env", "password_env", "sender",
+                         "recipients", "timeout_s"})
 _WEBHOOK_KEYS = frozenset({"url_env", "token_env", "timeout_s", "ca_file"})
 _LOGS_KEYS = frozenset({"events_max_bytes", "events_keep", "requests_max_bytes",
                         "requests_keep"})
@@ -355,6 +384,74 @@ def _webhook(raw: object) -> WebhookConfig:
                          ca_file=ca_file)
 
 
+def _email_host(value: object) -> str:
+    """Syntax only (ASCII, 1..253, no space or control character; a DNS name or a literal IP);
+    the host FORM is checked at start-up by ``channels.check_host_form``."""
+    if (not isinstance(value, str) or not value or len(value) > 253 or not value.isascii()
+            or any(ord(c) <= 0x20 or ord(c) == 0x7f for c in value)):
+        raise RunnerConfigError(
+            "notify.email.host must be 1..253 ASCII characters without space or control")
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        if _HOST_NAME.fullmatch(value) is None:
+            raise RunnerConfigError(
+                "notify.email.host must be a DNS name ([A-Za-z0-9-] labels) or a literal IP "
+                "(no brackets)") from None
+    return value
+
+
+def _address(value: object, where: str) -> str:
+    if not isinstance(value, str) or not value.isascii() or _ADDRESS.fullmatch(value) is None:
+        raise RunnerConfigError(f"{where} must be one e-mail address (local@domain, ASCII)")
+    return value
+
+
+def _email(raw: object) -> EmailConfig:
+    """``notify.email`` (S4-7a, §S4.16.4 v1.22.8): exact keys, the mandatory ones present."""
+    where = "notify.email."
+    data = _mapping(raw, "notify.email", _EMAIL_KEYS)
+    for key in ("host", "port", "security", "sender", "recipients"):
+        if key not in data:
+            raise RunnerConfigError(f"notify.email.{key} is required")
+    host = _email_host(data["host"])
+    port = data["port"]
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise RunnerConfigError("notify.email.port must be an integer in 1..65535")
+    security = data["security"]
+    if not isinstance(security, str) or security not in _EMAIL_SECURITIES:
+        raise RunnerConfigError(
+            f"notify.email.security must be one of {sorted(_EMAIL_SECURITIES)}")
+    if ("username_env" in data) != ("password_env" in data):
+        raise RunnerConfigError(
+            "notify.email.username_env and notify.email.password_env go together")
+    username_env = _env_name(data, "username_env", where) if "username_env" in data else None
+    password_env = _env_name(data, "password_env", where) if "password_env" in data else None
+    if security == "none" and username_env is not None:
+        raise RunnerConfigError(
+            "notify.email.security: none never carries credentials (no username_env / "
+            "password_env)")
+    sender = _address(data["sender"], "notify.email.sender")
+    recipients_raw = data["recipients"]
+    if (not isinstance(recipients_raw, list)
+            or not 1 <= len(recipients_raw) <= _EMAIL_MAX_RECIPIENTS):
+        raise RunnerConfigError(
+            f"notify.email.recipients must be a list of 1..{_EMAIL_MAX_RECIPIENTS} addresses")
+    recipients = tuple(_address(r, "notify.email.recipients[]") for r in recipients_raw)
+    if len(set(recipients)) != len(recipients):
+        raise RunnerConfigError("notify.email.recipients must be distinct")
+    timeout = data.get("timeout_s", _EMAIL_TIMEOUT_DEFAULT)
+    if (isinstance(timeout, bool) or not isinstance(timeout, int | float)
+            or not math.isfinite(timeout)
+            or not _EMAIL_TIMEOUT_MIN <= timeout <= _EMAIL_TIMEOUT_MAX):
+        raise RunnerConfigError(
+            f"notify.email.timeout_s must be a number of seconds in "
+            f"{_EMAIL_TIMEOUT_MIN:g}..{_EMAIL_TIMEOUT_MAX:g}")
+    return EmailConfig(host=host, port=port, security=security, sender=sender,
+                       recipients=recipients, username_env=username_env,
+                       password_env=password_env, timeout_s=float(timeout))
+
+
 def _notify(raw: object) -> NotifyConfig:
     """``notify`` (§S4.16.3, D2): ``log`` always present, a network channel opt-in WITH its
     section (and a section only with its channel)."""
@@ -365,14 +462,15 @@ def _notify(raw: object) -> NotifyConfig:
             or len(set(channels_raw)) != len(channels_raw) or "log" not in channels_raw):
         raise RunnerConfigError(
             f"notify.channels must be a non-empty list of {sorted(_CHANNELS)} without "
-            "duplicates, always including 'log' (email comes later)")
+            "duplicates, always including 'log'")
     for channel in sorted(_CHANNELS - {"log"}):
         if (channel in channels_raw) != (channel in notify_raw):
             raise RunnerConfigError(
                 f"notify.channels: the {channel!r} channel and the notify.{channel} section "
                 "go together (one without the other is refused)")
     webhook = _webhook(notify_raw["webhook"]) if "webhook" in channels_raw else None
-    return NotifyConfig(channels=tuple(channels_raw), webhook=webhook)
+    email = _email(notify_raw["email"]) if "email" in channels_raw else None
+    return NotifyConfig(channels=tuple(channels_raw), webhook=webhook, email=email)
 
 
 def parse_runner_config(data: object, *, source: Path) -> RunnerConfig:

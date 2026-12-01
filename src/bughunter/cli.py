@@ -153,9 +153,9 @@ from bughunter.orchestrator.verticals import (
 )
 from bughunter.runner.channels import (
     ResolvedChannels,
-    _literal_ip,
     canonical_host,
     embedded_addresses,
+    literal_ip,
     resolve_channels,
 )
 from bughunter.runner.config import (
@@ -2676,7 +2676,7 @@ def _runner_check_endpoints(cfg: RunnerConfig, resolved: ResolvedChannels) -> No
             inside = guard.check_host(host).allow or (
                 role == "webhook endpoint" and resolved.webhook_url is not None
                 and guard.covers_url(resolved.webhook_url)) or (
-                (ip := _literal_ip(host)) is not None
+                (ip := literal_ip(host)) is not None
                 and any(a in net for a in embedded_addresses(ip) for net in networks))
             if inside:
                 raise RunnerConfigError(f"{role} is inside the scope of target {target.alias}")

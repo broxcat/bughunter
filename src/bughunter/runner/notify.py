@@ -172,6 +172,18 @@ def build_notifier(cfg: RunnerConfig, environ: Mapping[str, str] | None = None) 
                     f"notify.webhook: cannot build the client ({type(exc).__name__})") from None
             built.append(("webhook", hook))
             closers.append(hook.close)
+        elif name == "email":
+            email = cfg.notify.email
+            if email is None:
+                raise RunnerConfigError("notify.channels: the email channel has no section")
+            try:                # no I/O here: one SMTP connection per send, nothing to close
+                mailer = net.EmailNotifier(email, username=resolved.smtp_user,
+                                           password=resolved.smtp_password,
+                                           runner=cfg.runner_label)
+            except (OSError, ValueError) as exc:
+                raise RunnerConfigError(
+                    f"notify.email: cannot build the client ({type(exc).__name__})") from None
+            built.append(("email", mailer))
         else:
             raise RunnerConfigError(f"notify.channels: unknown channel {name!r}")
     return FanoutNotifier(built, closers)

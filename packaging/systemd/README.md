@@ -97,11 +97,16 @@ BUGHUNTER_LLM_API_KEY='replace-me'
 # token_env); the URL is a secret too. Uncomment with `webhook` in notify.channels
 # BUGHUNTER_WEBHOOK_URL='https://hooks.example.net/bughunter/replace-me'
 # BUGHUNTER_WEBHOOK_TOKEN='replace-me'
+# optional e-mail credentials (§4 "E-mail"): named by notify.email.username_env /
+# password_env; uncomment with `email` in notify.channels (never with security: none)
+# BUGHUNTER_SMTP_USER='replace-me'
+# BUGHUNTER_SMTP_PASSWORD='replace-me'
 ```
 
-The webhook variables follow the SAME rule (`BUGHUNTER_WEBHOOK_URL='…'`, single quotes, no
-trailing comment): a comment after the closing quote would become part of the URL or of the
-bearer token for systemd but not for `bh`.
+The webhook and SMTP variables follow the SAME rule (`BUGHUNTER_WEBHOOK_URL='…'`,
+`BUGHUNTER_SMTP_PASSWORD='…'`: single quotes, no trailing comment): a comment after the
+closing quote would become part of the URL, the bearer token or the password for systemd but
+not for `bh`.
 
 **LLM**: local (`endpoint: http://127.0.0.1:<port>/v1` in the model card) or another box
 reached over Tailscale (`http://100.x.y.z:<port>/v1`). Model cards live under
@@ -180,6 +185,22 @@ after 10 s in one round (the rest is posted at the next ticks). `runner release`
 webhook the same way BEFORE releasing anything (exit 2, nothing released, when it is
 misconfigured).
 
+**E-mail (opt-in)**: `notify.channels: [log, email]` (or `[log, webhook, email]`) plus a
+`notify.email` section (`configs/runner.example.yaml`): `host` (DNS name or literal IP, no
+trailing dot, no all-numeric last label), `port`, `security`, `sender` (one address),
+`recipients` (1..5), optional `timeout_s` (1..10 s) and optional `username_env` /
+`password_env` (both or none; the values live in `runner.env`, above). TLS modes: `starttls`
+(usually port 587; the session is upgraded with the system CA store, and a server without
+STARTTLS or a failed handshake makes the send FAIL — never a plaintext fallback; credentials
+are sent only after TLS), `ssl` (implicit TLS, usually 465), `none` — reserved for a local MTA
+reached at a LITERAL loopback IP (`127.0.0.1` / `::1`) and never with credentials. One SMTP
+connection per event; the subject is `[bughunter <runner_label>] <event> <severity> <alias>`
+and the body is the same fixed-key JSON as the journald line (never a target name, URL,
+finding or path); the client announces itself as `localhost` (the machine's name never
+leaves). Same start-up checks as the webhook (exit 2, nothing written: missing variable,
+refused host, SMTP host inside a target's `scope.json`), same retries to the failed channel
+only, same 10 s bound per round; `notify_failed` details read `email:<ExceptionType>`.
+
 **Per-request journal** (local audit, never notified, never written to journald): every
 unattended child records each target request and each recon tool launch — allowed, refused
 or halted — in `state/.runner/requests/<target>.jsonl` (directory 0700). An allowed request
@@ -200,7 +221,7 @@ valid records (default 50, at most 1000).
 |---|---|---|
 | 0 | clean stop (`systemctl stop`, `runner stop`, SIGUSR1 drain, `--once` done) | not restarted |
 | 1 | unexpected error (children got a best-effort SIGTERM) | restarted after 30 s |
-| 2 | invalid runner config or webhook endpoint/variable (nothing written) | **not** restarted — fix `runner.yaml` / `runner.env`, `systemctl start` |
+| 2 | invalid runner config or webhook/e-mail endpoint/variable (nothing written) | **not** restarted — fix `runner.yaml` / `runner.env`, `systemctl start` |
 | 13 | another runner holds `state/.runner/runner.lock` | restarted after 30 s |
 | 14 | global kill-switch engaged (zero launch) | **not** restarted — `runner unkill`, then `systemctl start` |
 
@@ -363,4 +384,4 @@ above `stop_grace_s`), and the container user's uid (10001) must own the state v
 - **Egress hardening** (systemd `IPAddressDeny=` for link-local/metadata and RFC 1918 except
   the LLM / Tailscale) is deferred to S4-7. `RestrictAddressFamilies=` only limits socket
   families; scope is enforced in code by the scope guard.
-- E-mail notifications (S4-7); webhook payload formats (Slack, Discord, ntfy…: use a relay).
+- Webhook payload formats (Slack, Discord, ntfy…: use a relay); HTML or per-finding e-mail.

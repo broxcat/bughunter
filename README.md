@@ -252,6 +252,10 @@ uv run bughunter runner kill   [--target acme.com] [--reason "…"]   # kill-swi
 uv run bughunter runner unkill [--target acme.com]                  # human only
 ```
 
+Notifications: one JSON line per event on journald (`log`, always); an opt-in webhook
+(`notify.webhook`, https POST of the same fixed keys) and opt-in e-mail (`notify.email`,
+SMTP with STARTTLS or implicit TLS), secrets only through `*_env` variables — see the runbook.
+
 New exit codes (child `campaign resume --unattended`; also shown by `campaign status` as
 `last stop:`): **14** kill-switch engaged (`runner unkill`), **15** hourly request cap of the
 target (resumes when the sliding hour frees), **16** global 24 h token budget (`runner

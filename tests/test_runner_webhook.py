@@ -340,7 +340,7 @@ def test_the_example_webhook_block_is_valid_once_uncommented() -> None:
     ({"channels": ["log", "webhook", "webhook"], "webhook": {"url_env": URL_ENV}},
      "notify.channels"),
     ({"channels": "log"}, "notify.channels"),
-    ({"channels": ["log"], "email": {"host": "x"}}, "unknown key"),
+    ({"channels": ["log"], "email": {"host": "x"}}, "notify.channels"),
     ({"channels": ["log", "webhook"], "webhook": "CANARYVAL"}, "notify.webhook"),
     ({"channels": ["log", "webhook"], "webhook": {}}, "url_env"),
     ({"channels": ["log", "webhook"], "webhook": {"url_env": URL_ENV, "bogus": 1}},
@@ -408,7 +408,7 @@ def test_only_channels_imports_network_modules_in_runner() -> None:
                 if top in {"httpx", "smtplib", "ssl", "email", "socket", "requests", "urllib3",
                            "http"}:
                     owners.setdefault(top, set()).add(path.name)
-    assert owners == {"httpx": {"channels.py"}, "ssl": {"channels.py"}}, owners
+    assert owners == {"httpx": {"channels.py"}, "ssl": {"channels.py"}, "smtplib": {"channels.py"}, "email": {"channels.py"}}, owners  # noqa: E501
     notify_tree = ast.parse((SRC / "runner" / "notify.py").read_text(encoding="utf-8"))
     lazy = [n for n in ast.walk(notify_tree) if isinstance(n, ast.ImportFrom)
             and any(a.name == "channels" for a in n.names)]

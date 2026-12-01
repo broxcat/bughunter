@@ -7,8 +7,9 @@
 # Rules (checked at load, any violation = exit 2):
 # - unknown keys are refused at every level;
 # - NO SECRET here: a key naming a url/token/password/secret/key is refused; only the NAME of
-#   an environment variable is accepted, in a *_env key (notify.webhook.url_env / token_env):
-#   the VALUE goes in /etc/bughunter/runner.env (single-quoted, see packaging/systemd/README.md);
+#   an environment variable is accepted, in a *_env key (notify.webhook.url_env / token_env,
+#   notify.email.username_env / password_env): the VALUE goes in /etc/bughunter/runner.env
+#   (single-quoted, see packaging/systemd/README.md);
 # - the three human gates (after_recon, before_hunt, before_report) are MANDATORY for an
 #   unattended resume and are NOT configurable; a breached token budget always halts until
 #   a human runs `bughunter runner release --budget` (no "wait" mode);
@@ -30,7 +31,7 @@ budget:
   tokens_per_24h: 15000000         # GLOBAL, all targets, rolling 24 h
   llm_calls_per_24h: 2000
 notify:
-  channels: [log]                  # `log` is MANDATORY; add `webhook` to opt in (email: S4-7)
+  channels: [log]                  # `log` is MANDATORY; add `webhook` and/or `email` to opt in
   # webhook:                       # required with `webhook` in channels, refused without it
   #   url_env: BUGHUNTER_WEBHOOK_URL       # NAME of the variable holding the URL (a secret)
   #   token_env: BUGHUNTER_WEBHOOK_TOKEN   # optional: sent as `Authorization: Bearer <value>`
@@ -39,6 +40,18 @@ notify:
   # The URL must be https (http only to a LITERAL 127.x / ::1 / Tailscale 100.64.0.0/10 /
   # fd7a:115c:a1e0::/48 IP), never inside a target's scope; one JSON POST per event with the
   # fixed keys only (ids, counts, alias), no redirect followed, no proxy variable honoured.
+# E-mail (opt-in, with `email` in channels): delete the leading `#` of the lines below.
+#  email:
+#    host: smtp.example.net              # DNS name or literal IP (no trailing dot)
+#    port: 587                           # 1..65535
+#    security: starttls                  # starttls | ssl | none (none: LITERAL 127.x/::1 only)
+#    username_env: BUGHUNTER_SMTP_USER       # optional, with password_env (never with none)
+#    password_env: BUGHUNTER_SMTP_PASSWORD
+#    sender: bughunter@example.net       # ONE address
+#    recipients: [ops@example.net]       # 1..5 distinct addresses
+#    timeout_s: 5                        # seconds, 1..10 (default 5)
+# One message per event: subject "[bughunter <runner_label>] <event> <severity> <alias>",
+# body = the same fixed-key JSON as the log line; STARTTLS never falls back to plaintext.
 logs:
   events_max_bytes: 10485760
   events_keep: 5

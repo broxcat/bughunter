@@ -1,10 +1,15 @@
-"""Network notification channels (S4-5, PLAN « Incrément S4 » §S4.16.3) — the ONLY module of
-``runner/**`` that imports ``httpx`` / ``ssl`` (hyp. 202). It writes no file.
+"""Network notification channels (S4-5 webhook §S4.16.3, S4-7a e-mail §S4.16.4) — the ONLY
+module of ``runner/**`` that imports ``httpx`` / ``ssl`` / ``smtplib`` / ``email`` (hyp. 202).
+It writes no file.
 
-* Secrets come from environment variables only (``notify.webhook.url_env`` /
-  ``token_env``): :func:`resolve_channels` reads them at START-UP (a missing variable fails
-  before anything is written); their VALUES never appear in a message, an event, a log or an
-  exception — only the variable NAME, and exception TYPE names (errors raised ``from None``).
+* Secrets come from environment variables only (``notify.webhook.url_env`` / ``token_env``,
+  ``notify.email.username_env`` / ``password_env``): :func:`resolve_channels` reads them at
+  START-UP (a missing variable fails before anything is written); their VALUES never appear
+  in a message, an event, a log or an exception — only the variable NAME, and exception TYPE
+  names (errors raised ``from None``).
+* Hosts (webhook and SMTP) pass :func:`check_host_form`: a canonical literal IP or a DNS name
+  not ending in a number, no trailing dot, no IPv6 form embedding an IPv4 that is not
+  unwrapped (IPv4-compatible ``::/96``, SIIT ``::ffff:0:0:0/96``).
 * :func:`check_webhook_url` (pure): ASCII only (an IDN host in punycode); ``https``;
   ``http`` only to a LITERAL loopback or Tailscale IP (``127.0.0.0/8``, ``::1``,
   ``100.64.0.0/10``, ``fd7a:115c:a1e0::/48``); never
@@ -16,6 +21,10 @@
   a fixed header set, a canonical JSON body of EXACTLY the payload keys (<= 4096 bytes, never
   truncated), a response read bounded by 4096 bytes plus one transport read; a non-2xx
   (a 3xx included: never followed) is a :class:`ChannelError`.
+* :class:`EmailNotifier`: one SMTP connection per notification (``default_smtp``: fixed
+  ``local_hostname``, ``debuglevel`` 0); ``starttls`` without any plaintext fallback, ``login``
+  only after TLS and never with ``security: none`` (literal loopback only); a subject built
+  ONLY from validated payload tokens and the canonical JSON payload as a 7-bit us-ascii body.
 * A notification endpoint is never a target: it never goes through the scope guard, and a
   config whose endpoint lies inside a target's scope is refused at start-up (``cli``).
 """
@@ -28,35 +37,50 @@ import logging
 import math
 import os
 import re
+import smtplib
 import ssl
 import stat
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-from .config import RunnerConfig, RunnerConfigError
+from .config import EmailConfig, RunnerConfig, RunnerConfigError
+from .events import EVENT_TYPES, SEVERITIES
 from .notify import PAYLOAD_KEYS
 
 __all__ = [
-    "NOTIFY_USER_AGENT", "WEBHOOK_MAX_BODY", "WEBHOOK_MAX_RESPONSE", "WEBHOOK_MAX_URL",
-    "ChannelError", "ResolvedChannels", "WebhookNotifier", "canonical_host", "check_host_form",
-    "check_webhook_url", "embedded_addresses", "resolve_channels",
+    "EMAIL_MAX_BODY", "MESSAGE_ID_DOMAIN", "NOTIFY_USER_AGENT", "SMTP_LOCAL_HOSTNAME",
+    "WEBHOOK_MAX_BODY", "WEBHOOK_MAX_RESPONSE", "WEBHOOK_MAX_URL", "ChannelError",
+    "EmailNotifier", "ResolvedChannels", "SmtpFactory", "WebhookNotifier", "canonical_host",
+    "check_host_form", "check_webhook_url", "default_smtp", "embedded_addresses", "literal_ip",
+    "resolve_channels",
 ]
 
 WEBHOOK_MAX_BODY = 4096
 WEBHOOK_MAX_RESPONSE = 4096
 WEBHOOK_MAX_URL = 2048
 NOTIFY_USER_AGENT = "bughunter-runner"
+SMTP_LOCAL_HOSTNAME = "localhost"           # never the machine's name (no DNS, no leak)
+MESSAGE_ID_DOMAIN = "bughunter.invalid"
+EMAIL_MAX_BODY = 4096
 
 _TOKEN = re.compile(r"[\x21-\x7e]{1,4096}")       # visible ASCII: no header injection
 _HTTP_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48"))   # D2: loopback, Tailscale
 _REFUSED_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "0.0.0.0/8", "169.254.0.0/16", "fe80::/10", "::/128"))
+_LOOPBACK_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128"))
+_SMTP_SECRET = re.compile(r"[\x20-\x7e]{1,1024}")   # printable ASCII (AUTH is ASCII)
+# the payload tokens of an e-mail subject: same patterns as runner/config.py (_LABEL, _ALIAS)
+_RUNNER_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_ALIAS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 _FRAMING = frozenset({"host", "content-length"})   # set by httpx from the URL and the body
 _monotonic = time.monotonic                        # seam for the response-read deadline
 # httpx logs every request line (URL included) at INFO, httpcore the host at DEBUG: a record
@@ -114,10 +138,13 @@ class ResolvedChannels:
             host = urlsplit(self.webhook_url).hostname
             if host:
                 hosts.append(("webhook endpoint", host))
+        if "email" in cfg.notify.channels and cfg.notify.email is not None:
+            hosts.append(("smtp endpoint", canonical_host(cfg.notify.email.host)))
         return tuple(hosts)
 
 
-def _literal_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+def literal_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """``host`` as a CANONICAL literal IP (``ipaddress.ip_address``), else ``None``."""
     try:
         return ipaddress.ip_address(host)
     except ValueError:
@@ -126,6 +153,8 @@ def _literal_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | No
 
 _NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9A-Fa-f]*")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_COMPAT_V4 = ipaddress.ip_network("::/96")              # IPv4-compatible (deprecated)
+_SIIT_V4 = ipaddress.ip_network("::ffff:0:0:0/96")      # IPv4-translated (SIIT)
 
 
 def canonical_host(host: str) -> str:
@@ -153,8 +182,13 @@ def check_host_form(host: str, what: str
     ``0xa9fea9fe`` as ``169.254.169.254``: such forms are refused, never interpreted.)"""
     if host.endswith("."):
         raise RunnerConfigError(f"{what}: the host must not end with '.'")
-    ip = _literal_ip(host)
+    ip = literal_ip(host)
     if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and (      # v1.22.8 (§S4.16.17.B.1)
+                (ip in _COMPAT_V4 and ip not in (ipaddress.IPv6Address("::"),
+                                                 ipaddress.IPv6Address("::1")))
+                or ip in _SIIT_V4):
+            raise RunnerConfigError(f"{what}: IPv6 form embedding an IPv4 (write the IPv4 itself)")
         return ip
     if _NUMERIC_LABEL.fullmatch(host.rsplit(".", 1)[-1]):
         raise RunnerConfigError(f"{what}: non-canonical numeric host (write an IPv4 as a.b.c.d)")
@@ -199,9 +233,10 @@ def check_webhook_url(url: str) -> str:
 
 
 def _secret(environ: Mapping[str, str], key: str, name: str) -> str:
+    """The value of ``$name``; missing or empty => ``"<key>: $<name> is not set"``."""
     value = environ.get(name, "")
     if not value:
-        raise RunnerConfigError(f"notify.webhook.{key}: ${name} is not set")
+        raise RunnerConfigError(f"{key}: ${name} is not set")
     return value
 
 
@@ -222,25 +257,57 @@ def resolve_channels(cfg: RunnerConfig,
                      environ: Mapping[str, str] | None = None) -> ResolvedChannels:
     """Resolve the configured channels' secrets (``environ`` ``None`` => ``os.environ``).
     ``[log]`` alone => everything ``None`` and NOTHING is read (no variable, no file)."""
-    webhook = cfg.notify.webhook
-    if "webhook" not in cfg.notify.channels or webhook is None:
+    webhook = cfg.notify.webhook if "webhook" in cfg.notify.channels else None
+    email = cfg.notify.email if "email" in cfg.notify.channels else None
+    if webhook is None and email is None:
         return ResolvedChannels(None, None, None, None)
     env: Mapping[str, str] = os.environ if environ is None else environ
-    raw_url = _secret(env, "url_env", webhook.url_env)
-    try:
-        url = check_webhook_url(raw_url)
-    except RunnerConfigError as exc:
-        raise RunnerConfigError(f"notify.webhook.url_env: ${webhook.url_env}: {exc}") from None
+    url: str | None = None
     token: str | None = None
-    if webhook.token_env is not None:
-        token = _secret(env, "token_env", webhook.token_env)
-        if _TOKEN.fullmatch(token) is None:
+    if webhook is not None:
+        raw_url = _secret(env, "notify.webhook.url_env", webhook.url_env)
+        try:
+            url = check_webhook_url(raw_url)
+        except RunnerConfigError as exc:
             raise RunnerConfigError(
-                f"notify.webhook.token_env: ${webhook.token_env} must be 1..4096 visible "
-                "ASCII characters")
-    if webhook.ca_file is not None:
-        _check_ca_file(webhook.ca_file)
-    return ResolvedChannels(url, token, None, None)
+                f"notify.webhook.url_env: ${webhook.url_env}: {exc}") from None
+        if webhook.token_env is not None:
+            token = _secret(env, "notify.webhook.token_env", webhook.token_env)
+            if _TOKEN.fullmatch(token) is None:
+                raise RunnerConfigError(
+                    f"notify.webhook.token_env: ${webhook.token_env} must be 1..4096 visible "
+                    "ASCII characters")
+        if webhook.ca_file is not None:
+            _check_ca_file(webhook.ca_file)
+    user: str | None = None
+    password: str | None = None
+    if email is not None:
+        _check_email_host(email)
+        if email.username_env is not None and email.password_env is not None:
+            user = _smtp_secret(env, "notify.email.username_env", email.username_env)
+            password = _smtp_secret(env, "notify.email.password_env", email.password_env)
+    return ResolvedChannels(url, token, user, password)
+
+
+def _check_email_host(email: EmailConfig) -> None:
+    """``notify.email.host`` at start-up (§S4.16.4 v1.22.8): its form, never an unspecified /
+    link-local address (embedded forms included), ``security: none`` only to a LITERAL
+    loopback IP (the address itself, never an embedded form)."""
+    ip = check_host_form(email.host, "notify.email.host")
+    if ip is not None and any(addr in net for addr in embedded_addresses(ip)
+                              for net in _REFUSED_NETWORKS):
+        raise RunnerConfigError(
+            "notify.email.host: an unspecified or link-local address (refused)")
+    if email.security == "none" and (
+            ip is None or not any(ip in net for net in _LOOPBACK_NETWORKS)):
+        raise RunnerConfigError("notify.email.security: none only to a LITERAL loopback IP")
+
+
+def _smtp_secret(environ: Mapping[str, str], key: str, name: str) -> str:
+    value = _secret(environ, key, name)
+    if _SMTP_SECRET.fullmatch(value) is None:
+        raise RunnerConfigError(f"{key}: ${name} must be 1..1024 printable ASCII characters")
+    return value
 
 
 class WebhookNotifier:
@@ -317,3 +384,90 @@ class WebhookNotifier:
 
     def close(self) -> None:
         self._client.close()
+
+
+# --------------------------------------------------------------------------- e-mail (S4-7a)
+
+SmtpFactory = Callable[[EmailConfig], smtplib.SMTP]
+
+
+def default_smtp(cfg: EmailConfig) -> smtplib.SMTP:
+    """Connect (``ssl``: implicit TLS with the system store; else plain, then ``starttls`` in
+    :meth:`EmailNotifier.send`) with a FIXED ``local_hostname`` and the dialogue trace off."""
+    smtp: smtplib.SMTP
+    if cfg.security == "ssl":
+        smtp = smtplib.SMTP_SSL(cfg.host, cfg.port, local_hostname=SMTP_LOCAL_HOSTNAME,
+                                timeout=cfg.timeout_s, context=ssl.create_default_context())
+    else:
+        smtp = smtplib.SMTP(cfg.host, cfg.port, local_hostname=SMTP_LOCAL_HOSTNAME,
+                            timeout=cfg.timeout_s)
+    smtp.set_debuglevel(0)                     # never a dialogue trace (credentials)
+    return smtp
+
+
+class EmailNotifier:
+    """One SMTP connection per notification (module rules); no I/O at construction."""
+
+    def __init__(self, cfg: EmailConfig, *, username: str | None, password: str | None,
+                 runner: str, smtp_factory: SmtpFactory | None = None) -> None:
+        if not isinstance(runner, str) or _RUNNER_LABEL.fullmatch(runner) is None:
+            raise ValueError("the runner label is not a valid subject token")
+        if (username is None) != (password is None):
+            raise ValueError("SMTP credentials go together")
+        if username is not None and cfg.security == "none":
+            raise ValueError("security: none never carries credentials")
+        self._cfg = cfg
+        self._username = username                # private, never in a repr or a message
+        self._password = password
+        self._runner = runner
+        self._factory: SmtpFactory = smtp_factory if smtp_factory is not None else default_smtp
+
+    def _message(self, payload: Mapping[str, object]) -> EmailMessage:
+        """Headers and subject ONLY from validated payload tokens; body = the payload."""
+        if set(payload) != set(PAYLOAD_KEYS):
+            raise ValueError("a notification carries exactly the payload keys")
+        event, severity = payload["event"], payload["severity"]
+        runner, alias = payload["runner"], payload["alias"]
+        if not isinstance(event, str) or event not in EVENT_TYPES:
+            raise ValueError("payload event is not an event type")
+        if not isinstance(severity, str) or severity not in SEVERITIES:
+            raise ValueError("payload severity is not a severity")
+        if not isinstance(runner, str) or runner != self._runner:
+            raise ValueError("payload runner is not the configured runner label")
+        if alias is not None and (not isinstance(alias, str)
+                                  or _ALIAS_TOKEN.fullmatch(alias) is None):
+            raise ValueError("payload alias is not an alias")
+        body = json.dumps(dict(payload), indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+        if len(body) > EMAIL_MAX_BODY:
+            raise ValueError(f"notification body larger than {EMAIL_MAX_BODY} bytes")
+        msg = EmailMessage()
+        msg["From"] = self._cfg.sender
+        msg["To"] = ", ".join(self._cfg.recipients)
+        msg["Subject"] = f"[bughunter {runner}] {event} {severity} {alias or '-'}"
+        msg["Date"] = formatdate(usegmt=True)
+        msg["Message-ID"] = make_msgid(domain=MESSAGE_ID_DOMAIN)
+        msg.set_content(body, subtype="plain", charset="us-ascii", cte="7bit")
+        return msg
+
+    def send(self, payload: Mapping[str, object]) -> None:
+        msg = self._message(payload)
+        cfg = self._cfg
+        smtp: smtplib.SMTP | None = None
+        try:
+            smtp = self._factory(cfg)                  # the connection happens here
+            if cfg.security == "starttls":             # no plaintext fallback: a failure ABORTS
+                smtp.ehlo()
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.ehlo()
+            if (self._username is not None and self._password is not None
+                    and cfg.security != "none"):       # only after TLS
+                smtp.login(self._username, self._password)
+            smtp.send_message(msg, from_addr=cfg.sender, to_addrs=list(cfg.recipients))
+        except (smtplib.SMTPException, OSError, ValueError) as exc:   # ssl.SSLError: OSError
+            raise ChannelError(type(exc).__name__) from None
+        finally:
+            if smtp is not None:
+                with suppress(Exception):              # a failed QUIT changes nothing
+                    smtp.quit()
+                with suppress(Exception):
+                    smtp.close()
