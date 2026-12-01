@@ -56,9 +56,30 @@ metrics report (`BenchReport.render()` / `--json`). The run is tagged with `card
 
 Append-only JSONL, **one object per agent step**, written from the very first ReAct
 loop. A caller supplies the path (e.g. `state/<target>/trajectories.jsonl`), a
-`run_id`, and the `model_id` from the model card. Each line is flushed immediately,
-and the file is opened in append mode, so an interrupted run never truncates earlier
-steps. The same stream serves both debugging and future fine-tune data.
+`run_id`, and the `model_id` from the model card. The same stream serves both debugging
+and future fine-tune data.
+
+Crash safety (PLAN §H.1, S2.5-1):
+
+- **Lock**: each append holds `flock(LOCK_EX)` on the trajectory file ITSELF (the
+  logger's own descriptor) for that append only. No lock file is created. It is a leaf
+  lock and is never nested with `.ledger.lock`. Several loggers on one file (cards of a
+  routed campaign, other processes) take turns. Without `fcntl`, nothing is locked.
+- **Tail repair**: under that lock, before EVERY append, `durable.repair_tail` truncates
+  a torn last line (a writer killed mid-append) or ends a complete last record with ONE
+  `\n`. A partial record is never completed or replayed. A corrupt middle line is never
+  touched; readers keep their own rules. A non-clean repair logs a `bughunter.eval`
+  warning with the file name and result, never content. There is no repair without the
+  lock (no `fcntl`), and none when the path no longer names the open file (unlinked or
+  replaced).
+- **fsync**: each record is ONE line, `to_json_line() + "\n"`, with the same bytes as
+  before. Each append is `os.fsync`-ed once. The parent directory is fsync-ed once per
+  session (`open()` .. `close()`).
+- **Unbuffered**: the descriptor is opened `"ab"` with `buffering=0`, and short writes
+  are retried (one that makes no progress raises `EIO` rather than spinning under the
+  lock). A write that fails part-way (ENOSPC, EFBIG, EIO) leaves at most a torn
+  prefix on disk, which the next append repairs. No buffered bytes remain for a later
+  append or `close()` to replay.
 
 ### Record schema (PLAN.md §10)
 

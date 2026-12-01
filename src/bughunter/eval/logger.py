@@ -6,26 +6,50 @@ the same stream serves both debugging and future fine-tune data preparation.
 
 Design constraints (see task brief + PLAN §10):
 
-* **Append-only**: every step is one line; the file is opened in append mode and
-  flushed per line, so an interrupted run never truncates earlier steps.
+* **Append-only, crash-safe** (PLAN §H.1): every step is one line, written in ONE write
+  under ``flock(LOCK_EX)`` on the trajectory file ITSELF (the logger's own UNBUFFERED
+  append descriptor; a leaf lock, held for that append only — no new file), then
+  ``os.fsync``-ed; the parent directory is fsync-ed once per session (``open()`` ..
+  ``close()``). Before EVERY append, under that lock,
+  :func:`bughunter.memory.durable.repair_tail` truncates a torn last line (a writer killed
+  mid-append) or terminates a complete one with ONE ``\\n``; a partial record is never
+  completed nor replayed, and a corrupt line in the middle is never read nor touched.
+  Without ``fcntl`` there is no lock and so no repair (the append is still fsync-ed).
+  Unbuffered: a write failing part-way (ENOSPC, EFBIG, EIO) leaves at most a torn prefix
+  on disk — never bytes in a buffer that a later append or ``close()`` would replay.
 * **Model-agnostic**: ``model_id`` is just an opaque string taken from the model
   card; nothing here assumes a particular model or provider.
 * **Summaries and refs only, never raw bodies**: the logger records
   ``observation_summary`` (a short string) and ``observation_raw_ref`` (a pointer
   such as a file path or content hash). It never ingests raw HTTP bodies or other
   large/secret blobs, so the trajectory stream is not a channel for secrets.
-* **Standalone**: stdlib + :mod:`json` only. It does not import ``security`` or
-  ``tools`` and must not be given raw observation bodies to deep-ingest.
+* **Standalone**: stdlib + :mod:`json` + :mod:`bughunter.memory.durable` (itself stdlib
+  only). It does not import ``security`` or ``tools`` and must not be given raw
+  observation bodies to deep-ingest.
 """
 
 from __future__ import annotations
 
+import errno
 import json
+import logging
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any
+
+from bughunter.memory import durable
+
+try:  # flock is POSIX-only; without it there is no append lock (and so no repair).
+    import fcntl
+
+    _HAVE_FCNTL = True
+except ImportError:  # pragma: no cover - non-POSIX
+    _HAVE_FCNTL = False
 
 __all__ = [
     "Action",
@@ -33,6 +57,27 @@ __all__ = [
     "TrajectoryStep",
     "TrajectoryLogger",
 ]
+
+_LOG = logging.getLogger("bughunter.eval")
+
+
+@contextmanager
+def _append_lock(fd: int) -> Iterator[bool]:
+    """Hold ``flock(LOCK_EX)`` (BLOCKING) on the trajectory file's own descriptor ``fd``.
+
+    Yields ``True``; without ``fcntl`` yields ``False`` and locks nothing (then the caller
+    never repairs). A LEAF lock: no other lock is taken while holding it (never nested with
+    ``.ledger.lock``). ``flock`` is per open file description: two loggers of the same file
+    (each its own ``open()``) exclude each other, in one process or several.
+    """
+    if not _HAVE_FCNTL:
+        yield False
+        return
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        yield True
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _utc_now_iso() -> str:
@@ -187,13 +232,17 @@ class TrajectoryLogger:
         self.model_id = _require_str("model_id", model_id, allow_empty=False)
         self._next_step = _require_int("start_step", start_step, minimum=0)
         self._fh: Any = None
+        self._dir_synced = False  # fsync_dir done for the current session
 
     # -- lifecycle ---------------------------------------------------------
     def open(self) -> TrajectoryLogger:
         if self._fh is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            # Append mode: never truncate an existing trajectory file.
-            self._fh = self.path.open("a", encoding="utf-8")
+            # Append mode: never truncate an existing trajectory file (only repair_tail,
+            # under the lock, may cut a torn last line). UNBUFFERED: a failed write leaves
+            # nothing behind in a buffer to be replayed by a later flush or close().
+            self._fh = self.path.open("ab", buffering=0)
+            self._dir_synced = False  # a new session
         return self
 
     def close(self) -> None:
@@ -258,14 +307,59 @@ class TrajectoryLogger:
         return record
 
     def write(self, record: TrajectoryStep) -> None:
-        """Append a pre-built, validated step as one flushed line."""
+        """Append a pre-built step as one line, durably (PLAN §H.1).
+
+        Entirely under ``flock(LOCK_EX)`` on the logger's own append descriptor, held for
+        THIS append only: when the lock is held AND ``path`` still names the open file
+        (same ``st_dev``/``st_ino``; otherwise a warning and no repair),
+        ``durable.repair_tail`` first (its own descriptor on the same inode; a
+        non-``"clean"`` result is logged as a warning: file name + result, never content);
+        then the bytes of ``to_json_line() + "\\n"`` through the unbuffered descriptor
+        (looping on short writes, ``EIO`` if one makes no progress; ``O_APPEND`` lands them
+        at the possibly just truncated end), ONE ``os.fsync``; on the session's first
+        append, ``durable.fsync_dir`` of the parent. A refused record (``TypeError`` /
+        ``ValueError``) writes nothing and repairs nothing; a write failing part-way leaves
+        only a torn tail, repaired by the next append.
+        """
 
         if not isinstance(record, TrajectoryStep):
             raise TypeError(
                 f"record must be a TrajectoryStep, got {type(record).__name__}"
             )
+        # Built BEFORE the lock: an unserializable record raises here, touching nothing.
+        line = (record.to_json_line() + "\n").encode("utf-8")
         if self._fh is None:
             self.open()
         assert self._fh is not None  # for type-checkers; open() sets it
-        self._fh.write(record.to_json_line() + "\n")
-        self._fh.flush()
+        fd = self._fh.fileno()
+        with _append_lock(fd) as held:
+            if held:  # never truncate without the lock
+                self._repair_tail_of(fd)
+            view = memoryview(line)
+            while view:  # unbuffered: a short write is retried, a failure leaves a torn tail
+                written = self._fh.write(view)
+                if not written:  # 0 / None: never spin while holding the lock
+                    raise OSError(errno.EIO, "short write made no progress")
+                view = view[written:]
+            os.fsync(fd)
+            if not self._dir_synced:
+                durable.fsync_dir(self.path.parent)
+                self._dir_synced = True
+
+    def _repair_tail_of(self, fd: int) -> None:
+        """Under the lock held on ``fd``: ``durable.repair_tail(path)`` only if ``path``
+        still names the file open on ``fd`` (``repair_tail`` reopens by path); a path gone
+        or replaced by another file is never repaired — warning (file name only)."""
+        held = os.fstat(fd)
+        try:
+            named = os.stat(self.path)
+        except FileNotFoundError:
+            named = None
+        if named is None or (named.st_dev, named.st_ino) != (held.st_dev, held.st_ino):
+            _LOG.warning("%s: path no longer names the open trajectory file; tail not "
+                         "repaired", self.path.name)
+            return
+        repaired = durable.repair_tail(self.path)
+        if repaired != "clean":
+            _LOG.warning("%s: trajectory tail repaired before append (%s)",
+                         self.path.name, repaired)
