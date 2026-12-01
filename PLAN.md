@@ -1,6 +1,17 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.20.4 — revue S4-3 (2026-12-01)** : décisions coordinateur (garde AST I68
+> **Statut : v1.20.5 — première tranche S4 LIVRÉE sur main (2026-12-01)** : docs v1.20
+> `6a6ea12` ; **S4-0** `909baff` (golden pré-S4 + matrice « rien écrit », I73) ; docs v1.20.1
+> `05d273f` + **S4-1** `1b5fd9d` (kill-switch / `Halt`) ; docs v1.20.2 `896dde9` + **S4-2**
+> `7698949` (`--unattended`, plafond horaire, budget, fenêtres) ; docs v1.20.3–4 `e6dbebb` +
+> **S4-3** `be7168a` (runner, file asynchrone, notificateur log, journal) ; **S4-4** `1160842`
+> (unit systemd durcie + runbook `packaging/systemd/README.md`, I74). Dérive S4-3/S4-4 acceptée
+> comme contrat, corrections du runbook S4-4 issues de la revue et suivis S4 ouverts : §S4.15,
+> hyp. 173–182. **S4-5** (webhook), **S4-6** (journal par requête), **S4-7** (durcissement
+> égression + e-mail), **S4-8** (gating par item) : **PROPOSÉS** (non figés). **S3 toujours EN
+> PAUSE** : S3-2..S3-4 attendent le gel v1.17.1 (sortie `burp doctor --item-shape`).
+>
+> **Historique — v1.20.4 : revue S4-3 (2026-12-01)** : décisions coordinateur (garde AST I68
 > étendue, argv d'enfant filtré, `budget_ok = admit(1)`, `HALT` inécrivable ⇒ arrêt en mémoire,
 > isolation par cible, sorties propres, cible `-…` refusée, `S_ISREG`), dérive S4-3 acceptée et
 > exigences runbook S4-4 (§S4.14, hyp. 162–172). S4-3 en correction après revue sur main `7698949`.
@@ -74,6 +85,39 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.20.5 (2026-12-01, clôture de la première tranche S4 — livrée, dérive acceptée, suivis)**
+  — PLAN seul ; aucun code. Vérifié contre main `1160842` (`runner/{state,supervisor}.py`,
+  `cli._runner_status_payload`/`cmd_runner_status`, `tests/test_runner_loop.py`,
+  `packaging/systemd/{bughunter-runner.service,README.md}`, `tests/test_systemd_unit.py`). (1)
+  **Statuts** : S4-0..S4-4 LIVRÉS avec leurs hashes (en-tête, §12, roadmap, §1, §S4.3, §S4.8) ;
+  S4-5..S4-8 PROPOSÉS ; S3-2..S3-4 EN PAUSE (v1.17.1). (2) **Dérive S4-3/S4-4 acceptée**
+  (§S4.15.B, hyp. 173–177) : `runner.json` porte `memory_halt` (schéma STRICT, clés exactes,
+  `bool`) affiché par `runner status` (texte « HALTED IN MEMORY » et clé JSON) ; argv[0] de
+  l'enfant épinglé à `sys.executable` (`check_child_argv` : 11 éléments exacts) ; réflexion
+  ENTIÈREMENT interdite dans `runner/**` et les fonctions `runner` de `cli` (aucun appel
+  `getattr`/`setattr`/`hasattr`/`delattr`, même à nom calculé ; `inspect`, `operator`, `ctypes`,
+  `__dict__`, `__getattribute__` interdits) ; ensemble EXACT des fonctions écrivaines épinglé (dont
+  `state.state_lock`) + aucune écriture cachée derrière un alias d'import ou une méthode liée ;
+  événement d'isolation `target_suspended` `warn` à `detail` « … (not suspended; <Type>) » ;
+  unit S4-4 telle que livrée (ExecStart §S4.4.11, commentaires d'en-tête), runbook
+  `packaging/systemd/README.md`, `tests/test_systemd_unit.py` (I74) ; commit S4-4 `build(systemd)`.
+  (3) **Corrections S4-4 issues de la revue** (§S4.4.11 *(v1.20.5)*, §S4.15.C, hyp. 178–182) :
+  installation `UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev [--extra hf] --python
+  /usr/bin/python3` (`ProtectHome` masque `/root`) ; `systemctl kill -s SIGKILL` est REDÉMARRÉ
+  (`Restart=on-failure`) ⇒ poser le kill-switch D'ABORD (le redémarrage sort en 14) ; 13
+  redémarré, délibérément HORS de `RestartPreventExitStatus` ; `StateDirectoryMode=0750`
+  durcissement optionnel ; format `runner.env` (`KEY='value'` entre apostrophes, un par ligne,
+  aucun commentaire de fin) ; aucun `.env` dans `WorkingDirectory` (`load_dotenv`) ; Docker :
+  aucune politique de redémarrage, fichier d'env séparé non quoté et config dédiée ;
+  `--kill-whom` exige systemd ≥ 252 (24.04 : 255 ; 22.04 : `--kill-who`). (4) **§S1.15** : suivi
+  « matrice I58/I73 des commandes de décision » SOLDÉ (S4-0 `909baff`). (5) **Suivis S4 ouverts**
+  (§S4.15.D) : outils Go de recon sous `RestrictAddressFamilies` sans `AF_NETLINK` non vérifiés
+  (shakedown : une recon sous l'unit) ; limites de la garde AST (obfuscation délibérée ; écritures
+  par des aides hors `runner/**` qui ne créent que des dossiers) ; écrivain épinglé appelé avec
+  un chemin dérivé d'une cible ⇒ fichier `.runner/*` parasite possible sous `state/<t>/` (jamais
+  de réécriture de fichier de campagne) ; I74 ne vérifie que les verbes documentés (pas les
+  options) ni la concaténation `"system"+"ctl"` ; dossier non suivi `/home/bughunter/scratchpad/`
+  laissé par un relecteur (hors dépôt). Hyp. 173–182.
 - **v1.20.4 (2026-12-01, revue S4-3 — décisions coordinateur, dérive acceptée, exigences S4-4)**
   — PLAN seul ; aucun code. Vérifié contre l'arbre de travail S4-3 (base main `7698949`). (A)
   **Décisions** (§S4.14.A, hyp. 162–169) : garde AST I68 étendue à `runner/**` et aux fonctions
@@ -786,8 +830,8 @@ bughunter-cli/
       checkpoints.py          # gates HITL : open/decide/requeue/discard/render_review
       engine.py               # run_campaign (ordonnanceur déterministe) + codes de sortie
       report.py               # rapport LOCAL md+json (jamais d'envoi)
-    runner/                   # (S4, FIGÉ v1.20 (2026-12-01)) superviseur non surveillé : config, plan (pur), supervisor, events, notify, state, views — §S4.4
-    __main__.py               # (S4, FIGÉ v1.20 (2026-12-01)) `python -m bughunter` (enfants du runner)
+    runner/                   # (S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-2 7698949 + S4-3 be7168a) superviseur non surveillé : config, plan (pur), supervisor, events, notify, state, views — §S4.4
+    __main__.py               # (S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-3 be7168a) `python -m bughunter` (enfants du runner)
     integrations/             # (S3, FIGÉ v1.17 (2026-11-30)) intégrations SORTANTES — remplace le placeholder burp/
       burp_mcp/               # CLIENT MCP de Burp en LECTURE SEULE, off par défaut — voir « Incrément S3 » §S3.1
     agents/
@@ -853,7 +897,7 @@ bughunter-cli/
                               #   meter.json/.lock, reqcap/<t>.json/.lock — jamais créé par les commandes attended
                               #   (v1.20.3) + state.lock (verrou voisin : runner.json + events.jsonl, runner ET `runner release`)
   configs/runner.example.yaml # (S4, FIGÉ v1.20 (2026-12-01)) exemple de config runner (aucun secret possible)
-  packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01)) bughunter-runner.service + README (jamais installé par les tests)
+  packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-4 1160842) bughunter-runner.service + README (runbook) — jamais installé par les tests
   tests/                      # pytest (unit + golden-file parsers)
 ```
 
@@ -1360,7 +1404,7 @@ requeue|discard|report <target> …` — surface complète, codes de sortie : «
 [--item-shape]`, `bughunter burp import <target> [--burp-config <f>]`, `campaign run … --burp
 [--burp-config <f>]` ; flags locaux aux sous-commandes (refusés ailleurs, exit 2) ; absents ⇒
 comportement octet pour octet identique (I46).
-**(S4, FIGÉ v1.20 (2026-12-01), §S4.4.10)** `bughunter runner run|status|review|stop|release|kill|
+**(S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-1/S4-3, §S4.4.10)** `bughunter runner run|status|review|stop|release|kill|
 unkill` et `campaign resume … --unattended --runner-config <f>` ; codes moteur 14–17.
 
 ---
@@ -1381,7 +1425,7 @@ unkill` et `campaign resume … --unattended --runner-config <f>` ; codes moteur
 | **S2** Routing phase→card (FIGÉ v1.15 (2026-11-30), LIVRÉ : 47712ff, f823d3a, 03cf971, 9a6fed6, 1b37942, c723009, 9526a8d, f2049a5 ; §S2, dérive §S2.11) | S2-0 golden mono-card ; S2-1 `llm/routing.py` ; S2-2 CLI standalone ; S2-3 gel par campagne + historique des cards ; S2-4 tokens par card ; S2-5 plafond `--max-steps` ; S2-6 raison `SCOPE_REFUSED` ; sans config = identique | core-engineer, tooling-engineer, eval-engineer | reviewer (I29–I39) |
 | **S2.5** Durcissement post-S3-1 (FIGÉ v1.18 (2026-11-30), LIVRÉ : 867552a, d0f8f33, 8bbca15 (+ a824ce6 test) ; §H, dérive §H.8) | S2.5-1 logger de trajectoires : `flock` du fichier lui-même par append (aucun nouveau fichier, v1.18.1) + réparation de queue avant chaque append + fsync ; S2.5-2 `HttpClient.sent_count`, outcome `partial_refused`, raison `PARTIAL_REFUSED` (lignes 5/8, `LEGAL_EDGES` 22), hint `CAUSE_HINTS["PARTIAL_REFUSED"]`, affichage, export Training ; S2.5-3 remède à nom `.bak[.N]` libre | core-engineer, tooling-engineer, eval-engineer | reviewer (I51–I58 ; 4 exceptions nominatives §H.6) |
 | **S3** Burp MCP lecture seule (FIGÉ v1.17 (2026-11-30), EN PAUSE : S3-0 d1e384d, S3-1 275fcbf commités ; v1.17.1 en attente de `burp doctor --item-shape` (aucun Burp disponible) ; décisions §S3.11) | S3-0 golden sans Burp ; S3-1 client + allowlist + `burp doctor` ; **point d'arrêt Q8 ⇒ v1.17.1** ; S3-2 ingestion scope-gardée ; S3-3 `burp import` ; S3-4 `campaign run --burp` (FIGÉ v1.17, sous réserve du gel du format v1.17.1) ; aucun envoi via Burp (S3b retiré) | tooling-engineer, core-engineer, eval-engineer | reviewer (I40–I50) |
-| **S4** 24/7 VPS (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), non commencés ; S4-5..S4-8 PROPOSÉS ; « Incrément S4 », décisions §S4.10) | S4-0 golden pré-S4 + matrice « rien écrit » ; S4-1 kill-switch/arrêt (`Halt`) sur HTTP, LLM, recon, dispatch ; S4-2 `--unattended` + plafond horaire + budget global + fenêtres ; S4-3 runner + file asynchrone + notifications log + journal ; S4-4 unit systemd + docs ; tranche 2 : webhook, journal par requête, durcissement réseau | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I76) |
+| **S4** 24/7 VPS (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), LIVRÉS : 909baff, 1b5fd9d, 7698949, be7168a, 1160842 (+ docs 6a6ea12, 05d273f, 896dde9, e6dbebb) ; dérive §S4.11–§S4.15 ; S4-5..S4-8 PROPOSÉS ; « Incrément S4 », décisions §S4.10) | S4-0 golden pré-S4 + matrice « rien écrit » ; S4-1 kill-switch/arrêt (`Halt`) sur HTTP, LLM, recon, dispatch ; S4-2 `--unattended` + plafond horaire + budget global + fenêtres ; S4-3 runner + file asynchrone + notifications log + journal ; S4-4 unit systemd + runbook ; tranche 2 (PROPOSÉE) : S4-5 webhook, S4-6 journal par requête, S4-7 durcissement égression + e-mail, S4-8 gating par item (optionnelle) | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I76) |
 
 Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité cohérente.
 
@@ -2009,6 +2053,36 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      `STOP` laissé en place garantit qu'après `unkill` le prochain démarrage s'arrête encore
      (l'intention d'arrêt n'est jamais perdue).
 
+**Hypothèses S4 — v1.20.5 (2026-12-01, clôture de la première tranche : dérive S4-3/S4-4 acceptée + corrections du runbook, §S4.15)**
+173. **`memory_halt` persisté dans `runner.json`, schéma strict** *(dérive acceptée)* — l'arrêt
+     en mémoire (hyp. 165) doit être visible de `runner status` (autre processus) ; clés exactes
+     ⇒ un document altéré est rejeté (cache reconstruit) plutôt que lu à moitié.
+174. **argv[0] = `sys.executable`** *(dérive acceptée)* — même interpréteur que le runner, aucune
+     recherche `PATH` (un `python` planté sur le `PATH` ne peut pas être lancé).
+175. **Aucune réflexion dans le code runner** *(dérive acceptée, durcit hyp. 162)* — le runner n'a
+     aucun besoin de `getattr` ; l'interdire sans exception ferme les noms calculés (`'dec' +
+     'ide'`) que la règle « littéral seulement » laissait passer ; `inspect` donnerait de même
+     accès aux membres par nom.
+176. **Ensemble exact des écrivains** *(dérive acceptée)* — toute nouvelle fonction qui écrit
+     dans `runner/**` fait échouer le test (décision explicite, nouvelle version du PLAN) ; les
+     alias et méthodes liées sont interdits car ils cacheraient une écriture au détecteur.
+177. **Isolation signalée en `warn`, sans suspension** *(dérive acceptée)* — une lecture ratée
+     d'un tick n'exige pas d'humain ; le `detail` « not suspended » évite qu'un opérateur lise
+     `target_suspended` comme une suspension à lever.
+178. **uv sur le Python système** *(correction de revue)* — `ProtectHome=yes` masque `/root` :
+     un interpréteur téléchargé par uv rendrait le venv inutilisable par le service.
+179. **Kill-switch avant SIGKILL** *(correction de revue)* — sous `Restart=on-failure`, une mort
+     par signal est redémarrée ; seul 14 (après kill) empêche le redémarrage.
+180. **13 redémarré** *(correction de revue)* — un verrou tenu est transitoire (runner manuel,
+     arrêt en cours) ; le rendre terminal laisserait le service mort sans intervention.
+181. **Fichiers d'environnement lus à l'identique** *(correction de revue)* — systemd, `sh` et
+     Docker divergent sur les apostrophes et les commentaires de fin ; un format unique par
+     lecteur (apostrophes pour systemd/`sh`, non quoté pour Docker) garantit le même chemin de
+     kill partout ; aucun `.env` dans le code (chargé en plus par `load_dotenv`).
+182. **`StateDirectoryMode` et `--kill-whom` documentés, non imposés** *(correction de revue)* —
+     0750 est un durcissement utile mais non requis avec `UMask=0077` ; `--kill-whom` dépend de
+     la version de systemd (≥ 252), l'alternative 22.04 est documentée.
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
@@ -2325,10 +2399,10 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 : S4-0..S4-4 FIGÉS v1.20, S4-5..S4-8 PROPOSÉS — « Incrément S4 »)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 : S4-0..S4-4 FIGÉS v1.20, LIVRÉS (1160842), S4-5..S4-8 PROPOSÉS — « Incrément S4 »)
 
 Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1),
-**S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18, livré v1.18.2)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), indépendants de S3 ; S4-5..S4-8 PROPOSÉS ; décisions §S4.10). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
+**S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18, livré v1.18.2)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), indépendants de S3, **LIVRÉS v1.20.5** : 909baff, 1b5fd9d, 7698949, be7168a, 1160842 ; S4-5..S4-8 PROPOSÉS ; décisions §S4.10 ; S3-2..S3-4 toujours EN PAUSE). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
 jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
 existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
 tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
@@ -2470,7 +2544,7 @@ lieu de `burp/` ; aucune réutilisation de `mcp/protocol.py` (§S3.0 A1–A2) ; 
   **Hors périmètre** : serveur HTTP/socket d'écoute, tout outil Burp actif (envoi, repeater,
   intruder, scanner, Collaborator, édition de config), Burp distant, historique WebSocket.
 
-### S4 — Exécution continue VPS (contrat esquissé, NON figé) — REMPLACÉE par « Incrément S4 » (FIGÉ v1.20 pour S4-0..S4-4)
+### S4 — Exécution continue VPS (contrat esquissé, NON figé) — REMPLACÉE par « Incrément S4 » (FIGÉ v1.20 pour S4-0..S4-4, LIVRÉ v1.20.5)
 L'esquisse ci-dessous est conservée pour l'analyse d'écart (§S4.1) ; elle ne fait plus foi.
 Écarts principaux : arrêt = `Halt(BaseException)` et jamais `ScopeViolation` (sinon une tentative
 est brûlée) ni appartenance ; kill global + par cible, aussi sur LLM et recon ; plafond horaire par
@@ -3476,10 +3550,14 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/_campaign_fakes.py` | S1b-2 | (v1.12.5, module d'aide, pas de tests) faux providers/verticales/runner recon partagés par les tests campagne ; fixtures minimales et bénignes |
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
 
-### S1.15 Suivis S1 / S1.5 / S2 / S2.5 (non bloquants ; liste consolidée v1.12.7, statut v1.18.2)
+### S1.15 Suivis S1 / S1.5 / S2 / S2.5 (non bloquants ; liste consolidée v1.12.7, statut v1.18.2 ; I58/I73 soldé v1.20.5)
 > **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
 > S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
+> **v1.20.5** : ce suivi est **SOLDÉ** par S4-0 `909baff` (`tests/test_cli_nothing_written.py` :
+> `approve`, `reject`, `requeue`, `discard`, `campaign report` sur `campaign.json` illisible ⇒
+> exit 2, arborescence identique hors octets de `.campaign.lock`, zéro socket, rien hors
+> `state/<t>/`, ni `state/.runner/` ni `state/<t>/KILL`).
 > **v1.18.2** : les trois suivis pris en charge par S2.5 sont **SOLDÉS** (queue déchirée / record
 > recollé du `TrajectoryLogger` : S2.5-1 867552a ; `SCOPE_REFUSED` après envois partiels : S2.5-2
 > d0f8f33 ; `mv` pouvant écraser un `.bak` : S2.5-3 8bbca15). Restent OUVERTS : IPv6, `:443`/point
@@ -3674,7 +3752,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   échoue (échec sûr : rien n'est déplacé ni écrasé). Suivi : afficher `Path.absolute()` ou
   préfixer `./` un chemin relatif (la ligne `.bak` de S2-5 change alors pour ces chemins ⇒
   nouvelle version du PLAN + exception nominative éventuelle).
-- **OUVERT → S4-0 (FIGÉ v1.20, I73)** — **Matrice « n'écrit rien » de I58 incomplète** : `test_cli_writes_nothing_and_exits_2`
+- **SOLDÉ (v1.20.5, S4-0 `909baff`, I73)** — *(ex-« OUVERT → S4-0 »)* **Matrice « n'écrit rien » de I58 incomplète** : `test_cli_writes_nothing_and_exits_2`
   couvre `status`, `status --json`, `review`, `run`, `resume` ; les commandes de décision
   verrouillées (`approve`, `reject`, et de même `requeue`, `discard`, `campaign report` — il
   n'existe pas de sous-commande `abandon`) affichent le même remède via `_load_campaign`
@@ -5942,7 +6020,7 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
 
 ---
 
-## Incrément S4 — exécution continue (S4-0..S4-4 FIGÉ v1.20 (2026-12-01) ; S4-5..S4-8 PROPOSÉ)
+## Incrément S4 — exécution continue (S4-0..S4-4 FIGÉ v1.20 (2026-12-01), LIVRÉ v1.20.5 ; S4-5..S4-8 PROPOSÉ)
 
 > **Statut : S4-0..S4-4 FIGÉ v1.20 (2026-12-01)** — validé par l'utilisateur (§S4.10 « Questions
 > S4 — TRANCHÉES ») ; **S4-5..S4-8 PROPOSÉ** (contrat esquissé, non figé). Aucun code ; non
@@ -5966,6 +6044,15 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
 > de travail, en correction après revue. Décisions coordinateur et exigences S4-3/S4-4 intégrées
 > en §S4.4.2, §S4.4.4, §S4.4.6, §S4.4.7, §S4.4.9, §S4.4.11, I65/I66/I68, §S4.6, §S4.8 (marquées
 > *(v1.20.2)*) ; dérive acceptée en §S4.12 ; hyp. 142–150.
+>
+> **Amendements v1.20.3 / v1.20.4 (2026-12-01)** — décisions avant S4-3 (§S4.13, hyp. 151–161)
+> puis revue S4-3 (§S4.14, hyp. 162–172).
+>
+> **Clôture v1.20.5 (2026-12-01) — première tranche LIVRÉE sur main** : S4-0 `909baff`, S4-1
+> `1b5fd9d`, S4-2 `7698949`, S4-3 `be7168a`, S4-4 `1160842` (docs `6a6ea12`, `05d273f`,
+> `896dde9`, `e6dbebb`). Dérive S4-3/S4-4 acceptée, corrections du runbook S4-4 issues de la revue
+> et suivis ouverts : §S4.15 (hyp. 173–182). La phrase « Aucun code ; non commencé » du statut
+> ci-dessus est historique. S4-5..S4-8 restent PROPOSÉS ; S3-2..S3-4 restent EN PAUSE.
 
 ### S4.0 Faits vérifiés sur le code (main `2e450ed`)
 
@@ -6096,8 +6183,9 @@ optionnelle S4-8) si l'usage réel montre des attentes `after_recon` coûteuses.
 
 ### S4.3 ROADMAP S4
 
-**Statuts** : S4-0, S4-1, S4-2, S4-3, S4-4 — **FIGÉ v1.20 (2026-12-01)** (première tranche, Q7) ;
-S4-5, S4-6, S4-7, S4-8 — **PROPOSÉ** (non figés ; décisions de principe Q3/Q6/Q9 enregistrées,
+**Statuts** : S4-0, S4-1, S4-2, S4-3, S4-4 — **FIGÉ v1.20 (2026-12-01)** (première tranche, Q7),
+**LIVRÉ (v1.20.5)** : S4-0 `909baff`, S4-1 `1b5fd9d`, S4-2 `7698949`, S4-3 `be7168a`, S4-4
+`1160842` ; S4-5, S4-6, S4-7, S4-8 — **PROPOSÉ** (non figés ; décisions de principe Q3/Q6/Q9 enregistrées,
 contrat détaillé à figer dans une version ultérieure).
 Ordre : S4-0 → S4-1 → S4-2 → S4-3 → S4-4 (**première tranche = base de sûreté**), puis tranche 2
 S4-5 → S4-6 → S4-7, S4-8 optionnelle. Chaque unité verte seule (`./scripts/check.sh`), revue
@@ -6105,7 +6193,7 @@ seule après le PASS de la précédente, tests hermétiques (anti-socket, horlog
 lanceur injectés), mutation-testing sur copie jetable (§S1.5.8) avec purge des `__pycache__` et
 `PYTHONDONTWRITEBYTECODE=1`. Le PLAN figé (v1.20) est commité SEUL avant S4-0.
 
-- **S4-0 — golden pré-S4 (tests seuls, AUCUN changement `src/`)** — FIGÉ v1.20
+- **S4-0 — golden pré-S4 (tests seuls, AUCUN changement `src/`)** — FIGÉ v1.20, LIVRÉ `909baff`
   - *Livrables* : `tests/test_s4_golden.py` épinglant sur main : table des codes moteur
     (0/1/2/10/11/12/13/130) par e2e hermétique ; gate ouvert seulement à l'inactivité + un seul
     pending (A1–A4) ; pending ⇒ moteur sans écriture (octets de `state/<t>/` identiques, hors
@@ -6123,24 +6211,24 @@ lanceur injectés), mutation-testing sur copie jetable (§S1.5.8) avec purge des
     `tests/golden/s4_state_files.json` enregistre aussi l'ABSENCE de `state/.runner/` et de
     `state/<t>/KILL` (base de I76).
   - *Hors périmètre* : tout comportement nouveau.
-- **S4-1 — primitives d'arrêt + kill-switch** — FIGÉ v1.20 (`security/halt.py`, guard, HTTP, provider,
+- **S4-1 — primitives d'arrêt + kill-switch** — FIGÉ v1.20, LIVRÉ `1b5fd9d` (`security/halt.py`, guard, HTTP, provider,
   lanceur recon, moteur, `main()`, `runner kill|unkill`).
   - *Agents* : core-engineer (halt, guard, moteur), tooling-engineer (http, recon, provider, CLI),
     eval-engineer. *Critères* : I59–I64, I76 ; goldens S1a/I29/S3-0/S4-0 verts sans
     régénération ; sans flag KILL, comportement octet pour octet identique.
   - *Hors périmètre* : plafonds, runner, notifications.
-- **S4-2 — mode non surveillé du `campaign resume` + plafonds + fenêtres** — FIGÉ v1.20
+- **S4-2 — mode non surveillé du `campaign resume` + plafonds + fenêtres** — FIGÉ v1.20, LIVRÉ `7698949`
   (`HourlyCap`, `TokenMeter`, `time_windows` de `scope.json`, `--unattended`/`--runner-config`,
   schéma de config runner, `configs/runner.example.yaml`).
   - *Agents* : core-engineer, tooling-engineer, eval-engineer. *Critères* : I65–I67, I68 (partie
     enfant), I76 ; sans `--unattended` et sans `time_windows`, comportement identique (goldens).
   - *Hors périmètre* : boucle runner, notifications.
 - **S4-3 — runner : boucle, file asynchrone de checkpoints, notificateur log, journal
-  d'événements** — FIGÉ v1.20 (`runner/`, `__main__.py`, `runner run|status|review|stop|release`).
+  d'événements** — FIGÉ v1.20, LIVRÉ `be7168a` (`runner/`, `__main__.py`, `runner run|status|review|stop|release`).
   - *Agents* : core-engineer (plan/supervisor), tooling-engineer (CLI, spawner), eval-engineer.
     *Critères* : I68 (partie runner)–I72, I75, I76.
   - *Hors périmètre* : webhook, e-mail, journal par requête.
-- **S4-4 — déploiement** — FIGÉ v1.20 : `packaging/systemd/bughunter-runner.service` + `packaging/systemd/README.md`,
+- **S4-4 — déploiement** — FIGÉ v1.20, LIVRÉ `1160842` : `packaging/systemd/bughunter-runner.service` + `packaging/systemd/README.md`,
   README « Exécution continue (VPS) », annexe SHAKEDOWN, option Docker DOCUMENTÉE seulement.
   - *Agents* : tooling-engineer, eval-engineer. *Critères* : I74 ; aucun test n'appelle
     `systemctl` ni n'installe quoi que ce soit.
@@ -6153,10 +6241,10 @@ lanceur injectés), mutation-testing sur copie jetable (§S1.5.8) avec purge des
   scrubbée `safe_observation_url`, catégorie, raison) + événements findings/checkpoints, sous
   `state/.runner/requests/<t>.jsonl` avec rotation. *Critères* : aucune URL brute, aucun en-tête,
   aucun corps ; goldens intacts en attended.
-- **S4-7 (tranche 2, PROPOSÉ ; principe décidé Q6) — opérations** : drop-in systemd de durcissement réseau
+- **S4-7 (tranche 2, PROPOSÉ ; principe décidé Q6) — opérations : durcissement de l'égression + e-mail** : drop-in systemd de durcissement réseau
   (`IPAddressDeny` lien-local/métadonnées + RFC1918 hors LLM/Tailscale), notificateur e-mail
   (SMTP STARTTLS, identifiants par `*_env`), procédure Docker détaillée.
-- **S4-8 (optionnelle, PROPOSÉ ; Q9 : hors première tranche)** — un pending par gate ; budget de coût avec prix
+- **S4-8 (optionnelle, PROPOSÉ ; Q9 : hors première tranche) — gating par item** : un pending par gate ; budget de coût avec prix
   fournis par l'utilisateur dans la config runner (jamais dans le code) ; `runner_status` MCP en
   lecture seule ; kill-switch dans `eval/xbow_solver.py`.
 
@@ -6662,6 +6750,26 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
 - *(v1.20.2)* **`suspended`** ∈ {`errors`, `usage`, `cap_state`} ; chacune levée par `runner
   release --target <t>` (humain) seulement *(v1.20.3 : sous `state.lock`, événement
   `target_released`)*.
+- *(v1.20.5, dérive S4-3 acceptée, hyp. 173)* **`runner.json`** (`runner/state.py`,
+  `RUNNER_STATE_VERSION = 1`) = document STRICT à clés EXACTES `{"v", "label", "pid",
+  "started_ts", "heartbeat_ts", "targets", "notified", "running", "memory_halt"}` ;
+  `targets[t]` = clés exactes de `TargetState` ; `memory_halt: bool` = `HALT` n'a pas pu être
+  écrit (le runner ne lance plus rien, hyp. 165) ; toute clé manquante/en trop ou tout type faux
+  ⇒ `ValueError` (document illisible ⇒ reconstruit au tick suivant, cache). `runner status`
+  l'affiche : clé JSON `memory_halt` et, en texte, « budget: HALTED IN MEMORY … » (remède :
+  `runner release --budget` puis redémarrage du runner).
+- *(v1.20.5, hyp. 174)* **argv[0] épinglé** : `check_child_argv` (appelé par
+  `PopenSpawner.start`) exige EXACTEMENT 11 éléments non vides `[sys.executable, "-m",
+  "bughunter", "--model"|"--routing", <carte>, "campaign", "resume", <cible>, "--unattended",
+  "--runner-config", <config>]`, `argv[0] == sys.executable` (aucune recherche `PATH`, même
+  interpréteur que le runner), carte/cible/config ne commençant pas par `-` ; sinon `ValueError`
+  et `popen` jamais appelé.
+- *(v1.20.5, hyp. 177)* **Isolation par cible (hyp. 166) — événement** : la PREMIÈRE exception
+  de `read_view` (resp. du calcul de fenêtre) d'une cible émet `target_suspended` de sévérité
+  `warn` (et non `critical`), `detail = "<campaign|window> unreadable this tick (not suspended;
+  <TypeException>)"` ; aucune suspension écrite dans `runner.json` ; pas de réémission tant que
+  la lecture échoue, réarmé quand elle réussit de nouveau. Le `detail` reste hors notification
+  (clés fixes §S4.4.8).
 
 #### S4.4.8 File asynchrone de checkpoints + notifications + journal (S4-3)
 - **Modèle** : AUCUN nouveau store. La file = l'union des checkpoints `pending` des cibles
@@ -6848,6 +6956,40 @@ des enfants vivants (SIGTERM best-effort seulement ; sous systemd, `KillMode=con
 arrête) ; ce que le kill-switch n'arrête PAS (`bench`/solver XBOW, `burp doctor`, tokenizer
 serveur, §S4.11.B) ; SIGUSR1/SIGTERM hors de la fenêtre de gestionnaires d'un enfant le
 terminent (hyp. 150).
+*(v1.20.5, livré S4-4 `1160842`, dérive acceptée)* L'unit livrée est le bloc ci-dessus À
+L'IDENTIQUE (même `ExecStart`, mêmes directives), précédé de commentaires d'en-tête (disposition
+des chemins, codes de sortie, format de `runner.env`) ; runbook = `packaging/systemd/README.md`
+(README « Continuous run (VPS) » et SHAKEDOWN y renvoient) ; test statique
+`tests/test_systemd_unit.py` (I74).
+*(v1.20.5, corrections issues de la revue S4-4 — contrat du runbook, §S4.15.C, hyp. 178–182)* :
+1. **Installation** : `UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev [--extra hf] --python
+   /usr/bin/python3` (remplace « `uv sync --frozen --no-dev` » ci-dessus) : un interpréteur
+   téléchargé par uv vivrait sous `/root`, invisible du service (`ProtectHome=yes`) ; outils de
+   recon sur le `PATH` système, jamais sous `~/go/bin`.
+2. **Arrêt immédiat** : `systemctl kill -s SIGKILL bughunter-runner` termine le runner par un
+   signal ⇒ `Restart=on-failure` le REDÉMARRE ; procédure = poser le kill-switch D'ABORD
+   (`runner kill`), puis SIGKILL : le redémarrage rencontre le kill et sort en 14 (non redémarré).
+3. **Code 13** (un autre runner tient `runner.lock`) : redémarré après `RestartSec` — 13 est
+   DÉLIBÉRÉMENT absent de `RestartPreventExitStatus` (le détenteur du verrou peut disparaître ;
+   un 13 persistant est visible dans journald) ; documenté dans la table des codes.
+4. **`StateDirectoryMode=0750`** : durcissement OPTIONNEL documenté (drop-in `systemctl edit`),
+   non requis par I74 ; l'unit livrée garde `UMask=0077`.
+5. **Format `runner.env`** : une affectation par ligne, `KEY='value'` entre APOSTROPHES, aucun
+   commentaire de fin de ligne (seules des lignes `#` entières) — systemd (`EnvironmentFile=`)
+   garde le texte qui suit une apostrophe fermante alors que `sh` (`.`) le retire : un
+   `BUGHUNTER_KILL_FILE` lu différemment par le service et par l'opérateur = contournement du
+   kill-switch.
+6. **Aucun `.env` dans `WorkingDirectory`** (`/opt/bughunter`) : `config.load_dotenv` le
+   chargerait en plus de `runner.env` ; `/etc/bughunter/runner.env` est la seule source
+   d'environnement du service.
+7. **Docker** (option documentée) : Docker n'a pas de `RestartPreventExitStatus` ⇒ AUCUNE
+   politique de redémarrage (défaut `no` : jamais de boucle sur 2/14) ; fichier d'env SÉPARÉ
+   non quoté (`runner.docker.env` : Docker garde les apostrophes) et config dédiée
+   (`runner.docker.yaml`, chemins `/app/…`) ; jamais `--env-file` vers `runner.env`.
+8. **`--kill-whom=main`** (SIGUSR1 au seul processus principal) exige systemd ≥ 252 (Ubuntu
+   24.04 : 255) ; sur 22.04, l'option s'écrit `--kill-who=main`.
+Points 1–3 et 5–7 sont présents dans le runbook livré ; 4 et 8 restent à y ajouter (suivi
+§S4.15.D, documentation seule, sans changement de l'unit).
 
 #### S4.4.12 Injection pour tests hermétiques
 Horloge (`clock`), sommeil (`sleep`), lanceur (`Spawner` factice à codes de sortie scriptés et
@@ -6963,6 +7105,22 @@ I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour
   `os.system`, `os.exec*`, `os.spawn*`, `os.fork`, `os.posix_spawn*`, `pty` ailleurs) ;
   comportemental : `PopenSpawner.start` avec un argv autre que `flags_cartes + ["campaign",
   "resume", <cible>, "--unattended", …]` ⇒ `ValueError`, `popen` factice jamais appelé.
+  *(v1.20.5, dérive S4-3 acceptée, hyp. 175–176 — contrat tel que livré, `tests/test_runner_loop.py`)*
+  (c') réflexion ENTIÈREMENT interdite (remplace « à nom littéral » de (c)) : AUCUN appel
+  `getattr`/`setattr`/`hasattr`/`delattr` (zéro occurrence, nom littéral ou calculé), ni
+  `vars`/`globals`/`locals`/`__import__`/`eval`/`exec`/`compile`/`attrgetter`/`methodcaller`,
+  ni import de `importlib`/`inspect`/`operator`/`ctypes`/`pty`/`asyncio`/`multiprocessing`, ni
+  attribut `__dict__`/`__getattribute__` ; (d') `argv[0] == sys.executable` (hyp. 174) ; (e)
+  **ensemble EXACT des écrivains** de `runner/**` (toute fonction qui appelle une écriture de
+  système de fichiers) = `{events.EventLog._rotate, events.EventLog.append,
+  state.save_runner_state, state.RunnerLock.acquire, state.write_stop, state.consume_stop,
+  state.state_lock, supervisor._write_budget_halt}` (`state.state_lock` : `capstore.locked`
+  crée `state/.runner/state.lock`) ; aucun d'eux ne nomme `target_dir`/`scope_path`/
+  `CampaignStore`/`trajectories_path`/`raw_dir` ni une chaîne `*.jsonl`/`campaign.json`/
+  `scope.json` ; (f) aucune écriture cachée : aucun alias d'import (`as`) d'une aide d'écriture
+  (`atomic_write_text`, `append_jsonl`, `write_json`, `locked`) ou d'`open`, aucune méthode
+  d'écriture LIÉE à un nom sans être appelée sur place. Chaque règle a ses mutants plantés (garde
+  non vide). Limites connues : §S4.15.D.
 - **I69 Concurrence** : lanceur factice aux durées adverses ⇒ jamais plus de
   `max_concurrent_campaigns` enfants vivants, jamais deux pour une cible ; second runner ⇒ 13,
   rien écrit. *(v1.20.3)* Ordre de démarrage FIGÉ : config invalide ⇒ 2 SANS `state/.runner/`
@@ -7004,6 +7162,17 @@ I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour
   `TimeoutStopSec` > `stop_grace_s` de l'exemple, `Restart=on-failure`, `RestartSec=`,
   `RestartPreventExitStatus` ⊇ {2, 14}) ; aucune occurrence de `systemctl` exécutée par `src/` ou
   `tests/` (AST/grep).
+  *(v1.20.5, livré S4-4 `1160842`, `tests/test_systemd_unit.py`)* En plus : lecteur déterministe
+  de la syntaxe unit (sections, continuations, listes remises à zéro) ; durcissements booléens ;
+  `RestartPreventExitStatus` ∌ 1 ; `ExecStart` unique, sans préfixe spécial ni syntaxe shell,
+  `bughunter runner run --config <abs>.yaml` (ou `python -m bughunter …`) sous
+  `WorkingDirectory`, sans `--once` ; code, programme et `EnvironmentFile` hors de
+  `ReadWritePaths` ; aucun secret en ligne ; aucun script du dépôt (`Makefile`, `scripts/`,
+  `.githooks/`) ne nomme `systemctl`/`systemd-run`/l'unit ; le runbook mentionne les phrases
+  exigées et les chemins réels de l'unit ; README/SHAKEDOWN y renvoient ; chaque VERBE
+  `runner|campaign` documenté existe dans le parseur ; gabarit `runner.env` au format
+  `KEY='value'` ; blocs Docker sans `--restart` ni `--env-file` vers `runner.env`. Limites
+  (options documentées non vérifiées, concaténation `"system"+"ctl"`) : §S4.15.D.
 - **I75 Table des codes enfants** : test paramétré de `on_exit` sur chaque ligne de la table
   §S4.4.7 (dont les événements de reprise `rate_cap_resumed`/`window_resumed`). *(v1.20.3)*
   Lignes ajoutées au paramétrage : 14 (aucune erreur comptée), 17 (`next_eligible_ts == now`),
@@ -7088,7 +7257,11 @@ octet pour octet). Tout autre test existant rouge ⇒ reviewer AVANT modificatio
 | S4-1 | `feat(security): kill-switch and stop flag halt every outbound action` | `security/{halt,scope_guard,__init__}.py`, `tools/http.py`, `orchestrator/recon_pipeline.py`, `llm/halting.py`, `campaign/engine.py`, `config.py`, `cli.py` (`main` + `runner kill` / `runner unkill` ; v1.20.1 : `provider_factory` de `cmd_mcp_serve`, `_halts_of` qui rattache la source par défaut) ; aucun test existant modifié | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I64, I76) |
 | S4-2 | `feat(campaign): unattended resume with hourly cap, token budget and time windows` | `security/{halt,policy,scope,scope_guard}.py`, `config.py`, `llm/halting.py`, `runner/{__init__,config}.py`, `cli.py` (`--unattended`, `--runner-config`), `configs/runner.example.yaml` ; *(v1.20.2)* + `security/capstore.py` (NOUVEAU), `security/__init__.py`, `orchestrator/recon_pipeline.py`, `campaign/engine.py` (`next_pick_is_recon` seul), `cli.py` (remèdes 15/16/17/130, `last stop:` de `campaign status`) ; tests : nouveaux fichiers §S4.6 + `tests/_unattended_rig.py` + fonctions APPENDUES à `tests/test_s4_disk_footprint.py` | core-engineer, tooling-engineer, eval-engineer | reviewer (I65–I68 enfant, I76) |
 | S4-3 | `feat(runner): supervisor loop, async checkpoint queue, log notifier, event log` | `runner/{plan,supervisor,events,notify,state,views}.py`, `__main__.py`, `cli.py` (sous-commandes `runner` run / status / review / stop / release ; *(v1.20.2)* contrôle `HALT` du pré-vol non surveillé), *(v1.20.2)* `security/{halt,__init__}.py` (`HALT_FILENAME`, `budget_halt_path`, `budget_halt_engaged`) ; *(v1.20.3)* tests : nouveaux fichiers §S4.6, fonctions APPENDUES à `tests/test_s4_disk_footprint.py`, exception nominative §S4.7 (`test_runner_parser_has_only_kill_and_unkill` seule) ; *(v1.20.4)* + `runner/__init__.py` (docstring seule), `bughunter/__main__.py`, module d'aide NON collecté `tests/_runner_rig.py` ; `runner/config.py` (cible commençant par `-` refusée) | core-engineer, tooling-engineer, eval-engineer | reviewer (I66 (HALT), I68–I72, I75, I76) |
-| S4-4 | `docs(deploy): systemd unit and VPS runbook for the runner` | aucun (`packaging/systemd/*`, README, SHAKEDOWN) | tooling-engineer, eval-engineer | reviewer (I74) |
+| S4-4 | `docs(deploy): systemd unit and VPS runbook for the runner` — *(v1.20.5, dérive acceptée)* livré sous `build(systemd): hardened runner unit and VPS runbook (S4-4)` | aucun (`packaging/systemd/{bughunter-runner.service,README.md}`, `README.md`, `SHAKEDOWN.md`, test NOUVEAU `tests/test_systemd_unit.py`) | tooling-engineer, eval-engineer | reviewer (I74) |
+
+*(v1.20.5)* **Livré sur main dans l'ordre FIGÉ** : docs v1.20 `6a6ea12` → S4-0 `909baff` → docs
+v1.20.1 `05d273f` → S4-1 `1b5fd9d` → docs v1.20.2 `896dde9` → S4-2 `7698949` → docs v1.20.3–4
+`e6dbebb` → S4-3 `be7168a` → S4-4 `1160842`.
 
 **Ordre FIGÉ** : `docs` (PLAN v1.20 SEUL) → S4-0 → S4-1 → S4-2 → S4-3 → S4-4 ; chaque unité verte
 seule (`./scripts/check.sh`), revue seule, après le PASS reviewer de la précédente ; **commits
@@ -7376,3 +7549,80 @@ contrat v1.20–v1.20.3 reste inchangé hors des points marqués *(v1.20.4)*. PL
 suspensions et clés de déduplication) ; enfants laissés vivants sur sortie inattendue hors
 systemd ; ce que le kill-switch n'arrête pas (`bench`, `burp doctor`, tokenizer) ; SIGUSR1/
 SIGTERM hors fenêtre de gestionnaires d'un enfant le terminent.
+
+### S4.15 Amendement v1.20.5 — clôture de la première tranche : livraison, dérive S4-3/S4-4 acceptée, corrections S4-4, suivis (2026-12-01)
+Vérifié contre main `1160842`. PLAN seul, aucun code. Le contrat v1.20–v1.20.4 reste inchangé
+hors des points marqués *(v1.20.5)*.
+
+**A. Livraison (ordre FIGÉ §S4.8 respecté, commits directs sur `main`)**
+| Unité | Commit | Invariants revus |
+|---|---|---|
+| docs v1.20 | `6a6ea12` | — |
+| S4-0 | `909baff` | I73 (+ solde du suivi I58 §S1.15) |
+| docs v1.20.1 + S4-1 | `05d273f` + `1b5fd9d` | I59–I64, I76 |
+| docs v1.20.2 + S4-2 | `896dde9` + `7698949` | I65–I67, I68 (enfant), I76 |
+| docs v1.20.3–4 + S4-3 | `e6dbebb` + `be7168a` | I63, I64, I66 (`HALT`), I68–I73, I75, I76 |
+| S4-4 | `1160842` | I74 |
+Statuts : S4-0..S4-4 **LIVRÉS** ; S4-5 (webhook), S4-6 (journal par requête), S4-7 (durcissement
+de l'égression + e-mail), S4-8 (gating par item, optionnelle) **PROPOSÉS** (contrat à figer dans
+une version ultérieure, sur décision utilisateur) ; S3-2..S3-4 **EN PAUSE** (gel v1.17.1 en attente
+de `burp doctor --item-shape`).
+
+**B. Dérive S4-3/S4-4 acceptée comme contrat** (vérifiée dans le code et les docs)
+1. **`runner.json` + `memory_halt`** (§S4.4.7 *(v1.20.5)*, hyp. 173) : schéma STRICT à clés
+   exactes (`runner/state.py: parse_runner_state`) ; `memory_halt: bool` ; affiché par `runner
+   status` (clé JSON `memory_halt`, ligne « HALTED IN MEMORY »).
+2. **argv[0] épinglé** (§S4.4.7 *(v1.20.5)*, I68 (d'), hyp. 174) : `check_child_argv` —
+   11 éléments exacts, `argv[0] == sys.executable`.
+3. **Réflexion entièrement interdite** dans `runner/**` et `cli.cmd_runner_*`/`cli._runner_*`
+   (I68 (c'), hyp. 175) : zéro appel `getattr`/`setattr`/`hasattr`/`delattr` ; `inspect`,
+   `operator`, `ctypes`, `importlib`, `__dict__`, `__getattribute__` interdits.
+4. **Écrivains épinglés** (I68 (e)–(f), hyp. 176) : ensemble EXACT incluant `state.state_lock` ;
+   aucune écriture via alias d'import ou méthode liée.
+5. **Événement d'isolation** (§S4.4.7 *(v1.20.5)*, hyp. 177) : `target_suspended` `warn`,
+   `detail` « <campaign|window> unreadable this tick (not suspended; <Type>) », une fois par
+   épisode, aucune suspension persistée.
+6. **S4-4 tel que livré** (§S4.4.11 *(v1.20.5)*, I74 *(v1.20.5)*, §S4.8) : unit identique au
+   bloc §S4.4.11 (ExecStart compris) + commentaires d'en-tête ; runbook
+   `packaging/systemd/README.md` ; `README.md` (« Continuous run (VPS) ») et `SHAKEDOWN.md` y
+   renvoient ; test `tests/test_systemd_unit.py` ; commit `build(systemd): …` au lieu de
+   `docs(deploy): …`.
+
+**C. Corrections S4-4 issues de la revue** (contrat du runbook, §S4.4.11 *(v1.20.5)* points 1–8,
+hyp. 178–182) : installation `UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev [--extra hf]
+--python /usr/bin/python3` ; `systemctl kill -s SIGKILL` redémarré ⇒ kill-switch d'abord (le
+redémarrage sort en 14) ; 13 redémarré, hors `RestartPreventExitStatus` par choix ;
+`StateDirectoryMode=0750` optionnel ; `runner.env` en `KEY='value'` un par ligne sans
+commentaire de fin ; aucun `.env` dans `WorkingDirectory` ; Docker sans politique de redémarrage,
+fichier d'env séparé non quoté et config dédiée ; `--kill-whom` ≥ systemd 252 (`--kill-who` sur
+22.04).
+
+**D. Suivis S4 OUVERTS (non bloquants ; à solder dans l'unité indiquée ou par une nouvelle
+version du PLAN)**
+1. **Outils Go de recon sous l'unit** — `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` exclut
+   `AF_NETLINK` ; l'effet sur les binaires Go (résolution/énumération d'interfaces) n'est PAS
+   vérifié. Le shakedown (annexe SHAKEDOWN, runbook) doit lancer UNE recon réelle sous l'unit
+   (cible autorisée) et consigner le résultat ; si un outil échoue, ajouter `AF_NETLINK` par
+   drop-in documenté (décision à prendre avec S4-7).
+2. **Limites de la garde AST I68** — elle ne résiste pas à une obfuscation DÉLIBÉRÉE (elle vise
+   les régressions accidentelles, la revue reste la défense) ; elle ne suit pas les aides
+   appelées HORS de `runner/**` (p. ex. constructeurs `CampaignStore(...)`/`Memory(...)` qui ne
+   font que créer des dossiers — `read_view` n'ouvre le store qu'après `S_ISREG`, I73).
+3. **Écrivain épinglé appelé avec un chemin dérivé d'une cible** — les écrivains de
+   `runner/state.py`/`events.py` prennent une racine d'état ; appelés par erreur avec
+   `state/<t>` ils créeraient un fichier `.runner/*` parasite sous `state/<t>/` (noms fixes :
+   jamais de réécriture d'un fichier de campagne). Suivi : test de câblage (seul `state_root`
+   passé) ou assertion de racine.
+4. **Portée de I74** — vérifie les VERBES `runner|campaign` documentés, pas leurs OPTIONS
+   (`--kill-whom`, `--only`, `--extend N`…) ; la détection « aucun `systemctl` exécuté » ne voit
+   pas une chaîne construite par concaténation (`"system" + "ctl"`). Suivi : valider les options
+   documentées contre le parseur ; évaluer statiquement les concaténations de constantes.
+5. **Runbook** — ajouter `StateDirectoryMode=0750` (optionnel) et la note `--kill-whom` (systemd
+   ≥ 252) / `--kill-who` (22.04) (§S4.4.11 *(v1.20.5)* points 4 et 8) ; documentation seule.
+6. **Dossier parasite** — `/home/bughunter/scratchpad/` (non suivi, hors dépôt) a été laissé par
+   un passage de relecteur : ni contrat ni livrable ; à supprimer par l'utilisateur (ne jamais
+   le commiter).
+
+**Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
+étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
+ou reprise de S3 à la réception de la sortie `--item-shape`.
