@@ -1,6 +1,19 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.20.2 — amendement S4-2 (2026-12-01)** : décisions coordinateur et dérive S4-2
+> **Statut : v1.20.4 — revue S4-3 (2026-12-01)** : décisions coordinateur (garde AST I68
+> étendue, argv d'enfant filtré, `budget_ok = admit(1)`, `HALT` inécrivable ⇒ arrêt en mémoire,
+> isolation par cible, sorties propres, cible `-…` refusée, `S_ISREG`), dérive S4-3 acceptée et
+> exigences runbook S4-4 (§S4.14, hyp. 162–172). S4-3 en correction après revue sur main `7698949`.
+>
+> **Historique — v1.20.3 : amendement avant S4-3 (2026-12-01)** : S4-0 `909baff`, S4-1 `1b5fd9d`,
+> S4-2 `7698949` commités ; décisions coordinateur qui comblent les lacunes relevées avant S4-3
+> (§S4.13, hyp. 151–161) : une exception nominative (parser `runner`), chemins kill du runner via
+> `default_halts` (règles AST inchangées), kill de cible sans arrêt du runner, 130 provoqué
+> attendu, 17 ⇒ porte `in_window`, verrou `state.lock` partagé avec `runner release`, `STOP`
+> consommé, démarrage 2 → 13 → 14, `NOTIFY_MAX_RETRIES = 3`, `PopenSpawner` sans vrai processus.
+> S4-3 débloqué.
+>
+> **Historique — v1.20.2 : amendement S4-2 (2026-12-01)** : décisions coordinateur et dérive S4-2
 > acceptée (S4-0 `909baff` et S4-1 `1b5fd9d` commités ; S4-2 implémenté dans l'arbre de travail
 > sur main `1b5fd9d`, en correction après revue). Usage serveur compté seulement s'il est complet
 > et plausible, sinon réserve pire-cas ; pré-vol qui regarde la prochaine sélection (recon ⇒
@@ -61,6 +74,44 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.20.4 (2026-12-01, revue S4-3 — décisions coordinateur, dérive acceptée, exigences S4-4)**
+  — PLAN seul ; aucun code. Vérifié contre l'arbre de travail S4-3 (base main `7698949`). (A)
+  **Décisions** (§S4.14.A, hyp. 162–169) : garde AST I68 étendue à `runner/**` et aux fonctions
+  `cli.cmd_runner_*`/`_runner_*` (littéraux interdits, aucune introspection dynamique, seule
+  création de processus = `PopenSpawner.start`) ; `PopenSpawner.start` refuse tout argv autre que
+  `campaign resume <t> --unattended` ; `budget_ok = meter.admit(1)` ; `HALT` inécrivable ⇒ arrêt
+  en mémoire notifié une fois ; isolation par cible des exceptions `read_view`/fenêtre ;
+  `RunnerLock` `OSError` ⇒ 1 propre ; SIGTERM best-effort aux enfants sur exception inattendue ;
+  cible commençant par `-` refusée ; `views._store` en `S_ISREG`/`lstat`. (B) **Dérive acceptée**
+  (§S4.14.B, hyp. 170–172) : suspension directe `usage` par `plan_tick`, `--once` = un tick puis
+  récolte, SIGUSR1 runner = drain, clés `nh:<t>:<fp>` sans `cap:`, `Snapshot.kill` toujours
+  `None` depuis le superviseur, kill prioritaire sur `STOP` (qui reste), pending une fois par
+  empreinte, `checkpoint_decided` au relancement après 10, `detail` de `runner_stopped`,
+  `notify_failed` jamais notifié, 13 sans événement, échec de lancement = 1, `campaign_done`
+  `{"confirmed": n}`, `runner.json` chargé sous `state.lock` au démarrage, docstring
+  `runner/__init__`, nouveaux publics (API `runner/*`, `cli._runner_deps`/`_runner_now`,
+  `bughunter/__main__.py`), `child_env` = environnement complet. (C) **Runbook S4-4**
+  (§S4.4.11, §S4.14.C). §S4.4.7, §S4.4.9, §S4.4.11, I68, I73, §S4.8 amendés ; nouveau §S4.14.
+- **v1.20.3 (2026-12-01, amendement avant S4-3 — décisions coordinateur)** — PLAN seul ; aucun
+  code. Base main `7698949` (S4-0..S4-2 commités). Lacunes relevées par l'ingénieur S4-3,
+  tranchées (§S4.13, hyp. 151–161) : (1) **exception nominative** §S4.7 :
+  `test_runner_parser_has_only_kill_and_unkill` attend `{kill, unkill, run, status, review, stop,
+  release}`, refus de `submit` conservé, rien d'autre ne change ; (2) le runner lit ses chemins
+  kill par `config.default_halts(t).kill.paths` (globaux `[:-1]`, cible `[-1]`) et ses chemins
+  `.runner/` par des fonctions pures : règles AST S4-1 inchangées (remplace la phrase §S4.11.B) ;
+  (3) `Snapshot.target_kill` (champ final) + `TargetState.kill_noted` : kill de cible ⇒ cible non
+  éligible, `kill_engaged` une fois, runner VIVANT ; exit 14 du runner sous kill GLOBAL seulement ;
+  (4) `on_exit(…, signalled=False)` : 130 provoqué par le superviseur = attendu ; (5) code 17 ⇒
+  `next_eligible_ts = now`, porte `in_window` calculée sur un `ScopeGuard` en mémoire, `scope.json`
+  illisible ⇒ vrai ⇒ enfant 2 ⇒ `usage` ; (6) nouveau verrou `state/.runner/state.lock` (runner.json
+  rechargé + événements appendus sous lui ; `runner release` le prend ; nouvel événement
+  `target_released` ; `runner/events.py` seul écrivain) ; (7) `STOP` consommé puis exit 0 ; (8)
+  démarrage config (2) → `runner.lock` (13) → kill (14) ; (9) `NOTIFY_MAX_RETRIES = 3` constante ;
+  (10) `PopenSpawner` testé avec un `popen` factice seulement ; (11) interprétations (déduplication
+  dans le superviseur, ordre `HALT` → événement → notification, `read_view` sans `mkdir`,
+  `status`/`review` sans création, `stale` > 3 × `poll_interval_s`, pré-vol `HALT` après kill).
+  §1 (arborescence), §S4.4.2, §S4.4.6, §S4.4.7, §S4.4.8, §S4.4.10, §S4.4.12, I63, I64, I69–I73,
+  I75, §S4.6, §S4.7, §S4.8, §S4.11.B, §S4.12.C amendés ; nouveau §S4.13. En-tête aligné.
 - **v1.20.2 (2026-12-01, amendement S4-2 — décisions coordinateur, dérive acceptée, exigences
   S4-3/S4-4)** — PLAN seul ; aucun code. Vérifié contre l'arbre de travail S4-2 (base main
   `1b5fd9d` : `security/{halt,capstore,scope,scope_guard,policy,__init__}.py`, `llm/halting.py`,
@@ -800,6 +851,7 @@ bughunter-cli/
                               # (S4, FIGÉ v1.20 (2026-12-01)) + KILL (posé/levé par un humain seulement) ; AUCUN autre nouveau fichier
   state/.runner/              # (S4, FIGÉ v1.20, gitignoré ; créé SEULEMENT par `runner …` et `campaign resume --unattended`) runner.lock, runner.json, events.jsonl[.N], KILL, STOP, HALT,
                               #   meter.json/.lock, reqcap/<t>.json/.lock — jamais créé par les commandes attended
+                              #   (v1.20.3) + state.lock (verrou voisin : runner.json + events.jsonl, runner ET `runner release`)
   configs/runner.example.yaml # (S4, FIGÉ v1.20 (2026-12-01)) exemple de config runner (aucun secret possible)
   packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01)) bughunter-runner.service + README (jamais installé par les tests)
   tests/                      # pytest (unit + golden-file parsers)
@@ -1878,6 +1930,84 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      gestionnaires qu'aux étapes 4–6 (§S4.4.6) et les restaure en sortie ; avant/après, l'action
      par défaut tue le processus : sûr (E1, réconciliation §S1.9), classé « signal » (erreur) par
      `on_exit`, documenté (runbook S4-4) plutôt que masqué.
+
+**Hypothèses S4 — v1.20.3 (2026-12-01, décisions coordinateur avant l'implémentation S4-3, §S4.13)**
+151. **Une seule exception nominative S4-3** *(décision coordinateur)* — le test S4-1 qui épingle
+     les sous-commandes `runner` ne pouvait pas survivre à l'ajout voulu de run/status/review/
+     stop/release ; on élargit l'ensemble attendu, on garde le refus de `submit` (aucun verbe
+     d'envoi) et on ne touche à rien d'autre (les règles AST de I63 restent la preuve).
+152. **Kill de cible = arrêt de la cible, pas du runner** *(décision coordinateur)* — un humain
+     qui arrête une cible ne doit pas couper les autres ; seul le flag global arrête le runner
+     (exit 14 + `RestartPreventExitStatus`). `kill_noted` dans `TargetState` (persisté) garde
+     `plan_tick` pur tout en n'émettant `kill_engaged` qu'une fois par engagement ; aucun signal à
+     l'enfant vivant (il s'arrête seul au prochain acte sortant).
+153. **Chemins kill du runner via `default_halts`** *(décision coordinateur)* — même source que
+     les enfants (`$BUGHUNTER_KILL_FILE` compris) sans élargir la liste des appelants de
+     `global_kill_paths` ; chemins `.runner/` par fonctions pures ⇒ les deux règles AST S4-1
+     restent la garantie « levée humaine seulement ».
+154. **130 attendu seulement si le superviseur l'a provoqué** *(décision coordinateur)* — un
+     drain `max_child_runtime_s` n'est pas une panne (sinon suspension « errors » après
+     5 drains) ; un 130 non provoqué reste une erreur. Seul 130 est concerné (`-SIGTERM`/
+     `-SIGUSR1` restent la ligne « signal », hyp. 150).
+155. **`STOP` consommé après l'arrêt des enfants** *(décision coordinateur ; ordre = choix
+     architecte)* — le supprimer en dernier fait qu'un runner tué pendant l'arrêt gracieux
+     s'arrête de nouveau au redémarrage systemd (échec sûr) ; un échec d'`unlink` est journalisé,
+     exit 0 quand même. Un `STOP` posé sans runner vivant arrête (et est consommé par) le
+     prochain démarrage, au premier tick.
+156. **Pas de calcul d'ouverture de fenêtre** *(décision coordinateur)* — `next_eligible_ts = now`
+     et la porte `in_window` (garde jetable en mémoire, même code que le pré-vol enfant) évitent
+     une seconde implémentation des fenêtres ; `scope.json` illisible ⇒ « dans la fenêtre » pour
+     que l'enfant échoue en 2 et que l'humain soit notifié (jamais une attente silencieuse
+     infinie).
+157. **`state.lock` voisin** *(décision coordinateur)* — `runner release` doit agir pendant que
+     le runner tourne (il tient `runner.lock`) ; le rechargement de `runner.json` à chaque tick
+     sous le même verrou empêche le runner d'écraser une levée humaine ; un seul module écrit le
+     journal. `release --target` remet aussi `consecutive_errors` à 0 (choix architecte : sinon
+     une cible levée de `errors` serait re-suspendue à la première erreur suivante).
+158. **Ordre de démarrage config → verrou → kill** *(décision coordinateur)* — une config invalide
+     ne crée rien (pas même `state/.runner/`) ; un second runner ne journalise rien ; le kill est
+     journalisé par le seul détenteur du verrou.
+159. **`NOTIFY_MAX_RETRIES = 3` en constante** *(décision coordinateur)* — aucun réglage utile en
+     tranche 1 (log seul) ; une clé `notify.max_retries` reste inconnue ⇒ 2.
+160. **`PopenSpawner` sans vrai processus** *(décision coordinateur)* — `popen` injecté : la suite
+     reste hermétique et rapide ; le lancement réel est couvert par le shakedown S4-4.
+161. **Interprétations S4-3 confirmées** *(décision coordinateur)* — déduplication des
+     notifications dans le superviseur (fonctions pures sans mémoire de livraison) ; 16 : `HALT`
+     → événement → notification (§S4.4.1 règle 5) ; `read_view` sans `mkdir` (I73) ;
+     `status`/`review` ne créent rien ; `stale` à `3 × poll_interval_s` (tolère un tick lent) ;
+     pré-vol `HALT` juste après le kill.
+
+**Hypothèses S4 — v1.20.4 (2026-12-01, revue S4-3 : décisions coordinateur + dérive acceptée, §S4.14)**
+162. **Garde « jamais d'auto-approbation » fermée aux contournements dynamiques** *(décision
+     coordinateur)* — un nom interdit passé en chaîne (`getattr(store, "decide")`, `vars()`,
+     `eval`, argv `approve`) échapperait à la garde par noms ; on interdit les littéraux et
+     l'introspection dans `runner/**` et les fonctions `runner` de `cli`.
+163. **Argv d'enfant filtré à la source** *(décision coordinateur)* — même si un bug construisait
+     un autre argv, le seul point de création de processus ne lance que `campaign resume
+     <cible> --unattended`.
+164. **`admit(1)` plutôt qu'`admit(0)`** *(décision coordinateur)* — `admit(0)` reste vrai à
+     budget de tokens EXACTEMENT épuisé ; `admit(1)` exige au moins un token (et un appel)
+     disponible, sans prétendre à la réserve pire-cas (contrôlée par l'enfant).
+165. **`HALT` inécrivable ⇒ arrêt en mémoire** *(décision coordinateur)* — échec fermé : le
+     runner ne relance rien tant qu'il vit ; l'enfant reste protégé par son propre pré-vol meter.
+166. **Une cible cassée n'arrête pas les autres** *(décision coordinateur)* — `read_view`/fenêtre
+     d'une cible qui lève ⇒ cible non éligible ; le runner reste vivant.
+167. **Erreurs du runner propres** *(décision coordinateur)* — verrou impossible (`OSError`) ⇒ 1
+     avec message ; exception inattendue ⇒ SIGTERM best-effort aux enfants avant 1 (hors
+     systemd, aucun orphelin volontaire).
+168. **Cible `-…` refusée** *(décision coordinateur)* — passée en argv à `campaign resume`, elle
+     serait lue comme une option.
+169. **`S_ISREG` sur `lstat`** *(décision coordinateur)* — un lien ou un dossier nommé
+     `campaign.json` n'ouvre jamais le store (aucun `mkdir`, aucune lecture hors cible).
+170. **Clés de déduplication par cible** *(dérive acceptée)* — `nh:<t>:<fp>` évite qu'une même
+     empreinte sur deux cibles masque une notification ; sans clé `cap:`, une pause 15 est
+     notifiée une fois par sortie d'enfant (événement unique par sortie).
+171. **Environnement complet pour l'enfant** *(dérive acceptée)* — l'enfant a besoin de
+     `$BUGHUNTER_KILL_FILE` (même kill que le runner) et des variables `*_env` des cartes ; filtrer
+     l'environnement casserait l'un ou l'autre ; le runner n'ajoute aucune variable.
+172. **Kill prioritaire sur `STOP`** *(dérive acceptée)* — 14 empêche le redémarrage systemd ;
+     `STOP` laissé en place garantit qu'après `unkill` le prochain démarrage s'arrête encore
+     (l'intention d'arrêt n'est jamais perdue).
 
 ---
 
@@ -6079,8 +6209,9 @@ def env_kill_path() -> Path | None: ...  # (v1.20.1) $BUGHUNTER_KILL_FILE s'il e
 def target_kill_path(target_dir: Path) -> Path: ...    # <state_root>/<t>/KILL
 def global_kill_paths(state_root: Path) -> tuple[Path, ...]: ...
     # (v1.20.1) SOURCE UNIQUE des flags globaux : (global_kill_path(state_root),) + (env_kill_path(),)
-    # si posée et différente du défaut ; utilisée par config.default_halts, `runner kill|unkill`
-    # (S4-1) et le runner (S4-3) ; ne touche pas le disque
+    # si posée et différente du défaut ; utilisée par config.default_halts et `runner kill|unkill`
+    # (S4-1) SEULEMENT ; (v1.20.3) le runner (S4-3) passe par config.default_halts(t).kill.paths
+    # (globaux = paths[:-1], cible = paths[-1]) — règle AST des appelants inchangée ; ne touche pas le disque
 
 @dataclass(frozen=True)
 class KillSwitch:
@@ -6327,7 +6458,7 @@ runner ; utilisable à la main pour test). Ordre FIGÉ :
    Marge insuffisante ⇒ 15, RIEN écrit (aucune `CardUse`, aucun fichier reqcap/meter créé).
    La fenêtre est testée par un `ScopeGuard` jetable EN MÉMOIRE (`ScopeGuard(scope.assets,
    build_policy(scope)).within_window()`, aucun fichier). Cap/meter illisibles ⇒ 15/16 (échec
-   fermé). Ordre FIGÉ du pré-vol : kill (14) → *(S4-3)* `HALT` (`budget_halt_engaged`, 16) →
+   fermé). Ordre FIGÉ du pré-vol : kill (14) → *(S4-3 ; v1.20.3 confirmé : JUSTE après le kill)* `HALT` (`budget_halt_engaged`, 16) →
    fenêtre (17) → `meter.admit(réserve)` (16) → marge horaire (15) ; `réserve` = max de
    `reserve_tokens(card)` sur les cartes distinctes du routage.
 3. Sous verrou, AVANT l'append `CardUse` (A5) : meta illisible/absent/abandonné ⇒ 2 ; gates gelés
@@ -6360,23 +6491,33 @@ class CampaignView:                    # instantané LECTURE SEULE d'une cible (
 class TargetState:                     # côté runner (runner.json)
     last_exit: int | None = None; consecutive_errors: int = 0; next_eligible_ts: float = 0.0
     suspended: str | None = None; wait_fingerprint: str | None = None; last_run_ts: float = 0.0
+    kill_noted: bool = False             # (v1.20.3, hyp. 152) kill_engaged déjà émis pour le flag
+                                         # de cible en cours ; remis à False quand t ∉ target_kill
 @dataclass(frozen=True)
 class Snapshot:
     now: float; views: Mapping[str, CampaignView]; targets: Mapping[str, TargetState]
     running: frozenset[str]; kill: str | None; halted: str | None; stop: bool
+    # kill : (v1.20.3) flag GLOBAL seulement (KillSwitch(default_halts(t).kill.paths[:-1]).engaged())
+    #        (v1.20.4, dérive acceptée) TOUJOURS None depuis le superviseur : le kill global est
+    #        traité AVANT la planification (étape 4) ; le champ reste pour les tests purs
     headroom: Mapping[str, int | None]   # (v1.20.2) None ⇒ reqcap illisible (ValueError/OSError)
-    in_window: Mapping[str, bool]
+    in_window: Mapping[str, bool]        # (v1.20.3) ScopeGuard EN MÉMOIRE, cf. « Éligibilité »
     budget_ok: bool                      # (v1.20.2) meter.admit(0) ; meter illisible ⇒ False
+                                         # (v1.20.4, hyp. 164) meter.admit(1) — remplace admit(0)
+    target_kill: frozenset[str] = frozenset()   # (v1.20.3) cibles dont default_halts(t).kill.paths[-1]
+                                                # est engagé (lstat, échec fermé) ; champ FINAL
 @dataclass(frozen=True)
 class TickPlan:
     spawn: tuple[str, ...]; events: tuple[Event, ...]; targets: Mapping[str, TargetState]
     write_halt: bool = False             # (v1.20.2) poser HALT (budget_ok faux et halted None)
 def plan_tick(cfg: RunnerConfig, snap: Snapshot) -> TickPlan: ...
 def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: TargetState,
-            now: float, *, free_ts: float | None = None
+            now: float, *, free_ts: float | None = None, signalled: bool = False
             ) -> tuple[TargetState, tuple[Event, ...]]: ...   # PUR
     # (v1.20.2) free_ts = HourlyCap.next_free_ts(need(view)) calculé par le SUPERVISEUR avant
     # l'appel (ValueError/OSError ⇒ None) ; lu seulement pour le code 15
+    # (v1.20.3) signalled = le SUPERVISEUR a lui-même envoyé stop/drain (SIGTERM/SIGUSR1) à CET
+    # enfant (max_child_runtime_s, arrêt du runner, STOP) ; lu seulement pour le code 130
 def reserve_need(cfg: RunnerConfig, view: CampaignView) -> int: ...   # (v1.20.2) PUR
     # max(dispatch_reserve, recon_reserve) si view.recon_next, sinon dispatch_reserve (hyp. 148)
 
@@ -6394,17 +6535,53 @@ class RunnerDeps:                      # tout est injecté (tests hermétiques)
     read_view: Callable[[str], CampaignView]
 def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> int: ...
 ```
-- **Démarrage** : verrou runner (sinon 13, rien écrit) ; config stricte (sinon 2) ; kill engagé
-  ⇒ événement `kill_engaged` + notification + exit 14, ZÉRO lancement ; gestionnaires SIGTERM/
-  SIGINT ⇒ stop, SIGHUP ignoré ; événement `runner_started`.
+- **Démarrage** : *(v1.20.3, ordre FIGÉ)* config stricte (sinon 2, RIEN écrit : aucun
+  `state/.runner/` créé) → verrou runner `runner.lock` (sinon 13, rien écrit hors le fichier de
+  verrou) → kill GLOBAL engagé ⇒ événement `kill_engaged` (sous `state.lock`) + notification +
+  exit 14, ZÉRO lancement ; gestionnaires SIGTERM/SIGINT ⇒ stop, *(v1.20.4)* SIGUSR1 ⇒ drain
+  (aucun nouveau lancement, enfants vivants drainés, puis arrêt 0), SIGHUP ignoré ; événement
+  `runner_started`.
+- *(v1.20.3)* **Chemins** : kill = `config.default_halts(t).kill.paths` pour chaque cible
+  configurée (globaux = `paths[:-1]`, identiques pour toutes ; cible = `paths[-1]`) — MÊME source
+  que les enfants ; le runner n'appelle jamais `global_kill_paths`/`target_kill_path` (règle AST
+  S4-1 des appelants INCHANGÉE). Chemins de `state/.runner/` (`runner.lock`, `state.lock`,
+  `runner.json`, `events.jsonl`, `STOP`, `HALT` via `budget_halt_path`) : rendus par des
+  fonctions de construction de chemin PURES (aucune E/S ; noms libres, `runner/state.py` ou
+  `security/halt.py`) ; aucune fonction qui crée/supprime n'y mentionne `".runner"`/
+  `RUNNER_DIRNAME`/`"KILL"` (règle AST S4-1 des écrivains de `.runner/KILL` INCHANGÉE).
+- *(v1.20.3)* **`state.lock`** (`state/.runner/state.lock`, voisin, `capstore.locked`) : à CHAQUE
+  tick (et au démarrage/à l'arrêt), le runner prend `state.lock`, RECHARGE `runner.json` (l'état
+  des cibles peut avoir été modifié par `runner release`), applique `on_exit`/`plan_tick`, écrit
+  `runner.json` (atomique) et appende les événements, puis relâche ; jamais de `runner.json` ni
+  d'append `events.jsonl` hors de ce verrou. `runner release --target T|--budget` prend le MÊME
+  verrou (jamais `runner.lock`, tenu par le runner vivant) : `--target` efface `suspended` (et
+  remet `consecutive_errors` à 0) de T dans `runner.json` + événement `target_released` ;
+  `--budget` supprime `HALT` + événement `budget_released`. `runner/events.py` est le SEUL
+  écrivain de `events.jsonl` (appelé par le superviseur et par `cli.cmd_runner_release`).
 - **Tick** (toutes les `poll_interval_s`, sommeil découpé en tranches ≤ 1 s qui testent le stop) :
   (1) heartbeat `runner.json` (atomique) ; (2) récolte des enfants terminés ⇒ `on_exit` ; (3) stop
-  (signal ou fichier `state/.runner/STOP`) ⇒ arrêt gracieux ; (4) kill ⇒ SIGTERM aux enfants,
-  attente ≤ `stop_grace_s`, SIGKILL des restants, `kill_engaged`, exit 14 ; (5) instantané
+  (signal ou fichier `state/.runner/STOP`) ⇒ arrêt gracieux ; *(v1.20.3)* le fichier `STOP` est
+  CONSOMMÉ : après l'arrêt gracieux des enfants, le runner le supprime (`unlink`, absent toléré)
+  puis `runner_stopped` et exit 0 ; un échec de suppression est journalisé et l'exit reste 0
+  (le prochain démarrage s'arrêtera de nouveau : échec sûr, hyp. 155) ; (4) kill GLOBAL ⇒ SIGTERM aux enfants,
+  attente ≤ `stop_grace_s`, SIGKILL des restants, `kill_engaged`, exit 14 ; *(v1.20.3)* un kill
+  de CIBLE n'arrête jamais le runner (cf. éligibilité et code 14) ; (5) instantané
   (lectures seules) ⇒ `plan_tick` ⇒ persistance de l'état PUIS journal PUIS notifications PUIS
   lancements ; (6) enfant au-delà de `max_child_runtime_s` ⇒ SIGUSR1 (drain), puis SIGTERM après
   `drain_grace_s` ; (7) `--once` : sort en 0 quand plus aucun enfant ne vit après un tick.
-- **Éligibilité** d'une cible (TOUTES) : pas de kill (global/cible), pas de `HALT`, pas de stop ;
+  *(v1.20.4, dérive acceptée)* `--once` = UN tick de planification (lancements compris), puis
+  récolte des enfants jusqu'à leur fin, puis exit 0 (aucun second tick de planification).
+  *(v1.20.4)* kill global ET `STOP` posés ensemble ⇒ le kill l'emporte (exit 14) et `STOP` reste
+  en place pour le prochain démarrage. Démarrage : `runner.json` chargé sous `state.lock`.
+  **Robustesse (v1.20.4)** : toute `Exception` de `read_view` ou du calcul `in_window` d'UNE cible
+  n'affecte que cette cible (vue illisible / non éligible), jamais le runner ; `OSError` à la
+  prise de `runner.lock` (`RunnerLock`) ⇒ sortie propre 1 (message, aucune trace) ; écriture de
+  `HALT` en échec ⇒ drapeau `halted` EN MÉMOIRE (plus aucun lancement, `budget_halted` notifié
+  une fois, échec journalisé) ; exception inattendue du runner ⇒ SIGTERM best-effort à chaque
+  enfant vivant (échecs supprimés) puis exit 1 ; échec de lancement (`Spawner.start` qui lève)
+  = sortie 1 de l'enfant (ligne « erreur »).
+- **Éligibilité** d'une cible (TOUTES) : pas de kill (global/cible — *(v1.20.3)* `t ∉
+  snap.target_kill`), pas de `HALT`, pas de stop ;
   non lancée et `len(running) < max_concurrent_campaigns` ; meta lisible, `state ∉ {done,
   abandoned}` ; gates ⊇ `UNATTENDED_REQUIRED_GATES` ; **aucun checkpoint pending** ; non suspendue ; `now >=
   next_eligible_ts` ; dans la fenêtre ; `headroom >= dispatch_reserve` ; `budget_ok` ; si
@@ -6421,25 +6598,40 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
   (`hourly_cap_path(state_root, safe_target_name(t))`, `limit=requests_per_hour`) et un
   `TokenMeter` (`token_meter_path`) : `headroom`/`next_free_ts`/`usage`/`admit` ne créent aucun
   fichier ; il n'appelle JAMAIS `try_consume`/`charge`/`record`.
+  *(v1.20.3)* **Kill de cible** : `t ∈ snap.target_kill` ⇒ non éligible ; `plan_tick` émet
+  `kill_engaged` (critical, `target`) UNE fois par engagement (`TargetState.kill_noted` passe à
+  `True` ; remis à `False` quand le flag disparaît) ; le runner n'envoie aucun signal à un enfant
+  vivant de cette cible (l'enfant s'arrête seul au prochain acte sortant, §S4.4.3) et continue
+  avec les autres cibles.
+  *(v1.20.3)* **Fenêtre** : `snap.in_window[t]` = `ScopeGuard(scope.assets, build_policy(scope),
+  clock=deps.clock).within_window()` sur un garde EN MÉMOIRE (aucun fichier, aucun limiteur
+  persisté ; `scope = load_scope(config.scope_path(t))`) ; `scope.json` absent/illisible/invalide
+  (`ScopeError`/`OSError`/`ValueError`) ⇒ `in_window[t] = True` (l'enfant sort alors en 2 ⇒
+  `suspended="usage"`, notifié : jamais d'attente silencieuse).
 - **Argv de l'enfant** : `[sys.executable, "-m", "bughunter", *flags_cartes, "campaign",
   "resume", <t>, "--unattended", "--runner-config", <chemin absolu>]` (`__main__.py` ajouté,
   hyp. 131) ; `stdin=DEVNULL`, stdout/stderr hérités (journald sous systemd) ;
-  `BUGHUNTER_STATE_DIR` absolu.
+  `BUGHUNTER_STATE_DIR` absolu. *(v1.20.4)* `PopenSpawner.start` REFUSE (`ValueError`, aucun
+  processus) tout argv qui n'est pas `[sys.executable, "-m", "bughunter", *flags_cartes,
+  "campaign", "resume", <cible configurée>, "--unattended", …]` ; c'est la SEULE création de
+  processus de `runner/**` (`self._popen`). `child_env` = environnement COMPLET du runner (requis
+  pour `$BUGHUNTER_KILL_FILE` et les secrets `*_env` des cartes), le runner n'y ajoute rien
+  (dérive acceptée, hyp. 171).
 
 | Code enfant | Action runner (`on_exit`) | Événement / notification |
 |---|---|---|
-| 0 | cible terminée (`done` jamais relancée) | `campaign_done` (info) |
+| 0 | cible terminée (`done` jamais relancée) | `campaign_done` (info ; *(v1.20.4)* `counts = {"confirmed": n}`) |
 | 1, autre code, signal | `consecutive_errors += 1`, `next_eligible = now + error_backoff_s[min(k, len-1)]` ; `>= max_consecutive_errors` ⇒ `suspended="errors"` ; *(v1.20.2, hyp. 150)* `-SIGUSR1`/`-SIGTERM` (signal reçu hors fenêtre de gestionnaires) = cette ligne, aucun cas spécial | `child_error` (warn) ; `target_suspended` (critical) |
 | 2 | `suspended="usage"` (humain : config/gates/cartes) | `target_suspended` (critical) |
-| 10 | `wait_fingerprint := view.fingerprint` | `checkpoint_pending` (une fois par `ck_…`) |
+| 10 | `wait_fingerprint := view.fingerprint` | `checkpoint_pending` (une fois par `ck_…` ; *(v1.20.4)* signalé une fois par empreinte) ; *(v1.20.4)* `checkpoint_decided` émis SEULEMENT au relancement qui suit une sortie 10 |
 | 11 | idem | `needs_human` (une fois par empreinte) |
 | 12 | idem (remède humain `campaign resume --extend N`) | `campaign_capped` |
-| 13 | `next_eligible = now + locked_backoff_s` | — (journal seulement) |
-| 14 | kill observé ⇒ arrêt du runner (exit 14) | `kill_engaged` (critical) |
+| 13 | `next_eligible = now + locked_backoff_s` | — (journal seulement ; *(v1.20.4)* aucun événement émis) |
+| 14 | *(v1.20.3)* `on_exit` : `last_exit = 14`, aucun compteur d'erreur, aucun événement ; le SUPERVISEUR relit le kill après la récolte : flag GLOBAL engagé ⇒ arrêt du runner (SIGTERM/SIGKILL des autres enfants, exit 14) ; flag de CIBLE seul ⇒ cible non relancée tant que `t ∈ target_kill`, le runner CONTINUE ; aucun flag (levé entre-temps) ⇒ cible éligible de nouveau | `kill_engaged` (critical) : global au moment de l'arrêt ; cible via `plan_tick` (une fois par engagement) |
 | 15 | `next_eligible = free_ts` (= `hourly.next_free_ts(reserve_need(cfg, view))`, v1.20.2) ; *(v1.20.2)* `free_ts is None` (reqcap illisible) ⇒ `suspended="cap_state"`, jamais de boucle ni de crash | `rate_cap_paused` (une fois par pause) ; `rate_cap_resumed` au relancement ; `target_suspended` (critical) si `cap_state` |
-| 16 | pose `HALT` ; aucun lancement jusqu'à `runner release --budget` (l'enfant refuse aussi de démarrer sous `HALT`, v1.20.2) | `budget_halted` (critical) ; `budget_released` au release |
-| 17 | `next_eligible` = prochaine ouverture de fenêtre | `window_paused` (une fois par fermeture) ; `window_resumed` au relancement |
-| 130 | attendu si stop/drain envoyé ; sinon = erreur | `child_error` si inattendu |
+| 16 | pose `HALT` ; aucun lancement jusqu'à `runner release --budget` (l'enfant refuse aussi de démarrer sous `HALT`, v1.20.2) ; *(v1.20.3)* ordre : `HALT` écrit (atomique) PUIS événement PUIS notification | `budget_halted` (critical) ; `budget_released` au release |
+| 17 | *(v1.20.3)* `next_eligible = now` ; la relance est bornée par `snap.in_window[t]` (aucun calcul d'ouverture de fenêtre) | `window_paused` (une fois par fermeture) ; `window_resumed` au relancement |
+| 130 | *(v1.20.3)* `signalled=True` (le superviseur a envoyé stop/drain à CET enfant) ⇒ attendu : `next_eligible = now`, `consecutive_errors` inchangé, aucun événement ; `signalled=False` ⇒ ligne « 1, autre code » | `child_error` si inattendu seulement |
 
 - **Reprise après crash** : enfant tué (`-9`) ⇒ verrou libéré par le noyau, `state="running"`
   périmé sans effet ; le tick suivant relance `resume` (règle « erreur ») et la réconciliation
@@ -6448,11 +6640,28 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
 - **Idempotence** : `plan_tick`/`on_exit` purs et déterministes ; `runner.json` est un CACHE
   (perdu ⇒ reconstruit depuis les fichiers de campagne ; au pire une notification répétée :
   livraison « au moins une fois », dédupliquée par clé `ck:<id>`, `nh:<fp>`, `cap:<t>:<fenêtre>`
-  conservées (LRU 1000) dans `runner.json`).
+  conservées (LRU 1000) dans `runner.json`). *(v1.20.3)* La déduplication vit dans le
+  SUPERVISEUR (pas dans `plan_tick`/`on_exit`, qui émettent sans mémoire de notification) :
+  chaque événement émis est journalisé ; seule sa notification est filtrée par la clé ; clés
+  lues/écrites avec `runner.json` sous `state.lock`. *(v1.20.4, dérive acceptée)* Clés
+  effectives : `ck:<id>` et `nh:<t>:<fp>` ; PAS de clé `cap:` (chaque pause 15 issue d'une sortie
+  d'enfant est notifiée une fois, l'événement étant unique par sortie). `notify_failed` est
+  journalisé, JAMAIS notifié. Cibles sans tous les gates exigés : `plan_tick` les suspend
+  DIRECTEMENT (`suspended="usage"`, `target_suspended`) sans lancer d'enfant.
+- *(v1.20.3)* **`read_view`** (`runner/views.py`) : n'ouvre `CampaignStore` QUE si
+  `state/<t>/campaign.json` est un fichier régulier (`lstat`) ; sinon vue `readable=False` —
+  aucun `mkdir`, aucun fichier créé sous `state/<t>/` (I73). *(v1.20.4)* `views._store` : test
+  `stat.S_ISREG(os.lstat(…).st_mode)` (un lien symbolique ou un dossier ⇒ illisible ; `OSError`
+  ⇒ illisible).
 - **Codes du runner** : 0 arrêt propre (signal, `STOP`, `--once` terminé) ; 1 erreur inattendue
-  (systemd redémarre) ; 2 usage/config ; 13 un autre runner tient le verrou ; 14 kill-switch.
+  (systemd redémarre) ; 2 usage/config ; 13 un autre runner tient le verrou ; 14 kill-switch
+  *(v1.20.3)* GLOBAL seulement (un kill de cible n'arrête jamais le runner). *(v1.20.4)* 1 aussi
+  pour une `OSError` à la prise du verrou (sortie propre, message) et pour toute exception
+  inattendue (après SIGTERM best-effort aux enfants) ; constantes publiques `RUNNER_OK`,
+  `RUNNER_ERROR`, `RUNNER_USAGE`, `RUNNER_LOCKED`, `RUNNER_KILLED` (`runner/supervisor.py`).
 - *(v1.20.2)* **`suspended`** ∈ {`errors`, `usage`, `cap_state`} ; chacune levée par `runner
-  release --target <t>` (humain) seulement.
+  release --target <t>` (humain) seulement *(v1.20.3 : sous `state.lock`, événement
+  `target_released`)*.
 
 #### S4.4.8 File asynchrone de checkpoints + notifications + journal (S4-3)
 - **Modèle** : AUCUN nouveau store. La file = l'union des checkpoints `pending` des cibles
@@ -6476,9 +6685,11 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
   "campaign_id"?, "checkpoint_id"?, "gate"?, "counts"?, "exit"?, "detail"?}` ; types :
   `runner_started`, `runner_stopped`, `kill_engaged`, `checkpoint_pending`, `checkpoint_decided`,
   `needs_human`, `campaign_done`, `campaign_capped`, `rate_cap_paused`, `rate_cap_resumed`,
-  `window_paused`, `window_resumed`, `budget_halted`, `budget_released`, `child_error`, `target_suspended`, `notify_failed`.
+  `window_paused`, `window_resumed`, `budget_halted`, `budget_released`, `child_error`, `target_suspended`, `notify_failed`,
+  *(v1.20.3)* `target_released`.
   Écrits dans `state/.runner/events.jsonl` (`durable.append_jsonl`, runner SEUL écrivain sous son
-  verrou) ; rotation intégrée par taille (`logs.events_max_bytes`, défaut 10 MiB ⇒
+  verrou ; *(v1.20.3)* précisé : `runner/events.py` est le SEUL module écrivain, appelé par le
+  superviseur et par `cli.cmd_runner_release`, TOUJOURS sous `state/.runner/state.lock`) ; rotation intégrée par taille (`logs.events_max_bytes`, défaut 10 MiB ⇒
   `events.jsonl.1` … `.<keep>`, défaut 5) : aucun démon (logrotate) requis.
 - **Notificateurs** (`runner/notify.py`) : `Notifier` Protocol `send(payload: Mapping[str,
   object]) -> None` ; `LogNotifier` (défaut : logger `bughunter.runner.notify` ⇒ stderr/journald) ;
@@ -6488,7 +6699,9 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
   `t<index>`) : **jamais** le nom de cible, une URL, un hôte, un titre de finding, une note, un
   feedback, un chemin, un secret. `dispatch_safely` attrape `Exception`, journalise
   `notify_failed` (type d'exception seulement), réessaie au plus `max_retries` fois au tick
-  suivant, ne lève jamais ; appelé APRÈS la persistance de l'arrêt.
+  suivant, ne lève jamais ; appelé APRÈS la persistance de l'arrêt. *(v1.20.3)* `max_retries` =
+  constante de code `runner.notify.NOTIFY_MAX_RETRIES = 3` (PAS une clé de config : `notify.
+  max_retries` reste une clé inconnue ⇒ 2).
 
 #### S4.4.9 Configuration runner (schéma, S4-2 ; exemple `configs/runner.example.yaml`)
 ```yaml
@@ -6537,7 +6750,8 @@ identité : alias/récursion YAML linéaires, hyp. 145) ; `runner_label` ∈
 `t<index+1>`) ; `notify.channels` = liste non vide sans doublon de `log` SEULEMENT en tranche 1
 (`webhook`/`email` refusés jusqu'à S4-5/S4-7) ; `logs.events_keep` ≤ 100 ;
 `error_backoff_s` = liste de 1..32 nombres > 0 ; `targets` = 1..256 entrées ; doublons refusés
-sur le nom de cible, le dossier de cible (`safe_target_name`) et l'alias ; `target` sans espace
+sur le nom de cible, le dossier de cible (`safe_target_name`) et l'alias ; *(v1.20.4)* `target`
+commençant par `-` ⇒ refusé (jamais pris pour une option dans l'argv de l'enfant) ; `target` sans espace
 de bord, appariement EXACT avec l'argument de `campaign resume` (`RunnerConfig.target(name)`) ;
 `model`/`routing` (exactement un) relatifs au DOSSIER de la config ; `dispatch_reserve` ET
 `recon_reserve` ≤ `requests_per_hour` de chaque cible (sinon jamais dispatchable). API publique
@@ -6552,13 +6766,15 @@ vide refusé).
 bughunter runner run     --config <runner.yaml> [--once]                 # S4-3
 bughunter runner status  --config <runner.yaml> [--json]                 # S4-3, lecture seule
 bughunter runner review  --config <runner.yaml> [--json]                 # S4-3, file asynchrone
-bughunter runner stop    [--config <runner.yaml>]                        # S4-3, pose state/.runner/STOP
-bughunter runner release --config <runner.yaml> (--budget | --target <t>)  # S4-3, humain
+bughunter runner stop    [--config <runner.yaml>]                        # S4-3, pose state/.runner/STOP (consommé par le runner, v1.20.3)
+bughunter runner release --config <runner.yaml> (--budget | --target <t>)  # S4-3, humain ; sous state.lock (v1.20.3)
 bughunter runner kill    [--target <t>] [--reason "…"]                   # S4-1
 bughunter runner unkill  [--target <t>]                                  # S4-1, humain seulement
 bughunter <cartes> campaign resume <t> --unattended --runner-config <runner.yaml>   # S4-2
 ```
-`status`/`review` : sans verrou, modèle ni réseau ; montrent heartbeat (âge ⇒ `alive|stale`),
+`status`/`review` : sans verrou, modèle ni réseau ; *(v1.20.3)* ne créent RIEN (ni
+`state/.runner/`, ni fichier de verrou, ni sous `state/<t>/`) ; heartbeat `stale` ⇔ âge >
+`3 × poll_interval_s` ; montrent heartbeat (âge ⇒ `alive|stale`),
 kill, `HALT`, usage du meter 24 h, marge horaire par cible, état/attente de chaque cible.
 Aucun verbe `submit|send|upload|post|publish`. Codes moteur ajoutés (§S1.12, table étendue) :
 **14** `EXIT_KILLED` (kill-switch ; levée humaine), **15** `EXIT_RATE_CAP` (req/h de la cible ;
@@ -6621,6 +6837,17 @@ pré-vol) et restaure les précédents en sortie ; un SIGUSR1 (ou SIGTERM) reçu
 pré-vol, attente du verrou) ou APRÈS le TERMINE (action par défaut) — sûr (E1), vu par le
 runner comme une sortie « signal » (erreur, backoff) ; un `kill -USR1` manuel n'est donc pas un
 drain garanti ; arrêt gracieux recommandé : `runner stop` / `systemctl stop`.
+*(v1.20.4, exigences S4-4, §S4.14.C)* Le runbook documente EN PLUS : `STOP` consommé par le
+runner (un `STOP` posé sans runner vivant arrête le prochain démarrage ; kill + `STOP` ⇒ 14 et
+`STOP` reste) ; sémantique de `--once` (un tick de planification, récolte, 0) ; SIGUSR1 au runner
+= drain ; `runner release --target` remet aussi les erreurs à zéro ; `release --budget` alors que
+le budget 24 h est encore épuisé ⇒ `HALT` reposé au tick suivant (ou à la sortie 16 suivante) ;
+`runner.json` est un CACHE : le perdre efface suspensions et clés de déduplication (cibles
+relancées, notifications répétées) ; hors systemd, une sortie inattendue du runner peut laisser
+des enfants vivants (SIGTERM best-effort seulement ; sous systemd, `KillMode=control-group` les
+arrête) ; ce que le kill-switch n'arrête PAS (`bench`/solver XBOW, `burp doctor`, tokenizer
+serveur, §S4.11.B) ; SIGUSR1/SIGTERM hors de la fenêtre de gestionnaires d'un enfant le
+terminent (hyp. 150).
 
 #### S4.4.12 Injection pour tests hermétiques
 Horloge (`clock`), sommeil (`sleep`), lanceur (`Spawner` factice à codes de sortie scriptés et
@@ -6629,6 +6856,10 @@ appellent le gestionnaire directement), `read_view`, notificateur espion, `Hourl
 à horloge figée dans `tmp_path`. Aucun test ne lance de vrai sous-processus `bughunter` sauf UN
 test d'intégration `PopenSpawner` sur un script Python trivial (pas de réseau) ; aucun ne touche
 systemd. Fixture anti-socket sur toute la suite S4.
+*(v1.20.3, remplace l'exception « un vrai sous-processus » ci-dessus pour cette unité)*
+`PopenSpawner` est testé SEULEMENT avec un `popen` factice injecté (argv, `env`,
+`stdin=DEVNULL` vérifiés ; `poll`/`signal` délégués) : AUCUN vrai processus enfant dans la suite
+S4-3.
 
 ### S4.5 Invariants (suite de §H.4 — chacun mutation-testé, sur copie jetable §S1.5.8)
 Rattachement : I73 → S4-0 ; I59–I64 → S4-1 ; I65–I67 + I68 (enfant) → S4-2 ; I68 (runner)–I72,
@@ -6668,10 +6899,20 @@ I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour
   seul ; `runner unkill` global lève ceux de son environnement, rien d'autre ; `runner kill
   --target` sans `scope.json` ⇒ avertissement + flag posé ; `fsync_dir` simulé en échec ⇒ flag
   présent, message « flag engaged, directory fsync failed », exit 1.
+  *(v1.20.3)* Les deux règles AST S4-1 (appelants de `global_kill_paths`/`target_kill_path` ;
+  écrivains de fonctions mentionnant `.runner`/`KILL`) restent INCHANGÉES après S4-3 : le runner
+  lit ses chemins kill par `config.default_halts(t).kill.paths` (appeler `global_kill_paths`
+  depuis `runner/**` ⇒ rouge). Kill de CIBLE posé pendant un run ⇒ cible non relancée, autres
+  cibles relancées, runner VIVANT (exit 14 sur un flag de cible ⇒ rouge) ; enfant sorti en 14
+  avec seul le flag de cible ⇒ aucun `child_error`, aucune relance de cette cible.
 - **I64 Arrêt gracieux** : gestionnaire SIGTERM appelé ⇒ `StopFlag.stop` vrai, aucune exception ;
   requête suivante ⇒ `Halt(STOP_REQUESTED)` ⇒ 130 `paused` ; drain ⇒ la sous-tâche EN COURS se
   termine (transition écrite), arrêt au dispatch suivant ; runner : SIGTERM transmis aux enfants,
-  attente ≤ `stop_grace_s`, SIGKILL des restants, exit 0.
+  attente ≤ `stop_grace_s`, SIGKILL des restants, exit 0. *(v1.20.3)* Fichier `STOP` : même
+  séquence, puis `STOP` SUPPRIMÉ et exit 0 (fichier laissé en place ⇒ rouge) ; enfant drainé par
+  `max_child_runtime_s` qui sort en 130 ⇒ `on_exit(…, signalled=True)` : aucun `child_error`,
+  `consecutive_errors` inchangé (compter l'erreur ⇒ rouge) ; 130 sans signal du superviseur ⇒
+  erreur.
 - **I65 Plafond horaire** : deux `HourlyCap` (processus simulés) sur le même fichier partagent le
   compte ; un nouvel objet (redémarrage) voit les événements ; la (N+1)-ème requête dans 3600 s ⇒
   `HOURLY_CAP` ⇒ `Halt(RATE_CAP)` ⇒ 15, aucune tentative perdue ; horloge + 3600 s ⇒ autorisé ;
@@ -6712,30 +6953,62 @@ I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour
   littérale à toute profondeur ⇒ 2 ; document YAML à alias imbriqués (« billion laughs ») ou
   récursif ⇒ analysé en temps borné (sans mémoïsation ⇒ rouge par délai/`RecursionError`). *(S4-3)*
   Le test comportemental « jamais d'approbation » est déterministe (§S4.4.8, hyp. 149).
+  *(v1.20.4, hyp. 162)* Garde AST ÉTENDUE sur `src/bughunter/runner/**` ET sur les fonctions
+  `cli.cmd_runner_*`/`cli._runner_*` (même parcours) : (a) aucun nom de `_FORBIDDEN` (import,
+  appel, attribut) ; (b) aucune constante chaîne égale à un nom de `_FORBIDDEN` ni à `approve`,
+  `reject`, `requeue`, `discard`, `abandon`, `decide`, `submit`, `--extend`, `--reroute` ; (c)
+  aucun appel `vars`/`globals`/`__import__`/`eval`/`exec`/`compile`, aucun import d'`importlib` ;
+  aucun `getattr`/`setattr`/`hasattr`/`delattr` dont le nom est un littéral chaîne ; (d) la SEULE
+  création de processus est `self._popen(...)` dans `PopenSpawner.start` (aucun `subprocess.*`,
+  `os.system`, `os.exec*`, `os.spawn*`, `os.fork`, `os.posix_spawn*`, `pty` ailleurs) ;
+  comportemental : `PopenSpawner.start` avec un argv autre que `flags_cartes + ["campaign",
+  "resume", <cible>, "--unattended", …]` ⇒ `ValueError`, `popen` factice jamais appelé.
 - **I69 Concurrence** : lanceur factice aux durées adverses ⇒ jamais plus de
   `max_concurrent_campaigns` enfants vivants, jamais deux pour une cible ; second runner ⇒ 13,
-  rien écrit.
+  rien écrit. *(v1.20.3)* Ordre de démarrage FIGÉ : config invalide ⇒ 2 SANS `state/.runner/`
+  créé (même si un autre runner tient le verrou, et même sous kill) ; config valide + verrou tenu
+  ⇒ 13 (même sous kill) ; puis kill global ⇒ 14. `runner release` pendant qu'un runner tourne :
+  sérialisé par `state.lock` ⇒ le tick suivant voit `suspended` effacé (runner qui réécrit son
+  état en mémoire sans recharger `runner.json` ⇒ rouge, la levée humaine serait perdue).
 - **I70 Idempotence & reprise** : `plan_tick`/`on_exit` déterministes (même instantané ⇒ même
   plan) ; redémarrage du runner sur les mêmes fichiers ⇒ aucune notification répétée ; enfant tué
   (`-9` simulé) ⇒ relance au tick suivant ; cible en attente humaine relancée SEULEMENT après
-  changement d'empreinte (aucun append `CardUse` en boucle).
+  changement d'empreinte (aucun append `CardUse` en boucle). *(v1.20.3)* Déduplication des
+  notifications dans le superviseur (clés persistées) : redémarrage ⇒ aucune notification répétée
+  mais l'événement reste journalisé ; sortie 17 ⇒ `next_eligible_ts == now` et aucune relance
+  tant que `in_window[t]` est faux ; `scope.json` illisible ⇒ `in_window` vrai ⇒ enfant 2 ⇒
+  `suspended="usage"` + `target_suspended`.
 - **I71 Notifications sûres** : clés ⊆ allowlist ; canaris (nom de cible, URL, hôte, titre de
   finding, note, valeur de `*_env`, *(v1.20.1)* `Halt.detail` d'un kill de cible — chemin
   contenant le nom de cible — et le chemin `$BUGHUNTER_KILL_FILE`) absents de TOUTES les charges
   utiles d'un e2e ; notificateur
   qui lève ⇒ l'arrêt/la pause est quand même persisté AVANT, `notify_failed` journalisé, boucle
-  vivante ; défaut = log seul (aucun client HTTP construit).
+  vivante ; défaut = log seul (aucun client HTTP construit). *(v1.20.3)* Au plus
+  `NOTIFY_MAX_RETRIES` (= 3) réessais par notification ; sortie 16 ⇒ ordre observé `HALT` présent
+  → ligne `budget_halted` journalisée → `send` (notificateur espion qui vérifie `HALT` et le
+  journal au moment de l'appel).
 - **I72 Journal** : chaque ligne valide au schéma ; rotation à `events_max_bytes` en gardant
   `events_keep` fichiers ; queue déchirée réparée (`durable`) ; seul le runner écrit.
+  *(v1.20.3)* AST : seul `runner/events.py` appende/rote `events.jsonl` ; ses appelants
+  (superviseur, `cli.cmd_runner_release`) le font sous `state.lock` (espion de verrou : append
+  hors verrou ⇒ rouge) ; `runner release --target|--budget` journalise `target_released`/
+  `budget_released`.
 - **I73 Rien écrit / rien soumis** (S4-0, renforce I13/I58) : §S4.3 S4-0 ; à partir de S4-3, le
   runner n'écrit rien sous `state/<t>/` (arborescence identique hors fichiers des enfants).
+  *(v1.20.3)* `read_view` sur une cible sans `campaign.json` (ou dossier absent) ⇒ vue
+  illisible, AUCUN dossier ni fichier créé ; `runner status`/`runner review` sur un `state/`
+  vierge ⇒ arborescence identique (pas même `state/.runner/`). *(v1.20.4)* `campaign.json` lien
+  symbolique ou dossier ⇒ vue illisible (`S_ISREG` sur `lstat`).
 - **I74 Unit systemd** : test statique du fichier — directives présentes (`User=`,
   `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ReadWritePaths=`, `KillSignal=SIGTERM`,
   `TimeoutStopSec` > `stop_grace_s` de l'exemple, `Restart=on-failure`, `RestartSec=`,
   `RestartPreventExitStatus` ⊇ {2, 14}) ; aucune occurrence de `systemctl` exécutée par `src/` ou
   `tests/` (AST/grep).
 - **I75 Table des codes enfants** : test paramétré de `on_exit` sur chaque ligne de la table
-  §S4.4.7 (dont les événements de reprise `rate_cap_resumed`/`window_resumed`).
+  §S4.4.7 (dont les événements de reprise `rate_cap_resumed`/`window_resumed`). *(v1.20.3)*
+  Lignes ajoutées au paramétrage : 14 (aucune erreur comptée), 17 (`next_eligible_ts == now`),
+  130 × `signalled` ∈ {True, False} ; `plan_tick` : `target_kill` ⇒ non éligible et
+  `kill_engaged` émis une seule fois sur K ticks, réémis après levée puis réengagement.
 - **I76 Empreinte disque** : (a) goldens S1a, I29 (`routing_single_card.json`), S3-0
   (`burp_off.json`) et S4-0 (`s4_state_files.json`) verts SANS régénération après chaque unité
   S4-1..S4-3 ; (b) dans chacun de ces scénarios, et pour chaque commande attended
@@ -6774,6 +7047,21 @@ un enregistreur via `cli._install_unattended_signals`) et APPENDE des fonctions 
 `reserve_need`, `cap_state`, `write_halt` ; `test_runner_loop.py` le « jamais d'approbation »
 déterministe ; `test_unattended_resume.py` étendu (enfant sous `HALT` ⇒ 16, rien écrit).
 
+*(v1.20.3)* Couvertures S4-3 précisées (§S4.13) : `test_runner_plan.py` — `target_kill`
+(non éligible, `kill_engaged` une fois, `kill_noted`), `in_window` faux ⇒ aucun lancement, ligne
+17 (`next_eligible_ts = now`), 130 × `signalled`, 14 sans erreur comptée ; `test_runner_loop.py`
+— ordre de démarrage 2 → 13 → 14 (rien écrit pour 2), kill de cible ⇒ runner vivant et autres
+cibles relancées, kill global ⇒ 14, `STOP` consommé ⇒ 0, drain `max_child_runtime_s` ⇒
+`signalled=True`, rechargement de `runner.json` sous `state.lock` à chaque tick (release
+concurrent simulé), déduplication des notifications dans le superviseur, sortie 16 ⇒ `HALT` →
+événement → notification, `in_window` calculé sur un `ScopeGuard` en mémoire et `scope.json`
+illisible ⇒ vrai, `PopenSpawner` avec `popen` factice (aucun vrai processus) ;
+`test_runner_notify.py` — `NOTIFY_MAX_RETRIES = 3` ; `test_runner_cli.py` — `release --target|
+--budget` sous `state.lock` (+ `target_released`/`budget_released`), `status`/`review` ne créent
+rien, `stale` à `> 3 × poll_interval_s` ; `test_s4_disk_footprint.py` (fonctions APPENDUES) —
+`read_view` sans `campaign.json` ne crée rien. Seule modification d'un test existant :
+l'exception nominative §S4.7 (v1.20.3).
+
 ### S4.7 Exceptions nominatives anticipées
 Aucune identifiée (vérifié : aucun test n'épingle l'ensemble de `DecisionReason`, ni l'identité
 de `deps.provider` ; les tests qui remplacent `cli.OpenAICompatibleProvider` restent valides,
@@ -6784,6 +7072,14 @@ existant rouge ⇒ le signaler au reviewer AVANT modification (décision archite
 un `ScopeGuard` nu restent INCHANGÉES — `_halts_of` rattache `config.default_halts(t)` à leur
 guard (hyp. 139).
 
+*(v1.20.3)* **UNE exception nominative S4-3** (décision coordinateur, hyp. 151) :
+`tests/test_halt_killswitch.py::test_runner_parser_has_only_kill_and_unkill` — l'ensemble attendu
+des sous-commandes `runner` devient `{"kill", "unkill", "run", "status", "review", "stop",
+"release"}` ; le contrôle `main(["runner", "submit"])` ⇒ `SystemExit` est CONSERVÉ ; le nom de
+la fonction et RIEN d'autre dans ce fichier ne change (en particulier les deux règles AST I63 —
+appelants de `global_kill_paths`/`target_kill_path`, écrivains de `.runner/KILL` — restent
+octet pour octet). Tout autre test existant rouge ⇒ reviewer AVANT modification.
+
 ### S4.8 Unités de commit (première tranche)
 | Unité | Commit | Fichiers `src/` | Agents | Revue |
 |---|---|---|---|---|
@@ -6791,7 +7087,7 @@ guard (hyp. 139).
 | S4-0 | `test(campaign): pin pre-S4 engine behaviour and nothing-written matrix` | aucun | eval-engineer | reviewer (I73, vert sur main) |
 | S4-1 | `feat(security): kill-switch and stop flag halt every outbound action` | `security/{halt,scope_guard,__init__}.py`, `tools/http.py`, `orchestrator/recon_pipeline.py`, `llm/halting.py`, `campaign/engine.py`, `config.py`, `cli.py` (`main` + `runner kill` / `runner unkill` ; v1.20.1 : `provider_factory` de `cmd_mcp_serve`, `_halts_of` qui rattache la source par défaut) ; aucun test existant modifié | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I64, I76) |
 | S4-2 | `feat(campaign): unattended resume with hourly cap, token budget and time windows` | `security/{halt,policy,scope,scope_guard}.py`, `config.py`, `llm/halting.py`, `runner/{__init__,config}.py`, `cli.py` (`--unattended`, `--runner-config`), `configs/runner.example.yaml` ; *(v1.20.2)* + `security/capstore.py` (NOUVEAU), `security/__init__.py`, `orchestrator/recon_pipeline.py`, `campaign/engine.py` (`next_pick_is_recon` seul), `cli.py` (remèdes 15/16/17/130, `last stop:` de `campaign status`) ; tests : nouveaux fichiers §S4.6 + `tests/_unattended_rig.py` + fonctions APPENDUES à `tests/test_s4_disk_footprint.py` | core-engineer, tooling-engineer, eval-engineer | reviewer (I65–I68 enfant, I76) |
-| S4-3 | `feat(runner): supervisor loop, async checkpoint queue, log notifier, event log` | `runner/{plan,supervisor,events,notify,state,views}.py`, `__main__.py`, `cli.py` (sous-commandes `runner` run / status / review / stop / release ; *(v1.20.2)* contrôle `HALT` du pré-vol non surveillé), *(v1.20.2)* `security/{halt,__init__}.py` (`HALT_FILENAME`, `budget_halt_path`, `budget_halt_engaged`) | core-engineer, tooling-engineer, eval-engineer | reviewer (I66 (HALT), I68–I72, I75, I76) |
+| S4-3 | `feat(runner): supervisor loop, async checkpoint queue, log notifier, event log` | `runner/{plan,supervisor,events,notify,state,views}.py`, `__main__.py`, `cli.py` (sous-commandes `runner` run / status / review / stop / release ; *(v1.20.2)* contrôle `HALT` du pré-vol non surveillé), *(v1.20.2)* `security/{halt,__init__}.py` (`HALT_FILENAME`, `budget_halt_path`, `budget_halt_engaged`) ; *(v1.20.3)* tests : nouveaux fichiers §S4.6, fonctions APPENDUES à `tests/test_s4_disk_footprint.py`, exception nominative §S4.7 (`test_runner_parser_has_only_kill_and_unkill` seule) ; *(v1.20.4)* + `runner/__init__.py` (docstring seule), `bughunter/__main__.py`, module d'aide NON collecté `tests/_runner_rig.py` ; `runner/config.py` (cible commençant par `-` refusée) | core-engineer, tooling-engineer, eval-engineer | reviewer (I66 (HALT), I68–I72, I75, I76) |
 | S4-4 | `docs(deploy): systemd unit and VPS runbook for the runner` | aucun (`packaging/systemd/*`, README, SHAKEDOWN) | tooling-engineer, eval-engineer | reviewer (I74) |
 
 **Ordre FIGÉ** : `docs` (PLAN v1.20 SEUL) → S4-0 → S4-1 → S4-2 → S4-3 → S4-4 ; chaque unité verte
@@ -6887,7 +7183,8 @@ reviewer S4-1 ; aucun test existant modifié.
 - **S4-3** : `Halt.detail` (chemin de kill ⇒ nom de cible ; chemin `$BUGHUNTER_KILL_FILE`) ne
   passe JAMAIS dans `notification_payload` (clés fixes déjà sans `detail`) ; canaris I71 étendus
   (hyp. 141). Le runner calcule son kill global par `global_kill_paths(state_root)` (même source que les
-  enfants).
+  enfants). *(v1.20.3 — REMPLACÉ, §S4.13.1)* : par `config.default_halts(t).kill.paths` (globaux =
+  `paths[:-1]`), qui appelle `global_kill_paths` — même source, règle AST des appelants inchangée.
 - **S4-4** : le runbook (`packaging/systemd/README.md`, annexe SHAKEDOWN) documente ce que le
   kill-switch n'arrête PAS : `bench`/solver XBOW (`eval/xbow_solver.py`, guard propre), `burp
   doctor`, appels tokenizer serveur (`llm/budget.py`) ; et la sémantique additive de
@@ -6967,7 +7264,115 @@ contrat v1.20/v1.20.1 reste inchangé hors des points marqués *(v1.20.2)*.
    recon_reserve)` si `view.recon_next` (calculé par `read_view` via `next_pick_is_recon`), sinon
    `dispatch_reserve` ; utilisée pour l'éligibilité ET pour `next_free_ts` du code 15.
 4. **Test « jamais d'approbation » déterministe** (hyp. 149, §S4.4.8, I68).
-5. Suivis §S4.11.B S4-3 inchangés (`Halt.detail` hors notifications, `global_kill_paths`).
+5. Suivis §S4.11.B S4-3 inchangés (`Halt.detail` hors notifications, `global_kill_paths`)
+   *(v1.20.3 : source des chemins kill du runner = `config.default_halts(t).kill.paths`, §S4.13)*.
 
 **D. Exigence S4-4** : runbook — SIGUSR1/SIGTERM hors de la fenêtre de gestionnaires de l'enfant
 le terminent (§S4.4.11 *(v1.20.2)*, hyp. 150).
+
+### S4.13 Amendement v1.20.3 — décisions coordinateur avant S4-3 (2026-12-01)
+Base main `7698949` (S4-0..S4-2 commités). Lacunes relevées par l'ingénieur S4-3 avant
+implémentation ; tranchées par le coordinateur. PLAN seul, aucun code. Le contrat
+v1.20/v1.20.1/v1.20.2 reste inchangé hors des points marqués *(v1.20.3)*.
+
+1. **Exception nominative** (§S4.7, hyp. 151) : `tests/test_halt_killswitch.py::
+   test_runner_parser_has_only_kill_and_unkill` attend `{"kill", "unkill", "run", "status",
+   "review", "stop", "release"}` ; `runner submit` ⇒ `SystemExit` conservé ; rien d'autre ne
+   change dans ce fichier.
+2. **Chemins du runner** (§S4.4.2, §S4.4.7 « Chemins », I63, hyp. 153) : kill via
+   `config.default_halts(t).kill.paths` (globaux = `paths[:-1]`, cible = `paths[-1]`), même source
+   que les enfants ⇒ la règle AST des appelants de `global_kill_paths` est inchangée ; chemins de
+   `state/.runner/` rendus par des fonctions de construction PURES qui n'écrivent jamais ⇒ la règle
+   AST des écrivains de `.runner/KILL` est inchangée. Remplace la phrase §S4.11.B « le runner
+   calcule son kill global par `global_kill_paths(state_root)` ».
+3. **Kill de cible** (§S4.4.7, I63, I75, hyp. 152) : champ FINAL `Snapshot.target_kill:
+   frozenset[str] = frozenset()` ; champ FINAL `TargetState.kill_noted: bool = False` ; cible
+   killée non éligible, `kill_engaged` émis UNE fois par engagement ; le runner sort en 14
+   SEULEMENT sous kill GLOBAL ; enfant sorti en 14 avec seul son flag de cible ⇒ cible non
+   relancée, le runner continue.
+4. **`on_exit(…, *, signalled: bool = False)`** (§S4.4.7, I64, I75, hyp. 154) : `True` quand le
+   superviseur a lui-même envoyé stop/drain à cet enfant ⇒ 130 attendu (aucun compteur d'erreur,
+   aucun `child_error`, `next_eligible_ts = now`).
+5. **Code 17** (§S4.4.7, I70, I75, hyp. 156) : `next_eligible_ts = now` ; éligibilité bornée par
+   `Snapshot.in_window[t]` = `ScopeGuard(scope.assets, build_policy(scope), clock=…)
+   .within_window()` EN MÉMOIRE (superviseur) ; `scope.json` illisible ⇒ `in_window` vrai ⇒
+   l'enfant sort en 2 ⇒ `suspended="usage"` (notifié).
+6. **`state/.runner/state.lock`** (§1 arborescence, §S4.4.7, §S4.4.8, I69, I72, hyp. 157) :
+   verrou voisin ; à chaque tick le runner recharge `runner.json` et appende les événements
+   SOUS ce verrou ; `runner release --target|--budget` le prend pour effacer `suspended` / supprimer
+   `HALT` et appendre `target_released` (NOUVEAU type) / `budget_released` ; `runner/events.py` =
+   seul écrivain du journal.
+7. **`STOP` consommé** (§S4.4.7, I64, hyp. 155) : supprimé par le runner quand il agit dessus
+   (après l'arrêt gracieux des enfants), puis exit 0.
+8. **Ordre de démarrage** (§S4.4.7, I69, hyp. 158) : config (2, rien écrit) → `runner.lock` (13)
+   → kill global (14).
+9. **`NOTIFY_MAX_RETRIES = 3`** (§S4.4.8, I71, hyp. 159) : constante de code
+   `runner.notify.NOTIFY_MAX_RETRIES`, pas une clé de config.
+10. **`PopenSpawner`** (§S4.4.12, hyp. 160) : testé SEULEMENT avec un `popen` factice injecté ;
+    aucun vrai processus enfant (remplace pour cette unité l'autorisation « un vrai
+    sous-processus » de §S4.4.12).
+11. **Interprétations confirmées** (hyp. 161) : (a) déduplication des notifications (`ck:<id>`,
+    `nh:<fp>`, `cap:<t>:<fenêtre>`, LRU 1000) dans le SUPERVISEUR ; (b) sortie 16 : `HALT` écrit,
+    PUIS événement, PUIS notification ; (c) `read_view` n'ouvre `CampaignStore` que si
+    `campaign.json` est un fichier (aucun `mkdir`, I73) ; (d) `runner status`/`review` ne créent
+    rien ; (e) heartbeat `stale` ⇔ plus vieux que `3 × poll_interval_s` ; (f) pré-vol non
+    surveillé : `HALT` contrôlé juste après le kill (16) — déjà §S4.4.6 étape 2.
+
+**Débloqués** : core-engineer (`runner/{plan,supervisor,state,views}.py`), tooling-engineer
+(`cli.py` sous-commandes `runner`, `runner/{events,notify}.py`), eval-engineer (§S4.6
+v1.20.3, exception nominative §S4.7). Revue S4-3 : I63 (règles AST inchangées + kill de
+cible), I64, I66 (HALT), I68–I73, I75, I76.
+
+### S4.14 Amendement v1.20.4 — revue S4-3 : décisions, dérive acceptée, exigences S4-4 (2026-12-01)
+Vérifié contre l'arbre de travail S4-3 (base main `7698949`, en correction après revue). Le
+contrat v1.20–v1.20.3 reste inchangé hors des points marqués *(v1.20.4)*. PLAN seul.
+
+**A. Décisions coordinateur (contrat, en cours d'implémentation)**
+1. **Garde AST I68 étendue** (I68, hyp. 162) sur `runner/**` et sur `cli.cmd_runner_*`/
+   `cli._runner_*` : constantes chaîne interdites (`_FORBIDDEN` + `approve`, `reject`, `requeue`,
+   `discard`, `abandon`, `decide`, `submit`, `--extend`, `--reroute`) ; ni `vars`/`globals`/
+   `__import__`/`eval`/`exec`/`compile`/`importlib`, ni `getattr`/`setattr`/`hasattr`/`delattr`
+   à nom littéral ; seule création de processus = `self._popen` dans `PopenSpawner.start`.
+2. **`PopenSpawner.start` filtre l'argv** (§S4.4.7, I68, hyp. 163) : refuse tout argv autre que
+   flags de cartes + `["campaign", "resume", <cible>, "--unattended", …]`.
+3. **`budget_ok = meter.admit(1)`** (§S4.4.7 `Snapshot`, hyp. 164).
+4. **`HALT` inécrivable** (§S4.4.7, hyp. 165) : drapeau `halted` en mémoire, plus aucun
+   lancement, notifié une fois.
+5. **Isolation par cible** (§S4.4.7, hyp. 166) : une `Exception` de `read_view`/`_in_window`
+   n'affecte que sa cible.
+6. **`RunnerLock` en `OSError` ⇒ sortie propre 1** ; exception inattendue ⇒ SIGTERM
+   best-effort aux enfants (§S4.4.7, hyp. 167).
+7. **Cible commençant par `-` refusée** dans la config runner (§S4.4.9, hyp. 168).
+8. **`views._store` : `S_ISREG` sur `lstat`** (§S4.4.7, I73, hyp. 169).
+
+**B. Dérive S4-3 acceptée comme contrat**
+1. Campagne privée d'un gate exigé : suspendue `usage` DIRECTEMENT par `plan_tick` (aucun enfant).
+2. `--once` = un tick de planification, puis récolte, puis exit 0.
+3. SIGUSR1 au runner = drain.
+4. Clés de déduplication `ck:<id>`, `nh:<t>:<fp>` ; pas de clé `cap:` (chaque pause 15 notifiée
+   une fois) (hyp. 170).
+5. `Snapshot.kill` toujours `None` depuis le superviseur (kill global traité avant la
+   planification).
+6. Kill + `STOP` posés : le kill l'emporte (14), `STOP` reste pour le prochain démarrage
+   (hyp. 172).
+7. Pending signalé une fois par empreinte ; `checkpoint_decided` seulement au relancement qui
+   suit une sortie 10.
+8. `runner_stopped` porte un `detail` en cas d'échec d'`unlink` de `STOP` (journal/stderr
+   seulement, jamais notifié).
+9. `notify_failed` jamais notifié ; sortie 13 sans événement ; échec de lancement = sortie 1.
+10. `campaign_done` : `counts = {"confirmed": n}`.
+11. Démarrage : `runner.json` chargé sous `state.lock`.
+12. `runner/__init__.py` : docstring modifiée seulement.
+13. Nouveaux publics : API `runner/{plan,supervisor,events,notify,state,views}` (dont
+    `RUNNER_OK`/`RUNNER_ERROR`/`RUNNER_USAGE`/`RUNNER_LOCKED`/`RUNNER_KILLED`, `PopenSpawner`,
+    `child_argv`, `child_env`, `default_deps`, `install_runner_signals`) ; coutures
+    `cli._runner_deps`/`cli._runner_now` ; `bughunter/__main__.py`.
+14. `child_env` transmet l'environnement COMPLET (`$BUGHUNTER_KILL_FILE`, secrets `*_env` des
+    cartes) ; le runner n'ajoute rien (hyp. 171).
+
+**C. Exigences S4-4 (runbook, §S4.4.11 *(v1.20.4)*)** : consommation de `STOP`, sémantique de
+`--once`, drain SIGUSR1 ; `release --target` remet les erreurs à zéro ; `HALT` réarmé après un
+`release --budget` si le budget est encore épuisé ; `runner.json` = cache (sa perte efface
+suspensions et clés de déduplication) ; enfants laissés vivants sur sortie inattendue hors
+systemd ; ce que le kill-switch n'arrête pas (`bench`, `burp doctor`, tokenizer) ; SIGUSR1/
+SIGTERM hors fenêtre de gestionnaires d'un enfant le terminent.
