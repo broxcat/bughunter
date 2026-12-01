@@ -13,8 +13,9 @@ runtime LLM cannot structurally leave scope on either axis.
 Halts (S4-1, PLAN §S4.4.4): with a :class:`~bughunter.security.halt.HaltSource`, the
 kill-switch / stop request is checked FIRST in ``check_url``/``check_redirect`` (before any
 parse, before the rate limit: a halted request consumes nothing) and in the new
-``check_halt``/``check_launch``. Halts NEVER touch membership (``covers_url``,
-``check_host``): admission and ``in_scope`` stay exactly what they were (I60).
+``check_halt``/``check_launch``; an unattended source's hourly cap is consumed LAST (S4-2).
+Halts NEVER touch membership (``covers_url``, ``check_host``): admission and ``in_scope``
+stay exactly what they were (I60).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, unquote
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from .halt import Halt, HaltKind, HaltSource
 from .policy import ExecutionPolicy, TestCategory, TimeWindow
@@ -321,7 +322,21 @@ class ScopeGuard:
             return Decision(False, "UNSAFE_ACTION", "action-shaped URL on a read request")
         if not self.limiter.allow(self._now()):
             return Decision(False, "RATE_LIMITED", "local rate limit reached")
-        return Decision(True, "ALLOW")
+        return self._hourly_cap() or Decision(True, "ALLOW")
+
+    def _hourly_cap(self) -> Decision | None:
+        """S4-2: the target's hourly cap, consumed LAST (after every refusal: a refused request
+        never counts). Reached — or its state unreadable (fail closed) — => ``HOURLY_CAP``, a
+        halt (``Halt(RATE_CAP)``), never a scope refusal. Unattended processes only."""
+        hourly = self.halts.hourly if self.halts is not None else None
+        if hourly is None:
+            return None
+        try:
+            if hourly.try_consume(1):
+                return None
+        except (OSError, ValueError):
+            return Decision(False, "HOURLY_CAP", "hourly cap state unreadable (fail closed)")
+        return Decision(False, "HOURLY_CAP", "hourly request cap reached")
 
     def covers_url(self, url: str) -> bool:
         """Scope MEMBERSHIP for recon enumeration (axis 1), at URL granularity.
@@ -400,11 +415,9 @@ class ScopeGuard:
 
     @staticmethod
     def _in_window(epoch: float, window: TimeWindow) -> bool:
-        try:
-            tz = ZoneInfo(window.tz)
-        except (ZoneInfoNotFoundError, ValueError):
-            tz = ZoneInfo("UTC")
-        local = datetime.fromtimestamp(epoch, tz)
+        # No fallback (S4-2, Q11): ``TimeWindow`` validated its zone at construction; a zone
+        # that still fails here raises — never a silent UTC substitute.
+        local = datetime.fromtimestamp(epoch, ZoneInfo(window.tz))
         minutes = local.hour * 60 + local.minute
         start = _hhmm_to_minutes(window.start_hhmm)
         end = _hhmm_to_minutes(window.end_hhmm)

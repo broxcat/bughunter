@@ -22,8 +22,10 @@ import json
 import logging
 import os
 import shlex
+import signal
 import stat
 import sys
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -66,7 +68,13 @@ from bughunter.campaign import (
     run_campaign,
     write_report,
 )
-from bughunter.campaign.engine import EXIT_KILLED
+from bughunter.campaign.engine import (
+    EXIT_BUDGET,
+    EXIT_KILLED,
+    EXIT_OUTSIDE_WINDOW,
+    EXIT_RATE_CAP,
+    next_pick_is_recon,
+)
 from bughunter.campaign.model import (
     PARTIAL_REFUSED_REASONS,
     SCOPE_REFUSED_REASONS,
@@ -90,7 +98,7 @@ from bughunter.llm import (
     make_counter,
     thinking_label,
 )
-from bughunter.llm.halting import HaltingProvider
+from bughunter.llm.halting import HaltingProvider, reserve_tokens
 from bughunter.llm.routing import (
     ROUTABLE_PHASES,
     PhaseRouting,
@@ -138,13 +146,22 @@ from bughunter.orchestrator.verticals import (
     _xss_config,
     build_verticals,
 )
+from bughunter.runner.config import (
+    UNATTENDED_REQUIRED_GATES,
+    RunnerConfigError,
+    load_runner_config,
+    resolve_runner_config_path,
+)
 from bughunter.security import (
     HALT_EXIT,
     Halt,
     HaltSource,
+    HourlyCap,
     Scope,
     ScopeError,
     ScopeGuard,
+    StopFlag,
+    TokenMeter,
     global_kill_paths,
     target_kill_path,
 )
@@ -264,7 +281,9 @@ class _SharedRuntime:
 def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime:
     """The card-independent half of a command's runtime: ONE ``config.build_guard`` call,
     ONE ``HttpClient`` (so one rate limit), one session store, one tool set, one Memory."""
-    guard = config.build_guard(scope, args.target)
+    halts: HaltSource | None = getattr(args, "halts", None)  # unattended resume only (S4-2)
+    guard = (config.build_guard(scope, args.target) if halts is None
+             else config.build_guard(scope, args.target, halts=halts))
     http = HttpClient(guard)
     sessions = SessionStore()
     accounts = _load_accounts(args.target) or {}
@@ -1431,23 +1450,27 @@ def _close_runtime(env: CampaignEnv, http: HttpClient) -> None:
 
 def _campaign_env(
     target: str, scope: Scope, resolved: ResolvedRouting, cfg: CampaignConfig,
-    store: CampaignStore,
+    store: CampaignStore, *, unattended: _Unattended | None = None,
 ) -> tuple[CampaignEnv, HttpClient, tuple[TrajectoryLogger, ...]]:
     """Assemble the CampaignEnv: one shared runtime (csrf tools only with the frozen
     enable_mutation; ONE guard for admission, recon and every LLM phase; one Memory) and
     one card-bound RuntimeDeps per DISTINCT routed card (§S2.4). A single card builds
-    exactly today's objects. Builds everything BEFORE the caller writes anything."""
+    exactly today's objects. Builds everything BEFORE the caller writes anything.
+    ``unattended`` (S4-2): the guard gets ITS halt source (stop, windows, hourly cap, token
+    meter) and the dispatch check adds the hourly margin and the token budget."""
+    ns = argparse.Namespace(target=target, enable_mutation=cfg.enable_mutation)
+    if unattended is not None:
+        ns.halts = unattended.halts
     try:
-        deps_for, http, loggers = _routed_deps(
-            argparse.Namespace(target=target, enable_mutation=cfg.enable_mutation), scope,
-            resolved,
-        )
+        deps_for, http, loggers = _routed_deps(ns, scope, resolved)
     except _BUILD_ERRORS as exc:  # reported as a usage error, nothing written
         raise _RuntimeBuildError(f"{type(exc).__name__}: {exc}") from exc
     shared = deps_for("hunt")
     guard, memory, recon_ctx = shared.guard, shared.memory, _recon_ctx(target)
 
     def recon(sub: Scope) -> ReconReport:
+        if unattended is not None:  # the asset's recon margin: ONCE, never between tools
+            unattended.require_headroom(unattended.recon_reserve)
         # The SAME guard instance as env.guard (never rebuilt): one scope authority.
         return run_recon_pipeline(scope=sub, guard=guard, ctx=recon_ctx, memory=memory)
 
@@ -1464,7 +1487,8 @@ def _campaign_env(
     env = CampaignEnv(
         scope=scope, guard=guard, memory=memory, store=store, verticals=verticals,
         deps_for=deps_for, recon=recon, report_dir=store.meta_path.parent / "reports",
-        halt_check=_campaign_halt_check(guard, target),
+        halt_check=(_campaign_halt_check(guard, target) if unattended is None
+                    else _unattended_halt_check(guard, unattended, store)),
     )
     return env, http, loggers
 
@@ -1487,6 +1511,114 @@ def _campaign_halt_check(guard: ScopeGuard, target: str) -> Callable[[], None]:
             raise Halt("STOP_REQUESTED", "drain requested")
 
     return halt_check
+
+
+@dataclass
+class _Unattended:
+    """What ``campaign resume --unattended`` adds (S4-2, §S4.4.5/§S4.4.6): its OWN halt source
+    (kill-switch, stop flag, windows as halts, the target's hourly cap, the global token
+    meter — the same objects as ``halts.hourly``/``halts.meter``) and the runner's reserves."""
+
+    halts: HaltSource
+    stop: StopFlag
+    hourly: HourlyCap
+    meter: TokenMeter
+    dispatch_reserve: int      # requests of headroom before a hunt/validate dispatch
+    recon_reserve: int         # requests of headroom before an asset's recon dispatch
+    reserve_tokens: int        # worst case of ONE call of the campaign's costliest card
+    campaign_id: str = ""      # set under the campaign lock
+
+    def require_headroom(self, need: int) -> None:
+        """``Halt(RATE_CAP)`` unless ``need`` requests fit in the sliding hour (fail closed
+        on an unreadable cap)."""
+        try:
+            room = self.hourly.headroom()
+        except (OSError, ValueError):
+            raise Halt("RATE_CAP", "hourly cap state unreadable (fail closed)") from None
+        if room < need:
+            raise Halt("RATE_CAP", "not enough hourly headroom for a dispatch")
+
+    def require_budget(self) -> None:
+        """``Halt(TOKEN_BUDGET)`` unless one more worst-case call fits in the global budget."""
+        try:
+            admitted = self.meter.admit(self.reserve_tokens)
+        except (OSError, ValueError):
+            raise Halt("TOKEN_BUDGET", "token meter state unreadable (fail closed)") from None
+        if not admitted:
+            raise Halt("TOKEN_BUDGET", "global token budget reached")
+
+
+def _unattended_clock() -> float:
+    """The clock of the unattended caps (a seam: tests freeze it)."""
+    return time.time()
+
+
+def _unattended_halt_check(guard: ScopeGuard, u: _Unattended,
+                           store: CampaignStore) -> Callable[[], None]:
+    """``CampaignEnv.halt_check`` of an UNATTENDED resume (§S4.4.6 step 5), FROZEN order:
+    kill → stop → window → hourly margin (``recon_reserve`` when the engine's next pick is an
+    asset's recon — it picks recon first — else ``dispatch_reserve``) → token budget →
+    drain. Runs before the iteration counter moves: a halt here consumes nothing."""
+    halts = u.halts
+
+    def halt_check() -> None:
+        halts.check()
+        if not guard.within_window():
+            raise Halt("OUTSIDE_WINDOW", "outside authorised hours")
+        recon_next = next_pick_is_recon(store.items(u.campaign_id))
+        u.require_headroom(u.recon_reserve if recon_next else u.dispatch_reserve)
+        u.require_budget()
+        if u.stop.drain:
+            raise Halt("STOP_REQUESTED", "drain requested")
+
+    return halt_check
+
+
+def _preflight_recon_next(target: str) -> bool:
+    """Read-only peek (no lock, no write): the campaign's next pick is an asset's recon.
+    Anything unreadable => ``False`` (step 3 then refuses it under the lock, exit 2)."""
+    if not (config.target_dir(target) / "campaign.json").is_file():
+        return False
+    store = CampaignStore(config.target_dir(target))  # the directory exists: creates nothing
+    try:
+        meta = store.load_meta()
+        return meta is not None and next_pick_is_recon(store.items(meta.id))
+    except (ValueError, TypeError, KeyError, OSError):
+        return False
+
+
+def _unattended_preflight(u: _Unattended, scope: Scope, target: str) -> None:
+    """§S4.4.6 step 2 — WITHOUT the campaign lock and without writing anything anywhere
+    (reads only): kill (14), window (17), token budget (16), hourly margin (15) — the
+    ``recon_reserve`` when the next pick is an asset's recon (a relaunch that could only
+    halt at its first dispatch never appends a ``CardUse``), else ``dispatch_reserve``."""
+    u.halts.check()
+    if not ScopeGuard(scope.assets, config.build_policy(scope)).within_window():
+        raise Halt("OUTSIDE_WINDOW", "outside authorised hours")
+    u.require_budget()
+    u.require_headroom(u.recon_reserve if _preflight_recon_next(target)
+                       else u.dispatch_reserve)
+
+
+def _install_unattended_signals(stop: StopFlag) -> Callable[[], None]:
+    """SIGTERM => ``stop.request_stop()``, SIGUSR1 => ``stop.request_drain()``: the handlers
+    only flip a flag, never raise (hyp. 126); SIGINT is unchanged (KeyboardInterrupt, 130).
+    Returns the restorer of the previous handlers."""
+
+    def on_sigterm(signum: int, frame: object) -> None:
+        stop.request_stop()
+
+    def on_sigusr1(signum: int, frame: object) -> None:
+        stop.request_drain()
+
+    previous = [(signal.SIGTERM, signal.signal(signal.SIGTERM, on_sigterm)),
+                (signal.SIGUSR1, signal.signal(signal.SIGUSR1, on_sigusr1))]
+
+    def restore() -> None:
+        for sig, handler in reversed(previous):
+            signal.signal(sig, signal.SIG_DFL if handler is None else handler)
+
+    return restore
 
 
 def _card_use(
@@ -1539,6 +1671,19 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
               f"current item is untouched. "
               f"A human lifts it (`bughunter runner unkill [--target {t}]`), then "
               f"`campaign resume {t}`")
+    elif code == EXIT_RATE_CAP:
+        print(f"  hourly request cap of this target reached: no attempt lost, the current item "
+              f"is untouched; the runner resumes it automatically once the sliding hour frees "
+              f"room (or `campaign resume {t}` later)")
+    elif code == EXIT_BUDGET:
+        print(f"  global token budget reached: no further model call; a human releases it "
+              f"(`bughunter runner release --budget`), then `campaign resume {t}`")
+    elif code == EXIT_OUTSIDE_WINDOW:
+        print(f"  outside the authorised time window (scope.json time_windows): no attempt "
+              f"lost; `campaign resume {t}` at the next opening (the runner waits for it)")
+    elif code == EXIT_INTERRUPTED:
+        print(f"  stopped (stop request, drain or interruption): the state is on disk, the "
+              f"current item is untouched; `campaign resume {t}` continues")
 
 
 def _drive_campaign(
@@ -1625,6 +1770,10 @@ def cmd_campaign_run(args: argparse.Namespace) -> int:
 
 def cmd_campaign_resume(args: argparse.Namespace) -> int:
     """Resume the campaign with its FROZEN config; only --extend N may change it."""
+    if getattr(args, "unattended", False):
+        return _cmd_campaign_resume_unattended(args)
+    if getattr(args, "runner_config", None) is not None:
+        return _fail("--runner-config is only for `campaign resume --unattended`", EXIT_USAGE)
     config.load_dotenv()
     if args.extend is not None and args.extend < 1:
         return _fail("--extend needs a positive number of iterations", EXIT_USAGE)
@@ -1705,6 +1854,111 @@ def cmd_campaign_resume(args: argparse.Namespace) -> int:
     return _with_campaign_lock(store, body)
 
 
+def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
+    """``campaign resume <t> --unattended --runner-config <f>`` (S4-2, §S4.4.6, FROZEN order).
+
+    Launched by the runner (usable by hand). It NEVER takes a human decision: no --extend,
+    no --reroute, no config flag; the campaign must carry every gate of
+    ``UNATTENDED_REQUIRED_GATES``; a pending checkpoint is left to the human (10, nothing
+    written). Every refusal and every pre-flight halt writes nothing at all."""
+    config.load_dotenv()
+    t = shlex.quote(args.target)
+    # 1. flags: a human decision is never taken unattended; the target must be configured
+    if args.extend is not None or args.reroute:
+        return _fail("--unattended never extends nor reroutes a campaign (human decisions: "
+                     f"`campaign resume {t}` without --unattended); nothing written", EXIT_USAGE)
+    try:
+        given = _config_overrides(args)
+    except ValueError as exc:
+        return _fail(f"resume: {exc}", EXIT_USAGE)
+    if given:
+        return _fail("--unattended takes no campaign config flag (the config is frozen): "
+                     + ", ".join(_flag_name(k) for k in sorted(given)) + "; nothing written",
+                     EXIT_USAGE)
+    try:
+        runner_cfg = load_runner_config(resolve_runner_config_path(args.runner_config))
+    except RunnerConfigError as exc:
+        return _fail(f"{exc}; nothing written", EXIT_USAGE)
+    target_cfg = runner_cfg.target(args.target)
+    if target_cfg is None:
+        return _fail(f"{args.target!r} is not a target of the runner config "
+                     f"{runner_cfg.source}; nothing written", EXIT_USAGE)
+    routed = _campaign_routing(args)
+    if routed is None:
+        return EXIT_USAGE
+    resolved = routed.resolved
+    scope = _campaign_scope(args.target)
+    if scope is None:
+        return EXIT_USAGE
+    stop = StopFlag()
+    halts = config.unattended_halts(
+        args.target, stop=stop, requests_per_hour=target_cfg.requests_per_hour,
+        tokens_per_24h=runner_cfg.budget.tokens_per_24h,
+        llm_calls_per_24h=runner_cfg.budget.llm_calls_per_24h, clock=_unattended_clock)
+    assert halts.hourly is not None and halts.meter is not None
+    unattended = _Unattended(
+        halts=halts, stop=stop, hourly=halts.hourly, meter=halts.meter,
+        dispatch_reserve=runner_cfg.dispatch_reserve, recon_reserve=runner_cfg.recon_reserve,
+        reserve_tokens=max(reserve_tokens(card) for card in resolved.distinct()))
+    # 2. pre-flight: no campaign lock, nothing written anywhere
+    try:
+        _unattended_preflight(unattended, scope, args.target)
+    except Halt as halt:
+        print(f"{_halt_message(halt)} — unattended pre-flight; nothing written",
+              file=sys.stderr)
+        return HALT_EXIT[halt.kind]
+    store = _campaign_store(args.target)
+    if store is None:
+        return EXIT_USAGE
+
+    def body() -> int:
+        # 3. under the lock, BEFORE the card-use append
+        meta = _load_campaign(store, writable=True)
+        if meta is None:
+            return EXIT_USAGE
+        missing = sorted(UNATTENDED_REQUIRED_GATES - meta.config.gates)
+        if missing:
+            return _fail(
+                f"campaign {meta.id} lacks the gate(s) {','.join(missing)}: an unattended "
+                f"resume needs every human gate ({','.join(sorted(UNATTENDED_REQUIRED_GATES))})"
+                f"; resume it by hand (`campaign resume {t}`); nothing written", EXIT_USAGE)
+        routed_ids = resolved.ids()
+        frozen = effective_routing(meta)
+        if frozen is not None and routed_ids != frozen:
+            return _routing_mismatch(args, store, meta, frozen, routed_ids)
+        pending = store.pending_checkpoint(meta.id)
+        if pending is not None:
+            print(f"campaign {meta.id}: checkpoint {pending.id} ({pending.gate}, "
+                  f"{len(pending.item_ids)} item(s)) waits for a human; nothing written")
+            print(f"  next: bughunter campaign review {t}")
+            return EXIT_CHECKPOINT
+        if frozen is None:
+            print(f"note: campaign {meta.id} has no recorded model card; resuming with "
+                  f"routing={_ids_label(routed_ids)}", file=sys.stderr)
+        unattended.campaign_id = meta.id
+        # 4. signals: SIGTERM => stop, SIGUSR1 => drain (flags only); SIGINT unchanged
+        restore = _install_unattended_signals(stop)
+        try:
+            # 5. the guard, the provider and the dispatch check share the unattended source
+            try:
+                env, http, loggers = _campaign_env(args.target, scope, resolved, meta.config,
+                                                   store, unattended=unattended)
+            except _RuntimeBuildError as exc:
+                return _fail(f"cannot build the model runtime: {exc}", EXIT_USAGE)
+            # 6. today's resume path: the card use, then the engine (codes + 14..17)
+            with ExitStack() as cleanup:
+                cleanup.callback(_close_runtime, env, http)
+                store.append_card_use(_card_use(meta, "resume", resolved, loggers,
+                                                _card_sources(args, routed)))
+                cleanup.pop_all()
+            return _drive_campaign(args.target, env, meta, http, loggers,
+                                   _resume_flags(args, resolved))
+        finally:
+            restore()
+
+    return _with_campaign_lock(store, body)
+
+
 def _routing_mismatch(
     args: argparse.Namespace, store: CampaignStore, meta: CampaignMeta,
     frozen: dict[RoutablePhase, str], given: dict[RoutablePhase, str],
@@ -1780,6 +2034,21 @@ def _print_tokens(totals: dict[str, dict[str, int]], malformed: int) -> None:
         print(f"  tokens: {malformed} malformed trajectory line(s) not counted")
 
 
+# `campaign status`: why the last run stopped, from `last_exit` (S4-2, §S4.4.10; the
+# campaign state stays `paused`, hyp. 125).
+_HALT_MOTIVES: dict[int, str] = {
+    EXIT_KILLED: "kill-switch (KILL_SWITCH, exit 14) — a human lifts it: "
+                 "`bughunter runner unkill`",
+    EXIT_RATE_CAP: "hourly request cap (RATE_CAP, exit 15) — resumes once the sliding hour "
+                   "frees room",
+    EXIT_BUDGET: "global token budget (TOKEN_BUDGET, exit 16) — a human releases it: "
+                 "`bughunter runner release --budget`",
+    EXIT_OUTSIDE_WINDOW: "outside the authorised time window (OUTSIDE_WINDOW, exit 17) — "
+                         "resumes at the next opening",
+    EXIT_INTERRUPTED: "stop request or interruption (STOP_REQUESTED, exit 130)",
+}
+
+
 def cmd_campaign_status(args: argparse.Namespace) -> int:
     """Read-only summary (no lock, no model, no network): works during a running campaign.
     ``--tokens`` (S2-4, §S2.6) adds the per-card server-reported usage of THIS campaign's
@@ -1817,6 +2086,9 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
           f"iterations={meta.iterations}/{cfg.max_iterations} {cards}")
     if payload["reroutes"]:
         print(f"  reroutes: {payload['reroutes']}")
+    motive = _HALT_MOTIVES.get(meta.last_exit) if meta.last_exit is not None else None
+    if motive is not None:
+        print(f"  last stop: {motive}")
     print(f"  gates={','.join(sorted(cfg.gates)) or 'none'} "
           f"families={','.join(cfg.families) or 'all configured'} "
           f"max_attempts={cfg.max_attempts} mutation={'on' if cfg.enable_mutation else 'off'} "
@@ -2140,6 +2412,14 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
     p_resume.add_argument("--reroute", action="store_true",
                           help="accept model cards that differ from the campaign's frozen "
                                "routing (human decision, recorded in campaign_cards.jsonl)")
+    p_resume.add_argument(
+        "--unattended", action="store_true",
+        help="unattended mode (launched by the runner): never extends, reroutes or approves; "
+             "needs every human gate; per-target hourly cap, global token budget and time "
+             "windows halt it (exit 15/16/17)")
+    p_resume.add_argument(
+        "--runner-config", default=None, dest="runner_config",
+        help="runner config YAML of --unattended (else $BUGHUNTER_RUNNER_CONFIG)")
     add_config_flags(p_resume, hidden=True)
     p_resume.set_defaults(func=cmd_campaign_resume)
 

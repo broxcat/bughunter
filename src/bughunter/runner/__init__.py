@@ -1,0 +1,37 @@
+"""Unattended runner (PLAN « Incrément S4 »). S4-2: the runner configuration schema and the
+required-gates constant; the supervisor loop is S4-3.
+
+The runner never approves anything, never creates a campaign and writes only under
+``state/.runner/`` (§S4.4.1)."""
+
+from __future__ import annotations
+
+from .config import (
+    RUNNER_CONFIG_ENV,
+    RUNNER_CONFIG_VERSION,
+    UNATTENDED_REQUIRED_GATES,
+    BudgetConfig,
+    LogsConfig,
+    NotifyConfig,
+    RunnerConfig,
+    RunnerConfigError,
+    TargetConfig,
+    load_runner_config,
+    parse_runner_config,
+    resolve_runner_config_path,
+)
+
+__all__ = [
+    "RUNNER_CONFIG_ENV",
+    "RUNNER_CONFIG_VERSION",
+    "UNATTENDED_REQUIRED_GATES",
+    "BudgetConfig",
+    "LogsConfig",
+    "NotifyConfig",
+    "RunnerConfig",
+    "RunnerConfigError",
+    "TargetConfig",
+    "load_runner_config",
+    "parse_runner_config",
+    "resolve_runner_config_path",
+]

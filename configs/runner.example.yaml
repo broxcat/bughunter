@@ -1,0 +1,40 @@
+# bughunter unattended runner — EXAMPLE configuration (PLAN « Incrément S4 » §S4.4.9).
+#
+# Copy it OUTSIDE the repository (e.g. /etc/bughunter/runner.yaml, root:bughunter 0640) and
+# point the runner at it: `--config <file>` / `--runner-config <file>` or
+# $BUGHUNTER_RUNNER_CONFIG (no implicit default).
+#
+# Rules (checked at load, any violation = exit 2):
+# - unknown keys are refused at every level;
+# - NO SECRET here: a key naming a url/token/password/secret/key is refused (only the NAME of
+#   an environment variable, in a *_env key, will ever be accepted — S4-5);
+# - the three human gates (after_recon, before_hunt, before_report) are MANDATORY for an
+#   unattended resume and are NOT configurable; a breached token budget always halts until
+#   a human runs `bughunter runner release --budget` (no "wait" mode);
+# - the runner only ever RESUMES campaigns a human started (`campaign run`), with their
+#   frozen config; it never approves anything and never submits anything anywhere.
+version: 1
+runner_label: "vps-1"              # label carried by notifications (no target data)
+poll_interval_s: 60
+max_concurrent_campaigns: 1        # 1..4
+stop_grace_s: 240                  # < TimeoutStopSec of the systemd unit
+max_child_runtime_s: 3600          # then drain (SIGUSR1), then SIGTERM after drain_grace_s
+drain_grace_s: 900
+error_backoff_s: [60, 300, 900, 3600]
+max_consecutive_errors: 5
+locked_backoff_s: 120
+dispatch_reserve: 60               # requests of headroom required before a hunt/validate dispatch
+recon_reserve: 300                 # headroom required before an asset's recon dispatch
+budget:
+  tokens_per_24h: 15000000         # GLOBAL, all targets, rolling 24 h
+  llm_calls_per_24h: 2000
+notify:
+  channels: [log]                  # log only in this version (webhook: S4-5, email: S4-7)
+logs:
+  events_max_bytes: 10485760
+  events_keep: 5
+targets:
+  - target: acme.example           # name passed to `campaign resume` (campaign created by a human)
+    alias: t1                      # the ONLY target identifier a notification carries
+    model: /opt/bughunter/models/qwen3-27b.yaml   # OR routing: <routing.yaml> — exactly one
+    requests_per_hour: 1200        # sliding hour, this target only

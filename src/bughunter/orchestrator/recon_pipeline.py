@@ -16,12 +16,16 @@ refusal is a ``returncode=126`` result. Passing a raw runner cannot bypass it.
 
 from __future__ import annotations
 
+import math
 import re
+import time
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from bughunter.memory import Endpoint, Memory
-from bughunter.security import Scope, ScopeGuard, halt_for
+from bughunter.security import Halt, HourlyCap, Scope, ScopeGuard, halt_for
 from bughunter.tools.base import RunCtx
 from bughunter.tools.recon.external import (
     CommandResult,
@@ -61,13 +65,28 @@ class ReconReport:
         return lines
 
 
-class _GuardedRunner:
-    """The ONE launch gate of the pipeline: ``check_launch`` before every ``run``."""
+def _monotonic() -> float:
+    """The recon duration clock (a seam: tests inject theirs)."""
+    return time.monotonic()
 
-    def __init__(self, runner: CommandRunner, guard: ScopeGuard, rate: int) -> None:
+
+class _GuardedRunner:
+    """The ONE launch gate of the pipeline: ``check_launch`` before every ``run``.
+
+    Unattended (the guard's halt source has an ``hourly`` cap, S4-2, §S4.4.5): after each
+    tool — whatever its outcome — ``ceil(rate × duration)`` requests are CHARGED to the cap
+    (never refused: the margin was checked once, before the asset's dispatch; checking
+    between two tools would loop forever on a recon longer than the cap, hyp. 132). The
+    duration is measured on a MONOTONIC clock; the booked timestamps are the cap's own. A
+    charge that fails (unreadable cap) is ``Halt(RATE_CAP)`` — unless an exception is already
+    in flight from the tool (``Halt``, ``KeyboardInterrupt``…), which is never masked."""
+
+    def __init__(self, runner: CommandRunner, guard: ScopeGuard, rate: int, *,
+                 monotonic: Callable[[], float] | None = None) -> None:
         self._runner = runner
         self._guard = guard
         self._rate = rate  # requests/s the tools are throttled to (S4-2: hourly charge)
+        self._monotonic = monotonic if monotonic is not None else _monotonic
 
     def available(self, tool: str) -> bool:
         return self._runner.available(tool)  # a PATH lookup, not an egress
@@ -81,7 +100,25 @@ class _GuardedRunner:
                 raise halt_for(decision)  # never launched
             return CommandResult(present=True, returncode=126, stdout="",
                                  stderr=f"refused [{decision.reason}]")
-        return self._runner.run(argv, stdin=stdin, timeout=timeout)
+        hourly = self._guard.halts.hourly if self._guard.halts is not None else None
+        if hourly is None:
+            return self._runner.run(argv, stdin=stdin, timeout=timeout)
+        started = self._monotonic()
+        try:
+            result = self._runner.run(argv, stdin=stdin, timeout=timeout)
+        except BaseException:
+            with suppress(Halt):  # the tool's own exception wins (never masked)
+                self._charge(hourly, started)
+            raise
+        self._charge(hourly, started)
+        return result
+
+    def _charge(self, hourly: HourlyCap, started: float) -> None:
+        elapsed = max(0.0, float(self._monotonic()) - float(started))
+        try:  # rounded to 1e-6 first: float noise never adds a phantom request
+            hourly.charge(math.ceil(round(self._rate * elapsed, 6)))
+        except (OSError, ValueError):
+            raise Halt("RATE_CAP", "hourly cap state unreadable (fail closed)") from None
 
 
 def _dedupe(items: list[str]) -> list[str]:

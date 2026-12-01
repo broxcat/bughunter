@@ -15,8 +15,10 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 from urllib.parse import urlsplit
+
+from .policy import TimeWindow
 
 AssetFormat = Literal[
     "URL", "WILDCARD_DOMAIN", "DOMAIN", "SUBDOMAIN", "HOSTNAME", "IP", "CIDR"
@@ -318,10 +320,12 @@ def asset_allows_url(asset: ScopeAsset, value: str) -> bool:
 
 @dataclass(frozen=True)
 class Scope:
-    """A loaded ``scope.json``: authorised assets + deny-wins exclusions."""
+    """A loaded ``scope.json``: authorised assets + deny-wins exclusions (+ the program's
+    optional authorised hours, S4-2)."""
 
     assets: list[ScopeAsset]
     exclusions: list[str]
+    time_windows: tuple[TimeWindow, ...] = ()
 
     def allows_host(self, host: str) -> bool:
         return any(asset_allows_host(a, host) for a in self.assets)
@@ -342,7 +346,29 @@ def load_scope(path: str | Path) -> Scope:
         raise ScopeError("scope.json 'assets' and 'exclusions' must be arrays")
     assets = [detect_scope_asset(str(a)) for a in assets_raw]
     exclusions = [str(e) for e in exclusions_raw]
-    return Scope(assets=assets, exclusions=exclusions)
+    return Scope(assets=assets, exclusions=exclusions,
+                 time_windows=_load_time_windows(data.get("time_windows", [])))
+
+
+_WINDOW_KEYS = frozenset({"start", "end", "tz"})
+
+
+def _load_time_windows(raw: Any) -> tuple[TimeWindow, ...]:
+    """``"time_windows": [{"start": "HH:MM", "end": "HH:MM", "tz": "<IANA>"}, …]`` (S4-2,
+    optional; ``[]`` = no restriction). Anything else — another type, a missing or unknown
+    key, a bad ``HH:MM``, an unknown zone — is a ``ScopeError`` (fail closed, Q11)."""
+    if not isinstance(raw, list):
+        raise ScopeError("scope.json 'time_windows' must be an array")
+    windows: list[TimeWindow] = []
+    for i, entry in enumerate(raw):
+        if not isinstance(entry, dict) or set(entry) != _WINDOW_KEYS:
+            raise ScopeError(f"scope.json time_windows[{i}] must be an object with exactly "
+                             "the keys start, end, tz")
+        try:
+            windows.append(TimeWindow(entry["start"], entry["end"], entry["tz"]))
+        except ValueError as exc:
+            raise ScopeError(f"scope.json time_windows[{i}]: {exc}") from None
+    return tuple(windows)
 
 
 ASSET_FORMATS: tuple[str, ...] = get_args(AssetFormat)

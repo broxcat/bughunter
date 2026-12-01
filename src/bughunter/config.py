@@ -8,19 +8,26 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from bughunter.security import (
     HaltSource,
+    HourlyCap,
     KillSwitch,
     Scope,
     ScopeError,
     ScopeGuard,
+    StopFlag,
+    TokenMeter,
     detect_scope_asset,
     global_kill_paths,
+    hourly_cap_path,
     load_scope,
     target_kill_path,
+    token_meter_path,
 )
 from bughunter.security.policy import (
     DEFAULT_REQUESTS_PER_SECOND,
@@ -111,7 +118,8 @@ def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
 
 
 def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
-    """ExecutionPolicy from env identity + scope exclusions (inherited rate defaults)."""
+    """ExecutionPolicy from env identity + scope exclusions (inherited rate defaults) + the
+    scope's optional authorised hours (``time_windows``, S4-2; none => any hour)."""
     host_rules: list[str] = []
     url_prefixes: list[str] = []
     if scope is not None:
@@ -126,6 +134,7 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
         requests_per_second=requests_per_second(),
         host_exclusions=host_rules,
         url_exclusions=url_prefixes,
+        time_windows=list(scope.time_windows) if scope is not None else [],
     )
 
 
@@ -136,6 +145,24 @@ def default_halts(target: str) -> HaltSource:
     ``lstat`` at use, I76)."""
     return HaltSource(kill=KillSwitch((*global_kill_paths(state_root()),
                                        target_kill_path(target_dir(target)))))
+
+
+def unattended_halts(target: str, *, stop: StopFlag, requests_per_hour: int,
+                     tokens_per_24h: int, llm_calls_per_24h: int,
+                     clock: Callable[[], float] = time.time) -> HaltSource:
+    """The halt source of an UNATTENDED ``campaign resume`` (S4-2, §S4.4.6 step 5): the same
+    kill-switch as :func:`default_halts`, the process's stop flag, windows as halts, the
+    target's :class:`HourlyCap` (``state/.runner/reqcap/<t>.json``) and the GLOBAL
+    :class:`TokenMeter` (``state/.runner/meter.json``). Building it touches NOTHING on disk
+    (the cap files appear at the first consumption); attended commands never call it (I76)."""
+    root = state_root()
+    return HaltSource(
+        kill=default_halts(target).kill, stop=stop, window_halts=True,
+        hourly=HourlyCap(hourly_cap_path(root, safe_target_name(target)),
+                         limit=requests_per_hour, clock=clock),
+        meter=TokenMeter(token_meter_path(root), max_tokens=tokens_per_24h,
+                         max_calls=llm_calls_per_24h, clock=clock),
+    )
 
 
 def build_guard(scope: Scope, target: str, *, halts: HaltSource | None = None) -> ScopeGuard:

@@ -206,3 +206,146 @@ def test_runner_kill_global_is_the_only_creator_of_the_runner_dir(
     assert main(["runner", "unkill", "--target", CAMPAIGN]) == 0
     remaining = tree(state_root)
     assert set(remaining) - set(before) == {".runner"}      # the empty dir stays (harmless)
+
+
+# --- S4-2 extension (I76 for what S4-2 adds) -------------------------------------------------
+# (b) no attended command ever BUILDS an hourly cap / token meter / unattended halt source or
+#     installs the unattended signal handlers (so no reqcap/meter file can appear);
+# (c) ``state/.runner/`` (reqcap + meter only) appears after an UNATTENDED child, which adds no
+#     new kind of file under ``state/<t>/``; a child halted in pre-flight creates nothing.
+
+from bughunter import cli, config  # noqa: E402
+from bughunter.campaign import CampaignStore  # noqa: E402
+from bughunter.security import HourlyCap, TokenMeter  # noqa: E402
+
+
+@dataclass
+class Builds:
+    calls: list[str] = field(default_factory=list)
+
+
+def _spy_builds(m: pytest.MonkeyPatch) -> Builds:
+    builds = Builds()
+    for cls in (HourlyCap, TokenMeter):
+        real_init = cls.__init__
+
+        def init(self: Any, *a: Any, _real: Any = real_init, _n: str = cls.__name__,
+                 **k: Any) -> None:
+            builds.calls.append(_n)
+            _real(self, *a, **k)
+
+        m.setattr(cls, "__init__", init)
+    real_halts = config.unattended_halts
+
+    def halts(*a: Any, **k: Any) -> Any:
+        builds.calls.append("unattended_halts")
+        return real_halts(*a, **k)
+
+    m.setattr(config, "unattended_halts", halts)
+
+    def install(stop: Any) -> Any:
+        builds.calls.append("signals")
+        return lambda: None
+
+    m.setattr(cli, "_install_unattended_signals", install)
+    return builds
+
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_attended_commands_never_build_a_cap_or_a_meter(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], spy_install: Any
+) -> None:
+    rig = S4Rig()
+    root = tmp_path / name
+    state_root, flags = install_s4(root, monkeypatch, rig)
+    sc = Scenario(name, root, state_root, flags, rig)
+    capsys.readouterr()
+    with monkeypatch.context() as m:
+        builds = _spy_builds(m)
+        spy = spy_install(m, state_root)
+        SCENARIOS[name](Driver(sc, capsys))
+    assert builds.calls == []
+    assert spy.touched == [] and not (state_root / ".runner").exists()
+
+
+def _runner_yaml(root: Path, card: str) -> Path:
+    path = root / "etc" / "runner.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "version: 1\n"
+        "targets:\n"
+        f"  - target: {CAMPAIGN}\n"
+        f"    model: {card}\n", encoding="utf-8")
+    return path
+
+
+def _to_hunt(sc: Scenario, run: Driver) -> None:
+    """``campaign run`` (attended, three gates) up to the approved before_hunt gate."""
+    step = run(["campaign", "run", CAMPAIGN], llm=True)
+    store = CampaignStore(sc.state_root / CAMPAIGN)
+    for _ in range(4):
+        meta = store.load_meta()
+        assert meta is not None
+        ck = store.pending_checkpoint(meta.id)
+        if step.exit != 10 or ck is None:
+            break
+        run(["campaign", "approve", CAMPAIGN, ck.id, "--all"])
+        if ck.gate == "before_hunt":
+            return
+        step = run(["campaign", "resume", CAMPAIGN], llm=True)
+    raise AssertionError("no before_hunt gate reached")
+
+
+@pytest.mark.parametrize("mode", ["attended", "unattended"])
+def test_runner_dir_appears_only_with_an_unattended_child(
+    mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], spy_install: Any
+) -> None:
+    rig = S4Rig()
+    state_root, flags = install_s4(tmp_path, monkeypatch, rig)
+    monkeypatch.setattr(cli, "_unattended_clock", lambda: 1_700_000_000.0)
+    monkeypatch.setattr(cli, "_install_unattended_signals", lambda stop: lambda: None)
+    sc = Scenario(mode, tmp_path, state_root, flags, rig)
+    run = Driver(sc, capsys)
+    _to_hunt(sc, run)
+    assert not (state_root / ".runner").exists()
+    extra = (["--unattended", "--runner-config", str(_runner_yaml(tmp_path, flags[1]))]
+             if mode == "unattended" else [])
+    step = run(["campaign", "resume", CAMPAIGN, *extra], llm=True)
+    assert step.exit in (0, 10, 11) and step.llm_calls and step.target_requests
+    runner = sorted(k for k in step.after if k == ".runner" or k.startswith(".runner/"))
+    if mode == "attended":
+        assert runner == []
+    else:
+        assert runner == [".runner", ".runner/meter.json", ".runner/meter.lock",
+                          ".runner/reqcap", f".runner/reqcap/{CAMPAIGN}.json",
+                          f".runner/reqcap/{CAMPAIGN}.lock"]
+    # no new KIND of file under state/<t>/ (same top-level names as the attended resume)
+    names = {k.split("/")[1] for k in step.after if k.startswith(f"{CAMPAIGN}/")}
+    assert names <= {".campaign.lock", ".ledger.lock", ".ratelimit", "accounts.json",
+                     "campaign.json", "campaign.jsonl", "campaign_cards.jsonl",
+                     "checkpoints.jsonl", "endpoints.jsonl", "findings.jsonl",
+                     "hypotheses.jsonl", "raw", "reports", "scope.json", "surface.json",
+                     "trajectories.jsonl"}, names
+    assert not any(k.endswith("/KILL") for k in step.after)
+
+
+def test_a_child_halted_in_preflight_touches_no_runner_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    spy_install: Any
+) -> None:
+    rig = S4Rig()
+    state_root, flags = install_s4(tmp_path, monkeypatch, rig)
+    sc = Scenario("preflight", tmp_path, state_root, flags, rig)
+    run = Driver(sc, capsys)
+    _to_hunt(sc, run)
+    cfg = _runner_yaml(tmp_path, flags[1])
+    cfg.write_text(cfg.read_text(encoding="utf-8")
+                   + "budget:\n  tokens_per_24h: 1\n  llm_calls_per_24h: 1\n", encoding="utf-8")
+    before = tree(state_root)
+    with monkeypatch.context() as m:
+        spy = spy_install(m, state_root)
+        step = run(["campaign", "resume", CAMPAIGN, "--unattended", "--runner-config",
+                    str(cfg)], llm=True)
+    assert step.exit == 16 and spy.touched == [] and tree(state_root) == before

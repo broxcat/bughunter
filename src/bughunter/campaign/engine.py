@@ -641,9 +641,16 @@ def _unprobed_reason(out: HuntOutcome | ValidateOutcome) -> str | None:
     return "STEP_BUDGET" if out.step_budget_exhausted else None
 
 
+def next_pick_is_recon(items: list[WorkItem]) -> bool:
+    """Read-only: the engine's next dispatch over ``items`` is an asset's recon (it picks an
+    approved ``to_recon`` asset before anything else). The single source of that rule for
+    the unattended pre-flight and dispatch check (S4-2); writes nothing."""
+    return bool(_Engine.recon_ready(items))
+
+
 __all__ = [
     "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR",
     "EXIT_INTERRUPTED", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
     "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "CampaignEnv", "CampaignResult",
-    "new_campaign", "run_campaign",
+    "new_campaign", "next_pick_is_recon", "run_campaign",
 ]
