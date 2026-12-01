@@ -1,6 +1,16 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.18.2 — incrément S2.5 (durcissement post-S3-1, FIGÉ v1.18, amendé v1.18.1)
+> **Statut : v1.20 — incrément S4 (exécution continue 24/7 sans surveillance) : première tranche
+> S4-0..S4-4 FIGÉE v1.20 (2026-12-01)** sur décisions utilisateur (§S4.10 « Questions S4 —
+> TRANCHÉES ») ; S4-5..S4-8 restent PROPOSÉS. Section « Incrément S4 », fin de document : faits
+> §S4.0, écart §S4.1, gating §S4.2, roadmap §S4.3, contrat FIGÉ §S4.4, invariants I59–I76, tests
+> §S4.6, unités et ordre FIGÉ §S4.8. Aucun code ; S4 NON COMMENCÉ (prochaine étape : commit
+> `docs(plan)` v1.20 seul, puis S4-0). S3 toujours EN PAUSE. Le reste du statut v1.18.2
+> ci-dessous est inchangé (main `2e450ed`).
+>
+> **Historique — v1.19 : S4 PROPOSÉ (2026-12-01)** — remplacé par le gel v1.20.
+>
+> **Historique — v1.18.2 : incrément S2.5 (durcissement post-S3-1, FIGÉ v1.18, amendé v1.18.1)
 > LIVRÉ sur main** dans l'ordre FIGÉ : docs dda75bc (v1.18) + ef4b9db (v1.18.1), **S2.5-1**
 > 867552a (réparation de queue du logger de trajectoires sous `flock` du fichier lui-même),
 > correctif de test a824ce6 (flake ESRCH `burp` stdio), **S2.5-2** d0f8f33 (refus exact
@@ -33,6 +43,57 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.20 (2026-12-01, incrément S4 — première tranche FIGÉE, décisions utilisateur)** — Aucun
+  code ; PLAN seul ; S4 non commencé. (1) Les onze questions S4 sont TRANCHÉES (§S4.10, ex-
+  « Questions ouvertes S4 ») : unit systemd durcie livrée, Docker documenté seulement (Q1) ;
+  `runner run` service continu par défaut + `runner run --once` (même tick) pour timer/cron (Q2) ;
+  notifications log seul en tranche 1, webhook JSON générique en tranche 2 (URL épinglée, sans
+  redirection, ids/compteurs seulement), e-mail optionnel plus tard (Q3) ; plafonds par défaut
+  1200 req/h par cible, 15 M tokens et 2000 appels LLM par 24 h glissantes, 1 campagne
+  concurrente ; plafond horaire et fenêtres reprennent seuls AVEC notification, le budget arrête
+  jusqu'à `runner release --budget` (humain) (Q4) ; kill-switch `state/.runner/KILL` +
+  `state/<t>/KILL` + SIGTERM gracieux, levée humaine seulement, exit 14 sans redémarrage systemd
+  (Q5) ; scope guard + unit durcie maintenant, drop-in réseau en S4-7 (Q6) ; première tranche
+  S4-0..S4-4 (Q7) ; commits directs sur `main` (Q8) ; gating par campagne, §S1.9 inchangé, S4-8
+  optionnelle (Q9) ; les TROIS gates obligatoires en non-surveillé, `resume --unattended` refuse
+  une campagne à laquelle il en manque un (Q10) ; `time_windows` optionnel dans `scope.json`,
+  fuseau inconnu = erreur, jamais de repli UTC silencieux (Q11). (2) Statuts : S4-0..S4-4 « FIGÉ
+  v1.20 (2026-12-01) » ; S4-5..S4-8 « PROPOSÉ ». (3) Conséquences contractuelles :
+  `UNATTENDED_REQUIRED_GATES = DEFAULT_GATES` devient une constante de code (clé
+  `unattended_required_gates` RETIRÉE de la config runner) ; `budget.on_breach` RETIRÉ (toujours
+  arrêt + release humain) ; `TimeWindow` valide `HH:MM`/fuseau à la construction et le repli UTC de
+  `ScopeGuard._in_window` est SUPPRIMÉ ; nouveaux événements notifiés `window_paused`/
+  `window_resumed` (et `rate_cap_resumed` explicitement émis à la reprise) ; règle d'empreinte
+  disque explicitée (§S4.4.1 règle 7) et nouvel invariant **I76** : aucun nouveau fichier sous
+  `state/<t>/` ni `state/.runner/` dans AUCUN scénario golden existant (S1a, I29, S3-0, S4-0) ;
+  `state/.runner/` n'est créé que par les sous-commandes `runner …` et par l'enfant `campaign
+  resume --unattended` ; `state/<t>/KILL` seulement par `runner kill --target`. S4-0 re-vérifié :
+  inclut la matrice étendue « rien écrit / rien soumis » (`approve`, `reject`, `requeue`,
+  `discard`, `campaign report`). (4) Hypothèses 114–134 deviennent des DÉCISIONS ; 135–137
+  ajoutées. En-tête, §1, §5, §11, §12, §S1.12, roadmap, §S1.15 alignés.
+- **v1.19 (2026-12-01, incrément S4 PROPOSÉ — en attente des réponses utilisateur)** — Aucun
+  code ; PLAN seul ; rien de figé (gel prévu en v1.20 après « Questions ouvertes S4 »). S3 reste EN
+  PAUSE. (1) Nouvelle section « Incrément S4 — exécution continue (PROPOSÉ v1.19) » : faits vérifiés
+  sur main `2e450ed` avec fichier:ligne (§S4.0 — dont : un gate n'ouvre qu'à l'inactivité et arrête
+  tout le run, un seul pending par campagne ; `resume` appende une `CardUse` même sur pending ; sans
+  `before_report` un rapport est écrit sans humain ; les plages horaires du guard n'ont AUCUNE source
+  en production ; `covers_url`/`check_host` servent l'admission et `in_scope` — un kill-switch y
+  serait destructeur ; `ScopeViolation` est convertie en `scope_denied` par react et coûte une
+  tentative ; le LLM et la recon externe échappent au guard ; aucun SIGTERM géré ; tout nouveau
+  fichier sous `state/<t>/` casse les goldens I29/S3-0) ; analyse d'écart avec l'esquisse v1.11
+  (§S4.1) ; décision de gating (§S4.2 : par campagne, §S1.9 inchangé) ; roadmap S4-0..S4-8
+  (§S4.3) ; contrat de la première tranche S4-1..S4-4 prêt à figer (§S4.4 : `security/halt.py` —
+  `Halt(BaseException)`, `KillSwitch`, `StopFlag`, `HourlyCap`, `TokenMeter`, `HaltSource` ; raisons
+  `KILL_SWITCH`/`STOP_REQUESTED`/`HOURLY_CAP` dans `check_url` seulement ; `llm/halting.py` ;
+  lanceur recon gardé ; `CampaignEnv.halt_check` ; codes 14–17 ; `campaign resume --unattended` ;
+  `bughunter runner run|status|review|stop|release|kill|unkill` ; file asynchrone = checkpoints
+  pending existants + notifications à clés fixes ; journal `state/.runner/events.jsonl` à rotation
+  intégrée ; config runner stricte sans secret ; unit systemd durcie livrée comme fichier) ;
+  invariants I59–I75 (§S4.5), plan de tests (§S4.6), unités (§S4.8), hors périmètre (§S4.9) ;
+  onze questions ouvertes avec recommandations. (2) S4-0 (proposé) prend en charge le suivi §S1.15
+  « matrice I58 incomplète » (renforcement « rien écrit / rien soumis » pour `approve`, `reject`,
+  `requeue`, `discard`, `campaign report`). (3) Hypothèses 114–134 PROPOSÉES (§13). (4) En-tête,
+  §1, §5, §11, §12, §S1.12, roadmap (esquisse S4 marquée remplacée), §S1.15 alignés.
 - **v1.18.2 (2026-12-01, clôture S2.5 — dérive d'implémentation acceptée)** — Aucun code ;
   PLAN seul. (1) Statut : S2.5 LIVRÉ sur main dans l'ordre FIGÉ — docs dda75bc (v1.18) +
   ef4b9db (v1.18.1), S2.5-1 867552a, a824ce6 (`test(burp)` : `_alive` de
@@ -607,6 +668,8 @@ bughunter-cli/
       checkpoints.py          # gates HITL : open/decide/requeue/discard/render_review
       engine.py               # run_campaign (ordonnanceur déterministe) + codes de sortie
       report.py               # rapport LOCAL md+json (jamais d'envoi)
+    runner/                   # (S4, FIGÉ v1.20 (2026-12-01)) superviseur non surveillé : config, plan (pur), supervisor, events, notify, state, views — §S4.4
+    __main__.py               # (S4, FIGÉ v1.20 (2026-12-01)) `python -m bughunter` (enfants du runner)
     integrations/             # (S3, FIGÉ v1.17 (2026-11-30)) intégrations SORTANTES — remplace le placeholder burp/
       burp_mcp/               # CLIENT MCP de Burp en LECTURE SEULE, off par défaut — voir « Incrément S3 » §S3.1
     agents/
@@ -635,6 +698,7 @@ bughunter-cli/
       scope.py                # parsing/normalisation périmètre (port de detectScopeAsset)
       scope_guard.py          # point de passage obligé: allow/deny/rate/horaires/catégories
       policy.py               # ExecutionPolicy (rps, concurrency, catégories, identité)
+      halt.py                 # (S4, FIGÉ v1.20 (2026-12-01)) Halt(BaseException), KillSwitch, StopFlag, HourlyCap, TokenMeter — §S4.4.2
     memory/
       __init__.py
       ledger.py               # append-only JSONL (endpoints, hypotheses, findings)
@@ -666,6 +730,11 @@ bughunter-cli/
                               #   .campaign.lock, reports/<campaign_id>-<NN>.{md,json}
                               # (S1.5-1, FIGÉ v1.13) + .ledger.lock (verrou d'append des ledgers mémoire)
                               # (S3-2, FIGÉ v1.17 sous réserve v1.17.1) + burp/imports.jsonl (compteurs d'import, origines scrubées)
+                              # (S4, FIGÉ v1.20 (2026-12-01)) + KILL (posé/levé par un humain seulement) ; AUCUN autre nouveau fichier
+  state/.runner/              # (S4, FIGÉ v1.20, gitignoré ; créé SEULEMENT par `runner …` et `campaign resume --unattended`) runner.lock, runner.json, events.jsonl[.N], KILL, STOP, HALT,
+                              #   meter.json/.lock, reqcap/<t>.json/.lock — jamais créé par les commandes attended
+  configs/runner.example.yaml # (S4, FIGÉ v1.20 (2026-12-01)) exemple de config runner (aucun secret possible)
+  packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01)) bughunter-runner.service + README (jamais installé par les tests)
   tests/                      # pytest (unit + golden-file parsers)
 ```
 
@@ -993,6 +1062,14 @@ sur l'axe 2.
 un serveur MCP **local** configuré (boucle locale littérale) — il ne transporte aucune requête
 vers la cible (opérations de lecture allowlistées seulement) et n'est exposé à aucun agent ;
 tout ce qu'il ramène passe par `covers_url` avant usage (§S3.1, §S3.5).
+**(S4, FIGÉ v1.20 (2026-12-01), §S4.4)** Arrêts (kill-switch, demande d'arrêt, plafond
+horaire) : raisons `KILL_SWITCH`/`STOP_REQUESTED`/`HOURLY_CAP` contrôlées par `check_url`/
+`check_redirect` (kill EN TÊTE, plafond horaire EN DERNIER) ; `HttpClient` lève alors
+`Halt(BaseException)` au lieu de `ScopeViolation`. Ils ne touchent JAMAIS `covers_url`,
+`check_host` ni l'admission (appartenance ≠ autorisation d'émettre). Les plages horaires gagnent
+une source (`scope.json` → `time_windows`, aujourd'hui inexistante) ; fuseau inconnu = erreur,
+plus aucun repli UTC silencieux. Notifications du runner =
+nouveau canal SORTANT hors cible (URL épinglée, ids seulement), jamais exposé aux agents.
 
 ---
 
@@ -1164,6 +1241,8 @@ requeue|discard|report <target> …` — surface complète, codes de sortie : «
 [--item-shape]`, `bughunter burp import <target> [--burp-config <f>]`, `campaign run … --burp
 [--burp-config <f>]` ; flags locaux aux sous-commandes (refusés ailleurs, exit 2) ; absents ⇒
 comportement octet pour octet identique (I46).
+**(S4, FIGÉ v1.20 (2026-12-01), §S4.4.10)** `bughunter runner run|status|review|stop|release|kill|
+unkill` et `campaign resume … --unattended --runner-config <f>` ; codes moteur 14–17.
 
 ---
 
@@ -1183,7 +1262,7 @@ comportement octet pour octet identique (I46).
 | **S2** Routing phase→card (FIGÉ v1.15 (2026-11-30), LIVRÉ : 47712ff, f823d3a, 03cf971, 9a6fed6, 1b37942, c723009, 9526a8d, f2049a5 ; §S2, dérive §S2.11) | S2-0 golden mono-card ; S2-1 `llm/routing.py` ; S2-2 CLI standalone ; S2-3 gel par campagne + historique des cards ; S2-4 tokens par card ; S2-5 plafond `--max-steps` ; S2-6 raison `SCOPE_REFUSED` ; sans config = identique | core-engineer, tooling-engineer, eval-engineer | reviewer (I29–I39) |
 | **S2.5** Durcissement post-S3-1 (FIGÉ v1.18 (2026-11-30), LIVRÉ : 867552a, d0f8f33, 8bbca15 (+ a824ce6 test) ; §H, dérive §H.8) | S2.5-1 logger de trajectoires : `flock` du fichier lui-même par append (aucun nouveau fichier, v1.18.1) + réparation de queue avant chaque append + fsync ; S2.5-2 `HttpClient.sent_count`, outcome `partial_refused`, raison `PARTIAL_REFUSED` (lignes 5/8, `LEGAL_EDGES` 22), hint `CAUSE_HINTS["PARTIAL_REFUSED"]`, affichage, export Training ; S2.5-3 remède à nom `.bak[.N]` libre | core-engineer, tooling-engineer, eval-engineer | reviewer (I51–I58 ; 4 exceptions nominatives §H.6) |
 | **S3** Burp MCP lecture seule (FIGÉ v1.17 (2026-11-30), EN PAUSE : S3-0 d1e384d, S3-1 275fcbf commités ; v1.17.1 en attente de `burp doctor --item-shape` (aucun Burp disponible) ; décisions §S3.11) | S3-0 golden sans Burp ; S3-1 client + allowlist + `burp doctor` ; **point d'arrêt Q8 ⇒ v1.17.1** ; S3-2 ingestion scope-gardée ; S3-3 `burp import` ; S3-4 `campaign run --burp` (FIGÉ v1.17, sous réserve du gel du format v1.17.1) ; aucun envoi via Burp (S3b retiré) | tooling-engineer, core-engineer, eval-engineer | reviewer (I40–I50) |
-| **S4** 24/7 VPS (PROPOSÉ, non figé) | kill-switch au guard, plafonds persistés, logs structurés, supervision par codes de sortie | tooling-engineer, core-engineer, eval-engineer | reviewer |
+| **S4** 24/7 VPS (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), non commencés ; S4-5..S4-8 PROPOSÉS ; « Incrément S4 », décisions §S4.10) | S4-0 golden pré-S4 + matrice « rien écrit » ; S4-1 kill-switch/arrêt (`Halt`) sur HTTP, LLM, recon, dispatch ; S4-2 `--unattended` + plafond horaire + budget global + fenêtres ; S4-3 runner + file asynchrone + notifications log + journal ; S4-4 unit systemd + docs ; tranche 2 : webhook, journal par requête, durcissement réseau | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I76) |
 
 Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité cohérente.
 
@@ -1605,6 +1684,77 @@ dérive §H.8
      restants (`._client` étranger, référence stockée, `getattr`, transport direct) n'existent
      pas dans le code et relèvent d'un durcissement de test ultérieur (suivi §S1.15).
 
+**Hypothèses S4 — DÉCISIONS v1.20 (2026-12-01)** *(confirmées par l'utilisateur, §S4.10 ; elles
+portent sur S4-0..S4-4, FIGÉS ; ce qui concerne S4-5..S4-8 reste PROPOSÉ)*
+114. **Gating par campagne conservé** — un gate n'ouvre qu'à l'inactivité (§S4.0 A1) ; « le runner
+     continue ailleurs » = autres cibles ; « un pending par gate » différé (S4-8) — §S4.2 *(décision utilisateur Q9)*.
+115. **Le runner ne crée jamais de campagne** — il ne fait que `resume` de campagnes créées par un
+     humain, config gelée ; `--extend`/`--reroute`/`--new` interdits en non-surveillé (escalade).
+116. **Superviseur = processus séparé lançant des enfants `campaign resume --unattended`** —
+     isolation des crashs, réutilise reprise et codes de sortie ; pas de threads dans un seul
+     processus (signaux et état partagé plus simples à prouver).
+117. **`Halt` dérive de `BaseException`** — traverse `except (ValueError, RuntimeError, …)` de react
+     et les `except Exception` du moteur : un arrêt n'est ni un refus de scope ni une erreur, et ne
+     coûte aucune tentative ; aucun `except BaseException` qui avale n'existe dans `src/`.
+118. **Arrêts jamais dans l'appartenance** — `covers_url`/`check_host`/`in_scope`/admission ignorent
+     kill/stop/plafonds : sinon l'admission et la re-vérification RETIRERAIENT des items
+     (`SCOPE_REVOKED`) ou traceraient de faux `dropped` (irréversible).
+119. **Le kill bloque HTTP cible, LLM, lancements recon et dispatch ; pas les notifications ni le
+     tokenizer** — les notifications sont le canal humain (ids seulement) ; le tokenizer ne génère
+     rien.
+120. **Fichiers runner sous `state/.runner/` uniquement** — aucun nouveau fichier sous `state/<t>/`
+     en attended (goldens I29/S3-0, I52) ; seul `state/<t>/KILL` (posé par un humain) y vit. Un
+     nom de cible ne peut pas valoir `.runner` (`safe_target_name` retire le point initial).
+121. **Plages horaires : source = clé optionnelle `time_windows` de `scope.json`** — règle du
+     programme, appliquée par le guard à toutes les commandes ; fuseau/`HH:MM` invalides ⇒
+     `ScopeError` (échec fermé) ; jours de semaine hors périmètre *(décision utilisateur Q11)*.
+122. **Plafond horaire = fenêtre GLISSANTE 3600 s persistée** (`HourlyCap`), distincte du
+     `RateLimiter` par seconde (inchangé) ; écriture atomique sous verrou voisin (une coupure ne
+     remet jamais le compteur à zéro, contrairement à `.ratelimit`).
+123. **Budget tokens = compteur VIVANT autoritaire (`TokenMeter`), trajectoires = audit** — relire
+     les trajectoires avant chaque appel est O(fichier) et par cible (§S4.0 D3) ; usage absent de
+     la réponse ⇒ réserve pire-cas comptée (`estimated`).
+124. **Aucune table de prix** — « coût » = tokens + appels ; un coût monétaire exigerait des prix
+     fournis par l'utilisateur dans la config runner (S4-8), jamais dans le code ni la card.
+125. **Codes 14–17 nouveaux, `CampaignState` inchangé** — `paused` + `last_exit` (déjà un entier
+     libre) ; aucun changement de schéma de `campaign.json` ; 12 (`max_iterations`) garde son sens.
+126. **Signaux** — SIGTERM ⇒ drapeau (arrêt au prochain acte sortant), SIGUSR1 ⇒ drain (arrêt à
+     la frontière de dispatch) ; un gestionnaire ne lève jamais (pas d'exception asynchrone au
+     milieu d'une écriture durable) ; SIGKILL en secours reste sûr (§S1.5.1).
+127. **Gates exigés en non-surveillé = les trois `DEFAULT_GATES`** *(décision utilisateur Q10)* —
+     constante de code `UNATTENDED_REQUIRED_GATES = DEFAULT_GATES`, NON configurable ; il en manque
+     un ⇒ `campaign resume --unattended` sort en 2 sans rien écrire et le runner suspend la cible.
+128. **Notifications : ids et compteurs seulement, livraison « au moins une fois » dédupliquée** —
+     jamais de nom de cible (alias configuré), URL, contenu ni secret ; échec jamais bloquant,
+     toujours APRÈS la persistance de l'arrêt ; webhook (S4-5) : URL via `*_env`, https (ou boucle
+     locale / 100.64.0.0/10), sans redirection, `trust_env=False`.
+129. **Rotation des journaux par le runner lui-même (taille)** — aucun démon ; la sortie des
+     enfants va à journald (systemd) ou au terminal.
+130. **Unit systemd livrée comme fichier, jamais installée par les tests** —
+     `RestartPreventExitStatus=2 14` : ni une config invalide ni un kill ne bouclent en redémarrage.
+131. **`src/bughunter/__main__.py` ajouté** — les enfants sont lancés par `sys.executable -m
+     bughunter` (même venv que le runner, aucune résolution de `PATH`).
+132. **Recon non surveillée : marge contrôlée AVANT le dispatch, imputation a posteriori** — un
+     contrôle entre deux outils ferait boucler une recon plus longue que le plafond ; dépassement
+     borné à la recon d'UN actif ; kill/stop/fenêtre restent contrôlés avant chaque outil.
+133. **Relance d'une cible en attente humaine (10/11/12) seulement si son empreinte change** —
+     sinon chaque tick appendrait une `CardUse` (§S4.0 A5).
+134. **Kill-switch câblé par `build_guard` pour TOUTES les commandes** (attended compris, coût : un
+     `lstat` par requête) ; le serveur MCP s'arrête sous kill (échec fermé, `mcp/**` inchangé) ;
+     `eval/xbow_solver.py` hors périmètre (S4-8).
+135. **`TimeWindow` validé à la construction, repli UTC supprimé** *(décision utilisateur Q11)* —
+     `HH:MM` hors `00:00..23:59` ou fuseau inconnu de `zoneinfo` ⇒ `ValueError` (⇒ `ScopeError` au
+     chargement de `scope.json`) ; `ScopeGuard._in_window` ne remplace plus jamais un fuseau par UTC.
+136. **Empreinte disque** — `state/.runner/` n'est créé que par les sous-commandes `runner …` (dont
+     `runner kill` global) et par l'enfant `campaign resume --unattended` ; `state/<t>/KILL` que
+     par `runner kill --target` (ou un humain) ; les commandes attended ne font que des `lstat`
+     (I76).
+137. **Reprises automatiques NOTIFIÉES** *(décision utilisateur Q4)* — plafond horaire et fenêtre :
+     `rate_cap_paused`/`window_paused` à la pause, `rate_cap_resumed`/`window_resumed` au
+     relancement ; budget : `budget_halted` puis `budget_released` (seulement par `runner release
+     --budget`).
+Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels (Q1–Q8, §S4.10).
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
@@ -1921,10 +2071,10 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 PROPOSÉ)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 : S4-0..S4-4 FIGÉS v1.20, S4-5..S4-8 PROPOSÉS — « Incrément S4 »)
 
 Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1),
-**S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18, livré v1.18.2)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (non figé). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
+**S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18, livré v1.18.2)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), indépendants de S3 ; S4-5..S4-8 PROPOSÉS ; décisions §S4.10). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
 jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
 existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
 tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
@@ -2066,7 +2216,13 @@ lieu de `burp/` ; aucune réutilisation de `mcp/protocol.py` (§S3.0 A1–A2) ; 
   **Hors périmètre** : serveur HTTP/socket d'écoute, tout outil Burp actif (envoi, repeater,
   intruder, scanner, Collaborator, édition de config), Burp distant, historique WebSocket.
 
-### S4 — Exécution continue VPS (contrat esquissé, NON figé)
+### S4 — Exécution continue VPS (contrat esquissé, NON figé) — REMPLACÉE par « Incrément S4 » (FIGÉ v1.20 pour S4-0..S4-4)
+L'esquisse ci-dessous est conservée pour l'analyse d'écart (§S4.1) ; elle ne fait plus foi.
+Écarts principaux : arrêt = `Halt(BaseException)` et jamais `ScopeViolation` (sinon une tentative
+est brûlée) ni appartenance ; kill global + par cible, aussi sur LLM et recon ; plafond horaire par
+cible + budget global vivant au lieu de `caps.json` par cible ; codes 14–17 au lieu d'`EXIT_CAP` ;
+runner superviseur au lieu d'un timer aveugle ; notificateurs à clés fixes au lieu d'une commande
+`--on-checkpoint` ; fichiers sous `state/.runner/` ; plages horaires dotées d'une source.
 - **Livrables** : kill-switch `BUGHUNTER_KILL_FILE` (défaut `state/<t>/KILL`) vérifié **par le
   guard** (nouvelle raison `Decision.reason="KILL_SWITCH"` — extension §5) ET par le moteur avant
   chaque itération ; plafonds persistés (`state/<t>/caps.json` : requêtes/jour, tokens LLM/jour,
@@ -2955,6 +3111,10 @@ bughunter campaign report  <target>          # ré-écrit le dernier rapport app
 | 13 | EXIT_LOCKED | verrou tenu par une autre exécution sur la même target |
 | 130 | EXIT_INTERRUPTED | SIGINT ; état persisté |
 
+**(S4, FIGÉ v1.20 (2026-12-01), §S4.4.10)** codes ajoutés : 14 `EXIT_KILLED`, 15
+`EXIT_RATE_CAP`, 16 `EXIT_BUDGET`, 17 `EXIT_OUTSIDE_WINDOW` (tous `paused`) ; 130 couvre aussi
+SIGTERM/drain. Les codes ci-dessus gardent leur sens.
+
 ### S1.13 Invariants — chacun mutation-testé par le reviewer (relâcher le code ⇒ le test tombe)
 Unité de rattachement : I12 → S1a-1 (golden IDOR) + S1a-2 (tests d'entrée per-item) ; I1, I2, I7, I8, I10, I14, I15 → S1b-1 ; I3–I6, I9, I13
 (rapport), I16, I17, I19 → S1b-2 ; I11, I13 (parseur), I18 → S1b-3 (v1.12.2 : la partie
@@ -3063,6 +3223,9 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
 
 ### S1.15 Suivis S1 / S1.5 / S2 / S2.5 (non bloquants ; liste consolidée v1.12.7, statut v1.18.2)
+> **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
+> S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
+> `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
 > **v1.18.2** : les trois suivis pris en charge par S2.5 sont **SOLDÉS** (queue déchirée / record
 > recollé du `TrajectoryLogger` : S2.5-1 867552a ; `SCOPE_REFUSED` après envois partiels : S2.5-2
 > d0f8f33 ; `mv` pouvant écraser un `.bak` : S2.5-3 8bbca15). Restent OUVERTS : IPv6, `:443`/point
@@ -3257,7 +3420,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   échoue (échec sûr : rien n'est déplacé ni écrasé). Suivi : afficher `Path.absolute()` ou
   préfixer `./` un chemin relatif (la ligne `.bak` de S2-5 change alors pour ces chemins ⇒
   nouvelle version du PLAN + exception nominative éventuelle).
-- **OUVERT** — **Matrice « n'écrit rien » de I58 incomplète** : `test_cli_writes_nothing_and_exits_2`
+- **OUVERT → S4-0 (FIGÉ v1.20, I73)** — **Matrice « n'écrit rien » de I58 incomplète** : `test_cli_writes_nothing_and_exits_2`
   couvre `status`, `status --json`, `review`, `run`, `resume` ; les commandes de décision
   verrouillées (`approve`, `reject`, et de même `requeue`, `discard`, `campaign report` — il
   n'existe pas de sous-commande `abandon`) affichent le même remède via `_load_campaign`
@@ -5522,3 +5685,832 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
    retiré (86), package `integrations/burp_mcp/` (88), `covers_url` (89), `SECRET_IN_URL` (90),
    import tout-ou-rien (93), `scope.json` requis (96), traçage par origine (97), import unique à
    l'amorçage (98), client jamais exposé aux agents (99), clé `burp_history` omise (100).
+
+---
+
+## Incrément S4 — exécution continue (S4-0..S4-4 FIGÉ v1.20 (2026-12-01) ; S4-5..S4-8 PROPOSÉ)
+
+> **Statut : S4-0..S4-4 FIGÉ v1.20 (2026-12-01)** — validé par l'utilisateur (§S4.10 « Questions
+> S4 — TRANCHÉES ») ; **S4-5..S4-8 PROPOSÉ** (contrat esquissé, non figé). Aucun code ; non
+> commencé. Noms, signatures, schémas, CLI, codes de sortie et invariants de §S4.4–§S4.8 sont le
+> contrat : toute dérive se corrige ICI d'abord (nouvelle version du PLAN). Remplace l'esquisse « S4 —
+> Exécution continue VPS (contrat esquissé, NON figé) » de la roadmap (conservée pour l'analyse
+> d'écart §S4.1). Objectif utilisateur : campagnes 24/7 **sans surveillance et sans relâcher
+> aucune sûreté**. En non-surveillé, un checkpoint humain ne s'auto-approuve **JAMAIS** : il part
+> dans une **file asynchrone** + notification, et le runner continue ailleurs ; la reprise passe
+> par les commandes EXISTANTES `campaign review|approve|reject|requeue|discard`. Aucune validation
+> verticale à changement d'état, aucune mutation, aucun rapport finalisé sans approbation humaine
+> enregistrée ; zéro soumission. Contexte de déploiement : VPS Ubuntu 24.04 sans écran, systemd
+> présent, **Docker absent**, Tailscale actif. Base : main `2e450ed` (gate 3849 tests verts).
+> S3-2..S3-4 restent EN PAUSE (hors périmètre).
+
+### S4.0 Faits vérifiés sur le code (main `2e450ed`)
+
+**A. Gates et granularité de l'arrêt**
+- **A1** `campaign/engine.py:350-352` : la boucle n'appelle `idle()` que si `select()`
+  (`:374-383`, items APPROUVÉS seulement) ne renvoie rien ⇒ un gate ne s'ouvre **jamais** tant
+  qu'un item approuvé reste dispatchable dans la campagne : « continuer les autres items de la
+  campagne pendant que les items gatés attendent » est DÉJÀ le comportement jusqu'à l'ouverture.
+- **A2** `engine.py:437-449` : à l'inactivité, `after_recon` s'ouvre d'abord (même si des
+  `to_hunt` non approuvés attendent), puis `before_hunt`, puis le rapport (`:450`,
+  `before_report` `:495-496`) — les gates sont SÉRIALISÉS.
+- **A3** `engine.py:457-459` : `gate()` = `open_checkpoint` + `finish(EXIT_CHECKPOINT,
+  "paused")` : c'est le RUN entier qui s'arrête (exit 10) ; `engine.py:261-263` : checkpoint
+  `pending` ⇒ retour immédiat, aucun travail ni écriture moteur.
+- **A4** `campaign/store.py:248-252` : au plus UN checkpoint `pending` par campagne.
+- **A5** `cli.py:1621` : `campaign resume` appende une `CardUse` sous verrou AVANT `run_campaign`,
+  même quand un checkpoint est pending (le moteur rend 10 ensuite) ⇒ un superviseur qui relancerait
+  `resume` à chaque tick ferait croître `campaign_cards.jsonl` sans rien faire.
+- **A6** `engine.py:495-497` : sans `before_report` dans les gates gelés, le rapport local est
+  écrit SANS approbation humaine.
+- **A7** Une campagne par cible : `campaign.json` unique par dossier (`store.py:83`),
+  `new_campaign` refuse d'écraser une campagne active (`engine.py:131-133`) ; `.campaign.lock` =
+  `flock(LOCK_EX|LOCK_NB)` (`store.py:90-116`) ; tenu ⇒ exit 13 sans écriture (`cli.py:1321-1333`).
+
+**B. Points d'émission sortante (où un kill-switch peut mordre)**
+- **B1** `security/scope_guard.py:226-246` — ordre de `check_url` : parse → couverture →
+  exclusions → catégorie → fenêtre horaire (`:240`) → lecture sûre → rate-limit EN DERNIER
+  (`:244`).
+- **B2** `scope_guard.py:248-265` — `covers_url` (APPARTENANCE) ne regarde ni fenêtre, ni
+  catégorie, ni rate-limit ; il sert à l'admission et à `in_scope` (§S1.8), et un refus y devient
+  `dropped` ou `WITHDRAWN/SCOPE_REVOKED` (`engine.py:314-329`) — **irréversible**. Même chose pour
+  `check_host` (`recon_pipeline.py:145`).
+- **B3** `tools/http.py:73-75` : refus ⇒ `ScopeViolation`, sous-classe de `RuntimeError`
+  (`tools/base.py:23`) ; `:79` compteur `sent_count` juste avant le transport.
+- **B4** `orchestrator/react.py:310-325` : `ScopeViolation` ⇒ observation `scope_denied` /
+  `partial_refused` (le pas continue ; l'item peut perdre une tentative : `HUNT_UNPROBED` +1) ;
+  `react.py:321` attrape aussi `ValueError, RuntimeError, httpx.HTTPError`.
+- **B5** `engine.py:421,521,559,600` : `except Exception` (surface non fatale ; recon ⇒
+  `RECON_FAILED` +1 tentative ; hunt/validate ⇒ `fail()` ⇒ `error`, exit 1) ; seul
+  `KeyboardInterrupt` est traité à part (`engine.py:270-271` ⇒ `paused`, 130). Aucun
+  `except BaseException` dans `src/` hors `integrations/burp_mcp/transport_http.py:169` (qui
+  relève).
+- **B6** LLM : `llm/provider.py:71-75` client httpx propre (`trust_env` par défaut : variables
+  proxy honorées), POST `:107-116` — aucun contrôle de scope (canal LLM hors scope, §5).
+  Tokenizer serveur : `llm/budget.py:80-110`.
+- **B7** Recon : `orchestrator/recon_pipeline.py:121-132` (runner par défaut `SubprocessRunner`) ;
+  `tools/recon/external.py:93-110` `subprocess.run(..., timeout=120)`. L'égression des outils Go
+  n'est vue par le guard qu'au niveau appartenance (`recon_pipeline.py:145` `check_host`, `:165`
+  `covers_url`) : ni fenêtre, ni catégorie, ni rate-limit du guard (débit délégué aux flags des
+  outils via `ReconIdentity`, `external.py:114-138`).
+- **B8** Fabrique du guard : `config.py:122-128` `build_guard`, seule fabrique CLI (appels
+  `cli.py:251` `_shared_runtime`, `:529` recon, `:845` MCP, `:1919` requeue) ;
+  `eval/xbow_solver.py:193` construit le sien.
+- **B9** Aucun `signal.` dans `src/` hors `integrations/burp_mcp/transport_stdio.py` : SIGTERM
+  garde l'action par défaut (mort immédiate, sans `finally`) — sûr grâce à E1, mais aucun arrêt
+  gracieux n'existe.
+
+**C. Rate-limit et plages horaires**
+- **C1** `scope_guard.py:111-162` `RateLimiter` : fenêtre glissante paramétrable (`window_s`),
+  fichier `state/<t>/.ratelimit` = liste JSON d'horodatages réécrite sous `flock` avec `flush`,
+  **sans fsync ni écriture atomique** (`:137-150`) ; `from_policy` ⇒ fenêtre 1 s (`:126-130`).
+- **C2** `config.py:103-119` : `build_policy` ne renseigne JAMAIS `time_windows`,
+  `forbidden_categories` ni `max_concurrency` ; `security/scope.py:333-345` `load_scope` ne lit
+  que `assets`/`exclusions` ; aucune construction de `TimeWindow(` dans `src/` ⇒ **les plages
+  horaires existent dans le guard mais n'ont AUCUNE source en production** (toujours vides, donc
+  jamais appliquées). « Honorer les fenêtres existantes » exige d'abord de leur donner une source.
+- **C3** `scope_guard.py:320-325` : fuseau inconnu ⇒ repli silencieux sur UTC (pas d'échec fermé).
+
+**D. Tokens**
+- **D1** `provider.py:123-127` : usage absent ⇒ 0 (indiscernable d'un vrai 0, sauf via `raw`).
+- **D2** `react.py:253-292` : chaque pas journalise les tokens du résultat + régénération ;
+  `run_surface` passe par `_subtask` (`pipeline.py:421`) ⇒ les trajectoires couvrent
+  surface/hunt/validate.
+- **D3** `campaign/usage.py:85-140` relit `trajectories.jsonl` EN ENTIER, par campagne (run_ids
+  de `campaign_cards.jsonl`) et par cible ; aucune agrégation inter-cibles ; coût O(taille du
+  fichier) ⇒ inadapté à un contrôle AVANT chaque appel.
+
+**E. Durabilité et reprise**
+- **E1** §S1.5.1 (`memory/durable.py`) : appends fsyncés + `repair_tail`, `atomic_write_text` ;
+  `engine.py:503` itération persistée AVANT dispatch ; réconciliation `engine.py:275-304` ⇒ un
+  `kill -9` à tout instant est repris par `campaign resume`.
+- **E2** Goldens I29 (`tests/golden/routing_single_card.json`) et S3-0
+  (`tests/golden/burp_off.json`) enregistrent l'ensemble des fichiers sous `state/<t>/`
+  (v1.18.1) ⇒ tout NOUVEAU fichier créé sous `state/<t>/` par une commande existante les casse.
+
+**F. Déploiement**
+- **F1** `Dockerfile` : image CLI, `USER hunter` (uid 10001), `ENTRYPOINT ["bughunter"]` ;
+  `docker-compose.yml` : service one-shot (« bughunter is a CLI, not a daemon »), égression
+  ouverte (réseau `egress` en commentaire, non câblé). Docker absent du VPS.
+- **F2** Pas de `src/bughunter/__main__.py` (point d'entrée = script console `bughunter`).
+- **F3** `packaging/` existe (`claude/`, `chatgpt/`, `README.md`) : emplacement naturel de
+  `packaging/systemd/`.
+
+### S4.1 Analyse d'écart vs l'esquisse v1.11
+
+| Esquisse v1.11 | Problème constaté | Proposition v1.19 |
+|---|---|---|
+| Kill-switch `state/<t>/KILL` vérifié par le guard (`Decision.reason="KILL_SWITCH"`) et par le moteur | (a) s'il passe par `ScopeViolation`, react le convertit en `scope_denied` et l'item perd une tentative (B4) ; (b) s'il touchait `covers_url`/`check_host`, l'admission et `in_scope` RETIRERAIENT les items (`SCOPE_REVOKED`) — destructeur (B2) ; (c) ne couvre ni le LLM (B6) ni les sous-processus recon (B7) ; (d) aucun kill global | `Halt` (sous-classe de `BaseException`) levé par `HttpClient`, le provider et le lanceur recon ; raisons `KILL_SWITCH`/`STOP_REQUESTED`/`HOURLY_CAP` dans `check_url` SEULEMENT (jamais dans l'appartenance) ; flag global `state/.runner/KILL` + flag par cible `state/<t>/KILL` ; levée humaine seulement |
+| `state/<t>/caps.json` (requêtes/jour, tokens/jour, durée d'itération) ⇒ `EXIT_CAP` | `EXIT_CAP` (12) signifie déjà `max_iterations` (remède `--extend`) — un superviseur ne pourrait pas distinguer ; tokens par cible ≠ budget global demandé ; nouveau fichier sous `state/<t>/` ⇒ goldens (E2) | req/h par cible (fenêtre glissante 3600 s persistée), budget global tokens + appels (24 h glissantes, compteur VIVANT), concurrence max ; codes distincts 15/16 ; fichiers sous `state/.runner/` seulement |
+| `campaign.log.jsonl` + heartbeat | fichier par cible (E2) ; pas de rotation | `state/.runner/events.jsonl` (runner seul écrivain, rotation par taille intégrée) + heartbeat dans `runner.json` ; journal par requête = tranche 2 (S4-6) |
+| Timer systemd / cron appelant `campaign resume` | relance aveugle : `CardUse` à chaque tick (A5), aucune concurrence, aucun budget global, aucune déduplication de notification | `bughunter runner run` (service longue durée) qui lance des enfants `campaign resume --unattended` ; `--once` pour timer/cron (même fonction de tick) |
+| Hook `--on-checkpoint <cmd>` | exécution d'une commande arbitraire = surface d'injection | notificateurs enfichables (log par défaut, webhook, e-mail), charge utile à clés fixes (ids/compteurs) |
+| Durcissement egress du compose | Docker absent | unit systemd durcie (fichier livré) ; durcissement réseau optionnel (drop-in) ; scope guard reste primaire |
+| Plages horaires « respectées » | aucune source (C2) | clé optionnelle `time_windows` de `scope.json` ; hors fenêtre ⇒ pause (17), jamais une tentative brûlée |
+| — | SIGTERM non géré (B9) | SIGTERM ⇒ drapeau ; arrêt au prochain acte sortant ; SIGUSR1 ⇒ « drain » à la frontière de dispatch |
+
+### S4.2 Gating par campagne vs par item — analyse et décision (Q9)
+
+**Constat** (A1–A4) : un gate n'ouvre qu'à l'inactivité ; tant qu'un checkpoint est pending, la
+campagne n'a, par construction, plus rien d'approuvé à dispatcher. Le seul parallélisme perdu
+dans UNE campagne est la sérialisation des gates (A2) : pendant un `after_recon` pending, les
+leads déjà amorcés non approuvés attendent pour leur `before_hunt` (et ils ne peuvent pas être
+chassés sans approbation de toute façon).
+
+**Option 1 — par campagne (statu quo §S1.9).** « Le runner continue ailleurs » = **autres
+cibles/campagnes**. Coût : nul (aucun changement moteur, store, CLI). Perte : la seule
+sérialisation A2 — et un seul lot `before_hunt` après `after_recon` est même plus lisible pour
+l'humain (tous les leads, y compris ceux des actifs fraîchement approuvés).
+
+**Option 2 — par item (plusieurs checkpoints pending par campagne, p. ex. un par gate).** Change
+§S1.5 (« au plus UN pending »), la précondition 0 du moteur (retour immédiat sur pending), la
+sélection `campaign review` sans id, `I15`, `I17`, l'ordre A2 et plusieurs tests figés ; gain
+marginal (A1 : rien d'approuvé n'attend déjà).
+
+**Décision (Q9, v1.20) : Option 1.** §S1.9 inchangé. Le runner fournit le parallélisme ENTRE cibles
+(concurrence bornée). Une évolution « un pending par gate » reste possible plus tard (unité
+optionnelle S4-8) si l'usage réel montre des attentes `after_recon` coûteuses. → TRANCHÉ : §S4.10 Q9.
+
+### S4.3 ROADMAP S4
+
+**Statuts** : S4-0, S4-1, S4-2, S4-3, S4-4 — **FIGÉ v1.20 (2026-12-01)** (première tranche, Q7) ;
+S4-5, S4-6, S4-7, S4-8 — **PROPOSÉ** (non figés ; décisions de principe Q3/Q6/Q9 enregistrées,
+contrat détaillé à figer dans une version ultérieure).
+Ordre : S4-0 → S4-1 → S4-2 → S4-3 → S4-4 (**première tranche = base de sûreté**), puis tranche 2
+S4-5 → S4-6 → S4-7, S4-8 optionnelle. Chaque unité verte seule (`./scripts/check.sh`), revue
+seule après le PASS de la précédente, tests hermétiques (anti-socket, horloge/sommeil/signaux/
+lanceur injectés), mutation-testing sur copie jetable (§S1.5.8) avec purge des `__pycache__` et
+`PYTHONDONTWRITEBYTECODE=1`. Le PLAN figé (v1.20) est commité SEUL avant S4-0.
+
+- **S4-0 — golden pré-S4 (tests seuls, AUCUN changement `src/`)** — FIGÉ v1.20
+  - *Livrables* : `tests/test_s4_golden.py` épinglant sur main : table des codes moteur
+    (0/1/2/10/11/12/13/130) par e2e hermétique ; gate ouvert seulement à l'inactivité + un seul
+    pending (A1–A4) ; pending ⇒ moteur sans écriture (octets de `state/<t>/` identiques, hors
+    `.campaign.lock`) ; `KeyboardInterrupt` ⇒ `paused`/130 ; `scope.json` sans `time_windows` ⇒
+    politique sans fenêtre ; `tests/golden/s4_state_files.json` = ensemble des fichiers de
+    `state/<t>/` après une campagne hermétique complète (aucun `state/.runner/` créé).
+    `tests/test_cli_nothing_written.py` : **renforcement « rien écrit / rien soumis »** (suivi
+    §S1.15 « matrice I58 incomplète ») — `approve`, `reject`, `requeue`, `discard`,
+    `campaign report` sur `campaign.json` illisible ⇒ exit 2 et arborescence identique (hors
+    octets de `.campaign.lock`, hyp. 112) ; ces cinq commandes + `status`/`review` sous la fixture
+    anti-socket ⇒ zéro socket ; aucun fichier écrit hors `state/<t>/` (rapports sous
+    `state/<t>/reports/` seulement) ; parseur sans verbe `submit|send|upload|post|publish` dans
+    `campaign` (et, à partir de S4-3, dans `runner`).
+  - *Agents* : eval-engineer. *Critères reviewer* : vert sur main sans toucher `src/` ; I73 ;
+    `tests/golden/s4_state_files.json` enregistre aussi l'ABSENCE de `state/.runner/` et de
+    `state/<t>/KILL` (base de I76).
+  - *Hors périmètre* : tout comportement nouveau.
+- **S4-1 — primitives d'arrêt + kill-switch** — FIGÉ v1.20 (`security/halt.py`, guard, HTTP, provider,
+  lanceur recon, moteur, `main()`, `runner kill|unkill`).
+  - *Agents* : core-engineer (halt, guard, moteur), tooling-engineer (http, recon, provider, CLI),
+    eval-engineer. *Critères* : I59–I64, I76 ; goldens S1a/I29/S3-0/S4-0 verts sans
+    régénération ; sans flag KILL, comportement octet pour octet identique.
+  - *Hors périmètre* : plafonds, runner, notifications.
+- **S4-2 — mode non surveillé du `campaign resume` + plafonds + fenêtres** — FIGÉ v1.20
+  (`HourlyCap`, `TokenMeter`, `time_windows` de `scope.json`, `--unattended`/`--runner-config`,
+  schéma de config runner, `configs/runner.example.yaml`).
+  - *Agents* : core-engineer, tooling-engineer, eval-engineer. *Critères* : I65–I67, I68 (partie
+    enfant), I76 ; sans `--unattended` et sans `time_windows`, comportement identique (goldens).
+  - *Hors périmètre* : boucle runner, notifications.
+- **S4-3 — runner : boucle, file asynchrone de checkpoints, notificateur log, journal
+  d'événements** — FIGÉ v1.20 (`runner/`, `__main__.py`, `runner run|status|review|stop|release`).
+  - *Agents* : core-engineer (plan/supervisor), tooling-engineer (CLI, spawner), eval-engineer.
+    *Critères* : I68 (partie runner)–I72, I75, I76.
+  - *Hors périmètre* : webhook, e-mail, journal par requête.
+- **S4-4 — déploiement** — FIGÉ v1.20 : `packaging/systemd/bughunter-runner.service` + `packaging/systemd/README.md`,
+  README « Exécution continue (VPS) », annexe SHAKEDOWN, option Docker DOCUMENTÉE seulement.
+  - *Agents* : tooling-engineer, eval-engineer. *Critères* : I74 ; aucun test n'appelle
+    `systemctl` ni n'installe quoi que ce soit.
+  - *Hors périmètre* : installation automatique, durcissement réseau.
+- **S4-5 (tranche 2, PROPOSÉ ; principe décidé Q3) — notificateur webhook JSON générique** : URL épinglée lue dans une variable
+  d'environnement, `trust_env=False`, aucune redirection, timeout court, https (ou boucle locale /
+  100.64.0.0/10 Tailscale), charge utile ids/compteurs seulement (mêmes clés FIXES que §S4.4.8),
+  échec jamais bloquant. *Critères* : I71 étendu (webhook).
+- **S4-6 (tranche 2, PROPOSÉ) — journal structuré par requête** : crochet d'audit du guard (ts, URL
+  scrubbée `safe_observation_url`, catégorie, raison) + événements findings/checkpoints, sous
+  `state/.runner/requests/<t>.jsonl` avec rotation. *Critères* : aucune URL brute, aucun en-tête,
+  aucun corps ; goldens intacts en attended.
+- **S4-7 (tranche 2, PROPOSÉ ; principe décidé Q6) — opérations** : drop-in systemd de durcissement réseau
+  (`IPAddressDeny` lien-local/métadonnées + RFC1918 hors LLM/Tailscale), notificateur e-mail
+  (SMTP STARTTLS, identifiants par `*_env`), procédure Docker détaillée.
+- **S4-8 (optionnelle, PROPOSÉ ; Q9 : hors première tranche)** — un pending par gate ; budget de coût avec prix
+  fournis par l'utilisateur dans la config runner (jamais dans le code) ; `runner_status` MCP en
+  lecture seule ; kill-switch dans `eval/xbow_solver.py`.
+
+### S4.4 Contrat de la PREMIÈRE TRANCHE (S4-1..S4-4) — FIGÉ v1.20 (2026-12-01)
+
+#### S4.4.1 Règles communes (non-négociables encodés)
+1. **Aucun serveur** : ni socket d'écoute, ni HTTP entrant, ni DB. Runner = processus CLI ;
+   notifications = canal SORTANT seulement.
+2. **Jamais d'auto-approbation** : aucun code du runner n'appelle `decide`, `with_approval`,
+   `requeue`, `discard`, `open_checkpoint`, `transition`, ni une écriture du `CampaignStore` ;
+   le runner n'écrit QUE sous `state/.runner/` (I68).
+3. **Le runner ne crée jamais de campagne** : il ne fait que `campaign resume` de campagnes créées
+   par un humain (`campaign run`), avec leur config GELÉE ; `--extend`, `--reroute`, `--new`
+   interdits en non-surveillé (I68).
+4. **Gates exigés en non-surveillé** *(Q10)* : constante de code `UNATTENDED_REQUIRED_GATES =
+   DEFAULT_GATES` (`after_recon`, `before_hunt`, `before_report`), NON configurable ; la config
+   gelée doit les contenir TOUS — sinon `campaign resume --unattended` sort en 2 sans rien écrire
+   et le runner suspend la cible (A6 : sans `before_report`, un rapport serait finalisé sans
+   humain).
+5. **Arrêt sûr avant tout** : un arrêt (kill, stop, plafond, fenêtre) est PERSISTÉ avant toute
+   notification ; une notification qui échoue n'empêche jamais un arrêt (I71).
+6. **Appartenance ≠ autorisation d'émettre** : les arrêts ne touchent JAMAIS `covers_url`,
+   `check_host`, `in_scope` ni l'admission (I60).
+7. **Empreinte disque (I76)** : AUCUN scénario golden existant (S1a, I29, S3-0, S4-0) ne crée de
+   nouveau fichier sous `state/<t>/` ni de `state/.runner/` (E2). `state/.runner/` n'est créé QUE
+   par les sous-commandes `runner …` (dont `runner kill` global) et par l'enfant `campaign resume
+   --unattended` ; `state/<t>/KILL` QUE par `runner kill --target` (ou un humain). Les commandes
+   attended ne font sur ces chemins que des `lstat` (aucun `mkdir`, aucun fichier de verrou, aucun
+   compteur : `HourlyCap`/`TokenMeter` ne sont jamais construits hors non-surveillé).
+8. Model-agnostique : aucun nom de modèle, prix ou format ; réserve de tokens dérivée des champs
+   de la card (`kv_cache_budget_tokens`, `max_output_tokens`).
+
+#### S4.4.2 Primitives d'arrêt (`security/halt.py`, NOUVEAU, S4-1 ; `HourlyCap`/`TokenMeter` S4-2)
+```python
+# security/halt.py — aucune dépendance vers campaign/, runner/, llm/, orchestrator/
+HaltKind = Literal["KILL_SWITCH", "STOP_REQUESTED", "RATE_CAP", "TOKEN_BUDGET", "OUTSIDE_WINDOW"]
+HALT_EXIT: Mapping[HaltKind, int] = {"KILL_SWITCH": 14, "RATE_CAP": 15, "TOKEN_BUDGET": 16,
+                                     "OUTSIDE_WINDOW": 17, "STOP_REQUESTED": 130}
+
+class Halt(BaseException):              # PAS Exception (hyp. 117) : traverse react et les
+    kind: HaltKind                      # `except Exception` du moteur sans être converti en refus
+    detail: str                         # de scope ni coûter une tentative ; jamais de contenu cible
+    def __init__(self, kind: HaltKind, detail: str = "") -> None: ...
+
+def global_kill_path(state_root: Path) -> Path: ...
+    # $BUGHUNTER_KILL_FILE s'il est non vide, sinon <state_root>/.runner/KILL
+def target_kill_path(target_dir: Path) -> Path: ...    # <state_root>/<t>/KILL
+
+@dataclass(frozen=True)
+class KillSwitch:
+    paths: tuple[Path, ...]             # (global, cible) ; jamais vide
+    def engaged(self) -> Path | None: ...
+        # os.lstat de CHAQUE chemin à CHAQUE appel (aucun cache) : existe (fichier, dossier, lien,
+        # même pendant) ⇒ ce chemin ; FileNotFoundError/NotADirectoryError ⇒ suivant ; toute
+        # autre OSError (EACCES, EIO…) ⇒ ce chemin (ÉCHEC FERMÉ). N'écrit/crée/supprime RIEN.
+
+class StopFlag:                         # en mémoire, posé par les gestionnaires de signaux
+    def request_stop(self) -> None: ... # SIGTERM : booléen seulement, ne lève jamais, idempotent
+    def request_drain(self) -> None: ...# SIGUSR1 : idem
+    @property
+    def stop(self) -> bool: ...
+    @property
+    def drain(self) -> bool: ...        # stop ⇒ drain
+
+class HourlyCap:                        # S4-2 — fenêtre GLISSANTE persistée, inter-processus
+    def __init__(self, path: Path, *, limit: int, window_s: float = 3600.0,
+                 clock: Callable[[], float] = time.time) -> None: ...
+    def try_consume(self, n: int = 1) -> bool: ...   # False ⇒ rien consommé
+    def charge(self, n: int) -> None: ...            # imputation a posteriori (recon), jamais refusée
+    def headroom(self) -> int: ...                   # lecture seule
+    def next_free_ts(self, n: int = 1) -> float: ... # instant où n places seront libres
+    # stockage : <state_root>/.runner/reqcap/<safe_target>.json = {"v":1,"events":[ts…]} trié,
+    # élagué à la fenêtre ; lecture-modification-écriture sous flock de
+    # <…>/<safe_target>.lock (fichier voisin : jamais le fichier remplacé), écriture
+    # durable.atomic_write_text ⇒ une coupure laisse l'ancien OU le nouvel état, jamais un fichier
+    # vide (≠ .ratelimit, C1) ; fichier illisible ⇒ ValueError (échec fermé : l'appelant arrête)
+
+@dataclass(frozen=True)
+class MeterUsage:
+    tokens: int; calls: int; estimated_calls: int; window_s: float
+
+class TokenMeter:                       # S4-2 — budget GLOBAL glissant, inter-processus
+    def __init__(self, path: Path, *, max_tokens: int, max_calls: int,
+                 window_s: float = 86400.0, clock: Callable[[], float] = time.time) -> None: ...
+    def admit(self, reserve_tokens: int) -> bool: ...
+        # used.tokens + reserve_tokens <= max_tokens ET used.calls + 1 <= max_calls ; ne consomme rien
+    def record(self, prompt: int, completion: int, *, estimated: bool) -> None: ...
+    def usage(self) -> MeterUsage: ...
+    # stockage : <state_root>/.runner/meter.json = seaux PAR MINUTE {minute_epoch: [tokens, calls,
+    # estimated]} ; un seau expire quand SA FIN sort de la fenêtre (arrondi conservateur) ;
+    # même discipline flock (meter.lock) + atomic_write_text ; illisible ⇒ ValueError
+
+@dataclass
+class HaltSource:
+    kill: KillSwitch
+    stop: StopFlag | None = None        # non-surveillé seulement
+    window_halts: bool = False          # campagne : OUTSIDE_TIME_WINDOW ⇒ Halt (pas un refus)
+    hourly: HourlyCap | None = None     # non-surveillé seulement (S4-2)
+    meter: TokenMeter | None = None     # non-surveillé seulement (S4-2)
+    def check(self) -> None: ...        # Halt(KILL_SWITCH) puis Halt(STOP_REQUESTED) ; rien d'autre
+```
+
+#### S4.4.3 Kill-switch — sémantique
+- **Où** : `<state_root>/.runner/KILL` (global ; `$BUGHUNTER_KILL_FILE` le remplace) et
+  `<state_root>/<t>/KILL` (cible). Présence (au sens `lstat`) = engagé ; contenu ignoré par le
+  contrôle (diagnostic seulement : `ts` + raison scrubbée ≤ 200 car. écrits par `runner kill`).
+- **Engager** : `bughunter runner kill [--target <t>] [--reason "…"]` (création atomique,
+  idempotente) ou `touch` à la main — y compris pendant qu'un run tourne : effet au PROCHAIN acte
+  sortant de chaque processus (latence ≤ une requête/un appel LLM/un outil recon en vol ; pour
+  l'immédiat absolu : `systemctl kill -s SIGKILL`, sûr par E1).
+- **Ce qu'il bloque** (contrôle AVANT l'acte, tous processus construits par `build_guard`,
+  attended compris) : (1) chaque requête cible (`check_url`/`check_redirect`, raison
+  `KILL_SWITCH` en PREMIER, avant parse et rate-limit : rien n'est consommé) ⇒ `HttpClient` lève
+  `Halt` AVANT `sent_count += 1` ; (2) chaque appel `complete` du LLM (`llm/halting.py`) ; (3)
+  chaque lancement d'outil recon (`check_launch`) ; (4) chaque dispatch du moteur
+  (`CampaignEnv.halt_check`) ; (5) le démarrage du runner et de chaque enfant non surveillé (exit
+  14, RIEN écrit). **Ne bloque pas** : les commandes sans égression (`status`, `review`,
+  `approve`, `reject`, `requeue`, `discard`, `report`), les appels tokenizer (`llm/budget.py`,
+  aucune génération), les **notifications** (canal humain, ids seulement).
+- **Effet campagne** : `Halt` remonte jusqu'à `_Engine.run` ⇒ `finish(14, "paused")` ; l'item
+  en cours garde statut, `attempts`, feedback (aucune transition) ; l'itération reste comptée
+  (comme une erreur, §S1.9). Commandes non-campagne : `main()` attrape `Halt` ⇒ message
+  « halted: kill-switch engaged (<chemin>) » + `HALT_EXIT[kind]`. MCP (`cmd_mcp_serve`) : le
+  serveur s'arrête (échec fermé, documenté ; `mcp/**` inchangé).
+- **Lever** : HUMAIN seulement — `bughunter runner unkill [--target <t>]` ou `rm`. Aucun autre
+  code ne supprime/renomme/tronque ces chemins (AST, I63). Le runner ne redémarre pas seul :
+  exit 14 + `RestartPreventExitStatus=14` ⇒ `unkill` puis `systemctl start`.
+
+#### S4.4.4 Points de contrôle (structurels)
+| Point | Contrôle | Effet d'un arrêt | Unité |
+|---|---|---|---|
+| `ScopeGuard.check_url`/`check_redirect` | `halts.check()` en tête ; … ; rate-limit/s ; **puis** `hourly.try_consume(1)` en DERNIER (S4-2) | `Decision(False, r)`, r ∈ {`KILL_SWITCH`, `STOP_REQUESTED`, `HOURLY_CAP`} | S4-1/S4-2 |
+| `ScopeGuard.check_halt()` / `check_launch(category)` (NOUVEAUX) | halts ; `check_launch` ajoute catégorie + fenêtre, ne consomme rien | `Decision` | S4-1 |
+| `ScopeGuard.is_halt(d)` (NOUVEAU) | raison ∈ `HALT_REASONS` ou (`OUTSIDE_TIME_WINDOW` et `halts.window_halts`) | — | S4-1 |
+| `HttpClient.request` | `is_halt(decision)` ⇒ `raise Halt` (sinon `ScopeViolation` inchangée), AVANT le compteur | aucune requête, `sent_count` inchangé | S4-1 |
+| `llm/halting.py: HaltingProvider.complete` | `halts.check()` ; puis (S4-2) `meter.admit(card.kv_cache_budget_tokens + card.max_output_tokens)` sinon `Halt(TOKEN_BUDGET)` ; après l'appel `meter.record(...)` (usage absent de `raw` ⇒ réserve comptée, `estimated=True`) | aucun appel `inner.complete` | S4-1/S4-2 |
+| `run_recon_pipeline` | enveloppe UNIQUE `_GuardedRunner(runner, guard, rate)` à l'entrée : `check_launch("ACTIVE_SCANNING")` avant chaque `run` ; arrêt ⇒ `raise Halt` ; refus non-arrêt ⇒ `CommandResult(present=True, returncode=126, stderr="refused [<raison>]")` ; (S4-2) après l'outil, `hourly.charge(ceil(rate × durée))` | outil jamais lancé | S4-1/S4-2 |
+| Moteur `_Engine.loop` | `env.halt_check()` APRÈS le contrôle `max_iterations` et AVANT `iterations += 1` | aucune itération consommée | S4-1 |
+| Moteur `_Engine.run` | `except Halt as h: return self.finish(HALT_EXIT[h.kind], "paused")` | `paused`, `last_exit` ∈ {14,15,16,17,130} | S4-1 |
+| `main()` (CLI) | `except Halt` ⇒ message + `HALT_EXIT[kind]` | — | S4-1 |
+
+Signatures (ajouts FINAUX, défauts = comportement actuel) :
+```python
+# security/scope_guard.py
+DecisionReason = Literal[..., "KILL_SWITCH", "STOP_REQUESTED", "HOURLY_CAP"]   # ajouts en fin
+HALT_REASONS: frozenset[str] = frozenset({"KILL_SWITCH", "STOP_REQUESTED", "HOURLY_CAP"})
+class ScopeGuard:
+    def __init__(self, assets, policy, clock=None, limiter=None, callback_allowlist=None,
+                 *, halts: HaltSource | None = None) -> None: ...      # None ⇒ identique à aujourd'hui
+    def check_halt(self) -> Decision: ...
+    def check_launch(self, category: TestCategory) -> Decision: ...
+    def is_halt(self, decision: Decision) -> bool: ...
+    def within_window(self) -> bool: ...                               # public (était _within_time_window)
+# config.py
+def build_guard(scope: Scope, target: str, *, halts: HaltSource | None = None) -> ScopeGuard: ...
+    # halts None ⇒ HaltSource(kill=KillSwitch((global_kill_path(state_root()),
+    #                                         target_kill_path(target_dir(target)))))
+    # (kill seul, attended) ; build_policy(scope) lit désormais scope.time_windows (S4-2)
+# campaign/engine.py
+EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17
+@dataclass
+class CampaignEnv:  # champs §S1.9 inchangés, + en DERNIER :
+    halt_check: Callable[[], None] | None = None   # lève Halt ; None ⇒ aucun contrôle
+# llm/halting.py (NOUVEAU)
+class HaltingProvider:                             # implémente Provider ; close() délègue
+    def __init__(self, inner: Provider, halts: HaltSource, *, card: ModelCard) -> None: ...
+```
+`campaign run|resume` (attended) : `window_halts=True` et `halt_check` = kill + fenêtre ;
+`cli._card_deps` enveloppe TOUJOURS le provider (requêtes transmises inchangées : goldens S1a/I29
+intacts). Commandes autonomes (`hunt`, `validate`…) : `OUTSIDE_TIME_WINDOW` reste une
+`ScopeViolation` (comportement actuel).
+
+#### S4.4.5 Plafonds (S4-2) — stockage, fenêtres, dépassement, reprise
+- **Requêtes/heure par cible** (`targets[].requests_per_hour`) : `HourlyCap` (fenêtre glissante
+  3600 s). Requêtes HTTP : comptées à l'autorisation (après TOUS les refus : un refus ne compte
+  pas), plafond EXACT (`HOURLY_CAP` ⇒ `Halt(RATE_CAP)` en cours de sous-tâche : aucune tentative
+  perdue, la sous-tâche est re-dispatchée plus tard). Avant chaque dispatch : `headroom() >=
+  dispatch_reserve` sinon `Halt(RATE_CAP)` (évite de commencer une sous-tâche condamnée). Recon
+  (B7) : contrôle de marge `recon_reserve` AVANT le dispatch d'un actif seulement (jamais entre deux
+  outils : sinon une recon plus longue que le plafond bouclerait à l'infini), puis imputation a
+  posteriori `ceil(rate × durée)` par outil ⇒ **dépassement borné à la recon d'UN actif**
+  (hyp. 132). Le compteur ne s'applique qu'aux processus non surveillés (attended : aucun fichier
+  créé, E2).
+- **Budget global** (`budget.tokens_per_24h`, `budget.llm_calls_per_24h`) : `TokenMeter` VIVANT,
+  partagé par tous les enfants, contrôlé AVANT chaque appel avec la réserve pire-cas d'un appel ;
+  dépassement borné à `max_concurrent × réserve`. Les trajectoires (S2-4, D3) restent l'outil
+  d'AUDIT (`campaign status --tokens`), jamais la source d'application (hyp. 123).
+- **Concurrence** (`max_concurrent_campaigns`) : nombre d'enfants vivants ≤ N ; au plus un
+  enfant par cible (le verrou de campagne le garantit de toute façon, A7) ; un seul runner par
+  `state_root` (`state/.runner/runner.lock`, `flock(LOCK_EX|LOCK_NB)`, sinon exit 13).
+- **Fenêtres horaires** (C2) : `scope.json` gagne la clé OPTIONNELLE `"time_windows": [{"start":
+  "HH:MM", "end": "HH:MM", "tz": "<IANA>"}]` ⇒ `Scope.time_windows` ⇒ `build_policy`. Absente ou
+  `[]` ⇒ aucune restriction (aujourd'hui) ; `HH:MM` invalide ou fuseau inconnu ⇒ `ScopeError` au
+  chargement (exit 2 — échec fermé) ; `TimeWindow.__post_init__` (`security/policy.py`) valide
+  `HH:MM` (`00:00..23:59`) et le fuseau (`zoneinfo`) ⇒ `ValueError`, et le repli UTC de
+  `ScopeGuard._in_window` (C3) est SUPPRIMÉ : fuseau inconnu = erreur, jamais de repli silencieux
+  *(Q11)*.
+  Campagne (attended ou non) : hors fenêtre ⇒ `Halt(OUTSIDE_WINDOW)` (17) au dispatch ou en cours
+  de sous-tâche, jamais une tentative brûlée ; runner : aucune cible lancée hors fenêtre.
+- **Dépassement ⇒ pause + notification, jamais de continuation silencieuse** : l'enfant sort en
+  15/16/17 (`paused`, `last_exit`), le runner journalise + notifie. **Reprise** *(décision Q4)* :
+  req/h et fenêtre ⇒ automatique quand `next_free_ts()` / l'ouverture de fenêtre est atteinte,
+  TOUJOURS notifiée (`rate_cap_paused` → `rate_cap_resumed`, `window_paused` → `window_resumed`,
+  émis par `plan_tick` au relancement de la cible) ; budget global ⇒ TOUJOURS arrêt : le runner
+  pose `state/.runner/HALT` (`{"kind":"TOKEN_BUDGET","ts":…}`) et ne relance plus RIEN jusqu'à
+  `bughunter runner release --budget` (humain ; si le budget est encore dépassé, l'enfant suivant
+  ressort en 16 et `HALT` est reposé).
+
+#### S4.4.6 Mode non surveillé de `campaign resume` (S4-2)
+`bughunter <cartes> campaign resume <t> --unattended --runner-config <runner.yaml>` (lancé par le
+runner ; utilisable à la main pour test). Ordre FIGÉ :
+1. `--extend`, `--reroute`, flags de config ⇒ exit 2, rien écrit ; cible absente de la config
+   runner ⇒ exit 2.
+2. Pré-vol SANS verrou de campagne ni écriture sous `state/<t>/` : kill ⇒ 14 ; hors fenêtre ⇒ 17 ; `meter.admit` faux ⇒ 16 ;
+   `hourly.headroom() < dispatch_reserve` ⇒ 15.
+3. Sous verrou, AVANT l'append `CardUse` (A5) : meta illisible/absent/abandonné ⇒ 2 ; gates gelés
+   ⊉ `UNATTENDED_REQUIRED_GATES` ⇒ 2 ; checkpoint pending ⇒ 10, RIEN écrit (hors diagnostic
+   `.campaign.lock`, hyp. 112).
+4. Gestionnaires : SIGTERM ⇒ `StopFlag.request_stop()`, SIGUSR1 ⇒ `request_drain()` (ne lèvent
+   jamais) ; SIGINT inchangé (`KeyboardInterrupt` ⇒ 130).
+5. `build_guard(…, halts=HaltSource(kill, stop, window_halts=True, hourly, meter))`, provider
+   enveloppé avec le meter, `halt_check` = halts + fenêtre + marge horaire + `meter.admit` + `drain`
+   (drain ⇒ `Halt(STOP_REQUESTED)` à la frontière de dispatch seulement).
+6. Puis le chemin `resume` actuel (append `CardUse`, `run_campaign`), codes moteur inchangés + 14–17.
+
+#### S4.4.7 Runner — cycle de vie (S4-3)
+```python
+# runner/plan.py — PUR (aucune I/O, aucune horloge)
+@dataclass(frozen=True)
+class CampaignView:                    # instantané LECTURE SEULE d'une cible (sans verrou, comme status)
+    target: str; campaign_id: str | None; state: CampaignState | None; last_exit: int | None
+    iterations: int; max_iterations: int; gates: frozenset[Gate]
+    pending: tuple[str, Gate, int] | None          # (ck_id, gate, n items)
+    needs_human: int; confirmed: int; readable: bool
+    fingerprint: str                               # hash(iterations, compte par statut, pending, nb décidés, max_iterations)
+@dataclass(frozen=True)
+class TargetState:                     # côté runner (runner.json)
+    last_exit: int | None = None; consecutive_errors: int = 0; next_eligible_ts: float = 0.0
+    suspended: str | None = None; wait_fingerprint: str | None = None; last_run_ts: float = 0.0
+@dataclass(frozen=True)
+class Snapshot:
+    now: float; views: Mapping[str, CampaignView]; targets: Mapping[str, TargetState]
+    running: frozenset[str]; kill: str | None; halted: str | None; stop: bool
+    headroom: Mapping[str, int]; in_window: Mapping[str, bool]; budget_ok: bool
+@dataclass(frozen=True)
+class TickPlan:
+    spawn: tuple[str, ...]; events: tuple[Event, ...]; targets: Mapping[str, TargetState]
+def plan_tick(cfg: RunnerConfig, snap: Snapshot) -> TickPlan: ...
+def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: TargetState,
+            now: float) -> tuple[TargetState, tuple[Event, ...]]: ...   # PUR
+
+# runner/supervisor.py
+class ChildHandle(Protocol):
+    pid: int
+    def poll(self) -> int | None: ...  # code de sortie (signal ⇒ négatif) ou None
+    def signal(self, sig: int) -> None: ...
+class Spawner(Protocol):
+    def start(self, argv: Sequence[str], env: Mapping[str, str]) -> ChildHandle: ...
+@dataclass(frozen=True)
+class RunnerDeps:                      # tout est injecté (tests hermétiques)
+    clock: Callable[[], float]; sleep: Callable[[float], None]; spawn: Spawner
+    notifier: Notifier; install_signals: Callable[[StopFlag], None]
+    read_view: Callable[[str], CampaignView]
+def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> int: ...
+```
+- **Démarrage** : verrou runner (sinon 13, rien écrit) ; config stricte (sinon 2) ; kill engagé
+  ⇒ événement `kill_engaged` + notification + exit 14, ZÉRO lancement ; gestionnaires SIGTERM/
+  SIGINT ⇒ stop, SIGHUP ignoré ; événement `runner_started`.
+- **Tick** (toutes les `poll_interval_s`, sommeil découpé en tranches ≤ 1 s qui testent le stop) :
+  (1) heartbeat `runner.json` (atomique) ; (2) récolte des enfants terminés ⇒ `on_exit` ; (3) stop
+  (signal ou fichier `state/.runner/STOP`) ⇒ arrêt gracieux ; (4) kill ⇒ SIGTERM aux enfants,
+  attente ≤ `stop_grace_s`, SIGKILL des restants, `kill_engaged`, exit 14 ; (5) instantané
+  (lectures seules) ⇒ `plan_tick` ⇒ persistance de l'état PUIS journal PUIS notifications PUIS
+  lancements ; (6) enfant au-delà de `max_child_runtime_s` ⇒ SIGUSR1 (drain), puis SIGTERM après
+  `drain_grace_s` ; (7) `--once` : sort en 0 quand plus aucun enfant ne vit après un tick.
+- **Éligibilité** d'une cible (TOUTES) : pas de kill (global/cible), pas de `HALT`, pas de stop ;
+  non lancée et `len(running) < max_concurrent_campaigns` ; meta lisible, `state ∉ {done,
+  abandoned}` ; gates ⊇ `UNATTENDED_REQUIRED_GATES` ; **aucun checkpoint pending** ; non suspendue ; `now >=
+  next_eligible_ts` ; dans la fenêtre ; `headroom >= dispatch_reserve` ; `budget_ok` ; si
+  `last_exit ∈ {10, 11, 12}` (attente humaine) : `fingerprint != wait_fingerprint` (une action
+  humaine a changé l'état). Ordre : `last_run_ts` croissant puis nom (tourniquet déterministe).
+  Une cible relancée après un 15 (resp. 17) produit `rate_cap_resumed` (resp. `window_resumed`).
+- **Argv de l'enfant** : `[sys.executable, "-m", "bughunter", *flags_cartes, "campaign",
+  "resume", <t>, "--unattended", "--runner-config", <chemin absolu>]` (`__main__.py` ajouté,
+  hyp. 131) ; `stdin=DEVNULL`, stdout/stderr hérités (journald sous systemd) ;
+  `BUGHUNTER_STATE_DIR` absolu.
+
+| Code enfant | Action runner (`on_exit`) | Événement / notification |
+|---|---|---|
+| 0 | cible terminée (`done` jamais relancée) | `campaign_done` (info) |
+| 1, autre code, signal | `consecutive_errors += 1`, `next_eligible = now + error_backoff_s[min(k, len-1)]` ; `>= max_consecutive_errors` ⇒ `suspended="errors"` | `child_error` (warn) ; `target_suspended` (critical) |
+| 2 | `suspended="usage"` (humain : config/gates/cartes) | `target_suspended` (critical) |
+| 10 | `wait_fingerprint := view.fingerprint` | `checkpoint_pending` (une fois par `ck_…`) |
+| 11 | idem | `needs_human` (une fois par empreinte) |
+| 12 | idem (remède humain `campaign resume --extend N`) | `campaign_capped` |
+| 13 | `next_eligible = now + locked_backoff_s` | — (journal seulement) |
+| 14 | kill observé ⇒ arrêt du runner (exit 14) | `kill_engaged` (critical) |
+| 15 | `next_eligible = hourly.next_free_ts(dispatch_reserve)` | `rate_cap_paused` (une fois par pause) ; `rate_cap_resumed` au relancement |
+| 16 | pose `HALT` ; aucun lancement jusqu'à `runner release --budget` | `budget_halted` (critical) ; `budget_released` au release |
+| 17 | `next_eligible` = prochaine ouverture de fenêtre | `window_paused` (une fois par fermeture) ; `window_resumed` au relancement |
+| 130 | attendu si stop/drain envoyé ; sinon = erreur | `child_error` si inattendu |
+
+- **Reprise après crash** : enfant tué (`-9`) ⇒ verrou libéré par le noyau, `state="running"`
+  périmé sans effet ; le tick suivant relance `resume` (règle « erreur ») et la réconciliation
+  §S1.9 fait le reste. Runner tué ⇒ systemd arrête le cgroup puis redémarre (`Restart=on-failure`) ;
+  à la main, un enfant orphelin garde son verrou ⇒ 13 ⇒ réessai.
+- **Idempotence** : `plan_tick`/`on_exit` purs et déterministes ; `runner.json` est un CACHE
+  (perdu ⇒ reconstruit depuis les fichiers de campagne ; au pire une notification répétée :
+  livraison « au moins une fois », dédupliquée par clé `ck:<id>`, `nh:<fp>`, `cap:<t>:<fenêtre>`
+  conservées (LRU 1000) dans `runner.json`).
+- **Codes du runner** : 0 arrêt propre (signal, `STOP`, `--once` terminé) ; 1 erreur inattendue
+  (systemd redémarre) ; 2 usage/config ; 13 un autre runner tient le verrou ; 14 kill-switch.
+
+#### S4.4.8 File asynchrone de checkpoints + notifications + journal (S4-3)
+- **Modèle** : AUCUN nouveau store. La file = l'union des checkpoints `pending` des cibles
+  configurées (déjà durables dans `checkpoints.jsonl`, écrits par l'enfant via `open_checkpoint`)
+  + les cibles `needs_human`, `capped`, `suspended`. `bughunter runner review [--json]` la liste
+  (lecture seule, sans verrou) : cible, `campaign_id`, `ck_…`, gate, nb d'items, âge, et les
+  commandes EXISTANTES à lancer (`campaign review|approve|reject|requeue|discard`). Après la
+  décision humaine, le tick suivant voit « plus de pending » / « empreinte changée » et relance
+  `resume` : aucune commande de reprise à taper.
+- **Jamais d'auto-approbation** (mutation-testable, I68) : AST — `src/bughunter/runner/**`
+  n'importe ni n'appelle `decide`, `with_approval`, `requeue`, `discard`, `open_checkpoint`,
+  `transition`, `CampaignStore.put*`/`save_meta`/`lock` ; comportemental — un pending reste
+  `pending` (octets de `checkpoints.jsonl` identiques) après K ticks d'horloge factice, zéro
+  lancement pour sa cible, UNE notification.
+- **Événements** (`runner/events.py`) : `{"v":1, "ts", "event", "severity", "target"?,
+  "campaign_id"?, "checkpoint_id"?, "gate"?, "counts"?, "exit"?, "detail"?}` ; types :
+  `runner_started`, `runner_stopped`, `kill_engaged`, `checkpoint_pending`, `checkpoint_decided`,
+  `needs_human`, `campaign_done`, `campaign_capped`, `rate_cap_paused`, `rate_cap_resumed`,
+  `window_paused`, `window_resumed`, `budget_halted`, `budget_released`, `child_error`, `target_suspended`, `notify_failed`.
+  Écrits dans `state/.runner/events.jsonl` (`durable.append_jsonl`, runner SEUL écrivain sous son
+  verrou) ; rotation intégrée par taille (`logs.events_max_bytes`, défaut 10 MiB ⇒
+  `events.jsonl.1` … `.<keep>`, défaut 5) : aucun démon (logrotate) requis.
+- **Notificateurs** (`runner/notify.py`) : `Notifier` Protocol `send(payload: Mapping[str,
+  object]) -> None` ; `LogNotifier` (défaut : logger `bughunter.runner.notify` ⇒ stderr/journald) ;
+  `WebhookNotifier` = S4-5. Charge utile = `notification_payload(event)` à clés FIXES `{"v",
+  "event", "severity", "ts", "runner", "alias", "campaign_id", "checkpoint_id", "gate", "counts",
+  "exit"}` — `runner` = libellé configuré, `alias` = alias configuré de la cible (sinon
+  `t<index>`) : **jamais** le nom de cible, une URL, un hôte, un titre de finding, une note, un
+  feedback, un chemin, un secret. `dispatch_safely` attrape `Exception`, journalise
+  `notify_failed` (type d'exception seulement), réessaie au plus `max_retries` fois au tick
+  suivant, ne lève jamais ; appelé APRÈS la persistance de l'arrêt.
+
+#### S4.4.9 Configuration runner (schéma, S4-2 ; exemple `configs/runner.example.yaml`)
+```yaml
+version: 1
+runner_label: "vps-1"              # libellé dans les notifications (pas de donnée cible)
+poll_interval_s: 60
+max_concurrent_campaigns: 1        # 1..4
+stop_grace_s: 240                  # < TimeoutStopSec de l'unit
+max_child_runtime_s: 3600          # puis drain (SIGUSR1), puis SIGTERM après drain_grace_s
+drain_grace_s: 900
+error_backoff_s: [60, 300, 900, 3600]
+max_consecutive_errors: 5
+locked_backoff_s: 120
+dispatch_reserve: 60               # requêtes de marge exigées avant un dispatch hunt/validate
+recon_reserve: 300                 # marge exigée avant le dispatch d'une recon d'actif
+budget:
+  tokens_per_24h: 15000000
+  llm_calls_per_24h: 2000
+notify:
+  channels: [log]                  # log | webhook (S4-5) | email (S4-7)
+logs:
+  events_max_bytes: 10485760
+  events_keep: 5
+targets:
+  - target: acme.example           # nom passé à `campaign resume` (campagne créée par un humain)
+    alias: t1                      # seul identifiant de cible envoyé dans une notification
+    model: /opt/bughunter/models/qwen3-27b.yaml   # OU routing: <routing.yaml> — exactement un
+    requests_per_hour: 1200
+```
+Les gates exigés ne sont PAS configurables (constante, Q10) et le budget n'a pas de mode
+« attente » (toujours arrêt + `runner release --budget`, Q4) : une clé
+`unattended_required_gates` ou `on_breach` est donc une clé inconnue. Règles : clé inconnue ⇒ erreur (comme `CampaignConfig.from_record`) ; bornes > 0 ; cible en
+double ⇒ erreur ; **aucun secret** : seules des clés `*_env` (nom de variable) peuvent désigner un
+secret (S4-5), toute clé `url|token|password|secret|key` littérale ⇒ erreur ; chemin donné par
+`--config` ou `$BUGHUNTER_RUNNER_CONFIG` (aucun défaut implicite) ; la vraie config vit HORS du
+dépôt (`/etc/bughunter/runner.yaml`), seul l'exemple est commité.
+
+#### S4.4.10 Surface CLI et codes de sortie
+```
+bughunter runner run     --config <runner.yaml> [--once]                 # S4-3
+bughunter runner status  --config <runner.yaml> [--json]                 # S4-3, lecture seule
+bughunter runner review  --config <runner.yaml> [--json]                 # S4-3, file asynchrone
+bughunter runner stop    [--config <runner.yaml>]                        # S4-3, pose state/.runner/STOP
+bughunter runner release --config <runner.yaml> (--budget | --target <t>)  # S4-3, humain
+bughunter runner kill    [--target <t>] [--reason "…"]                   # S4-1
+bughunter runner unkill  [--target <t>]                                  # S4-1, humain seulement
+bughunter <cartes> campaign resume <t> --unattended --runner-config <runner.yaml>   # S4-2
+```
+`status`/`review` : sans verrou, modèle ni réseau ; montrent heartbeat (âge ⇒ `alive|stale`),
+kill, `HALT`, usage du meter 24 h, marge horaire par cible, état/attente de chaque cible.
+Aucun verbe `submit|send|upload|post|publish`. Codes moteur ajoutés (§S1.12, table étendue) :
+**14** `EXIT_KILLED` (kill-switch ; levée humaine), **15** `EXIT_RATE_CAP` (req/h de la cible ;
+reprise à la fenêtre), **16** `EXIT_BUDGET` (budget global), **17** `EXIT_OUTSIDE_WINDOW` (hors
+plage horaire) ; **130** couvre aussi SIGTERM/drain (`STOP_REQUESTED`). `CampaignState` INCHANGÉ
+(`paused` + `last_exit`, hyp. 125) ; `campaign status` affiche le motif d'après `last_exit`.
+
+#### S4.4.11 Déploiement (S4-4) — fichier livré, jamais installé par les tests
+`packaging/systemd/bughunter-runner.service` (chemins à adapter, documentés) :
+```ini
+[Unit]
+Description=bughunter unattended runner (authorized targets only; no listener)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bughunter
+Group=bughunter
+WorkingDirectory=/opt/bughunter
+EnvironmentFile=-/etc/bughunter/runner.env
+Environment=BUGHUNTER_STATE_DIR=/var/lib/bughunter/state
+ExecStart=/opt/bughunter/.venv/bin/bughunter runner run --config /etc/bughunter/runner.yaml
+KillSignal=SIGTERM
+KillMode=control-group
+TimeoutStopSec=300
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2 14
+StateDirectory=bughunter
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/bughunter
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
+```
+Docs (`packaging/systemd/README.md`, README, annexe SHAKEDOWN) : utilisateur système dédié,
+installation `/opt/bughunter` (`uv sync --frozen --no-dev`), config `/etc/bughunter/runner.yaml`
+(`root:bughunter 0640`), secrets dans `runner.env` (`0640`), LLM local ou via IP Tailscale,
+`systemctl enable --now`, `journalctl -u bughunter-runner`, `runner kill`/`unkill` + `systemctl
+start`, contrôle `systemd-analyze security`. Option Docker : DOCUMENTÉE seulement (Docker absent
+du VPS) — même commande `runner run` dans l'image existante, volume `state/`.
+
+#### S4.4.12 Injection pour tests hermétiques
+Horloge (`clock`), sommeil (`sleep`), lanceur (`Spawner` factice à codes de sortie scriptés et
+durées en ticks), installation des signaux (`install_signals` reçoit le `StopFlag` ; les tests
+appellent le gestionnaire directement), `read_view`, notificateur espion, `HourlyCap`/`TokenMeter`
+à horloge figée dans `tmp_path`. Aucun test ne lance de vrai sous-processus `bughunter` sauf UN
+test d'intégration `PopenSpawner` sur un script Python trivial (pas de réseau) ; aucun ne touche
+systemd. Fixture anti-socket sur toute la suite S4.
+
+### S4.5 Invariants (suite de §H.4 — chacun mutation-testé, sur copie jetable §S1.5.8)
+Rattachement : I73 → S4-0 ; I59–I64 → S4-1 ; I65–I67 + I68 (enfant) → S4-2 ; I68 (runner)–I72,
+I75 → S4-3 ; I74 → S4-4 ; I76 → S4-1, S4-2 et S4-3 (chacune le rejoue pour ce qu'elle ajoute).
+- **I59 Kill bloque HTTP** : flag posé ⇒ `check_url` rend `KILL_SWITCH` même pour une URL hors
+  scope (contrôle EN TÊTE), `RateLimiter.allow` jamais appelé (espion), `HttpClient` lève `Halt`,
+  `MockTransport` à 0, `sent_count` inchangé ; flag posé ENTRE deux requêtes d'un même outil ⇒ la
+  seconde n'est pas émise ; flag retiré ⇒ émission de nouveau (aucun cache) ; flag global ou
+  cible, fichier, dossier ou lien pendant ⇒ engagé ; `lstat` qui lève EACCES ⇒ engagé. (Contrôle
+  déplacé après le rate-limit ⇒ espion rouge ; cache ⇒ « retiré » rouge ; `exists` au lieu de
+  `lstat` ⇒ lien pendant rouge.)
+- **I60 Appartenance intacte** : flag posé ⇒ `covers_url`, `check_host`, `in_scope`,
+  `admit_asset`/`admit_lead` renvoient exactement la même chose qu'avant ; une campagne reprise
+  sous kill n'écrit AUCUN `WITHDRAWN` ni `dropped`. (Ajouter le kill à `covers_url` ⇒ rouge.)
+- **I61 Un arrêt n'est pas un refus de scope** : `Halt` levé dans un outil traverse `run_react`
+  (aucun pas `scope_denied`/`partial_refused` journalisé pour cet appel) et le moteur : item
+  inchangé (statut, `attempts`, feedback, `finding_id`), aucun `RECON_FAILED`, `paused`,
+  `last_exit == 14`. (`Halt` dérivé d'`Exception` ⇒ rouge ; `HttpClient` levant `ScopeViolation`
+  ⇒ rouge.)
+- **I62 Kill bloque LLM, recon, dispatch** : `HaltingProvider` ⇒ zéro `inner.complete` ;
+  `FakeRunner` recon ⇒ zéro invocation (`_GuardedRunner` installé par `run_recon_pipeline`
+  lui-même : passer un runner brut ne le contourne pas) ; `halt_check` avant le dispatch ⇒
+  `meta.iterations` inchangé. (Contrôle après `iterations += 1` ⇒ rouge.)
+- **I63 Levée humaine seulement** : AST — aucun `unlink`/`remove`/`rename`/`replace`/`rmdir`/
+  `truncate`/ouverture en écriture visant `global_kill_path`/`target_kill_path` hors de
+  `cli.cmd_runner_unkill` (et création hors `cmd_runner_kill`) ; le runner démarré sous kill sort
+  en 14 sans lancement ; enfant non surveillé sous kill ⇒ 14 et arborescence identique.
+- **I64 Arrêt gracieux** : gestionnaire SIGTERM appelé ⇒ `StopFlag.stop` vrai, aucune exception ;
+  requête suivante ⇒ `Halt(STOP_REQUESTED)` ⇒ 130 `paused` ; drain ⇒ la sous-tâche EN COURS se
+  termine (transition écrite), arrêt au dispatch suivant ; runner : SIGTERM transmis aux enfants,
+  attente ≤ `stop_grace_s`, SIGKILL des restants, exit 0.
+- **I65 Plafond horaire** : deux `HourlyCap` (processus simulés) sur le même fichier partagent le
+  compte ; un nouvel objet (redémarrage) voit les événements ; la (N+1)-ème requête dans 3600 s ⇒
+  `HOURLY_CAP` ⇒ `Halt(RATE_CAP)` ⇒ 15, aucune tentative perdue ; horloge + 3600 s ⇒ autorisé ;
+  un refus de scope ne consomme pas ; écriture atomique (échec simulé d'`os.replace` ⇒ ancien état
+  intact) ; fichier illisible ⇒ arrêt (échec fermé) ; mode attended ⇒ aucun fichier `reqcap`
+  créé (goldens). Recon : aucun contrôle ENTRE deux outils d'un même dispatch, imputation
+  `ceil(rate × durée)` après chaque outil.
+- **I66 Budget global** : meter partagé ; `admit` avec la réserve pire-cas ; `raw` sans `usage` ⇒
+  réserve comptée, `estimated_calls` +1 ; dépassement ⇒ 16, zéro appel ensuite ; le runner pose
+  `HALT`, aucun lancement jusqu'à `runner release --budget` (aucune reprise automatique). (Contrôle après l'appel
+  ⇒ rouge ; usage absent compté 0 ⇒ rouge.)
+- **I67 Fenêtres** : `time_windows` chargées depuis `scope.json` ; `HH:MM`/fuseau invalides ⇒
+  `ScopeError` (exit 2) ; `TimeWindow(tz="Mars/Olympus")` ⇒ `ValueError` à la construction, et
+  aucun chemin du guard ne retombe sur UTC (remettre le repli ⇒ rouge) ; absentes ⇒ politique
+  identique (golden S4-0) ; campagne hors fenêtre ⇒
+  17, aucune tentative perdue ; fenêtre qui se ferme en cours de sous-tâche ⇒ 17 ; commande autonome
+  hors fenêtre ⇒ `ScopeViolation` `OUTSIDE_TIME_WINDOW` (inchangé) ; fenêtre passant minuit.
+- **I68 Jamais d'auto-approbation** : AST (§S4.4.8) ; pending inchangé après K ticks, zéro
+  lancement, une notification ; enfant `--unattended` : `--extend`/`--reroute` ⇒ 2 ; gates gelés
+  privés de `after_recon`, de `before_hunt` OU de `before_report` (paramétré sur chacun) ⇒ 2,
+  arborescence identique, et le runner suspend la cible ; aucune clé de config ne peut assouplir
+  la règle ; pending ⇒ 10 sans append `CardUse`.
+- **I69 Concurrence** : lanceur factice aux durées adverses ⇒ jamais plus de
+  `max_concurrent_campaigns` enfants vivants, jamais deux pour une cible ; second runner ⇒ 13,
+  rien écrit.
+- **I70 Idempotence & reprise** : `plan_tick`/`on_exit` déterministes (même instantané ⇒ même
+  plan) ; redémarrage du runner sur les mêmes fichiers ⇒ aucune notification répétée ; enfant tué
+  (`-9` simulé) ⇒ relance au tick suivant ; cible en attente humaine relancée SEULEMENT après
+  changement d'empreinte (aucun append `CardUse` en boucle).
+- **I71 Notifications sûres** : clés ⊆ allowlist ; canaris (nom de cible, URL, hôte, titre de
+  finding, note, valeur de `*_env`) absents de TOUTES les charges utiles d'un e2e ; notificateur
+  qui lève ⇒ l'arrêt/la pause est quand même persisté AVANT, `notify_failed` journalisé, boucle
+  vivante ; défaut = log seul (aucun client HTTP construit).
+- **I72 Journal** : chaque ligne valide au schéma ; rotation à `events_max_bytes` en gardant
+  `events_keep` fichiers ; queue déchirée réparée (`durable`) ; seul le runner écrit.
+- **I73 Rien écrit / rien soumis** (S4-0, renforce I13/I58) : §S4.3 S4-0 ; à partir de S4-3, le
+  runner n'écrit rien sous `state/<t>/` (arborescence identique hors fichiers des enfants).
+- **I74 Unit systemd** : test statique du fichier — directives présentes (`User=`,
+  `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ReadWritePaths=`, `KillSignal=SIGTERM`,
+  `TimeoutStopSec` > `stop_grace_s` de l'exemple, `Restart=on-failure`, `RestartSec=`,
+  `RestartPreventExitStatus` ⊇ {2, 14}) ; aucune occurrence de `systemctl` exécutée par `src/` ou
+  `tests/` (AST/grep).
+- **I75 Table des codes enfants** : test paramétré de `on_exit` sur chaque ligne de la table
+  §S4.4.7 (dont les événements de reprise `rate_cap_resumed`/`window_resumed`).
+- **I76 Empreinte disque** : (a) goldens S1a, I29 (`routing_single_card.json`), S3-0
+  (`burp_off.json`) et S4-0 (`s4_state_files.json`) verts SANS régénération après chaque unité
+  S4-1..S4-3 ; (b) dans chacun de ces scénarios, et pour chaque commande attended
+  (`recon`, `hunt`, `validate`, `surface`, `campaign run|resume|status|review|approve|reject|
+  requeue|discard|report`), ni `state/.runner/` ni `state/<t>/KILL` ni `reqcap`/`meter` n'existent
+  après coup ; (c) `state/.runner/` n'apparaît qu'après une sous-commande `runner …` ou un enfant
+  `campaign resume --unattended` ; `state/<t>/KILL` seulement après `runner kill --target`.
+  (Construire `HourlyCap`/`TokenMeter` ou créer le dossier dans `build_guard` attended ⇒ rouge.)
+
+### S4.6 Plan de tests (nouveaux fichiers ; existants inchangés)
+| Fichier | Unité | Couvre |
+|---|---|---|
+| `tests/test_s4_golden.py` (+ `tests/golden/s4_state_files.json`) | S4-0 | comportement pré-S4 (codes, gates, pending sans écriture, 130, politique sans fenêtre, fichiers d'état) |
+| `tests/test_cli_nothing_written.py` | S4-0 | I73 |
+| `tests/test_halt_killswitch.py` | S4-1 | I59, I60, I63 (AST + CLI kill/unkill) |
+| `tests/test_halt_engine.py` | S4-1 | I61, I62, I64 (moteur, react, provider, recon) |
+| `tests/test_hourly_cap.py` | S4-2 | I65 |
+| `tests/test_token_meter.py` | S4-2 | I66 |
+| `tests/test_time_windows.py` | S4-2 | I67 |
+| `tests/test_unattended_resume.py` | S4-2 | I68 (enfant), pré-vol 14–17 sans écriture |
+| `tests/test_runner_plan.py` | S4-3 | éligibilité, I70, I75 |
+| `tests/test_runner_loop.py` | S4-3 | I64 (runner), I68 (runner), I69, I72 |
+| `tests/test_runner_notify.py` | S4-3 | I71 |
+| `tests/test_runner_cli.py` | S4-3 | `run --once`/`status`/`review`/`stop`/`release`, codes 0/2/13/14 |
+| `tests/test_s4_disk_footprint.py` | S4-1 (étendu S4-2, S4-3) | I76 (b)–(c) ; (a) = goldens existants non régénérés |
+| `tests/test_systemd_unit.py` | S4-4 | I74 |
+
+### S4.7 Exceptions nominatives anticipées
+Aucune identifiée (vérifié : aucun test n'épingle l'ensemble de `DecisionReason`, ni l'identité
+de `deps.provider` ; les tests qui remplacent `cli.OpenAICompatibleProvider` restent valides,
+l'enveloppe entoure l'objet construit ; `CampaignEnv` gagne un champ final à défaut). Tout test
+existant rouge ⇒ le signaler au reviewer AVANT modification (décision architecte).
+
+### S4.8 Unités de commit (première tranche)
+| Unité | Commit | Fichiers `src/` | Agents | Revue |
+|---|---|---|---|---|
+| docs | `docs(plan): freeze S4 unattended runner (v1.20)` | — | architect | orchestrateur |
+| S4-0 | `test(campaign): pin pre-S4 engine behaviour and nothing-written matrix` | aucun | eval-engineer | reviewer (I73, vert sur main) |
+| S4-1 | `feat(security): kill-switch and stop flag halt every outbound action` | `security/{halt,scope_guard,__init__}.py`, `tools/http.py`, `orchestrator/recon_pipeline.py`, `llm/halting.py`, `campaign/engine.py`, `config.py`, `cli.py` (`main` + `runner kill` / `runner unkill`) | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I64, I76) |
+| S4-2 | `feat(campaign): unattended resume with hourly cap, token budget and time windows` | `security/{halt,policy,scope,scope_guard}.py`, `config.py`, `llm/halting.py`, `runner/{__init__,config}.py`, `cli.py` (`--unattended`, `--runner-config`), `configs/runner.example.yaml` | core-engineer, tooling-engineer, eval-engineer | reviewer (I65–I68 enfant, I76) |
+| S4-3 | `feat(runner): supervisor loop, async checkpoint queue, log notifier, event log` | `runner/{plan,supervisor,events,notify,state,views}.py`, `__main__.py`, `cli.py` (sous-commandes `runner` run / status / review / stop / release) | core-engineer, tooling-engineer, eval-engineer | reviewer (I68–I72, I75, I76) |
+| S4-4 | `docs(deploy): systemd unit and VPS runbook for the runner` | aucun (`packaging/systemd/*`, README, SHAKEDOWN) | tooling-engineer, eval-engineer | reviewer (I74) |
+
+**Ordre FIGÉ** : `docs` (PLAN v1.20 SEUL) → S4-0 → S4-1 → S4-2 → S4-3 → S4-4 ; chaque unité verte
+seule (`./scripts/check.sh`), revue seule, après le PASS reviewer de la précédente ; **commits
+directs sur `main`** (Q8), un commit conventionnel par unité, jamais de force-push ; aucune unité
+ne régénère un golden existant (I76).
+
+### S4.9 Hors périmètre de la première tranche
+Webhook/e-mail (S4-5/S4-7), journal par requête (S4-6), durcissement réseau (S4-7), pending par
+gate (S4-8), prix/coût monétaire, MCP (`mcp/**` inchangé ; kill seulement via `build_guard`),
+`eval/xbow_solver.py`, approbation à distance, tout serveur/socket d'écoute/dashboard, création
+de campagne par le runner, auto-soumission (**jamais**), S3-2..S3-4 (en pause).
+
+### S4.10 Questions S4 — TRANCHÉES (v1.20, 2026-12-01)
+1. **Q1 — Orchestration** → **unit systemd durcie livrée** (`packaging/systemd/`, §S4.4.11) ;
+   **Docker documenté comme option seulement** (absent du VPS ; aucun service compose en tranche 1)
+   *(décision utilisateur)*.
+2. **Q2 — Ordonnancement** → **les deux** : `runner run` = service continu par défaut ; `runner run
+   --once` exécute le MÊME tick pour un timer systemd ou cron *(décision utilisateur)*.
+3. **Q3 — Notifications** → **log seul en tranche 1** (`LogNotifier`, journald) ; **webhook JSON
+   générique en tranche 2** (S4-5 : URL épinglée lue dans une variable d'environnement, aucune
+   redirection, `trust_env=False`, ids/compteurs seulement) ; **e-mail optionnel plus tard** (S4-7)
+   *(décision utilisateur)*.
+4. **Q4 — Plafonds par défaut** → **comme proposé** : 1200 req/h par cible (`dispatch_reserve`
+   60, `recon_reserve` 300) ; 15 M tokens et 2000 appels LLM par 24 h glissantes ; 1 campagne
+   concurrente (max 4). Plafond horaire et fenêtres : **reprise automatique AVEC notification** ;
+   budget : **arrêt jusqu'à `runner release --budget`** (humain), aucun mode « attente »
+   *(décision utilisateur)*.
+5. **Q5 — Kill-switch** → **comme proposé** : global `state/.runner/KILL` + par cible
+   `state/<t>/KILL` + SIGTERM gracieux ; levée par un humain SEULEMENT (`runner unkill` ou `rm`) ;
+   exit 14, systemd ne redémarre pas (`RestartPreventExitStatus=2 14`) ; bloque HTTP cible, LLM,
+   recon et dispatch, pas les notifications *(décision utilisateur)*.
+6. **Q6 — Egress** → **scope guard + unit durcie maintenant** ; drop-in réseau plus tard (S4-7)
+   *(décision utilisateur)*.
+7. **Q7 — Première tranche** → **S4-0 → S4-4** *(décision utilisateur)*.
+8. **Q8 — Git** → **commits directs sur `main`**, un par unité *(décision utilisateur ;
+   continuité §S1 Q6, §S2.10, §S3.11 Q5)*.
+9. **Q9 — Gating** → **par campagne** (§S1.9 inchangé) ; le runner travaille sur les AUTRES
+   cibles pendant l'attente ; le gating par item reste l'option S4-8 *(décision utilisateur)*.
+10. **Q10 — Gates en non-surveillé** → **les trois gates sont obligatoires** :
+    `UNATTENDED_REQUIRED_GATES = DEFAULT_GATES`, constante non configurable ; `campaign resume
+    --unattended` refuse (exit 2, rien écrit) une campagne à laquelle il en manque un
+    *(décision utilisateur)*.
+11. **Q11 — Plages horaires** → **clé optionnelle `time_windows` dans `scope.json`** ; fuseau
+    inconnu (ou `HH:MM` invalide) = **erreur**, jamais de repli UTC silencieux (`TimeWindow`
+    validé à la construction, repli de `_in_window` supprimé) *(décision utilisateur)*.
+12. **Défauts architecte confirmés** : hypothèses 114–137 (§13) sont des DÉCISIONS pour
+    S4-0..S4-4.
