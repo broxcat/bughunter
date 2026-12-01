@@ -439,3 +439,64 @@ def test_script_pins_reject_a_pin_outside_the_array() -> None:
     script = _script() + "\n# go install github.com/lc/gau/v2/cmd/gau@v9.9.9\n"
     with pytest.raises(AssertionError):
         script_pins(script)
+
+
+# --- Go base of the Docker build (D.21) ------------------------------------------------------
+
+_DOCKER_GO = re.compile(r"(?m)^FROM\s+golang:(\S+?)-(\S+)\s+AS\s+gotools\s*$")
+
+
+def dockerfile_go_version(text: str) -> str:
+    """The ``X.Y.Z`` of the single ``FROM golang:X.Y.Z-<distro> AS gotools`` line."""
+    assert len(re.findall(r"(?mi)^FROM\s+(?:--\S+\s+)*\S*golang:", text)) == 1, (
+        "the Dockerfile must use exactly one golang image (any stage name)")
+    found = _DOCKER_GO.findall(text)
+    assert len(found) == 1, "the Dockerfile must build the tools FROM exactly one golang image"
+    version, _distro = found[0]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"pin the full Go release, got {version!r}"
+    return str(version)
+
+
+def _major_minor(version: str) -> tuple[int, int]:
+    major, minor = version.split(".")[:2]
+    return int(major), int(minor)
+
+
+def test_dockerfile_go_matches_the_script_go() -> None:
+    script = _script()
+    docker_go = dockerfile_go_version(DOCKERFILE_PATH.read_text(encoding="utf-8"))
+    assert docker_go == _assignment(script, "GO_VERSION"), (
+        "Dockerfile golang image and the script's GO_VERSION must move together")
+    assert _major_minor(docker_go) >= _major_minor(_assignment(script, "GO_MIN")), (
+        "the Docker build Go is older than what the pinned tools need (GOTOOLCHAIN=local)")
+
+
+@pytest.mark.parametrize("line", [
+    "FROM golang:1.23-bookworm AS gotools",
+    "FROM golang:1.27-bookworm AS gotools",
+    "FROM golang:1.27.5-bookworm AS gotools",
+    "FROM golang:latest AS gotools",
+])
+def test_the_go_base_check_detects_a_moved_or_loose_image(line: str) -> None:
+    text = re.sub(r"(?m)^FROM golang:.*AS gotools$", line,
+                  DOCKERFILE_PATH.read_text(encoding="utf-8"))
+    with pytest.raises(AssertionError):
+        docker_go = dockerfile_go_version(text)
+        assert docker_go == _assignment(_script(), "GO_VERSION")
+
+
+def test_a_second_golang_stage_is_rejected() -> None:
+    text = DOCKERFILE_PATH.read_text(encoding="utf-8")
+    stage = "FROM golang:1.27.4-bookworm AS gotools"
+    text = text.replace(stage, "FROM golang:1.23-bookworm AS builder2\n" + stage)
+    with pytest.raises(AssertionError):
+        dockerfile_go_version(text)
+
+
+def test_a_go_base_below_the_minimum_is_rejected_even_if_both_files_agree() -> None:
+    # the >= GO_MIN branch on its own: Dockerfile and script moved TOGETHER below 1.26
+    docker_go = dockerfile_go_version(re.sub(
+        r"(?m)^FROM golang:.*AS gotools$", "FROM golang:1.25.9-bookworm AS gotools",
+        DOCKERFILE_PATH.read_text(encoding="utf-8")))
+    assert docker_go == "1.25.9"
+    assert _major_minor(docker_go) < _major_minor(_assignment(_script(), "GO_MIN"))

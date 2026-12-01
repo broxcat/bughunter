@@ -10,7 +10,10 @@
 # README install lines). To bump a tool, resolve its latest stable tag
 # (e.g. `go list -m github.com/projectdiscovery/nuclei/v3@latest`) and update both here
 # and README.md.
-FROM golang:1.23-bookworm AS gotools
+# Go base: the five pinned tools' go.mod require Go >= 1.26, and the official golang images set
+# GOTOOLCHAIN=local (no implicit toolchain download), so the image MUST carry Go >= 1.26.
+# Kept equal to GO_VERSION of scripts/install-recon-tools.sh (tests/test_recon_install_script.py).
+FROM golang:1.27.4-bookworm AS gotools
 ENV GOBIN=/out
 RUN mkdir -p /out \
     && go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.17.0 \
