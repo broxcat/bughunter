@@ -1,5 +1,15 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Amendement v1.22.14 (2026-12-01)** : revue S4-8 1er passage (BLOCK B1/B2 corrigés) — N2/N4/N5
+> enregistrés, I84 épinglé, résiduel N3 accepté (§S4.16.5 *(v1.22.14)*, §S4.15.D.17).
+>
+> **Amendement v1.22.13 (2026-12-01)** : S4-8 en cours (non commité) — défaut de contrat corrigé
+> (pas d'empreinte d'attente sous `per_gate` quand du travail reste), commandes de revue avec id,
+> dérive et cas limite acceptés (§S4.16.5 *(v1.22.13)*, hyp. 246 corrigée, 247).
+>
+> **Livraison v1.22.12 (2026-12-01)** : **S4-7c LIVRÉ** — fix `f353e81` (gate 5648, BLOCK puis
+> PASS) ; §S4.16.20(c) réécrit (jeton `#` ignoré, aucune parité glibc). Prochaine unité : S4-8.
+>
 > **Livraison v1.22.11 (2026-12-01)** : **S4-7b LIVRÉ** — docs `20c9eab`, feat `ca31dff` (gate
 > 5608, PASS au 2e passage) : §S4.16.19 ; **S4-7c FIGÉ** (§S4.16.20, un commit avant S4-8) ;
 > contrat S4-8 relu (`may_progress` / fonctions exactes du moteur). Prochaine unité : S4-7c.
@@ -147,6 +157,29 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.14 (2026-12-01, revue S4-8 1er passage — corrections enregistrées)** — PLAN seul ; aucun
+  code, aucun commit. §S4.16.5 *(v1.22.14)* : (a) I84 « 10 sans écriture » épinglé par
+  `test_must_wait_writes_nothing_even_when_the_loop_would` ; (b) phrase du cas limite au
+  runbook §6 ; (c) N2 indice `campaign review <t> <ck_id>` à l'étape 3 si plusieurs pendings ;
+  (d) N4 items détenus par un pending jamais dispatchés (`has_dispatchable(…, pendings=())`,
+  `_unheld`, `_Engine.unheld`, boucle `select(unheld(items))`) ; (e) N5 `validate_ready` retiré
+  (I19 dans `_select`) ; (f) N3 résiduel accepté (§S4.15.D.17).
+- **v1.22.13 (2026-12-01, S4-8 — défaut de contrat corrigé, dérive acceptée)** — PLAN seul ; aucun
+  code, aucun commit. §S4.16.5 *(v1.22.13)* : (1) blocage du runner sous `per_gate` après une
+  décision partielle — le bloc « premier pending vu » de `plan_tick` ne mémorise plus d'empreinte
+  quand `per_gate` et `dispatchable` (condition exacte), événements via `on_exit(10)` ; test et
+  mutant. (2) `review_queue` : `campaign review <t> <ck_id>` quand plusieurs pendings. (3) Dérive
+  acceptée (export `Gating`, README/runbook §6, libellés, `fingerprint` par défaut inchangé,
+  message `from_record`). (4) Cas limite accepté : item retiré par le moteur alors qu'un pending le
+  détient ⇒ seul le rejet fonctionne. (5) Hyp. 246 corrigée (renvoi §S4.16.20(c), aucune parité
+  glibc) ; hyp. 247.
+- **v1.22.12 (2026-12-01, S4-7c LIVRÉ)** — PLAN seul ; aucun code, aucun commit ; seuls §S4.16.20,
+  les tables de livraison, les statuts et ce journal sont touchés (S4-8 en cours sur §S4.16.5).
+  S4-7c livré `f353e81` (docs `fba0573`), gate 5648 / 1 skipped, `test_runner_egress.py` +40 cas,
+  exception 7c-1, mutants 11/11 et 14 + 2, BLOCK puis PASS. §S4.16.20(c) RÉÉCRIT : la prémisse
+  « ignoré comme glibc » était fausse (S4-7b coupait le jeton à `#`) ; règle : jeton jusqu'au
+  blanc ou `;`, tout jeton contenant `#` (port, zone IPv6) ou non canonique est ignoré, aucune
+  parité glibc revendiquée ; hyp. 246 remplacée par ce texte.
 - **v1.22.11 (2026-12-01, S4-7b LIVRÉ ; S4-7c FIGÉ ; S4-8 relu)** — PLAN seul ; aucun code, aucun
   commit. (1) **§S4.16.19** : S4-7b livré `ca31dff` (docs `20c9eab`), gate 5608 / 1 skipped,
   `test_runner_egress.py` 112 cas + appendus (`test_runner_email.py` 30, `test_systemd_unit.py`,
@@ -2490,8 +2523,13 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 245. **S4-8 : sur-approximation côté runner, exactitude côté moteur** *(v1.22.11)* — « mutante »
      dépend des verticales à l'exécution ; le runner peut lancer pour rien (sortie 10, une
      `CardUse`), jamais bloquer ; le moteur décide avec les verticales réelles.
-246. **`addr#port` de `resolv.conf` ignoré comme glibc** *(v1.22.11)* — ne pas inventer une
-     syntaxe que le résolveur système n'applique pas.
+246. **Jeton `nameserver` contenant `#` ignoré** *(v1.22.11, corrigé v1.22.13)* — la règle est
+     celle de §S4.16.20(c) (jeton jusqu'au blanc ou `;` ; tout jeton contenant `#` — port ou zone
+     IPv6 — ou non canonique est ignoré) ; AUCUNE parité glibc n'est revendiquée (l'ancienne
+     formulation « comme glibc » reposait sur une prémisse fausse).
+247. **Pas d'empreinte d'attente quand du travail reste sous `per_gate`** *(v1.22.13)* — sinon une
+     décision partielle de l'humain ne relance jamais la campagne ; la sortie 10 de l'enfant
+     borne toujours les lancements à un par action humaine.
 
 ---
 
@@ -8110,6 +8148,10 @@ version du PLAN)**
 16. *(v1.22.9, résiduel ACCEPTÉ, S4-7b)* **NAT64 local / 6to4 hors `INTERNAL_RANGES`** :
     `64:ff9b:1::/48` et `2002::/16` peuvent embarquer une IPv4 interne ; absents d'un VPS
     standard ; le guard reste primaire. (`quit()` SMTP après expiration : couvert par D.13.)
+17. *(v1.22.14, résiduel ACCEPTÉ, S4-8)* **`checkpoint_pending` non notifié pour une cible
+    `per_gate` non lançable** : avec du travail hors des pendings, la notification vient de la
+    sortie 10 d'un lancement ; une cible bloquée (fenêtre, suspension, kill, budget, marge) ne
+    notifie pas un checkpoint ouvert en attended ; `runner review` le liste (§S4.16.5 *(v1.22.14)*).
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -9132,6 +9174,62 @@ que par `campaign approve|reject` ; garde AST I68 inchangée (`put_checkpoint` r
   `checkpoint_pending` par id, clé `ck:<id>`) ; `review_queue` (`views.py:131-140`) : une entrée
   par pending ; `views.pending_checkpoint(t)` devient `views.pending_checkpoints(t) ->
   list[Checkpoint]` (lecture seule, `[]` si illisible) — appelée seulement par `review_queue`.
+- *(v1.22.13, DÉFAUT CORRIGÉ — blocage du runner)* Sous `per_gate`, après qu'un humain a décidé
+  UN de plusieurs checkpoints pending, le bloc « premier pending vu » de `plan_tick`
+  (`runner/plan.py`, condition `view.readable and view.pending is not None and view.fingerprint
+  != st.wait_fingerprint`) posait `wait_fingerprint` = la NOUVELLE empreinte, et `_eligible`
+  (`last_exit == 10` et empreinte == `wait_fingerprint`) ne relançait plus avant que TOUS les
+  pending soient décidés — contraire à hyp. 245. Correctif EXACT : la condition de ce bloc devient
+  `view is not None and view.readable and view.pending is not None and view.fingerprint !=
+  st.wait_fingerprint and not (view.gating == "per_gate" and view.dispatchable)` ; dans ce cas
+  (per_gate avec travail possible) aucune empreinte n'est mémorisée par ce bloc, la cible reste
+  éligible, et les événements `checkpoint_pending` proviennent de `on_exit(10)` (dédupliqués par
+  `ck:<id>`). Toujours AU PLUS un lancement qui sort en 10 par action humaine (l'enfant fixe
+  l'empreinte à sa sortie 10). Test : deux pendings (`after_recon` et `before_hunt`) sur une
+  campagne `per_gate`, l'humain approuve `after_recon` (items approuvés hors de l'autre pending)
+  ⇒ au tick suivant, la cible est LANCÉE ; puis enfant qui sort en 10 sans progrès ⇒ aucune
+  relance avant la prochaine action humaine. Mutant : clause `not (per_gate and dispatchable)`
+  retirée ⇒ aucun lancement ⇒ rouge.
+- *(v1.22.13)* **`review_queue` avec plusieurs pendings** : les commandes proposées pour une
+  cible qui en a plusieurs incluent l'id — `bughunter campaign review <t> <ck_id>` (puis
+  `approve|reject <t> <ck_id>`) — puisque `campaign review <t>` sans id sort en 2 dans ce cas ; un
+  seul pending : commandes INCHANGÉES. Test : deux pendings ⇒ chaque entrée porte son `ck_id`
+  dans `review` ; mutant (commande sans id) ⇒ rouge.
+- *(v1.22.13)* **Dérive ACCEPTÉE** : `campaign/__init__` exporte `Gating` (exigé par
+  `test_plan_module_is_pure`) ; README + runbook §6 : un paragraphe `--gating per_gate` ; libellés
+  du résumé/statut : indice multi-pending `campaign review <t> <ck_id>`, id dans l'indice de
+  `campaign status` SEULEMENT quand plusieurs pendings ; `fingerprint(…, per_gate=False,
+  pendings=())` laisse le document par défaut INCHANGÉ ; message de `from_record` « (one of
+  campaign, per_gate) ».
+- *(v1.22.13)* **Cas limite ACCEPTÉ (aucune approbation possible)** : sous `per_gate`, la
+  re-vérification du moteur (`recheck`/réconciliation) peut retirer ou déplacer un item qu'un
+  checkpoint pending détient (p. ex. `SCOPE_REVOKED`) ; l'approuver échoue alors
+  (`IllegalTransition`/`_not_approvable`), le REJETER fonctionne — l'humain rejette et le moteur
+  continue. Jamais d'approbation implicite ; documenté dans le runbook §6.
+- *(v1.22.14 — revue S4-8, 1er passage BLOCK B1/B2 corrigés par l'ingénieur ; re-revue en
+  cours ; arbre de travail lu : `campaign/engine.py`, `cli.py`, `runner/plan.py`)*
+  - **(a) I84 « 10 sans écriture »** désormais exercé par `tests/test_campaign_per_gate.py::
+    test_must_wait_writes_nothing_even_when_the_loop_would` (cas où la boucle aurait écrit).
+  - **(b) Runbook §6** : la phrase du cas limite (item retiré par le moteur alors qu'un pending le
+    détient ⇒ seul le rejet fonctionne) est ajoutée.
+  - **(c) N2** : l'indice de l'étape 3 non surveillée affiche `next: bughunter campaign review <t>
+    <ck_id>` (substituant LITTÉRAL `<ck_id>`) quand plusieurs pendings ; INCHANGÉ avec un seul.
+  - **(d) N4 — durcissement** : sous `per_gate`, un item DÉTENU par un checkpoint pending n'est
+    JAMAIS dispatché, même si le drapeau `mutating` de sa verticale change entre deux runs.
+    Interface (ajout, défaut = comportement précédent) : `has_dispatchable(items, *, mutating,
+    pendings=())` ; fonction pure `_unheld(items, pendings)` (items moins ceux d'un pending ;
+    `items` tel quel si aucun) ; méthode `_Engine.unheld(items)` (`per_gate` ⇒
+    `_unheld(items, store.pending_checkpoints(id))`, sinon `items`) ; la boucle appelle
+    `self.select(self.unheld(items))` ; `must_wait` passe `pendings` à `has_dispatchable` ; gating
+    `campaign` INCHANGÉ ; `may_progress` INCHANGÉ (sur-approximation, hyp. 245).
+  - **(e) N5** : `_Engine.validate_ready` RETIRÉ (code mort) ; I19 (rejeu mutant soumis à
+    approbation) reste appliqué par la fonction pure `_select` (`engine.py:180`).
+  - **(f) N3 — résiduel ACCEPTÉ** (§S4.15.D.17) : pour une campagne `per_gate` qui a du travail
+    hors de ses pendings, `checkpoint_pending` n'est émis qu'à une sortie 10 d'un lancement (le bloc
+    « premier pending vu » ne s'applique plus, v1.22.13) ; si la cible ne peut pas être lancée
+    (fenêtre, suspension, kill, `HALT` budget, marge horaire), un checkpoint ouvert par un run
+    attended n'est pas notifié — mais `runner review` le liste ; le réémettre à chaque tick
+    inonderait le journal d'événements.
 - **Exceptions nominatives — re-vérifiées : AUCUNE** (golden S4-0 `tests/golden/
   s4_state_files.json` et `tests/test_s4_golden.py` en mode `campaign` ; I15 `test_campaign_
   admission.py:334-362` ; I17 `test_campaign_engine.py:132-157` ; `test_campaign_store.py:326-342` ;
@@ -10341,7 +10439,7 @@ service gardée (contrôle « runner arrêté », EPERM immédiat attendu et non
 affichage de `/proc/self/cgroup`). Ordre restant (FIGÉ v1.22.11) : **S4-7c** (petit durcissement,
 §S4.16.20) → S4-8.
 
-#### S4.16.20 S4-7c — durcissement du rendu d'égression (FIGÉ v1.22.11 ; un commit, avant S4-8)
+#### S4.16.20 S4-7c — durcissement du rendu d'égression (FIGÉ v1.22.11 ; LIVRÉ `f353e81`, v1.22.12)
 Décisions orchestrateur, texte EXACT (`runner/egress.py`) :
 **(a) Allowlist : un NOM du scope qui résout en interne est refusé** (cohérent avec deny-internal,
 qui ne l'autorise jamais ; rebinding au rendu, hyp. 205) — dans la boucle des adresses résolues
@@ -10372,23 +10470,40 @@ is an IPv6 form embedding an IPv4: write the IPv4 itself")` ; première instruct
 form embedding an IPv4: write the IPv4 itself")`. (`::1` reste admis ; `::` est refusé par
 `::/96`.) Le résiduel §S4.15.D.16 (ces préfixes absents de la liste DENY) reste ouvert : ils ne
 sont désormais jamais mis en ALLOW.
-**(c) `resolv.conf` « adresse#port »** (`nameserver 10.0.0.2#53`) : IGNORÉ, comme glibc
-(`inet_aton`/`inet_pton` échouent sur le texte entier) — comportement actuel de
-`parse_resolv_conf` CONSERVÉ et désormais épinglé par un test ; même chose pour toute forme non
-canonique pour `ipaddress` (une forme courte/octale que glibc accepterait n'est pas autorisée :
-DNS en échec fermé, visible au shakedown).
+**(c) `resolv.conf` — jeton d'adresse** *(RÉÉCRIT v1.22.12 ; le texte v1.22.11 reposait sur une
+prémisse FAUSSE : l'expression de S4-7b coupait le jeton à `#`, donc `nameserver 10.0.0.2#53`
+était lu `10.0.0.2` et AUTORISÉ ; aucune parité glibc n'est revendiquée — hyp. 246 est remplacée
+par ce texte)* — décision orchestrateur, règle EXACTE de `parse_resolv_conf` : sur une ligne
+`nameserver`, le jeton d'adresse s'étend jusqu'au premier blanc ou `;` ; un jeton qui CONTIENT
+`#` est IGNORÉ (suffixe de port `10.0.0.2#53`, ou identifiant de zone IPv6 contenant `#` —
+`ipaddress` accepte `#` dans une zone : `fe80::1%eth0#53`, `fd12::1%#x`) ; un jeton qui n'est pas
+une IP canonique pour `ipaddress` est IGNORÉ (forme courte/octale comprise : DNS en échec fermé,
+visible au shakedown) ; sinon l'adresse est retenue (zone sans `#` admise, retirée du CIDR comme
+en v1.22.10). Code : `if "#" in value: continue` avant `ipaddress.ip_address(value)`.
+Historique de revue : le 1er passage S4-7c a BLOQUÉ précisément sur le cas de la zone IPv6
+(`fd12::1%#x` désormais accepté = durcissement strict violé) ; corrigé par l'orchestrateur avec
+la ligne ci-dessus, vérifié par le relecteur (différentiel de 500 000 lignes : 0 nouvelle
+acceptation ; différentiel de 1 120 combinaisons de plans : identique).
 **Tests** (fonctions APPENDUES à `tests/test_runner_egress.py`, sorties exactes) : allowlist,
 hôte exact du scope résolvant en `10.0.0.5`, `100.64.1.1`, `fd12::5` ⇒ 2, message exact nommant
 l'alias (et pas l'hôte), même hôte résolvant en `198.51.100.1` ⇒ autorisé ; deny-internal
 inchangé (nom jamais résolu) ; actif `::ffff:169.254.169.254`, `64:ff9b::a9fe:a9fe`,
 `2002:a9fe:a9fe::/48`, `::ffff:10.0.0.5`, `::10.0.0.5`, `::ffff:0:10.0.0.5` ⇒ 2 dans les DEUX
 modes ; résolveur `::ffff:10.0.0.2` ⇒ 2 ; endpoint `64:ff9b::cb00:7105` ⇒ 2 ; endpoint `::1` ⇒
-admis (`::1/128` en allowlist) ; `nameserver 10.0.0.2#53` ⇒ aucune entrée ni note.
+admis (`::1/128` en allowlist) ; `nameserver 10.0.0.2#53`, `nameserver fe80::1%eth0#53`,
+`nameserver fd12::1%#x` ⇒ aucune entrée ni note ; `nameserver 10.0.0.2;x` ⇒ `10.0.0.2` retenu.
 **Mutants** : contrôle `_internal` des noms résolus retiré ⇒ ligne allowlist `10.0.0.5` rouge ;
 `_embeds_ipv4` retiré de `_check_asset` ⇒ actif `::ffff:169.254.169.254` rouge ; retiré de
 `_check_endpoint` ⇒ résolveur `::ffff:10.0.0.2` rouge ; exclusion `::1` retirée ⇒ endpoint `::1`
-rouge ; analyse qui coupe `#port` ⇒ ligne `10.0.0.2#53` rouge.
+rouge ; analyse qui coupe `#port` ⇒ ligne `10.0.0.2#53` rouge ; garde `"#" in value` retirée ⇒
+ligne `fd12::1%#x` rouge.
 **Exception nominative** : 7c-1 (§S4.16.8) — le fixture `setup` faisait résoudre un NOM du scope
 en `10.66.0.1` et un test allowlist attendait son autorisation : contraire à (a). Runbook §9 : une
 phrase « in allowlist mode, a scope name that resolves into an internal range is refused: declare
 internal targets as IP/CIDR assets ».
+**Livraison (v1.22.12)** :
+| Unité | Commit | Base → tête | Gate | Tests | Revue |
+|---|---|---|---|---|---|
+| docs v1.22.11 | `fba0573` | — | vert | — | orchestrateur |
+| **S4-7c** | `f353e81` `fix(runner): tighten egress render for internal names and embedded IPv4 (S4-7c)` | `fba0573` → `f353e81` | 5648 passed, 1 skipped | `tests/test_runner_egress.py` : +40 cas (fonctions APPENDUES) | BLOCK au 1er passage (zone IPv6 contenant `#`, (c) ci-dessus), PASS au 2e ; mutants ingénieur 11/11, relecteur 14 + 2 |
+Exception nominative UTILISÉE : 7c-1. Prochaine unité (ordre FIGÉ) : S4-8 (§S4.16.5).
