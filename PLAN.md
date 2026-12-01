@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.23 — S4 tranche 2 LIVRÉE (2026-12-01)** : S4-6 `e9aecda` (journal par requête),
+> **Statut : v1.23.1 — opérations (2026-12-01)** : main `f556cf3` → `96eea8d` — `.gitignore` des
+> dossiers d'outils (`6124bba`), installeur reproductible des outils de recon + tests anti-dérive +
+> SHAKEDOWN (`96eea8d`, gate 5796 / 1 skipped) ; Go `go1.27.4` épinglé (SHA256), modèles nuclei
+> `v10.5.3` épinglés ; **défaut ouvert** : `Dockerfile:13` Go 1.23 (§S4.15.D.19–22). `src/`
+> inchangé ; S4 tranche 2 LIVRÉE ; S3-2..S3-4 EN PAUSE.
+>
+> **Historique — v1.23 — S4 tranche 2 LIVRÉE (2026-12-01)** : S4-6 `e9aecda` (journal par requête),
 > S4-5 `679e465` (webhook), S4-7a `de319d4` (e-mail), S4-7b `ca31dff` (drop-in d'égression),
 > S4-7c `f353e81` (durcissement du rendu), S4-8 `43496fe` (gating par gate, opt-in) ; main
 > `d23b13f` → `43496fe` ; gate final 5758 passed, 1 skipped ; invariants I77–I85 VERTS ; suivis et
@@ -164,6 +170,15 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.23.1 (2026-12-01, opérations : outils de recon)** — PLAN seul ; aucun code, aucun commit.
+  §S4.15.D.19–22 (+ pointeur §S1.15) : livraison `6124bba` (gitignore ancré des dossiers d'outils)
+  et `96eea8d` (`scripts/install-recon-tools.sh`, 38 tests anti-dérive, SHAKEDOWN, runbook §2.4 ;
+  gate 5796 / 1 skipped ; BLOCK B1/B2 puis PASS, R1 appliqué) ; décisions : Go `go1.27.4` par
+  archive officielle + SHA256 (minimum 1.26, `GOTOOLCHAIN=local`, `GOSUMDB=sum.golang.org`),
+  modèles nuclei `v10.5.3` @ `06e2a78…`, jamais `-update-templates` ; étapes manuelles nuclei
+  (`NUCLEI_TEMPLATES_DIR`, `disable-update-check`) ; défaut ouvert `Dockerfile:13`
+  (`golang:1.23-bookworm` < Go 1.26) ; lacunes de test (`installed_at_pin`, `GOFLAGS -insecure`,
+  `shellcheck`).
 - **v1.23 (2026-12-01, CLÔTURE de la tranche 2 S4)** — PLAN seul ; aucun code, aucun commit.
   §S4.16.21 : livraison S4-8 `43496fe` (docs `10d67b1`, gate 5758 / 1 skipped,
   `test_campaign_per_gate.py` 63 fonctions / 110 cas, aucune exception nominative, BLOCK puis
@@ -4018,6 +4033,9 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 > **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
 > S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
+> **v1.23.1** : installation reproductible des outils de recon livrée (`96eea8d`) ; étapes
+> manuelles nuclei, défaut ouvert `Dockerfile:13` (Go 1.23 < 1.26 requis) et lacunes de test du
+> script : §S4.15.D.19–22.
 > **v1.22.3** : deux résiduels ACCEPTÉS du journal par requête S4-6 (N1 sous-délimiteurs, N3
 > double encodage) sont suivis en §S4.15.D.7–8 (journal local 0700, jamais notifié ni relu par
 > un LLM). **v1.22.5** : S4-6 LIVRÉ (`e9aecda`) ; lacunes de test F7/F8, résiduels de forme
@@ -8171,6 +8189,34 @@ version du PLAN)**
 18. *(v1.23, test, non bloquant)* **Référence morte** : `tests/test_hourly_cap.py:595-596` lie
     `stub.validate_ready` à `engine_mod._Engine.validate_ready` (retiré par S4-8) dans une lambda
     jamais appelée ⇒ inoffensif ; nettoyage = exception nominative dans une future unité.
+19. *(v1.23.1, opérations — LIVRÉ)* **Installation reproductible des outils de recon** : main
+    `f556cf3` → `96eea8d` — `6124bba` `chore(gitignore)` (`/katana/`, `/subfinder/`, `/httpx/`,
+    `/nuclei/`, `/gau/` ancrés à la racine ; le dossier non suivi `katana/` ne réapparaît plus dans
+    `git status`) ; `96eea8d` `build(scripts)` : `scripts/install-recon-tools.sh`,
+    `tests/test_recon_install_script.py` (38 tests, anti-dérive script ↔ `Dockerfile` ↔ README ↔
+    runbook), `SHAKEDOWN.md` (section d'installation, configuration nuclei — modèles et
+    vérification de mise à jour — avec contrôles qui PEUVENT échouer, acceptation de la tranche 2),
+    renvoi au runbook §2.4 ; gate 5796 passed, 1 skipped ; revue : unité 1 PASS, unité 2 BLOCK (B1
+    contrôle de doc qui ne pouvait pas échouer, B2 test faible) puis PASS, R1 (clé YAML en double
+    désactivant silencieusement la config nuclei ⇒ ajout idempotent + contrôle du nombre de clés,
+    appliqué par l'orchestrateur). **Décisions utilisateur** : Go épinglé par l'archive officielle +
+    SHA256 (`go1.27.4`) ; minimum 1.26 (les `go.mod` des cinq outils épinglés exigent `go 1.26` et le
+    script pose `GOTOOLCHAIN=local`) ; `GOSUMDB` doit valoir `sum.golang.org` ; modèles nuclei
+    épinglés `v10.5.3` @ `06e2a782a9a17331248f1d5b970e155b825213df` (étiquette légère) ; JAMAIS
+    `nuclei -update-templates`. `src/` inchangé.
+20. *(v1.23.1, opérations — étapes MANUELLES restantes)* `NUCLEI_TEMPLATES_DIR` dans `runner.env` et
+    `disable-update-check` dans la config nuclei de l'utilisateur du service ne sont pas
+    automatisés ; une unité future pourrait passer `-ud <dir>` / `-duc` depuis l'enveloppe nuclei
+    (`tools/recon/external.py`) et supprimer l'étape manuelle.
+21. *(v1.23.1, DÉFAUT OUVERT — à corriger dans une unité séparée)* `Dockerfile:13`
+    `golang:1.23-bookworm` : l'image officielle pose `GOTOOLCHAIN=local`, elle ne peut donc pas
+    construire des outils qui exigent Go 1.26 ⇒ la construction Docker échoue très probablement
+    (option Docker documentée seulement, Docker absent du VPS). Correctif : passer à une image
+    Go ≥ 1.26 en gardant les épinglages des outils (et l'anti-dérive de
+    `tests/test_recon_install_script.py`).
+22. *(v1.23.1, lacunes de test non bloquantes)* contrôle de version `installed_at_pin` (mutants
+    n17/n18) et refus de `GOFLAGS` contenant `-insecure` (n12) non exercés par les tests ;
+    `shellcheck` non exécuté sur le script.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
