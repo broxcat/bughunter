@@ -1,0 +1,1408 @@
+{
+ "_doc": "S4-0 pre-S4 golden (tests/test_s4_golden.py), recorded before any S4 code; PLAN « Incrément S4 » §S4.3 S4-0, I76. Per step: exit, campaign state and EVERY entry under the state root ('absent' lists the watched S4 paths that do not exist). Regenerate only on purpose: BUGHUNTER_REGEN_GOLDEN=1 uv run pytest tests/test_s4_golden.py",
+ "scenarios": {
+  "cap": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example",
+     "--gates",
+     "none",
+     "--max-iterations",
+     "1"
+    ],
+    "campaign": {
+     "iterations": 1,
+     "last_exit": 12,
+     "state": "capped"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 12
+   }
+  ],
+  "complete": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "review",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "approve",
+     "shop.example",
+     "<ck_1>",
+     "--all"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "resume",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 3,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "review",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 3,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "approve",
+     "shop.example",
+     "<ck_2>",
+     "--all"
+    ],
+    "campaign": {
+     "iterations": 3,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "resume",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "review",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "approve",
+     "shop.example",
+     "<ck_3>",
+     "--all"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "resume",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 0,
+     "state": "done"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/reports/",
+     "shop.example/reports/<cp_1>-01.json",
+     "shop.example/reports/<cp_1>-01.md",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "status",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 0,
+     "state": "done"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/reports/",
+     "shop.example/reports/<cp_1>-01.json",
+     "shop.example/reports/<cp_1>-01.md",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "status",
+     "shop.example",
+     "--json"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 0,
+     "state": "done"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/reports/",
+     "shop.example/reports/<cp_1>-01.json",
+     "shop.example/reports/<cp_1>-01.md",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "review",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 0,
+     "state": "done"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/reports/",
+     "shop.example/reports/<cp_1>-01.json",
+     "shop.example/reports/<cp_1>-01.md",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "report",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 7,
+     "last_exit": 0,
+     "state": "done"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/.ratelimit",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/findings.jsonl",
+     "shop.example/hypotheses.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/idor_probe/",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.http",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/idor_probe/<raw>.txt",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/reports/",
+     "shop.example/reports/<cp_1>-01.json",
+     "shop.example/reports/<cp_1>-01.md",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   }
+  ],
+  "error": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example",
+     "--gates",
+     "none",
+     "--no-surface"
+    ],
+    "campaign": {
+     "iterations": 4,
+     "last_exit": 1,
+     "state": "error"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 1
+   }
+  ],
+  "interrupted": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example",
+     "--gates",
+     "none"
+    ],
+    "campaign": {
+     "iterations": 3,
+     "last_exit": 130,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 130
+   }
+  ],
+  "locked": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "resume",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 13
+   }
+  ],
+  "needs_human": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example",
+     "--gates",
+     "none",
+     "--max-attempts",
+     "1"
+    ],
+    "campaign": {
+     "iterations": 5,
+     "last_exit": 11,
+     "state": "blocked"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 11
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "requeue",
+     "shop.example",
+     "<wi_1>"
+    ],
+    "campaign": {
+     "iterations": 5,
+     "last_exit": 11,
+     "state": "blocked"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "discard",
+     "shop.example",
+     "<wi_2>"
+    ],
+    "campaign": {
+     "iterations": 5,
+     "last_exit": 11,
+     "state": "blocked"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   }
+  ],
+  "pending_rerun": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "resume",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "campaign",
+     "reject",
+     "shop.example",
+     "<ck_1>"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "resume",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   }
+  ],
+  "standalone": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "recon",
+     "notes.example"
+    ],
+    "campaign": {},
+    "entries": [
+     "notes.example/",
+     "notes.example/.ledger.lock",
+     "notes.example/accounts.json",
+     "notes.example/endpoints.jsonl",
+     "notes.example/raw/",
+     "notes.example/raw/katana/",
+     "notes.example/raw/katana/<raw>.txt",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/accounts.json",
+     "shop.example/scope.json"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "surface",
+     "notes.example"
+    ],
+    "campaign": {},
+    "entries": [
+     "notes.example/",
+     "notes.example/.ledger.lock",
+     "notes.example/accounts.json",
+     "notes.example/endpoints.jsonl",
+     "notes.example/raw/",
+     "notes.example/raw/katana/",
+     "notes.example/raw/katana/<raw>.txt",
+     "notes.example/scope.json",
+     "notes.example/surface.json",
+     "notes.example/trajectories.jsonl",
+     "shop.example/",
+     "shop.example/accounts.json",
+     "shop.example/scope.json"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "hunt",
+     "notes.example"
+    ],
+    "campaign": {},
+    "entries": [
+     "notes.example/",
+     "notes.example/.ledger.lock",
+     "notes.example/.ratelimit",
+     "notes.example/accounts.json",
+     "notes.example/endpoints.jsonl",
+     "notes.example/findings.jsonl",
+     "notes.example/hypotheses.jsonl",
+     "notes.example/raw/",
+     "notes.example/raw/idor_probe/",
+     "notes.example/raw/idor_probe/<raw>.http",
+     "notes.example/raw/idor_probe/<raw>.http",
+     "notes.example/raw/idor_probe/<raw>.txt",
+     "notes.example/raw/idor_probe/<raw>.txt",
+     "notes.example/raw/katana/",
+     "notes.example/raw/katana/<raw>.txt",
+     "notes.example/scope.json",
+     "notes.example/surface.json",
+     "notes.example/trajectories.jsonl",
+     "shop.example/",
+     "shop.example/accounts.json",
+     "shop.example/scope.json"
+    ],
+    "exit": 0
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "validate",
+     "notes.example"
+    ],
+    "campaign": {},
+    "entries": [
+     "notes.example/",
+     "notes.example/.ledger.lock",
+     "notes.example/.ratelimit",
+     "notes.example/accounts.json",
+     "notes.example/endpoints.jsonl",
+     "notes.example/findings.jsonl",
+     "notes.example/hypotheses.jsonl",
+     "notes.example/raw/",
+     "notes.example/raw/idor_probe/",
+     "notes.example/raw/idor_probe/<raw>.http",
+     "notes.example/raw/idor_probe/<raw>.http",
+     "notes.example/raw/idor_probe/<raw>.http",
+     "notes.example/raw/idor_probe/<raw>.txt",
+     "notes.example/raw/idor_probe/<raw>.txt",
+     "notes.example/raw/idor_probe/<raw>.txt",
+     "notes.example/raw/katana/",
+     "notes.example/raw/katana/<raw>.txt",
+     "notes.example/scope.json",
+     "notes.example/surface.json",
+     "notes.example/trajectories.jsonl",
+     "shop.example/",
+     "shop.example/accounts.json",
+     "shop.example/scope.json"
+    ],
+    "exit": 0
+   }
+  ],
+  "usage": [
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "run",
+     "shop.example"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 10
+   },
+   {
+    "absent": [
+     ".runner",
+     "shop.example/KILL",
+     "notes.example/KILL"
+    ],
+    "argv": [
+     "<CARD_FLAGS>",
+     "campaign",
+     "resume",
+     "shop.example",
+     "--max-attempts",
+     "3"
+    ],
+    "campaign": {
+     "iterations": 2,
+     "last_exit": 10,
+     "state": "paused"
+    },
+    "entries": [
+     "notes.example/",
+     "notes.example/accounts.json",
+     "notes.example/scope.json",
+     "shop.example/",
+     "shop.example/.campaign.lock",
+     "shop.example/.ledger.lock",
+     "shop.example/accounts.json",
+     "shop.example/campaign.json",
+     "shop.example/campaign.jsonl",
+     "shop.example/campaign_cards.jsonl",
+     "shop.example/checkpoints.jsonl",
+     "shop.example/endpoints.jsonl",
+     "shop.example/raw/",
+     "shop.example/raw/katana/",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/raw/katana/<raw>.txt",
+     "shop.example/scope.json",
+     "shop.example/surface.json",
+     "shop.example/trajectories.jsonl"
+    ],
+    "exit": 2
+   }
+  ]
+ },
+ "watched": [
+  ".runner",
+  "shop.example/KILL",
+  "notes.example/KILL"
+ ]
+}
