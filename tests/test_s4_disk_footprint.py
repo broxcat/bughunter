@@ -349,3 +349,33 @@ def test_a_child_halted_in_preflight_touches_no_runner_path(
         step = run(["campaign", "resume", CAMPAIGN, "--unattended", "--runner-config",
                     str(cfg)], llm=True)
     assert step.exit == 16 and spy.touched == [] and tree(state_root) == before
+
+
+# --- S4-3 (I76 (c), I73): the runner subcommands' footprint --------------------------------
+
+
+def test_s4_3_runner_commands_footprint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # status/review/release on a virgin state create NOTHING; stop creates .runner/STOP only;
+    # a runner run creates only its own files under .runner/ and nothing under state/<t>/.
+    from _runner_rig import make_campaign, make_rig, no_popen
+    from bughunter import cli as cli_mod
+
+    no_popen(monkeypatch)                     # backstop: no real process (S4-3)
+    rig = make_rig(tmp_path, monkeypatch, script=lambda t, n: (5.0, 11, {}))
+    monkeypatch.setattr(cli_mod, "_runner_deps", lambda cfg: rig.deps())
+    cfg = str(rig.config(["a.example"]).source)
+    make_campaign(rig.state, "a.example", pending=False)
+    base = tree(rig.state)
+    for argv in (["status"], ["review"], ["release", "--budget"],
+                 ["release", "--target", "a.example"]):
+        assert main(["runner", *argv, "--config", cfg]) == 0
+        assert tree(rig.state) == base, argv
+    assert main(["runner", "stop"]) == 0
+    assert set(tree(rig.state)) - set(base) == {".runner", ".runner/STOP"}
+    assert main(["runner", "run", "--config", cfg]) == 0          # consumes STOP
+    assert main(["runner", "run", "--config", cfg, "--once"]) == 0
+    after = tree(rig.state)
+    assert {k: v for k, v in after.items() if not k.startswith(".runner")} == base
+    assert sorted(k for k in after if k.startswith(".runner")) == [
+        ".runner", ".runner/events.jsonl", ".runner/runner.json", ".runner/runner.lock",
+        ".runner/state.lock"]

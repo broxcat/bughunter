@@ -1,5 +1,7 @@
 """Unattended runner (PLAN « Incrément S4 »). S4-2: the runner configuration schema and the
-required-gates constant; the supervisor loop is S4-3.
+required-gates constant. S4-3: the pure planner (``plan``), the supervisor loop
+(``supervisor``), its files (``state``), events journal (``events``), log notifier
+(``notify``) and read-only campaign views (``views``) — import them from their modules.
 
 The runner never approves anything, never creates a campaign and writes only under
 ``state/.runner/`` (§S4.4.1)."""

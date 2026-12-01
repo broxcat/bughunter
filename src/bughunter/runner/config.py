@@ -270,6 +270,8 @@ def _target(raw: object, index: int, base: Path, reserves: tuple[int, int]) -> T
     name = data.get("target")
     if not isinstance(name, str) or not name.strip() or name != name.strip():
         raise RunnerConfigError(f"{where}.target must be a non-empty target name")
+    if name.startswith("-"):  # never read as an option by the child's command line
+        raise RunnerConfigError(f"{where}.target must not start with '-'")
     alias = data.get("alias", f"t{index + 1}")
     if not isinstance(alias, str) or _ALIAS.fullmatch(alias) is None:
         raise RunnerConfigError(f"{where}.alias must match [A-Za-z0-9][A-Za-z0-9_-]{{0,31}}")

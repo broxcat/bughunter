@@ -48,6 +48,7 @@ RUNNER_DIRNAME = ".runner"
 KILL_FILENAME = "KILL"
 REQCAP_DIRNAME = "reqcap"       # S4-2: <state_root>/.runner/reqcap/<safe_target>.json
 METER_FILENAME = "meter.json"   # S4-2: <state_root>/.runner/meter.json
+HALT_FILENAME = "HALT"          # S4-3: <state_root>/.runner/HALT (global budget halt)
 
 
 class Halt(BaseException):  # NOT Exception (hyp. 117): never swallowed as an error
@@ -102,6 +103,25 @@ def hourly_cap_path(state_root: Path, safe_target: str) -> Path:
 def token_meter_path(state_root: Path) -> Path:
     """``<state_root>/.runner/meter.json`` (ONE meter per state root: the global budget)."""
     return state_root / RUNNER_DIRNAME / METER_FILENAME
+
+
+def budget_halt_path(state_root: Path) -> Path:
+    """``<state_root>/.runner/HALT``: the global budget halt (S4-3, hyp. 147). Created by the
+    runner supervisor ONLY, removed by ``bughunter runner release --budget`` ONLY."""
+    return state_root / RUNNER_DIRNAME / HALT_FILENAME
+
+
+def budget_halt_engaged(state_root: Path) -> bool:
+    """The budget halt exists (``os.lstat`` only, same rule as :meth:`KillSwitch.engaged`):
+    absent / ``ENOTDIR`` => ``False``; any other failure => ``True`` (fail closed). Writes
+    nothing."""
+    try:
+        os.lstat(budget_halt_path(state_root))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return True
+    return True
 
 
 @dataclass(frozen=True)
@@ -348,8 +368,9 @@ class HaltSource:
 
 
 __all__ = [
-    "HALT_EXIT", "HALT_KINDS", "KILL_FILENAME", "KILL_FILE_ENV", "METER_FILENAME",
+    "HALT_EXIT", "HALT_FILENAME", "HALT_KINDS", "KILL_FILENAME", "KILL_FILE_ENV", "METER_FILENAME",
     "REQCAP_DIRNAME", "RUNNER_DIRNAME", "Halt", "HaltKind", "HaltSource", "HourlyCap",
-    "KillSwitch", "MeterUsage", "StopFlag", "TokenMeter", "env_kill_path", "global_kill_path",
+    "KillSwitch", "MeterUsage", "StopFlag", "TokenMeter", "budget_halt_engaged",
+    "budget_halt_path", "env_kill_path", "global_kill_path",
     "global_kill_paths", "hourly_cap_path", "target_kill_path", "token_meter_path",
 ]

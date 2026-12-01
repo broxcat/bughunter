@@ -581,3 +581,74 @@ def test_a_deeply_nested_config_is_an_error_not_a_crash(tmp_path: Path) -> None:
         nested = [nested]
     with pytest.raises(RunnerConfigError):
         parse_runner_config({"version": 1, "x": nested}, source=tmp_path / "r.yaml")
+
+
+# --- S4-3 (hyp. 147, I66): the child refuses to start under the runner's budget HALT ----------
+
+def _halt(rig: URig) -> Path:
+    from bughunter.security import budget_halt_path
+
+    path = budget_halt_path(rig.state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"kind": "TOKEN_BUDGET", "ts": 0}\n', encoding="utf-8")
+    return path
+
+
+def test_s4_3_under_halt_the_child_exits_16_and_writes_nothing(
+    rig: URig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rig.ready_to_hunt()
+    _halt(rig)
+    before, cards = rig.tree(), cards_bytes(rig)
+    capsys.readouterr()
+    assert rig.unattended() == 16
+    assert rig.tree() == before and cards_bytes(rig) == cards
+    err = capsys.readouterr().err
+    assert "budget halted" in err and "runner release --budget" in err
+    assert "unattended pre-flight; nothing written" in err
+    assert rig.brain.requests == [] and rig.target.seen == [] and rig.signals == []
+
+
+@pytest.mark.parametrize(("causes", "code"), [
+    (["kill", "halt"], 14), (["halt", "window"], 16), (["halt", "headroom"], 16),
+])
+def test_s4_3_halt_is_checked_right_after_the_kill(rig: URig, causes: list[str],
+                                                   code: int) -> None:
+    rig.ready_to_hunt()
+    over: dict[str, Any] = {}
+    for cause in causes:
+        if cause == "kill":
+            _kill(rig)
+        elif cause == "halt":
+            _halt(rig)
+        elif cause == "window":
+            _window(rig)
+        else:
+            over.update(_headroom(rig))
+    cfg = rig.config(**over)
+    before = rig.tree()
+    assert rig.unattended(cfg=cfg) == code
+    assert rig.tree() == before and rig.brain.requests == []
+
+
+def test_s4_3_an_unreadable_halt_engages(rig: URig, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os as os_mod
+
+    from bughunter.security import budget_halt_engaged, budget_halt_path
+
+    target = budget_halt_path(rig.state)
+    real = os_mod.lstat
+
+    def lstat(path: Any, *a: Any, **k: Any) -> Any:
+        if Path(path) == target:
+            raise PermissionError("EACCES")
+        return real(path, *a, **k)
+
+    assert budget_halt_engaged(rig.state) is False             # absent: not engaged
+    (rig.state / ".runner").write_text("a file")               # ENOTDIR: still absent
+    assert budget_halt_engaged(rig.state) is False
+    (rig.state / ".runner").unlink()
+    monkeypatch.setattr(os_mod, "lstat", lstat)
+    assert budget_halt_engaged(rig.state) is True              # fail closed
+    rig.ready_to_hunt()
+    assert rig.unattended() == 16 and rig.brain.requests == []

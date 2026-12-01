@@ -13,6 +13,9 @@ Optionally, one card per LLM phase (surface / hunt / validate), also BEFORE the 
 them semi-autonomously behind human checkpoints; it never submits anything anywhere.
 `runner kill|unkill` engage / lift the kill-switch (human only): while engaged, every
 command stops before its next request, model call or recon launch (exit 14).
+`runner run|status|review|stop|release` drive the unattended supervisor (S4-3): it resumes
+human-created campaigns in child processes, never approves anything, and lists what waits
+on a human (`runner review`); a human decides with the existing `campaign` commands.
 """
 
 from __future__ import annotations
@@ -148,22 +151,47 @@ from bughunter.orchestrator.verticals import (
 )
 from bughunter.runner.config import (
     UNATTENDED_REQUIRED_GATES,
+    RunnerConfig,
     RunnerConfigError,
     load_runner_config,
     resolve_runner_config_path,
 )
+from bughunter.runner.events import Event, EventLog, events_path
+from bughunter.runner.notify import (
+    aliases,
+    build_notifier,
+    dispatch_safely,
+    notification_payload,
+)
+from bughunter.runner.plan import TargetState
+from bughunter.runner.state import (
+    RunnerState,
+    load_runner_state,
+    runner_dir,
+    runner_state_path,
+    save_runner_state,
+    state_lock,
+    write_stop,
+)
+from bughunter.runner.supervisor import RunnerDeps, default_deps, run_runner
+from bughunter.runner.views import read_view, review_queue
 from bughunter.security import (
     HALT_EXIT,
     Halt,
     HaltSource,
     HourlyCap,
+    KillSwitch,
     Scope,
     ScopeError,
     ScopeGuard,
     StopFlag,
     TokenMeter,
+    budget_halt_engaged,
+    budget_halt_path,
     global_kill_paths,
+    hourly_cap_path,
     target_kill_path,
+    token_meter_path,
 )
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
@@ -1589,10 +1617,14 @@ def _preflight_recon_next(target: str) -> bool:
 
 def _unattended_preflight(u: _Unattended, scope: Scope, target: str) -> None:
     """§S4.4.6 step 2 — WITHOUT the campaign lock and without writing anything anywhere
-    (reads only): kill (14), window (17), token budget (16), hourly margin (15) — the
+    (reads only): kill (14), the runner's budget ``HALT`` (16, S4-3: ``lstat`` only, fail
+    closed), window (17), token budget (16), hourly margin (15) — the
     ``recon_reserve`` when the next pick is an asset's recon (a relaunch that could only
     halt at its first dispatch never appends a ``CardUse``), else ``dispatch_reserve``."""
     u.halts.check()
+    if budget_halt_engaged(config.state_root()):  # S4-3 (hyp. 147): right after the kill
+        raise Halt("TOKEN_BUDGET", "budget halted: a human releases it with "
+                                   "`bughunter runner release --budget`")
     if not ScopeGuard(scope.assets, config.build_policy(scope)).within_window():
         raise Halt("OUTSIDE_WINDOW", "outside authorised hours")
     u.require_budget()
@@ -2558,9 +2590,295 @@ def cmd_runner_unkill(args: argparse.Namespace) -> int:
     return code
 
 
+# --- runner: supervisor, review queue, stop, release (S4-3, PLAN §S4.4.7–§S4.4.10) --------
+
+
+def _runner_now() -> float:
+    """Wall clock of `runner status|review|stop|release` (a seam: tests freeze it)."""
+    return time.time()
+
+
+def _runner_deps(cfg: RunnerConfig) -> RunnerDeps:
+    """The real dependencies of `runner run` (a seam: tests inject fakes, never a child)."""
+    return default_deps(cfg)
+
+
+def _runner_config(args: argparse.Namespace) -> RunnerConfig | None:
+    """``--config`` > ``$BUGHUNTER_RUNNER_CONFIG``; invalid => message (key, never value)."""
+    try:
+        return load_runner_config(resolve_runner_config_path(args.config))
+    except RunnerConfigError as exc:
+        _fail(f"{exc}; nothing written", EXIT_USAGE)
+        return None
+
+
+def cmd_runner_run(args: argparse.Namespace) -> int:
+    """The unattended supervisor (§S4.4.7): config (2, nothing written) -> runner lock (13)
+    -> global kill-switch (14, zero launch) -> ticks until a stop (0)."""
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    return run_runner(cfg, _runner_deps(cfg), once=args.once)
+
+
+def _read_runner_state(root: Path) -> tuple[RunnerState | None, str | None]:
+    try:
+        return load_runner_state(root), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
+def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
+    """Everything `runner status` shows — read-only: lstat/read, nothing created."""
+    root = config.state_root()
+    state, error = _read_runner_state(root)
+    kills = {t.target: config.default_halts(t.target).kill.paths for t in cfg.targets}
+    global_kill = KillSwitch(kills[cfg.targets[0].target][:-1]).engaged()
+    meter = TokenMeter(token_meter_path(root), max_tokens=cfg.budget.tokens_per_24h,
+                       max_calls=cfg.budget.llm_calls_per_24h, clock=_runner_now)
+    try:
+        used = meter.usage()
+        usage: dict[str, Any] | None = {
+            "tokens": used.tokens, "calls": used.calls,
+            "estimated_calls": used.estimated_calls, "max_tokens": meter.max_tokens,
+            "max_calls": meter.max_calls}
+    except (ValueError, OSError):
+        usage = None
+    heartbeat: dict[str, Any] | None = None
+    if state is not None and state.heartbeat_ts:
+        age = max(0.0, now - state.heartbeat_ts)
+        heartbeat = {"ts": state.heartbeat_ts, "age_s": age, "pid": state.pid,
+                     "status": "alive" if age <= 3 * cfg.poll_interval_s else "stale"}
+    targets: list[dict[str, Any]] = []
+    for tc in cfg.targets:
+        cap = HourlyCap(hourly_cap_path(root, config.safe_target_name(tc.target)),
+                        limit=tc.requests_per_hour, clock=_runner_now)
+        try:
+            headroom: int | None = cap.headroom()
+        except (ValueError, OSError):
+            headroom = None
+        view = read_view(tc.target)
+        st = state.targets.get(tc.target, TargetState()) if state is not None else TargetState()
+        target_kill = KillSwitch((kills[tc.target][-1],)).engaged()
+        targets.append({
+            "target": tc.target, "alias": tc.alias, "campaign_id": view.campaign_id,
+            "state": view.state, "campaign_last_exit": view.last_exit,
+            "pending_checkpoint": list(view.pending) if view.pending else None,
+            "needs_human": view.needs_human, "headroom": headroom,
+            "requests_per_hour": tc.requests_per_hour,
+            "kill": str(target_kill) if target_kill is not None else None,
+            "running": state is not None and tc.target in state.running,
+            "runner_last_exit": st.last_exit, "suspended": st.suspended,
+            "consecutive_errors": st.consecutive_errors,
+            "next_eligible_ts": st.next_eligible_ts,
+            "waiting_on_human": st.last_exit in (EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP)
+            and view.fingerprint == st.wait_fingerprint})
+    return {"runner_label": cfg.runner_label, "heartbeat": heartbeat,
+            "runner_state_error": error,
+            "memory_halt": state is not None and state.memory_halt,
+            "kill": str(global_kill) if global_kill is not None else None,
+            "budget_halted": budget_halt_engaged(root), "meter": usage, "targets": targets}
+
+
+def cmd_runner_status(args: argparse.Namespace) -> int:
+    """Read-only (no lock, no model, no network; creates NOTHING, not even state/.runner/)."""
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    payload = _runner_status_payload(cfg, _runner_now())
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2))
+        return EXIT_DONE
+    hb = payload["heartbeat"]
+    print(f"runner {cfg.runner_label}: " + (
+        f"{hb['status']} (heartbeat {hb['age_s']:.0f}s ago, pid {hb['pid']})" if hb
+        else "no heartbeat (never ran here)"))
+    if payload["runner_state_error"]:
+        print(f"  runner.json unreadable ({payload['runner_state_error']}): rebuilt by the "
+              "next tick")
+    print(f"  kill-switch: {payload['kill'] or 'not engaged'}")
+    print("  budget: " + ("HALTED — a human releases it: `bughunter runner release --budget`"
+                          if payload["budget_halted"] else "not halted"))
+    if payload["memory_halt"]:
+        print("  budget: HALTED IN MEMORY (the HALT file could not be written): the runner "
+              "launches nothing; release the budget, then restart the runner")
+    meter = payload["meter"]
+    print("  meter (24 h): " + (
+        f"tokens {meter['tokens']}/{meter['max_tokens']} calls {meter['calls']}/"
+        f"{meter['max_calls']} (estimated {meter['estimated_calls']})" if meter
+        else "unreadable (fail closed: no launch)"))
+    for t in payload["targets"]:
+        bits = [f"state={t['state'] or '-'}", f"headroom={t['headroom']}"
+                f"/{t['requests_per_hour']}" if t["headroom"] is not None
+                else "headroom=unreadable"]
+        if t["running"]:
+            bits.append("running")
+        if t["pending_checkpoint"]:
+            bits.append(f"pending={t['pending_checkpoint'][0]}")
+        if t["waiting_on_human"]:
+            bits.append("waiting on a human")
+        if t["suspended"]:
+            bits.append(f"suspended={t['suspended']}")
+        if t["kill"]:
+            bits.append("target kill-switch engaged")
+        if t["runner_last_exit"] is not None:
+            bits.append(f"last_exit={t['runner_last_exit']}")
+        print(f"  {t['alias']} ({t['target']}): " + " ".join(bits))
+    return EXIT_DONE
+
+
+def cmd_runner_review(args: argparse.Namespace) -> int:
+    """The async review queue (§S4.4.8): pending checkpoints + targets waiting on a human or
+    suspended, with the EXISTING commands to run. Read-only; decides nothing."""
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    state, _ = _read_runner_state(config.state_root())
+    entries = review_queue(cfg, state.targets if state is not None else {}, _runner_now())
+    if args.json:
+        print(json.dumps({"queue": [e.to_record() for e in entries]}, ensure_ascii=False,
+                         sort_keys=True, indent=2))
+        return EXIT_DONE
+    if not entries:
+        print("review queue: nothing waits for a human")
+        return EXIT_DONE
+    print(f"review queue: {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}")
+    for e in entries:
+        what = {"checkpoint": f"checkpoint {e.checkpoint_id} ({e.gate}, {e.items} item(s)"
+                              + (f", {e.age_s:.0f}s old)" if e.age_s is not None else ")"),
+                "needs_human": f"{e.items} needs_human item(s)",
+                "capped": f"max_iterations reached ({e.detail})",
+                "suspended": f"suspended ({e.detail})"}[e.kind]
+        print(f"  {e.alias} ({e.target}) campaign {e.campaign_id or '-'}: {what}")
+        for command in e.commands:
+            print(f"      {command}")
+    print("  the runner resumes a campaign by itself once your decision changed its state")
+    return EXIT_DONE
+
+
+def cmd_runner_stop(args: argparse.Namespace) -> int:
+    """Pose ``state/.runner/STOP``: the runner stops its children gracefully, removes the
+    request and exits 0 (v1.20.3)."""
+    config.load_dotenv()
+    if args.config is not None and _runner_config(args) is None:
+        return EXIT_USAGE
+    root = config.state_root()
+    try:
+        write_stop(root, _runner_now())
+    except OSError as exc:
+        return _fail(f"cannot request the stop ({type(exc).__name__}: {exc})", EXIT_ERROR)
+    print(f"stop requested under {runner_dir(root)}: the runner stops its children "
+          "gracefully at its next tick, then exits 0")
+    return EXIT_DONE
+
+
+def _runner_record(cfg: RunnerConfig, root: Path, event: Event) -> None:
+    """Journal ``event`` (caller holds state.lock) — events.py is the only writer."""
+    EventLog(events_path(runner_dir(root)), max_bytes=cfg.logs.events_max_bytes,
+             keep=cfg.logs.events_keep).append(event)
+
+
+def _runner_notify(cfg: RunnerConfig, event: Event) -> None:
+    """AFTER persistence; a failed notification blocks nothing (I71)."""
+    dispatch_safely(build_notifier(cfg), notification_payload(
+        event, runner=cfg.runner_label, alias_of=aliases(cfg)))
+
+
+def cmd_runner_release(args: argparse.Namespace) -> int:
+    """HUMAN release (§S4.4.10, v1.20.3), under ``state.lock`` so it works while a runner
+    runs: ``--budget`` removes ``HALT`` (the ONLY removal site, I66); ``--target T`` clears
+    T's suspension and resets its consecutive errors (hyp. 157)."""
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    root, now = config.state_root(), _runner_now()
+    if args.budget:
+        halt = budget_halt_path(root)
+        try:
+            os.lstat(halt)
+        except (FileNotFoundError, NotADirectoryError):
+            print("budget not halted: nothing to release")
+            return EXIT_DONE
+        except OSError as exc:
+            return _fail(f"cannot inspect {halt}: {exc}; remove it by hand", EXIT_ERROR)
+        event = Event("budget_released", now)
+        with state_lock(root):
+            try:
+                os.unlink(halt)
+            except OSError as exc:
+                return _fail(f"cannot release the budget halt {halt}: {exc}", EXIT_ERROR)
+            _runner_record(cfg, root, event)
+        _runner_notify(cfg, event)
+        print(f"budget released: {halt} removed; the runner launches again while the "
+              "global budget admits a call (else it halts again)")
+        return EXIT_DONE
+    target = args.target
+    if cfg.target(target) is None:
+        return _fail(f"{target!r} is not a target of the runner config {cfg.source}",
+                     EXIT_USAGE)
+    if not runner_state_path(root).is_file():
+        print(f"{target}: not suspended (no runner state yet)")
+        return EXIT_DONE
+    with state_lock(root):
+        state, error = _read_runner_state(root)
+        if state is None:
+            return _fail(f"unreadable {runner_state_path(root)} ({error}); the runner "
+                         "rebuilds it at its next tick, then retry", EXIT_ERROR)
+        current = state.targets.get(target, TargetState())
+        if current.suspended is None:
+            print(f"{target}: not suspended")
+            return EXIT_DONE
+        state.targets[target] = replace(current, suspended=None, consecutive_errors=0)
+        save_runner_state(root, state)
+        event = Event("target_released", now, target=target, detail=current.suspended)
+        _runner_record(cfg, root, event)
+    _runner_notify(cfg, event)
+    print(f"{target}: suspension ({current.suspended}) released; the runner considers it "
+          "again at its next tick")
+    return EXIT_DONE
+
+
 def _add_runner_parser(sub: Any) -> None:
-    p_runner = sub.add_parser("runner", help="unattended runner controls (kill-switch)")
+    p_runner = sub.add_parser(
+        "runner", help="unattended runner: supervisor loop, review queue, kill-switch")
     rsub = p_runner.add_subparsers(dest="runner_command", required=True)
+
+    def add_config(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--config", default=None,
+                       help="runner config YAML (else $BUGHUNTER_RUNNER_CONFIG)")
+
+    p_run = rsub.add_parser(
+        "run", help="supervise the configured campaigns: resumes them unattended in child "
+                    "processes; never approves anything")
+    add_config(p_run)
+    p_run.add_argument("--once", action="store_true",
+                       help="one planning tick, then wait for its children and exit "
+                            "(timer / cron)")
+    p_run.set_defaults(func=cmd_runner_run)
+    p_rstatus = rsub.add_parser("status", help="heartbeat, kill-switch, budget, per-target "
+                                               "state (read-only)")
+    add_config(p_rstatus)
+    p_rstatus.add_argument("--json", action="store_true")
+    p_rstatus.set_defaults(func=cmd_runner_status)
+    p_rreview = rsub.add_parser("review", help="what waits for a human, with the campaign "
+                                               "commands to run (read-only)")
+    add_config(p_rreview)
+    p_rreview.add_argument("--json", action="store_true")
+    p_rreview.set_defaults(func=cmd_runner_review)
+    p_stop = rsub.add_parser("stop", help="ask the runner to stop gracefully (STOP file)")
+    add_config(p_stop)
+    p_stop.set_defaults(func=cmd_runner_stop)
+    p_release = rsub.add_parser("release", help="human release of a budget halt or of a "
+                                                "suspended target")
+    add_config(p_release)
+    which = p_release.add_mutually_exclusive_group(required=True)
+    which.add_argument("--budget", action="store_true", help="remove the budget halt")
+    which.add_argument("--target", default=None, help="clear this target's suspension")
+    p_release.set_defaults(func=cmd_runner_release)
     p_kill = rsub.add_parser(
         "kill", help="engage the kill-switch (global, or one --target): stops every "
                      "request, model call and recon launch")
