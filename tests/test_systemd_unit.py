@@ -577,3 +577,48 @@ def test_s4_5_runbook_documents_the_webhook_variables_single_quoted() -> None:
                    "inside a target's `scope.json`", "no redirect followed",
                    "stop_grace_s` + 30 s"):
         assert phrase in text, phrase
+
+
+# --- S4-7b (§S4.16.4(b), v1.22.9): the egress drop-in runbook -----------------------------------
+
+
+@pytest.mark.parametrize("phrase", [
+    "runner egress", "50-egress.conf", "deny-internal", "allowlist", "IPAddressAllow",
+    "IPAddressDeny", "S4-7", "/etc/systemd/system/bughunter-runner.service.d/50-egress.conf",
+    "systemctl daemon-reload", "systemctl restart bughunter-runner",
+    "systemctl show bughunter-runner -p IPAddressDeny -p IPAddressAllow", "169.254.169.254",
+    "Allow wins over Deny", "--no-resolve", "--egress-mode allowlist", "resolv.conf",
+    "HTTPS_PROXY", "nftables",
+    "SSL_CERT_FILE", "SSL_CERT_DIR",
+    # v1.22.10: private render dir, sudo on every privileged step, in-cgroup probe
+    'D="$(mktemp -d)"', 'rm -r "$D"', "sudo systemctl daemon-reload",
+    "sudo systemctl restart bughunter-runner",
+    "sudo install -o root -g root -m 0644", "cgroup.procs", "setpriv --reuid=bughunter",
+    "systemctl show -P ControlGroup bughunter-runner", "grep\n-i bpf", "MUST fail",
+    "MUST\nsucceed", "never-allowed range", "127.0.0.53",
+    # in-cgroup probe: guard, precise expected result, the cgroup shown
+    'if [ -z "$CGP" ] || [ ! -d "$CG" ]; then', 'echo "runner not running"',
+    "Operation not permitted", "EPERM", "A timeout (`curl: (28)`) is NOT a pass",
+    "cat /proc/self/cgroup",
+])
+def test_s4_7b_runbook_mentions(phrase: str) -> None:
+    assert phrase in RUNBOOK_PATH.read_text(encoding="utf-8")
+
+
+def test_s4_7b_render_block_runs_as_the_service_user_with_runner_env() -> None:
+    text = RUNBOOK_PATH.read_text(encoding="utf-8")
+    (block,) = [b for b in _code_blocks(text) if any("runner egress" in x for x in b)]
+    joined = "\n".join(block)
+    assert "sudo -u bughunter" in joined and ". /etc/bughunter/runner.env" in joined
+    assert "install -o root -g root -m 0644" in joined
+    assert '"$D/50-egress.conf"' in joined and "/tmp/50-egress.conf" not in joined
+    for step in ("install -d", "install -o", "systemctl daemon-reload", "systemctl restart",
+                 "systemctl show"):
+        (line,) = [x for x in block if step in x]
+        assert line.lstrip().startswith("sudo "), line          # every privileged step
+    (probe,) = [b for b in _code_blocks(text) if any("cgroup.procs" in x for x in b)]
+    assert "http://169.254.169.254/" in "\n".join(probe) and "MUST fail" in "\n".join(probe)
+    joined_probe = "\n".join(probe)
+    guard = joined_probe.index('if [ -z "$CGP" ] || [ ! -d "$CG" ]; then')
+    assert guard < joined_probe.index("cgroup.procs")          # the guard comes first
+    assert joined_probe.index("cat /proc/self/cgroup") < joined_probe.index("curl -sS")

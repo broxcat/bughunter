@@ -408,7 +408,7 @@ def test_only_channels_imports_network_modules_in_runner() -> None:
                 if top in {"httpx", "smtplib", "ssl", "email", "socket", "requests", "urllib3",
                            "http"}:
                     owners.setdefault(top, set()).add(path.name)
-    assert owners == {"httpx": {"channels.py"}, "ssl": {"channels.py"}, "smtplib": {"channels.py"}, "email": {"channels.py"}}, owners  # noqa: E501
+    assert owners == {"httpx": {"channels.py"}, "ssl": {"channels.py"}, "smtplib": {"channels.py"}, "email": {"channels.py"}, "socket": {"egress.py"}}, owners  # noqa: E501
     notify_tree = ast.parse((SRC / "runner" / "notify.py").read_text(encoding="utf-8"))
     lazy = [n for n in ast.walk(notify_tree) if isinstance(n, ast.ImportFrom)
             and any(a.name == "channels" for a in n.names)]

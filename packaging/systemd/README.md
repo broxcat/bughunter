@@ -200,6 +200,9 @@ finding or path); the client announces itself as `localhost` (the machine's name
 leaves). Same start-up checks as the webhook (exit 2, nothing written: missing variable,
 refused host, SMTP host inside a target's `scope.json`), same retries to the failed channel
 only, same 10 s bound per round; `notify_failed` details read `email:<ExceptionType>`.
+SMTP TLS uses the system CA store, which honours `SSL_CERT_FILE` / `SSL_CERT_DIR` if they are
+set in `runner.env`; the webhook ignores them (it uses its own store or `ca_file`). Do not set
+them unless you mean to change the SMTP trust store.
 
 **Per-request journal** (local audit, never notified, never written to journald): every
 unattended child records each target request and each recon tool launch — allowed, refused
@@ -379,9 +382,110 @@ docker run -d --name bughunter-runner --init --stop-timeout 300 \
 Other differences: `docker stop` defaults to a 10 s timeout (hence `--stop-timeout 300`,
 above `stop_grace_s`), and the container user's uid (10001) must own the state volume.
 
-## 9. Not covered here
+## 9. Egress drop-in (kernel layer, S4-7b)
 
-- **Egress hardening** (systemd `IPAddressDeny=` for link-local/metadata and RFC 1918 except
-  the LLM / Tailscale) is deferred to S4-7. `RestrictAddressFamilies=` only limits socket
-  families; scope is enforced in code by the scope guard.
+An OPTIONAL extra layer under the scope guard (which stays the primary defence and is never
+replaced): a systemd drop-in with `IPAddressDeny=` / `IPAddressAllow=` that the kernel applies
+to EVERY process of the unit's control group — the runner, its children, the Go recon tools —
+inbound and outbound. systemd semantics: a packet matching `IPAddressAllow=` is allowed, else
+one matching `IPAddressDeny=` is refused, else allowed (Allow wins over Deny); `localhost` =
+`127.0.0.0/8` + `::1`, `any` = every address. It complements `RestrictAddressFamilies=`
+(socket families) without changing it; a `connect()` to a refused address fails.
+
+`bughunter runner egress` only RENDERS the drop-in on stdout: it writes nothing, creates
+nothing under the state directory and installs nothing. Two modes:
+
+- **deny-internal** (default): `IPAddressDeny=` every internal range (`0.0.0.0/8`,
+  `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16` — cloud metadata —, `172.16.0.0/12`,
+  `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, multicast/reserved, `fc00::/7`,
+  `fe80::/10`, `ff00::/8`); `IPAddressAllow=localhost` plus only the INTERNAL addresses the
+  service needs: the LLM / tokenizer endpoints of the model cards (e.g. a box on Tailscale
+  `100.x`), an internal webhook / SMTP host, a non-loopback DNS resolver of
+  `/etc/resolv.conf` (e.g. Tailscale's `100.100.100.100`, a VPC resolver), and the IP / CIDR
+  assets of the targets' `scope.json` that are internal. A scope host NAME is never resolved
+  nor allowed: a name that resolves to an internal address stays blocked (DNS rebinding). The
+  public Internet stays open — the scope guard restricts it by name.
+- **allowlist** (`--egress-mode allowlist`, opt-in): `IPAddressDeny=any` plus `IPAddressAllow=`
+  localhost, every endpoint and resolver address, every IP / CIDR asset and the addresses the
+  scope's exact hosts resolve to NOW. Limits: a snapshot of DNS at render time (rotating CDN
+  addresses get blocked until you re-render: transport errors, fail closed); shared CDN
+  addresses do not isolate an out-of-scope host (the guard does); impossible with a wildcard
+  asset (`*.example.com`: exit 2), an unreadable `scope.json` or `resolv.conf`, or a name that
+  does not resolve (exit 2).
+
+Names are resolved by default (`--no-resolve` forbids it: unresolved endpoints become comment
+lines in deny-internal, exit 2 in allowlist). The output carries only CIDRs, roles
+(`llm endpoint #1`, `webhook endpoint`, `dns resolver #1`…) and target aliases — never a
+target name, a URL, an endpoint host name or a secret (a public webhook produces no line in
+deny-internal; in allowlist its IP is listed).
+
+Render it as the service user with `runner.env` loaded (the webhook / SMTP variables are read
+like `runner run`: a missing variable exits 2), review it, then install it — the operator does
+this, the tool never does:
+
+```bash
+D="$(mktemp -d)"                               # 0700, the operator's own
+sudo -u bughunter sh -c 'set -a; . /etc/bughunter/runner.env; set +a
+  export BUGHUNTER_STATE_DIR=/var/lib/bughunter/state
+  exec /opt/bughunter/.venv/bin/bughunter runner egress --config /etc/bughunter/runner.yaml' \
+  > "$D/50-egress.conf"
+less "$D/50-egress.conf"                       # review every line
+sudo install -d -o root -g root -m 0755 /etc/systemd/system/bughunter-runner.service.d
+sudo install -o root -g root -m 0644 "$D/50-egress.conf" \
+     /etc/systemd/system/bughunter-runner.service.d/50-egress.conf
+rm -r "$D"
+sudo systemctl daemon-reload
+sudo systemctl restart bughunter-runner
+sudo systemctl show bughunter-runner -p IPAddressDeny -p IPAddressAllow
+```
+
+`runner egress` exits 2 (nothing rendered) when a scope asset overlaps a never-allowed range
+(link-local / cloud metadata, multicast, reserved — e.g. `169.254.169.254`, `0.0.0.0/0`) or
+spans beyond an internal range (`10.0.0.0/7`, `172.0.0.0/8`): narrow the scope. A metadata
+address is never allowed from any source; the only link-local entry it may write is the EXACT
+address of a DNS resolver of `/etc/resolv.conf` (e.g. AWS `169.254.169.253`). A resolver that
+IS the metadata address (GCP's `169.254.169.254`) exits 2: point `/etc/resolv.conf` at the
+systemd-resolved stub `127.0.0.53` (it runs outside the service's control group).
+
+**Verification is mandatory**: the filter needs cgroup v2 + BPF (Ubuntu 24.04: yes); without
+BPF systemd does NOT apply it and only logs a warning (`journalctl -u bughunter-runner | grep
+-i bpf`). Probe from INSIDE the runner's own control group (the service must be running; a
+separate `systemd-run` would not share its cgroup) — the probe joins the service's leaf cgroup,
+then drops privileges:
+
+```bash
+CGP="$(systemctl show -P ControlGroup bughunter-runner)"
+CG="/sys/fs/cgroup$CGP"
+if [ -z "$CGP" ] || [ ! -d "$CG" ]; then
+  echo "runner not running"     # stop here: an empty ControlGroup would join the ROOT cgroup
+else
+  sudo sh -c 'echo $$ > "$1/cgroup.procs" && cat /proc/self/cgroup && exec setpriv --reuid=bughunter --regid=bughunter \
+    --clear-groups curl -sS -m 5 http://169.254.169.254/' sh "$CG"   # MUST fail
+fi
+```
+
+The guard matters: with the runner stopped, `ControlGroup` is empty, `CG` would be
+`/sys/fs/cgroup` (the root cgroup, outside the filter) and the probe would prove nothing. Check
+that the printed `/proc/self/cgroup` line is the runner's cgroup (`…/bughunter-runner.service`).
+Expected result: an IMMEDIATE `curl: (7) … Operation not permitted` — the BPF filter makes
+`connect()` fail with EPERM. A timeout (`curl: (28)`) is NOT a pass: on a VPS without a
+metadata service the request would time out even with no filter at all.
+
+The same probe towards the LLM endpoint (e.g. `http://100.101.102.103:8080/v1/models`) MUST
+succeed. Then run a shakedown under the drop-in: one recon, one LLM call and one notification
+must still succeed.
+
+Re-render and re-install after EVERY change of `runner.yaml`, a model card or routing file, a
+target's `scope.json`, `/etc/resolv.conf` or an endpoint's address (allowlist: also when the
+targets' addresses change). An `HTTPS_PROXY` in `runner.env` must point at an allowed address.
+Documented, not shipped: an nftables `meta skuid` set kept up to date by a root helper (a
+privileged daemon resolving DNS) and an application-level check of resolved addresses in the
+HTTP client (TOCTOU, Python only). Accepted residual: the local NAT64 prefix `64:ff9b:1::/48`
+and 6to4 `2002::/16` are not in the internal ranges (absent on a standard VPS).
+
+## 10. Not covered here
+
+- Egress is enforced in code by the scope guard; the drop-in of §9 is an optional kernel
+  layer on top (`IPAddressDeny=` / `IPAddressAllow=`), and `RestrictAddressFamilies=` only
+  limits socket families.
 - Webhook payload formats (Slack, Discord, ntfy…: use a relay); HTML or per-finding e-mail.

@@ -37,6 +37,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -151,6 +152,7 @@ from bughunter.orchestrator.verticals import (
     _xss_config,
     build_verticals,
 )
+from bughunter.runner import egress
 from bughunter.runner.channels import (
     ResolvedChannels,
     canonical_host,
@@ -165,6 +167,7 @@ from bughunter.runner.config import (
     load_runner_config,
     resolve_runner_config_path,
 )
+from bughunter.runner.egress import EgressError, Endpoint
 from bughunter.runner.events import Event, EventLog, events_path
 from bughunter.runner.notify import (
     Notifier,
@@ -3000,6 +3003,76 @@ def cmd_runner_requests(args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+def _runner_egress_endpoints(cfg: RunnerConfig) -> list[Endpoint]:
+    """S4-7b (§S4.16.4(b) v1.22.9): the hosts of the DISTINCT model cards (by id) of every
+    target, in config order — ``llm endpoint #<n>`` / ``tokenizer endpoint #<n>`` (``n`` = the
+    card's rank) — identical hosts merged (the first role wins). ``ValueError`` naming the
+    alias only when a target's card(s) cannot be loaded."""
+    cards: dict[str, ModelCard] = {}
+    for target in cfg.targets:
+        try:
+            if target.model is not None:
+                loaded: tuple[ModelCard, ...] = (load_model_card(target.model),)
+            else:
+                assert target.routing is not None
+                loaded = resolve_routing(required=ROUTABLE_PHASES, global_card=None,
+                                         routing=load_phase_routing(target.routing)).distinct()
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            raise ValueError(f"target {target.alias}: cannot load its model card(s) "
+                             f"({type(exc).__name__})") from None
+        for card in loaded:
+            cards.setdefault(card.id, card)
+    endpoints: list[Endpoint] = []
+    seen: set[str] = set()
+    for rank, card in enumerate(cards.values(), start=1):
+        for role, url in ((f"llm endpoint #{rank}", card.endpoint),
+                          (f"tokenizer endpoint #{rank}", card.tokenize_endpoint)):
+            host = urlsplit(url).hostname if url else None
+            if host and host not in seen:
+                seen.add(host)
+                endpoints.append(Endpoint(role, host))
+    return endpoints
+
+
+def cmd_runner_egress(args: argparse.Namespace) -> int:
+    """S4-7b: RENDER the kernel egress drop-in on stdout (an extra layer under the scope
+    guard, never a replacement). Reads the environment like `runner run`; writes nothing,
+    creates no state/.runner/, installs nothing: the operator reviews and installs it."""
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    try:
+        resolved = resolve_channels(cfg)
+    except RunnerConfigError as exc:
+        return _fail(f"{exc}; nothing written", EXIT_USAGE)
+    try:
+        endpoints = _runner_egress_endpoints(cfg)
+    except ValueError as exc:
+        return _fail(str(exc), EXIT_USAGE)
+    endpoints += [Endpoint(role, host) for role, host in resolved.endpoint_hosts(cfg)]
+    scopes: dict[str, Scope | None] = {}
+    for target in cfg.targets:
+        try:
+            scopes[target.alias] = load_scope(config.scope_path(target.target))
+        except (OSError, ValueError):
+            scopes[target.alias] = None
+    try:
+        resolvers: tuple[str, ...] | None = egress.parse_resolv_conf(
+            egress.RESOLV_CONF.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        resolvers = None
+    try:
+        plan = egress.plan_egress(mode=args.egress_mode, endpoints=endpoints, scopes=scopes,
+                                  resolve=None if args.no_resolve else egress._resolve,
+                                  resolvers=resolvers)
+    except EgressError as exc:
+        return _fail(str(exc), EXIT_USAGE)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_runner_now()))
+    sys.stdout.write(egress.render_dropin(plan, generated_ts=stamp))
+    return EXIT_DONE
+
+
 def _add_runner_parser(sub: Any) -> None:
     p_runner = sub.add_parser(
         "runner", help="unattended runner: supervisor loop, review queue, kill-switch")
@@ -3046,6 +3119,17 @@ def _add_runner_parser(sub: Any) -> None:
                                  f"default {_REQUESTS_LAST_DEFAULT})")
     p_requests.add_argument("--json", action="store_true")
     p_requests.set_defaults(func=cmd_runner_requests)
+    p_egress = rsub.add_parser(
+        "egress", help="render the kernel egress drop-in (IPAddressDeny/IPAddressAllow) on "
+                       "stdout for review; writes and installs nothing")
+    add_config(p_egress)
+    p_egress.add_argument("--egress-mode", choices=("deny-internal", "allowlist"),
+                          default="deny-internal",
+                          help="deny-internal (default: internal ranges denied, public open) "
+                               "or allowlist (everything denied but the listed addresses)")
+    p_egress.add_argument("--no-resolve", action="store_true",
+                          help="never resolve a host name (unresolved endpoints are noted)")
+    p_egress.set_defaults(func=cmd_runner_egress)
     p_kill = rsub.add_parser(
         "kill", help="engage the kill-switch (global, or one --target): stops every "
                      "request, model call and recon launch")

@@ -845,7 +845,7 @@ def _choices(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentPars
 def test_runner_parser_has_only_kill_and_unkill() -> None:
     runner = _choices(cli.build_parser())["runner"]
     assert set(_choices(runner)) == {"kill", "unkill", "run", "status", "review", "stop",
-                                     "release", "requests"}
+                                     "release", "requests", "egress"}
     with pytest.raises(SystemExit):
         main(["runner", "submit"])
 

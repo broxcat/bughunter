@@ -927,3 +927,43 @@ def test_the_runbook_and_example_document_the_email_channel() -> None:
     assert "opt-in e-mail" in readme
     example = EXAMPLE.read_text(encoding="utf-8")
     assert "BUGHUNTER_SMTP_PASSWORD" in example and "password:" not in example
+
+
+# --- S4-7b (§S4.16.18.B.1): dot-atom addresses, total length <= 254 ---------------------------
+
+
+@pytest.mark.parametrize("address", [
+    "a(b@x.ex", "[a]@x.ex", "a@x..example", "a\x00@x.ex", "a\x1b@x.ex", ".a@x.ex", "a.@x.ex",
+    "a@example", "a..b@x.ex", "a@-x.ex", "a@x-.ex", "a@x.ex.", "a@.x.ex", "a\x07@x.ex",
+    "a@x_y.ex", "\"a\"@x.ex", "a@" + "x" * 64 + ".ex", "a" * 65 + "@x.ex",
+    "a@" + ".".join(["x" * 60] * 5) + ".ex",                 # total 309 > 254
+])
+def test_s4_7b_malformed_addresses_exit_2(address: str) -> None:
+    for where, section in (("notify.email.sender", email_section(sender=address)),
+                           ("notify.email.recipients", email_section(recipients=[address]))):
+        with pytest.raises(RunnerConfigError, match=where):
+            parse_runner_config(_doc({"channels": ["log", "email"], "email": section}),
+                                source=EXAMPLE)
+
+
+@pytest.mark.parametrize("address", [
+    SENDER, *RECIPIENTS, "o1@notify.example", "bughunter@example.net", "a.b+c@x-y.example",
+    "!#$%&'*+/=?^_`{|}~-@x.ex", "a" * 64 + "@x.ex", "A1@X1.EX",
+    "a@" + ".".join(["x" * 62] * 3) + ".exa",                 # total 2 + 194 = 196
+])
+def test_s4_7b_dot_atom_addresses_stay_accepted(address: str) -> None:
+    cfg = parse_runner_config(_doc({"channels": ["log", "email"],
+                                    "email": email_section(sender=address)}), source=EXAMPLE)
+    assert cfg.notify.email is not None and cfg.notify.email.sender == address
+
+
+def test_s4_7b_total_address_length_is_at_most_254() -> None:
+    domain = ".".join(["x" * 63] * 3) + ".exam"               # 63*3 + 2 + 5 = 196 chars
+    ok = "a" * (254 - 1 - len(domain)) + "@" + domain        # local part 57 <= 64
+    assert len(ok) == 254
+    parse_runner_config(_doc({"channels": ["log", "email"],
+                              "email": email_section(sender=ok)}), source=EXAMPLE)
+    too_long = "a" + ok                                       # 255, local part 58 <= 64
+    with pytest.raises(RunnerConfigError, match="notify.email.sender"):
+        parse_runner_config(_doc({"channels": ["log", "email"],
+                                  "email": email_section(sender=too_long)}), source=EXAMPLE)

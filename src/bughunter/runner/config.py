@@ -75,7 +75,14 @@ _ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 _EMAIL_TIMEOUT_MIN, _EMAIL_TIMEOUT_MAX, _EMAIL_TIMEOUT_DEFAULT = 1.0, 10.0, 5.0
 _EMAIL_SECURITIES = frozenset({"starttls", "ssl", "none"})
 _EMAIL_MAX_RECIPIENTS = 5
-_ADDRESS = re.compile(r"[^\s@<>,;:\"\\]{1,64}@[A-Za-z0-9.-]{1,253}")
+# v1.22.9 (§S4.16.18.B.1): RFC 5322 dot-atom local part <= 64, domain >= 2 DNS labels; the
+# total length <= 254 is checked in _address. (The contract names the label pattern `_LABEL`;
+# that name already holds the runner_label regex here, hence `_ADDRESS_LABEL`.)
+_ATEXT = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+_ADDRESS_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_ADDRESS = re.compile(rf"(?={_ATEXT}(?:\.{_ATEXT})*@)(?=[^@]{{1,64}}@)"
+                      rf"{_ATEXT}(?:\.{_ATEXT})*@{_ADDRESS_LABEL}(?:\.{_ADDRESS_LABEL})+")
+_ADDRESS_MAX = 254
 # a DNS name of [A-Za-z0-9-] labels (§S4.16.4 (a)); a literal IP is accepted separately; the
 # FORM (numeric last label, trailing dot, embedded IPv4) is checked at start-up (channels.py)
 _HOST_NAME = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.?")
@@ -402,7 +409,8 @@ def _email_host(value: object) -> str:
 
 
 def _address(value: object, where: str) -> str:
-    if not isinstance(value, str) or not value.isascii() or _ADDRESS.fullmatch(value) is None:
+    if (not isinstance(value, str) or not value.isascii() or len(value) > _ADDRESS_MAX
+            or _ADDRESS.fullmatch(value) is None):
         raise RunnerConfigError(f"{where} must be one e-mail address (local@domain, ASCII)")
     return value
 

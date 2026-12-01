@@ -494,3 +494,26 @@ def test_s4_5_webhook_runner_footprint(tmp_path: Path, monkeypatch: pytest.Monke
     assert posts and set(posts) == {"https://hooks.notify.example/h"}
     assert "hooks.notify.example" not in json.dumps(
         [after[".runner/events.jsonl"], after[".runner/runner.json"]], default=str)
+
+
+# --- S4-7b (I76 extended, I83): `runner egress` creates nothing ------------------------------
+
+
+def test_s4_7b_runner_egress_creates_nothing(tmp_path: Path,
+                                             monkeypatch: pytest.MonkeyPatch,
+                                             capsys: pytest.CaptureFixture[str]) -> None:
+    from _runner_rig import make_campaign, make_rig, no_popen
+    from bughunter.runner import egress
+
+    no_popen(monkeypatch)
+    rig = make_rig(tmp_path, monkeypatch)
+    monkeypatch.setattr(egress, "_resolve", lambda host: ("127.0.0.1",))
+    monkeypatch.setattr(egress, "RESOLV_CONF", tmp_path / "absent-resolv.conf")
+    cfg = str(rig.config(["a.example"]).source)
+    make_campaign(rig.state, "a.example", pending=False)
+    base = tree(rig.tmp)
+    for argv in ([], ["--no-resolve"]):
+        assert main(["runner", "egress", "--config", cfg, *argv]) == 0
+        assert tree(rig.tmp) == base, argv
+    assert not (rig.state / ".runner").exists()
+    assert "IPAddressDeny=" in capsys.readouterr().out

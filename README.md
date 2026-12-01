@@ -250,6 +250,7 @@ uv run bughunter runner release --config $C --target acme.com   # clear a suspen
 uv run bughunter runner release --config $C --budget            # remove the budget HALT
 uv run bughunter runner kill   [--target acme.com] [--reason "…"]   # kill-switch
 uv run bughunter runner unkill [--target acme.com]                  # human only
+uv run bughunter runner egress --config $C [--egress-mode allowlist] > 50-egress.conf   # review, install
 ```
 
 Notifications: one JSON line per event on journald (`log`, always); an opt-in webhook
