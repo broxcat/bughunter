@@ -1,13 +1,18 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.18.1 — incrément S2.5 (durcissement post-S3-1) FIGÉ v1.18 (2026-11-30), amendé
-> v1.18.1 (verrou du logger = `flock` sur le fichier de trajectoires lui-même, aucun nouveau
-> fichier), NON COMMENCÉ** (§« Incrément S2.5 », sous-sections §H.0–§H.7 : réparation de queue du logger de
-> trajectoires, refus exact `scope_denied`/`partial_refused` + raison `PARTIAL_REFUSED`, remède à
-> nom de sauvegarde libre ; ordre `docs` → S2.5-1 → S2.5-2 → S2.5-3). **S3 EN PAUSE** : S3-0
-> (d1e384d) et S3-1 (275fcbf, `burp doctor`) commités sur main ; le gel du format **v1.17.1 reste
-> en PAUSE** (point d'arrêt Q8 : sortie `burp doctor --item-shape` de l'utilisateur attendue) ;
-> S3-2..S3-4 non commencés ; S2.5 ne touche aucun contrat S3. **S4 inchangé (PROPOSÉ).**
+> **Statut : v1.18.2 — incrément S2.5 (durcissement post-S3-1, FIGÉ v1.18, amendé v1.18.1)
+> LIVRÉ sur main** dans l'ordre FIGÉ : docs dda75bc (v1.18) + ef4b9db (v1.18.1), **S2.5-1**
+> 867552a (réparation de queue du logger de trajectoires sous `flock` du fichier lui-même),
+> correctif de test a824ce6 (flake ESRCH `burp` stdio), **S2.5-2** d0f8f33 (refus exact
+> `scope_denied`/`partial_refused` + raison `PARTIAL_REFUSED`), **S2.5-3** 8bbca15 (remède à nom
+> de sauvegarde libre) ; dérive d'implémentation acceptée comme contrat en **§H.8** ; trois suivis
+> §S1.15 SOLDÉS. **S3 toujours EN PAUSE** : S3-0 (d1e384d) et S3-1 (275fcbf, `burp doctor`)
+> commités ; le gel du format **v1.17.1 reste en PAUSE** (point d'arrêt Q8 : aucun Burp
+> disponible, sortie `burp doctor --item-shape` de l'utilisateur attendue) ; S3-2..S3-4 non
+> commencés ; S2.5 n'a touché aucun contrat S3. **S4 inchangé (PROPOSÉ).**
+>
+> **Historique — v1.18.1 : S2.5 FIGÉ v1.18 (2026-11-30)**, amendé v1.18.1 (verrou du logger =
+> `flock` sur le fichier de trajectoires lui-même, aucun nouveau fichier) ; §H.0–§H.7.
 >
 > **Historique — v1.15.1 : incrément S2 (routing phase → card, FIGÉ v1.15) LIVRÉ sur main** (S2-0
 > 47712ff golden mono-card, S2-1 f823d3a `llm/routing.py`, S2-2 03cf971 CLI standalone, S2-3
@@ -28,6 +33,31 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.18.2 (2026-12-01, clôture S2.5 — dérive d'implémentation acceptée)** — Aucun code ;
+  PLAN seul. (1) Statut : S2.5 LIVRÉ sur main dans l'ordre FIGÉ — docs dda75bc (v1.18) +
+  ef4b9db (v1.18.1), S2.5-1 867552a, a824ce6 (`test(burp)` : `_alive` de
+  `tests/test_burp_transport_stdio.py` traite `ProcessLookupError`/ESRCH comme « mort » ;
+  test seul, aucun contrat), S2.5-2 d0f8f33, S2.5-3 8bbca15. **S3 reste EN PAUSE** au gel du
+  format v1.17.1 (aucun Burp disponible, sortie `burp doctor --item-shape` attendue) ; **S4
+  PROPOSÉ**. En-tête, §10, §11, §12, roadmap, statut d'incrément §H, §H.7 et note §S3 mis à
+  jour. (2) Nouvelle **§H.8 « Dérive d'implémentation acceptée »** (contrat, vérifiée sur
+  8bbca15) : S2.5-1 (descripteur `"ab"` non tamponné + boucle d'écriture, EIO sans progression ;
+  `flock` sur son propre fd ; contrôle `(st_dev, st_ino)` ; réparation avant chaque append ;
+  quatre fichiers de tests) ; S2.5-2 (alias `SentCounter`, `_REFUSED_OUTCOMES`, 15 sites de
+  retour, règle AST d'égression durcie — alias/`from httpx import`, un seul `httpx.Client` dans
+  `tools/http.py`, usages de `self._client` —, `DENIED_OUTCOMES` constante publique, mutant E2
+  équivalent, deux fichiers de tests, les quatre exceptions nominatives telles qu'appliquées) ;
+  S2.5-3 (`_BACKUP_CANDIDATES`/`_utc_now`/`_free_backup_suffix(now=…)` lu seulement au repli
+  horodaté, ligne générique, réécriture de `.campaign.lock` par `run`/`resume` avant lecture du
+  meta — comportement S1b, exclu des octets comparés par I58 pour ces deux commandes seulement).
+  (3) §S1.15 : 3 suivis SOLDÉS (record recollé du logger → 867552a ; `SCOPE_REFUSED` après
+  envois partiels → d0f8f33 ; `mv` écrasant un `.bak` → 8bbca15) ; tous les autres restent
+  OUVERTS ; 4 nouveaux suivis OUVERTS issus des revues S2.5 (règle AST contournable, remède avec
+  dossier d'état relatif commençant par `-`, matrice I58 sans les commandes de décision,
+  `.campaign.lock` créé par `run`/`resume` avant la lecture d'un meta illisible) ; l'invariant
+  d'outcome ouvert couvre aussi `confirmed + partial_refused`. (4) Hypothèses 111–113 (mutant E2
+  équivalent, exclusion `.campaign.lock` de I58, règle AST durcie et contournements différés).
+  Gate : `./scripts/check.sh` vert sur 8bbca15 (3849 tests, 1 skip).
 - **v1.18.1 (2026-11-30, correctif de contrat S2.5-1 — décision coordinateur)** — Aucun code ;
   PLAN seul. Le verrou dédié `<dossier>/.<name>.lock` de v1.18 créait un NOUVEAU fichier sous
   `state/<t>/`, ce qui change l'ensemble des fichiers d'état enregistré par les goldens I29
@@ -1088,10 +1118,11 @@ Pas de méthodologie (elle est dans les SKILL.md).
   `{run_id, step, ts, agent, model_id, state_slice_ref, action{tool,args},
   observation_summary, observation_raw_ref, result, tokens{prompt,completion},
   latency_ms, outcome}`. Taggé `model_id` (base debug + futur fine-tune).
-  **(v1.18.1, S2.5-1, §H.1)** chaque append sous `flock(LOCK_EX)` du fichier lui-même (aucun
-  nouveau fichier), fsync par append ;
+  **(v1.18.1, S2.5-1, §H.1 ; LIVRÉ 867552a, dérive §H.8)** chaque append sous `flock(LOCK_EX)`
+  du fichier lui-même (aucun nouveau fichier), descripteur `"ab"` non tamponné, fsync par append ;
   queue déchirée réparée (`durable.repair_tail`) avant chaque append ;
-  **(S2.5-2, §H.2)** nouvelle valeur d'`outcome`/`result` `partial_refused` (schéma inchangé).
+  **(S2.5-2, §H.2 ; LIVRÉ d0f8f33)** nouvelle valeur d'`outcome`/`result` `partial_refused`
+  (schéma inchangé).
 - **Harnais** (`harness.py`) : `BenchAdapter` Protocol. Adaptateurs : DVWA + Juice
   Shop (smoke), **XBOW 104 local** (métrique principale, version NETTOYÉE sans
   indices, hold-out privé), stubs Cybench / NYU CTF / BountyBench. Contenu des
@@ -1126,7 +1157,7 @@ requeue|discard|report <target> …` — surface complète, codes de sortie : «
 **(S2, FIGÉ v1.15 (2026-11-30), LIVRÉ v1.15.1 — S2-2 03cf971, S2-3 9a6fed6 ; §S2.3, §S2.11)** flags globaux optionnels `--routing
 <routing.yaml>` et `--model-surface|--model-hunt|--model-validate <card>` (les flags priment) ; `campaign resume … --reroute`. Absents ⇒
 `--model` reste le seul levier, comportement octet pour octet identique (I29).
-**(S2.5, FIGÉ v1.18 (2026-11-30) — §H)** aucune commande ni flag nouveau ; `campaign status`
+**(S2.5, FIGÉ v1.18 (2026-11-30), LIVRÉ v1.18.2 — S2.5-2 d0f8f33, S2.5-3 8bbca15 ; §H, dérive §H.8)** aucune commande ni flag nouveau ; `campaign status`
 (texte et `--json`, clé `partial_refused`) et `campaign review` affichent la raison
 `PARTIAL_REFUSED` ; le remède d'un `campaign.json` illisible propose un nom de sauvegarde LIBRE.
 **(S3, FIGÉ v1.17 (2026-11-30), EN PAUSE — S3-0/S3-1 commités, v1.17.1 en attente — §S3.7 ; `burp doctor` = S3-1, `burp import` et `--burp` = S3-3/S3-4 sous réserve v1.17.1)** `bughunter burp doctor [--burp-config <f>]
@@ -1150,8 +1181,8 @@ comportement octet pour octet identique (I46).
 | **S1b-3** CLI + e2e (FIGÉ v1.12) | sous-commandes `campaign …`, test e2e hermétique, README + annexe SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I11, I13 parseur, I18, codes de sortie) |
 | **S1.5** Durcissement (FIGÉ v1.13, LIVRÉ : 55da7a4, 8b472fa, 9c5b72c, f245bcc..e257108) | S1.5-1 ledgers tolérants à la queue déchirée + fsync + écritures atomiques (`memory/durable.py`) ; S1.5-2 `Lead.key` v2 avec origine, version gelée par campagne ; S1.5-3 `max_steps` sur les sous-tâches + raison `STEP_BUDGET` ; S1.5-4a..d tests d'équivalence par famille | core-engineer, tooling-engineer, eval-engineer | reviewer (I20–I28, golden S1a intact) |
 | **S2** Routing phase→card (FIGÉ v1.15 (2026-11-30), LIVRÉ : 47712ff, f823d3a, 03cf971, 9a6fed6, 1b37942, c723009, 9526a8d, f2049a5 ; §S2, dérive §S2.11) | S2-0 golden mono-card ; S2-1 `llm/routing.py` ; S2-2 CLI standalone ; S2-3 gel par campagne + historique des cards ; S2-4 tokens par card ; S2-5 plafond `--max-steps` ; S2-6 raison `SCOPE_REFUSED` ; sans config = identique | core-engineer, tooling-engineer, eval-engineer | reviewer (I29–I39) |
-| **S2.5** Durcissement post-S3-1 (FIGÉ v1.18 (2026-11-30), non commencé ; §H) | S2.5-1 logger de trajectoires : `flock` du fichier lui-même par append (aucun nouveau fichier, v1.18.1) + réparation de queue avant chaque append + fsync ; S2.5-2 `HttpClient.sent_count`, outcome `partial_refused`, raison `PARTIAL_REFUSED` (lignes 5/8, `LEGAL_EDGES` 22), hint `CAUSE_HINTS["PARTIAL_REFUSED"]`, affichage, export Training ; S2.5-3 remède à nom `.bak[.N]` libre | core-engineer, tooling-engineer, eval-engineer | reviewer (I51–I58 ; 4 exceptions nominatives §H.6) |
-| **S3** Burp MCP lecture seule (FIGÉ v1.17 (2026-11-30), EN PAUSE : S3-0 d1e384d, S3-1 275fcbf commités ; v1.17.1 en attente de `burp doctor --item-shape` ; décisions §S3.11) | S3-0 golden sans Burp ; S3-1 client + allowlist + `burp doctor` ; **point d'arrêt Q8 ⇒ v1.17.1** ; S3-2 ingestion scope-gardée ; S3-3 `burp import` ; S3-4 `campaign run --burp` (FIGÉ v1.17, sous réserve du gel du format v1.17.1) ; aucun envoi via Burp (S3b retiré) | tooling-engineer, core-engineer, eval-engineer | reviewer (I40–I50) |
+| **S2.5** Durcissement post-S3-1 (FIGÉ v1.18 (2026-11-30), LIVRÉ : 867552a, d0f8f33, 8bbca15 (+ a824ce6 test) ; §H, dérive §H.8) | S2.5-1 logger de trajectoires : `flock` du fichier lui-même par append (aucun nouveau fichier, v1.18.1) + réparation de queue avant chaque append + fsync ; S2.5-2 `HttpClient.sent_count`, outcome `partial_refused`, raison `PARTIAL_REFUSED` (lignes 5/8, `LEGAL_EDGES` 22), hint `CAUSE_HINTS["PARTIAL_REFUSED"]`, affichage, export Training ; S2.5-3 remède à nom `.bak[.N]` libre | core-engineer, tooling-engineer, eval-engineer | reviewer (I51–I58 ; 4 exceptions nominatives §H.6) |
+| **S3** Burp MCP lecture seule (FIGÉ v1.17 (2026-11-30), EN PAUSE : S3-0 d1e384d, S3-1 275fcbf commités ; v1.17.1 en attente de `burp doctor --item-shape` (aucun Burp disponible) ; décisions §S3.11) | S3-0 golden sans Burp ; S3-1 client + allowlist + `burp doctor` ; **point d'arrêt Q8 ⇒ v1.17.1** ; S3-2 ingestion scope-gardée ; S3-3 `burp import` ; S3-4 `campaign run --burp` (FIGÉ v1.17, sous réserve du gel du format v1.17.1) ; aucun envoi via Burp (S3b retiré) | tooling-engineer, core-engineer, eval-engineer | reviewer (I40–I50) |
 | **S4** 24/7 VPS (PROPOSÉ, non figé) | kill-switch au guard, plafonds persistés, logs structurés, supervision par codes de sortie | tooling-engineer, core-engineer, eval-engineer | reviewer |
 
 Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité cohérente.
@@ -1558,6 +1589,22 @@ décisions utilisateur de §H.0 ; révisables seulement par une nouvelle version
      (`mv` l'écraserait) ; le suffixe ne contient que des caractères sûrs, donc la ligne `.bak`
      reste identique à S2-5 ; pas de `mv -n` (comportement divergent GNU coreutils ≥ 9 / BSD).
 
+**Décisions de clôture S2.5 (v1.18.2, 2026-12-01)** — défauts architecte pris en acceptant la
+dérive §H.8
+
+111. **Mutant E2 (S2.5-2) accepté comme ÉQUIVALENT** — dans la règle 2 de `label_episode`, tout
+     `partial_refused` appartient à `denied`, donc aucun ne peut suivre `denied[-1]` : le compter
+     comme observation dans le contrôle de rachat ne change aucun label ; aucun test ne peut le
+     tuer, aucun code à modifier.
+112. **I58 exclut les octets de `.campaign.lock` pour `run`/`resume` seulement** — le diagnostic
+     `<pid> <ts>` écrit à l'acquisition du verrou est un comportement S1b antérieur au remède ;
+     « n'écrit rien » (§H.3) porte sur le remède ; l'ensemble des chemins reste comparé
+     (création d'un verrou absent : suivi §S1.15 « Suivis S2.5 »).
+113. **Règle AST d'égression durcie (§H.8) = contrat, contournements résiduels différés** — elle
+     interdit déjà alias, `from httpx import` et tout second `httpx.Client` ; les contournements
+     restants (`._client` étranger, référence stockée, `getattr`, transport direct) n'existent
+     pas dans le code et relèvent d'un durcissement de test ultérieur (suivi §S1.15).
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
@@ -1874,10 +1921,10 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, non commencé ; S4 PROPOSÉ)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 PROPOSÉ)
 
 Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1),
-**S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (non figé). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
+**S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18, livré v1.18.2)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (non figé). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
 jamais de force-push ; l'utilisateur commite. Chaque unité, revue seule, garde les 512 tests
 existants verts sans les modifier et passe `./scripts/check.sh` (ruff + mypy --strict + pytest) ;
 tests **hermétiques** (runners/HTTP/providers injectés, aucun réseau). Une unité ne commence
@@ -1992,8 +2039,10 @@ card (S2-4) ; deux unités budget (S2-5 plafond `--max-steps`, S2-6 raison `SCOP
   (mono-card), `bench`, routing dynamique par difficulté, bascule automatique entre modèles en cas
   d'échec, table de prix.
 
-### S2.5 — Durcissement post-S3-1 — FIGÉ v1.18 (2026-11-30), NON COMMENCÉ
-- **Livrables** : contrat « Incrément S2.5 » (§H.0–§H.7, entre §S2.11 et l'incrément S3) :
+### S2.5 — Durcissement post-S3-1 — FIGÉ v1.18 (2026-11-30), LIVRÉ (v1.18.2)
+- **Livré** : S2.5-1 867552a, S2.5-2 d0f8f33, S2.5-3 8bbca15 (+ a824ce6, correctif de test
+  `burp` stdio) ; dérive d'implémentation acceptée comme contrat en §H.8.
+- **Livrables** : contrat « Incrément S2.5 » (§H.0–§H.8, entre §S2.11 et l'incrément S3) :
   (1) S2.5-1 logger de trajectoires crash-safe (`flock` du fichier lui-même par append, réparation de queue
   avant chaque append, fsync) ; (2) S2.5-2 refus exact (`HttpClient.sent_count`, outcome
   `partial_refused`, raison `PARTIAL_REFUSED`, hint dédié, affichage, export Training) ;
@@ -3013,7 +3062,15 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 | `tests/_campaign_fakes.py` | S1b-2 | (v1.12.5, module d'aide, pas de tests) faux providers/verticales/runner recon partagés par les tests campagne ; fixtures minimales et bénignes |
 | `tests/test_cli_campaign.py` | S1b-3 | e2e hermétique via `main([...])` (recon FakeRunner → `after_recon` → `before_hunt` → `before_report` → rapport), codes de sortie 0/2/10/11/12/13, I11, I18, `status`/`review` sans modèle, pas de `submit` |
 
-### S1.15 Suivis S1 / S1.5 / S2 (non bloquants ; liste consolidée v1.12.7, statut v1.18)
+### S1.15 Suivis S1 / S1.5 / S2 / S2.5 (non bloquants ; liste consolidée v1.12.7, statut v1.18.2)
+> **v1.18.2** : les trois suivis pris en charge par S2.5 sont **SOLDÉS** (queue déchirée / record
+> recollé du `TrajectoryLogger` : S2.5-1 867552a ; `SCOPE_REFUSED` après envois partiels : S2.5-2
+> d0f8f33 ; `mv` pouvant écraser un `.bak` : S2.5-3 8bbca15). Restent OUVERTS : IPv6, `:443`/point
+> final (clés d'ACTIF), hôte nu IP, O(n²) du store, repli `report` sans JSON, divergence sqli point
+> masqué, invariants d'outcome (dont `confirmed + scope_refused` / `partial_refused`), alias
+> `.bak.1`, queue déchirée sans fcntl, fixture `make_cw` dupliquée, libellé « model runtime »,
+> `sent_count` non câblé dans `mcp/` et xbow (hyp. 106). Nouveaux suivis OUVERTS issus des revues
+> S2.5 : section « Suivis S2.5 » ci-dessous.
 > **v1.18** : trois suivis S2 OUVERTS sont pris en charge par l'incrément S2.5 FIGÉ v1.18 (marqués
 > « OUVERT → S2.5-n ») ; ils restent ouverts jusqu'à la livraison de l'unité : queue déchirée /
 > record recollé du `TrajectoryLogger` (→ S2.5-1), `SCOPE_REFUSED` après envois partiels
@@ -3118,12 +3175,13 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   ou pas de consigne dans ce cas.
 - **OUVERT** — **Invariants `HuntOutcome`/`ValidateOutcome` renforçables** : `__post_init__`
   vérifie seulement `step_budget_exhausted ⇒ non sondé` (`HuntOutcome` : + `hypothesis`/`finding`
-  `None`) et, depuis S2-6, `scope_refused ⇒ non sondé et non épuisé`. Non vérifiés : `positive ⇒
+  `None`), depuis S2-6 `scope_refused ⇒ non sondé et non épuisé`, et depuis S2.5-2
+  `partial_refused ⇒ non sondé, non épuisé, non scope_refused`. Non vérifiés : `positive ⇒
   not step_budget_exhausted` (`HuntOutcome(positive=True, step_budget_exhausted=True,
-  probed=False, …)` est accepté), `confirmed ⇒ probed` (`ValidateOutcome`) et `confirmed ⇒ not
+  probed=False, …)` est accepté), `confirmed ⇒ probed` (`ValidateOutcome`), `confirmed ⇒ not
   scope_refused` (`ValidateOutcome(confirmed=True, scope_refused=True, probed=False)` est
-  accepté). Suivi : ajouter ces contrôles (`ValueError`) + tests, sans changer les valeurs
-  produites par les `*_one`.
+  accepté) et, de même, `confirmed ⇒ not partial_refused` (v1.18.2). Suivi : ajouter ces
+  contrôles (`ValueError`) + tests, sans changer les valeurs produites par les `*_one`.
 - **SOLDÉ (S2-5 : 9526a8d)** (§S2.7, §S2.11 : `MAX_STEPS_CAP = 20`, `RuntimeAgent.make_task`
   point d'étranglement unique, `validate_config`/`_step_budget`/`hunt --max-steps`) — **Pas de
   plafond supérieur à `--max-steps`** : `validate_config` et
@@ -3144,23 +3202,25 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   une réparation manuelle). Hors cible (POSIX seul supporté) ; à documenter si Windows devient
   une cible.
 
-**Suivis S2 (v1.15.1, issus des revues S2-0..6 ; tous OUVERTS, non bloquants)**
-- **OUVERT → S2.5-2 (v1.18, §H.2 : `HttpClient.sent_count`, outcome `partial_refused`, raison
-  `PARTIAL_REFUSED`, hint `CAUSE_HINTS["PARTIAL_REFUSED"]`)** — **`SCOPE_REFUSED` après des envois partiels** : un outil multi-requêtes (p. ex.
+**Suivis S2 (v1.15.1, issus des revues S2-0..6 ; non bloquants ; statut par entrée, v1.18.2)**
+- **SOLDÉ (S2.5-2 : d0f8f33)** (§H.2, §H.8 : `HttpClient.sent_count`, outcome `partial_refused`,
+  raisons `PARTIAL_REFUSED`/`EXHAUSTED_PARTIAL_REFUSED`, hint `CAUSE_HINTS["PARTIAL_REFUSED"]` ;
+  résidu `mcp/`/xbow : suivi hyp. 106 ci-dessous) — **`SCOPE_REFUSED` après des envois partiels** : un outil multi-requêtes (p. ex.
   `idor_probe`) refusé EN COURS d'appel (rate-limit atteint après quelques requêtes) donne
   `outcome="scope_denied"` alors que des requêtes sont parties ; l'item est étiqueté
   `SCOPE_REFUSED` et le hint `HUNT_UNPROBED` dit « no request was sent ». Aucun effet de sûreté
   (le refus tient, le guard a compté chaque requête). Suivi : distinguer « refusé avant tout
   envoi » de « refusé après N envois » (compteur d'envois dans le résultat d'outil ou issue
   dédiée), nouvelle version du PLAN.
-- **OUVERT → S2.5-1 (v1.18.1, §H.1 : `flock` du fichier de trajectoires par append, `repair_tail` avant chaque
-  append, fsync)** — **Le `TrajectoryLogger` ne répare pas une queue déchirée avant d'appender (record recollé au fragment)** : il
+- **SOLDÉ (S2.5-1 : 867552a)** (§H.1, §H.8 : `flock` du fichier de trajectoires lui-même par
+  append, descripteur non tamponné, contrôle d'identité, `repair_tail` avant chaque append,
+  fsync ; aucun nouveau fichier) — **Le `TrajectoryLogger` ne répare pas une queue déchirée avant d'appender (record recollé au fragment)** : il
   ouvre `trajectories.jsonl` en `"a"` sans `durable.repair_tail` ; après un kill -9 au milieu d'un
   record, le record suivant est recollé au fragment ⇒ une ligne malformée, que `status --tokens`
   compte malformée et n'additionne pas (sous-comptage), et que l'export Training ignore. Suivi :
   passer le logger par la réparation de queue de `memory/durable.py` (verrou par dossier).
-- **OUVERT → S2.5-3 (v1.18, §H.3 : premier nom libre `.bak`, `.bak.1` … `.bak.99`, puis
-  horodaté)** — **Le remède `mv <meta> <meta>.bak` peut écraser une sauvegarde existante** : la
+- **SOLDÉ (S2.5-3 : 8bbca15)** (§H.3, §H.8 : premier nom libre `.bak`, `.bak.1` … `.bak.99`,
+  puis horodaté UTC, sinon ligne générique ; `lexists`) — **Le remède `mv <meta> <meta>.bak` peut écraser une sauvegarde existante** : la
   commande affichée ne protège pas un `.bak` antérieur. Suivi : suffixe horodaté ou `mv -n`
   (portabilité à vérifier), ou détection d'un `.bak` existant dans le message.
 - **OUVERT** — **Fixture dupliquée** : `tests/_campaign_routing_fixtures.make_cw` reconstruit le
@@ -3178,6 +3238,37 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 - **OUVERT (v1.18, hyp. 106)** — **`sent_count` non câblé dans `mcp/runtime.py` ni
   `eval/xbow_solver.py`** : leurs refus après envois restent `scope_denied` dans les trajectoires
   (label d'export identique, hyp. 108). Suivi : passer `sent_count` quand `mcp/` sera rouvert.
+
+**Suivis S2.5 (v1.18.2, issus des revues S2.5-1..3 ; tous OUVERTS, non bloquants)**
+- **OUVERT** — **Règle AST d'égression (I53) contournable** : la règle §H.8 ne voit que les
+  appels `httpx.<egress>(…)` directs, les imports `from httpx import …`/aliasés et les usages de
+  `self._client` DANS `tools/http.py`. Échappent encore : `self._http._client.request(…)` (ou
+  tout `<x>._client` hors `tools/http.py`), une référence `httpx.Client` stockée puis appelée
+  (`factory = httpx.Client` ; `factory()`), `getattr(httpx, "…")`, et un transport appelé
+  directement (`httpx.HTTPTransport().handle_request(…)`). Aucun code actuel ne le fait (revue).
+  Suivi (durcissement ultérieur, test seul) : signaler tout ACCÈS d'attribut
+  `httpx.<egress|transport>` (pas seulement l'appel ; `HTTPTransport`, `AsyncHTTPTransport`,
+  `BaseTransport`… inclus), tout `getattr(httpx, …)`, et tout accès `._client` hors
+  `tools/http.py`.
+- **OUVERT** — **Remède inutilisable avec un dossier d'état RELATIF commençant par `-`** : le
+  chemin affiché est `str(store.meta_path)` quoté `shlex` (racine = `BUGHUNTER_STATE_DIR`, défaut
+  `state`, relative possible) ; `-` étant un caractère sûr, un chemin `-x/t/campaign.json` n'est
+  pas quoté et `mv` le lit comme des OPTIONS ⇒ la commande
+  échoue (échec sûr : rien n'est déplacé ni écrasé). Suivi : afficher `Path.absolute()` ou
+  préfixer `./` un chemin relatif (la ligne `.bak` de S2-5 change alors pour ces chemins ⇒
+  nouvelle version du PLAN + exception nominative éventuelle).
+- **OUVERT** — **Matrice « n'écrit rien » de I58 incomplète** : `test_cli_writes_nothing_and_exits_2`
+  couvre `status`, `status --json`, `review`, `run`, `resume` ; les commandes de décision
+  verrouillées (`approve`, `reject`, et de même `requeue`, `discard`, `campaign report` — il
+  n'existe pas de sous-commande `abandon`) affichent le même remède via `_load_campaign`
+  mais ne sont pas dans la matrice. Suivi : les ajouter (même exclusion des octets de
+  `.campaign.lock`, qu'elles réécrivent aussi sous verrou).
+- **OUVERT** — **`run`/`resume` créent `.campaign.lock` s'il manque avant de lire un meta
+  illisible** : `store.lock()` ouvre `.campaign.lock` en `"a+"` (création) puis y écrit le
+  diagnostic AVANT `_load_campaign` ; sur un dossier sans verrou préalable, un `campaign.json`
+  illisible laisse donc un nouveau fichier (inoffensif, exit 2 inchangé ; la matrice I58
+  pré-crée le verrou). Suivi : lire/valider le meta avant de poser le diagnostic, ou documenter
+  l'exception (comportement S1b, nouvelle version du PLAN).
 
 ---
 
@@ -4291,7 +4382,12 @@ leur NOM peut changer, la RÈGLE qu'ils portent est figée.
 
 ## Incrément S2.5 — durcissement post-S3-1 (FIGÉ v1.18, 2026-11-30)
 
-> **Statut : FIGÉ (v1.18, 2026-11-30), NON COMMENCÉ.** Base : main `275fcbf` (S3-0 d1e384d et
+> **Statut v1.18.2 : LIVRÉ sur main** — S2.5-1 867552a, a824ce6 (correctif de test `burp`
+> stdio, hors contrat), S2.5-2 d0f8f33, S2.5-3 8bbca15 ; gate `./scripts/check.sh` vert (3849
+> tests, 1 skip) ; dérive d'implémentation acceptée comme contrat en **§H.8** (prévaut sur
+> §H.1–§H.7) ; trois suivis §S1.15 SOLDÉS, quatre nouveaux OUVERTS.
+>
+> **Statut : FIGÉ (v1.18, 2026-11-30)**, amendé v1.18.1. Base : main `275fcbf` (S3-0 d1e384d et
 > S3-1 275fcbf commités). **S3 reste EN PAUSE** au point d'arrêt Q8 : le gel du format
 > **v1.17.1** (`item_fields`, `paging`, `DEFAULT_TOOL_NAMES`, `SUPPORTED_PROTOCOL_VERSIONS`)
 > attend toujours la sortie `burp doctor --item-shape` de l'utilisateur ; S2.5 ne modifie aucun
@@ -4693,17 +4789,109 @@ architecte).
 **Ordre FIGÉ** : `docs` (v1.18 SEUL) → S2.5-1 → S2.5-2 → S2.5-3 ; chaque unité verte seule
 (`./scripts/check.sh`), revue seule, après le PASS reviewer de la précédente ; **commits directs
 sur `main`**, un commit conventionnel par unité, jamais de force-push. Après S2.5-3 : clôture
-(v1.18.1, dérive acceptée + suivis §S1.15 soldés) ; S3 reprend ensuite au point d'arrêt Q8
-(v1.17.1) sans dépendre de S2.5.
+(**v1.18.2** — v1.18.1 ayant servi à l'amendement S2.5-1 — dérive acceptée §H.8 + suivis
+§S1.15 soldés) ; S3 reprend ensuite au point d'arrêt Q8 (v1.17.1) sans dépendre de S2.5.
+**Réalisé** : dda75bc (docs v1.18), ef4b9db (docs v1.18.1), 867552a (S2.5-1), a824ce6
+(`test(burp)`, hors unité), d0f8f33 (S2.5-2), 8bbca15 (S2.5-3).
+
+### H.8 Dérive d'implémentation acceptée (v1.18.2 — contrat, prévaut sur §H.1–§H.7)
+Relevée par les engineers/reviewers et vérifiée sur le code de main (8bbca15). Chaque point est
+désormais CONTRAT (un changement exige une nouvelle version du PLAN) ; tout le reste de
+§H.0–§H.7 reste en vigueur. Les helpers dits « privés » peuvent changer de NOM, pas de RÈGLE.
+`git diff 275fcbf..8bbca15 -- src/bughunter/mcp src/bughunter/integrations` est vide.
+
+**S2.5-1 — `eval/logger.py` (867552a ; `memory/durable.py` inchangé)**
+- **Descripteur** : `open()` ouvre `path.open("ab", buffering=0)` (O_APPEND, SANS tampon) ;
+  la ligne `(to_json_line() + "\n").encode("utf-8")` est construite AVANT le verrou (un record
+  non sérialisable lève sans rien toucher) ; **boucle d'écriture** sur un `memoryview` : une
+  écriture courte est reprise, une écriture qui renvoie `0`/`None` (aucune progression) lève
+  `OSError(errno.EIO, …)` immédiatement (jamais de boucle sous le verrou ; le verrou est relâché
+  par le `finally`). Un `write` paresseux appelle `open()` (nouvelle session).
+- **Verrou** : helper PRIVÉ du logger (`_append_lock(fd)`, context manager) =
+  `fcntl.flock(fd, LOCK_EX)` BLOQUANT sur le PROPRE fd du logger, `LOCK_UN` dans `finally` ;
+  sans fcntl il ne verrouille rien et signale « non tenu » ⇒ aucune réparation. Aucun
+  `durable.file_lock` ajouté (facultatif v1.18.1, non retenu) ; `ledger_lock` inchangé.
+- **Contrôle d'identité** (`_repair_tail_of`, sous verrou, seulement si tenu) : `os.fstat(fd)`
+  vs `os.stat(path)` sur `(st_dev, st_ino)` ; chemin absent (`FileNotFoundError`) ou inode
+  différent ⇒ avertissement `bughunter.eval` (nom de fichier seul) et réparation SAUTÉE ; sinon
+  `durable.repair_tail(path)`, résultat ≠ `"clean"` ⇒ avertissement (nom + résultat).
+- **Réparation avant CHAQUE append** (hyp. 102), puis écriture, UN `os.fsync(fd)`, et
+  `durable.fsync_dir(path.parent)` au premier append réussi de la session seulement.
+- **Tests** : `tests/test_trajectory_torn_tail.py` (I51 (a)–(g), (e')–(e''''), I52 (b)–(d)),
+  `tests/test_trajectory_failed_append.py` (I51 (e'')), `tests/test_trajectory_no_new_file.py`
+  (I52 (a), queue déchirée / propre), `tests/test_campaign_tokens_torn_trajectory.py` (I51 (h)).
+  Goldens S1a, I29, S3-0 verts sans régénération. `src/bughunter/eval/README.md` mis à jour.
+
+**Correctif de test a824ce6 (hors unité, hors contrat)** — `tests/test_burp_transport_stdio.py`,
+`_alive(pid)` : `ProcessLookupError` (ESRCH en lisant `/proc/<pid>/stat` pendant la récolte du
+processus) est traité comme « mort », au même titre que `FileNotFoundError`. Aucun code `src/`.
+
+**S2.5-2 — refus exact (d0f8f33)**
+- **`SentCounter = Callable[[], int]`** : alias PUBLIC défini dans `orchestrator/react.py` (type
+  seul ; `react` n'importe pas `tools.http`, hyp. 105), réutilisé par `RuntimeDeps.sent_count`.
+  `cli._card_deps` passe `sent_count=lambda: shared.http.sent_count` ; la branche `hunt` sans
+  famille passe `sent_count=deps.sent_count`. `HttpClient` : compteur privé `_sent`, property
+  `sent_count` en lecture seule, `+= 1` juste avant `self._client.request(...)`.
+- **`_REFUSED_OUTCOMES = frozenset({"scope_denied", "partial_refused"})`** (privé, à côté de
+  `_ATTEMPTED_OUTCOMES`, tous deux `frozenset`) ; `_budget_cause` = ni `_scope_refused` ni
+  `_partial_refused`, puis `_budget_exhausted` (§H.2(c) tel quel).
+- **15 sites de retour** posent `partial_refused=_partial_refused(steps, facts)` à côté de
+  `scope_refused` : un par `hunt_*_one` (5) et DEUX par `validate_*_one` (10 : retour anticipé
+  non sondé + retour final) — exactement les sites `scope_refused` de §S2.11.
+- **Règle AST d'égression (I53) DURCIE** par rapport à §H.4 :
+  (i) dans `src/bughunter/{tools,orchestrator,agents,campaign}/**` hors `tools/http.py`, sont
+  interdits : tout appel `httpx.<Client|AsyncClient|request|get|post|put|patch|delete|head|
+  options|stream>(…)`, tout `from httpx import <l'un d'eux>` ou `from httpx import *`, et tout
+  `import httpx as <alias>` ; (ii) dans `tools/http.py`, la SEULE occurrence est UN
+  `httpx.Client()` (le client par défaut) ; (iii) dans `tools/http.py`, les usages de
+  `self._client` ⊆ {`HttpClient.__init__` : affectation ; `HttpClient.request` :
+  `self._client.request(…)` ; `HttpClient.close` : `self._client.close()`} — toute référence nue
+  (`<ref>`) ou toute autre méthode appelée est refusée, et aucune fonction de module n'y touche.
+  Limites connues : suivi §S1.15 « Suivis S2.5 ».
+- **`DENIED_OUTCOMES = frozenset({DENIED, "partial_refused"})`** : constante PUBLIQUE de module
+  de `training/export.py` (nom sans `_`, comme `DENIED` et `MALFORMED_OUTCOMES` ; non listée dans
+  `__all__`, comme elles) — la règle 2 de `label_episode` la consulte.
+- **Mutant E2 ÉQUIVALENT** (accepté, aucun test ne peut le tuer) : « un `partial_refused` compte
+  comme une observation dans le contrôle de rachat de la règle 2 » — tout `partial_refused` est
+  lui-même dans `denied`, donc aucun ne peut suivre `denied[-1]`.
+- **Tests** : `tests/test_http_sent_count.py` (I53, dont la règle AST ci-dessus) et
+  `tests/test_partial_refused.py` (I54–I57).
+- **Exceptions nominatives §H.6, telles qu'appliquées** (aucune autre) :
+  `tests/test_scope_refused.py` l. 7 (docstring : « never a `CAUSE_HINTS` one ») et l. 106
+  (`set(CAUSE_HINTS) == {"STEP_BUDGET", "PARTIAL_REFUSED"}`) ;
+  `tests/test_campaign_step_budget.py` l. 97–98 (égalité exacte de `CAUSE_HINTS` avec l'entrée
+  `PARTIAL_REFUSED`, deux lignes ajoutées) et l. 277 → **279** après ce décalage (`len(hint)
+  <= 100` ; `worst == 137` inchangé) ; `tests/test_step_budget.py` l. 333–336 (`[-3:] ==
+  ["step_budget_exhausted", "scope_refused", "partial_refused"]`, Hunt et Validate).
+
+**S2.5-3 — remède (8bbca15, `cli.py` seul)**
+- Helpers PRIVÉS : `_BACKUP_CANDIDATES = 100` (`.bak`, `.bak.1` … `.bak.99`) ; `_utc_now() ->
+  datetime` (`datetime.now(UTC)`) ; `_free_backup_suffix(meta_path, *, now: Callable[[],
+  datetime]) -> str | None` — `now` est un CALLABLE, appelé UNIQUEMENT au repli horodaté (après
+  les 100 candidats), rendu via `.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")` ; `lexists` (lien
+  pendant ET dossier comptent comme existants).
+- **Ligne générique** (aucune cible libre), octet pour octet :
+  `       remedy: move it aside to an unused name, then \`campaign run\`` ; sinon la ligne §H.3
+  avec suffixe accolé au chemin quoté (`.bak` libre ⇒ identique à S2-5).
+- **`run`/`resume` réécrivent `.campaign.lock` AVANT de lire le meta** (comportement S1b :
+  `store.lock()` tronque puis écrit le diagnostic `<pid> <ts>` dès l'acquisition, et
+  `_load_campaign` s'exécute dans le corps verrouillé). Ce n'est pas une écriture du remède :
+  le test « n'écrit rien » de I58 (`tests/test_remedy_backup_name.py`,
+  `test_cli_writes_nothing_and_exits_2`) compare l'ENSEMBLE des chemins pour toutes les
+  commandes et les octets de tous les fichiers sauf ceux de `.campaign.lock` pour `run`/`resume`
+  seulement (`status`, `status --json`, `review` : octets intégralement comparés).
+- Test : `tests/test_remedy_backup_name.py` (I58).
 
 ---
 
 ## Incrément S3 — Burp MCP consommé en LECTURE SEULE (FIGÉ v1.17 (2026-11-30))
 
-> **v1.18 : EN PAUSE au point d'arrêt Q8** — S3-0 (d1e384d) et S3-1 (275fcbf) commités sur main ;
-> le gel du format v1.17.1 attend la sortie `burp doctor --item-shape` de l'utilisateur ;
-> S3-2..S3-4 non commencés. L'incrément S2.5 (§H) s'intercale sans modifier aucun contrat
-> ci-dessous ni `integrations/burp_mcp/`.
+> **v1.18.2 : toujours EN PAUSE au point d'arrêt Q8** — S3-0 (d1e384d) et S3-1 (275fcbf)
+> commités sur main ; le gel du format v1.17.1 attend la sortie `burp doctor --item-shape` de
+> l'utilisateur (aucun Burp disponible à ce jour) ; S3-2..S3-4 non commencés. L'incrément S2.5
+> (§H), LIVRÉ (867552a, d0f8f33, 8bbca15), n'a modifié aucun contrat ci-dessous ni
+> `src/bughunter/integrations/**` (seul `tests/test_burp_transport_stdio.py` a reçu le correctif
+> de flake a824ce6).
 >
 > **Statut : FIGÉ (v1.17, 2026-11-30)** — rédigé en v1.16 (PROPOSÉ) puis validé par
 > l'utilisateur : « Questions S3 — TRANCHÉES » (§S3.11). **S3-0 et S3-1 : FIGÉS v1.17.** **S3-2,
