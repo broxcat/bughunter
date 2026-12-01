@@ -1,6 +1,22 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.20.5 — première tranche S4 LIVRÉE sur main (2026-12-01)** : docs v1.20
+> **Statut : v1.22 — tranche 2 S4 (S4-5..S4-8) FIGÉE (2026-12-01)** sur décisions utilisateur
+> (ordre S4-6 → S4-5 → S4-7a → S4-7b → S4-8 ; webhook ET e-mail opt-in, `log` toujours présent,
+> `https` sauf IP littérale bouclage/Tailscale ; drop-in « deny-internal » activé — rendu par
+> `runner egress`, installé par l'opérateur — allowlist stricte opt-in, options C/D documentées ;
+> commits directs sur `main`) et décisions par défaut de l'orchestrateur (S4-8 opt-in `gating:
+> per_gate` ; journal S4-6 sous `state/.runner/requests/`, URL scrubbée bornée, échec fermé 18) :
+> §S4.16, §S4.16.11, exceptions nominatives FERMÉES §S4.16.8, hyp. 183–208. Aucun code ; prochaine
+> étape : commit `docs(plan)` v1.22 SEUL, puis S4-6.
+>
+> **Historique — v1.21 — tranche 2 S4 (S4-5..S4-8) PROPOSÉE, en attente des réponses utilisateur
+> (2026-12-01)** : contrat détaillé §S4.16 sur main `d23b13f` — journal structuré par requête
+> (S4-6, audit local write-ahead, échec fermé 18), webhook épinglé (S4-5), e-mail SMTP et drop-in
+> d'égression « deny-internal » (S4-7), un pending par gate en opt-in (S4-8) ; invariants
+> I77–I85 ; questions §S4.16.11 ; hyp. 183–199. Shakedown VPS réel : §S4.15.D.1 SOLDÉ
+> (`AF_NETLINK` non requis sous l'unit durcie). NON FIGÉ ; aucun code. S3 toujours EN PAUSE.
+>
+> **Historique — v1.20.5 — première tranche S4 LIVRÉE sur main (2026-12-01)** : docs v1.20
 > `6a6ea12` ; **S4-0** `909baff` (golden pré-S4 + matrice « rien écrit », I73) ; docs v1.20.1
 > `05d273f` + **S4-1** `1b5fd9d` (kill-switch / `Halt`) ; docs v1.20.2 `896dde9` + **S4-2**
 > `7698949` (`--unattended`, plafond horaire, budget, fenêtres) ; docs v1.20.3–4 `e6dbebb` +
@@ -85,6 +101,61 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22 (2026-12-01, tranche 2 S4 FIGÉE — décisions utilisateur + défauts orchestrateur)** —
+  PLAN seul ; aucun code, aucun commit. Re-vérifié contre main `d23b13f` (tests épinglant
+  `HALT_EXIT`, le parseur `runner`, le contenu de `state/.runner/`, le nombre de modules
+  `runner/**`, les imports de `notify.py`, les écrivains I63/I68, le détecteur `systemctl` I74,
+  I11/I15/I17). (1) **§S4.16 FIGÉ** ; « Questions ouvertes » remplacées par **§S4.16.11
+  Décisions** : D1 ordre S4-6 → S4-5 → S4-7a → S4-7b → S4-8 ; D2 webhook + e-mail opt-in, `log`
+  OBLIGATOIRE à côté, `https` sauf IP littérale bouclage/Tailscale ; D3 deny-internal activé
+  (rendu, jamais installé par l'outil), allowlist opt-in, C/D documentées ; D4 `main` direct,
+  docs d'abord ; D5 (défaut orchestrateur) S4-8 opt-in `gating: per_gate` omis par défaut de
+  `to_record` ; D6 (défaut orchestrateur) journal `state/.runner/requests/<safe_target>.jsonl`,
+  URL `safe_observation_url` bornée à 512, échec fermé `Halt(JOURNAL_UNAVAILABLE)` ⇒ 18 ⇒
+  `suspended="journal"`. (2) **Contrats précisés** : S4-6 — Protocol `security/audit.py`,
+  `tools/requestlog.py` (noms, schéma à clés EXACTES par `(kind, phase)`, types, un `seq` par
+  session, écrivains épinglés `{open, _append, _rotate}`, bornes `logs.requests_max_bytes`
+  65536..2^30 / `requests_keep` 1..100), câblage exact dans l'enfant, code 18 (moteur, CLI,
+  runner), `runner requests` (sortie JSON/texte) ; S4-5 — clés exactes `notify.{channels,webhook,
+  email}`, `runner/channels.py` (SEUL module réseau du runner : `resolve_channels`,
+  `check_webhook_url`, `WebhookNotifier`, `ChannelError`), en-têtes et corps exacts, fan-out
+  `FanoutNotifier`/`NotifyDeliveryError`, `NOTIFY_SEND_BUDGET_S = 10` (était 15), délais 1..10 s,
+  ordre de démarrage `cmd_runner_run` (config → secrets → recouvrement de scope → deps), I74
+  `TimeoutStopSec ≥ stop_grace_s + 30` ; S4-7a — `EmailConfig`, `EmailNotifier`, `default_smtp`
+  (`local_hostname` et `Message-ID` fixes), `none` sans identifiants ; S4-7b — `runner/egress.py`
+  (`INTERNAL_RANGES`, `Endpoint`, `EgressPlan`, `plan_egress`, `render_dropin` au texte EXACT,
+  tokenizer inclus, aucun NOM du scope autorisé en deny-internal), CLI `runner egress` ; S4-8 —
+  `Gating`, `full_record`, `put_checkpoint(per_gate=)`, `pending_checkpoints`, `has_dispatchable`/
+  `openable_gates`/`must_wait`, sites d'appel migrés (fichier:ligne), `CampaignView` et
+  éligibilité runner. (3) **Exceptions nominatives FERMÉES** (§S4.16.8) : S4-6 —
+  `test_halt_killswitch.py:163-164` (+18), `:846-847` (+`requests`),
+  `test_s4_disk_footprint.py:321-323` et `test_unattended_resume.py:421-423` (+`requests/`) ;
+  S4-5 — `test_runner_loop.py:167` (8 → 9 modules) ; S4-7a — aucune ; S4-7b —
+  `test_runner_loop.py:167` (9 → 10), `test_halt_killswitch.py:846-847` (+`egress`) ; S4-8 —
+  aucune (I15/I17/I11 re-vérifiés verts). (4) Hyp. 193 amendée, 200–208 ajoutées.
+- **v1.21 (2026-12-01, tranche 2 S4 PROPOSÉE — en attente des réponses utilisateur)** — PLAN
+  seul ; aucun code, aucun commit. Vérifié contre main `d23b13f` (`tools/http.py`,
+  `security/{scope_guard,halt}.py`, `tools/safety.py`, `orchestrator/recon_pipeline.py`,
+  `runner/{notify,events,config,supervisor,plan,state,views}.py`, `campaign/{store,engine,model}
+  .py`, `llm/provider.py`, `integrations/burp_mcp/transport_http.py`, `packaging/systemd/*`).
+  (1) **§S4.15.D.1 SOLDÉ (shakedown, 2026-12-01)** : `AF_NETLINK` n'est PAS requis — la chaîne
+  de recon Go (`httpx`/`katana`) tourne sous `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`
+  de l'unit durcie ; unit INCHANGÉE. (2) **Nouveau §S4.16 (PROPOSÉ)** : faits G–L ; règles
+  communes ; **S4-6** journal par requête (requêtes HTTP cibles ET lancements recon,
+  `state/.runner/requests/<safe_target>.jsonl`, non surveillé seulement, write-ahead fsync avant
+  le transport, URL `safe_observation_url` bornée, jamais en-tête/corps/`detail`, rotation,
+  échec fermé `Halt(JOURNAL_UNAVAILABLE)` ⇒ exit 18 ⇒ `suspended="journal"`, lecteur `runner
+  requests`) ; **S4-5** webhook (URL par `url_env`, client épinglé `trust_env=False` sans
+  redirection, `https` sauf IP littérale bouclage/Tailscale, `PAYLOAD_KEYS` inchangé, fan-out à
+  mémoire de livraison par canal, budget 15 s par appel, endpoint dans un scope ⇒ 2) ;
+  **S4-7a** e-mail SMTP (STARTTLS/SSL sans repli, identifiants `*_env`) ; **S4-7b** égression
+  (options A–D analysées ; `runner egress` rend un drop-in « deny-internal » ou, en opt-in,
+  « allowlist » ; jamais installé ; le guard reste primaire) ; **S4-8** un pending PAR GATE en
+  opt-in `gating: per_gate` (défaut §S1.9 inchangé ; coût/MCP/kill du solver sortis vers S4-9).
+  Invariants **I77–I85**, plan de tests, exceptions nominatives anticipées (table `HALT_EXIT`,
+  parseur `runner`), unités de commit, hors périmètre, **questions §S4.16.11** (ordre et première
+  unité, canaux, égression maintenant ou doc, git, S4-8 opt-in, stockage/contenu/échec du
+  journal). (3) §S4.3 et titres renvoient à §S4.16. Hyp. 183–199.
 - **v1.20.5 (2026-12-01, clôture de la première tranche S4 — livrée, dérive acceptée, suivis)**
   — PLAN seul ; aucun code. Vérifié contre main `1160842` (`runner/{state,supervisor}.py`,
   `cli._runner_status_payload`/`cmd_runner_status`, `tests/test_runner_loop.py`,
@@ -2083,6 +2154,69 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      0750 est un durcissement utile mais non requis avec `UMask=0077` ; `--kill-whom` dépend de
      la version de systemd (≥ 252), l'alternative 22.04 est documentée.
 
+**Hypothèses S4 — v1.21 / v1.22 (2026-12-01, tranche 2 proposée v1.21, FIGÉE v1.22, §S4.16)**
+183. **Journal par requête en non-surveillé seulement, non désactivable** — l'attended garde ses
+     goldens (E2) ; un audit qu'une clé de config éteint ne prouve rien.
+184. **Lancements recon journalisés, sans arguments** — leur égression n'est visible qu'au
+     lancement (B7) ; argv/stdin portent des listes d'hôtes : seul le nom de l'outil est gardé.
+185. **Write-ahead + échec fermé (18)** — « chaque requête est journalisée » n'est vérifiable que
+     si la ligne est durable AVANT l'envoi ; un disque plein fait déjà échouer reqcap/meter
+     (15/16) : même discipline ; un code dédié évite de brûler des tentatives (exit 1).
+186. **Aucun verrou dédié au journal** — il n'est ouvert que sous le verrou de campagne (un enfant
+     par cible, A7) : écrivain unique sans fichier de verrou supplémentaire.
+187. **URL = `safe_observation_url` bornée à 512 car., jamais `Decision.detail`** — une seule
+     fonction de scrubbing dans le dépôt ; `detail` contient l'URL brute (G3).
+188. **Journal LOCAL ≠ canal sortant** — le contrat figé place déjà le nom de cible dans
+     `events.jsonl` et journald (K) ; « jamais de donnée cible dans les journaux » s'entend des
+     canaux qui QUITTENT l'hôte ; le journal par requête reste local (0600), jamais notifié.
+189. **`audit` porté par le guard, jamais appelé par lui** — source unique par commande (comme
+     `halts`), atteinte par `HttpClient` et `_GuardedRunner` sans changer leurs constructeurs ;
+     le guard reste sans E/S de journal.
+190. **URL du webhook par `url_env`, résolue au démarrage** — la règle des secrets l'impose (H2) ;
+     une variable manquante doit échouer avant toute écriture, pas à la première alerte.
+191. **`http` seulement vers une IP littérale de bouclage/Tailscale** — WireGuard chiffre le lien ;
+     un nom (MagicDNS compris) peut résoudre ailleurs.
+192. **`FanoutNotifier` à mémoire de livraison par canal** — un réessai ne duplique pas le log ;
+     `Notifier`, `RunnerDeps` et la file de réessais du superviseur restent inchangés.
+193. **Budget de 10 s par appel `_notify`** *(v1.22 : 15 s → 10 s)* — `_notify` est synchrone
+     (H3) ; aucun payload n'est COMMENCÉ après le budget ; 3 appels à l'arrêt tiennent dans la
+     marge `TimeoutStopSec − stop_grace_s` (60 s) hors dépassement d'un envoi en vol, borné par
+     les délais de canal (1..10 s) et, au pire, par le SIGKILL du cgroup (sûr : E1, règle 5).
+194. **Endpoint de notification dans un scope ⇒ refus** — une alerte ne doit jamais partir vers une
+     cible (donnée runner chez la cible, trafic hors guard).
+195. **SMTP : STARTTLS sans repli, objet en jetons validés** — un repli en clair exposerait les
+     identifiants ; aucun champ libre ⇒ aucune injection d'en-tête.
+196. **Égression : « deny-internal » recommandé, allowlist stricte en opt-in** — statique et sans
+     DNS des cibles, couvre la recon Go ; l'allowlist par IP casse sur CDN/jokers/recon et ne
+     prouve pas l'appartenance au scope (le guard le fait) ; nftables = démon root (rejeté).
+197. **`runner egress` écrit sur stdout, n'installe rien** — aucune commande du dépôt ne touche
+     systemd (I74) ; l'opérateur relit puis installe.
+198. **`gating: per_gate` opt-in, omis de `to_record` par défaut** — `campaign.json` et les goldens
+     restent octet pour octet ; l'ensemble des clés connues inclut `gating` explicitement (J2).
+199. **`pending_checkpoint` lève au-delà d'un pending** — un appelant ignorant `per_gate` échoue
+     fermé au lieu de choisir un checkpoint au hasard.
+200. **D5/D6 = décisions par défaut de l'orchestrateur** *(v1.22)* — non soumises à l'utilisateur ;
+     prises sur les recommandations v1.21 ; révisables par une nouvelle version du PLAN AVANT
+     l'unité concernée.
+201. **`log` obligatoire dans `notify.channels`** *(v1.22, D2)* — journald garde toujours la trace
+     d'une alerte, même si le canal réseau échoue.
+202. **Un seul module réseau `runner/channels.py`** *(v1.22)* — isole `httpx`/`smtplib`/`ssl`,
+     garde `notify.py` sans import réseau (test d'imports vert) et limite les exceptions
+     nominatives au compteur de modules de la garde I68.
+203. **Délais de canal 1..10 s** *(v1.22)* — borne la durée d'un payload en vol ; un dépassement
+     à l'arrêt est rattrapé par le SIGKILL du cgroup sans perte de sûreté.
+204. **`local_hostname` et `Message-ID` fixes pour SMTP** *(v1.22)* — `smtplib` résoudrait sinon le
+     nom de la machine (DNS, fuite du nom d'hôte dans les en-têtes).
+205. **deny-internal n'autorise jamais un NOM du scope qui résout en interne** *(v1.22)* — c'est
+     précisément le rebinding DNS à bloquer ; une cible interne légitime doit être déclarée en
+     IP/CIDR littéral dans `scope.json`.
+206. **`tokenize_endpoint` inclus dans l'égression** *(v1.22)* — le tokenizer serveur est aussi un
+     trafic sortant du cgroup.
+207. **`full_record()` pour la dérive et les clés connues** *(v1.22)* — `to_record` omet `gating`
+     par défaut (octets inchangés) ; `_config_drift` et `from_record` ont besoin de la clé.
+208. **Un compteur `seq` par session** *(v1.22)* — requêtes et lancements partagent l'ordre total
+     de la session ; `done` reprend le `seq` de son ouverture.
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
@@ -2399,7 +2533,7 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 : S4-0..S4-4 FIGÉS v1.20, LIVRÉS (1160842), S4-5..S4-8 PROPOSÉS — « Incrément S4 »)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 : S4-0..S4-4 FIGÉS v1.20, LIVRÉS (1160842), S4-5..S4-8 FIGÉS v1.22 (§S4.16) — « Incrément S4 »)
 
 Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1),
 **S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18, livré v1.18.2)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), indépendants de S3, **LIVRÉS v1.20.5** : 909baff, 1b5fd9d, 7698949, be7168a, 1160842 ; S4-5..S4-8 PROPOSÉS ; décisions §S4.10 ; S3-2..S3-4 toujours EN PAUSE). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
@@ -6020,7 +6154,7 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
 
 ---
 
-## Incrément S4 — exécution continue (S4-0..S4-4 FIGÉ v1.20 (2026-12-01), LIVRÉ v1.20.5 ; S4-5..S4-8 PROPOSÉ)
+## Incrément S4 — exécution continue (S4-0..S4-4 FIGÉ v1.20 (2026-12-01), LIVRÉ v1.20.5 ; S4-5..S4-8 FIGÉ v1.22 (2026-12-01), §S4.16)
 
 > **Statut : S4-0..S4-4 FIGÉ v1.20 (2026-12-01)** — validé par l'utilisateur (§S4.10 « Questions
 > S4 — TRANCHÉES ») ; **S4-5..S4-8 PROPOSÉ** (contrat esquissé, non figé). Aucun code ; non
@@ -6053,6 +6187,16 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
 > `896dde9`, `e6dbebb`). Dérive S4-3/S4-4 acceptée, corrections du runbook S4-4 issues de la revue
 > et suivis ouverts : §S4.15 (hyp. 173–182). La phrase « Aucun code ; non commencé » du statut
 > ci-dessus est historique. S4-5..S4-8 restent PROPOSÉS ; S3-2..S3-4 restent EN PAUSE.
+>
+> **Proposition v1.21 (2026-12-01) — tranche 2 PROPOSÉE, en attente des réponses utilisateur** :
+> contrat détaillé S4-5..S4-8 en §S4.16 (journal par requête, webhook, e-mail, égression durcie,
+> suspension par gate en opt-in ; invariants I77–I85 ; questions §S4.16.11 ; hyp. 183–199).
+> Shakedown VPS réel fait : §S4.15.D.1 SOLDÉ (`AF_NETLINK` non requis). NON FIGÉ, aucun code.
+>
+> **Gel v1.22 (2026-12-01) — tranche 2 FIGÉE** : §S4.16 devient le contrat (décisions utilisateur
+> D1–D4, décisions par défaut de l'orchestrateur D5–D6, §S4.16.11) ; exceptions nominatives
+> FERMÉES §S4.16.8 ; ordre FIGÉ docs → S4-6 → S4-5 → S4-7a → S4-7b → S4-8 ; hyp. 183–208. Aucun
+> code ; non commencé.
 
 ### S4.0 Faits vérifiés sur le code (main `2e450ed`)
 
@@ -6233,6 +6377,10 @@ lanceur injectés), mutation-testing sur copie jetable (§S1.5.8) avec purge des
   - *Agents* : tooling-engineer, eval-engineer. *Critères* : I74 ; aucun test n'appelle
     `systemctl` ni n'installe quoi que ce soit.
   - *Hors périmètre* : installation automatique, durcissement réseau.
+*(v1.21, gelé v1.22)* **Tranche 2 : contrat FIGÉ v1.22 en §S4.16** (décisions §S4.16.11 ; ordre
+FIGÉ S4-6 → S4-5 → S4-7a → S4-7b → S4-8). Les quatre entrées ci-dessous sont l'esquisse v1.20,
+conservée pour l'historique ; §S4.16 la remplace (S4-8 = un pending PAR GATE en opt-in ; coût,
+MCP et kill du solver sortis vers un futur S4-9).
 - **S4-5 (tranche 2, PROPOSÉ ; principe décidé Q3) — notificateur webhook JSON générique** : URL épinglée lue dans une variable
   d'environnement, `trust_env=False`, aucune redirection, timeout court, https (ou boucle locale /
   100.64.0.0/10 Tailscale), charge utile ids/compteurs seulement (mêmes clés FIXES que §S4.4.8),
@@ -7599,11 +7747,15 @@ fichier d'env séparé non quoté et config dédiée ; `--kill-whom` ≥ systemd
 
 **D. Suivis S4 OUVERTS (non bloquants ; à solder dans l'unité indiquée ou par une nouvelle
 version du PLAN)**
-1. **Outils Go de recon sous l'unit** — `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` exclut
-   `AF_NETLINK` ; l'effet sur les binaires Go (résolution/énumération d'interfaces) n'est PAS
-   vérifié. Le shakedown (annexe SHAKEDOWN, runbook) doit lancer UNE recon réelle sous l'unit
-   (cible autorisée) et consigner le résultat ; si un outil échoue, ajouter `AF_NETLINK` par
-   drop-in documenté (décision à prendre avec S4-7).
+1. **Outils Go de recon sous l'unit** — **SOLDÉ (shakedown, 2026-12-01)** *(v1.21)* :
+   `AF_NETLINK` n'est **PAS** requis — la chaîne de recon Go (`httpx`/`katana`) tourne sous
+   `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` de l'unit durcie (vérifié par le shakedown
+   VPS réel). L'unit livrée (`packaging/systemd/bughunter-runner.service`) reste INCHANGÉE ; aucun
+   drop-in `AF_NETLINK`. *(Texte d'origine, historique : `RestrictAddressFamilies=AF_INET
+   AF_INET6 AF_UNIX` exclut `AF_NETLINK` ; l'effet sur les binaires Go (résolution/énumération
+   d'interfaces) n'était PAS vérifié ; le shakedown devait lancer UNE recon réelle sous l'unit
+   et consigner le résultat ; en cas d'échec, `AF_NETLINK` par drop-in documenté, décision avec
+   S4-7.)*
 2. **Limites de la garde AST I68** — elle ne résiste pas à une obfuscation DÉLIBÉRÉE (elle vise
    les régressions accidentelles, la revue reste la défense) ; elle ne suit pas les aides
    appelées HORS de `runner/**` (p. ex. constructeurs `CampaignStore(...)`/`Memory(...)` qui ne
@@ -7625,4 +7777,771 @@ version du PLAN)**
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
-ou reprise de S3 à la réception de la sortie `--item-shape`.
+ou reprise de S3 à la réception de la sortie `--item-shape`. *(v1.21)* Shakedown VPS FAIT (D.1
+SOLDÉ) ; tranche 2 PROPOSÉE en §S4.16 (v1.21), puis FIGÉE v1.22 (décisions §S4.16.11) :
+prochaine étape = commit `docs(plan)` v1.22 SEUL, puis S4-6.
+
+### S4.16 Tranche 2 (S4-5..S4-8) — FIGÉ v1.22 (2026-12-01)
+
+> **Statut : FIGÉ v1.22 (2026-12-01)** — proposé en v1.21, figé sur les décisions utilisateur et
+> les décisions par défaut de l'orchestrateur (§S4.16.11). Aucun code ; non commencé. Base main
+> `d23b13f` (première tranche LIVRÉE, validée par un shakedown VPS réel ; gate 4550 tests verts).
+> Noms, signatures, schémas, clés et bornes de config, CLI, codes de sortie, ensembles
+> d'écrivains et invariants de §S4.16.2–§S4.16.9 sont le CONTRAT : toute dérive se corrige ICI
+> d'abord (nouvelle version du PLAN). Objectif utilisateur : **observabilité + notifications +
+> égression durcie + suspension par gate, sans relâcher AUCUNE sûreté**. Non-négociables :
+> aucune auto-approbation ; zéro soumission ; zéro requête hors scope ; notifications et journaux
+> ne divulguent JAMAIS ni donnée cible vers un canal sortant, ni contenu de finding, ni secret ;
+> scope guard AVANT chaque requête — l'égression durcie s'AJOUTE, ne le remplace ni ne l'affaiblit
+> jamais ; tests hermétiques (webhook, SMTP, DNS et égression simulés). Ordre FIGÉ : docs v1.22 →
+> S4-6 → S4-5 → S4-7a → S4-7b → S4-8. Hyp. 183–208 (§13).
+
+#### S4.16.0 Faits vérifiés sur le code (main `d23b13f`)
+**G. Émission HTTP cible et lancements recon (où journaliser)**
+- **G1** `tools/http.py:76` est le SEUL appel de production à `check_url` (grep `src/`) ;
+  `check_redirect` n'a AUCUN appelant de production. Ordre actuel : décision `:76` → arrêt levé
+  AVANT le compteur `:78-79` → `ScopeViolation` `:80` → `identify` `:81` → `self._sent += 1` `:84`
+  → transport `:86-88`. ⇒ point d'insertion UNIQUE d'un journal par requête : entre `:81` et `:84`.
+- **G2** `tools/http.py:54` : client par défaut `httpx.Client(follow_redirects=False, timeout=…)`,
+  `trust_env` laissé par défaut (variables proxy honorées) ; constructions : `cli.py:315`,
+  `mcp/runtime.py:78`, `eval/xbow_solver.py:141`.
+- **G3** `security/scope_guard.py:79-85` `Decision(allow, reason, detail)` : `reason` est un
+  littéral FERMÉ (`DecisionReason`, `:51-65`) ; `detail` porte l'URL BRUTE (`:314` « no asset
+  covers {url} », `:316` « excluded: {url} ») ou l'hôte (`:267`) ⇒ `detail` n'est JAMAIS
+  journalisable ; seule `reason` l'est.
+- **G4** `tools/safety.py:129-164` `safe_observation_url` : retire userinfo et fragment, remplace
+  TOUTES les valeurs de query par `[REDACTED]` (clé invalide ⇒ `redacted_key`), segments de chemin
+  secrets (après `token|secret|password|session|code|callback…`), segments > 48 car. hors UUID et
+  JWT ⇒ `[REDACTED]` ; non parsable ⇒ `[REDACTED URL]`. AUCUNE borne de longueur.
+- **G5** `orchestrator/recon_pipeline.py:96-101` : `check_launch` avant chaque outil, refus
+  non-arrêt ⇒ `CommandResult(returncode=126, stderr="refused [<raison>]")` ; `:102-113` imputation
+  horaire après l'outil ⇒ point d'insertion UNIQUE d'un journal de lancement.
+- **G6** `memory/durable.py:158` `append_jsonl(path, record, *, repair)` (fsync + réparation de
+  queue) ; `runner/events.py:212-243` `EventLog` (rotation par taille `.1…keep`) : modèle réutilisé.
+- **G7** L'enfant non surveillé charge la config runner (`cli.py:1911`) et construit
+  `config.unattended_halts` (`cli.py:1926`) AVANT tout verrou ; l'étape 3 (pending ⇒ 10, rien
+  écrit) et l'append `CardUse` se font sous le verrou de campagne (`_with_campaign_lock`,
+  `cli.py:1991`).
+
+**H. Notifications**
+- **H1** `runner/notify.py:26-27` `PAYLOAD_KEYS` (11 clés FIXES) ; `:45-49` `build_notifier` =
+  log seul ; `:72-79` `dispatch_safely` rend le NOM du type d'exception, jamais son message.
+- **H2** `runner/config.py:60` `_CHANNELS = {"log"}` ; `:130` `_NOTIFY_KEYS = {"channels"}` ;
+  `:131` `_LOGS_KEYS` ; règle des secrets §S4.4.9 : une clé dont une partie vaut
+  `url|token|password|secret|key` hors `*_env` est refusée ⇒ l'URL d'un webhook ne peut venir QUE
+  d'une variable d'environnement (`url_env`). Tests existants : `notify.channels: [webhook]` ⇒
+  erreur dont le message contient « channels » (`tests/test_unattended_resume.py:493`) ;
+  `notify.webhook_url_env` ⇒ « unknown key » (`:520`).
+- **H3** `runner/supervisor.py:289-306` `_notify` est SYNCHRONE dans le tick ; réessais en mémoire
+  (`retries`) ≤ `NOTIFY_MAX_RETRIES`, la charge utile entière renvoyée à l'UNIQUE notificateur ;
+  `:467-477` `_shutdown` : SIGTERM aux enfants → persistance → notification →
+  `_wait_children(stop_grace_s)` ⇒ tout temps de notification s'AJOUTE à l'arrêt (unit
+  `TimeoutStopSec=300`, exemple `stop_grace_s: 240` : marge 60 s).
+- **H4** `integrations/burp_mcp/transport_http.py:49-58` : modèle « client épinglé » — POST à
+  EXACTEMENT l'URL, `follow_redirects=False`, `trust_env=False`, client injecté refusé s'il viole
+  l'un des deux, cookies effacés à chaque envoi (`:114`), corps lu en flux sous plafond.
+
+**I. Égression**
+- **I1** Unit `packaging/systemd/bughunter-runner.service:52` `RestrictAddressFamilies=AF_INET
+  AF_INET6 AF_UNIX` ; AUCUNE directive `IPAddress*` ; le runbook (`packaging/systemd/README.md:
+  310-312`) renvoie le durcissement réseau à S4-7. **Shakedown 2026-12-01** : la recon Go
+  (`httpx`/`katana`) tourne sous ces familles, `AF_NETLINK` non requis (§S4.15.D.1 SOLDÉ).
+- **I2** `llm/provider.py:71-75` : client LLM sans `trust_env=False` ; endpoint = `card.endpoint`
+  ⇒ l'adresse du LLM est STATIQUE, connue depuis la config runner (cartes / routage).
+- **I3** Recon (B7) : les binaires Go résolvent et contactent eux-mêmes les hôtes découverts ; seul
+  le noyau (cgroup du service) peut contraindre leur égression.
+
+**J. Gating**
+- **J1** `campaign/store.py:248-252` : un seul pending par campagne ; `campaign/engine.py:269`
+  pending ⇒ retour immédiat ; `engine.py:451-473` `idle` ouvre `after_recon` PUIS `before_hunt`
+  (sérialisés) puis le rapport ; `gate` = `open_checkpoint` + `finish(10)`.
+- **J2** `campaign/model.py:375-428` `CampaignConfig` : `from_record` refuse toute clé absente de
+  `cls().to_record()` (`:403-405`) ⇒ un champ OMIS de `to_record` à sa valeur par défaut doit être
+  ajouté EXPLICITEMENT à l'ensemble des clés connues.
+- **J3** `runner/views.py:77-79` `read_view` ne retient que le PREMIER pending ; `runner/plan.py:
+  122` : `view.pending is not None` ⇒ non éligible ; `plan.py:23` `SUSPENSIONS = {"errors",
+  "usage", "cap_state"}`, validé par `runner/state.py:124`.
+- **J4** `cli.py:2468-2490` : `campaign review [ck]` (défaut : LE pending), `approve|reject <ck>`
+  prennent un id ⇒ les décisions humaines sont DÉJÀ par checkpoint (et par item via `--only`).
+
+**K. Journaux locaux existants** : `events.jsonl` porte `target` et `detail` (LOCAUX, jamais
+notifiés — `runner/events.py:9-12`) ; stdout/stderr des enfants sont hérités ⇒ journald (§S4.4.7)
+et les sorties `campaign` y nomment la cible. Le contrat figé distingue donc DÉJÀ journaux LOCAUX
+(hôte du runner : `state/`, journald) et canaux SORTANTS (notifications : ids/compteurs seulement).
+
+**L. Tests existants qu'une tranche 2 toucherait** : `tests/test_halt_killswitch.py:161-167`
+épingle `dict(HALT_EXIT)` EXACT et `HALT_KINDS` ; `test_runner_parser_has_only_kill_and_unkill`
+épingle l'ensemble des sous-commandes `runner` ; `tests/test_s4_golden.py:500-503` épingle la
+table moteur (0/1/2/10/11/12/13/130 — un code AJOUTÉ ne la casse pas).
+
+#### S4.16.1 Règles communes de la tranche 2 (non-négociables encodés)
+1. **Scope guard d'abord, toujours** : l'ordre de `check_url` (§S4.4.4) est INCHANGÉ ; le journal
+   ne décide rien ; l'égression durcie (S4-7b) est une couche noyau EN PLUS — aucun code ne
+   saute, n'assouplit ni ne remplace un appel au guard (I59–I62 rejoués à chaque unité).
+2. **Zéro serveur** : notifications = connexions SORTANTES ; aucun accusé de réception entrant,
+   aucune approbation à distance, aucun socket d'écoute.
+3. **Charge utile unique** : `PAYLOAD_KEYS` v1 INCHANGÉ pour TOUS les canaux (log, webhook,
+   e-mail) ; aucun canal n'ajoute une clé ni un texte libre ; l'objet d'un e-mail n'est composé
+   que de champs de la charge utile (`runner`, `event`, `severity`, `alias`).
+4. **Les points de notification ne sont pas des cibles** : jamais via le guard, jamais comptés
+   dans `reqcap` ; un endpoint de notification couvert par le scope d'une cible configurée ⇒
+   refus au démarrage du runner (exit 2) : aucune donnée runner vers une cible, aucun trafic cible
+   hors guard.
+5. **Secrets par `*_env` seulement** : la valeur n'apparaît dans AUCUN message, événement,
+   journal ou exception (le nom de la variable seulement) ; l'URL d'un webhook est un secret.
+6. **Empreinte** : nouveaux fichiers sous `state/.runner/` SEULEMENT, créés par l'enfant non
+   surveillé ou par `runner …` ; commandes attended octet pour octet identiques ; aucun golden
+   régénéré (I76 rejoué et étendu).
+7. **Jamais d'auto-approbation** : garde AST I68 INCHANGÉE (ensemble EXACT des écrivains de
+   `runner/**` inchangé : aucune unité de la tranche 2 n'écrit de fichier depuis `runner/**`) ;
+   zéro soumission ; aucun verbe `submit|send|upload|post|publish` (I73).
+8. **Notifier ne bloque jamais un arrêt** (§S4.4.1 règle 5) et le temps de notification est BORNÉ
+   par appel (`NOTIFY_SEND_BUDGET_S`).
+9. **Journal par requête = AUDIT LOCAL** : jamais notifié, jamais écrit sur stderr/journald,
+   jamais relu vers un contexte LLM.
+10. **Tests hermétiques** : `httpx.MockTransport`, fabrique SMTP factice, résolveur DNS injecté,
+    horloge injectée, fixture anti-socket sur chaque nouveau fichier ; aucun `systemctl`, aucune
+    installation.
+
+#### S4.16.2 S4-6 — journal structuré par requête (PREMIÈRE unité)
+**Portée** : chaque requête cible présentée à `HttpClient.request` (autorisée, refusée ou
+arrêtée) ET chaque lancement d'outil recon présenté à `_GuardedRunner.run` (B7/I3 : leur
+égression n'est visible que là). Hors journal : `available(tool)` (recherche `PATH`), appels LLM
+(comptés par le meter), tokenizer, notifications.
+**Activation** *(décision par défaut, §S4.16.11 D6)* : processus NON SURVEILLÉS seulement
+(`campaign resume --unattended`), toujours actif, NON désactivable (aucune clé `enabled`) ;
+attended, MCP, bench : `guard.audit is None` ⇒ chemin de code identique, goldens intacts (E2).
+
+```python
+# security/audit.py — NOUVEAU, PUR : aucune E/S ; imports ⊆ {__future__, typing, .policy}
+class RequestAudit(Protocol):
+    def before_send(self, *, method: str, url: str, category: TestCategory,
+                    mutating: bool) -> int: ...
+        # ligne `request/send` DURABLE (fsync) AVANT le transport ; rend `seq` ;
+        # échec d'écriture OU journal « cassé » ⇒ raise Halt("JOURNAL_UNAVAILABLE", …)
+    def after_send(self, seq: int, *, status: int | None, error: str | None,
+                   elapsed_ms: int) -> None: ...
+        # ligne `request/done` ; ne lève JAMAIS ; échec ⇒ journal « cassé »
+    def refused(self, *, method: str, url: str, category: TestCategory, mutating: bool,
+                reason: str, halt: bool) -> None: ...
+        # ligne `request/refused` (halt False) ou `request/halted` (halt True) ; ne lève JAMAIS
+        # (un refus/arrêt n'est ni bloqué ni transformé) ; échec ⇒ « cassé » ; reason =
+        # Decision.reason (typé str : audit.py n'importe pas scope_guard — aucun cycle)
+    def before_launch(self, *, tool: str) -> int: ...          # `launch/start`, comme before_send
+    def after_launch(self, seq: int, *, returncode: int | None, error: str | None,
+                     elapsed_ms: int, charged: int) -> None: ...   # `launch/done`, comme after_send
+    def launch_refused(self, *, tool: str, reason: str, halt: bool) -> None: ...
+        # `launch/refused` | `launch/halted`, comme refused
+
+# security/scope_guard.py — ajout FINAL au constructeur (défaut = comportement actuel)
+class ScopeGuard:
+    def __init__(self, assets, policy, clock=None, limiter=None, callback_allowlist=None,
+                 *, halts: HaltSource | None = None, audit: RequestAudit | None = None) -> None: ...
+    # attribut public `audit` (posable après construction) ; None ⇒ aucun journal ; AUCUNE
+    # méthode du guard ne l'appelle (seuls HttpClient.request et _GuardedRunner.run le font)
+
+# security/halt.py — ajouts EN FIN (HaltKind, HALT_KINDS, HALT_EXIT ; exception nominative §S4.16.8)
+HaltKind = Literal["KILL_SWITCH", "STOP_REQUESTED", "RATE_CAP", "TOKEN_BUDGET",
+                   "OUTSIDE_WINDOW", "JOURNAL_UNAVAILABLE"]
+HALT_EXIT["JOURNAL_UNAVAILABLE"] == 18
+# campaign/engine.py : EXIT_JOURNAL = 18 (dans __all__) ; `paused`, `last_exit = 18`, aucune
+# tentative perdue (même chemin `except Halt` que 14–17)
+# runner/plan.py : EXIT_JOURNAL = 18 ; Suspension = Literal["errors", "usage", "cap_state", "journal"]
+# security/__init__.py : réexporte RequestAudit
+
+# tools/requestlog.py — NOUVEAU ; SEUL écrivain de <state_root>/.runner/requests/
+REQUESTS_DIRNAME = "requests"; REQUEST_LOG_VERSION = 1; REQUEST_URL_MAX_CHARS = 512
+TRUNCATED_SUFFIX = "…[TRUNCATED]"; REQUEST_LAST_MAX = 1000
+def request_log_path(state_root: Path, safe_target: str) -> Path: ...
+    # PUR : state_root / RUNNER_DIRNAME / REQUESTS_DIRNAME / f"{safe_target}.jsonl" ; SEULE
+    # fonction de requestlog qui nomme RUNNER_DIRNAME (elle n'écrit rien : règle AST I63 intacte)
+def scrub_request_url(url: str) -> str: ...
+    # s = tools.safety.safe_observation_url(url) ; len(s) ≤ 512 ⇒ s ; sinon
+    # s[:512 - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX (longueur EXACTE 512)
+def safe_method(method: str) -> str: ...      # `[A-Z]{1,16}` (après upper()) sinon "OTHER"
+def safe_tool(argv0: str) -> str: ...         # basename si `[A-Za-z0-9._-]{1,32}` sinon "other"
+def validate_request_record(record: Mapping[str, Any]) -> None: ...   # ValueError (schéma EXACT)
+def read_request_log(path: Path) -> list[dict[str, Any]]: ...
+    # lecture seule du fichier VIVANT (`durable.read_jsonl` : ligne déchirée ignorée) ; absent ⇒ []
+class RequestJournal:                          # implémente RequestAudit
+    def __init__(self, path: Path, *, session: str, campaign_id: str, max_bytes: int,
+                 keep: int, clock: Callable[[], float] = time.time) -> None: ...   # AUCUNE E/S
+    def open(self, run_ids: Sequence[str]) -> None: ...
+        # path.parent.mkdir(mode=0o700, parents=True, exist_ok=True) puis ligne `session` ;
+        # OSError/ValueError ⇒ raise Halt("JOURNAL_UNAVAILABLE", "request journal unwritable
+        # (<NomDeType>)") ; jamais le chemin dans le détail
+    # méthodes privées : _append(record) (valide, rote si besoin, append_jsonl(repair=True)),
+    # _rotate() (`.i` → `.i+1`, vivant → `.1`, comme EventLog) ; attribut _broken: str | None
+```
+**Écrivains épinglés (AST, I79)** : dans `tools/requestlog.py`, l'ensemble EXACT des fonctions
+qui écrivent = `{RequestJournal.open, RequestJournal._append, RequestJournal._rotate}` ; aucune ne
+nomme `RUNNER_DIRNAME`, `".runner"`, `KILL_FILENAME` (règle I63 `test_ast_only_runner_kill_
+creates_and_only_runner_unkill_removes` inchangée) ; aucun autre module de `src/` n'écrit sous
+`requests/`.
+
+**Ordre FIGÉ dans `HttpClient.request`** (`audit = self._guard.audit`) : (1) `decision =
+check_url(…)` (INCHANGÉ) ; (2) refus ⇒ si `audit` : `audit.refused(method=…, url=…, category=…,
+mutating=…, reason=decision.reason, halt=self._guard.is_halt(decision))` ; puis `Halt`/
+`ScopeViolation` EXACTEMENT comme aujourd'hui ; (3) `identify` ; (4) si `audit` : `seq =
+audit.before_send(…)` (`Halt` possible : rien envoyé, `sent_count` inchangé) ; (5) `self._sent
++= 1` ; (6) transport + construction de `HttpResponse` ; (7) si `audit` : `after_send(seq,
+status=resp.status_code, error=None, elapsed_ms=…)` ; si (6) lève une `BaseException` :
+`after_send(seq, status=None, error=type(exc).__name__, elapsed_ms=…)` puis l'exception d'ORIGINE
+relevée. `audit is None` ⇒ le code exécuté est celui d'aujourd'hui. Le compteur horaire consommé
+en (1) n'est pas rendu si (4) arrête (conservateur).
+**Ordre FIGÉ dans `_GuardedRunner.run`** : `check_launch` ; refus ⇒ `audit.launch_refused(tool=
+safe_tool(argv[0]), reason=…, halt=…)` puis `Halt`/126 comme aujourd'hui ; `seq =
+audit.before_launch(tool=…)` ; outil ; imputation horaire ; `after_launch(seq, returncode=…|
+None, error=…|None, elapsed_ms=…, charged=…)` appelé dans TOUS les cas (bloc `finally`), APRÈS la
+tentative d'imputation : `charged` = la valeur passée à `hourly.charge` (0 si l'imputation a
+échoué ou sans plafond) ; `error` = nom de type de l'exception de l'outil, sinon `None` ;
+l'exception d'origine de l'outil, ou à défaut le `Halt(RATE_CAP)` d'une imputation en échec,
+remonte inchangée (hyp. 144).
+
+**Schéma v1 — clés EXACTES par `(kind, phase)`** (`<state_root>/.runner/requests/<safe_target>
+.jsonl`, `safe_target = config.safe_target_name(t)`) :
+| `kind` / `phase` | Clés exactes |
+|---|---|
+| `session` (pas de `phase`) | `v, kind, ts, session, campaign_id, pid, run_ids` |
+| `request` / `send`, `refused`, `halted` | `v, kind, phase, ts, session, campaign_id, seq, method, url, category, mutating, reason` |
+| `request` / `done` | `v, kind, phase, ts, session, campaign_id, seq, elapsed_ms` + EXACTEMENT un de `status`, `error` |
+| `launch` / `start`, `refused`, `halted` | `v, kind, phase, ts, session, campaign_id, seq, tool, category, reason` |
+| `launch` / `done` | `v, kind, phase, ts, session, campaign_id, seq, elapsed_ms, charged` + EXACTEMENT un de `returncode`, `error` |
+
+Types et valeurs : `v == 1` ; `ts` nombre fini (horloge injectée) ; `session` = `uuid4().hex`
+(32 hex, un par processus enfant) ; `campaign_id` str ; `pid` int > 0 ; `run_ids` = liste des
+`run_id` des loggers de trajectoires de la session (str, ordre des loggers) ; `seq` int ≥ 1,
+UN compteur par session (requêtes et lancements confondus), +1 à chaque `send`/`start`/`refused`/
+`halted` ; `done` reprend le `seq` de son `send`/`start` ; `method` = `safe_method` ; `url` =
+`scrub_request_url` (schéma, hôte, port, chemin scrubbé, CLÉS de query à valeurs `[REDACTED]`,
+D6) ; `category` ∈ `TestCategory` ; `mutating` bool ; `reason` ∈ `DecisionReason` (`"ALLOW"`
+pour `send`/`start`) ; `status` int 100..599 ; `error` = `type(exc).__name__` (≤ 64 car.,
+`[A-Za-z_][A-Za-z0-9_]*`) ; `elapsed_ms` int ≥ 0 (horloge monotone) ; `tool` = `safe_tool` ;
+`returncode` int ; `charged` int ≥ 0 ; `category` d'un lancement = `"ACTIVE_SCANNING"`.
+**Jamais** : en-tête (requête ou réponse, `identify` compris), corps, cookie, `Location`,
+`Decision.detail`, `Halt.detail`, message d'exception, argument ou stdin d'outil.
+
+**Durabilité, rotation, bornes** : écrivain UNIQUE par fichier = l'enfant de la cible (verrou de
+campagne, A7 ; aucun fichier de verrou supplémentaire) ; chaque ligne = `durable.append_jsonl(…,
+repair=True)` (fsync, queue réparée) ; AVANT l'append, si `size > 0 and size + len(line) >
+max_bytes` ⇒ `_rotate()` (`.1…<keep>`, le plus ancien écrasé) ; dossier `requests/` créé 0700 ;
+fichiers sous l'`UMask=0077` de l'unit. Disque max par cible = `requests_max_bytes × (keep + 1)`
+(défauts : 20 MiB × 11 ; ~2 lignes × ~300 o par requête ⇒ 1200 req/h ≈ 0,7 MiB/h ≈ 11 jours).
+**Config** (`logs`, clés connues `{events_max_bytes, events_keep, requests_max_bytes,
+requests_keep}`) : `requests_max_bytes` int, `65536 ≤ x ≤ 1073741824`, défaut `20971520` ;
+`requests_keep` int, `1 ≤ x ≤ 100`, défaut `10` ; `LogsConfig` gagne ces deux champs EN FIN.
+Hors bornes ⇒ `RunnerConfigError` (2), message nommant la clé.
+
+**Câblage dans l'enfant (`cli._cmd_campaign_resume_unattended`, corps verrouillé)** : étapes 1–3
+INCHANGÉES (pending ⇒ 10, gates manquants ⇒ 2, routage ⇒ … : journal NON ouvert, rien écrit) ;
+puis `env, http, loggers = _campaign_env(…)` (`cli.py:1976`) ; puis
+```python
+journal = RequestJournal(request_log_path(config.state_root(), config.safe_target_name(args.target)),
+                         session=uuid.uuid4().hex, campaign_id=meta.id,
+                         max_bytes=runner_cfg.logs.requests_max_bytes,
+                         keep=runner_cfg.logs.requests_keep, clock=_unattended_clock)
+journal.open(tuple(lg.run_id for lg in loggers))   # Halt ⇒ _close_runtime(env, http) ; message
+env.guard.audit = journal                          # « … ; nothing written under state/<t>/ » ; 18
+```
+puis `append_card_use` et le moteur (inchangés). `RequestJournal` n'est construit NULLE PART
+ailleurs (AST, I79).
+**Code 18** — moteur : `except Halt` ⇒ `finish(18, "paused")` ; ligne de résultat CLI (`cli.py:
+1700-1718`) : « request journal unwritable: no request was sent without its record; fix the
+disk/permissions of the state directory, then `bughunter runner release --target <t>` (runner) or
+`campaign resume <t>` » ; `_HALT_MOTIVES[18]` = « request journal unwritable (JOURNAL_UNAVAILABLE,
+exit 18) — fix the state directory, then `bughunter runner release --target <t>` » ; `main()` :
+`_halt_message` générique (`halted: JOURNAL_UNAVAILABLE (…)`). Runner — ligne AJOUTÉE à la table
+§S4.4.7 : `on_exit` 18 ⇒ `last_exit = 18`, `consecutive_errors` inchangé, `suspended =
+"journal"`, événement `target_suspended` (critical, `exit = 18`, `detail = "journal"`) ; aucune
+relance avant `runner release --target <t>` (humain, règle existante) ; `runner/state.py` accepte
+`"journal"` (via `SUSPENSIONS`). Codes 0–17 et 130 inchangés ; l'unit ne change pas (18 est un
+code d'ENFANT).
+**Lecture : `bughunter runner requests --config <runner.yaml> [--target <t>] [--last N]
+[--json]`** (`cli.cmd_runner_requests`) — lecture seule, sans verrou, sans réseau, ne crée RIEN
+(ni `state/.runner/`) ; `--target` absent de la config ⇒ 2 ; `N` int `1..REQUEST_LAST_MAX`,
+défaut 50, hors bornes ⇒ 2 ; sans `--target` : chaque cible de la config, dans l'ordre. Par
+cible, sur le fichier VIVANT seulement : `summary` = compte par clé `"<kind>/<phase>/<reason|->"`
+(lignes invalides au schéma comptées sous `"invalid"`) et `last` = les N dernières lignes valides.
+JSON : `{"targets": [{"target", "alias", "exists", "summary", "last"}]}` (`sort_keys`). Texte :
+`<alias> (<target>): <n> record(s)` puis une ligne par clé de `summary` triée, puis les lignes
+`last` en JSON compact. Sortie locale (terminal de l'opérateur), jamais notifiée.
+
+#### S4.16.3 S4-5 — notificateur webhook JSON générique
+**Configuration** (`notify`, clés connues EXACTES `{channels, webhook, email}`) :
+```yaml
+notify:
+  channels: [log, webhook]          # `log` OBLIGATOIRE (D2) ; webhook et email opt-in
+  webhook:
+    url_env: BUGHUNTER_WEBHOOK_URL  # OBLIGATOIRE : NOM d'une variable (valeur dans runner.env)
+    token_env: BUGHUNTER_WEBHOOK_TOKEN   # optionnel ⇒ `Authorization: Bearer <valeur>`
+    timeout_s: 5                    # optionnel, nombre 1..10, défaut 5
+    ca_file: /etc/bughunter/webhook-ca.pem   # optionnel, chemin ABSOLU (CA privée)
+```
+Règles d'analyse (`runner/config.py`, `RunnerConfigError` ⇒ 2, message nommant la CLÉ, jamais la
+valeur) : `channels` = liste non vide, sans doublon, ⊆ `{"log", "webhook", "email"}`, contenant
+`"log"` — sinon message nommant `notify.channels` ; un canal listé sans sa section, ou une
+section sans son canal ⇒ message nommant `notify.channels` (garde `tests/test_unattended_resume.
+py:493` vert : `[webhook]` reste refusé) ; `notify.webhook` clés EXACTES `{url_env, token_env,
+timeout_s, ca_file}` (`url_env` obligatoire) ; noms de variables `[A-Z_][A-Z0-9_]{0,63}` ;
+`ca_file` absolu. `NotifyConfig` gagne EN FIN `webhook: WebhookConfig | None = None` et `email:
+EmailConfig | None = None` (dataclasses gelées : `WebhookConfig(url_env, token_env, timeout_s,
+ca_file)`, `EmailConfig` §S4.16.4) ; `_CHANNELS = {"log", "webhook", "email"}` (S4-5 accepte
+`webhook` ; `email` reste refusé jusqu'à S4-7a, même message).
+**Résolution des secrets et contrôles de démarrage** (`runner/channels.py`) :
+```python
+@dataclass(frozen=True)
+class ResolvedChannels:
+    webhook_url: str | None; webhook_token: str | None      # valeurs : jamais journalisées
+    smtp_user: str | None; smtp_password: str | None        # (S4-7a)
+    def endpoint_hosts(self, cfg: RunnerConfig) -> tuple[tuple[str, str], ...]: ...
+        # ((rôle, hôte), …) : ("webhook endpoint", hôte de l'URL), ("smtp endpoint", email.host)
+def resolve_channels(cfg: RunnerConfig, environ: Mapping[str, str] | None = None
+                     ) -> ResolvedChannels: ...
+    # environ None ⇒ os.environ ; variable absente ou vide ⇒ RunnerConfigError(« notify.webhook.
+    # url_env: $BUGHUNTER_WEBHOOK_URL is not set ») ; URL ⇒ check_webhook_url ; jeton ⇒
+    # `[\x21-\x7e]{1,4096}` (aucune injection d'en-tête) ; [log] seul ⇒ tout None, aucun accès
+def check_webhook_url(url: str) -> str: ...   # PUR ; RunnerConfigError sans la valeur
+```
+`check_webhook_url` : ≤ 2048 car., aucun caractère de contrôle ni espace ; `urlsplit` ; pas de
+userinfo, pas de fragment, hôte non vide ; schéma `https` ; `http` SEULEMENT si l'hôte est une IP
+LITTÉRALE dans `127.0.0.0/8`, `::1/128`, `100.64.0.0/10` ou `fd7a:115c:a1e0::/48` (D2 ; un NOM
+d'hôte en `http`, MagicDNS compris, est refusé) ; IP littérale dans `0.0.0.0/8`, `169.254.0.0/16`,
+`fe80::/10` ou `::/128` refusée quel que soit le schéma ; autre schéma ⇒ refus.
+`cli.cmd_runner_run` — ordre FIGÉ (étend §S4.4.7 « Démarrage ») : config (2) → `resolved =
+channels.resolve_channels(cfg)` (2) → `_runner_check_endpoints(cfg, resolved)` (2) →
+`_runner_deps(cfg)` (dont `build_notifier`) → `run_runner` (verrou 13, kill 14…). Tout échec des
+trois premières étapes ⇒ message sur stderr, exit 2, RIEN écrit (pas même `state/.runner/`).
+`_runner_check_endpoints` : pour chaque cible dont `scope.json` se charge (`load_scope(config.
+scope_path(t))` ; illisible ⇒ ignorée ici, l'enfant sortira en 2), avec `g = ScopeGuard(scope.
+assets, build_policy(scope))` : pour chaque `(rôle, hôte)` de `resolved.endpoint_hosts(cfg)`,
+`g.check_host(hôte).allow` OU (webhook) `g.covers_url(url)` ⇒ `RunnerConfigError(« <rôle> is
+inside the scope of target <alias> »)` (ni URL ni hôte dans le message). `runner status|review|
+requests|egress` et l'enfant n'appellent JAMAIS `build_notifier`.
+**Client épinglé (modèle H4)** — `runner/channels.py` (NOUVEAU ; SEUL module de `runner/**` qui
+importe `httpx`, `smtplib`, `ssl`, `email` ; aucune écriture de fichier) :
+```python
+WEBHOOK_MAX_BODY = 4096; WEBHOOK_MAX_RESPONSE = 4096; NOTIFY_USER_AGENT = "bughunter-runner"
+class ChannelError(RuntimeError): ...        # message = nom de type ou « HTTP status <n> » SEULEMENT
+class WebhookNotifier:
+    def __init__(self, url: str, *, token: str | None, timeout_s: float,
+                 ca_file: Path | None = None, client: httpx.Client | None = None) -> None: ...
+        # client construit : httpx.Client(follow_redirects=False, trust_env=False,
+        #   timeout=httpx.Timeout(timeout_s),
+        #   verify=ssl.create_default_context(cafile=str(ca_file)) if ca_file else True)
+        # client injecté avec follow_redirects OU trust_env vrai ⇒ ValueError
+    def send(self, payload: Mapping[str, object]) -> None: ...
+    def close(self) -> None: ...
+```
+`WebhookNotifier.send` : `set(payload) != set(PAYLOAD_KEYS)` ⇒ `ValueError` ; corps =
+`json.dumps(dict(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+.encode("ascii")`, > `WEBHOOK_MAX_BODY` ⇒ `ValueError` (jamais tronqué) ; `client.cookies.clear()`
+; `client.build_request("POST", <url épinglée>, content=corps, headers=…)` avec en-têtes EXACTS
+`{"Content-Type": "application/json", "Accept-Encoding": "identity", "User-Agent":
+NOTIFY_USER_AGENT}` (+ `"Authorization": "Bearer <jeton>"` si `token_env`) ;
+`client.send(req, stream=True)` ; corps de réponse lu par `iter_raw()` jusqu'à
+`WEBHOOK_MAX_RESPONSE` octets puis abandonné, réponse fermée ; `200 ≤ status ≤ 299` ⇒ succès ;
+sinon `ChannelError("HTTP status <n>")` (un 3xx n'est JAMAIS suivi) ; `httpx.HTTPError` ⇒
+`ChannelError(<NomDeType>)` levée `from None` (le message httpx contient l'URL — secret). Aucune
+autre requête : une notification = au plus UN POST.
+**Fan-out et `dispatch_safely`** — `runner/notify.py` (imports de niveau 0 INCHANGÉS ⊆
+`{__future__, json, logging, collections, typing}` ; `channels` importé PARESSEUSEMENT, en import
+relatif DANS `build_notifier`, seulement si un canal réseau est configuré) :
+```python
+NOTIFY_SEND_BUDGET_S = 10.0           # durée max pour COMMENCER des envois dans un appel _notify
+NOTIFY_DELIVERED_MAX = 1000
+class NotifyDeliveryError(RuntimeError):
+    failed: tuple[tuple[str, str], ...]      # ((canal, NomDeType), …) ; str(exc) = "canal:Type,…"
+class FanoutNotifier:                         # implémente Notifier
+    def __init__(self, channels: Sequence[tuple[str, Notifier]]) -> None: ...
+    def send(self, payload: Mapping[str, object]) -> None: ...
+        # canaux dans l'ordre configuré ; clé de livraison = (json.dumps(payload, sort_keys=True),
+        # canal), mémorisée (OrderedDict, LRU NOTIFY_DELIVERED_MAX) après succès ; canal déjà
+        # livré pour ce payload ⇒ sauté ; tout échec (Exception) ⇒ suivant ; ≥ 1 échec ⇒
+        # NotifyDeliveryError(failed=…)
+def build_notifier(cfg: RunnerConfig, environ: Mapping[str, str] | None = None) -> Notifier: ...
+    # cfg.notify.channels == ("log",) ⇒ LogNotifier() (TYPE exact, inchangé) ; sinon
+    # FanoutNotifier([("log", LogNotifier()), ("webhook", WebhookNotifier(…)), ("email",
+    # EmailNotifier(…))] filtrés et dans l'ordre de `channels`) ; secrets via resolve_channels
+def dispatch_safely(notifier: Notifier, payload: Mapping[str, object]) -> str | None: ...
+    # INCHANGÉ sauf : NotifyDeliveryError ⇒ str(exc) ("webhook:ConnectTimeout,email:SMTPException")
+```
+**Budget (supervisor `_notify`)** : `started = deps.clock()` ; avant CHAQUE payload de la file,
+si `deps.clock() - started >= NOTIFY_SEND_BUDGET_S`, ce payload et les suivants sont remis dans
+`retries` SANS incrémenter leur compte ; aucun autre changement (`retries` ≤ `NOTIFY_MAX_RETRIES`
+par payload ; les canaux déjà livrés ne sont pas rejoués grâce au fan-out). Pire cas d'un appel :
+`NOTIFY_SEND_BUDGET_S` + la durée d'UN payload (≤ somme des délais de ses canaux réseau). À
+l'arrêt, un dépassement de `TimeoutStopSec` ⇒ SIGKILL du cgroup par systemd : sûr (E1), l'arrêt
+étant persisté AVANT toute notification (§S4.4.1 règle 5). I74 étendu : `TimeoutStopSec ≥
+stop_grace_s + 3 × NOTIFY_SEND_BUDGET_S` (unit livrée : 300 ≥ 240 + 30).
+**Kill-switch** : les notifications restent émises sous kill (Q5 S4) ; un endpoint n'est jamais
+contacté pour une cible ; aucune notification ne passe par le guard.
+
+#### S4.16.4 S4-7 — (a) notificateur e-mail ; (b) égression durcie
+**(a) E-mail SMTP (S4-7a)** — configuration (`notify.email`, clés EXACTES ; obligatoires :
+`host`, `port`, `security`, `sender`, `recipients`) :
+```yaml
+notify:
+  channels: [log, email]
+  email:
+    host: smtp.example.net          # nom DNS (étiquettes `[A-Za-z0-9-]`, ≤ 253 car.) ou IP littérale
+    port: 587                       # int 1..65535
+    security: starttls              # starttls | ssl | none
+    username_env: BUGHUNTER_SMTP_USER      # optionnel ; avec password_env : les deux ou aucun
+    password_env: BUGHUNTER_SMTP_PASSWORD
+    sender: bughunter@example.net   # UNE adresse
+    recipients: [ops@example.net]   # 1..5 adresses distinctes
+    timeout_s: 5                    # optionnel, nombre 1..10, défaut 5
+```
+Règles : adresse = `[^\s@<>,;:"\\]{1,64}@[A-Za-z0-9.-]{1,253}` (aucun CR/LF) ; `security: none`
+⇒ `host` IP LITTÉRALE dans `127.0.0.0/8` ou `::1`, ET aucun `username_env` (jamais
+d'identifiants en clair) ; sinon `RunnerConfigError` (2). `EmailConfig(host, port, security,
+username_env, password_env, sender, recipients, timeout_s)` ; S4-7a ajoute `"email"` aux canaux
+acceptés ; `resolve_channels` résout `smtp_user`/`smtp_password` (absents/vides ⇒ 2).
+```python
+# runner/channels.py (S4-7a, ajouts)
+SMTP_LOCAL_HOSTNAME = "localhost"; MESSAGE_ID_DOMAIN = "bughunter.invalid"; EMAIL_MAX_BODY = 4096
+class EmailNotifier:
+    def __init__(self, cfg: EmailConfig, *, username: str | None, password: str | None,
+                 runner: str, smtp_factory: Callable[[EmailConfig], smtplib.SMTP] | None = None
+                 ) -> None: ...
+    def send(self, payload: Mapping[str, object]) -> None: ...
+def default_smtp(cfg: EmailConfig) -> smtplib.SMTP: ...
+    # ssl ⇒ smtplib.SMTP_SSL(host, port, local_hostname=SMTP_LOCAL_HOSTNAME, timeout=t,
+    #   context=ssl.create_default_context()) ; starttls|none ⇒ smtplib.SMTP(host, port,
+    #   local_hostname=SMTP_LOCAL_HOSTNAME, timeout=t)  — local_hostname fixe : aucune
+    #   résolution du nom de la machine, aucune fuite de ce nom
+```
+`EmailNotifier.send` : clés == `PAYLOAD_KEYS` sinon `ValueError` ; `smtp = factory(cfg)` ;
+`starttls` ⇒ `ehlo()`, `starttls(context=ssl.create_default_context())`, `ehlo()` — un échec
+ABANDONNE (jamais de repli en clair) ; `login(user, password)` SEULEMENT après TLS (ou jamais en
+`none`) ; message `email.message.EmailMessage` aux en-têtes EXACTS `From`, `To` (`", "`.join),
+`Subject = f"[bughunter {runner}] {event} {severity} {alias or '-'}"` (jetons validés : libellé,
+`EventType`, `Severity`, alias), `Date` (`email.utils.formatdate(usegmt=True)`), `Message-ID`
+(`email.utils.make_msgid(domain=MESSAGE_ID_DOMAIN)`) ; corps text/plain us-ascii =
+`json.dumps(dict(payload), indent=2, sort_keys=True, ensure_ascii=True) + "\n"`, >
+`EMAIL_MAX_BODY` ⇒ `ValueError` ; `send_message(msg)` ; `quit()` dans un `finally` (échec de
+`quit` ignoré) ; `smtplib.SMTPException`/`OSError` ⇒ `ChannelError(<NomDeType>) from None`. Même
+contrôle de recouvrement de scope (`smtp endpoint`), même fan-out, budget et réessais ; `smtplib`
+n'honore aucune variable proxy.
+
+**(b) Égression durcie (S4-7b)** — options analysées (décision utilisateur D3 : **A activée
+maintenant**, **B en opt-in seulement**, C et D documentées seulement) :
+| Option | Couvre | Limites | Statut |
+|---|---|---|---|
+| **A. Drop-in « deny-internal »** (`IPAddressDeny=` des plages internes, `IPAddressAllow=` bouclage + LLM/tokenizer/notifications internes + IP/CIDR littéraux du scope) | TOUT le cgroup : HTTP Python, LLM, **binaires Go de recon** ; ferme métadonnées cloud, lien-local, RFC 1918, CGNAT même si un hôte du scope y RÉSOUT (rebinding DNS) | statique, sans DNS des cibles ; ne restreint PAS l'Internet public (le guard le fait par nom) ; le bouclage reste joignable (LLM local, résolveur `127.0.0.53`, Burp) | **ACTIVÉE** (rendue par `runner egress`, installée par l'opérateur) |
+| **B. Drop-in « allowlist »** (`IPAddressDeny=any` + allow bouclage, LLM, tokenizer, notifications, IP résolues des hôtes EXACTS et IP/CIDR du scope) | tout le cgroup, Internet compris | instantané DNS au rendu : IP de CDN tournantes ⇒ connexions bloquées jusqu'au re-rendu (échec fermé, erreurs de transport) ; IP de CDN PARTAGÉES ⇒ n'isole pas un hôte hors scope (le guard le fait) ; impossible avec un actif `WILDCARD_DOMAIN` | **OPT-IN** (`--mode allowlist`) |
+| **C. nftables `meta skuid`** + assistant root mettant à jour des jeux d'IP | idem B, dynamique | démon privilégié qui résout le DNS : nouvelle surface root, hors « CLI + fichiers » | documentée seulement |
+| **D. Contrôle applicatif des IP résolues** dans `HttpClient` après l'ALLOW du guard | HTTP Python seulement | TOCTOU (httpx re-résout), DNS dans le chemin chaud, pas la recon Go ; doublon de A | documentée seulement |
+Dans TOUS les cas le scope guard reste la défense primaire ; aucun code du guard ni de
+`HttpClient` n'est modifié par S4-7b ; l'unit livrée reste INCHANGÉE.
+```python
+# runner/egress.py — NOUVEAU ; imports ⊆ {__future__, collections.abc, dataclasses, ipaddress,
+# socket, typing, urllib.parse, bughunter.security.scope, .config} ; aucune écriture ; aucune
+# constante chaîne contenant "systemctl"/"systemd-run"
+EgressMode = Literal["deny-internal", "allowlist"]
+INTERNAL_RANGES: tuple[str, ...] = (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12",
+    "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
+    "fc00::/7", "fe80::/10", "ff00::/8")
+class EgressError(ValueError): ...           # ⇒ exit 2 ; message par rôle, jamais hôte/URL/secret
+@dataclass(frozen=True)
+class Endpoint:
+    role: str                                 # "llm endpoint #<n>" | "tokenizer endpoint #<n>" |
+    host: str                                 # "webhook endpoint" | "smtp endpoint"
+@dataclass(frozen=True)
+class EgressPlan:
+    mode: EgressMode
+    allow: tuple[str, ...]                    # "localhost" en tête, puis CIDR triés
+    deny: tuple[str, ...]                     # INTERNAL_RANGES (deny-internal) | ("any",) (allowlist)
+    notes: tuple[str, ...]                    # lignes de commentaire SANS le "# " initial
+def plan_egress(*, mode: EgressMode, endpoints: Sequence[Endpoint],
+                scopes: Mapping[str, Scope | None],          # alias -> scope (None = illisible)
+                resolve: Callable[[str], Sequence[str]] | None) -> EgressPlan: ...
+def render_dropin(plan: EgressPlan, *, generated_ts: str) -> str: ...
+def _resolve(host: str) -> tuple[str, ...]: ...   # couture : socket.getaddrinfo, adresses dédupliquées
+```
+`plan_egress` — règles EXACTES : IP littérale ⇒ elle-même ; nom ⇒ `resolve(nom)` (`resolve is
+None` ou échec ⇒ « non résolu ») ; une adresse donne `/32` (IPv4) ou `/128` (IPv6) ; un CIDR est
+pris tel quel (`ipaddress.ip_network(strict=False)` normalisé). **deny-internal** : `deny =
+INTERNAL_RANGES` ; `allow` = `localhost` + adresses des endpoints QUI tombent dans
+`INTERNAL_RANGES` + actifs `IP`/`CIDR`/`URL` à hôte IP de chaque scope QUI recoupent
+`INTERNAL_RANGES` ; un hôte du scope (`DOMAIN`/`SUBDOMAIN`/`HOSTNAME`/`URL` à nom) n'est JAMAIS
+ajouté (un nom qui résout en interne reste bloqué : anti-rebinding, hyp. 205) ; endpoint non
+résolu ⇒ note `unresolved: <rôle> (allow it by hand if it is internal)` ; scope illisible ⇒ note
+`scope of <alias> unreadable: its IP/CIDR assets are not allowed`. **allowlist** : `deny =
+("any",)` ; `allow` = `localhost` + TOUTES les adresses des endpoints + actifs `IP`/`CIDR`/`URL`
+à IP + adresses résolues des actifs `DOMAIN`/`SUBDOMAIN`/`HOSTNAME`/`URL` à nom ; actif
+`WILDCARD_DOMAIN`, scope illisible, `resolve is None` ou nom non résolu ⇒ `EgressError`.
+Exclusions du scope ignorées (le guard les applique). Notes d'allow : `allow <cidr>: <rôle>` ou
+`allow <cidr>: scope asset of <alias>`. Tri de `allow` (hors `localhost`) : IPv4 puis IPv6, par
+adresse réseau puis préfixe ; doublons exacts supprimés (le premier rôle gagne).
+`render_dropin` — texte EXACT (lignes `\n`, fin par `\n`) :
+```ini
+# bughunter runner egress (mode: <mode>), generated <generated_ts>
+# Kernel egress layer IN ADDITION to the scope guard: it never replaces it.
+# Review it, then install it as documented in packaging/systemd/README.md.
+[Service]
+IPAddressDeny=
+IPAddressAllow=
+# <note 1>
+# <note …>
+IPAddressDeny=<deny joints par une espace>
+IPAddressAllow=<allow joints par une espace>
+```
+(commentaires sur LEURS PROPRES lignes : systemd n'admet pas de commentaire en fin de ligne ; les
+deux affectations vides remettent les listes à zéro.)
+**CLI** `bughunter runner egress --config <runner.yaml> [--mode deny-internal|allowlist]
+[--no-resolve]` (`cli.cmd_runner_egress`, défaut `deny-internal`) : endpoints = hôtes de
+`card.endpoint` et (s'il est non vide) `card.tokenize_endpoint` des cartes DISTINCTES de toutes
+les cibles (chargées par les chargeurs existants de cartes/routage, comme l'enfant ; numérotés
+dans l'ordre de la config) + `resolved.endpoint_hosts(cfg)` (`resolve_channels` : variable
+manquante ⇒ 2) ; `scopes` = `load_scope(config.scope_path(t))` par alias (illisible ⇒ `None`) ;
+`resolve = None if --no-resolve else egress._resolve` ; `generated_ts =
+time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_runner_now()))` ; drop-in sur stdout, exit 0 ;
+config/carte/routage invalides ou `EgressError` ⇒ message sur stderr, exit 2. N'écrit RIEN, ne
+crée pas `state/.runner/`, n'appelle jamais `systemctl` (aucune chaîne `systemctl` dans
+`cli.py`/`runner/**`, détecteur I74 `tests/test_systemd_unit.py:345-359`). La sortie ne contient
+ni nom de cible, ni URL, ni nom d'hôte d'endpoint, ni secret : seulement des CIDR, des rôles et
+des alias.
+**Runbook (S4-7b)** : section « Egress drop-in » de `packaging/systemd/README.md` : rendu, relecture,
+installation `/etc/systemd/system/bughunter-runner.service.d/50-egress.conf` (`root:root 0644`),
+`systemctl daemon-reload`, redémarrage ; re-rendu à chaque changement de config, de carte, de
+scope ou d'IP d'endpoint (allowlist : aussi des IP des cibles) ; limites de B ; C/D documentées
+non livrées ; `HTTPS_PROXY` éventuel de `runner.env` doit viser une adresse autorisée ; contrôle
+shakedown : une recon + un appel LLM + une notification sous le drop-in, et une requête vers
+`169.254.169.254` qui échoue ; les phrases existantes « S4-7 » et « IPAddressDeny » restent
+présentes (`tests/test_systemd_unit.py:394-421`).
+
+#### S4.16.5 S4-8 — suspension par gate, opt-in par campagne *(décision par défaut D5)*
+**Analyse** : A1 — tant qu'un item approuvé est dispatchable, aucun gate ne s'ouvre ; la perte
+réelle est la SÉRIALISATION A2/J1 (les leads de la première recon attendent la fin de TOUS les
+tours `after_recon`, et un pending arrête tout le run). Un checkpoint PAR ITEM est rejeté (volume
+de revues et de notifications, gain nul sur A1). Retenu : **au plus un pending PAR GATE**, en
+**opt-in** ; défaut = §S1.9 INCHANGÉ (goldens intacts).
+```python
+# campaign/model.py
+Gating = Literal["campaign", "per_gate"]; GATINGS: tuple[str, ...] = ("campaign", "per_gate")
+class CampaignConfig:                  # champ AJOUTÉ EN FIN, gelé à `campaign run`
+    gating: Gating = "campaign"
+    def to_record(self) -> dict[str, Any]: ...    # OMET "gating" quand == "campaign"
+    def full_record(self) -> dict[str, Any]: ...  # to_record() | {"gating": self.gating}, toujours
+    # from_record : clés connues = set(cls().full_record()) (J2) ; absente ⇒ "campaign" ;
+    # non-str ⇒ TypeError ; ∉ GATINGS ⇒ ValueError
+# campaign/store.py
+def put_checkpoint(self, ck: Checkpoint, *, per_gate: bool = False) -> Checkpoint: ...
+    # per_gate ⇒ refus (ValueError « another checkpoint is already pending for this gate ») d'un
+    # second pending du MÊME (campagne, gate) ; sinon règle actuelle (un pending par campagne)
+def pending_checkpoints(self, campaign_id: str) -> list[Checkpoint]: ...   # NOUVEAU, triés par id
+def pending_checkpoint(self, campaign_id: str) -> Checkpoint | None: ...
+    # ≤ 1 pending ⇒ INCHANGÉ ; > 1 ⇒ ValueError(« several checkpoints are pending for this
+    # campaign; use pending_checkpoints »)
+# campaign/checkpoints.py : open_checkpoint passe per_gate=(meta.config.gating == "per_gate")
+# campaign/engine.py (publics, dans __all__) — PURS, source UNIQUE partagée moteur/CLI/runner
+def has_dispatchable(items: list[WorkItem]) -> bool: ...
+    # même logique que _Engine.select (délégation, comme next_pick_is_recon) : non vide
+def openable_gates(items: list[WorkItem], pendings: Sequence[Checkpoint],
+                   gates: frozenset[Gate]) -> tuple[Gate, ...]: ...
+    # dans l'ordre ("after_recon", "before_hunt") : gate ∈ gates, aucun pending de CE gate, et ≥ 1
+    # item en attente de ce gate (mêmes prédicats que `idle` : to_recon non approuvé ; to_hunt ou
+    # to_validate mutant non approuvé) dont l'id n'est dans AUCUN pending ; before_report jamais
+def must_wait(items: list[WorkItem], pendings: Sequence[Checkpoint],
+              gates: frozenset[Gate]) -> bool: ...
+    # bool(pendings) and not has_dispatchable(items) and not openable_gates(items, pendings, gates)
+```
+**Moteur, `gating == "per_gate"` seulement** (sinon code actuel) : `run()` remplace le retour
+immédiat `engine.py:269-271` par : `pendings = store.pending_checkpoints(id)` ; `must_wait(…)` ⇒
+`result(10, "paused", pendings[0].id)` SANS écriture (A3 conservé) ; sinon la boucle tourne.
+`idle()` : pour chaque gate de `openable_gates(…)` ⇒ `open_checkpoint` (les deux peuvent s'ouvrir
+au même `idle`) ; puis s'il existe ≥ 1 pending (anciens + nouveaux) ⇒ `finish(10, "paused",
+<plus petit id pending>)` ; sinon chemin actuel (`reports()`, 11, 0). `before_report` ne s'ouvre
+donc jamais tant qu'un pending existe. Les items d'un pending ne sont ni sélectionnés (non
+approuvés) ni re-gatés.
+**CLI** : `--gating {campaign,per_gate}` ajouté au groupe de flags de config partagé par `campaign
+run|resume` ; `"gating"` ajouté à `cli._CONFIG_FLAGS` ; `_config_drift` lit `frozen.full_record()`
+(un `resume --gating per_gate` sur une campagne `campaign` ⇒ dérive ⇒ 2 ; `--unattended` le
+refuse comme tout flag de config). Lectures migrées vers `pending_checkpoints` : `cli.py:1681-
+1687` (résumé de fin : une ligne par pending), `cli.py:2026`/`2047` (`campaign status` : JSON
+`pending_checkpoint` INCHANGÉ = le plus petit id ; clé `pending_checkpoints` = liste
+`{"id","gate","items"}` AJOUTÉE seulement si `per_gate` ; texte : une ligne par pending),
+`cli.py:2174` (`campaign review` sans id : 0/1 pending ⇒ INCHANGÉ ; > 1 ⇒ exit 2, « several
+checkpoints are pending (<ids>): pass one — bughunter campaign review <t> <ck_id> »).
+`approve|reject <ck>` INCHANGÉS.
+**Non surveillé** (`cli.py:1961`, étape 3) : `per_gate` ⇒ `must_wait(items, pendings, gates)` ⇒
+10, RIEN écrit ; sinon reprise (append `CardUse`) ; `campaign` ⇒ INCHANGÉ. Gates exigés INCHANGÉS.
+**Runner** : `CampaignView` gagne EN FIN `pendings: tuple[tuple[str, Gate, int], ...] = ()`,
+`gating: Gating = "campaign"`, `dispatchable: bool = False` ; `read_view` (`views.py:77-79`)
+remplit `pendings` (tous, triés par id), `pending = pendings[0] if pendings else None`,
+`dispatchable = has_dispatchable(items) or bool(openable_gates(…))` ; `views.fingerprint(…, *,
+per_gate: bool = False, pendings=())` : `per_gate` faux ⇒ document IDENTIQUE à aujourd'hui,
+vrai ⇒ document actuel + `[list(p) for p in pendings]` ; éligibilité (`plan.py:122`) : non
+éligible si `view.pending is not None and not (view.gating == "per_gate" and view.dispatchable)` ;
+`checkpoint_pending` émis pour CHAQUE pending (clé `ck:<id>`) ; `views.pending_checkpoint(t)` et
+`review_queue` (`views.py:92-99`, `:140`) : une entrée par pending.
+**Jamais d'auto-approbation** : aucun nouveau chemin de décision ; un checkpoint ne passe `decided`
+que par `campaign approve|reject` ; garde AST I68 inchangée (`put_checkpoint` reste interdit dans
+`runner/**`).
+
+#### S4.16.6 Invariants (suite — chacun mutation-testé sur copie jetable §S1.5.8)
+Rattachement : I77–I79, I85 → S4-6 ; I80, I81 → S4-5 (I81 rejoué en S4-7a) ; I82 → S4-7a ; I83
+→ S4-7b ; I84 → S4-8 ; I76 (étendu) et I59–I62 rejoués par CHAQUE unité.
+- **I77 Journal write-ahead** : non surveillé, transport espion qui lit le journal AU MOMENT de
+  l'appel ⇒ la ligne `send` de cette requête y est déjà ; `open` ou `_append` simulés en échec ⇒
+  `Halt(JOURNAL_UNAVAILABLE)` ⇒ 18 `paused`, `MockTransport` à 0, `sent_count` inchangé, item
+  inchangé (statut, `attempts`) ; `after_send` en échec ⇒ la requête SUIVANTE arrête (18) ;
+  écriture d'un refus/arrêt en échec ⇒ exception levée IDENTIQUE à celle d'avant
+  (`ScopeViolation`/`Halt` d'origine) ; recon : ligne `start` avant `run`, refus ⇒ 126 + ligne
+  `refused`, outil qui lève ⇒ `done` à `error` puis exception d'origine. (Écriture après le
+  transport ⇒ rouge ; échec avalé ⇒ rouge ; exception de refus remplacée ⇒ rouge.)
+- **I78 Journal sans fuite** : e2e non surveillé avec canaris (valeur d'`Authorization`, cookie,
+  valeur de query, corps, chaîne n'existant que dans `Decision.detail`, `Halt.detail`, userinfo,
+  fragment, argument et stdin d'outil recon) ⇒ AUCUN octet canari dans `requests/*` ; chaque ligne
+  valide au schéma EXACT ; `url == scrub_request_url(url)` et `len ≤ 512` (URL de 2000 car. ⇒
+  exactement 512, suffixe compris) ; `error` = nom de type. AST : aucun module de `orchestrator/`,
+  `llm/`, `agents/`, `memory/`, `mcp/`, `campaign/` n'importe `tools.requestlog` (jamais relu
+  vers un LLM). (URL brute ⇒ rouge ; `detail` journalisé ⇒ rouge.)
+- **I79 Journal : empreinte, écrivains, rotation** : commandes attended (liste I76 (b)) ⇒ aucun
+  `requests/` ; goldens S1a/I29/S3-0/S4-0 verts sans régénération ; AST : écrivains de
+  `tools/requestlog.py` = EXACTEMENT `{RequestJournal.open, RequestJournal._append,
+  RequestJournal._rotate}`, aucun ne nomme `RUNNER_DIRNAME`/`".runner"` ; `RequestJournal(` n'est
+  appelé que dans `cli._cmd_campaign_resume_unattended` ; pending ⇒ 10, gates manquants ⇒ 2,
+  pré-vol 14–17 ⇒ AUCUN journal ouvert ; rotation à `requests_max_bytes` en gardant
+  `requests_keep` fichiers ; queue déchirée réparée ; `runner requests` ⇒ arborescence identique ;
+  config hors bornes (`requests_max_bytes` 65535 / 2^30+1, `requests_keep` 0 / 101) ⇒ 2.
+- **I80 Webhook épinglé** : chaque POST vise EXACTEMENT l'URL (MockTransport enregistreur), au
+  plus un par notification ; 3xx ⇒ échec, une seule requête ; `trust_env=False` même avec
+  `HTTPS_PROXY` posé ; client injecté `trust_env=True` ou `follow_redirects=True` ⇒ `ValueError` ;
+  en-têtes EXACTS ; corps = JSON canonique, clés == `PAYLOAD_KEYS`, ≤ 4096 ; réponse à
+  `Content-Length` menteur lue ≤ 4096 ; URL et jeton (canaris) absents de toute exception, de
+  `events.jsonl`, de stderr ; `http://` vers un nom ou une IP publique ⇒ 2 ;
+  `http://100.64.1.2/h` et `http://127.0.0.1:8/h` acceptés ; userinfo, fragment,
+  `https://169.254.169.254/` ⇒ 2 ; endpoint couvert par le scope d'une cible ⇒ 2 ; variable
+  absente/vide ⇒ 2 SANS `state/.runner/` créé ; `channels` sans `log` ⇒ 2.
+- **I81 Notification non bloquante et bornée** : canal qui « dure » (horloge factice avancée par
+  le faux canal) ⇒ aucun payload COMMENCÉ après `NOTIFY_SEND_BUDGET_S`, reste reporté sans
+  tentative comptée ; échec ⇒ `notify_failed` de `detail` `canal:Type` ; ≤ `NOTIFY_MAX_RETRIES`
+  réessais ; un réessai webhook ne renvoie PAS le log (fan-out) ; sortie 16 et kill rejoués avec
+  webhook : `HALT`/arrêt persisté AVANT l'envoi (espion) ; config `[log]` ⇒ `LogNotifier` exact,
+  aucun `httpx.Client` ni `smtplib.SMTP` construit (espions), `runner.channels` non importé ;
+  I74 étendu : `TimeoutStopSec ≥ stop_grace_s + 3 × NOTIFY_SEND_BUDGET_S`.
+- **I82 E-mail** : échec STARTTLS ⇒ ni `login` ni `send_message` ; `login` jamais avant TLS ;
+  `security: none` vers un hôte non bouclage, ou avec identifiants ⇒ 2 ; CR/LF dans une adresse ⇒
+  2 ; en-têtes EXACTS (From, To, Subject, Date, Message-ID au domaine `bughunter.invalid`),
+  `local_hostname == "localhost"` ; objet et corps construits de la charge utile SEULEMENT
+  (canaris absents) ; identifiants absents de toute exception/journal.
+- **I83 Égression rendue** : `plan_egress`/`render_dropin` déterministes (même entrée ⇒ mêmes
+  octets, golden texte) ; deny-internal contient CHAQUE plage de `INTERNAL_RANGES` ; allow =
+  EXACTEMENT `localhost` + adresses internes des endpoints + actifs IP/CIDR internes ; hôte du
+  scope résolvant en `10.x` ⇒ NON autorisé ; allowlist + `WILDCARD_DOMAIN` ⇒ 2 ; allowlist +
+  `--no-resolve` avec un hôte ⇒ 2 ; `runner egress` n'écrit rien (arborescence identique),
+  résolveur factice seul (anti-socket), sortie sans nom de cible, hôte d'endpoint, URL ni secret
+  (canaris) ; aucun commentaire en fin de ligne ; unit livrée inchangée ; I59–I62 verts.
+- **I84 Suspension par gate opt-in** : défaut ⇒ `campaign.json` sans clé `gating` (octets
+  identiques), golden S4-0 vert ; `full_record` contient toujours `gating` ; `per_gate` : second
+  pending du MÊME gate refusé, pending d'un AUTRE gate accepté ; `pending_checkpoint` avec deux
+  pendings ⇒ `ValueError` ; le moteur exécute les items approuvés pendant qu'un pending attend ;
+  un gate déjà pending n'est pas rouvert ; `before_report` jamais ouvert tant qu'un pending
+  existe ; aucun checkpoint `decided` écrit par le moteur ou le runner ; `must_wait` ⇒ 10 et
+  arborescence identique (moteur et non surveillé) ; runner : `per_gate` + `dispatchable` ⇒
+  lancé, `campaign` + pending ⇒ jamais lancé ; `campaign review` sans id avec deux pendings ⇒ 2 ;
+  `resume --gating per_gate` sur une campagne `campaign` ⇒ 2. (Repli silencieux sur le premier
+  pending ⇒ rouge ; règle par gate omise ⇒ rouge.)
+- **I85 Code 18** : `HALT_EXIT["JOURNAL_UNAVAILABLE"] == 18`, `EXIT_JOURNAL == 18` (moteur et
+  runner) ; `on_exit` 18 ⇒ `suspended == "journal"`, `consecutive_errors` inchangé,
+  `target_suspended` critical, aucune relance avant `runner release --target` ; `runner.json` à
+  `suspended: "journal"` relu valide ; codes 0–17 et 130 inchangés ; `campaign status` affiche le
+  motif 18.
+
+#### S4.16.7 Plan de tests (nouveaux fichiers ; existants inchangés hors §S4.16.8)
+| Fichier | Unité | Couvre |
+|---|---|---|
+| `tests/test_request_journal.py` | S4-6 | I77, I78, I79, I85, `runner requests` (harnais `tests/_unattended_rig.py`) |
+| `tests/test_runner_webhook.py` | S4-5 | I80, I81 |
+| `tests/test_runner_email.py` | S4-7a | I82, I81 (e-mail) |
+| `tests/test_runner_egress.py` | S4-7b | I83 |
+| `tests/test_campaign_per_gate.py` | S4-8 | I84 |
+Fonctions APPENDUES (aucune existante modifiée hors §S4.16.8) : `tests/test_s4_disk_footprint.py`
+(I76 étendu à chaque unité) ; `tests/test_systemd_unit.py` (S4-5 : marge `TimeoutStopSec` ; S4-7b :
+phrases du runbook « runner egress », « 50-egress.conf », « deny-internal », « allowlist »). Fixture
+anti-socket sur chaque nouveau fichier ; aucun vrai SMTP, webhook, DNS ni `systemctl`.
+
+#### S4.16.8 Exceptions nominatives (liste FERMÉE, établie par grep au 2026-12-01)
+Seules ces modifications de tests existants sont autorisées ; dans chacune, RIEN d'autre que la
+ligne citée ne change ; tout autre test rouge ⇒ reviewer AVANT modification.
+**S4-6**
+1. `tests/test_halt_killswitch.py:163-164` (`test_halt_is_a_base_exception_with_the_frozen_exit_
+   table`) — le dictionnaire attendu gagne `"JOURNAL_UNAVAILABLE": 18` (`:165-167` inchangées).
+2. `tests/test_halt_killswitch.py:846-847` (`test_runner_parser_has_only_kill_and_unkill`) —
+   l'ensemble gagne `"requests"` ; `runner submit` ⇒ `SystemExit` CONSERVÉ.
+3. `tests/test_s4_disk_footprint.py:321-323` (`test_runner_dir_appears_only_with_an_unattended_
+   child`, branche `unattended`) — la liste attendue gagne `".runner/requests"` et
+   `f".runner/requests/{CAMPAIGN}.jsonl"` (tri conservé).
+4. `tests/test_unattended_resume.py:421-423` (`test_a_normal_unattended_resume_appends_one_card_
+   use_and_runs`) — la liste gagne `".runner/requests"` et `f".runner/requests/{HOST}.jsonl"`.
+**S4-5**
+5. `tests/test_runner_loop.py:167` (`test_ast_runner_never_imports_nor_calls_an_approval_or_store_
+   write`) — `== 8` devient `== 9` (`runner/channels.py`).
+**S4-7a** : aucune (`runner/channels.py` étendu).
+**S4-7b**
+6. `tests/test_runner_loop.py:167` — `== 9` devient `== 10` (`runner/egress.py`).
+7. `tests/test_halt_killswitch.py:846-847` — l'ensemble gagne `"egress"`.
+**S4-8** : aucune.
+**Vérifiés SANS exception** : `tests/test_unattended_resume.py:493` (`channels: [webhook]` ⇒
+message nommant `notify.channels`) et `:520` (`notify.webhook_url_env` reste « unknown key ») ;
+`tests/test_runner_notify.py:92-100` (`notify.py` sans nouvel import de niveau 0 ; `channels`
+importé en relatif, paresseusement) ; `tests/test_runner_loop.py:170-178` et `:290-295` (garde I68
+et écrivains de `runner/**` : `channels.py`/`egress.py` n'ont AUCUN appel reconnu par `_is_write`
+— donc ni `.replace`, `.open`, `.write_text`, `.unlink`… sur un nom — ni attribut `.put`, ni
+constante interdite) ; `tests/test_halt_killswitch.py:636-649` (I63 : écrivains de
+`requestlog` sans `.runner`) ; `tests/test_systemd_unit.py:374-378` (aucune chaîne `systemctl`
+dans un module qui importe `os`/`subprocess`) et `:394-421` (phrases conservées) ;
+`tests/test_s4_golden.py:500-503` ; **I15** `tests/test_campaign_admission.py:334-362`
+(`_create_true_callers` ne regarde que `create=` et `**kwargs` vers `put` : le mot-clé
+`per_gate=` de `put_checkpoint` n'y entre pas) ; `tests/test_campaign_store.py:326-342` (défaut
+`per_gate=False` : un second pending d'un autre gate reste refusé) ; **I17**
+`tests/test_campaign_engine.py:132-157` (gating par défaut) ; **I11**
+`tests/test_cli_campaign.py:388-397` (`DRIFT` inchangé ; `--gating` ajouté sans modifier les
+paramètres) ; `tests/test_runner_plan.py:253` (codes « autres » 3, 99 : 18 n'y figure pas).
+
+#### S4.16.9 Unités de commit (ordre FIGÉ, D1/D4) et fichiers
+| Unité | Commit | Fichiers |
+|---|---|---|
+| docs | `docs(plan): freeze S4 slice 2 (v1.22)` | `PLAN.md` SEUL |
+| S4-6 | `feat(runner): durable per-request audit journal for unattended runs` | `security/{audit (NOUVEAU),halt,scope_guard,__init__}.py`, `tools/{requestlog (NOUVEAU),http}.py`, `orchestrator/recon_pipeline.py`, `campaign/engine.py` (`EXIT_JOURNAL`), `runner/{plan,state,config}.py` (ligne 18, `Suspension`, `logs.requests_*`), `cli.py` (câblage, `runner requests`, ligne de résultat et motif 18), `configs/runner.example.yaml`, `packaging/systemd/README.md` (code 18, `runner requests`) ; tests §S4.16.7 + exceptions 1–4 |
+| S4-5 | `feat(runner): pinned webhook notifier with bounded delivery` | `runner/{channels (NOUVEAU),notify,config,supervisor}.py`, `cli.py` (`cmd_runner_run` : résolution + `_runner_check_endpoints`), `configs/runner.example.yaml`, runbook ; exception 5 |
+| S4-7a | `feat(runner): SMTP e-mail notifier` | `runner/{channels,config}.py`, `configs/runner.example.yaml`, runbook |
+| S4-7b | `feat(runner): render the systemd egress drop-in` | `runner/egress.py` (NOUVEAU), `cli.py` (`runner egress`), runbook ; exceptions 6–7 |
+| S4-8 | `feat(campaign): opt-in per-gate checkpoints` | `campaign/{model,store,engine,checkpoints}.py`, `runner/{plan,views}.py`, `cli.py` (`--gating`, `_CONFIG_FLAGS`, `_config_drift`, résumé, `status`, `review`, étape 3 non surveillée) |
+**Commits directs sur `main`** (D4), docs v1.22 SEUL d'abord, puis un commit conventionnel par
+unité dans l'ordre ; chaque unité verte seule (`./scripts/check.sh` ; aucune CI, le hook
+pre-push + `make check` sont la seule barrière), revue seule après le PASS de la précédente,
+mutation-testing sur copie jetable (§S1.5.8) ; jamais de force-push ; aucun golden régénéré.
+
+#### S4.16.10 Hors périmètre de la tranche 2
+Options C (nftables) et D (contrôle applicatif des IP résolues) — documentées seulement ;
+adaptateurs de format de webhook (Slack/Discord/ntfy : passer par un relais) ; signature HMAC ;
+accusé de réception ou approbation à distance (JAMAIS) ; journal des appels LLM ; journal par
+requête en mode attended ; checkpoint par item ; ouverture d'un gate AVANT l'inactivité ; budget
+de coût, MCP `runner_status`, kill-switch du solver XBOW / `burp doctor` / tokenizer (futur S4-9) ;
+installation automatique du drop-in ; S3-2..S3-4 (EN PAUSE).
+
+#### S4.16.11 Décisions utilisateur (2026-12-01) et décisions par défaut de l'orchestrateur
+*(Remplace les « Questions ouvertes » de la proposition v1.21.)*
+- **D1 — Ordre** *(décision utilisateur)* : **S4-6 → S4-5 → S4-7 (7a e-mail, puis 7b égression)
+  → S4-8** ; S4-6 EN PREMIER.
+- **D2 — Canaux** *(décision utilisateur)* : **webhook ET e-mail, tous deux opt-in** ; défaut
+  INCHANGÉ `[log]` ; le canal `log` est TOUJOURS présent à côté des autres (config sans `log` ⇒
+  2) ; `https` exigé, `http` seulement vers une IP LITTÉRALE de bouclage ou Tailscale.
+- **D3 — Égression** *(décision utilisateur)* : couche **« deny-internal » activée maintenant**
+  (rendue par `runner egress`, installée par l'opérateur, JAMAIS par l'outil, aucun
+  `systemctl`) ; **allowlist stricte en opt-in seulement** ; options C/D **documentées
+  seulement** ; le scope guard reste primaire, jamais remplacé ni affaibli.
+- **D4 — Git** *(décision utilisateur)* : **commits directs sur `main`**, commit docs d'abord, puis
+  un commit par unité.
+- **D5 — S4-8** *(décision par défaut de l'orchestrateur, révisable)* : **opt-in par campagne**
+  (`gating: per_gate`, gelé à `campaign run`, valeur par défaut omise de `to_record`).
+- **D6 — S4-6** *(décision par défaut de l'orchestrateur, révisable)* : stockage
+  `state/.runner/requests/<safe_target>.jsonl` (non surveillé seulement, non désactivable,
+  rotation) ; URL = schéma + hôte + chemin scrubbé avec CLÉS de query et valeurs `[REDACTED]`
+  (`safe_observation_url` bornée à 512) ; **échec fermé** sur écriture impossible
+  (`Halt(JOURNAL_UNAVAILABLE)`, exit 18, `suspended="journal"`).
+Une révision de D5/D6 passe par une nouvelle version du PLAN AVANT l'unité concernée.
