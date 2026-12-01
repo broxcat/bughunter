@@ -1,5 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Livraison v1.22.9 (2026-12-01)** : **S4-7a LIVRÉ** — feat `de319d4` (gate 5425, PASS au 1er
+> passage) : §S4.16.18 ; contrat S4-7b relu (§S4.16.4(b) *(v1.22.9)* : résolveurs DNS, sémantique
+> systemd vérifiée, secrets). Prochaine unité : S4-7b.
+>
 > **Livraison v1.22.8 (2026-12-01)** : **S4-5 LIVRÉ** — docs `7a0d7b6`, feat `679e465` (gate 5252,
 > PASS au 2e passage) : §S4.16.16 ; notes de revue §S4.16.17 ; contrat S4-7a relu (§S4.16.4
 > *(v1.22.8)*, deux exceptions nominatives). Prochaine unité : S4-7a.
@@ -135,6 +139,17 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.9 (2026-12-01, S4-7a LIVRÉ ; contrat S4-7b relu)** — PLAN seul ; aucun code, aucun
+  commit. (1) **§S4.16.18** : S4-7a livré `de319d4` (docs `0e20ee6`), gate 5425 / 1 skipped,
+  `tests/test_runner_email.py` 173 cas, PASS au 1er passage, exceptions 7a-1/7a-2 utilisées,
+  choix de l'ingénieur acceptés. (2) Notes de revue : adresses resserrées (dot-atom, regex exacte)
+  DANS S4-7b ; phrase runbook sur le magasin de CA SMTP ; `quit()` couvert par D.13. (3) **S4-7b
+  relu contre `de319d4`** (§S4.16.4(b) *(v1.22.9)*) : sémantique systemd vérifiée (Allow l'emporte
+  sur Deny, entrant+sortant, BPF requis ⇒ vérification obligatoire) ; **résolveurs DNS de
+  `/etc/resolv.conf` ajoutés** (sinon un résolveur interne serait bloqué) ; chargement exact des
+  cartes ; `runner egress` lit les secrets comme `runner run`, n'imprime que des IP ; DNS par
+  défaut, jamais pour un hôte du scope en deny-internal ; ordre CLI exact ; exceptions 6, 7, 7b-3
+  (ligne `:411` confirmée) ; runbook ; résiduel NAT64/6to4 (§S4.15.D.16). Hyp. 237–239.
 - **v1.22.8 (2026-12-01, S4-5 LIVRÉ ; contrat S4-7a relu)** — PLAN seul ; aucun code, aucun
   commit. (1) **§S4.16.16** : S4-5 livré `679e465` (docs `7a0d7b6`), gate 5252 / 1 skipped,
   `tests/test_runner_webhook.py` 248 cas + fonctions appendues (`test_systemd_unit.py`,
@@ -2424,6 +2439,13 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      l'analyse.
 236. **Kill pendant une notification normale : accepté** *(v1.22.8)* — le pré-vol de l'enfant
      contrôle le kill avant tout acte ; un re-contrôle du runner n'ajouterait aucune sûreté.
+237. **Résolveurs DNS dans le drop-in** *(v1.22.9)* — un résolveur interne (Tailscale, VPC) serait
+     bloqué par deny-internal et couperait tout le DNS du service ; il est lu dans
+     `/etc/resolv.conf` et autorisé nommément.
+238. **`runner egress` lit les secrets comme `runner run`** *(v1.22.9)* — l'hôte du webhook vit
+     dans une variable ; la sortie n'en porte que des IP (jamais l'URL ni le nom d'hôte).
+239. **Adresses e-mail dot-atom** *(v1.22.9)* — `From` analysé = enveloppe ; aucun octet de
+     contrôle ; resserrement minime groupé avec S4-7b.
 
 ---
 
@@ -8039,6 +8061,9 @@ version du PLAN)**
 15. *(v1.22.8, résiduel ACCEPTÉ, S4-5)* **Kill posé pendant une notification d'un tick normal** :
     les lancements déjà planifiés ont lieu ; chaque enfant sort en 14 à son pré-vol (kill contrôlé
     avant toute écriture et toute égression) ; le runner s'arrête au tick suivant (§S4.16.17.B.3).
+16. *(v1.22.9, résiduel ACCEPTÉ, S4-7b)* **NAT64 local / 6to4 hors `INTERNAL_RANGES`** :
+    `64:ff9b:1::/48` et `2002::/16` peuvent embarquer une IPv4 interne ; absents d'un VPS
+    standard ; le guard reste primaire. (`quit()` SMTP après expiration : couvert par D.13.)
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -8741,6 +8766,94 @@ non livrées ; `HTTPS_PROXY` éventuel de `runner.env` doit viser une adresse au
 shakedown : une recon + un appel LLM + une notification sous le drop-in, et une requête vers
 `169.254.169.254` qui échoue ; les phrases existantes « S4-7 » et « IPAddressDeny » restent
 présentes (`tests/test_systemd_unit.py:394-421`).
+
+*(v1.22.9 — S4-7b relu contre main `de319d4` ; ce bloc PRÉCISE et, en cas de conflit, PRIME sur
+le texte (b) ci-dessus.)*
+- **Sémantique systemd VÉRIFIÉE** (`systemd.resource-control(5)`) : un paquet est AUTORISÉ s'il
+  correspond à une entrée de `IPAddressAllow=`, sinon REFUSÉ s'il correspond à `IPAddressDeny=`,
+  sinon autorisé — **Allow l'emporte sur Deny**. Donc : deny-internal = `IPAddressDeny=<plages
+  internes>` + `IPAddressAllow=localhost <IP internes requises>` ⇒ Internet public libre, interne
+  bloqué sauf les /32 /128 listés (p. ex. LLM sur Tailscale `100.x`, résolveur interne) ;
+  allowlist = `IPAddressDeny=any` + `IPAddressAllow=…`. Le filtre s'applique aux paquets ENTRANTS
+  et SORTANTS de TOUT le cgroup (runner, enfants, outils Go de recon) ; il complète
+  `RestrictAddressFamilies=` (familles de sockets) sans le modifier ; un `connect()` vers une
+  adresse refusée échoue (EPERM/expiration). Il exige cgroup v2 + BPF (Ubuntu 24.04 : oui) ;
+  **sans BPF, systemd n'applique pas le filtre et se contente d'un avertissement** ⇒ la
+  vérification du runbook (requête vers `169.254.169.254` qui DOIT échouer, et
+  `systemctl show -p IPAddressDeny -p IPAddressAllow`) est obligatoire après installation.
+  `localhost` = `127.0.0.0/8` + `::1/128` ; `any` = `0.0.0.0/0` + `::/0` (valeurs spéciales
+  systemd).
+- **Module et garde** : `runner/egress.py` (NOUVEAU ; compteur `tests/test_runner_loop.py:167`
+  9 → 10, exception 6) ; imports de niveau 0 ⊆ `{__future__, collections.abc, dataclasses,
+  ipaddress, re, socket, typing, urllib.parse, bughunter.security.scope}` + relatif `.config` ;
+  AUCUNE écriture (aucun appel reconnu par `_is_write` : ensemble des écrivains I68 inchangé) ;
+  aucune constante contenant `systemctl`/`systemd-run` (ni dans `cli.cmd_runner_egress`, ni dans
+  son texte d'aide : `cli.py` importe `os`, détecteur I74 `tests/test_systemd_unit.py:345-359`).
+- **Résolveurs DNS (lacune comblée)** : si `/etc/resolv.conf` désigne un résolveur non local
+  (p. ex. `100.100.100.100` de Tailscale sans systemd-resolved, ou le résolveur d'un VPC en
+  `10.x`/`169.254.x`), deny-internal le bloquerait et TOUT le DNS du service tomberait. Ajouts
+  EXACTS :
+  ```python
+  RESOLV_CONF = Path("/etc/resolv.conf")         # lu par cli, passé en texte (couture de test)
+  def parse_resolv_conf(text: str) -> tuple[str, ...]: ...
+      # lignes `nameserver <adresse>` (espaces/tabulations, commentaires `#`/`;` ignorés) dont
+      # l'adresse est une IP littérale (ipaddress) ; ordre conservé, doublons retirés ; le reste ignoré
+  ```
+  `plan_egress` reçoit en plus `resolvers: Sequence[str] | None` (None = fichier illisible) :
+  chaque résolveur est un endpoint de rôle `"dns resolver #<n>"` (IP littérale) — deny-internal :
+  autorisé s'il tombe dans `INTERNAL_RANGES` (le bouclage, p. ex. le stub `127.0.0.53` de
+  systemd-resolved, est déjà couvert par `localhost` ; systemd-resolved lui-même tourne HORS du
+  cgroup) ; allowlist : toujours autorisé. `resolvers is None` ⇒ deny-internal : note
+  `resolv.conf unreadable: allow your DNS resolver by hand if it is not loopback` ; allowlist :
+  `EgressError` (2).
+- **Cartes LLM (chargement exact)** : par cible, `model` ⇒ `(load_model_card(target.model),)` ;
+  `routing` ⇒ `resolve_routing(required=ROUTABLE_PHASES, global_card=None,
+  routing=load_phase_routing(target.routing)).distinct()` ; `(OSError, ValueError)` (dont
+  `ModelCardError`, `RoutingError`) ⇒ 2, message `target <alias>: cannot load its model card(s)
+  (<Type>)`. Endpoints = hôte (`urlsplit(...).hostname`) de `card.endpoint` et de
+  `card.tokenize_endpoint` s'il est non vide, des cartes DISTINCTES (par `card.id`) de toutes les
+  cibles, numérotés `llm endpoint #<n>` / `tokenizer endpoint #<n>` dans l'ordre de la config ;
+  hôtes identiques fusionnés (le premier rôle gagne).
+- **Endpoints de notification et secrets** : `runner egress` lit l'environnement comme `runner
+  run` (`config.load_dotenv()`, puis `resolved = resolve_channels(cfg)` : variable manquante ⇒
+  2) et prend `resolved.endpoint_hosts(cfg)` (`webhook endpoint`, `smtp endpoint`). La sortie ne
+  porte QUE des CIDR, des rôles et des alias : jamais l'URL, le chemin, le jeton ni le NOM d'hôte
+  du webhook (en deny-internal un webhook public ne produit aucune ligne ; en allowlist son IP est
+  écrite — une IP n'est pas le secret de l'URL, décision v1.22.9). Runbook : lancer le rendu sous
+  l'utilisateur du service avec `runner.env` chargé, p. ex. `sudo -u bughunter sh -c 'set -a; .
+  /etc/bughunter/runner.env; exec /opt/bughunter/.venv/bin/bughunter runner egress --config
+  /etc/bughunter/runner.yaml' > 50-egress.conf` (le format `KEY='value'` est lu à l'identique par
+  `sh` et systemd, hyp. 181).
+- **Résolution DNS** : PAR DÉFAUT (`--no-resolve` pour l'interdire) ; en deny-internal seuls les
+  endpoints (LLM, tokenizer, notifications) sont résolus, JAMAIS un hôte du scope (un nom du
+  scope n'est jamais autorisé : anti-rebinding, hyp. 205) ; en allowlist les hôtes EXACTS du
+  scope le sont aussi. Couture `egress._resolve` (`socket.getaddrinfo(host, None)`, adresses
+  dédupliquées, ordre conservé) ; tests : résolveur factice + anti-socket.
+- **CLI** : `bughunter runner egress --config <runner.yaml> [--mode {deny-internal,allowlist}]
+  [--no-resolve]` (défaut `deny-internal`) ; ordre : `load_dotenv` → `_runner_config` (2) →
+  `resolve_channels` (2) → cartes (2) → scopes (`load_scope`, illisible ⇒ `None`) →
+  `resolv.conf` (illisible ⇒ `None`) → `plan_egress` (`EgressError` ⇒ 2) → `render_dropin` sur
+  stdout, exit 0. Aucun verrou, aucune écriture, aucun `state/.runner/`. `--mode` hors choix ⇒
+  argparse (2).
+- **Résiduel ACCEPTÉ** (§S4.15.D.16) : `INTERNAL_RANGES` ne refuse ni le préfixe NAT64 local
+  (`64:ff9b:1::/48`) ni 6to4 (`2002::/16`) qui peuvent embarquer une IPv4 interne ; un VPS
+  standard n'a ni NAT64 ni relais 6to4, et le guard reste la défense primaire.
+- **Tests et exceptions** : `tests/test_runner_egress.py` (I83 + résolveurs : `nameserver
+  100.100.100.100` ⇒ `100.100.100.100/32` autorisé en deny-internal ; `nameserver 127.0.0.53` ⇒
+  aucune ligne ; fichier illisible ⇒ note / allowlist 2) ; exceptions nominatives : **6**
+  (`tests/test_runner_loop.py:167`, 9 → 10), **7** (`tests/test_halt_killswitch.py:847-848`,
+  `+"egress"`), **7b-3** (`tests/test_runner_webhook.py:411` — la ligne porte, depuis 7a-2,
+  `{"httpx", "ssl", "smtplib", "email"}` ⇒ elle gagne `"socket": {"egress.py"}`), aucune autre ;
+  fonctions APPENDUES à `tests/test_systemd_unit.py` (phrases du runbook « runner egress »,
+  « 50-egress.conf », « deny-internal », « allowlist », « IPAddressAllow ») et à
+  `tests/test_runner_email.py` (resserrement des adresses, §S4.16.18.B.1).
+- **Runbook / README (S4-7b)** : section « Egress drop-in » (rendu sous l'utilisateur du service
+  avec `runner.env`, relecture, `sudo install -o root -g root -m 0644 50-egress.conf
+  /etc/systemd/system/bughunter-runner.service.d/50-egress.conf`, `systemctl daemon-reload`,
+  `systemctl restart bughunter-runner`, vérification `systemctl show bughunter-runner -p
+  IPAddressDeny -p IPAddressAllow` + requête vers `169.254.169.254` qui échoue ; re-rendu à
+  chaque changement de config, carte, scope, `resolv.conf` ou IP d'endpoint) — l'OUTIL n'installe
+  rien, n'appelle jamais `systemctl` ; + la phrase SMTP/CA de §S4.16.18.B.2.
 
 #### S4.16.5 S4-8 — suspension par gate, opt-in par campagne *(décision par défaut D5)*
 **Analyse** : A1 — tant qu'un item approuvé est dispatchable, aucun gate ne s'ouvre ; la perte
@@ -9958,3 +10071,39 @@ kill AVANT toute écriture et toute égression, §S4.4.6 étape 2), le runner en
 erreur et s'arrête au tick suivant. Recommandation : accepter — sûreté identique (aucune requête,
 rien écrit), coût = un processus lancé pour rien ; un re-contrôle avant `_spawn` laisserait des
 états planifiés (tourniquet, événements de reprise) incohérents avec l'absence de lancement.
+
+#### S4.16.18 Livraison S4-7a (v1.22.9, 2026-12-01)
+| Unité | Commit | Base → tête | Gate | Tests | Revue |
+|---|---|---|---|---|---|
+| docs v1.22.8 | `0e20ee6` | — | vert | — | orchestrateur |
+| **S4-7a** | `de319d4` `feat(runner): opt-in SMTP e-mail notifier (S4-7a)` | `0e20ee6` → `de319d4` | 5425 passed, 1 skipped | `tests/test_runner_email.py` : 173 cas | PASS au 1er passage (mutants du relecteur 39/41 tués, 2 équivalents ; ingénieur 30/31, M06 inatteignable) |
+Exceptions nominatives UTILISÉES : 7a-1, 7a-2. **Choix de l'ingénieur ACCEPTÉS comme contrat** :
+syntaxe d'hôte e-mail = étiquettes DNS à l'analyse (la forme d'hôte complète reste vérifiée au
+démarrage) ; l'objet exige `payload["runner"] == cfg.runner_label` ; bloc `email` de l'exemple
+commenté en colonne 0 ; échecs de `quit()` et de `close()` supprimés SÉPARÉMENT ; limite du corps
+mesurée sur la longueur de la chaîne ASCII. Prochaine unité (ordre FIGÉ) : S4-7b, contrat relu en
+§S4.16.4(b) *(v1.22.9)*.
+
+**B. Notes du relecteur S4-7a**
+1. **Adresses e-mail trop permissives** (*décision : resserrer DANS S4-7b*, petite modification
+   de `runner/config.py`) : `_ADDRESS` admet NUL/BEL/ESC et des formes mal formées (`a(b@`,
+   `[a]@`, `a@x..example`) dont l'en-tête `From` analysé diffère de l'enveloppe — opérateur
+   seulement, aucune injection CR/LF possible. Remplacement EXACT :
+   ```python
+   _ATEXT = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+   _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+   _ADDRESS = re.compile(rf"(?={_ATEXT}(?:\.{_ATEXT})*@)(?=[^@]{{1,64}}@)"
+                         rf"{_ATEXT}(?:\.{_ATEXT})*@{_LABEL}(?:\.{_LABEL})+")
+   # + longueur totale ≤ 254 (contrôle explicite dans _address)
+   ```
+   (partie locale dot-atom RFC 5322 ≤ 64, domaine ≥ 2 étiquettes DNS.) Tests appendus : `a(b@x.ex`,
+   `[a]@x.ex`, `a@x..example`, `a\x00@x.ex`, `a\x1b@x.ex`, `.a@x.ex`, `a.@x.ex`, `a@example`
+   (une seule étiquette) ⇒ 2 ; les adresses des tests S4-7a restent acceptées (vérifié : toutes de
+   la forme `nom@notify.example`). Aucune exception nominative.
+2. **Magasin de CA SMTP** (conforme au contrat) : `ssl.create_default_context()` honore
+   `SSL_CERT_FILE`/`SSL_CERT_DIR` de l'environnement du service, alors que le webhook ignore
+   l'environnement (`trust_env=False`, magasin de httpx ou `ca_file`). Phrase AJOUTÉE au runbook
+   avec les éditions S4-7b : « SMTP TLS uses the system CA store, which honours `SSL_CERT_FILE` /
+   `SSL_CERT_DIR` if they are set in `runner.env`; the webhook ignores them (it uses its own store
+   or `ca_file`). Do not set them unless you mean to change the SMTP trust store. »
+3. **`quit()` après expiration** peut ajouter jusqu'à `timeout_s` : couvert par §S4.15.D.13.
