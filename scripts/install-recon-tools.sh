@@ -236,24 +236,13 @@ for spec in "${RECON_TOOLS[@]}"; do
 done
 
 # ---- 3. the nuclei templates --------------------------------------------------------------
-# Pointing nuclei at them — this script does NOT configure any user. Names checked against
-# the nuclei v3.11.1 source (cmd/nuclei/main.go, pkg/catalog/config, goflags v0.1.75):
-# bughunter runs `nuclei` WITHOUT -t / -ud / -duc, so configure the SERVICE USER instead:
-#   - templates dir: NUCLEI_TEMPLATES_DIR=<dir> in its environment (read by nuclei like
-#     `-ud <dir>`), e.g. the line NUCLEI_TEMPLATES_DIR='/opt/nuclei-templates' in
-#     /etc/bughunter/runner.env (the runner's children inherit its environment);
-#   - no auto update: the line `disable-update-check: true` in its nuclei flag config
-#     ($HOME/.config/nuclei/config.yaml — for the service user
-#     /var/lib/bughunter/.config/nuclei/config.yaml), equivalent to `-duc` /
-#     `-disable-update-check`. Without it nuclei checks for newer templates on every run and
-#     tries to install them (it cannot write this root-owned dir: warnings, plus a network
-#     call). The file must exist BEFORE nuclei's first run as that user: goflags writes a
-#     default one and skips merging when it is missing.
-# Not exercised against a live nuclei here: run the SHAKEDOWN checks once on the VPS. Note
-# `nuclei -tv` runs during flag parsing, BEFORE NUCLEI_TEMPLATES_DIR is applied, so it shows
-# the directory of nuclei's own config file; the "templates for <dir>" header of
-# `nuclei -tl` shows the directory actually used.
-# By hand: nuclei -duc -t /opt/nuclei-templates -u https://in-scope.example
+# Nothing to configure for nuclei — this script does NOT configure any user. bughunter
+# always runs `nuclei -duc -ni -ept whois -ud <dir>` (src/bughunter/tools/recon/external.py),
+# <dir> = $NUCLEI_TEMPLATES_DIR or /opt/nuclei-templates (this script's default): no update
+# check, no template download, no OAST. With --templates-dir elsewhere, set
+# NUCLEI_TEMPLATES_DIR='<that dir>' in /etc/bughunter/runner.env. nuclei gets a private
+# throwaway HOME holding a copy of <dir>/.nuclei-ignore. If <dir> or its .nuclei-ignore is
+# absent the nuclei step is skipped (nuclei is not launched).
 templates_head() { git -C "$1" rev-parse HEAD 2>/dev/null; }
 templates_ok() { # <dir>: a clean checkout of exactly TEMPLATES_COMMIT
   local status

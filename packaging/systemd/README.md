@@ -53,8 +53,13 @@ UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
 # no /opt/bughunter/.env: /etc/bughunter/runner.env is the service's only env source
 
 # 2.4 optional recon tools — on the system PATH, NOT in ~/go/bin (hidden by ProtectHome):
-#     pinned Go + the five tools (Dockerfile tags) + pinned nuclei templates, idempotent; then
-#     point the service's nuclei at the templates (SHAKEDOWN.md "Recon toolchain install (VPS)")
+#     pinned Go + the five tools (Dockerfile tags) + pinned nuclei templates, idempotent.
+#     Nothing else to configure: bughunter always runs nuclei with -duc -ni and the pinned
+#     templates dir (default /opt/nuclei-templates, override with NUCLEI_TEMPLATES_DIR in
+#     runner.env) and a private throwaway HOME/env (no config.yaml, no PDCP/proxy vars), so
+#     nuclei never accesses the network for templates, version checks or OAST; if the dir or
+#     its .nuclei-ignore is absent the nuclei step is skipped (SHAKEDOWN.md "Recon toolchain
+#     install (VPS)")
 sudo bash /opt/bughunter/scripts/install-recon-tools.sh
 
 # 2.5 configuration + secrets

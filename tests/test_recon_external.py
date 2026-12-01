@@ -36,7 +36,7 @@ class FakeRunner:
     def available(self, tool: str) -> bool:
         return tool in self._present
 
-    def run(self, argv, *, stdin=None, timeout=120.0):  # type: ignore[no-untyped-def]
+    def run(self, argv, *, stdin=None, timeout=120.0, env=None):  # type: ignore[no-untyped-def]
         self.calls.append(argv)
         if argv[0] not in self._present:
             return CommandResult(present=False, returncode=127, stdout="", stderr="")
@@ -125,8 +125,10 @@ def test_nuclei_signals_are_in_scope_only(tmp_path: Path) -> None:
     )
     runner = FakeRunner({"nuclei": out})
     identity = ReconIdentity.from_guard(_guard())
+    (tmp_path / ".nuclei-ignore").write_text("tags: []\n")
     step = run_nuclei(
-        runner, _guard(), _ctx(tmp_path), ["https://api.example.com/"], identity
+        runner, _guard(), _ctx(tmp_path), ["https://api.example.com/"], identity,
+        templates_dir=str(tmp_path),
     )
     assert len(step.endpoints) == 1
     assert step.endpoints[0]["template"] == "tech-detect"

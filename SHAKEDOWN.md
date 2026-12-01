@@ -223,34 +223,38 @@ Verify (the script prints the same summary at the end; none of this runs a recon
 git -C /opt/nuclei-templates rev-parse HEAD                       # 06e2a782a9a1…
 ```
 
-Point the SERVICE's nuclei at the pinned templates — bughunter runs `nuclei` without `-t`, so
-configure the service user (flag names from the nuclei v3.11.1 source; check once by hand):
+No nuclei config file to write: bughunter ALWAYS runs it as
+`nuclei -duc -ni -ept whois -ud <templates dir> …` (`src/bughunter/tools/recon/external.py`,
+flags checked against the nuclei v3.11.1 source). The templates dir is
+`/opt/nuclei-templates` (the script's default), or the absolute path in
+`NUCLEI_TEMPLATES_DIR` (e.g. in `/etc/bughunter/runner.env` after `--templates-dir`).
 
-- add `NUCLEI_TEMPLATES_DIR='/opt/nuclei-templates'` to `/etc/bughunter/runner.env` (the
-  runner's children inherit it; same as `-ud`);
-- add the line `disable-update-check: true` to `/var/lib/bughunter/.config/nuclei/config.yaml`
-  (same as `-duc` / `-disable-update-check`: no template update check or download at run
-  time). The file must exist BEFORE nuclei's first run as `bughunter`: when it is missing,
-  nuclei (goflags) writes a default one and does NOT merge it on that run. Create it first:
+- No network for nuclei itself: no template install / update / ignore-file download, no
+  version check, no OAST (interactsh), whois/RDAP templates excluded.
+- Its own environment: nuclei inherits ONLY `PATH`, `LANG`, `LC_*`, `TZ`, `SSL_CERT_FILE`,
+  `SSL_CERT_DIR`; `HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` point into a fresh private
+  temp dir (0700, removed after the run). So the service user's
+  `~/.config/nuclei/config.yaml` (which nuclei would merge into every flag left at its
+  default: targets, proxy, dashboard, uncover, templates…), `NUCLEI_CONFIG_DIR`,
+  `ENABLE_CLOUD_UPLOAD`, `PDCP_API_KEY` / `~/.pdcp` and proxy variables never reach it.
+- Exclusions: the checkout's `.nuclei-ignore` (fuzz / dos / bruteforce / local… tags and
+  files) is copied into that private config dir, the only place nuclei reads it. A missing
+  or unreadable `<templates dir>/.nuclei-ignore` skips the step.
+- It still resolves the in-scope names it scans through its default PUBLIC DNS resolvers
+  (1.1.1.1, 8.8.8.8…, nuclei `pkg/protocols/dns/dnsclientpool/clientpool.go:91`): DNS
+  queries leave the host besides the scan requests, which go to the in-scope URLs only
+  after bughunter's launch guard allowed the run.
+- If the templates dir is absent, relative, not a directory or a symlink, the step is
+  SKIPPED (`[skip] nuclei: skipped: nuclei templates dir absent: /opt/nuclei-templates`)
+  and nuclei is not launched. The Docker image ships no templates: there the step is
+  skipped unless a checkout is mounted at `/opt/nuclei-templates` (or at the path in
+  `NUCLEI_TEMPLATES_DIR`).
+- Known gap (pre-existing, follow-up — NOT fixed here): httpx, subfinder and katana still
+  inherit the service environment and merge their own `~/.config/<tool>/config.yaml` (same
+  goflags mechanism); keep `/var/lib/bughunter/.config` free of tool configs.
 
+Checks — each of them can fail (run them after one recon with `--nuclei`):
 ```bash
-sudo -u bughunter install -d -m 0700 /var/lib/bughunter/.config /var/lib/bughunter/.config/nuclei
-# idempotent: a duplicated YAML key makes nuclei silently ignore the WHOLE file
-F=/var/lib/bughunter/.config/nuclei/config.yaml
-sudo -u bughunter grep -qx 'disable-update-check: true' "$F" 2>/dev/null \
-  || echo 'disable-update-check: true' | sudo -u bughunter tee -a "$F" >/dev/null
-```
-
-Checks — each of them can fail (run them before and after one recon with `--nuclei`):
-```bash
-grep -c '^disable-update-check:' /var/lib/bughunter/.config/nuclei/config.yaml   # prints 1 (a
-#   duplicate key makes nuclei ignore the whole file and re-enables the update check)
-grep -x 'disable-update-check: true' /var/lib/bughunter/.config/nuclei/config.yaml   # matches
-sudo -u bughunter sh -c 'set -a; . /etc/bughunter/runner.env; set +a
-  export HOME=/var/lib/bughunter; exec nuclei -tl' 2>&1 | grep -m1 'templates for'
-#   -> "… nuclei templates for /opt/nuclei-templates" (NOT `nuclei -tv`: it runs while the
-#      flags are parsed, before NUCLEI_TEMPLATES_DIR is applied, and shows nuclei's own
-#      config directory even when the setup is right)
 git -C /opt/nuclei-templates status --porcelain    # empty: nuclei wrote nothing in it
 git -C /opt/nuclei-templates rev-parse HEAD        # still 06e2a782a9a17331248f1d5b970e155b825213df
 test ! -e /var/lib/bughunter/nuclei-templates && echo ok   # nuclei's default dir never created

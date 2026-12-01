@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -95,7 +95,8 @@ class _GuardedRunner:
         return self._runner.available(tool)  # a PATH lookup, not an egress
 
     def run(
-        self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0
+        self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
+        env: Mapping[str, str] | None = None,
     ) -> CommandResult:
         audit = self._guard.audit  # S4-6: the unattended journal; None => today's code path
         decision = self._guard.check_launch("ACTIVE_SCANNING")
@@ -110,12 +111,13 @@ class _GuardedRunner:
                                  stderr=f"refused [{decision.reason}]")
         hourly = self._guard.halts.hourly if self._guard.halts is not None else None
         if audit is not None:
-            return self._audited_run(audit, hourly, argv, stdin=stdin, timeout=timeout)
+            return self._audited_run(audit, hourly, argv, stdin=stdin, timeout=timeout,
+                                     env=env)
         if hourly is None:
-            return self._runner.run(argv, stdin=stdin, timeout=timeout)
+            return self._launch(argv, stdin=stdin, timeout=timeout, env=env)
         started = self._monotonic()
         try:
-            result = self._runner.run(argv, stdin=stdin, timeout=timeout)
+            result = self._launch(argv, stdin=stdin, timeout=timeout, env=env)
         except BaseException:
             with suppress(Halt):  # the tool's own exception wins (never masked)
                 self._charge(hourly, started)
@@ -123,9 +125,17 @@ class _GuardedRunner:
         self._charge(hourly, started)
         return result
 
+    def _launch(self, argv: list[str], *, stdin: str | None, timeout: float,
+                env: Mapping[str, str] | None) -> CommandResult:
+        """The wrapped runner's ``run``. ``env`` (the tool's whole environment, nuclei only)
+        is forwarded only when given: every other launch is called exactly as before."""
+        if env is None:
+            return self._runner.run(argv, stdin=stdin, timeout=timeout)
+        return self._runner.run(argv, stdin=stdin, timeout=timeout, env=env)
+
     def _audited_run(
         self, audit: RequestAudit, hourly: HourlyCap | None, argv: list[str], *,
-        stdin: str | None, timeout: float,
+        stdin: str | None, timeout: float, env: Mapping[str, str] | None = None,
     ) -> CommandResult:
         """S4-6 (§S4.16.2): the durable ``start`` record BEFORE the tool (``Halt`` => never
         launched), the tool, the hourly charge, then — in EVERY case, after the charge
@@ -139,7 +149,7 @@ class _GuardedRunner:
         charged = 0
         try:
             try:
-                result = self._runner.run(argv, stdin=stdin, timeout=timeout)
+                result = self._launch(argv, stdin=stdin, timeout=timeout, env=env)
             except BaseException as exc:
                 error = type(exc).__name__
                 if hourly is not None:

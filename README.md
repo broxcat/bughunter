@@ -41,6 +41,15 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 # optional: export CHAOS_API_KEY=... to enrich subdomain enumeration
 ```
 
+nuclei never fetches anything for itself: bughunter passes `-duc -ni -ept whois` (no update
+check, no template download, no OAST/interactsh, no third-party RDAP) and the pinned templates
+dir with `-ud` — `/opt/nuclei-templates` (installed by `scripts/install-recon-tools.sh`), or
+the absolute path in `NUCLEI_TEMPLATES_DIR`. It runs with its own minimal environment and a
+private, throwaway HOME (no user `config.yaml`, no PDCP credentials or proxy variables),
+holding a copy of the checkout's `.nuclei-ignore`. It still resolves the in-scope names via
+its default public DNS resolvers. If the dir or its `.nuclei-ignore` is missing, the nuclei
+step is skipped, never launched.
+
 > Note: the Python `httpx` package also ships an `httpx` CLI. bughunter ignores a
 > `httpx` found inside a Python environment so it never masquerades as ProjectDiscovery's.
 
@@ -57,6 +66,10 @@ docker compose build
 docker compose run --rm bughunter status
 docker compose run --rm bughunter --model models/qwen3-moe-a3b.yaml recon example.com
 ```
+
+The image ships no nuclei templates: `recon --nuclei` skips the nuclei step there unless a
+templates checkout is mounted read-only at `/opt/nuclei-templates` (or at the path set in
+`NUCLEI_TEMPLATES_DIR`).
 
 `state/` (raw evidence) is a host-mounted volume and stays gitignored. Egress is open for
 now — `scope_guard` gates every request in code — with a commented network placeholder in

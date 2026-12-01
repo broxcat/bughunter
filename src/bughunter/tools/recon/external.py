@@ -19,10 +19,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import sysconfig
-from collections.abc import Iterable
+import tempfile
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlsplit
@@ -60,8 +62,12 @@ class CommandRunner(Protocol):
     def available(self, tool: str) -> bool: ...
 
     def run(
-        self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0
-    ) -> CommandResult: ...
+        self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        """``env``: the tool's WHOLE environment (None = inherit). Only nuclei passes one,
+        and callers forward it only when given, so runners of other tools may omit it."""
+        ...
 
 
 def _python_script_dirs() -> set[str]:
@@ -91,7 +97,8 @@ class SubprocessRunner:
         return not any(real.startswith(d + os.sep) for d in _python_script_dirs())
 
     def run(
-        self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0
+        self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
+        env: Mapping[str, str] | None = None,
     ) -> CommandResult:
         if not self.available(argv[0]):
             return CommandResult(present=False, returncode=127, stdout="", stderr="")
@@ -103,6 +110,7 @@ class SubprocessRunner:
                 text=True,
                 timeout=timeout,
                 check=False,
+                env=None if env is None else dict(env),
             )
         except (OSError, subprocess.SubprocessError) as exc:  # pragma: no cover - env dep
             return CommandResult(present=True, returncode=1, stdout="", stderr=str(exc))
@@ -330,6 +338,115 @@ def run_gau(
 
 # --- nuclei: light signal sweep (NOT findings) -------------------------------
 
+# The pinned templates checkout (scripts/install-recon-tools.sh installs it there by default).
+NUCLEI_TEMPLATES_ENV = "NUCLEI_TEMPLATES_DIR"
+DEFAULT_NUCLEI_TEMPLATES_DIR = "/opt/nuclei-templates"
+# Flags pinned on EVERY nuclei launch, right after the binary (nuclei v3.11.1 source):
+#  -duc  disable-update-check (cmd/nuclei/main.go:492, :772-774): with it,
+#        internal/runner/runner.go:130 skips the version check, the templates fresh
+#        install / update and the ignore-file update (all outbound, outside the guard);
+#  -ni   no-interactsh (main.go:393): no OAST client to the public oast.* servers
+#        (runner.go:382 -> pkg/protocols/common/interactsh/interactsh.go:79);
+#  -ept whois  exclude-type whois (main.go:324): a whois template queries RDAP servers
+#        (pkg/protocols/whois/whois.go:122-126), never the in-scope target, and no other
+#        flag gates that protocol.
+NUCLEI_OFFLINE_FLAGS = ("-duc", "-ni", "-ept", "whois")
+# -ud <dir> (update-template-dir, main.go:491) -> config.SetTemplatesDir (main.go:651-657):
+# the catalog root (runner.go:203) AND the default template set when no -t is given
+# (pkg/catalog/loader/loader.go:257-258). With -duc nothing is ever installed there.
+NUCLEI_TEMPLATES_FLAG = "-ud"
+# nuclei reads its exclusion list (.nuclei-ignore: weak-matcher / fuzz / dos / bruteforce /
+# local tags + files) ONLY from <config dir>/.nuclei-ignore (pkg/catalog/config/
+# ignorefile.go:17-18, nucleiconfig.go:178-180; applied at internal/runner/runner.go:598-602),
+# a file only its template download writes — disabled by -duc. The checkout's copy is put
+# there, byte for byte, so nuclei applies it with its own parser.
+NUCLEI_IGNORE_FILE = ".nuclei-ignore"
+# The ONLY variables nuclei inherits (B1): its config file, PDCP upload/credentials, config-dir
+# redirection, proxies, NUCLEI_ARGS… are never passed. HOME / XDG_* are set by us.
+NUCLEI_ENV_ALLOW = ("PATH", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR")
+NUCLEI_ENV_ALLOW_PREFIX = "LC_"
+
+
+def nuclei_env(source: Mapping[str, str], home: str) -> dict[str, str]:
+    """The whole environment of a nuclei launch: the allowlist from ``source`` plus a
+    private ``HOME`` / ``XDG_CONFIG_HOME`` / ``XDG_CACHE_HOME`` under ``home``.
+
+    nuclei's config dir is ``$XDG_CONFIG_HOME/nuclei`` (pkg/catalog/config/nucleiconfig.go:
+    380-385 via utils folder/std_dirs.go:36-41; goflags v0.1.75 path.go:14-20); a FRESH one
+    has no ``config.yaml``, so goflags writes its default and merges nothing (goflags.go:
+    131-138) — no operator/attacker ``target:``, ``dashboard:``, ``proxy:``… is applied.
+    ``HOME`` also hides ``~/.pdcp`` credentials (utils auth/pdcp/creds.go:19-20).
+    """
+    env = {k: v for k, v in source.items()
+           if k in NUCLEI_ENV_ALLOW or k.startswith(NUCLEI_ENV_ALLOW_PREFIX)}
+    env["HOME"] = home
+    env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
+    env["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
+    return env
+
+
+def read_nuclei_ignore(templates_dir: str) -> tuple[bytes | None, str]:
+    """``(<tdir>/.nuclei-ignore bytes, "")`` or ``(None, <why it is unusable>)``.
+
+    A regular file is required (a symlink is refused, like the templates dir itself)."""
+    path = os.path.join(templates_dir, NUCLEI_IGNORE_FILE)
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return None, "absent"
+    if not stat.S_ISREG(mode):
+        return None, "not a regular file"
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(), ""
+    except OSError:
+        return None, "unreadable"
+
+
+def resolve_nuclei_templates_dir(
+    templates_dir: str | None = None, env: Mapping[str, str] | None = None
+) -> str:
+    """The templates dir nuclei runs from: explicit arg > ``$NUCLEI_TEMPLATES_DIR`` > default.
+
+    An empty env value counts as unset (nuclei itself reads it that way, main.go:651-654).
+    """
+    if templates_dir is not None:
+        return templates_dir
+    environ = os.environ if env is None else env
+    return environ.get(NUCLEI_TEMPLATES_ENV) or DEFAULT_NUCLEI_TEMPLATES_DIR
+
+
+def nuclei_templates_dir_problem(path: str) -> str | None:
+    """Why ``path`` is not usable as the pinned templates dir, or None when it is.
+
+    Required: absolute, normalised (no ``.``/``..``/``//``, no trailing ``/``), not ``/``,
+    and an existing REAL directory — a symlink at the path is refused, so the dir nuclei
+    runs from is the one the operator installed and checks (``git -C <dir> rev-parse HEAD``),
+    not wherever a link was re-pointed to.
+    """
+    if not path or not os.path.isabs(path):
+        return "not an absolute path"
+    if path == "/" or os.path.normpath(path) != path or path.startswith("//"):
+        return "not a normalised path"
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return "absent"
+    if stat.S_ISLNK(mode):
+        return "a symlink"
+    if not stat.S_ISDIR(mode):
+        return "not a directory"
+    return None
+
+
+def nuclei_argv(templates_dir: str, identity: ReconIdentity, severity: str) -> list[str]:
+    """The nuclei command line: offline pins + templates dir FIRST, then the sweep options."""
+    return [
+        NUCLEI, *NUCLEI_OFFLINE_FLAGS, NUCLEI_TEMPLATES_FLAG, templates_dir,
+        "-jsonl", "-silent", "-severity", severity,
+        "-rate-limit", str(identity.rate_per_second), *identity.header_args(),
+    ]
+
 
 def run_nuclei(
     runner: CommandRunner,
@@ -340,21 +457,44 @@ def run_nuclei(
     *,
     severity: str = "info,low",
     timeout: float = 300.0,
+    templates_dir: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> ReconStep:
     """Light nuclei sweep over in-scope URLs. Results are recon SIGNALS, never findings.
 
     A nuclei hit is an informational signal recorded as an endpoint note; it never
     becomes a :class:`Finding` (those require captured cross-user evidence, PLAN §9).
+
+    nuclei never touches the network for itself: always ``-duc -ni -ept whois`` and the
+    pinned templates dir (``templates_dir`` > ``env``/``os.environ`` ``NUCLEI_TEMPLATES_DIR``
+    > ``/opt/nuclei-templates``). It runs with a bughunter-owned environment
+    (:func:`nuclei_env`, allowlist taken from ``env``/``os.environ``) whose HOME is a fresh
+    0700 temp dir holding only the checkout's ``.nuclei-ignore``; the dir is removed after
+    the run, whatever happens. An unusable templates dir or ignore file is a skipped step —
+    nuclei is NOT launched.
     """
     if not runner.available(NUCLEI):
         return _skipped(NUCLEI, "nuclei not installed")
+    source = os.environ if env is None else env
+    tdir = resolve_nuclei_templates_dir(templates_dir, source)
+    problem = nuclei_templates_dir_problem(tdir)
+    if problem is not None:
+        return _skipped(NUCLEI, f"nuclei templates dir {problem}: {tdir}")
+    ignore, why = read_nuclei_ignore(tdir)
+    if ignore is None:
+        return _skipped(NUCLEI, f"nuclei ignore file {why}: "
+                                f"{os.path.join(tdir, NUCLEI_IGNORE_FILE)}")
     if not urls:
         return ReconStep(tool=NUCLEI, ran=True, note="no in-scope URLs to sweep")
-    argv = [
-        NUCLEI, "-jsonl", "-silent", "-severity", severity,
-        "-rate-limit", str(identity.rate_per_second), *identity.header_args(),
-    ]
-    res = runner.run(argv, stdin="\n".join(urls), timeout=timeout)
+    argv = nuclei_argv(tdir, identity, severity)
+    # Private, never under state/: mkdtemp (0700), removed on every exit path.
+    with tempfile.TemporaryDirectory(prefix="bughunter-nuclei-") as home:
+        tool_env = nuclei_env(source, home)
+        config_dir = os.path.join(tool_env["XDG_CONFIG_HOME"], NUCLEI)
+        os.makedirs(config_dir, mode=0o700)
+        with open(os.path.join(config_dir, NUCLEI_IGNORE_FILE), "wb") as fh:
+            fh.write(ignore)
+        res = runner.run(argv, stdin="\n".join(urls), timeout=timeout, env=tool_env)
     raw_ref = write_raw(ctx, NUCLEI, res.stdout, "jsonl")
     signals: list[dict[str, object]] = []
     dropped = 0
