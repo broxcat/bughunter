@@ -9,6 +9,7 @@ context — only the capped, scrubbed summary does.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,6 +39,11 @@ from bughunter.tools.safety import redact_args, redact_observation_text
 
 from .context import Task, build_context
 
+# S2.5-2 (PLAN §H.2(b)): reads the MONOTONIC number of requests handed to the transport by the
+# HttpClient the tools share (``HttpClient.sent_count``). The seam is a callable so ``react``
+# never depends on ``tools.http`` (hyp. 105).
+SentCounter = Callable[[], int]
+
 
 @dataclass
 class StepResult:
@@ -47,8 +53,9 @@ class StepResult:
     error: str | None
     done: bool
     # S2-6 (PLAN §S2.7): the ``outcome`` already logged for this step ("observed",
-    # "scope_denied", "unknown_tool", "tool_error", "done", "parse_failed",
-    # "budget_exceeded"). FINAL and defaulted: positional construction is unchanged.
+    # "scope_denied", "partial_refused" (S2.5-2, §H.2), "unknown_tool", "tool_error", "done",
+    # "parse_failed", "budget_exceeded"). FINAL and defaulted: positional construction is
+    # unchanged.
     outcome: str = ""
 
 
@@ -218,7 +225,11 @@ def run_react(
     reasoning: str = "never",
     skills_root: Path | None = None,
     base_messages: list[ChatMessage] | None = None,
+    sent_count: SentCounter | None = None,
 ) -> list[StepResult]:
+    """Run the loop. ``sent_count`` (S2.5-2, §H.2(b)) reads the shared HttpClient's emission
+    counter: a scope refusal AFTER >= 1 request of the same tool call is ``partial_refused``;
+    ``None`` => every ScopeViolation stays ``scope_denied`` (byte-identical to before)."""
     results: list[StepResult] = []
     history: list[tuple[str, str]] = []
     native = card.tool_calling == "native"
@@ -291,13 +302,22 @@ def run_react(
             summary = f"unknown tool: {call.tool}"
             raw_ref, result_str, outcome = "", "error", "unknown_tool"
         else:
+            before = sent_count() if sent_count is not None else 0
             try:
                 observation = tool.run(call.args, guard, ctx)
                 summary, raw_ref = observation.summary, observation.raw_ref
                 result_str, outcome = "ok", "observed"
             except ScopeViolation as sv:
-                summary = f"scope denied [{sv.decision.reason}]: {sv.decision.detail}"
-                raw_ref, result_str, outcome = "", "scope_denied", "scope_denied"
+                # Requests this call handed to the transport before the refusal (calls are
+                # sequential on the shared client, so the delta is this call's own).
+                sent = (sent_count() - before) if sent_count is not None else 0
+                if sent >= 1:
+                    summary = (f"scope denied after {sent} request(s) sent "
+                               f"[{sv.decision.reason}]: {sv.decision.detail}")
+                    raw_ref, result_str, outcome = "", "partial_refused", "partial_refused"
+                else:
+                    summary = f"scope denied [{sv.decision.reason}]: {sv.decision.detail}"
+                    raw_ref, result_str, outcome = "", "scope_denied", "scope_denied"
             except (ValueError, RuntimeError, httpx.HTTPError) as ex:
                 # Error messages can quote raw target bytes (httpx protocol errors embed
                 # header lines): keep the type and a short excerpt only.

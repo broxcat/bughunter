@@ -330,10 +330,10 @@ def _validate(**kw: Any) -> ValidateOutcome:
 def test_outcomes_default_to_not_exhausted_and_keep_their_field_order() -> None:
     assert _hunt().step_budget_exhausted is False
     assert _validate().step_budget_exhausted is False
-    assert list(HuntOutcome.__dataclass_fields__)[-2:] == ["step_budget_exhausted",
-                                                           "scope_refused"]
-    assert list(ValidateOutcome.__dataclass_fields__)[-2:] == ["step_budget_exhausted",
-                                                               "scope_refused"]
+    assert list(HuntOutcome.__dataclass_fields__)[-3:] == ["step_budget_exhausted",
+                                                           "scope_refused", "partial_refused"]
+    assert list(ValidateOutcome.__dataclass_fields__)[-3:] == ["step_budget_exhausted",
+                                                               "scope_refused", "partial_refused"]
 
 
 def test_hunt_outcome_exhausted_implies_unprobed_and_nothing_written(tmp_path: Path) -> None:

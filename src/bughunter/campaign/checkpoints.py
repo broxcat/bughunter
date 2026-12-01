@@ -31,6 +31,7 @@ from .admission import in_scope
 from .feedback import push_feedback
 from .model import (
     NOTE_MAX_CHARS,
+    PARTIAL_REFUSED_REASONS,
     SCOPE_REFUSED_REASONS,
     STEP_BUDGET_REASONS,
     CampaignMeta,
@@ -255,7 +256,8 @@ def render_review(
 
     Per item: ``#n``, id, kind, family, METHOD + URL (``safe_observation_url``), priority +
     surface reason, attempts, feedback, last reason (``step budget reached`` for a
-    ``STEP_BUDGET*`` one, ``scope refused`` for a ``*SCOPE_REFUSED`` one, S2-6);
+    ``STEP_BUDGET*`` one, ``scope refused`` for a ``*SCOPE_REFUSED`` one, S2-6;
+    ``partial: requests sent before a refusal`` for a ``*PARTIAL_REFUSED`` one, S2.5-2);
     ``before_report`` adds title / severity / CWE / WSTG, hunter & validator model ids and
     evidence refs. ``after_recon``/``before_hunt`` also list,
     for information, discovered endpoints that no work item covers.
@@ -333,6 +335,9 @@ def render_review(
             lines.append(f"    last: {row['last_reason']} — step budget reached")
         if row["last_reason"] in SCOPE_REFUSED_REASONS:
             lines.append(f"    last: {row['last_reason']} — scope refused")
+        if row["last_reason"] in PARTIAL_REFUSED_REASONS:
+            lines.append(f"    last: {row['last_reason']} — partial: requests sent before a "
+                         "refusal")
         if "title" in row:
             lines.append(f"    [{row['severity']}] {row['title']} "
                          f"CWE={','.join(row['cwe']) or '-'} WSTG={','.join(row['wstg']) or '-'}")

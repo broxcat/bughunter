@@ -95,7 +95,9 @@ def test_new_literals_and_unchanged_table() -> None:
                           "VALIDATE_UNPROBED"}
     assert HINTS["HUNT_UNPROBED"] == HINTS["VALIDATE_UNPROBED"] == _UNPROBED_HINT
     assert CAUSE_HINTS == {"STEP_BUDGET": "the step budget ran out before any probe result; "
-                                          "call the probe tool in your first step, then finish"}
+                                          "call the probe tool in your first step, then finish",
+                           "PARTIAL_REFUSED": "some requests were sent before a refusal (e.g. "
+                                              "rate limit); retry later"}
     assert EXIT_NEEDS_HUMAN == 11
 
 
@@ -274,7 +276,7 @@ def test_every_cause_couple_fits_with_the_frozen_margin() -> None:
     (hint of 100) — a margin of >= 103 under the 240 cap (PLAN §S1.5.3)."""
     worst = 0
     for cause, hint in CAUSE_HINTS.items():
-        assert len(hint) == 100
+        assert len(hint) <= 100
         for event in UNPROBED_EVENTS:
             for family in FAMILIES:
                 d = FactsDigest(family, probed=False, signal=False, fields=())

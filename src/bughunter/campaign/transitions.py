@@ -118,6 +118,7 @@ def _scrub_note(note: str) -> str:
 _UNPROBED_CAUSES: dict[str, tuple[str, str]] = {
     "STEP_BUDGET": ("STEP_BUDGET", "EXHAUSTED_STEP_BUDGET"),        # v1.13, §S1.5.3
     "SCOPE_REFUSED": ("SCOPE_REFUSED", "EXHAUSTED_SCOPE_REFUSED"),  # v1.15, S2-6 §S2.7
+    "PARTIAL_REFUSED": ("PARTIAL_REFUSED", "EXHAUSTED_PARTIAL_REFUSED"),  # v1.18, §H.2(d)
 }
 
 
@@ -158,8 +159,9 @@ def transition(
     if feedback is not None and not isinstance(feedback, str):
         raise IllegalTransition("feedback must be ONE str entry")
     # Caller-supplied reason (v1.13): WITHDRAWN => a withdraw reason (row 9); rows 5/8 =>
-    # None, "STEP_BUDGET" (the step budget ran out, §S1.5.3) or "SCOPE_REFUSED" (every tool
-    # call refused by the scope guard, S2-6 §S2.7); any other event => None.
+    # None, "STEP_BUDGET" (the step budget ran out, §S1.5.3), "SCOPE_REFUSED" (every tool
+    # call refused by the scope guard, S2-6 §S2.7) or "PARTIAL_REFUSED" (every call refused,
+    # >= 1 after requests were sent, S2.5-2 §H.2(d)); any other event => None.
     if reason is not None and event != "WITHDRAWN" and not (
         event in UNPROBED_EVENTS and reason in _UNPROBED_CAUSES
     ):

@@ -63,6 +63,7 @@ from bughunter.campaign import (
     write_report,
 )
 from bughunter.campaign.model import (
+    PARTIAL_REFUSED_REASONS,
     SCOPE_REFUSED_REASONS,
     STEP_BUDGET_REASONS,
     _canonical_routing,
@@ -279,7 +280,8 @@ def _close_provider(provider: object) -> None:
 def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeDeps:
     """The card-bound half: provider, template, counter, budget, RunCtx (its token budget
     and counter are the card's) and a TrajectoryLogger with ITS OWN run_id, tagged with the
-    card id. guard / memory / tools / tool_specs are ``shared``'s, by identity."""
+    card id. guard / memory / tools / tool_specs are ``shared``'s, by identity, and
+    ``sent_count`` reads the emission counter of the SAME HttpClient the tools use (S2.5-2)."""
     provider = OpenAICompatibleProvider(card)
     with ExitStack() as cleanup:
         cleanup.callback(_close_provider, provider)  # this card's counter/logger may fail
@@ -300,6 +302,7 @@ def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeD
         card=card, provider=provider, template=template, budget=budget, guard=shared.guard,
         ctx=ctx, memory=shared.memory, logger=logger, tools=shared.tools,
         tool_specs=shared.tool_specs, pkg_root=_PKG_ROOT, skills_root=_SKILLS_ROOT,
+        sent_count=lambda: shared.http.sent_count,
     )
 
 
@@ -695,7 +698,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                 budget=deps.budget, guard=deps.guard, tools=deps.tools, tool_specs=tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
                 skill_md=load_skill_md(_SKILLS_ROOT, task.skill), reasoning=card.reasoning,
-                skills_root=_SKILLS_ROOT,
+                skills_root=_SKILLS_ROOT, sent_count=deps.sent_count,
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -1649,6 +1652,9 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta,
         # S2-6 (§S2.7): every item whose LAST attempt had all its tool calls scope-refused.
         "scope_refused": [i.id for i in items
                           if i.last is not None and i.last.reason in SCOPE_REFUSED_REASONS],
+        # S2.5-2 (§H.2(e)): every item whose LAST attempt was refused after requests were sent.
+        "partial_refused": [i.id for i in items
+                            if i.last is not None and i.last.reason in PARTIAL_REFUSED_REASONS],
         "dropped": len(store.dropped(meta.id)),
         "pending_checkpoint": None if pending is None else {
             "id": pending.id, "gate": pending.gate, "items": len(pending.item_ids),
@@ -1724,6 +1730,8 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
             suffix += f" — step budget reached (max_steps={cfg.max_steps})"
         if reason in SCOPE_REFUSED_REASONS:
             suffix += " — scope refused (every tool call was denied by the scope guard)"
+        if reason in PARTIAL_REFUSED_REASONS:
+            suffix += " — partial: requests sent before a refusal"
         print(f"  needs_human: {item_id}{suffix}")
     if payload["step_budget"]:
         print(f"  step budget reached: {len(payload['step_budget'])} item(s)")

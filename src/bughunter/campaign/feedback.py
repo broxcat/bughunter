@@ -55,8 +55,10 @@ CAUSE_HINTS: dict[str, str] = {
         "the step budget ran out before any probe result; call the probe tool in your first "
         "step, then finish"
     ),
+    # v1.18 (S2.5-2, §H.2(d)): every call was refused, at least one after requests were sent.
+    "PARTIAL_REFUSED": "some requests were sent before a refusal (e.g. rate limit); retry later",
 }
-Cause = Literal["STEP_BUDGET"]
+Cause = Literal["STEP_BUDGET", "PARTIAL_REFUSED"]
 
 
 # The fixed head of a derived entry: attempt int + event literal + family literal.

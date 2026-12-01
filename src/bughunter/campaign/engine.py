@@ -570,11 +570,13 @@ class _Engine:
             return None
         if not out.probed:
             # Unprobed (rows 5/8 only): reason SCOPE_REFUSED iff every tool call was refused
-            # by the scope guard (S2-6; the existing HUNT_UNPROBED hint is exact there), else
-            # STEP_BUDGET iff the subtask ran out of steps (with its dedicated fixed hint),
-            # else today's HUNT_UNPROBED. ``cause`` is only for STEP_BUDGET (scope_refused
-            # implies not step_budget_exhausted, checked by HuntOutcome).
-            cause: Cause | None = "STEP_BUDGET" if out.step_budget_exhausted else None
+            # by the scope guard with no request sent (S2-6; the existing HUNT_UNPROBED hint is
+            # exact there), else PARTIAL_REFUSED iff every call was refused and >= 1 after
+            # requests were sent (S2.5-2, its own fixed hint), else STEP_BUDGET iff the subtask
+            # ran out of steps (its own fixed hint), else today's HUNT_UNPROBED. The three
+            # flags are mutually exclusive (checked by HuntOutcome).
+            cause: Cause | None = ("STEP_BUDGET" if out.step_budget_exhausted
+                                   else "PARTIAL_REFUSED" if out.partial_refused else None)
             entry = derive_feedback("HUNT_UNPROBED", out.digest, attempt=item.attempts + 1,
                                     cause=cause)
             self.put(transition(item, "HUNT_UNPROBED", actor="engine", step=step,
@@ -605,7 +607,8 @@ class _Engine:
                                 finding=out.finding))
         elif not out.probed:
             current = self.findings().get(draft.id, draft)  # the draft, left unwritten
-            # Row 8 never carries feedback; the step-budget cause is only its reason.
+            # Row 8 never carries feedback; the cause (step budget, scope or partial refusal)
+            # is only its reason.
             self.put(transition(item, "VALIDATE_UNPROBED", actor="engine", step=step,
                                 finding=current, reason=_unprobed_reason(out)))
         else:
@@ -619,6 +622,8 @@ def _unprobed_reason(out: HuntOutcome | ValidateOutcome) -> str | None:
     """Caller reason of rows 5/8 (§S2.7): the most precise cause wins."""
     if out.scope_refused:
         return "SCOPE_REFUSED"
+    if out.partial_refused:
+        return "PARTIAL_REFUSED"
     return "STEP_BUDGET" if out.step_budget_exhausted else None
 
 

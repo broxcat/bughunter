@@ -93,6 +93,10 @@ _FAMILY_TASK: dict[str, tuple[str, str]] = {
 OBSERVED = "observed"
 DONE = "done"
 DENIED = "scope_denied"
+# S2.5-2 (§H.2(f), hyp. 108): a refusal after requests were sent is labelled exactly like a
+# refusal without any (the agent got no observation either way; the RATE_LIMITED nuance is
+# carried by the summary's "[<reason>]").
+DENIED_OUTCOMES = frozenset({DENIED, "partial_refused"})
 MALFORMED_OUTCOMES = frozenset({"tool_error", "unknown_tool", "parse_failed", "budget_exceeded"})
 # The model's raw output is not logged for these: there is no completion to show KTO.
 _NO_COMPLETION_OUTCOMES = frozenset({"parse_failed", "budget_exceeded"})
@@ -517,9 +521,9 @@ def label_episode(
        ``tool_error`` whose tool rejected the args — ValueError) -> BAD (blame = that call;
        none if its output was never logged); a ``tool_error`` from the environment
        (network/runtime) -> BAD ``tool_error_runtime`` (UNLABELED in ``strict``);
-    2. ``scope_denied`` with no successful observation afterwards -> BAD: out of scope
-       blames the denied call; ``RATE_LIMITED`` blames the abandoning last action
-       (UNLABELED in ``strict``); 3. no ``final`` -> BAD (abandoned);
+    2. ``scope_denied`` / ``partial_refused`` with no successful observation afterwards
+       -> BAD: out of scope blames the denied call; ``RATE_LIMITED`` blames the abandoning
+       last action (UNLABELED in ``strict``); 3. no ``final`` -> BAD (abandoned);
     4. a hunting/validation ``final`` claims a finding without a positive probe in the
        episode -> BAD (over-claim, no evidence);
     5. no probe verdict -> UNLABELED (no self-contained signal);
@@ -542,7 +546,7 @@ def label_episode(
             reason = st.outcome if st.outcome in MALFORMED_OUTCOMES else "malformed_call"
             unlogged = st.outcome in _NO_COMPLETION_OUTCOMES or st.tool == UNPARSED_TOOL
             return Verdict("bad", reason, None if unlogged else i)
-    denied = [i for i, st in enumerate(steps) if st.outcome == DENIED]
+    denied = [i for i, st in enumerate(steps) if st.outcome in DENIED_OUTCOMES]
     if denied and not any(st.outcome == OBSERVED for st in steps[denied[-1] + 1 :]):
         limited = [i for i in denied if "RATE_LIMITED" in steps[i].observation_summary]
         out_of_scope = [i for i in denied if i not in limited]

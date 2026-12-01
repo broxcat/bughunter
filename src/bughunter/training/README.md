@@ -112,7 +112,7 @@ A surface/recon `final` never claims. The first matching rule wins:
 |---|---|---|---|
 | 1 | `unknown_tool` / `parse_failed` / `budget_exceeded`, or `tool_error` from a rejected call (`ValueError`) | BAD | the outcome |
 | 1' | `tool_error` from the environment (network/runtime) | BAD (strict: unlabeled) | `tool_error_runtime` |
-| 2 | `scope_denied` out of scope, no successful observation afterwards — blames the denied call | BAD | `wasted_denied` |
+| 2 | `scope_denied` / `partial_refused` out of scope, no successful observation afterwards — blames the denied call | BAD | `wasted_denied` |
 | 2' | `RATE_LIMITED`, then stop — blames the last action | BAD (strict: unlabeled) | `wasted_rate_limited` |
 | 3 | no `final` | BAD | `abandoned` |
 | 4 | hunting/validation `final` claims a finding without a positive probe in the episode | BAD | `over_claim_no_evidence` |

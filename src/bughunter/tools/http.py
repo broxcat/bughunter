@@ -49,6 +49,16 @@ class HttpClient:
         self._guard = guard
         self._owned = client is None
         self._client = client or httpx.Client(follow_redirects=False, timeout=timeout)
+        self._sent = 0
+
+    @property
+    def sent_count(self) -> int:
+        """MONOTONIC number of requests HANDED to the transport by THIS client since it was
+        built (never reset, never decremented; PLAN §H.2(a)). Counted after the guard allowed
+        the request and ``identify`` ran, immediately before the transport call: a guard
+        refusal does not count; a transport error (connect, timeout, protocol) already counted
+        ("maybe sent", hyp. 104). ``get`` goes through ``request``."""
+        return self._sent
 
     def request(
         self,
@@ -65,6 +75,8 @@ class HttpClient:
             raise ScopeViolation(decision)
         sent_headers = self._guard.identify(headers or {})
         started = time.monotonic()
+        # S2.5-2: counted BEFORE the transport call (a transport error = "maybe sent").
+        self._sent += 1
         # follow_redirects forced False per-request, regardless of how the client was built.
         resp = self._client.request(
             method, url, headers=sent_headers, content=content, follow_redirects=False

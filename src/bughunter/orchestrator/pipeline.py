@@ -40,7 +40,7 @@ from bughunter.security import ScopeGuard
 from bughunter.tools.base import RunCtx, Tool
 
 from .context import build_validator_context, load_agents_md, load_skill_md
-from .react import StepResult, run_react
+from .react import SentCounter, StepResult, run_react
 
 
 @dataclass(frozen=True)
@@ -189,6 +189,9 @@ class HuntOutcome:
     # v1.15 (S2-6, §S2.7): unprobed because EVERY attempted tool call was refused by the scope
     # guard. The most precise cause wins: scope_refused => not step_budget_exhausted.
     scope_refused: bool = False
+    # v1.18 (S2.5-2, §H.2(c)): unprobed because every attempted call was refused by the guard
+    # and AT LEAST ONE of them had already sent requests (``partial_refused`` step outcome).
+    partial_refused: bool = False
 
     def __post_init__(self) -> None:
         if self.step_budget_exhausted and (
@@ -202,6 +205,13 @@ class HuntOutcome:
         ):
             raise ValueError("scope_refused implies an unprobed outcome (probed=False, no "
                              "hypothesis, no finding) and not step_budget_exhausted")
+        if self.partial_refused and (
+            self.probed or self.step_budget_exhausted or self.scope_refused
+            or self.hypothesis is not None or self.finding is not None
+        ):
+            raise ValueError("partial_refused implies an unprobed outcome (probed=False, no "
+                             "hypothesis, no finding), not step_budget_exhausted and not "
+                             "scope_refused")
 
 
 @dataclass(frozen=True)
@@ -217,12 +227,19 @@ class ValidateOutcome:
     step_budget_exhausted: bool = False
     # v1.15 (S2-6): every attempted tool call was refused by the scope guard (see HuntOutcome).
     scope_refused: bool = False
+    # v1.18 (S2.5-2): refused after requests were sent (see HuntOutcome).
+    partial_refused: bool = False
 
     def __post_init__(self) -> None:
         if self.step_budget_exhausted and self.probed:
             raise ValueError("step_budget_exhausted implies probed=False")
         if self.scope_refused and (self.probed or self.step_budget_exhausted):
             raise ValueError("scope_refused implies probed=False and not step_budget_exhausted")
+        if self.partial_refused and (
+            self.probed or self.step_budget_exhausted or self.scope_refused
+        ):
+            raise ValueError("partial_refused implies probed=False, not step_budget_exhausted "
+                             "and not scope_refused")
 
 
 def _feedback_slice(state: dict[str, Any], feedback: Sequence[str]) -> dict[str, Any]:
@@ -251,6 +268,9 @@ class RuntimeDeps:
     tool_specs: list[ToolSpec]
     pkg_root: Path
     skills_root: Path
+    # S2.5-2 (§H.2(b)): the shared HttpClient's emission counter, passed to run_react by
+    # _subtask. FINAL field; None => every scope refusal stays "scope_denied" (as before).
+    sent_count: SentCounter | None = None
 
 
 def _step_budget(max_steps: int | None) -> int:
@@ -280,27 +300,44 @@ def _budget_exhausted(
             and not steps[-1].done)
 
 
-# Step outcomes that ATTEMPTED a known tool (S2-6): a guard refusal, a result, or a tool error.
-# An unknown tool, a final, a parse failure or a context budget overflow attempted nothing.
-_ATTEMPTED_OUTCOMES = frozenset({"observed", "scope_denied", "tool_error"})
+# Step outcomes that ATTEMPTED a known tool (S2-6): a guard refusal (with or without requests
+# already sent, S2.5-2), a result, or a tool error. An unknown tool, a final, a parse failure or
+# a context budget overflow attempted nothing.
+_ATTEMPTED_OUTCOMES = frozenset({"observed", "scope_denied", "partial_refused", "tool_error"})
+# Guard refusals (S2.5-2, §H.2(c)): none sent ("scope_denied") or >= 1 sent ("partial_refused").
+_REFUSED_OUTCOMES = frozenset({"scope_denied", "partial_refused"})
 
 
 def _scope_refused(steps: list[StepResult], facts: Mapping[str, Any] | None) -> bool:
     """PURE (S2-6, §S2.7): no probe facts, at least one attempted tool call, and EVERY
     attempted call was refused by the scope guard (any ``DecisionReason``: out of scope,
-    exclusion, category, time window, rate limit…). One refusal + one tool error => False;
-    only unknown tools => False (stays ``STEP_BUDGET`` / plain unprobed)."""
+    exclusion, category, time window, rate limit…) with ZERO request sent (``scope_denied``).
+    One refusal + one tool error => False; only unknown tools => False (stays
+    ``STEP_BUDGET`` / plain unprobed); any ``partial_refused`` => False (S2.5-2)."""
     attempted = [s for s in steps if s.outcome in _ATTEMPTED_OUTCOMES]
     return (facts is None and bool(attempted)
             and all(s.outcome == "scope_denied" for s in attempted))
+
+
+def _partial_refused(steps: list[StepResult], facts: Mapping[str, Any] | None) -> bool:
+    """PURE (S2.5-2, §H.2(c)): no probe facts, at least one attempted tool call, EVERY attempted
+    call refused by the scope guard, and at least one of them refused AFTER requests were sent
+    (``partial_refused``). Disjoint from :func:`_scope_refused` (which needs all
+    ``scope_denied``); a refusal mixed with an observation or a tool error => False."""
+    attempted = [s for s in steps if s.outcome in _ATTEMPTED_OUTCOMES]
+    return (facts is None and bool(attempted)
+            and all(s.outcome in _REFUSED_OUTCOMES for s in attempted)
+            and any(s.outcome == "partial_refused" for s in attempted))
 
 
 def _budget_cause(
     steps: list[StepResult], facts: Mapping[str, Any] | None, max_steps: int | None
 ) -> bool:
     """``step_budget_exhausted`` of a ``*_one``: the most precise cause wins, so a subtask
-    whose every attempt was scope-refused is never also flagged as budget exhaustion."""
-    return not _scope_refused(steps, facts) and _budget_exhausted(steps, facts, max_steps)
+    whose every attempt was scope-refused (with or without requests sent) is never also
+    flagged as budget exhaustion."""
+    return (not _scope_refused(steps, facts) and not _partial_refused(steps, facts)
+            and _budget_exhausted(steps, facts, max_steps))
 
 
 def _subtask(
@@ -328,6 +365,7 @@ def _subtask(
         reasoning=deps.card.reasoning,
         skills_root=deps.skills_root,
         base_messages=base_messages,
+        sent_count=deps.sent_count,
     )
 
 
@@ -435,6 +473,7 @@ def hunt_idor_one(
         return HuntOutcome(ep.id, "idor", probed=False, positive=False,
                            hypothesis=None, finding=None, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     # A real probe result (positive or negative) marks the endpoint tested for idor
     # (append-only update; folds last-wins).
@@ -507,6 +546,7 @@ def validate_idor_one(
         return ValidateOutcome(finding.id, "idor", probed=False, confirmed=False,
                                finding=None, digest=digest,
                                scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
                                step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
@@ -519,6 +559,7 @@ def validate_idor_one(
     return ValidateOutcome(finding.id, "idor", probed=facts is not None,
                            confirmed=confirmed, finding=saved, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
@@ -600,6 +641,7 @@ def hunt_cmdi_one(
         return HuntOutcome(ep.id, "cmdi", probed=False, positive=False,
                            hypothesis=None, finding=None, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     # A real probe result (positive or negative) marks the endpoint tested for cmdi
     # (append-only update; folds last-wins).
@@ -676,6 +718,7 @@ def validate_cmdi_one(
         return ValidateOutcome(finding.id, "cmdi", probed=False, confirmed=False,
                                finding=None, digest=digest,
                                scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
                                step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
@@ -688,6 +731,7 @@ def validate_cmdi_one(
     return ValidateOutcome(finding.id, "cmdi", probed=facts is not None,
                            confirmed=confirmed, finding=saved, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
@@ -767,6 +811,7 @@ def hunt_xss_one(
         return HuntOutcome(ep.id, "xss", probed=False, positive=False,
                            hypothesis=None, finding=None, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     deps.memory.add_endpoint(
         replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
@@ -842,6 +887,7 @@ def validate_xss_one(
         return ValidateOutcome(finding.id, "xss", probed=False, confirmed=False,
                                finding=None, digest=digest,
                                scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
                                step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
@@ -854,6 +900,7 @@ def validate_xss_one(
     return ValidateOutcome(finding.id, "xss", probed=facts is not None,
                            confirmed=confirmed, finding=saved, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
@@ -935,6 +982,7 @@ def hunt_csrf_one(
         return HuntOutcome(ep.id, "csrf", probed=False, positive=False,
                            hypothesis=None, finding=None, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     deps.memory.add_endpoint(
         replace(ep, ts="", tested_for=sorted({*ep.tested_for, "csrf"}))
@@ -1023,6 +1071,7 @@ def validate_csrf_one(
         return ValidateOutcome(finding.id, "csrf", probed=False, confirmed=False,
                                finding=None, digest=digest,
                                scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
                                step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
@@ -1035,6 +1084,7 @@ def validate_csrf_one(
     return ValidateOutcome(finding.id, "csrf", probed=facts is not None,
                            confirmed=confirmed, finding=saved, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
@@ -1148,6 +1198,7 @@ def hunt_sqli_one(
         return HuntOutcome(ep.id, "sqli", probed=False, positive=False,
                            hypothesis=None, finding=None, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     deps.memory.add_endpoint(
         replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
@@ -1275,6 +1326,7 @@ def validate_sqli_one(
         return ValidateOutcome(finding.id, "sqli", probed=False, confirmed=False,
                                finding=None, digest=digest,
                                scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
                                step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     verdict = ValidatorVerdict(
         verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
@@ -1287,6 +1339,7 @@ def validate_sqli_one(
     return ValidateOutcome(finding.id, "sqli", probed=facts is not None,
                            confirmed=confirmed, finding=saved, digest=digest,
                            scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 

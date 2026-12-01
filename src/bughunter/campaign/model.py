@@ -60,6 +60,11 @@ STEP_BUDGET_REASONS: frozenset[str] = frozenset({"STEP_BUDGET", "EXHAUSTED_STEP_
 # v1.15 (S2-6, §S2.7): an unprobed attempt whose EVERY tool call was refused by the scope
 # guard. Same rows 5/8, same rules as STEP_BUDGET_REASONS (no new edge, no new exit code).
 SCOPE_REFUSED_REASONS: frozenset[str] = frozenset({"SCOPE_REFUSED", "EXHAUSTED_SCOPE_REFUSED"})
+# v1.18 (S2.5-2, §H.2(d)): an unprobed attempt whose every tool call was refused by the scope
+# guard AFTER >= 1 request had been sent (e.g. a rate limit hit mid-probe). Same rows 5/8.
+PARTIAL_REFUSED_REASONS: frozenset[str] = frozenset(
+    {"PARTIAL_REFUSED", "EXHAUSTED_PARTIAL_REFUSED"}
+)
 UNPROBED_EVENTS: frozenset[str] = frozenset({"HUNT_UNPROBED", "VALIDATE_UNPROBED"})
 ASSET_SOURCES: frozenset[str] = frozenset({"scope", "recon"})
 ENDPOINT_SOURCES: frozenset[str] = frozenset({"config", "import"})
@@ -119,6 +124,7 @@ class Transition:
     reason: str                      # = event, or EXHAUSTED_*, SCOPE_REVOKED, CONFIG_REMOVED,
                                      # or (rows 5/8 only) STEP_BUDGET / EXHAUSTED_STEP_BUDGET
                                      # / SCOPE_REFUSED / EXHAUSTED_SCOPE_REFUSED
+                                     # / PARTIAL_REFUSED / EXHAUSTED_PARTIAL_REFUSED
     actor: Actor
     step: int                        # meta.iterations at transition time
     note: str = ""                   # human only; scrubbed + capped
@@ -141,7 +147,7 @@ class Transition:
                 raise ValueError(f"unknown transition event: {self.event!r}")
             allowed = {self.event} | EXHAUSTED_REASONS
             if self.event in UNPROBED_EVENTS:
-                allowed |= STEP_BUDGET_REASONS | SCOPE_REFUSED_REASONS
+                allowed |= STEP_BUDGET_REASONS | SCOPE_REFUSED_REASONS | PARTIAL_REFUSED_REASONS
             if self.event == "WITHDRAWN":
                 allowed = set(WITHDRAW_REASONS)
             if self.reason not in allowed:

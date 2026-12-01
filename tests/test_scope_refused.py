@@ -4,7 +4,7 @@ A subtask whose EVERY attempted tool call was refused by the scope guard (no pro
 flagged ``scope_refused`` (never also ``step_budget_exhausted``: the most precise cause wins)
 and takes the EXISTING unprobed path (rows 5/8, +1 attempt, exhaustion => ``needs_human`` /
 exit 11) with the reason ``SCOPE_REFUSED`` (``EXHAUSTED_SCOPE_REFUSED`` once exhausted). A
-hunt retry gets the existing ``HINTS["HUNT_UNPROBED"]`` hint; ``CAUSE_HINTS`` is unchanged.
+hunt retry gets the existing ``HINTS["HUNT_UNPROBED"]`` hint, never a ``CAUSE_HINTS`` one.
 One refusal + one tool error / observation => not scope-refused; unknown tools only => the
 step budget (I26 unchanged). Also S2-5 advisory A1: the MCP ``hunt`` tool passes
 ``max_steps`` RAW to ``make_task`` (bool/str/float/inf => a clean ``isError``).
@@ -103,7 +103,7 @@ def test_vocabulary_and_unchanged_table() -> None:
     assert len(LEGAL_EDGES) == 22
     assert EXHAUSTION["HUNT_UNPROBED"] == EXHAUSTION["VALIDATE_UNPROBED"] == (
         "needs_human", "EXHAUSTED_UNPROBED")
-    assert set(CAUSE_HINTS) == {"STEP_BUDGET"}                     # no new hint
+    assert set(CAUSE_HINTS) == {"STEP_BUDGET", "PARTIAL_REFUSED"}  # no SCOPE_REFUSED hint
     assert HINT == HINTS["VALIDATE_UNPROBED"] == _UNPROBED_HINT
     assert EXIT_NEEDS_HUMAN == 11
 
