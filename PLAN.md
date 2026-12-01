@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.23.1 — opérations (2026-12-01)** : main `f556cf3` → `96eea8d` — `.gitignore` des
+> **Statut : v1.23.2 — opérations (2026-12-01)** : main `a6e3161` → `0043b5b` — `Dockerfile` Go
+> 1.27.4 (`7b7f9cb`, D.21 SOLDÉ) ; nuclei toujours `-duc -ni -ept whois -ud <dir>`, lancé isolé
+> (environnement en liste blanche, `HOME` temporaire sans config, `.nuclei-ignore` appliqué)
+> (`0043b5b`, D.20 SOLDÉ) ; gate 5850 passed, 1 skipped. Ouvert : isoler httpx/subfinder/katana
+> (même classe de contournement, §S4.15.D.24(a)). S4 tranche 2 LIVRÉE ; S3-2..S3-4 EN PAUSE.
+>
+> **Historique — v1.23.1 — opérations (2026-12-01)** : main `f556cf3` → `96eea8d` — `.gitignore` des
 > dossiers d'outils (`6124bba`), installeur reproductible des outils de recon + tests anti-dérive +
 > SHAKEDOWN (`96eea8d`, gate 5796 / 1 skipped) ; Go `go1.27.4` épinglé (SHA256), modèles nuclei
 > `v10.5.3` épinglés ; **défaut ouvert** : `Dockerfile:13` Go 1.23 (§S4.15.D.19–22). `src/`
@@ -170,6 +176,16 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.23.2 (2026-12-01, opérations : Docker Go 1.27.4, nuclei hors ligne et isolé)** — PLAN seul ;
+  aucun code, aucun commit. §S4.15.D : D.20 et D.21 SOLDÉS ; D.23 livraison `7b7f9cb` (Dockerfile
+  `golang:1.27.4-bookworm`, anti-dérive étendu) et `0043b5b` (nuclei `-duc -ni -ept whois -ud`,
+  dossier de modèles validé sinon étape sautée, lancement isolé en liste blanche + `HOME`
+  temporaire, `.nuclei-ignore` appliqué ; paramètre `env` optionnel sur `CommandRunner.run` /
+  `SubprocessRunner.run` / `_GuardedRunner.run` ; exceptions nominatives
+  `tests/test_recon_external.py:39`, `:128`, `:131` ; `tests/test_recon_nuclei_offline.py` 47
+  cas ; BLOCK B1/B2 puis PASS vérifié sur le vrai nuclei) ; D.24 suivis : isolation de
+  httpx/subfinder/katana (unité suivante recommandée), DNS public de nuclei, fichiers `/tmp`
+  (contenus par `PrivateTmp`), construction Docker non exécutée.
 - **v1.23.1 (2026-12-01, opérations : outils de recon)** — PLAN seul ; aucun code, aucun commit.
   §S4.15.D.19–22 (+ pointeur §S1.15) : livraison `6124bba` (gitignore ancré des dossiers d'outils)
   et `96eea8d` (`scripts/install-recon-tools.sh`, 38 tests anti-dérive, SHAKEDOWN, runbook §2.4 ;
@@ -4033,6 +4049,9 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 > **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
 > S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
+> **v1.23.2** : `Dockerfile` en Go 1.27.4 (`7b7f9cb`, D.21 SOLDÉ) ; nuclei hors ligne et isolé de la
+> config de l'opérateur (`0043b5b`, D.20 SOLDÉ) ; suivis D.23–24 (httpx/subfinder/katana à isoler :
+> unité suivante recommandée).
 > **v1.23.1** : installation reproductible des outils de recon livrée (`96eea8d`) ; étapes
 > manuelles nuclei, défaut ouvert `Dockerfile:13` (Go 1.23 < 1.26 requis) et lacunes de test du
 > script : §S4.15.D.19–22.
@@ -8204,11 +8223,11 @@ version du PLAN)**
     script pose `GOTOOLCHAIN=local`) ; `GOSUMDB` doit valoir `sum.golang.org` ; modèles nuclei
     épinglés `v10.5.3` @ `06e2a782a9a17331248f1d5b970e155b825213df` (étiquette légère) ; JAMAIS
     `nuclei -update-templates`. `src/` inchangé.
-20. *(v1.23.1, opérations — étapes MANUELLES restantes)* `NUCLEI_TEMPLATES_DIR` dans `runner.env` et
+20. **SOLDÉ (v1.23.2, `0043b5b`)** — *(v1.23.1, opérations — étapes MANUELLES restantes)* `NUCLEI_TEMPLATES_DIR` dans `runner.env` et
     `disable-update-check` dans la config nuclei de l'utilisateur du service ne sont pas
     automatisés ; une unité future pourrait passer `-ud <dir>` / `-duc` depuis l'enveloppe nuclei
     (`tools/recon/external.py`) et supprimer l'étape manuelle.
-21. *(v1.23.1, DÉFAUT OUVERT — à corriger dans une unité séparée)* `Dockerfile:13`
+21. **SOLDÉ (v1.23.2, `7b7f9cb`)** — *(v1.23.1, DÉFAUT OUVERT — à corriger dans une unité séparée)* `Dockerfile:13`
     `golang:1.23-bookworm` : l'image officielle pose `GOTOOLCHAIN=local`, elle ne peut donc pas
     construire des outils qui exigent Go 1.26 ⇒ la construction Docker échoue très probablement
     (option Docker documentée seulement, Docker absent du VPS). Correctif : passer à une image
@@ -8217,6 +8236,47 @@ version du PLAN)**
 22. *(v1.23.1, lacunes de test non bloquantes)* contrôle de version `installed_at_pin` (mutants
     n17/n18) et refus de `GOFLAGS` contenant `-insecure` (n12) non exercés par les tests ;
     `shellcheck` non exécuté sur le script.
+23. *(v1.23.2, opérations — LIVRÉ)* main `a6e3161` → `0043b5b`, gate 5850 passed, 1 skipped :
+    - `7b7f9cb` `fix(docker)` : `Dockerfile` `FROM golang:1.27.4-bookworm AS gotools` (= `GO_VERSION`
+      du script, ≥ `GO_MIN`) ; anti-dérive étendu (Go du `Dockerfile` == `GO_VERSION` et ≥ `GO_MIN` ;
+      exactement UN étage `golang` ; étiquettes flottantes refusées) ; relecteur PASS ⇒ **D.21
+      SOLDÉ** (la construction Docker elle-même n'a pas été exécutée : pas de Docker sur l'hôte —
+      suivi D.24(d)).
+    - `0043b5b` `fix(recon)` : nuclei lancé TOUJOURS avec `-duc -ni -ept whois -ud <dir>` (épinglés
+      juste après `argv[0]`) ; dossier des modèles = `NUCLEI_TEMPLATES_DIR`, sinon
+      `/opt/nuclei-templates`, REFUSÉ s'il est relatif, non normalisé, absent, lien symbolique ou
+      non-dossier ⇒ étape sautée, nuclei non lancé ; lancement ISOLÉ : environnement en liste
+      blanche (`PATH`, `LANG`, `LC_*`, `TZ`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) + `HOME` /
+      `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` dans un `tempfile.TemporaryDirectory` neuf (0700, retiré
+      sur tout chemin) SANS `config.yaml` ; `.nuclei-ignore` du checkout copié dans
+      `<home>/.config/nuclei` (absent/invalide ⇒ étape sautée ; le commit épinglé le fournit).
+      **Dérive d'interface acceptée** : paramètre optionnel `env: Mapping[str, str] | None = None`
+      sur `CommandRunner.run` (Protocol), `SubprocessRunner.run` et `_GuardedRunner.run` (transmis
+      seulement s'il n'est pas `None` ; seul `run_nuclei` le passe). **Exceptions nominatives
+      utilisées** : `tests/test_recon_external.py:39`, `:128`, `:131`. Nouveau
+      `tests/test_recon_nuclei_offline.py` (47 cas). Revue : 1er passage BLOCK — B1 : un
+      `config.yaml` de l'opérateur (`target:`), `ENABLE_CLOUD_UPLOAD`+PDCP ou `NUCLEI_CONFIG_DIR`
+      contournaient le scope guard (reproduit avec le vrai nuclei sous `unshare -n` + `strace`) ;
+      B2 : `.nuclei-ignore` jamais appliqué avec `-duc` ⇒ modèles fuzz/dos exécutés ; 2e passage PASS
+      avec vérification sur le vrai nuclei (seule la cible in-scope touchée, liste d'exclusion
+      appliquée, environnement = exactement la liste blanche, aucune config lue hors du `HOME`
+      temporaire, exécution témoin prouvant que la détection de fuite fonctionne). **Décisions
+      utilisateur** : `-ni` toujours ; étape sautée si le dossier des modèles est absent ; commits
+      sur `main`. ⇒ **D.20 SOLDÉ** ; mise à jour non contrôlée des modèles SOLDÉE.
+24. *(v1.23.2, suivis / résiduels OUVERTS)* :
+    (a) **httpx, subfinder, katana** héritent encore de l'environnement du service et fusionnent
+    leur propre config goflags `$HOME/.config/<outil>/config.yaml` — MÊME classe de contournement
+    du scope guard que B1 (et origine du dossier `katana/` apparu à la racine du dépôt) ⇒
+    **unité suivante recommandée** : même isolation que nuclei (liste blanche d'environnement,
+    `HOME` temporaire sans config) ;
+    (b) nuclei résout encore les noms in-scope par ses résolveurs DNS publics par défaut
+    (`dnsclientpool/clientpool.go:91`) et fait une sonde de route UDP vers
+    `[2001:4860:4860::8888]:53` (aucun paquet envoyé) — résiduel accepté (résolution de noms déjà
+    in-scope ; le drop-in d'égression S4-7b reste applicable) ;
+    (c) nuclei écrit `/tmp/nuclei*`, `/tmp/nuclei-tmp-*` (auto-nettoyés) et un `/tmp/openssl.cnf`
+    fixe laissé en place — contenu par `PrivateTmp=yes` de l'unit ;
+    (d) la construction Docker de `golang:1.27.4-bookworm` n'a pas été exécutée ici (pas de
+    Docker sur l'hôte) — à vérifier au premier usage de l'option Docker.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
