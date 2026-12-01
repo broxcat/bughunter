@@ -1,6 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Amendement v1.22.14 (2026-12-01)** : revue S4-8 1er passage (BLOCK B1/B2 corrigés) — N2/N4/N5
+> **Statut : v1.23 — S4 tranche 2 LIVRÉE (2026-12-01)** : S4-6 `e9aecda` (journal par requête),
+> S4-5 `679e465` (webhook), S4-7a `de319d4` (e-mail), S4-7b `ca31dff` (drop-in d'égression),
+> S4-7c `f353e81` (durcissement du rendu), S4-8 `43496fe` (gating par gate, opt-in) ; main
+> `d23b13f` → `43496fe` ; gate final 5758 passed, 1 skipped ; invariants I77–I85 VERTS ; suivis et
+> résiduels consolidés en §S4.16.21 (§S4.15.D.2–18). **S3-2..S3-4 toujours EN PAUSE.** Aucun code
+> dans cette version ; prochaine étape : commit `docs(plan)` v1.23 seul.
+>
+> **Historique — Amendement v1.22.14 (2026-12-01)** : revue S4-8 1er passage (BLOCK B1/B2 corrigés) — N2/N4/N5
 > enregistrés, I84 épinglé, résiduel N3 accepté (§S4.16.5 *(v1.22.14)*, §S4.15.D.17).
 >
 > **Amendement v1.22.13 (2026-12-01)** : S4-8 en cours (non commité) — défaut de contrat corrigé
@@ -157,6 +164,15 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.23 (2026-12-01, CLÔTURE de la tranche 2 S4)** — PLAN seul ; aucun code, aucun commit.
+  §S4.16.21 : livraison S4-8 `43496fe` (docs `10d67b1`, gate 5758 / 1 skipped,
+  `test_campaign_per_gate.py` 63 fonctions / 110 cas, aucune exception nominative, BLOCK puis
+  PASS, mutants 41/41 et 45/47 puis 13/14 avec n6 équivalent) ; récapitulatif de la tranche
+  (docs `1e7566f`, `2ebcf54`, `1cfbc44`, `7a0d7b6`, `0e20ee6`, `9722f76`, `20c9eab`, `fba0573`,
+  `10d67b1` ; feats `e9aecda`, `679e465`, `de319d4`, `ca31dff`, `f353e81`, `43496fe` ; main
+  `d23b13f` → `43496fe`) ; statut I77–I85 ; suivis/résiduels consolidés (§S4.15.D.2–17) + D.18
+  (référence morte `test_hourly_cap.py:595-596`). Statuts : S4 tranche 2 LIVRÉE ; S3-2..S3-4 EN
+  PAUSE.
 - **v1.22.14 (2026-12-01, revue S4-8 1er passage — corrections enregistrées)** — PLAN seul ; aucun
   code, aucun commit. §S4.16.5 *(v1.22.14)* : (a) I84 « 10 sans écriture » épinglé par
   `test_must_wait_writes_nothing_even_when_the_loop_would` ; (b) phrase du cas limite au
@@ -2847,7 +2863,7 @@ mutant, timing, second-ordre). Base de comparaison : main `5da6a33` (512 tests +
 
 ---
 
-## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 : S4-0..S4-4 FIGÉS v1.20, LIVRÉS (1160842), S4-5..S4-8 FIGÉS v1.22 (§S4.16) — « Incrément S4 »)
+## Roadmap semi-autonome par phases (v1.11 ; S1 FIGÉ v1.12, LIVRÉ (bbdfbc7) ; S1.5 FIGÉ v1.13, LIVRÉ (e257108) ; S2 FIGÉ v1.15, LIVRÉ (f2049a5) ; S3 FIGÉ v1.17, EN PAUSE après S3-1 (275fcbf) ; S2.5 FIGÉ v1.18, LIVRÉ (8bbca15) ; S4 : S4-0..S4-4 FIGÉS v1.20, LIVRÉS (1160842), S4-5..S4-8 (+S4-7c) FIGÉS v1.22, LIVRÉS (43496fe) (§S4.16, clôture §S4.16.21) — « Incrément S4 »)
 
 Ordre : **S1a → S1b** (livré), **S1.5** (durcissement, FIGÉ v1.13, livré v1.13.1),
 **S2 (FIGÉ v1.15, livré v1.15.1)**, puis **S3 (FIGÉ v1.17, lecture seule, S3b retiré ; point d'arrêt v1.17.1 après S3-1)** — **EN PAUSE** au point d'arrêt Q8 ; pendant la pause, **S2.5 (durcissement post-S3-1, FIGÉ v1.18, livré v1.18.2)** ; reprise de S3 (v1.17.1 → S3-2..S3-4) quand l'utilisateur fournit la sortie `--item-shape` → **S4** (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), indépendants de S3, **LIVRÉS v1.20.5** : 909baff, 1b5fd9d, 7698949, be7168a, 1160842 ; S4-5..S4-8 PROPOSÉS ; décisions §S4.10 ; S3-2..S3-4 toujours EN PAUSE). **Commits directs sur `main`**, un commit conventionnel par unité (S1a-1 … S1b-3),
@@ -6472,7 +6488,7 @@ force-push ; le PLAN v1.17 est commité SEUL (`docs`) avant S3-0.
 
 ---
 
-## Incrément S4 — exécution continue (S4-0..S4-4 FIGÉ v1.20 (2026-12-01), LIVRÉ v1.20.5 ; S4-5..S4-8 FIGÉ v1.22 (2026-12-01), §S4.16)
+## Incrément S4 — exécution continue (S4-0..S4-4 FIGÉ v1.20 (2026-12-01), LIVRÉ v1.20.5 ; S4-5..S4-8 (+S4-7c) FIGÉ v1.22, LIVRÉ v1.23 (2026-12-01), §S4.16)
 
 > **Statut : S4-0..S4-4 FIGÉ v1.20 (2026-12-01)** — validé par l'utilisateur (§S4.10 « Questions
 > S4 — TRANCHÉES ») ; **S4-5..S4-8 PROPOSÉ** (contrat esquissé, non figé). Aucun code ; non
@@ -8152,6 +8168,9 @@ version du PLAN)**
     `per_gate` non lançable** : avec du travail hors des pendings, la notification vient de la
     sortie 10 d'un lancement ; une cible bloquée (fenêtre, suspension, kill, budget, marge) ne
     notifie pas un checkpoint ouvert en attended ; `runner review` le liste (§S4.16.5 *(v1.22.14)*).
+18. *(v1.23, test, non bloquant)* **Référence morte** : `tests/test_hourly_cap.py:595-596` lie
+    `stub.validate_ready` à `engine_mod._Engine.validate_ready` (retiré par S4-8) dans une lambda
+    jamais appelée ⇒ inoffensif ; nettoyage = exception nominative dans une future unité.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -8159,7 +8178,7 @@ ou reprise de S3 à la réception de la sortie `--item-shape`. *(v1.21)* Shakedo
 SOLDÉ) ; tranche 2 PROPOSÉE en §S4.16 (v1.21), puis FIGÉE v1.22 (décisions §S4.16.11) :
 prochaine étape = commit `docs(plan)` v1.22 SEUL, puis S4-6.
 
-### S4.16 Tranche 2 (S4-5..S4-8) — FIGÉ v1.22 (2026-12-01)
+### S4.16 Tranche 2 (S4-5..S4-8) — FIGÉ v1.22 (2026-12-01), LIVRÉE v1.23 (clôture §S4.16.21)
 
 > **Statut : FIGÉ v1.22 (2026-12-01)** — proposé en v1.21, figé sur les décisions utilisateur et
 > les décisions par défaut de l'orchestrateur (§S4.16.11). Aucun code ; non commencé. Base main
@@ -10507,3 +10526,71 @@ internal targets as IP/CIDR assets ».
 | docs v1.22.11 | `fba0573` | — | vert | — | orchestrateur |
 | **S4-7c** | `f353e81` `fix(runner): tighten egress render for internal names and embedded IPv4 (S4-7c)` | `fba0573` → `f353e81` | 5648 passed, 1 skipped | `tests/test_runner_egress.py` : +40 cas (fonctions APPENDUES) | BLOCK au 1er passage (zone IPv6 contenant `#`, (c) ci-dessus), PASS au 2e ; mutants ingénieur 11/11, relecteur 14 + 2 |
 Exception nominative UTILISÉE : 7c-1. Prochaine unité (ordre FIGÉ) : S4-8 (§S4.16.5).
+
+#### S4.16.21 Livraison S4-8 et CLÔTURE de la tranche 2 (v1.23, 2026-12-01)
+**Livraison S4-8** :
+| Unité | Commit | Base → tête | Gate | Tests | Revue |
+|---|---|---|---|---|---|
+| docs v1.22.12–v1.22.14 | `10d67b1` | — | vert | — | orchestrateur |
+| **S4-8** | `43496fe` `feat(campaign): opt-in per-gate checkpoint gating (S4-8)` | `f353e81` → `43496fe` | 5758 passed, 1 skipped | `tests/test_campaign_per_gate.py` : 63 fonctions / 110 cas | relecteur neuf : BLOCK (B1 I84 non testé côté moteur, B2 cas limite absent du runbook) puis PASS ; mutants ingénieur 41/41, relecteur 45/47 puis 13/14 (n6 équivalent : `unheld` est sans effet sous gating `campaign`) |
+Aucune exception nominative utilisée (conforme à §S4.16.8). Défauts de contrat corrigés en
+cours d'unité : v1.22.13 (pas d'empreinte d'attente sous `per_gate` quand du travail reste) et
+v1.22.14 (N2/N4/N5, I84 épinglé côté moteur).
+
+**Récapitulatif de la tranche 2** (base main `d23b13f` → tête `43496fe` ; ordre FIGÉ respecté,
+commits directs sur `main`, docs d'abord) :
+| Unité | Docs (contrat / amendements) | Feat | Gate à la livraison | Exceptions nominatives utilisées |
+|---|---|---|---|---|
+| gel v1.22 | `1e7566f` | — | — | — |
+| **S4-6** journal par requête | `2ebcf54` (v1.22.1–4) | `e9aecda` | 5001 / 1 skipped | 1, 2, 3, 4 |
+| **S4-5** webhook | `1cfbc44` (v1.22.5), `7a0d7b6` (v1.22.6–7) | `679e465` | 5252 / 1 skipped | 5 |
+| **S4-7a** e-mail | `0e20ee6` (v1.22.8) | `de319d4` | 5425 / 1 skipped | 7a-1, 7a-2 |
+| **S4-7b** égression | `9722f76` (v1.22.9), `20c9eab` (v1.22.10) | `ca31dff` | 5608 / 1 skipped | 6, 7, 7b-3 |
+| **S4-7c** durcissement égression | `fba0573` (v1.22.11) | `f353e81` | 5648 / 1 skipped | 7c-1 |
+| **S4-8** gating par gate | `10d67b1` (v1.22.12–14) | `43496fe` | 5758 / 1 skipped | aucune |
+
+**Invariants I77–I85 — statut** (tous mutation-testés sur copie jetable) :
+| Invariant | Unité | Statut |
+|---|---|---|
+| I77 journal write-ahead (+ valeurs cibles non bloquantes, v1.22.1) | S4-6 | VERT |
+| I78 journal sans fuite (+ canaris v1.22.2–4) | S4-6 | VERT |
+| I79 empreinte, écrivains, rotation du journal | S4-6 | VERT |
+| I80 webhook épinglé (+ hôtes non canoniques, v1.22.7) | S4-5 | VERT |
+| I81 notification non bloquante et bornée (`log` hors budget, v1.22.6 ; ordre signaux → persistance → notification, v1.22.7) | S4-5, rejoué S4-7a | VERT |
+| I82 e-mail (TLS sans repli, en-têtes exacts) | S4-7a | VERT |
+| I83 rendu d'égression (+ `NEVER_ALLOW`/métadonnées v1.22.10, S4-7c) | S4-7b, S4-7c | VERT |
+| I84 gating par gate opt-in (« 10 sans écriture » épinglé côté moteur) | S4-8 | VERT |
+| I85 code 18 | S4-6 | VERT |
+I76 (empreinte disque) et I59–I62 (kill) rejoués par chaque unité ; I74 étendu (S4-5 : marge
+`TimeoutStopSec` ; S4-7b : phrases du runbook) ; goldens S1a, I29, S3-0, S4-0 JAMAIS régénérés.
+
+**Suivis et résiduels OUVERTS consolidés** (détail §S4.15.D ; D.1 SOLDÉ par le shakedown) :
+- *Garde-fous de test* : D.2 limites de la garde AST I68 (obfuscation délibérée, aides hors
+  `runner/**`) ; D.3 écrivain épinglé appelé avec un chemin dérivé d'une cible ; D.4 portée d'I74
+  (options documentées, concaténation `"system"+"ctl"`) ; D.10 lacunes de test F7 (`/pass-word/U`)
+  et F8 (`/r%65setlink/U`) du scrubbing journal ; D.12 mutant équivalent de `_path` (exclu).
+- *Documentation* : D.5 runbook — `StateDirectoryMode=0750` optionnel et note `--kill-whom` /
+  `--kill-who` ; D.6 dossier non suivi `/home/bughunter/scratchpad/` laissé par un relecteur (hors
+  dépôt).
+- *Résiduels ACCEPTÉS du journal par requête (S4-6)* : D.7 N1 jetons découpés par
+  sous-délimiteurs ; D.8 N3 paramètres doublement encodés ; D.9 règle d'arrêt des heuristiques ;
+  D.11 formes d'URL non qualifiantes (Nextcloud `/s/`, `/sharing/`, `/signin/`, désinscription,
+  Listmonk, Seafile `/f/`, UUID après mots génériques).
+- *Résiduels ACCEPTÉS des notifications (S4-5/S4-7a)* : D.13 envoi ralenti en phase d'en-têtes
+  (dont `quit()` SMTP après expiration) ; D.14 nom d'hôte de webhook résolvant dans une cible ;
+  D.15 kill posé pendant une notification d'un tick normal.
+- *Résiduel ACCEPTÉ de l'égression (S4-7b)* : D.16 NAT64 local / 6to4 hors de la liste DENY
+  (jamais en ALLOW depuis S4-7c).
+- *Résiduel ACCEPTÉ du gating (S4-8)* : D.17 `checkpoint_pending` non notifié pour une cible
+  `per_gate` non lançable (`runner review` la liste).
+- *Nouveau (v1.23)* : D.18 référence morte dans un test — `tests/test_hourly_cap.py:595-596`
+  (`_engine_select`) définit `stub.validate_ready` via une lambda qui appelle
+  `engine_mod._Engine.validate_ready`, retiré par S4-8 (N5) ; la lambda n'est JAMAIS appelée
+  (`_Engine.select` ne lit plus `validate_ready`) ⇒ inoffensif, suite verte ; le nettoyage
+  modifie un test existant ⇒ exception nominative dans une future unité.
+
+**Statut** : **S4 tranche 2 LIVRÉE** (S4-5, S4-6, S4-7a, S4-7b, S4-7c, S4-8) ; S4-0..S4-4 LIVRÉS
+(tranche 1) ; S4-9 (coût, MCP `runner_status`, kill du solver XBOW/`burp doctor`/tokenizer) NON
+PROPOSÉ ; **S3-2..S3-4 toujours EN PAUSE** (gel v1.17.1 en attente de `burp doctor --item-shape`).
+Prochaine étape : commit `docs(plan)` v1.23 SEUL ; puis décision utilisateur (shakedown VPS de la
+tranche 2 : webhook/e-mail réels, drop-in d'égression installé et sondé ; S4-9 ; reprise S3).
