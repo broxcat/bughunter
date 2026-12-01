@@ -1,5 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Addendum v1.22.7 (2026-12-01)** : revue S4-5 BLOCK — B1 hôtes non canoniques et adresses
+> embarquées refusés/comparés, B2 signaux → persistance → notification sur tout arrêt
+> (§S4.16.15.E, hyp. 231–233).
+>
+> **Amendement v1.22.6 (2026-12-01)** : S4-5 implémenté dans l'arbre de travail (non commité) ;
+> `log` toujours livré en premier et hors budget, notificateur résolu avant toute persistance et
+> fermé, URL de webhook ASCII, dérive acceptée (§S4.16.15, hyp. 226–230).
+>
 > **Livraison v1.22.5 (2026-12-01)** : **S4-6 LIVRÉ** — docs `2ebcf54` (v1.22.1–v1.22.4), feat
 > `e9aecda` (gate 5001 passed, 1 skipped ; PASS au 4e passage) : §S4.16.14 ; suivis
 > §S4.15.D.10–12 ; contrat S4-5 relu contre `e9aecda` (§S4.16.3 *(v1.22.5)*). Prochaine unité :
@@ -123,6 +131,25 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.7 (2026-12-01, revue S4-5 BLOCK B1/B2 — addendum §S4.16.15.E)** — PLAN seul ; aucun
+  code, aucun commit. **B1** : `check_host_form` (point final refusé ; hôte non canonique qui
+  « finit par un nombre » refusé : `2852039166`, `0xa9fea9fe`, `169.254.43518`, `0xcb.0.113.5`),
+  `canonical_host`, `embedded_addresses` (IPv4-mappée, 6to4, NAT64) dans `check_webhook_url`,
+  `notify.email.host` (S4-7a) et `_runner_check_endpoints` ; lacune de test `check_host`
+  (`/%2e%2e/`) comblée ; résiduel DNS → cible accepté (§S4.15.D.14). **B2** : `tick()` ne notifie
+  plus avant `_shutdown` (événements passés en `pending`, notifiés après SIGTERM + persistance du
+  kill) ; drain : SIGUSR1 avant notification ; tous les chemins d'arrêt énumérés. Textes du
+  runbook (`:175`, `:213`), docstring `_drain`, mutant équivalent `cookies.clear()`. Hyp. 231–233.
+- **v1.22.6 (2026-12-01, S4-5 — décisions coordinateur, dérive acceptée)** — PLAN seul ; aucun
+  code, aucun commit. Nouveau §S4.16.15 ; §S4.16.3 (budget) et I81 annotés ; §S4.15.D.13 ; hyp.
+  226–230. (A) `log` toujours EN TÊTE du fan-out, jamais budgété ni reporté :
+  `FanoutNotifier.send_local`, `dispatch_local`, boucle `_notify` exacte (payload reporté =
+  réseau seulement, compte inchangé), tests et mutants. (B) Cycle de vie du notificateur : sites
+  `supervisor.default_deps` ← `cli._runner_deps` ← `cmd_runner_run` et `cli._runner_notify` ←
+  `cmd_runner_release` ; résolution des canaux + contrôle des endpoints AVANT toute persistance
+  (2, rien écrit, sans trace), `close_notifier` en `finally` ; code exact. (C) Ajouts plus
+  stricts de l'ingénieur acceptés ; URL de webhook ASCII exigée (un hôte IDN échappait au filtre
+  de journaux). (D) Goutte-à-goutte en phase d'en-têtes : résiduel accepté.
 - **v1.22.5 (2026-12-01, S4-6 LIVRÉ ; contrat S4-5 relu)** — PLAN seul ; aucun code, aucun
   commit. (1) **§S4.16.14** : S4-6 livré `e9aecda` (docs `2ebcf54`), gate 5001 passed / 1
   skipped, `tests/test_request_journal.py` 95 fonctions / 440 cas + 2 fonctions d'empreinte,
@@ -2352,6 +2379,25 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 225. **Règle d'arrêt des heuristiques** *(v1.22.4)* — le journal est local et hors de tout
      canal sortant ou contexte LLM : au-delà des routes de framework courantes, une nouvelle forme
      est un résiduel accepté plutôt qu'un tour de plus.
+226. **`log` en tête, hors budget** *(v1.22.6, décision coordinateur)* — la trace journald d'une
+     alerte (kill, arrêt) ne doit jamais dépendre d'un canal réseau ; seul le réseau est borné.
+227. **Notificateur résolu avant toute persistance, fermé en `finally`** *(v1.22.6, décision
+     coordinateur)* — une erreur de configuration ne doit jamais survenir après un `release`
+     déjà écrit (état modifié + exit 1) ; aucun client réseau ne reste ouvert.
+228. **Ajouts plus stricts de S4-5 acceptés** *(v1.22.6)* — tous réduisent la surface (filtre de
+     journaux, en-têtes exacts, échéance de lecture, capture élargie, `repr=False`) sans
+     relâcher une règle.
+229. **URL de webhook ASCII seulement** *(v1.22.6)* — le filtre de journaux compare l'URL et
+     l'hôte tels que configurés ; httpx journalise la forme encodée : un IDN fuirait.
+230. **Goutte-à-goutte en en-têtes accepté** *(v1.22.6)* — risque de disponibilité seulement,
+     sur un endpoint de l'opérateur ; un fil par envoi coûterait plus qu'il ne protège.
+231. **Hôte canonique ou refusé** *(v1.22.7, B1)* — le résolveur système accepte des formes IPv4
+     que `ipaddress` refuse ; refuser tout hôte qui « finit par un nombre » (WHATWG) sans être une
+     IP canonique, et tout point final, ferme le contournement sans dépendre du résolveur.
+232. **Adresses embarquées comparées** *(v1.22.7, B1)* — IPv4-mappée, 6to4 et NAT64 désignent
+     une IPv4 : le contrôle de scope et le refus lien-local les testent aussi.
+233. **Signaux, puis persistance, puis notification** *(v1.22.7, B2)* — sur tout chemin d'arrêt,
+     un canal réseau lent ne retarde ni SIGTERM ni l'enregistrement du kill.
 
 ---
 
@@ -7956,6 +8002,14 @@ version du PLAN)**
     capacité est elle-même porteuse (morceau exact), donc `previous = "[REDACTED]"` ou `previous =
     head` donnent le même `after` au segment suivant, et le segment courant n'est pas masqué dans
     les deux cas ⇒ sortie identique pour toute URL ; il est exclu du score de mutation.
+13. *(v1.22.6, résiduel ACCEPTÉ, S4-5/S4-7a)* **Envoi de notification ralenti en phase
+    d'en-têtes** : délais httpx/smtplib par opération ; un envoi peut dépasser la somme des
+    délais. Endpoint choisi par l'opérateur (TLS), enfants autonomes pour kill/stop, heartbeat
+    `stale` visible, SIGKILL du cgroup à l'arrêt (§S4.16.15.D).
+14. *(v1.22.7, résiduel ACCEPTÉ, S4-5)* **Nom d'hôte de webhook résolvant dans une cible** : non
+    détecté à la configuration (aucun DNS dans `_runner_check_endpoints`) ; Teredo idem. Endpoint
+    de l'opérateur ; une résolution ne verrait que les actifs `IP`/`CIDR` et donnerait de faux
+    positifs sur CDN partagés ; S4-7b couvre l'interne (§S4.16.15.E.1).
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -8417,6 +8471,9 @@ def build_notifier(cfg: RunnerConfig, environ: Mapping[str, str] | None = None) 
 def dispatch_safely(notifier: Notifier, payload: Mapping[str, object]) -> str | None: ...
     # INCHANGÉ sauf : NotifyDeliveryError ⇒ str(exc) ("webhook:ConnectTimeout,email:SMTPException")
 ```
+*(v1.22.6 : le paragraphe suivant est PRÉCISÉ par §S4.16.15.A — le canal `log` est toujours
+livré en premier et n'est JAMAIS soumis au budget ni reporté ; le budget ne vise que les canaux
+réseau.)*
 **Budget (supervisor `_notify`)** : `started = deps.clock()` ; avant CHAQUE payload de la file,
 si `deps.clock() - started >= NOTIFY_SEND_BUDGET_S`, ce payload et les suivants sont remis dans
 `retries` SANS incrémenter leur compte ; aucun autre changement (`retries` ≤ `NOTIFY_MAX_RETRIES`
@@ -8689,7 +8746,10 @@ Rattachement : I77–I79, I85 → S4-6 ; I80, I81 → S4-5 (I81 rejoué en S4-7a
   channels` non importé » est RETIRÉE — `cli` importe `resolve_channels` au niveau module ;
   la propriété utile est « aucun client construit, aucune variable lue, aucun `scope.json` lu »
   pour `[log]`)* ;
-  I74 étendu : `TimeoutStopSec ≥ stop_grace_s + 3 × NOTIFY_SEND_BUDGET_S`.
+  I74 étendu : `TimeoutStopSec ≥ stop_grace_s + 3 × NOTIFY_SEND_BUDGET_S`. *(v1.22.6)* + clauses
+  §S4.16.15 : ligne journald de CHAQUE payload dans le même appel `_notify` même budget épuisé ;
+  `log` livré avant tout canal réseau quel que soit l'ordre configuré ; `runner release` résout
+  les canaux et vérifie les endpoints AVANT toute persistance ; notificateurs fermés.
 - **I82 E-mail** : échec STARTTLS ⇒ ni `login` ni `send_message` ; `login` jamais avant TLS ;
   `security: none` vers un hôte non bouclage, ou avec identifiants ⇒ 2 ; CR/LF dans une adresse ⇒
   2 ; en-têtes EXACTS (From, To, Subject, Date, Message-ID au domaine `bughunter.invalid`),
@@ -9426,3 +9486,305 @@ capacité par position) ⇒ v1.22.3 ; passage 3 BLOCK **B2/B3** (mots accolés, 
 par la règle d'arrêt : §S4.15.D.10–12). Contrat effectif du journal = §S4.16.2 + §S4.16.12 +
 §S4.16.13.E. Prochaine unité (ordre FIGÉ) : **S4-5** (webhook), contrat relu contre `e9aecda`
 *(v1.22.5)* en §S4.16.3.
+
+#### S4.16.15 Amendement v1.22.6 — S4-5 : décisions coordinateur et dérive acceptée (2026-12-01)
+Vérifié contre l'arbre de travail S4-5 NON commité (base main `e9aecda` + docs v1.22.5) :
+`runner/{channels,notify,supervisor,config}.py`, `cli.py`. PLAN seul ; le contrat v1.22–v1.22.5
+reste inchangé hors des points ci-dessous.
+
+**A. Canal `log` toujours livré en premier, jamais budgété ni reporté** *(décision
+coordinateur, hyp. 226)* — constaté : `FanoutNotifier` contient `log`, et le budget du
+superviseur reporte le PAYLOAD entier ; un webhook qui pend à l'arrêt pouvait laisser
+`kill_engaged`/`runner_stopped` sans ligne journald (contraire à hyp. 201). Texte EXACT :
+```python
+# runner/notify.py (v1.22.6)
+class FanoutNotifier:
+    def __init__(self, channels: Sequence[tuple[str, Notifier]],
+                 closers: Sequence[Callable[[], None]] = ()) -> None: ...
+        # `channels` : ("log", LogNotifier()) EN TÊTE (ValueError sinon), puis les canaux réseau
+    def send(self, payload: Mapping[str, object]) -> None: ...
+        # INCHANGÉ (log d'abord puisqu'il est en tête ; canal déjà livré pour CE payload sauté ;
+        # échec(s) ⇒ NotifyDeliveryError après avoir tenté tous les canaux)
+    def send_local(self, payload: Mapping[str, object]) -> None: ...
+        # le canal `log` SEUL ; mémorisé comme livré (un send() ultérieur du même payload ne le
+        # répète pas) ; échec ⇒ NotifyDeliveryError((("log", <label>),))
+    def close(self) -> None: ...      # appelle chaque `closer`, toute Exception supprimée
+def build_notifier(cfg: RunnerConfig, environ: Mapping[str, str] | None = None) -> Notifier: ...
+    # [log] seul ⇒ LogNotifier() (inchangé) ; sinon FanoutNotifier([("log", LogNotifier()),
+    # *réseau dans l'ordre de notify.channels, `log` ignoré là où il apparaît], closers=[
+    # webhook.close, …]) — `log` EN TÊTE quel que soit l'ordre configuré ([webhook, log] compris)
+def close_notifier(notifier: Notifier) -> None: ...
+    # isinstance(notifier, FanoutNotifier) ⇒ notifier.close() ; sinon rien (LogNotifier, fakes)
+```
+Superviseur, `_notify` (texte EXACT de la boucle) :
+```python
+queue = [*self.retries, *((notification_payload(e, runner=…, alias_of=…), 0, e) for e in events)]
+self.retries = []
+failures: list[Event] = []
+started = self.deps.clock()
+budgeted = isinstance(self.deps.notifier, FanoutNotifier)   # [log] seul / fakes : jamais budgété
+for payload, tries, event in queue:
+    if budgeted and self.deps.clock() - started >= NOTIFY_SEND_BUDGET_S:
+        error = dispatch_local(self.deps.notifier, payload)  # ligne journald, MÊME appel
+        if error is not None:
+            failures.append(Event("notify_failed", now, target=event.target, detail=error))
+        self.retries.append((payload, tries, event))         # réseau reporté, compte INCHANGÉ
+        continue
+    error = dispatch_safely(self.deps.notifier, payload)
+    … (inchangé : notify_failed, réessai si tries < NOTIFY_MAX_RETRIES)
+```
+`dispatch_local(notifier, payload) -> str | None` (`runner/notify.py`) : comme
+`dispatch_safely` mais via `send_local` (FanoutNotifier) ; jamais levée. Sémantique : chaque
+payload d'un appel `_notify` produit sa ligne journald DANS cet appel, quel que soit l'état du
+budget ; le budget borne seulement le temps passé à COMMENCER des envois réseau ; un payload
+reporté garde son compte de tentatives et, au tick suivant, `send()` saute `log` (déjà livré).
+Tests (fichier S4-5 `tests/test_runner_webhook.py`) : (i) webhook espion qui avance l'horloge de
+`NOTIFY_SEND_BUDGET_S` au premier envoi, 5 payloads ⇒ 5 lignes `notify` (caplog) pendant CE
+`_notify`, 1 seul envoi réseau, 4 reports à compte inchangé ; (ii) `kill_engaged` puis
+`runner_stopped` sous webhook pendant ⇒ les deux lignes journald présentes à la sortie 14 ;
+(iii) `channels: [webhook, log]` ⇒ ligne journald AVANT l'appel webhook (ordre espion) ;
+(iv) payload reporté puis réessayé ⇒ UNE seule ligne journald au total. Mutants : `log` soumis
+au budget (report sans `send_local`) ⇒ (i)/(ii) rouges ; ordre configuré respecté pour `log`
+⇒ (iii) rouge ; `send_local` non mémorisé ⇒ (iv) rouge.
+
+**B. Cycle de vie du notificateur dans la CLI** *(décision coordinateur, hyp. 227)* — constaté :
+`cli._runner_notify` (`cli.py:2855-2858`) construit le notificateur APRÈS la persistance du
+release (`cmd_runner_release`, `cli.py:2861-2913`, appels `:2886` budget et `:2910` cible) : une
+variable manquante ⇒ `RunnerConfigError` non attrapée (exit 1 + trace) alors que `HALT` est déjà
+supprimé / `runner.json` déjà réécrit ; aucun contrôle de recouvrement de scope ; aucun
+notificateur fermé (ni `runner run`, ni `release`). **Sites qui construisent un notificateur**
+(liste FERMÉE, grep `build_notifier`/`default_deps`/`_runner_deps` sur l'arbre S4-5) :
+`supervisor.default_deps` (`runner/supervisor.py:202-205`), appelé par `cli._runner_deps`
+(`cli.py:2636`) depuis `cmd_runner_run` (`cli.py:2690`) ; `cli._runner_notify` (`cli.py:2857`)
+depuis `cmd_runner_release` (`:2886`, `:2910`). Règle : tout chemin CLI qui construit un
+notificateur résout les canaux ET contrôle les endpoints AVANT toute persistance (échec ⇒
+message `"{exc}; nothing written"` nommant la clé/variable seulement, exit 2, aucune trace,
+arborescence identique) et ferme le notificateur dans un `finally`. Code EXACT :
+```python
+def cmd_runner_run(args):
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    try:
+        resolved = resolve_channels(cfg)
+        _runner_check_endpoints(cfg, resolved)
+        deps = _runner_deps(cfg)
+    except RunnerConfigError as exc:
+        return _fail(f"{exc}; nothing written", EXIT_USAGE)
+    try:
+        return run_runner(cfg, deps, once=args.once)
+    finally:
+        close_notifier(deps.notifier)
+
+def _runner_notify(cfg, notifier, event):          # NE construit plus rien
+    dispatch_safely(notifier, notification_payload(event, runner=cfg.runner_label,
+                                                   alias_of=aliases(cfg)))
+
+def cmd_runner_release(args):
+    config.load_dotenv()
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    try:
+        resolved = resolve_channels(cfg)
+        _runner_check_endpoints(cfg, resolved)
+        notifier = build_notifier(cfg)
+    except RunnerConfigError as exc:
+        return _fail(f"{exc}; nothing written", EXIT_USAGE)
+    try:
+        …corps actuel INCHANGÉ (lstat/unlink de HALT ou runner.json sous state.lock, journal),
+        les deux appels devenant _runner_notify(cfg, notifier, event)…
+    finally:
+        close_notifier(notifier)
+```
+`[log]` seul : `resolve_channels` ne lit rien, `_runner_check_endpoints` rend aussitôt (aucun
+`scope.json` lu), `build_notifier` rend `LogNotifier` — comportement de `release` inchangé.
+`runner status|review|requests` (et `egress`, S4-7b, qui appelle `resolve_channels` sans
+construire de notificateur) restent sans notificateur. Tests : `release --budget|--target` avec
+webhook configuré et variable absente ⇒ 2, `HALT` toujours présent / `runner.json` et
+`events.jsonl` octet pour octet identiques, stderr sans `Traceback` ni valeur ; endpoint dans le
+scope ⇒ même résultat ; `close` espion du webhook appelé exactement une fois en `run` (retour
+normal ET exception de `run_runner`) et en `release`. Mutants : construction après persistance ⇒
+rouge ; `finally` retiré ⇒ rouge.
+
+**C. Ajouts plus stricts de l'ingénieur — ACCEPTÉS** (hyp. 228) : déballage des IPv6
+IPv4-mappées (`::ffff:a.b.c.d`) pour les règles d'adresse (une IPv4-mappée de bouclage reste
+refusée en `http`, plus strict) ; `logging.Filter` installé sur `httpx`, `httpcore.connection`,
+`httpcore.http11`, `httpcore.http2`, `httpcore.proxy`, `httpcore.socks`, qui SUPPRIME tout
+enregistrement dont le message contient l'URL, l'hôte ou le jeton du webhook (quel que soit le
+niveau de journalisation choisi par l'opérateur) ; ensemble d'en-têtes EXACT imposé (en-têtes
+par défaut du client retirés, seuls `host`/`content-length` de cadrage restent) ; échéance
+murale de lecture de la réponse (`timeout_s`) en plus des délais httpx ; capture élargie
+(`httpx.HTTPError`, `InvalidURL`, `StreamError`, `OSError` ⇒ `ChannelError(<Type>) from None`) ;
+secrets en `field(repr=False)` dans `ResolvedChannels` ; libellé d'échec = message VALIDÉ de
+`ChannelError` (identifiant ≤ 64 car. ou `HTTP status <1..3 chiffres>`, sinon `ChannelError`),
+p. ex. `"webhook:HTTP status 503"` (journal local seulement : `notify_failed` n'est jamais
+notifié) ; `build_notifier` convertit `(OSError, ValueError)` (dont `ssl.SSLError`) en
+`RunnerConfigError` ; `NotifyConfig` ne gagne que `webhook` en S4-5 (`email` en S4-7a,
+cohérent avec v1.22.5). **Un seul point resserré** *(v1.22.6, hyp. 229)* : le filtre compare des
+chaînes, or httpx journalise l'URL ENCODÉE (hôte IDN en punycode) alors que `urlsplit` rend
+l'hôte Unicode — un hôte IDN échapperait au filtre ; `check_webhook_url` exige donc une URL
+ENTIÈREMENT ASCII (`url.isascii()`, sinon `RunnerConfigError(« the webhook URL must be ASCII
+(write an IDN host in punycode) »)`). Ligne de test : `https://exämple.test/h` ⇒ 2 ; mutant :
+contrôle ASCII retiré ⇒ rouge.
+
+**D. Résiduel ACCEPTÉ — lenteur goutte-à-goutte en phase d'en-têtes** *(hyp. 230)* : les délais
+httpx sont PAR OPÉRATION ; un endpoint qui envoie ses en-têtes octet par octet juste sous
+`timeout_s` peut prolonger UN envoi au-delà de la somme des délais (l'échéance murale ne couvre
+que le corps). Recommandation retenue : **accepter** — l'endpoint est choisi par l'opérateur et
+authentifié par TLS (jamais contrôlé par la cible) ; les enfants appliquent eux-mêmes kill et
+stop à leur prochain acte sortant (§S4.4.3) ; un runner bloqué devient visible (`runner status` :
+heartbeat `stale` > 3 × `poll_interval_s`) ; à l'arrêt, `TimeoutStopSec` puis SIGKILL du cgroup
+est le filet (sûr : E1, règle 5). Resserrer exigerait un fil d'exécution par envoi (fil
+abandonné en cas de dépassement) ou des E/S de socket bas niveau : surface accrue dans
+`runner/**` pour un risque de disponibilité seulement. Même résiduel pour SMTP (S4-7a). Suivi
+§S4.15.D.13.
+
+**E. Addendum v1.22.7 — revue S4-5 BLOCK B1/B2 : correctifs (décision orchestrateur : CORRIGER,
+aucun résiduel pour B1/B2) (2026-12-01)** — vérifié contre l'arbre de travail S4-5
+(`runner/{channels,supervisor,notify}.py`, `cli._runner_check_endpoints`).
+
+**E.1 — B1 : formes d'hôte non canoniques.** Constaté (reproduit) : `ipaddress.ip_address`
+refuse `2852039166`, `0xa9fea9fe`, `169.254.43518`, `0xcb.0.113.5` (ce ne sont donc pas des
+« IP littérales » pour nos règles), mais le résolveur (`getaddrinfo`/`inet_aton`) les accepte et
+les traduit en `169.254.169.254` / `203.0.113.5` ⇒ contournement du refus lien-local/métadonnées
+ET du contrôle « endpoint dans un scope » ; `[::ffff:203.0.113.5]` (IPv4-mappée) échappait au
+test contre un actif CIDR IPv4 ; un point final (`a.example.`, `intranet.`) échappait à
+`check_host`/`covers_url`. Texte EXACT (`runner/channels.py`) :
+```python
+_NUMERIC_LABEL = re.compile(r"[0-9]+|0[xX][0-9A-Fa-f]*")
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+def canonical_host(host: str) -> str:
+    """Forme de comparaison : minuscules, UN point final retiré."""
+    host = host.lower()
+    return host[:-1] if host.endswith(".") else host
+
+def embedded_addresses(ip: ipaddress.IPv4Address | ipaddress.IPv6Address
+                       ) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...]:
+    """`ip` + l'IPv4 qu'elle embarque : `ipv4_mapped`, `sixtofour`, NAT64 `64:ff9b::/96`."""
+    out: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ip]
+    if isinstance(ip, ipaddress.IPv6Address):
+        out += [v4 for v4 in (ip.ipv4_mapped, ip.sixtofour) if v4 is not None]
+        if ip in _NAT64:
+            out.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return tuple(out)
+
+def check_host_form(host: str, what: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """RunnerConfigError sauf IP littérale CANONIQUE (`ipaddress.ip_address`) ou nom DNS qui ne
+    « finit pas par un nombre » (WHATWG : dernière étiquette tout-chiffres ou `0x…`) ; jamais
+    de point final. Rend l'IP si littérale."""
+    if host.endswith("."):
+        raise RunnerConfigError(f"{what}: the host must not end with '.'")
+    ip = _literal_ip(host)
+    if ip is not None:
+        return ip
+    if _NUMERIC_LABEL.fullmatch(host.rsplit(".", 1)[-1]):
+        raise RunnerConfigError(f"{what}: non-canonical numeric host (write an IPv4 as a.b.c.d)")
+    return None
+```
+- `check_webhook_url` : `host = split.hostname` (déjà en minuscules, crochets retirés) puis
+  `ip = check_host_form(host, "the webhook URL")` AVANT toute autre règle d'hôte ; le refus
+  lien-local/non spécifié teste `embedded_addresses(ip)` contre `_REFUSED_NETWORKS` ; la
+  tolérance `http` reste sur `ip` SEUL (une forme embarquée n'est jamais tolérée en `http`).
+- S4-7a : `notify.email.host` passe par `check_host_form(host, "notify.email.host")` à l'analyse.
+- `cli._runner_check_endpoints` : `host = canonical_host(host)` ; `inside = guard.check_host(host)
+  .allow or (rôle webhook and guard.covers_url(url)) or (ip := _literal_ip(host)) is not None and
+  any(a in net for a in embedded_addresses(ip) for net in networks)` (réseaux `IP`/`CIDR` du
+  scope, v4 et v6 ; une comparaison de versions différentes est fausse, jamais une erreur).
+- Tests (`tests/test_runner_webhook.py`) ⇒ exit 2, `state/.runner/` non créé : `https://2852039166/h`,
+  `https://0xa9fea9fe/h`, `https://169.254.43518/h` (forme numérique) ; actif `203.0.113.5` +
+  `https://3405803781/h` (forme numérique) ; actif CIDR `203.0.113.0/24` + `https://0xcb.0.113.5/h`
+  (forme), `https://[::ffff:203.0.113.5]/h`, `https://[64:ff9b::cb00:7105]/h`,
+  `https://[2002:cb00:7105::]/h` (scope, adresse embarquée) ; actif URL `https://a.example/` +
+  `https://a.example./h`, actif HOSTNAME `intranet` + `https://intranet./h` (point final) ;
+  **lacune comblée (non bloquante)** : actif `a.example` + `https://a.example/%2e%2e/h` ⇒ 2
+  (seul `check_host` l'attrape : `covers_url` refuse l'encodage ambigu). Non-régression :
+  `https://hooks.example.com/h`, `https://198.51.100.7/h`, `https://[2001:db8::1]/h` acceptés hors
+  scope. Mutants : refus du point final retiré ; règle `_NUMERIC_LABEL` retirée ;
+  `embedded_addresses` réduit à `(ip,)` ; `guard.check_host(...)` retiré de
+  `_runner_check_endpoints` ⇒ chacun rouge.
+- **Résiduel explicite (recommandé : ACCEPTER)** : un NOM d'hôte de webhook qui RÉSOUT dans
+  l'espace d'adresses d'une cible n'est pas détecté à la configuration (aucune résolution DNS
+  dans le contrôle). Raison : endpoint choisi par l'opérateur ; le contrôle vise les erreurs de
+  configuration, pas un adversaire ; une résolution au démarrage n'attraperait que les actifs
+  `IP`/`CIDR` (les actifs nommés ne se comparent pas par IP, et une IP de CDN partagée donnerait de
+  faux positifs) et ajouterait des E/S réseau au démarrage ; la couche S4-7b (deny-internal)
+  couvre le cas interne, et le mode allowlist rend visible toute destination. Suivi §S4.15.D.14.
+  Également hors détection : Teredo (`2001::/32`) — même raison.
+
+**E.2 — B2 : notification AVANT l'arrêt.** Constaté (reproduit) : `tick()` appelle
+`self._notify(now, sent)` (`runner/supervisor.py:563`) AVANT `_shutdown` qui envoie SIGTERM
+(`:488-489`) puis persiste `kill_engaged` (`:490-492`) ; avec des réessais webhook en attente,
+SIGTERM et l'enregistrement du kill étaient retardés jusqu'au budget + un payload. **Règle (tous
+chemins d'arrêt)** : signaux aux enfants PUIS persistance PUIS notification. Texte EXACT :
+```python
+# runner/supervisor.py — fin de tick() (remplace :563-578)
+        if kill is not None:
+            return self._shutdown(signal.SIGTERM, now, [Event(
+                "kill_engaged", now, detail=str(kill))], RUNNER_KILLED, pending=sent)
+        if stopping:
+            return self._shutdown(signal.SIGTERM, now, [], RUNNER_OK, stop_file=stop_file,
+                                  pending=sent)
+        if self.stop.drain:
+            for child in self.children.values():
+                if not child.signalled:
+                    child.send(signal.SIGUSR1)
+            self._notify(now, sent)                      # APRÈS les signaux de drain
+            if not self.children:
+                self._record(now, [Event("runner_stopped", now, exit=RUNNER_OK)])
+                return RUNNER_OK
+            return None
+        self._notify(now, sent)
+        self._spawn(now, spawn)
+        return None
+
+# runner/supervisor.py — _shutdown (signature et appel de notification seulement)
+    def _shutdown(self, sig: int, now: float, events: list[Event], code: int, *,
+                  stop_file: bool = False, pending: Sequence[Event] = ()) -> int:
+        for child in self.children.values():
+            child.send(sig)                              # 1. signaux
+        with state_lock(self.root):
+            self._reload()
+            sent = self._commit(now, events)             # 2. kill_engaged persisté
+        self._notify(now, [*sent, *pending])             # 3. puis TOUT ce qui reste à notifier
+        … (inchangé : _wait_children, STOP, runner_stopped)
+```
+(`pending` = événements du tick DÉJÀ persistés et journalisés sous le verrou ; seule leur
+notification est retardée après les signaux.) **Chemins d'arrêt énumérés (arbre S4-5)** :
+`tick` kill global / `STOP` / signal (`supervisor.py:547-568`) ⇒ corrigé ci-dessus ; `tick` drain
+SIGUSR1 (`:569-576`) ⇒ corrigé (signaux avant notification) ; `_shutdown` (`:483-505`) ⇒ déjà
+signaux → persistance → notification, reçoit `pending` ; `_wait_children`/`_reap_and_commit`
+(`:450-481`) ⇒ enfants déjà signalés, l'échéance de grâce est mesurée sur l'horloge (le temps de
+notification s'y impute), inchangé ; budget (`_halt_budget`, `:437-448`, appelé `:545-546` et
+`:557-558`) ⇒ `HALT` écrit sous le verrou AVANT commit/notification, aucun enfant à signaler
+(l'enfant s'arrête seul en 16), inchangé ; `_supervise_runtime` (drain/SIGTERM d'un enfant trop
+long) ⇒ signaux sous le verrou avant commit, inchangé ; démarrage sous kill (`run`, `:597-601`)
+⇒ aucun enfant, `_record` (persistance puis notification), inchangé ; exception inattendue
+(`run_runner`, `terminate_children`) ⇒ aucune notification, inchangé. Tests : webhook dont le
+premier POST pend (horloge avancée du budget) ⇒ réessai en attente ; puis kill global ⇒ au
+PREMIER POST après le kill, l'espion constate SIGTERM déjà reçu par chaque enfant vivant ET
+`kill_engaged` dans `events.jsonl` ; idem avec `STOP` (SIGTERM reçu, `STOP` encore présent) et
+avec SIGUSR1 runner (drain : SIGUSR1 reçu avant le POST). Mutant : `_notify(now, sent)` replacé
+avant `_shutdown` ⇒ rouge ; `pending` ignoré ⇒ événements du tick jamais notifiés ⇒ rouge.
+
+**E.3 — Corrections de texte (runbook et docstrings, sans changement de contrat)** :
+- `packaging/systemd/README.md:175` — remplacer « A notification never delays a kill, a halt or
+  a stop: they are persisted first; » par : « A notification never delays a kill, a halt or a
+  stop: the runner first signals its children (SIGTERM, or SIGUSR1 for a drain), then persists
+  the kill/stop, and only then notifies; » (vrai après E.2).
+- `packaging/systemd/README.md:213` — remplacer « (room for three bounded notification rounds of
+  a webhook; raise both via `systemctl edit` if needed) » par : « (at shutdown the runner signals
+  its children first, then notifies in rounds that start no new webhook POST after 10 s — one
+  round for the stop/kill, one per child exit while it waits, one for `runner_stopped`; the
+  journald line is always written first; if notifications still overrun, systemd's SIGKILL at
+  `TimeoutStopSec` is the backstop, safe because every stop is persisted before any
+  notification; raise both via `systemctl edit` if needed) ».
+- Docstring de `WebhookNotifier._drain` : « Reads raw chunks until at least
+  `WEBHOOK_MAX_RESPONSE` bytes were received or the channel timeout elapsed, then abandons the
+  rest: memory is bounded by `WEBHOOK_MAX_RESPONSE` plus ONE transport read (≤ 64 KiB); a lying
+  `Content-Length` changes nothing. »
+- `client.cookies.clear()` (`channels.py:247`) : défense en profondeur — l'ensemble d'en-têtes
+  EXACT imposé retire déjà tout en-tête `cookie` ; le mutant qui le supprime est ÉQUIVALENT
+  (exclu du score de mutation).
