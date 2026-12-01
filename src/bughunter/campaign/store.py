@@ -235,8 +235,10 @@ class CampaignStore:
         return [Checkpoint.from_record(r)
                 for r in _fold(read_jsonl(self.checkpoints_path), "checkpoint")]
 
-    def put_checkpoint(self, ck: Checkpoint) -> Checkpoint:
-        """Append (stamps ``ts``). A decided checkpoint is final; one pending per campaign."""
+    def put_checkpoint(self, ck: Checkpoint, *, per_gate: bool = False) -> Checkpoint:
+        """Append (stamps ``ts``). A decided checkpoint is final; one pending per campaign —
+        or, with ``per_gate`` (S4-8, a ``gating: per_gate`` campaign), one pending per
+        (campaign, gate): a pending checkpoint of ANOTHER gate is then accepted."""
         existing = {c.id: c for c in self._all_checkpoints()}
         previous = existing.get(ck.id)
         if previous is not None and previous.state == "decided":
@@ -245,7 +247,14 @@ class CampaignStore:
             ck.campaign_id, ck.gate, ck.item_ids
         ):
             raise ValueError(f"checkpoint {ck.id}: campaign/gate/item_ids are immutable")
-        if ck.state == "pending" and any(
+        if per_gate:
+            if ck.state == "pending" and any(
+                c.state == "pending" and c.campaign_id == ck.campaign_id
+                and c.gate == ck.gate and c.id != ck.id
+                for c in existing.values()
+            ):
+                raise ValueError("another checkpoint is already pending for this gate")
+        elif ck.state == "pending" and any(
             c.state == "pending" and c.campaign_id == ck.campaign_id and c.id != ck.id
             for c in existing.values()
         ):
@@ -258,8 +267,18 @@ class CampaignStore:
         return sorted((c for c in self._all_checkpoints() if c.campaign_id == campaign_id),
                       key=lambda c: c.id)
 
+    def pending_checkpoints(self, campaign_id: str) -> list[Checkpoint]:
+        """Every pending checkpoint of the campaign, ordered by id (S4-8: several only under
+        ``gating: per_gate``, at most one per gate)."""
+        return [c for c in self.checkpoints(campaign_id) if c.state == "pending"]
+
     def pending_checkpoint(self, campaign_id: str) -> Checkpoint | None:
-        pending = [c for c in self.checkpoints(campaign_id) if c.state == "pending"]
+        """THE pending checkpoint (``None``: none). Several pending (``per_gate``) =>
+        ``ValueError``: a caller never silently picks one of them."""
+        pending = self.pending_checkpoints(campaign_id)
+        if len(pending) > 1:
+            raise ValueError("several checkpoints are pending for this campaign; use "
+                             "pending_checkpoints")
         return pending[0] if pending else None
 
     # -- card-use history (S2-3, §S2.5) --------------------------------------------

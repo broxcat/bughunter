@@ -28,6 +28,11 @@ Actor = Literal["engine", "human"]
 CampaignState = Literal["running", "paused", "blocked", "capped", "done", "error", "abandoned"]
 DropReason = Literal["OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "CAP_ITEMS"]
 CheckpointState = Literal["pending", "decided"]
+# S4-8 (§S4.16.5, D5): opt-in per-gate checkpoints, FROZEN at `campaign run`. "campaign" (the
+# default, §S1.9 unchanged) = at most ONE pending checkpoint per campaign; "per_gate" = at most
+# one pending checkpoint PER GATE (the engine keeps running approved items meanwhile).
+Gating = Literal["campaign", "per_gate"]
+GATINGS: tuple[str, ...] = ("campaign", "per_gate")
 
 TERMINAL: frozenset[Status] = frozenset({"confirmed", "discarded", "done"})
 ASSET_STATUSES: frozenset[Status] = frozenset({"to_recon", "done", "discarded", "needs_human"})
@@ -387,9 +392,12 @@ class CampaignConfig:
     enable_timing: bool = False
     enable_second_order: bool = False
     max_steps: int = 6
+    gating: Gating = "campaign"      # S4-8 (§S4.16.5): field ADDED LAST, frozen at `run`
 
     def to_record(self) -> dict[str, Any]:
-        return {
+        """The ``campaign.json`` form: ``gating`` is OMITTED at its default ("campaign"), so a
+        default campaign's file stays byte-identical to a pre-S4-8 one (D5)."""
+        record: dict[str, Any] = {
             "gates": sorted(self.gates), "max_attempts": self.max_attempts,
             "max_iterations": self.max_iterations, "max_items": self.max_items,
             "families": list(self.families), "surface": self.surface,
@@ -397,12 +405,24 @@ class CampaignConfig:
             "enable_mutation": self.enable_mutation, "enable_timing": self.enable_timing,
             "enable_second_order": self.enable_second_order, "max_steps": self.max_steps,
         }
+        if self.gating != "campaign":
+            record["gating"] = self.gating
+        return record
+
+    def full_record(self) -> dict[str, Any]:
+        """Every key, ``gating`` ALWAYS included (the comparison form of ``resume``)."""
+        return self.to_record() | {"gating": self.gating}
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> CampaignConfig:
-        unknown = set(record) - set(cls().to_record())
+        unknown = set(record) - set(cls().full_record())  # J2: "gating" is a known key
         if unknown:
             raise ValueError(f"unknown config key(s): {sorted(unknown)}")
+        gating = record.get("gating", "campaign")
+        if not isinstance(gating, str):
+            raise TypeError("gating must be a str")
+        if gating not in GATINGS:
+            raise ValueError(f"unknown gating: {gating!r} (one of {', '.join(GATINGS)})")
         gates = _str_tuple(record.get("gates", sorted(DEFAULT_GATES)), "gates")
         families = _str_tuple(record.get("families", []), "families")
         bools = ("surface", "skip_recon", "retest", "enable_mutation", "enable_timing",
@@ -422,6 +442,7 @@ class CampaignConfig:
         config = cls(
             gates=frozenset(cast("tuple[Gate, ...]", gates)),
             families=cast("tuple[Family, ...]", families),
+            gating=cast(Gating, gating),
             **values,
         )
         validate_config(config)
@@ -436,6 +457,8 @@ def validate_config(config: CampaignConfig) -> None:
     unknown_gates = set(config.gates) - _GATES
     if unknown_gates:
         raise ValueError(f"unknown gate(s): {sorted(unknown_gates)}")
+    if config.gating not in GATINGS:  # S4-8: a hand-built config too (from_record checks first)
+        raise ValueError(f"unknown gating: {config.gating!r}")
     unknown_families = set(config.families) - _FAMILIES
     if unknown_families:
         raise ValueError(f"unknown family(ies): {sorted(unknown_families)}")

@@ -24,8 +24,8 @@ from datetime import datetime
 from typing import Any
 
 from bughunter import config
-from bughunter.campaign import CampaignStore, Checkpoint
-from bughunter.campaign.engine import next_pick_is_recon
+from bughunter.campaign import CampaignStore, Checkpoint, Gate
+from bughunter.campaign.engine import may_progress, next_pick_is_recon
 
 from .config import RunnerConfig
 from .plan import CampaignView, TargetState
@@ -34,11 +34,16 @@ _READ_ERRORS = (ValueError, TypeError, KeyError, OSError)
 
 
 def fingerprint(iterations: int, counts: Mapping[str, int], pending: tuple[str, str, int] | None,
-                decided: int, max_iterations: int) -> str:
+                decided: int, max_iterations: int, *, per_gate: bool = False,
+                pendings: tuple[tuple[str, str, int], ...] = ()) -> str:
     """Hash of what a human action changes (§S4.4.7): iterations, count per status, the
-    pending checkpoint, the number of decided checkpoints, ``max_iterations``."""
-    doc = json.dumps([iterations, sorted(counts.items()), list(pending) if pending else None,
-                      decided, max_iterations], sort_keys=True)
+    pending checkpoint, the number of decided checkpoints, ``max_iterations``. S4-8:
+    ``per_gate`` adds EVERY pending checkpoint; without it the document is unchanged."""
+    parts: list[Any] = [iterations, sorted(counts.items()), list(pending) if pending else None,
+                        decided, max_iterations]
+    if per_gate:
+        parts.append([list(p) for p in pendings])
+    doc = json.dumps(parts, sort_keys=True)
     return hashlib.sha256(doc.encode("utf-8")).hexdigest()[:32]
 
 
@@ -74,10 +79,12 @@ def read_view(target: str) -> CampaignView:
     counts: dict[str, int] = {}
     for item in items:
         counts[item.status] = counts.get(item.status, 0) + 1
-    pending_ck = next((c for c in checkpoints if c.state == "pending"), None)
-    pending = (None if pending_ck is None
-               else (pending_ck.id, pending_ck.gate, len(pending_ck.item_ids)))
+    pending_cks = [c for c in checkpoints if c.state == "pending"]   # sorted by id
+    pendings: tuple[tuple[str, Gate, int], ...] = tuple(
+        (c.id, c.gate, len(c.item_ids)) for c in pending_cks)
+    pending = pendings[0] if pendings else None
     decided = sum(1 for c in checkpoints if c.state == "decided")
+    gating = meta.config.gating
     return CampaignView(
         target=target, campaign_id=meta.id, state=meta.state, last_exit=meta.last_exit,
         iterations=meta.iterations, max_iterations=meta.config.max_iterations,
@@ -85,20 +92,23 @@ def read_view(target: str) -> CampaignView:
         needs_human=counts.get("needs_human", 0), confirmed=counts.get("confirmed", 0),
         readable=True,
         fingerprint=fingerprint(meta.iterations, counts, pending, decided,
-                                meta.config.max_iterations),
-        recon_next=next_pick_is_recon(items))
+                                meta.config.max_iterations, per_gate=gating == "per_gate",
+                                pendings=pendings),
+        recon_next=next_pick_is_recon(items), pendings=pendings, gating=gating,
+        dispatchable=may_progress(items, pending_cks))
 
 
-def pending_checkpoint(target: str) -> Checkpoint | None:
-    """The pending checkpoint of ``target``'s campaign (read-only; ``None`` if unreadable)."""
+def pending_checkpoints(target: str) -> list[Checkpoint]:
+    """Every pending checkpoint of ``target``'s campaign, by id (read-only; ``[]`` if
+    unreadable)."""
     try:
         store = _store(target)
         meta = store.load_meta() if store is not None else None
         if store is None or meta is None:
-            return None
-        return store.pending_checkpoint(meta.id)
+            return []
+        return store.pending_checkpoints(meta.id)
     except _READ_ERRORS:
-        return None
+        return []
 
 
 def _age(ts: str, now: float) -> float | None:
@@ -137,15 +147,18 @@ def review_queue(cfg: RunnerConfig, targets: Mapping[str, TargetState], now: flo
         view = read_view(t)
         st = targets.get(t, TargetState())
         if view.pending is not None:
-            ck = pending_checkpoint(t)
-            ck_id, gate, n = view.pending
-            entries.append(ReviewEntry(
-                t, tc.alias, "checkpoint", view.campaign_id, ck_id, gate, n,
-                _age(ck.ts, now) if ck is not None else None, commands=(
-                    f"bughunter campaign review {q}",
-                    f"bughunter campaign approve {q} {ck_id} --all | --only #1[,#2…] "
-                    "| --reject #n[,…]",
-                    f"bughunter campaign reject {q} {ck_id}")))
+            stamps = {c.id: c.ts for c in pending_checkpoints(t)}
+            several = len(view.pendings) > 1   # S4-8: review then needs the checkpoint id
+            for ck_id, gate, n in view.pendings or (view.pending,):   # S4-8: one per pending
+                ts = stamps.get(ck_id)
+                entries.append(ReviewEntry(
+                    t, tc.alias, "checkpoint", view.campaign_id, ck_id, gate, n,
+                    _age(ts, now) if ts is not None else None, commands=(
+                        f"bughunter campaign review {q} {ck_id}" if several
+                        else f"bughunter campaign review {q}",
+                        f"bughunter campaign approve {q} {ck_id} --all | --only #1[,#2…] "
+                        "| --reject #n[,…]",
+                        f"bughunter campaign reject {q} {ck_id}")))
         if view.readable and view.needs_human:
             entries.append(ReviewEntry(
                 t, tc.alias, "needs_human", view.campaign_id, items=view.needs_human,
@@ -164,5 +177,5 @@ def review_queue(cfg: RunnerConfig, targets: Mapping[str, TargetState], now: flo
     return entries
 
 
-__all__ = ["ReviewEntry", "fingerprint", "pending_checkpoint", "read_view", "review_queue",
+__all__ = ["ReviewEntry", "fingerprint", "pending_checkpoints", "read_view", "review_queue",
            "unreadable_view"]

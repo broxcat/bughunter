@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import get_args
@@ -66,6 +66,7 @@ from .model import (
     CampaignConfig,
     CampaignMeta,
     CampaignState,
+    Checkpoint,
     Gate,
     Phase,
     Status,
@@ -161,6 +162,91 @@ def _belongs(hyp: Hypothesis | None, endpoint_id: str, family: str | None) -> bo
 
 def _priority_key(item: WorkItem) -> tuple[bool, int, str]:
     return (item.priority is None, item.priority or 0, item.id)
+
+
+# -- S4-8 (§S4.16.5, v1.22.11): the PURE dispatch / gate rules, single source shared by the
+# engine (``select``/``idle``/``run``), the CLI and the runner. ``mutating`` is the vertical's
+# RUNTIME property (sqli is mutating only with second order on): the exact functions take it.
+
+_OPENABLE: tuple[Gate, ...] = ("after_recon", "before_hunt")   # before_report: never here
+_PROGRESS_STATUSES: frozenset[Status] = frozenset({"to_recon", "to_hunt", "to_validate"})
+
+
+def _recon_ready(items: list[WorkItem]) -> list[WorkItem]:
+    return sorted((i for i in items if i.status == "to_recon" and i.approved_by),
+                  key=lambda i: i.id)
+
+
+def _select(items: list[WorkItem], mutating: Callable[[WorkItem], bool]) -> WorkItem | None:
+    """The next dispatch (§S1.9 4c): approved ``to_recon`` (id order), then ``to_validate``
+    (a mutating vertical's replay needs an approval, I19), then approved ``to_hunt``."""
+    recon = _recon_ready(items)
+    if recon:
+        return recon[0]
+    validate = sorted((i for i in items if i.status == "to_validate" and (
+        i.approved_by is not None or not mutating(i))), key=_priority_key)
+    if validate:
+        return validate[0]
+    hunt = sorted((i for i in items if i.status == "to_hunt" and i.approved_by),
+                  key=_priority_key)
+    return hunt[0] if hunt else None
+
+
+def _waiting(items: list[WorkItem], gate: Gate, pendings: Sequence[Checkpoint],
+             mutating: Callable[[WorkItem], bool]) -> list[WorkItem]:
+    """Items waiting for ``gate`` (the predicates of ``idle``), minus every item already held
+    by a pending checkpoint, in the order the checkpoint freezes them."""
+    held = {item_id for ck in pendings for item_id in ck.item_ids}
+    if gate == "after_recon":
+        return sorted((i for i in items if i.status == "to_recon" and i.approved_by is None
+                       and i.id not in held), key=lambda i: i.id)
+    if gate == "before_hunt":
+        return sorted((i for i in items if i.approved_by is None and i.id not in held and (
+            i.status == "to_hunt" or (i.status == "to_validate" and mutating(i)))),
+            key=_priority_key)
+    return []
+
+
+def _unheld(items: list[WorkItem], pendings: Sequence[Checkpoint]) -> list[WorkItem]:
+    """``items`` minus every item held by a pending checkpoint (a held item is never
+    dispatched, even if its vertical's ``mutating`` changed since the gate opened)."""
+    held = {item_id for ck in pendings for item_id in ck.item_ids}
+    return [i for i in items if i.id not in held] if held else items
+
+
+def has_dispatchable(items: list[WorkItem], *, mutating: Callable[[WorkItem], bool],
+                     pendings: Sequence[Checkpoint] = ()) -> bool:
+    """EXACT (engine): the engine's selection has something to dispatch over ``items``,
+    the items held by ``pendings`` excluded (S4-8 review N4; ``()`` = every item)."""
+    return _select(_unheld(items, pendings), mutating) is not None
+
+
+def openable_gates(items: list[WorkItem], pendings: Sequence[Checkpoint],
+                   gates: frozenset[Gate], *,
+                   mutating: Callable[[WorkItem], bool]) -> tuple[Gate, ...]:
+    """EXACT (engine): in the order ("after_recon", "before_hunt"), each gate of ``gates``
+    with no pending checkpoint of its own and >= 1 item waiting for it outside every pending
+    checkpoint. ``before_report`` is never returned (it opens only once nothing is pending)."""
+    return tuple(gate for gate in _OPENABLE
+                 if gate in gates and not any(ck.gate == gate for ck in pendings)
+                 and _waiting(items, gate, pendings, mutating))
+
+
+def must_wait(items: list[WorkItem], pendings: Sequence[Checkpoint],
+              gates: frozenset[Gate], *, mutating: Callable[[WorkItem], bool]) -> bool:
+    """EXACT (engine): a checkpoint is pending and the engine can neither dispatch nor open
+    a gate — a ``per_gate`` run then returns 10 without writing anything."""
+    return bool(pendings) and not has_dispatchable(
+        items, mutating=mutating, pendings=pendings) and not (
+        openable_gates(items, pendings, gates, mutating=mutating))
+
+
+def may_progress(items: list[WorkItem], pendings: Sequence[Checkpoint]) -> bool:
+    """OVER-APPROXIMATION without the verticals (runner, unattended step 3; hyp. 245): an
+    item in ``to_recon``/``to_hunt``/``to_validate`` held by NO pending checkpoint. Never
+    False when the engine could progress (at worst one launch that exits 10)."""
+    held = {item_id for ck in pendings for item_id in ck.item_ids}
+    return any(i.status in _PROGRESS_STATUSES and i.id not in held for i in items)
 
 
 class _Engine:
@@ -267,9 +353,14 @@ class _Engine:
 
     def run(self) -> CampaignResult:
         self.preconditions()
-        pending = self.store.pending_checkpoint(self.meta.id)
-        if pending is not None:
-            return self.result(EXIT_CHECKPOINT, "paused", pending.id)  # no work at all
+        if self.cfg.gating == "per_gate":  # S4-8: pending gates wait, the rest runs
+            pendings = self.store.pending_checkpoints(self.meta.id)
+            if must_wait(self.items(), pendings, self.cfg.gates, mutating=self.mutating):
+                return self.result(EXIT_CHECKPOINT, "paused", pendings[0].id)  # no write
+        else:
+            pending = self.store.pending_checkpoint(self.meta.id)
+            if pending is not None:
+                return self.result(EXIT_CHECKPOINT, "paused", pending.id)  # no work at all
         try:
             self.save(replace(self.meta, state="running"))
             self.reconcile()
@@ -360,7 +451,7 @@ class _Engine:
                 self.need_seed = False
                 self.rank_surface()
                 items = self.items()
-            pick = self.select(items)
+            pick = self.select(self.unheld(items))
             if pick is None:
                 return self.idle(items)
             if self.meta.iterations >= self.cfg.max_iterations:
@@ -373,29 +464,21 @@ class _Engine:
 
     @staticmethod
     def recon_ready(items: list[WorkItem]) -> list[WorkItem]:
-        return sorted((i for i in items if i.status == "to_recon" and i.approved_by),
-                      key=lambda i: i.id)
+        return _recon_ready(items)
 
     def mutating(self, item: WorkItem) -> bool:
         vertical = self.verticals.get(str(item.family))
         return vertical is not None and vertical.mutating
 
-    def validate_ready(self, item: WorkItem) -> bool:
-        """A mutating vertical's replay needs a human approval, like a hunt (I19)."""
-        return item.status == "to_validate" and (
-            item.approved_by is not None or not self.mutating(item)
-        )
+    def unheld(self, items: list[WorkItem]) -> list[WorkItem]:
+        """``per_gate``: the items no pending checkpoint holds (S4-8 review N4); campaign
+        gating: ``items`` unchanged (no pending checkpoint while the loop runs)."""
+        if self.cfg.gating != "per_gate":
+            return items
+        return _unheld(items, self.store.pending_checkpoints(self.meta.id))
 
     def select(self, items: list[WorkItem]) -> WorkItem | None:
-        recon = self.recon_ready(items)
-        if recon:
-            return recon[0]
-        validate = sorted((i for i in items if self.validate_ready(i)), key=_priority_key)
-        if validate:
-            return validate[0]
-        hunt = sorted((i for i in items if i.status == "to_hunt" and i.approved_by),
-                      key=_priority_key)
-        return hunt[0] if hunt else None
+        return _select(items, self.mutating)  # the single source of has_dispatchable
 
     # -- 4b. leads + surface ------------------------------------------------------------
 
@@ -451,17 +534,21 @@ class _Engine:
 
     def idle(self, items: list[WorkItem]) -> CampaignResult:
         gates = self.cfg.gates
-        recon_wait = sorted((i for i in items if i.status == "to_recon"
-                             and i.approved_by is None), key=lambda i: i.id)
-        if recon_wait and "after_recon" in gates:
-            return self.gate("after_recon", recon_wait)
-        hunt_wait = sorted(
-            (i for i in items if i.approved_by is None and (
-                i.status == "to_hunt" or (i.status == "to_validate" and self.mutating(i)))),
-            key=_priority_key,
-        )
-        if hunt_wait and "before_hunt" in gates:
-            return self.gate("before_hunt", hunt_wait)
+        if self.cfg.gating == "per_gate":
+            # S4-8: every openable gate opens (both may, in one idle); then any pending
+            # checkpoint (old or new) pauses the run on the smallest id — before_report is
+            # therefore never opened while another checkpoint is pending.
+            pendings = self.store.pending_checkpoints(self.meta.id)
+            for gate in openable_gates(items, pendings, gates, mutating=self.mutating):
+                waiting = _waiting(items, gate, pendings, self.mutating)
+                open_checkpoint(self.store, self.meta, gate, [i.id for i in waiting])
+            pendings = self.store.pending_checkpoints(self.meta.id)
+            if pendings:
+                return self.finish(EXIT_CHECKPOINT, "paused", pendings[0].id)
+        else:  # §S1.9 (d) unchanged: one pending per campaign, after_recon first
+            opened = openable_gates(items, (), gates, mutating=self.mutating)
+            if opened:
+                return self.gate(opened[0], _waiting(items, opened[0], (), self.mutating))
         paused = self.reports(items)
         if paused is not None:
             return paused
@@ -653,5 +740,6 @@ __all__ = [
     "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR",
     "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
     "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "CampaignEnv", "CampaignResult",
-    "new_campaign", "next_pick_is_recon", "run_campaign",
+    "has_dispatchable", "may_progress", "must_wait", "new_campaign", "next_pick_is_recon",
+    "openable_gates", "run_campaign",
 ]

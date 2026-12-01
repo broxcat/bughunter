@@ -171,6 +171,13 @@ uv run bughunter campaign report  acme.com              # (re)write state/<t>/re
 - **Frozen config**: `resume` refuses any flag that differs from the config frozen by `run`
   (exit 2); only `--extend N` (more iterations) is allowed. `run` on an unfinished campaign
   needs `--new`, which marks the old one `abandoned` (its items are kept for audit).
+- **Per-gate checkpoints (opt-in)**: `campaign run --gating per_gate` (frozen like every
+  config flag; default `campaign`, which keeps `campaign.json` unchanged) allows at most one
+  pending checkpoint PER GATE instead of one per campaign: `after_recon` and `before_hunt` can
+  wait side by side while already-approved work keeps running on `resume`; `before_report`
+  only opens once nothing else is pending. Nothing is ever approved for you: each checkpoint
+  is decided by its own id (`approve|reject <t> <ck_id>`); with several pending,
+  `campaign review <t>` needs the id (exit 2 otherwise) and `campaign status` lists them all.
 - **Bounds**: `--max-attempts` (default 2, at most 10) per lead, `--max-iterations`
   (default 200) per campaign, `--max-items` (default 500).
 - One writer per target: `run|resume|approve|reject|requeue|discard|report` take

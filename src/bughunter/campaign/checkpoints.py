@@ -86,7 +86,7 @@ def open_checkpoint(
     return store.put_checkpoint(Checkpoint(
         id=store.new_id("ck"), ts="", campaign_id=meta.id, gate=gate, state="pending",
         item_ids=ids,
-    ))
+    ), per_gate=(meta.config.gating == "per_gate"))
 
 
 def resolve_selector(ck: Checkpoint, tokens: Sequence[str]) -> list[str]:

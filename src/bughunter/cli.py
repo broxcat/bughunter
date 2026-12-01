@@ -79,9 +79,11 @@ from bughunter.campaign.engine import (
     EXIT_KILLED,
     EXIT_OUTSIDE_WINDOW,
     EXIT_RATE_CAP,
+    may_progress,
     next_pick_is_recon,
 )
 from bughunter.campaign.model import (
+    GATINGS,
     PARTIAL_REFUSED_REASONS,
     SCOPE_REFUSED_REASONS,
     STEP_BUDGET_REASONS,
@@ -1162,7 +1164,7 @@ _GATES_DEFAULT = ",".join(sorted(DEFAULT_GATES))
 _CONFIG_FLAGS: tuple[str, ...] = (
     "gates", "max_attempts", "max_iterations", "max_items", "families", "surface",
     "skip_recon", "retest", "max_steps", "enable_mutation", "enable_timing",
-    "enable_second_order",
+    "enable_second_order", "gating",
 )
 _FLAG_NAMES = {"surface": "--no-surface"}
 
@@ -1204,8 +1206,9 @@ def _campaign_config(args: argparse.Namespace) -> CampaignConfig | None:
 
 
 def _config_drift(frozen: CampaignConfig, given: dict[str, Any]) -> list[str]:
-    """Flags given to ``resume`` that differ from the frozen config (none allowed)."""
-    record = frozen.to_record()
+    """Flags given to ``resume`` that differ from the frozen config (none allowed). S4-8:
+    compared with ``full_record`` (``gating`` is present even at its default)."""
+    record = frozen.full_record()
     drift: list[str] = []
     for name, value in given.items():
         current = record[name]
@@ -1700,8 +1703,18 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
     for path in result.report_paths:
         print(f"  report (local file, NOT submitted): {path}")
     code = result.exit_code
-    if code == EXIT_CHECKPOINT and result.pending_checkpoint:
-        ck = store.pending_checkpoint(cid)
+    pendings = store.pending_checkpoints(cid) if code == EXIT_CHECKPOINT else []
+    if code == EXIT_CHECKPOINT and result.pending_checkpoint and len(pendings) > 1:
+        # S4-8 (per_gate): one line per pending checkpoint; each is decided by its own id
+        for each in pendings:
+            print(f"  checkpoint {each.id} ({each.gate}, {len(each.item_ids)} item(s)) is "
+                  "pending")
+        print(f"  next: bughunter campaign review {t} <ck_id>")
+        print(f"        bughunter campaign approve {t} <ck_id> "
+              "--all | --only #1[,#2…] | --reject #n[,…]")
+        print(f"        bughunter {card_flags} campaign resume {t}")
+    elif code == EXIT_CHECKPOINT and result.pending_checkpoint:
+        ck = pendings[0] if pendings else None
         gate = ck.gate if ck is not None else "?"
         n = len(ck.item_ids) if ck is not None else 0
         print(f"  checkpoint {result.pending_checkpoint} ({gate}, {n} item(s)) is pending")
@@ -1984,11 +1997,21 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
         frozen = effective_routing(meta)
         if frozen is not None and routed_ids != frozen:
             return _routing_mismatch(args, store, meta, frozen, routed_ids)
-        pending = store.pending_checkpoint(meta.id)
+        if meta.config.gating == "per_gate":
+            # S4-8: wait only when nothing outside the pending checkpoints may progress
+            # (over-approximation: the engine decides exactly, hyp. 245)
+            pendings = store.pending_checkpoints(meta.id)
+            waiting = bool(pendings) and not may_progress(store.items(meta.id), pendings)
+            pending = pendings[0] if waiting else None
+        else:
+            pendings = []
+            pending = store.pending_checkpoint(meta.id)
         if pending is not None:
             print(f"campaign {meta.id}: checkpoint {pending.id} ({pending.gate}, "
                   f"{len(pending.item_ids)} item(s)) waits for a human; nothing written")
-            print(f"  next: bughunter campaign review {t}")
+            # S4-8: several pending (per_gate) => review needs an id (like the run summary)
+            print(f"  next: bughunter campaign review {t}"
+                  + (" <ck_id>" if len(pendings) > 1 else ""))
             return EXIT_CHECKPOINT
         if frozen is None:
             print(f"note: campaign {meta.id} has no recorded model card; resuming with "
@@ -2065,8 +2088,9 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta,
     counts: dict[str, int] = {}
     for item in items:
         counts[item.status] = counts.get(item.status, 0) + 1
-    pending = store.pending_checkpoint(meta.id)
-    return {
+    pendings = store.pending_checkpoints(meta.id)
+    pending = pendings[0] if pendings else None   # S4-8: the smallest id (unchanged otherwise)
+    payload: dict[str, Any] = {
         "campaign_id": meta.id, "target": redact_observation_text(meta.target),
         "state": meta.state,
         "last_exit": meta.last_exit, "iterations": meta.iterations,
@@ -2094,6 +2118,10 @@ def _status_payload(store: CampaignStore, meta: CampaignMeta,
         "routing": effective_routing(meta), "card_uses": len(uses),
         "reroutes": sum(1 for u in uses if u.event == "reroute"),
     }
+    if meta.config.gating == "per_gate":  # S4-8: the key exists only for a per_gate campaign
+        payload["pending_checkpoints"] = [
+            {"id": c.id, "gate": c.gate, "items": len(c.item_ids)} for c in pendings]
+    return payload
 
 
 def _print_tokens(totals: dict[str, dict[str, int]], malformed: int) -> None:
@@ -2186,10 +2214,11 @@ def cmd_campaign_status(args: argparse.Namespace) -> int:
     if payload["step_budget"]:
         print(f"  step budget reached: {len(payload['step_budget'])} item(s)")
     pending = payload["pending_checkpoint"]
-    if pending is not None:
-        print(f"  pending checkpoint: {pending['id']} ({pending['gate']}, "
-              f"{pending['items']} item(s)) — bughunter campaign review "
-              f"{shlex.quote(args.target)}")
+    for entry in payload.get("pending_checkpoints", [pending] if pending is not None else []):
+        review = shlex.quote(args.target) + (
+            f" {entry['id']}" if len(payload.get("pending_checkpoints", ())) > 1 else "")
+        print(f"  pending checkpoint: {entry['id']} ({entry['gate']}, "
+              f"{entry['items']} item(s)) — bughunter campaign review {review}")
     for rel in meta.reports:
         print(f"  report: {store.meta_path.parent / rel}")
     if args.tokens:
@@ -2215,7 +2244,13 @@ def cmd_campaign_review(args: argparse.Namespace) -> int:
             return _fail(f"unknown checkpoint {args.checkpoint} for campaign {meta.id}",
                          EXIT_USAGE)
     else:
-        ck = store.pending_checkpoint(meta.id)
+        pendings = store.pending_checkpoints(meta.id)
+        if len(pendings) > 1:  # S4-8 (per_gate): never pick one silently
+            return _fail(
+                f"several checkpoints are pending ({', '.join(c.id for c in pendings)}): "
+                f"pass one — bughunter campaign review {shlex.quote(args.target)} <ck_id>",
+                EXIT_USAGE)
+        ck = pendings[0] if pendings else None
         if ck is None:
             if args.json:
                 print(json.dumps({"checkpoint": None}))
@@ -2468,6 +2503,10 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
                        dest="enable_second_order",
                        help=h("enable SQLi second-order points (setter WRITES server state); "
                               "requires the before_hunt gate"))
+        p.add_argument("--gating", choices=GATINGS, default=None,
+                       help=h("checkpoint scope: 'campaign' (default: one pending checkpoint "
+                              "pauses the whole campaign) or 'per_gate' (at most one pending "
+                              "per gate; approved work keeps running meanwhile)"))
 
     p_run = csub.add_parser("run", help="start a campaign (config frozen here; needs --model)")
     add_target(p_run)

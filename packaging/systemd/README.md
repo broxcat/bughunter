@@ -322,6 +322,17 @@ bh --model /opt/bughunter/models/qwen3-27b.yaml campaign resume acme.example --e
 No `campaign resume` is needed after an approve/reject: the runner sees the campaign changed
 and resumes it at its next tick (a target is relaunched only once a human acted).
 
+A campaign started with `campaign run --gating per_gate` can show several pending checkpoints
+(at most one per gate): `runner review` lists each one; decide each by its own id
+(`campaign review <t>` without an id exits 2 when several are pending). While a gate waits,
+the runner keeps resuming a per_gate campaign that has work outside the pending gates (at
+worst one extra launch that exits 10 per human action); a pending checkpoint is never
+approved by the runner. Because the campaign keeps running, it may withdraw an item that a
+pending checkpoint holds (scope revoked, config removed): approving that checkpoint then
+fails (exit 2, nothing decided) — reject it (`campaign reject <t> <ck_id>`) and the campaign
+continues; nothing is ever approved implicitly. The default (`campaign`) is unchanged: one
+pending checkpoint stops the campaign until you decide it.
+
 Child exit codes the runner reacts to (also printed by `campaign status` as `last stop:`):
 14 kill-switch, 15 hourly request cap (resumes when the sliding hour frees), 16 global token
 budget (`HALT`, §7), 17 outside the time window (resumes in the window), 18 request journal

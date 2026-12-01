@@ -5,7 +5,8 @@ functions of their arguments (I70), which the supervisor (``runner/supervisor.py
 with read-only snapshots and whose results it persists. Nothing here approves, decides,
 requeues or discards anything: a target waiting on a human is relaunched only once its
 campaign fingerprint changed (a human acted, hyp. 133) and a pending checkpoint is never
-eligible (I68).
+eligible (I68) — except, S4-8, a ``gating: per_gate`` campaign that still has work outside
+its pending checkpoints (the checkpoints stay pending: only a human decides them).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from bughunter.campaign import CampaignState, Gate
+from bughunter.campaign import CampaignState, Gate, Gating
 
 from .config import UNATTENDED_REQUIRED_GATES, RunnerConfig
 from .events import Event, EventType
@@ -53,6 +54,11 @@ class CampaignView:
     readable: bool
     fingerprint: str
     recon_next: bool = False
+    # S4-8 (§S4.16.5): EVERY pending checkpoint (sorted by id; ``pending`` is the first), the
+    # frozen gating, and ``may_progress`` (work outside the pending checkpoints, over-approx.)
+    pendings: tuple[tuple[str, Gate, int], ...] = ()
+    gating: Gating = "campaign"
+    dispatchable: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,12 +112,15 @@ def _suspend(st: TargetState, target: str, reason: Suspension, now: float,
         campaign_id=view.campaign_id if view is not None else None)
 
 
-def _pending_event(target: str, view: CampaignView, now: float) -> Event | None:
+def _pending_event(target: str, view: CampaignView, now: float) -> tuple[Event, ...]:
+    """One ``checkpoint_pending`` per pending checkpoint (S4-8: several under ``per_gate``),
+    each de-duplicated by its own ``ck:<id>`` key."""
     if view.pending is None:
-        return None
-    ck_id, gate, n = view.pending
-    return Event("checkpoint_pending", now, target=target, campaign_id=view.campaign_id,
-                 checkpoint_id=ck_id, gate=gate, counts={"items": n}, dedup=f"ck:{ck_id}")
+        return ()
+    return tuple(
+        Event("checkpoint_pending", now, target=target, campaign_id=view.campaign_id,
+              checkpoint_id=ck_id, gate=gate, counts={"items": n}, dedup=f"ck:{ck_id}")
+        for ck_id, gate, n in (view.pendings or (view.pending,)))
 
 
 def _eligible(cfg: RunnerConfig, snap: Snapshot, target: str, st: TargetState,
@@ -120,8 +129,10 @@ def _eligible(cfg: RunnerConfig, snap: Snapshot, target: str, st: TargetState,
     caller) and the halts common to every target (checked once by the caller)."""
     if view is None or not view.readable or view.state in FINISHED:
         return False
-    if not view.gates >= UNATTENDED_REQUIRED_GATES or view.pending is not None:
+    if not view.gates >= UNATTENDED_REQUIRED_GATES:
         return False
+    if view.pending is not None and not (view.gating == "per_gate" and view.dispatchable):
+        return False   # S4-8: only a per_gate campaign with work outside its pendings runs
     if target in snap.running or target in snap.target_kill or st.suspended is not None:
         return False
     if snap.now < st.next_eligible_ts or not snap.in_window.get(target, False):
@@ -162,14 +173,18 @@ def plan_tick(cfg: RunnerConfig, snap: Snapshot) -> TickPlan:
         elif t not in snap.target_kill and st.kill_noted:
             st = replace(st, kill_noted=False)
         if (view is not None and view.readable and view.pending is not None
-                and view.fingerprint != st.wait_fingerprint):
+                and view.fingerprint != st.wait_fingerprint
+                and not (view.gating == "per_gate" and view.dispatchable)):
             # a pending checkpoint seen for the first time (also one opened by an attended
             # run): reported once — the fingerprint is remembered, the de-dup key ck:<id>
-            # keeps the notification unique across restarts
+            # keeps the notification unique across restarts. S4-8 (v1.22.13): a per_gate
+            # campaign with work outside its pending checkpoints is NOT remembered here (that
+            # would consume the human's action): it is launched, and its exit 10 reports the
+            # pending checkpoints (on_exit, de-duplicated by ck:<id>)
             st = replace(st, wait_fingerprint=view.fingerprint)
             pending = _pending_event(t, view, now)
-            assert pending is not None
-            events.append(pending)
+            assert pending
+            events.extend(pending)
         targets[t] = st
     spawn: list[str] = []
     if not halted:
@@ -210,8 +225,7 @@ def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: T
         return new, (replace(event, exit=code),)
     if code == EXIT_CHECKPOINT:
         waiting = replace(progress, wait_fingerprint=view.fingerprint)
-        pending = _pending_event(target, view, now)
-        return waiting, (() if pending is None else (pending,))
+        return waiting, _pending_event(target, view, now)
     if code == EXIT_NEEDS_HUMAN:
         return replace(progress, wait_fingerprint=view.fingerprint), (Event(
             "needs_human", now, target=target, campaign_id=cid,
