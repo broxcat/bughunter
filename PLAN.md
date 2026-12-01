@@ -1,7 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.18 — incrément S2.5 (durcissement post-S3-1) FIGÉ v1.18 (2026-11-30), NON
-> COMMENCÉ** (§« Incrément S2.5 », sous-sections §H.0–§H.7 : réparation de queue du logger de
+> **Statut : v1.18.1 — incrément S2.5 (durcissement post-S3-1) FIGÉ v1.18 (2026-11-30), amendé
+> v1.18.1 (verrou du logger = `flock` sur le fichier de trajectoires lui-même, aucun nouveau
+> fichier), NON COMMENCÉ** (§« Incrément S2.5 », sous-sections §H.0–§H.7 : réparation de queue du logger de
 > trajectoires, refus exact `scope_denied`/`partial_refused` + raison `PARTIAL_REFUSED`, remède à
 > nom de sauvegarde libre ; ordre `docs` → S2.5-1 → S2.5-2 → S2.5-3). **S3 EN PAUSE** : S3-0
 > (d1e384d) et S3-1 (275fcbf, `burp doctor`) commités sur main ; le gel du format **v1.17.1 reste
@@ -27,6 +28,27 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.18.1 (2026-11-30, correctif de contrat S2.5-1 — décision coordinateur)** — Aucun code ;
+  PLAN seul. Le verrou dédié `<dossier>/.<name>.lock` de v1.18 créait un NOUVEAU fichier sous
+  `state/<t>/`, ce qui change l'ensemble des fichiers d'état enregistré par les goldens I29
+  (`tests/golden/routing_single_card.json`) et S3-0 (`tests/golden/burp_off.json`) — l'affirmation
+  « aucun identifié » de §H.1 était FAUSSE. Décision : aucun nouveau fichier, aucune régénération
+  de golden. (1) §H.1 / hyp. 101 : le verrou est `flock(LOCK_EX)` sur le fichier de trajectoires
+  LUI-MÊME, pris sur le descripteur d'ajout `"ab"` du logger (créé à `open()` comme aujourd'hui) ;
+  `repair_tail` + écriture + flush + fsync sous ce verrou à CHAQUE append ; sans fcntl, aucune
+  réparation ; verrou feuille, jamais imbriqué avec `.ledger.lock` ; O_APPEND garantit que
+  l'écriture tombe en fin de fichier après une troncature de réparation.
+  `trajectory_lock_path` SUPPRIMÉ ; `durable.file_lock` devient FACULTATIF (non figé).
+  (2) I51/I52 ajustés ; I52 porte l'invariant explicite « aucun nouveau fichier sous `state/` »
+  (goldens I29/S3-0 verts sans régénération) ; plan de tests et unité S2.5-1 ajustés.
+  (3) §10, §12, roadmap, §S1.5.1, §S1.15 alignés. (4) Suite revue U1 (coordinateur) :
+  descripteur SANS tampon (`open("ab", buffering=0)` + boucle d'écriture) — un append échoué ne
+  laisse aucun octet en mémoire, ses octets partiels sont une queue déchirée réparée au prochain
+  append, `close()` ne complète jamais un record échoué (I51 (e''), test de régression) ;
+  contrôle d'identité `(st_dev, st_ino)` fd vs chemin sous verrou, réparation sautée +
+  avertissement si différent ou absent (I51 (e'''), I52) ; limites connues : verrou consultatif
+  (`>>` manuel non exclu, comme §S1.5.1), échec de `flock` (ENOLCK/EOPNOTSUPP NFS/FUSE) ⇒
+  l'append lève, comme `ledger_lock`. Le reste de v1.18 est inchangé.
 - **v1.18 (2026-11-30, incrément S2.5 — durcissement post-S3-1 FIGÉ, décisions utilisateur)** —
   Aucun code ; PLAN seul ; S2.5 non commencé ; **S3 en PAUSE** (S3-0 d1e384d, S3-1 275fcbf
   commités ; gel du format v1.17.1 toujours en attente de la sortie `burp doctor --item-shape`) ;
@@ -35,7 +57,8 @@
   (2) **S2.5-1** : `TrajectoryLogger` répare la queue (`durable.repair_tail`) avant CHAQUE
   append (correction coordinateur intégrée à v1.18 : « premier append seulement » n'était pas une
   décision utilisateur), sous un verrou DÉDIÉ par fichier `.<name>.lock` (nouveau
-  `durable.file_lock`, `ledger_lock` y délègue à l'identique), fsync par append + `fsync_dir` une
+  `durable.file_lock`, `ledger_lock` y délègue à l'identique — **REMPLACÉ en v1.18.1** par `flock`
+  du fichier lui-même, aucun nouveau fichier), fsync par append + `fsync_dir` une
   fois par session ; octets des lignes inchangés ; jamais de rejeu ; ligne
   corrompue au milieu intacte. (3) **S2.5-2** : `HttpClient.sent_count` (compteur MONOTONE des
   requêtes remises au transport, incrémenté juste avant l'envoi) ; `run_react(sent_count=…)` et
@@ -1065,7 +1088,8 @@ Pas de méthodologie (elle est dans les SKILL.md).
   `{run_id, step, ts, agent, model_id, state_slice_ref, action{tool,args},
   observation_summary, observation_raw_ref, result, tokens{prompt,completion},
   latency_ms, outcome}`. Taggé `model_id` (base debug + futur fine-tune).
-  **(v1.18, S2.5-1, §H.1)** chaque append sous un verrou dédié `.<name>.lock`, fsync par append ;
+  **(v1.18.1, S2.5-1, §H.1)** chaque append sous `flock(LOCK_EX)` du fichier lui-même (aucun
+  nouveau fichier), fsync par append ;
   queue déchirée réparée (`durable.repair_tail`) avant chaque append ;
   **(S2.5-2, §H.2)** nouvelle valeur d'`outcome`/`result` `partial_refused` (schéma inchangé).
 - **Harnais** (`harness.py`) : `BenchAdapter` Protocol. Adaptateurs : DVWA + Juice
@@ -1126,7 +1150,7 @@ comportement octet pour octet identique (I46).
 | **S1b-3** CLI + e2e (FIGÉ v1.12) | sous-commandes `campaign …`, test e2e hermétique, README + annexe SHAKEDOWN | tooling-engineer, eval-engineer | reviewer (I11, I13 parseur, I18, codes de sortie) |
 | **S1.5** Durcissement (FIGÉ v1.13, LIVRÉ : 55da7a4, 8b472fa, 9c5b72c, f245bcc..e257108) | S1.5-1 ledgers tolérants à la queue déchirée + fsync + écritures atomiques (`memory/durable.py`) ; S1.5-2 `Lead.key` v2 avec origine, version gelée par campagne ; S1.5-3 `max_steps` sur les sous-tâches + raison `STEP_BUDGET` ; S1.5-4a..d tests d'équivalence par famille | core-engineer, tooling-engineer, eval-engineer | reviewer (I20–I28, golden S1a intact) |
 | **S2** Routing phase→card (FIGÉ v1.15 (2026-11-30), LIVRÉ : 47712ff, f823d3a, 03cf971, 9a6fed6, 1b37942, c723009, 9526a8d, f2049a5 ; §S2, dérive §S2.11) | S2-0 golden mono-card ; S2-1 `llm/routing.py` ; S2-2 CLI standalone ; S2-3 gel par campagne + historique des cards ; S2-4 tokens par card ; S2-5 plafond `--max-steps` ; S2-6 raison `SCOPE_REFUSED` ; sans config = identique | core-engineer, tooling-engineer, eval-engineer | reviewer (I29–I39) |
-| **S2.5** Durcissement post-S3-1 (FIGÉ v1.18 (2026-11-30), non commencé ; §H) | S2.5-1 logger de trajectoires : verrou `.<name>.lock` par append + réparation de queue avant chaque append + fsync ; S2.5-2 `HttpClient.sent_count`, outcome `partial_refused`, raison `PARTIAL_REFUSED` (lignes 5/8, `LEGAL_EDGES` 22), hint `CAUSE_HINTS["PARTIAL_REFUSED"]`, affichage, export Training ; S2.5-3 remède à nom `.bak[.N]` libre | core-engineer, tooling-engineer, eval-engineer | reviewer (I51–I58 ; 4 exceptions nominatives §H.6) |
+| **S2.5** Durcissement post-S3-1 (FIGÉ v1.18 (2026-11-30), non commencé ; §H) | S2.5-1 logger de trajectoires : `flock` du fichier lui-même par append (aucun nouveau fichier, v1.18.1) + réparation de queue avant chaque append + fsync ; S2.5-2 `HttpClient.sent_count`, outcome `partial_refused`, raison `PARTIAL_REFUSED` (lignes 5/8, `LEGAL_EDGES` 22), hint `CAUSE_HINTS["PARTIAL_REFUSED"]`, affichage, export Training ; S2.5-3 remède à nom `.bak[.N]` libre | core-engineer, tooling-engineer, eval-engineer | reviewer (I51–I58 ; 4 exceptions nominatives §H.6) |
 | **S3** Burp MCP lecture seule (FIGÉ v1.17 (2026-11-30), EN PAUSE : S3-0 d1e384d, S3-1 275fcbf commités ; v1.17.1 en attente de `burp doctor --item-shape` ; décisions §S3.11) | S3-0 golden sans Burp ; S3-1 client + allowlist + `burp doctor` ; **point d'arrêt Q8 ⇒ v1.17.1** ; S3-2 ingestion scope-gardée ; S3-3 `burp import` ; S3-4 `campaign run --burp` (FIGÉ v1.17, sous réserve du gel du format v1.17.1) ; aucun envoi via Burp (S3b retiré) | tooling-engineer, core-engineer, eval-engineer | reviewer (I40–I50) |
 | **S4** 24/7 VPS (PROPOSÉ, non figé) | kill-switch au guard, plafonds persistés, logs structurés, supervision par codes de sortie | tooling-engineer, core-engineer, eval-engineer | reviewer |
 
@@ -1491,10 +1515,13 @@ architecte confirmés par l'utilisateur ; révisables seulement par une nouvelle
 **Décisions S2.5 (FIGÉ v1.18, 2026-11-30)** — défauts architecte pris pour appliquer les trois
 décisions utilisateur de §H.0 ; révisables seulement par une nouvelle version du PLAN
 
-101. **Verrou de trajectoires DÉDIÉ par fichier (`<dossier>/.<name>.lock`), pas `ledger_lock(state
-     dir)`** — le fichier de trajectoires n'est pas toujours dans un dossier d'état (bench/xbow) ;
-     `.ledger.lock` est non ré-entrant et sérialiserait sans raison les appends `Memory` ; un
-     verrou feuille, propre au fichier, n'entre dans aucun ordre de verrous existant.
+101. **(v1.18.1, décision coordinateur) Verrou de trajectoires = `flock(LOCK_EX)` sur le fichier
+     de trajectoires LUI-MÊME, via le descripteur d'ajout du logger — ni fichier `.lock`, ni
+     `ledger_lock(state dir)`** — un fichier verrou séparé change l'ensemble des fichiers d'état
+     enregistré par les goldens I29 et S3-0 ; le fichier de données existe déjà (créé par
+     `open()`), où qu'il soit (bench/xbow inclus) ; `.ledger.lock` est non ré-entrant et
+     sérialiserait sans raison les appends `Memory` ; un verrou feuille propre au fichier n'entre
+     dans aucun ordre de verrous existant. (v1.18 : `<dossier>/.<name>.lock` — REMPLACÉ.)
 102. **Chaque append sous le verrou, réparation avant CHAQUE append** *(correction coordinateur,
      v1.18 — « premier append seulement » était une suggestion, pas une décision utilisateur)* —
      sans verrou par append, la réparation d'une autre session pourrait tronquer un append en
@@ -1967,7 +1994,7 @@ card (S2-4) ; deux unités budget (S2-5 plafond `--max-steps`, S2-6 raison `SCOP
 
 ### S2.5 — Durcissement post-S3-1 — FIGÉ v1.18 (2026-11-30), NON COMMENCÉ
 - **Livrables** : contrat « Incrément S2.5 » (§H.0–§H.7, entre §S2.11 et l'incrément S3) :
-  (1) S2.5-1 logger de trajectoires crash-safe (verrou dédié par append, réparation de queue
+  (1) S2.5-1 logger de trajectoires crash-safe (`flock` du fichier lui-même par append, réparation de queue
   avant chaque append, fsync) ; (2) S2.5-2 refus exact (`HttpClient.sent_count`, outcome
   `partial_refused`, raison `PARTIAL_REFUSED`, hint dédié, affichage, export Training) ;
   (3) S2.5-3 remède à nom de sauvegarde libre.
@@ -3126,7 +3153,7 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
   (le refus tient, le guard a compté chaque requête). Suivi : distinguer « refusé avant tout
   envoi » de « refusé après N envois » (compteur d'envois dans le résultat d'outil ou issue
   dédiée), nouvelle version du PLAN.
-- **OUVERT → S2.5-1 (v1.18, §H.1 : verrou `.<name>.lock` par append, `repair_tail` avant chaque
+- **OUVERT → S2.5-1 (v1.18.1, §H.1 : `flock` du fichier de trajectoires par append, `repair_tail` avant chaque
   append, fsync)** — **Le `TrajectoryLogger` ne répare pas une queue déchirée avant d'appender (record recollé au fragment)** : il
   ouvre `trajectories.jsonl` en `"a"` sans `durable.repair_tail` ; après un kill -9 au milieu d'un
   record, le record suivant est recollé au fragment ⇒ une ligne malformée, que `status --tokens`
@@ -3284,7 +3311,8 @@ Règles FIGÉES :
   `bughunter.campaign.engine`). Une ligne corrompue AU MILIEU d'un ledger lève `ValueError`
   (fail loud, propagée comme aujourd'hui) — jamais « réparée ».
 - Hors périmètre : `trajectories.jsonl` (non lu par la reprise ; inchangé), `scope.json`.
-  **(v1.18)** `trajectories.jsonl` passe par `repair_tail` sous un verrou dédié : §H.1 (S2.5-1).
+  **(v1.18.1)** `trajectories.jsonl` passe par `repair_tail` sous `flock` du fichier lui-même :
+  §H.1 (S2.5-1).
 
 ### S1.5.2 `Lead.key` inclut l'hôte — format gelé PAR CAMPAGNE (unité S1.5-2)
 ```python
@@ -4306,20 +4334,23 @@ schémas §7 inchangés ; schéma de trajectoire §10 inchangé (seule une nouve
 chaque unité.
 
 ### H.1 Logger de trajectoires crash-safe (unité S2.5-1)
-```python
-# memory/durable.py (S2.5-1) — ajout PUBLIC additif (dans __all__) ; ledger_lock inchangé
-def file_lock(lock_path: Path) -> AbstractContextManager[bool]: ...
-    # flock(LOCK_EX) BLOQUANT sur lock_path (os.open O_RDWR|O_CREAT, 0o644 ; jamais supprimé) ;
-    # yield True ; plateforme sans fcntl : yield False (aucun verrou). NON ré-entrant.
-    # ledger_lock(d) ≡ file_lock(d / LEDGER_LOCK_NAME) — comportement identique (tests S1.5 verts).
+> **v1.18.1 (décision coordinateur, prévaut sur v1.18)** : aucun fichier verrou. v1.18 figeait un
+> verrou `<dossier>/.<name>.lock` et affirmait qu'aucun test n'épinglait l'ensemble des fichiers
+> d'état après une commande à pas LLM : c'était FAUX — les goldens **I29**
+> (`tests/golden/routing_single_card.json`) et **S3-0** (`tests/golden/burp_off.json`)
+> enregistrent cet ensemble, et un nouveau fichier les casserait. Aucune régénération de golden.
 
+```python
 # eval/logger.py (S2.5-1)
-def trajectory_lock_path(path: Path) -> Path: ...
-    # = path.with_name(f".{path.name}.lock") — p. ex. state/<t>/.trajectories.jsonl.lock ;
-    # UN verrou par FICHIER de trajectoires, dans son dossier (CLI, campagne, MCP, bench/xbow).
 class TrajectoryLogger: ...
     # Signatures publiques INCHANGÉES (constructeur, open, close, __enter__/__exit__, next_step,
     # log_step, write) ; seul le comportement d'append ci-dessous change.
+    # open() : descripteur BINAIRE SANS TAMPON en ajout, open("ab", buffering=0) (O_APPEND) sur
+    # path — créé vide s'il manque, comme aujourd'hui ("a" texte → "ab" non tamponné : octets
+    # écrits identiques, UTF-8 encodé par le logger ; boucle d'écriture jusqu'au dernier octet).
+# memory/durable.py : repair_tail / fsync_dir RÉUTILISÉS tels quels. Un helper de verrou
+# (p. ex. flock sur un fd) PEUT y être ajouté ou rester privé au logger — FACULTATIF, non figé ;
+# ledger_lock inchangé. trajectory_lock_path (v1.18) : SUPPRIMÉ.
 ```
 Règles FIGÉES :
 - **Session** = d'un `open()` (explicite, ou paresseux au premier `write`) jusqu'au `close()`
@@ -4327,18 +4358,42 @@ Règles FIGÉES :
   `open()` garde son comportement (dossiers parents créés, descripteur en ajout, fichier créé
   vide s'il manque).
 - **Chaque append** (`write`, donc `log_step`) s'exécute ENTIÈREMENT sous
-  `durable.file_lock(trajectory_lock_path(path))`, tenu pour CET append seulement :
-  (1) **verrou tenu (`True`)** ⇒ `durable.repair_tail(path)` avant CHAQUE append ;
+  `fcntl.flock(<fd "ab" du logger>, LOCK_EX)` (bloquant) — verrou sur le fichier de trajectoires
+  LUI-MÊME, tenu pour CET append seulement puis `LOCK_UN` :
+  (0) **contrôle d'identité** sous verrou : `os.fstat(fd)` comparé à `os.stat(path)` sur
+  `(st_dev, st_ino)` ; s'ils diffèrent (fichier remplacé/renommé depuis `open()`) ou si `path`
+  n'existe plus ⇒ **réparation SAUTÉE** + `logging.getLogger("bughunter.eval").warning` (nom du
+  fichier, jamais de contenu) — on ne tronque jamais un fichier que le verrou ne couvre pas ;
+  l'append se fait quand même sur le descripteur (comportement d'ajout actuel) ;
+  (1) sinon `durable.repair_tail(path)` avant CHAQUE append (il ouvre son propre descripteur
+  `r+b` ; `flock` étant consultatif, la troncature ne requiert pas le verrou sur ce second
+  descripteur — c'est le verrou du logger qui exclut les autres écrivains) ;
   résultat ≠ `"clean"` ⇒ `logging.getLogger("bughunter.eval").warning` (nom du fichier +
   résultat, jamais de contenu) ; (2) UNE écriture de `record.to_json_line() + "\n"` — **octets
   inchangés** (ordre des champs §10, séparateurs compacts, `ensure_ascii=False` ; jamais
-  `append_jsonl`, dont `sort_keys` changerait les lignes, hyp. 103) ; `flush` ; `os.fsync` du
+  `append_jsonl`, dont `sort_keys` changerait les lignes, hyp. 103) ; boucle d'écriture (sans tampon, erreur si aucune progression) ; `os.fsync` du
   descripteur ; (3) **premier append de la session** ⇒ `durable.fsync_dir(path.parent)` une fois
-  (couvre la création du fichier par `open()`). Un `write` refusé par la validation (TypeError/
+  (couvre la création du fichier par `open()`). **O_APPEND** : chaque `write` du descripteur `"ab"`
+  est positionné à la fin COURANTE du fichier, donc après une troncature de réparation la ligne
+  tombe juste après le dernier `\n` conservé (jamais de trou ni d'écriture à l'ancienne
+  position). **Descripteur SANS tampon** (`open("ab", buffering=0)` + boucle d'écriture sur les
+  écritures partielles) : un append qui échoue (ENOSPC/EFBIG/EIO…) ne laisse AUCUN octet en
+  mémoire — l'exception remonte, rien n'est rejoué ni complété plus tard (ni par un append
+  suivant, ni par `close()`) ; ses octets partiels éventuellement écrits sont une queue déchirée,
+  réparée (tronquée) sous verrou au prochain append, de cette session ou d'une autre. Un `write` refusé par la validation (TypeError/
   ValueError) n'écrit rien (ni réparation, ni ligne) et ne compte pas comme premier append de la
   session (pour `fsync_dir`).
 - **Sans fcntl** : aucun verrou ⇒ **aucune réparation** (jamais tronquer sans verrou, §S1.5.1) ;
   append + fsync quand même.
+- **Limites connues (v1.18.1)** : (i) le verrou est **consultatif** — il n'exclut que les écrivains
+  coopérants (`TrajectoryLogger`) ; un `>>` manuel ou un autre outil n'est pas exclu (même limite
+  que `.ledger.lock`, §S1.5.1) ; (ii) un échec de `flock` (p. ex. ENOLCK/EOPNOTSUPP sur certains
+  NFS/FUSE) fait désormais LEVER l'append de trajectoire (`OSError` propagée, rien écrit), comme
+  `ledger_lock` pour les ledgers — aucune écriture silencieuse sans verrou ; cible = système de
+  fichiers local POSIX ; (iii) petite fenêtre de course entre `os.stat(path)` (contrôle
+  d'identité) et la réouverture du chemin par `repair_tail` : un remplacement du fichier par un
+  écrivain NON coopérant dans cet intervalle n'est pas détecté — acceptée, relève de la limite (i)
+  (les écrivains coopérants ne remplacent jamais le fichier).
 - **Réparation = `repair_tail` SEULE** (§S1.5.1/§S1.5.8) : queue déchirée ⇒ tronquée après le
   dernier `\n` ; objet complet sans `\n` (ou queue blanche) ⇒ UN `\n`. Jamais de rejeu ni de
   complétion d'un record partiel. Une ligne corrompue AU MILIEU n'est ni lue ni touchée par le
@@ -4349,22 +4404,24 @@ Règles FIGÉES :
   déchirée par un autre écrivain tué pendant qu'une session longue continue est réparée à l'append
   suivant de cette session. Coût sur queue propre : lecture d'un octet (`repair_tail`).
   `fsync_dir` reste une fois par session.
-- **Verrou dédié par fichier** (hyp. 101), **feuille** : on n'acquiert aucun autre verrou en le
-  tenant ; il peut être pris sous `.campaign.lock` ; jamais imbriqué avec `.ledger.lock` (le logger
-  n'écrit pas pendant un append `Memory`, et inversement). Les loggers par card d'une campagne
-  routée (même `trajectories.jsonl`, même processus) appendent séquentiellement, chacun
-  prend/relâche le verrou ⇒ aucune imbrication ; le premier qui appende répare, les autres
-  trouvent la queue propre (lecture d'un octet à chaque append).
+- **Verrou = `flock` du fichier lui-même** (hyp. 101), **feuille** : on n'acquiert aucun autre
+  verrou en le tenant ; il peut être pris sous `.campaign.lock` ; jamais imbriqué avec
+  `.ledger.lock` (le logger n'écrit pas pendant un append `Memory`, et inversement). `flock` porte
+  sur la description de fichier ouverte : les loggers par card d'une campagne routée (même
+  `trajectories.jsonl`, même processus, un descripteur chacun) s'excluent mutuellement comme deux
+  processus ; leurs appends étant séquentiels et le verrou relâché après chacun, aucune
+  imbrication ni auto-interblocage. Aucun autre code de `src/` ne pose de `flock` sur un fichier
+  de trajectoires.
 - **Seul écrivain** : `TrajectoryLogger` est le SEUL code de `src/` qui écrit un fichier de
   trajectoires (construit par `cli._card_deps`, `mcp/runtime.py`, `eval/xbow_solver.py`) ⇒ la
   correction couvre toutes les commandes sans toucher `mcp/` ni le solver.
 - **Import** : `eval/logger.py` importe `bughunter.memory.durable` (stdlib seule ; aucun cycle :
   `memory/` n'importe ni `eval` ni `orchestrator`) ; docstring du module mise à jour.
-- **Fichier verrou** : nouveau fichier vide créé au premier append (sous `state/`, gitignoré).
-  Un test existant épinglant l'ensemble exact des fichiers d'un dossier d'état APRÈS une commande
-  à pas LLM ⇒ le signaler au reviewer AVANT modification (décision architecte) ; aucun identifié
-  (les instantanés « rien écrit » de `test_cli_campaign.py`, `test_cli_routing.py`,
-  `test_campaign_routing.py` portent sur des commandes sans pas LLM).
+- **Aucun nouveau fichier** (v1.18.1) : S2.5-1 ne crée aucun fichier sous `state/` (ni `.lock`,
+  ni tmp) ; l'ensemble des fichiers d'état après toute commande est celui d'avant S2.5-1.
+  **Correction de v1.18** : des tests épinglent bien cet ensemble après des commandes à pas LLM —
+  les goldens **I29** (`tests/golden/routing_single_card.json`) et **S3-0**
+  (`tests/golden/burp_off.json`) ; ils doivent rester verts **sans régénération** (I52).
 
 ### H.2 Refus exact `scope_denied` / `partial_refused` (unité S2.5-2)
 **(a) Compteur d'émission — `tools/http.py`**
@@ -4523,8 +4580,19 @@ Rattachement : I51, I52 → S2.5-1 ; I53–I57 → S2.5-2 ; I58 → S2.5-3.
   compris dans une MÊME session ; **session longue** : logger A appende, un fragment déchiré est
   ajouté au fichier (autre écrivain tué), A appende de nouveau ⇒ fragment tronqué, aucune ligne
   malformée, les deux records de A présents ; un `write` invalide n'appelle pas `repair_tail` ;
-  (e) appelé verrou tenu (espion sur
-  `file_lock`) ; sans fcntl (`_HAVE_FCNTL=False`) ⇒ jamais appelé ; (f) octets de chaque ligne ==
+  (e) appelé verrou tenu (espion sur `fcntl.flock` : `repair_tail` et l'écriture surviennent entre
+  `LOCK_EX` et `LOCK_UN` sur le descripteur du logger) ; sans fcntl (fcntl indisponible simulé) ⇒
+  jamais appelé ; (e') **O_APPEND** : après une troncature de réparation, la nouvelle ligne
+  commence exactement à l'octet suivant le dernier `\n` conservé ; (e'') **append échoué**
+  (écriture brute du descripteur qui lève OSError ENOSPC/EFBIG simulés après avoir écrit une partie de la ligne,
+  ou sans rien écrire) ⇒ l'exception remonte ; `close()` n'écrit AUCUN octet supplémentaire (rien
+  en tampon) ; l'append suivant (même session ou nouvelle) tronque le fragment et écrit sa ligne ⇒
+  aucune ligne malformée, le record échoué n'apparaît jamais (pas de rejeu) ; (e''') **identité** :
+  fichier remplacé (`os.replace`) ou supprimé après `open()` ⇒ `repair_tail` NON appelé (espion),
+  avertissement émis, le fichier présent au chemin n'est pas tronqué ; (e'''') **boucle
+  d'écriture** : une écriture brute qui renvoie 0 octet (aucune progression) ⇒ `OSError` EIO
+  levée immédiatement, jamais de boucle infinie sous le verrou (verrou relâché) ; écritures
+  partielles successives ⇒ ligne complète écrite une fois ; (f) octets de chaque ligne ==
   `to_json_line() + "\n"` ; (g) `os.fsync` une fois par append, `fsync_dir` une fois par session ;
   (h) **acceptation** : campagne hermétique dont les `CardUse` portent R1 (k records complets +
   fragment déchiré) et R2 ; un `TrajectoryLogger(run_id=R2)` appende ⇒ `main(["campaign",
@@ -4532,14 +4600,25 @@ Rattachement : I51, I52 → S2.5-1 ; I53–I57 → S2.5-2 ; I58 → S2.5-3.
   record de R2 ; texte sans ligne « malformed ». (Retirer la réparation ⇒ (a)/(h) rouges ; réparer
   hors verrou ⇒ (e) ; passer par `append_jsonl` ⇒ (f) ; réparer au premier append de session
   seulement ⇒ (d) « session longue » rouge ; retirer le fsync ⇒ (g) ; `fsync_dir` à chaque append
-  ⇒ (g).)
-- **I52 Verrou de trajectoire** : chemin = `trajectory_lock_path(path)` ; NON tenu entre deux
-  appends (un `flock(LOCK_EX|LOCK_NB)` d'un second descripteur réussit entre deux `log_step`) ;
-  tenu PENDANT l'append (verrou externe tenu ⇒ un append lancé dans un thread n'écrit rien avant
-  sa libération, et la réparation qu'il fait voit la queue APRÈS libération) ; `ledger_lock`
-  inchangé (tests S1.5 verts) ; deux loggers de cards distinctes sur le même fichier dans un
-  processus, appends entrelacés ⇒ aucun interblocage, chaque append répare sous verrou, records
-  des deux présents, aucune ligne malformée.
+  ⇒ (g) ; descripteur tamponné ⇒ (e'') rouge (`close()` complète le record échoué) ; retirer le
+  contrôle d'identité ⇒ (e''') rouge.)
+- **I52 Verrou sur le fichier lui-même, AUCUN nouveau fichier** : (a) **aucun nouveau fichier
+  sous `state/`** — au niveau LOGGER, dans la disposition réelle `state/<t>/`
+  (`tests/test_trajectory_no_new_file.py`, paramétré queue déchirée / queue propre), l'ensemble
+  des fichiers du dossier est exactement celui d'avant l'append (aucun `*.lock`, aucun tmp) ; au
+  niveau COMMANDES (queue propre), les goldens I29 (`routing_single_card.json`) et S3-0
+  (`burp_off.json`) restent verts **sans régénération**. Suffisant : `TrajectoryLogger` est le
+  SEUL écrivain de trajectoires (§H.1) ; (b) le verrou porte sur le fichier de trajectoires : un
+  `flock(LOCK_EX|LOCK_NB)` sur un second descripteur du MÊME fichier réussit entre deux `log_step`
+  (non tenu entre deux appends) et échoue pendant un append (espion) ; un verrou externe tenu sur
+  ce fichier ⇒ un append lancé dans un thread n'écrit rien avant sa libération, et sa réparation
+  voit la queue APRÈS libération ; le contrôle `(st_dev, st_ino)` (fd vs chemin) a lieu SOUS le
+  verrou, avant toute réparation ; `flock` qui lève (OSError simulée) ⇒ l'append lève, rien écrit ;
+  (c) `ledger_lock` inchangé (tests S1.5 verts) ; (d) deux
+  loggers de cards distinctes sur le même fichier dans un processus, appends entrelacés ⇒ aucun
+  interblocage, chaque append répare sous verrou, records des deux présents, aucune ligne
+  malformée. (Verrou sur un fichier séparé ⇒ (a) et goldens rouges ; verrou relâché avant
+  l'écriture ⇒ (b) rouge.)
 - **I53 Compteur d'émission** : après N requêtes autorisées, `sent_count` == nombre de requêtes
   vues par `MockTransport` ; refus du guard ⇒ inchangé ; transport qui lève ⇒ +1 ; `get` compte ;
   monotone. AST : dans `src/bughunter/{tools,orchestrator,agents,campaign}/**`, seul
@@ -4579,7 +4658,9 @@ Rattachement : I51, I52 → S2.5-1 ; I53–I57 → S2.5-2 ; I58 → S2.5-3.
 ### H.5 Plan de tests (nouveaux fichiers)
 | Fichier | Unité | Couvre |
 |---|---|---|
-| `tests/test_trajectory_torn_tail.py` | S2.5-1 | I51 (a)–(g) dont le cas « session longue » (réparation avant chaque append), I52 ; `file_lock`/`ledger_lock` |
+| `tests/test_trajectory_torn_tail.py` | S2.5-1 | I51 (a)–(g) dont « session longue », (e') O_APPEND, (e''') identité fd/chemin, (e'''') boucle d'écriture sans progression ⇒ EIO, I52 (b)–(d) dont `flock` qui lève ; `ledger_lock` inchangé |
+| `tests/test_trajectory_failed_append.py` | S2.5-1 | I51 (e'') régression : append échoué (ENOSPC/EFBIG simulés, partiel ou nul) ⇒ exception, aucun octet ajouté par `close()`, fragment tronqué au prochain append, aucune ligne malformée, aucun rejeu |
+| `tests/test_trajectory_no_new_file.py` | S2.5-1 | I52 (a) au niveau logger dans la disposition réelle `state/<t>/` : ensemble des fichiers inchangé, **paramétré queue déchirée / queue propre** ; la couverture COMMANDES (queue propre) est assurée par les goldens I29/S3-0 existants, verts sans régénération (logger = seul écrivain, suffisant) |
 | `tests/test_campaign_tokens_torn_trajectory.py` | S2.5-1 | I51 (h) acceptation via `main([...])` (texte et `--json`) |
 | `tests/test_http_sent_count.py` | S2.5-2 | I53 (MockTransport compteur, guard réel, transport qui lève, AST) |
 | `tests/test_partial_refused.py` | S2.5-2 | I54 (idor_probe réel, rate-limit à horloge figée), I55, I56 (moteur + CLI `status`/`review`), I57 (export sur trajectoires bénignes écrites à la main) |
@@ -4605,7 +4686,7 @@ architecte).
 | Unité | Commit | Fichiers `src/` | Agents | Revue |
 |---|---|---|---|---|
 | docs | `docs(plan): freeze S2.5 post-S3-1 hardening (v1.18)` | — (PLAN seul) | architect | orchestrateur |
-| S2.5-1 (U1) | `fix(eval): repair a torn trajectory tail before every logger append` | `memory/durable.py` (+`file_lock`), `eval/logger.py` | core-engineer, eval-engineer | reviewer (I51, I52) |
+| S2.5-1 (U1) | `fix(eval): repair a torn trajectory tail before every logger append` | `eval/logger.py` (+ `memory/durable.py` seulement si un helper de verrou facultatif y est ajouté) | core-engineer, eval-engineer | reviewer (I51, I52 ; goldens I29/S3-0 non régénérés) |
 | S2.5-2 (U2) | `fix(campaign): PARTIAL_REFUSED when requests were sent before a refusal` | `tools/http.py`, `orchestrator/{react,pipeline}.py`, `campaign/{model,transitions,feedback,engine,checkpoints}.py`, `cli.py`, `training/export.py` + `training/README.md` | core-engineer, tooling-engineer, eval-engineer | reviewer (I53–I57 ; I26/I39 intacts ; exceptions §H.6) |
 | S2.5-3 (U3) | `fix(cli): unreadable-meta remedy never suggests an existing backup` | `cli.py` | tooling-engineer, eval-engineer | reviewer (I58) |
 
