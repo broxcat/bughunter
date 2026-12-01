@@ -1,5 +1,10 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Livraison v1.22.5 (2026-12-01)** : **S4-6 LIVRÉ** — docs `2ebcf54` (v1.22.1–v1.22.4), feat
+> `e9aecda` (gate 5001 passed, 1 skipped ; PASS au 4e passage) : §S4.16.14 ; suivis
+> §S4.15.D.10–12 ; contrat S4-5 relu contre `e9aecda` (§S4.16.3 *(v1.22.5)*). Prochaine unité :
+> S4-5.
+>
 > **Addendum v1.22.4 (2026-12-01)** : 3e revue S4-6 BLOCK B2/B3 — mots de capacité accolés
 > (sous-chaîne ≥ 5 car.), masquage en chaîne après position de capacité, mots ajoutés ; **règle
 > d'arrêt** des heuristiques (§S4.16.13.E, §S4.15.D.9, hyp. 222–225).
@@ -118,6 +123,19 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.5 (2026-12-01, S4-6 LIVRÉ ; contrat S4-5 relu)** — PLAN seul ; aucun code, aucun
+  commit. (1) **§S4.16.14** : S4-6 livré `e9aecda` (docs `2ebcf54`), gate 5001 passed / 1
+  skipped, `tests/test_request_journal.py` 95 fonctions / 440 cas + 2 fonctions d'empreinte,
+  exceptions nominatives 1–4 utilisées, historique de revue F1 → v1.22.2, B1 → v1.22.3, B2/B3 →
+  v1.22.4, PASS au 4e passage. (2) **Suivis §S4.15.D.10–12** (pointeur §S1.15) : lacunes de test
+  F7 (`/pass-word/U`) et F8 (`/r%65setlink/U`) ; résiduels de forme NON qualifiants (Nextcloud
+  `/s/`, `/sharing/`, `/signin/`, désinscription/préférences, Listmonk, Seafile `/f/`, UUID après
+  mots génériques) avec correctif et coût ; mutant équivalent de `_path` prouvé. (3) **S4-5 relu
+  contre `e9aecda`** (§S4.16.3 *(v1.22.5)*) : ensembles exacts `_CHANNELS`/`_NOTIFY_KEYS` en S4-5
+  puis S4-7a, `WebhookConfig` à défauts, réexports `runner/__init__` sans `runner.channels`,
+  code exact de `cmd_runner_run` (try unique → 2), contrôle de `ca_file`, erreurs de construction
+  du client ⇒ 2, recouvrement de scope étendu aux actifs IP/CIDR ; I81 : clause « `runner.channels`
+  non importé » retirée ; exception 7 : ligne `847-848`.
 - **v1.22.4 (2026-12-01, 3e revue S4-6 BLOCK B2/B3 — addendum §S4.16.13.E, règle d'arrêt)** —
   PLAN seul ; aucun code, aucun commit. **B2** : un mot de capacité de ≥ 5 car. en SOUS-CHAÎNE de
   la tête compactée (décodée, minuscules, non-alphanumériques retirés) rend le segment porteur
@@ -3808,7 +3826,8 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
 > **v1.22.3** : deux résiduels ACCEPTÉS du journal par requête S4-6 (N1 sous-délimiteurs, N3
 > double encodage) sont suivis en §S4.15.D.7–8 (journal local 0700, jamais notifié ni relu par
-> un LLM).
+> un LLM). **v1.22.5** : S4-6 LIVRÉ (`e9aecda`) ; lacunes de test F7/F8, résiduels de forme
+> d'URL de la 4e revue et mutant équivalent de `_path` : §S4.15.D.10–12.
 > **v1.20.5** : ce suivi est **SOLDÉ** par S4-0 `909baff` (`tests/test_cli_nothing_written.py` :
 > `approve`, `reject`, `requeue`, `discard`, `campaign report` sur `campaign.json` illisible ⇒
 > exit 2, arborescence identique hors octets de `.campaign.lock`, zéro socket, rien hors
@@ -7909,6 +7928,34 @@ version du PLAN)**
    règle §S4.16.13.E est un résiduel ACCEPTÉ ajouté ici (journal local 0700, jamais notifié ni
    relu par un LLM), sauf route de framework courante portant un jeton d'identification ou de
    capacité (nouvelle version de la règle, canari + mutant).
+10. *(v1.22.5, lacunes de TEST, S4-6 — aucun changement de contrat)* **F7** : la forme compacte
+    de `_capability` doit retirer `~`, `+`, `/`, `-`, `:` — ajouter la ligne `/pass-word/<UUID>` ⇒
+    `/pass-word/[REDACTED]` (mutant : `_NON_ALNUM` réduit ⇒ rouge) ; **F8** : la forme compacte
+    doit être décodée-pourcent — ajouter `/r%65setlink/<UUID>` ⇒ `/r%65setlink/[REDACTED]`
+    (mutant : `unquote` retiré de la forme compacte ⇒ rouge). À ajouter par l'ingénieur à
+    `tests/test_request_journal.py` avec la prochaine unité qui touche ce fichier, ou seuls.
+11. *(v1.22.5, résiduels ACCEPTÉS — classés NON qualifiants par la 4e revue S4-6, règle
+    d'arrêt)* formes encore journalisées en clair, avec leur correctif possible et son coût :
+    - Nextcloud/ownCloud `/index.php/s/<jeton 15 car.>` et `/s/<jeton>` (vérifié en clair ; le PLUS fort :
+      correctif = mot `s` en morceau EXACT ; coût : `/s/…` est aussi une route générique, p. ex.
+      `/s/files/…` de CDN, qui serait masquée en chaîne) ;
+    - `/sharing/<UUID>` (vérifié sur `e9aecda` : journalisée en clair — `sharing` ne contient
+      PAS la sous-chaîne `share` ; correctif : mot `sharing`) ;
+    - `/signin/<UUID>`, `/sign-in/<UUID>` (vérifié en clair ; correctif : mot `signin` en
+      sous-chaîne — couvre les deux formes après compaction) ;
+    - `/unsub|optout|opt-out|preferences/<UUID>` et Listmonk `/subscription/<campagne>/<abonné>`
+      (correctif : mots `unsub`, `optout`, `preferences`, `subscription`) ;
+    - Seafile `/f/<20 hex>/` (correctif : mot `f` exact, même coût que `s`) ;
+    - UUID après des mots génériques `accept`, `download`, `public`, `claim`, `approve`,
+      `register`, `signup`, `ical` (correctif : ajouter ces mots ; coût : perte de lisibilité
+      IDOR sur des routes d'objets ordinaires, p. ex. `/download/<uuid>` d'une ressource).
+    Raison commune : journal LOCAL (`requests/` 0700, `UMask=0077`), jamais notifié, jamais relu
+    vers un LLM (I78) ; arbitrage sécurité/lisibilité d'audit laissé à une décision explicite.
+12. *(v1.22.5, note de mutation)* Le mutant de `_path` qui retire `and not _only_capability(head)`
+    du calcul de `by_position` est **ÉQUIVALENT** (prouvé) : une tête uniquement faite de mots de
+    capacité est elle-même porteuse (morceau exact), donc `previous = "[REDACTED]"` ou `previous =
+    head` donnent le même `after` au segment suivant, et le segment courant n'est pas masqué dans
+    les deux cas ⇒ sortie identique pour toute URL ; il est exclu du score de mutation.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -8254,6 +8301,17 @@ timeout_s, ca_file}` (`url_env` obligatoire) ; noms de variables `[A-Z_][A-Z0-9_
 EmailConfig | None = None` (dataclasses gelées : `WebhookConfig(url_env, token_env, timeout_s,
 ca_file)`, `EmailConfig` §S4.16.4) ; `_CHANNELS = {"log", "webhook", "email"}` (S4-5 accepte
 `webhook` ; `email` reste refusé jusqu'à S4-7a, même message).
+*(v1.22.5, relu contre main `e9aecda` — précisions sans changement de fond)* État actuel :
+`runner/config.py:60` `_CHANNELS = frozenset({"log"})`, `:137` `_NOTIFY_KEYS =
+frozenset({"channels"})`, `:138` `_LOGS_KEYS` contient déjà `requests_max_bytes`/`requests_keep`
+(S4-6, INCHANGÉS par S4-5), message `:331` « notify.channels must be a non-empty list of … » ;
+`NotifyConfig` (`:77-79`) n'a que `channels`. **S4-5 exactement** : `_CHANNELS =
+frozenset({"log", "webhook"})`, `_NOTIFY_KEYS = frozenset({"channels", "webhook"})` (une
+section `notify.email` reste une clé INCONNUE jusqu'à S4-7a, qui ajoute `"email"` aux deux
+ensembles) ; le message `:331` garde le préfixe `notify.channels` et cite les canaux acceptés ;
+`WebhookConfig(url_env: str, token_env: str | None = None, timeout_s: float = 5.0, ca_file:
+Path | None = None)` ; `runner/__init__.py` réexporte `WebhookConfig` (S4-5) puis `EmailConfig`
+(S4-7a) — JAMAIS `runner.channels` (aucun import réseau à l'import du paquet).
 **Résolution des secrets et contrôles de démarrage** (`runner/channels.py`) :
 ```python
 @dataclass(frozen=True)
@@ -8278,11 +8336,38 @@ d'hôte en `http`, MagicDNS compris, est refusé) ; IP littérale dans `0.0.0.0/
 channels.resolve_channels(cfg)` (2) → `_runner_check_endpoints(cfg, resolved)` (2) →
 `_runner_deps(cfg)` (dont `build_notifier`) → `run_runner` (verrou 13, kill 14…). Tout échec des
 trois premières étapes ⇒ message sur stderr, exit 2, RIEN écrit (pas même `state/.runner/`).
+*(v1.22.5)* Code exact attendu (main `e9aecda`, `cli.py:2645-2652`, aujourd'hui `load_dotenv` →
+`_runner_config` → `run_runner(cfg, _runner_deps(cfg), …)`) :
+```python
+def cmd_runner_run(args):
+    config.load_dotenv()                      # inchangé, toujours en premier
+    cfg = _runner_config(args)
+    if cfg is None:
+        return EXIT_USAGE
+    try:
+        resolved = resolve_channels(cfg)      # [log] seul ⇒ aucun accès environnement/fichier
+        _runner_check_endpoints(cfg, resolved)  # [log] seul ⇒ AUCUNE lecture de scope.json
+        deps = _runner_deps(cfg)              # build_notifier : construction des clients
+    except RunnerConfigError as exc:
+        return _fail(f"{exc}; nothing written", EXIT_USAGE)
+    return run_runner(cfg, deps, once=args.once)
+```
+`resolve_channels` vérifie aussi `ca_file` (lien non suivi : `os.lstat`, fichier régulier,
+lisible) ⇒ sinon `RunnerConfigError` nommant `notify.webhook.ca_file` ; `build_notifier`
+convertit toute `OSError`/`ValueError`/`ssl.SSLError` de construction d'un client en
+`RunnerConfigError(« notify.<canal>: cannot build the client (<NomDeType>) »)` (la couture
+`_runner_deps` des tests reste remplaçable). `_runner_check_endpoints` commence par `_runner_`
+⇒ soumise à la garde AST I68 des fonctions runner de `cli` (`tests/test_runner_loop.py:170`) ;
+`resolve_channels` est importée au niveau module de `cli` (sans effet réseau).
 `_runner_check_endpoints` : pour chaque cible dont `scope.json` se charge (`load_scope(config.
 scope_path(t))` ; illisible ⇒ ignorée ici, l'enfant sortira en 2), avec `g = ScopeGuard(scope.
 assets, build_policy(scope))` : pour chaque `(rôle, hôte)` de `resolved.endpoint_hosts(cfg)`,
-`g.check_host(hôte).allow` OU (webhook) `g.covers_url(url)` ⇒ `RunnerConfigError(« <rôle> is
-inside the scope of target <alias> »)` (ni URL ni hôte dans le message). `runner status|review|
+`g.check_host(hôte).allow` OU (webhook) `g.covers_url(url)` OU *(v1.22.5)* hôte IP LITTÉRALE
+contenue dans un actif `IP`/`CIDR` du scope (`ipaddress.ip_address(hôte) in
+ip_network(asset.normalized, strict=False)` — `asset_allows_host` ne couvre pas ces formats,
+`security/scope.py`) ⇒ `RunnerConfigError(« <rôle> is inside the scope of target <alias> »)`
+(ni URL ni hôte dans le message). Nom d'hôte résolvant dans un tel actif : non vérifié (aucune
+résolution DNS au démarrage) — résiduel accepté. `runner status|review|
 requests|egress` et l'enfant n'appellent JAMAIS `build_notifier`.
 **Client épinglé (modèle H4)** — `runner/channels.py` (NOUVEAU ; SEUL module de `runner/**` qui
 importe `httpx`, `smtplib`, `ssl`, `email` ; aucune écriture de fichier) :
@@ -8600,7 +8685,10 @@ Rattachement : I77–I79, I85 → S4-6 ; I80, I81 → S4-5 (I81 rejoué en S4-7a
   tentative comptée ; échec ⇒ `notify_failed` de `detail` `canal:Type` ; ≤ `NOTIFY_MAX_RETRIES`
   réessais ; un réessai webhook ne renvoie PAS le log (fan-out) ; sortie 16 et kill rejoués avec
   webhook : `HALT`/arrêt persisté AVANT l'envoi (espion) ; config `[log]` ⇒ `LogNotifier` exact,
-  aucun `httpx.Client` ni `smtplib.SMTP` construit (espions), `runner.channels` non importé ;
+  aucun `httpx.Client` ni `smtplib.SMTP` construit (espions) *(v1.22.5 : la clause « `runner.
+  channels` non importé » est RETIRÉE — `cli` importe `resolve_channels` au niveau module ;
+  la propriété utile est « aucun client construit, aucune variable lue, aucun `scope.json` lu »
+  pour `[log]`)* ;
   I74 étendu : `TimeoutStopSec ≥ stop_grace_s + 3 × NOTIFY_SEND_BUDGET_S`.
 - **I82 E-mail** : échec STARTTLS ⇒ ni `login` ni `send_message` ; `login` jamais avant TLS ;
   `security: none` vers un hôte non bouclage, ou avec identifiants ⇒ 2 ; CR/LF dans une adresse ⇒
@@ -8662,7 +8750,8 @@ ligne citée ne change ; tout autre test rouge ⇒ reviewer AVANT modification.
 **S4-7a** : aucune (`runner/channels.py` étendu).
 **S4-7b**
 6. `tests/test_runner_loop.py:167` — `== 9` devient `== 10` (`runner/egress.py`).
-7. `tests/test_halt_killswitch.py:846-847` — l'ensemble gagne `"egress"`.
+7. `tests/test_halt_killswitch.py:847-848` *(v1.22.5 : ligne décalée par S4-6, qui y a ajouté
+   `"requests"`)* — l'ensemble gagne `"egress"`.
 **S4-8** : aucune.
 **Vérifiés SANS exception** : `tests/test_unattended_resume.py:493` (`channels: [webhook]` ⇒
 message nommant `notify.channels`) et `:520` (`notify.webhook_url_env` reste « unknown key ») ;
@@ -9323,3 +9412,17 @@ d'identification ou de capacité (réinitialisation, invitation, vérification, 
 partage, désinscription, clé d'API) : seule une telle route justifie une nouvelle version de
 la règle, avec ligne de canari et mutant. Le relecteur classe chaque nouvelle trouvaille dans
 l'une des deux catégories ; la classification est tranchée par l'architecte.
+
+#### S4.16.14 Livraison S4-6 (v1.22.5, 2026-12-01)
+| Unité | Commit | Base → tête | Gate | Tests | Revue |
+|---|---|---|---|---|---|
+| docs v1.22 | `1e7566f` | `d23b13f` → `1e7566f` | vert | — | orchestrateur |
+| docs v1.22.1–v1.22.4 | `2ebcf54` | — | vert | — | orchestrateur |
+| **S4-6** | `e9aecda` `feat(runner): durable per-request audit journal for unattended runs (S4-6)` | `1e7566f` → `e9aecda` | 5001 passed, 1 skipped | `tests/test_request_journal.py` : 95 fonctions / 440 cas ; + 2 fonctions APPENDUES à `tests/test_s4_disk_footprint.py` (`test_s4_6_attended_commands_never_journal_a_request`, `test_s4_6_runner_requests_creates_nothing`) | PASS au 4e passage |
+Exceptions nominatives UTILISÉES : 1–4 de §S4.16.8 (et aucune autre). Historique de revue : passage
+1 PASS + **F1** (secrets dans les URL journalisées) ⇒ v1.22.2 ; passage 2 BLOCK **B1** (jetons de
+capacité par position) ⇒ v1.22.3 ; passage 3 BLOCK **B2/B3** (mots accolés, masquage en chaîne)
+⇒ v1.22.4 + règle d'arrêt ; passage 4 **PASS** (trouvailles restantes classées NON qualifiantes
+par la règle d'arrêt : §S4.15.D.10–12). Contrat effectif du journal = §S4.16.2 + §S4.16.12 +
+§S4.16.13.E. Prochaine unité (ordre FIGÉ) : **S4-5** (webhook), contrat relu contre `e9aecda`
+*(v1.22.5)* en §S4.16.3.
