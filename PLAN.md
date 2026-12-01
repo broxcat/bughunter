@@ -1,5 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Livraison v1.22.11 (2026-12-01)** : **S4-7b LIVRÉ** — docs `20c9eab`, feat `ca31dff` (gate
+> 5608, PASS au 2e passage) : §S4.16.19 ; **S4-7c FIGÉ** (§S4.16.20, un commit avant S4-8) ;
+> contrat S4-8 relu (`may_progress` / fonctions exactes du moteur). Prochaine unité : S4-7c.
+>
 > **Amendement v1.22.10 (2026-12-01)** : revue S4-7b PASS — dérive approuvée (`--egress-mode`…)
 > et lacune corrigée avant commit : aucune source ne rouvre une plage jamais autorisée
 > (`NEVER_ALLOW`, métadonnées) ; runbook durci (§S4.16.4(b) *(v1.22.10)*, hyp. 240–242).
@@ -143,6 +147,17 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.11 (2026-12-01, S4-7b LIVRÉ ; S4-7c FIGÉ ; S4-8 relu)** — PLAN seul ; aucun code, aucun
+  commit. (1) **§S4.16.19** : S4-7b livré `ca31dff` (docs `20c9eab`), gate 5608 / 1 skipped,
+  `test_runner_egress.py` 112 cas + appendus (`test_runner_email.py` 30, `test_systemd_unit.py`,
+  `test_s4_disk_footprint.py`), exceptions 6, 7, 7b-3, mutants 26+10 / 25+15. (2) **§S4.16.20
+  S4-7c** (un commit avant S4-8) : allowlist refuse un nom du scope résolvant en interne ; formes
+  IPv6 embarquant une IPv4 (`::/96` hors `::1`, `::ffff:0:0/96`, `::ffff:0:0:0/96`,
+  `64:ff9b::/96`, `64:ff9b:1::/48`, `2002::/16`) refusées partout ; `addr#port` ignoré comme glibc ;
+  tests, mutants, exception 7c-1 (`test_runner_egress.py:404`, `:487-492`). (3) **S4-8 relu contre
+  `ca31dff`** : lignes à jour ; dérive corrigée — « dispatchable » dépend des verticales :
+  fonctions EXACTES du moteur avec `mutating=` et SUR-APPROXIMATION `may_progress` pour le runner
+  et l'étape 3 ; CLI/runner exacts ; exceptions S4-8 re-vérifiées : aucune. Hyp. 243–246.
 - **v1.22.10 (2026-12-01, revue S4-7b PASS — dérive approuvée, lacune corrigée avant commit)** —
   PLAN seul ; aucun code, aucun commit. Dérive approuvée : `--egress-mode` (au lieu de `--mode`),
   import `pathlib`, `_ADDRESS_LABEL`, `yaml.YAMLError` attrapée, numérotation par rang de carte
@@ -2467,6 +2482,16 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      doit restreindre le scope.
 242. **Sonde dans le cgroup du service** *(v1.22.10)* — seule une sonde soumise au MÊME programme
      BPF prouve que le noyau applique le drop-in au runner.
+243. **Noms du scope résolvant en interne refusés en allowlist** *(v1.22.11)* — même règle que
+     deny-internal : une cible interne se déclare en IP/CIDR, jamais par un nom (rebinding).
+244. **IPv6 embarquant une IPv4 refusées dans le rendu** *(v1.22.11)* — l'entrée serait inutile
+     (mappée) ou rouvrirait l'IPv4 via une passerelle (NAT64/6to4) ; refuser est plus simple que
+     déballer.
+245. **S4-8 : sur-approximation côté runner, exactitude côté moteur** *(v1.22.11)* — « mutante »
+     dépend des verticales à l'exécution ; le runner peut lancer pour rien (sortie 10, une
+     `CardUse`), jamais bloquer ; le moteur décide avec les verticales réelles.
+246. **`addr#port` de `resolv.conf` ignoré comme glibc** *(v1.22.11)* — ne pas inventer une
+     syntaxe que le résolveur système n'applique pas.
 
 ---
 
@@ -9052,6 +9077,68 @@ vrai ⇒ document actuel + `[list(p) for p in pendings]` ; éligibilité (`plan.
 **Jamais d'auto-approbation** : aucun nouveau chemin de décision ; un checkpoint ne passe `decided`
 que par `campaign approve|reject` ; garde AST I68 inchangée (`put_checkpoint` reste interdit dans
 `runner/**`).
+*(v1.22.11 — S4-8 relu contre main `ca31dff` ; ce bloc PRIME sur le texte ci-dessus.)*
+- **Lignes actuelles** : `campaign/engine.py:268-271` (`run` : pending ⇒ retour immédiat),
+  `:375-377` (`recon_ready`), `:379-387` (`mutating`/`validate_ready`), `:389-398` (`select`),
+  `:452-474` (`idle`/`gate`), `:645` (`next_pick_is_recon`) ; `campaign/store.py:238-252`
+  (`put_checkpoint`), `:261` (`pending_checkpoint`) ; `campaign/checkpoints.py:86`
+  (`open_checkpoint` → `put_checkpoint`) ; `cli.py:1162` (`_CONFIG_FLAGS`), `:1206-1208`
+  (`_config_drift` lit `frozen.to_record()`), `:1703-1709` (résumé 10), `:1987-1991` (étape 3 non
+  surveillée), `:2068`/`:2089` (`campaign status`), `:2218` (`campaign review` sans id) ;
+  `runner/views.py:36-40` (`fingerprint`), `:63-87` (`read_view`), `:92-99`
+  (`pending_checkpoint`), `:131-140` (`review_queue`) ; `runner/plan.py:109-114`
+  (`_pending_event`), `:117-123` (`_eligible`), `:164-171` (premier pending vu).
+- **DÉRIVE CORRIGÉE — « dispatchable » dépend des verticales** : `select`/`idle` utilisent
+  `self.mutating(item)` (`engine.py:379-387`), propriété d'EXÉCUTION de la verticale (sqli :
+  mutante ssi second ordre actif avec un setter, `orchestrator/verticals.py:742`) : une fonction
+  PURE sur les items seuls ne peut pas la connaître. Contrat EXACT :
+  ```python
+  # campaign/engine.py (publics, dans __all__)
+  def has_dispatchable(items: list[WorkItem], *,
+                       mutating: Callable[[WorkItem], bool]) -> bool: ...
+      # EXACT (moteur seulement) : recon_ready(items) non vide, OU un `to_validate` avec
+      # approved_by OU non mutating(i), OU un `to_hunt` approuvé — même logique que `select`
+  def openable_gates(items: list[WorkItem], pendings: Sequence[Checkpoint],
+                     gates: frozenset[Gate], *,
+                     mutating: Callable[[WorkItem], bool]) -> tuple[Gate, ...]: ...
+      # EXACT (moteur) : mêmes prédicats d'attente que `idle`, items d'un pending exclus
+  def must_wait(items, pendings, gates, *, mutating) -> bool: ...
+      # bool(pendings) and not has_dispatchable(...) and not openable_gates(...)
+  def may_progress(items: list[WorkItem], pendings: Sequence[Checkpoint]) -> bool: ...
+      # SUR-APPROXIMATION sans verticales (runner, CLI) : un item d'état `to_recon`,
+      # `to_hunt` ou `to_validate` dont l'id n'est dans AUCUN checkpoint pending
+  ```
+  `_Engine.select` et `_Engine.idle` délèguent aux fonctions exactes avec `mutating=self.mutating`
+  (source unique). Le runner (`CampaignView.dispatchable`) et l'étape 3 non surveillée utilisent
+  `may_progress` : jamais de sous-approximation (aucun blocage), au pire UN lancement qui sort en
+  10 par changement d'empreinte (l'empreinte ne change pas sur une sortie 10 : aucune boucle ;
+  une `CardUse` de trop, hyp. 245) ; le moteur décide EXACTEMENT : `run` (mode `per_gate`) calcule
+  `must_wait(self.items(), store.pending_checkpoints(id), gates, mutating=self.mutating)` AVANT
+  toute écriture ⇒ `result(10, "paused", pendings[0].id)` sans écriture.
+- **CLI exacte** : `--gating {campaign,per_gate}` ajouté au groupe de flags de config partagé par
+  `campaign run|resume` (défaut `None`) et `"gating"` en FIN de `_CONFIG_FLAGS` ; `_config_drift`
+  lit `frozen.full_record()` (au lieu de `to_record()`) ; `_campaign_config` inchangé
+  (`from_record` accepte `gating`) ; `campaign status` : `"config": meta.config.to_record()`
+  (`cli.py:2074`) reste `to_record()` (la clé n'apparaît que pour `per_gate`, octets du golden
+  inchangés) ; étape 3 non surveillée (`cli.py:1987`) : `per_gate` ⇒ `pendings =
+  store.pending_checkpoints(meta.id)` et `pendings and not may_progress(items, pendings)` ⇒ 10,
+  message actuel avec le premier pending, RIEN écrit ; `campaign` ⇒ code actuel.
+- **Runner exact** : `read_view` remplit `pendings` (tous les pending triés par id), `pending =
+  pendings[0] if pendings else None`, `gating = meta.config.gating`, `dispatchable =
+  may_progress(items, pending_cks)` ; `fingerprint(…, *, per_gate=False, pendings=())` ;
+  `_eligible` (`plan.py:123`) : `view.pending is not None and not (view.gating == "per_gate" and
+  view.dispatchable)` ⇒ non éligible ; `_pending_event` et le bloc « premier pending vu »
+  (`plan.py:109-114`, `:164-171`) itèrent sur `view.pendings or (view.pending,)` (un
+  `checkpoint_pending` par id, clé `ck:<id>`) ; `review_queue` (`views.py:131-140`) : une entrée
+  par pending ; `views.pending_checkpoint(t)` devient `views.pending_checkpoints(t) ->
+  list[Checkpoint]` (lecture seule, `[]` si illisible) — appelée seulement par `review_queue`.
+- **Exceptions nominatives — re-vérifiées : AUCUNE** (golden S4-0 `tests/golden/
+  s4_state_files.json` et `tests/test_s4_golden.py` en mode `campaign` ; I15 `test_campaign_
+  admission.py:334-362` ; I17 `test_campaign_engine.py:132-157` ; `test_campaign_store.py:326-342` ;
+  `test_cli_campaign.py:388-397` (DRIFT) et `:550` (config gelée = `to_record()` sans `gating`) ;
+  `CampaignView(...)` construit par mots-clés dans `test_runner_plan.py:55` et
+  `test_request_journal.py:1320` (champs ajoutés EN FIN à défaut) ; aucun test ne définit de faux
+  `pending_checkpoint`/`put_checkpoint`).
 
 #### S4.16.6 Invariants (suite — chacun mutation-testé sur copie jetable §S1.5.8)
 Rattachement : I77–I79, I85 → S4-6 ; I80, I81 → S4-5 (I81 rejoué en S4-7a) ; I82 → S4-7a ; I83
@@ -9185,7 +9272,13 @@ ligne citée ne change ; tout autre test rouge ⇒ reviewer AVANT modification.
    `"requests"`)* — l'ensemble gagne `"egress"`.
 7b-3. *(v1.22.8)* `tests/test_runner_webhook.py:411` — l'ensemble attendu gagne `"socket":
    {"egress.py"}` (`runner/egress.py` résout par `socket.getaddrinfo`).
-**S4-8** : aucune.
+**S4-7c** *(v1.22.11)* : 7c-1 — `tests/test_runner_egress.py:404` (fixture `setup`) :
+`"canary-target.example": ["10.66.0.1"]` devient `["198.51.100.66"]`, et `:487-492`
+(`test_runner_egress_allowlist_lists_the_webhook_ip_never_its_name`) : dans la liste attendue,
+`"10.66.0.1/32"` est remplacé par `"198.51.100.66/32"` placé APRÈS `"198.51.100.9/32"`, et la note
+attendue devient `"# allow 198.51.100.66/32: scope asset of t1"` (ce fichier, créé par S4-7b, est
+commité dans `ca31dff` : c'est un test EXISTANT au sens de la règle). Rien d'autre.
+**S4-8** : aucune (re-vérifié v1.22.11, §S4.16.5).
 **Vérifiés SANS exception** : `tests/test_unattended_resume.py:493` (`channels: [webhook]` ⇒
 message nommant `notify.channels`) et `:520` (`notify.webhook_url_env` reste « unknown key ») ;
 `tests/test_runner_notify.py:92-100` (`notify.py` sans nouvel import de niveau 0 ; `channels`
@@ -9211,6 +9304,7 @@ paramètres) ; `tests/test_runner_plan.py:253` (codes « autres » 3, 99 : 18 n'
 | S4-5 | `feat(runner): pinned webhook notifier with bounded delivery` | `runner/{channels (NOUVEAU),notify,config,supervisor}.py`, `cli.py` (`cmd_runner_run` : résolution + `_runner_check_endpoints`), `configs/runner.example.yaml`, runbook ; exception 5 |
 | S4-7a | `feat(runner): SMTP e-mail notifier` | `runner/{channels,config}.py`, `configs/runner.example.yaml`, runbook |
 | S4-7b | `feat(runner): render the systemd egress drop-in` | `runner/egress.py` (NOUVEAU), `cli.py` (`runner egress`), runbook ; exceptions 6–7 |
+| S4-7c *(v1.22.11)* | `fix(runner): egress drop-in refuses internal scope names and IPv4-embedding IPv6 (S4-7c)` | `runner/egress.py`, `tests/test_runner_egress.py` (fonctions APPENDUES + exception 7c-1), runbook §9 (une phrase) |
 | S4-8 | `feat(campaign): opt-in per-gate checkpoints` | `campaign/{model,store,engine,checkpoints}.py`, `runner/{plan,views}.py`, `cli.py` (`--gating`, `_CONFIG_FLAGS`, `_config_drift`, résumé, `status`, `review`, étape 3 non surveillée) |
 **Commits directs sur `main`** (D4), docs v1.22 SEUL d'abord, puis un commit conventionnel par
 unité dans l'ordre ; chaque unité verte seule (`./scripts/check.sh` ; aucune CI, le hook
@@ -10236,3 +10330,65 @@ mesurée sur la longueur de la chaîne ASCII. Prochaine unité (ordre FIGÉ) : S
    `SSL_CERT_DIR` if they are set in `runner.env`; the webhook ignores them (it uses its own store
    or `ca_file`). Do not set them unless you mean to change the SMTP trust store. »
 3. **`quit()` après expiration** peut ajouter jusqu'à `timeout_s` : couvert par §S4.15.D.13.
+
+#### S4.16.19 Livraison S4-7b (v1.22.11, 2026-12-01)
+| Unité | Commit | Base → tête | Gate | Tests | Revue |
+|---|---|---|---|---|---|
+| docs v1.22.10 | `20c9eab` | — | vert | — | orchestrateur |
+| **S4-7b** | `ca31dff` `feat(runner): egress drop-in renderer runner egress (S4-7b)` | `9722f76` → `ca31dff` | 5608 passed, 1 skipped | `tests/test_runner_egress.py` : 112 cas ; APPENDUES : `tests/test_runner_email.py` (30 cas, adresses dot-atom), `tests/test_systemd_unit.py`, `tests/test_s4_disk_footprint.py` | 1er passage PASS + lacune de contrat corrigée avant commit (v1.22.10), 2e passage PASS ; mutants ingénieur 26 + 10, relecteur 25 + 15 |
+Exceptions nominatives UTILISÉES : 6, 7, 7b-3. Runbook §9 livré avec la sonde DANS le cgroup du
+service gardée (contrôle « runner arrêté », EPERM immédiat attendu et non une expiration,
+affichage de `/proc/self/cgroup`). Ordre restant (FIGÉ v1.22.11) : **S4-7c** (petit durcissement,
+§S4.16.20) → S4-8.
+
+#### S4.16.20 S4-7c — durcissement du rendu d'égression (FIGÉ v1.22.11 ; un commit, avant S4-8)
+Décisions orchestrateur, texte EXACT (`runner/egress.py`) :
+**(a) Allowlist : un NOM du scope qui résout en interne est refusé** (cohérent avec deny-internal,
+qui ne l'autorise jamais ; rebinding au rendu, hyp. 205) — dans la boucle des adresses résolues
+d'un hôte exact du scope (mode allowlist) :
+```python
+            for resolved in nets:
+                _check_asset(resolved, alias)
+                if _internal(resolved):
+                    raise EgressError(f"scope of {alias}: an exact host resolves into an internal "
+                                      "range: declare internal targets as IP/CIDR assets")
+                allow(resolved, why)
+```
+**(b) Formes IPv6 embarquant une IPv4 : REFUSÉES** (plus simple que déballer, et sans perte : un
+paquet vers une IPv4-mappée sort en IPv4 et l'entrée IPv6 n'y correspondrait pas) — partout
+(actifs, endpoints, résolveurs, adresses résolues) :
+```python
+EMBEDDING_PREFIXES: tuple[str, ...] = (
+    "::/96", "::ffff:0:0/96", "::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16")
+_EMBEDDING: tuple[_Net, ...] = tuple(ipaddress.ip_network(n) for n in EMBEDDING_PREFIXES)
+_LOOPBACK6 = ipaddress.ip_network("::1/128")
+
+def _embeds_ipv4(net: _Net) -> bool:
+    return net.version == 6 and net != _LOOPBACK6 and _hits(net, _EMBEDDING)
+```
+Première instruction de `_check_endpoint` : `if _embeds_ipv4(net): raise EgressError(f"{role}
+is an IPv6 form embedding an IPv4: write the IPv4 itself")` ; première instruction de
+`_check_asset` : `if _embeds_ipv4(net): raise EgressError(f"scope of {alias}: an asset is an IPv6
+form embedding an IPv4: write the IPv4 itself")`. (`::1` reste admis ; `::` est refusé par
+`::/96`.) Le résiduel §S4.15.D.16 (ces préfixes absents de la liste DENY) reste ouvert : ils ne
+sont désormais jamais mis en ALLOW.
+**(c) `resolv.conf` « adresse#port »** (`nameserver 10.0.0.2#53`) : IGNORÉ, comme glibc
+(`inet_aton`/`inet_pton` échouent sur le texte entier) — comportement actuel de
+`parse_resolv_conf` CONSERVÉ et désormais épinglé par un test ; même chose pour toute forme non
+canonique pour `ipaddress` (une forme courte/octale que glibc accepterait n'est pas autorisée :
+DNS en échec fermé, visible au shakedown).
+**Tests** (fonctions APPENDUES à `tests/test_runner_egress.py`, sorties exactes) : allowlist,
+hôte exact du scope résolvant en `10.0.0.5`, `100.64.1.1`, `fd12::5` ⇒ 2, message exact nommant
+l'alias (et pas l'hôte), même hôte résolvant en `198.51.100.1` ⇒ autorisé ; deny-internal
+inchangé (nom jamais résolu) ; actif `::ffff:169.254.169.254`, `64:ff9b::a9fe:a9fe`,
+`2002:a9fe:a9fe::/48`, `::ffff:10.0.0.5`, `::10.0.0.5`, `::ffff:0:10.0.0.5` ⇒ 2 dans les DEUX
+modes ; résolveur `::ffff:10.0.0.2` ⇒ 2 ; endpoint `64:ff9b::cb00:7105` ⇒ 2 ; endpoint `::1` ⇒
+admis (`::1/128` en allowlist) ; `nameserver 10.0.0.2#53` ⇒ aucune entrée ni note.
+**Mutants** : contrôle `_internal` des noms résolus retiré ⇒ ligne allowlist `10.0.0.5` rouge ;
+`_embeds_ipv4` retiré de `_check_asset` ⇒ actif `::ffff:169.254.169.254` rouge ; retiré de
+`_check_endpoint` ⇒ résolveur `::ffff:10.0.0.2` rouge ; exclusion `::1` retirée ⇒ endpoint `::1`
+rouge ; analyse qui coupe `#port` ⇒ ligne `10.0.0.2#53` rouge.
+**Exception nominative** : 7c-1 (§S4.16.8) — le fixture `setup` faisait résoudre un NOM du scope
+en `10.66.0.1` et un test allowlist attendait son autorisation : contraire à (a). Runbook §9 : une
+phrase « in allowlist mode, a scope name that resolves into an internal range is refused: declare
+internal targets as IP/CIDR assets ».
