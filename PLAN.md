@@ -1,5 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
+> **Livraison v1.22.8 (2026-12-01)** : **S4-5 LIVRÉ** — docs `7a0d7b6`, feat `679e465` (gate 5252,
+> PASS au 2e passage) : §S4.16.16 ; notes de revue §S4.16.17 ; contrat S4-7a relu (§S4.16.4
+> *(v1.22.8)*, deux exceptions nominatives). Prochaine unité : S4-7a.
+>
 > **Addendum v1.22.7 (2026-12-01)** : revue S4-5 BLOCK — B1 hôtes non canoniques et adresses
 > embarquées refusés/comparés, B2 signaux → persistance → notification sur tout arrêt
 > (§S4.16.15.E, hyp. 231–233).
@@ -131,6 +135,21 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.22.8 (2026-12-01, S4-5 LIVRÉ ; contrat S4-7a relu)** — PLAN seul ; aucun code, aucun
+  commit. (1) **§S4.16.16** : S4-5 livré `679e465` (docs `7a0d7b6`), gate 5252 / 1 skipped,
+  `tests/test_runner_webhook.py` 248 cas + fonctions appendues (`test_systemd_unit.py`,
+  `test_s4_disk_footprint.py`), exception 5 utilisée, revue BLOCK (B1/B2) puis PASS ; docstring
+  de `channels.py` corrigée par l'orchestrateur. (2) **§S4.16.17** : IPv6 IPv4-compatible
+  (`::/96` hors `::`/`::1`) et SIIT (`::ffff:0:0:0/96`) REFUSÉES par `check_host_form` (dans
+  S4-7a) ; `_literal_ip` → `literal_ip` public ; kill pendant une notification normale = résiduel
+  accepté (§S4.15.D.15). (3) **S4-7a relu contre `679e465`** (§S4.16.4 *(v1.22.8)*) : tout dans
+  `runner/channels.py` ; clés/bornes exactes (`_EMAIL_KEYS`, port, sécurité, adresses,
+  `timeout_s` 1..10) ; forme d'hôte au démarrage (cycle d'import) ; `_secret` généralisé ;
+  identifiants ASCII imprimables ; `default_smtp` (debuglevel 0, `local_hostname` fixe),
+  séquence TLS sans repli, `login` après TLS, `none` en boucle littérale sans identifiants ;
+  message exact ; une connexion par envoi ; budget et I74 inchangés. **Exceptions nominatives
+  S4-7a : DEUX** (`tests/test_runner_webhook.py:343` et `:411`), S4-7b : `:411` aussi (`socket`).
+  Hyp. 234–236.
 - **v1.22.7 (2026-12-01, revue S4-5 BLOCK B1/B2 — addendum §S4.16.15.E)** — PLAN seul ; aucun
   code, aucun commit. **B1** : `check_host_form` (point final refusé ; hôte non canonique qui
   « finit par un nombre » refusé : `2852039166`, `0xa9fea9fe`, `169.254.43518`, `0xcb.0.113.5`),
@@ -2398,6 +2417,13 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      une IPv4 : le contrôle de scope et le refus lien-local les testent aussi.
 233. **Signaux, puis persistance, puis notification** *(v1.22.7, B2)* — sur tout chemin d'arrêt,
      un canal réseau lent ne retarde ni SIGTERM ni l'enregistrement du kill.
+234. **IPv6 IPv4-compatible et SIIT refusées** *(v1.22.8)* — formes dépréciées ou de traduction,
+     sans usage pour un endpoint ; refuser est plus simple et plus sûr que déballer.
+235. **Code e-mail dans `runner/channels.py`** *(v1.22.8)* — un seul module réseau du runner ;
+     forme d'hôte vérifiée au démarrage (cycle d'import `config` ↔ `channels`), syntaxe à
+     l'analyse.
+236. **Kill pendant une notification normale : accepté** *(v1.22.8)* — le pré-vol de l'enfant
+     contrôle le kill avant tout acte ; un re-contrôle du runner n'ajouterait aucune sûreté.
 
 ---
 
@@ -8010,6 +8036,9 @@ version du PLAN)**
     détecté à la configuration (aucun DNS dans `_runner_check_endpoints`) ; Teredo idem. Endpoint
     de l'opérateur ; une résolution ne verrait que les actifs `IP`/`CIDR` et donnerait de faux
     positifs sur CDN partagés ; S4-7b couvre l'interne (§S4.16.15.E.1).
+15. *(v1.22.8, résiduel ACCEPTÉ, S4-5)* **Kill posé pendant une notification d'un tick normal** :
+    les lancements déjà planifiés ont lieu ; chaque enfant sort en 14 à son pré-vol (kill contrôlé
+    avant toute écriture et toute égression) ; le runner s'arrête au tick suivant (§S4.16.17.B.3).
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -8533,6 +8562,98 @@ ABANDONNE (jamais de repli en clair) ; `login(user, password)` SEULEMENT après 
 contrôle de recouvrement de scope (`smtp endpoint`), même fan-out, budget et réessais ; `smtplib`
 n'honore aucune variable proxy.
 
+*(v1.22.8 — S4-7a relu contre main `679e465` ; ce bloc PRÉCISE et, en cas de conflit, PRIME sur
+le texte (a) ci-dessus.)*
+- **Placement** : TOUT le code e-mail va dans `runner/channels.py` (aucun nouveau module : le
+  compteur `tests/test_runner_loop.py:167` reste à 9) ; `notify.py` garde ses imports de niveau 0
+  et n'importe `channels` que paresseusement (inchangé).
+- **Config (`runner/config.py`)** : `_CHANNELS = frozenset({"log", "webhook", "email"})` ;
+  `_NOTIFY_KEYS = frozenset({"channels", "webhook", "email"})` ; `_EMAIL_KEYS = frozenset({"host",
+  "port", "security", "username_env", "password_env", "sender", "recipients", "timeout_s"})`
+  (obligatoires : `host`, `port`, `security`, `sender`, `recipients`) ; même règle canal ⇔
+  section que le webhook (message nommant `notify.channels`) ; `host` : `str` ASCII de 1..253
+  car., sans espace ni caractère de contrôle (contrôle SYNTAXIQUE seulement : la forme d'hôte est
+  vérifiée au démarrage, ci-dessous — `config.py` ne peut pas importer `channels.py`, qui
+  l'importe) ; `port` : `int` non bool 1..65535 ; `security` ∈ `{"starttls", "ssl", "none"}` ;
+  `username_env`/`password_env` : les deux ou aucun, motif `_ENV_NAME` ; `security: "none"` AVEC
+  `username_env` ⇒ refus ; `sender` : une adresse ; `recipients` : liste de 1..5 adresses
+  distinctes ; adresse = `[^\s@<>,;:"\\]{1,64}@[A-Za-z0-9.-]{1,253}` (fullmatch, ASCII) ;
+  `timeout_s` : nombre fini 1..10, défaut 5 (constantes `_EMAIL_TIMEOUT_MIN, _EMAIL_TIMEOUT_MAX,
+  _EMAIL_TIMEOUT_DEFAULT = 1.0, 10.0, 5.0`). `EmailConfig(host: str, port: int, security: str,
+  sender: str, recipients: tuple[str, ...], username_env: str | None = None, password_env: str |
+  None = None, timeout_s: float = 5.0)` (gelée) ; `NotifyConfig` gagne EN FIN `email:
+  EmailConfig | None = None` ; `runner/__init__` réexporte `EmailConfig`.
+- **Démarrage (`runner/channels.py`)** : `resolve_channels` (email configuré) appelle `ip =
+  check_host_form(cfg.notify.email.host, "notify.email.host")` ; `ip` dont une adresse de
+  `embedded_addresses(ip)` tombe dans `_REFUSED_NETWORKS` ⇒ refus ; `security: "none"` ⇒ `ip`
+  (elle-même, jamais une forme embarquée) dans `127.0.0.0/8` ou `::1/128`, sinon `RunnerConfigError
+  (« notify.email.security: none only to a LITERAL loopback IP »)` ; identifiants : `_secret`
+  généralisé — `_secret(env, "notify.email.username_env", name)` — message `"<clé>: $<NOM> is not
+  set"` (le libellé `notify.webhook.` codé en dur de `679e465` devient le paramètre `key`
+  complet) ; valeurs ⇒ `[\x20-\x7e]{1,1024}` (ASCII imprimable : `smtplib` encode l'AUTH en
+  ASCII), sinon refus nommant la variable. `ResolvedChannels.endpoint_hosts` ajoute `("smtp
+  endpoint", canonical_host(email.host))` ; `_runner_check_endpoints` (inchangé) l'applique :
+  `check_host` + réseaux `IP`/`CIDR` via `embedded_addresses` (pas de `covers_url` pour SMTP).
+- **Client** :
+```python
+# runner/channels.py (S4-7a)
+SMTP_LOCAL_HOSTNAME = "localhost"; MESSAGE_ID_DOMAIN = "bughunter.invalid"; EMAIL_MAX_BODY = 4096
+SmtpFactory = Callable[[EmailConfig], smtplib.SMTP]
+def default_smtp(cfg: EmailConfig) -> smtplib.SMTP:
+    if cfg.security == "ssl":
+        smtp = smtplib.SMTP_SSL(cfg.host, cfg.port, local_hostname=SMTP_LOCAL_HOSTNAME,
+                                timeout=cfg.timeout_s, context=ssl.create_default_context())
+    else:
+        smtp = smtplib.SMTP(cfg.host, cfg.port, local_hostname=SMTP_LOCAL_HOSTNAME,
+                            timeout=cfg.timeout_s)
+    smtp.set_debuglevel(0)                     # jamais de trace de dialogue (identifiants)
+    return smtp
+class EmailNotifier:
+    def __init__(self, cfg: EmailConfig, *, username: str | None, password: str | None,
+                 runner: str, smtp_factory: SmtpFactory | None = None) -> None: ...
+        # aucune E/S ; username/password conservés hors repr (attributs privés)
+    def send(self, payload: Mapping[str, object]) -> None: ...
+```
+  `send` : (1) `set(payload) == set(PAYLOAD_KEYS)` ; `payload["event"] ∈ EVENT_TYPES`,
+  `payload["severity"] ∈ SEVERITIES`, `payload["runner"]` au motif du libellé, `payload["alias"]`
+  `None` ou au motif d'alias — sinon `ValueError` (jamais d'en-tête construit d'une valeur
+  libre) ; (2) message `EmailMessage` : `From = sender`, `To = ", ".join(recipients)`, `Subject =
+  f"[bughunter {runner}] {event} {severity} {alias or '-'}"`, `Date =
+  email.utils.formatdate(usegmt=True)`, `Message-ID = email.utils.make_msgid(
+  domain=MESSAGE_ID_DOMAIN)` ; corps = `json.dumps(dict(payload), indent=2, sort_keys=True,
+  ensure_ascii=True) + "\n"` (> `EMAIL_MAX_BODY` ⇒ `ValueError`) posé par
+  `msg.set_content(corps, subtype="plain", charset="us-ascii", cte="7bit")` ; (3) DANS un `try` :
+  `smtp = factory(cfg)` (la connexion a lieu ici) ; `starttls` ⇒ `smtp.ehlo()`,
+  `smtp.starttls(context=ssl.create_default_context())`, `smtp.ehlo()` (serveur sans STARTTLS ⇒
+  `SMTPNotSupportedError` ⇒ échec, JAMAIS de repli en clair) ; `login(user, password)` seulement
+  si des identifiants existent ET `security != "none"` (après TLS) ;
+  `smtp.send_message(msg, from_addr=sender, to_addrs=list(recipients))` ; `finally` : `quit()`
+  (échec supprimé, puis `close()`) ; `smtplib.SMTPException`, `OSError` (dont `ssl.SSLError`),
+  `ValueError` d'encodage ⇒ `ChannelError(<NomDeType>) from None`. Une connexion PAR envoi (aucun
+  client persistant ⇒ aucun `closer`). Pas de `ca_file` pour SMTP (magasin système). `smtplib`
+  n'écrit sur stderr qu'en `debuglevel > 0` (fixé à 0) et n'utilise pas `logging` : aucun filtre
+  de journaux requis.
+- **Fan-out** : `build_notifier` ajoute `("email", EmailNotifier(email, username=resolved.
+  smtp_user, password=resolved.smtp_password, runner=cfg.runner_label))` à sa place dans l'ordre
+  de `notify.channels` (après `log`, toujours en tête) ; `(OSError, ValueError)` de construction
+  ⇒ `RunnerConfigError(« notify.email: cannot build the client (<Type>) »)`. Budget
+  `NOTIFY_SEND_BUDGET_S = 10` INCHANGÉ ⇒ I74 inchangé (`TimeoutStopSec ≥ stop_grace_s + 30`).
+- **Tests** (`tests/test_runner_email.py`, fabrique SMTP factice, anti-socket) : I82 + I81
+  (e-mail) ; `starttls` en échec ⇒ ni `login` ni `send_message` ; `login` jamais avant
+  `starttls` (ordre d'appels) ; `none` + hôte `10.0.0.5` ⇒ 2 ; `none` + identifiants ⇒ 2 ; en-têtes
+  EXACTS ; canaris (mot de passe, utilisateur) absents de toute exception, de `events.jsonl`, de
+  stderr ; `debuglevel` 0 ; hôte e-mail `2852039166`, `smtp.example.`, `[::203.0.113.5]` ⇒ 2 ;
+  hôte dans le scope d'une cible ⇒ 2 ; `[log, email]` et `[log, webhook, email]` : `log` d'abord,
+  un réessai ne renvoie que le canal en échec.
+- **Docs** : runbook `packaging/systemd/README.md` — section e-mail (clés, modes TLS, `none`
+  réservé à un MTA local en IP littérale de bouclage sans identifiants, `runner.env` au format
+  `KEY='value'` pour `BUGHUNTER_SMTP_USER`/`BUGHUNTER_SMTP_PASSWORD`) ; `configs/runner.example.yaml`
+  — bloc `email` COMMENTÉ (l'exemple doit rester analysable : `channels: [log]`) ; README :
+  mention d'une ligne « e-mail opt-in » à côté du webhook.
+- **Également dans S4-7a (relecture S4-5, décisions v1.22.8)** : `check_host_form` refuse aussi
+  les formes IPv6 qui embarquent une IPv4 sans être déballées (§S4.16.17.B.1) ; `_literal_ip`
+  devient public `literal_ip` (`cli` ne doit pas importer un nom privé ; §S4.16.17.B.2).
+
 **(b) Égression durcie (S4-7b)** — options analysées (décision utilisateur D3 : **A activée
 maintenant**, **B en opt-in seulement**, C et D documentées seulement) :
 | Option | Couvre | Limites | Statut |
@@ -8807,11 +8928,21 @@ ligne citée ne change ; tout autre test rouge ⇒ reviewer AVANT modification.
 **S4-5**
 5. `tests/test_runner_loop.py:167` (`test_ast_runner_never_imports_nor_calls_an_approval_or_store_
    write`) — `== 8` devient `== 9` (`runner/channels.py`).
-**S4-7a** : aucune (`runner/channels.py` étendu).
+**S4-7a** *(v1.22.8 : corrigé — DEUX exceptions, dues aux tests livrés par S4-5)*
+7a-1. `tests/test_runner_webhook.py:343` (paramètre de
+   `test_invalid_notify_sections_exit_2_naming_the_key`) — `({"channels": ["log"], "email":
+   {"host": "x"}}, "unknown key")` : `notify.email` devient une clé connue ; une section sans son
+   canal donne le message nommant `notify.channels` ⇒ la correspondance attendue devient
+   `"notify.channels"` (rien d'autre ; la ligne `:339` `[log, email]` sans section reste verte).
+7a-2. `tests/test_runner_webhook.py:411` (`test_only_channels_imports_network_modules_in_runner`)
+   — l'ensemble attendu devient `{"httpx": {"channels.py"}, "ssl": {"channels.py"}, "smtplib":
+   {"channels.py"}, "email": {"channels.py"}}` (le reste de la fonction inchangé).
 **S4-7b**
 6. `tests/test_runner_loop.py:167` — `== 9` devient `== 10` (`runner/egress.py`).
 7. `tests/test_halt_killswitch.py:847-848` *(v1.22.5 : ligne décalée par S4-6, qui y a ajouté
    `"requests"`)* — l'ensemble gagne `"egress"`.
+7b-3. *(v1.22.8)* `tests/test_runner_webhook.py:411` — l'ensemble attendu gagne `"socket":
+   {"egress.py"}` (`runner/egress.py` résout par `socket.getaddrinfo`).
 **S4-8** : aucune.
 **Vérifiés SANS exception** : `tests/test_unattended_resume.py:493` (`channels: [webhook]` ⇒
 message nommant `notify.channels`) et `:520` (`notify.webhook_url_env` reste « unknown key ») ;
@@ -9788,3 +9919,42 @@ avant `_shutdown` ⇒ rouge ; `pending` ignoré ⇒ événements du tick jamais 
 - `client.cookies.clear()` (`channels.py:247`) : défense en profondeur — l'ensemble d'en-têtes
   EXACT imposé retire déjà tout en-tête `cookie` ; le mutant qui le supprime est ÉQUIVALENT
   (exclu du score de mutation).
+
+#### S4.16.16 Livraison S4-5 (v1.22.8, 2026-12-01)
+| Unité | Commit | Base → tête | Gate | Tests | Revue |
+|---|---|---|---|---|---|
+| docs v1.22.5 | `1cfbc44` | — | vert | — | orchestrateur |
+| docs v1.22.6–v1.22.7 | `7a0d7b6` | — | vert | — | orchestrateur |
+| **S4-5** | `679e465` `feat(runner): opt-in pinned webhook notifier with bounded delivery (S4-5)` | `1cfbc44` → `679e465` | 5252 passed, 1 skipped | `tests/test_runner_webhook.py` : 248 cas ; fonctions APPENDUES à `tests/test_systemd_unit.py` (marge `TimeoutStopSec`) et `tests/test_s4_disk_footprint.py` | BLOCK au 1er passage (B1 hôtes non canoniques, B2 notification avant signaux ⇒ v1.22.7), PASS au 2e |
+Exception nominative UTILISÉE : 5 (`tests/test_runner_loop.py:167`, 8 → 9). Correction de
+l'orchestrateur avant commit : docstring du module `runner/channels.py` (« at most 4096 response
+bytes » ⇒ borné par 4096 plus UNE lecture du transport). Prochaine unité (ordre FIGÉ) : S4-7a
+(e-mail), contrat relu en §S4.16.4 *(v1.22.8)*.
+
+#### S4.16.17 Notes restantes de la revue S4-5 — décisions v1.22.8
+**B.1 — IPv6 embarquant une IPv4 non déballée** (*décision : CORRIGER dans S4-7a, par REFUS*) :
+`[::a.b.c.d]` (IPv4-compatible, `::/96`, déprécié RFC 4291) et `[::ffff:0:a.b.c.d]`
+(IPv4-traduite SIIT, `::ffff:0:0:0/96`, RFC 2765) ne sont pas déballées par `embedded_addresses`.
+Aucun usage légitime pour un endpoint de notification ⇒ refus plutôt que déballage. Texte EXACT
+(`check_host_form`, après `ip = literal_ip(host)`, avant `return ip`) :
+```python
+_COMPAT_V4 = ipaddress.ip_network("::/96")
+_SIIT_V4 = ipaddress.ip_network("::ffff:0:0:0/96")
+if isinstance(ip, ipaddress.IPv6Address) and (
+        (ip in _COMPAT_V4 and ip not in (ipaddress.IPv6Address("::"),
+                                         ipaddress.IPv6Address("::1")))
+        or ip in _SIIT_V4):
+    raise RunnerConfigError(f"{what}: IPv6 form embedding an IPv4 (write the IPv4 itself)")
+```
+(`::` reste refusé par `_REFUSED_NETWORKS`, `::1` reste la boucle locale ; s'applique au webhook
+ET à `notify.email.host`.) Tests : `https://[::203.0.113.5]/h`, `https://[::ffff:0:203.0.113.5]/h`
+⇒ 2 ; `http://[::1]/h` toujours accepté. Mutant : clause retirée ⇒ rouge.
+**B.2 — `cli` importe le nom privé `_literal_ip`** (style) : S4-7a le renomme `literal_ip`
+(public, dans `__all__`), `cli` et `channels` l'utilisent ; aucun autre changement.
+**B.3 — Notification normale avant `_spawn`** (*décision : résiduel ACCEPTÉ*, §S4.15.D.15) : un
+kill posé PENDANT une notification lente d'un tick normal n'empêche pas les lancements déjà
+planifiés de ce tick ; chaque enfant ainsi lancé sort en 14 à son PROPRE pré-vol (contrôle du
+kill AVANT toute écriture et toute égression, §S4.4.6 étape 2), le runner enregistre 14 sans
+erreur et s'arrête au tick suivant. Recommandation : accepter — sûreté identique (aucune requête,
+rien écrit), coût = un processus lancé pour rien ; un re-contrôle avant `_spawn` laisserait des
+états planifiés (tourniquet, événements de reprise) incohérents avec l'absence de lancement.
