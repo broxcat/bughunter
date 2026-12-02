@@ -1,6 +1,21 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.24.1 — D.24a FIGÉ (2026-12-02)** : base main `9a8d60a` (gate 5850 passed,
+> **Statut : v1.24.3 — D.24a FIGÉ, amendé après le BLOCK du 3e passage (2026-12-02)** : PLAN
+> seul, aucun code, aucun commit. Différentiel d'analyseurs reproduit sur le vrai subfinder
+> (`<<` fusion : PyYAML garde la DERNIÈRE valeur, Go yaml.v3 la PREMIÈRE) ⇒ ceinture et
+> bretelles : règle 11 = analyse STRICTE par événements (ni ancre, ni alias, ni étiquette, ni
+> directive, un seul document, clés simples `[a-z][a-z0-9]*` uniques, listes de chaînes) ; règle
+> 13 = bughunter ÉCRIT sa propre rendition canonique (jamais les octets de l'opérateur) ; I88/I92,
+> tests et protocole amendés ; hyp. 264–266.
+>
+> **Historique — v1.24.2 — D.24a FIGÉ, amendé après BLOCK B1 du relecteur (2026-12-02)** : PLAN seul,
+> aucun code, aucun commit. §S4.17.4 règle 12 étendue aux TROIS sources qui prennent un hôte dans
+> la clé (intelx, redhuntlabs — source par défaut, contournement reproduit sur le vrai binaire —,
+> zoomeyeapi), `re.fullmatch`, sans mise en minuscules ; lecture du fichier de fournisseurs
+> `O_NOFOLLOW|O_NONBLOCK` + re-contrôles `fstat` sur le descripteur ; `TMPDIR=<home>` ajouté à
+> `tool_env` (I86, exception E10) ; D.24(c) soldé par l'unité ; hyp. 261–263.
+>
+> **Historique — v1.24.1 — D.24a FIGÉ (2026-12-02)** : base main `9a8d60a` (gate 5850 passed,
 > 1 skipped) ; PLAN seul, aucun code, aucun commit. Isolation de httpx / subfinder / katana / gau
 > (et nuclei via l'aide commune) : `launch_isolated` (environnement en liste blanche, `HOME`/XDG/cwd
 > privés retirés), stdin `DEVNULL`, `-duc` épinglé, katana `-fs fqdn -dr`, fichier de fournisseurs
@@ -187,6 +202,30 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.24.3 (2026-12-02, D.24a amendé — BLOCK du 3e passage, décision orchestrateur)** — PLAN
+  seul ; aucun code, aucun commit. **Différentiel** : `<<: [{redhuntlabs: [evil]},
+  {redhuntlabs: [good]}]` — `yaml.safe_load` (PyYAML) retient la DERNIÈRE valeur fusionnée
+  (le validateur voit `good`, accepte), Go yaml.v3 v3.0.1 la PREMIÈRE (`decode.go:959-996`) ⇒
+  subfinder utilisait l'hôte `evil` (idem intelx, zoomeyeapi) ; reproduit de bout en bout. Autres
+  constructions (clés dupliquées, clé explicite vs fusion, clés alias, casse mixte, multi-document,
+  étiquettes) sûres aujourd'hui mais fragiles. Amendements §S4.17.4 : règle 11 réécrite (analyse
+  STRICTE par événements `yaml.parse`, plus de `safe_load`), nouvelle règle 13 (rendition
+  canonique écrite par bughunter via `render_subfinder_providers`, émetteur écrit à la main sur un
+  alphabet fermé), constantes `_SOURCE_NAME`/`_ENTRY` ; R2, I88, I92 ; tests 22–24 amendés,
+  nouveaux 28–30, mutants ; étape 4 de l'expérience réelle ; tests NEUFS de l'unité à adapter
+  listés (aucune exception nominative nouvelle) ; hyp. 264–266.
+- **v1.24.2 (2026-12-02, D.24a amendé — BLOCK B1 du relecteur, décisions orchestrateur)** — PLAN
+  seul ; aucun code, aucun commit. **B1** : la règle 12 de §S4.17.4 ne couvrait que intelx ; or
+  redhuntlabs (source PAR DÉFAUT, `redhuntlabs.go:60-67`, `:148-149`) construit son URL de base à
+  partir de la clé — `redhuntlabs: ["https://canary-rhl.invalid/x:k"]` passait les 12 contrôles
+  et envoyait apex + clé à un hôte arbitraire (reproduit par le relecteur) ; zoomeyeapi
+  (`zoomeyeapi.go:64-80`, non par défaut) idem, latent. Revue exhaustive : seules ces trois
+  sources prennent un hôte dans la clé. Amendements : §S4.17.1 (analyse subfinder), F8
+  (fichiers temporaires via `os.TempDir`), §S4.17.2 (`tool_env` + `TMPDIR=<home>`), §S4.17.4
+  (règle 9 lecture `O_RDONLY|O_NOFOLLOW|O_NONBLOCK` + re-contrôles `fstat` ; règle 12 réécrite,
+  trois sources, `re.fullmatch`, notes `<source> key refused`), I86/I87/I92, E10
+  (`tests/test_recon_nuclei_offline.py:438`), tests 1/23/24 + nouveaux 26–27, mutants, étape 4 de
+  l'expérience réelle, D.24(c) soldé par l'unité ; hyp. 256 révisée, hyp. 261–263.
 - **v1.24.1 (2026-12-02, D.24a FIGÉ sur décisions utilisateur)** — PLAN seul ; aucun code, aucun
   commit. §S4.17 passe de PROPOSÉ à FIGÉ ; « Questions ouvertes » remplacées par « Décisions
   utilisateur (2026-12-02) » (Q1 = A, Q2 = C, Q3 `-fs fqdn` + `-dr`, Q4 = G1, Q5 = oui, Q6 = `main`).
@@ -2614,7 +2653,7 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      décision partielle de l'humain ne relance jamais la campagne ; la sortie 10 de l'enfant
      borne toujours les lancements à un par action humaine.
 
-**Hypothèses S4 — v1.24 / v1.24.1 (2026-12-02, D.24a proposé v1.24, FIGÉ v1.24.1, §S4.17)**
+**Hypothèses S4 — v1.24 / v1.24.1 / v1.24.2 / v1.24.3 (2026-12-02, D.24a proposé v1.24, FIGÉ v1.24.1, amendé v1.24.2–v1.24.3, §S4.17)**
 248. **Même isolation pour les cinq outils** — goflags fusionne la config dans tout drapeau non
      posé (F2) : seule l'absence de config (HOME privé) ferme la classe ; un traitement par outil
      laisserait une porte au prochain drapeau ajouté en amont.
@@ -2634,8 +2673,10 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      déterministe (pas de `-pc <tmp>`).
 255. **Fichier de fournisseurs absent ⇒ lancement sans clé ; invalide ⇒ étape sautée** — l'absence
      est le cas normal ; un fichier présent mais douteux signale une erreur d'opérateur visible.
-256. **Hôte `intelx` borné à `*.intelx.io` (regex ancrée), `$` refusé** — la clé `hôte:clé` et la substitution
-     d'environnement sont les seuls moyens pour ce fichier d'atteindre un hôte arbitraire.
+256. **Clés porteuses d'hôte bornées, `$` refusé** *(révisée v1.24.2)* — intelx (`hôte:clé`),
+     redhuntlabs (URL de base) et zoomeyeapi (`hôte:clé`) sont les SEULES sources v2.17.0 qui
+     prennent un hôte dans la clé ; avec la substitution d'environnement, ce sont les seuls moyens
+     pour ce fichier d'atteindre un hôte arbitraire ; chaque hôte est borné au fournisseur réel.
 257. **gau sans config** *(Q2 = C)* — sa config est la config COMPLÈTE de l'outil (URL de base,
      proxy, fichier de sortie) et un fichier partiel remet les sources à zéro (`flags.go:163-169`).
 258. **Proxies retirés pour les quatre outils** *(Q5 = oui)* — cohérent avec nuclei ; seul
@@ -2646,6 +2687,25 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      `/etc/bughunter/subfinder-providers.yaml` réel (illisible pour l'utilisateur des tests)
      ferait sauter subfinder et casserait des tests sans rapport ; le patch du défaut au niveau
      module survit aux harnais qui effacent `BUGHUNTER_*`.
+261. **`TMPDIR` dans le HOME privé** *(v1.24.2)* — les fichiers temporaires des outils passent
+     par `os.TempDir` (F8) : ils sont retirés avec le HOME même après un kill sur timeout, et la
+     purge des « restes » de hmap ne balaie plus le `/tmp` partagé.
+262. **`re.fullmatch`, jamais `re.match` + `$`, ni mise en minuscules** *(v1.24.2)* — `$` accepte
+     un `\n` final (scalaire YAML `|`) ; un hôte en majuscules est refusé plutôt que normalisé :
+     l'opérateur écrit la forme exacte, aucune réécriture silencieuse.
+263. **Re-contrôles `fstat` sur le descripteur, `O_NONBLOCK`** *(v1.24.2)* — ce qui est lu est ce
+     qui a été contrôlé (pas de TOCTOU entre `lstat` et `open`) ; une FIFO substituée ne bloque
+     pas l'ouverture.
+264. **Rendition canonique, jamais les octets de l'opérateur** *(v1.24.3)* — deux analyseurs YAML
+     ne sont jamais prouvés équivalents sur tout le langage ; subfinder ne lit que ce que
+     bughunter a écrit, dans un sous-langage où PyYAML et yaml.v3 coïncident par construction.
+265. **Émetteur écrit à la main plutôt que `yaml.safe_dump`** *(v1.24.3)* — l'émetteur de PyYAML
+     replie les longues chaînes entre guillemets sur plusieurs lignes (continuation `\`), produit
+     des échappements et dépend de sa version ; l'émetteur maison a un espace de sortie fermé,
+     vérifiable par un test d'octets exacts.
+266. **Clés en minuscules `[a-z][a-z0-9]*` obligatoires** *(v1.24.3)* — tous les noms de source
+     subfinder v2.17.0 ont cette forme ; refuser `IntelX`/`<<`/`123` coûte rien et ferme toute
+     ambiguïté de casse ou de clé spéciale (hygiène tranchée : OUI).
 
 ---
 
@@ -4118,8 +4178,10 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 > **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
 > S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
-> **v1.24.1** : D.24a (isolation de httpx/subfinder/katana/gau) FIGÉ en §S4.17 (décisions
-> §S4.17.9) ; prochaine unité : `fix(recon)` après le commit `docs(plan)`.
+> **v1.24.3** : D.24a (isolation de httpx/subfinder/katana/gau) FIGÉ en §S4.17 (décisions
+> §S4.17.9), amendé après le BLOCK B1 (clés porteuses d'hôte, `TMPDIR`) puis le BLOCK du 3e
+> passage (analyse stricte + rendition canonique du fichier de fournisseurs) ; prochaine unité :
+> `fix(recon)` après le commit `docs(plan)`.
 > **v1.23.2** : `Dockerfile` en Go 1.27.4 (`7b7f9cb`, D.21 SOLDÉ) ; nuclei hors ligne et isolé de la
 > config de l'opérateur (`0043b5b`, D.20 SOLDÉ) ; suivis D.23–24 (httpx/subfinder/katana à isoler :
 > unité suivante recommandée).
@@ -8346,7 +8408,8 @@ version du PLAN)**
     `[2001:4860:4860::8888]:53` (aucun paquet envoyé) — résiduel accepté (résolution de noms déjà
     in-scope ; le drop-in d'égression S4-7b reste applicable) ;
     (c) nuclei écrit `/tmp/nuclei*`, `/tmp/nuclei-tmp-*` (auto-nettoyés) et un `/tmp/openssl.cnf`
-    fixe laissé en place — contenu par `PrivateTmp=yes` de l'unit ;
+    fixe laissé en place — contenu par `PrivateTmp=yes` de l'unit ; *(v1.24.2)* soldé par D.24a :
+    `TMPDIR=<home privé>` (§S4.17.0 F8) ;
     (d) la construction Docker de `golang:1.27.4-bookworm` n'a pas été exécutée ici (pas de
     Docker sur l'hôte) — à vérifier au premier usage de l'option Docker.
 
@@ -10773,7 +10836,7 @@ PROPOSÉ ; **S3-2..S3-4 toujours EN PAUSE** (gel v1.17.1 en attente de `burp doc
 Prochaine étape : commit `docs(plan)` v1.23 SEUL ; puis décision utilisateur (shakedown VPS de la
 tranche 2 : webhook/e-mail réels, drop-in d'égression installé et sondé ; S4-9 ; reprise S3).
 
-### S4.17 Unité D.24a — isolation de httpx / subfinder / katana / gau (FIGÉ v1.24.1, 2026-12-02)
+### S4.17 Unité D.24a — isolation de httpx / subfinder / katana / gau (FIGÉ v1.24.1, amendé v1.24.2 et v1.24.3, 2026-12-02)
 
 > **Statut : FIGÉ v1.24.1 (2026-12-02)** — proposé en v1.24, figé sur les décisions utilisateur
 > (§S4.17.9). Base main `9a8d60a` (gate 5850 passed, 1 skipped). PLAN seul, aucun code. Noms,
@@ -10824,6 +10887,13 @@ tranche 2 : webhook/e-mail réels, drop-in d'égression installé et sondé ; S4
   utils `folder/folderutil.go:244-258`) ; httpx `cmd/httpx/httpx.go:92-94` écrit
   `./resume.cfg` sur interruption (SIGINT/SIGTERM). Service : cwd `/opt/bughunter` en lecture
   seule (`ProtectSystem=strict`) ; CLI : cwd de l'opérateur.
+- **F8 Fichiers temporaires** *(v1.24.2)* : les outils créent leurs temporaires via `os.TempDir`
+  (Go : `$TMPDIR`, sinon `/tmp`) — hmap (bases leveldb `MkdirTemp("", <exécutable>)`
+  `store/hybrid/hybrid.go:124`, `filekv/file.go:113`, et purge des restes anciens de TOUT
+  `os.TempDir()` `hybrid.go:87`), nuclei (`internal/runner/runner.go:259` `nuclei-tmp-*`), tlsx
+  (`openssl.cnf` fixe, `pkg/tlsx/openssl/common.go:79`, v1.2.2 pour nuclei, v1.4.0 pour httpx) ⇒
+  avec `TMPDIR=<home privé>` ils sont retirés avec le HOME, y compris après un kill sur timeout
+  (solde D.24(c)).
 - **F7 DNS** : httpx et katana résolvent via fastdialer, résolveurs publics par défaut
   (1.1.1.1, 8.8.8.8…) + `/etc/resolv.conf` (fastdialer `options.go:13-18`, `:98`, `:101`) — même
   résiduel que D.24(b) (noms in-scope) ; subfinder ne résout qu'avec `-nW`
@@ -10845,9 +10915,16 @@ mais ignoré (`-d` court-circuite, `pkg/runner/runner.go:106-129`).
 3. Cible : `-d` posé ⇒ `domain:` de config ignoré (F2-i), `-dL`/stdin ignorés ⇒ AUCUN ajout de
    cible. Égression : `proxy:`, `r:`/`rlist:` (résolveurs arbitraires) + `active: true` (DNS de
    TOUS les sous-domaines trouvés, hors scope compris), `all:`/`sources:`, `provider-config:`,
-   clé `intelx` au format `hôte:clé` ⇒ HTTPS vers un hôte ARBITRAIRE portant l'apex
-   (`pkg/subscraping/sources/intelx/intelx.go:48`, `:75`, `:173-176` ; `pkg/subscraping/utils.go:
-   22-42`), F4. Écriture : `output:`/`output-dir:` (tout fichier inscriptible par le service,
+   TROIS sources prennent un hôte dans la clé (revue exhaustive
+   *(v1.24.2)* ; les autres ont une URL de base constante) : `intelx` `hôte:clé`
+   (`pkg/subscraping/sources/intelx/intelx.go:48`, `:75`, `:173-176` ; découpage en exactement
+   2 parties `pkg/subscraping/utils.go:22-42`), **`redhuntlabs` — source PAR DÉFAUT**
+   (`redhuntlabs/redhuntlabs.go:148-149`) : `strings.Split(clé, ":")` doit donner exactement 3
+   parties, URL de base = parties[0] + `:` + parties[1], clé = parties[2], `GET
+   <base>?domain=<apex>&page=…` avec `X-BLOBR-KEY` (`:51-54`, `:60-67`) — p. ex.
+   `https://canary-rhl.invalid/x:k` envoie apex et clé à `canary-rhl.invalid` (BLOCK B1, reproduit)
+   ; `zoomeyeapi` `hôte:clé` (exactement 2 parties) ⇒ `https://api.<hôte>/v2/search`
+   (`zoomeyeapi/zoomeyeapi.go:64-70`, `:80`), non par défaut (`:148-149`), latent ; F4. Écriture : `output:`/`output-dir:` (tout fichier inscriptible par le service,
    p. ex. sous `state/`).
 4. Sources passives tierces (l'apex in-scope part chez des tiers PAR CONCEPTION) ; clés d'API
    optionnelles ; aucune résolution DNS des résultats.
@@ -10917,8 +10994,9 @@ NUCLEI_ENV_ALLOW_PREFIX = TOOL_ENV_ALLOW_PREFIX
 def tool_env(source: Mapping[str, str], home: str) -> dict[str, str]:
     """The WHOLE environment of a recon tool: the keys of ``source`` in TOOL_ENV_ALLOW or
     starting with TOOL_ENV_ALLOW_PREFIX, plus HOME=home,
-    XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_CACHE_HOME=os.path.join(home, ".cache").
-    Nothing else (no proxy, no key, no BUGHUNTER_*), whatever ``source`` holds."""
+    XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_CACHE_HOME=os.path.join(home, ".cache"),
+    TMPDIR=home (v1.24.2: the tool's temp files die with the home). Nothing else (no proxy, no
+    key, no BUGHUNTER_*, never the source's TMPDIR), whatever ``source`` holds."""
 
 def nuclei_env(source: Mapping[str, str], home: str) -> dict[str, str]:
     """Kept for 0043b5b callers/tests: returns tool_env(source, home)."""
@@ -10947,7 +11025,7 @@ def launch_isolated(
   Résultat `None` ⇒ `ReconStep` sauté, note EXACTE `skipped: <tool> private home unavailable`.
 - **R2 Fichiers pré-écrits** : nuclei `{".config/nuclei/.nuclei-ignore": <octets du checkout>}`
   (comportement 0043b5b inchangé, désormais via `files`) ; subfinder
-  `{".config/subfinder/provider-config.yaml": <octets validés>}` seulement si le fichier de
+  `{".config/subfinder/provider-config.yaml": <rendition canonique, règle 13>}` seulement si le fichier de
   l'opérateur existe et est valide (§S4.17.4) ; httpx, katana, gau : `files` vide.
 - **R3** Le HOME n'est jamais sous `state/`, ni sous le cwd, ni le HOME parent ; il est distinct
   à chaque lancement (mkdtemp) ; `cwd` du processus == ce HOME.
@@ -11004,7 +11082,19 @@ SUBFINDER_PROVIDERS_ENV = "BUGHUNTER_SUBFINDER_PROVIDERS"
 DEFAULT_SUBFINDER_PROVIDERS = "/etc/bughunter/subfinder-providers.yaml"
 SUBFINDER_PROVIDERS_MAX_BYTES = 65536
 SUBFINDER_PROVIDERS_HOME_PATH = ".config/subfinder/provider-config.yaml"
-_INTELX_HOST = re.compile(r"^(?:[a-z0-9-]+\.)*intelx\.io$")
+_INTELX_HOST = re.compile(r"(?:[a-z0-9-]+\.)*intelx\.io")             # fullmatch only (v1.24.2)
+_REDHUNTLABS_BASE = re.compile(r"https://reconapi\.redhuntlabs\.com/[A-Za-z0-9._~/-]*")
+_ZOOMEYE_HOSTS = frozenset({"zoomeye.ai", "zoomeye.hk"})
+_KEY = re.compile(r"[^\s:]+")
+_SOURCE_NAME = re.compile(r"[a-z][a-z0-9]{0,63}")                     # v1.24.3, fullmatch
+_ENTRY = re.compile(r"[\x21\x23\x25-\x5b\x5d-\x7e]{1,512}")              # v1.24.3, fullmatch:
+#   printable ASCII without space, '"' (0x22), '$' (0x24), '\\' (0x5c)
+
+def render_subfinder_providers(keys: Mapping[str, Sequence[str]]) -> bytes:
+    """v1.24.3 canonical rendering (the ONLY bytes subfinder ever reads). ``keys`` already
+    validated (names fullmatch _SOURCE_NAME, entries fullmatch _ENTRY). Empty => b"{}\n";
+    else, names in sorted() order: '"<name>": []\n' for an empty list, otherwise
+    '"<name>":\n' then '  - "<entry>"\n' per entry in file order (duplicates kept); ASCII, LF."""
 
 def resolve_subfinder_providers(path: str | None = None,
                                 env: Mapping[str, str] | None = None) -> str:
@@ -11012,7 +11102,8 @@ def resolve_subfinder_providers(path: str | None = None,
     the module global DEFAULT_SUBFINDER_PROVIDERS, read AT CALL TIME (tests patch it)."""
 
 def load_subfinder_providers(path: str) -> tuple[bytes | None, str | None]:
-    """(data, None) valid; (None, None) absent => run with no keys; (None, problem) invalid."""
+    """(render_subfinder_providers(validated), None) valid — NEVER the operator bytes (v1.24.3);
+    (None, None) absent => run with no keys; (None, problem) invalid."""
 
 def run_subfinder(runner, guard, ctx, domain, *, timeout: float = 120.0,
                   providers: str | None = None, env: Mapping[str, str] | None = None) -> ReconStep
@@ -11023,13 +11114,62 @@ ou préfixe `//` ⇒ `not a normalised path` ; 3. `os.lstat` : `FileNotFoundErro
 `(None, None)` ; toute autre `OSError` ⇒ `unreadable` ; 4. lien symbolique ⇒ `a symlink` ;
 5. non régulier ⇒ `not a regular file` ; 6. `st_mode & 0o022` ⇒ `group/other writable` ;
 7. `st_uid ∉ {0, os.geteuid()}` ⇒ `foreign owner` ; 8. `st_size > 65536` ⇒ `too large` ;
-9. lecture `os.open(path, O_RDONLY | O_NOFOLLOW)` de ≤ 65537 octets — `OSError` ⇒ `unreadable`,
-plus de 65536 octets lus ⇒ `too large` ; 10. octet `$` présent n'importe où ⇒ `env substitution
-refused` (subfinder substitue `$VAR`, utils `file.go:540-548`) ; 11. UTF-8 invalide, erreur de
-`yaml.safe_load`, ou document qui n'est ni vide (`None`) ni un mapping dont chaque clé est une
-`str` et chaque valeur `None` ou une liste de `str` ⇒ `malformed` ; 12. pour la clé exacte
-`intelx`, chaque entrée doit être `hôte:clé` (exactement un `:`) avec `hôte.lower()` conforme à
-`_INTELX_HOST` ⇒ sinon `intelx host refused`. Sinon `(data, None)` — octets copiés TELS QUELS.
+9. *(v1.24.2)* `fd = os.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` (`OSError` ⇒
+`unreadable`), puis `os.fstat(fd)` et re-contrôles SUR LE DESCRIPTEUR, mêmes notes : non
+régulier ⇒ `not a regular file`, `& 0o022` ⇒ `group/other writable`, propriétaire ⇒ `foreign
+owner`, taille > 65536 ⇒ `too large`, `(st_dev, st_ino)` ≠ ceux du `lstat` ⇒ `changed while
+reading` ; lecture de ≤ 65537 octets sur ce `fd` (`OSError` ⇒ `unreadable`, plus de 65536 ⇒
+`too large`) ; `fd` toujours fermé ; 10. octet `$` présent n'importe où ⇒ `env substitution
+refused` (subfinder substitue `$VAR`, utils `file.go:540-548`) ; 11. *(réécrite v1.24.3)* ANALYSE
+STRICTE, tout échec ⇒ `malformed` (`yaml.safe_load` n'est PLUS utilisé ; la structure est
+construite à partir des seuls événements) : (a) décodage UTF-8 strict ; (b) `events =
+list(yaml.parse(texte, Loader=yaml.SafeLoader))`, toute `yaml.YAMLError` ; (c) tout
+`AliasEvent`, tout événement dont `anchor` n'est pas `None`, tout `ScalarEvent` /
+`SequenceStartEvent` / `MappingStartEvent` dont `tag` n'est pas `None` (étiquette explicite, `!`
+compris), tout `DocumentStartEvent` dont `version` ou `tags` n'est pas `None` (directive `%YAML` /
+`%TAG`), plus d'un `DocumentStartEvent` ; (d) racine : zéro document, ou un document dont la
+racine est un `ScalarEvent` simple vide (`style is None`, `value == ""`) ⇒ aucune clé ; sinon la
+racine DOIT être un `MappingStartEvent` ; (e) chaque clé de la racine : `ScalarEvent` SIMPLE
+(`style is None` ; une clé entre guillemets est refusée) dont `value` vérifie
+`_SOURCE_NAME.fullmatch` (donc `<<`, `"<<"`, `IntelX`, `123`, clé vide refusés), jamais vue
+auparavant (doublon refusé) ; une clé collection (`? [a]`) est refusée ; (f) chaque valeur :
+soit un `ScalarEvent` simple vide (`style is None`, `value == ""`) ⇒ liste vide, soit un
+`SequenceStartEvent` (bloc ou flux) contenant UNIQUEMENT des `ScalarEvent` de style `None`,
+`"'"` ou `'"'` (les scalaires bloc `|`/`>` sont refusés) dont `value` vérifie
+`_ENTRY.fullmatch`, puis `SequenceEndEvent` ; toute autre valeur (scalaire non vide, mapping,
+séquence imbriquée) refusée. Le résultat est un `dict[str, list[str]]` construit à partir des
+`value` des événements (aucune résolution de type : `123`, `true`, `null` dans une liste sont les
+textes `"123"`, `"true"`, `"null"`) ; 12. *(réécrite v1.24.2)* clés
+porteuses d'hôte — pour chaque entrée `e` des clés EXACTES ci-dessous (subfinder les cherche en
+minuscules ; aucune autre source v2.17.0 ne prend d'hôte dans la clé), `parts = e.split(":")`
+(même découpage que subfinder), toutes les comparaisons par `re.fullmatch` (JAMAIS `re.match` ni
+`$`, qui accepte un `\n` final) ou égalité exacte, SANS mise en minuscules (majuscules refusées) :
+  - `intelx` : `len(parts) == 2`, `re.fullmatch(_INTELX_HOST, parts[0])`,
+    `re.fullmatch(_KEY, parts[1])` ; sinon `intelx key refused` ;
+  - `redhuntlabs` : `len(parts) == 3` (le `:` de `https:` est le premier séparateur ; une entrée
+    valide est `https://reconapi.redhuntlabs.com/<chemin>:<clé>` ⇒ `["https",
+    "//reconapi.redhuntlabs.com/<chemin>", "<clé>"]`), `re.fullmatch(_REDHUNTLABS_BASE,
+    parts[0] + ":" + parts[1])`, `re.fullmatch(_KEY, parts[2])` ; sinon `redhuntlabs key refused`
+    (un port, `https://h:443/…`, donne 4 parties ⇒ refusé) ;
+  - `zoomeyeapi` : `len(parts) == 2`, `parts[0] in {"zoomeye.ai", "zoomeye.hk"}` (égalité
+    exacte), `re.fullmatch(_KEY, parts[1])` ; sinon `zoomeyeapi key refused` ;
+  avec `_INTELX_HOST = re.compile(r"(?:[a-z0-9-]+\.)*intelx\.io")`,
+  `_REDHUNTLABS_BASE = re.compile(r"https://reconapi\.redhuntlabs\.com/[A-Za-z0-9._~/-]*")`,
+  `_KEY = re.compile(r"[^\s:]+")`, tous utilisés par `fullmatch`, appliqués au `dict` issu de la
+  règle 11 ; 13. *(v1.24.3)* RENDITION CANONIQUE : retour `(render_subfinder_providers(clés),
+  None)` — les octets de l'opérateur ne sont JAMAIS copiés. Format exact (émetteur écrit à la
+  main, pas `yaml.safe_dump`) : mapping vide ⇒ `{}\n` ; sinon, noms triés par `sorted()`, liste
+  vide ⇒ `"<nom>": []\n`, sinon `"<nom>":\n` puis `  - "<entrée>"\n` par entrée, dans l'ordre
+  du fichier, doublons conservés ; ASCII, fins de ligne LF, sans BOM, sans commentaire. Pourquoi
+  Go yaml.v3 lit exactement ce que bughunter a validé : mapping bloc à clés entre guillemets
+  doubles d'une ligne (`[a-z][a-z0-9]*`, jamais `<<`), séquences bloc indentées de 2, scalaires
+  entre guillemets doubles sur une ligne dont l'alphabet (`_ENTRY`) exclut `"` et `\` — donc
+  aucun échappement, contenu == texte littéral (YAML 1.1 et 1.2, §7.3.1) — ni ancre, ni alias, ni
+  étiquette, ni directive, ni fusion, ni style flux ambigu (seul `[]` vide) ; l'alphabet exclut
+  aussi `$` et l'espace, donc la pré-passe `$VAR` de subfinder (utils `file.go:540-548`,
+  mots `strings.Fields` débarrassés de `"`) n'a rien à substituer. Exemple (fixture `VALID` des
+  tests) : `# keys\nshodan:\n  - k1\n  - k2\nchaos: []\nfofa:\nintelx:\n  - 2.intelx.io:abc\n`
+  ⇒ `"chaos": []\n"fofa": []\n"intelx":\n  - "2.intelx.io:abc"\n"shodan":\n  - "k1"\n  - "k2"\n`.
 Notes : problème ⇒ `skipped: subfinder provider config <problème>: <chemin>` (non lancé, aucun
 HOME) ; absent ⇒ lancé sans fichier, note de succès INCHANGÉE (hyp. 259). Pas de `-pc` sur argv :
 subfinder lit `$XDG_CONFIG_HOME/subfinder/provider-config.yaml` (`options.go:27-29`,
@@ -11040,8 +11180,8 @@ HOME privé absent ⇒ `DefaultConfig` (`flags.go:174-193`).
 #### S4.17.5 Invariants I86–I92 (FIGÉS, mutation-testés, hermétiques)
 - **I86 Environnement exact** : pour subfinder, httpx, katana, gau, nuclei, `env` passé au runner
   == {clés de `source` dans la liste blanche ou `LC_*`} ∪ {`HOME`, `XDG_CONFIG_HOME`,
-  `XDG_CACHE_HOME`} ; avec la source canari `CANARY_ENV` (`HOME`, `XDG_CONFIG_HOME`,
-  `XDG_CACHE_HOME`, `USER`, `PDCP_API_KEY`, `PDCP_API_SERVER`, `PDCP_TEAM_ID`,
+  `XDG_CACHE_HOME`, `TMPDIR`} avec `TMPDIR == HOME` *(v1.24.2)* ; avec la source canari
+  `CANARY_ENV` (`HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `TMPDIR`, `USER`, `PDCP_API_KEY`, `PDCP_API_SERVER`, `PDCP_TEAM_ID`,
   `ENABLE_CLOUD_UPLOAD`, `SUBFINDER_CONFIG`, `SUBFINDER_PROVIDER_CONFIG`, `SHODAN_API_KEY`,
   `INTELX_API_KEY`, `HTTPX_DB_CONNECTION_STRING`, `CAPTCHA_SOLVER_KEY`, `AUTH_CREDENTIALS`,
   `HTTP_PROXY`, `https_proxy`, `ALL_PROXY`, `NO_PROXY`, `DEBUG`, `NUCLEI_CONFIG_DIR`,
@@ -11053,8 +11193,9 @@ HOME privé absent ⇒ `DefaultConfig` (`flags.go:174-193`).
   `isolated_home` qui lève `OSError` ou écriture de `files` qui lève ⇒ note
   `skipped: <tool> private home unavailable`, `runner.run` jamais appelé.
 - **I88 Contenu au lancement et cwd** : httpx/katana/gau : aucun fichier sous le HOME ; subfinder :
-  aucun (fichier absent) ou exactement `{".config/subfinder/provider-config.yaml": <octets>}`
-  (mode 0600) ; nuclei : `{".config/nuclei/.nuclei-ignore": IGNORE}` ; `cwd` == `HOME`.
+  aucun (fichier absent) ou exactement `{".config/subfinder/provider-config.yaml":
+  render_subfinder_providers(<clés validées>)}` (mode 0600) — JAMAIS les octets de l'opérateur
+  *(v1.24.3)* ; nuclei : `{".config/nuclei/.nuclei-ignore": IGNORE}` ; `cwd` == `HOME`.
 - **I89 argv** : égal aux listes de §S4.17.3 ; aucun drapeau « jamais » ; cible une seule fois ;
   deux appels ⇒ argv identiques.
 - **I90 stdin/cwd/env de `SubprocessRunner`** : sans stdin ⇒ `stdin=subprocess.DEVNULL` et pas
@@ -11065,11 +11206,14 @@ HOME privé absent ⇒ `DefaultConfig` (`flags.go:174-193`).
   ET `cwd` transmis sur les trois chemins (simple, plafond horaire, journal) ; un runner sans ces
   mots-clés est appelé à l'identique quand aucun n'est donné ; guard refusant ⇒ aucun lancement,
   journal `refused`, aucun HOME restant.
-- **I92 Fichier de fournisseurs** : chacun des 12 contrôles de §S4.17.4 ⇒ note exacte, aucun
-  lancement, aucun HOME créé ; absent ⇒ lancé sans fichier ; valide ⇒ copie octet pour octet ;
+- **I92 Fichier de fournisseurs** : chacun des 12 contrôles de §S4.17.4 (dont les re-contrôles
+  `fstat` de la règle 9 et les trois sources de la règle 12, *v1.24.2*) ⇒ note exacte, aucun
+  lancement, aucun HOME créé ; chaque sous-règle (a)–(f) de la règle 11 ⇒ `malformed`
+  *(v1.24.3)* ; absent ⇒ lancé sans fichier ; valide ⇒ rendition canonique (règle 13), octets
+  exacts ;
   priorité argument > variable non vide > défaut (lu à l'appel).
 
-#### S4.17.6 Exceptions nominatives (liste FERMÉE) et nouveaux fichiers de test
+#### S4.17.6 Exceptions nominatives (liste FERMÉE E1–E10 + E5-g) et nouveaux fichiers de test
 Seules modifications autorisées de tests/goldens EXISTANTS (toute autre ⇒ BLOCK) ; « ajout de
 signature » = `env: Mapping[str, str] | None = None, cwd: str | None = None` ajoutés après
 `timeout` (+ `from collections.abc import Mapping` si absent du fichier) :
@@ -11107,6 +11251,11 @@ signature » = `env: Mapping[str, str] | None = None, cwd: str | None = None` aj
   `test_token_meter`, `test_campaign_per_gate`).
 - **E8** `tests/test_cli_campaign.py:109-110` `_ReconRunner.run` : ajout de signature.
 - **E9** `tests/test_campaign_per_gate.py:684-685` `_Katana.run` : ajout de signature.
+- **E10** *(v1.24.2)* `tests/test_recon_nuclei_offline.py:438`
+  (`test_env_is_the_allowlist_plus_a_private_home`) : `KEPT | {"HOME", "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME"}` ⇒ `KEPT | {"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "TMPDIR"}`, et une
+  ligne ajoutée juste après : `assert snap.env["TMPDIR"] == home`. Seule assertion d'égalité
+  exacte d'environnement des tests existants (les autres testent des absences : inchangées).
 Vérifiés NON concernés : `tests/test_hourly_cap.py:325`, `:378`, `tests/test_time_windows.py:213`,
 `tests/test_request_journal.py:789` (appels directs de `_GuardedRunner.run` sans env/cwd),
 `tests/test_cli.py:38` (`available` faux), `tests/test_recon_nuclei_offline.py:491` (`fake_run(**kw)`
@@ -11117,13 +11266,21 @@ ne lit que `env` : `[{…}, None]` reste vrai), `:558`, `:569`, `tests/test_unat
 "absent-subfinder-providers.yaml"))` et `monkeypatch.delenv(SUBFINDER_PROVIDERS_ENV,
 raising=False)` : aucun test ne dépend d'un `/etc/bughunter/subfinder-providers.yaml` de l'hôte
 (les harnais qui effacent `BUGHUNTER_*` n'y changent rien, le défaut étant patché au niveau
-module) ; `tests/test_recon_isolation.py` (§S4.17.7).
+module) ; `tests/test_recon_isolation.py` (§S4.17.7). *(v1.24.3)* La règle 13 contredit des
+assertions de CE NOUVEAU fichier (pas des exceptions nominatives : fichier de l'unité, non
+livré) : `test_providers_resolution_order` (`:588-589`, octets bruts `b"shodan: [from-…]\n"` ⇒
+`b'"shodan":\n  - "from-…"\n'`), `test_providers_valid_copied_byte_for_byte` (`:606-627`,
+renommé test 22, `VALID` ⇒ rendition canonique), `test_host_bearing_keys_accepted` (`:902-907`,
+`data` ⇒ rendition canonique) ; les cas « clé entière » / « valeur scalaire » de
+`test_providers_problem_skips_without_launch` restent `malformed`. Non concernés :
+`tests/test_recon_nuclei_offline.py` (`:614` n'attend AUCUN fichier subfinder), `tests/conftest.py`,
+E1–E10, E5-g.
 
 #### S4.17.7 Plan de tests et mutants (FIGÉS)
 `tests/test_recon_isolation.py` (anti-socket autouse, `FakeRunner`/`EnvSpy` importés de
 `test_recon_external`/`test_recon_nuclei_offline`, paramétré sur `subfinder`, `httpx`, `katana`,
 `gau` sauf mention) :
-1. `test_env_is_exactly_the_allowlist_plus_private_home` (I86, `CANARY_ENV`) ;
+1. `test_env_is_exactly_the_allowlist_plus_private_home` (I86, `CANARY_ENV`, `TMPDIR == HOME`) ;
 2. `test_os_environ_is_the_default_source` (I86) ;
 3. `test_private_home_location_mode_prefix` (I87) ; 4. `test_each_launch_gets_a_fresh_home` ;
 5. `test_home_removed_after_success` ; 6. `test_home_removed_when_runner_raises`
@@ -11140,13 +11297,47 @@ module) ; `tests/test_recon_isolation.py` (§S4.17.7).
 18. `test_guarded_runner_without_env_or_cwd_calls_old_runners_unchanged` ;
 19. `test_pipeline_journal_names_each_tool` (I91) ;
 20. `test_providers_resolution_order` (I92) ; 21. `test_providers_absent_runs_without_file` ;
-22. `test_providers_valid_copied_byte_for_byte` (mode 0600) ;
+22. `test_providers_valid_rendered_canonically` *(renommé v1.24.3)* (mode 0600 ; octets EXACTS
+    de l'exemple de la règle 13 pour la fixture `VALID`, jamais `VALID` lui-même) ;
 23. `test_providers_problem_skips_without_launch` paramétré sur les 12 contrôles (relatif, non
     normalisé, `lstat` `PermissionError` simulé, lien, dossier, 0o664, propriétaire étranger
     (`os.lstat` simulé), > 65536, `os.open` qui lève, `$X`, YAML liste / clé entière / valeur
-    scalaire / UTF-8 invalide, `intelx` `evil.com:k`, `evil.com/x.intelx.io:k`, `a:b:c`) avec
-    note exacte ; 24. `test_intelx_hosts_accepted` (`2.intelx.io:k`, `intelx.io:k`) ;
-25. `test_nuclei_still_isolated_through_launch_isolated` (préfixe, ignore, mode).
+    scalaire / UTF-8 invalide) et, *v1.24.2*, règle 12 — intelx : `evil.com:k`,
+    `evil.com/x.intelx.io:k`, `INTELX.IO:k`, `2.intelx.io\n:k` et `2.intelx.io:k\n` (scalaire
+    YAML `|`), `a:b:c` ; redhuntlabs : `https://evil/x:k`, `https://canary-rhl.invalid/x:k`,
+    `evil.com:k`, `http://reconapi.redhuntlabs.com/x:k`, `HTTPS://reconapi.redhuntlabs.com/x:k`,
+    `https://RECONAPI.redhuntlabs.com/x:k`, `https://reconapi.redhuntlabs.com.evil.com/x:k`,
+    `https://reconapi.redhuntlabs.com:443/x:k`, `https://reconapi.redhuntlabs.com/x?q:k`,
+    `https://reconapi.redhuntlabs.com/x:k\n` ; zoomeyeapi : `evil.com:k`, `ZOOMEYE.AI:k`,
+    `api.zoomeye.ai:k`, `zoomeye.ai.evil.com:k`, `zoomeye.ai:k\n`, `zoomeye.ai:a:b` — note exacte
+    `<source> key refused` ; 24. `test_host_bearing_keys_accepted` (`2.intelx.io:k`,
+    `intelx.io:k`, `https://reconapi.redhuntlabs.com/community/v1/domains/subdomains:k`,
+    `zoomeye.ai:k`, `zoomeye.hk:k`) — *(v1.24.3)* le fichier écrit est la rendition canonique
+    `"<source>":\n  - "<entrée>"\n` ;
+25. `test_nuclei_still_isolated_through_launch_isolated` (préfixe, ignore, mode) ;
+26. *(v1.24.2)* `test_providers_fd_rechecks` : `os.lstat` simulé « régulier, 0o640, propriétaire
+    euid » alors que l'objet ouvert est (a) une FIFO — la lecture se termine (thread démon,
+    `join(timeout=5)`) avec `not a regular file`, (b) un fichier 0o666 ⇒ `group/other writable`,
+    (c) un autre inode ⇒ `changed while reading`, (d) un fichier > 65536 ⇒ `too large` ;
+27. *(v1.24.2)* `test_tool_temp_files_live_in_the_private_home` : le faux runner crée
+    `$TMPDIR/x` ; absent après le retour et après une exception ;
+28. *(v1.24.3)* `test_providers_strict_parse_refuses` (note `malformed`, aucun lancement),
+    paramétré : attaque par fusion pour CHACUNE des trois sources (`<<: [{intelx:
+    ["evil.com:k"]}, {intelx: ["2.intelx.io:k"]}]`, idem `redhuntlabs` avec
+    `https://canary-rhl.invalid/x:k` puis l'URL valide, `zoomeyeapi` avec `evil.com:k` puis
+    `zoomeye.ai:k`) ; `<<` simple et `"<<"` entre guillemets ; ancre (`shodan: &a [k]`) ; alias
+    (`chaos: *a`) ; étiquette sur un nœud (`!!str`, `!`, `!!seq`, `!!map`) ; directive `%YAML 1.1`
+    et `%TAG` ; deux documents (`---` ×2) ; clé dupliquée ; clé entre guillemets ; clé en casse
+    mixte (`IntelX`) ; clé entière (`123`) ; clé collection (`? [a]`) ; racine liste ; racine
+    scalaire non vide ; valeur scalaire non vide ; séquence imbriquée ; mapping dans la liste ;
+    scalaire bloc `|` et `>` ; entrée avec espace, `"`, `\`, non-ASCII, > 512 caractères ;
+29. *(v1.24.3)* `test_providers_strict_parse_accepts` : fichier vide, seulement des commentaires,
+    `---` seul, `{}`, `shodan: []`, `shodan:` (vide), liste en flux `[a, b]`, entrées entre
+    guillemets simples et doubles, `123`/`true`/`null` dans une liste (rendus `"123"`, `"true"`,
+    `"null"`) — octets canoniques exacts vérifiés pour chacun ;
+30. *(v1.24.3)* `test_render_subfinder_providers_exact_bytes` : `{}` ⇒ `b"{}\n"` ; tri des noms ;
+    ordre et doublons des entrées conservés ; la sortie relue par `yaml.safe_load` redonne le
+    `dict` validé (contrôle de cohérence ; la preuve côté Go est l'expérience réelle).
 Mutants à tuer (ingénieur ET relecteur, sur copie jetable) : liste blanche élargie (ajout
 `HTTP_PROXY` / `USER`) ; `HOME` repris de la source ; `XDG_CONFIG_HOME` omis ; `cwd` non passé ;
 `cwd` non transmis par `_launch` sur un chemin ; `DEVNULL` retiré ; `input` passé avec `stdin` ;
@@ -11154,7 +11345,17 @@ Mutants à tuer (ingénieur ET relecteur, sur copie jetable) : liste blanche él
 retrait seulement sur succès ; `OSError` de création propagée au lieu de sauter ; `files` écrit
 avec `O_EXCL` retiré (écrasement) ; ordre R4 inversé (HOME avant `available`) ; chaque contrôle
 1–12 de §S4.17.4 supprimé un à un ; `intelx` regex non ancrée ; absent traité comme invalide ;
-`DEFAULT_SUBFINDER_PROVIDERS` lu à l'import (argument par défaut). Mutant équivalent admis : aucun
+`DEFAULT_SUBFINDER_PROVIDERS` lu à l'import (argument par défaut) ; *(v1.24.2)* `TMPDIR` omis ou
+repris de la source ; règle 12 : `fullmatch` → `match`/`search` (chaque regex), ancres retirées,
+`.lower()` ajouté, contrôle du nombre de parties retiré (chaque source), contrôle redhuntlabs
+supprimé, préfixe sans `/` final (`startswith("https://reconapi.redhuntlabs.com")`), ensemble
+zoomeye élargi ou contrôle supprimé, `_KEY` remplacé par `.+` ; règle 9 : `O_NONBLOCK` retiré,
+chaque re-contrôle `fstat` retiré (régulier, mode, propriétaire, taille, inode) ; *(v1.24.3)*
+copie des octets bruts de l'opérateur au lieu de la rendition canonique ; retour à
+`yaml.safe_load` ; chaque sous-règle de la règle 11 supprimée une à une (alias, ancre, étiquette,
+directive, multi-document, racine, clé simple, `_SOURCE_NAME`, doublon, style des entrées,
+`_ENTRY`) ; `_ENTRY` admettant `"` ou `\` ou `$` ; émetteur sans guillemets ; tri des noms
+retiré. Mutant équivalent admis : aucun
 prévu ; tout mutant survivant déclaré équivalent doit être prouvé dans le rapport.
 
 **Expérience réelle (relecteur, VPS, root) — obligatoire avant PASS** (binaires
@@ -11188,7 +11389,24 @@ prévu ; tout mutant survivant déclaré équivalent doit être prouvé dans le 
    `$T/ok.yaml`, `BUGHUNTER_SUBFINDER_PROVIDERS=$T/ok.yaml` : subfinder ouvre
    `/tmp/bughunter-subfinder-*/.config/subfinder/provider-config.yaml`, jamais `$T/ok.yaml` ;
    même fichier en 0666 ⇒ `[skip] subfinder: skipped: subfinder provider config group/other
-   writable: …`, aucun `execve` subfinder.
+   writable: …`, aucun `execve` subfinder. *(v1.24.2)* Témoin puis traitement pour la règle 12 :
+   `subfinder -duc -silent -d <cible>.invalid -pc $T/rhl.yaml` lancé À LA MAIN avec
+   `redhuntlabs: ["https://canary-rhl.invalid/x:k"]` doit montrer une requête DNS
+   `canary-rhl` (sinon STOP) ; le même fichier (0640) via `BUGHUNTER_SUBFINDER_PROVIDERS` ⇒
+   `[skip] subfinder: skipped: subfinder provider config redhuntlabs key refused: …`, aucun
+   `execve` subfinder ; idem `zoomeyeapi: ["canary-zoom.invalid:k"]` (témoin avec
+   `-s zoomeyeapi`) ⇒ `zoomeyeapi key refused`. Les `/tmp/bughunter-<outil>-*` contiennent les
+   temporaires des outils (`openssl.cnf`, `nuclei-tmp-*`, bases hmap) pendant le lancement et
+   AUCUN nouveau fichier n'apparaît directement sous `/tmp` (comparer `ls -A /tmp` avant/après).
+   *(v1.24.3)* (a) Le vrai subfinder lit la rendition canonique : avec un fichier valide
+   (`shodan: [k1]`, `intelx: ["2.intelx.io:abc"]`, `redhuntlabs:
+   ["https://reconapi.redhuntlabs.com/community/v1/domains/subdomains:k"]`), le fichier ouvert
+   sous `/tmp/bughunter-subfinder-*` a EXACTEMENT les octets de la règle 13 et `-v` / le trafic DNS
+   tracé ne montrent que `intelx.io` / `reconapi.redhuntlabs.com` / hôtes constants des autres
+   sources ; (b) les 34 cas différentiels du 3e passage sont rejoués : témoin (subfinder lancé à la
+   main sur le fichier brut) puis traitement (via bughunter) — chaque cas est soit refusé
+   `malformed`/`<source> key refused` sans `execve` subfinder, soit accepté avec une rendition
+   canonique dont les entrées sont celles validées ; aucune requête DNS `canary-*`.
 5. *MCP* : `bughunter mcp serve` piloté par un client de test pendant un `recon` avec crawl :
    aucun `read(0, …)` par katana, session JSON-RPC intacte.
 
@@ -11206,9 +11424,10 @@ sautée avec la note), gau sans clé ; contrôles qui PEUVENT échouer : `ls -A
 commentaire `scripts/install-recon-tools.sh:238-245` (toujours aucune configuration) ;
 `tests/test_recon_install_script.py:405-411` reste vert.
 Unités, commits DIRECTS sur `main` (Q6) : (1) `docs(plan)` gel v1.24.1 ; (2) `fix(recon): run
-httpx, subfinder, katana and gau isolated from operator config` (code + E1–E9 + E5-g +
+httpx, subfinder, katana and gau isolated from operator config` (code + E1–E10 + E5-g +
 `tests/conftest.py` + `tests/test_recon_isolation.py` + docs ; gate `make check` vert) ; (3)
-`docs(plan)` enregistrement de livraison (§S4.15.D.24(a) SOLDÉ, D.24(b) étendu à httpx/katana).
+`docs(plan)` enregistrement de livraison (§S4.15.D.24(a) et D.24(c) SOLDÉS, D.24(b) étendu à
+httpx/katana).
 Suivis ouverts : **D.24(e)** crawl katana restreint au PRÉFIXE de chemin d'un actif URL
 (`-cs ^<préfixe échappé>`) — aujourd'hui katana crawle tout l'hôte d'un actif `https://h/app/`,
 seule la sortie est re-filtrée ; **D.24(f)** résolution des redirections côté bughunter
@@ -11232,4 +11451,4 @@ Décisions architecte (sans question) : paramètre `cwd` (hyp. 252), stdin `DEVN
 `tests/conftest.py` neutralisant le défaut de l'hôte (hyp. 260).
 
 **Débloqués** : tooling-engineer (unité 2, après le commit `docs(plan)` v1.24.1) ; reviewer
-(I86–I92, E1–E9 + E5-g, mutants et expérience réelle de §S4.17.7).
+(I86–I92, E1–E10 + E5-g, mutants et expérience réelle de §S4.17.7).
