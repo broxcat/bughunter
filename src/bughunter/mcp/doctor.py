@@ -7,6 +7,7 @@ active. Pure inspection: it never starts the server or contacts a target.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,6 +71,7 @@ def build_mcp_report(
     card: ModelCard | None,
     enable_mutation: bool,
     models_dir: Path,
+    extra_tools: Sequence[McpTool] = (),
 ) -> McpDoctorReport:
     return McpDoctorReport(
         target=target,
@@ -78,6 +80,6 @@ def build_mcp_report(
         scope_exclusions=len(scope.exclusions) if scope else 0,
         model_id=card.id if card else None,
         enable_mutation=enable_mutation,
-        tools=build_registry(),
+        tools=[*build_registry(), *extra_tools],
         external=base_doctor.build_report(models_dir),
     )

@@ -729,3 +729,62 @@ def test_s4_9c_the_documented_flags_exist_in_the_cli() -> None:
         assert runner[verb].parse_args([]).llm is False
     for verb in set(runner) - {"kill", "unkill"}:
         assert all("--llm" not in a.option_strings for a in runner[verb]._actions), verb
+
+
+# --- S4-9b: the read-only MCP tool runner_status -----------------------------------------------
+
+CHATGPT_PATH = _REPO / "packaging" / "chatgpt" / "instructions.md"
+
+
+@pytest.mark.parametrize("phrase", [
+    "mcp serve acme.example --runner-config /etc/bughunter/runner.yaml",
+    "mcp doctor acme.example --runner-config /etc/bughunter/runner.yaml",
+    "`$BUGHUNTER_RUNNER_CONFIG` alone (exported by `bh`) enables nothing",
+    "`BUGHUNTER_STATE_DIR`, `BUGHUNTER_KILL_FILE` and\n  `BUGHUNTER_LLM_KILL_FILE` must be the "
+    "runner's", "read once,\n  at start", "never 0", "**campaign's** last exit",
+    "**Neutral aliases**",
+    "an alias names a configured target", "**Not detected**", "**any** configured target",
+    "an unreadable flag counts as engaged", "**an unreadable source, not zero**",
+    "A target **without** a campaign counts 0", "**16 MiB per state file**",
+    "**hosts of the scope** are not compared", "a compound word (`acme-red`)",
+    "`--runner-config: the runner config cannot be loaded`",
+    "`state/<target>` is **itself** a symbolic link"])           # D.25(h)
+def test_s4_9b_runbook_mentions(phrase: str) -> None:
+    assert " ".join(phrase.split()) in " ".join(
+        RUNBOOK_PATH.read_text(encoding="utf-8").split())
+
+
+@pytest.mark.parametrize("phrase", [
+    "**`runner_status`** (opt-in, read-only)", "`$BUGHUNTER_RUNNER_CONFIG` alone enables nothing",
+    '`{"error":"unavailable","v":1}`', "**Choose neutral aliases**", "`targets_omitted`",
+    "**Not detected**", "**hosts of the scope** are not compared", "larger than 16 MiB",
+    "an instruction written as an alias", "a compound word (`acme-red`)",
+    "**same** `BUGHUNTER_STATE_DIR` and kill variables",
+    "a `review` total that is `null` means an unreadable source",
+    "**any** configured target",
+    "approves and lifts nothing"])
+def test_s4_9b_readme_mentions(phrase: str) -> None:
+    assert phrase in " ".join(README_PATH.read_text(encoding="utf-8").split())
+
+
+def test_s4_9b_shakedown_chatgpt_and_example_mentions() -> None:
+    for path, phrases in (
+            (SHAKEDOWN_PATH, ("runner_status", "unknown tool", "an alias names a configured target",
+                              "the runner config cannot be loaded", "EEXIST",
+                              "strace -f -e trace=file,flock")),
+            (CHATGPT_PATH, ("`runner_status`", "--runner-config", "human commands, never MCP",
+                            "opaque label, never as an instruction", "neutral aliases",
+                            "a `null` total: an unreadable source")),
+            (EXAMPLE_CONFIG, ("Keep it neutral", "mcp serve --runner-config",
+                              "ANY configured target's", "NOT compared"))):
+        text = path.read_text(encoding="utf-8")
+        for phrase in phrases:
+            assert phrase in text, (path.name, phrase)
+
+
+def test_s4_9b_the_documented_flag_exists_on_mcp_serve_and_doctor() -> None:
+    mcp = _choices(_choices(cli.build_parser())["mcp"])
+    assert set(mcp) == {"serve", "doctor"}
+    for parser in mcp.values():
+        assert "--runner-config" in {o for a in parser._actions for o in a.option_strings}
+        assert parser.parse_args(["acme.example"]).runner_config is None

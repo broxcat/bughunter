@@ -409,6 +409,7 @@ uv run bughunter --model models/qwen3-27b.yaml mcp doctor acme.com
 uv run bughunter --model models/qwen3-27b.yaml mcp serve acme.com
 uv run bughunter mcp serve acme.com            # no model: probe/recon tools only
 uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow auth/login
+uv run bughunter mcp serve acme.com --runner-config /etc/bughunter/runner.yaml  # + runner_status
 ```
 
 Exposed tools: `status`, `recon`, `surface`, `hunt`, `validate`, `http_probe`,
@@ -419,6 +420,29 @@ passes the scope gate in code before any network egress** — an out-of-scope ho
 refused before a single request is sent, the server refuses to start without a loaded
 scope, mutating tools are off by default, and credentials never leave the server (probes
 take identity **labels**). It is stdio JSON-RPC — no HTTP server, no socket, no DB.
+
+**`runner_status`** (opt-in, read-only): an overview of the unattended runner for the MCP client.
+It exists only when `--runner-config <file>` is given **explicitly** to `mcp serve` (and to
+`mcp doctor`, which then lists it); `$BUGHUNTER_RUNNER_CONFIG` alone enables nothing. It answers
+metadata only — heartbeat, stops, budget margins, number of items waiting for a human, and per
+target flags and counts — as JSON with a closed schema: no target name, host, URL, path, id,
+label, finding, error text or variable. Targets appear under their configured `alias`; `null`
+means unreadable (or none), never 0; a `review` total that is `null` means an unreadable source,
+not zero (a configured target without a campaign counts 0); any failure answers
+`{"error":"unavailable","v":1}`. It takes no argument, writes nothing, locks nothing, approves and
+lifts nothing, and works while the runner runs and under a kill-switch, `HALT` or LLM stop. An
+answer is kept 5 seconds and lists at most 32 targets / 16384 bytes (`targets_omitted` counts the
+others). Run it with the **same** `BUGHUNTER_STATE_DIR` and kill variables as the runner.
+**Choose neutral aliases** (`t1`, `t2`… — always accepted — or a neutral word): the client is a
+model and reads them. An alias that contains a segment of 4 characters or more of the name of **any**
+configured target (its own or another), or that is — final digits aside — a part of 4 characters or
+more of such a name, is refused (exit 2): `acme`, `corp`, `acmeco`, `acme1` for `acmecorp.com`.
+**Not detected**: the **hosts of the scope** are not compared (target `h1-prog` with an asset
+`acme.com`: alias `acme` is accepted), a compound word (`acme-red`), fewer than 4 characters, an
+abbreviation, an IDN, an instruction written as an alias. A harmless word can be refused by
+mistake (`ecom` next to `acme.com`, `prod`): choose another one.
+A state file larger than 16 MiB is not read (`readable: false`, `null`): this tool only, the runner
+and the CLI are unchanged.
 
 Ready-made client bundles (one server, two front-ends — see [`packaging/`](packaging/)):
 [`packaging/claude/`](packaging/claude/) (project `.mcp.json`, `claude mcp add`, or a

@@ -222,6 +222,30 @@ do not improvise; this list is only what must be ticked. Prerequisite: the recon
       - `bh runner unkill --llm`: one relaunch (after `locked_backoff_s` if it had exited 19, with
         one `llm_resumed` event), model calls again.
 
+- [ ] Optional (S4-9b, `runner_status` over MCP; runner active, neutral aliases; runbook §4), with
+      `R=/etc/bughunter/runner.yaml` and this helper, in this order:
+
+      ```bash
+      rpc() {
+        echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+        echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"runner_status"}}'
+      }
+      ```
+
+      - `rpc | bh mcp serve <t>` (the variable is exported by `bh`) lists no `runner_status` and
+        answers `unknown tool`;
+      - `rpc | bh mcp serve <t> --runner-config $R 2>/dev/null | tail -n 1` answers `"isError":
+        false`, `\"state\":\"alive\"`, and contains no target name, host or path of `runner.yaml`
+        (`grep -F` each of them: no match);
+      - `bh runner kill --llm`: the same command shows `\"llm_stop_global\":true`, still with
+        `\"state\":\"alive\"`; `bh runner unkill --llm`: `false` again;
+      - an alias set to a word of any configured target's name (on a COPY of `runner.yaml`):
+        `bh mcp serve <t> --runner-config <copy>` exits 2 with `an alias names a configured target`;
+      - `poll_interval_s: !!int secret-marker` (on a COPY): the same command exits 2 with
+        `--runner-config: the runner config cannot be loaded`, no `secret-marker`, no traceback;
+      - under `strace -f -e trace=file,flock` (as root), the second command opens nothing for
+        writing under the state dir, takes no `flock`, and each `mkdir` there fails with `EEXIST`.
+
 Pass: every box ticked; a DNS or transport failure under the drop-in means a missing
 `IPAddressAllow=` (re-render per §9), never a reason to drop the drop-in.
 

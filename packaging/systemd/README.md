@@ -300,6 +300,50 @@ SIGTERM, on a SIGKILL/OOM nothing. They remain under the scope guard, the caps a
 kill-switch; find them with `pgrep -af 'bughunter.*campaign resume'`, then `bh runner kill`
 or `kill -TERM <pid>`. Under systemd, `KillMode=control-group` stops them with the unit.
 
+### `runner_status` over MCP (S4-9b, opt-in)
+
+```bash
+bh mcp doctor acme.example --runner-config /etc/bughunter/runner.yaml   # lists runner_status
+bh mcp serve acme.example --runner-config /etc/bughunter/runner.yaml    # started by the MCP client
+```
+
+- The read-only tool `runner_status` exists only with an **explicit** `--runner-config`:
+  `$BUGHUNTER_RUNNER_CONFIG` alone (exported by `bh`) enables nothing. The config is read once,
+  at start: after editing `runner.yaml`, restart the MCP server too.
+- **Same environment as the runner**: `BUGHUNTER_STATE_DIR`, `BUGHUNTER_KILL_FILE` and
+  `BUGHUNTER_LLM_KILL_FILE` must be the runner's (that is what `bh` does), otherwise it describes
+  another state directory or misses a stop. As another user the files are unreadable: `null`,
+  `unreadable`, `readable: false` — and an unreadable flag counts as engaged.
+- It sends metadata only: closed codes, flags, counts, the configured aliases and the currency.
+  No target name, host, URL, path, id, `runner_label`, finding, error text, variable or card. It
+  takes no lock, writes nothing, contacts nothing, and decides or lifts nothing. `null` means
+  unreadable or none, never 0. `last_exit` is the **campaign's** last exit: a pre-flight stop
+  (14–20) does not appear there, see `kill`, `llm_stop` and `halts`. A `review` total that is
+  `null` means **an unreadable source, not zero**: one unreadable campaign (of any configured
+  target, omitted ones included) nulls `checkpoints`, `needs_human`, `capped` and the oldest
+  age; an unreadable `runner.json` (`runner.state: "unreadable"`) nulls `capped` and
+  `suspended`; one pending checkpoint without a valid date nulls the oldest age (also `null`
+  when none is pending). A target **without** a campaign counts 0, like a runner that never ran.
+  `waiting_on_human` is `null` when the campaign cannot be read.
+- **Neutral aliases**: an external model reads them. Use `t1`, `t2`… (the default, always accepted)
+  or a neutral word. With `--runner-config`, an alias is refused when it contains a segment of 4
+  characters or more of the name of **any** configured target (its own or another), or when it is —
+  final digits aside — a part of 4 characters or more of such a name (`acme`, `corp`, `acmeco`,
+  `acme1` for `acmecorp.com`): exit 2, `targets[<i>].alias: an alias names a configured target`
+  (positions only); `runner run` and the notifications are not affected. **Not detected**: the
+  **hosts of the scope** are not compared (target `h1-prog` with an asset `acme.com`: alias `acme`
+  is accepted), a compound word (`acme-red`), fewer than 4 characters, an abbreviation, an IDN, an
+  instruction written as an alias. A harmless word can be refused by mistake (`ecom` next to
+  `acme.com`, `prod`): choose another one. The served target's own name is already given to the
+  client by the existing `status` tool.
+- **An unusable config** exits 2 before anything is built: the key at fault, never its value; a
+  value YAML itself cannot convert gives `--runner-config: the runner config cannot be loaded`
+  only.
+- **16 MiB per state file**: a larger one is not read (`readable: false`, `null` totals), so that a
+  forged or huge file cannot get the runner killed by the OOM killer. Only `campaign.jsonl`
+  (append-only, every campaign of the target) can get there legitimately, after many campaigns or
+  a very large `max_items`. This tool only: the runner and the CLI are unchanged.
+
 ## 5. Kill-switch
 
 ```bash
@@ -379,7 +423,8 @@ bh runner unkill --llm [--target acme.example]  # HUMAN only (or rm the flag)
   of `.runner`, `HALT`, or the other variable) is refused: exit 2, **nothing is lifted**, not even
   the default path. Fix the variable, or `rm` the right flag by hand. `kill` is **never** blocked:
   the default path is always engaged, only the variable's aliased extra path is skipped (exit 1).
-  Double mounts and case-insensitive file systems are not detected.
+  Double mounts and case-insensitive file systems are not detected; neither is an alias when
+  `state/<target>` is **itself** a symbolic link (keep it a real directory).
 - `bh runner status` shows `LLM stop: <path>` / `target LLM stop engaged` (JSON `llm_stop`) only
   while engaged. Nothing ever engages or lifts it automatically.
 

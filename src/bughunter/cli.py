@@ -122,7 +122,15 @@ from bughunter.llm.routing import (
     resolve_routing,
 )
 from bughunter.llm.templates import UnknownTemplateError
-from bughunter.mcp import McpRuntime, McpServer, StdioTransport, build_mcp_report
+from bughunter.mcp import (
+    McpRuntime,
+    McpServer,
+    McpTool,
+    StdioTransport,
+    build_mcp_report,
+    build_registry,
+)
+from bughunter.mcp.tools import runner_status_tool
 from bughunter.memory import Finding, Memory
 from bughunter.memory.durable import atomic_write_text
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
@@ -185,6 +193,7 @@ from bughunter.runner.notify import (
     notification_payload,
 )
 from bughunter.runner.plan import TargetState
+from bughunter.runner.public_status import PublicStatusSource, alias_names_target
 from bughunter.runner.state import (
     RunnerState,
     load_runner_state,
@@ -943,6 +952,31 @@ def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard |
                       provider_factory=provider)
 
 
+def _mcp_runner_tools(args: argparse.Namespace) -> list[McpTool] | None:
+    """The OPT-IN ``runner_status`` tool of ``mcp serve|doctor`` (S4-9b): ``[]`` unless
+    ``--runner-config`` is given EXPLICITLY (``$BUGHUNTER_RUNNER_CONFIG`` alone enables nothing);
+    ``None`` after a local message (exit 2) when that config is unusable, or when an alias
+    names ANY configured target (the aliases are what the MCP client reads; the message gives
+    positions only). Any exception but ``RunnerConfigError`` gives a FIXED text: YAML puts the
+    offending VALUE in its own (v1.25.10)."""
+    if args.runner_config is None:
+        return []
+    try:
+        cfg = load_runner_config(resolve_runner_config_path(args.runner_config))
+        bad = [f"targets[{index}].alias" for index, tc in enumerate(cfg.targets)
+               if any(alias_names_target(tc.alias, other.target) for other in cfg.targets)]
+        if bad:
+            raise RunnerConfigError(
+                f"{', '.join(bad[:10])}{'…' if len(bad) > 10 else ''}: an alias names a "
+                "configured target (choose t1, t2… or a neutral word)")
+        return [runner_status_tool(PublicStatusSource(cfg, _runner_now, time.monotonic))]
+    except RunnerConfigError as exc:
+        _fail(str(exc), EXIT_USAGE)
+    except Exception:  # noqa: BLE001 - neither its text nor its type (it may carry a value)
+        _fail("--runner-config: the runner config cannot be loaded", EXIT_USAGE)
+    return None
+
+
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the scope-gated bughunter tools over stdio MCP (the Claude/ChatGPT brain).
 
@@ -955,6 +989,9 @@ def cmd_mcp_serve(args: argparse.Namespace) -> int:
     if refused is not None:
         return refused
     config.load_dotenv()
+    extra = _mcp_runner_tools(args)
+    if extra is None:
+        return EXIT_USAGE
     if not config.scope_path(args.target).exists():
         print(
             f"error: mcp serve refuses to start without a loaded scope.\n"
@@ -972,7 +1009,8 @@ def cmd_mcp_serve(args: argparse.Namespace) -> int:
     guard = config.build_guard(scope, args.target)
     runtime = _mcp_runtime(args.target, scope, guard, card,
                            enable_mutation=args.enable_mutation)
-    server = McpServer(runtime)
+    server = (McpServer(runtime, registry=[*build_registry(), *extra]) if extra
+              else McpServer(runtime))
     print(
         f"bughunter mcp: target={args.target} assets={len(scope.assets)} "
         f"model={card.id if card else '(none)'} "
@@ -994,6 +1032,9 @@ def cmd_mcp_doctor(args: argparse.Namespace) -> int:
     if refused is not None:
         return refused
     config.load_dotenv()
+    extra = _mcp_runner_tools(args)
+    if extra is None:
+        return EXIT_USAGE
     scope = None
     if config.scope_path(args.target).exists():
         scope = _resolve_scope(args.target, create=False)
@@ -1004,7 +1045,7 @@ def cmd_mcp_doctor(args: argparse.Namespace) -> int:
         return 2
     report = build_mcp_report(
         target=args.target, scope=scope, card=card,
-        enable_mutation=args.enable_mutation, models_dir=_MODELS_DIR,
+        enable_mutation=args.enable_mutation, models_dir=_MODELS_DIR, extra_tools=extra,
     )
     print(report.render())
     return 0
@@ -3411,6 +3452,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="allow mutating tools (auth/login); off by default",
     )
+    p_serve.add_argument(
+        "--runner-config", default=None, dest="runner_config",
+        help="opt in to the read-only `runner_status` tool: the runner config YAML (always "
+             "explicit: $BUGHUNTER_RUNNER_CONFIG alone enables nothing)")
     p_serve.set_defaults(func=cmd_mcp_serve)
     p_mcp_doctor = mcp_sub.add_parser("doctor", help="list exposed tools + preflight checks")
     add_target(p_mcp_doctor)
@@ -3418,6 +3463,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="show mutating tools as exposed",
     )
+    p_mcp_doctor.add_argument(
+        "--runner-config", default=None, dest="runner_config",
+        help="also check and list the opt-in `runner_status` tool of `mcp serve --runner-config`")
     p_mcp_doctor.set_defaults(func=cmd_mcp_doctor)
 
     p_burp = sub.add_parser("burp", help="read-only Burp MCP client (off by default)")
