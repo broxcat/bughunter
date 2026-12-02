@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.25.10 — S4-9b amendé après BLOCK du relecteur (2026-12-02)** : PLAN seul, aucun commit.
+> **Statut : v1.26 — S4-9 LIVRÉ et CLOS (2026-12-02)** : main `6e9acec` → `d43b98b` ; S4-9a `0f37fe7`
+> (coût), S4-9c `e60cb8d` (arrêt LLM), S4-9b `d43b98b` (`runner_status` MCP) ; gates 6153 → 7099 → 7550 →
+> 8693 passed, 1 skipped ; exceptions A1, A2, C1, C2, B1 ; I93–I108 VERTS ; clôture §S4.18.19. En attente :
+> shakedown opérateur des trois unités sur le VPS, réponse utilisateur sur le saut d'horloge ;
+> **S3-2..S3-4 toujours EN PAUSE**. PLAN seul, aucun code.
+>
+> **Historique — v1.25.10 — S4-9b amendé après BLOCK du relecteur (2026-12-02)** : PLAN seul, aucun commit.
 > Chargement de config : toute exception ⇒ texte fixe et 2 ; alias dans les deux sens ; borne 16 Mio par
 > fichier ; horloge monotone épinglée ; docs ; D.25(k) ; §S4.18.18. B1 reste la seule exception.
 >
@@ -268,6 +274,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.26 (2026-12-02, CLÔTURE S4-9)** — PLAN seul. §S4.18.19 : livraison S4-9b (docs `e5ed885`, feat
+  `d43b98b`, gate 8693 / 1 skipped, B1), récapitulatif des trois unités, I93–I108, historique de revue,
+  suivis D.25(a)–(k) consolidés, décisions encore révisables, shakedown à faire ; D.25(k) et §S4.18.17.C(4)
+  complétés ; pointeurs S4.
 - **v1.25.10 (2026-12-02, S4-9b — BLOCK du relecteur)** — PLAN seul. BLOCK-1 reproduit (`!!int secretcorp…` ⇒
   traceback avec la valeur, exit 1, aussi `runner status`) ; règle d'alias bidirectionnelle, `t<n>` toujours
   admis ; `PUBLIC_MAX_FILE_BYTES` 16 Mio (mesuré : 64 Mio ⇒ 1615 Mio de pic, 16 ⇒ 441) ; textes périmés
@@ -7120,7 +7130,7 @@ lanceur injectés), mutation-testing sur copie jetable (§S1.5.8) avec purge des
 *(v1.21, gelé v1.22)* **Tranche 2 : contrat FIGÉ v1.22 en §S4.16** (décisions §S4.16.11 ; ordre
 FIGÉ S4-6 → S4-5 → S4-7a → S4-7b → S4-8). Les quatre entrées ci-dessous sont l'esquisse v1.20,
 conservée pour l'historique ; §S4.16 la remplace (S4-8 = un pending PAR GATE en opt-in ; coût,
-MCP et kill du solver sortis vers un futur S4-9). *(v1.25.1)* **S4-9 FIGÉ en §S4.18** (S4-9a coût,
+MCP et kill du solver sortis vers un futur S4-9). *(v1.26)* **S4-9 LIVRÉ (§S4.18, clôture §S4.18.19)** (S4-9a coût,
 S4-9c arrêt LLM — nouvelle définition utilisateur de « kill du solver » —, S4-9b `runner_status`).
 - **S4-5 (tranche 2, PROPOSÉ ; principe décidé Q3) — notificateur webhook JSON générique** : URL épinglée lue dans une variable
   d'environnement, `trust_env=False`, aucune redirection, timeout court, https (ou boucle locale /
@@ -8672,7 +8682,10 @@ version du PLAN)**
     *(v1.25.10)* (k) **`load_runner_config` laisse fuir** (antérieur, toutes les commandes `runner *` et
     `--unattended`) : `!!int <texte>`, `!!float`, `!!bool`, date invalide, entier de > 4300 chiffres ⇒
     traceback avec la VALEUR, exit 1 au lieu de 2 ; remède : convertir toute exception de construction
-    YAML en `RunnerConfigError` fixe — unité séparée.
+    YAML en `RunnerConfigError` fixe — unité séparée ; *(v1.26)* une CLÉ inconnue en forme d'identifiant (≤ 40
+    car. `[A-Za-z0-9_.-]`) est reprise sur stderr local (`_hint`, vérifié, y compris par `mcp serve|doctor
+    --runner-config`) : jamais au client MCP ; règle « clé, jamais valeur » respectée, mais un nom collé comme
+    clé s'affiche.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -11094,7 +11107,7 @@ I76 (empreinte disque) et I59–I62 (kill) rejoués par chaque unité ; I74 éte
 
 **Statut** : **S4 tranche 2 LIVRÉE** (S4-5, S4-6, S4-7a, S4-7b, S4-7c, S4-8) ; S4-0..S4-4 LIVRÉS
 (tranche 1) ; S4-9 (coût, MCP `runner_status`, kill du solver XBOW/`burp doctor`/tokenizer) NON
-PROPOSÉ *(v1.25.1 : FIGÉ en §S4.18, périmètre redéfini)* ; **S3-2..S3-4 toujours EN PAUSE** (gel
+PROPOSÉ *(v1.26 : LIVRÉ en §S4.18, périmètre redéfini)* ; **S3-2..S3-4 toujours EN PAUSE** (gel
 v1.17.1 en attente de `burp doctor --item-shape`).
 Prochaine étape : commit `docs(plan)` v1.23 SEUL ; puis décision utilisateur (shakedown VPS de la
 tranche 2 : webhook/e-mail réels, drop-in d'égression installé et sondé ; S4-9 ; reprise S3).
@@ -11771,7 +11784,7 @@ d'un actif URL via `-cs`) et **D.24(f)** (résolution des redirections côté bu
 couverture perdue par `-dr`). Prochaine étape : commit `docs(plan)` v1.24.4 seul, puis décision
 utilisateur (D.24(e)/(f), S4-9, reprise S3).
 
-### S4.18 S4-9 — budget de coût, `runner_status` MCP, arrêt LLM (FIGÉ v1.25.1, amendé v1.25.2, 2026-12-02)
+### S4.18 S4-9 — budget de coût, `runner_status` MCP, arrêt LLM (FIGÉ v1.25.1, amendé v1.25.2–v1.25.10, LIVRÉ v1.26, 2026-12-02)
 Vérifié contre main `6e9acec` (gate 6153 passed, 1 skipped). PLAN seul, aucun code, aucun commit.
 Trois sous-unités SANS Burp, chacune opt-in et verte seule : **S4-9a** (coût), **S4-9c** (arrêt LLM),
 **S4-9b** (`runner_status` MCP), dans cet ordre (Q1). Décisions : §S4.18.9.
@@ -12770,7 +12783,10 @@ aucun.
 **C. Résiduels ACCEPTÉS** : (1) `state/<t>` supprimé entre `lstat` et `CampaignStore.__init__` ⇒ son `mkdir` le
 recréerait vide ; (2) substitution d'un fichier entre `lstat` et lecture ; (3) un FIFO donné comme
 `--runner-config` bloque au démarrage (antérieur, `load_runner_config`, commande humaine) ; (4) temps de réponse
-avec des fichiers proches de la borne (16 Mio, v1.25.10) non mesuré (cache 5 s) ; (5) *(v1.25.10)* horodatages FUTURS
+avec des fichiers proches de la borne *(v1.26 : mesuré, script `perf16.py` du relecteur rejoué par l'architecte,
+pic du PROCESSUS entier)* : 500 items × 6 lignes, 1 cible 0,0 s / 34 Mio, 32 cibles 0,3 s / 35 Mio ; 16 Mio :
+`campaign.jsonl` 0,2 s / 112 Mio, `campaign.json` forgé 0,5 s / 444 Mio, `checkpoints.jsonl` 1,9 s / 190 Mio, `reqcap`
+0,5 s / 108 Mio, `meter.json` 1,0 s / 277 Mio (ordres de grandeur ; un seul fichier à la borne, cache 5 s) ; (5) *(v1.25.10)* horodatages FUTURS
 (heartbeat, checkpoint) ⇒ âge 0 / `alive` : accepté (comme `runner status`).
 
 #### S4.18.18 Amendement v1.25.10 — BLOCK du relecteur sur S4-9b (2026-12-02)
@@ -12786,3 +12802,34 @@ texte exact, canari absent de stdout/stderr, aucun « Traceback », rien constru
 **Docs** : hôtes du scope non comparés ; alias en forme d'instruction admis ; borne 16 Mio et son effet.
 **Exceptions nominatives** : B1 seule, inchangée. **Non prouvé** : pic mémoire réel du serveur sous cgroup ;
 historique réel de `campaign.jsonl` d'une cible très utilisée.
+
+#### S4.18.19 Livraison S4-9b et CLÔTURE de S4-9 (v1.26, 2026-12-02)
+**A. Récapitulatif** (commits directs sur `main`, docs d'abord ; `6e9acec` → `d43b98b`)
+| Unité | Docs (contrat / amendements) | Feat | Gate (passed, 1 skipped) | Exceptions | Revue |
+|---|---|---|---|---|---|
+| gel v1.25–v1.25.1 | `b88aff3` | — | 6153 | — | orchestrateur |
+| **S4-9a** coût | `6ed694e` (v1.25.2–v1.25.5) | `0f37fe7` | 7099 | A1, A2 | BLOCK (outils natifs hors réserve, usage contradictoire, lien/FIFO, 4 mutants), BLOCK (clés nommées, `E` deux fois), PASS ; puis une condition corrigée sans re-revue, vérifiée sur copie |
+| **S4-9c** arrêt LLM | `d80b0b2` (v1.25.6), `219e56b` (v1.25.7) | `e60cb8d` | 7550 | C1, C2 | BLOCK (tokenizer de réparation, item modifié), PASS |
+| **S4-9b** `runner_status` | `33f6ee0` (v1.25.8), `e5ed885` (v1.25.9–v1.25.10) | `d43b98b` | 8693 | B1 | BLOCK (valeur de config sur stderr), PASS |
+Défauts de CONTRAT trouvés hors revue : montants YAML non quotés (v1.25.2, implémentation) ; P4, relance 19,
+P8 (sondes d'architecte) ; garde FIFO et totaux `null` (S4-9b). Goldens jamais régénérés.
+
+**B. Invariants** : I93–I99 (S4-9a), I100–I104 (S4-9c), I105–I108 (S4-9b) — tous VERTS, mutation-testés ; mutants
+équivalents justifiés en §S4.18.13.C et dans la revue S4-9b (2).
+
+**C. Suivis OUVERTS (D.25, §S4.15.D)** : (a) ancien sens « kill du solver » (`bench`, `burp doctor`,
+tokenizer) ; (b) `TokenMeter` sans réservation ; (c) `load_model_card` tolère les clés inconnues ; (d) tokenizer
+serveur de résumé d'outil (RÉSIDUEL documenté) ; (e) `capstore.locked` et verrou supprimé ; (f) contrôles `lstat`
+pour `reqcap`/`meter.json` ; (g) kill global, mêmes trous de `react.py` (PRIORITAIRE : sûreté) ; (h) alias et
+`state/<t>` lien (documenté) ; (i) `.runner/STOP` comme variable de flag ; (j) P8 masque le type d'erreur ; (k)
+`load_runner_config` : valeur ou clé sur stderr local. Plus D.24(b), (d), (e), (f) et le résiduel D.17 étendu.
+
+**D. Décisions encore révisables par l'utilisateur** : Q8 (portée de l'arrêt LLM dont `surface`, nom `--llm`,
+code 19) ; code 20 pour le coût ; refus d'alias nommant une cible ; saut d'horloge > 24 h qui expire la dépense
+(POSÉ le 2026-12-02, réponse en attente ; défaut : documenté, synchronisation horaire). Information faite ou à
+faire par l'orchestrateur : D.25(d).
+
+**E. Reste à faire** : shakedown OPÉRATEUR sur le VPS des TROIS unités (`SHAKEDOWN.md` : coût avec un vrai
+fournisseur et `kill -9`, `kill --llm` pendant un run, `mcp serve --runner-config` avec un vrai client MCP) ;
+**S3-2..S3-4 toujours EN PAUSE** (gel v1.17.1 en attente de `burp doctor --item-shape`). Prochaine étape : commit
+`docs(plan)` v1.26 SEUL, puis décision utilisateur (D.25(g) recommandé en premier).
