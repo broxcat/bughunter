@@ -1,6 +1,28 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.25.1 — S4-9 FIGÉ (2026-12-02)** : base main `6e9acec` ; PLAN seul, aucun code,
+> **Statut : v1.25.5 — S4-9a, 3e passage de revue PASS (2026-12-02)** : PLAN seul, aucun commit. Gate
+> 7093 passed au passage. Compteur racine CONTENEUR désormais parcouru, `casefold` épinglé, choix de
+> l'ingénieur et mutants équivalents enregistrés, historique de revue (§S4.18.13). Saut d'horloge
+> > 24 h : posé à l'utilisateur le 2026-12-02, réponse en attente (défaut conservé).
+>
+> **Historique — v1.25.4 — S4-9a, lecture de l'usage réécrite (BLOCK-2bis, 2026-12-02)** : PLAN seul, aucun
+> commit. U5–U9 remplacées par UNE règle structurelle (toute feuille sous une clé contenant « token »)
+> et une inégalité jointe ; RÈGLE D'ARRÊT sur les formes d'usage ; §S4.18.12 ; aucune exception
+> nominative nouvelle. Saut d'horloge > 24 h : toujours à poser à l'utilisateur.
+>
+> **Historique — v1.25.3 — S4-9a amendé après le BLOCK du relecteur (2026-12-02)** : PLAN seul, aucun
+> commit. Réserve par APPEL (outils natifs, octets des messages, `req.max_tokens`), lecture de coût de
+> l'usage (contradictions ⇒ jamais moins que la réserve), `cost.json` absent ou fichier régulier,
+> quatre mutants survivants, garantie reformulée (§S4.18.11) ; aucune exception nominative nouvelle.
+> Saut d'horloge > 24 h : accepté par l'architecte/orchestrateur, PAS encore par l'utilisateur.
+>
+> **Historique — v1.25.2 — S4-9a amendé en cours d'implémentation (2026-12-02)** : PLAN seul, aucun
+> commit. S4-9a implémentée, NON commitée (gate 6602 passed, A1/A2 seules, mutants 91/91). Défaut de
+> contrat corrigé : montants = chaînes décimales QUOTÉES seulement, sans zéro de tête (un entier YAML
+> non quoté sous-comptait : `010` ⇒ 8) ; choix de l'ingénieur acceptés, résiduels, règle de
+> processus `pkill` (§S4.18.10). Reste : correction + tests, revue, commit de S4-9a.
+>
+> **Historique — v1.25.1 — S4-9 FIGÉ (2026-12-02)** : base main `6e9acec` ; PLAN seul, aucun code,
 > aucun commit. Décisions utilisateur et défauts orchestrateur en §S4.18.9 ; ordre S4-9a → S4-9c →
 > S4-9b, commits directs sur `main` ; sonde jetable ÉTENDUE (S4-9a et S4-9c câblées) : coût = code
 > **20** (et non 16), aucun libellé existant modifié, exceptions A1, A2, C1, C2, B1. Prochaine
@@ -222,6 +244,30 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.25.5 (2026-12-02, S4-9a — 3e passage PASS)** — PLAN seul. §S4.18.2 : un compteur racine n'est exclu
+  du parcours que si sa valeur n'est ni objet ni liste ; `casefold` épinglé ; interprétations acceptées
+  (bloc = niveau 1, compteurs scalaires hors des 512 entrées, conteneurs vides ignorés, démesure sur
+  tout compteur lisible) ; résiduel (c) étendu ; §S4.18.7 mutants ; §S4.18.13 (mutants équivalents,
+  horloge, historique de revue) ; hyp. 296.
+- **v1.25.4 (2026-12-02, S4-9a — BLOCK-2bis)** — PLAN seul. Constat vérifié (`b1` : 6 formes sous-comptées
+  jusqu'à ×4,1 ; `b2` : 1069/150 000) : U6 comparait à `p0 + c0 + E`, les autres `*_tokens_details`
+  n'étaient pas lus, `E` dépensé deux fois. §S4.18.2 : règle structurelle D1–D6 + inégalité N (déclaré et
+  plausibilité sur la MÊME enveloppe `E`), preuve, bornes, formes connues rejouées ; règle d'arrêt ;
+  I96, §S4.18.7, §S4.18.12, hyp. 290 révisée, hyp. 292–295.
+- **v1.25.3 (2026-12-02, S4-9a — BLOCK du relecteur, décisions orchestrateur)** — PLAN seul. Vérifié en
+  rejouant ses sondes : (1) la réserve par bornes de carte ne couvrait pas les schémas d'outils natifs
+  (33,36e9 comptés pour 37,656e9, à chaque appel sans usage) ⇒ réserve PAR APPEL ; (2) usage
+  contradictoire compté « exact » sous le coût ⇒ lecture de coût propre, `reported_usage` et meter de
+  tokens inchangés ; (3) lien pendant ⇒ `cost.json` écrasé, FIFO ⇒ blocage ⇒ `lstat` régulier exigé ;
+  (4) quatre mutants survivants ⇒ tests ; (5) suivis D.25(e), horloge, README. F5, « Estimation »,
+  I95, I96, hyp. 271–272 révisés ; §S4.18.11 ; hyp. 288–291.
+- **v1.25.2 (2026-12-02, amendement S4-9a — défaut de contrat, décision orchestrateur)** — PLAN seul.
+  §S4.18.2 : grammaire UNIQUE des montants `(0|[1-9][0-9]{0,5})(\.[0-9]{1,6})?` sur une valeur de type
+  `str` SEULEMENT (plus aucun entier YAML : `010` ⇒ 8, `1:30` ⇒ 90, `1_000` ⇒ 1000, `0x10` ⇒ 16 sous
+  PyYAML 1.1 violaient « jamais sous-compté ») ; preuve « str ⇒ jamais un scalaire simple implicite » ;
+  I93, tests, mutants, docs. §S4.18.4 : sémantique de `cost` alignée sur `runner status` (liste de
+  champs inchangée). §S4.18.10 : revue des choix de l'ingénieur (tous acceptés), résiduels, origine du
+  cas de gate supplémentaire, règle de processus. Hyp. 269 révisée, hyp. 284–287.
 - **v1.25.1 (2026-12-02, S4-9 FIGÉ sur décisions utilisateur)** — PLAN seul ; aucun code, aucun
   commit. §S4.18 passe de PROPOSÉ à FIGÉ ; « Questions ouvertes » remplacées par « Décisions
   utilisateur » + « Décisions par défaut de l'orchestrateur » (§S4.18.9). Sonde jetable étendue à
@@ -1875,6 +1921,8 @@ unkill` et `campaign resume … --unattended --runner-config <f>` ; codes moteur
 | **S4** 24/7 VPS (S4-0..S4-4 FIGÉS v1.20 (2026-12-01), LIVRÉS : 909baff, 1b5fd9d, 7698949, be7168a, 1160842 (+ docs 6a6ea12, 05d273f, 896dde9, e6dbebb) ; dérive §S4.11–§S4.15 ; S4-5..S4-8 PROPOSÉS ; « Incrément S4 », décisions §S4.10) | S4-0 golden pré-S4 + matrice « rien écrit » ; S4-1 kill-switch/arrêt (`Halt`) sur HTTP, LLM, recon, dispatch ; S4-2 `--unattended` + plafond horaire + budget global + fenêtres ; S4-3 runner + file asynchrone + notifications log + journal ; S4-4 unit systemd + runbook ; tranche 2 (PROPOSÉE) : S4-5 webhook, S4-6 journal par requête, S4-7 durcissement égression + e-mail, S4-8 gating par item (optionnelle) | core-engineer, tooling-engineer, eval-engineer | reviewer (I59–I76) |
 
 Fin de phase : `reviewer` valide → commit(s) conventionnel(s), un par unité cohérente.
+*(v1.25.2)* Processus : aucun agent n'utilise de motif large (`pkill -f`, `killall`) ; il ne termine que
+les PID qu'il a lancés (§S4.18.10.D).
 
 ---
 
@@ -2758,13 +2806,15 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      la définition utilisateur prévaut ; « solver » désigne déjà le solver XBOW.
 268. **Pico-unités entières** — micro/Mtok × token est exact sans arrondi ni `Decimal` ; aucun cumul
      flottant possible.
-269. **Montants en chaîne ou entier, flottant YAML refusé** — `0.1` n'est pas représentable ; refuser
-     coûte deux guillemets.
+269. **Montants : chaînes décimales quotées SEULEMENT** *(révisée v1.25.2 : « ou entier » retiré)* —
+     la résolution YAML 1.1 des entiers (`010`, `1:30`, `1_000`, `0x10`) peut sous-compter ; `0.1` n'est
+     pas représentable ; deux guillemets suffisent.
 270. **Zéro explicite ≠ absent** — un modèle local gratuit se déclare ; l'oubli est un refus.
 271. **Réservation write-ahead atomique pour le coût** — un crash ou la concurrence ne doit jamais
-     sous-compter de l'argent ; `TokenMeter` n'est pas modifié (suivi D.25(b)).
-272. **Réserve = bornes de la carte** — même règle que les tokens ; compter le prompt exigerait un
-     appel tokenizer et resterait approché (outils natifs, gabarit).
+     faire compter moins que la réserve *(formulation v1.25.3)* ; `TokenMeter` n'est pas modifié (suivi
+     D.25(b)).
+272. **Réserve par appel en octets** *(révisée v1.25.3 : « bornes de la carte » était faux)* — sans
+     tokenizer ni appel réseau ; borne sous hypothèses écrites ; transitoire, donc plafond utilisable.
 273. **Code 20 distinct pour le coût, `HALT` et `release --budget` partagés** *(révisée v1.25.1 :
      16 à l'origine)* — sous 16 la cause serait indécidable pour le superviseur et pour `campaign
      status` ; même remède humain, une seule levée.
@@ -2787,6 +2837,32 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      défaut de contrat : arrêt, rapport, amendement du PLAN avant toute modification de test.
 283. **Aucun libellé existant modifié** *(v1.25.1)* — « octets identiques hors configuration » prime ;
      le code 20 porte ses propres textes.
+284. **Zéro de tête refusé dans un montant** *(v1.25.2)* — seule façon qu'un scalaire NON quoté
+     reste une `str` de la grammaire (`08`, `089`) ; un type `str` devient une preuve suffisante.
+285. **`!!str` explicite toléré** *(v1.25.2)* — le texte est rendu sans conversion et lu en base 10 ;
+     inspecter le style YAML n'apporterait rien.
+286. **Champs `cost` de `runner_status` inchangés** *(v1.25.2)* — liste approuvée par l'utilisateur ;
+     seule la sémantique de `used_micro` est précisée.
+287. **Un agent ne termine que ses propres PID** *(v1.25.2)* — §S4.18.10.D.
+288. **Contradiction ⇒ `max(réserve, déclaré)`** *(v1.25.3)* — un usage incohérent ne prouve rien ; la
+     règle générique sur les clés `*_tokens` évite une liste de fournisseurs (model-agnostic).
+289. **Excédent de `total_tokens` au prix le plus cher, non estimé** *(v1.25.3)* — nature inconnue,
+     mais nombre déclaré.
+290. **32 octets par token = seuil de plausibilité** *(v1.25.3, révisée v1.25.4)* — jamais pour réduire un
+     coût ; comparé à la même enveloppe `E` que le déclaré : moins de sur-comptage quand le texte de
+     raisonnement est renvoyé.
+291. **`cost.json` par `lstat` dans `CostMeter`, `capstore` inchangé** *(v1.25.3)* — ne change rien à
+     `HourlyCap`/`TokenMeter` ; leur durcissement est un suivi.
+292. **Classer par sous-chaîne du chemin, inconnu/ambigu ⇒ les DEUX classes** *(v1.25.4)* — plus strict
+     que « inconnu ⇒ sortie » : sûr aussi quand l'entrée est plus chère ; aucune forme connue ne change.
+293. **N fusionnée plutôt que deux inégalités** *(v1.25.4)* — une enveloppe, une dépense ; coût : 268 cas
+     sur 400 000 classés contradictoires en plus.
+294. **Démesure > 10^9 tokens ⇒ `PICO_BOUND`** *(v1.25.4)* — réutilise l'échec de `settle`, sans nouveau
+     signal, même à tarif zéro.
+295. **Plancher = plus grande feuille par classe** *(v1.25.4)* — additionner des feuilles qui se recouvrent
+     rendrait tout appel avec cache contradictoire.
+296. **Compteur racine conteneur parcouru** *(v1.25.5)* — il ne coûte rien (déjà contradictoire) et ses
+     chiffres déclarés ne peuvent plus rester sous la réserve sans être vus.
 
 ---
 
@@ -8502,7 +8578,11 @@ version du PLAN)**
 25. *(v1.25.1, suivis OUVERTS avec S4-9, §S4.18.8)* : (a) ancien sens « kill du solver » (`bench`/solver
     XBOW, `burp doctor`, tokenizer hors kill-switch) — Q10, décidé : suivi ; (b) `TokenMeter` sans réservation
     write-ahead (appel perdu sur SIGKILL, dépassement `max_concurrent × réserve`) ; (c)
-    `load_model_card` ignore les clés inconnues ; (d) tokenizer de `cap_summary` hors arrêt LLM.
+    `load_model_card` ignore les clés inconnues ; (d) tokenizer de `cap_summary` hors arrêt LLM ;
+    *(v1.25.3)* (e) **`capstore.locked`** : fichier de verrou supprimé pendant qu'il est tenu ⇒ deux
+    détenteurs, une réservation perdue (reproduit, sonde a3) ; antérieur à S4-9a, commun à
+    `HourlyCap`/`TokenMeter`/`CostMeter` ; remède : comparer `fstat(fd)` et `stat(chemin)` après
+    `flock`, réessayer — unité séparée ; (f) mêmes contrôles `lstat` réguliers pour `reqcap`/`meter.json`.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -11601,7 +11681,7 @@ d'un actif URL via `-cs`) et **D.24(f)** (résolution des redirections côté bu
 couverture perdue par `-dr`). Prochaine étape : commit `docs(plan)` v1.24.4 seul, puis décision
 utilisateur (D.24(e)/(f), S4-9, reprise S3).
 
-### S4.18 S4-9 — budget de coût, `runner_status` MCP, arrêt LLM (FIGÉ v1.25.1, 2026-12-02)
+### S4.18 S4-9 — budget de coût, `runner_status` MCP, arrêt LLM (FIGÉ v1.25.1, amendé v1.25.2, 2026-12-02)
 Vérifié contre main `6e9acec` (gate 6153 passed, 1 skipped). PLAN seul, aucun code, aucun commit.
 Trois sous-unités SANS Burp, chacune opt-in et verte seule : **S4-9a** (coût), **S4-9c** (arrêt LLM),
 **S4-9b** (`runner_status` MCP), dans cet ordre (Q1). Décisions : §S4.18.9.
@@ -11627,10 +11707,13 @@ collision avec le drapeau global `--model`). L'ancien sens reste le suivi D.25(a
   par `cli._card_deps` (`cli.py:402`) et `cli._mcp_runtime` (`cli.py:927-928`). UN `complete` = UN
   POST, sans réessai (`llm/provider.py:107-116`). Seul appel hors enveloppe :
   `eval/xbow_solver.py:100-114` (`bench`).
-- F5 — Réserve pire-cas = `kv_cache_budget_tokens + max_output_tokens` (`halting.py:26-28`) ;
+- F5 *(corrigé v1.25.3)* — Réserve de TOKENS = `kv_cache_budget_tokens + max_output_tokens`
+  (`halting.py:26-28`), qui n'est PAS une borne d'un appel (outils natifs, tokenizer approché,
+  gabarit) ;
   `reported_usage` (`:31-44`) rend `None` dès que l'usage est partiel/absent/nul ⇒ réserve
   (`estimated`). Le schéma d'outils natif (`provider.py:98-99`) n'est PAS compté par `Budget`
-  (`budget.py:149-154`) : un prompt réel peut dépasser un peu la borne.
+  (`budget.py:149-154`) : un prompt réel peut dépasser cette borne à CHAQUE appel (1461 tokens
+  de schéma pour 5971 de messages, kv 6000, sonde a2).
 - F6 — `TokenMeter.admit` (`security/halt.py:332-337`) ne réserve RIEN : dépassement possible de
   `max_concurrent × réserve`, et un SIGKILL entre `inner.complete` et `record`
   (`halting.py:67-72`) PERD l'appel (non compté). Accepté pour les tokens (§S4.4.5), inacceptable
@@ -11730,12 +11813,32 @@ tariff:                     # OPTIONNEL ; absent ou null => carte NON TARIFÉE (
   input_per_mtok: "0.25"    # par 1 000 000 tokens de prompt, obligatoire
   output_per_mtok: "1.00"   # par 1 000 000 tokens générés (raisonnement compris), obligatoire
 ```
-- Montant = chaîne `[0-9]{1,6}(\.[0-9]{1,6})?` (`fullmatch`, ASCII) ou entier YAML ≥ 0 (< 10^6) ; un
-  flottant YAML, un `bool`, un signe, un exposant, un blanc ⇒ `ModelCardError` nommant la clé
-  (« quote the amount »), jamais la valeur. Clés EXACTES ; clé inconnue, manquante ou en double
-  ⇒ erreur (si `tariff` est présent, la carte est relue par un `SafeLoader` à clés uniques ; sinon
-  chargement inchangé). Zéro EXPLICITE (`"0"`) accepté = modèle local déclaré gratuit.
-- Tokens en cache, frais par appel, remises : NON modélisés ; le prix d'entrée plein s'applique ;
+- **Montant** *(v1.25.2)* = valeur de type Python `str` (après le chargement YAML sûr) qui satisfait
+  `re.fullmatch(r"(0|[1-9][0-9]{0,5})(\.[0-9]{1,6})?", v)`, RIEN d'autre : même règle pour
+  `tariff.input_per_mtok`, `tariff.output_per_mtok` et `budget.cost_per_24h` (ce dernier > 0 en plus).
+  Refusés : tout `int`, `float`, `bool`, `null`, date, octets, liste, mapping ; signe, exposant, blanc,
+  saut de ligne, `_`, `:`, `0x`/`0b`/`0o`, chiffres non ASCII, ZÉRO DE TÊTE (`"010"`, `"00.5"`), point
+  sans chiffre, plus de 6 chiffres avant ou après le point. Écrire TOUJOURS des guillemets. Zéro
+  EXPLICITE `"0"` (ou `"0.0"`) accepté pour un tarif = modèle local déclaré gratuit.
+  **Pourquoi `str` suffit** (aucune inspection du style YAML) : les deux points d'analyse — carte
+  (`yaml.safe_load`, puis relecture stricte à clés uniques) et `runner.yaml` (`SafeLoader` à clés
+  uniques) — partagent le résolveur PyYAML 1.1, où tout scalaire SIMPLE implicite de cette grammaire
+  devient `int` (`0`, `[1-9][0-9]*`) ou `float` (avec un point) ; vérifié exhaustivement sur 0..999 et
+  sur 20 000 tirages. Le zéro de tête est refusé pour fermer la seule brèche (`08`, `089` non quotés
+  restent des `str`). Un `str` de la grammaire vient donc d'un scalaire quoté, d'un bloc, d'un alias vers
+  l'un d'eux, ou d'une étiquette explicite `!!str` : INOFFENSIF dans tous les cas — le constructeur
+  `str` rend le texte écrit SANS conversion et ce texte est lu en base 10 par notre grammaire
+  (`!!str 10` ⇒ 10 ; `!!str 010` ⇒ refusé ; `!!int "5"` et `! 010` ⇒ `int` ⇒ refusés).
+  **Erreurs** : `micro_units` ⇒ `ValueError` au texte FIXE ; carte ⇒ `ModelCardError` « 'tariff.<clé>'
+  must be a quoted decimal string, e.g. "0.25" (quote the amount) », `__cause__` `None` ; config ⇒
+  `RunnerConfigError` « budget.cost_per_24h must be a quoted decimal string, > 0 and at most
+  999999.999999 (quote the amount) » ⇒ exit 2, rien écrit. JAMAIS la valeur. (Une carte au YAML
+  syntaxiquement invalide garde l'erreur du chargeur, antérieure à S4-9a et locale.)
+  Clés EXACTES ; clé inconnue, manquante ou en double ⇒ erreur : dès que la clé `tariff` est PRÉSENTE
+  (même `null`), la carte ENTIÈRE est relue par un `SafeLoader` à clés uniques ; clé absente ⇒
+  chargement inchangé.
+- Tokens en cache, frais par appel, remises : NON modélisés ; le prix d'entrée plein s'applique ; le
+  tokenizer de la carte est APPROCHÉ pour un modèle payant (v1.25.3) ;
   l'opérateur déclare une borne HAUTE (une surtaxe d'écriture de cache doit y être incluse).
 ```python
 # llm/model_card.py
@@ -11749,10 +11852,15 @@ class ModelCard: ...     # + DERNIER champ : tariff: Tariff | None = None
 def call_cost(tariff: Tariff, prompt: int, completion: int) -> int: ...  # PICO-unités, exact :
     #   prompt * input_micro + completion * output_micro   (aucun arrondi, aucun cumul flottant)
 def reserve_cost(card: ModelCard) -> int: ...   # call_cost(tariff, kv_cache_budget_tokens,
-    #   max_output_tokens) ; carte sans tarif => ValueError (jamais 0)
+    #   max_output_tokens) ; carte sans tarif => ValueError (jamais 0) ; pré-vol/dispatch SEULEMENT
+FRAMING_TOKENS = 1024; FRAMING_TOKENS_PER_MESSAGE = 16                      # (v1.25.3)
+def call_reserve(card: ModelCard, req: CompletionRequest) -> int: ...       # (v1.25.3) par appel
+def settled_cost(tariff, *, reserve: int, prompt_bytes: int,
+                 result: CompletionResult) -> tuple[int, bool]: ...         # (v1.25.3) U0–U11
 # security/cost.py — NOUVEAU ; dépend de capstore seul (ni halt.py, ni llm/, ni runner/)
 def micro_units(value: object) -> int: ...      # grammaire UNIQUE des montants (carte ET config) ;
-    #   ValueError sinon
+    #   `str` quotée SEULEMENT (v1.25.2), ValueError au texte fixe sinon (int, float, bool compris)
+MICRO_PER_UNIT = PICO_PER_MICRO = 10**6; PICO_BOUND = 10**24; def micro_ceil(picos: int) -> int: ...
 def valid_currency(value: object) -> bool: ...
 @dataclass(frozen=True)
 class CostUsage: used: int; reserved: int; calls: int; estimated_calls: int   # picos ; JAMAIS `.open`
@@ -11776,25 +11884,132 @@ class CostMeter:
   hex>":[minute,picos]}}` ; clés/types stricts ; un bucket OU une réservation compte jusqu'à ce
   que la FIN de sa minute sorte de la fenêtre (même règle que `TokenMeter`) ; verrou `cost.lock`,
   remplacement atomique ; illisible, devise différente ou `null` ⇒ `ValueError` (échec fermé).
-- **Appel** (`HaltingProvider.complete`) : arrêts → `meter.admit` → `cost.reserve(reserve_cost(card))`
-  PERSISTÉ → `inner.complete` → `meter.record` → `cost.settle` (dans un `finally` : même si
-  `record` lève). Carte sans tarif ⇒ `Halt` (échec fermé, jamais 0). Réserve refusée ⇒
-  `Halt(COST_BUDGET)`, zéro appel ; inécrivable/illisible ⇒ même `Halt` (échec fermé). `settle` :
-  `reported_usage` ⇒ `call_cost` EXACT (même supérieur à la réserve), sinon la réserve,
-  `estimated=True` ; `BaseException` ⇒ réserve, `settle` en échec supprimé, exception d'origine
-  relevée. `settle` en échec après un bon appel ⇒ la réservation RESTE ouverte (comptée au pire cas)
-  puis `Halt(COST_BUDGET)`. `settle` d'un id absent ⇒ le montant est quand même compté. Crash entre
-  réservation et `settle` ⇒ réservation comptée jusqu'à la fin de fenêtre (jamais perdue).
-- **Estimation** = bornes de la carte (comme F5), PAS un comptage du prompt : aucun appel tokenizer
-  de plus, borne haute à F5 près (résiduel : schéma d'outils natif ; l'excédent est compté exactement
-  après l'appel, l'appel SUIVANT arrête). Concurrence : contrôle + réservation atomiques ⇒ aucun
-  dépassement cumulé des réserves.
+- **Appel** (`HaltingProvider.complete`) : arrêts → `meter.admit` → `cost.reserve(call_reserve(card,
+  req))` PERSISTÉ → `inner.complete` → `meter.record` → `cost.settle` (dans un `finally` : même si
+  `record` lève). Carte sans tarif, ou d'une autre devise (v1.25.2), ⇒ `Halt` (échec fermé, jamais 0).
+  Réserve refusée ⇒ `Halt(COST_BUDGET)`, zéro appel ; inécrivable/illisible ⇒ même `Halt`. `settle` :
+  montant de `settled_cost` (« Lecture de coût » ci-dessous, v1.25.3), jamais plafonné par la réserve ;
+  `BaseException` ⇒ réserve, `estimated=True`, `settle` en échec supprimé, exception d'origine
+  relevée ; une `Exception` dans `settled_cost` ⇒ réserve, `estimated=True`. `settle` en échec après un bon
+  appel ⇒ la réservation RESTE ouverte puis `Halt(COST_BUDGET)`. *(v1.25.2)* `settle` compte à
+  `max(minute courante, minute de la réservation)` ; coût ou bucket ≥ 10^24 pico ⇒ `settle` en échec
+  (même règle). `settle` d'un id absent ⇒ compté quand même. Crash entre réservation et `settle` ⇒
+  réservation comptée jusqu'à la fin de fenêtre.
+- **Réserve par appel** *(v1.25.3, remplace « bornes de la carte »)* — `llm/cost.py` :
+  `call_reserve(card, req) = call_cost(tariff, P, O)` avec
+  - `M` = octets de `json.dumps([charge de chaque message], ensure_ascii=False, separators=(",",":"))
+    .encode("utf-8", "surrogatepass")`, messages APRÈS `apply_thinking_directive(req.messages, card)`,
+    charge = `provider._message_payload` (rôle, contenu, nom, id : ce qui part sur le fil) ;
+  - `T` = 0 si `req.tools is None`, sinon octets de `json.dumps(req.tools, ensure_ascii=True,
+    indent=4)` (la plus longue re-sérialisation courante d'un gabarit, `tojson(indent=4)`) ;
+  - `P = max(card.kv_cache_budget_tokens, M) + T + FRAMING_TOKENS + FRAMING_TOKENS_PER_MESSAGE ×
+    len(messages)`, constantes de code `1024` et `16` ;
+  - `O = max(card.max_output_tokens, req.max_tokens)` ; toute valeur non `int` ou négative ⇒
+    `ValueError` ⇒ `Halt(COST_BUDGET)`, zéro appel.
+  **Pourquoi les octets** : dans un tokenizer BPE d'octets ou à repli octet, un token ordinaire couvre
+  au moins UN octet du texte UTF-8 ⇒ tokens ≤ octets ; le JSON échappé n'est jamais plus court que le
+  texte. **Pourquoi pas `kv` seul** : `kv_cache_budget_tokens` est appliqué par le tokenizer DE LA CARTE
+  (`hf`/`server`), qui peut sous-compter celui du fournisseur payant ; `max(kv, M)` reste ≥ la réserve
+  de carte et ne dépend d'aucun tokenizer. **Coût d'usage** : mesuré, contexte `idor` réel — M ≈ 20 150,
+  T = 11 680 (sept outils) ; P ≈ 1,5 × kv pour `kv` 24 000, ≈ 5,5 × pour `kv` 6000 ; la réservation est
+  TRANSITOIRE (remplacée au règlement) : seule la marge instantanée en dépend, plus les appels
+  sans usage exploitable.
+  **NON borné** (écrit dans README/runbook) : un texte ajouté par le fournisseur au-delà de 1024 + 16 par
+  message (invite système, gabarit verbeux), un tokenizer qui produit plus d'un token par octet
+  (normalisation expansive), une facturation de sortie au-delà de `max_tokens` (raisonnement hors
+  plafond), des frais par appel ou surtaxes non déclarés.
+- **Pré-vol / dispatch** : gardent `reserve_cost(card)` (bornes de carte ; aucune requête n'existe
+  encore). Ils peuvent donc PASSER alors que l'appel est refusé : le premier `complete` lève
+  `Halt(COST_BUDGET)` ⇒ 20 `paused`, item intact (aucune tentative), UNE itération et une `CardUse`
+  consommées ; le runner pose `HALT` ⇒ AUCUNE relance avant `release --budget`. Après une levée, le
+  même refus repose `HALT` : une itération par geste humain, jamais de boucle. Runbook : un plafond
+  inférieur à une réserve par appel n'admet jamais aucun appel — viser ≥ 10 réserves.
+- **Lecture de coût de l'usage** *(v1.25.3)* — `llm/cost.py`, PURE, sans lever sur aucun JSON :
+  `settled_cost(tariff, *, reserve, prompt_bytes=M, result) -> tuple[int, bool]` (montant, `estimated`).
+  `reported_usage` et `TokenMeter` INCHANGÉS. « entier » = `int` non `bool` ≥ 0 ; `cher` = max(prix
+  d'entrée, prix de sortie). Soit `u = raw["usage"]` :
+  | # | Condition | Effet |
+  |---|---|---|
+  | U0 | `u` absent ou non dict | réserve, estimé |
+  | U1 | `p = prompt_tokens` non entier ou 0, ou `c = completion_tokens` non entier | contradictoire ; la partie entière lisible compte (`p0`, `c0`, sinon 0) |
+  | U2 | `t = total_tokens` absent/`null` | `E = 0` |
+  | U3 | `t` entier > `p0 + c0` | `E = t − p0 − c0`, facturé à `cher` ; cohérent |
+  | U4 | `t` présent non entier, ou `t < p0 + c0` | contradictoire, `E = 0` |
+  | U5–U9 | *(v1.25.4)* règle structurelle D1–D6 et inégalité N ci-dessous | contradictoire ou non, `X` |
+  | U10 | aucune contradiction | `call_cost(p0, c0) + E × cher`, `estimated=False` |
+  | U11 | ≥ 1 contradiction | `max(reserve, call_cost(p0, c0) + (E + X) × cher)`, `estimated=True` |
+  **Règle structurelle** *(v1.25.4 ; remplace les clés nommées)* — parcours ITÉRATIF (pile, jamais
+  récursif) de TOUT `u`, objets et listes ; le CHEMIN d'une feuille = les clés d'objet traversées,
+  `casefold()` (une liste n'ajoute rien). Les trois compteurs sont les clés RACINE exactement
+  `prompt_tokens`, `completion_tokens`, `total_tokens` (casse exacte : `Completion_Tokens` est une
+  feuille ordinaire). *(v1.25.5)* Un compteur racine est exclu du parcours SEULEMENT si sa valeur n'est
+  ni un objet ni une liste. Compteur CONTENEUR : déjà contradictoire par U1/U4, et ses feuilles sont
+  PARCOURUES comme chiffres déclarés, chemin commençant par son nom (`prompt_tokens` ⇒ ENTRÉE,
+  `completion_tokens` ⇒ SORTIE, `total_tokens` ⇒ les DEUX, sauf mot de classe plus bas) ⇒ `X` de U11.
+  Conteneur VIDE : aucune feuille, donc rien de déclaré (le compteur vide reste contradictoire).
+  - D1 *Bornes* — plus de 8 niveaux d'objets/listes, ou plus de 512 entrées visitées (clés ou éléments,
+    toutes confondues) ⇒ contradictoire, parcours arrêté là. *(v1.25.5)* Le bloc `usage` est le niveau
+    1 ; un compteur racine SCALAIRE ne compte pas dans les 512 (un conteneur compte, contenu compris).
+  - D2 *Feuille déclarée* — scalaire dont au moins une clé du chemin contient `token`. `null` = absente ;
+    entier ≥ 0 non `bool` = chiffre déclaré ; tout autre (`bool`, flottant même entier, négatif,
+    chaîne, inf/nan) ⇒ contradictoire. Feuille dont AUCUNE clé ne contient `token` (`cost`, `queue_time`,
+    `is_byok`, `num_search_queries`…) ⇒ IGNORÉE.
+  - D3 *Classe* — par sous-chaîne sur tout le chemin : `ENTRÉE` si `prompt`/`input`/`cache` et aucun de
+    `reasoning`/`output`/`completion` ; `SORTIE` si l'un de ces trois et aucun des premiers ; sinon
+    (inconnu ou ambigu) **LES DEUX**.
+  - D4 *Manque* — `di = max(0, plus grande feuille d'ENTRÉE − p0)`, `do = max(0, plus grande feuille de
+    SORTIE − c0)`.
+  - D5 *Plausibilité* — `so = max(0, octets_sortie − 32 × c0)`, `si = max(0, M − 32 × p0)` (octets de
+    sortie : texte, `tool_calls`, `reasoning_content`/`reasoning` ; non mesurable ⇒ contradictoire).
+  - D6 *Surplus* — `X` = somme, sur chaque couple (feuille, classe) où la feuille dépasse STRICTEMENT le
+    compteur de la classe (`p0` ou `c0`), de la valeur de la feuille ; utilisé par U11 seulement.
+  - **N** — contradictoire ssi `max(32 × do, so) + max(32 × di, si) > 32 × E` (une seule enveloppe `E`,
+    jamais dépensée deux fois ; `E = 0` ⇒ toute insuffisance contredit).
+  - **Démesure** — un compteur LISIBLE (entier, même si l'usage est contradictoire par ailleurs) ou une feuille déclarée > `10^9` tokens ⇒ résultat
+    `(PICO_BOUND, True)` quel que soit le tarif ⇒ `settle` en échec (règle existante) ⇒ réservation
+    ouverte, `Halt(COST_BUDGET)` 20 : échec fermé, AUCUNE dépense absurde inscrite.
+  **Preuve** — soient `o`, `i` les plus grandes feuilles déclarées (ou `c0`, `p0`). Si l'appel est cohérent,
+  N donne `do + di ≤ E`, donc montant = `p0·in + c0·out + E·cher ≥ p0·in + c0·out + di·in + do·out ≥
+  i·in + o·out`, car `cher ≥ in, out`. Même calcul avec les tokens plausibles (`so/32`, `si/32`) et avec le
+  MAX des deux par classe : c'est pourquoi N est jointe ET fusionnée (deux inégalités séparées
+  laisseraient `E` couvrir une fois le déclaré en sortie et une fois le plausible en entrée). Si
+  contradictoire, `X ≥ do + di` ⇒ même plancher, et jamais moins que la réserve.
+  **Formes rejouées** (prototype) — EXACTES : OpenAI, llama.cpp, vLLM (`null`), Groq (durées), DeepSeek
+  (`prompt_cache_hit/miss_tokens`), Moonshot (`cached_tokens`), OpenRouter (`cost`, détails), double forme
+  `input_tokens`/`output_tokens`, xAI (raisonnement hors `completion`, dans `total`), Gemini (`total` >
+  somme). SUR-comptées à la réserve, accepté : flottant sous une clé `token`
+  (`total_tokens_per_sec`), `citation_tokens` > `c`. Fuzz : 400 000 cas, oracle indépendant, 0 violation ;
+  oracle du relecteur (`b2`) : 1069 ⇒ 0.
+  **Résiduels écrits** — (a) feuilles SŒURS disjointes chacune ≤ compteur mais dont la SOMME le dépasse
+  (elles se recouvrent d'ordinaire : `text` + `cached`) ; (b) feuille au-delà des bornes D1 ; (c) clé sans
+  `token` après `casefold()`, sosies compris (p. ex. `t` ou `o` cyrillique, pleine chasse : ils ne se replient
+  pas en `token`) ; (d) usage cohérent mais faux. Plancher de référence = plus grande feuille PAR CLASSE.
+  **RÈGLE D'ARRÊT** *(v1.25.4, comme le journal d'URL, §S4.16.13.E)* — une forme d'usage ne bloque plus une
+  revue que si elle est comptée sous ce plancher en utilisant une clé contenant `token` ou l'un des trois
+  compteurs, hors résiduels (a)–(b) ; toute autre forme est un résiduel ajouté ici. L'usage déclaré
+  reste l'AFFIRMATION du fournisseur : le vrai garde-fou est la limite de dépense posée CHEZ le
+  fournisseur (README et runbook le disent).
+- **Garantie exacte** *(v1.25.3)* : un appel n'est jamais compté en dessous de ce que le fournisseur
+  DÉCLARE de façon cohérente ; sans déclaration exploitable (absente, partielle, contradictoire,
+  exception, crash, règlement en échec) il est compté à au moins sa réserve, qui borne l'appel sous les
+  hypothèses ci-dessus. « Jamais sous-compté » sans cette réserve ne doit plus figurer dans les docs.
+  Concurrence : contrôle + réservation atomiques ⇒ aucun dépassement cumulé des réserves.
+- **Fichiers du compteur** *(v1.25.3, `CostMeter` seul, `capstore` inchangé)* : à CHAQUE lecture, et sous
+  le verrou avant chaque écriture, `os.lstat` de `cost.json` : `FileNotFoundError` ⇒ document vide, SANS
+  ouvrir ; `S_ISREG` ⇒ lu par `capstore.read_json` ; tout autre type (lien même pendant, FIFO, dossier,
+  socket, périphérique) ou toute autre erreur ⇒ `ValueError` ⇒ échec fermé, JAMAIS ouvert, remplacé ni
+  supprimé. Même règle (absent ou régulier) pour `cost.lock` AVANT `capstore.locked` et pour le
+  temporaire `.cost.json.tmp` AVANT écriture (un reste régulier d'un crash est écrasé). Course : `lstat`
+  absent puis première écriture d'un autre processus ⇒ document vide (état au moment du `lstat`),
+  aucune exception ; `lstat` régulier puis `os.replace` concurrent ⇒ l'un des deux documents ;
+  régulier puis disparu ⇒ `read_json` rend `None` ⇒ vide. Une substitution entre `lstat` et `open` par un
+  tiers qui écrit dans `.runner/` est hors modèle (0700, utilisateur du service).
 - **Config** : `budget.cost_per_24h` (même grammaire, > 0, ≤ 999999.999999) et `budget.cost_currency`
   (`[A-Z]{3}`), les DEUX ou aucun (sinon 2) ; `BudgetConfig.cost: CostCap | None = None`
   (`CostCap(cap: int, currency: str)`). Plafond GLOBAL, toutes cibles et cartes, 24 h glissantes (Q6, décidé).
 - **Carte non tarifée sous plafond** : `campaign resume --unattended` contrôle, après la résolution
   des cartes et AVANT le pré-vol, que CHAQUE carte de `resolved.distinct()` a un tarif dans la devise
-  du plafond ; sinon exit 2, RIEN écrit ⇒ le runner suspend la cible `usage` + `target_suspended`
+  du plafond et des bornes non négatives (`reserve_cost` calculable, v1.25.2) ; sinon exit 2, RIEN écrit ⇒ le runner suspend la cible `usage` + `target_suspended`
   (chemin existant) ; les autres cibles continuent. Jamais compté 0 ni « inconnu » (Q5) ; un modèle
   local gratuit se DÉCLARE par un tarif à `"0"` explicite.
 - **Contrôles en plus de l'appel** : pré-vol et `halt_check` ⇒ `require_cost()` juste APRÈS
@@ -11819,7 +12034,9 @@ class CostMeter:
   reposé ; l'humain attend la fenêtre ou relève le plafond (redémarrage). Changer de devise ⇒
   `cost.json` illisible pour la nouvelle config ⇒ HALT ; retrait de `cost.json` = geste manuel
   documenté (runner arrêté). `runner status` : ligne « cost (24 h): used/cap CUR (estimated N,
-  reserved N) » et clé JSON `cost` SEULEMENT si configuré.
+  reserved N) » et clé JSON `cost` SEULEMENT si configuré *(v1.25.2)* : `{currency, used_micro,
+  reserved_micro, cap_micro, calls, estimated_calls}`, `null` si illisible ; `used_micro` = réglé +
+  réservé (arrondi HAUT), `reserved_micro` en est la part réservée.
 - **Libellés** : AUCUN texte existant modifié (`cli.py:1746`, `:2146` intacts) ; le code 20 a ses
   PROPRES entrées (`_print_campaign_result`, `_HALT_MOTIVES`), jamais affichées sans plafond.
 - **Attended, `mcp serve`, `bench`** : hors plafond, comme le budget tokens (F7, Q7). **Conséquence
@@ -11924,7 +12141,10 @@ def runner_status_tool(source: Callable[[], str]) -> McpTool: ...
    "max_iterations":0,"requests_margin":0,"requests_per_hour":0,"kill":false,"llm_stop":false,
    "suspended":null,"consecutive_errors":0,"next_eligible_ts":0,"waiting_on_human":false}]}
 ```
-  `cost` = `null` si non configuré ; `pending` = NOMBRE de checkpoints par gate (jamais d'items) ;
+  `cost` = `null` si non configuré ; *(v1.25.2, liste de champs INCHANGÉE — Q3)* `used_micro` a la même
+  sémantique que `runner status` (réglé + réservé, arrondi HAUT), `margin_micro = max(0, cap_micro −
+  used_micro)`, `state` = `exhausted` ssi `admit(1)` est faux ; illisible ⇒ `state:"unreadable"`, montants
+  `null` (`reserved_micro`, `calls`, `estimated_calls` restent propres à la CLI locale) ; `pending` = NOMBRE de checkpoints par gate (jamais d'items) ;
   `campaign_state` ∈ `CampaignState` ; `suspended` ∈ `SUSPENSIONS` ; `last_exit` ∈ codes connus ;
   toute valeur hors domaine ⇒ `null`. Ordre = config ; au-delà de 32 cibles ou 16 384 octets :
   cibles omises en fin, comptées (jamais de JSON coupé). Mesure : ≈ 455 octets par cible. Réponse =
@@ -11944,15 +12164,22 @@ def runner_status_tool(source: Callable[[], str]) -> McpTool: ...
   pas faire relire l'état en boucle serrée. `BUGHUNTER_STATE_DIR` doit être celui du runner (runbook).
 
 #### S4.18.5 Invariants I93–I108 (chacun mutation-testé, copie jetable §S1.5.8)
-**S4-9a** — **I93 Tarif strict** : grammaire, clés exactes, doublons, flottants/`bool`/signe/exposant
-refusés, valeur jamais dans le message ; `tariff` absent ⇒ `ModelCard` égale à aujourd'hui ; aucun
+**S4-9a** — **I93 Montants stricts** *(v1.25.2)* : seule une `str` de la grammaire est acceptée aux TROIS
+montants ; non quotés `010`, `1:30`, `1_000`, `0x10`, `0b11`, `5`, `0`, `0.25`, `08`, `true`, `~`, date, `!!int "5"`,
+`! 010` refusés à la carte ET à la config par un vrai chargement YAML ; `"010"` refusé ; clés exactes,
+doublons, signe/exposant refusés, valeur jamais dans le message ; `tariff` absent ⇒ `ModelCard` égale à aujourd'hui ; aucun
 tarif dans `models/*.yaml`. **I94 Arithmétique exacte** : `call_cost` sur vecteurs connus ; 10^6
 appels d'un token = le montant exact ; AST `llm/cost.py`/`security/cost.py` : aucun `float(`, `ast.Div`,
 constante flottante ni `decimal` (seule exception : la conversion `float(self.clock())` de
-`security/cost.py`, qui ne touche aucun montant). **I95 Réserve avant l'appel** : `inner` espion lit
+`security/cost.py`, qui ne touche aucun montant). **I95 Réserve avant l'appel** *(v1.25.3 : `call_reserve` — outils natifs, octets des messages,
+`req.max_tokens` et directive de raisonnement comptés ; scénario a2 rejoué avec vrai `run_react` natif et
+usage absent ⇒ compté ≥ coût réel ; pré-vol passé et appel refusé ⇒ 20, `HALT`, zéro relance)* :
+`inner` espion lit
 `cost.json` PENDANT l'appel ⇒ réservation présente ; refus ⇒ zéro appel ; réserve inécrivable ⇒
 zéro appel ; deux processus simulés ne dépassent jamais `cap` en cumul de réserves. **I96 Jamais
-sous-compté** : usage partiel/absent/nul/`bool`/flottant ⇒ réserve `estimated` ; `Exception` et
+moins que la réserve sans déclaration cohérente** *(v1.25.3 : chaque ligne U0–U4, U10–U11, D1–D6, N, démesure
+(v1.25.4) de §S4.18.2, fuzz à oracle indépendant ; `cost.json`/`cost.lock`/`.cost.json.tmp` non réguliers ⇒ échec fermé, intacts, sans blocage ; première
+écriture concurrente sans exception)* : usage partiel/absent/nul/`bool`/flottant ⇒ réserve `estimated` ; `Exception` et
 `KeyboardInterrupt` ⇒ réserve + exception d'origine ; crash simulé (pas de `settle`) ⇒ toujours
 compté après redémarrage ; `settle` en échec ⇒ réservation ouverte + 20 ; `record` qui lève ⇒ `settle` fait quand même ; id absent ⇒ compté.
 **I97 Carte non tarifée** : plafond + une carte du routage sans tarif ou d'une autre devise ⇒ 2,
@@ -12018,9 +12245,9 @@ toute modification. Le reviewer bloque toute modification de test non listée.
 Fixture anti-socket partout ; horloge, ids, appels, `Spawner`, notificateur injectés ; `tmp_path`.
 | Fichier NOUVEAU | Couvre | Mutants minimaux (chacun rouge) |
 |---|---|---|
-| `tests/test_cost_tariff.py` | I93, I94 | flottant accepté ; clé inconnue tolérée ; absent ⇒ 0 ; prix permutés ; arrondi par appel |
-| `tests/test_cost_meter.py` | I95, I96, I99 | `reserve` après l'appel ; contrôle hors verrou ; réservation non comptée ; réservation purgée au démarrage ; `settle` manquant ignoré ; usage nul compté 0 ; exception masquée ; devise non contrôlée |
-| `tests/test_cost_budget_e2e.py` | I97, I98 | contrôle d'une seule carte ; `HALT` après l'envoi ; `cost_ok` ignoré ; `counts` absent ; 20 traité comme 16 (`kind`) ; reprise automatique ; `admit` après le dispatch |
+| `tests/test_cost_tariff.py` | I93, I94 | flottant accepté ; **`int` accepté ; zéro de tête accepté ; `match` au lieu de `fullmatch` (v1.25.2)** ; clé inconnue tolérée ; absent ⇒ 0 ; prix permutés ; arrondi par appel |
+| `tests/test_cost_meter.py` | I95, I96, I99 | `reserve` après l'appel ; contrôle hors verrou ; réservation non comptée ; réservation purgée au démarrage ; `settle` manquant ignoré ; usage nul compté 0 ; exception masquée ; devise non contrôlée ; *(v1.25.3)* `min` au lieu de `max` à la minute de règlement ; `T` omis ; `M` omis ; `max_tokens` de la requête omis ; cadrage omis ; chaque U/D retiré ; `<`/`>` inversé ; *(v1.25.4)* borne `p0 + c0 + E` ; inconnu ⇒ ENTRÉE ; ambigu ⇒ une seule classe ; mapping imbriqué ou liste ignoré ; `E` dépensé deux fois ; `so`/`si` séparés ou sans `E` ; `max` fusionné → somme séparée ; `==` au lieu de `>` sur N ; compteurs reconnus sans casse ; *(v1.25.5)* compteur racine conteneur exclu du parcours ; `casefold` → `lower` ; compteurs scalaires comptés dans les 512 ; `X` omis ou une seule classe ; D1/démesure retirées ; `cher` → prix d'entrée ; `max(reserve, …)` → le second terme ; `lstat` → `stat` ; contrôle du verrou ou du `.tmp` retiré ; `stat` après lecture |
+| `tests/test_cost_budget_e2e.py` | I93 (config), I97, I98 | **`int` accepté pour `cost_per_24h` (v1.25.2)** ; contrôle d'une seule carte ; `HALT` après l'envoi ; `cost_ok` ignoré ; `counts` absent ; 20 traité comme 16 (`kind`) ; reprise automatique ; `admit` après le dispatch ; *(v1.25.3)* `require_cost` avant `require_budget` au dispatch ; `_halt_budget` retiré de `_reap_and_commit` ; son `kind` fixé à `TOKEN_BUDGET` |
 | `tests/test_llm_stop.py` | I100–I103 | P1..P6 retirés UN par UN ; `exists` au lieu de `lstat` ; cache ; LLM avant kill ; variable en remplacement ; `unkill` sans `--llm` qui lève ; `except Halt` surface sans filtre ; P4 sur la recon ; contrôle après `iterations += 1` |
 | `tests/test_llm_stop_runner.py` | I104 | règle `_eligible` retirée ; recon bloquée ; 19 compté erreur ; `llm_resumed` sous flag ; runner arrêté |
 | `tests/test_mcp_runner_status.py` | I105–I108 | un champ interdit ajouté (un mutant par source) ; `validate` sauté ; `str(exc)` renvoyé ; variable seule qui active ; `state_lock` pris ; `CampaignStore` sans `S_ISREG` ; plafond retiré ; `args` lus |
@@ -12070,3 +12297,166 @@ libellé (hyp. 273, 283), issus de la sonde v1.25.1. Aucun point « à décider 
 **Débloqués** : après le commit `docs(plan)` v1.25.1 SEUL — S4-9a (core-engineer : `security/`, `llm/`,
 `runner/` ; tooling-engineer : `cli.py`, config, docs ; eval-engineer : tests §S4.18.7) ; S4-9c après
 le PASS de S4-9a ; S4-9b après le PASS de S4-9c.
+
+#### S4.18.10 Amendement v1.25.2 — revue de l'implémentation S4-9a (2026-12-02)
+Lu sur l'arbre de travail (non commité) au-dessus de `b88aff3`. Le texte amendé ci-dessus prévaut.
+
+**A. Défaut de contrat (décision orchestrateur)** — « ou entier YAML » était faux : PyYAML résout en
+YAML 1.1, `010` ⇒ 8, `1:30` ⇒ 90, `1_000` ⇒ 1000, `0x10` ⇒ 16, `0b11` ⇒ 3, AVANT notre code : un tarif
+pouvait être sous-compté. Règle unique de §S4.18.2. À faire par l'ingénieur (fichiers de l'unité, non
+commités : AUCUNE exception nominative) :
+1. `security/cost.py` : `_AMOUNT = re.compile(r"(0|[1-9][0-9]{0,5})(?:\.([0-9]{1,6}))?")`, branche
+   `int` SUPPRIMÉE, docstring ; `llm/model_card.py` (`_tariff_amount`) et `runner/config.py`
+   (`_cost_cap`) : messages de §S4.18.2 (« or an integer » retiré).
+2. `tests/test_cost_tariff.py` : docstring ; `GOOD` perd `(0, 0)`, `(3, …)`, `(999_999, …)`, `("000001",
+   …)` ; `BAD` gagne `0`, `3`, `999_999`, `"000001"`, `"010"`, `"00.5"`, `"08"`, `"1:30"`, `"0b11"`,
+   `"0o10"` ; `test_a_tariff_is_loaded…` (`"3"` quoté), `test_an_absent_or_null…` (`output_per_mtok='"0"'`) ;
+   `output_per_mtok="1000000"` reste refusé (désormais parce que non quoté) et sa forme QUOTÉE est
+   ajoutée. NOUVEAU : paramétré par texte YAML BRUT non quoté (liste d'I93) sur les deux clés, par
+   `load_model_card` ; NOUVEAU : `!!str 10`, bloc `|-` et alias vers `"0.25"` acceptés à leur valeur
+   décimale exacte, `!!str 010` refusé ; NOUVEAU : tout scalaire simple de la grammaire
+   (0..999, plus décimaux échantillonnés) est chargé comme non-`str`.
+3. `tests/test_cost_budget_e2e.py` : `test_the_cap_is_parsed_exactly` perd `3` (remplacé par `"3"`) ;
+   `test_a_bad_cap_is_refused` gagne `3`, `5`, `"010"`, `"08"` ; NOUVEAU : les mêmes textes BRUTS
+   écrits dans un vrai `runner.yaml` ⇒ exit 2, rien écrit, valeur absente du message.
+4. Docs : `README.md` (`input_per_mtok` : « quoted decimal » ; puce « Quote the amounts: anything
+   unquoted (a YAML integer included) is refused; no leading zero »), `configs/runner.example.yaml:36`
+   (« quoted decimal string, > 0; anything unquoted is refused »), runbook §7 (une phrase). Les
+   exemples livrés sont déjà quotés.
+5. Mutants : branche `int` rétablie ; zéro de tête toléré ; `isinstance(v, str)` retiré (`str(v)`) ;
+   `match` au lieu de `fullmatch` ; contrôle fait à la carte mais pas à la config, et l'inverse. Le
+   compte de gate est à ré-enregistrer par l'ingénieur.
+
+**B. Choix de l'ingénieur** — tous ACCEPTÉS comme contrat :
+1. `settle` à `max(minute courante, minute de la réservation)` : une horloge reculée n'abrège jamais
+   une dépense (effet conservateur : une réservation datée du futur compte jusqu'à cette date).
+2. Coût déclaré ou total de bucket ≥ 10^24 pico ⇒ `settle` en échec, réservation ouverte, `Halt` 20 :
+   10^12 unités de devise, donnée absurde d'un endpoint ; échec FERMÉ, `HALT` humain, document jamais
+   écrit dans un état que `_load` refuserait. Nuance : ce montant-là est compté à la réservation.
+3. `HaltingProvider` refuse une carte sans tarif dans la devise (défense en profondeur) ; la CLI refuse
+   des bornes de carte négatives (exit 2). Vérifié : `_untariffed` et `reserve_cost` ne sont appelés
+   que sous `if cap is not None` (contrôle et `_Unattended.reserve_cost`), `load_model_card` ne
+   valide rien de plus : AUCUN changement sans plafond. Le message cite alors le tarif : accepté.
+4. Relecture stricte dès que la clé `tariff` est présente (`null` compris) : un doublon `tariff` ne
+   rend jamais la carte silencieusement non tarifée.
+5. Champs `cost` de `runner status` (§S4.18.2) ; §S4.18.4 garde la liste de champs APPROUVÉE par
+   l'utilisateur, avec la même sémantique de `used_micro`.
+6. Noms : `micro_ceil`, `MICRO_PER_UNIT`, `PICO_PER_MICRO`, `PICO_BOUND`, `_Hold`, `_reserve`/`_settle`
+   (provider), `cli._untariffed`, `_runner_cost_payload`, `_runner_money`, `_Ledger.pending` (clé JSON
+   `open` inchangée).
+Aucun choix rejeté.
+
+**C. Résiduels ACCEPTÉS**
+1. Saut d'horloge murale EN AVANT > 24 h ⇒ la dépense expire (même règle que `TokenMeter`) ; runbook :
+   VPS synchronisé (`timedatectl`). *(v1.25.3)* Accepté par l'architecte et l'orchestrateur, **PAS
+   ENCORE par l'utilisateur**. *(v1.25.5)* Question POSÉE à l'utilisateur le 2026-12-02, réponse en attente ;
+   défaut conservé d'ici là : documenté, synchronisation horaire exigée.
+2. Un superviseur VIVANT ne relit pas `runner.yaml` : plafond ajouté ensuite ⇒ les nouveaux enfants
+   l'appliquent et leur sortie 20 pose `HALT` (`COST_BUDGET`) avec `counts: null` (vérifié :
+   `_cost_counts` rend `None` sans plafond local, `_reap` ne dépend pas de lui).
+3. Enfant lancé juste avant que `HALT` soit posé par un autre : son pré-vol sort en 16 (texte « budget
+   halted ») quelle que soit la cause — même remède, rien écrit.
+4. Cas de gate supplémentaire : `tests/test_halt_engine.py:381`
+   `test_every_halt_kind_pauses_with_its_code[COST_BUDGET]` — paramètre EXISTANT `list(HALT_EXIT)`
+   (`:380`), test non modifié. Décompte vérifié par `--collect-only` : +449 = 136
+   (`test_cost_tariff`) + 182 (`test_cost_meter`) + 101 (`test_cost_budget_e2e`) + 11
+   (`test_s4_disk_footprint`, appendus) + 18 (`test_systemd_unit`, appendus) + 1 ; aucun id retiré.
+
+**D. Règle de processus pour les agents (toute unité)** — jamais de motif large de terminaison (`pkill -f`,
+`killall`, `pkill pytest`…) : un agent ne termine QUE les PID qu'il a lui-même lancés (PID conservé au
+lancement, vérifié avant l'envoi du signal). Un `pkill -f pytest` a été lancé pendant S4-9a : il peut
+tuer la gate d'un autre agent ou un processus de l'utilisateur. Toute violation est rapportée à
+l'orchestrateur ; l'isolation passe par une copie jetable, jamais par l'arrêt d'autrui.
+
+#### S4.18.11 Amendement v1.25.3 — BLOCK du relecteur sur S4-9a (2026-12-02)
+Décisions orchestrateur : tout corriger. Chaque constat a été rejoué (sondes `a1`–`a3` du relecteur,
+FIFO, prototype jetable) ; le contrat amendé est en §S4.18.2, I95, I96 et §S4.18.7.
+
+**A. Constats vérifiés**
+1. *BLOCK-1* : CONFIRMÉ — `a2` (vrai `run_react` natif, usage absent) : 33 360 000 000 comptés pour
+   37 656 000 000 ; schéma seul 7035 octets compacts, 11 680 indentés. Le côté prompt est AUSSI
+   sous-bornable (tokenizer de carte ≠ fournisseur) : d'où `max(kv, M)`.
+2. *BLOCK-2* : CONFIRMÉ — `a1` : `completion` 0 avec 8000 caractères ⇒ 2,5e6 ; `total` 5050 pour 1050 ⇒
+   3,0e8 ; `reasoning_tokens` 4000 pour 50 ⇒ 3,0e8 (réserve 1,01e10).
+3. *MEDIUM-3* : CONFIRMÉ — lien pendant ⇒ `admit` vrai et réservation accordée (lien remplacé) ; FIFO ⇒
+   lecture bloquée (tuée par alarme).
+4. *Verrou supprimé* : CONFIRMÉ (dépense 900 sur deux réservations accordées) ⇒ D.25(e), hors unité.
+5. *Montants* : aucune différence de valeur sur les 452 cas acceptés des deux graines du fuzz du
+   relecteur (son arrêt venait de son propre comparateur) ; fusions et doublons refusés.
+
+**B. Tests à ajouter (mutants survivants)** — tous dans les fichiers NOUVEAUX de l'unité :
+1. `test_cost_meter.py` : réservation, horloge +10 min, `settle` ⇒ bucket à la minute COURANTE
+   (`settle-min`).
+2. `test_cost_budget_e2e.py` : au dispatch, tokens ET coût épuisés ⇒ 16 / `TOKEN_BUDGET` (`order`).
+3. `test_cost_budget_e2e.py` : enfant qui sort 16, puis 20, PENDANT un arrêt (`STOP`/SIGTERM, donc par
+   `_reap_and_commit`) ⇒ `HALT` posé (`reap-commit-no-halt`) avec `kind` exact (`reap-commit-kind`).
+4. Les mutants v1.25.3 de §S4.18.7, un par un.
+Les attentes des tests de l'unité (réserve `RESERVE`, usages scriptés invraisemblables) sont à adapter ;
+le compte de gate et de mutants est à ré-enregistrer.
+
+**C. Docs** — README « Declare an upper bound » : ajouter que le tokenizer de la carte (HF compris) est
+APPROCHÉ pour un modèle payant et que la réserve est une borne d'octets sous hypothèses ; remplacer
+toute affirmation « never under-counted » par la **Garantie exacte** de §S4.18.2 ; la puce « Native tool
+schemas are outside the bound » est SUPPRIMÉE (désormais comptés) ; liste du NON borné ; runbook §7 :
+même garantie, plafond ≥ 10 réserves par appel, `cost.json` doit être un fichier régulier (sinon `HALT`).
+
+**D. Exceptions nominatives** : AUCUNE nouvelle attendue (`CostMeter`, `llm/cost.py`, `llm/halting.py`,
+docs et tests de l'unité seulement ; `reported_usage`, `reserve_tokens`, `TokenMeter`, `capstore`,
+`provider.py` inchangés ; importer `provider._message_payload` depuis `llm/cost.py` ne crée pas de
+cycle : `provider` n'importe pas `cost`). Tout test rouge hors liste ⇒ arrêt et rapport (§S4.18.6).
+**Non prouvé** : les hypothèses de borne (≥ 1 octet par token, cadrage ≤ 1024 + 16/message,
+`max_tokens` respecté) ne sont pas vérifiables hermétiquement ; les formats d'usage cités viennent de la
+connaissance des API, non d'un appel réel.
+
+#### S4.18.12 Amendement v1.25.4 — BLOCK-2bis (2026-12-02)
+**Vérifié** : `b1` et `b2` rejoués (six formes sous-comptées, ×1,2 à ×4,1 ; 1069/150 000 = 224 + 145 + 202 + 211
++ 287). Règle en §S4.18.2 ; code concerné : `llm/cost.py` seul (`settled_cost`, import de
+`PICO_BOUND`) ; `_settle` inchangé.
+**Deux écarts, plus stricts, à la décision reçue** : inconnu/ambigu compté dans les DEUX classes (avec
+« inconnu ⇒ sortie » / « raisonnement ⇒ sortie », l'oracle du relecteur trouvait encore 9 cas à entrée plus
+chère) ; U8/U9 fusionnées avec le déclaré dans N (séparées, `E` pouvait servir deux fois). La forme jointe du
+relecteur est saine pour la plausibilité SEULE ; la fusion l'implique.
+
+**Tests (fichiers de l'unité)** :
+1. Les six lignes de `b1` en échec, montant ≥ plancher et `estimated=True` ; les deux lignes `ok` restent
+   exactes ; les formes connues de §S4.18.2 exactes, les deux sur-comptées explicites.
+2. Lignes d'égalité de N (`= 32 × E` ⇒ cohérent, +1 ⇒ contradictoire) pour chaque terme et pour leur
+   combinaison ; classes (entrée, sortie, inconnue, ambiguë, clé parente, liste, casse) ; D1 (8/9
+   niveaux, 512/513 entrées, 100 000 niveaux sans `RecursionError`) ; démesure (10^9 / 10^9 + 1, 10^40, tarif
+   zéro) jusqu'au `Halt` et à la réservation ouverte.
+3. Fuzz en gate à ORACLE INDÉPENDANT (récursif, écrit dans le test, sans importer d'aide de
+   `llm/cost.py`), graines FIXES, ≤ 20 000 cas, < 3 s : montant ≥ plancher par classe ; estimé ⇒ ≥ réserve ;
+   jamais d'exception ; proportion de cas cohérents > 20 % (non vacuité).
+4. `test_an_excess_never_vouches_for_the_output_or_the_prompt` est INVERSÉ (l'excédent facturé à `cher`
+   couvre) ; c'est un test de l'unité, non commité : pas une exception nominative.
+5. Mutants de §S4.18.7 ; l'équivalence déclarée du mutant U6 au tour précédent est CADUQUE (règle
+   remplacée) : tout mutant survivant est re-justifié sur le nouveau code.
+
+**Docs** : README « totals that do not add up, details above their total, text for zero tokens… » ⇒ « any
+declared token figure (nested included) that the three counters and their total cannot cover, or a
+visible output / prompt too large for them » ; README et runbook : « declared usage is the provider's
+claim: set a spending limit at the provider, it is the real backstop » ; lignes trop longues à replier :
+`README.md:356` (116), `packaging/systemd/README.md:404` (162) et `:412` (169).
+**Exceptions nominatives** : aucune nouvelle. **Non prouvé** : les formes des fournisseurs viennent de la
+connaissance des API, non d'appels réels.
+
+#### S4.18.13 Amendement v1.25.5 — revue S4-9a close (2026-12-02)
+**A. Règle** (§S4.18.2) : compteur racine exclu du parcours ssi non conteneur. Tests (fichier de l'unité) :
+`prompt_tokens: {"x": 10^6}`, `completion_tokens: [10^6]`, `total_tokens: {"a": 10^6}` (compté dans les DEUX
+classes), conteneurs vides, conteneur démesuré (> 10^9 ⇒ échec fermé), `null`/scalaire inchangés. `casefold` :
+`reaſoning_tokens` (s long U+017F) sous un préfixe d'entrée, p. ex. `prompt_reaſoning_tokens` ⇒ LES DEUX (avec
+`lower()` : ENTRÉE seule ⇒ rouge).
+**B. Interprétations de l'ingénieur ACCEPTÉES** : bloc `usage` = niveau 1 ; compteurs racine scalaires hors
+des 512 entrées ; conteneurs vides ignorés ; démesure sur tout compteur lisible. Résiduel (c) inclut les
+clés sosies qui ne se replient pas en `token`.
+**C. Mutants ÉQUIVALENTS (prouvés)** : retirer le `max(0, …)` de `di` seul, ou de `do` seul — dans
+`max(32 × d, s)` l'autre terme `s` est déjà ≥ 0, le résultat est identique ; exclus du score. Retirer les DEUX
+bornages d'une même classe n'est PAS équivalent (un terme négatif créditerait l'autre classe) : à tuer.
+**D. Historique de revue (pour l'enregistrement de livraison S4-9a)** :
+| Passage | Verdict | Constats → contrat |
+|---|---|---|
+| 1 | BLOCK | schéma d'outils natif hors réserve ; usage contradictoire compté exact ; lien/FIFO sur `cost.json` ; 4 mutants survivants ⇒ v1.25.3 |
+| 2 | BLOCK | U5/U6 (clés nommées, `E` dépensé deux fois) ⇒ v1.25.4 |
+| 3 | PASS | gate 7093 passed ; compteur conteneur et `casefold` ⇒ v1.25.5 |
+Auparavant, v1.25.2 : montants YAML non quotés (défaut de contrat trouvé à l'implémentation). Exceptions
+nominatives utilisées : A1 et A2 seulement. **Ouvert** : réponse utilisateur sur le saut d'horloge (§S4.18.10.C.1).
