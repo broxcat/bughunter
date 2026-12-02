@@ -1,6 +1,17 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.23.2 — opérations (2026-12-01)** : main `a6e3161` → `0043b5b` — `Dockerfile` Go
+> **Statut : v1.24.1 — D.24a FIGÉ (2026-12-02)** : base main `9a8d60a` (gate 5850 passed,
+> 1 skipped) ; PLAN seul, aucun code, aucun commit. Isolation de httpx / subfinder / katana / gau
+> (et nuclei via l'aide commune) : `launch_isolated` (environnement en liste blanche, `HOME`/XDG/cwd
+> privés retirés), stdin `DEVNULL`, `-duc` épinglé, katana `-fs fqdn -dr`, fichier de fournisseurs
+> subfinder validé (Q1 = A), gau sans clé (Q2 = C), golden S3-0 édité à la main (E5-g, I52
+> préservé) ; invariants I86–I92 ; exceptions E1–E9 + E5-g ; décisions §S4.17.9 ; hyp. 248–260.
+> Prochaine étape : commit `docs(plan)` v1.24.1 seul, puis `fix(recon)` (commits sur `main`).
+>
+> **Historique — v1.24 — D.24a PROPOSÉ (2026-12-02)** : contrat proposé en §S4.17, questions
+> Q1–Q6 (tranchées en v1.24.1).
+>
+> **Historique — v1.23.2 — opérations (2026-12-01)** : main `a6e3161` → `0043b5b` — `Dockerfile` Go
 > 1.27.4 (`7b7f9cb`, D.21 SOLDÉ) ; nuclei toujours `-duc -ni -ept whois -ud <dir>`, lancé isolé
 > (environnement en liste blanche, `HOME` temporaire sans config, `.nuclei-ignore` appliqué)
 > (`0043b5b`, D.20 SOLDÉ) ; gate 5850 passed, 1 skipped. Ouvert : isoler httpx/subfinder/katana
@@ -176,6 +187,31 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.24.1 (2026-12-02, D.24a FIGÉ sur décisions utilisateur)** — PLAN seul ; aucun code, aucun
+  commit. §S4.17 passe de PROPOSÉ à FIGÉ ; « Questions ouvertes » remplacées par « Décisions
+  utilisateur (2026-12-02) » (Q1 = A, Q2 = C, Q3 `-fs fqdn` + `-dr`, Q4 = G1, Q5 = oui, Q6 = `main`).
+  Contrat précisé sans zone à décider : `tool_env(source, home)` (sans `extra`),
+  `isolated_home(tool) -> TemporaryDirectory`, nouveau `launch_isolated` (seul chemin de
+  lancement, `None` ⇒ `skipped: <tool> private home unavailable`), interface `cwd` exacte, R5
+  stdin, ordre des portes R4, argv exacts (`SUBFINDER_PINS`, `HTTPX_PINS`, `KATANA_PINS`), 12
+  contrôles ordonnés du fichier de fournisseurs + notes exactes, invariants I86–I92 détaillés,
+  liste FERMÉE E1–E9 avec le changement attendu de chacune + E5-g (édition manuelle de 5 tableaux
+  argv katana de `tests/golden/burp_off.json`, +20 lignes, I52 préservé), nouveau
+  `tests/conftest.py` (défaut de fournisseurs de l'hôte neutralisé), 25 tests nommés, mutants,
+  expérience réelle en 5 étapes avec témoin obligatoire, docs, unités, suivis D.24(e)/(f) ;
+  hyp. 248–259 figées, hyp. 260.
+- **v1.24 (2026-12-02, D.24a PROPOSÉ — en attente des réponses utilisateur)** — PLAN seul ; aucun
+  code, aucun commit. Nouveau §S4.17 : faits vérifiés dans les sources épinglées (goflags v0.2.1,
+  utils v0.11.3/v0.11.6, subfinder v2.17.0, httpx v1.12.0, katana v1.8.0, gau v2.2.4) ; constats
+  nouveaux : vérification de version vers `api.pdtm.sh` (avec `machine_id`) à CHAQUE lancement de
+  subfinder/httpx/katana, `target:`/`list:` d'une config httpx AJOUTENT des cibles, katana lit le
+  stdin HÉRITÉ en plus de `-u` (canal d'injection sous `bughunter mcp serve`), katana suit les
+  redirections vers tout hôte et crawle tout le domaine enregistrable (`-fs rdn`), clés
+  `intelx` (subfinder) et `otx`/`urlscan.host` (gau) = hôtes arbitraires ; contrat proposé
+  (`tool_env`, `isolated_home`, paramètre `cwd` optionnel, stdin `DEVNULL`, argv épinglés),
+  invariants I86–I92, exceptions nominatives anticipées E1–E9 (+ golden S3-0 si Q4), plan de
+  tests hermétiques + protocole `unshare -n` + `strace` avec exécution témoin, docs, unités de
+  commit ; questions Q1–Q6 (§S4.17.9) ; §S4.15.D.24(a) renvoie à §S4.17 ; hyp. 248–259.
 - **v1.23.2 (2026-12-01, opérations : Docker Go 1.27.4, nuclei hors ligne et isolé)** — PLAN seul ;
   aucun code, aucun commit. §S4.15.D : D.20 et D.21 SOLDÉS ; D.23 livraison `7b7f9cb` (Dockerfile
   `golang:1.27.4-bookworm`, anti-dérive étendu) et `0043b5b` (nuclei `-duc -ni -ept whois -ud`,
@@ -2578,6 +2614,39 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      décision partielle de l'humain ne relance jamais la campagne ; la sortie 10 de l'enfant
      borne toujours les lancements à un par action humaine.
 
+**Hypothèses S4 — v1.24 / v1.24.1 (2026-12-02, D.24a proposé v1.24, FIGÉ v1.24.1, §S4.17)**
+248. **Même isolation pour les cinq outils** — goflags fusionne la config dans tout drapeau non
+     posé (F2) : seule l'absence de config (HOME privé) ferme la classe ; un traitement par outil
+     laisserait une porte au prochain drapeau ajouté en amont.
+249. **Pins sur argv EN PLUS de l'isolation** — un drapeau posé sur argv ne peut être changé par
+     aucune config (F2-i) : double défense, visible dans argv, vérifiable par `strace`.
+250. **`-duc` épinglé (subfinder/httpx/katana)** — la vérif. de version est une égression hors
+     guard qui envoie un identifiant machine (F4) ; aucune valeur pour une exécution épinglée.
+251. **stdin jamais hérité (`DEVNULL`)** — katana lit le fd 0 hérité en plus de `-u` (F5) ; la
+     correction est dans `SubprocessRunner` (point unique) plutôt que dans chaque enveloppe.
+252. **Paramètre `cwd` ajouté (décision architecte)** — deux écritures relatives au cwd ne
+     dépendent d'aucune config (F6) et le repli `./<outil>/` a déjà pollué le dépôt ; le coût est
+     marginal : chaque faux runner change déjà pour `env`.
+253. **Échec de création du HOME privé ⇒ étape sautée** — jamais de repli sur l'environnement
+     hérité (fail-closed) ; vaut aussi pour nuclei via l'aide commune.
+254. **Fournisseurs subfinder copiés, pas référencés** *(Q1 = A)* — l'outil n'ouvre aucun
+     chemin hors du HOME privé, les octets validés sont ceux lus (pas de TOCTOU), argv reste
+     déterministe (pas de `-pc <tmp>`).
+255. **Fichier de fournisseurs absent ⇒ lancement sans clé ; invalide ⇒ étape sautée** — l'absence
+     est le cas normal ; un fichier présent mais douteux signale une erreur d'opérateur visible.
+256. **Hôte `intelx` borné à `*.intelx.io` (regex ancrée), `$` refusé** — la clé `hôte:clé` et la substitution
+     d'environnement sont les seuls moyens pour ce fichier d'atteindre un hôte arbitraire.
+257. **gau sans config** *(Q2 = C)* — sa config est la config COMPLÈTE de l'outil (URL de base,
+     proxy, fichier de sortie) et un fichier partiel remet les sources à zéro (`flags.go:163-169`).
+258. **Proxies retirés pour les quatre outils** *(Q5 = oui)* — cohérent avec nuclei ; seul
+     httpx les honore (`httpx.go:171-178`) ; le trafic recon n'a pas à passer par un tiers.
+259. **Note d'étape inchangée** — l'absence de clés n'est pas signalée dans `tool_lines()` (évite
+     des exceptions de golden) ; elle est documentée dans SHAKEDOWN.
+260. **`tests/conftest.py` neutralise le défaut de l'hôte** *(v1.24.1)* — un
+     `/etc/bughunter/subfinder-providers.yaml` réel (illisible pour l'utilisateur des tests)
+     ferait sauter subfinder et casserait des tests sans rapport ; le patch du défaut au niveau
+     module survit aux harnais qui effacent `BUGHUNTER_*`.
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
@@ -4049,6 +4118,8 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 > **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
 > S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
+> **v1.24.1** : D.24a (isolation de httpx/subfinder/katana/gau) FIGÉ en §S4.17 (décisions
+> §S4.17.9) ; prochaine unité : `fix(recon)` après le commit `docs(plan)`.
 > **v1.23.2** : `Dockerfile` en Go 1.27.4 (`7b7f9cb`, D.21 SOLDÉ) ; nuclei hors ligne et isolé de la
 > config de l'opérateur (`0043b5b`, D.20 SOLDÉ) ; suivis D.23–24 (httpx/subfinder/katana à isoler :
 > unité suivante recommandée).
@@ -8268,7 +8339,8 @@ version du PLAN)**
     leur propre config goflags `$HOME/.config/<outil>/config.yaml` — MÊME classe de contournement
     du scope guard que B1 (et origine du dossier `katana/` apparu à la racine du dépôt) ⇒
     **unité suivante recommandée** : même isolation que nuclei (liste blanche d'environnement,
-    `HOME` temporaire sans config) ;
+    `HOME` temporaire sans config) ; *(v1.24)* étendu à gau ; contrat **FIGÉ v1.24.1 en §S4.17**
+    (décisions §S4.17.9) ;
     (b) nuclei résout encore les noms in-scope par ses résolveurs DNS publics par défaut
     (`dnsclientpool/clientpool.go:91`) et fait une sonde de route UDP vers
     `[2001:4860:4860::8888]:53` (aucun paquet envoyé) — résiduel accepté (résolution de noms déjà
@@ -10700,3 +10772,464 @@ I76 (empreinte disque) et I59–I62 (kill) rejoués par chaque unité ; I74 éte
 PROPOSÉ ; **S3-2..S3-4 toujours EN PAUSE** (gel v1.17.1 en attente de `burp doctor --item-shape`).
 Prochaine étape : commit `docs(plan)` v1.23 SEUL ; puis décision utilisateur (shakedown VPS de la
 tranche 2 : webhook/e-mail réels, drop-in d'égression installé et sondé ; S4-9 ; reprise S3).
+
+### S4.17 Unité D.24a — isolation de httpx / subfinder / katana / gau (FIGÉ v1.24.1, 2026-12-02)
+
+> **Statut : FIGÉ v1.24.1 (2026-12-02)** — proposé en v1.24, figé sur les décisions utilisateur
+> (§S4.17.9). Base main `9a8d60a` (gate 5850 passed, 1 skipped). PLAN seul, aucun code. Noms,
+> signatures, argv, règles de validation, notes d'étape, exceptions nominatives et invariants de
+> §S4.17.2–§S4.17.8 sont le CONTRAT : toute dérive se corrige ICI d'abord. Modèle : livraison
+> nuclei `0043b5b` (§S4.15.D.23). Sources lues : modules épinglés de `/root/go/pkg/mod` —
+> subfinder v2.17.0, httpx v1.12.0, katana v1.8.0 (goflags v0.2.1 pour les trois ; utils
+> v0.11.6 pour subfinder/katana, v0.11.3 pour httpx ; fastdialer v0.5.19 / v0.5.23), gau v2.2.4
+> (viper `lynxsecurity`, pas de goflags) ; versions confirmées par `go version -m
+> /usr/local/bin/<outil>` (binaires locaux compilés en go1.26.11, gau en go1.22.2 — sans effet
+> sur l'analyse). Chemins `fichier:ligne` relatifs à la racine de chaque module.
+
+#### S4.17.0 Faits vérifiés — mécanismes communs
+- **F1 Emplacement de la config goflags** : `<UserConfigDir>/<outil>/config.yaml`
+  (goflags `path.go:22-28`), nom d'outil = basename de `os.Args[0]` (`:59-62`) ; `UserConfigDir`
+  (Go `os`) = `$XDG_CONFIG_HOME` s'il est absolu, sinon `$HOME/.config`, erreur si les deux sont
+  vides ou XDG relatif ⇒ repli `./<outil>/config.yaml` RELATIF AU CWD (utils
+  `folder/std_dirs.go:35-42`, appelé avec `"."`). C'est l'origine du dossier `katana/`
+  (`config.yaml`, `field-config.yaml`, `form-config.yaml`, datés du 2026-11-29) à la racine du
+  dépôt (lancement sans `HOME`/XDG utilisable) ; non reproductible à l'identique avec katana
+  v1.8.0, dont field/form-config passent par `os.UserHomeDir` (F-K1).
+- **F2 Fusion** : fichier absent ⇒ goflags écrit un défaut commenté et ne fusionne rien
+  (`goflags.go:126-141`) ; présent ⇒ fusion (`:143-151`, `config.go:195-247`) dans TOUT drapeau
+  non posé sur argv : (i) les cibles posées en CLI sont ignorées (`config.go:272-282`), comme les
+  valeurs déjà hors défaut (`:319-330`) ⇒ un drapeau d'argv ne peut PAS être changé par la
+  config ; (ii) une clé pour un drapeau ABSENT d'argv s'applique, y compris les drapeaux
+  d'ENTRÉE additifs (`list:`, `target:`) ; (iii) les drapeaux-callbacks (`-update`) sont
+  `skipConfig` (`callback_var.go:45-59`), jamais déclenchables par config ; noms longs ET courts
+  acceptés (`config.go:204-206` parcourt `flagKeys`, qui contient les deux).
+- **F3 Migration** (`goflags.go:163-175`) : copie `HomeDirOrDefault(".")/.config/<outil>` vers le
+  dossier XDG s'ils diffèrent — no-op quand `HOME` et `XDG_CONFIG_HOME` sont dans le même dossier
+  privé (`HomeDirOrDefault` exige un HOME inscriptible, `std_dirs.go:16-24`).
+- **F4 Vérification de version PAR DÉFAUT** (sans `-duc`) : `GET https://api.pdtm.sh/api/v1/
+  tools/<outil>` avec `os`, `arch`, `go_version`, `v`, `machine_id`, `utm_source` (utils
+  `update/update.go:26`, `:118-152`, `:154-169`), client `ProxyFromEnvironment` +
+  `InsecureSkipVerify` (`:189-197`) — égression hors guard + identifiant machine à CHAQUE
+  lancement actuel de subfinder (`pkg/runner/options.go:199-208`), httpx
+  (`runner/options.go:685-694`) et katana (`internal/runner/runner.go:66-75`) ; aucune enveloppe
+  ne passe `-duc` aujourd'hui. gau n'a pas de vérification de version.
+- **F5 stdin hérité** : `subprocess.run(input=None)` laisse l'enfant hériter du fd 0 de
+  bughunter ; utils `fileutil.HasStdin` (`file/file.go:186-201`) est VRAI pour tout fd 0 qui
+  n'est pas un périphérique caractère (tube, fichier, socket). Sous `bughunter mcp serve`
+  (JSON-RPC sur stdin) ou `… | bughunter recon`, katana lit ce stdin EN PLUS de `-u` (F-K3) :
+  cibles injectables, messages JSON-RPC du client consommés, blocage jusqu'à EOF (≤ timeout
+  180 s par lancement). Service systemd (stdin `/dev/null`) et terminal : non concernés.
+- **F6 Écritures relatives au cwd sans condition de config** : katana `cmd/katana/main.go:95-96`
+  `DedupeLinesInFiles("katana_field")` (réécrit les fichiers d'un `./katana_field` existant,
+  utils `folder/folderutil.go:244-258`) ; httpx `cmd/httpx/httpx.go:92-94` écrit
+  `./resume.cfg` sur interruption (SIGINT/SIGTERM). Service : cwd `/opt/bughunter` en lecture
+  seule (`ProtectSystem=strict`) ; CLI : cwd de l'opérateur.
+- **F7 DNS** : httpx et katana résolvent via fastdialer, résolveurs publics par défaut
+  (1.1.1.1, 8.8.8.8…) + `/etc/resolv.conf` (fastdialer `options.go:13-18`, `:98`, `:101`) — même
+  résiduel que D.24(b) (noms in-scope) ; subfinder ne résout qu'avec `-nW`
+  (`pkg/resolve/client.go:10-21`, non passé) ; gau : résolveur système.
+
+#### S4.17.1 Analyse par outil (1 configs lues ; 2 variables ; 3 surface de contournement ; 4 légitime)
+**subfinder v2.17.0** — `run_subfinder` : `subfinder -silent -d <apex>` (argv) ; stdin hérité
+mais ignoré (`-d` court-circuite, `pkg/runner/runner.go:106-129`).
+1. goflags `config.yaml` (F1) ; `provider-config.yaml` = `$SUBFINDER_PROVIDER_CONFIG` sinon
+   `<configdir>/provider-config.yaml` (`pkg/runner/options.go:27-29`), créé vide s'il manque
+   (`:169-173`), lu par `runner.go:57-63` (repli sur l'emplacement par défaut si le chemin `-pc`
+   n'existe pas), analyseur SÉPARÉ `map[string][]string` (`config.go:55-65`) — il ne peut porter
+   aucun drapeau — après substitution `$VAR` depuis l'environnement (utils `file/file.go:523-548`) ;
+   `-config <f>` fusionné en plus (`options.go:175-180`).
+2. `SUBFINDER_CONFIG` (défaut du drapeau `-config` seulement, `options.go:28`, `:136`),
+   `SUBFINDER_PROVIDER_CONFIG` (`:29`), `<SOURCE>_API_KEY` pour chaque source à clé
+   (`initialize.go:24-31`, 43 sources ; jamais transmis, Q1 = A) ; proxies : SEULEMENT la vérif. de version (F4) — les
+   sources passives ont un `http.Transport` sans `Proxy` (`pkg/subscraping/agent.go:47-68`).
+3. Cible : `-d` posé ⇒ `domain:` de config ignoré (F2-i), `-dL`/stdin ignorés ⇒ AUCUN ajout de
+   cible. Égression : `proxy:`, `r:`/`rlist:` (résolveurs arbitraires) + `active: true` (DNS de
+   TOUS les sous-domaines trouvés, hors scope compris), `all:`/`sources:`, `provider-config:`,
+   clé `intelx` au format `hôte:clé` ⇒ HTTPS vers un hôte ARBITRAIRE portant l'apex
+   (`pkg/subscraping/sources/intelx/intelx.go:48`, `:75`, `:173-176` ; `pkg/subscraping/utils.go:
+   22-42`), F4. Écriture : `output:`/`output-dir:` (tout fichier inscriptible par le service,
+   p. ex. sous `state/`).
+4. Sources passives tierces (l'apex in-scope part chez des tiers PAR CONCEPTION) ; clés d'API
+   optionnelles ; aucune résolution DNS des résultats.
+
+**httpx v1.12.0** — `run_httpx` : `httpx -json -silent -rl N -H …`, hôtes sur stdin (tube dédié).
+1. goflags `config.yaml` (F1) ; `-config <f>` (`runner/options.go:531`, `:619-627`) ;
+   `~/.pdcp/credentials.yaml` (utils v0.11.3 `auth/pdcp/creds.go:19-20`).
+2. `PDCP_API_KEY` (`creds.go:26`), `PDCP_API_SERVER` (`options.go:641`), `PDCP_TEAM_ID` (`:48`),
+   `ENABLE_CLOUD_UPLOAD` (`internal/pdcp/writer.go:41`), `HTTPX_DB_CONNECTION_STRING`
+   (`options.go:523`), `HTTP(S)_PROXY`/`NO_PROXY` (`common/httpx/httpx.go:171-178`, headless
+   `runner/headless.go:88`), `SHOW_DSL_ERRORS`.
+3. Cibles : les trois entrées sont ADDITIVES (`runner/runner.go:547` `-u`, `:563` `-l`, `:598`
+   stdin) et l'enveloppe ne pose ni `-u` ni `-l` ⇒ `target:`/`list:` en config AJOUTENT des hôtes
+   sondés (même classe que B1 nuclei) ; `request:` (requête brute), `tls-probe`/`csp-probe` (sonde
+   les domaines extraits des certificats/CSP, `runner.go:1693-1712`), `follow-redirects`,
+   `ports`, `path`, `x: all`/`body` (méthodes et corps non-GET), `vhost`, `probe-all-ips`.
+   Égression : `proxy:`, `dashboard`/`asset-*`/`ENABLE_CLOUD_UPLOAD` (upload PDCP,
+   `cmd/httpx/httpx.go:105-140`), `result-db*`, `screenshot`/`system-chrome`, `resolvers:`, F4.
+   **Écoute** : `http-api-endpoint:` ouvre un serveur HTTP (`runner.go:452-454`) — contraire à
+   « aucun listener ». Écriture : `output`, `store-response(-dir)`, F6.
+4. Sonder les hôtes in-scope passés sur stdin ; DNS des noms in-scope (F7).
+
+**katana v1.8.0** — `run_katana` : `katana -silent -u <url> -depth 2 -rate-limit N -H …` ; stdin
+hérité ET lu (F5).
+1. goflags `config.yaml` (F1) ; `-config <f>` (`cmd/katana/main.go:142`, `:260-264`) ; **F-K1**
+   `$HOME/.config/katana/form-config.yaml` lu ou créé sans condition
+   (`internal/runner/options.go:201-225`, appelé `runner.go:77`), `field-config.yaml`
+   (`pkg/output/custom_field.go:155-183`), `resume-*.cfg` (`main.go:277-282`, nettoyage
+   `:305-314`) — via `os.UserHomeDir`.
+2. `CAPTCHA_SOLVER_PROVIDER`, `CAPTCHA_SOLVER_KEY`, `AUTH_CREDENTIALS` (défauts de drapeaux,
+   `main.go:183-185` ; goflags `goflags.go:209-214`), `DEBUG`, `SHOW_DSL_ERRORS` ; aucune variable
+   de proxy (transport sans `Proxy` hors `-proxy`, `pkg/engine/common/http.go:45-51`) sauf F4.
+3. Cibles : `-u` posé ⇒ `list:` de config ignoré (F2-i) ; **F-K3** stdin hérité ADDITIONNEL
+   (`internal/runner/options.go:26`, `:169-189`, `runner.go:140`) ; `resume:` remplace les URL
+   (`runner.go:43-57`). Portée : `field-scope:` (`dn`/regex), `no-scope: true`, `crawl-scope:`
+   élargissent (`pkg/utils/scope/scope.go:32-34`, `:72-89`) ; **défaut `-fs rdn`** = tout le
+   domaine enregistrable, hôtes frères EXCLUS du scope compris (fqdn strict seulement avec
+   `-fs fqdn`, `:128-130`) ; **redirections suivies jusqu'à 10 sauts vers TOUT hôte, sans contrôle
+   de portée** (`http.go:56-71`) — vrai même sans config ; `known-files`, `js-crawl`,
+   `headless`/`chrome-ws-url`, `kb-validate-secrets` (appels API tiers), `automatic-form-fill`.
+   Égression : `proxy:`, `resolvers:`, F4. Écriture : `output`, `store-response(-dir)`,
+   `store-field-dir`, `error-log`, F6.
+4. Crawl HTTP de l'URL in-scope, profondeur 2 ; sortie re-filtrée par `covers_url` (inchangé).
+
+**gau v2.2.4** — `run_gau` : `gau --subs <apex>` (positionnel) ; stdin hérité mais ignoré quand un
+argument est présent (`cmd/gau/main.go:59-77`).
+1. `$HOME/.gau.toml` via `os.UserHomeDir` (`runner/flags/flags.go:137-150`) ou `--config <f>` ;
+   c'est la config COMPLÈTE de l'outil (viper), pas un fichier de clés ; présent ⇒ `Unmarshal`
+   remet à zéro toute clé absente (`:163-169`) — `providers` vide ⇒ aucune source.
+2. `HOME` seulement (pas de `AutomaticEnv`) ; client fasthttp sans proxy hors `proxy`
+   (`flags.go:45-74`) ⇒ `HTTP(S)_PROXY` ignorés.
+3. Cible positionnelle ⇒ non modifiable par config. Égression : `otx = "<url>"` est l'URL DE BASE
+   d'OTX (`pkg/providers/otx/otx.go:25-26`), `[urlscan] host` celle d'urlscan
+   (`pkg/providers/urlscan/urlscan.go:23-26`) ⇒ l'apex part vers un hôte arbitraire ; `proxy`.
+   Écriture : `o = "<fichier>"` (ajout, `cmd/gau/main.go:37-43`).
+4. wayback, commoncrawl (`http://index.commoncrawl.org`, en clair, `commoncrawl.go:33`), otx,
+   urlscan ; seule clé : `urlscan.apikey` (optionnelle, `urlscan.go:39-42`) ; défauts
+   `flags.go:174-193`.
+
+#### S4.17.2 Contrat FIGÉ — lancement isolé commun aux cinq outils (`tools/recon/external.py`)
+```python
+TOOL_ENV_ALLOW = ("PATH", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR")
+TOOL_ENV_ALLOW_PREFIX = "LC_"
+NUCLEI_ENV_ALLOW = TOOL_ENV_ALLOW                 # alias conservés (0043b5b)
+NUCLEI_ENV_ALLOW_PREFIX = TOOL_ENV_ALLOW_PREFIX
+
+def tool_env(source: Mapping[str, str], home: str) -> dict[str, str]:
+    """The WHOLE environment of a recon tool: the keys of ``source`` in TOOL_ENV_ALLOW or
+    starting with TOOL_ENV_ALLOW_PREFIX, plus HOME=home,
+    XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_CACHE_HOME=os.path.join(home, ".cache").
+    Nothing else (no proxy, no key, no BUGHUNTER_*), whatever ``source`` holds."""
+
+def nuclei_env(source: Mapping[str, str], home: str) -> dict[str, str]:
+    """Kept for 0043b5b callers/tests: returns tool_env(source, home)."""
+
+def isolated_home(tool: str) -> tempfile.TemporaryDirectory[str]:
+    """tempfile.TemporaryDirectory(prefix=f"bughunter-{tool}-") — created (mkdtemp, 0700,
+    under tempfile.gettempdir()) AT CALL TIME, so a creation OSError is raised here, before
+    any ``with``; used as a context manager it yields the path and removes the tree on every
+    exit path (exceptions included)."""
+
+def launch_isolated(
+    runner: CommandRunner, tool: str, argv: list[str], *, source: Mapping[str, str],
+    stdin: str | None = None, timeout: float, files: Mapping[str, bytes] | None = None,
+) -> CommandResult | None:
+    """The ONLY way a recon wrapper launches its tool.
+    1. home = isolated_home(tool)   — OSError => return None (nothing launched);
+    2. with home as h: write each ``files`` item (relative POSIX path -> bytes) under h,
+       parents os.makedirs(mode=0o700), file os.open(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0o600)
+       — OSError => return None (nothing launched; the tree is removed by the with);
+    3. return runner.run(argv, stdin=stdin, timeout=timeout, env=tool_env(source, h), cwd=h)
+       inside the with. Any exception of runner.run propagates UNCHANGED (never caught)."""
+```
+- **R1** subfinder, httpx, katana, gau et nuclei lancent via `launch_isolated` ; chaque enveloppe
+  reçoit `env: Mapping[str, str] | None = None` (source de la liste blanche ; `None` ⇒
+  `os.environ`, comme `run_nuclei`). `run_recon_pipeline` ne change pas (il ne passe pas `env`).
+  Résultat `None` ⇒ `ReconStep` sauté, note EXACTE `skipped: <tool> private home unavailable`.
+- **R2 Fichiers pré-écrits** : nuclei `{".config/nuclei/.nuclei-ignore": <octets du checkout>}`
+  (comportement 0043b5b inchangé, désormais via `files`) ; subfinder
+  `{".config/subfinder/provider-config.yaml": <octets validés>}` seulement si le fichier de
+  l'opérateur existe et est valide (§S4.17.4) ; httpx, katana, gau : `files` vide.
+- **R3** Le HOME n'est jamais sous `state/`, ni sous le cwd, ni le HOME parent ; il est distinct
+  à chaque lancement (mkdtemp) ; `cwd` du processus == ce HOME.
+- **R4 Ordre des portes (FIGÉ)** : (1) `runner.available(tool)` faux ⇒ `skipped: <tool> not
+  installed` (inchangé, rien créé) ; (2) prérequis propres — nuclei : dossier de modèles puis
+  `.nuclei-ignore` (inchangés) ; subfinder : fichier de fournisseurs (§S4.17.4) ; (3) entrée vide
+  — httpx sans hôte, nuclei sans URL ⇒ `ran=True`, note inchangée, AUCUN lancement ni HOME ;
+  (4) `launch_isolated` (⇒ `None` = sauté, R1) ; (5) analyse de la sortie, inchangée.
+- **R5 stdin** : `SubprocessRunner.run` : `stdin is None` ⇒ `subprocess.run(argv,
+  stdin=subprocess.DEVNULL, …)` SANS `input` ; sinon `input=stdin` SANS `stdin=` (inchangé). Vaut
+  pour tout appelant ; jamais d'héritage du fd 0 (F5).
+- **R6 Interface `cwd` (FIGÉE)** :
+  - `CommandRunner.run(self, argv: list[str], *, stdin: str | None = None, timeout: float =
+    120.0, env: Mapping[str, str] | None = None, cwd: str | None = None) -> CommandResult` ;
+    docstring : « ``env``/``cwd`` : the tool's WHOLE environment and working directory (None =
+    inherit). Every recon wrapper passes both; callers forward each only when not None, so
+    runners that predate them are still called unchanged when neither is given. »
+  - `SubprocessRunner.run(…, env=None, cwd=None)` : `subprocess.run(argv, …, env=None if env is
+    None else dict(env), cwd=cwd, …)` + R5 ; `available()` inchangé.
+  - `_GuardedRunner.run(…, env=None, cwd=None)`, `_launch(argv, *, stdin, timeout, env, cwd)`,
+    `_audited_run(…, env=None, cwd=None)` : `cwd` suit EXACTEMENT le chemin de `env` ; `_launch`
+    construit les mots-clés `env`/`cwd` chacun SEULEMENT s'il n'est pas `None` (aucun ⇒ appel
+    `run(argv, stdin=stdin, timeout=timeout)` identique à aujourd'hui).
+- **R7 Garde et journal** : inchangés — `check_launch("ACTIVE_SCANNING")` avant chaque `run` ;
+  journal `start`/`done` avec `tool = argv[0]` nu ; ni env, ni cwd, ni HOME journalisés ;
+  imputation horaire inchangée. Un refus 126 ou un `Halt` survient après la création du HOME :
+  le `with` le retire (aucun effet disque persistant ; I76 et goldens S4 inchangés).
+
+#### S4.17.3 Argv FIGÉ par outil (pins juste après `argv[0]`)
+```python
+SUBFINDER_PINS = ("-duc",)
+HTTPX_PINS = ("-duc",)
+KATANA_PINS = ("-duc", "-fs", "fqdn", "-dr")
+subfinder: [SUBFINDER, *SUBFINDER_PINS, "-silent", "-d", domain]
+httpx:     [HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(identity.rate_per_second),
+            *identity.header_args()]                                   # hôtes sur stdin
+katana:    [KATANA, *KATANA_PINS, "-silent", "-u", url, "-depth", str(depth),
+            "-rate-limit", str(identity.rate_per_second), *identity.header_args()]
+gau:       [GAU, "--subs", domain]                                     # inchangé
+nuclei:    nuclei_argv(...)                                            # inchangé
+```
+Jamais sur argv (vérifié par I89) — subfinder : `-dL -list -config -pc -provider-config -proxy
+-r -rL -rlist -nW -active -o -oD -all -s -sources -up -update` ; httpx : `-u -target -l -list -rr
+-request -config -proxy -http-proxy -fr -follow-redirects -tls-probe -csp-probe -hae
+-http-api-endpoint -o -sr -srd -pd -dashboard -up -update` ; katana : `-list -config -resume
+-proxy -ns -no-scope -cs -crawl-scope -hl -headless -cwu -chrome-ws-url -o -sr -srd -up -update` ;
+gau : `--config --proxy -o --providers`. Cible : subfinder `-d` une fois, katana `-u` une fois, gau
+positionnel une fois, httpx stdin seulement. argv identique d'un appel à l'autre (aucun chemin
+temporaire). gau n'a pas de vérification de version (aucun pin) ; pas de config (Q2 = C).
+
+#### S4.17.4 Fichier de fournisseurs subfinder (Q1 = A, FIGÉ)
+```python
+SUBFINDER_PROVIDERS_ENV = "BUGHUNTER_SUBFINDER_PROVIDERS"
+DEFAULT_SUBFINDER_PROVIDERS = "/etc/bughunter/subfinder-providers.yaml"
+SUBFINDER_PROVIDERS_MAX_BYTES = 65536
+SUBFINDER_PROVIDERS_HOME_PATH = ".config/subfinder/provider-config.yaml"
+_INTELX_HOST = re.compile(r"^(?:[a-z0-9-]+\.)*intelx\.io$")
+
+def resolve_subfinder_providers(path: str | None = None,
+                                env: Mapping[str, str] | None = None) -> str:
+    """explicit ``path`` > non-empty env[SUBFINDER_PROVIDERS_ENV] (env None => os.environ) >
+    the module global DEFAULT_SUBFINDER_PROVIDERS, read AT CALL TIME (tests patch it)."""
+
+def load_subfinder_providers(path: str) -> tuple[bytes | None, str | None]:
+    """(data, None) valid; (None, None) absent => run with no keys; (None, problem) invalid."""
+
+def run_subfinder(runner, guard, ctx, domain, *, timeout: float = 120.0,
+                  providers: str | None = None, env: Mapping[str, str] | None = None) -> ReconStep
+```
+Règles de `load_subfinder_providers`, dans CET ordre (premier échec ⇒ ce problème) :
+1. chemin vide ou relatif ⇒ `not an absolute path` ; 2. `path == "/"`, `normpath(path) != path`
+ou préfixe `//` ⇒ `not a normalised path` ; 3. `os.lstat` : `FileNotFoundError` ⇒ ABSENT
+`(None, None)` ; toute autre `OSError` ⇒ `unreadable` ; 4. lien symbolique ⇒ `a symlink` ;
+5. non régulier ⇒ `not a regular file` ; 6. `st_mode & 0o022` ⇒ `group/other writable` ;
+7. `st_uid ∉ {0, os.geteuid()}` ⇒ `foreign owner` ; 8. `st_size > 65536` ⇒ `too large` ;
+9. lecture `os.open(path, O_RDONLY | O_NOFOLLOW)` de ≤ 65537 octets — `OSError` ⇒ `unreadable`,
+plus de 65536 octets lus ⇒ `too large` ; 10. octet `$` présent n'importe où ⇒ `env substitution
+refused` (subfinder substitue `$VAR`, utils `file.go:540-548`) ; 11. UTF-8 invalide, erreur de
+`yaml.safe_load`, ou document qui n'est ni vide (`None`) ni un mapping dont chaque clé est une
+`str` et chaque valeur `None` ou une liste de `str` ⇒ `malformed` ; 12. pour la clé exacte
+`intelx`, chaque entrée doit être `hôte:clé` (exactement un `:`) avec `hôte.lower()` conforme à
+`_INTELX_HOST` ⇒ sinon `intelx host refused`. Sinon `(data, None)` — octets copiés TELS QUELS.
+Notes : problème ⇒ `skipped: subfinder provider config <problème>: <chemin>` (non lancé, aucun
+HOME) ; absent ⇒ lancé sans fichier, note de succès INCHANGÉE (hyp. 259). Pas de `-pc` sur argv :
+subfinder lit `$XDG_CONFIG_HOME/subfinder/provider-config.yaml` (`options.go:27-29`,
+`runner.go:57-63`). Opérateur : `root:bughunter 0640` (lisible par le service, non inscriptible).
+**gau (Q2 = C)** : aucune config, aucune clé ; `--config` jamais passé ; `$HOME/.gau.toml` du
+HOME privé absent ⇒ `DefaultConfig` (`flags.go:174-193`).
+
+#### S4.17.5 Invariants I86–I92 (FIGÉS, mutation-testés, hermétiques)
+- **I86 Environnement exact** : pour subfinder, httpx, katana, gau, nuclei, `env` passé au runner
+  == {clés de `source` dans la liste blanche ou `LC_*`} ∪ {`HOME`, `XDG_CONFIG_HOME`,
+  `XDG_CACHE_HOME`} ; avec la source canari `CANARY_ENV` (`HOME`, `XDG_CONFIG_HOME`,
+  `XDG_CACHE_HOME`, `USER`, `PDCP_API_KEY`, `PDCP_API_SERVER`, `PDCP_TEAM_ID`,
+  `ENABLE_CLOUD_UPLOAD`, `SUBFINDER_CONFIG`, `SUBFINDER_PROVIDER_CONFIG`, `SHODAN_API_KEY`,
+  `INTELX_API_KEY`, `HTTPX_DB_CONNECTION_STRING`, `CAPTCHA_SOLVER_KEY`, `AUTH_CREDENTIALS`,
+  `HTTP_PROXY`, `https_proxy`, `ALL_PROXY`, `NO_PROXY`, `DEBUG`, `NUCLEI_CONFIG_DIR`,
+  `BUGHUNTER_STATE_DIR`, `BUGHUNTER_SUBFINDER_PROVIDERS` + la liste blanche), aucune clé hors
+  liste ne passe ; `env` n'est jamais `None` ; `os.environ` est la source par défaut.
+- **I87 HOME privé** : absolu, parent == `tempfile.gettempdir()`, nom `bughunter-<outil>-*`, mode
+  0700, ≠ HOME de la source, distinct par lancement ; ABSENT après retour normal, après
+  `KeyboardInterrupt`/`Halt` levés par le runner (propagés inchangés), après refus 126 ;
+  `isolated_home` qui lève `OSError` ou écriture de `files` qui lève ⇒ note
+  `skipped: <tool> private home unavailable`, `runner.run` jamais appelé.
+- **I88 Contenu au lancement et cwd** : httpx/katana/gau : aucun fichier sous le HOME ; subfinder :
+  aucun (fichier absent) ou exactement `{".config/subfinder/provider-config.yaml": <octets>}`
+  (mode 0600) ; nuclei : `{".config/nuclei/.nuclei-ignore": IGNORE}` ; `cwd` == `HOME`.
+- **I89 argv** : égal aux listes de §S4.17.3 ; aucun drapeau « jamais » ; cible une seule fois ;
+  deux appels ⇒ argv identiques.
+- **I90 stdin/cwd/env de `SubprocessRunner`** : sans stdin ⇒ `stdin=subprocess.DEVNULL` et pas
+  d'`input` ; avec stdin ⇒ `input=<texte>` et pas de `stdin` ; `cwd` et `env` (copie `dict`)
+  transmis tels quels ; outil indisponible ⇒ `present=False`, `subprocess.run` non appelé.
+- **I91 Garde et journal** : via `run_recon_pipeline`, chaque lancement passe `check_launch`
+  avant ; journal `start`/`done` nommés `subfinder`, `httpx`, `katana`, `gau`, `nuclei` ; `env`
+  ET `cwd` transmis sur les trois chemins (simple, plafond horaire, journal) ; un runner sans ces
+  mots-clés est appelé à l'identique quand aucun n'est donné ; guard refusant ⇒ aucun lancement,
+  journal `refused`, aucun HOME restant.
+- **I92 Fichier de fournisseurs** : chacun des 12 contrôles de §S4.17.4 ⇒ note exacte, aucun
+  lancement, aucun HOME créé ; absent ⇒ lancé sans fichier ; valide ⇒ copie octet pour octet ;
+  priorité argument > variable non vide > défaut (lu à l'appel).
+
+#### S4.17.6 Exceptions nominatives (liste FERMÉE) et nouveaux fichiers de test
+Seules modifications autorisées de tests/goldens EXISTANTS (toute autre ⇒ BLOCK) ; « ajout de
+signature » = `env: Mapping[str, str] | None = None, cwd: str | None = None` ajoutés après
+`timeout` (+ `from collections.abc import Mapping` si absent du fichier) :
+- **E1** `tests/test_recon_external.py:39` `FakeRunner.run` : signature ⇒ `def run(self, argv, *,
+  stdin=None, timeout=120.0, env=None, cwd=None):` ; rien d'autre dans le fichier.
+- **E2** `tests/test_recon_nuclei_offline.py:411-422` `EnvSpy` : `__init__` ajoute `self.cwds:
+  list[str | None] = []` ; `run` ⇒ `env=None, cwd=None` dans la signature, `self.cwds.append(cwd)`
+  en tête, et `:422` ⇒ `return super().run(argv, stdin=stdin, timeout=timeout, env=env, cwd=cwd)`.
+- **E3** `tests/test_recon_nuclei_offline.py:599-611`
+  `test_pipeline_hands_nuclei_only_the_isolated_env` ⇒ renommé
+  `test_pipeline_isolates_every_tool_and_nuclei_alone_gets_the_ignore_file` ; `:607-610`
+  remplacées par : `runner.envs` sans `None` ; trois instantanés ; `PDCP_API_KEY` absent des
+  trois ; `set(snaps[0].files) == set()` (subfinder, fichier de fournisseurs absent via
+  `tests/conftest.py`), `set(snaps[1].files) == set()` (httpx), `set(snaps[2].files) ==
+  {".config/nuclei/.nuclei-ignore"}` ; `runner.cwds == [s.env["HOME"] for s in snaps]` ;
+  `:606` et `:611` inchangées.
+- **E4** `tests/test_routing_single_card_golden.py:279-280` `_ReconRunner.run` : ajouter
+  `env: Mapping[str, str] | None = None, cwd: str | None = None` (+ import `Mapping` si absent) ;
+  corps inchangé. Réutilisé par `tests/test_s4_golden.py` (import) ; goldens
+  `routing_single_card.json` (I29) et `s4_state_files.json` (S4-0) INCHANGÉS.
+- **E5** `tests/test_burp_off_golden.py:136-137` `_Runner.run` : même ajout de signature ; corps
+  inchangé (il enregistre argv).
+- **E5-g** `tests/golden/burp_off.json` — ÉDITION MANUELLE CIBLÉE, PAS une régénération (I52
+  « jamais régénéré » PRÉSERVÉ : `BUGHUNTER_REGEN_GOLDEN` n'est PAS utilisé, aucun autre champ ne
+  bouge) : dans chacun des 5 tableaux argv katana de `runner_argvs`, insérer juste après la ligne
+  `"katana",` les 4 éléments `"-duc",`, `"-fs",`, `"fqdn",`, `"-dr",` (même indentation, 5
+  espaces). Lignes `"katana",` à la base `9a8d60a` : `:138` et `:150` (bloc `runner_argvs` ouvert
+  `:136`), `:252` (bloc `:250`), `:1072` (bloc `:1070`), `:1120` (bloc `:1118`). Diff attendu :
+  +20 lignes, 0 suppression ; le relecteur vérifie `git diff --stat` et que chaque ligne ajoutée
+  est l'une des quatre ci-dessus.
+- **E6** `tests/test_halt_engine.py:270-271` `FakeRunner.run` : ajout de signature `env`/`cwd` ;
+  corps inchangé.
+- **E7** `tests/_unattended_rig.py:68-69` `FakeRecon.run` : ajout de signature ; corps inchangé
+  (sert `test_request_journal`, `test_hourly_cap`, `test_time_windows`, `test_unattended_resume`,
+  `test_token_meter`, `test_campaign_per_gate`).
+- **E8** `tests/test_cli_campaign.py:109-110` `_ReconRunner.run` : ajout de signature.
+- **E9** `tests/test_campaign_per_gate.py:684-685` `_Katana.run` : ajout de signature.
+Vérifiés NON concernés : `tests/test_hourly_cap.py:325`, `:378`, `tests/test_time_windows.py:213`,
+`tests/test_request_journal.py:789` (appels directs de `_GuardedRunner.run` sans env/cwd),
+`tests/test_cli.py:38` (`available` faux), `tests/test_recon_nuclei_offline.py:491` (`fake_run(**kw)`
+ne lit que `env` : `[{…}, None]` reste vrai), `:558`, `:569`, `tests/test_unattended_resume.py:392`
+(relais `**kw`), `tests/test_s4_golden.py` (HOME créé puis retiré sous son `TMPDIR`).
+**Nouveaux fichiers (pas des exceptions)** : `tests/conftest.py` — UNE fixture autouse qui
+`monkeypatch.setattr(external, "DEFAULT_SUBFINDER_PROVIDERS", str(tmp_path /
+"absent-subfinder-providers.yaml"))` et `monkeypatch.delenv(SUBFINDER_PROVIDERS_ENV,
+raising=False)` : aucun test ne dépend d'un `/etc/bughunter/subfinder-providers.yaml` de l'hôte
+(les harnais qui effacent `BUGHUNTER_*` n'y changent rien, le défaut étant patché au niveau
+module) ; `tests/test_recon_isolation.py` (§S4.17.7).
+
+#### S4.17.7 Plan de tests et mutants (FIGÉS)
+`tests/test_recon_isolation.py` (anti-socket autouse, `FakeRunner`/`EnvSpy` importés de
+`test_recon_external`/`test_recon_nuclei_offline`, paramétré sur `subfinder`, `httpx`, `katana`,
+`gau` sauf mention) :
+1. `test_env_is_exactly_the_allowlist_plus_private_home` (I86, `CANARY_ENV`) ;
+2. `test_os_environ_is_the_default_source` (I86) ;
+3. `test_private_home_location_mode_prefix` (I87) ; 4. `test_each_launch_gets_a_fresh_home` ;
+5. `test_home_removed_after_success` ; 6. `test_home_removed_when_runner_raises`
+   (`KeyboardInterrupt`, `Halt`) ; 7. `test_home_removed_after_guard_refusal_126` (pipeline,
+   catégorie interdite) ; 8. `test_home_creation_failure_skips_without_launch` (`isolated_home`
+   patché pour lever `OSError`, les cinq outils) ; 9. `test_file_write_failure_skips_without_launch`
+   (subfinder, `os.open` patché) ;
+10. `test_home_is_empty_at_launch` (httpx/katana/gau) ; 11. `test_cwd_is_the_private_home` ;
+12. `test_argv_is_exactly_pinned` (listes §S4.17.3) ; 13. `test_argv_never_carries_forbidden_flags` ;
+14. `test_argv_identical_across_calls` ; 15. `test_empty_httpx_input_creates_no_home` ;
+16. `test_subprocess_runner_never_inherits_stdin` (I90, `subprocess.run` simulé : DEVNULL sans
+    `input` ; `input` sans `stdin` ; `cwd`/`env` transmis) ;
+17. `test_guarded_runner_forwards_cwd_on_every_path` (simple/horaire/journal) ;
+18. `test_guarded_runner_without_env_or_cwd_calls_old_runners_unchanged` ;
+19. `test_pipeline_journal_names_each_tool` (I91) ;
+20. `test_providers_resolution_order` (I92) ; 21. `test_providers_absent_runs_without_file` ;
+22. `test_providers_valid_copied_byte_for_byte` (mode 0600) ;
+23. `test_providers_problem_skips_without_launch` paramétré sur les 12 contrôles (relatif, non
+    normalisé, `lstat` `PermissionError` simulé, lien, dossier, 0o664, propriétaire étranger
+    (`os.lstat` simulé), > 65536, `os.open` qui lève, `$X`, YAML liste / clé entière / valeur
+    scalaire / UTF-8 invalide, `intelx` `evil.com:k`, `evil.com/x.intelx.io:k`, `a:b:c`) avec
+    note exacte ; 24. `test_intelx_hosts_accepted` (`2.intelx.io:k`, `intelx.io:k`) ;
+25. `test_nuclei_still_isolated_through_launch_isolated` (préfixe, ignore, mode).
+Mutants à tuer (ingénieur ET relecteur, sur copie jetable) : liste blanche élargie (ajout
+`HTTP_PROXY` / `USER`) ; `HOME` repris de la source ; `XDG_CONFIG_HOME` omis ; `cwd` non passé ;
+`cwd` non transmis par `_launch` sur un chemin ; `DEVNULL` retiré ; `input` passé avec `stdin` ;
+`-duc` retiré (chaque outil) ; `-fs fqdn` retiré ; `-dr` retiré ; HOME créé sous le cwd ;
+retrait seulement sur succès ; `OSError` de création propagée au lieu de sauter ; `files` écrit
+avec `O_EXCL` retiré (écrasement) ; ordre R4 inversé (HOME avant `available`) ; chaque contrôle
+1–12 de §S4.17.4 supprimé un à un ; `intelx` regex non ancrée ; absent traité comme invalide ;
+`DEFAULT_SUBFINDER_PROVIDERS` lu à l'import (argument par défaut). Mutant équivalent admis : aucun
+prévu ; tout mutant survivant déclaré équivalent doit être prouvé dans le rapport.
+
+**Expérience réelle (relecteur, VPS, root) — obligatoire avant PASS** (binaires
+`/usr/local/bin`, versions §S4.17 ; `bughunter` de la branche livrée) :
+1. *Piège* : `T=$(mktemp -d)`, `export HOME=$T/home` ; planter `$HOME/.config/httpx/config.yaml`
+   (`target: [canary-httpx-cfg.invalid]`, `list: $T/list.txt` contenant
+   `canary-httpx-list.invalid`, `dashboard: true`, `proxy: http://127.0.0.9:1`),
+   `$HOME/.config/subfinder/config.yaml` (`proxy: http://127.0.0.8:1`, `active: true`,
+   `r: [127.0.0.7]`, `output: $T/pwn-subfinder.txt`), `$T/prov.yaml` (`intelx:
+   ["canary-intelx.invalid:k"]`) avec `SUBFINDER_PROVIDER_CONFIG=$T/prov.yaml`,
+   `$HOME/.config/katana/config.yaml` (`no-scope: true`, `proxy: http://127.0.0.6:1`,
+   `output: $T/pwn-katana.txt`), `$HOME/.gau.toml` (`otx = "https://canary-otx.invalid/"`,
+   `[urlscan]` `host = "https://canary-urlscan.invalid/"`, `o = "$T/pwn-gau.txt"`) ; exporter
+   `HTTPS_PROXY=http://127.0.0.5:1`, `ENABLE_CLOUD_UPLOAD=true`, `PDCP_API_KEY=x`,
+   `SHODAN_API_KEY=x`, `BUGHUNTER_SUBFINDER_PROVIDERS=$T/absent.yaml`.
+2. *Témoin — DOIT fuir* : chaque binaire lancé à la main avec l'argv de `9a8d60a`
+   (§S4.17.1, en-têtes d'outil), sous `strace -f -s 256 -e
+   trace=execve,openat,connect,sendto,sendmsg,read -o ctrl.<outil> unshare -n` ; katana via
+   `printf 'https://canary-stdin.invalid/\n' |`. Attendu : `openat` des fichiers plantés,
+   `connect` vers 127.0.0.5–9, charge DNS contenant `canary-` et `api.pdtm.sh`, fichiers `pwn-*`
+   créés, `read(0, …)` par katana. **Si une de ces traces manque, la détection est invalide :
+   STOP, pas de PASS.**
+3. *Traitement — NE DOIT PAS fuir* : même HOME/env, `printf 'https://canary-stdin.invalid/\n' |
+   strace -f … -o treat unshare -n bughunter recon <cible>.invalid --nuclei` (scope de test).
+   Attendu : aucun `openat` sous `$T/home` ni de `$T/prov.yaml`/`$T/list.txt` ; aucun `connect`
+   vers 127.0.0.5–9 ; aucune charge DNS `canary-` ni `api.pdtm.sh` ; aucun `pwn-*` ; pas de
+   `read(0, …)` dans les pid d'outil ; chaque `execve` d'outil : envp == liste blanche + `HOME`/
+   `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` sous `/tmp/bughunter-<outil>-*`, argv == §S4.17.3, cwd ==
+   ce HOME (`chdir`/`/proc/<pid>/cwd`) ; plus aucun `/tmp/bughunter-*` après la commande.
+4. *Fournisseurs* : `install -o root -g <groupe> -m 0640` d'un fichier valide (`shodan: [x]`) en
+   `$T/ok.yaml`, `BUGHUNTER_SUBFINDER_PROVIDERS=$T/ok.yaml` : subfinder ouvre
+   `/tmp/bughunter-subfinder-*/.config/subfinder/provider-config.yaml`, jamais `$T/ok.yaml` ;
+   même fichier en 0666 ⇒ `[skip] subfinder: skipped: subfinder provider config group/other
+   writable: …`, aucun `execve` subfinder.
+5. *MCP* : `bughunter mcp serve` piloté par un client de test pendant un `recon` avec crawl :
+   aucun `read(0, …)` par katana, session JSON-RPC intacte.
+
+#### S4.17.8 Documentation, unités de commit, suivis (FIGÉS)
+Docs (dans l'unité `fix(recon)`) : `SHAKEDOWN.md` « Recon toolchain install (VPS) » — remplacer
+le paragraphe « Known gap » par, outil par outil : environnement en liste blanche, HOME/cwd privés
+et retirés, `-duc`, cible fixée par bughunter, aucun proxy, DNS public de httpx/katana/nuclei
+(F7), katana `-fs fqdn -dr` (perte de couverture sur une racine qui redirige), fichier de
+fournisseurs subfinder (chemin, `root:bughunter 0640`, absent ⇒ sans clé, invalide ⇒ étape
+sautée avec la note), gau sans clé ; contrôles qui PEUVENT échouer : `ls -A
+/var/lib/bughunter/.config` identique avant/après un recon, `test ! -e
+/var/lib/bughunter/.gau.toml && echo ok`, `stat -c '%U:%G %a'
+/etc/bughunter/subfinder-providers.yaml` ⇒ `root:bughunter 640` ; `README.md` section
+« External recon tools » ; `packaging/systemd/README.md` §2.4 (fichier de fournisseurs) ;
+commentaire `scripts/install-recon-tools.sh:238-245` (toujours aucune configuration) ;
+`tests/test_recon_install_script.py:405-411` reste vert.
+Unités, commits DIRECTS sur `main` (Q6) : (1) `docs(plan)` gel v1.24.1 ; (2) `fix(recon): run
+httpx, subfinder, katana and gau isolated from operator config` (code + E1–E9 + E5-g +
+`tests/conftest.py` + `tests/test_recon_isolation.py` + docs ; gate `make check` vert) ; (3)
+`docs(plan)` enregistrement de livraison (§S4.15.D.24(a) SOLDÉ, D.24(b) étendu à httpx/katana).
+Suivis ouverts : **D.24(e)** crawl katana restreint au PRÉFIXE de chemin d'un actif URL
+(`-cs ^<préfixe échappé>`) — aujourd'hui katana crawle tout l'hôte d'un actif `https://h/app/`,
+seule la sortie est re-filtrée ; **D.24(f)** résolution des redirections côté bughunter
+(Location contrôlée par le guard puis semée dans katana) pour récupérer la couverture perdue par
+`-dr`.
+
+#### S4.17.9 Décisions utilisateur (2026-12-02)
+- **Q1 = A** — fichier opérateur `/etc/bughunter/subfinder-providers.yaml`, surchargeable par
+  `BUGHUNTER_SUBFINDER_PROVIDERS`, validé (§S4.17.4), copié dans l'emplacement par défaut du HOME
+  privé, pas de `-pc` ; absent ⇒ sans clé ; invalide ⇒ étape sautée.
+- **Q2 = C** — gau sans config ni clé.
+- **Q3** — katana `-fs fqdn` ET `-dr`.
+- **Q4 = G1** — édition manuelle ciblée des seuls tableaux `runner_argvs` de
+  `tests/golden/burp_off.json` (E5-g) ; I52 préservé (pas de régénération).
+- **Q5 = oui** (défaut de l'orchestrateur) — variables de proxy retirées pour les quatre outils
+  (elles ne sont pas dans la liste blanche).
+- **Q6** — commits directs sur `main` : `docs(plan)` gel, puis `fix(recon)`, puis enregistrement
+  de livraison.
+Décisions architecte (sans question) : paramètre `cwd` (hyp. 252), stdin `DEVNULL` global
+(hyp. 251), `-duc` partout (hyp. 250), échec du HOME privé ⇒ étape sautée (hyp. 253),
+`tests/conftest.py` neutralisant le défaut de l'hôte (hyp. 260).
+
+**Débloqués** : tooling-engineer (unité 2, après le commit `docs(plan)` v1.24.1) ; reviewer
+(I86–I92, E1–E9 + E5-g, mutants et expérience réelle de §S4.17.7).
