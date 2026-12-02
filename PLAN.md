@@ -1,6 +1,11 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.27 — S4-10 (durcissement, aucune fonctionnalité) RÉDIGÉ, en attente du gel par
+> **Statut : v1.27.1 — S4-10d ajoutée (`.env` inutilisable et `runner kill|unkill`, 2026-12-02)** : PLAN seul,
+> aucun code. Contrat §S4.19.9, I116–I118, aucune exception nominative, hyp. 321–325 ; ordre S4-10a → **S4-10d** →
+> S4-10b. S4-10c LIVRÉE (`dac16fb`, RELUE). Décisions utilisateur : D.25(l) dans ce lot ; D.25(m) : stdout
+> inchangé ; cinq défauts v1.27 ACCEPTÉS.
+>
+> **Historique — v1.27 (FIGÉ, `bac89ce`) — S4-10 (durcissement, aucune fonctionnalité) RÉDIGÉ, en attente du gel par
 > l'orchestrateur (2026-12-02)** : PLAN seul, aucun code. Main `dac16fb` (gate 8718 passed, 1 skipped).
 > S4-10a = D.25(g) (kill posé pendant le dernier appel ⇒ 14), S4-10b = D.25(k) (aucune valeur ni nom de
 > cible sur stderr), S4-10c = revue de l'ajout S4-9a non relu ; contrat §S4.19 ; I109–I115 ; exceptions
@@ -280,6 +285,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.27.1 (2026-12-02, S4-10d)** — PLAN seul. §S4.19.9 : `runner kill` pose ses flags même si `.env` est
+  inutilisable (texte fixe, exit 1), `unkill` refuse (exit 2) ; rien n'est affiché avant que chaque chemin ait été
+  tenté ; I116–I118, hyp. 321–325 ; S4-10c LIVRÉE et RELUE (passage 4) ; D.25(l), (m) ; §S4.4.3, §S4.19.2(8) ; sonde complète
+  sur copie (supprimée) : aucun test committé rouge du fait du contrat.
 - **v1.27 (2026-12-02, S4-10 RÉDIGÉ)** — PLAN seul. §S4.19 : table des issues sous kill (reproduite sur main),
   mécanisme minimal (`HaltSource.check_kill` aux mêmes points), règle de sortie d'erreur, exceptions K1–K7
   (sonde complète sur copie, supprimée) et Z1, I109–I115, hyp. 311–320 ; D.25(g), (k) renvoyés, D.25(l)–(n)
@@ -2980,6 +2989,16 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      `rm`/`touch` à la main en urgence ; jamais un chemin sous `<racine>/<cible>/`.
 320. **Type + fichier:ligne à la place du traceback** *(v1.27)* — identifiants du code, jamais des données ; sans
      eux une panne du runner serait indiagnosticable.
+321. **Kill : `.env` inutilisable ⇒ ignoré EN ENTIER, flags posés, exit 1** *(v1.27.1)* — un arrêt partiel bruyant vaut
+     mieux qu'aucun arrêt ; un `.env` à demi lu choisirait une racine au hasard de la ligne fautive.
+322. **Pas de récupération de `BUGHUNTER_*` dans un `.env` corrompu** *(v1.27.1)* — un chemin tiré d'octets invalides
+     créerait un flag n'importe où ; l'environnement du processus suffit.
+323. **Unkill : refus 2, rien touché** *(v1.27.1)* — lever au mauvais endroit désarme une sûreté ; ne rien lever ne
+     coûte qu'un geste.
+324. **Aucun affichage avant la dernière tentative** *(v1.27.1)* — stderr ou stdout plein, ou un chemin non encodable,
+     empêchait un flag (reproduit).
+325. **`.env` de plus de 16 Mio inutilisable pour kill/unkill** *(v1.27.1)* — borne contre `/dev/zero` et l'OOM, très
+     au-dessus d'un `.env` réel ; un chargement borné ne peut pas être « octet pour octet » au-delà.
 
 ---
 
@@ -7351,6 +7370,8 @@ même règle que `KillSwitch.engaged` : absent/`ENOTDIR` ⇒ faux, toute autre `
   appel modèle ou lancement recon d'un outil MCP) traverse le `except Exception` du serveur,
   `with runtime` ferme les clients, `main()` sort en **14** ; la requête JSON-RPC en vol reste
   sans réponse (le client voit la fin du flux).
+- *(v1.27.1)* **`.env` inutilisable** (§S4.19.9) : `kill` l'ignore, pose ses flags, avertit, exit 1 ; `unkill`
+  refuse, exit 2, rien touché.
 - **Lever** : HUMAIN seulement — `bughunter runner unkill [--target <t>]` ou `rm`. Sans
   `--target`, `unkill` lève chaque chemin de `global_kill_paths` de SON environnement (v1.20.1,
   hyp. 138) : un `unkill` lancé sans la variable laisse donc engagé le fichier d'un service qui
@@ -8721,9 +8742,11 @@ version du PLAN)**
     clé s'affiche ; *(v1.27 : contrat S4-10b, §S4.19.2)* ;
     *(v1.27)* (l) **`runner kill` échoue si `.env` n'est pas de l'UTF-8** (antérieur, reproduit :
     `UnicodeDecodeError`, exit 1, AUCUN flag posé ; `touch` fonctionne) — PRIORITAIRE (sûreté), unité séparée :
-    poser d'abord les chemins de l'environnement courant ; (m) le résumé STDOUT d'un enfant non surveillé (codes ≠ 1)
+    poser d'abord les chemins de l'environnement courant ; *(v1.27.1 : décision utilisateur, DANS ce lot ; contrat
+    S4-10d, §S4.19.9)* ; (m) le résumé STDOUT d'un enfant non surveillé (codes ≠ 1)
     nomme la cible dans ses lignes `next:`, et le stdout de l'unit va aussi à journald ; argparse reprend un
-    argument inconnu de la ligne de commande ; (n) ancrage MONOTONE des fenêtres de 24 h (saut d'horloge > 24 h ACCEPTÉ
+    argument inconnu de la ligne de commande ; *(v1.27.1 : décision utilisateur du 2026-12-02 — stdout RESTE ainsi,
+    CLOS)* ; (n) ancrage MONOTONE des fenêtres de 24 h (saut d'horloge > 24 h ACCEPTÉ
     par l'utilisateur, hors de ce lot).
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
@@ -12724,7 +12747,8 @@ bornages d'une même classe n'est PAS équivalent (un terme négatif créditerai
 |---|---|---|
 | 1 | BLOCK | schéma d'outils natif hors réserve ; usage contradictoire compté exact ; lien/FIFO sur `cost.json` ; 4 mutants survivants ⇒ v1.25.3 |
 | 2 | BLOCK | U5/U6 (clés nommées, `E` dépensé deux fois) ⇒ v1.25.4 |
-| 3 | PASS | gate 7093 passed ; compteur conteneur et `casefold` ⇒ v1.25.5 |
+| 3 | PASS | gate 7093 passed ; compteur conteneur et `casefold` ⇒ v1.25.5 ; ne couvre PAS la condition ajoutée ensuite |
+| 4 *(v1.27.1)* | BLOCK (tests seuls) puis PASS | relecteur indépendant, 2026-12-02 : code PASS ; tests complétés par `dac16fb` (§S4.19.3) |
 Auparavant, v1.25.2 : montants YAML non quotés (défaut de contrat trouvé à l'implémentation). Exceptions
 nominatives utilisées : A1 et A2 seulement. **Ouvert** : réponse utilisateur sur le saut d'horloge (§S4.18.10.C.1) *(v1.27 : ACCEPTÉ)*. *(v1.27)* Le PASS
 du 3e passage ne couvrait PAS la condition ajoutée ensuite (§S4.18.14.A) : voir §S4.19.3.
@@ -13007,6 +13031,11 @@ cadre, nom de base), exit 1 ; toute autre commande relève (traceback inchangé)
 **Hors périmètre** : argparse (D.25(m)), commandes attended, `mcp` hors `--runner-config`, fichiers locaux, stdout ≠ exit 1 (D.25(m)),
 processus tué par signal.
 
+**(8)** *(v1.27.1)* **Cohérence avec S4-10d (livrée AVANT)** : S4-10b ne change que les LIBELLÉS de `kill|unkill` (`flag_label`,
+`<Type>`) dans la liste différée de §S4.19.9 — ni l'ordre « tout tenter puis afficher », ni les deux textes `.env`, ni leurs codes
+1/2. Pour toute autre commande `runner *` et l'unattended, un `.env` illisible reste une exception de `load_dotenv` ⇒ (7) :
+texte fixe, exit 1.
+
 #### S4.19.3 S4-10c — revue de l'ajout S4-9a non relu (`0f37fe7`)
 Le PASS du 3e passage (§S4.18.13.D) ne couvrait pas la condition « compteur racine conteneur » ajoutée ensuite
 (§S4.18.14.A). Relue le 2026-12-02 par un relecteur INDÉPENDANT : **code PASS** (blobs identiques `0f37fe7`/HEAD ; oracle indépendant,
@@ -13014,8 +13043,9 @@ Le PASS du 3e passage (§S4.18.13.D) ne couvrait pas la condition « compteur ra
 §S4.18.13.A manquait, 10 mutants de conteneur survivaient, le fuzz n'émettait aucun compteur conteneur. Unité de TESTS SEULS
 (`dac16fb` `test(cost): …`, 103 ajouts, aucune suppression, `src/` inchangé) : le message annonce les dix mutants tués. **Z1**
 (exception nominative, fichier committé) : `tests/test_cost_meter.py:1324-1326` (insérées dans `Oracle`) ; le reste,
-`:1723-1822`, est en ajout. Générateur/oracle : lignes exactes et statut FINAL de la revue à confirmer à la livraison par
-l'orchestrateur. Résiduels (b) étendu et (e) en §S4.18.2.
+`:1723-1822`, est en ajout. *(v1.27.1)* **LIVRÉE : `dac16fb`, blob relu `c006770` (identique à HEAD), PASS.** La condition
+de `0f37fe7` est enregistrée RELUE, code et tests : passage 3 ne la couvrait pas, passage 4 BLOCK (tests seuls) puis PASS.
+Résiduels (b) étendu et (e) en §S4.18.2.
 
 #### S4.19.4 Invariants (mutation-testés, copie jetable §S1.5.8)
 - **I109 Kill tardif** — chaque issue NON exempte de S4.19.1 × {hunt, surface, validation mutante approuvée, `validate` autonome} × {kill global,
@@ -13045,7 +13075,7 @@ l'orchestrateur. Résiduels (b) étendu et (e) en §S4.18.2.
 | K5 | `tests/test_llm_stop.py:2129` | idem (engagement) ; `code == 1` conservé |
 | K6 | `tests/test_request_journal.py:1083` | texte sans dossier de cible |
 | K7 | `tests/test_runner_webhook.py:1535-1536` | `pytest.raises(RuntimeError)` ⇒ `cli.main(…) == 1` ; fermeture unique conservée |
-**S4-10c** : Z1. K4/K5 remplacent l'assertion par le libellé attendu, ils ne la suppriment pas. Aucun golden. Non prouvé : vrai
+**S4-10d** *(v1.27.1)* : aucune. **S4-10c** : Z1. K4/K5 remplacent l'assertion par le libellé attendu, ils ne la suppriment pas. Aucun golden. Non prouvé : vrai
 runner + journald ; vrai serveur de modèle coupé pendant un kill ; phrases de docs ; `ruff` (la sonde avait 7 écarts de
 forme) ; mutants (à exécuter sur l'implémentation).
 
@@ -13075,6 +13105,7 @@ commande attended à la main), `README.md`, `configs/runner.example.yaml` (`:8`)
 |---|---|---|
 | 0 | `docs(plan): hardening contract (v1.27)` | `PLAN.md` SEUL |
 | 1 | `fix(halt): a kill engaged during the last call is 14 (S4-10a)` | `security/halt.py`, `orchestrator/react.py`, `mcp/server.py`, `campaign/engine.py`, `cli.py` (`cmd_recon`), docs, `tests/test_kill_late.py` |
+| 1 bis *(v1.27.1)* | `fix(runner): kill engages its flags whatever .env holds (S4-10d)` | `config.py`, `cli.py` (`cmd_runner_kill`, `cmd_runner_unkill`), docs, `tests/test_kill_dotenv.py` |
 | 2 | `fix(runner): no value nor target name in error output (S4-10b)` | `runner/{config,channels,supervisor,__init__}.py`, `security/halt.py` (`flag_label`), `cli.py`, docs, `tests/test_fixed_errors.py`, K1–K7 |
 | — | `dac16fb` (S4-10c) | `tests/test_cost_meter.py` (déjà committé) |
 Commits directs sur `main`, revue indépendante de 1 puis de 2. **Débloqués** après le commit 0 : core-engineer (1), tooling-engineer (2),
@@ -13086,3 +13117,75 @@ nommant une cible ; saut d'horloge > 24 h accepté (ancrage monotone = D.25(n), 
 **Orchestrateur** : résiduel (e) de §S4.18.2. **Architecte (défauts révisables avant l'unité)** : hyp. 311–320, dont : `final`,
 outil lancé et dernier outil de recon exempts ; inactivité non bloquée ; stdout (codes ≠ 1) inchangé ; alias et chemins globaux
 admis ; K1–K7. Aucune question bloquante. À porter à l'utilisateur : D.25(l) (`runner kill` et `.env` illisible), D.25(m).
+*(v1.27.1)* **Utilisateur, 2026-12-02** : D.25(l) dans ce lot (S4-10d, après S4-10a, avant S4-10b) ; D.25(m) : stdout reste ainsi ; les
+cinq défauts de l'architecte (v1.27) sont ACCEPTÉS.
+
+#### S4.19.9 S4-10d — `runner kill|unkill` et `.env` (v1.27.1, base `bac89ce`)
+**Faits reproduits** (vrai processus, copie supprimée ; EACCES par substitution de `os.stat` sur le prototype — sonde en root) :
+| Avant le flag | `kill`, `kill --llm` aujourd'hui |
+|---|---|
+| `.env` non UTF-8 ; dossier ; NUL dans une valeur ; nom vide (`=x`) | traceback, 1, AUCUN flag |
+| `.env` FIFO ; lien vers `/dev/zero` | bloqué (tué à 4–8 s) ; mémoire sans borne (la sonde a été tuée) ; aucun flag |
+| `.env` partiellement lu avant la ligne fautive | variables d'avant DÉJÀ posées, puis exception |
+| `.env` absent, lien pendant, boucle de liens, BOM UTF-8 | flag posé, 0 (BOM : même analyse que le runner) |
+| stderr plein (`/dev/full`) et avertissement « no scope.json » | exception avant le flag |
+| stdout plein ou chemin non encodable | 1er flag posé, celui de la variable JAMAIS |
+| `.KILL.tmp` FIFO | bloqué, aucun flag |
+| nom de cible démesuré : `Path.exists()` lève (`OSError`) | traceback, aucun flag |
+| argparse (`--reason -panic`, option inconnue) | 2, aucun flag — INCHANGÉ (documenté : `--reason=…`) |
+`unkill` : mêmes `.env` ⇒ traceback ou blocage, rien levé. Imports et `main()` : `strace` d'un `kill` sain ⇒ du dossier
+courant et du `HOME`, seul `.env` est examiné ; aucune config ni carte lue.
+
+**Contrat**
+```python
+# config.py
+def _dotenv_pairs(text: str) -> list[tuple[str, str]]: ...  # l'analyse ACTUELLE, extraite ; load_dotenv l'utilise
+DOTENV_MAX_BYTES = 16 * 1024 * 1024
+def try_load_dotenv(path: str | Path = ".env") -> bool: ...
+#   kill/unkill SEULEMENT. Jamais d'exception (Exception), jamais de blocage, TOUT ou RIEN.
+#   True  : absent au sens de Path.exists (ENOENT, ENOTDIR, ELOOP) — rien ; ou chargé comme load_dotenv (setdefault)
+#   False : tout autre cas, os.environ IDENTIQUE (clés ajoutées retirées)
+#   os.stat -> régulier et <= borne ; os.open(O_RDONLY|O_NONBLOCK|O_CLOEXEC) ; fstat régulier ; lecture bornée ;
+#   UTF-8 strict ; chaque paire validée (nom non vide, os.fsencode, aucun NUL) AVANT la première pose
+```
+- **Qui gagne** : l'environnement du PROCESSUS, toujours (`setdefault`, inchangé). `.env` inutilisable ⇒ ni sa racine ni ses
+  variables de flag ne comptent : chemins = environnement du processus, sinon les défauts (`state/…`).
+- **`cmd_runner_kill`** : `loaded = try_load_dotenv()` ; raison (redaction en échec ⇒ `""`) ; puis TOUS les chemins tentés, chaque chemin isolé
+  (`OSError`/`ValueError` ⇒ échec de CE chemin ; `flag_alias` qui lève ⇒ idem, chemin sauté, 1) ; `.KILL.tmp`/`.KILL_LLM.tmp`
+  existant mais non régulier (`os.stat`, lien suivi comme aujourd'hui) ⇒ échec signalé du chemin, jamais de blocage, rien
+  retiré. **Aucun octet sur stdout/stderr avant la dernière tentative** : messages gardés puis écrits (avertissement de scope en premier ;
+  `exists()` qui lève ⇒ « pas de scope »). Un affichage en échec ne défait rien.
+- **`.env` inutilisable à `kill`** (avec ou sans `--llm`, `--target`, flag déjà posé) : flags posés, puis EN DERNIER sur stderr, texte FIXE :
+  `warning: .env cannot be used and was ignored: a process whose state root or kill variable comes from .env may not read the flag(s)
+  above; run this command again from another directory with the runner's BUGHUNTER_STATE_DIR (absolute) and kill variables set in the
+  environment, or stop the runner service` (une seule ligne) ; **exit 1** (EXIT_ERROR : « fait en partie », §S4.4.3), la phrase « every bughunter process
+  stops … » n'est PAS affichée (elle serait peut-être fausse).
+- **`.env` inutilisable à `unkill`** : AVANT tout contrôle et toute levée, `error: .env cannot be used: nothing was lifted; fix .env, or run
+  this command from another directory with the runner's environment, or remove the flag by hand` ; **exit 2**, rien touché.
+- **`.env` sain ou absent (≤ 16 Mio)** : mêmes octets PAR FLUX, mêmes codes, mêmes chemins, même ordre d'un flux.
+- **Autres commandes** : `load_dotenv` INCHANGÉE (mêmes exceptions, mêmes blocages). **Échec fermé vérifié par lecture** : `.env` est lu
+  avant toute config et tout dispatch. `runner run` (systemd, `WorkingDirectory=/opt/bughunter`, où le runbook interdit `.env`) ⇒ exception, 1,
+  `Restart=on-failure` : boucle, RIEN lancé (FIFO : bloqué, rien lancé). Runner vivant, `.env` cassé ensuite : ses enfants sortent 1
+  avant tout (backoff puis `suspended: errors`) ; FIFO : enfant bloqué sans égression, terminé par SIGUSR1 à
+  `max_child_runtime_s` (aucun handler posé). Le runner vivant garde SA racine (`child_env` absolue) : un `kill` au mauvais endroit ne
+  l'arrête pas ⇒ d'où le code 1 et le texte.
+- **Résiduels** : racine devinée fausse ⇒ un flag `state/.runner/KILL` de trop (arrêt conservé ; retirer à la main) ; `.env` ou racine d'état
+  sur un montage (NFS/FUSE) qui ne répond plus ; disque plein (échec signalé) ; module Python homonyme dans le dossier courant avec `python -m`.
+
+**Invariants** — **I116** : pour chaque `.env` {non UTF-8, EACCES, dossier, FIFO, périphérique, > borne, NUL, nom vide, variable valide puis
+ligne invalide} × {`kill`, `--llm`} × {global, `--target`, variables posées} : flags posés, 1, texte exact, `os.environ` identique, < 5 s.
+**I117** : `unkill` sur les mêmes ⇒ 2, arborescence identique ; `.env` sain ⇒ levée inchangée. **I118** : un stdout/stderr qui échoue, une raison
+quelconque, un chemin en échec n'empêchent AUCUN autre chemin ; `.env` sain ou absent ⇒ flux et codes octet pour octet ; `load_dotenv`
+identique (analyse partagée, fuzz contre l'ancienne fonction).
+**Exceptions nominatives : aucune** (sonde complète sur `bac89ce`, `mypy` vert : deux rouges, dus au SEUL mot `systemctl` du texte de la sonde, épinglé par
+I74 — `tests/test_runner_egress.py`, `tests/test_systemd_unit.py` ; le texte ci-dessus ne le contient pas, la suite entière n'a pas été
+rejouée avec lui). AST I63/I103 conservées : `cmd_runner_kill` n'appelle que `mkdir` et `atomic_write_text`, ne retire rien.
+**Tests d'abord** — `tests/test_kill_dotenv.py` NOUVEAU, chaque fait rejoué ROUGE avant le correctif. FIFO et `/dev/zero` : sous-processus
+PROPRE avec délai et `RLIMIT_AS` OBLIGATOIRES, terminé par SON PID.
+**Mutants** (chacun rouge) : `load_dotenv` remis dans kill ou unkill ; `O_NONBLOCK`, `S_ISREG` (deux fois), borne, validation, retrait des clés ôtés
+un par un ; `.env` appliqué à demi ; `.env` qui gagne sur le processus ; `False` pour un `.env` absent ; code 0 ou 2 à kill ; avertissement
+avant les flags ; arrêt au premier échec ; affichage dans la boucle ; unkill qui continue ou code 1 ; `lstat` au lieu de `stat` sur le tmp ; phrase
+« every process stops » affichée ; EACCES traité comme absent.
+**Docs** : runbook §5 (kill malgré un `.env` cassé, code 1, quoi faire ; unkill refuse ; `touch`/`rm` ; `--reason=…`), `README.md` (kill), `SHAKEDOWN.md`
+(contrôle : `.env` non UTF-8 dans un dossier d'essai, racine jetable), docstrings.
+**Débloqué** : tooling-engineer, après le PASS de S4-10a ; S4-10b après le PASS de S4-10d.
