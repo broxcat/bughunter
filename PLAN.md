@@ -1,9 +1,15 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.26 — S4-9 LIVRÉ et CLOS (2026-12-02)** : main `6e9acec` → `d43b98b` ; S4-9a `0f37fe7`
+> **Statut : v1.27 — S4-10 (durcissement, aucune fonctionnalité) RÉDIGÉ, en attente du gel par
+> l'orchestrateur (2026-12-02)** : PLAN seul, aucun code. Main `dac16fb` (gate 8718 passed, 1 skipped).
+> S4-10a = D.25(g) (kill posé pendant le dernier appel ⇒ 14), S4-10b = D.25(k) (aucune valeur ni nom de
+> cible sur stderr), S4-10c = revue de l'ajout S4-9a non relu ; contrat §S4.19 ; I109–I115 ; exceptions
+> G : aucune, K1–K7, Z1 ; hyp. 311–320. Décisions utilisateur CONFIRMÉES : §S4.19.8.
+>
+> **Historique — v1.26 — S4-9 LIVRÉ et CLOS (2026-12-02)** : main `6e9acec` → `d43b98b` ; S4-9a `0f37fe7`
 > (coût), S4-9c `e60cb8d` (arrêt LLM), S4-9b `d43b98b` (`runner_status` MCP) ; gates 6153 → 7099 → 7550 →
 > 8693 passed, 1 skipped ; exceptions A1, A2, C1, C2, B1 ; I93–I108 VERTS ; clôture §S4.18.19. En attente :
-> shakedown opérateur des trois unités sur le VPS, réponse utilisateur sur le saut d'horloge ;
+> shakedown opérateur des trois unités sur le VPS *(v1.27 : saut d'horloge ACCEPTÉ, §S4.19.8)* ;
 > **S3-2..S3-4 toujours EN PAUSE**. PLAN seul, aucun code.
 >
 > **Historique — v1.25.10 — S4-9b amendé après BLOCK du relecteur (2026-12-02)** : PLAN seul, aucun commit.
@@ -274,6 +280,11 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.27 (2026-12-02, S4-10 RÉDIGÉ)** — PLAN seul. §S4.19 : table des issues sous kill (reproduite sur main),
+  mécanisme minimal (`HaltSource.check_kill` aux mêmes points), règle de sortie d'erreur, exceptions K1–K7
+  (sonde complète sur copie, supprimée) et Z1, I109–I115, hyp. 311–320 ; D.25(g), (k) renvoyés, D.25(l)–(n)
+  ouverts ; §S4.18.2 résiduels (b), (e) ; historiques de revue S4-9a corrigés ; réponses utilisateur
+  enregistrées (coût 20, `--llm` et surface, refus d'alias, saut d'horloge > 24 h).
 - **v1.26 (2026-12-02, CLÔTURE S4-9)** — PLAN seul. §S4.18.19 : livraison S4-9b (docs `e5ed885`, feat
   `d43b98b`, gate 8693 / 1 skipped, B1), récapitulatif des trois unités, I93–I108, historique de revue,
   suivis D.25(a)–(k) consolidés, décisions encore révisables, shakedown à faire ; D.25(k) et §S4.18.17.C(4)
@@ -2950,6 +2961,25 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      une cible `t100.…`.
 310. **16 Mio par fichier** *(v1.25.10)* — un outil de lecture ne doit pas pouvoir faire tuer le runner par
      l'OOM ; 441 Mio restent un pic forgé, pas un usage.
+311. **`check_kill` séparé de `check`** *(v1.27)* — `check()` lève aussi `STOP_REQUESTED` : l'appeler à P3/P3b/P8
+     transformerait un SIGTERM en arrêt d'un résultat déjà obtenu (sonde : aujourd'hui 11, conservé).
+312. **Le kill n'est pas plus strict que l'arrêt LLM sur `final` et l'outil lancé** *(v1.27)* — « exactement
+     comme » ; rien n'est plus émis ; refuser forcerait à RÉÉMETTRE à la levée les requêtes déjà envoyées.
+313. **Une exception qui SORT d'une sous-tâche sous kill ⇒ 14, recon comprise** *(v1.27)* — même règle que P8 ; une
+     recon échouée sous kill devenait `needs_human`.
+314. **L'inactivité sous kill garde 0/10/11** *(v1.27)* — aucune égression, §S4.4.3 ne bloque ni gate ni rapport.
+315. **`_check_llm_stop` garde son nom** *(v1.27)* — épinglé par AST (`tests/test_llm_stop.py:2373-2385`) ; un
+     renommage coûterait une exception nominative pour rien.
+316. **Frontière erreur / liste = le flux** *(v1.27)* — stderr = erreurs (journald) ; stdout = ce que l'opérateur a
+     demandé ; une seule règle, vérifiable par canari.
+317. **Alias et `runner_label` admis sur stderr** *(v1.27)* — le canal `log` les écrit déjà au journal à chaque
+     notification ; un nom de variable ne l'est pas (un secret collé peut en avoir la forme).
+318. **Seuls les noms de variable DOCUMENTÉS sont nommés** *(v1.27)* — vocabulaire fermé connu du code, comme une
+     clé connue ; aucune exception nominative.
+319. **Chemin d'un fichier GLOBAL par défaut admis** *(v1.27)* — il ne contient aucune cible et l'humain doit pouvoir
+     `rm`/`touch` à la main en urgence ; jamais un chemin sous `<racine>/<cible>/`.
+320. **Type + fichier:ligne à la place du traceback** *(v1.27)* — identifiants du code, jamais des données ; sans
+     eux une panne du runner serait indiagnosticable.
 
 ---
 
@@ -7131,7 +7161,8 @@ lanceur injectés), mutation-testing sur copie jetable (§S1.5.8) avec purge des
 FIGÉ S4-6 → S4-5 → S4-7a → S4-7b → S4-8). Les quatre entrées ci-dessous sont l'esquisse v1.20,
 conservée pour l'historique ; §S4.16 la remplace (S4-8 = un pending PAR GATE en opt-in ; coût,
 MCP et kill du solver sortis vers un futur S4-9). *(v1.26)* **S4-9 LIVRÉ (§S4.18, clôture §S4.18.19)** (S4-9a coût,
-S4-9c arrêt LLM — nouvelle définition utilisateur de « kill du solver » —, S4-9b `runner_status`).
+S4-9c arrêt LLM — nouvelle définition utilisateur de « kill du solver » —, S4-9b `runner_status`). *(v1.27)*
+**S4-10 (durcissement D.25(g), D.25(k)) : contrat §S4.19.**
 - **S4-5 (tranche 2, PROPOSÉ ; principe décidé Q3) — notificateur webhook JSON générique** : URL épinglée lue dans une variable
   d'environnement, `trust_env=False`, aucune redirection, timeout court, https (ou boucle locale /
   100.64.0.0/10 Tailscale), charge utile ids/compteurs seulement (mêmes clés FIXES que §S4.4.8),
@@ -7299,8 +7330,9 @@ même règle que `KillSwitch.engaged` : absent/`ENOTDIR` ⇒ faux, toute autre `
   t), card=card))` (champ `provider_factory` EXISTANT ; `mcp/**` inchangé) ; (3)
   chaque lancement d'outil recon (`check_launch`) ; (4) chaque dispatch du moteur
   (`CampaignEnv.halt_check`) ; (5) le démarrage du runner et de chaque enfant non surveillé (exit
-  14, RIEN écrit). **Ne bloque pas** : les commandes sans égression (`status`, `review`,
-  `approve`, `reject`, `requeue`, `discard`, `report`), les appels tokenizer (`llm/budget.py`,
+  14, RIEN écrit) ; *(v1.27, §S4.19.1)* (6) chaque pas, réparation, action décidée et issue en échec de la
+  boucle modèle, tokenizer du prompt compris. **Ne bloque pas** : les commandes sans égression (`status`, `review`,
+  `approve`, `reject`, `requeue`, `discard`, `report`), les autres appels tokenizer (`llm/budget.py`,
   aucune génération — `make_counter` reçoit l'enveloppe mais ne l'appelle pas), les
   **notifications** (canal humain, ids seulement). *(v1.20.1, hors première tranche, §S4.11.B)*
   Ignorent aussi le kill : `bench`/solver XBOW (`eval/xbow_solver.py`, guard propre), `burp
@@ -8674,7 +8706,8 @@ version du PLAN)**
     *(v1.25.7)* (g) **kill global, mêmes trous de `react.py`** (antérieur, reproduit : kill posé pendant la
     dernière réparation, ou réponse « outil inconnu » au dernier pas ⇒ `needs_human`, `attempts` 1, exit 11 au
     lieu de 14) ; idem par construction : `BudgetExceeded`/fournisseur en erreur ⇒ 1. Remède : `halts.check()`
-    aux mêmes points P1b, P3, P3b, P8 — unité séparée ;
+    aux mêmes points P1b, P3, P3b, P8 — unité séparée ; *(v1.27 : contrat S4-10a, §S4.19.1 — `check_kill`, PAS
+    `check()`, hyp. 311)* ;
     *(v1.25.8)* (h) alias non détecté si `state/<t>` est LUI-MÊME un lien symbolique (phrase au runbook, dans
     les docs S4-9b) ; (i) `.runner/STOP` désigné par une variable de flag ⇒ `unkill [--llm]` retire un arrêt
     demandé (même motif préexistant pour `BUGHUNTER_KILL_FILE`) : ajouter `STOP` à `flag_alias`, unité séparée ;
@@ -8685,7 +8718,13 @@ version du PLAN)**
     YAML en `RunnerConfigError` fixe — unité séparée ; *(v1.26)* une CLÉ inconnue en forme d'identifiant (≤ 40
     car. `[A-Za-z0-9_.-]`) est reprise sur stderr local (`_hint`, vérifié, y compris par `mcp serve|doctor
     --runner-config`) : jamais au client MCP ; règle « clé, jamais valeur » respectée, mais un nom collé comme
-    clé s'affiche.
+    clé s'affiche ; *(v1.27 : contrat S4-10b, §S4.19.2)* ;
+    *(v1.27)* (l) **`runner kill` échoue si `.env` n'est pas de l'UTF-8** (antérieur, reproduit :
+    `UnicodeDecodeError`, exit 1, AUCUN flag posé ; `touch` fonctionne) — PRIORITAIRE (sûreté), unité séparée :
+    poser d'abord les chemins de l'environnement courant ; (m) le résumé STDOUT d'un enfant non surveillé (codes ≠ 1)
+    nomme la cible dans ses lignes `next:`, et le stdout de l'unit va aussi à journald ; argparse reprend un
+    argument inconnu de la ligne de commande ; (n) ancrage MONOTONE des fenêtres de 24 h (saut d'horloge > 24 h ACCEPTÉ
+    par l'utilisateur, hors de ce lot).
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -12084,9 +12123,15 @@ class CostMeter:
   (`total_tokens_per_sec`), `citation_tokens` > `c`. Fuzz : 400 000 cas, oracle indépendant, 0 violation ;
   oracle du relecteur (`b2`) : 1069 ⇒ 0.
   **Résiduels écrits** — (a) feuilles SŒURS disjointes chacune ≤ compteur mais dont la SOMME le dépasse
-  (elles se recouvrent d'ordinaire : `text` + `cached`) ; (b) feuille au-delà des bornes D1 ; (c) clé sans
+  (elles se recouvrent d'ordinaire : `text` + `cached`) ; (b) feuille au-delà des bornes D1 *(v1.27)* — en
+  particulier, un gros compteur racine CONTENEUR peut épuiser les 512 entrées avant que des chiffres frères
+  soient visités (toujours estimé, jamais sous la réservation) ; (c) clé sans
   `token` après `casefold()`, sosies compris (p. ex. `t` ou `o` cyrillique, pleine chasse : ils ne se replient
-  pas en `token`) ; (d) usage cohérent mais faux. Plancher de référence = plus grande feuille PAR CLASSE.
+  pas en `token`) ; (d) usage cohérent mais faux ; *(v1.27, décision
+  orchestrateur)* (e) usage que le FOURNISSEUR ne sait pas lire (`prompt_tokens`/`completion_tokens` conteneur ou
+  `null` ⇒ `TypeError`, `llm/provider.py:126-127`, antérieur) : n'atteint jamais `settled_cost`, l'appel est une
+  exception ⇒ compté à la réservation (pire cas sous les bornes écrites), même si un chiffre imbriqué déclare plus ;
+  non corrigé ici (changerait le chemin attended). Plancher de référence = plus grande feuille PAR CLASSE.
   **RÈGLE D'ARRÊT** *(v1.25.4, comme le journal d'URL, §S4.16.13.E)* — une forme d'usage ne bloque plus une
   revue que si elle est comptée sous ce plancher en utilisant une clé contenant `token` ou l'un des trois
   compteurs, hors résiduels (a)–(b) ; toute autre forme est un résiduel ajouté ici. L'usage déclaré
@@ -12510,7 +12555,7 @@ inconnues (F2) ; (d) tokenizer de `cap_summary` hors arrêt LLM.
 **Décisions par défaut de l'orchestrateur (NON posées à l'utilisateur, révisables par une nouvelle
 version du PLAN AVANT l'unité concernée)**
 - **Q8 — Arrêt LLM** : tous les appels modèle, classement `surface` compris ; nom `--llm` ; code 19 ;
-  recon, gates, rapports et autres chemins déterministes intacts.
+  recon, gates, rapports et autres chemins déterministes intacts. *(v1.27 : CONFIRMÉ par l'utilisateur, §S4.19.8)*
 
 **Décisions architecte** : hyp. 267–283, dont le code 20 du coût et l'absence de tout changement de
 libellé (hyp. 273, 283), issus de la sonde v1.25.1. Aucun point « à décider » ne subsiste.
@@ -12571,7 +12616,8 @@ Aucun choix rejeté.
 1. Saut d'horloge murale EN AVANT > 24 h ⇒ la dépense expire (même règle que `TokenMeter`) ; runbook :
    VPS synchronisé (`timedatectl`). *(v1.25.3)* Accepté par l'architecte et l'orchestrateur, **PAS
    ENCORE par l'utilisateur**. *(v1.25.5)* Question POSÉE à l'utilisateur le 2026-12-02, réponse en attente ;
-   défaut conservé d'ici là : documenté, synchronisation horaire exigée.
+   défaut conservé d'ici là : documenté, synchronisation horaire exigée. *(v1.27)* **ACCEPTÉ par l'utilisateur** ;
+   ancrage monotone = suivi D.25(n).
 2. Un superviseur VIVANT ne relit pas `runner.yaml` : plafond ajouté ensuite ⇒ les nouveaux enfants
    l'appliquent et leur sortie 20 pose `HALT` (`COST_BUDGET`) avec `counts: null` (vérifié :
    `_cost_counts` rend `None` sans plafond local, `_reap` ne dépend pas de lui).
@@ -12680,7 +12726,8 @@ bornages d'une même classe n'est PAS équivalent (un terme négatif créditerai
 | 2 | BLOCK | U5/U6 (clés nommées, `E` dépensé deux fois) ⇒ v1.25.4 |
 | 3 | PASS | gate 7093 passed ; compteur conteneur et `casefold` ⇒ v1.25.5 |
 Auparavant, v1.25.2 : montants YAML non quotés (défaut de contrat trouvé à l'implémentation). Exceptions
-nominatives utilisées : A1 et A2 seulement. **Ouvert** : réponse utilisateur sur le saut d'horloge (§S4.18.10.C.1).
+nominatives utilisées : A1 et A2 seulement. **Ouvert** : réponse utilisateur sur le saut d'horloge (§S4.18.10.C.1) *(v1.27 : ACCEPTÉ)*. *(v1.27)* Le PASS
+du 3e passage ne couvrait PAS la condition ajoutée ensuite (§S4.18.14.A) : voir §S4.19.3.
 
 #### S4.18.14 Livraison S4-9a et recalage S4-9c (v1.25.6, 2026-12-02)
 **A. Livraison S4-9a**
@@ -12693,7 +12740,8 @@ Après le PASS, l'orchestrateur a appliqué la correction d'UNE condition (compt
 v1.25.5), NON re-revue séparément ; vérifiée sur copie jetable : identité verte, mutant `skip-containers` tué,
 `casefold → lower` tué par la clé nue ET par `prompt_…`, les deux paires de bornages d'une même classe tuées,
 les paires croisées équivalentes. I93–I99 VERTS. Ouverts : réponse utilisateur sur le saut d'horloge
-(§S4.18.10.C.1), D.25(a)–(f).
+(§S4.18.10.C.1) *(v1.27 : ACCEPTÉ)*, D.25(a)–(f). *(v1.27)* Cette condition a été relue le 2026-12-02 par un relecteur
+indépendant (§S4.19.3).
 
 **B. Sonde S4-9c rejouée sur `0f37fe7`** (copie jetable supprimée, `mypy src` vert ; P1–P7, moteur, MCP, plan,
 superviseur, événements, CLI) : suite existante ENTIÈRE ⇒ **2 rouges, C1 et C2, aucune autre**. Vingt
@@ -12709,7 +12757,7 @@ textes `--llm` ; `settle` pendant l'arrêt ; gates, mutation, MCP explicités.
 **Non prouvé** : textes et sorties `runner status`/`campaign status` 19 ; `--reason`, AST I103 et appelants de
 chemins (à écrire dans le nouveau fichier de tests) ; docs contre les phrases épinglées ; vrai runner +
 vrai enfant ; `ruff` complet. **Décision requise** : aucune pour S4-9c (Q8 reste un défaut révisable) ; la
-réponse utilisateur sur l'horloge n'est pas bloquante.
+réponse utilisateur sur l'horloge n'est pas bloquante *(v1.27 : ACCEPTÉ)*.
 
 **Débloqués** : S4-9c (core-engineer : `halt`, `halting`, `react`, `engine`, `plan`/`supervisor` ;
 tooling-engineer : `cli`, `mcp/server`, docs ; eval-engineer : tests §S4.18.7), après le commit `docs(plan)`
@@ -12748,7 +12796,7 @@ l'utilisateur de D.25(d).
 | docs v1.25.7 | `219e56b` | → `219e56b` | vert | — | orchestrateur |
 | **S4-9c** | `e60cb8d` `feat(runner): dedicated stop of the model loop, runner kill --llm (S4-9c)` | → `e60cb8d` | 7550 passed, 1 skipped | C1, C2 seules | BLOCK (B1 tokenizer de réparation, B2 item modifié) puis PASS |
 I100–I104 VERTS. Suivis : D.25(g)–(j) ; D.25(d) résiduel documenté ; réponse utilisateur sur l'horloge toujours
-en attente.
+en attente *(v1.27 : ACCEPTÉ)*.
 **B. Sonde S4-9b** (copie `git archive` de `e60cb8d`, supprimée ; implémentation COMPLÈTE : module, outil,
 doctor, CLI ; `mypy src` vert) : suite existante ENTIÈRE ⇒ **1 rouge, B1**. Essais verts : état vierge (rien
 créé), complet (aucune mutation effective, aucun `flock`), `state.lock` tenu, fichiers corrompus et JSON très
@@ -12758,7 +12806,7 @@ posée ; canari de nom de cible absent ; erreur à chemin ⇒ réponse fixe ; dr
 garde FIFO, `RecursionError`, `mkdir` toléré, doctor, tailles (549 octets par cible, pas 455), alias.
 **Non prouvé** : canaris sur TOUS les fichiers (I106), gros fichiers, docs contre phrases épinglées, `ruff` complet,
 vrai client MCP. **Décision** : aucune bloquante ; hyp. 306 (refus d'alias) est un défaut révisable par
-l'orchestrateur. Docs S4-9b : + phrase D.25(h) au runbook, conseil d'alias neutre (README, runbook,
+l'orchestrateur *(v1.27 : CONFIRMÉ par l'utilisateur)*. Docs S4-9b : + phrase D.25(h) au runbook, conseil d'alias neutre (README, runbook,
 `configs/runner.example.yaml`), `packaging/chatgpt/instructions.md` (outil opt-in), même
 `BUGHUNTER_STATE_DIR`/environnement que le runner.
 **Débloqués** : S4-9b (tooling-engineer, eval-engineer) après le commit `docs(plan)` v1.25.8.
@@ -12827,9 +12875,214 @@ pour `reqcap`/`meter.json` ; (g) kill global, mêmes trous de `react.py` (PRIORI
 **D. Décisions encore révisables par l'utilisateur** : Q8 (portée de l'arrêt LLM dont `surface`, nom `--llm`,
 code 19) ; code 20 pour le coût ; refus d'alias nommant une cible ; saut d'horloge > 24 h qui expire la dépense
 (POSÉ le 2026-12-02, réponse en attente ; défaut : documenté, synchronisation horaire). Information faite ou à
-faire par l'orchestrateur : D.25(d).
+faire par l'orchestrateur : D.25(d). *(v1.27)* **Les quatre sont CONFIRMÉS par l'utilisateur** (§S4.19.8) : plus rien
+de révisable ici.
 
 **E. Reste à faire** : shakedown OPÉRATEUR sur le VPS des TROIS unités (`SHAKEDOWN.md` : coût avec un vrai
 fournisseur et `kill -9`, `kill --llm` pendant un run, `mcp serve --runner-config` avec un vrai client MCP) ;
 **S3-2..S3-4 toujours EN PAUSE** (gel v1.17.1 en attente de `burp doctor --item-shape`). Prochaine étape : commit
 `docs(plan)` v1.26 SEUL, puis décision utilisateur (D.25(g) recommandé en premier).
+
+### S4.19 S4-10 — durcissement : kill tardif, sorties d'erreur, revue S4-9a (RÉDIGÉ v1.27, 2026-12-02 ; base `dac16fb`)
+
+> Aucune fonctionnalité, aucun code de sortie nouveau, aucun golden régénéré. Trois unités indépendantes : **S4-10a** =
+> D.25(g), **S4-10b** = D.25(k), **S4-10c** = revue de l'ajout S4-9a (tests seuls). Sonde complète des deux premières sur
+> copie `git archive 42bdac5` (supprimée) : `mypy` vert ; S4-10a ⇒ AUCUN test committé rouge ; S4-10a + S4-10b ⇒ K1–K7
+> seules ; avec K1–K7 appliquées, les quatre fichiers sont verts.
+
+#### S4.19.0 Faits vérifiés (main `42bdac5`, src identique sur `dac16fb`)
+- **F1** — `_check_llm_stop` (`react.py:215-219`) n'appelle que `check_llm()`, qui ne fait RIEN si l'arrêt LLM n'est pas
+  engagé (`halt.py:380-386`) : sous kill seul, P1, P1b, P3, P3b, P8 et P7 sont inactifs ; seul P2 (`halting.py:75`),
+  `HttpClient.request` (`http.py:85-92`), `check_launch` et `halt_check` arrêtent.
+- **F2 (reproduit, moteur réel, kill posé pendant l'appel)** — outil sans requête, outil inconnu, dernière réparation,
+  réparation hors contexte : hunt et validation mutante approuvée ⇒ **11, `needs_human`, `attempts` 1** ; réparation
+  intermédiaire et pas suivant : 14 mais le tokenizer est appelé après le kill ; tokenizer mort, contexte trop grand,
+  fournisseur mort, journal, observation, bug d'outil ⇒ **1** (item intact) ; classement de surface : **priorités « script
+  order » ÉCRITES** dans tous ces cas (36 scénarios sur 36 non conformes).
+- **F3 (reproduit, `campaign resume --unattended`)** — outil inconnu au dernier pas + kill ⇒ 11, `needs_human`, 1
+  tentative ; outil de recon qui lève + kill ⇒ **`RECON_FAILED`, item `needs_human`, 10** (`engine.py:636`) ; kill pendant le
+  DERNIER outil de recon ⇒ recon `done`, 10 ; kill pendant une requête d'un outil ⇒ 14, item intact (déjà correct).
+- **F4** — SIGTERM (`StopFlag`) posé pendant la dernière réponse « outil inconnu » ⇒ 11 aujourd'hui (résultat écrit) :
+  comportement à CONSERVER.
+- **F5 (reproduit)** — `runner run|status|review|release|requests|egress|stop --config` et `--unattended` : `!!int`/`!!float`
+  (valeur dans le traceback), `!!bool`, date, entier > 4300 chiffres, `!!timestamp`, chemin NUL ⇒ traceback, exit 1. NOUVEAU :
+  `poll_interval_s` entier ≥ 10^400, `0xFF…`, base 60 ⇒ `OverflowError` (`math.isfinite`, `config.py:324`) ; `tokens_per_24h:
+  0xFF…` accepté puis `runner status` ⇒ traceback. Clé inconnue, en double ou secrète reprise (`_hint`).
+- **F6 (reproduit)** — `--unattended` affiche sur stderr : nom de cible (`cli.py:2051`, `2036`, `2123`, scope, store, lock,
+  `campaign.json` illisible + `mv`), chemin `state/<cible>/…` (kill de cible, journal, scope), chemins et VALEURS de carte
+  (`cannot load model card <chemin>: invalid literal … 'CANARYVAL'`), ids de carte, texte de `_RuntimeBuildError`. `runner
+  release|requests --target`, `requests` illisible, `kill --target` sans scope, `kill|unkill` en échec : nom ou chemin.
+  `runner run` : nom de variable (`$CANARYVAL_HOOK is not set`), `unexpected error (Type: <texte>)`, chemin de kill.
+  `runner egress` : `str(ValueError)` de `urlsplit`. `campaign.json` très profond ⇒ `RecursionError` en traceback.
+
+#### S4.19.1 S4-10a — kill (global ou par cible) posé tard — contrat
+**Règle** : exactement S4-9c (§S4.18.3), avec le kill : une réponse du modèle reçue après le kill n'est jamais suivie
+d'effet SAUF `final` ; code 14, item octet pour octet identique, aucune tentative, aucune requête, aucun appel modèle,
+aucun comptage de PROMPT, aucun outil de plus.
+```python
+# security/halt.py — HaltSource (aucun champ ; check() et check_llm() : comportement INCHANGÉ)
+def check_kill(self) -> None: ...   # kill engagé => Halt("KILL_SWITCH", str(chemin)) ; RIEN d'autre (jamais STOP)
+#   check() = check_kill() puis STOP_REQUESTED (factorisation sans effet)
+# orchestrator/react.py — _check_llm_stop (nom, 5 appels et emplacements INCHANGÉS, docstring mise à jour) :
+#   halts.check_kill() PUIS halts.check_llm()
+# mcp/server.py — P7, même `if`, même `try` : halts.check_kill() PUIS halts.check_llm()
+# campaign/engine.py — _Engine.check_kill() : env.guard.halts non None => check_kill(). PREMIÈRE instruction de :
+#   fail()  [hunt, validate et toutes ses causes] ; except Exception de recon_asset ; except Exception de rank_surface
+# cli.py — cmd_recon : try/except Exception autour de run_recon_pipeline => _halts_of(guard, t).check_kill() puis raise
+```
+**Précédence** inchangée : kill 14 > stop 130 > arrêt LLM 19 > fenêtre/plafonds ; arrêt LLM + stop sans kill ⇒ 130 ; stop seul ⇒
+rien aux points P1/P1b/P3/P3b/P8 (F4). `HaltingProvider`, `check_llm`, `halt_check`, caps, `meter`, `cost` : INCHANGÉS ; un
+appel en cours est toujours réglé (`record`, `settle`). Kill non engagé ⇒ mêmes octets, mêmes exceptions, mêmes tracebacks
+(P8 sans cadre de plus) ; seul coût : des `lstat` des chemins de kill.
+
+| Issue après la pose du kill | Effet |
+|---|---|
+| réponse = outil connu ou INCONNU (dernier pas compris) | 14 (P3), rien exécuté ni journalisé |
+| réponse non analysable ⇒ réparation | 14 (P1b), zéro tokenizer |
+| dernière réparation / réparation hors contexte | 14 (P3b) |
+| contexte trop grand, tokenizer mort, fournisseur en erreur, observation, journal, bug d'outil | 14 (P8) au lieu de 1 ou « script order » |
+| pas suivant, sous-tâche suivante, réparation suivante | 14 (P1, P2) |
+| requête suivante d'un outil en vol (`http_probe`, `idor_probe`, login, remise en état csrf) | 14 (`HttpClient`, déjà) — la remise en état est coupée, comme aujourd'hui (§S4.4.3) |
+| outil de recon suivant | 14 (`check_launch`, déjà) ; rien persisté |
+| recon qui lève (item) | 14 au lieu de `RECON_FAILED` |
+| exception hors boucle (contexte, écriture du ledger, issue incohérente) de hunt/validate/surface | 14 au lieu de 1 ou « script order » |
+| `hunt`, `surface`, `validate`, `recon` attended | 14 (`main`) ; éléments déjà terminés conservés |
+| MCP `hunt`/`surface`/`validate` | serveur terminé, 14 — même sans endpoint ni argument valide (P7, AVANT construction) |
+| **EXEMPT `final`** | la sous-tâche s'achève, transition ou classement écrits (hyp. 312) ; le dispatch suivant ⇒ 14 |
+| **EXEMPT requête déjà partie / outil déjà lancé** (résultat, refus, erreur d'outil attrapée) au dernier pas | transition de ce résultat, comme S4-9c ; une erreur CAUSÉE par le kill est toujours `Halt`, jamais une erreur |
+| **EXEMPT dernier outil de recon déjà lancé** | recon persistée, `RECON_DONE`, admissions déterministes ; hunt suivant ⇒ 14 |
+| **EXEMPT inactivité** : gates, checkpoints, rapports, 0/10/11/12 | aucune égression (hyp. 314) ; runner : kill global ⇒ 14 au tick, kill de cible ⇒ non relancée |
+| **EXEMPT** amorçage, `reconcile`, `recheck`, `seed` | déterministes, sans égression ; un kill DÉJÀ posé arrête le non-surveillé au pré-vol |
+| **EXEMPT** `KeyboardInterrupt` 130 ; `Halt` d'un autre genre levé PENDANT l'appel (règlement de meter/coût inécrivable ⇒ 16/20) | inchangés (`BaseException`, jamais masquée) |
+| **EXEMPT** exception hors sous-tâche de `_Engine.run` (bug, disque plein du store) | inchangée ; aucune transition |
+| **EXEMPT** MCP sans modèle : erreur d'une requête déjà partie | réponse d'erreur ; l'acte sortant suivant ⇒ 14 |
+| RÉSIDUEL tokenizer : `_assemble`/`cap_summary` déjà commencés, construction de carte, MCP sans modèle | D.25(a), D.25(d), inchangé |
+*Défaut révisable* : l'erreur d'outil attrapée au dernier pas sous kill (p. ex. délai d'une requête déjà partie) garde
+la transition d'aujourd'hui (une tentative), comme S4-9c.
+**Latence** : kill juste après P3 ⇒ au plus une requête en vol ; après P2 ⇒ un appel modèle, sans effet.
+
+#### S4.19.2 S4-10b — aucune valeur ni nom de cible en erreur — contrat
+**Règle unique (hyp. 316)** — commandes `runner *` et `campaign resume --unattended` :
+- **STDERR = erreurs, notes, arrêts** : seulement (a) texte fixe ; (b) clé CONNUE ou section (`targets[0]`) ; (c) vocabulaire fermé
+  (phases, gates, options, noms de variable DOCUMENTÉS) ; (d) type d'exception, `fichier.py:ligne`, `strerror` du verrou ; (e) entiers
+  calculés, codes, bornes ; (f) ids générés (campagne, checkpoint) ; (g) alias et `runner_label` VALIDES (hyp. 317) ; (h) chemin d'un
+  fichier GLOBAL par défaut `<racine>/.runner/<nom fixe>` (hyp. 319). Jamais : cible, hôte, URL, chemin sous `<racine>/<cible>/`, chemin de
+  config/carte/routage, id de carte, valeur de config, texte d'exception, traceback.
+- **STDOUT = ce que l'opérateur a demandé** : INCHANGÉ — `runner status` (cibles, `runner_state_error` fixe), `review`, `requests`,
+  drop-in d'`egress`, `release`, `kill|unkill` réussis, listes suspendues, résumés de campagne. Seule exception : le résumé NON
+  SURVEILLÉ de sortie **1** remplace la cible par `<target>` ; `card_flags` non surveillés = `--model <card.yaml>`.
+- Aucun message d'erreur ne passe par stdout. Codes : inchangés, sauf config inchargeable **1 ⇒ 2** (c'est le remède).
+
+**(1) `runner/config.py`** (partagé par runner, unattended, MCP) :
+```python
+class RunnerConfigUnloadable(RunnerConfigError): ...      # texte FIXE "the runner config cannot be loaded"
+def load_runner_config(path): ...   # RunnerConfigError -> tel quel ; toute AUTRE Exception (lecture, YAML, validation)
+                                    # -> RunnerConfigUnloadable, from None ; KeyboardInterrupt/SystemExit traversent
+_INT_MAX = 10**18                   # borne de tout entier sans maximum propre : "… must be at most 10^18 (en chiffres)"
+```
+Textes : `cannot read the runner config (<Type>)` ; `the runner config is larger than <n> bytes` ; `… is not UTF-8` ; `… is not valid
+YAML (<Type>)` ; `the runner config: unsupported YAML construct` ; `the runner config: duplicate key[ '<clé CONNUE>']` ; `<section>:
+unknown key` ; `a key names a secret: a secret never goes in the runner config (…)`. `_hint` SUPPRIMÉE ; `_KNOWN_KEYS` = union
+des ensembles de clés. Les autres textes (clé + règle) INCHANGÉS.
+**(2) MCP** : `_mcp_runner_tools` — `except RunnerConfigUnloadable` ⇒ `--runner-config: the runner config cannot be loaded` (octets
+inchangés), puis `RunnerConfigError` ⇒ son texte, puis le rattrapage S4-9b CONSERVÉ (alias, source, chemin) ; aucun test S4-9b
+ne change.
+**(3) `runner/channels.py`** : `$NOM` seulement si NOM ∈ {`BUGHUNTER_WEBHOOK_URL`, `BUGHUNTER_WEBHOOK_TOKEN`, `BUGHUNTER_SMTP_USER`,
+`BUGHUNTER_SMTP_PASSWORD`}, sinon `the variable it names` (hyp. 318).
+**(4) `runner/supervisor.py`** : `kill-switch engaged; nothing launched` ; verrou : `strerror` ou vide, jamais `str(exc)` ; `unexpected
+error (<Type>)`.
+**(5) `security/halt.py: flag_label(path, *, state_root, llm) -> str`** : flag global par défaut ⇒ son chemin ; variable de SA famille
+d'abord (puis l'autre) ⇒ `$NOM` ; sinon `target flag`. `_halt_message(halt, *, fixed=False)` : `fixed` ⇒ `flag_label` pour
+`KILL_SWITCH`/`LLM_STOP` (autres détails : phrases fixes, inchangées).
+**(6) `cli.py`** — `kill|unkill` : `… at <flag_label> (<Type>)`, alias `… at <flag_label>: it is another stop's flag (…)`, sans
+scope : `warning: no scope.json for the given target: … anyway` ; `stop`, `release`, `requests`, `egress` (`<rôle>: not a valid
+URL`) : sans `{exc}`, cible ni chemin de config. *Non surveillé* : `_quiet_stderr` (`redirect_stderr` vers un tampon) autour de
+`_campaign_routing`, `_campaign_scope`, `_campaign_store`, `_load_campaign`, chacun suivi de SON texte fixe ; `_with_campaign_lock(…,
+unattended=True)` ; routage figé : phases qui diffèrent ; tarif : `the model card(s) of <phases> need a `tariff` in
+budget.cost_currency` (`_untariffed` rend des PHASES) ; `cannot build the model runtime (<Type de la cause>)` ; journal : `nothing
+written under the target's directory` ; option de campagne : texte fixe. Jamais `_quiet_stderr` autour du moteur ni d'une
+écriture. Attended : AUCUN octet changé.
+**(7) `cli.main`** — `except Exception` pour ces commandes SEULEMENT : `error: unexpected error (<Type>, <fichier>:<ligne>)` (dernier
+cadre, nom de base), exit 1 ; toute autre commande relève (traceback inchangé). `Halt`, `SystemExit`, `KeyboardInterrupt` inchangés.
+**Hors périmètre** : argparse (D.25(m)), commandes attended, `mcp` hors `--runner-config`, fichiers locaux, stdout ≠ exit 1 (D.25(m)),
+processus tué par signal.
+
+#### S4.19.3 S4-10c — revue de l'ajout S4-9a non relu (`0f37fe7`)
+Le PASS du 3e passage (§S4.18.13.D) ne couvrait pas la condition « compteur racine conteneur » ajoutée ensuite
+(§S4.18.14.A). Relue le 2026-12-02 par un relecteur INDÉPENDANT : **code PASS** (blobs identiques `0f37fe7`/HEAD ; oracle indépendant,
+500 000 cas dont 171 163 avec compteur conteneur, 0 violation) ; **tests BLOCK** : le test « conteneur démesuré » exigé par
+§S4.18.13.A manquait, 10 mutants de conteneur survivaient, le fuzz n'émettait aucun compteur conteneur. Unité de TESTS SEULS
+(`dac16fb` `test(cost): …`, 103 ajouts, aucune suppression, `src/` inchangé) : le message annonce les dix mutants tués. **Z1**
+(exception nominative, fichier committé) : `tests/test_cost_meter.py:1324-1326` (insérées dans `Oracle`) ; le reste,
+`:1723-1822`, est en ajout. Générateur/oracle : lignes exactes et statut FINAL de la revue à confirmer à la livraison par
+l'orchestrateur. Résiduels (b) étendu et (e) en §S4.18.2.
+
+#### S4.19.4 Invariants (mutation-testés, copie jetable §S1.5.8)
+- **I109 Kill tardif** — chaque issue NON exempte de S4.19.1 × {hunt, surface, validation mutante approuvée, `validate` autonome} × {kill global,
+  variable, cible} ⇒ 14 (`Halt` KILL_SWITCH), item, approbation, draft, priorités, `surface.json` identiques, `attempts` 0, zéro
+  complétion/outil/comptage de prompt après la pose ; dépense de l'appel réglée.
+- **I110 Aucune défaillance ne masque le kill** — fournisseur, tokenizer, journal, ledger, recon qui lèvent après le kill ⇒ 14 au moteur, au
+  non-surveillé, en attended et MCP ; jamais 1, jamais `RECON_FAILED`, jamais « script order ».
+- **I111 Rien d'autre ne change** — `check_kill` ne lève jamais que KILL_SWITCH ; stop posé pendant le dernier appel ⇒ résultats
+  d'aujourd'hui ; kill > stop > LLM > plafonds ; kill absent ⇒ mêmes octets, même exception, même traceback ; LLM seul ⇒ 19.
+- **I112 Exemptions** — `final`, outil lancé (3 issues), dernier outil de recon, inactivité (10, 0, 11) : transitions ET codes égaux à la
+  référence, puis 14 au dispatch suivant ; zéro appel de plus.
+- **I113 Config** — toute config invalide ou inchargeable ⇒ 2, texte fermé, arborescence identique, sur les sept commandes, unattended et MCP ;
+  canari dans CHAQUE clé, valeur et chemin ⇒ absent de stdout et stderr.
+- **I114 Stderr sans donnée** — canari dans cible, hôtes, chemins, carte, routage, `scope.json`, `campaign.json`, variables, argv, textes
+  d'exception ⇒ absent de stderr sur CHAQUE chemin de F5/F6 et de stdout si exit 1 ; stdout des listes inchangé octet pour octet.
+- **I115 Inattendu** — exception quelconque injectée dans chaque `cmd_runner_*` et dans l'unattended ⇒ texte fixe, exit 1, aucun
+  « Traceback » ; commandes attended ⇒ traceback inchangé ; `KeyboardInterrupt`/`SystemExit`/`Halt` traversent.
+
+#### S4.19.5 Exceptions nominatives (liste FERMÉE, sonde + suite entière)
+**S4-10a : aucune.** **S4-10b** (lignes de `42bdac5`) :
+| # | Ligne | Changement |
+|---|---|---|
+| K1 | `tests/test_cost_budget_e2e.py:241` | `` `tariff` in EUR `` ⇒ `` `tariff` in budget.cost_currency `` |
+| K2 | `tests/test_cost_budget_e2e.py:270` | `model card(s) of {phase} need …` et `other-card` absent |
+| K3 | `tests/test_cost_budget_e2e.py:282` | `tariff.input_per_mtok` ⇒ texte fixe des cartes |
+| K4 | `tests/test_llm_stop.py:2096` | chemin de la variable : `flag_label` au lieu du chemin |
+| K5 | `tests/test_llm_stop.py:2129` | idem (engagement) ; `code == 1` conservé |
+| K6 | `tests/test_request_journal.py:1083` | texte sans dossier de cible |
+| K7 | `tests/test_runner_webhook.py:1535-1536` | `pytest.raises(RuntimeError)` ⇒ `cli.main(…) == 1` ; fermeture unique conservée |
+**S4-10c** : Z1. K4/K5 remplacent l'assertion par le libellé attendu, ils ne la suppriment pas. Aucun golden. Non prouvé : vrai
+runner + journald ; vrai serveur de modèle coupé pendant un kill ; phrases de docs ; `ruff` (la sonde avait 7 écarts de
+forme) ; mutants (à exécuter sur l'implémentation).
+
+#### S4.19.6 Tests d'abord, mutants, règles d'agent
+Fichiers NOUVEAUX : `tests/test_kill_late.py` (I109–I112 ; réutilise `drive`/`Case` de `tests/test_llm_stop.py` par import, sans le
+modifier) et `tests/test_fixed_errors.py` (I113–I115). **Ordre obligatoire** : écrire le test, le montrer ROUGE sur l'arbre avant
+correctif (F2, F3, F5, F6 rejoués), puis corriger ; l'ingénieur rapporte les deux sorties.
+Mutants S4-10a (chacun rouge) : `check_kill` retiré de `_check_llm_stop`, de P7, de `fail`, de `recon_asset`, de `rank_surface`, de
+`cmd_recon` ; `check()` au lieu de `check_kill()` (SIGTERM ⇒ arrêt) ; LLM avant kill ; contrôle APRÈS `log_step`/transition ; chaque appel
+de `run_react` retiré ; `final` arrêté ; contrôle à l'inactivité ; contrôle entre `complete` et `settle` ; kill de cible ou variable ignorés ;
+P8 qui avale ; `halts None` qui plante.
+Mutants S4-10b : `except` limité à `YAMLError` ou à la lecture ; `from exc` ; `str(exc)` ou valeur réintroduits dans CHAQUE texte ; clé inconnue ou
+en double reprise ; `_INT_MAX` retirée ; nom de variable non documenté affiché ; `flag_label` : chaque branche, familles inversées ; un
+`_quiet_stderr` retiré, ou texte fixe oublié (stderr vide) ; `_quiet_stderr` autour du moteur ; rattrapage de `main` étendu à l'attended, ou
+code 2 ; nom de fichier complet ; `<target>` absent à 1 ; alias remplacé par la cible ; sous-classe rattrapée après la base (MCP).
+**Règles d'agent** : jamais `pkill`/`killall` ni motif de processus ; ne terminer que ses PROPRES PID ; jamais muter l'arbre vivant (copie
+jetable nommée, seule supprimée) ; test rouge HORS liste ⇒ S'ARRÊTER et rapporter ; ni `skip`, ni `xfail`, ni golden régénéré.
+
+#### S4.19.7 Documentation et unités de commit
+Docs — S4-10a : runbook §5 (`packaging/systemd/README.md` « Effect » : une réponse reçue après le kill n'a pas d'effet sauf conclusion ;
+outil déjà lancé ; gates/rapports peuvent encore sortir 10/0/11 ; levée ⇒ rejeu), `README.md` (code 14), `SHAKEDOWN.md` (kill pendant
+un appel ⇒ 14, item inchangé). S4-10b : runbook (« the message names the variable » ⇒ seulement les noms documentés, `:203` ; config
+inutilisable : section, jamais clé inconnue, `:339` ; stderr sans cible, stdout listes ; diagnostic = `runner status|review`, ou relancer la
+commande attended à la main), `README.md`, `configs/runner.example.yaml` (`:8`), docstrings. Phrases épinglées de
+`tests/test_systemd_unit.py` conservées.
+| Ordre | Commit | Fichiers |
+|---|---|---|
+| 0 | `docs(plan): hardening contract (v1.27)` | `PLAN.md` SEUL |
+| 1 | `fix(halt): a kill engaged during the last call is 14 (S4-10a)` | `security/halt.py`, `orchestrator/react.py`, `mcp/server.py`, `campaign/engine.py`, `cli.py` (`cmd_recon`), docs, `tests/test_kill_late.py` |
+| 2 | `fix(runner): no value nor target name in error output (S4-10b)` | `runner/{config,channels,supervisor,__init__}.py`, `security/halt.py` (`flag_label`), `cli.py`, docs, `tests/test_fixed_errors.py`, K1–K7 |
+| — | `dac16fb` (S4-10c) | `tests/test_cost_meter.py` (déjà committé) |
+Commits directs sur `main`, revue indépendante de 1 puis de 2. **Débloqués** après le commit 0 : core-engineer (1), tooling-engineer (2),
+eval-engineer (tests).
+
+#### S4.19.8 Décisions
+**Utilisateur (CONFIRMÉES, ne pas rouvrir)** : code 20 pour le coût ; `--llm` couvre le classement de surface (19) ; refus d'un alias
+nommant une cible ; saut d'horloge > 24 h accepté (ancrage monotone = D.25(n), hors lot) ; S4-10a « exactement comme » S4-9c.
+**Orchestrateur** : résiduel (e) de §S4.18.2. **Architecte (défauts révisables avant l'unité)** : hyp. 311–320, dont : `final`,
+outil lancé et dernier outil de recon exempts ; inactivité non bloquée ; stdout (codes ≠ 1) inchangé ; alias et chemins globaux
+admis ; K1–K7. Aucune question bloquante. À porter à l'utilisateur : D.25(l) (`runner kill` et `.env` illisible), D.25(m).
