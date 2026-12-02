@@ -36,7 +36,7 @@ class FakeRunner:
     def available(self, tool: str) -> bool:
         return tool in self._present
 
-    def run(self, argv, *, stdin=None, timeout=120.0, env=None):  # type: ignore[no-untyped-def]
+    def run(self, argv, *, stdin=None, timeout=120.0, env=None, cwd=None):  # type: ignore[no-untyped-def]
         self.calls.append(argv)
         if argv[0] not in self._present:
             return CommandResult(present=False, returncode=127, stdout="", stderr="")

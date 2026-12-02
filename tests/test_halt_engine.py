@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import signal
 import socket
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -268,7 +268,8 @@ class FakeRunner:
         return True
 
     def run(self, argv: list[str], *, stdin: str | None = None,
-            timeout: float = 120.0) -> CommandResult:
+            timeout: float = 120.0, env: Mapping[str, str] | None = None,
+            cwd: str | None = None) -> CommandResult:
         self.runs.append(list(argv))
         if self.on_run is not None:
             self.on_run(len(self.runs))

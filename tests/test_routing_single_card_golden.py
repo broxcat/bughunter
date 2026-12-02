@@ -63,7 +63,7 @@ import os
 import re
 import socket
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -277,7 +277,8 @@ class _ReconRunner:
         return tool == "katana"
 
     def run(self, argv: list[str], *, stdin: str | None = None,
-            timeout: float = 120.0) -> CommandResult:
+            timeout: float = 120.0, env: Mapping[str, str] | None = None,
+            cwd: str | None = None) -> CommandResult:
         url = argv[argv.index("-u") + 1]
         self._rig.crawled.append(url)
         out = "".join(f"{u}\n" for u in CRAWL.get(url, []))

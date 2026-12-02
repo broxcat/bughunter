@@ -136,6 +136,10 @@
    "runner_argvs": [
     [
      "katana",
+     "-duc",
+     "-fs",
+     "fqdn",
+     "-dr",
      "-silent",
      "-u",
      "https://shop.example/",
@@ -148,6 +152,10 @@
     ],
     [
      "katana",
+     "-duc",
+     "-fs",
+     "fqdn",
+     "-dr",
      "-silent",
      "-u",
      "https://shop.example/",
@@ -250,6 +258,10 @@
    "runner_argvs": [
     [
      "katana",
+     "-duc",
+     "-fs",
+     "fqdn",
+     "-dr",
      "-silent",
      "-u",
      "https://app.shop.example/",
@@ -1070,6 +1082,10 @@
    "runner_argvs": [
     [
      "katana",
+     "-duc",
+     "-fs",
+     "fqdn",
+     "-dr",
      "-silent",
      "-u",
      "https://files.example/",
@@ -1118,6 +1134,10 @@
    "runner_argvs": [
     [
      "katana",
+     "-duc",
+     "-fs",
+     "fqdn",
+     "-dr",
      "-silent",
      "-u",
      "https://files.example/",

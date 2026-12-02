@@ -15,7 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import socket
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -107,7 +107,8 @@ class _ReconRunner:
         return tool == "katana"
 
     def run(self, argv: list[str], *, stdin: str | None = None,
-            timeout: float = 120.0) -> CommandResult:
+            timeout: float = 120.0, env: Mapping[str, str] | None = None,
+            cwd: str | None = None) -> CommandResult:
         url = argv[argv.index("-u") + 1]
         self.crawled.append(url)
         out = DISCOVERED + "\n" if url == "https://shop.example/" else ""

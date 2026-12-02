@@ -66,7 +66,8 @@ class FakeRecon:
         return True
 
     def run(self, argv: list[str], *, stdin: str | None = None,
-            timeout: float = 120.0) -> CommandResult:
+            timeout: float = 120.0, env: Mapping[str, str] | None = None,
+            cwd: str | None = None) -> CommandResult:
         self.runs.append(list(argv))
         self.clock.advance(self.seconds)
         return CommandResult(present=True, returncode=0, stdout="", stderr="")

@@ -31,7 +31,7 @@ import itertools
 import json
 import os
 import socket
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -682,7 +682,8 @@ class _Katana:
         return tool == "katana"
 
     def run(self, argv: list[str], *, stdin: str | None = None,
-            timeout: float = 120.0) -> CommandResult:
+            timeout: float = 120.0, env: Mapping[str, str] | None = None,
+            cwd: str | None = None) -> CommandResult:
         url = argv[argv.index("-u") + 1]
         out = DISCOVERED + "\n" if url == "https://shop.example/" else ""
         return CommandResult(present=True, returncode=0, stdout=out, stderr="")

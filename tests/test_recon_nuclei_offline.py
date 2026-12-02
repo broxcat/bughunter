@@ -412,14 +412,16 @@ class EnvSpy(FakeRunner):
         self.raises = raises
         self.envs: list[Mapping[str, str] | None] = []
         self.snaps: list[Snapshot] = []
+        self.cwds: list[str | None] = []
 
-    def run(self, argv, *, stdin=None, timeout=120.0, env=None):  # type: ignore[no-untyped-def]
+    def run(self, argv, *, stdin=None, timeout=120.0, env=None, cwd=None):  # type: ignore[no-untyped-def]
+        self.cwds.append(cwd)
         self.envs.append(env)
         if env is not None:
             self.snaps.append(Snapshot(env))
         if self.raises is not None:
             raise self.raises
-        return super().run(argv, stdin=stdin, timeout=timeout, env=env)
+        return super().run(argv, stdin=stdin, timeout=timeout, env=env, cwd=cwd)
 
 
 def _isolated(tmp_path: Path, runner: EnvSpy, source: Mapping[str, str]) -> Snapshot:
@@ -433,7 +435,8 @@ def _isolated(tmp_path: Path, runner: EnvSpy, source: Mapping[str, str]) -> Snap
 def test_env_is_the_allowlist_plus_a_private_home(tmp_path: Path) -> None:
     snap = _isolated(tmp_path, EnvSpy({"nuclei": ""}), PARENT_ENV)
     home = snap.env["HOME"]
-    assert set(snap.env) == KEPT | {"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}
+    assert set(snap.env) == KEPT | {"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "TMPDIR"}
+    assert snap.env["TMPDIR"] == home
     assert {k: snap.env[k] for k in KEPT} == {k: PARENT_ENV[k] for k in KEPT}
     assert home != PARENT_ENV["HOME"] and os.path.isabs(home)
     assert snap.env["XDG_CONFIG_HOME"] == os.path.join(home, ".config")
@@ -596,16 +599,20 @@ def test_guarded_runner_without_env_calls_old_runners_unchanged(tmp_path: Path,
     assert guarded.run(["httpx"]).returncode == 0
 
 
-def test_pipeline_hands_nuclei_only_the_isolated_env(tmp_path: Path,
-                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pipeline_isolates_every_tool_and_nuclei_alone_gets_the_ignore_file(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(NUCLEI_TEMPLATES_ENV, _tdir(tmp_path))
     monkeypatch.setenv("PDCP_API_KEY", "k")
     j = _journal(tmp_path)
     runner = EnvSpy(_outputs())
     _pipeline(tmp_path, runner, _guard(audit=j))
     assert [a[0] for a in runner.calls] == ["subfinder", "httpx", "nuclei"]
-    assert runner.envs[:2] == [None, None]  # other tools: unchanged (inherit)
-    (snap,) = runner.snaps
-    assert "PDCP_API_KEY" not in snap.env and set(snap.files) == {
-        ".config/nuclei/.nuclei-ignore"}
+    assert None not in runner.envs  # every tool gets its own isolated env
+    snaps = runner.snaps
+    assert len(snaps) == 3
+    assert all("PDCP_API_KEY" not in s.env for s in snaps)
+    assert set(snaps[0].files) == set()  # subfinder: no provider file (tests/conftest.py)
+    assert set(snaps[1].files) == set()  # httpx
+    assert set(snaps[2].files) == {".config/nuclei/.nuclei-ignore"}
+    assert runner.cwds == [s.env["HOME"] for s in snaps]
     assert ("start", "nuclei") in _launches(j)  # still journaled as tool "nuclei"

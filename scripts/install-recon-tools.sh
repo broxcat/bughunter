@@ -243,6 +243,11 @@ done
 # NUCLEI_TEMPLATES_DIR='<that dir>' in /etc/bughunter/runner.env. nuclei gets a private
 # throwaway HOME holding a copy of <dir>/.nuclei-ignore. If <dir> or its .nuclei-ignore is
 # absent the nuclei step is skipped (nuclei is not launched).
+# Still no configuration for the other tools either: bughunter launches subfinder, httpx,
+# katana and gau with an allowlisted env and a private throwaway HOME/cwd (no config.yaml,
+# no .gau.toml, no proxy/API-key variables) and -duc. subfinder API keys, if wanted, are the
+# operator's optional /etc/bughunter/subfinder-providers.yaml (root:bughunter 0640) — this
+# script never writes it.
 templates_head() { git -C "$1" rev-parse HEAD 2>/dev/null; }
 templates_ok() { # <dir>: a clean checkout of exactly TEMPLATES_COMMIT
   local status

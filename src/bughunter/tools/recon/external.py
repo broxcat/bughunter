@@ -12,22 +12,45 @@ These are DETERMINISTIC, NON-LLM steps. Each wrapper:
 
 The subprocess boundary is behind :class:`CommandRunner` so the pipeline is fully
 testable without any tool installed (the tests inject canned stdout).
+
+Isolation (PLAN §S4.17, D.24a): every tool is launched through :func:`launch_isolated` —
+a bughunter-owned environment (:func:`tool_env` allowlist, no proxy / key / config variable)
+whose ``HOME`` / ``XDG_CONFIG_HOME`` / ``XDG_CACHE_HOME`` and working directory are a fresh
+private 0700 temp dir removed after the run, and ``-duc`` (no version check) pinned on the
+ProjectDiscovery tools. No operator ``config.yaml`` / ``.gau.toml`` / ``~/.pdcp`` is ever
+read; subfinder's only optional input is a validated provider-keys file COPIED into that
+private HOME (:func:`load_subfinder_providers`).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import sysconfig
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlsplit
+
+import yaml
+from yaml.events import (
+    AliasEvent,
+    CollectionStartEvent,
+    DocumentEndEvent,
+    DocumentStartEvent,
+    Event,
+    MappingStartEvent,
+    NodeEvent,
+    ScalarEvent,
+    SequenceEndEvent,
+    SequenceStartEvent,
+)
 
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
@@ -63,10 +86,11 @@ class CommandRunner(Protocol):
 
     def run(
         self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
-        env: Mapping[str, str] | None = None,
+        env: Mapping[str, str] | None = None, cwd: str | None = None,
     ) -> CommandResult:
-        """``env``: the tool's WHOLE environment (None = inherit). Only nuclei passes one,
-        and callers forward it only when given, so runners of other tools may omit it."""
+        """``env``/``cwd``: the tool's WHOLE environment and working directory (None =
+        inherit). Every recon wrapper passes both; callers forward each only when not None,
+        so runners that predate them are still called unchanged when neither is given."""
         ...
 
 
@@ -98,20 +122,25 @@ class SubprocessRunner:
 
     def run(
         self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
-        env: Mapping[str, str] | None = None,
+        env: Mapping[str, str] | None = None, cwd: str | None = None,
     ) -> CommandResult:
+        """Run ``argv`` (no shell). The child NEVER inherits our fd 0: without ``stdin`` it
+        reads ``/dev/null`` (katana would otherwise read bughunter's stdin — the MCP JSON-RPC
+        stream or a pipe — as extra targets); with ``stdin`` it gets exactly that text."""
         if not self.available(argv[0]):
             return CommandResult(present=False, returncode=127, stdout="", stderr="")
+        child_env = None if env is None else dict(env)
         try:
-            proc = subprocess.run(  # noqa: S603 - argv list, no shell, trusted tool names
-                argv,
-                input=stdin,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-                env=None if env is None else dict(env),
-            )
+            if stdin is None:
+                proc = subprocess.run(  # noqa: S603 - argv list, no shell, trusted tool names
+                    argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    timeout=timeout, check=False, env=child_env, cwd=cwd,
+                )
+            else:
+                proc = subprocess.run(  # noqa: S603 - argv list, no shell, trusted tool names
+                    argv, input=stdin, capture_output=True, text=True,
+                    timeout=timeout, check=False, env=child_env, cwd=cwd,
+                )
         except (OSError, subprocess.SubprocessError) as exc:  # pragma: no cover - env dep
             return CommandResult(present=True, returncode=1, stdout="", stderr=str(exc))
         return CommandResult(
@@ -181,16 +210,371 @@ def _dedupe(items: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(items))
 
 
+# --- isolated launch: the ONLY way a wrapper starts its tool (PLAN §S4.17.2) ----------------
+
+# The ONLY variables a recon tool inherits: its config file location, PDCP upload/credentials,
+# provider API keys, proxies, NUCLEI_*/SUBFINDER_*… are never passed. HOME / XDG_* are ours.
+TOOL_ENV_ALLOW = ("PATH", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR")
+TOOL_ENV_ALLOW_PREFIX = "LC_"
+NUCLEI_ENV_ALLOW = TOOL_ENV_ALLOW  # aliases kept for the 0043b5b callers / tests
+NUCLEI_ENV_ALLOW_PREFIX = TOOL_ENV_ALLOW_PREFIX
+
+
+def tool_env(source: Mapping[str, str], home: str) -> dict[str, str]:
+    """The WHOLE environment of a recon tool: the keys of ``source`` in TOOL_ENV_ALLOW or
+    starting with TOOL_ENV_ALLOW_PREFIX, plus HOME=home,
+    XDG_CONFIG_HOME=os.path.join(home, ".config"), XDG_CACHE_HOME=os.path.join(home, ".cache"),
+    TMPDIR=home (the tool's temp files die with the home). Nothing else (no proxy, no key, no
+    BUGHUNTER_*, never the source's TMPDIR), whatever ``source`` holds.
+
+    The goflags tools (subfinder / httpx / katana / nuclei) read ``<UserConfigDir>/<tool>/
+    config.yaml`` (goflags path.go) and merge it into every flag left off argv; a FRESH
+    config dir has none, so goflags writes its default and merges nothing. gau reads
+    ``$HOME/.gau.toml``, absent there too. ``HOME`` also hides ``~/.pdcp`` credentials."""
+    env = {k: v for k, v in source.items()
+           if k in TOOL_ENV_ALLOW or k.startswith(TOOL_ENV_ALLOW_PREFIX)}
+    env["HOME"] = home
+    env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
+    env["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
+    # Go's os.TempDir(): hmap's leveldb dirs (and its sweep of old leftovers), nuclei-tmp-*,
+    # tlsx's openssl.cnf… all land in the private home and are removed with it.
+    env["TMPDIR"] = home
+    return env
+
+
+def isolated_home(tool: str) -> tempfile.TemporaryDirectory[str]:
+    """tempfile.TemporaryDirectory(prefix=f"bughunter-{tool}-") — created (mkdtemp, 0700,
+    under tempfile.gettempdir()) AT CALL TIME, so a creation OSError is raised here, before
+    any ``with``; used as a context manager it yields the path and removes the tree on every
+    exit path (exceptions included)."""
+    return tempfile.TemporaryDirectory(prefix=f"bughunter-{tool}-")
+
+
+def _write_private(home: str, relpath: str, data: bytes) -> None:
+    """Write ``data`` at ``home/relpath``: parents 0700, the file created EXCLUSIVELY (never
+    through a pre-existing file or symlink) with mode 0600."""
+    path = os.path.join(home, *relpath.split("/"))
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+    finally:
+        os.close(fd)
+
+
+def _read_fd(fd: int, limit: int) -> bytes:
+    """Up to ``limit`` bytes from ``fd`` (OSError on failure)."""
+    chunks: list[bytes] = []
+    size = 0
+    while size < limit:
+        chunk = os.read(fd, limit - size)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks)
+
+
+def launch_isolated(
+    runner: CommandRunner, tool: str, argv: list[str], *, source: Mapping[str, str],
+    stdin: str | None = None, timeout: float, files: Mapping[str, bytes] | None = None,
+) -> CommandResult | None:
+    """The ONLY way a recon wrapper launches its tool.
+
+    1. a private HOME (:func:`isolated_home`) — OSError => ``None`` (nothing launched);
+    2. inside it, each ``files`` item (relative POSIX path -> bytes), parents 0700, file 0600
+       created with O_EXCL|O_NOFOLLOW — OSError => ``None`` (nothing launched, tree removed);
+    3. ``runner.run(argv, stdin=stdin, timeout=timeout, env=tool_env(source, h), cwd=h)``
+       with the HOME as working directory; any exception of ``runner.run`` propagates
+       UNCHANGED, after the HOME is removed. ``None`` never falls back to an inherited env."""
+    try:
+        home = isolated_home(tool)
+    except OSError:
+        return None
+    with home as h:
+        try:
+            for relpath, data in (files or {}).items():
+                _write_private(h, relpath, data)
+        except OSError:
+            return None
+        return runner.run(argv, stdin=stdin, timeout=timeout, env=tool_env(source, h), cwd=h)
+
+
+def _home_unavailable(tool: str) -> ReconStep:
+    return _skipped(tool, f"{tool} private home unavailable")
+
+
 # --- subfinder: subdomain enumeration ----------------------------------------
+
+# Pinned right after the binary (subfinder v2.17.0): -duc = no version check to
+# api.pdtm.sh (a machine id, outside the guard). A flag on argv cannot be changed by config.
+SUBFINDER_PINS = ("-duc",)
+# The operator's OPTIONAL provider-keys file (PLAN §S4.17.4): validated, then COPIED to the
+# private HOME's default location (subfinder reads $XDG_CONFIG_HOME/subfinder/
+# provider-config.yaml) — never referenced with -pc. Absent => subfinder runs without keys.
+SUBFINDER_PROVIDERS_ENV = "BUGHUNTER_SUBFINDER_PROVIDERS"
+DEFAULT_SUBFINDER_PROVIDERS = "/etc/bughunter/subfinder-providers.yaml"
+SUBFINDER_PROVIDERS_MAX_BYTES = 65536
+SUBFINDER_PROVIDERS_HOME_PATH = ".config/subfinder/provider-config.yaml"
+# The ONLY subfinder v2.17.0 sources that take a HOST from the key (the others have a constant
+# base URL); subfinder splits each entry on ":" and sends the apex (+ key) to that host. Every
+# pattern is used with fullmatch ONLY (``$`` would accept a trailing newline) and nothing is
+# lower-cased (an upper-case host is refused, never rewritten).
+_INTELX_HOST = re.compile(r"(?:[a-z0-9-]+\.)*intelx\.io")             # fullmatch only
+_REDHUNTLABS_BASE = re.compile(r"https://reconapi\.redhuntlabs\.com/[A-Za-z0-9._~/-]*")
+_ZOOMEYE_HOSTS = frozenset({"zoomeye.ai", "zoomeye.hk"})
+_KEY = re.compile(r"[^\s:]+")
+# Rule 11 (strict parse): source names as subfinder spells them, and entries over an alphabet
+# the canonical emitter can write inside "…" with NO escape: printable ASCII without space,
+# '"' (0x22), '$' (0x24) and '\\' (0x5c). Both used with fullmatch only.
+_SOURCE_NAME = re.compile(r"[a-z][a-z0-9]{0,63}")
+_ENTRY = re.compile(r"[\x21\x23\x25-\x5b\x5d-\x7e]{1,512}")
+_ENTRY_STYLES = (None, "'", '"')  # plain, single- or double-quoted (never block | / >)
+
+
+def resolve_subfinder_providers(path: str | None = None,
+                                env: Mapping[str, str] | None = None) -> str:
+    """explicit ``path`` > non-empty env[SUBFINDER_PROVIDERS_ENV] (env None => os.environ) >
+    the module global DEFAULT_SUBFINDER_PROVIDERS, read AT CALL TIME (tests patch it)."""
+    if path is not None:
+        return path
+    environ = os.environ if env is None else env
+    return environ.get(SUBFINDER_PROVIDERS_ENV) or DEFAULT_SUBFINDER_PROVIDERS
+
+
+def _plain_empty(event: Event | None) -> bool:
+    return isinstance(event, ScalarEvent) and event.style is None and event.value == ""
+
+
+def _first_document(events: list[Event]) -> list[Event]:
+    """The node events of the first document (Go's yaml Decoder.Decode reads only that one)."""
+    body: list[Event] = []
+    inside = False
+    for event in events:
+        if isinstance(event, DocumentStartEvent):
+            inside = True
+        elif isinstance(event, DocumentEndEvent):
+            break
+        elif inside:
+            body.append(event)
+    return body
+
+
+def _strict_providers(text: str) -> dict[str, list[str]] | None:
+    """Rule 11 (b)–(f): the provider keys, built from the PARSE EVENTS only (no constructor:
+    no merge key, no alias resolution, no type resolution), or None (=> ``malformed``).
+
+    Refused: any alias, anchor, explicit tag (``!`` included) or directive; more than one
+    document; a root that is neither absent / plain-empty nor a mapping; a key that is not a
+    plain scalar fullmatching _SOURCE_NAME, or seen before; a value that is neither
+    plain-empty nor a sequence of plain / quoted scalars fullmatching _ENTRY."""
+    try:
+        events = list(yaml.parse(text, Loader=yaml.SafeLoader))
+    except yaml.YAMLError:
+        return None
+    documents = 0
+    for event in events:  # (c)
+        if isinstance(event, AliasEvent):
+            return None
+        if isinstance(event, NodeEvent) and event.anchor is not None:
+            return None
+        if isinstance(event, (ScalarEvent, CollectionStartEvent)) and event.tag is not None:
+            return None
+        if isinstance(event, DocumentStartEvent):
+            if event.version is not None or event.tags is not None:
+                return None
+            documents += 1
+    if documents > 1:
+        return None
+    body = _first_document(events)  # (d)
+    if not body or (len(body) == 1 and _plain_empty(body[0])):
+        return {}
+    if not isinstance(body[0], MappingStartEvent):
+        return None
+    inner = iter(body[1:-1])  # body[-1] closes the root mapping
+    keys: dict[str, list[str]] = {}
+    for key in inner:
+        if not (isinstance(key, ScalarEvent) and key.style is None  # (e)
+                and _SOURCE_NAME.fullmatch(key.value) and key.value not in keys):
+            return None
+        value = next(inner, None)  # (f)
+        if _plain_empty(value):
+            keys[key.value] = []
+            continue
+        if not isinstance(value, SequenceStartEvent):
+            return None
+        entries: list[str] = []
+        for item in inner:
+            if isinstance(item, SequenceEndEvent):
+                break
+            if not (isinstance(item, ScalarEvent) and item.style in _ENTRY_STYLES
+                    and _ENTRY.fullmatch(item.value)):
+                return None
+            entries.append(item.value)
+        else:
+            return None  # unterminated sequence
+        keys[key.value] = entries
+    return keys
+
+
+def render_subfinder_providers(keys: Mapping[str, Sequence[str]]) -> bytes:
+    """v1.24.3 canonical rendering (the ONLY bytes subfinder ever reads). ``keys`` already
+    validated (names fullmatch _SOURCE_NAME, entries fullmatch _ENTRY). Empty => b"{}\n";
+    else, names in sorted() order: '"<name>": []\n' for an empty list, otherwise
+    '"<name>":\n' then '  - "<entry>"\n' per entry in file order (duplicates kept); ASCII, LF.
+
+    Hand-written, not yaml.safe_dump: double-quoted one-line scalars over an alphabet without
+    '"' and '\\' need no escape, so Go's yaml.v3 reads exactly the validated text."""
+    if not keys:
+        return b"{}\n"
+    lines: list[str] = []
+    for name in sorted(keys):
+        entries = keys[name]
+        if not entries:
+            lines.append(f'"{name}": []\n')
+            continue
+        lines.append(f'"{name}":\n')
+        lines.extend(f'  - "{entry}"\n' for entry in entries)
+    return "".join(lines).encode("ascii")
+
+
+def _intelx_entry_ok(entry: str) -> bool:
+    """``<host>.intelx.io:<key>`` (intelx.go: host and key, exactly 2 parts)."""
+    parts = entry.split(":")
+    return (len(parts) == 2 and re.fullmatch(_INTELX_HOST, parts[0]) is not None
+            and re.fullmatch(_KEY, parts[1]) is not None)
+
+
+def _redhuntlabs_entry_ok(entry: str) -> bool:
+    """``https://reconapi.redhuntlabs.com/<path>:<key>`` (redhuntlabs.go: exactly 3 parts,
+    base URL = parts[0] + ":" + parts[1]); a port makes 4 parts and is refused."""
+    parts = entry.split(":")
+    return (len(parts) == 3
+            and re.fullmatch(_REDHUNTLABS_BASE, parts[0] + ":" + parts[1]) is not None
+            and re.fullmatch(_KEY, parts[2]) is not None)
+
+
+def _zoomeye_entry_ok(entry: str) -> bool:
+    """``zoomeye.ai:<key>`` or ``zoomeye.hk:<key>`` (zoomeyeapi.go: https://api.<host>/…)."""
+    parts = entry.split(":")
+    return (len(parts) == 2 and parts[0] in _ZOOMEYE_HOSTS
+            and re.fullmatch(_KEY, parts[1]) is not None)
+
+
+# (exact provider key, entry check) — the order the problems are reported in.
+_HOST_BEARING_SOURCES: tuple[tuple[str, Callable[[str], bool]], ...] = (
+    ("intelx", _intelx_entry_ok),
+    ("redhuntlabs", _redhuntlabs_entry_ok),
+    ("zoomeyeapi", _zoomeye_entry_ok),
+)
+
+
+def _read_providers_fd(path: str, st: os.stat_result) -> tuple[bytes | None, str | None]:
+    """Rule 9: open WITHOUT following a link and WITHOUT blocking (a FIFO swapped in cannot
+    hang us), re-check on the descriptor what was checked on the path, then read at most
+    MAX + 1 bytes from that same descriptor — what is read is what was checked."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None, "unreadable"
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            return None, "not a regular file"
+        if fst.st_mode & 0o022:
+            return None, "group/other writable"
+        if fst.st_uid not in {0, os.geteuid()}:
+            return None, "foreign owner"
+        if fst.st_size > SUBFINDER_PROVIDERS_MAX_BYTES:
+            return None, "too large"
+        if (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+            return None, "changed while reading"
+        data = _read_fd(fd, SUBFINDER_PROVIDERS_MAX_BYTES + 1)
+    except OSError:
+        return None, "unreadable"
+    finally:
+        os.close(fd)
+    if len(data) > SUBFINDER_PROVIDERS_MAX_BYTES:
+        return None, "too large"
+    return data, None
+
+
+def load_subfinder_providers(path: str) -> tuple[bytes | None, str | None]:
+    """(render_subfinder_providers(validated), None) valid — NEVER the operator bytes;
+    (None, None) absent => run with no keys; (None, problem) invalid.
+
+    The checks run in this order, the first failure being the problem: absolute; normalised;
+    present (``lstat``); not a symlink; a regular file; not group/other writable; owned by
+    root or by us; at most 64 KiB; the same checks again on the descriptor opened with
+    O_NOFOLLOW|O_NONBLOCK, which must be the inode checked, and at most 64 KiB read; no ``$``
+    (subfinder substitutes ``$VAR`` from its environment); UTF-8 YAML in the strict subset of
+    :func:`_strict_providers` (no anchor / alias / tag / directive / merge / duplicate, one
+    document, ``name: [entry, …]``); every entry of the three host-bearing sources
+    (``intelx``, ``redhuntlabs``, ``zoomeyeapi``) pointing at the real provider. What is
+    returned is bughunter's own canonical rendering of the validated keys (rule 13): two YAML
+    parsers are never trusted to agree on the operator's bytes."""
+    if not path or not os.path.isabs(path):
+        return None, "not an absolute path"
+    if path == "/" or os.path.normpath(path) != path or path.startswith("//"):
+        return None, "not a normalised path"
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return None, "unreadable"
+    if stat.S_ISLNK(st.st_mode):
+        return None, "a symlink"
+    if not stat.S_ISREG(st.st_mode):
+        return None, "not a regular file"
+    if st.st_mode & 0o022:
+        return None, "group/other writable"
+    if st.st_uid not in {0, os.geteuid()}:
+        return None, "foreign owner"
+    if st.st_size > SUBFINDER_PROVIDERS_MAX_BYTES:
+        return None, "too large"
+    data, problem = _read_providers_fd(path, st)
+    if data is None:
+        return None, problem
+    if b"$" in data:
+        return None, "env substitution refused"
+    try:
+        text = data.decode("utf-8")  # (a)
+    except UnicodeDecodeError:
+        return None, "malformed"
+    keys = _strict_providers(text)
+    if keys is None:
+        return None, "malformed"
+    for source, entry_ok in _HOST_BEARING_SOURCES:
+        if not all(entry_ok(entry) for entry in keys.get(source, [])):
+            return None, f"{source} key refused"
+    # Rule 13: subfinder reads bughunter's canonical rendering, NEVER the operator bytes.
+    return render_subfinder_providers(keys), None
 
 
 def run_subfinder(
-    runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, domain: str, *, timeout: float = 120.0
+    runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, domain: str, *,
+    timeout: float = 120.0, providers: str | None = None, env: Mapping[str, str] | None = None,
 ) -> ReconStep:
-    """Enumerate subdomains of ``domain``; keep ONLY hosts the guard still allows."""
+    """Enumerate subdomains of ``domain``; keep ONLY hosts the guard still allows.
+
+    Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``); the
+    provider-keys file (``providers`` > ``$BUGHUNTER_SUBFINDER_PROVIDERS`` > default) is
+    copied into the private HOME when valid, absent => no keys, invalid => skipped step."""
     if not runner.available(SUBFINDER):
         return _skipped(SUBFINDER, "subfinder not installed")
-    res = runner.run([SUBFINDER, "-silent", "-d", domain], timeout=timeout)
+    source = os.environ if env is None else env
+    path = resolve_subfinder_providers(providers, source)
+    data, problem = load_subfinder_providers(path)
+    if problem is not None:
+        return _skipped(SUBFINDER, f"subfinder provider config {problem}: {path}")
+    files = {} if data is None else {SUBFINDER_PROVIDERS_HOME_PATH: data}
+    argv = [SUBFINDER, *SUBFINDER_PINS, "-silent", "-d", domain]
+    res = launch_isolated(runner, SUBFINDER, argv, source=source, timeout=timeout, files=files)
+    if res is None:
+        return _home_unavailable(SUBFINDER)
     raw_ref = write_raw(ctx, SUBFINDER, res.stdout, "txt")
     in_scope: list[str] = []
     dropped = 0
@@ -207,6 +591,9 @@ def run_subfinder(
 
 
 # --- httpx: live-host probing -------------------------------------------------
+
+# httpx v1.12.0: -duc = no version check to api.pdtm.sh.
+HTTPX_PINS = ("-duc",)
 
 
 def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]], int]:
@@ -259,16 +646,25 @@ def run_httpx(
     identity: ReconIdentity,
     *,
     timeout: float = 120.0,
+    env: Mapping[str, str] | None = None,
 ) -> ReconStep:
-    """Probe which of the in-scope ``hosts`` are live; keep only in-scope results."""
+    """Probe which of the in-scope ``hosts`` are live; keep only in-scope results.
+
+    The hosts go on stdin ONLY (no -u/-l): httpx's three inputs are additive. Isolated launch
+    (:func:`launch_isolated`, allowlist from ``env``/``os.environ``), ``-duc`` pinned."""
     if not runner.available(HTTPX):
         return _skipped(HTTPX, "httpx not installed")
     if not hosts:
         return ReconStep(tool=HTTPX, ran=True, note="no in-scope hosts to probe")
     argv = [
-        HTTPX, "-json", "-silent", "-rl", str(identity.rate_per_second), *identity.header_args()
+        HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(identity.rate_per_second),
+        *identity.header_args(),
     ]
-    res = runner.run(argv, stdin="\n".join(hosts), timeout=timeout)
+    source = os.environ if env is None else env
+    res = launch_isolated(runner, HTTPX, argv, source=source, stdin="\n".join(hosts),
+                          timeout=timeout)
+    if res is None:
+        return _home_unavailable(HTTPX)
     raw_ref = write_raw(ctx, HTTPX, res.stdout, "jsonl")
     endpoints, dropped = _parse_httpx(res.stdout, guard)
     live_hosts = sorted({str(e["host"]) for e in endpoints if e["host"]})
@@ -281,6 +677,11 @@ def run_httpx(
 
 
 # --- katana / gau: URL & endpoint discovery ----------------------------------
+
+# katana v1.8.0: -duc = no version check; -fs fqdn = crawl scope is the exact host (the
+# default rdn is the whole registrable domain, out-of-scope siblings included); -dr =
+# disable redirects (otherwise followed up to 10 hops to ANY host, unchecked).
+KATANA_PINS = ("-duc", "-fs", "fqdn", "-dr")
 
 
 def _urls_step(
@@ -309,15 +710,22 @@ def run_katana(
     *,
     depth: int = 2,
     timeout: float = 180.0,
+    env: Mapping[str, str] | None = None,
 ) -> ReconStep:
-    """Crawl ``url`` for in-scope endpoints (plain URL output, one per line)."""
+    """Crawl ``url`` for in-scope endpoints (plain URL output, one per line).
+
+    Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``; stdin is
+    ``/dev/null``, never bughunter's), :data:`KATANA_PINS` right after the binary."""
     if not runner.available(KATANA):
         return _skipped(KATANA, "katana not installed")
     argv = [
-        KATANA, "-silent", "-u", url, "-depth", str(depth),
+        KATANA, *KATANA_PINS, "-silent", "-u", url, "-depth", str(depth),
         "-rate-limit", str(identity.rate_per_second), *identity.header_args(),
     ]
-    res = runner.run(argv, timeout=timeout)
+    source = os.environ if env is None else env
+    res = launch_isolated(runner, KATANA, argv, source=source, timeout=timeout)
+    if res is None:
+        return _home_unavailable(KATANA)
     return _urls_step(KATANA, res, guard, ctx, "txt")
 
 
@@ -328,11 +736,18 @@ def run_gau(
     domain: str,
     *,
     timeout: float = 180.0,
+    env: Mapping[str, str] | None = None,
 ) -> ReconStep:
-    """Pull historical URLs for ``domain`` (gau has no header/rate flags we rely on)."""
+    """Pull historical URLs for ``domain`` (gau has no header/rate flags we rely on).
+
+    Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``): no
+    ``.gau.toml`` in the private HOME => gau's built-in defaults, no API key, no proxy."""
     if not runner.available(GAU):
         return _skipped(GAU, "gau not installed")
-    res = runner.run([GAU, "--subs", domain], timeout=timeout)
+    source = os.environ if env is None else env
+    res = launch_isolated(runner, GAU, [GAU, "--subs", domain], source=source, timeout=timeout)
+    if res is None:
+        return _home_unavailable(GAU)
     return _urls_step(GAU, res, guard, ctx, "txt")
 
 
@@ -361,15 +776,12 @@ NUCLEI_TEMPLATES_FLAG = "-ud"
 # a file only its template download writes — disabled by -duc. The checkout's copy is put
 # there, byte for byte, so nuclei applies it with its own parser.
 NUCLEI_IGNORE_FILE = ".nuclei-ignore"
-# The ONLY variables nuclei inherits (B1): its config file, PDCP upload/credentials, config-dir
-# redirection, proxies, NUCLEI_ARGS… are never passed. HOME / XDG_* are set by us.
-NUCLEI_ENV_ALLOW = ("PATH", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR")
-NUCLEI_ENV_ALLOW_PREFIX = "LC_"
+# Where the copy goes inside the private HOME: nuclei's config dir is $XDG_CONFIG_HOME/nuclei.
+NUCLEI_IGNORE_HOME_PATH = f".config/{NUCLEI}/{NUCLEI_IGNORE_FILE}"
 
 
 def nuclei_env(source: Mapping[str, str], home: str) -> dict[str, str]:
-    """The whole environment of a nuclei launch: the allowlist from ``source`` plus a
-    private ``HOME`` / ``XDG_CONFIG_HOME`` / ``XDG_CACHE_HOME`` under ``home``.
+    """Kept for 0043b5b callers/tests: returns tool_env(source, home).
 
     nuclei's config dir is ``$XDG_CONFIG_HOME/nuclei`` (pkg/catalog/config/nucleiconfig.go:
     380-385 via utils folder/std_dirs.go:36-41; goflags v0.1.75 path.go:14-20); a FRESH one
@@ -377,12 +789,7 @@ def nuclei_env(source: Mapping[str, str], home: str) -> dict[str, str]:
     131-138) — no operator/attacker ``target:``, ``dashboard:``, ``proxy:``… is applied.
     ``HOME`` also hides ``~/.pdcp`` credentials (utils auth/pdcp/creds.go:19-20).
     """
-    env = {k: v for k, v in source.items()
-           if k in NUCLEI_ENV_ALLOW or k.startswith(NUCLEI_ENV_ALLOW_PREFIX)}
-    env["HOME"] = home
-    env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
-    env["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
-    return env
+    return tool_env(source, home)
 
 
 def read_nuclei_ignore(templates_dir: str) -> tuple[bytes | None, str]:
@@ -467,11 +874,11 @@ def run_nuclei(
 
     nuclei never touches the network for itself: always ``-duc -ni -ept whois`` and the
     pinned templates dir (``templates_dir`` > ``env``/``os.environ`` ``NUCLEI_TEMPLATES_DIR``
-    > ``/opt/nuclei-templates``). It runs with a bughunter-owned environment
-    (:func:`nuclei_env`, allowlist taken from ``env``/``os.environ``) whose HOME is a fresh
-    0700 temp dir holding only the checkout's ``.nuclei-ignore``; the dir is removed after
-    the run, whatever happens. An unusable templates dir or ignore file is a skipped step —
-    nuclei is NOT launched.
+    > ``/opt/nuclei-templates``). It is launched like every recon tool
+    (:func:`launch_isolated`: :func:`tool_env` allowlist taken from ``env``/``os.environ``)
+    with a fresh 0700 temp HOME, also its cwd, holding only the checkout's ``.nuclei-ignore``;
+    the dir is removed after the run, whatever happens. An unusable templates dir or ignore
+    file is a skipped step — nuclei is NOT launched.
     """
     if not runner.available(NUCLEI):
         return _skipped(NUCLEI, "nuclei not installed")
@@ -488,13 +895,10 @@ def run_nuclei(
         return ReconStep(tool=NUCLEI, ran=True, note="no in-scope URLs to sweep")
     argv = nuclei_argv(tdir, identity, severity)
     # Private, never under state/: mkdtemp (0700), removed on every exit path.
-    with tempfile.TemporaryDirectory(prefix="bughunter-nuclei-") as home:
-        tool_env = nuclei_env(source, home)
-        config_dir = os.path.join(tool_env["XDG_CONFIG_HOME"], NUCLEI)
-        os.makedirs(config_dir, mode=0o700)
-        with open(os.path.join(config_dir, NUCLEI_IGNORE_FILE), "wb") as fh:
-            fh.write(ignore)
-        res = runner.run(argv, stdin="\n".join(urls), timeout=timeout, env=tool_env)
+    res = launch_isolated(runner, NUCLEI, argv, source=source, stdin="\n".join(urls),
+                          timeout=timeout, files={NUCLEI_IGNORE_HOME_PATH: ignore})
+    if res is None:
+        return _home_unavailable(NUCLEI)
     raw_ref = write_raw(ctx, NUCLEI, res.stdout, "jsonl")
     signals: list[dict[str, object]] = []
     dropped = 0

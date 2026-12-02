@@ -38,7 +38,6 @@ go install github.com/projectdiscovery/katana/cmd/katana@v1.8.0            # cra
 go install github.com/lc/gau/v2/cmd/gau@v2.2.4                             # historical URLs
 go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1        # light signals
 export PATH="$PATH:$(go env GOPATH)/bin"
-# optional: export CHAOS_API_KEY=... to enrich subdomain enumeration
 ```
 
 nuclei never fetches anything for itself: bughunter passes `-duc -ni -ept whois` (no update
@@ -49,6 +48,37 @@ private, throwaway HOME (no user `config.yaml`, no PDCP credentials or proxy var
 holding a copy of the checkout's `.nuclei-ignore`. It still resolves the in-scope names via
 its default public DNS resolvers. If the dir or its `.nuclei-ignore` is missing, the nuclei
 step is skipped, never launched.
+
+Every tool (subfinder, httpx, katana, gau, nuclei) is isolated the same way: its whole
+environment is an allowlist (`PATH`, `LANG`, `LC_*`, `TZ`, `SSL_CERT_FILE`, `SSL_CERT_DIR`)
+plus `HOME` / `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` / `TMPDIR` in a fresh private temp dir that
+is also its working directory and is removed after the run (with the tools' own temp files);
+stdin is `/dev/null` unless bughunter
+feeds the target list. So no `~/.config/<tool>/config.yaml`, `~/.gau.toml`, `~/.pdcp`,
+proxy variable or `<SOURCE>_API_KEY` from your shell ever reaches a tool, and the targets
+are only the ones bughunter puts on argv/stdin. subfinder, httpx and katana always get
+`-duc` (no version check to `api.pdtm.sh`); katana also `-fs fqdn -dr` (crawl the exact
+in-scope host, never follow a redirect — a root that only redirects yields no crawled URLs).
+Network per tool: subfinder sends the in-scope apex to its passive third-party sources; httpx
+probes the in-scope hosts; katana crawls the in-scope URL; gau queries wayback, commoncrawl,
+otx and urlscan (no config, no API key); httpx, katana and nuclei resolve names through
+public DNS resolvers (1.1.1.1, 8.8.8.8…) as well as the system's. Every result is
+re-filtered through the scope guard.
+
+subfinder API keys are optional: put them in `/etc/bughunter/subfinder-providers.yaml` (or
+the absolute path in `BUGHUNTER_SUBFINDER_PROVIDERS`), subfinder's `provider-config.yaml`
+format (`shodan: [key]`), owned by root or you, not group/other writable, ≤ 64 KiB, no `$`.
+It must use a strict YAML subset (one mapping of lower-case source names to lists of plain or
+quoted strings; no anchors, aliases, tags, directives, merge keys `<<`, duplicate keys or
+multiple documents), and bughunter writes its own canonical rendering of the validated keys
+into the tool's private HOME (your bytes are never handed to subfinder); absent ⇒ subfinder runs without
+keys; invalid ⇒ the subfinder step is skipped with the reason (`[skip] subfinder: skipped:
+subfinder provider config <problem>: <path>`). Exported `CHAOS_API_KEY`-style variables are
+NOT passed (SHAKEDOWN.md "Recon toolchain install (VPS)"). Three sources take a host from the
+key and must name the real provider, exactly (lower case, no port): `intelx:
+["<sub>.intelx.io:<key>"]`, `redhuntlabs: ["https://reconapi.redhuntlabs.com/<path>:<key>"]`,
+`zoomeyeapi: ["zoomeye.ai:<key>"]` (or `zoomeye.hk`); anything else is refused
+(`<source> key refused`).
 
 > Note: the Python `httpx` package also ships an `httpx` CLI. bughunter ignores a
 > `httpx` found inside a Python environment so it never masquerades as ProjectDiscovery's.

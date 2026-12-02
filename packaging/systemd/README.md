@@ -59,8 +59,25 @@ UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
 #     runner.env) and a private throwaway HOME/env (no config.yaml, no PDCP/proxy vars), so
 #     nuclei never accesses the network for templates, version checks or OAST; if the dir or
 #     its .nuclei-ignore is absent the nuclei step is skipped (SHAKEDOWN.md "Recon toolchain
-#     install (VPS)")
+#     install (VPS)"). subfinder, httpx, katana and gau get the same private HOME/cwd and
+#     allowlisted env (+ -duc; katana -fs fqdn -dr): no ~/.config/<tool>, ~/.gau.toml,
+#     proxy or *_API_KEY variable of the service user ever reaches them; TMPDIR is that
+#     private dir too, so the tools' temp files are removed with it.
 sudo bash /opt/bughunter/scripts/install-recon-tools.sh
+# optional subfinder API keys (once /etc/bughunter exists, 2.5): subfinder's
+# provider-config.yaml format (`shodan: [key]`), root:bughunter 0640, no `$`, ≤ 64 KiB;
+# validated (strict YAML subset: `name: [entry, ...]`, lower-case names; anchors, aliases,
+# tags, directives, merge keys `<<`, duplicate keys, multiple documents => `malformed`), then
+# RE-RENDERED by bughunter into subfinder's private HOME (your bytes never reach subfinder).
+# Another absolute path: BUGHUNTER_SUBFINDER_PROVIDERS='<path>' in runner.env. Absent =>
+# subfinder runs without keys; invalid (e.g. group-writable) => the subfinder step is skipped
+# with the reason. gau never gets a config or a key. Host-bearing keys must name the real
+# provider exactly (lower case, no port), else `<source> key refused`:
+#   intelx: ["<sub>.intelx.io:<key>"]   zoomeyeapi: ["zoomeye.ai:<key>"] (or zoomeye.hk)
+#   redhuntlabs: ["https://reconapi.redhuntlabs.com/<path>:<key>"]   (a DEFAULT source)
+#   install -o root -g bughunter -m 0640 subfinder-providers.yaml \
+#     /etc/bughunter/subfinder-providers.yaml
+#   stat -c '%U:%G %a' /etc/bughunter/subfinder-providers.yaml      # root:bughunter 640
 
 # 2.5 configuration + secrets
 install -d -o root -g bughunter -m 0750 /etc/bughunter

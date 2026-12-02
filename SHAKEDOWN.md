@@ -249,15 +249,88 @@ flags checked against the nuclei v3.11.1 source). The templates dir is
   and nuclei is not launched. The Docker image ships no templates: there the step is
   skipped unless a checkout is mounted at `/opt/nuclei-templates` (or at the path in
   `NUCLEI_TEMPLATES_DIR`).
-- Known gap (pre-existing, follow-up — NOT fixed here): httpx, subfinder and katana still
-  inherit the service environment and merge their own `~/.config/<tool>/config.yaml` (same
-  goflags mechanism); keep `/var/lib/bughunter/.config` free of tool configs.
+
+The other four tools are isolated the same way (`launch_isolated`, the only launch path of
+every wrapper). For each launch of subfinder, httpx, katana, gau and nuclei:
+
+- Allowlisted environment: the tool inherits ONLY `PATH`, `LANG`, `LC_*`, `TZ`,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`. No proxy variable (`HTTP(S)_PROXY`, `ALL_PROXY`,
+  `NO_PROXY`), no `PDCP_*` / `ENABLE_CLOUD_UPLOAD`, no `SUBFINDER_CONFIG` /
+  `SUBFINDER_PROVIDER_CONFIG`, no `<SOURCE>_API_KEY`, no `CAPTCHA_SOLVER_*` /
+  `AUTH_CREDENTIALS`, no `BUGHUNTER_*`.
+- Private HOME, cwd and TMPDIR: `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `TMPDIR` and the
+  working directory are a fresh `/tmp/bughunter-<tool>-*` dir (0700; under the unit's
+  `PrivateTmp=yes`), removed after the run, also when the tool fails, is killed on timeout or
+  the run is halted. The tools' own temp files (hmap's leveldb dirs, `nuclei-tmp-*`, tlsx's
+  `openssl.cnf`) therefore live and die in that dir; nothing new appears directly under `/tmp`
+  and hmap's sweep of old leftovers never touches the shared `/tmp`. So the service user's
+  `~/.config/<tool>/config.yaml` (merged by subfinder / httpx / katana / nuclei into every
+  flag left off argv: extra targets, proxy, output files, dashboard upload…), `~/.gau.toml`
+  and `~/.pdcp` are never read, and nothing is written in `/var/lib/bughunter` or in the
+  cwd. If that dir cannot be created the step is skipped
+  (`[skip] <tool>: skipped: <tool> private home unavailable`), never run with the inherited
+  environment.
+- No stdin: a tool launched without input reads `/dev/null`, never bughunter's own stdin
+  (the `mcp serve` JSON-RPC stream or a pipe); httpx and nuclei get exactly their target
+  list on stdin.
+- No version check: `-duc` right after the binary for subfinder, httpx and katana (nuclei
+  already has it): no request to `api.pdtm.sh`. gau has no version check.
+- Targets set by bughunter only: subfinder `-d <apex>`, katana `-u <url>`, gau one
+  positional apex, httpx the in-scope hosts on stdin (no `-u` / `-l`); a flag on argv cannot
+  be overridden by any config, and there is no config.
+- Network per tool: subfinder queries its third-party passive sources with the in-scope
+  apex (by design) and resolves nothing itself; httpx probes the in-scope hosts; katana
+  crawls the in-scope URL with `-fs fqdn -dr`: the crawl stays on that exact host and
+  redirects are NOT followed (a root URL that only redirects — e.g. `/` → `/login` — yields
+  no crawled URLs; coverage loss accepted, follow-up D.24(f)); gau queries wayback,
+  commoncrawl (plain `http://index.commoncrawl.org`), otx and urlscan with its built-in
+  defaults. httpx, katana and nuclei resolve the in-scope names through their default PUBLIC
+  DNS resolvers (1.1.1.1, 8.8.8.8…) besides `/etc/resolv.conf`; gau uses the system
+  resolver. Results are always re-filtered through the scope guard.
+- subfinder provider keys (optional): `/etc/bughunter/subfinder-providers.yaml`, or the
+  absolute path in `BUGHUNTER_SUBFINDER_PROVIDERS` (in `/etc/bughunter/runner.env`). Format:
+  subfinder's `provider-config.yaml` (`<source>: [key, …]`). Install it
+  `root:bughunter 0640`. It is validated (absolute normalised path, regular file — not a
+  symlink, not group/other writable, owned by root or the service user, ≤ 64 KiB — checked
+  on the path, then again on the opened descriptor, which must be the same inode
+  (`changed while reading` otherwise; a FIFO never blocks the read) —, no `$` anywhere
+  (subfinder would substitute `$VAR`), and a strict YAML subset (below)). bughunter then
+  RE-RENDERS the validated keys in its own canonical form and writes THAT into the private
+  HOME (`~/.config/subfinder/provider-config.yaml`): the operator's bytes are never copied,
+  subfinder never opens the operator's path and no `-pc` is passed. Accepted YAML subset:
+  one document whose root is a mapping (or an empty file / comments only); each key a plain,
+  unquoted, lower-case source name (`[a-z][a-z0-9]*`, e.g. `shodan`), at most once; each
+  value empty or a list (block `- x` or flow `[x, y]`) of plain, `'…'` or `"…"` strings of
+  1–512 printable ASCII characters without space, `"`, `\` or `$` (`123`, `true`, `null`
+  are kept as text). Refused as `malformed`: anchors (`&a`), aliases (`*a`), tags (`!!str`,
+  `!`…), directives (`%YAML`, `%TAG`), merge keys (`<<:`), duplicate keys, quoted or
+  mixed-case keys, several documents (`---` twice), nested lists or mappings, block scalars
+  (`|`, `>`). Example: `shodan: [k1, k2]` is written for subfinder as
+  `"shodan":` / `  - "k1"` / `  - "k2"`. Absent ⇒ subfinder runs without keys (free sources only; the step
+  line is unchanged). Present but invalid ⇒ the subfinder step is skipped, e.g.
+  `[skip] subfinder: skipped: subfinder provider config group/other writable:
+  /etc/bughunter/subfinder-providers.yaml`.
+- Host-bearing keys: three subfinder sources take a HOST from the key and send the apex (and
+  the key) there, so their entries must name the real provider, written exactly (lower case,
+  no port, no trailing newline; the key itself has no `:` and no whitespace):
+  - `intelx: ["<sub>.intelx.io:<key>"]` (or `intelx.io:<key>`);
+  - `redhuntlabs: ["https://reconapi.redhuntlabs.com/<path>:<key>"]` — redhuntlabs is a
+    DEFAULT source: its base URL comes from the key (path chars `A-Za-z0-9._~/-` only);
+  - `zoomeyeapi: ["zoomeye.ai:<key>"]` or `["zoomeye.hk:<key>"]`.
+  Anything else skips the step with `subfinder provider config <source> key refused: <path>`
+  (e.g. `redhuntlabs: ["https://elsewhere.example/x:k"]` would otherwise send the apex and the
+  key to `elsewhere.example`).
+- gau: no config and no key, ever (no `--config`; urlscan runs without an API key).
 
 Checks — each of them can fail (run them after one recon with `--nuclei`):
 ```bash
 git -C /opt/nuclei-templates status --porcelain    # empty: nuclei wrote nothing in it
 git -C /opt/nuclei-templates rev-parse HEAD        # still 06e2a782a9a17331248f1d5b970e155b825213df
 test ! -e /var/lib/bughunter/nuclei-templates && echo ok   # nuclei's default dir never created
+ls -A /var/lib/bughunter/.config > /tmp/cfg.before 2>&1   # BEFORE the recon …
+ls -A /var/lib/bughunter/.config 2>&1 | diff /tmp/cfg.before - && echo ok   # … AFTER: identical
+test ! -e /var/lib/bughunter/.gau.toml && echo ok   # no gau config in the service home
+stat -c '%U:%G %a' /etc/bughunter/subfinder-providers.yaml   # root:bughunter 640 (if present)
 ```
 
 Idempotent: re-running is a no-op when the versions match (Go ≥ 1.26 present; each tool's

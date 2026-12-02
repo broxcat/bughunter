@@ -58,7 +58,7 @@ import json
 import os
 import socket
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -134,7 +134,8 @@ class _Runner:
         return tool == "katana"
 
     def run(self, argv: list[str], *, stdin: str | None = None,
-            timeout: float = 120.0) -> CommandResult:
+            timeout: float = 120.0, env: Mapping[str, str] | None = None,
+            cwd: str | None = None) -> CommandResult:
         self._argvs.append(list(argv))
         url = argv[argv.index("-u") + 1]
         out = "".join(f"{u}\n" for u in CRAWL.get(url, []))
