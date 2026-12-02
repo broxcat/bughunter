@@ -1321,6 +1321,9 @@ class Oracle:
                 self.out |= self.number(value)
             elif name != "total_tokens":
                 self.visit(value, [name.lower()])
+        for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            if type(usage.get(name)) in (dict, list):     # a counter that is a container
+                self.visit(usage[name], [name])
         self.largest = max(self.into | self.out | self.number(usage.get("total_tokens")))
 
     @staticmethod
@@ -1717,3 +1720,103 @@ def test_without_a_cost_meter_nothing_is_reserved_nor_created(
     assert tokens.usage().tokens == 30
     assert sorted(p.name for p in (tmp_path / "state" / ".runner").iterdir()) == [
         "meter.json", "meter.lock"]
+
+
+# --- root counters that are containers (v1.25.5, §S4.18.13.A) ------------------------------------
+
+def _lists(depth: int, leaf: Any) -> Any:
+    """``leaf`` inside ``depth`` nested lists."""
+    value: Any = leaf
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+# p = 100 and c = 10 unless replaced; DEAR prices (10 / 30, so 30 is the dearer one).
+CONTAINER_SHAPES: list[tuple[str, dict[str, Any], int]] = [
+    ("prompt object: an input figure, once", _u(p={"x": 10**6}), 10 * 30 + 10**6 * 30),
+    ("completion object: an output figure, once", _u(c={"x": 10**6}), 1000 + 10**6 * 30),
+    ("total object: a class word below decides", _u(total_tokens={"prompt": 200}),
+     EXACT + 200 * 30),
+    ("total object without a class word: both", _u(total_tokens={"x": 200}), EXACT + 400 * 30),
+    ("a key named like a counter, under prompt", _u(p={"prompt_tokens": 40_000}),
+     10 * 30 + 40_000 * 30),
+    ("a key named like a counter, under completion", _u(c={"total_tokens": 40_000}),
+     1000 + 40_000 * 30),
+    ("the three names under total", _u(total_tokens={
+        "prompt_tokens": 200, "completion_tokens": 300, "total_tokens": 500}),
+     EXACT + (200 + 300 + 2 * 500) * 30),
+    ("a list of objects", _u(total_tokens=[{"input": 200}, {"output": 300}]), EXACT + 500 * 30),
+    ("level 8 (the usage block is level 1)", _u(total_tokens=_lists(7, 500)), EXACT + 1000 * 30),
+    ("level 9: stopped there", _u(total_tokens=_lists(8, 500)), EXACT),
+    ("entry 512: the counter and its 511 items", _u(c=[0] * 510 + [4000]), 1000 + 4000 * 30),
+    ("entry 513: stopped there", _u(c=[0] * 511 + [4000]), 1000),
+]
+
+
+@pytest.mark.parametrize(("usage", "amount"), [s[1:] for s in CONTAINER_SHAPES],
+                         ids=[s[0] for s in CONTAINER_SHAPES])
+def test_container_counter_shapes(usage: dict[str, Any], amount: int) -> None:
+    assert _settle(usage, reserve=0) == (amount, True)
+    assert _settle(usage, reserve=amount + 1) == (amount + 1, True)     # never below it either
+
+
+@pytest.mark.parametrize("build", [lambda n: [n], lambda n: {"x": n},
+                                   lambda n: [{"x": [0, n]}]], ids=["list", "dict", "nested"])
+@pytest.mark.parametrize("counter", ["prompt_tokens", "completion_tokens", "total_tokens"])
+def test_container_counter_out_of_range(counter: str, build: Callable[[int], Any]) -> None:
+    for n in (HUGE + 1, 10**40):
+        assert _settle({**_u(), counter: build(n)}, reserve=0) == (PICO_BOUND, True)
+    amount, estimated = _settle({**_u(), counter: build(HUGE)}, reserve=0)
+    assert estimated and HUGE * 30 <= amount < PICO_BOUND
+
+
+def _fuzz_container_usage(rng: random.Random) -> dict[str, Any]:
+    """A fuzz usage whose counters are, for one to three of them, objects or lists."""
+    usage = _fuzz_usage(rng)
+    odd = [None, True, -1, 1.5, "5", 10**9, 10**9 + 1, 10**40]
+    names = ["x", "prompt", "input", "cache", "output", "reasoning", "completion", "cost",
+             "prompt_tokens", "completion_tokens", "total_tokens"]
+
+    def number() -> Any:
+        return rng.choice(odd) if rng.random() < 0.05 else rng.choice([0, 1, 50, 700, 5000, 9000])
+
+    def tree(depth: int) -> Any:
+        if depth == 0 or rng.random() < 0.5:
+            return number()
+        if rng.random() < 0.5:
+            return [tree(depth - 1) for _ in range(rng.randrange(3))]
+        return {rng.choice(names): tree(depth - 1) for _ in range(rng.randrange(3))}
+
+    for counter in rng.sample(["prompt_tokens", "completion_tokens", "total_tokens"],
+                              rng.choice([1, 1, 2, 3])):
+        usage[counter] = (tree(2), [tree(2), tree(2)], {rng.choice(names): tree(2)})[
+            rng.randrange(3)]
+        if type(usage[counter]) not in (dict, list):
+            usage[counter] = [usage[counter]]
+    return usage
+
+
+@pytest.mark.parametrize("seed", [1255, 1256, 11, 20251205])
+def test_fuzz_container_counters_against_the_independent_oracle(seed: int) -> None:
+    rng, cases, absurd, above = random.Random(seed), 1000, 0, 0
+    for _ in range(cases):
+        usage = _fuzz_container_usage(rng)
+        tariff = Tariff("EUR", *rng.choice([(250_000, 1_000_000), (5, 0), (0, 5), (3, 1)]))
+        reserve = rng.choice([0, 0, 10**9])
+        amount, estimated = settled_cost(tariff, reserve=reserve, prompt_bytes=0,
+                                         result=CompletionResult("", 0, 0, "stop", None,
+                                                                 {"usage": usage}))
+        assert type(amount) is int and estimated is True, usage    # U1 / U4: never coherent
+        oracle = Oracle(usage)
+        if oracle.largest > 10**9:
+            absurd += 1
+            assert amount == 10**24, usage
+            continue
+        floor = max(oracle.into) * tariff.input_micro + max(oracle.out) * tariff.output_micro
+        assert amount >= max(floor, reserve), usage
+        # what the scalar counters alone support (the walk must have added the rest)
+        plain = Oracle({k: v for k, v in usage.items() if type(v) not in (dict, list)})
+        above += floor > (max(plain.into) * tariff.input_micro
+                          + max(plain.out) * tariff.output_micro)
+    assert absurd > 20 and above > cases // 4                      # not vacuous
