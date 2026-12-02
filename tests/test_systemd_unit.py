@@ -672,3 +672,60 @@ def test_s4_9a_shakedown_mentions() -> None:
     text = SHAKEDOWN_PATH.read_text(encoding="utf-8")
     for phrase in ("cost_per_24h", "COST_BUDGET", "last_exit=20", "kill -9"):
         assert phrase in text, phrase
+
+
+# --- S4-9c: the LLM stop -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("phrase", [
+    "runner kill --llm", "runner unkill --llm", "state/.runner/KILL_LLM",
+    "state/<target>/KILL_LLM", "$BUGHUNTER_LLM_KILL_FILE", "LLM_STOP", "19 LLM stop",
+    "`refused [LLM_STOP]`", "`llm_stopped`", "`llm_resumed`", "locked_backoff_s",
+    "**in a campaign that is\n  running**", "**unattended target without an approved recon\n  is "
+    "not launched**", "`llm_resumed`/`llm_stopped` pair per\n  `locked_backoff_s`",
+    "**exempt**", "**Path aliases**", "**nothing is lifted**", "`kill` is **never** blocked",
+    "**token counting of a tool's output**", "**approved recon**", "which **finishes**",
+    "**sends it again**",
+    "**Independent of the kill-switch**", "**Not stopped by the LLM stop**",
+    "Nothing ever engages or lifts it automatically",
+    # the texts around it are unchanged
+    "14 kill-switch, 15 hourly request cap (resumes when the sliding hour frees), 16 global token",
+    "20 optional cost cap", "refuses its\n  next request, model call, recon launch or dispatch "
+    "(exit 14)",
+])
+def test_s4_9c_runbook_mentions(phrase: str) -> None:
+    assert phrase in RUNBOOK_PATH.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("phrase", [
+    "runner kill   --llm", "runner unkill --llm", "**19** LLM stop", "state/<t>/KILL_LLM",
+    "$BUGHUNTER_LLM_KILL_FILE", "only a human lifts it", "`refused [LLM_STOP]`",
+    "continue in a campaign that is\nrunning", "lifts\nnothing",
+    "`kill` always engages the default",
+    "the token counting of a tool's output by a `tokenizer: server`"])
+def test_s4_9c_readme_mentions(phrase: str) -> None:
+    assert phrase in README_PATH.read_text(encoding="utf-8")
+
+
+def test_s4_9c_shakedown_mentions() -> None:
+    text = SHAKEDOWN_PATH.read_text(encoding="utf-8")
+    for phrase in ("runner kill --llm", "runner unkill --llm", "last_exit=19", "llm_resumed",
+                   "refused [LLM_STOP]", "NOT exit 14", "exits 2 and lifts"):
+        assert phrase in text, phrase
+
+
+def test_s4_9c_the_extra_flag_follows_the_env_file_rule() -> None:
+    lines = _block_after(RUNBOOK_PATH.read_text(encoding="utf-8"),
+                         "**`/etc/bughunter/runner.env`**")
+    (line,) = [a for a in (x.strip().lstrip("#").strip() for x in lines)
+               if a.startswith("BUGHUNTER_LLM_KILL_FILE=")]
+    assert _ENV_LINE.fullmatch(line) and line.endswith("/KILL_LLM'")
+
+
+def test_s4_9c_the_documented_flags_exist_in_the_cli() -> None:
+    runner = _choices(_choices(cli.build_parser())["runner"])
+    for verb in ("kill", "unkill"):
+        options = {o for a in runner[verb]._actions for o in a.option_strings}
+        assert {"--llm", "--target"} <= options
+        assert runner[verb].parse_args([]).llm is False
+    for verb in set(runner) - {"kill", "unkill"}:
+        assert all("--llm" not in a.option_strings for a in runner[verb]._actions), verb

@@ -584,3 +584,63 @@ def test_s4_9a_cost_files_appear_only_under_a_cap(
     cost = sorted(k for k in step.after if "cost" in k)
     assert cost == ([".runner/cost.json", ".runner/cost.lock"] if capped else [])
     assert built == (["CostMeter"] if capped else [])
+
+
+# --- S4-9c (I99 for the LLM stop): KILL_LLM ----------------------------------------------------
+# (b) every attended scenario only lstats the LLM flags (live check, nothing written); (c) a
+# KILL_LLM appears only after ``runner kill --llm``, and neither switch ever creates the other.
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_s4_9c_attended_commands_only_lstat_the_llm_flags(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], spy_install: Any
+) -> None:
+    rig = S4Rig()
+    root = tmp_path / name
+    state_root, flags = install_s4(root, monkeypatch, rig)
+    sc = Scenario(name, root, state_root, flags, rig)
+    capsys.readouterr()
+    with monkeypatch.context() as m:
+        spy = spy_install(m, state_root)
+        real = os.lstat
+        seen: list[str] = []
+
+        def lstat(path: Any, *a: Any, **k: Any) -> os.stat_result:
+            if str(path).endswith("KILL_LLM"):
+                seen.append(os.fsdecode(path))
+            return real(path, *a, **k)
+
+        m.setattr(os, "lstat", lstat)
+        SCENARIOS[name](Driver(sc, capsys))
+    assert spy.touched == []
+    assert not any("KILL_LLM" in k for s in sc.steps for k in s.after)
+    if any(s.llm_calls for s in sc.steps):                    # the check is live: both flags
+        rel = {Path(p).relative_to(state_root).as_posix() for p in seen}
+        assert ".runner/KILL_LLM" in rel and rel & {f"{CAMPAIGN}/KILL_LLM",
+                                                    f"{STANDALONE}/KILL_LLM"}, rel
+
+
+def test_s4_9c_only_runner_kill_llm_creates_the_llm_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spy_install: Any
+) -> None:
+    rig = S4Rig()
+    state_root, _ = install_s4(tmp_path, monkeypatch, rig)
+    before = tree(state_root)
+    with monkeypatch.context() as m:
+        spy = spy_install(m, state_root)
+        assert main(["runner", "unkill", "--llm"]) == 0
+        assert main(["runner", "unkill", "--llm", "--target", CAMPAIGN]) == 0
+        assert spy.touched == [] and tree(state_root) == before
+        assert main(["runner", "kill", "--llm", "--target", CAMPAIGN]) == 0
+        one = tree(state_root)
+        assert set(one) - set(before) == {f"{CAMPAIGN}/KILL_LLM"}
+        assert main(["runner", "kill", "--llm"]) == 0
+        both = tree(state_root)
+        assert set(both) - set(one) == {".runner", ".runner/KILL_LLM"}
+    # the kill-switch commands leave them alone
+    assert main(["runner", "kill"]) == main(["runner", "unkill"]) == 0
+    assert main(["runner", "unkill", "--target", CAMPAIGN]) == 0
+    assert tree(state_root) == both
+    assert main(["runner", "unkill", "--llm"]) == 0
+    assert main(["runner", "unkill", "--llm", "--target", CAMPAIGN]) == 0
+    assert set(tree(state_root)) - set(before) == {".runner"}

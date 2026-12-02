@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from bughunter.security import Halt
 from bughunter.tools.base import ScopeViolation
 from bughunter.tools.safety import redact_observation_text
 
@@ -33,6 +34,9 @@ from .tools import McpTool, build_registry
 
 SERVER_NAME = "bughunter"
 SERVER_VERSION = "0.1.0"
+
+# S4-9c: the FIXED refusal of a model-backed tool under the LLM stop (no path, no detail).
+LLM_STOP_REFUSAL = "refused [LLM_STOP]"
 
 _NOTIFICATION_METHODS = frozenset({"notifications/initialized", "notifications/cancelled"})
 
@@ -121,7 +125,14 @@ class McpServer:
             return _content_result(ToolOutcome(decision.as_text(), is_error=True))
 
         try:
+            halts = self._runtime.guard.halts
+            if tool.requires_model and halts is not None:
+                halts.check_llm()  # S4-9c: before the handler builds or writes anything
             outcome = tool.handler(self._runtime, arguments)
+        except Halt as halt:  # the LLM stop only: any other halt still ends the server
+            if halt.kind != "LLM_STOP":
+                raise
+            outcome = ToolOutcome(LLM_STOP_REFUSAL, is_error=True)
         except ScopeViolation as exc:  # inner guard caught egress the gate did not pre-model
             dec = exc.decision
             outcome = ToolOutcome(f"scope-denied [{dec.reason}]: {dec.detail}", is_error=True)

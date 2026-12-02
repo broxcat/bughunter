@@ -26,9 +26,11 @@ from bughunter.security import (
     cost_meter_path,
     detect_scope_asset,
     global_kill_paths,
+    global_llm_kill_paths,
     hourly_cap_path,
     load_scope,
     target_kill_path,
+    target_llm_kill_path,
     token_meter_path,
 )
 from bughunter.security.policy import (
@@ -141,12 +143,15 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
 
 
 def default_halts(target: str) -> HaltSource:
-    """The attended halt source of ``target``: the kill-switch alone — the global flag
+    """The attended halt source of ``target``: the kill-switch — the global flag
     ``<state_root>/.runner/KILL``, ``$BUGHUNTER_KILL_FILE`` when set (an EXTRA flag, A2) and
-    ``<state_root>/<t>/KILL``. Building it touches NOTHING on disk (paths only; checks are
-    ``lstat`` at use, I76)."""
-    return HaltSource(kill=KillSwitch((*global_kill_paths(state_root()),
-                                       target_kill_path(target_dir(target)))))
+    ``<state_root>/<t>/KILL`` — and, independent of it, the LLM stop (S4-9c: the same three
+    places, ``KILL_LLM`` / ``$BUGHUNTER_LLM_KILL_FILE``). Building it touches NOTHING on disk
+    (paths only; checks are ``lstat`` at use, I76)."""
+    root, tdir = state_root(), target_dir(target)
+    return HaltSource(
+        kill=KillSwitch((*global_kill_paths(root), target_kill_path(tdir))),
+        llm=KillSwitch((*global_llm_kill_paths(root), target_llm_kill_path(tdir))))
 
 
 def unattended_halts(target: str, *, stop: StopFlag, requests_per_hour: int,
@@ -154,21 +159,22 @@ def unattended_halts(target: str, *, stop: StopFlag, requests_per_hour: int,
                      clock: Callable[[], float] = time.time,
                      cost: tuple[int, str] | None = None) -> HaltSource:
     """The halt source of an UNATTENDED ``campaign resume`` (S4-2, §S4.4.6 step 5): the same
-    kill-switch as :func:`default_halts`, the process's stop flag, windows as halts, the
-    target's :class:`HourlyCap` (``state/.runner/reqcap/<t>.json``) and the GLOBAL
+    kill-switch and LLM stop as :func:`default_halts`, the process's stop flag, windows as
+    halts, the target's :class:`HourlyCap` (``state/.runner/reqcap/<t>.json``) and the GLOBAL
     :class:`TokenMeter` (``state/.runner/meter.json``). Building it touches NOTHING on disk
     (the cap files appear at the first consumption); attended commands never call it (I76).
     ``cost`` (S4-9a): ``(cap in pico-units, currency)`` => also the GLOBAL
     :class:`CostMeter` (``state/.runner/cost.json``); ``None`` => none is ever built (I99)."""
-    root = state_root()
+    root, base = state_root(), default_halts(target)
     return HaltSource(
-        kill=default_halts(target).kill, stop=stop, window_halts=True,
+        kill=base.kill, stop=stop, window_halts=True,
         hourly=HourlyCap(hourly_cap_path(root, safe_target_name(target)),
                          limit=requests_per_hour, clock=clock),
         meter=TokenMeter(token_meter_path(root), max_tokens=tokens_per_24h,
                          max_calls=llm_calls_per_24h, clock=clock),
         cost=(None if cost is None else CostMeter(cost_meter_path(root), cap=cost[0],
                                                   currency=cost[1], clock=clock)),
+        llm=base.llm,
     )
 
 

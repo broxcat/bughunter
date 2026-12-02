@@ -23,19 +23,21 @@ from .events import Event, EventType
 Suspension = Literal["errors", "usage", "cap_state", "journal"]
 SUSPENSIONS: frozenset[str] = frozenset({"errors", "usage", "cap_state", "journal"})
 
-# Child exit codes (engine §S1.12 + S4 14..18, 20); the runner never imports the engine's CLI.
+# Child exit codes (engine §S1.12 + S4 14..20); the runner never imports the engine's CLI.
 EXIT_DONE, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
 EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17
 EXIT_INTERRUPTED = 130
 EXIT_JOURNAL = 18   # S4-6: the child's request journal is unwritable (a human releases it)
 EXIT_COST = 20      # S4-9a: the optional monetary cap (HALT, like 16; a human releases it)
+EXIT_LLM_STOP = 19  # S4-9c: the LLM stop (a human lifts it; recon still launches; no HALT)
 WAITING_ON_HUMAN: frozenset[int] = frozenset({EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP})
 FINISHED: frozenset[str] = frozenset({"done", "abandoned"})
 # A relaunch after these exits is reported (Q4: automatic resumptions are ALWAYS notified).
 _RESUMED: Mapping[int, EventType] = {EXIT_RATE_CAP: "rate_cap_resumed",
                                      EXIT_OUTSIDE_WINDOW: "window_resumed",
-                                     EXIT_CHECKPOINT: "checkpoint_decided"}
+                                     EXIT_CHECKPOINT: "checkpoint_decided",
+                                     EXIT_LLM_STOP: "llm_resumed"}
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,7 @@ class Snapshot:
     target_kill: frozenset[str] = frozenset()   # (v1.20.3) targets whose OWN flag is set
     cost_ok: bool = True                 # S4-9a: no cap, or one more call may fit; unreadable: no
     cost_counts: Mapping[str, int] | None = None   # what a cost halt reports (None: unreadable)
+    llm_stop: frozenset[str] = frozenset()   # S4-9c: targets whose LLM stop is engaged
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,8 @@ def _eligible(cfg: RunnerConfig, snap: Snapshot, target: str, st: TargetState,
         return False   # S4-8: only a per_gate campaign with work outside its pendings runs
     if target in snap.running or target in snap.target_kill or st.suspended is not None:
         return False
+    if target in snap.llm_stop and not view.recon_next:
+        return False   # S4-9c: under the LLM stop only a recon may be launched
     if snap.now < st.next_eligible_ts or not snap.in_window.get(target, False):
         return False
     room = snap.headroom.get(target, 0)
@@ -209,6 +214,8 @@ def plan_tick(cfg: RunnerConfig, snap: Snapshot) -> TickPlan:
             spawn.append(t)
             targets[t] = replace(st, last_run_ts=now)
             resumed = _RESUMED.get(st.last_exit) if st.last_exit is not None else None
+            if resumed == "llm_resumed" and t in snap.llm_stop:
+                resumed = None   # a recon launched UNDER the stop resumes nothing
             if resumed is not None:
                 events.append(Event(resumed, now, target=t, campaign_id=view.campaign_id))
     return TickPlan(tuple(spawn), tuple(events), targets, write_halt=write_halt,
@@ -262,6 +269,10 @@ def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: T
     if code == EXIT_COST:   # S4-9a: same reaction as 16, its own cause
         return progress, (Event("budget_halted", now, target=target, campaign_id=cid,
                                 counts=cost_counts, exit=code),)
+    if code == EXIT_LLM_STOP:   # S4-9c: no HALT, no suspension; the backoff bounds a relaunch
+        # loop when only the child sees the flag (another variable, a flickering flag)
+        return replace(progress, next_eligible_ts=now + cfg.locked_backoff_s), (Event(
+            "llm_stopped", now, target=target, campaign_id=cid, exit=code),)
     if code == EXIT_OUTSIDE_WINDOW:  # v1.20.3: eligibility waits on Snapshot.in_window
         return replace(progress, next_eligible_ts=now), (Event(
             "window_paused", now, target=target, campaign_id=cid, exit=code),)
@@ -284,8 +295,8 @@ def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: T
 
 __all__ = [
     "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_COST", "EXIT_DONE", "EXIT_ERROR",
-    "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
-    "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "FINISHED", "SUSPENSIONS",
-    "WAITING_ON_HUMAN", "CampaignView", "Snapshot", "Suspension", "TargetState", "TickPlan",
-    "on_exit", "plan_tick", "reserve_need",
+    "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LLM_STOP", "EXIT_LOCKED",
+    "EXIT_NEEDS_HUMAN", "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "FINISHED",
+    "SUSPENSIONS", "WAITING_ON_HUMAN", "CampaignView", "Snapshot", "Suspension", "TargetState",
+    "TickPlan", "on_exit", "plan_tick", "reserve_need",
 ]

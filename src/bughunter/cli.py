@@ -12,7 +12,8 @@ Optionally, one card per LLM phase (surface / hunt / validate), also BEFORE the 
 `validate` drive the local model through the model-agnostic ReAct loop. `campaign` chains
 them semi-autonomously behind human checkpoints; it never submits anything anywhere.
 `runner kill|unkill` engage / lift the kill-switch (human only): while engaged, every
-command stops before its next request, model call or recon launch (exit 14).
+command stops before its next request, model call or recon launch (exit 14). With `--llm`
+they engage / lift the LLM stop instead (exit 19: only what the model drives stops).
 `runner run|status|review|stop|release` drive the unattended supervisor (S4-3): it resumes
 human-created campaigns in child processes, never approves anything, and lists what waits
 on a human (`runner review`); a human decides with the existing `campaign` commands.
@@ -78,6 +79,7 @@ from bughunter.campaign.engine import (
     EXIT_COST,
     EXIT_JOURNAL,
     EXIT_KILLED,
+    EXIT_LLM_STOP,
     EXIT_OUTSIDE_WINDOW,
     EXIT_RATE_CAP,
     may_progress,
@@ -209,10 +211,13 @@ from bughunter.security import (
     budget_halt_engaged,
     budget_halt_path,
     cost_meter_path,
+    flag_alias,
     global_kill_paths,
+    global_llm_kill_paths,
     hourly_cap_path,
     load_scope,
     target_kill_path,
+    target_llm_kill_path,
     token_meter_path,
 )
 from bughunter.security.cost import MICRO_PER_UNIT, PICO_PER_MICRO, micro_ceil
@@ -1548,6 +1553,7 @@ def _campaign_env(
         deps_for=deps_for, recon=recon, report_dir=store.meta_path.parent / "reports",
         halt_check=(_campaign_halt_check(guard, target) if unattended is None
                     else _unattended_halt_check(guard, unattended, store)),
+        llm_check=_halts_of(guard, target).check_llm,   # S4-9c: attended and unattended
     )
     return env, http, loggers
 
@@ -1680,7 +1686,8 @@ def _preflight_recon_next(target: str) -> bool:
 def _unattended_preflight(u: _Unattended, scope: Scope, target: str) -> None:
     """§S4.4.6 step 2 — WITHOUT the campaign lock and without writing anything anywhere
     (reads only): kill (14), the runner's budget ``HALT`` (16, S4-3: ``lstat`` only, fail
-    closed), window (17), token budget (16), cost cap (20, S4-9a, when
+    closed), LLM stop (19, S4-9c, unless the next pick is an asset's
+    recon), window (17), token budget (16), cost cap (20, S4-9a, when
     configured), hourly margin (15) — the ``recon_reserve`` when the next pick is an asset's
     recon (a relaunch that could only halt at its first dispatch never appends a ``CardUse``),
     else ``dispatch_reserve``."""
@@ -1688,6 +1695,8 @@ def _unattended_preflight(u: _Unattended, scope: Scope, target: str) -> None:
     if budget_halt_engaged(config.state_root()):  # S4-3 (hyp. 147): right after the kill
         raise Halt("TOKEN_BUDGET", "budget halted: a human releases it with "
                                    "`bughunter runner release --budget`")
+    if not _preflight_recon_next(target):   # S4-9c: recon goes on under the LLM stop
+        u.halts.check_llm()
     if not ScopeGuard(scope.assets, config.build_policy(scope)).within_window():
         raise Halt("OUTSIDE_WINDOW", "outside authorised hours")
     u.require_budget()
@@ -1787,6 +1796,10 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
     elif code == EXIT_COST:
         print(f"  cost cap reached (or its meter unusable): no further model call; a human "
               f"releases it (`bughunter runner release --budget`), then `campaign resume {t}`")
+    elif code == EXIT_LLM_STOP:
+        print(f"  LLM stop engaged: no further model call; recon, gates and reports continue, "
+              f"the current item is untouched. A human lifts it (`bughunter runner unkill "
+              f"--llm [--target {t}]`), then `campaign resume {t}`")
     elif code == EXIT_OUTSIDE_WINDOW:
         print(f"  outside the authorised time window (scope.json time_windows): no attempt "
               f"lost; `campaign resume {t}` at the next opening (the runner waits for it)")
@@ -2201,6 +2214,8 @@ _HALT_MOTIVES: dict[int, str] = {
                  "`bughunter runner release --budget`",
     EXIT_COST: "cost cap (COST_BUDGET, exit 20) — a human releases it: "
                "`bughunter runner release --budget`",
+    EXIT_LLM_STOP: "LLM stop (LLM_STOP, exit 19) — a human lifts it: "
+                   "`bughunter runner unkill --llm`",
     EXIT_OUTSIDE_WINDOW: "outside the authorised time window (OUTSIDE_WINDOW, exit 17) — "
                          "resumes at the next opening",
     EXIT_JOURNAL: "request journal unwritable (JOURNAL_UNAVAILABLE, exit 18) — fix the state "
@@ -2653,25 +2668,45 @@ KILL_REASON_MAX_CHARS = 200
 
 def _kill_paths(args: argparse.Namespace) -> tuple[Path, ...]:
     """``--target``: ``state/<t>/KILL``; global: ``state/.runner/KILL`` AND, when set,
-    ``$BUGHUNTER_KILL_FILE`` (A2: both are engaged / lifted together)."""
+    ``$BUGHUNTER_KILL_FILE`` (A2: both are engaged / lifted together). ``--llm`` (S4-9c): the
+    LLM-stop flags of the same places INSTEAD (``KILL_LLM``, ``$BUGHUNTER_LLM_KILL_FILE``) —
+    never both sets."""
+    if args.llm:
+        if args.target is not None:
+            return (target_llm_kill_path(config.target_dir(args.target)),)
+        return global_llm_kill_paths(config.state_root())
     if args.target is not None:
         return (target_kill_path(config.target_dir(args.target)),)
     return global_kill_paths(config.state_root())
 
 
+def _kill_noun(args: argparse.Namespace) -> str:
+    return "LLM stop" if args.llm else "kill-switch"
+
+
+_FLAG_ALIAS = ("it is another stop's flag (check $BUGHUNTER_KILL_FILE and "
+               "$BUGHUNTER_LLM_KILL_FILE)")
+
+
 def cmd_runner_kill(args: argparse.Namespace) -> int:
-    """Engage the kill-switch (global, or one target): atomic and idempotent. An existing
+    """Engage the kill-switch — or, with ``--llm``, the LLM stop (S4-9c) — (global, or one
+    target): atomic and idempotent. An existing
     flag of any kind (file, directory, link) is left exactly as it is. A target without a
-    ``scope.json`` is still killed (fail safe), with a warning (A3)."""
+    ``scope.json`` is still killed (fail safe), with a warning (A3). Never blocked: only the
+    variable's EXTRA path is skipped (exit 1) when it is another stop's flag (v1.25.7)."""
     config.load_dotenv()  # the same BUGHUNTER_STATE_DIR / BUGHUNTER_KILL_FILE as a run
+    noun = _kill_noun(args)
     if args.target is not None and not config.scope_path(args.target).exists():
         print(f"warning: no {config.scope_path(args.target)}: is {args.target!r} the right "
-              "target name? engaging its kill-switch anyway", file=sys.stderr)
+              f"target name? engaging its {noun} anyway", file=sys.stderr)
     reason = redact_observation_text(args.reason or "")[:KILL_REASON_MAX_CHARS]
     body = json.dumps({"ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                        "reason": reason}, sort_keys=True) + "\n"
     code = EXIT_DONE
-    for path in _kill_paths(args):
+    for n, path in enumerate(_kill_paths(args)):
+        if n and flag_alias(path, state_root=config.state_root(), llm=args.llm):
+            code = _fail(f"cannot engage the {noun} at {path}: {_FLAG_ALIAS}", EXIT_ERROR)
+            continue
         try:
             os.lstat(path)
             engaged = True
@@ -2680,7 +2715,7 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
         except OSError:
             engaged = True  # unreadable => already engaged for every checker (fail closed)
         if engaged:
-            print(f"kill-switch already engaged: {path}")
+            print(f"{noun} already engaged: {path}")
             continue
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -2689,13 +2724,18 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
             try:
                 os.lstat(path)  # replaced, then the directory fsync failed (A4)
             except OSError:
-                code = _fail(f"cannot engage the kill-switch at {path}: {exc}", EXIT_ERROR)
+                code = _fail(f"cannot engage the {noun} at {path}: {exc}", EXIT_ERROR)
                 continue
-            code = _fail(f"kill-switch flag engaged at {path}, but the directory fsync "
+            code = _fail(f"{noun} flag engaged at {path}, but the directory fsync "
                          f"failed ({exc}): it may not survive a power loss", EXIT_ERROR)
             continue
-        print(f"kill-switch engaged: {path}")
-    if code == EXIT_DONE:
+        print(f"{noun} engaged: {path}")
+    if code == EXIT_DONE and args.llm:
+        print("  every bughunter process stops before its next model call (exit 19); recon, "
+              "gates and reports continue; lift it with `bughunter runner unkill --llm"
+              + (f" --target {shlex.quote(args.target)}`" if args.target is not None
+                 else "`"))
+    elif code == EXIT_DONE:
         print("  every bughunter process stops before its next request, model call or recon "
               "launch (exit 14); lift it with `bughunter runner unkill"
               + (f" --target {shlex.quote(args.target)}`" if args.target is not None
@@ -2704,14 +2744,22 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
 
 
 def cmd_runner_unkill(args: argparse.Namespace) -> int:
-    """Lift the kill-switch (HUMAN only: the ONLY code that removes a kill path, I63)."""
+    """Lift the kill-switch (or ``--llm``: the LLM stop) — HUMAN only: the ONLY code that
+    removes a kill path (I63, I103). One path that is another stop's flag => 2, NOTHING
+    touched (v1.25.7)."""
     config.load_dotenv()
+    noun = _kill_noun(args)
     code = EXIT_DONE
-    for path in _kill_paths(args):
+    paths = _kill_paths(args)
+    for path in paths:
+        if flag_alias(path, state_root=config.state_root(), llm=args.llm):
+            return _fail(f"cannot lift the {noun} at {path}: {_FLAG_ALIAS}; nothing was lifted: "
+                         "fix the variable, or remove the flag by hand", EXIT_USAGE)
+    for path in paths:
         try:
             mode = os.lstat(path).st_mode
         except (FileNotFoundError, NotADirectoryError):
-            print(f"kill-switch not engaged: {path}")
+            print(f"{noun} not engaged: {path}")
             continue
         except OSError as exc:
             code = _fail(f"cannot inspect {path}: {exc}; remove it by hand", EXIT_ERROR)
@@ -2722,10 +2770,10 @@ def cmd_runner_unkill(args: argparse.Namespace) -> int:
             else:
                 os.unlink(path)  # file or link (never followed)
         except OSError as exc:
-            code = _fail(f"cannot lift the kill-switch at {path}: {exc}; remove it by hand",
+            code = _fail(f"cannot lift the {noun} at {path}: {exc}; remove it by hand",
                          EXIT_ERROR)
             continue
-        print(f"kill-switch lifted: {path}")
+        print(f"{noun} lifted: {path}")
     return code
 
 
@@ -2833,8 +2881,11 @@ def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
     """Everything `runner status` shows — read-only: lstat/read, nothing created."""
     root = config.state_root()
     state, error = _read_runner_state(root)
-    kills = {t.target: config.default_halts(t.target).kill.paths for t in cfg.targets}
+    halts = {t.target: config.default_halts(t.target) for t in cfg.targets}
+    kills = {t: source.kill.paths for t, source in halts.items()}
+    llms = {t: source.llm.paths for t, source in halts.items() if source.llm is not None}
     global_kill = KillSwitch(kills[cfg.targets[0].target][:-1]).engaged()
+    global_llm = KillSwitch(llms[cfg.targets[0].target][:-1]).engaged()   # S4-9c
     meter = TokenMeter(token_meter_path(root), max_tokens=cfg.budget.tokens_per_24h,
                        max_calls=cfg.budget.llm_calls_per_24h, clock=_runner_now)
     try:
@@ -2861,6 +2912,7 @@ def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
         view = read_view(tc.target)
         st = state.targets.get(tc.target, TargetState()) if state is not None else TargetState()
         target_kill = KillSwitch((kills[tc.target][-1],)).engaged()
+        target_llm = KillSwitch((llms[tc.target][-1],)).engaged()
         targets.append({
             "target": tc.target, "alias": tc.alias, "campaign_id": view.campaign_id,
             "state": view.state, "campaign_last_exit": view.last_exit,
@@ -2873,13 +2925,16 @@ def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
             "consecutive_errors": st.consecutive_errors,
             "next_eligible_ts": st.next_eligible_ts,
             "waiting_on_human": st.last_exit in (EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP)
-            and view.fingerprint == st.wait_fingerprint})
+            and view.fingerprint == st.wait_fingerprint,
+            # S4-9c: the key exists only while the target's own LLM stop is engaged
+            **({} if target_llm is None else {"llm_stop": str(target_llm)})})
     cost = ({} if cfg.budget.cost is None   # S4-9a: the key exists only under a cost cap
             else {"cost": _runner_cost_payload(cfg, root)})
     return {"runner_label": cfg.runner_label, "heartbeat": heartbeat,
             "runner_state_error": error, **cost,
             "memory_halt": state is not None and state.memory_halt,
             "kill": str(global_kill) if global_kill is not None else None,
+            **({} if global_llm is None else {"llm_stop": str(global_llm)}),
             "budget_halted": budget_halt_engaged(root), "meter": usage, "targets": targets}
 
 
@@ -2901,6 +2956,9 @@ def cmd_runner_status(args: argparse.Namespace) -> int:
         print(f"  runner.json unreadable ({payload['runner_state_error']}): rebuilt by the "
               "next tick")
     print(f"  kill-switch: {payload['kill'] or 'not engaged'}")
+    if "llm_stop" in payload:
+        print(f"  LLM stop: {payload['llm_stop']} (recon only; a human lifts it: `bughunter "
+              "runner unkill --llm`)")
     print("  budget: " + ("HALTED — a human releases it: `bughunter runner release --budget`"
                           if payload["budget_halted"] else "not halted"))
     if payload["memory_halt"]:
@@ -2932,6 +2990,8 @@ def cmd_runner_status(args: argparse.Namespace) -> int:
             bits.append(f"suspended={t['suspended']}")
         if t["kill"]:
             bits.append("target kill-switch engaged")
+        if "llm_stop" in t:
+            bits.append("target LLM stop engaged")
         if t["runner_last_exit"] is not None:
             bits.append(f"last_exit={t['runner_last_exit']}")
         print(f"  {t['alias']} ({t['target']}): " + " ".join(bits))
@@ -3199,6 +3259,10 @@ def cmd_runner_egress(args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+_LLM_HELP = ("the LLM stop (KILL_LLM) instead of the kill-switch: only what the model drives "
+             "stops (exit 19); recon, gates and reports continue")
+
+
 def _add_runner_parser(sub: Any) -> None:
     p_runner = sub.add_parser(
         "runner", help="unattended runner: supervisor loop, review queue, kill-switch")
@@ -3260,10 +3324,12 @@ def _add_runner_parser(sub: Any) -> None:
         "kill", help="engage the kill-switch (global, or one --target): stops every "
                      "request, model call and recon launch")
     p_kill.add_argument("--target", default=None, help="only this target (state/<t>/KILL)")
+    p_kill.add_argument("--llm", action="store_true", help=_LLM_HELP)
     p_kill.add_argument("--reason", default="", help="diagnostic note (scrubbed, capped)")
     p_kill.set_defaults(func=cmd_runner_kill)
     p_unkill = rsub.add_parser("unkill", help="lift the kill-switch (human only)")
     p_unkill.add_argument("--target", default=None, help="only this target (state/<t>/KILL)")
+    p_unkill.add_argument("--llm", action="store_true", help=_LLM_HELP)
     p_unkill.set_defaults(func=cmd_runner_unkill)
 
 

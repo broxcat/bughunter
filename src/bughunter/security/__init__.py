@@ -18,10 +18,14 @@ from .halt import (
     budget_halt_path,
     cost_meter_path,
     env_kill_path,
+    env_llm_kill_path,
+    flag_alias,
     global_kill_path,
     global_kill_paths,
+    global_llm_kill_paths,
     hourly_cap_path,
     target_kill_path,
+    target_llm_kill_path,
     token_meter_path,
 )
 from .policy import ExecutionPolicy, TestCategory, TimeWindow
@@ -71,8 +75,11 @@ __all__ = [
     "cost_meter_path",
     "detect_scope_asset",
     "env_kill_path",
+    "env_llm_kill_path",
+    "flag_alias",
     "global_kill_path",
     "global_kill_paths",
+    "global_llm_kill_paths",
     "halt_for",
     "hourly_cap_path",
     "is_safe_read_url",
@@ -80,5 +87,6 @@ __all__ = [
     "matches_host",
     "normalize_fqdn",
     "target_kill_path",
+    "target_llm_kill_path",
     "token_meter_path",
 ]

@@ -1313,7 +1313,7 @@ def test_the_exit_code_18_constants() -> None:
     assert "EXIT_JOURNAL" in engine_mod.__all__
     assert "journal" in plan_mod.SUSPENSIONS
     assert {HALT_EXIT[k] for k in HALT_EXIT if k != "JOURNAL_UNAVAILABLE"} == {
-        14, 15, 16, 17, 130, 20}
+        14, 15, 16, 17, 130, 19, 20}
 
 
 def _view() -> CampaignView:

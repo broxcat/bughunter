@@ -19,8 +19,9 @@
    iteration — ``meta.iterations`` is persisted BEFORE it, ``in_scope`` is replayed right
    before it, and ``max_iterations`` bounds every dispatch;
 5. halts (S4-1, §S4.4.4): ``env.halt_check`` runs AFTER the ``max_iterations`` check and
-   BEFORE the iteration counter moves; a :class:`Halt` raised anywhere in the run (dispatch
-   check, a request, a model call, a recon launch) ends it ``paused`` with
+   BEFORE the iteration counter moves (S4-9c: for a hunt/validate pick ``env.llm_check`` runs
+   right before it; it only DEFERS the surface ranking); a :class:`Halt` raised anywhere in
+   the run (dispatch check, a request, a model call, a recon launch) ends it ``paused`` with
    ``HALT_EXIT[kind]`` — no transition for the current item (status, attempts, feedback
    untouched); a halt is neither an error nor a scope refusal.
 
@@ -89,6 +90,7 @@ EXIT_INTERRUPTED = 130
 EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17  # S4, all paused
 EXIT_JOURNAL = 18  # S4-6: the unattended request journal is unwritable (paused, fail closed)
 EXIT_COST = 20     # S4-9a: the optional monetary cap (paused; a human releases the budget)
+EXIT_LLM_STOP = 19  # S4-9c: the LLM stop (paused; a human lifts it; recon and gates go on)
 
 _LOG = logging.getLogger(__name__)
 _LLM_PHASES: tuple[RoutablePhase, ...] = ROUTABLE_PHASES  # single source (S2-3, §S2.4)
@@ -114,6 +116,7 @@ class CampaignEnv:
     recon: Callable[[Scope], ReconReport]      # S1: run_recon_pipeline(scope=s, guard=env.guard…)
     report_dir: Path                           # state/<t>/reports
     halt_check: Callable[[], None] | None = None  # S4-1: raises Halt; None => no check
+    llm_check: Callable[[], None] | None = None   # S4-9c: LLM stop (hunt/validate/surface)
 
 
 @dataclass(frozen=True)
@@ -457,6 +460,8 @@ class _Engine:
                 return self.idle(items)
             if self.meta.iterations >= self.cfg.max_iterations:
                 return self.finish(EXIT_CAP, "capped")
+            if pick.status != "to_recon" and self.env.llm_check is not None:
+                self.env.llm_check()  # S4-9c: before halt_check, so never a 15/16/17/20 instead
             if self.env.halt_check is not None:
                 self.env.halt_check()  # BEFORE iterations += 1: a halt consumes nothing
             failed = self.dispatch(pick)
@@ -515,8 +520,15 @@ class _Engine:
             return
         ranked_ids: list[str] = []
         try:
+            if self.env.llm_check is not None:
+                self.env.llm_check()
             ranking = run_surface(self.deps["surface"])
             ranked_ids = [str(r.get("endpoint_id", "")) for r in ranking]
+        except Halt as halt:  # S4-9c: the LLM stop DEFERS the ranking, nothing is written
+            if halt.kind != "LLM_STOP":
+                raise
+            _LOG.warning("campaign %s: surface ranking deferred (LLM stop)", self.meta.id)
+            return
         except Exception as exc:  # non fatal: script order (PLAN §S1.9 4b)
             _LOG.warning("campaign %s: surface ranking failed (%s); script order kept",
                          self.meta.id, type(exc).__name__)
@@ -739,8 +751,9 @@ def next_pick_is_recon(items: list[WorkItem]) -> bool:
 
 __all__ = [
     "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_COST", "EXIT_DONE", "EXIT_ERROR",
-    "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
-    "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "CampaignEnv", "CampaignResult",
+    "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LLM_STOP", "EXIT_LOCKED",
+    "EXIT_NEEDS_HUMAN", "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "CampaignEnv",
+    "CampaignResult",
     "has_dispatchable", "may_progress", "must_wait", "new_campaign", "next_pick_is_recon",
     "openable_gates", "run_campaign",
 ]

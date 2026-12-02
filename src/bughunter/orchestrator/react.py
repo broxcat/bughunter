@@ -106,6 +106,7 @@ class _Regenerator:
         budget: Budget,
         messages: list[ChatMessage],
         last_text: str,
+        check: Callable[[], None] | None = None,
     ) -> None:
         self._provider = provider
         self._card = card
@@ -113,10 +114,13 @@ class _Regenerator:
         self._budget = budget
         self._messages = messages
         self.last_text = last_text
+        self._check = check
         self.prompt_tokens = 0
         self.completion_tokens = 0
 
     def __call__(self, prompt: str) -> str:
+        if self._check is not None:
+            self._check()  # P1b (S4-9c): before the tokenizer and the repair call
         visible = strip_reasoning(self.last_text, self._template).strip()
         reserve = self._card.max_output_tokens
         with_echo = [
@@ -208,6 +212,13 @@ def _assemble(
     return messages
 
 
+def _check_llm_stop(guard: ScopeGuard) -> None:
+    """``Halt`` when the LLM stop is engaged (S4-9c, PLAN §S4.18.3); a guard without a halt
+    source checks nothing (the model provider has its own check)."""
+    if guard.halts is not None:
+        guard.halts.check_llm()
+
+
 def run_react(
     task: Task,
     *,
@@ -230,116 +241,124 @@ def run_react(
     """Run the loop. ``sent_count`` (S2.5-2, §H.2(b)) reads the shared HttpClient's emission
     counter: a scope refusal AFTER >= 1 request of the same tool call is ``partial_refused``;
     ``None`` => every ScopeViolation stays ``scope_denied`` (byte-identical to before)."""
-    results: list[StepResult] = []
-    history: list[tuple[str, str]] = []
-    native = card.tool_calling == "native"
-    native_tools = native_tool_schema(tool_specs) if native else None
+    try:
+        results: list[StepResult] = []
+        history: list[tuple[str, str]] = []
+        native = card.tool_calling == "native"
+        native_tools = native_tool_schema(tool_specs) if native else None
 
-    for step in range(1, task.max_steps + 1):
-        messages = _assemble(
-            task,
-            template=template,
-            tool_specs=tool_specs,
-            agents_md=agents_md,
-            skill_md=skill_md,
-            reasoning=reasoning,
-            history=history,
-            budget=budget,
-            reserve_output=card.max_output_tokens,
-            skills_root=skills_root,
-            base_messages=base_messages,
-        )
-        started = time.monotonic()
-        result = provider.complete(_request(card, messages, native_tools))
-        regenerate = _Regenerator(provider, card, template, budget, messages, result.text)
-        try:
-            call = _parse_completion(result, regenerate, template, native=native)
-        except (RepairExhausted, BudgetExceeded) as exc:
-            failure = "budget_exceeded" if isinstance(exc, BudgetExceeded) else "parse_failed"
-            # The step's cost includes every repair turn, not just the first completion.
+        for step in range(1, task.max_steps + 1):
+            _check_llm_stop(guard)  # P1 (S4-9c): before the tokenizer, the budget and the model
+            messages = _assemble(
+                task,
+                template=template,
+                tool_specs=tool_specs,
+                agents_md=agents_md,
+                skill_md=skill_md,
+                reasoning=reasoning,
+                history=history,
+                budget=budget,
+                reserve_output=card.max_output_tokens,
+                skills_root=skills_root,
+                base_messages=base_messages,
+            )
+            started = time.monotonic()
+            result = provider.complete(_request(card, messages, native_tools))
+            regenerate = _Regenerator(provider, card, template, budget, messages, result.text,
+                                      lambda: _check_llm_stop(guard))
+            try:
+                call = _parse_completion(result, regenerate, template, native=native)
+            except (RepairExhausted, BudgetExceeded) as exc:
+                _check_llm_stop(guard)  # P3b (S4-9c): no failed step because of the stop
+                failure = "budget_exceeded" if isinstance(exc, BudgetExceeded) else "parse_failed"
+                # The step's cost includes every repair turn, not just the first completion.
+                tokens = TokenUsage(
+                    prompt=result.prompt_tokens + regenerate.prompt_tokens,
+                    completion=result.completion_tokens + regenerate.completion_tokens,
+                )
+                latency = int((time.monotonic() - started) * 1000)
+                logger.log_step(
+                    agent=task.agent,
+                    action=Action(tool="<unparsed>", args={}),
+                    observation_summary=_observation(str(exc), ctx),
+                    observation_raw_ref="",
+                    result=failure,
+                    tokens=tokens,
+                    latency_ms=latency,
+                    outcome=failure,
+                )
+                results.append(StepResult(step, ToolCall("<unparsed>", {}), None, str(exc), True,
+                                          outcome=failure))
+                break
+
             tokens = TokenUsage(
                 prompt=result.prompt_tokens + regenerate.prompt_tokens,
                 completion=result.completion_tokens + regenerate.completion_tokens,
             )
             latency = int((time.monotonic() - started) * 1000)
+
+            if call.tool == "final":
+                logger.log_step(
+                    agent=task.agent,
+                    action=Action(tool="final", args=redact_args(call.args)),
+                    observation_summary="",
+                    observation_raw_ref="",
+                    result="final",
+                    tokens=tokens,
+                    latency_ms=latency,
+                    outcome="done",
+                )
+                results.append(StepResult(step, call, None, None, True, outcome="done"))
+                break
+
+            _check_llm_stop(guard)  # P3 (S4-9c): no action (unknown tool included) once stopped
+            observation: ToolResult | None = None
+            tool = tools.get(call.tool)
+            if tool is None:
+                summary = f"unknown tool: {call.tool}"
+                raw_ref, result_str, outcome = "", "error", "unknown_tool"
+            else:
+                before = sent_count() if sent_count is not None else 0
+                try:
+                    observation = tool.run(call.args, guard, ctx)
+                    summary, raw_ref = observation.summary, observation.raw_ref
+                    result_str, outcome = "ok", "observed"
+                except ScopeViolation as sv:
+                    # Requests this call handed to the transport before the refusal (calls are
+                    # sequential on the shared client, so the delta is this call's own).
+                    sent = (sent_count() - before) if sent_count is not None else 0
+                    if sent >= 1:
+                        summary = (f"scope denied after {sent} request(s) sent "
+                                   f"[{sv.decision.reason}]: {sv.decision.detail}")
+                        raw_ref, result_str, outcome = "", "partial_refused", "partial_refused"
+                    else:
+                        summary = f"scope denied [{sv.decision.reason}]: {sv.decision.detail}"
+                        raw_ref, result_str, outcome = "", "scope_denied", "scope_denied"
+                except (ValueError, RuntimeError, httpx.HTTPError) as ex:
+                    # Error messages can quote raw target bytes (httpx protocol errors embed
+                    # header lines): keep the type and a short excerpt only.
+                    summary = f"tool error: {type(ex).__name__}: {str(ex)[:_ERROR_EXCERPT]}"
+                    raw_ref, result_str, outcome = "", "error", "tool_error"
+
+            summary = _observation(summary, ctx)
+
             logger.log_step(
                 agent=task.agent,
-                action=Action(tool="<unparsed>", args={}),
-                observation_summary=_observation(str(exc), ctx),
-                observation_raw_ref="",
-                result=failure,
+                # The tool ran with the real args; only the persisted copy is scrubbed.
+                action=Action(tool=call.tool, args=redact_args(call.args)),
+                observation_summary=summary,
+                observation_raw_ref=raw_ref,
+                result=result_str,
                 tokens=tokens,
                 latency_ms=latency,
-                outcome=failure,
+                outcome=outcome,
             )
-            results.append(StepResult(step, ToolCall("<unparsed>", {}), None, str(exc), True,
-                                      outcome=failure))
-            break
+            # History holds ONLY the canonical parsed action: never the raw completion,
+            # never reasoning, and after a repair it is the CORRECTED action.
+            history.append((canonical_action_json(call), summary))
+            results.append(StepResult(step, call, observation, None, False, outcome=outcome))
 
-        tokens = TokenUsage(
-            prompt=result.prompt_tokens + regenerate.prompt_tokens,
-            completion=result.completion_tokens + regenerate.completion_tokens,
-        )
-        latency = int((time.monotonic() - started) * 1000)
-
-        if call.tool == "final":
-            logger.log_step(
-                agent=task.agent,
-                action=Action(tool="final", args=redact_args(call.args)),
-                observation_summary="",
-                observation_raw_ref="",
-                result="final",
-                tokens=tokens,
-                latency_ms=latency,
-                outcome="done",
-            )
-            results.append(StepResult(step, call, None, None, True, outcome="done"))
-            break
-
-        observation: ToolResult | None = None
-        tool = tools.get(call.tool)
-        if tool is None:
-            summary = f"unknown tool: {call.tool}"
-            raw_ref, result_str, outcome = "", "error", "unknown_tool"
-        else:
-            before = sent_count() if sent_count is not None else 0
-            try:
-                observation = tool.run(call.args, guard, ctx)
-                summary, raw_ref = observation.summary, observation.raw_ref
-                result_str, outcome = "ok", "observed"
-            except ScopeViolation as sv:
-                # Requests this call handed to the transport before the refusal (calls are
-                # sequential on the shared client, so the delta is this call's own).
-                sent = (sent_count() - before) if sent_count is not None else 0
-                if sent >= 1:
-                    summary = (f"scope denied after {sent} request(s) sent "
-                               f"[{sv.decision.reason}]: {sv.decision.detail}")
-                    raw_ref, result_str, outcome = "", "partial_refused", "partial_refused"
-                else:
-                    summary = f"scope denied [{sv.decision.reason}]: {sv.decision.detail}"
-                    raw_ref, result_str, outcome = "", "scope_denied", "scope_denied"
-            except (ValueError, RuntimeError, httpx.HTTPError) as ex:
-                # Error messages can quote raw target bytes (httpx protocol errors embed
-                # header lines): keep the type and a short excerpt only.
-                summary = f"tool error: {type(ex).__name__}: {str(ex)[:_ERROR_EXCERPT]}"
-                raw_ref, result_str, outcome = "", "error", "tool_error"
-
-        summary = _observation(summary, ctx)
-
-        logger.log_step(
-            agent=task.agent,
-            # The tool ran with the real args; only the persisted copy is scrubbed.
-            action=Action(tool=call.tool, args=redact_args(call.args)),
-            observation_summary=summary,
-            observation_raw_ref=raw_ref,
-            result=result_str,
-            tokens=tokens,
-            latency_ms=latency,
-            outcome=outcome,
-        )
-        # History holds ONLY the canonical parsed action: never the raw completion,
-        # never reasoning, and after a repair it is the CORRECTED action.
-        history.append((canonical_action_json(call), summary))
-        results.append(StepResult(step, call, observation, None, False, outcome=outcome))
-
-    return results
+        return results
+    except Exception:  # P8 (S4-9c): stopped => Halt, never a failure; else the SAME exception
+        _check_llm_stop(guard)
+        raise

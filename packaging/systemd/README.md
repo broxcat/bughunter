@@ -117,6 +117,8 @@ BUGHUNTER_HUNTER_USERNAME='your-platform-username'
 BUGHUNTER_LLM_API_KEY='replace-me'
 # optional extra global kill path (§5); uncomment to use
 # BUGHUNTER_KILL_FILE='/etc/bughunter/KILL'
+# optional extra global LLM-stop path (§5 "LLM stop"); uncomment to use
+# BUGHUNTER_LLM_KILL_FILE='/etc/bughunter/KILL_LLM'
 # optional webhook (§4 "Webhook"): runner.yaml names these variables (notify.webhook.url_env /
 # token_env); the URL is a secret too. Uncomment with `webhook` in notify.channels
 # BUGHUNTER_WEBHOOK_URL='https://hooks.example.net/bughunter/replace-me'
@@ -328,6 +330,59 @@ systemctl start bughunter-runner            # after a global unkill (exit 14 is 
   (`status`, `review`, `approve`, `reject`, `requeue`, `discard`, `report`). Do not run
   `bench` on the VPS while relying on the kill-switch.
 
+### LLM stop (S4-9c): stop only what the model drives
+
+```bash
+bh runner kill --llm [--reason "…"]             # global: state/.runner/KILL_LLM (+ $BUGHUNTER_LLM_KILL_FILE)
+bh runner kill --llm --target acme.example      # one target: state/<target>/KILL_LLM
+bh runner unkill --llm [--target acme.example]  # HUMAN only (or rm the flag)
+```
+
+- **Effect**: every bughunter process stops before its next model call — hunt, validate and
+  surface ranking — and before running an action the model just chose (exit 19). The surface
+  ranking is deferred (no priority is written), a hunt/validate campaign pauses (`paused`, 19):
+  item status, attempts, approvals and pending checkpoints are untouched. Stopping the model
+  server right after the LLM stop is fine: an error of the model or its tokenizer is then the
+  same 19, never an error.
+- **What goes on**: recon, gates, checkpoints, reports and reconciliation **in a campaign that is
+  running**, human commands and notifications. An **unattended target without an approved recon
+  is not launched**: it opens no gate and writes no report before the lift.
+- **Independent of the kill-switch**: `kill`/`unkill` without `--llm` never touch `KILL_LLM`, and
+  the reverse. Both engaged ⇒ the kill wins (14). Order: kill 14, stop 130, budget `HALT` 16
+  (pre-flight only), LLM stop 19, then window, hourly cap, token budget, cost cap.
+- **Latency**: at most the one model call in flight — its tokens and cost are settled, its action
+  is refused — or the one tool in flight, which **finishes** (a mutating probe completes its
+  restore). Two outcomes are **exempt** and end as without a stop: a `final` answer (the model asks
+  for nothing more) and a tool already launched at the last step. To cut in the middle, use the kill-switch. `$BUGHUNTER_LLM_KILL_FILE` adds ONE extra
+  global path, like `$BUGHUNTER_KILL_FILE`: set it in `runner.env` only with the same rule.
+- **Runner**: it stays alive. A stopped target is launched only for an **approved recon**; it is
+  never relaunched in a loop (after an exit 19 it waits `locked_backoff_s`, also when only the
+  child sees the flag, or a flickering one: at most one `llm_resumed`/`llm_stopped` pair per
+  `locked_backoff_s`), never suspended, and no `HALT` is posed. Events: `llm_stopped` (exit 19)
+  and, at the first launch after the lift, `llm_resumed`. Deciding a checkpoint under the stop is
+  allowed and launches no hunt. A `--gating per_gate` target whose only other work is blocked
+  does not notify its pending checkpoints meanwhile: `bh runner review` lists them. Gates that
+  would open after an approved hunt/validate wait for the lift.
+- **Mutating validation** (csrf, second-order sqli): an approved one waits with its OWN approval
+  and runs once after the lift, without a new decision. If the stop lands after the mutating
+  request was sent but before the result was recorded, the replay **sends it again** (same as the
+  kill-switch): to avoid that, `bh campaign discard`/`reject` the item before `unkill --llm`.
+- **`mcp serve`** stays up: `surface`, `hunt` and `validate` answer `refused [LLM_STOP]`; `status`,
+  `recon`, `http_probe`, `idor_probe` and `auth_login` still work; after the lift the next call
+  works without a restart.
+- **Not stopped by the LLM stop**: `bench` (own guard), and — with a `tokenizer: server` card — the
+  **token counting of a tool's output** (the running loop's tool, and `http_probe`/`idor_probe` of
+  an `mcp serve` with a card): that output is POSTed to the model server to be counted, nothing is
+  generated; a count already started also finishes. To send nothing at all, use the kill-switch.
+- **Path aliases**: an `unkill` (with or without `--llm`) whose path — after resolving the links and
+  `..` of its parent directories — is another stop's flag (the other switch's file of any target or
+  of `.runner`, `HALT`, or the other variable) is refused: exit 2, **nothing is lifted**, not even
+  the default path. Fix the variable, or `rm` the right flag by hand. `kill` is **never** blocked:
+  the default path is always engaged, only the variable's aliased extra path is skipped (exit 1).
+  Double mounts and case-insensitive file systems are not detected.
+- `bh runner status` shows `LLM stop: <path>` / `target LLM stop engaged` (JSON `llm_stop`) only
+  while engaged. Nothing ever engages or lifts it automatically.
+
 ## 6. Human decisions: `runner review` → `campaign review/approve/reject`
 
 The runner never decides. `bh runner review` lists, per target, what waits for a human and
@@ -361,7 +416,8 @@ Child exit codes the runner reacts to (also printed by `campaign status` as `las
 14 kill-switch, 15 hourly request cap (resumes when the sliding hour frees), 16 global token
 budget (`HALT`, §7), 17 outside the time window (resumes in the window), 18 request journal
 unwritable (`JOURNAL_UNAVAILABLE`: no request is ever sent without its record — the target
-is suspended `journal`, §7), 20 optional cost cap (`COST_BUDGET`, `HALT`, §7), 130
+is suspended `journal`, §7), 19 LLM stop (`LLM_STOP`: a human lifts it with `runner unkill
+--llm`, §5; no `HALT`, not suspended), 20 optional cost cap (`COST_BUDGET`, `HALT`, §7), 130
 interrupted.
 
 ## 7. Releases (human)

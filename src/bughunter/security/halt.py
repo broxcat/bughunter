@@ -10,6 +10,8 @@ The kill-switch is a FLAG FILE: present (in the ``lstat`` sense) = engaged. Its 
 re-checked on EVERY call (no cache), and any error other than "does not exist" engages it
 (fail closed). Nothing here creates, writes, renames or removes a kill path: engaging and
 lifting are human-only (``bughunter runner kill|unkill`` or ``touch``/``rm``, I63).
+The LLM stop (S4-9c) is a second, INDEPENDENT set of such flags (``KILL_LLM``) that only stops
+what the model drives (:meth:`HaltSource.check_llm`); neither ever engages the other.
 
 Unattended caps (S4-2, §S4.4.5): :class:`HourlyCap` (per-target requests in a SLIDING hour)
 and :class:`TokenMeter` (global model tokens + calls over a rolling 24 h) are shared by every
@@ -36,22 +38,25 @@ from . import capstore
 from .cost import CostMeter
 
 HaltKind = Literal["KILL_SWITCH", "STOP_REQUESTED", "RATE_CAP", "TOKEN_BUDGET", "OUTSIDE_WINDOW",
-                   "JOURNAL_UNAVAILABLE", "COST_BUDGET"]
+                   "JOURNAL_UNAVAILABLE", "COST_BUDGET", "LLM_STOP"]
 HALT_KINDS: tuple[HaltKind, ...] = get_args(HaltKind)
 
 # Exit code of each halt (§S4.4.10): every one leaves the campaign ``paused``.
 # JOURNAL_UNAVAILABLE (S4-6, §S4.16.2): the unattended per-request journal cannot be written
 # (fail closed: no request is sent without its record).
 # COST_BUDGET (S4-9a, §S4.18.2): the optional monetary cap is reached, or its meter unusable.
+# LLM_STOP (S4-9c, §S4.18.3): a human stopped the model-driven loop (recon, gates go on).
 HALT_EXIT: Mapping[HaltKind, int] = MappingProxyType({
     "KILL_SWITCH": 14, "RATE_CAP": 15, "TOKEN_BUDGET": 16, "OUTSIDE_WINDOW": 17,
     "STOP_REQUESTED": 130, "JOURNAL_UNAVAILABLE": 18,
-    "COST_BUDGET": 20,
+    "COST_BUDGET": 20, "LLM_STOP": 19,
 })
 
 KILL_FILE_ENV = "BUGHUNTER_KILL_FILE"  # an EXTRA global flag (never replaces the default)
 RUNNER_DIRNAME = ".runner"
 KILL_FILENAME = "KILL"
+LLM_KILL_FILE_ENV = "BUGHUNTER_LLM_KILL_FILE"  # S4-9c: an EXTRA global LLM-stop flag
+LLM_KILL_FILENAME = "KILL_LLM"  # S4-9c: <state_root>/.runner/KILL_LLM, <state_root>/<t>/KILL_LLM
 REQCAP_DIRNAME = "reqcap"       # S4-2: <state_root>/.runner/reqcap/<safe_target>.json
 METER_FILENAME = "meter.json"   # S4-2: <state_root>/.runner/meter.json
 COST_FILENAME = "cost.json"     # S4-9a: <state_root>/.runner/cost.json
@@ -100,6 +105,50 @@ def global_kill_paths(state_root: Path) -> tuple[Path, ...]:
 def target_kill_path(target_dir: Path) -> Path:
     """``<state_root>/<t>/KILL`` (``target_dir`` is ``config.target_dir(t)``)."""
     return target_dir / KILL_FILENAME
+
+
+def env_llm_kill_path() -> Path | None:
+    """``$BUGHUNTER_LLM_KILL_FILE`` when set and non-empty, else ``None`` (S4-9c)."""
+    extra = os.environ.get(LLM_KILL_FILE_ENV, "")
+    return Path(extra) if extra else None
+
+
+def global_llm_kill_paths(state_root: Path) -> tuple[Path, ...]:
+    """Every global LLM-stop flag (S4-9c): ``<state_root>/.runner/KILL_LLM`` PLUS
+    ``$BUGHUNTER_LLM_KILL_FILE`` when set (it ADDS a flag, never replaces the default)."""
+    default = state_root / RUNNER_DIRNAME / LLM_KILL_FILENAME
+    extra = env_llm_kill_path()
+    return (default,) if extra is None or extra == default else (default, extra)
+
+
+def target_llm_kill_path(target_dir: Path) -> Path:
+    """``<state_root>/<t>/KILL_LLM`` (S4-9c; ``target_dir`` is ``config.target_dir(t)``)."""
+    return target_dir / LLM_KILL_FILENAME
+
+
+def _flag_spot(path: Path) -> tuple[str, str]:
+    """Where a flag really is: its parent RESOLVED (links, ``..``), its own name never."""
+    return os.path.realpath(path.parent), path.name
+
+
+def flag_alias(path: Path, *, state_root: Path, llm: bool) -> bool:
+    """``path`` — a flag of the LLM stop (``llm``) or of the kill-switch — is really ANOTHER
+    stop's flag (S4-9c, v1.25.7): the other family's file name directly under a directory of
+    the state root, the budget ``HALT``, or the other family's variable; or it has no usable
+    name. Reads only (links of the parents); double mounts and case-insensitive file systems
+    are out of reach."""
+    spot = parent, name = _flag_spot(path)
+    if name in ("", ".."):
+        return True
+    root, runner = os.path.realpath(state_root), os.path.realpath(state_root / RUNNER_DIRNAME)
+    if name == (KILL_FILENAME if llm else LLM_KILL_FILENAME) and (
+            parent == runner
+            or root in (os.path.dirname(parent), os.path.realpath(path.parent.parent))):
+        return True
+    if spot == (runner, HALT_FILENAME):
+        return True
+    other = os.environ.get(KILL_FILE_ENV if llm else LLM_KILL_FILE_ENV, "")
+    return bool(other) and spot == _flag_spot(Path(other))
 
 
 def hourly_cap_path(state_root: Path, safe_target: str) -> Path:
@@ -361,8 +410,9 @@ class TokenMeter:
 @dataclass
 class HaltSource:
     """What a process checks before each outbound action. Attended commands get the
-    kill-switch only (``config.build_guard``); ``stop``, ``hourly`` and ``meter`` are set by
-    unattended processes only (S4-2), ``cost`` only under a configured cost cap (S4-9a)."""
+    kill-switch and the LLM stop only (``config.build_guard``); ``stop``, ``hourly`` and
+    ``meter`` are set by unattended processes only (S4-2), ``cost`` only under a configured cost
+    cap (S4-9a)."""
 
     kill: KillSwitch
     stop: StopFlag | None = None
@@ -370,6 +420,7 @@ class HaltSource:
     hourly: HourlyCap | None = None  # S4-2: the guard consumes it LAST in check_url
     meter: TokenMeter | None = None  # S4-2: HaltingProvider admits/records every model call
     cost: CostMeter | None = None  # S4-9a: HaltingProvider reserves/settles every model call
+    llm: KillSwitch | None = None  # S4-9c: the LLM stop (the model-driven loop only)
 
     def check(self) -> None:
         """``Halt(KILL_SWITCH)``, then ``Halt(STOP_REQUESTED)``; nothing else."""
@@ -379,12 +430,21 @@ class HaltSource:
         if self.stop is not None and self.stop.stop:
             raise Halt("STOP_REQUESTED", "stop requested")
 
+    def check_llm(self) -> None:
+        """S4-9c, before anything the model drives. LLM stop not engaged (or none) => NOTHING;
+        engaged => :meth:`check` first (kill and stop win), then ``Halt(LLM_STOP)``."""
+        engaged = self.llm.engaged() if self.llm is not None else None
+        if engaged is not None:
+            self.check()
+            raise Halt("LLM_STOP", str(engaged))
+
 
 __all__ = [
     "COST_FILENAME", "HALT_EXIT", "HALT_FILENAME", "HALT_KINDS", "KILL_FILENAME",
-    "KILL_FILE_ENV", "METER_FILENAME",
+    "KILL_FILE_ENV", "LLM_KILL_FILENAME", "LLM_KILL_FILE_ENV", "METER_FILENAME",
     "REQCAP_DIRNAME", "RUNNER_DIRNAME", "Halt", "HaltKind", "HaltSource", "HourlyCap",
     "KillSwitch", "MeterUsage", "StopFlag", "TokenMeter", "budget_halt_engaged",
-    "budget_halt_path", "cost_meter_path", "env_kill_path", "global_kill_path",
-    "global_kill_paths", "hourly_cap_path", "target_kill_path", "token_meter_path",
+    "budget_halt_path", "cost_meter_path", "env_kill_path", "env_llm_kill_path", "flag_alias",
+    "global_kill_path", "global_kill_paths", "global_llm_kill_paths", "hourly_cap_path",
+    "target_kill_path", "target_llm_kill_path", "token_meter_path",
 ]

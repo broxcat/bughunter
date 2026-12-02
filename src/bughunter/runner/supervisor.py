@@ -19,7 +19,9 @@ Safety rules encoded here:
   and a failed notification blocks nothing (I71);
 * kill-switch paths come from ``config.default_halts(t).kill.paths`` (the very source of the
   children: globals = ``paths[:-1]``, the target's = ``paths[-1]``); only a GLOBAL kill stops
-  the runner (14), a target's flag only drops that target (v1.20.3).
+  the runner (14), a target's flag only drops that target (v1.20.3). The LLM stop (S4-9c,
+  ``default_halts(t).llm``) never stops the runner: a stopped target is launched for an
+  approved recon only.
 """
 
 from __future__ import annotations
@@ -249,7 +251,9 @@ class _Supervisor:
 
     def __post_init__(self) -> None:
         cfg, clock = self.cfg, self.deps.clock
-        kill_paths = {t.target: config.default_halts(t.target).kill.paths for t in cfg.targets}
+        halts = {t.target: config.default_halts(t.target) for t in cfg.targets}
+        kill_paths = {t: source.kill.paths for t, source in halts.items()}
+        self.llm_stop = {t: source.llm for t, source in halts.items()}   # S4-9c
         first = kill_paths[cfg.targets[0].target]
         self.global_kill = KillSwitch(first[:-1])
         self.target_kill = {t: KillSwitch((paths[-1],)) for t, paths in kill_paths.items()}
@@ -431,7 +435,14 @@ class _Supervisor:
             headroom={t: self._headroom(t) for t in names}, in_window=windows,
             budget_ok=self._budget_ok(),
             target_kill=frozenset(t for t in names if self.target_kill[t].engaged()),
-            cost_ok=cost_ok, cost_counts=None if cost_ok else self._cost_counts())
+            cost_ok=cost_ok, cost_counts=None if cost_ok else self._cost_counts(),
+            llm_stop=frozenset(t for t in names if self._llm_stopped(t)))
+
+    def _llm_stopped(self, target: str) -> bool:
+        """S4-9c: the target's LLM stop (global or its own) is engaged (``lstat`` only); it
+        never stops the runner — it only keeps the target to its recon launches."""
+        flag = self.llm_stop[target]
+        return flag is not None and flag.engaged() is not None
 
     # -- children -----------------------------------------------------------------------------
 

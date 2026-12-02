@@ -24,7 +24,7 @@ max_child_runtime_s: 3600          # then drain (SIGUSR1), then SIGTERM after dr
 drain_grace_s: 900
 error_backoff_s: [60, 300, 900, 3600]
 max_consecutive_errors: 5
-locked_backoff_s: 120
+locked_backoff_s: 120              # after an exit 13 (locked) or 19 (LLM stop)
 dispatch_reserve: 60               # requests of headroom required before a hunt/validate dispatch
 recon_reserve: 300                 # headroom required before an asset's recon dispatch
 budget:

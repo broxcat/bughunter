@@ -162,7 +162,7 @@ def test_halt_is_a_base_exception_with_the_frozen_exit_table() -> None:
     assert issubclass(Halt, BaseException) and not issubclass(Halt, Exception)
     assert dict(HALT_EXIT) == {"KILL_SWITCH": 14, "RATE_CAP": 15, "TOKEN_BUDGET": 16,
                                "OUTSIDE_WINDOW": 17, "STOP_REQUESTED": 130,
-                               "JOURNAL_UNAVAILABLE": 18, "COST_BUDGET": 20}
+                               "JOURNAL_UNAVAILABLE": 18, "COST_BUDGET": 20, "LLM_STOP": 19}
     assert (engine_mod.EXIT_KILLED, engine_mod.EXIT_RATE_CAP, engine_mod.EXIT_BUDGET,
             engine_mod.EXIT_OUTSIDE_WINDOW) == (14, 15, 16, 17)
     assert set(halt_mod.HALT_KINDS) == set(HALT_EXIT)

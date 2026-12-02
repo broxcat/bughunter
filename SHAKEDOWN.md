@@ -204,6 +204,24 @@ do not improvise; this list is only what must be ticked. Prerequisite: the recon
       - `kill -9` of the child during a model call: `reserved` stays above 0 at the next
         `bh runner status`, also after a restart.
 
+- [ ] Optional (S4-9c, LLM stop; a campaign with approved hunt work; runbook §5), in this order:
+      - `bh runner kill --llm`: `systemctl status` shows the runner still active (NOT exit 14),
+        `bh runner status` prints `LLM stop:`, no child is launched at the next ticks (or, if one
+        was in flight, it exits 19: `last_exit=19`, event `llm_stopped`), the endpoint logs no new
+        request, no `state/.runner/HALT` appears;
+      - `bh --model <card> campaign resume <t>` by hand exits 19 with the same iteration count and the same
+        `pending checkpoint` as before (`bh campaign status <t>` before/after);
+      - `bh recon <t>` runs to its end (exit 0); in `mcp serve`, `http_probe` answers and `hunt`
+        returns `refused [LLM_STOP]`;
+      - `bh runner unkill` (without `--llm`) says `not engaged` and changes nothing: `bh runner
+        status` still prints `LLM stop:`;
+      - `sudo -u bughunter env BUGHUNTER_STATE_DIR=/var/lib/bughunter/state
+        BUGHUNTER_LLM_KILL_FILE=/var/lib/bughunter/state/.runner/KILL
+        /opt/bughunter/.venv/bin/bughunter runner unkill --llm` exits 2 and lifts
+        nothing (`bh runner status` still prints `LLM stop:`);
+      - `bh runner unkill --llm`: one relaunch (after `locked_backoff_s` if it had exited 19, with
+        one `llm_resumed` event), model calls again.
+
 Pass: every box ticked; a DNS or transport failure under the drop-in means a missing
 `IPAddressAllow=` (re-render per §9), never a reason to drop the drop-in.
 

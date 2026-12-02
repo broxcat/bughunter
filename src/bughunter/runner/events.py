@@ -31,7 +31,7 @@ EventType = Literal[
     "checkpoint_decided", "needs_human", "campaign_done", "campaign_capped",
     "rate_cap_paused", "rate_cap_resumed", "window_paused", "window_resumed",
     "budget_halted", "budget_released", "child_error", "target_suspended", "notify_failed",
-    "target_released",
+    "target_released", "llm_stopped", "llm_resumed",
 ]
 Severity = Literal["info", "warn", "critical"]
 
@@ -48,6 +48,7 @@ SEVERITY: Mapping[EventType, Severity] = MappingProxyType({
     "rate_cap_resumed": "info", "window_paused": "info", "window_resumed": "info",
     "budget_halted": "critical", "budget_released": "info", "child_error": "warn",
     "target_suspended": "critical", "notify_failed": "warn", "target_released": "info",
+    "llm_stopped": "warn", "llm_resumed": "info",
 })
 
 _OPTIONAL = ("target", "campaign_id", "checkpoint_id", "gate", "counts", "exit", "detail")

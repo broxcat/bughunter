@@ -300,6 +300,8 @@ uv run bughunter runner release --config $C --target acme.com   # clear a suspen
 uv run bughunter runner release --config $C --budget            # remove the budget HALT
 uv run bughunter runner kill   [--target acme.com] [--reason "…"]   # kill-switch
 uv run bughunter runner unkill [--target acme.com]                  # human only
+uv run bughunter runner kill   --llm [--target acme.com]   # LLM stop: only what the model drives
+uv run bughunter runner unkill --llm [--target acme.com]   # human only
 uv run bughunter runner egress --config $C [--egress-mode allowlist] > 50-egress.conf   # review, install
 ```
 
@@ -310,9 +312,28 @@ SMTP with STARTTLS or implicit TLS), secrets only through `*_env` variables — 
 New exit codes (child `campaign resume --unattended`; also shown by `campaign status` as
 `last stop:`): **14** kill-switch engaged (`runner unkill`), **15** hourly request cap of the
 target (resumes when the sliding hour frees), **16** global 24 h token budget (`runner
-release --budget`), **17** outside the time window (resumes in the window), **20** optional
+release --budget`), **17** outside the time window (resumes in the window), **19** LLM stop
+(below; `runner unkill --llm`), **20** optional
 cost cap (below; `runner release --budget`). The runner
 itself exits 0 (clean stop), 1, 2 (invalid config), 13 (another runner) or 14.
+
+#### LLM stop (`runner kill --llm`)
+
+Stops the model-driven loop only: every command (unattended or not, `mcp serve` included) stops
+before its next model call — hunt, validate, surface ranking — or before the action the model
+just chose, exit **19**. Recon, gates, checkpoints and reports continue in a campaign that is
+running, and so do the model-free MCP tools (`status`, `recon`, `http_probe`, `idor_probe`); an
+unattended target without an approved recon is not launched (no gate, no report) before the lift.
+Items, attempts, approvals and pending checkpoints are untouched, and a call already in flight is
+still counted; a `final` answer or a tool already launched at the last step ends as without a
+stop. Not stopped: `bench`, and the token counting of a tool's output by a `tokenizer: server`
+card (nothing is generated). The flag is
+`state/.runner/KILL_LLM` (global) or `state/<t>/KILL_LLM` (one target), plus
+`$BUGHUNTER_LLM_KILL_FILE` when set; it is independent of the kill-switch (`kill`/`unkill` without
+`--llm` never touch it; both engaged ⇒ exit 14) and only a human lifts it. An `unkill` whose path
+is really another stop's flag (a variable aliasing it, links and `..` resolved) exits 2 and lifts
+nothing; `kill` always engages the default path. The runner stays up,
+launches approved recon only, and `mcp serve` answers `refused [LLM_STOP]` until the lift.
 
 #### Cost cap (optional, unattended only)
 

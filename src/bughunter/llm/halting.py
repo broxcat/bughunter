@@ -12,6 +12,10 @@ still before any call; after the call its usage is recorded (server usage absent
 way: it may have consumed tokens). Otherwise the request is handed over UNCHANGED (same
 object, same bytes on the wire). The tokenizer is not behind it (it generates nothing).
 
+``halts.check_llm()`` comes next (S4-9c): an engaged LLM stop => ``Halt(LLM_STOP)``, nothing
+admitted, reserved nor written. Nothing is checked between the call and its settlement: a stop
+engaged DURING a call still books what it spent.
+
 With a :class:`~bughunter.security.cost.CostMeter` (S4-9a: unattended, and only under
 ``budget.cost_per_24h``), the cost of THIS call (``cost.call_reserve``) is then RESERVED on
 disk BEFORE the call and settled after it: at what the provider coherently declares
@@ -74,6 +78,7 @@ class HaltingProvider:
 
     def complete(self, req: CompletionRequest) -> CompletionResult:
         self.halts.check()  # BEFORE the call: a halt means no model call at all
+        self.halts.check_llm()  # S4-9c: before any admission, reservation or write
         meter, cost = self.halts.meter, self.halts.cost
         if meter is None and cost is None:
             return self.inner.complete(req)
