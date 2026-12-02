@@ -1,6 +1,15 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.25.8 — S4-9c LIVRÉ, S4-9b recalé sur main `e60cb8d` (2026-12-02)** : PLAN seul, aucun
+> **Statut : v1.25.10 — S4-9b amendé après BLOCK du relecteur (2026-12-02)** : PLAN seul, aucun commit.
+> Chargement de config : toute exception ⇒ texte fixe et 2 ; alias dans les deux sens ; borne 16 Mio par
+> fichier ; horloge monotone épinglée ; docs ; D.25(k) ; §S4.18.18. B1 reste la seule exception.
+>
+> **Historique — v1.25.9 — S4-9b amendé avant revue (2026-12-02)** : PLAN seul, aucun commit. S4-9b
+> implémentée, NON commitée (gate 8386 passed après application, B1 seule). Totaux `review` `null`
+> dès qu'une source est illisible ; alias contrôlés contre TOUTES les cibles ; choix et résiduels en
+> §S4.18.17. Liste de champs approuvée INCHANGÉE.
+>
+> **Historique — v1.25.8 — S4-9c LIVRÉ, S4-9b recalé sur main `e60cb8d` (2026-12-02)** : PLAN seul, aucun
 > commit. S4-9c : docs `219e56b`, feat `e60cb8d`, gate 7550 passed, 1 skipped (§S4.18.16). S4-9b :
 > §S4.18.4 réécrit (sources exactes, `null`, lecteurs, bornes, alias), implémenté en sonde : B1 seule.
 > Prochaine étape : commit `docs(plan)` v1.25.8, puis S4-9b.
@@ -259,6 +268,14 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.25.10 (2026-12-02, S4-9b — BLOCK du relecteur)** — PLAN seul. BLOCK-1 reproduit (`!!int secretcorp…` ⇒
+  traceback avec la valeur, exit 1, aussi `runner status`) ; règle d'alias bidirectionnelle, `t<n>` toujours
+  admis ; `PUBLIC_MAX_FILE_BYTES` 16 Mio (mesuré : 64 Mio ⇒ 1615 Mio de pic, 16 ⇒ 441) ; textes périmés
+  corrigés ; D.25(k) ; hyp. 308–310.
+- **v1.25.9 (2026-12-02, S4-9b amendé, décisions orchestrateur)** — PLAN seul. §S4.18.4 : nullité exacte des
+  totaux `review.*` (campagne ABSENTE = 0 certain, ILLISIBLE = `null`) et de `waiting_on_human` ; alias vs
+  toute cible configurée, message par positions ; I105, I108, mutants ; §S4.18.17 ; hyp. 304 et 306
+  révisées, hyp. 307.
 - **v1.25.8 (2026-12-02, S4-9c LIVRÉ ; S4-9b recalé)** — PLAN seul. §S4.18.16 : livraison S4-9c, suivis
   D.25(h)–(j), sonde S4-9b complète (B1 seule). §S4.18.4 réécrit contre `e60cb8d` : source et `null` de
   chaque champ, énumérations, `last_exit` = celui de la campagne, préalable `lstat` régulier ≤ 64 Mio (FIFO
@@ -2908,11 +2925,21 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      engagement de trop reste du côté sûr, mais ne doit pas poser l'AUTRE arrêt ni `HALT`.
 303. **`last_exit` = celui de la campagne** *(v1.25.8)* — durable sans runner, cohérent avec
      `campaign_state` ; les arrêts en cours ont leurs propres booléens.
-304. **`null` ≠ 0** *(v1.25.8)* — un compteur illisible rendu 0 ferait croire une marge pleine.
+304. **`null` ≠ 0** *(v1.25.8, étendue v1.25.9 aux totaux)* — un compteur illisible rendu 0 ferait croire une
+     marge pleine ; un total partiel ferait croire qu'il n'y a rien à décider ; une campagne ABSENTE vaut 0.
 305. **Préalable `lstat` dans `public_status` seulement** *(v1.25.8)* — un serveur MCP ne doit pas se bloquer ;
      `capstore`/`read_jsonl` inchangés (D.25(f)).
-306. **Alias nommant sa cible refusé à `--runner-config`** *(v1.25.8, défaut architecte révisable)* — « aucune
+306. **Alias nommant une cible configurée refusé à `--runner-config`** *(v1.25.8, révisée v1.25.9 : toute
+     cible ; décision orchestrateur)* — « aucune
      donnée de cible » est une exigence utilisateur ; notifications et runner inchangés.
+307. **`waiting_on_human` `null` si la campagne est illisible** *(v1.25.9)* — l'empreinte est inconnue : `false`
+     serait une affirmation.
+308. **Texte fixe pour toute exception de config MCP** *(v1.25.10)* — PyYAML met la valeur dans ses
+     erreurs ; corriger `load_runner_config` toucherait toutes les commandes (D.25(k)).
+309. **`t<n>` toujours admis** *(v1.25.10)* — le conseil donné à l'opérateur doit toujours marcher, même face à
+     une cible `t100.…`.
+310. **16 Mio par fichier** *(v1.25.10)* — un outil de lecture ne doit pas pouvoir faire tuer le runner par
+     l'OOM ; 441 Mio restent un pic forgé, pas un usage.
 
 ---
 
@@ -8641,7 +8668,11 @@ version du PLAN)**
     *(v1.25.8)* (h) alias non détecté si `state/<t>` est LUI-MÊME un lien symbolique (phrase au runbook, dans
     les docs S4-9b) ; (i) `.runner/STOP` désigné par une variable de flag ⇒ `unkill [--llm]` retire un arrêt
     demandé (même motif préexistant pour `BUGHUNTER_KILL_FILE`) : ajouter `STOP` à `flag_alias`, unité séparée ;
-    (j) P8 masque l'erreur d'origine sous arrêt (nom de type non journalisé).
+    (j) P8 masque l'erreur d'origine sous arrêt (nom de type non journalisé) ;
+    *(v1.25.10)* (k) **`load_runner_config` laisse fuir** (antérieur, toutes les commandes `runner *` et
+    `--unattended`) : `!!int <texte>`, `!!float`, `!!bool`, date invalide, entier de > 4300 chiffres ⇒
+    traceback avec la VALEUR, exit 1 au lieu de 2 ; remède : convertir toute exception de construction
+    YAML en `RunnerConfigError` fixe — unité séparée.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -12231,7 +12262,11 @@ class HaltSource:                       # :362 ; champ FINAL, APRÈS cost :
   EXPLICITE ; `$BUGHUNTER_RUNNER_CONFIG` seul n'active RIEN). Résolution = `load_runner_config(
   resolve_runner_config_path(args.runner_config))` seulement si le drapeau est donné ; vide, illisible,
   invalide ou alias refusé ⇒ message local stderr (clé, jamais valeur) et 2, AVANT de construire guard,
-  runtime ou serveur. Config lue UNE fois au démarrage. `mcp doctor --runner-config` : même aide
+  runtime ou serveur. *(v1.25.10)* `RunnerConfigError` ⇒ son texte (règle §S4.4.9 : clé, jamais valeur) ; TOUTE
+  autre `Exception` sortie de la résolution, du chargement, du contrôle d'alias ou de la construction de la
+  source ⇒ texte FIXE `--runner-config: the runner config cannot be loaded`, exit 2, rien construit ; jamais
+  `str(exc)`, ni son type, ni de traceback (`except Exception` ; `KeyboardInterrupt`/`SystemExit` traversent) ;
+  identique pour `serve` et `doctor`. Config lue UNE fois au démarrage. `mcp doctor --runner-config` : même aide
   `cli._mcp_runner_tools(args) -> list[McpTool] | None`, `build_mcp_report(..., extra_tools=())` (paramètre
   FINAL, ajouté en fin de liste). Sans drapeau : `McpServer(runtime)` EXACTEMENT comme aujourd'hui ; avec :
   `McpServer(runtime, registry=[*build_registry(), runner_status_tool(source)])`. `build_registry()`,
@@ -12239,7 +12274,7 @@ class HaltSource:                       # :362 ; champ FINAL, APRÈS cost :
 ```python
 # runner/public_status.py — NOUVEAU (garde AST I68 ; aucun écrivain)
 PUBLIC_STATUS_VERSION = 1; PUBLIC_MAX_TARGETS = 32; PUBLIC_MAX_BYTES = 16384
-PUBLIC_MAX_FILE_BYTES = 64 * 1024 * 1024; PUBLIC_CACHE_S = 5.0
+PUBLIC_MAX_FILE_BYTES = 16 * 1024 * 1024; PUBLIC_CACHE_S = 5.0
 KNOWN_EXITS = frozenset({0, 1, 2, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 130})
 def public_status(cfg: RunnerConfig, *, state_root: Path, now: float) -> dict[str, Any]: ...
 def validate_public_status(doc: object, aliases: frozenset[str]) -> None: ...   # types EXACTS (type() is)
@@ -12252,7 +12287,8 @@ def runner_status_tool(source: Callable[[], str]) -> McpTool: ...
     # mutating=False ; inputSchema {"type":"object","properties":{},"additionalProperties":false} ;
     # args IGNORÉS ; toute Exception de source => ToolOutcome('{"error":"unavailable","v":1}', True)
 ```
-  `PublicStatusSource.__call__` = `public_status` → `validate_public_status` → `render` ; un échec n'est pas mis
+  `_mcp_runner_tools` construit `PublicStatusSource(cfg, _runner_now, time.monotonic)` EXACTEMENT (v1.25.10 : horloge
+  monotone épinglée par test, mutant `time.time` rouge). `PublicStatusSource.__call__` = `public_status` → `validate_public_status` → `render` ; un échec n'est pas mis
   en cache ; horloge monotone qui recule ⇒ recalcul. `state_root = config.state_root()` à chaque calcul.
 - **Chaque chaîne est un canal d'injection** : seules chaînes admises = énumérations FERMÉES ci-dessous,
   alias configuré, devise `[A-Z]{3}`. Sinon entier `0..2^53` (`type() is int`, jamais `bool` ni flottant),
@@ -12267,15 +12303,24 @@ def runner_status_tool(source: Callable[[], str]) -> McpTool: ...
   | `halts.budget_halt`, `.stop_requested` | `budget_halt_engaged`, `stop_requested` (`lstat`) | — |
   | `budget.tokens` `{state,used,max,margin}`, `budget.calls` `{used,max,margin,estimated}` | UN `TokenMeter.usage()` ; `exhausted` ssi tokens + 1 ou appels + 1 dépasse (= `admit(1)`) | illisible : `state:"unreadable"`, `used`/`margin`/`estimated` `null`, `max` gardé |
   | `budget.cost` `{state,used_micro,cap_micro,margin_micro,currency}` | UN `CostMeter.usage()` ; dépensé = `used + reserved`, arrondi HAUT ; `exhausted` ssi dépensé + 1 > plafond | tout l'objet : non configuré ; illisible : montants `null` sauf `cap_micro` |
-  | `review.checkpoints`, `.needs_human`, `.capped`, `.suspended` | TOUTES les cibles : nombre de pendings, d'ITEMS `needs_human`, de cibles `capped` (état, ou `last_exit` runner 12), de cibles suspendues | — |
-  | `review.oldest_checkpoint_age_s` | `pending_checkpoints(t)[].ts` | aucun / date invalide |
+  | `review.checkpoints` *(v1.25.9)* | somme de `len(view.pendings)` sur TOUTES les cibles (omises comprises) | ≥ 1 campagne ILLISIBLE |
+  | `review.needs_human` | somme des ITEMS `needs_human`, toutes cibles | ≥ 1 campagne ILLISIBLE |
+  | `review.capped` | nombre de cibles à `view.state == "capped"` ou `last_exit` runner 12 | ≥ 1 campagne ILLISIBLE, ou `runner.json` ILLISIBLE |
+  | `review.suspended` | nombre de cibles à `suspended` non `null` | `runner.json` ILLISIBLE |
+  | `review.oldest_checkpoint_age_s` | plus grand âge des pendings, toutes cibles | aucun pending (alors `checkpoints` = 0) ; ≥ 1 campagne ILLISIBLE ; ≥ 1 pending sans âge valide (date invalide, ou seconde lecture incomplète : âges valides ≠ `len(view.pendings)` pour une cible) |
   | `alias`, `requests_per_hour` | config | — |
   | `readable`, `campaign_state` ∈ `CampaignState` (7), `iterations`, `max_iterations`, `needs_human` | `read_view` | campagne illisible (sauf `readable`) |
   | `last_exit` ∈ `KNOWN_EXITS` | `view.last_exit` (CAMPAGNE ; un pré-vol 14–20 n'y figure pas : voir `kill`/`llm_stop`/`halts`) | illisible / inconnu |
   | `pending` `{after_recon,before_hunt,before_report}` | NOMBRE de checkpoints par gate (`view.pendings`, plusieurs sous `per_gate`) | illisible |
   | `requests_margin` | `HourlyCap.headroom()` | reqcap illisible |
   | `kill`, `llm_stop` | flag de la CIBLE seule (`paths[-1]`) | — |
-  | `running`, `suspended` ∈ `SUSPENSIONS` (4) , `consecutive_errors`, `next_eligible_ts`, `waiting_on_human` | `TargetState` ; attente = `last_exit` ∈ {10,11,12} et empreinte égale | `runner.json` absent/illisible (et `suspended` sans suspension) |
+  | `running`, `suspended` ∈ `SUSPENSIONS` (4) , `consecutive_errors`, `next_eligible_ts`, `waiting_on_human` | `TargetState` ; attente = `last_exit` ∈ {10,11,12} et empreinte égale | `runner.json` absent/illisible (et `suspended` sans suspension) ; *(v1.25.9)* `waiting_on_human` : aussi si la campagne n'est pas `readable` |
+  **« Illisible » ≠ « absent »** *(v1.25.9)* — campagne ABSENTE : `lstat(campaign.json)` ⇒ `FileNotFoundError`
+  (cible configurée sans campagne) : contribue 0, avec certitude, bien que sa ligne dise `readable:false` et
+  ses champs `null`. Campagne ILLISIBLE : tout autre cas où `view.readable` est faux (autre `lstat`, fichier
+  non régulier ou > 16 Mio, contenu invalide, `RecursionError`). `runner.json` ABSENT (`runner.state:"never"`) :
+  suspension et `last_exit` runner contribuent 0 ; ILLISIBLE : `null` comme ci-dessus. Somme > 2^53 ⇒ `null`. Le
+  validateur admet `null` pour les cinq champs `review.*` (avant : entier obligatoire pour quatre).
 - **Bornes** — ordre de config ; 32 premières cibles, puis retrait en fin tant que > 16 384 octets ; omises
   comptées ; jamais de JSON coupé. Mesuré (256 cibles) : pire cas 549 octets par cible ⇒ 28 cibles, 15 980
   octets ; typique 32 cibles, 11 996 octets. `text` seul (pas de `structuredContent`).
@@ -12285,17 +12330,37 @@ def runner_status_tool(source: Callable[[], str]) -> McpTool: ...
   appel mutant observé : `os.mkdir` de `CampaignStore.__init__` sur un dossier EXISTANT (échoue, sans effet)
   ⇒ seul toléré par I107. `capstore`/`read_jsonl` n'ont PAS la garde « fichier régulier » de `CostMeter` :
   un FIFO bloquerait le serveur ⇒ `public_status` vérifie AVANT chaque lecture `lstat` absent, ou régulier et
-  ≤ 64 Mio, de `runner.json`, `meter.json`, `reqcap/<t>.json`, `campaign.json`, `campaign.jsonl`,
+  ≤ 16 Mio *(v1.25.10)*, de `runner.json`, `meter.json`, `reqcap/<t>.json`, `campaign.json`, `campaign.jsonl`,
   `checkpoints.jsonl` ; sinon « illisible ». Par cible : toute `Exception` (dont `RecursionError`, non
   attrapée par `read_view`) ⇒ `readable:false`. Aucun `load_dotenv` propre (celui de la commande suffit :
   `BUGHUNTER_STATE_DIR` et variables de kill doivent être celles du runner, runbook) ; indépendant de tout
   arrêt. Substitution entre `lstat` et lecture : hors modèle (`.runner/` de l'opérateur).
-- **Alias** — motif fermé `[A-Za-z0-9][A-Za-z0-9_-]{0,31}` (`runner/config.py:91`), unique ; défaut `t<n>`, donc AUCUN
-  nom de cible par défaut. Un alias choisi reste une chaîne d'opérateur lue par un LLM : `alias_names_target`
-  (minuscules, caractères non `[a-z0-9]` retirés) est vrai si l'alias contient un segment ≥ 4 caractères du
-  nom de cible, ou le nom entier compacté ≥ 4 ⇒ `--runner-config` refusé (2, « targets[i].alias names its
-  target »). N'affecte NI `runner run` NI les notifications. Non couvert (docs) : segment < 4, abréviation,
-  IDN, instruction déguisée en 32 caractères — « choisir `t1`, `t2`… ou un mot neutre ».
+- **Borne mémoire** *(v1.25.10)* — 16 Mio par fichier, au-delà « illisible » ⇒ `null`. Ordre de grandeur mesuré
+  (JSON forgé de `[]`/`{}`) : 64 Mio ⇒ 1615 Mio de pic, 16 Mio ⇒ 441 Mio ; simple chaîne : 265 et 90 Mio ; le
+  relecteur a mesuré ≈ 1,6 Gio pour un `campaign.json` forgé de 64 Mio (risque OOM sur petit VPS). Taille
+  LÉGITIME : `campaign.json`, `checkpoints.jsonl`, `runner.json`, meter, coût ≪ 1 Mio ; `campaign.jsonl`
+  (ajout seul, TOUTES les campagnes de la cible) : 766 octets par enregistrement mesurés (≤ ~3 Kio avec
+  feedback), `max_items` 500 ⇒ quelques Mio ; peut approcher 16 Mio après de nombreuses campagnes sur la même
+  cible, un `max_items` très relevé ou un grand volume de candidats écartés ; `reqcap` : ≈ 20 octets par
+  requête de l'heure (16 Mio ≈ 800 000 req/h). Effet alors : `readable:false` et totaux `null` dans CET outil
+  seulement ; le runner et la CLI ne changent pas (documenté).
+- **Alias** *(v1.25.10)* — motif fermé `[A-Za-z0-9][A-Za-z0-9_-]{0,31}` (`runner/config.py:91`), unique ; défaut
+  `t<n>`, donc AUCUN nom de cible par défaut. Un alias choisi est lu par un LLM. `alias_names_target(alias,
+  target)` :
+  1. `re.fullmatch(r"t[1-9][0-9]{0,2}", alias)` (forme par défaut, casse exacte) ⇒ FAUX, toujours ;
+  2. `a` = alias en minuscules réduit à `[a-z0-9]` ; `S` = segments `[a-z0-9]+` du nom de cible en minuscules ;
+     `N` = leur concaténation ;
+  3. VRAI si un élément de `S`, ou `N`, d'au moins 4 caractères est contenu dans `a` ;
+  4. VRAI si `c` = `a` privé de ses chiffres FINAUX (`[0-9]`) a au moins 4 caractères et est contenu dans `N` (donc
+     aussi dans tout segment) ; sinon FAUX.
+  `--runner-config` refuse (exit 2, rien construit) dès qu'UN alias nomme N'IMPORTE QUELLE cible configurée (tout
+  couple (i, j), cibles omises comprises). Message INCHANGÉ : `targets[<i>].alias[, targets[<k>].alias…]: an alias
+  names a configured target (choose t1, t2… or a neutral word)` — positions fautives croissantes, au plus 10
+  puis `…` ; jamais l'alias ni la cible. N'affecte NI `runner run` NI les notifications. Exemples refusés pour
+  `acmecorp.com` : `acme`, `corp`, `acmeco`, `acme1`, `ac-me2`. NON couvert (docs) : les HÔTES du scope ne sont
+  pas comparés (cible `h1-prog`, actif `acme.com`, alias `acme` ⇒ accepté) ; mot composé (`acme-red`), moins de 4
+  caractères, abréviation, IDN ; alias en forme d'instruction (32 caractères) — le motif l'admet. Faux positifs
+  possibles (`ecom` face à `acme.com`, `prod`) ⇒ choisir `t1`, `t2`… ou un autre mot.
 - **Refusés explicitement** : nom de cible, hôte, URL, chemin, `runner_label`, pid, ids, empreintes, titres,
   findings confirmés, `Halt.detail`, `Event.detail`, raison de kill, `events.jsonl`, `requests/*`, variables,
   endpoints/ids de carte, textes d'erreur, commandes. L'outil montre toutes les cibles configurées ; le nom de
@@ -12350,7 +12415,7 @@ CHAQUE fichier lisible (`runner.yaml` hors alias, `runner.json`, `events.jsonl*`
 `HALT`, `STOP`, meter, cost, `reqcap/*`, `requests/*`, `campaign.json`, `*.jsonl`, `scope.json`,
 `accounts.json`, cartes), dans les noms de cible, variables et messages d'exception ⇒ AUCUN octet
 canari dans `tools/list` ni dans la réponse. **I107 Lecture seule** : espions d'écriture et de
-`flock` à zéro (seul `os.mkdir` d'un dossier existant toléré), FIFO/lien/dossier/> 64 Mio sur chaque fichier ⇒ réponse
+`flock` à zéro (seul `os.mkdir` d'un dossier existant toléré), FIFO/lien/dossier/> 16 Mio sur chaque fichier ⇒ réponse
 sans blocage, arborescence identique (état vierge, normal, corrompu), fonctionne pendant que le
 verrou d'état est tenu. **I108 Éteint par défaut, borné, échec fermé** : sans drapeau (même variable
 posée) `tools/list` octet pour octet identique ; source qui lève (`OSError` avec chemin,
@@ -12376,8 +12441,7 @@ module différent peut heurter une garde AST (écrivains `runner/**`, réflexion
 (2) `ruff` complet et les modifications de DOCS (phrases épinglées par `tests/test_systemd_unit.py`,
 `tests/test_recon_install_script.py`) non sondés ; (3) chemins d'erreur du `CostMeter` (`settle` en échec,
 concurrence, crash) et vrai SIGKILL non exécutés — à la charge des tests de l'unité ; (4) `KILL_LLM`
-en cours de sous-tâche, rattrapage MCP et relances du runner plantés mais non exercés ; (5) S4-9b non
-implémentée en sonde (seul le compte de modules l'est) ; (6) exactitude de l'usage déclaré par un
+en cours de sous-tâche, rattrapage MCP et relances du runner plantés mais non exercés *(soldé v1.25.6, §S4.18.14.B, et par S4-9c livré)* ; (5) *(v1.25.10 : soldé)* S4-9b implémentée en sonde complète (§S4.18.16.B), B1 seule ; (6) exactitude de l'usage déclaré par un
 fournisseur payant (résiduel : borne déclarée par l'opérateur).
 **Test existant rouge HORS liste ⇒ l'ingénieur S'ARRÊTE** : il ne modifie ni le test, ni un golden, ni
 le contrat ; il ne contourne pas (ni `skip`, ni `xfail`, ni assouplissement de garde) ; il rapporte à
@@ -12394,7 +12458,7 @@ Fixture anti-socket partout ; horloge, ids, appels, `Spawner`, notificateur inje
 | `tests/test_cost_budget_e2e.py` | I93 (config), I97, I98 | **`int` accepté pour `cost_per_24h` (v1.25.2)** ; contrôle d'une seule carte ; `HALT` après l'envoi ; `cost_ok` ignoré ; `counts` absent ; 20 traité comme 16 (`kind`) ; reprise automatique ; `admit` après le dispatch ; *(v1.25.3)* `require_cost` avant `require_budget` au dispatch ; `_halt_budget` retiré de `_reap_and_commit` ; son `kind` fixé à `TOKEN_BUDGET` |
 | `tests/test_llm_stop.py` | I100–I103 | P1..P7 retirés UN par UN ; *(v1.25.6)* P2 après `_reserve` ; contrôle inséré entre `complete` et `settle` ; P4 après `halt_check` (16/20/17/15 au lieu de 19) ; P6 après la fenêtre ; approbation effacée ; pending modifié ; P7 hors `try` ; *(v1.25.7)* P1b, P3b, P8 retirés UN par UN ; P3 replacé après `tools.get` ; P3b après `log_step` ; `final` arrêté ; P8 qui avale au lieu de relever ; `flag_alias` : chaque clause retirée, `realpath` → `abspath`, dernière composante suivie, levée partielle, engagement du défaut bloqué ; `exists` au lieu de `lstat` ; cache ; LLM avant kill ; variable en remplacement ; `unkill` sans `--llm` qui lève ; `except Halt` surface sans filtre ; P4 sur la recon ; contrôle après `iterations += 1` |
 | `tests/test_llm_stop_runner.py` | I104 | règle `_eligible` retirée ; recon bloquée ; 19 compté erreur ; `llm_resumed` sous flag ; runner arrêté ; *(v1.25.6)* backoff retiré (K ticks, flag invisible) ; `HALT` posé sur 19 |
-| `tests/test_mcp_runner_status.py` | I105–I108 | un champ interdit ajouté (un mutant par source) ; `validate` sauté ; `str(exc)` renvoyé ; variable seule qui active ; `state_lock` pris ; `CampaignStore` sans `S_ISREG` ; plafond retiré ; `args` lus ; *(v1.25.8)* chaque `lstat` préalable retiré ; `bool` accepté comme entier ; `last_exit` runner au lieu de campagne ; pendings d'un seul gate ; cibles non configurées comptées ; échec mis en cache ; cache sans expiration ; `alias_names_target` retiré ; illisible rendu 0 au lieu de `null` ; réserve omise du coût |
+| `tests/test_mcp_runner_status.py` | I105–I108 | un champ interdit ajouté (un mutant par source) ; `validate` sauté ; `str(exc)` renvoyé ; variable seule qui active ; `state_lock` pris ; `CampaignStore` sans `S_ISREG` ; plafond retiré ; `args` lus ; *(v1.25.8)* chaque `lstat` préalable retiré ; `bool` accepté comme entier ; `last_exit` runner au lieu de campagne ; pendings d'un seul gate ; cibles non configurées comptées ; échec mis en cache ; cache sans expiration ; `alias_names_target` retiré ; illisible rendu 0 au lieu de `null` ; *(v1.25.9)* chaque source de chaque total ignorée (une par une) ; cible omise ignorée ; campagne absente ⇒ `null` ; `runner.json` absent ⇒ `null` pour `suspended` ; âge partiel accepté ; `waiting_on_human` faux si illisible ; alias contrôlé contre sa seule cible ; *(v1.25.10)* `except RunnerConfigError` seul ; `str(exc)` ou type dans le texte ; chaque règle 1–4 retirée ; chiffres finaux non retirés ; seuil 3 ou 5 ; `t<n>` refusé ; `time.time` au lieu de `time.monotonic` ; borne 64 Mio ; première position seule ; nom de cible ou d'alias dans le message ; réserve omise du coût |
 Fonctions APPENDUES : `tests/test_s4_disk_footprint.py` (I99, `KILL_LLM`),
 `tests/test_systemd_unit.py` (phrases du runbook). Essai réel (opérateur, documenté, non requis par
 la gate) : `mcp serve --runner-config` sous `strace -f -e trace=file,flock` ⇒ aucune écriture.
@@ -12685,3 +12749,40 @@ l'orchestrateur. Docs S4-9b : + phrase D.25(h) au runbook, conseil d'alias neutr
 `configs/runner.example.yaml`), `packaging/chatgpt/instructions.md` (outil opt-in), même
 `BUGHUNTER_STATE_DIR`/environnement que le runner.
 **Débloqués** : S4-9b (tooling-engineer, eval-engineer) après le commit `docs(plan)` v1.25.8.
+
+#### S4.18.17 Amendement v1.25.9 — S4-9b avant revue (2026-12-02)
+Lu sur l'arbre de travail (non commité, au-dessus de `33f6ee0`). Le texte amendé de §S4.18.4 prévaut.
+**A. Changements** *(appliqués dans l'arbre, v1.25.10 ; avant eux une source illisible contribuait 0 et
+`waiting_on_human` valait `false`)* : (1) `public_status` : totaux et nullité, `_REVIEW` en `_INT` ; (2)
+`waiting_on_human` `null` si non `readable` ; (3) `_mcp_runner_tools` : tous les couples, message par positions ; (4) docs : une
+phrase « un total `null` = une source illisible, pas zéro ». Tests (fichier de l'unité) : chaque total × chaque
+source (runner.json ; campagne listée ; campagne au-delà de la 32e ; FIFO ; contenu invalide) ⇒ `null`, les
+AUTRES totaux intacts ; campagne absente et runner jamais lancé ⇒ 0 ; âge invalide ; alias i nommant la cible j ≠ i,
+deux fautifs, > 10 fautifs, message sans nom (canaris), `serve` et `doctor`. Aucune exception nominative
+nouvelle (B1 seule).
+**B. Choix de l'ingénieur — tous ACCEPTÉS** : préalable `lstat`/taille aussi sur `cost.json` ; re-contrôle
+avant la seconde lecture (checkpoints) ; maxima de config hors domaine ⇒ `null` ; horloge murale inutilisable ⇒
+« unavailable » (`generated_ts` refusé par le validateur) ; toute `Exception` attrapée autour de `runner.json`,
+meter, coût, reqcap (dont `OverflowError`) ; règle `capped` ; refus supplémentaires du validateur (≤ 32 cibles,
+alias uniques, `targets_total = omises + listées`, clés `str`) ; cache daté APRÈS le calcul ;
+`_mcp_runner_tools` appelé avant le contrôle de scope (2 plus tôt, rien construit) ; ligne doctor. Rejeté :
+aucun.
+**C. Résiduels ACCEPTÉS** : (1) `state/<t>` supprimé entre `lstat` et `CampaignStore.__init__` ⇒ son `mkdir` le
+recréerait vide ; (2) substitution d'un fichier entre `lstat` et lecture ; (3) un FIFO donné comme
+`--runner-config` bloque au démarrage (antérieur, `load_runner_config`, commande humaine) ; (4) temps de réponse
+avec des fichiers proches de la borne (16 Mio, v1.25.10) non mesuré (cache 5 s) ; (5) *(v1.25.10)* horodatages FUTURS
+(heartbeat, checkpoint) ⇒ âge 0 / `alive` : accepté (comme `runner status`).
+
+#### S4.18.18 Amendement v1.25.10 — BLOCK du relecteur sur S4-9b (2026-12-02)
+**Revue** : lecture seule vérifiée sous `strace` (6 états), éteint = octets identiques, 3770 plantes de fuzz sans
+fuite, mutants 74/77 dont 2 équivalents, le 3e (`time.monotonic`) ⇒ test à ajouter ; **BLOCK-1** : chargement de
+config. **Reproduit** : `!!int`, `!!float`, `!!bool`, date invalide, entier de 5000 chiffres ⇒ traceback avec la
+valeur, exit 1, par `mcp doctor --runner-config` ET `runner status` ; `!!binary` ⇒ 2 (déjà correct).
+**Tests** (fichier de l'unité) : chacune de ces valeurs dans une clé de tête, de `budget`, de `targets[]` ⇒ 2,
+texte exact, canari absent de stdout/stderr, aucun « Traceback », rien construit (espions `build_guard`,
+`McpServer`), pour `serve` et `doctor` ; une exception injectée dans le contrôle d'alias ; alias : table 1–4,
+`t1`…`t256` acceptés face à `t<n>.example`, seuils 3/4, couple (i, j), message ; horloge passée =
+`time.monotonic` ; fichiers de 16 Mio et 16 Mio + 1 (creux, `truncate`) sur chaque lecteur.
+**Docs** : hôtes du scope non comparés ; alias en forme d'instruction admis ; borne 16 Mio et son effet.
+**Exceptions nominatives** : B1 seule, inchangée. **Non prouvé** : pic mémoire réel du serveur sous cgroup ;
+historique réel de `campaign.jsonl` d'une cible très utilisée.
