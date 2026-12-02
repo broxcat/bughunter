@@ -1,6 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.24.3 — D.24a FIGÉ, amendé après le BLOCK du 3e passage (2026-12-02)** : PLAN
+> **Statut : v1.24.4 — D.24a LIVRÉ (2026-12-02)** : main `b62b012` → `67c75bf` (docs `32a0a9c`
+> v1.24.2–v1.24.3, fix `67c75bf`) ; gate 6153 passed, 1 skipped. subfinder / httpx / katana / gau
+> lancés isolés comme nuclei (liste blanche + `HOME`/XDG/`TMPDIR`/cwd privés, stdin `DEVNULL`,
+> `-duc`, katana `-fs fqdn -dr`, fichier de fournisseurs subfinder analysé strictement et rendu
+> canoniquement) ; D.24(a) et D.24(c) SOLDÉS ; revue PASS au 4e passage, vérifiée sur les vrais
+> binaires (§S4.17.10). Ouverts : D.24(b), D.24(d), D.24(e), D.24(f). PLAN seul, aucun code.
+>
+> **Historique — v1.24.3 — D.24a FIGÉ, amendé après le BLOCK du 3e passage (2026-12-02)** : PLAN
 > seul, aucun code, aucun commit. Différentiel d'analyseurs reproduit sur le vrai subfinder
 > (`<<` fusion : PyYAML garde la DERNIÈRE valeur, Go yaml.v3 la PREMIÈRE) ⇒ ceinture et
 > bretelles : règle 11 = analyse STRICTE par événements (ni ancre, ni alias, ni étiquette, ni
@@ -202,6 +209,14 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.24.4 (2026-12-02, D.24a LIVRÉ)** — PLAN seul ; aucun code, aucun commit. Nouveau
+  §S4.17.10 : livraison (`b62b012` gel v1.24.1, `32a0a9c` amendements v1.24.2–v1.24.3,
+  `67c75bf` fix ; gate 6153 / 1 skipped), `tests/test_recon_isolation.py` 303 cas +
+  `tests/conftest.py`, exceptions E1–E10 + E5-g utilisées (golden +20/−0, édition manuelle),
+  résolution approuvée du test 23, mutants (ingénieur 99/100, 1 équivalent prouvé ; relecteur
+  39 + 16), historique de revue (BLOCK → v1.24.2, BLOCK → v1.24.3, PASS au 4e passage sur les
+  vrais binaires), points non bloquants ; §S4.15.D.24 (a) et (c) SOLDÉS, (e)/(f) ajoutés ;
+  §S1.15 pointeur.
 - **v1.24.3 (2026-12-02, D.24a amendé — BLOCK du 3e passage, décision orchestrateur)** — PLAN
   seul ; aucun code, aucun commit. **Différentiel** : `<<: [{redhuntlabs: [evil]},
   {redhuntlabs: [good]}]` — `yaml.safe_load` (PyYAML) retient la DERNIÈRE valeur fusionnée
@@ -4178,9 +4193,8 @@ supplémentaire future suit la règle « un fichier par famille » (roadmap).
 > **v1.19/v1.20** : le suivi « matrice I58 incomplète » (Suivis S2.5) est pris en charge par l'unité
 > S4-0 (FIGÉE v1.20) (renforcement « rien écrit / rien soumis » : `approve`, `reject`, `requeue`,
 > `discard`, `campaign report`, I73) ; il reste OUVERT jusqu'à la livraison de S4-0.
-> **v1.24.3** : D.24a (isolation de httpx/subfinder/katana/gau) FIGÉ en §S4.17 (décisions
-> §S4.17.9), amendé après le BLOCK B1 (clés porteuses d'hôte, `TMPDIR`) puis le BLOCK du 3e
-> passage (analyse stricte + rendition canonique du fichier de fournisseurs) ; prochaine unité :
+> **v1.24.4** : D.24a LIVRÉ (`67c75bf`, §S4.17.10) — D.24(a) et D.24(c) SOLDÉS ; suivis ouverts
+> D.24(b), (d), (e), (f) ; prochaine unité :
 > `fix(recon)` après le commit `docs(plan)`.
 > **v1.23.2** : `Dockerfile` en Go 1.27.4 (`7b7f9cb`, D.21 SOLDÉ) ; nuclei hors ligne et isolé de la
 > config de l'opérateur (`0043b5b`, D.20 SOLDÉ) ; suivis D.23–24 (httpx/subfinder/katana à isoler :
@@ -8402,16 +8416,22 @@ version du PLAN)**
     du scope guard que B1 (et origine du dossier `katana/` apparu à la racine du dépôt) ⇒
     **unité suivante recommandée** : même isolation que nuclei (liste blanche d'environnement,
     `HOME` temporaire sans config) ; *(v1.24)* étendu à gau ; contrat **FIGÉ v1.24.1 en §S4.17**
-    (décisions §S4.17.9) ;
+    (décisions §S4.17.9) ; **SOLDÉ (v1.24.4, `67c75bf`, §S4.17.10)** ;
     (b) nuclei résout encore les noms in-scope par ses résolveurs DNS publics par défaut
     (`dnsclientpool/clientpool.go:91`) et fait une sonde de route UDP vers
     `[2001:4860:4860::8888]:53` (aucun paquet envoyé) — résiduel accepté (résolution de noms déjà
     in-scope ; le drop-in d'égression S4-7b reste applicable) ;
     (c) nuclei écrit `/tmp/nuclei*`, `/tmp/nuclei-tmp-*` (auto-nettoyés) et un `/tmp/openssl.cnf`
-    fixe laissé en place — contenu par `PrivateTmp=yes` de l'unit ; *(v1.24.2)* soldé par D.24a :
-    `TMPDIR=<home privé>` (§S4.17.0 F8) ;
+    fixe laissé en place — contenu par `PrivateTmp=yes` de l'unit ; **SOLDÉ (v1.24.4,
+    `67c75bf`)** : `TMPDIR=<home privé>` (§S4.17.0 F8), `/tmp` inchangé vérifié sur le vrai
+    binaire, y compris après un kill sur timeout ;
     (d) la construction Docker de `golang:1.27.4-bookworm` n'a pas été exécutée ici (pas de
-    Docker sur l'hôte) — à vérifier au premier usage de l'option Docker.
+    Docker sur l'hôte) — à vérifier au premier usage de l'option Docker ;
+    *(v1.24.4)* (b) s'étend à httpx et katana (fastdialer, §S4.17.0 F7), résiduel inchangé ;
+    (e) **OUVERT** — crawl katana restreint au PRÉFIXE de chemin d'un actif URL (`-cs
+    ^<préfixe échappé>`) : katana crawle tout l'hôte d'un actif `https://h/app/`, seule la sortie
+    est re-filtrée ; (f) **OUVERT** — résolution des redirections côté bughunter (Location
+    contrôlée par le guard puis semée dans katana) pour récupérer la couverture perdue par `-dr`.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -11451,4 +11471,59 @@ Décisions architecte (sans question) : paramètre `cwd` (hyp. 252), stdin `DEVN
 `tests/conftest.py` neutralisant le défaut de l'hôte (hyp. 260).
 
 **Débloqués** : tooling-engineer (unité 2, après le commit `docs(plan)` v1.24.1) ; reviewer
-(I86–I92, E1–E10 + E5-g, mutants et expérience réelle de §S4.17.7).
+(I86–I92, E1–E10 + E5-g, mutants et expérience réelle de §S4.17.7). *(v1.24.4 : LIVRÉ, §S4.17.10.)*
+
+#### S4.17.10 Livraison D.24a (v1.24.4, 2026-12-02)
+| Unité | Commit | Base → tête | Gate | Tests | Revue |
+|---|---|---|---|---|---|
+| gel v1.24.1 | `b62b012` `docs(plan): freeze D.24a recon tool isolation contract (v1.24.1)` | `9a8d60a` → `b62b012` | vert | — | orchestrateur |
+| amendements v1.24.2–v1.24.3 | `32a0a9c` `docs(plan): D.24a review amendments (v1.24.2-v1.24.3)` | → `32a0a9c` | vert | — | BLOCK 1er et 3e passages (ci-dessous) |
+| **D.24a** | `67c75bf` `fix(recon): isolate subfinder, httpx, katana and gau like nuclei (D.24a)` | → `67c75bf` | 6153 passed, 1 skipped | `tests/test_recon_isolation.py` : 303 cas ; nouveau `tests/conftest.py` | PASS au 4e passage, vérifié sur les vrais binaires |
+Commits directs sur `main` (Q6), docs d'abord ; main `b62b012` → `67c75bf`.
+
+**Exceptions nominatives utilisées** : E1–E10 et E5-g, exactement comme listées en §S4.17.6 ;
+E5-g = `tests/golden/burp_off.json` +20/−0 (4 éléments `-duc -fs fqdn -dr` insérés après chacun
+des 5 `"katana",`), ÉDITION MANUELLE — jamais régénéré (`BUGHUNTER_REGEN_GOLDEN` non utilisé),
+I52 préservé ; goldens I29 et S4-0 inchangés.
+
+**Résolution du test 23 (approuvée par l'orchestrateur)** : les 8 cas « saut de ligne / blanc »
+de la règle 12 (`…\n` en fin d'entrée, blanc dans l'entrée) sont refusés `malformed` — la
+règle 11 (alphabet `_ENTRY`) précède la règle 12 — et non `<source> key refused` ; le cas
+`int-item` est retiré (un `123` dans une liste est désormais le texte `"123"`, accepté, test 29) ;
+nouveau `test_host_bearing_entry_checks_alone` : la règle 12 reste suffisante seule (appelée
+directement sur des entrées que la règle 11 aurait laissé passer ou non).
+
+**Mutants** : ingénieur 99/100 tués, 1 ÉQUIVALENT prouvé — suppression du contrôle d'alias de la
+règle 11(c) : la structure de 11(d)–(f) n'admet qu'un `MappingStartEvent` ou un `ScalarEvent`
+en racine, des `ScalarEvent` en clé et en élément de liste, un `ScalarEvent` ou un
+`SequenceStartEvent` en valeur — un `AliasEvent` (ancre définie ou non, `yaml.parse` ne les
+résout pas) n'est accepté à AUCUNE position, donc tout document à alias reste `malformed` ; relecteur : 39 mutants
+de la liste + 16 de son cru, tous tués.
+
+**Historique de revue** :
+1. 1er passage BLOCK (B1) — redhuntlabs (source par défaut) prend son URL de base dans la clé ;
+   reproduit sur le vrai subfinder ⇒ v1.24.2 (règle 12 sur trois sources, `fullmatch`,
+   re-contrôles `fstat`, `TMPDIR`).
+2. 2e passage PASS sur le code, puis 3e passage BLOCK — différentiel PyYAML / Go yaml.v3 sur la
+   liste de fusion `<<` (dernière vs première valeur), reproduit de bout en bout sur le vrai
+   binaire ⇒ v1.24.3 (analyse stricte par événements + rendition canonique).
+3. 4e passage PASS, vérifié sur les vrais binaires (`unshare -n` + `strace`) : le témoin a
+   reproduit CHAQUE fuite ; le traitement est propre — env = liste blanche + `HOME`/XDG/`TMPDIR`,
+   cwd = HOME privé, aucun fichier planté lu, aucune requête DNS `canary-*` ni `api.pdtm.sh`,
+   katana sur l'hôte exact, aucune lecture du stdin, `/tmp` inchangé y compris après un kill sur
+   timeout ; 34 cas différentiels ⇒ 33 refusés sans `execve` subfinder, le cas valide accepté et
+   subfinder ne lisant que le fichier canonique ; réplique Go (yaml.v3) en fuzz sur 3692
+   renditions canoniques ⇒ 0 divergence.
+
+**Points non bloquants (relecteur), acceptés et documentés** : la rendition canonique peut faire
+~4× la taille de l'entrée (guillemets, indentation, une ligne par entrée) — sans effet (entrée
+≤ 64 Kio, fichier privé temporaire) ; le sous-ensemble strict refuse PAR CONCEPTION du YAML valide
+(ancres, étiquettes, clés entre guillemets, scalaires bloc…) — l'opérateur écrit la forme simple
+documentée (SHAKEDOWN).
+
+**Invariants I86–I92** : VERTS (mutation-testés). **Statut** : §S4.15.D.24(a) et (c) **SOLDÉS** ;
+restent OUVERTS D.24(b) (résolveurs DNS publics de nuclei, httpx, katana — résiduel inchangé),
+D.24(d) (construction Docker non exécutée), **D.24(e)** (restriction katana au préfixe de chemin
+d'un actif URL via `-cs`) et **D.24(f)** (résolution des redirections côté bughunter pour la
+couverture perdue par `-dr`). Prochaine étape : commit `docs(plan)` v1.24.4 seul, puis décision
+utilisateur (D.24(e)/(f), S4-9, reprise S3).
