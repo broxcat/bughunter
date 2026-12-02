@@ -1,6 +1,11 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.25.6 — S4-9a LIVRÉ, S4-9c recalé sur main `0f37fe7` (2026-12-02)** : PLAN seul, aucun
+> **Statut : v1.25.7 — S4-9c amendé après BLOCK du relecteur (2026-12-02)** : PLAN seul, aucun commit.
+> Deux trous de `react.py` (réparation → tokenizer ; réponse reçue après l'arrêt qui change l'item) et une
+> troisième issue trouvée (exception sous arrêt) : P1, P1b, P3, P3b, P8 ; alias de flags refusés à la
+> levée ; suivi D.25(g) (mêmes trous sous kill global) ; aucune exception nominative nouvelle.
+>
+> **Historique — v1.25.6 — S4-9a LIVRÉ, S4-9c recalé sur main `0f37fe7` (2026-12-02)** : PLAN seul, aucun
 > commit. S4-9a : docs `6ed694e`, feat `0f37fe7`, gate 7099 passed, 1 skipped (§S4.18.14). S4-9c :
 > §S4.18.3 réécrit (ordre kill > stop > arrêt LLM > fenêtre/plafonds > tokens > coût, P1–P7, relance
 > bornée), sonde complète rejouée : C1 et C2 seules. Prochaine étape : commit `docs(plan)`, puis S4-9c.
@@ -249,6 +254,11 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.25.7 (2026-12-02, S4-9c — BLOCK du relecteur)** — PLAN seul. B1 (arrêt avant le tokenizer de la
+  réparation), B2 (contrôle dans l'`except` d'analyse, P3 avant `tools.get`), P8 (toute `Exception` sous
+  arrêt ⇒ `Halt` : fournisseur ou tokenizer mort, dépassement de contexte) ; issues de `run_react`
+  énumérées ; N1 alias de chemins (lever ⇒ 2, engager jamais bloqué) ; N2 I100 reformulé ; N3/N4 docs ;
+  D.25(d) précisé, D.25(g) ; §S4.18.15 ; hyp. 300–302.
 - **v1.25.6 (2026-12-02, S4-9a LIVRÉ ; S4-9c recalé)** — PLAN seul. §S4.18.14 : livraison S4-9a.
   §S4.18.3 réécrit contre `0f37fe7`, dérives corrigées : P4 AVANT `halt_check` (sinon 16/20 et `HALT`
   global masquaient 19) ; P7 (MCP, avant de construire quoi que ce soit) ; `on_exit(19)` avec backoff
@@ -2880,6 +2890,12 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      flag de l'enfant ; aucune clé de config ajoutée.
 299. **P7 avant le handler MCP** *(v1.25.6)* — refuser avant de construire provider, compteur et journal ;
      P1–P3 restent pour l'arrêt en cours.
+300. **`final` et outil lancé exempts** *(v1.25.7)* — rien de plus n'est demandé au modèle ni à la cible ; le
+     résultat est celui qu'on aurait eu sans arrêt ; le jeter ferait rejouer une sonde complète.
+301. **P8 sur toute `Exception`** *(v1.25.7)* — arrêter le serveur de modèle juste après l'arrêt LLM est le
+     geste normal : il ne doit donner ni 1, ni backoff d'erreur, ni classement « script order ».
+302. **Alias : lever refusé, engager jamais** *(v1.25.7)* — une levée trompée désarme une sûreté ; un
+     engagement de trop reste du côté sûr, mais ne doit pas poser l'AUTRE arrêt ni `HALT`.
 
 ---
 
@@ -8595,11 +8611,16 @@ version du PLAN)**
 25. *(v1.25.1, suivis OUVERTS avec S4-9, §S4.18.8)* : (a) ancien sens « kill du solver » (`bench`/solver
     XBOW, `burp doctor`, tokenizer hors kill-switch) — Q10, décidé : suivi ; (b) `TokenMeter` sans réservation
     write-ahead (appel perdu sur SIGKILL, dépassement `max_concurrent × réserve`) ; (c)
-    `load_model_card` ignore les clés inconnues ; (d) tokenizer de `cap_summary` hors arrêt LLM ;
+    `load_model_card` ignore les clés inconnues ; (d) tokenizer SERVEUR de résumé d'outil (`cap_summary`,
+    MCP `http_probe`/`idor_probe`) hors arrêt LLM : RÉSIDUEL documenté (v1.25.7) ;
     *(v1.25.3)* (e) **`capstore.locked`** : fichier de verrou supprimé pendant qu'il est tenu ⇒ deux
     détenteurs, une réservation perdue (reproduit, sonde a3) ; antérieur à S4-9a, commun à
     `HourlyCap`/`TokenMeter`/`CostMeter` ; remède : comparer `fstat(fd)` et `stat(chemin)` après
-    `flock`, réessayer — unité séparée ; (f) mêmes contrôles `lstat` réguliers pour `reqcap`/`meter.json`.
+    `flock`, réessayer — unité séparée ; (f) mêmes contrôles `lstat` réguliers pour `reqcap`/`meter.json` ;
+    *(v1.25.7)* (g) **kill global, mêmes trous de `react.py`** (antérieur, reproduit : kill posé pendant la
+    dernière réparation, ou réponse « outil inconnu » au dernier pas ⇒ `needs_human`, `attempts` 1, exit 11 au
+    lieu de 14) ; idem par construction : `BudgetExceeded`/fournisseur en erreur ⇒ 1. Remède : `halts.check()`
+    aux mêmes points P1b, P3, P3b, P8 — unité séparée.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -12092,7 +12113,19 @@ class HaltSource:                       # :362 ; champ FINAL, APRÈS cost :
   avertissement `scope.json`, échecs §S4.4.3. Textes sous `--llm` : « LLM stop engaged|already
   engaged|lifted|not engaged: <chemin> », puis « every bughunter process stops before its next model
   call (exit 19); recon, gates and reports continue; lift it with `bughunter runner unkill --llm[ --target
-  T]` ». Textes SANS `--llm` INCHANGÉS. `kill`/`unkill` sans `--llm` ne touchent JAMAIS `KILL_LLM`, et
+  T]` ». Textes SANS `--llm` INCHANGÉS.
+  **Alias de chemins** *(v1.25.7)* — `security/halt.py: flag_alias(path, *, state_root, llm) -> bool` : vrai
+  si l'emplacement `(os.path.realpath(path.parent), path.name)` est (a) `<racine>/<x>/<nom>` avec le nom de
+  l'AUTRE famille (`KILL_LLM` pour `kill`, `KILL` pour `--llm`), tout dossier direct `<x>` de la racine
+  d'état réelle (cible ou `.runner`) ; (b) `<racine>/.runner/HALT` ; (c) l'emplacement de la variable de
+  l'autre famille ; ou si le nom est vide/`..`. Les liens symboliques et `..` des PARENTS sont RÉSOLUS
+  (`realpath` non strict) ; la DERNIÈRE composante ne l'est jamais (un flag peut être un lien). Hors de
+  portée : points de montage doublés, systèmes insensibles à la casse. **Lever** (`unkill`, avec ou sans
+  `--llm`) : UN chemin de la famille demandée aliasé ⇒ exit 2, message nommant chemin et variables, RIEN
+  touché (aucun autre chemin non plus) ; remède : corriger la variable, ou `rm` à la main. **Engager** :
+  JAMAIS bloqué — les chemins par DÉFAUT (premier de la famille, ou celui de `--target`) sont toujours
+  engagés ; seul le chemin SUPPLÉMENTAIRE de la variable, s'il est aliasé, est sauté avec un message et
+  exit 1 (comme un chemin impossible, §S4.4.3). Variables non posées ⇒ octets identiques. `kill`/`unkill` sans `--llm` ne touchent JAMAIS `KILL_LLM`, et
   réciproquement. Aucun code ne pose ni ne lève `KILL_LLM` automatiquement.
 - **Ordre FIGÉ** : kill 14 > stop 130 > *(`HALT`, pré-vol seulement, 16)* > **arrêt LLM 19** > fenêtre 17 >
   marge horaire 15 > tokens 16 > coût 20 > drain 130 au dispatch ; au pré-vol : kill > `HALT` > arrêt LLM >
@@ -12101,24 +12134,42 @@ class HaltSource:                       # :362 ; champ FINAL, APRÈS cost :
 - **Points de contrôle** :
   | # | Où | Effet |
   |---|---|---|
-  | P1 | `run_react` (`react.py:238`), PREMIÈRE instruction de chaque pas, avant `_assemble` (donc avant le tokenizer) : `guard.halts.check_llm()` si `halts` non `None` | aucun pas |
+  | P1 | `run_react`, PREMIÈRE instruction de chaque pas, avant `_assemble` (donc avant le tokenizer) : `_check_llm_stop(guard)` (`guard.halts.check_llm()` si `halts` non `None`) | aucun pas |
+  | P1b *(v1.25.7)* | `_Regenerator.__call__`, PREMIÈRE instruction (avant `strip_reasoning`, `fits`, `enforce`) : `check()` ; paramètre FINAL du constructeur `check: Callable[[], None] \| None = None` (`None` ⇒ rien : `tests/test_react_smoke.py` inchangé) ; `run_react` passe `lambda: _check_llm_stop(guard)` | zéro tokenizer, zéro appel de réparation |
   | P2 | `HaltingProvider.complete` (`halting.py:76`) juste après `halts.check()`, AVANT `meter.admit` et `_reserve` (pas, réparation, MCP, tout appelant) | zéro `inner.complete`, AUCUNE réservation ni écriture de `cost.json` |
-  | P3 | `run_react` (`react.py:305-307`), juste avant `before = sent_count()`/`tool.run`, hors du `try` | zéro requête de l'outil décidé |
+  | P3 *(v1.25.7, déplacé)* | `run_react`, juste APRÈS la branche `final`, AVANT `tool = tools.get(call.tool)`, donc aussi pour un outil INCONNU, avant `sent_count()` et hors du `try` | l'action décidée n'est ni exécutée ni journalisée ni comptée |
+  | P3b *(v1.25.7)* | `run_react`, PREMIÈRE instruction de `except (RepairExhausted, BudgetExceeded)`, avant `_observation`/`log_step` | aucun pas `parse_failed`/`budget_exceeded`, aucune transition |
+  | P8 *(v1.25.7)* | `run_react` entier : `except Exception:` ⇒ `_check_llm_stop(guard)` PUIS `raise` (corps déplacé dans un `try`, signature inchangée) | sous arrêt, toute exception qui sortirait de la boucle devient `Halt(LLM_STOP)` (19, item intact) au lieu de 1 ou d'un classement « script order » |
   | P4 | `_Engine.loop` (`engine.py:458-461`), APRÈS `max_iterations`, **AVANT `halt_check`** et `iterations += 1`, si `pick.status != "to_recon"` | aucune itération ; 19, jamais 15/16/17/20 ni `HALT` |
-  | P5 | `rank_surface` (`engine.py:508-520`) : `llm_check()` PUIS `run_surface` dans le même `try`, `except Halt` AVANT `except Exception` : `LLM_STOP` ⇒ `return`, tout autre `Halt` relevé | classement DIFFÉRÉ, aucune `priority` écrite, aucun `surface.json` |
+  | P5 | `rank_surface` (`engine.py:508-520`) : `llm_check()` PUIS `run_surface` dans le même `try`, `except Halt` AVANT `except Exception` : `LLM_STOP` ⇒ `return`, tout autre `Halt` relevé ; *(v1.25.7)* grâce à P3, P3b et P8 aucune issue tronquée n'atteint l'`except Exception` « script order » sous arrêt | classement DIFFÉRÉ, aucune `priority` écrite, aucun `surface.json` |
   | P6 | `_unattended_preflight` (`cli.py:1680`), juste après `HALT`, avant la fenêtre : `check_llm()` sauf si `_preflight_recon_next` | 19, rien écrit, aucune `CardUse` |
   | P7 | `McpServer._tools_call`, DANS le `try`, avant `tool.handler`, si `tool.requires_model` et `runtime.guard.halts` non `None` : `check_llm()` | aucune dépendance construite, aucun fichier (pas même un `trajectories.jsonl` vide) |
-- **Arrêt posé PENDANT un appel** : AUCUN contrôle entre `inner.complete` et `settle` — `meter.record`
-  puis `cost.settle` s'exécutent (dépense réglée, aucune réservation orpheline) ; le `Halt` vient de P3
-  (action refusée), du P2 de la réparation, ou du P1 du pas suivant (après un `final`, la sous-tâche se
-  TERMINE et sa transition est écrite). Tokens comptés au meter, absents des trajectoires.
+- **Arrêt posé PENDANT un appel** *(v1.25.7)* : AUCUN contrôle entre `inner.complete` et `settle` —
+  `meter.record` puis `cost.settle` s'exécutent (dépense réglée, aucune réservation orpheline). Ensuite,
+  **une réponse du modèle reçue après l'arrêt n'est jamais suivie d'effet, SAUF `final`**. Issues de
+  `run_react` après la pose, TOUTES énumérées :
+  | Issue | Effet sous arrêt |
+  |---|---|
+  | réponse = outil connu ou INCONNU | `Halt` (P3) |
+  | réponse non analysable ⇒ réparation | `Halt` (P1b), zéro tokenizer |
+  | analyse définitivement en échec / réparation hors contexte | `Halt` (P3b) |
+  | `_assemble` (contexte trop grand, tokenizer mort), fournisseur en erreur, `_observation`, journal ou outil levant hors de la liste attrapée | `Halt` (P8) |
+  | pas suivant | `Halt` (P1) |
+  | **`final`** | EXEMPT : le modèle a terminé, plus aucun appel ni outil ; la sous-tâche s'achève et sa transition (ou le classement de surface, complet) s'écrit comme sans arrêt, sur les faits déjà capturés |
+  | **outil déjà LANCÉ** (résultat, refus de scope, erreur d'outil attrapée) puis dernier pas | EXEMPT : l'outil finit, son pas est journalisé, la boucle s'achève par épuisement de `max_steps` ; même transition que sans arrêt. S'il reste un pas : `Halt` (P1) |
+  | comptages de `_assemble` ou de `cap_summary` déjà commencés | finissent (D.25(d)), puis P2/P1 |
+  Après `run_react`, le pipeline n'appelle plus ni modèle ni tokenizer : il écrit les faits. `run_hunt*` /
+  `run_validate*` : élément suivant ⇒ P1 ; éléments déjà terminés conservés. Tokens d'une réponse jetée
+  comptés au meter, absents des trajectoires.
 - **Portée (défaut orchestrateur, §S4.18.9)** : TOUT appel `complete` de bughunter (hunt, validate, surface).
   NON affectés : recon, requêtes HTTP, MCP `status`/`recon`/`http_probe`/`idor_probe`/`auth_login`,
   `reconcile`, `recheck`, amorçage, gates, checkpoints, rapports, commandes humaines, notifications. Un
   outil DÉJÀ en vol finit (une sonde mutante achève sa remise en état) ; couper au milieu = kill global.
 - **Items** : pick hunt/validate ⇒ `paused`, `last_exit = 19`, statut, `attempts`, feedback,
   `finding_id`, `approved_by` INCHANGÉS, `iterations` inchangé. Posé en cours de sous-tâche : idem
-  sauf UNE itération consommée (comme le kill) ; la sous-tâche est rejouée en entier après levée.
+  sauf UNE itération consommée (comme le kill) ; la sous-tâche est rejouée en entier après levée. *(v1.25.7)* En
+  particulier jamais `needs_human`, jamais `VALIDATE_REJECTED`/`retracted`, jamais un pas d'échec du fait de
+  l'arrêt (deux issues exemptes ci-dessus).
 - **Gates et checkpoints (`campaign` ET `per_gate`)** : sans pick, le moteur arrive à l'inactivité et
   ouvre les gates comme d'habitude (10). Avec un pick hunt/validate approuvé ⇒ 19 AVANT l'inactivité : les
   gates qui s'ouvriraient ensuite attendent la levée ; les checkpoints `pending` restent `pending`,
@@ -12150,7 +12201,9 @@ class HaltSource:                       # :362 ; champ FINAL, APRÈS cost :
   existant) ; `recon` ⇒ inchangé. `_print_campaign_result` et `_HALT_MOTIVES` (`cli.py:2195`) gagnent 19.
   `runner status` : ligne et clé JSON `llm_stop` (globale et par cible) SEULEMENT si engagé.
 - **TOCTOU/latence** : flag posé juste après P2 ⇒ au plus UN appel modèle, son action bloquée par P3 ;
-  juste après P3 ⇒ au plus UN appel d'outil. Non couverts : `bench`, tokenizer de `cap_summary` (D.25).
+  juste après P3 ⇒ au plus UN appel d'outil. Non couverts (D.25(a), (d)) : `bench` ; le tokenizer SERVEUR qui
+  plafonne un résumé d'outil (boucle, ou `http_probe`/`idor_probe` MCP avec une carte) : il POSTe la sortie de
+  l'outil au serveur du modèle (comptage, aucune génération) ; les comptages déjà commencés.
 
 #### S4.18.4 S4-9b — outil MCP `runner_status` (lecture seule)
 - **Outil, pas ressource** (F18). ABSENT sauf `bughunter mcp serve <t> --runner-config <fichier>`
@@ -12236,16 +12289,19 @@ journal → notification (espion) ; `counts` exact, clés == `PAYLOAD_KEYS` ; AS
 créateur, un suppresseur) ; aucun relancement avant `release --budget` ; `HALT` inécrivable ⇒
 `memory_halt`. **I99 Désactivé ⇒ identique** : sans `cost_per_24h`, `CostMeter` jamais construit, aucun
 `cost.json`, aucun texte changé (16 compris) ; attended jamais.
-**S4-9c** *(v1.25.6)* — **I100 Contrôle avant chaque pas** (P1–P3, P7 ; flag posé ⇒ `cost.json` et `meter.json`
-intacts ; posé pendant l'appel ⇒ `settle` fait, `open` vide, zéro requête d'outil) : flag posé ⇒ zéro `inner.complete`, zéro tokenizer,
-zéro `tool.run` (pas, réparation, flag posé PENDANT l'appel, MCP) ; fichier/dossier/lien
-pendant/EACCES engagent ; aucun cache ; global, cible et variable. **I101 Indépendance** : recon,
+**S4-9c** *(v1.25.6)* — **I100 Contrôle avant chaque PAS du modèle** *(v1.25.7 : définition utilisateur)* (P1, P1b, P2, P3, P3b, P7, P8) : flag
+posé AVANT un pas, une réparation ou un outil MCP `requires_model` ⇒ zéro `inner.complete`, zéro tokenizer de prompt
+(pas ou réparation), zéro `tool.run`, `cost.json` et `meter.json` intacts ; posé PENDANT un appel ⇒ `settle` fait,
+`open` vide, zéro requête d'outil, zéro transition (sauf `final`). NE prétend PAS couvrir le comptage d'un
+résumé d'outil ni un `_assemble` déjà commencé (D.25(d)). Fichier/dossier/lien pendant/EACCES engagent ; aucun
+cache ; global, cible et variable. **I101 Indépendance** : recon,
 `http_probe`/`idor_probe`, gates, rapport inchangés sous flag ; `check()`, `kill.paths` et le code 14
 inchangés ; `kill` n'engage pas `KILL_LLM` ni l'inverse ; les deux engagés ⇒ 14. **I102 Item
 intact** : 19 `paused`, `attempts`/feedback/statut inchangés, `iterations` inchangé au dispatch ;
 surface différée : aucune `priority` écrite, autre `Halt` non avalé. **I103 Levée humaine** : AST — seuls
 `cmd_runner_kill` (création) et `cmd_runner_unkill` (retrait) touchent les chemins LLM ;
-appelants des trois fonctions de chemin épinglés ; `halt.py` reste `lstat` seul. **I104 Runner** :
+appelants des trois fonctions de chemin épinglés ; `halt.py` n'écrit rien (`lstat`, plus `realpath`/`dirname` de
+`flag_alias`, v1.25.7) ; alias : lever ⇒ 2 et arborescence identique, engager le défaut toujours possible. **I104 Runner** :
 flag global ⇒ runner vivant ; cible sans recon non lancée, avec recon lancée ; K ticks ⇒ zéro
 relance après 19, `CardUse` inchangé ; levée ⇒ une relance + `llm_resumed` ; `runner.json` pré-S4-9
 relu tel quel.
@@ -12296,7 +12352,7 @@ Fixture anti-socket partout ; horloge, ids, appels, `Spawner`, notificateur inje
 | `tests/test_cost_tariff.py` | I93, I94 | flottant accepté ; **`int` accepté ; zéro de tête accepté ; `match` au lieu de `fullmatch` (v1.25.2)** ; clé inconnue tolérée ; absent ⇒ 0 ; prix permutés ; arrondi par appel |
 | `tests/test_cost_meter.py` | I95, I96, I99 | `reserve` après l'appel ; contrôle hors verrou ; réservation non comptée ; réservation purgée au démarrage ; `settle` manquant ignoré ; usage nul compté 0 ; exception masquée ; devise non contrôlée ; *(v1.25.3)* `min` au lieu de `max` à la minute de règlement ; `T` omis ; `M` omis ; `max_tokens` de la requête omis ; cadrage omis ; chaque U/D retiré ; `<`/`>` inversé ; *(v1.25.4)* borne `p0 + c0 + E` ; inconnu ⇒ ENTRÉE ; ambigu ⇒ une seule classe ; mapping imbriqué ou liste ignoré ; `E` dépensé deux fois ; `so`/`si` séparés ou sans `E` ; `max` fusionné → somme séparée ; `==` au lieu de `>` sur N ; compteurs reconnus sans casse ; *(v1.25.5)* compteur racine conteneur exclu du parcours ; `casefold` → `lower` ; compteurs scalaires comptés dans les 512 ; `X` omis ou une seule classe ; D1/démesure retirées ; `cher` → prix d'entrée ; `max(reserve, …)` → le second terme ; `lstat` → `stat` ; contrôle du verrou ou du `.tmp` retiré ; `stat` après lecture |
 | `tests/test_cost_budget_e2e.py` | I93 (config), I97, I98 | **`int` accepté pour `cost_per_24h` (v1.25.2)** ; contrôle d'une seule carte ; `HALT` après l'envoi ; `cost_ok` ignoré ; `counts` absent ; 20 traité comme 16 (`kind`) ; reprise automatique ; `admit` après le dispatch ; *(v1.25.3)* `require_cost` avant `require_budget` au dispatch ; `_halt_budget` retiré de `_reap_and_commit` ; son `kind` fixé à `TOKEN_BUDGET` |
-| `tests/test_llm_stop.py` | I100–I103 | P1..P7 retirés UN par UN ; *(v1.25.6)* P2 après `_reserve` ; contrôle inséré entre `complete` et `settle` ; P4 après `halt_check` (16/20/17/15 au lieu de 19) ; P6 après la fenêtre ; approbation effacée ; pending modifié ; P7 hors `try` ; `exists` au lieu de `lstat` ; cache ; LLM avant kill ; variable en remplacement ; `unkill` sans `--llm` qui lève ; `except Halt` surface sans filtre ; P4 sur la recon ; contrôle après `iterations += 1` |
+| `tests/test_llm_stop.py` | I100–I103 | P1..P7 retirés UN par UN ; *(v1.25.6)* P2 après `_reserve` ; contrôle inséré entre `complete` et `settle` ; P4 après `halt_check` (16/20/17/15 au lieu de 19) ; P6 après la fenêtre ; approbation effacée ; pending modifié ; P7 hors `try` ; *(v1.25.7)* P1b, P3b, P8 retirés UN par UN ; P3 replacé après `tools.get` ; P3b après `log_step` ; `final` arrêté ; P8 qui avale au lieu de relever ; `flag_alias` : chaque clause retirée, `realpath` → `abspath`, dernière composante suivie, levée partielle, engagement du défaut bloqué ; `exists` au lieu de `lstat` ; cache ; LLM avant kill ; variable en remplacement ; `unkill` sans `--llm` qui lève ; `except Halt` surface sans filtre ; P4 sur la recon ; contrôle après `iterations += 1` |
 | `tests/test_llm_stop_runner.py` | I104 | règle `_eligible` retirée ; recon bloquée ; 19 compté erreur ; `llm_resumed` sous flag ; runner arrêté ; *(v1.25.6)* backoff retiré (K ticks, flag invisible) ; `HALT` posé sur 19 |
 | `tests/test_mcp_runner_status.py` | I105–I108 | un champ interdit ajouté (un mutant par source) ; `validate` sauté ; `str(exc)` renvoyé ; variable seule qui active ; `state_lock` pris ; `CampaignStore` sans `S_ISREG` ; plafond retiré ; `args` lus |
 Fonctions APPENDUES : `tests/test_s4_disk_footprint.py` (I99, `KILL_LLM`),
@@ -12541,3 +12597,28 @@ réponse utilisateur sur l'horloge n'est pas bloquante.
 **Débloqués** : S4-9c (core-engineer : `halt`, `halting`, `react`, `engine`, `plan`/`supervisor` ;
 tooling-engineer : `cli`, `mcp/server`, docs ; eval-engineer : tests §S4.18.7), après le commit `docs(plan)`
 v1.25.6. S4-9b après le PASS de S4-9c.
+
+#### S4.18.15 Amendement v1.25.7 — BLOCK du relecteur sur S4-9c (2026-12-02)
+**Vérifié** (copie jetable de l'arbre de travail, supprimée) : B1, B2 (hunt : garbage et outil inconnu ⇒ exit 11,
+`needs_human`, `attempts` 1), N1 reproduits ; mêmes issues sous KILL global (D.25(g)). Troisième classe trouvée en
+énumérant : fournisseur ou tokenizer en erreur, contexte trop grand SOUS arrêt ⇒ 1 (et, pour la surface,
+priorités « script order » écrites, jamais reclassées) ⇒ P8. Prototype corrigé : B2 ⇒ 19, `to_hunt`, 0 ;
+fournisseur mort ⇒ 19 ; alias (exact, `..`, parent symbolique, `<T>/KILL`, `HALT`) refusés à la levée, défaut
+engageable ; `mypy` vert ; suite entière : aucun test COMMITÉ rouge.
+**Exceptions nominatives** : aucune nouvelle (C1, C2 seules). Les tests NEUFS de l'unité
+`tests/test_llm_stop.py` « halt module still only lstats » (admettre `realpath`/`dirname` dans `flag_alias`) et ceux
+qui figeraient P3 sous `else` s'adaptent : non commités.
+**Tests à ajouter** (`tests/test_llm_stop.py`) : réparation sous arrêt ⇒ compteur de tokenizer à 0 ; tokenizer mort
+dans la réparation, dans `_assemble` et dans `_observation` ⇒ `Halt`, jamais `TokenizerUnavailable` ; dernière
+réparation et outil inconnu au DERNIER pas × {hunt, surface, validation mutante approuvée, validate
+autonome (`persist_unprobed`)} ⇒ item/draft/priorités/approbation octet pour octet inchangés ; fournisseur mort ⇒
+19 (campagne), `isError` fixe (MCP) ; sans arrêt, mêmes scénarios ⇒ résultats d'aujourd'hui (P8 relève l'exception
+D'ORIGINE) ; `final` reçu après l'arrêt et outil lancé au dernier pas ⇒ transition normale ; kill + arrêt ⇒ 14 ;
+alias : table ci-dessus, `--target` compris, avec et sans `--llm`, arborescence identique à la levée.
+**Docs** — N3 : avec un flag vu du seul enfant, ou clignotant, le runner émet au plus une paire
+`llm_resumed`/`llm_stopped` par `locked_backoff_s`. N4 : remplacer « Recon, gates, checkpoints, reports …
+continue » par : elles continuent dans une campagne qui TOURNE ; une cible NON SURVEILLÉE sans recon approuvée
+n'est pas lancée, donc n'ouvre aucun gate et n'écrit aucun rapport avant la levée. Plus : alias de chemins, issues
+exemptes (`final`, outil lancé), résiduel tokenizer de résumé (README et runbook §5). L'orchestrateur informe
+l'utilisateur de D.25(d).
+**Non prouvé** : vrai serveur de modèle arrêté en plein appel ; systèmes de fichiers insensibles à la casse.
