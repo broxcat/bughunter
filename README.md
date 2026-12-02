@@ -310,8 +310,60 @@ SMTP with STARTTLS or implicit TLS), secrets only through `*_env` variables — 
 New exit codes (child `campaign resume --unattended`; also shown by `campaign status` as
 `last stop:`): **14** kill-switch engaged (`runner unkill`), **15** hourly request cap of the
 target (resumes when the sliding hour frees), **16** global 24 h token budget (`runner
-release --budget`), **17** outside the time window (resumes in the window). The runner
+release --budget`), **17** outside the time window (resumes in the window), **20** optional
+cost cap (below; `runner release --budget`). The runner
 itself exits 0 (clean stop), 1, 2 (invalid config), 13 (another runner) or 14.
+
+#### Cost cap (optional, unattended only)
+
+Off by default. To cap what the unattended runner may spend on a paid model, declare what the
+model costs in its **card** (no shipped card has a tariff; no price is ever guessed or fetched):
+
+```yaml
+tariff:                     # optional; absent or null = NO tariff (never 0)
+  currency: EUR
+  input_per_mtok: "0.25"    # per 1 000 000 prompt tokens — quoted decimal
+  output_per_mtok: "1.00"   # per 1 000 000 generated tokens (reasoning included)
+```
+
+and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "5.00"` and
+`budget.cost_currency: EUR` — global (all targets, all cards), rolling 24 h.
+
+- Quote the amounts: anything unquoted (a YAML integer included) is refused; no leading zero
+  (YAML reads an unquoted `010` as 8). An unknown, missing or duplicate key is refused too (a
+  card with a `tariff` key is read as strict YAML).
+- Declare an **upper bound**: cached-token discounts, per-call fees and surcharges are not
+  modelled (a cache-write surcharge must be included in the input price). The card's
+  tokenizer (`hf` included) is **approximate** for a paid model: the cap does not rely on it.
+- Every routed card needs a tariff in that currency, else the child exits 2 with nothing
+  written and the target is suspended (`usage`); the other targets continue. A free local
+  model declares it explicitly: `"0"` for both prices.
+- Before each model call a reservation is written to disk (`state/.runner/cost.json`): the
+  larger of the card's prompt budget and the **bytes** of the messages, plus the native tool
+  schema, plus a framing allowance (1024 + 16 per message), plus the output cap. It is a byte
+  bound under hypotheses (a token covers at least one byte), typically several times the real
+  cost, and it is transient: the settlement replaces it.
+- **Guarantee**: a call is never counted below what the provider coherently **declares**;
+  without a usable declaration (absent, partial, contradictory, exception, crash, failed
+  settlement) it is counted at its reservation or more. Contradictory usage — any declared
+  token figure (nested included) that the three counters and their total cannot cover, or a
+  visible output / prompt too large for them — is counted at the larger of its
+  reservation and what it declares, as `estimated`; an absurd figure (beyond 10^9 tokens) keeps
+  the reservation and halts (exit 20). Declared usage is the provider's claim: set a spending
+  limit at the provider, it is the real backstop.
+- **Not bounded**: text the provider adds beyond the framing allowance (system prompt, verbose
+  template), a tokenizer producing more than one token per byte, output billed beyond
+  `max_tokens` (reasoning outside the cap), per-call fees or surcharges not in the tariff. A
+  coherent but false usage is believed.
+- Set the cap to **at least 10 reservations**: below one reservation no call is ever admitted.
+- Cap reached (or meter unreadable, or not a regular file): exit 20, the campaign is paused,
+  the runner poses `HALT` and launches nothing until a human runs `runner release --budget`.
+  Nothing resumes by itself.
+- `runner status` shows `cost (24 h): used/cap CUR` (used includes the reservations).
+
+**Not covered, by design**: `hunt`, `validate`, `surface`, attended `campaign run|resume`,
+`mcp serve` and `bench` are outside the cap, like the token budget: a paid model used there is
+**neither counted nor capped**.
 
 Deployment on an Ubuntu 24.04 VPS without Docker — dedicated user, `/opt/bughunter`
 (`uv sync --frozen --no-dev`), `/etc/bughunter/runner.{yaml,env}` (`root:bughunter 0640`),

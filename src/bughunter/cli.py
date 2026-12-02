@@ -75,6 +75,7 @@ from bughunter.campaign import (
 )
 from bughunter.campaign.engine import (
     EXIT_BUDGET,
+    EXIT_COST,
     EXIT_JOURNAL,
     EXIT_KILLED,
     EXIT_OUTSIDE_WINDOW,
@@ -106,6 +107,7 @@ from bughunter.llm import (
     make_counter,
     thinking_label,
 )
+from bughunter.llm.cost import reserve_cost
 from bughunter.llm.halting import HaltingProvider, reserve_tokens
 from bughunter.llm.routing import (
     ROUTABLE_PHASES,
@@ -164,6 +166,7 @@ from bughunter.runner.channels import (
 )
 from bughunter.runner.config import (
     UNATTENDED_REQUIRED_GATES,
+    CostCap,
     RunnerConfig,
     RunnerConfigError,
     load_runner_config,
@@ -193,6 +196,7 @@ from bughunter.runner.supervisor import RunnerDeps, default_deps, run_runner
 from bughunter.runner.views import read_view, review_queue
 from bughunter.security import (
     HALT_EXIT,
+    CostMeter,
     Halt,
     HaltSource,
     HourlyCap,
@@ -204,12 +208,14 @@ from bughunter.security import (
     TokenMeter,
     budget_halt_engaged,
     budget_halt_path,
+    cost_meter_path,
     global_kill_paths,
     hourly_cap_path,
     load_scope,
     target_kill_path,
     token_meter_path,
 )
+from bughunter.security.cost import MICRO_PER_UNIT, PICO_PER_MICRO, micro_ceil
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
@@ -1580,6 +1586,8 @@ class _Unattended:
     recon_reserve: int         # requests of headroom before an asset's recon dispatch
     reserve_tokens: int        # worst case of ONE call of the campaign's costliest card
     campaign_id: str = ""      # set under the campaign lock
+    cost: CostMeter | None = None   # S4-9a: ``halts.cost`` (only under a cost cap)
+    reserve_cost: int = 0      # pico-units: worst case of ONE call of the costliest card
 
     def require_headroom(self, need: int) -> None:
         """``Halt(RATE_CAP)`` unless ``need`` requests fit in the sliding hour (fail closed
@@ -1600,6 +1608,33 @@ class _Unattended:
         if not admitted:
             raise Halt("TOKEN_BUDGET", "global token budget reached")
 
+    def require_cost(self) -> None:
+        """``Halt(COST_BUDGET)`` unless one more worst-case call fits in the cost cap (S4-9a;
+        nothing without one). Reads only: the reservation belongs to each call."""
+        if self.cost is None:
+            return
+        try:
+            admitted = self.cost.admit(self.reserve_cost)
+        except (OSError, ValueError):
+            raise Halt("COST_BUDGET", "cost meter state unreadable (fail closed)") from None
+        if not admitted:
+            raise Halt("COST_BUDGET", "cost cap reached")
+
+
+def _untariffed(cap: CostCap, resolved: ResolvedRouting) -> list[str]:
+    """Ids of the routed cards whose calls cannot be counted under ``cap`` (S4-9a): no tariff,
+    or one in another currency. A missing tariff is never 0: the resume is refused."""
+    bad = []
+    for card in resolved.distinct():
+        try:
+            reserve_cost(card)
+        except ValueError:
+            bad.append(card.id)
+            continue
+        if card.tariff is None or card.tariff.currency != cap.currency:
+            bad.append(card.id)
+    return bad
+
 
 def _unattended_clock() -> float:
     """The clock of the unattended caps (a seam: tests freeze it)."""
@@ -1610,8 +1645,9 @@ def _unattended_halt_check(guard: ScopeGuard, u: _Unattended,
                            store: CampaignStore) -> Callable[[], None]:
     """``CampaignEnv.halt_check`` of an UNATTENDED resume (§S4.4.6 step 5), FROZEN order:
     kill → stop → window → hourly margin (``recon_reserve`` when the engine's next pick is an
-    asset's recon — it picks recon first — else ``dispatch_reserve``) → token budget →
-    drain. Runs before the iteration counter moves: a halt here consumes nothing."""
+    asset's recon — it picks recon first — else ``dispatch_reserve``) → token budget → cost
+    cap (S4-9a, when configured) → drain. Runs before the iteration counter moves: a halt here
+    consumes nothing."""
     halts = u.halts
 
     def halt_check() -> None:
@@ -1621,6 +1657,7 @@ def _unattended_halt_check(guard: ScopeGuard, u: _Unattended,
         recon_next = next_pick_is_recon(store.items(u.campaign_id))
         u.require_headroom(u.recon_reserve if recon_next else u.dispatch_reserve)
         u.require_budget()
+        u.require_cost()
         if u.stop.drain:
             raise Halt("STOP_REQUESTED", "drain requested")
 
@@ -1643,9 +1680,10 @@ def _preflight_recon_next(target: str) -> bool:
 def _unattended_preflight(u: _Unattended, scope: Scope, target: str) -> None:
     """§S4.4.6 step 2 — WITHOUT the campaign lock and without writing anything anywhere
     (reads only): kill (14), the runner's budget ``HALT`` (16, S4-3: ``lstat`` only, fail
-    closed), window (17), token budget (16), hourly margin (15) — the
-    ``recon_reserve`` when the next pick is an asset's recon (a relaunch that could only
-    halt at its first dispatch never appends a ``CardUse``), else ``dispatch_reserve``."""
+    closed), window (17), token budget (16), cost cap (20, S4-9a, when
+    configured), hourly margin (15) — the ``recon_reserve`` when the next pick is an asset's
+    recon (a relaunch that could only halt at its first dispatch never appends a ``CardUse``),
+    else ``dispatch_reserve``."""
     u.halts.check()
     if budget_halt_engaged(config.state_root()):  # S4-3 (hyp. 147): right after the kill
         raise Halt("TOKEN_BUDGET", "budget halted: a human releases it with "
@@ -1653,6 +1691,7 @@ def _unattended_preflight(u: _Unattended, scope: Scope, target: str) -> None:
     if not ScopeGuard(scope.assets, config.build_policy(scope)).within_window():
         raise Halt("OUTSIDE_WINDOW", "outside authorised hours")
     u.require_budget()
+    u.require_cost()
     u.require_headroom(u.recon_reserve if _preflight_recon_next(target)
                        else u.dispatch_reserve)
 
@@ -1745,6 +1784,9 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
     elif code == EXIT_BUDGET:
         print(f"  global token budget reached: no further model call; a human releases it "
               f"(`bughunter runner release --budget`), then `campaign resume {t}`")
+    elif code == EXIT_COST:
+        print(f"  cost cap reached (or its meter unusable): no further model call; a human "
+              f"releases it (`bughunter runner release --budget`), then `campaign resume {t}`")
     elif code == EXIT_OUTSIDE_WINDOW:
         print(f"  outside the authorised time window (scope.json time_windows): no attempt "
               f"lost; `campaign resume {t}` at the next opening (the runner waits for it)")
@@ -1958,6 +2000,14 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
     if routed is None:
         return EXIT_USAGE
     resolved = routed.resolved
+    cap = runner_cfg.budget.cost
+    if cap is not None:   # S4-9a: every routed card must be countable, before the pre-flight
+        bad = _untariffed(cap, resolved)
+        if bad:
+            return _fail(
+                f"budget.cost_per_24h is set: model card(s) {', '.join(bad)} need a `tariff` in "
+                f"{cap.currency} (a free local model declares an explicit \"0\"); nothing "
+                "written", EXIT_USAGE)
     scope = _campaign_scope(args.target)
     if scope is None:
         return EXIT_USAGE
@@ -1965,12 +2015,16 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
     halts = config.unattended_halts(
         args.target, stop=stop, requests_per_hour=target_cfg.requests_per_hour,
         tokens_per_24h=runner_cfg.budget.tokens_per_24h,
-        llm_calls_per_24h=runner_cfg.budget.llm_calls_per_24h, clock=_unattended_clock)
+        llm_calls_per_24h=runner_cfg.budget.llm_calls_per_24h, clock=_unattended_clock,
+        cost=None if cap is None else (cap.cap, cap.currency))
     assert halts.hourly is not None and halts.meter is not None
     unattended = _Unattended(
         halts=halts, stop=stop, hourly=halts.hourly, meter=halts.meter,
         dispatch_reserve=runner_cfg.dispatch_reserve, recon_reserve=runner_cfg.recon_reserve,
-        reserve_tokens=max(reserve_tokens(card) for card in resolved.distinct()))
+        reserve_tokens=max(reserve_tokens(card) for card in resolved.distinct()),
+        cost=halts.cost,
+        reserve_cost=(0 if cap is None
+                      else max(reserve_cost(card) for card in resolved.distinct())))
     # 2. pre-flight: no campaign lock, nothing written anywhere
     try:
         _unattended_preflight(unattended, scope, args.target)
@@ -2145,6 +2199,8 @@ _HALT_MOTIVES: dict[int, str] = {
                    "frees room",
     EXIT_BUDGET: "global token budget (TOKEN_BUDGET, exit 16) — a human releases it: "
                  "`bughunter runner release --budget`",
+    EXIT_COST: "cost cap (COST_BUDGET, exit 20) — a human releases it: "
+               "`bughunter runner release --budget`",
     EXIT_OUTSIDE_WINDOW: "outside the authorised time window (OUTSIDE_WINDOW, exit 17) — "
                          "resumes at the next opening",
     EXIT_JOURNAL: "request journal unwritable (JOURNAL_UNAVAILABLE, exit 18) — fix the state "
@@ -2751,6 +2807,28 @@ def _read_runner_state(root: Path) -> tuple[RunnerState | None, str | None]:
         return None, str(exc)
 
 
+def _runner_cost_payload(cfg: RunnerConfig, root: Path) -> dict[str, Any] | None:
+    """The cost meter for `runner status` (S4-9a; a cap is configured): integers in MICRO-units
+    of the currency, spent = settled + reserved, rounded UP; ``None``: unreadable."""
+    cap = cfg.budget.cost
+    assert cap is not None
+    meter = CostMeter(cost_meter_path(root), cap=cap.cap, currency=cap.currency,
+                      clock=_runner_now)
+    try:
+        spent = meter.usage()
+    except (ValueError, OSError):
+        return None
+    return {"currency": cap.currency, "used_micro": micro_ceil(spent.used + spent.reserved),
+            "reserved_micro": micro_ceil(spent.reserved),
+            "cap_micro": cap.cap // PICO_PER_MICRO, "calls": spent.calls,
+            "estimated_calls": spent.estimated_calls}
+
+
+def _runner_money(micro: int) -> str:
+    """``micro``-units as a decimal amount (exact: no float)."""
+    return f"{micro // MICRO_PER_UNIT}.{micro % MICRO_PER_UNIT:06d}"
+
+
 def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
     """Everything `runner status` shows — read-only: lstat/read, nothing created."""
     root = config.state_root()
@@ -2796,8 +2874,10 @@ def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
             "next_eligible_ts": st.next_eligible_ts,
             "waiting_on_human": st.last_exit in (EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP)
             and view.fingerprint == st.wait_fingerprint})
+    cost = ({} if cfg.budget.cost is None   # S4-9a: the key exists only under a cost cap
+            else {"cost": _runner_cost_payload(cfg, root)})
     return {"runner_label": cfg.runner_label, "heartbeat": heartbeat,
-            "runner_state_error": error,
+            "runner_state_error": error, **cost,
             "memory_halt": state is not None and state.memory_halt,
             "kill": str(global_kill) if global_kill is not None else None,
             "budget_halted": budget_halt_engaged(root), "meter": usage, "targets": targets}
@@ -2831,6 +2911,13 @@ def cmd_runner_status(args: argparse.Namespace) -> int:
         f"tokens {meter['tokens']}/{meter['max_tokens']} calls {meter['calls']}/"
         f"{meter['max_calls']} (estimated {meter['estimated_calls']})" if meter
         else "unreadable (fail closed: no launch)"))
+    if "cost" in payload:
+        cost = payload["cost"]
+        print("  cost (24 h): " + (
+            f"{_runner_money(cost['used_micro'])}/{_runner_money(cost['cap_micro'])} "
+            f"{cost['currency']} (estimated {cost['estimated_calls']}, reserved "
+            f"{_runner_money(cost['reserved_micro'])})" if cost
+            else "unreadable (fail closed: no launch)"))
     for t in payload["targets"]:
         bits = [f"state={t['state'] or '-'}", f"headroom={t['headroom']}"
                 f"/{t['requests_per_hour']}" if t["headroom"] is not None

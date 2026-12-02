@@ -12,8 +12,9 @@ Safety rules encoded here:
   file (AST-checked, I68): its only writes are under ``state/.runner/`` (``runner.json``,
   ``events.jsonl`` via :mod:`.events`, ``HALT``, its locks) and the removal of a consumed
   ``STOP``;
-* its caps are READ only: ``HourlyCap.headroom/next_free_ts`` and ``TokenMeter.admit`` —
-  never ``try_consume``/``charge``/``record``;
+* its caps are READ only: ``HourlyCap.headroom/next_free_ts``, ``TokenMeter.admit`` and
+  (S4-9a, only under a cost cap) ``CostMeter.admit/usage`` — never ``try_consume``/``charge``/
+  ``record`` nor a reservation;
 * a stop/pause is persisted (``HALT``, ``runner.json``, journal) BEFORE any notification,
   and a failed notification blocks nothing (I71);
 * kill-switch paths come from ``config.default_halts(t).kill.paths`` (the very source of the
@@ -38,6 +39,7 @@ from typing import Any, Protocol
 from bughunter import config
 from bughunter.memory.durable import atomic_write_text
 from bughunter.security import (
+    CostMeter,
     HourlyCap,
     KillSwitch,
     ScopeGuard,
@@ -45,10 +47,12 @@ from bughunter.security import (
     TokenMeter,
     budget_halt_engaged,
     budget_halt_path,
+    cost_meter_path,
     hourly_cap_path,
     load_scope,
     token_meter_path,
 )
+from bughunter.security.cost import PICO_PER_MICRO, micro_ceil
 
 from .config import RunnerConfig, TargetConfig
 from .events import Event, EventLog, events_path
@@ -65,6 +69,7 @@ from .notify import (
 )
 from .plan import (
     EXIT_BUDGET,
+    EXIT_COST,
     EXIT_ERROR,
     EXIT_RATE_CAP,
     CampaignView,
@@ -208,11 +213,12 @@ def default_deps(cfg: RunnerConfig) -> RunnerDeps:
                       read_view=read_view)
 
 
-def _write_budget_halt(state_root: Path, now: float) -> None:
-    """Pose ``HALT`` (atomic) — the ONLY creation site of the budget halt (I66)."""
+def _write_budget_halt(state_root: Path, now: float, kind: str = "TOKEN_BUDGET") -> None:
+    """Pose ``HALT`` (atomic) — the ONLY creation site of the budget halt (I66). ``kind`` is
+    the cause, for the human only (no code reads the file)."""
     path = budget_halt_path(state_root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps({"kind": "TOKEN_BUDGET", "ts": now}) + "\n")
+    atomic_write_text(path, json.dumps({"kind": kind, "ts": now}) + "\n")
 
 
 @dataclass
@@ -253,6 +259,9 @@ class _Supervisor:
         self.meter = TokenMeter(token_meter_path(self.root),
                                 max_tokens=cfg.budget.tokens_per_24h,
                                 max_calls=cfg.budget.llm_calls_per_24h, clock=clock)
+        cap = cfg.budget.cost
+        self.cost = None if cap is None else CostMeter(   # S4-9a: no cap => never built
+            cost_meter_path(self.root), cap=cap.cap, currency=cap.currency, clock=clock)
         self.log = EventLog(events_path(runner_dir(self.root)),
                             max_bytes=cfg.logs.events_max_bytes, keep=cfg.logs.events_keep)
         self.alias_of = aliases(cfg)
@@ -347,6 +356,27 @@ class _Supervisor:
         except (ValueError, OSError):
             return False
 
+    def _cost_ok(self) -> bool:
+        """S4-9a: no cost cap, or at least one more pico-unit fits (unreadable => ``False``)."""
+        if self.cost is None:
+            return True
+        try:
+            return self.cost.admit(1)
+        except (ValueError, OSError):
+            return False
+
+    def _cost_counts(self) -> dict[str, int] | None:
+        """What a cost halt reports (micro-units, spent = settled + reserved, rounded UP);
+        ``None`` without a cost cap or when its meter is unreadable."""
+        if self.cost is None:
+            return None
+        try:
+            spent = self.cost.usage()
+        except (ValueError, OSError):
+            return None
+        return {"cost_used_micro": micro_ceil(spent.used + spent.reserved),
+                "cost_cap_micro": self.cost.cap // PICO_PER_MICRO}
+
     def _in_window(self, target: str) -> bool:
         """In-memory guard on the target's ``scope.json`` windows; unreadable scope => True
         (the child then refuses with 2 and the target is suspended « usage », v1.20.3)."""
@@ -394,19 +424,22 @@ class _Supervisor:
             halted = None
         views = {t: self._view(t) for t in names}
         windows = {t: self._window(t) for t in names}
+        cost_ok = self._cost_ok()
         return Snapshot(
             now=now, views=views, targets=dict(self.state.targets),
             running=frozenset(self.children), kill=None, halted=halted, stop=False,
             headroom={t: self._headroom(t) for t in names}, in_window=windows,
             budget_ok=self._budget_ok(),
-            target_kill=frozenset(t for t in names if self.target_kill[t].engaged()))
+            target_kill=frozenset(t for t in names if self.target_kill[t].engaged()),
+            cost_ok=cost_ok, cost_counts=None if cost_ok else self._cost_counts())
 
     # -- children -----------------------------------------------------------------------------
 
-    def _reap(self, now: float) -> tuple[list[Event], bool]:
-        """``on_exit`` for every finished child; ``True`` when one exited 16 (HALT)."""
+    def _reap(self, now: float) -> tuple[list[Event], str | None]:
+        """``on_exit`` for every finished child; the HALT cause when one exited 16
+        (``TOKEN_BUDGET``, first) or 20 (``COST_BUDGET``), else ``None``."""
         events: list[Event] = []
-        budget = False
+        budget: str | None = None
         for target in sorted(self.children):
             child = self.children[target]
             code = child.handle.poll()
@@ -416,10 +449,14 @@ class _Supervisor:
             view = self._view(target)
             free = self._free_ts(target, view) if code == EXIT_RATE_CAP else None
             st, evs = on_exit(self.cfg, target, code, view, self.state.targets[target], now,
-                              free_ts=free, signalled=child.signalled)
+                              free_ts=free, signalled=child.signalled,
+                              cost_counts=self._cost_counts() if code == EXIT_COST else None)
             self.state.targets[target] = st
             events.extend(evs)
-            budget = budget or code == EXIT_BUDGET
+            if code == EXIT_BUDGET:
+                budget = "TOKEN_BUDGET"
+            elif code == EXIT_COST and budget is None:
+                budget = "COST_BUDGET"
         return events, budget
 
     def _supervise_runtime(self, now: float) -> None:
@@ -434,13 +471,16 @@ class _Supervisor:
                 child.termed = True
                 child.send(signal.SIGTERM)
 
-    def _halt_budget(self, now: float) -> None:
+    def _halt_budget(self, now: float, kind: str = "TOKEN_BUDGET") -> None:
         """Pose ``HALT``; if it cannot be written, THIS process still launches nothing more
         (in-memory halt) — the human releases the budget, then restarts the runner."""
         if self.memory_halt or budget_halt_engaged(self.root):
             return
         try:
-            _write_budget_halt(self.root, now)
+            if kind == "TOKEN_BUDGET":
+                _write_budget_halt(self.root, now)
+            else:
+                _write_budget_halt(self.root, now, kind)
         except OSError as exc:
             self.memory_halt = True
             print(f"runner: cannot write the budget halt ({type(exc).__name__}); this runner "
@@ -455,8 +495,8 @@ class _Supervisor:
             self._reload()
             alive = len(self.children)
             reaped, budget = self._reap(now)
-            if budget:
-                self._halt_budget(now)
+            if budget is not None:
+                self._halt_budget(now, budget)
             sent = self._commit(now, reaped) if len(self.children) != alive else []
         self._notify(now, sent)
 
@@ -544,8 +584,8 @@ class _Supervisor:
         with state_lock(self.root):
             self._reload()
             events, budget = self._reap(now)
-            if budget:
-                self._halt_budget(now)
+            if budget is not None:
+                self._halt_budget(now, budget)
             stop_file = stop_requested(self.root)
             stopping = self.stop.stop or stop_file
             kill = self.global_kill.engaged()
@@ -557,7 +597,7 @@ class _Supervisor:
                 if plan and not self.stop.drain:
                     decided = plan_tick(self.cfg, self._snapshot(now))
                     if decided.write_halt:
-                        self._halt_budget(now)
+                        self._halt_budget(now, decided.halt_kind)
                     self.state.targets = dict(decided.targets)
                     events.extend(decided.events)
                     spawn = decided.spawn

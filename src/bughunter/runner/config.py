@@ -38,12 +38,14 @@ import yaml
 
 from bughunter.campaign import DEFAULT_GATES, Gate
 from bughunter.config import safe_target_name
+from bughunter.security.cost import PICO_PER_MICRO, micro_units, valid_currency
 
 __all__ = [
     "RUNNER_CONFIG_ENV",
     "RUNNER_CONFIG_VERSION",
     "UNATTENDED_REQUIRED_GATES",
     "BudgetConfig",
+    "CostCap",
     "EmailConfig",
     "LogsConfig",
     "NotifyConfig",
@@ -96,9 +98,18 @@ class RunnerConfigError(ValueError):
 
 
 @dataclass(frozen=True)
+class CostCap:
+    """``budget.cost_per_24h`` + ``budget.cost_currency`` (S4-9a): GLOBAL, rolling 24 h."""
+
+    cap: int                      # pico-units of `currency`
+    currency: str
+
+
+@dataclass(frozen=True)
 class BudgetConfig:
     tokens_per_24h: int = 15_000_000
     llm_calls_per_24h: int = 2000
+    cost: CostCap | None = None   # S4-9a: None => no cost meter at all
 
 
 @dataclass(frozen=True)
@@ -185,7 +196,8 @@ _TOP_KEYS = frozenset({
     "locked_backoff_s", "dispatch_reserve", "recon_reserve", "budget", "notify", "logs",
     "targets",
 })
-_BUDGET_KEYS = frozenset({"tokens_per_24h", "llm_calls_per_24h"})
+_BUDGET_KEYS = frozenset({"tokens_per_24h", "llm_calls_per_24h", "cost_per_24h",
+                          "cost_currency"})
 _NOTIFY_KEYS = frozenset({"channels", "webhook", "email"})
 _EMAIL_KEYS = frozenset({"host", "port", "security", "username_env", "password_env", "sender",
                          "recipients", "timeout_s"})
@@ -355,6 +367,26 @@ def _target(raw: object, index: int, base: Path, reserves: tuple[int, int]) -> T
                         requests_per_hour=per_hour)
 
 
+def _cost_cap(budget: Mapping[str, Any]) -> CostCap | None:
+    """``cost_per_24h`` and ``cost_currency``: both or neither (no default, S4-9a)."""
+    if ("cost_per_24h" in budget) != ("cost_currency" in budget):
+        raise RunnerConfigError("budget.cost_per_24h and budget.cost_currency go together")
+    if "cost_per_24h" not in budget:
+        return None
+    try:
+        micro = micro_units(budget["cost_per_24h"])
+    except ValueError:
+        micro = 0
+    if micro <= 0:
+        raise RunnerConfigError(
+            "budget.cost_per_24h must be a quoted decimal string, > 0 and at most "
+            "999999.999999 (quote the amount)")
+    currency = budget["cost_currency"]
+    if not valid_currency(currency):
+        raise RunnerConfigError("budget.cost_currency must match [A-Z]{3}")
+    return CostCap(cap=micro * PICO_PER_MICRO, currency=currency)
+
+
 def _env_name(data: Mapping[str, Any], key: str, where: str) -> str:
     value = data[key]
     if not isinstance(value, str) or _ENV_NAME.fullmatch(value) is None:
@@ -502,7 +534,8 @@ def parse_runner_config(data: object, *, source: Path) -> RunnerConfig:
     budget_raw = _mapping(top.get("budget", {}), "budget", _BUDGET_KEYS)
     budget = BudgetConfig(
         tokens_per_24h=_int(budget_raw, "tokens_per_24h", 15_000_000, "budget."),
-        llm_calls_per_24h=_int(budget_raw, "llm_calls_per_24h", 2000, "budget."))
+        llm_calls_per_24h=_int(budget_raw, "llm_calls_per_24h", 2000, "budget."),
+        cost=_cost_cap(budget_raw))
     notify = _notify(top.get("notify", {}))
     logs_raw = _mapping(top.get("logs", {}), "logs", _LOGS_KEYS)
     logs = LogsConfig(events_max_bytes=_int(logs_raw, "events_max_bytes", 10 * 1024 * 1024,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .audit import RequestAudit
+from .cost import CostMeter, CostUsage
 from .halt import (
     HALT_EXIT,
     Halt,
@@ -15,6 +16,7 @@ from .halt import (
     TokenMeter,
     budget_halt_engaged,
     budget_halt_path,
+    cost_meter_path,
     env_kill_path,
     global_kill_path,
     global_kill_paths,
@@ -44,6 +46,8 @@ from .scope_guard import (
 __all__ = [
     "HALT_EXIT",
     "HALT_REASONS",
+    "CostMeter",
+    "CostUsage",
     "Decision",
     "ExecutionPolicy",
     "Halt",
@@ -64,6 +68,7 @@ __all__ = [
     "TokenMeter",
     "budget_halt_engaged",
     "budget_halt_path",
+    "cost_meter_path",
     "detect_scope_asset",
     "env_kill_path",
     "global_kill_path",

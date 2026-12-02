@@ -361,7 +361,8 @@ Child exit codes the runner reacts to (also printed by `campaign status` as `las
 14 kill-switch, 15 hourly request cap (resumes when the sliding hour frees), 16 global token
 budget (`HALT`, §7), 17 outside the time window (resumes in the window), 18 request journal
 unwritable (`JOURNAL_UNAVAILABLE`: no request is ever sent without its record — the target
-is suspended `journal`, §7), 130 interrupted.
+is suspended `journal`, §7), 20 optional cost cap (`COST_BUDGET`, `HALT`, §7), 130
+interrupted.
 
 ## 7. Releases (human)
 
@@ -380,6 +381,43 @@ bh runner release --budget                # removes state/.runner/HALT
   `release --budget`. If the budget is **still** exhausted, the runner re-poses `HALT` at
   its next tick (or at the next exit 16): wait for the 24 h window to free, or raise the
   budget in `runner.yaml` and `systemctl restart`.
+- **Cost cap** (optional, S4-9a; off unless `budget.cost_per_24h` and `budget.cost_currency`
+  are set): when the worst case of the next model call no longer fits in the rolling 24 h cap
+  (all targets, all cards), or `state/.runner/cost.json` is unreadable, the child exits 20
+  (`COST_BUDGET`) and the runner poses the same `HALT`, its `kind` being `COST_BUDGET`. Same
+  remedy: `release --budget` (human). If the cap is **still** exceeded the runner re-poses
+  `HALT`: wait for the window to free, or raise the cap in `runner.yaml` and `systemctl restart`.
+  A cap below ONE per-call reservation never admits a call (each release then costs one
+  iteration and poses `HALT` again): aim for **at least 10 reservations**. Every amount
+  (cap and tariff) is a **quoted** decimal string without a leading zero; anything
+  unquoted is refused (exit 2, nothing written).
+  - **Guarantee**: a call is never counted below what the provider coherently **declares**;
+    without a usable declaration (absent, partial, contradictory, exception, crash, failed
+    settlement) it is counted at its reservation or more. The reservation bounds the bytes
+    sent (messages, native tool schema, framing allowance) and the output cap: it does not
+    depend on the card's tokenizer, **approximate** for a paid model. **Not bounded**: text the
+    provider adds beyond the allowance, a tokenizer producing more than one token per byte,
+    output billed beyond `max_tokens`, fees or surcharges not in the tariff; a coherent but
+    false usage is believed. Declared usage is the provider's claim: set a spending limit at the
+    provider, it is the real backstop.
+  - `runner status`: `cost (24 h): used/cap CUR (estimated N, reserved N)` — `used` includes
+    the reservations (calls in flight, or lost by a crash: kept until they leave the window),
+    `estimated` counts calls whose usage was absent or contradictory. The notification
+    carries `counts: {cost_used_micro, cost_cap_micro}` only (millionths of the currency, no
+    currency name; `null` when the meter is unreadable).
+  - A routed card without a `tariff` in that currency: the child exits 2 (nothing written), the
+    target is suspended `usage`, the others continue. Add the tariff to the card (a free local
+    model: `"0"` explicitly), then `release --target`.
+  - Changing `cost_currency`, a damaged `cost.json`, or a `cost.json` / `cost.lock` /
+    `.cost.json.tmp` that is not a **regular file** (link, FIFO, directory — never opened nor
+    replaced): the meter is unreadable ⇒ `HALT`. Stop the runner, remove (or move aside) the
+    file under `state/.runner/` **by hand** — removing `cost.json` forgets the last 24 h of
+    spend —, `release --budget`, start the runner. Never with a runner alive.
+  - The cap relies on the wall clock: keep the VPS time-synchronised (`timedatectl`).
+  - **Accepted limit**: the cap covers the unattended children only. A paid model used by
+    `hunt`, `validate`, `surface`, attended `campaign run|resume`, `mcp serve` or `bench` is
+    **neither counted nor capped**. The amounts are what the card declares and the provider
+    reports: they are not an invoice.
 - **`HALTED IN MEMORY`** (`runner status`, `memory_halt`): `HALT` could not be written
   (disk full, permissions) — the runner launches nothing more until it is **restarted**:
   fix the cause, `release --budget` if a `HALT` file exists, then `systemctl restart

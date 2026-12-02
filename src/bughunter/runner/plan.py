@@ -23,12 +23,13 @@ from .events import Event, EventType
 Suspension = Literal["errors", "usage", "cap_state", "journal"]
 SUSPENSIONS: frozenset[str] = frozenset({"errors", "usage", "cap_state", "journal"})
 
-# Child exit codes (engine §S1.12 + S4 14..18); the runner never imports the engine's CLI.
+# Child exit codes (engine §S1.12 + S4 14..18, 20); the runner never imports the engine's CLI.
 EXIT_DONE, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP, EXIT_LOCKED = 10, 11, 12, 13
 EXIT_KILLED, EXIT_RATE_CAP, EXIT_BUDGET, EXIT_OUTSIDE_WINDOW = 14, 15, 16, 17
 EXIT_INTERRUPTED = 130
 EXIT_JOURNAL = 18   # S4-6: the child's request journal is unwritable (a human releases it)
+EXIT_COST = 20      # S4-9a: the optional monetary cap (HALT, like 16; a human releases it)
 WAITING_ON_HUMAN: frozenset[int] = frozenset({EXIT_CHECKPOINT, EXIT_NEEDS_HUMAN, EXIT_CAP})
 FINISHED: frozenset[str] = frozenset({"done", "abandoned"})
 # A relaunch after these exits is reported (Q4: automatic resumptions are ALWAYS notified).
@@ -87,6 +88,8 @@ class Snapshot:
     in_window: Mapping[str, bool]
     budget_ok: bool                      # meter.admit(0); unreadable meter => False
     target_kill: frozenset[str] = frozenset()   # (v1.20.3) targets whose OWN flag is set
+    cost_ok: bool = True                 # S4-9a: no cap, or one more call may fit; unreadable: no
+    cost_counts: Mapping[str, int] | None = None   # what a cost halt reports (None: unreadable)
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,7 @@ class TickPlan:
     events: tuple[Event, ...]
     targets: Mapping[str, TargetState]
     write_halt: bool = False
+    halt_kind: str = "TOKEN_BUDGET"      # the cause written in HALT (S4-9a: or "COST_BUDGET")
 
 
 def reserve_need(cfg: RunnerConfig, view: CampaignView) -> int:
@@ -149,12 +153,16 @@ def plan_tick(cfg: RunnerConfig, snap: Snapshot) -> TickPlan:
     targets: dict[str, TargetState] = {
         t.target: snap.targets.get(t.target, TargetState()) for t in cfg.targets}
     events: list[Event] = []
-    write_halt = False
+    write_halt, halt_kind = False, "TOKEN_BUDGET"
     if snap.kill is not None or snap.stop:
         return TickPlan((), (), targets)
     if not snap.budget_ok and snap.halted is None:
         write_halt = True
         events.append(Event("budget_halted", now, detail="token budget exhausted or unreadable"))
+    elif not snap.cost_ok and snap.halted is None:   # S4-9a: the token budget comes first
+        write_halt, halt_kind = True, "COST_BUDGET"
+        events.append(Event("budget_halted", now, counts=snap.cost_counts,
+                            detail="cost cap reached or unreadable"))
     halted = snap.halted is not None or write_halt
     for tc in cfg.targets:
         t = tc.target
@@ -203,17 +211,19 @@ def plan_tick(cfg: RunnerConfig, snap: Snapshot) -> TickPlan:
             resumed = _RESUMED.get(st.last_exit) if st.last_exit is not None else None
             if resumed is not None:
                 events.append(Event(resumed, now, target=t, campaign_id=view.campaign_id))
-    return TickPlan(tuple(spawn), tuple(events), targets, write_halt=write_halt)
+    return TickPlan(tuple(spawn), tuple(events), targets, write_halt=write_halt,
+                    halt_kind=halt_kind)
 
 
 def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: TargetState,
             now: float, *, free_ts: float | None = None, signalled: bool = False,
-            ) -> tuple[TargetState, tuple[Event, ...]]:
+            cost_counts: Mapping[str, int] | None = None) -> tuple[TargetState, tuple[Event, ...]]:
     """The runner's reaction to a child's exit ``code`` (§S4.4.7 table, I75). PURE.
 
     ``free_ts``: ``HourlyCap.next_free_ts(reserve_need(cfg, view))`` computed by the
     supervisor (``None``: unreadable cap), read for 15 only. ``signalled`` (v1.20.3): the
-    runner itself sent this child a drain/stop — a 130 is then expected, not an error."""
+    runner itself sent this child a drain/stop — a 130 is then expected, not an error.
+    ``cost_counts`` (S4-9a): what a 20 reports (``None``: no meter here, or unreadable)."""
     cid = view.campaign_id
     done = replace(st, last_exit=code)
     progress = replace(done, consecutive_errors=0)
@@ -249,6 +259,9 @@ def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: T
     if code == EXIT_BUDGET:
         return progress, (Event("budget_halted", now, target=target, campaign_id=cid,
                                 exit=code),)
+    if code == EXIT_COST:   # S4-9a: same reaction as 16, its own cause
+        return progress, (Event("budget_halted", now, target=target, campaign_id=cid,
+                                counts=cost_counts, exit=code),)
     if code == EXIT_OUTSIDE_WINDOW:  # v1.20.3: eligibility waits on Snapshot.in_window
         return replace(progress, next_eligible_ts=now), (Event(
             "window_paused", now, target=target, campaign_id=cid, exit=code),)
@@ -270,7 +283,7 @@ def on_exit(cfg: RunnerConfig, target: str, code: int, view: CampaignView, st: T
 
 
 __all__ = [
-    "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_DONE", "EXIT_ERROR",
+    "EXIT_BUDGET", "EXIT_CAP", "EXIT_CHECKPOINT", "EXIT_COST", "EXIT_DONE", "EXIT_ERROR",
     "EXIT_INTERRUPTED", "EXIT_JOURNAL", "EXIT_KILLED", "EXIT_LOCKED", "EXIT_NEEDS_HUMAN",
     "EXIT_OUTSIDE_WINDOW", "EXIT_RATE_CAP", "EXIT_USAGE", "FINISHED", "SUSPENSIONS",
     "WAITING_ON_HUMAN", "CampaignView", "Snapshot", "Suspension", "TargetState", "TickPlan",

@@ -622,3 +622,53 @@ def test_s4_7b_render_block_runs_as_the_service_user_with_runner_env() -> None:
     guard = joined_probe.index('if [ -z "$CGP" ] || [ ! -d "$CG" ]; then')
     assert guard < joined_probe.index("cgroup.procs")          # the guard comes first
     assert joined_probe.index("cat /proc/self/cgroup") < joined_probe.index("curl -sS")
+
+
+# --- S4-9a: the optional cost cap ------------------------------------------------------------
+
+@pytest.mark.parametrize("phrase", [
+    "20 optional cost cap", "COST_BUDGET", "cost_per_24h", "cost_currency", "cost.json",
+    "cost_used_micro", "cost (24 h)", "`mcp serve`", "**neither counted nor capped**",
+    "**quoted** decimal string without a leading zero", "**at least 10 reservations**",
+    "never counted below what the provider coherently **declares**", "**Not bounded**",
+    "**regular file**", "**approximate** for a paid model",
+    "16 global token\nbudget (`HALT`, §7)",                    # code 16's text is unchanged
+])
+def test_s4_9a_runbook_mentions(phrase: str) -> None:
+    assert phrase in RUNBOOK_PATH.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("phrase", [
+    "tariff:", "input_per_mtok", "output_per_mtok", "cost_per_24h", "**20** optional",
+    "**neither counted nor capped**", "`mcp serve` and `bench`",
+    "anything unquoted (a YAML integer included) is refused; no leading zero"])
+def test_s4_9a_readme_mentions(phrase: str) -> None:
+    assert phrase in README_PATH.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("phrase", [
+    "never counted below what the provider coherently **declares**", "**Not bounded**",
+    "**approximate** for a paid model", "**at least 10 reservations**",
+    "token figure (nested included) that the three counters and their total cannot cover"])
+def test_s4_9a_readme_states_the_exact_guarantee(phrase: str) -> None:
+    assert phrase in README_PATH.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("path", [README_PATH, RUNBOOK_PATH, SHAKEDOWN_PATH],
+                         ids=["readme", "runbook", "shakedown"])
+def test_s4_9a_no_doc_claims_more_than_the_guarantee(path: Path) -> None:
+    text = path.read_text(encoding="utf-8").lower()
+    assert "under-counted" not in text and "outside the bound" not in text
+
+
+@pytest.mark.parametrize("path", [README_PATH, RUNBOOK_PATH], ids=["readme", "runbook"])
+def test_s4_9a_the_provider_limit_is_the_real_backstop(path: Path) -> None:
+    text = " ".join(path.read_text(encoding="utf-8").split()).lower()
+    assert ("declared usage is the provider's claim: set a spending limit at the provider, it is "
+            "the real backstop") in text
+
+
+def test_s4_9a_shakedown_mentions() -> None:
+    text = SHAKEDOWN_PATH.read_text(encoding="utf-8")
+    for phrase in ("cost_per_24h", "COST_BUDGET", "last_exit=20", "kill -9"):
+        assert phrase in text, phrase

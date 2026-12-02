@@ -189,6 +189,21 @@ do not improvise; this list is only what must be ticked. Prerequisite: the recon
 - [ ] Optional (S4-8): a campaign started with `campaign run --gating per_gate` shows one
       pending checkpoint per gate in `bh runner review`, each decided by its own id (runbook §6).
 
+- [ ] Optional (S4-9a, cost cap; service stopped, on a COPY of the state dir and of
+      `runner.yaml`, a campaign with approved hunt work; runbook §7), in this order:
+      - `budget.cost_per_24h` set, card WITHOUT a `tariff`: `bh runner run --once` suspends the
+        target (`suspended=usage last_exit=2`), `state/.runner/cost.json` does not exist, the
+        endpoint logged no request;
+      - tariff added to the card, `cost_per_24h: "0.000001"`, `bh runner release --target <t>`:
+        `run --once` ends with `last_exit=20`, `state/.runner/HALT` has `"kind":
+        "COST_BUDGET"`, the endpoint logged no request, a second `run --once` launches nothing;
+      - a sufficient cap, `bh runner release --budget`: `run --once` moves the `cost (24 h)` line
+        of `bh runner status`; with `estimated 0`, `reserved 0.000000` and a provider whose
+        `total_tokens` is prompt + completion, it equals tokens × price of the INCREASE of
+        `bh campaign status <t> --tokens` (rounded up, 6 decimals);
+      - `kill -9` of the child during a model call: `reserved` stays above 0 at the next
+        `bh runner status`, also after a restart.
+
 Pass: every box ticked; a DNS or transport failure under the drop-in means a missing
 `IPAddressAllow=` (re-render per §9), never a reason to drop the drop-in.
 

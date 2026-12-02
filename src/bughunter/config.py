@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from bughunter.security import (
+    CostMeter,
     HaltSource,
     HourlyCap,
     KillSwitch,
@@ -22,6 +23,7 @@ from bughunter.security import (
     ScopeGuard,
     StopFlag,
     TokenMeter,
+    cost_meter_path,
     detect_scope_asset,
     global_kill_paths,
     hourly_cap_path,
@@ -149,12 +151,15 @@ def default_halts(target: str) -> HaltSource:
 
 def unattended_halts(target: str, *, stop: StopFlag, requests_per_hour: int,
                      tokens_per_24h: int, llm_calls_per_24h: int,
-                     clock: Callable[[], float] = time.time) -> HaltSource:
+                     clock: Callable[[], float] = time.time,
+                     cost: tuple[int, str] | None = None) -> HaltSource:
     """The halt source of an UNATTENDED ``campaign resume`` (S4-2, §S4.4.6 step 5): the same
     kill-switch as :func:`default_halts`, the process's stop flag, windows as halts, the
     target's :class:`HourlyCap` (``state/.runner/reqcap/<t>.json``) and the GLOBAL
     :class:`TokenMeter` (``state/.runner/meter.json``). Building it touches NOTHING on disk
-    (the cap files appear at the first consumption); attended commands never call it (I76)."""
+    (the cap files appear at the first consumption); attended commands never call it (I76).
+    ``cost`` (S4-9a): ``(cap in pico-units, currency)`` => also the GLOBAL
+    :class:`CostMeter` (``state/.runner/cost.json``); ``None`` => none is ever built (I99)."""
     root = state_root()
     return HaltSource(
         kill=default_halts(target).kill, stop=stop, window_halts=True,
@@ -162,6 +167,8 @@ def unattended_halts(target: str, *, stop: StopFlag, requests_per_hour: int,
                          limit=requests_per_hour, clock=clock),
         meter=TokenMeter(token_meter_path(root), max_tokens=tokens_per_24h,
                          max_calls=llm_calls_per_24h, clock=clock),
+        cost=(None if cost is None else CostMeter(cost_meter_path(root), cap=cost[0],
+                                                  currency=cost[1], clock=clock)),
     )
 
 

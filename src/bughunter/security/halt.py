@@ -33,17 +33,20 @@ from types import MappingProxyType
 from typing import Literal, get_args
 
 from . import capstore
+from .cost import CostMeter
 
 HaltKind = Literal["KILL_SWITCH", "STOP_REQUESTED", "RATE_CAP", "TOKEN_BUDGET", "OUTSIDE_WINDOW",
-                   "JOURNAL_UNAVAILABLE"]
+                   "JOURNAL_UNAVAILABLE", "COST_BUDGET"]
 HALT_KINDS: tuple[HaltKind, ...] = get_args(HaltKind)
 
 # Exit code of each halt (§S4.4.10): every one leaves the campaign ``paused``.
 # JOURNAL_UNAVAILABLE (S4-6, §S4.16.2): the unattended per-request journal cannot be written
 # (fail closed: no request is sent without its record).
+# COST_BUDGET (S4-9a, §S4.18.2): the optional monetary cap is reached, or its meter unusable.
 HALT_EXIT: Mapping[HaltKind, int] = MappingProxyType({
     "KILL_SWITCH": 14, "RATE_CAP": 15, "TOKEN_BUDGET": 16, "OUTSIDE_WINDOW": 17,
     "STOP_REQUESTED": 130, "JOURNAL_UNAVAILABLE": 18,
+    "COST_BUDGET": 20,
 })
 
 KILL_FILE_ENV = "BUGHUNTER_KILL_FILE"  # an EXTRA global flag (never replaces the default)
@@ -51,6 +54,7 @@ RUNNER_DIRNAME = ".runner"
 KILL_FILENAME = "KILL"
 REQCAP_DIRNAME = "reqcap"       # S4-2: <state_root>/.runner/reqcap/<safe_target>.json
 METER_FILENAME = "meter.json"   # S4-2: <state_root>/.runner/meter.json
+COST_FILENAME = "cost.json"     # S4-9a: <state_root>/.runner/cost.json
 HALT_FILENAME = "HALT"          # S4-3: <state_root>/.runner/HALT (global budget halt)
 
 
@@ -106,6 +110,11 @@ def hourly_cap_path(state_root: Path, safe_target: str) -> Path:
 def token_meter_path(state_root: Path) -> Path:
     """``<state_root>/.runner/meter.json`` (ONE meter per state root: the global budget)."""
     return state_root / RUNNER_DIRNAME / METER_FILENAME
+
+
+def cost_meter_path(state_root: Path) -> Path:
+    """``<state_root>/.runner/cost.json`` (S4-9a: ONE cost meter per state root)."""
+    return state_root / RUNNER_DIRNAME / COST_FILENAME
 
 
 def budget_halt_path(state_root: Path) -> Path:
@@ -353,13 +362,14 @@ class TokenMeter:
 class HaltSource:
     """What a process checks before each outbound action. Attended commands get the
     kill-switch only (``config.build_guard``); ``stop``, ``hourly`` and ``meter`` are set by
-    unattended processes only (S4-2)."""
+    unattended processes only (S4-2), ``cost`` only under a configured cost cap (S4-9a)."""
 
     kill: KillSwitch
     stop: StopFlag | None = None
     window_halts: bool = False  # campaign: OUTSIDE_TIME_WINDOW => Halt, not a refusal
     hourly: HourlyCap | None = None  # S4-2: the guard consumes it LAST in check_url
     meter: TokenMeter | None = None  # S4-2: HaltingProvider admits/records every model call
+    cost: CostMeter | None = None  # S4-9a: HaltingProvider reserves/settles every model call
 
     def check(self) -> None:
         """``Halt(KILL_SWITCH)``, then ``Halt(STOP_REQUESTED)``; nothing else."""
@@ -371,9 +381,10 @@ class HaltSource:
 
 
 __all__ = [
-    "HALT_EXIT", "HALT_FILENAME", "HALT_KINDS", "KILL_FILENAME", "KILL_FILE_ENV", "METER_FILENAME",
+    "COST_FILENAME", "HALT_EXIT", "HALT_FILENAME", "HALT_KINDS", "KILL_FILENAME",
+    "KILL_FILE_ENV", "METER_FILENAME",
     "REQCAP_DIRNAME", "RUNNER_DIRNAME", "Halt", "HaltKind", "HaltSource", "HourlyCap",
     "KillSwitch", "MeterUsage", "StopFlag", "TokenMeter", "budget_halt_engaged",
-    "budget_halt_path", "env_kill_path", "global_kill_path",
+    "budget_halt_path", "cost_meter_path", "env_kill_path", "global_kill_path",
     "global_kill_paths", "hourly_cap_path", "target_kill_path", "token_meter_path",
 ]

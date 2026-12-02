@@ -517,3 +517,70 @@ def test_s4_7b_runner_egress_creates_nothing(tmp_path: Path,
         assert tree(rig.tmp) == base, argv
     assert not (rig.state / ".runner").exists()
     assert "IPAddressDeny=" in capsys.readouterr().out
+
+
+# --- S4-9a (I99): the cost meter ---------------------------------------------------------------
+# (b) no attended command ever BUILDS a CostMeter, also with a priced card; (c) an unattended
+# child builds one only under a cost cap: without it no cost file; with it cost.json/cost.lock
+# and nothing else; the read-only runner commands create nothing.
+
+from bughunter.security import CostMeter  # noqa: E402
+
+_TARIFF = 'tariff:\n  currency: EUR\n  input_per_mtok: "0.25"\n  output_per_mtok: "1.00"\n'
+
+
+def _spy_cost_builds(m: pytest.MonkeyPatch) -> list[str]:
+    built: list[str] = []
+    real = CostMeter.__init__
+
+    def init(self: Any, *a: Any, **k: Any) -> None:
+        built.append("CostMeter")
+        real(self, *a, **k)
+
+    m.setattr(CostMeter, "__init__", init)
+    return built
+
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_s4_9a_attended_commands_never_build_a_cost_meter(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], spy_install: Any
+) -> None:
+    rig = S4Rig()
+    root = tmp_path / name
+    state_root, flags = install_s4(root, monkeypatch, rig)
+    sc = Scenario(name, root, state_root, flags, rig)
+    capsys.readouterr()
+    with monkeypatch.context() as m:
+        built = _spy_cost_builds(m)
+        spy = spy_install(m, state_root)
+        SCENARIOS[name](Driver(sc, capsys))
+    assert built == [] and spy.touched == []
+    assert not any("cost" in k for s in sc.steps for k in s.after)
+
+
+@pytest.mark.parametrize("capped", [False, True])
+def test_s4_9a_cost_files_appear_only_under_a_cap(
+    capped: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str]
+) -> None:
+    rig = S4Rig()
+    state_root, flags = install_s4(tmp_path, monkeypatch, rig)
+    monkeypatch.setattr(cli, "_unattended_clock", lambda: 1_700_000_000.0)
+    monkeypatch.setattr(cli, "_install_unattended_signals", lambda stop: lambda: None)
+    sc = Scenario("cost", tmp_path, state_root, flags, rig)
+    run = Driver(sc, capsys)
+    _to_hunt(sc, run)
+    card = Path(flags[1])
+    card.write_text(card.read_text(encoding="utf-8") + _TARIFF, encoding="utf-8")
+    cfg = _runner_yaml(tmp_path, flags[1])
+    if capped:
+        cfg.write_text(cfg.read_text(encoding="utf-8") + 'budget:\n  cost_per_24h: "900000"\n'
+                       "  cost_currency: EUR\n", encoding="utf-8")
+    built = _spy_cost_builds(monkeypatch)
+    step = run(["campaign", "resume", CAMPAIGN, "--unattended", "--runner-config", str(cfg)],
+               llm=True)
+    assert step.exit in (0, 10, 11) and step.llm_calls
+    cost = sorted(k for k in step.after if "cost" in k)
+    assert cost == ([".runner/cost.json", ".runner/cost.lock"] if capped else [])
+    assert built == (["CostMeter"] if capped else [])

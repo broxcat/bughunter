@@ -7,11 +7,14 @@ in the rest of the codebase may hard-code any of it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, get_args
 
 import yaml
+
+from bughunter.security.cost import micro_units, valid_currency
 
 Tokenizer = Literal["hf", "server"]
 ToolCalling = Literal["prompted", "native"]
@@ -24,6 +27,16 @@ _REASONING_VALUES: tuple[str, ...] = get_args(Reasoning)
 
 class ModelCardError(ValueError):
     """Raised when a model card is missing a field or has an invalid value."""
+
+
+@dataclass(frozen=True)
+class Tariff:
+    """What the operator declares a card costs (S4-9a): micro-units of ``currency`` per
+    1 000 000 tokens (``"0.25"`` -> 250 000). An explicit zero declares a free model."""
+
+    currency: str
+    input_micro: int
+    output_micro: int
 
 
 @dataclass(frozen=True)
@@ -51,6 +64,9 @@ class ModelCard:
     # template adapter's own switch (see ``llm/thinking.py``): no model-specific kwarg
     # or token lives here.
     disable_thinking: bool = False
+    # OPTIONAL (S4-9a): None = NO tariff, which is never a zero one. Only read under a cost
+    # cap (``budget.cost_per_24h`` of the runner config); no default, no shipped card has one.
+    tariff: Tariff | None = None
 
 
 _REQUIRED_KEYS = (
@@ -94,6 +110,72 @@ def _optional_bool(data: dict[str, Any], key: str, default: bool) -> bool:
     if not isinstance(value, bool):
         raise ModelCardError(f"'{key}' must be true or false")
     return value
+
+
+_TARIFF_KEYS = ("currency", "input_per_mtok", "output_per_mtok")
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """``SafeLoader`` refusing duplicate mapping keys (used for a card with a tariff only)."""
+
+
+def _construct_unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> Any:
+    loader.flatten_mapping(node)
+    seen: list[Any] = []
+    for key_node, _value in node.value:
+        key = loader.construct_object(key_node)
+        if key in seen:
+            raise ModelCardError(f"duplicate key {_key_hint(key)}")
+        seen.append(key)
+    return loader.construct_mapping(node)
+
+
+_UniqueKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
+
+
+def _key_hint(key: object) -> str:
+    """A key, for an error message: only a short identifier-shaped key is echoed."""
+    if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", key):
+        return repr(key)
+    return "<key>"
+
+
+def _optional_tariff(data: dict[str, Any], raw: str) -> Tariff | None:
+    """The optional ``tariff`` (absent or ``null`` -> ``None``, never 0). Exact keys; a card
+    that names one is read again with unique keys; a message names a key, never a value."""
+    if "tariff" not in data:
+        return None
+    try:
+        yaml.load(raw, Loader=_UniqueKeyLoader)  # SafeLoader subclass
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ModelCardError(
+            f"a card with a tariff must be strict YAML ({type(exc).__name__})") from None
+    tariff = data["tariff"]
+    if tariff is None:
+        return None
+    if not isinstance(tariff, dict):
+        raise ModelCardError("'tariff' must be a mapping")
+    for key in tariff:
+        if key not in _TARIFF_KEYS:
+            raise ModelCardError(f"'tariff': unknown key {_key_hint(key)}")
+    for key in _TARIFF_KEYS:
+        if key not in tariff:
+            raise ModelCardError(f"'tariff.{key}' is required")
+    if not valid_currency(tariff["currency"]):
+        raise ModelCardError("'tariff.currency' must match [A-Z]{3}")
+    return Tariff(currency=tariff["currency"],
+                  input_micro=_tariff_amount(tariff, "input_per_mtok"),
+                  output_micro=_tariff_amount(tariff, "output_per_mtok"))
+
+
+def _tariff_amount(tariff: dict[str, Any], key: str) -> int:
+    try:
+        return micro_units(tariff[key])
+    except ValueError:
+        raise ModelCardError(
+            f"'tariff.{key}' must be a quoted decimal string, e.g. \"0.25\" "
+            "(quote the amount)") from None
 
 
 def load_model_card(path: str | Path) -> ModelCard:
@@ -145,4 +227,5 @@ def load_model_card(path: str | Path) -> ModelCard:
         stop=list(stop_raw),
         request_timeout_s=_require_int(data, "request_timeout_s"),
         disable_thinking=_optional_bool(data, "disable_thinking", False),
+        tariff=_optional_tariff(data, raw),
     )

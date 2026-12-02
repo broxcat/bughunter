@@ -30,6 +30,11 @@ recon_reserve: 300                 # headroom required before an asset's recon d
 budget:
   tokens_per_24h: 15000000         # GLOBAL, all targets, rolling 24 h
   llm_calls_per_24h: 2000
+  # OPTIONAL monetary cap (S4-9a), both keys or neither; same scope (GLOBAL, rolling 24 h),
+  # same release (`runner release --budget`), child exit code 20. Needs a `tariff` in this
+  # currency on EVERY routed model card (README « Cost cap »); unattended runs ONLY.
+  # cost_per_24h: "5.00"           # quoted decimal string, > 0; anything unquoted is refused
+  # cost_currency: EUR             # [A-Z]{3}
 notify:
   channels: [log]                  # `log` is MANDATORY; add `webhook` and/or `email` to opt in
   # webhook:                       # required with `webhook` in channels, refused without it
