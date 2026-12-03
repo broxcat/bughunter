@@ -1,6 +1,16 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.27.1 — S4-10d ajoutée (`.env` inutilisable et `runner kill|unkill`, 2026-12-02)** : PLAN seul,
+> **Statut : v1.27.3 — S4-10a, revue PASS avec constats LOW (2026-12-03)** : PLAN seul, aucun code. S4-10a NON
+> commitée : gate 9357 passed (compte FINAL à remplir à la livraison), 639 tests, 268 rouges avant correctif, aucune
+> exception. Classement de surface à vue vide contrôlé (`check_kill` avant `run_surface`) ; 12 au plafond épinglé ;
+> suivi D.25(o).
+>
+> **Historique — v1.27.2 — S4-10a amendée (I110 resserré, 2026-12-02)** : PLAN seul, aucun code. S4-10a implémentée, NON
+> commitée (gate 9325 passed, aucune exception, 268 rouges sur 607 avant correctif, 51/51 mutants). Décision
+> orchestrateur (a) : hors boucle, l'erreur d'origine est gardée en attended autonome et en MCP ; règle PID
+> précisée ; hyp. 326.
+>
+> **Historique — v1.27.1 (`6375d62`) — S4-10d ajoutée (`.env` inutilisable et `runner kill|unkill`, 2026-12-02)** : PLAN seul,
 > aucun code. Contrat §S4.19.9, I116–I118, aucune exception nominative, hyp. 321–325 ; ordre S4-10a → **S4-10d** →
 > S4-10b. S4-10c LIVRÉE (`dac16fb`, RELUE). Décisions utilisateur : D.25(l) dans ce lot ; D.25(m) : stdout
 > inchangé ; cinq défauts v1.27 ACCEPTÉS.
@@ -285,6 +295,13 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.27.3 (2026-12-03, S4-10a — revue PASS, constats LOW)** — PLAN seul. §S4.19.1 : `check_kill` AVANT `run_surface` (décision
+  orchestrateur : une vue vide écrivait des priorités « script order » sous kill) ; I110, pin AST, mutant `rank_before` ;
+  12 au plafond épinglé ; D.25(o) ; hyp. 327.
+- **v1.27.2 (2026-12-02, S4-10a — contradiction trouvée à l'implémentation)** — PLAN seul. I110 et la ligne « hors boucle »
+  de §S4.19.1 promettaient 14 là où le mécanisme ne peut pas le donner (attended `hunt`/`surface`/`validate`, MCP
+  `surface`/`validate`/`recon`) : resserrés, exemption écrite et tests exigés, vérifiée sur copie de l'arbre ; même
+  remarque pour l'arrêt LLM ; règle d'agent sur les PID ; hyp. 326.
 - **v1.27.1 (2026-12-02, S4-10d)** — PLAN seul. §S4.19.9 : `runner kill` pose ses flags même si `.env` est
   inutilisable (texte fixe, exit 1), `unkill` refuse (exit 2) ; rien n'est affiché avant que chaque chemin ait été
   tenté ; I116–I118, hyp. 321–325 ; S4-10c LIVRÉE et RELUE (passage 4) ; D.25(l), (m) ; §S4.4.3, §S4.19.2(8) ; sonde complète
@@ -2999,6 +3016,10 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      empêchait un flag (reproduit).
 325. **`.env` de plus de 16 Mio inutilisable pour kill/unkill** *(v1.27.1)* — borne contre `/dev/zero` et l'OOM, très
      au-dessus d'un `.env` réel ; un chargement borné ne peut pas être « octet pour octet » au-delà.
+326. **Hors boucle, sans item, l'erreur d'origine prime sur le kill** *(v1.27.2, décision orchestrateur)* — rien n'est
+     plus émis, aucune transition n'existe, et 14 cacherait à l'humain (ou au client) présent une écriture perdue.
+327. **Kill contrôlé avant le classement, vue vide comprise** *(v1.27.3, décision orchestrateur)* — symétrie avec P5 : sans
+     candidat, `run_surface` n'atteint ni P1 ni le modèle et les priorités s'écrivaient sous kill.
 
 ---
 
@@ -8747,7 +8768,8 @@ version du PLAN)**
     nomme la cible dans ses lignes `next:`, et le stdout de l'unit va aussi à journald ; argparse reprend un
     argument inconnu de la ligne de commande ; *(v1.27.1 : décision utilisateur du 2026-12-02 — stdout RESTE ainsi,
     CLOS)* ; (n) ancrage MONOTONE des fenêtres de 24 h (saut d'horloge > 24 h ACCEPTÉ
-    par l'utilisateur, hors de ce lot).
+    par l'utilisateur, hors de ce lot) ; *(v1.27.3)* (o) `hunt` marque l'endpoint testé AVANT d'écrire
+    l'hypothèse puis le draft (`hunt_*_one`, antérieur) : une écriture perdue n'est pas rejouée.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -12952,6 +12974,8 @@ def check_kill(self) -> None: ...   # kill engagé => Halt("KILL_SWITCH", str(ch
 # mcp/server.py — P7, même `if`, même `try` : halts.check_kill() PUIS halts.check_llm()
 # campaign/engine.py — _Engine.check_kill() : env.guard.halts non None => check_kill(). PREMIÈRE instruction de :
 #   fail()  [hunt, validate et toutes ses causes] ; except Exception de recon_asset ; except Exception de rank_surface
+#   (v1.27.3) rank_surface, PREMIÈRE instruction du `try`, AVANT env.llm_check() et run_surface : check_kill()
+#   (le `except Halt` existant relève tout ce qui n'est pas LLM_STOP) => DEUX appels dans rank_surface
 # cli.py — cmd_recon : try/except Exception autour de run_recon_pipeline => _halts_of(guard, t).check_kill() puis raise
 ```
 **Précédence** inchangée : kill 14 > stop 130 > arrêt LLM 19 > fenêtre/plafonds ; arrêt LLM + stop sans kill ⇒ 130 ; stop seul ⇒
@@ -12969,20 +12993,33 @@ appel en cours est toujours réglé (`record`, `settle`). Kill non engagé ⇒ m
 | requête suivante d'un outil en vol (`http_probe`, `idor_probe`, login, remise en état csrf) | 14 (`HttpClient`, déjà) — la remise en état est coupée, comme aujourd'hui (§S4.4.3) |
 | outil de recon suivant | 14 (`check_launch`, déjà) ; rien persisté |
 | recon qui lève (item) | 14 au lieu de `RECON_FAILED` |
-| exception hors boucle (contexte, écriture du ledger, issue incohérente) de hunt/validate/surface | 14 au lieu de 1 ou « script order » |
-| `hunt`, `surface`, `validate`, `recon` attended | 14 (`main`) ; éléments déjà terminés conservés |
-| MCP `hunt`/`surface`/`validate` | serveur terminé, 14 — même sans endpoint ni argument valide (P7, AVANT construction) |
+| exception hors boucle (contexte, écriture du ledger, issue incohérente) de hunt/validate/surface d'une CAMPAGNE (moteur, attended ou non surveillé) *(v1.27.2)* | 14 au lieu de 1 ou « script order » |
+| classement de surface d'une campagne, kill déjà posé, vue VIDE comprise *(v1.27.3)* | 14, aucune priorité ni `surface.json` ; zéro appel (arrêt LLM seul : différé, inchangé ; stop seul : rien) |
+| `hunt`, `surface`, `validate` attended : DANS la boucle ; `recon` attended : partout *(v1.27.2)* | 14 (`main`) ; éléments déjà terminés conservés |
+| MCP `hunt`/`surface`/`validate` : DANS la boucle *(v1.27.2)* | serveur terminé, 14 — même sans endpoint ni argument valide (P7, AVANT construction) |
 | **EXEMPT `final`** | la sous-tâche s'achève, transition ou classement écrits (hyp. 312) ; le dispatch suivant ⇒ 14 |
 | **EXEMPT requête déjà partie / outil déjà lancé** (résultat, refus, erreur d'outil attrapée) au dernier pas | transition de ce résultat, comme S4-9c ; une erreur CAUSÉE par le kill est toujours `Halt`, jamais une erreur |
 | **EXEMPT dernier outil de recon déjà lancé** | recon persistée, `RECON_DONE`, admissions déterministes ; hunt suivant ⇒ 14 |
-| **EXEMPT inactivité** : gates, checkpoints, rapports, 0/10/11/12 | aucune égression (hyp. 314) ; runner : kill global ⇒ 14 au tick, kill de cible ⇒ non relancée |
+| **EXEMPT inactivité** : gates, checkpoints, rapports, 0/10/11/12 | aucune égression (hyp. 314) ; *(v1.27.3)* 12 au plafond d'itérations épinglé par test (contrôlé avant `halt_check`) ; runner : kill global ⇒ 14 au tick, kill de cible ⇒ non relancée |
 | **EXEMPT** amorçage, `reconcile`, `recheck`, `seed` | déterministes, sans égression ; un kill DÉJÀ posé arrête le non-surveillé au pré-vol |
 | **EXEMPT** `KeyboardInterrupt` 130 ; `Halt` d'un autre genre levé PENDANT l'appel (règlement de meter/coût inécrivable ⇒ 16/20) | inchangés (`BaseException`, jamais masquée) |
 | **EXEMPT** exception hors sous-tâche de `_Engine.run` (bug, disque plein du store) | inchangée ; aucune transition |
+| **EXEMPT** *(v1.27.2, hyp. 326)* exception HORS boucle : `hunt`/`surface`/`validate` attended AUTONOMES ; handlers MCP `surface`/`validate`/`recon` | erreur d'ORIGINE gardée : attended ⇒ 1 ; MCP ⇒ `-32603` (`OSError`…) ou `isError` « tool error » (`ValueError`, `KeyError`, `TypeError`), serveur vivant. ZÉRO requête, appel modèle, comptage, lancement de plus |
 | **EXEMPT** MCP sans modèle : erreur d'une requête déjà partie | réponse d'erreur ; l'acte sortant suivant ⇒ 14 |
 | RÉSIDUEL tokenizer : `_assemble`/`cap_summary` déjà commencés, construction de carte, MCP sans modèle | D.25(a), D.25(d), inchangé |
 *Défaut révisable* : l'erreur d'outil attrapée au dernier pas sous kill (p. ex. délai d'une requête déjà partie) garde
 la transition d'aujourd'hui (une tentative), comme S4-9c.
+**Exemption hors boucle** *(v1.27.2)* — raison : aucun item n'existe, plus rien n'est émis, et remplacer l'échec d'une écriture
+(`findings.jsonl`, `hypotheses.jsonl`, `surface.json`) par 14 masquerait une perte de données à l'humain ou au client présent.
+Vérifié sur copie de l'arbre S4-10a (12 cas attended : hunt, surface, validate × `OSError`, `ValueError` × kill, arrêt LLM ; 12 cas MCP :
+surface, validate, recon) : compteurs de requêtes, d'appels modèle et de tokenizer IDENTIQUES avant et après l'erreur,
+la suite de la commande est abandonnée. **Acte suivant sous kill** : attended ⇒ 14 (*s'il reste un travail* : un `hunt` dont
+l'endpoint était déjà marqué testé avant l'écriture perdue sort 0, sans acte) ; MCP ⇒ serveur terminé au prochain outil à
+modèle (P7, sans condition), à la prochaine requête ou au prochain lancement. RESTENT servis, sans rien émettre : `status`,
+`runner_status`, `initialize`, `ping`, `tools/list`, appel refusé par le gate ou à arguments invalides, et `recon` sans aucun
+outil installé (amorces du scope seulement). **Même remarque pour l'arrêt LLM** (§S4.18.3) : P8 ne couvre que la boucle ; hors
+d'elle, 1 / `-32603` / `isError`, zéro appel de plus, puis 19 ou `refused [LLM_STOP]` au prochain acte à modèle (une campagne y garde
+1, ou « script order » pour la surface : inchangé).
 **Latence** : kill juste après P3 ⇒ au plus une requête en vol ; après P2 ⇒ un appel modèle, sans effet.
 
 #### S4.19.2 S4-10b — aucune valeur ni nom de cible en erreur — contrat
@@ -13051,11 +13088,19 @@ Résiduels (b) étendu et (e) en §S4.18.2.
 - **I109 Kill tardif** — chaque issue NON exempte de S4.19.1 × {hunt, surface, validation mutante approuvée, `validate` autonome} × {kill global,
   variable, cible} ⇒ 14 (`Halt` KILL_SWITCH), item, approbation, draft, priorités, `surface.json` identiques, `attempts` 0, zéro
   complétion/outil/comptage de prompt après la pose ; dépense de l'appel réglée.
-- **I110 Aucune défaillance ne masque le kill** — fournisseur, tokenizer, journal, ledger, recon qui lèvent après le kill ⇒ 14 au moteur, au
-  non-surveillé, en attended et MCP ; jamais 1, jamais `RECON_FAILED`, jamais « script order ».
+- **I110 Aucune défaillance ne masque le kill** — fournisseur, tokenizer, journal, ledger, recon qui lèvent après le kill ⇒ 14 ; jamais 1, jamais
+  `RECON_FAILED`, jamais « script order ». *(v1.27.2)* Garanti : pour tout ITEM de campagne (moteur, attended ou non surveillé, dans
+  ET hors boucle), pour `recon` attended, et DANS la boucle des commandes attended et des handlers MCP. Hors boucle, en attended
+  autonome et en MCP : exemption ci-dessus, épinglée par test — {`hunt`, `surface`, `validate`} attended ⇒ 1 et texte d'aujourd'hui,
+  {`surface`, `validate`, `recon`} MCP ⇒ `-32603` et `isError`, serveur vivant ; × {kill, arrêt LLM} × {`OSError`, `ValueError`} ; ZÉRO requête,
+  appel modèle, comptage, lancement après la pose ; puis acte suivant ⇒ 14 / `Halt(KILL_SWITCH)` (19 / `refused [LLM_STOP]`). Mutants : contrôle
+  ajouté dans les `except` de `cmd_hunt`/`cmd_surface`/`cmd_validate` ou dans `McpServer` (rouge) ; élément suivant traité après
+  l'erreur (rouge). *(v1.27.3)* Classement : kill posé avant, vue vide ou non ⇒ 14, `priority` `None`, aucun `surface.json` ; pin
+  AST : `check_kill` appelé exactement DEUX fois dans `rank_surface` (début du `try`, début du `except Exception`), UNE dans chacun
+  des autres appelants ; ensemble des appelants inchangé.
 - **I111 Rien d'autre ne change** — `check_kill` ne lève jamais que KILL_SWITCH ; stop posé pendant le dernier appel ⇒ résultats
   d'aujourd'hui ; kill > stop > LLM > plafonds ; kill absent ⇒ mêmes octets, même exception, même traceback ; LLM seul ⇒ 19.
-- **I112 Exemptions** — `final`, outil lancé (3 issues), dernier outil de recon, inactivité (10, 0, 11) : transitions ET codes égaux à la
+- **I112 Exemptions** — `final`, outil lancé (3 issues), dernier outil de recon, inactivité (10, 0, 11 ; 12 au plafond, v1.27.3) : transitions ET codes égaux à la
   référence, puis 14 au dispatch suivant ; zéro appel de plus.
 - **I113 Config** — toute config invalide ou inchargeable ⇒ 2, texte fermé, arborescence identique, sur les sept commandes, unattended et MCP ;
   canari dans CHAQUE clé, valeur et chemin ⇒ absent de stdout et stderr.
@@ -13083,7 +13128,7 @@ forme) ; mutants (à exécuter sur l'implémentation).
 Fichiers NOUVEAUX : `tests/test_kill_late.py` (I109–I112 ; réutilise `drive`/`Case` de `tests/test_llm_stop.py` par import, sans le
 modifier) et `tests/test_fixed_errors.py` (I113–I115). **Ordre obligatoire** : écrire le test, le montrer ROUGE sur l'arbre avant
 correctif (F2, F3, F5, F6 rejoués), puis corriger ; l'ingénieur rapporte les deux sorties.
-Mutants S4-10a (chacun rouge) : `check_kill` retiré de `_check_llm_stop`, de P7, de `fail`, de `recon_asset`, de `rank_surface`, de
+Mutants S4-10a (chacun rouge) : `check_kill` retiré de `_check_llm_stop`, de P7, de `fail`, de `recon_asset`, de `rank_surface` (les deux, un par un : `rank_before` = appel avant `run_surface` retiré, v1.27.3), de
 `cmd_recon` ; `check()` au lieu de `check_kill()` (SIGTERM ⇒ arrêt) ; LLM avant kill ; contrôle APRÈS `log_step`/transition ; chaque appel
 de `run_react` retiré ; `final` arrêté ; contrôle à l'inactivité ; contrôle entre `complete` et `settle` ; kill de cible ou variable ignorés ;
 P8 qui avale ; `halts None` qui plante.
@@ -13091,7 +13136,9 @@ Mutants S4-10b : `except` limité à `YAMLError` ou à la lecture ; `from exc` ;
 en double reprise ; `_INT_MAX` retirée ; nom de variable non documenté affiché ; `flag_label` : chaque branche, familles inversées ; un
 `_quiet_stderr` retiré, ou texte fixe oublié (stderr vide) ; `_quiet_stderr` autour du moteur ; rattrapage de `main` étendu à l'attended, ou
 code 2 ; nom de fichier complet ; `<target>` absent à 1 ; alias remplacé par la cible ; sous-classe rattrapée après la base (MCP).
-**Règles d'agent** : jamais `pkill`/`killall` ni motif de processus ; ne terminer que ses PROPRES PID ; jamais muter l'arbre vivant (copie
+**Règles d'agent** : jamais `pkill`/`killall` ni motif de processus ; ne terminer que ses PROPRES PID *(v1.27.2 : écart constaté — sélection
+par `pgrep -f` ; un PID ne se choisit QUE parmi ses propres `$!` ou fichiers de PID enregistrés au lancement, jamais par
+motif de nom, `pgrep` et `ps | grep` compris)* ; jamais muter l'arbre vivant (copie
 jetable nommée, seule supprimée) ; test rouge HORS liste ⇒ S'ARRÊTER et rapporter ; ni `skip`, ni `xfail`, ni golden régénéré.
 
 #### S4.19.7 Documentation et unités de commit
