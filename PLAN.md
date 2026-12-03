@@ -1,6 +1,11 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.27.7 — S4-10d LIVRÉE (2026-12-03)** : PLAN seul, aucun code. Main `d6f126b` → `9ef4551` ; docs `b501295`
+> **Statut : v1.27.8 — S4-10b amendée après BLOCK du relecteur (2026-12-03)** : PLAN seul, aucun code. S4-10b NON commitée ;
+> confidentialité saine, diagnostic perdu (B1, défaut de CONTRAT). Erreur inattendue = type, nom d'errno et dernière
+> ligne DANS bughunter ; ids de notification seulement sous leur forme générée (L1) ; L2, L3. Aucune exception
+> nominative nouvelle (K1–K7 seules). §S4.19.2(11)–(13).
+>
+> **Historique — v1.27.7 (`721ee21`) — S4-10d LIVRÉE (2026-12-03)** : PLAN seul, aucun code. Main `d6f126b` → `9ef4551` ; docs `b501295`
 > (v1.27.4–v1.27.6), fix `9ef4551` ; gate **9918 passed, 1 skipped** ; 524 tests ; relecteur PASS deux fois (§S4.19.11) ;
 > D.25(l) SOLDÉ. S4-10b relue contre `9ef4551` : implémentable telle quelle, K1–K7 inchangées, textes de
 > `kill|unkill` figés (§S4.19.2(10)). Prochaine unité : S4-10b.
@@ -315,6 +320,9 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.27.8 (2026-12-03, S4-10b — BLOCK du relecteur)** — PLAN seul. §S4.19.2(11) `diagnostics.py` (lieu de l'erreur, errno, indice
+  `.env`), (12) ids de notification, (13) docs et mutant L2 ; I114, I115 ; hyp. 329–330 ; sondé sur copie de l'arbre : suite
+  committée verte hors fichier neuf `tests/test_fixed_errors.py`.
 - **v1.27.7 (2026-12-03, livraison S4-10d)** — PLAN seul. §S4.19.11 ; résiduel « chaîne de liens » ; D.25(l) SOLDÉ, D.25(q) étendu ;
   §S4.19.2(10) : textes `kill|unkill` de S4-10b, N1 du relecteur, `flag_label` sans exception ; aucune exception nouvelle.
 - **v1.27.6 (2026-12-03, S4-10d — revue PASS, constats LOW)** — PLAN seul. §S4.19.9, I118 : `Exception` (jamais `BaseException`) par
@@ -3052,6 +3060,11 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      plus émis, aucune transition n'existe, et 14 cacherait à l'humain (ou au client) présent une écriture perdue.
 327. **Kill contrôlé avant le classement, vue vide comprise** *(v1.27.3, décision orchestrateur)* — symétrie avec P5 : sans
      candidat, `run_surface` n'atteint ni P1 ni le modèle et les priorités s'écrivaient sous kill.
+329. **Lieu d'une erreur = dernière ligne DANS bughunter, aides d'E/S exclues** *(v1.27.8)* — la dernière ligne tout court
+     est dans la bibliothèque standard (`<frozen codecs>`, `pathlib.py`) ; `durable.py`/`capstore.py` servent dix
+     fichiers et ne diraient pas lequel ; aucune donnée locale, seulement des identifiants du code.
+330. **Id de notification : forme générée EXACTE, sinon `null`** *(v1.27.8)* — aucun test committé n'en dépend (sondé) ;
+     un jeu de caractères plus large (`[A-Za-z0-9]{1,32}`) laisserait passer un nom de cible sans point.
 
 ---
 
@@ -13102,7 +13115,7 @@ budget.cost_currency` (`_untariffed` rend des PHASES) ; `cannot build the model 
 written under the target's directory` ; option de campagne : texte fixe. Jamais `_quiet_stderr` autour du moteur ni d'une
 écriture. Attended : AUCUN octet changé.
 **(7) `cli.main`** — `except Exception` pour ces commandes SEULEMENT : `error: unexpected error (<Type>, <fichier>:<ligne>)` (dernier
-cadre, nom de base), exit 1 ; toute autre commande relève (traceback inchangé). `Halt`, `SystemExit`, `KeyboardInterrupt` inchangés.
+cadre, nom de base ; *REMPLACÉ v1.27.8 par (11)*), exit 1 ; toute autre commande relève (traceback inchangé). `Halt`, `SystemExit`, `KeyboardInterrupt` inchangés.
 **Hors périmètre** : argparse (D.25(m)), commandes attended, `mcp` hors `--runner-config`, fichiers locaux, stdout ≠ exit 1 (D.25(m)),
 processus tué par signal.
 
@@ -13145,6 +13158,53 @@ texte fixe, exit 1.
   `flag_alias` qui lève passe désormais par (7) (1 au lieu du traceback ; rien de plus levé).
 - Lignes : seuls les noms de fonction font foi (F6, (9)).
 
+**(11)** *(v1.27.8, B1)* **Erreur inattendue diagnosticable** — `src/bughunter/diagnostics.py` NOUVEAU (PUR : `errno`, `os`, `re` ; aucun import
+de `cli`, `runner`, `config`) :
+```python
+def error_kind(exc: BaseException) -> str: ...   # "<Type>" ; OSError dont errno est un int (type() is int) présent dans
+                                                 # errno.errorcode => "<Type>, <NOM>" (vocabulaire fermé) ; jamais le texte
+def error_site(exc: BaseException) -> str: ...   # "<fichier>.py:<ligne>" ou "?"
+def describe(exc: BaseException) -> str: ...     # f"{error_kind(exc)}, {error_site(exc)}"
+def in_function(exc: BaseException, name: str) -> bool: ...  # un cadre DU PAQUET porte ce co_name
+```
+Algorithme de `error_site` : parcourir `exc.__traceback__` (jamais `__cause__`/`__context__`, jamais les variables locales) ; écarter tout cadre
+dont `co_filename` commence par `<` (`<frozen …>`, `<string>`, `exec`) ; `realpath` de chacun ; PAQUET = sous `realpath(dirname(diagnostics.py))` +
+séparateur. Choisir le DERNIER cadre du paquet hors {`memory/durable.py`, `security/capstore.py`} ; à défaut le dernier du paquet ; à défaut le dernier
+restant ; sinon `?`. Rendu : nom de BASE, seulement s'il vérifie `[A-Za-z0-9_]{1,64}\.py`, sinon `?` ; ligne = `tb_lineno` (pas `co_firstlineno`).
+Aucune fonction ne lève (`Exception` interne ⇒ `?` / type seul).
+**Textes** : `main()` ⇒ `error: unexpected error (<Type>[, <ERRNO>], <fichier>:<ligne>)`, suivi de `; check .env` si
+`in_function(exc, "load_dotenv")` ; `run_runner` (`except Exception` de la boucle) ⇒ `runner: unexpected error (<Type>[, <ERRNO>],
+<fichier>:<ligne>)` ; codes 1 inchangés, une ligne, `_display` pour `main`. Partout où un texte de S4-10b écrit `(<Type>)` pour une
+exception rattrapée dans `cli.py` (kill, unkill, stop, release, requests, config, runtime) : `error_kind(exc)` (`OSError` de disque plein ⇒ `OSError,
+ENOSPC`) ; les textes de `supervisor.py` autres que la boucle : INCHANGÉS. `error_kind` ne figure ni dans MCP ni en attended.
+Sondé (vrai `runner run --once`) : `events.jsonl` dossier ⇒ `IsADirectoryError, EISDIR, events.py:<n>` ; `state.lock` ⇒ `state.py:<n>`
+(`state_lock`) ; `runner.json` ⇒ `state.py:<n>` (`load_runner_state`/`save_runner_state`) ; `.env` non UTF-8 ⇒ `UnicodeDecodeError, config.py:<n>); check
+.env` — **diagnosticable** (cadre de `load_dotenv`, plus l'indice fixe).
+**Tests** (fichier neuf, à ajuster — non committé) : exception levée dans une bibliothèque, dans `<frozen codecs>`, dans un `exec`, dans le
+test (repli), dans `durable.py` et `capstore.py` (ligne de l'APPELANT), via `contextlib`, sans traceback, récursion profonde ; paquet atteint par un
+lien symbolique ; nom de fichier hors motif ⇒ `?` ; errno inconnu, `bool`, `None`, chaîne ⇒ omis ; `errno` sur non-`OSError` ignoré ; canari dans texte, nom de
+fichier de l'`OSError`, variables locales, attributs ⇒ absent ; `runner run` et `main` : EACCES, ENOSPC, EISDIR sur `events.jsonl`, `state.lock`, `runner.json`
+⇒ trois lieux DISTINCTS ; indice `.env` présent/absent. **Mutants** : dernier cadre tout court ; aides non exclues ; `<frozen` admis ; `startswith` sans
+séparateur ; `abspath` au lieu de `realpath` ; `co_firstlineno` ; chemin complet ; `str(exc)` ; errno par valeur ; indice toujours ou jamais ; boucle du
+superviseur laissée au type seul.
+
+**(12)** *(v1.27.8, L1)* **Ids de notification** — `runner/events.py: generated_id(value, prefix) -> str | None` :
+`re.fullmatch(r"(cp|ck)_[0-9a-f]{24}", value)`, `str` seulement, bon préfixe ; sinon `None`. `notification_payload` :
+`campaign_id = generated_id(…, "cp")`, `checkpoint_id = generated_id(…, "ck")` ; `PAYLOAD_KEYS`, types (`str | None`), sujet d'e-mail (runner, événement, gravité,
+alias) INCHANGÉS. Clés `dedup` (`ck:<id>`, `nh:<cible>:<empreinte>`), `events.jsonl`, `runner review` : id BRUT, inchangés. `cli._shown_id` utilise
+`generated_id` (source UNIQUE ; `None` ⇒ `<unknown>`). `runner/notify.py` n'importe PAS `re` (imports épinglés,
+`tests/test_runner_notify.py:92-100`) : import relatif depuis `.events`. *(Constat : `Checkpoint.id` et `CampaignMeta.id` passent par `str()` au chargement —
+une liste ou un dict forgé devient du TEXTE, d'où la fuite.)* Tests : ids forgés (`cp_acme.example`, `cp_`+24 hex+`.acme`, saut de ligne final,
+`ck_` pour `cp_`, majuscules, 23/25, liste et dict dans `campaign.json`) ⇒ `null` dans la ligne de log, le webhook et le corps d'e-mail, canari absent ;
+id généré ⇒ présent ; deux checkpoints forgés distincts ⇒ deux notifications (dédup brut). Mutants : `match`, préfixe ignoré, dédup sur l'id filtré.
+
+**(13)** *(v1.27.8)* **L2** — mutant `fullmatch` → `match` tué par `cp_<24 hex>` + nom de cible (et `\n`), en stderr ET en notification. **L3** — runbook et
+`configs/runner.example.yaml` : choisir des ALIAS neutres et une RACINE D'ÉTAT neutre (`BUGHUNTER_STATE_DIR`) : les deux apparaissent sur
+stderr/journald. **Runbook** (phrase « To find out which… ») : `bh runner status|review`, ou la commande attended, pour une CIBLE ; pour `runner
+run`, qui n'a pas de forme attended : la ligne `runner: unexpected error (…)` nomme l'errno et le lieu — `events.py` = `events.jsonl`, `state.py` =
+`runner.json`, `runner.lock`, `state.lock` ou `STOP` — vérifier droits, propriétaire et espace de `state/.runner` (`ls -la`, `df`) ; `; check .env` = le `.env` du
+`WorkingDirectory`. Phrase « An unexpected error is one line » : texte de (11).
+
 #### S4.19.3 S4-10c — revue de l'ajout S4-9a non relu (`0f37fe7`)
 Le PASS du 3e passage (§S4.18.13.D) ne couvrait pas la condition « compteur racine conteneur » ajoutée ensuite
 (§S4.18.14.A). Relue le 2026-12-02 par un relecteur INDÉPENDANT : **code PASS** (blobs identiques `0f37fe7`/HEAD ; oracle indépendant,
@@ -13178,7 +13238,8 @@ Résiduels (b) étendu et (e) en §S4.18.2.
   canari dans CHAQUE clé, valeur et chemin ⇒ absent de stdout et stderr.
 - **I114 Stderr sans donnée** — canari dans cible, hôtes, chemins, carte, routage, `scope.json`, `campaign.json`, variables, argv, textes
   d'exception ⇒ absent de stderr sur CHAQUE chemin de F5/F6 et de stdout si exit 1 ; stdout des listes inchangé octet pour octet.
-- **I115 Inattendu** — exception quelconque injectée dans chaque `cmd_runner_*` et dans l'unattended ⇒ texte fixe, exit 1, aucun
+  *(v1.27.8)* Ids de notification : forme générée exacte ou `null`, sur les TROIS canaux ((12)).
+- **I115 Inattendu** — exception quelconque injectée dans chaque `cmd_runner_*`, dans la boucle du runner (v1.27.8) et dans l'unattended ⇒ texte de (11), lieu et errno EXACTS, exit 1, aucun
   « Traceback » ; commandes attended ⇒ traceback inchangé ; `KeyboardInterrupt`/`SystemExit`/`Halt` traversent.
 
 #### S4.19.5 Exceptions nominatives (liste FERMÉE, sonde + suite entière)
