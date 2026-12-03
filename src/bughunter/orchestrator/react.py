@@ -213,9 +213,11 @@ def _assemble(
 
 
 def _check_llm_stop(guard: ScopeGuard) -> None:
-    """``Halt`` when the LLM stop is engaged (S4-9c, PLAN §S4.18.3); a guard without a halt
-    source checks nothing (the model provider has its own check)."""
+    """``Halt`` when a kill flag is engaged (S4-10a, PLAN §S4.19.1: never a mere stop request),
+    then when the LLM stop is (S4-9c, §S4.18.3); a guard without a halt source checks nothing
+    (the model provider has its own check)."""
     if guard.halts is not None:
+        guard.halts.check_kill()
         guard.halts.check_llm()
 
 

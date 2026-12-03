@@ -422,11 +422,16 @@ class HaltSource:
     cost: CostMeter | None = None  # S4-9a: HaltingProvider reserves/settles every model call
     llm: KillSwitch | None = None  # S4-9c: the LLM stop (the model-driven loop only)
 
-    def check(self) -> None:
-        """``Halt(KILL_SWITCH)``, then ``Halt(STOP_REQUESTED)``; nothing else."""
+    def check_kill(self) -> None:
+        """``Halt(KILL_SWITCH)`` when a kill flag is engaged; NOTHING else, never a stop request
+        (S4-10a: a result already obtained survives a SIGTERM, never a kill)."""
         engaged = self.kill.engaged()
         if engaged is not None:
             raise Halt("KILL_SWITCH", str(engaged))
+
+    def check(self) -> None:
+        """``Halt(KILL_SWITCH)``, then ``Halt(STOP_REQUESTED)``; nothing else."""
+        self.check_kill()
         if self.stop is not None and self.stop.stop:
             raise Halt("STOP_REQUESTED", "stop requested")
 

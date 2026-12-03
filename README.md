@@ -310,7 +310,9 @@ Notifications: one JSON line per event on journald (`log`, always); an opt-in we
 SMTP with STARTTLS or implicit TLS), secrets only through `*_env` variables — see the runbook.
 
 New exit codes (child `campaign resume --unattended`; also shown by `campaign status` as
-`last stop:`): **14** kill-switch engaged (`runner unkill`), **15** hourly request cap of the
+`last stop:`): **14** kill-switch engaged (`runner unkill`; a model answer received after the
+kill has no effect — item intact, no attempt consumed — except a `final` conclusion or a tool
+already launched), **15** hourly request cap of the
 target (resumes when the sliding hour frees), **16** global 24 h token budget (`runner
 release --budget`), **17** outside the time window (resumes in the window), **19** LLM stop
 (below; `runner unkill --llm`), **20** optional

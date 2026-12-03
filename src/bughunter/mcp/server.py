@@ -127,6 +127,7 @@ class McpServer:
         try:
             halts = self._runtime.guard.halts
             if tool.requires_model and halts is not None:
+                halts.check_kill()  # S4-10a: first, it ends the server
                 halts.check_llm()  # S4-9c: before the handler builds or writes anything
             outcome = tool.handler(self._runtime, arguments)
         except Halt as halt:  # the LLM stop only: any other halt still ends the server

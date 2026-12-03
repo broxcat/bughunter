@@ -358,6 +358,21 @@ systemctl start bughunter-runner            # after a global unkill (exit 14 is 
   request / model call / recon tool in flight. For an immediate stop, engage the kill FIRST,
   then `systemctl kill -s SIGKILL bughunter-runner` (the automatic restart then meets the
   kill and exits 14).
+- **A model call in flight** finishes and its tokens and cost are settled, but an answer received
+  after the kill has **no effect**: no tool, no repair, no prompt count, no attempt consumed, the
+  item is untouched and replayed after the lift. An error that comes out of a subtask after the
+  kill (model server, tokenizer, journal, ledger, recon) is the kill too: in a campaign exit 14,
+  never an error, a failed recon or a ranking kept in script order.
+- **Exempt**, they end as without a kill and the next dispatch is 14: a conclusion (`final`: the
+  model asks for nothing more), a tool already launched at the last step, the last recon tool
+  already launched. With nothing left to dispatch, gates and reports (no egress) may still end
+  the run with 10, 0, 11, or 12 at the iteration cap.
+- **Outside the model loop** of a standalone `hunt`/`surface`/`validate` or of an `mcp serve` tool
+  call (no campaign item), an error such as a failed ledger write **keeps its own error** under a
+  kill or an LLM stop (exit 1; MCP error, server up): nothing more is sent, and the next act stops.
+- **Lifting** replays the interrupted subtask in full: a mutating request already sent is **sent
+  again** — to avoid that, `bh campaign discard` the item before `unkill` (an already approved item
+  is withdrawn by `discard` only: `reject` just decides a pending checkpoint).
 - **Global** kill: the runner stops its children and exits 14 (not restarted). **Target**
   kill: that target is not relaunched, the runner keeps serving the others.
 - **`$BUGHUNTER_KILL_FILE`** adds ONE extra global path (it never replaces
@@ -410,7 +425,8 @@ bh runner unkill --llm [--target acme.example]  # HUMAN only (or rm the flag)
 - **Mutating validation** (csrf, second-order sqli): an approved one waits with its OWN approval
   and runs once after the lift, without a new decision. If the stop lands after the mutating
   request was sent but before the result was recorded, the replay **sends it again** (same as the
-  kill-switch): to avoid that, `bh campaign discard`/`reject` the item before `unkill --llm`.
+  kill-switch): to avoid that, `bh campaign discard` the item before `unkill --llm` (`reject` just
+  decides a pending checkpoint: it withdraws no approved item).
 - **`mcp serve`** stays up: `surface`, `hunt` and `validate` answer `refused [LLM_STOP]`; `status`,
   `recon`, `http_probe`, `idor_probe` and `auth_login` still work; after the lift the next call
   works without a restart.

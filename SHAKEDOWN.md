@@ -204,6 +204,16 @@ do not improvise; this list is only what must be ticked. Prerequisite: the recon
       - `kill -9` of the child during a model call: `reserved` stays above 0 at the next
         `bh runner status`, also after a restart.
 
+- [ ] Optional (S4-10a, kill during a model call; service stopped, a campaign with approved hunt
+      work; runbook §5), in this order:
+      - `bh --model <card> campaign resume <t>` by hand and, while the endpoint serves a call,
+        `bh runner kill --target <t>` from another shell: exit 14, the endpoint logs no further
+        request, the target receives none; `bh campaign status <t>` shows the same item statuses
+        and attempts as before (one more iteration), `last stop:` 14 (unless that answer was a
+        `final` conclusion: its result is then recorded, and the next dispatch is 14);
+      - the same while recon runs (`bh recon <t>`): 14 (0 if its last tool was already launched);
+      - `bh runner unkill --target <t>`, then the same resume: the subtask is replayed in full.
+
 - [ ] Optional (S4-9c, LLM stop; a campaign with approved hunt work; runbook §5), in this order:
       - `bh runner kill --llm`: `systemctl status` shows the runner still active (NOT exit 14),
         `bh runner status` prints `LLM stop:`, no child is launched at the next ticks (or, if one

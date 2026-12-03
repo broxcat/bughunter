@@ -23,7 +23,8 @@
    right before it; it only DEFERS the surface ranking); a :class:`Halt` raised anywhere in
    the run (dispatch check, a request, a model call, a recon launch) ends it ``paused`` with
    ``HALT_EXIT[kind]`` — no transition for the current item (status, attempts, feedback
-   untouched); a halt is neither an error nor a scope refusal.
+   untouched); a halt is neither an error nor a scope refusal. An exception that leaves a
+   subtask (hunt, validate, recon, ranking) while a kill is engaged is that kill (S4-10a).
 
 Writes: only through :class:`CampaignStore`, and only items returned by ``transition()``
 / ``with_approval()`` / admission — plus the one same-state write the PLAN reserves for a
@@ -296,8 +297,15 @@ class _Engine:
         self.save(replace(self.meta, state=state, last_exit=code))
         return self.result(code, state, pending)
 
+    def check_kill(self) -> None:
+        """``Halt(KILL_SWITCH)`` when a kill flag is engaged (S4-10a): a failure that comes out
+        of a subtask after the kill IS the kill. No halt source => nothing."""
+        if self.env.guard.halts is not None:
+            self.env.guard.halts.check_kill()
+
     def fail(self, exc: Exception) -> CampaignResult:
-        """Provider/runtime failure: no transition for the item, resumable."""
+        """Provider/runtime failure: no transition for the item, resumable (14 under a kill)."""
+        self.check_kill()
         _LOG.error("campaign %s: runtime error (%s); state=error, resume possible",
                    self.meta.id, type(exc).__name__)
         return self.finish(EXIT_ERROR, "error")
@@ -520,6 +528,7 @@ class _Engine:
             return
         ranked_ids: list[str] = []
         try:
+            self.check_kill()  # S4-10a: an empty view never reaches the loop's own checks
             if self.env.llm_check is not None:
                 self.env.llm_check()
             ranking = run_surface(self.deps["surface"])
@@ -530,6 +539,7 @@ class _Engine:
             _LOG.warning("campaign %s: surface ranking deferred (LLM stop)", self.meta.id)
             return
         except Exception as exc:  # non fatal: script order (PLAN §S1.9 4b)
+            self.check_kill()  # S4-10a: killed => no priority written
             _LOG.warning("campaign %s: surface ranking failed (%s); script order kept",
                          self.meta.id, type(exc).__name__)
         rank = {eid: n for n, eid in enumerate(dict.fromkeys(ranked_ids))}
@@ -634,6 +644,7 @@ class _Engine:
                         exclusions=list(self.env.scope.exclusions))
             report = self.env.recon(sub)
         except Exception as exc:  # a recon failure is the item's, not the campaign's
+            self.check_kill()  # S4-10a: killed => the item is untouched
             self.put(transition(item, "RECON_FAILED", actor="engine", step=step,
                                 feedback=type(exc).__name__))
             return

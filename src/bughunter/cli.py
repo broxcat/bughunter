@@ -652,10 +652,14 @@ def cmd_recon(args: argparse.Namespace) -> int:
     # recon output is deterministic text written to disk; no model tokenizer involved.
     ctx = _recon_ctx(args.target)
     print(f"target: {args.target}  assets: {len(scope.assets)}")
-    report = run_recon_pipeline(
-        scope=scope, guard=guard, ctx=ctx, memory=memory,
-        light_nuclei=args.nuclei, crawl=not args.no_crawl,
-    )
+    try:
+        report = run_recon_pipeline(
+            scope=scope, guard=guard, ctx=ctx, memory=memory,
+            light_nuclei=args.nuclei, crawl=not args.no_crawl,
+        )
+    except Exception:  # S4-10a: killed => Halt (14), never a failure; else the SAME exception
+        _halts_of(guard, args.target).check_kill()
+        raise
     for line in report.tool_lines():
         print(line)
     print(f"endpoints recorded: {len(report.endpoints)} -> {memory.endpoints_path}")
