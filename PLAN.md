@@ -1,6 +1,11 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.27.8 — S4-10b amendée après BLOCK du relecteur (2026-12-03)** : PLAN seul, aucun code. S4-10b NON commitée ;
+> **Statut : v1.28 — S4-10 LIVRÉ et CLOS (2026-12-03)** : main `42bdac5` → `5891896` ; S4-10c `dac16fb`, S4-10a `d6f126b` (kill
+> tardif ⇒ 14), S4-10d `9ef4551` (kill et `.env`), S4-10b `5891896` (aucune donnée sur stderr) ; gates 8693 → 8718 → 9394 →
+> 9918 → 11209 passed, 1 skipped ; exceptions K1–K7 seules ; I109–I118 VERTS ; D.25(g), (k), (l) SOLDÉS ; clôture
+> §S4.19.12. En attente : shakedown opérateur ; **S3-2..S3-4 toujours EN PAUSE**. PLAN seul, aucun code.
+>
+> **Historique — v1.27.8 (`17f0425`) — S4-10b amendée après BLOCK du relecteur (2026-12-03)** : PLAN seul, aucun code. S4-10b NON commitée ;
 > confidentialité saine, diagnostic perdu (B1, défaut de CONTRAT). Erreur inattendue = type, nom d'errno et dernière
 > ligne DANS bughunter ; ids de notification seulement sous leur forme générée (L1) ; L2, L3. Aucune exception
 > nominative nouvelle (K1–K7 seules). §S4.19.2(11)–(13).
@@ -320,6 +325,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.28 (2026-12-03, CLÔTURE S4-10)** — PLAN seul. §S4.19.12 : livraison S4-10b, table du lot, revue, suivis, incidents et règles ;
+  D.25(k) SOLDÉ ; Z1 RETIRÉE (aucune ligne committée modifiée) ; §S4.19.2(12) corrigée (dédup d'ids forgés).
 - **v1.27.8 (2026-12-03, S4-10b — BLOCK du relecteur)** — PLAN seul. §S4.19.2(11) `diagnostics.py` (lieu de l'erreur, errno, indice
   `.env`), (12) ids de notification, (13) docs et mutant L2 ; I114, I115 ; hyp. 329–330 ; sondé sur copie de l'arbre : suite
   committée verte hors fichier neuf `tests/test_fixed_errors.py`.
@@ -7248,6 +7255,7 @@ conservée pour l'historique ; §S4.16 la remplace (S4-8 = un pending PAR GATE e
 MCP et kill du solver sortis vers un futur S4-9). *(v1.26)* **S4-9 LIVRÉ (§S4.18, clôture §S4.18.19)** (S4-9a coût,
 S4-9c arrêt LLM — nouvelle définition utilisateur de « kill du solver » —, S4-9b `runner_status`). *(v1.27)*
 **S4-10 (durcissement D.25(g), D.25(k)) : contrat §S4.19.** *(v1.27.4)* S4-10a LIVRÉE (`d6f126b`, §S4.19.10).
+*(v1.28)* **S4-10 LIVRÉ et CLOS** (§S4.19.12).
 - **S4-5 (tranche 2, PROPOSÉ ; principe décidé Q3) — notificateur webhook JSON générique** : URL épinglée lue dans une variable
   d'environnement, `trust_env=False`, aucune redirection, timeout court, https (ou boucle locale /
   100.64.0.0/10 Tailscale), charge utile ids/compteurs seulement (mêmes clés FIXES que §S4.4.8),
@@ -8805,7 +8813,8 @@ version du PLAN)**
     YAML en `RunnerConfigError` fixe — unité séparée ; *(v1.26)* une CLÉ inconnue en forme d'identifiant (≤ 40
     car. `[A-Za-z0-9_.-]`) est reprise sur stderr local (`_hint`, vérifié, y compris par `mcp serve|doctor
     --runner-config`) : jamais au client MCP ; règle « clé, jamais valeur » respectée, mais un nom collé comme
-    clé s'affiche ; *(v1.27 : contrat S4-10b, §S4.19.2)* ;
+    clé s'affiche ; *(v1.27 : contrat S4-10b, §S4.19.2)* ; *(v1.28)* **SOLDÉ (`5891896`,
+    §S4.19.12)** ;
     *(v1.27)* (l) **`runner kill` échoue si `.env` n'est pas de l'UTF-8** (antérieur, reproduit :
     `UnicodeDecodeError`, exit 1, AUCUN flag posé ; `touch` fonctionne) — PRIORITAIRE (sûreté), unité séparée :
     poser d'abord les chemins de l'environnement courant ; *(v1.27.1 : décision utilisateur, DANS ce lot ; contrat
@@ -13196,7 +13205,8 @@ alias) INCHANGÉS. Clés `dedup` (`ck:<id>`, `nh:<cible>:<empreinte>`), `events.
 `tests/test_runner_notify.py:92-100`) : import relatif depuis `.events`. *(Constat : `Checkpoint.id` et `CampaignMeta.id` passent par `str()` au chargement —
 une liste ou un dict forgé devient du TEXTE, d'où la fuite.)* Tests : ids forgés (`cp_acme.example`, `cp_`+24 hex+`.acme`, saut de ligne final,
 `ck_` pour `cp_`, majuscules, 23/25, liste et dict dans `campaign.json`) ⇒ `null` dans la ligne de log, le webhook et le corps d'e-mail, canari absent ;
-id généré ⇒ présent ; deux checkpoints forgés distincts ⇒ deux notifications (dédup brut). Mutants : `match`, préfixe ignoré, dédup sur l'id filtré.
+id généré ⇒ présent ; deux checkpoints forgés distincts ⇒ deux événements (dédup brut) ; *(v1.28, corrigé)* DEUX notifications avec
+`[log]` seul, UNE avec le fan-out (même tick : ids `null` ⇒ charges identiques, et un canal ne relivre jamais la même charge, `notify.py`) : accepté. Mutants : `match`, préfixe ignoré, dédup sur l'id filtré.
 
 **(13)** *(v1.27.8)* **L2** — mutant `fullmatch` → `match` tué par `cp_<24 hex>` + nom de cible (et `\n`), en stderr ET en notification. **L3** — runbook et
 `configs/runner.example.yaml` : choisir des ALIAS neutres et une RACINE D'ÉTAT neutre (`BUGHUNTER_STATE_DIR`) : les deux apparaissent sur
@@ -13254,7 +13264,8 @@ Résiduels (b) étendu et (e) en §S4.18.2.
 | K6 | `tests/test_request_journal.py:1083` | texte sans dossier de cible |
 | K7 | `tests/test_runner_webhook.py:1535-1536` | `pytest.raises(RuntimeError)` ⇒ `cli.main(…) == 1` ; fermeture unique conservée |
 *(v1.27.4)* Les sept lignes relues sur `d6f126b` : mêmes numéros, mêmes textes (seul fichier de tests changé depuis `dac16fb` :
-`tests/test_kill_late.py`, nouveau). **S4-10d** *(v1.27.1)* : aucune. **S4-10c** : Z1. K4/K5 remplacent l'assertion par le libellé attendu, ils ne la suppriment pas. Aucun golden. Non prouvé : vrai
+`tests/test_kill_late.py`, nouveau). **S4-10d** *(v1.27.1)* : aucune. **S4-10c** : Z1 *(v1.28 : RETIRÉE —
+`dac16fb` ajoute 103 lignes, n'en modifie ni n'en retire aucune ; trois sont insérées dans `Oracle`)*. K4/K5 remplacent l'assertion par le libellé attendu, ils ne la suppriment pas. Aucun golden. Non prouvé : vrai
 runner + journald ; vrai serveur de modèle coupé pendant un kill ; phrases de docs ; `ruff` (la sonde avait 7 écarts de
 forme) ; mutants (à exécuter sur l'implémentation).
 
@@ -13418,3 +13429,34 @@ l'unité : README (14), runbook §5, `SHAKEDOWN.md`. Ouverts : résiduels de §S
 `tests/test_kill_dotenv.py` : 524 tests. I116–I118 VERTS. Trouvé avant revue : bornes `.env`, `lstat` en erreur rendu « already engaged »
 (v1.27.5) ; en revue (LOW) : toute `Exception` par chemin (v1.27.6), N1 (repris par S4-10b). Ouverts : D.25(n), (o), (p), (q), résiduels de
 §S4.19.9. **Ordre** : S4-10b.
+
+#### S4.19.12 Livraison S4-10b et CLÔTURE de S4-10 (v1.28, 2026-12-03)
+**A. Récapitulatif** (commits directs sur `main`, `42bdac5` → `5891896` ; gates : passed, 1 skipped)
+| Unité | Docs | Commit | Gate | Exceptions | Revue |
+|---|---|---|---|---|---|
+| gel v1.27 | `bac89ce` | — | 8718 | — | orchestrateur |
+| **S4-10c** tests S4-9a | (v1.27, v1.27.1) | `dac16fb` | 8693 → 8718 | aucune (103/0 ; Z1 RETIRÉE) | code PASS, tests BLOCK puis PASS (blob `c006770`) |
+| **S4-10a** kill tardif | `6375d62` (v1.27.1), `b190aa8` (v1.27.2–3) | `d6f126b` | 9394 | aucune | PASS (unité), PASS (delta) |
+| **S4-10d** kill et `.env` | `6375d62` (v1.27.1), `b501295` (v1.27.4–6) | `9ef4551` | 9918 | aucune | PASS (unité), PASS (delta) |
+| **S4-10b** stderr sans donnée | `721ee21` (v1.27.7), `17f0425` (v1.27.8) | `5891896` `fix(runner): no value or target name on stderr (S4-10b)` | 11209 | K1–K7 | BLOCK (B1, défaut de contrat : diagnostic perdu), PASS ; blobs committés = blobs relus |
+Fichiers de tests neufs : `test_kill_late.py` (676), `test_kill_dotenv.py` (524), `test_fixed_errors.py` (1291). Vérifié par `git diff` : hors
+eux et `test_cost_meter.py` (ajout seul), seules les lignes K1–K7 changent. Goldens jamais régénérés.
+**B. Invariants** : I109–I112 (S4-10a), I113–I115 (S4-10b), I116–I118 (S4-10d) — tous VERTS, mutation-testés.
+**C. Revue S4-9a** : la condition de `0f37fe7` (compteur racine conteneur) est RELUE, code et tests (passage 4, §S4.18.13.D, §S4.19.3).
+**D. Défauts de CONTRAT trouvés** : I110 hors boucle (v1.27.2, implémentation) ; `lstat` en erreur rendu « already engaged » (v1.27.5,
+architecte) ; bornes `.env` (v1.27.5) ; lieu de l'erreur et ids de notification (v1.27.8, relecteur).
+**E. Suivis OUVERTS** (D.25, §S4.15.D) : (a) `bench`, `burp doctor`, tokenizer ; (b) `TokenMeter` sans réservation ; (c) `load_model_card` et
+clés inconnues ; (d) tokenizer de résumé (RÉSIDUEL) ; (e) `capstore.locked` ; (f) `lstat` de `reqcap`/`meter.json` ; (h) alias et `state/<t>` lien
+(documenté) ; (i) `.runner/STOP` comme variable de flag ; (j) P8 masque le type d'erreur ; (n) ancrage monotone ; (o) `hunt` marque testé avant
+d'écrire ; (p) `--target ""` ; (q) course et texte de `.KILL.tmp`. CLOS : (g), (k), (l), (m). Cosmétique : ordre des commentaires de
+`configs/runner.example.yaml:70-71` (alias et racine avant « Keep it neutral »). Résiduels : §S4.19.1 (kill posé après le contrôle, classement à vue
+vide), §S4.19.9. Plus D.24(b), (d), (e), (f) et D.17.
+**F. Incidents de processus du lot** (aucune perte de données constatée) : (1) sonde d'architecte lisant `.env` → `/dev/zero` SANS borne mémoire,
+tuée (137), cause possible d'une interruption de session ; (2) sonde de relecteur : trois dossiers vides sous `/nonexistent`, TOUJOURS
+présents, laissés à l'utilisateur (retrait refusé par le contrôle de sûreté, non contourné) ; (3) sonde d'architecte à deux utilisateurs
+sous `/var/tmp` (retirée), hors dossier de travail ; (4) sélection de PID par `pgrep -f`. **Règles qui restent** (§S4.19.6) : `ulimit -v` et délai sur
+toute sonde ; aucune écriture hors de son dossier, valeurs passées à la commande comprises ; PID choisis parmi ses propres `$!` ; gates
+séquentielles (hôte 8 Go).
+**G. Reste à faire** : shakedown OPÉRATEUR (S4-9 et S4-10 : kill pendant un appel, `.env` cassé, journald sans nom de cible) ; retrait de
+`/nonexistent` par l'utilisateur ; S3-2..S3-4 EN PAUSE (`burp doctor --item-shape`). Prochaine étape : commit `docs(plan)` v1.28 SEUL, puis décision
+utilisateur (D.25(p) et (i) recommandés : sûreté des flags).
