@@ -14,6 +14,8 @@ them semi-autonomously behind human checkpoints; it never submits anything anywh
 `runner kill|unkill` engage / lift the kill-switch (human only): while engaged, every
 command stops before its next request, model call or recon launch (exit 14). With `--llm`
 they engage / lift the LLM stop instead (exit 19: only what the model drives stops).
+Whatever ``.env`` holds, `kill` engages its flags (an unusable one is ignored, exit 1) and
+`unkill` refuses (exit 2).
 `runner run|status|review|stop|release` drive the unattended supervisor (S4-3): it resumes
 human-created campaigns in child processes, never approves anything, and lists what waits
 on a human (`runner review`); a human decides with the existing `campaign` commands.
@@ -22,6 +24,7 @@ on a human (`runner review`); a human decides with the existing `campaign` comma
 from __future__ import annotations
 
 import argparse
+import errno
 import ipaddress
 import json
 import logging
@@ -2733,66 +2736,128 @@ _FLAG_ALIAS = ("it is another stop's flag (check $BUGHUNTER_KILL_FILE and "
                "$BUGHUNTER_LLM_KILL_FILE)")
 
 
+_DOTENV_IGNORED = (
+    "warning: .env cannot be used and was ignored: a process whose state root or kill variable "
+    "comes from .env may not read the flag(s) above; run this command again from another "
+    "directory with the runner's BUGHUNTER_STATE_DIR (absolute) and kill variables set in the "
+    "environment, or stop the runner service")
+_DOTENV_REFUSED = (
+    ".env cannot be used: nothing was lifted; fix .env, or run this command from another "
+    "directory with the runner's environment, or remove the flag by hand")
+
+
+def _display(messages: list[tuple[bool, str]]) -> bool:
+    """Print every ``(on stderr, text)``, in order; ``False`` when one could not be printed —
+    the others still are (S4-10d)."""
+    shown = True
+    for on_stderr, text in messages:
+        try:
+            print(text, file=sys.stderr if on_stderr else sys.stdout)
+        except Exception:  # full, closed, unencodable: never undoes what was done
+            shown = False
+    return shown
+
+
 def cmd_runner_kill(args: argparse.Namespace) -> int:
     """Engage the kill-switch — or, with ``--llm``, the LLM stop (S4-9c) — (global, or one
     target): atomic and idempotent. An existing
-    flag of any kind (file, directory, link) is left exactly as it is. A target without a
+    flag of any kind (file, directory, link) is left exactly as it is; one that cannot be READ is
+    not an existing one: the write is tried, a failure is exit 1 (hyp. 328). A target without a
     ``scope.json`` is still killed (fail safe), with a warning (A3). Never blocked: only the
-    variable's EXTRA path is skipped (exit 1) when it is another stop's flag (v1.25.7)."""
-    config.load_dotenv()  # the same BUGHUNTER_STATE_DIR / BUGHUNTER_KILL_FILE as a run
+    variable's EXTRA path is skipped (exit 1) when it is another stop's flag (v1.25.7).
+
+    S4-10d (§S4.19.9): EVERY path is attempted, each on its own, before anything is printed,
+    whatever ``.env``, the reason or the output are. An unusable ``.env`` is ignored as a whole
+    (the process environment, else the defaults, give the paths): warning last, exit 1. Exit 1
+    too when a path failed or a message could not be printed."""
+    loaded = config.try_load_dotenv()  # the same BUGHUNTER_STATE_DIR / … as a run
     noun = _kill_noun(args)
-    if args.target is not None and not config.scope_path(args.target).exists():
-        print(f"warning: no {config.scope_path(args.target)}: is {args.target!r} the right "
-              f"target name? engaging its {noun} anyway", file=sys.stderr)
-    reason = redact_observation_text(args.reason or "")[:KILL_REASON_MAX_CHARS]
+    try:
+        reason = redact_observation_text(args.reason or "")[:KILL_REASON_MAX_CHARS]
+    except Exception:  # never the raw one
+        reason = ""
     body = json.dumps({"ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                        "reason": reason}, sort_keys=True) + "\n"
-    code = EXIT_DONE
+    said: list[tuple[bool, str]] = []  # (on stderr, text): printed after the LAST attempt
+    failed = False
     for n, path in enumerate(_kill_paths(args)):
-        if n and flag_alias(path, state_root=config.state_root(), llm=args.llm):
-            code = _fail(f"cannot engage the {noun} at {path}: {_FLAG_ALIAS}", EXIT_ERROR)
-            continue
         try:
-            os.lstat(path)
-            engaged = True
-        except (FileNotFoundError, NotADirectoryError):
-            engaged = False
-        except OSError:
-            engaged = True  # unreadable => already engaged for every checker (fail closed)
+            if n and flag_alias(path, state_root=config.state_root(), llm=args.llm):
+                failed = True
+                said.append((True, f"error: cannot engage the {noun} at {path}: {_FLAG_ALIAS}"))
+                continue
+            try:
+                os.lstat(path)
+                engaged = True
+            except OSError:
+                # absent, or unreadable HERE: another user may see no flag (hyp. 328) => write
+                engaged = False
+        except Exception as exc:  # THIS path's failure (a RecursionError too), never the next's
+            failed = True
+            said.append((True, f"error: cannot engage the {noun} at {path}: {exc}"))
+            continue
         if engaged:
-            print(f"{noun} already engaged: {path}")
+            said.append((False, f"{noun} already engaged: {path}"))
             continue
         try:
+            tmp = path.with_name(f".{path.name}.tmp")  # the one atomic_write_text opens
+            try:
+                mode = os.stat(tmp).st_mode
+            except OSError:
+                mode = stat.S_IFREG  # absent, dangling…: the write itself decides, as before
+            if not stat.S_ISREG(mode):  # a FIFO would wait for ever, a device swallow the flag
+                failed = True
+                why = (str(IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(tmp)))
+                       if stat.S_ISDIR(mode) else f"{tmp} exists and is not a regular file")
+                said.append((True, f"error: cannot engage the {noun} at {path}: {why}"))
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(path, body)
-        except OSError as exc:
+        except Exception as exc:
+            failed = True
             try:
                 os.lstat(path)  # replaced, then the directory fsync failed (A4)
-            except OSError:
-                code = _fail(f"cannot engage the {noun} at {path}: {exc}", EXIT_ERROR)
+            except Exception:
+                said.append((True, f"error: cannot engage the {noun} at {path}: {exc}"))
                 continue
-            code = _fail(f"{noun} flag engaged at {path}, but the directory fsync "
-                         f"failed ({exc}): it may not survive a power loss", EXIT_ERROR)
+            said.append((True, f"error: {noun} flag engaged at {path}, but the directory fsync "
+                               f"failed ({exc}): it may not survive a power loss"))
             continue
-        print(f"{noun} engaged: {path}")
-    if code == EXIT_DONE and args.llm:
-        print("  every bughunter process stops before its next model call (exit 19); recon, "
-              "gates and reports continue; lift it with `bughunter runner unkill --llm"
-              + (f" --target {shlex.quote(args.target)}`" if args.target is not None
-                 else "`"))
-    elif code == EXIT_DONE:
-        print("  every bughunter process stops before its next request, model call or recon "
-              "launch (exit 14); lift it with `bughunter runner unkill"
-              + (f" --target {shlex.quote(args.target)}`" if args.target is not None
-                 else "`"))
-    return code
+        said.append((False, f"{noun} engaged: {path}"))
+    if args.target is not None:
+        try:
+            scoped = config.scope_path(args.target).exists()
+        except Exception:
+            scoped = False
+        if not scoped:
+            said.insert(0, (True, f"warning: no {config.scope_path(args.target)}: is "
+                                  f"{args.target!r} the right target name? engaging its {noun} "
+                                  "anyway"))
+    if loaded and not failed and args.llm:
+        said.append((False, "  every bughunter process stops before its next model call (exit "
+                            "19); recon, gates and reports continue; lift it with `bughunter "
+                            "runner unkill --llm"
+                            + (f" --target {shlex.quote(args.target)}`"
+                               if args.target is not None else "`")))
+    elif loaded and not failed:
+        said.append((False, "  every bughunter process stops before its next request, model "
+                            "call or recon launch (exit 14); lift it with `bughunter runner "
+                            "unkill"
+                            + (f" --target {shlex.quote(args.target)}`"
+                               if args.target is not None else "`")))
+    if not loaded:
+        said.append((True, _DOTENV_IGNORED))
+    shown = _display(said)
+    return EXIT_DONE if loaded and not failed and shown else EXIT_ERROR
 
 
 def cmd_runner_unkill(args: argparse.Namespace) -> int:
     """Lift the kill-switch (or ``--llm``: the LLM stop) — HUMAN only: the ONLY code that
     removes a kill path (I63, I103). One path that is another stop's flag => 2, NOTHING
-    touched (v1.25.7)."""
-    config.load_dotenv()
+    touched (v1.25.7). An unusable ``.env`` => 2 before anything is even looked at (S4-10d: a
+    lift at the wrong place would disarm a stop)."""
+    if not config.try_load_dotenv():
+        return _fail(_DOTENV_REFUSED, EXIT_USAGE)
     noun = _kill_noun(args)
     code = EXIT_DONE
     paths = _kill_paths(args)

@@ -5,9 +5,11 @@ CLI + files only — no server, no DB. State lives under ``state/<target>/`` (gi
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import stat
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -49,17 +51,87 @@ def safe_target_name(target: str) -> str:
     return name or "target"
 
 
+def _dotenv_pairs(text: str) -> list[tuple[str, str]]:
+    """The ``KEY=value`` pairs of a ``.env`` text, in order (the ONE analysis of both loaders)."""
+    pairs: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        pairs.append((key.strip(), value.strip()))
+    return pairs
+
+
 def load_dotenv(path: str | Path = ".env") -> None:
     """Minimal .env loader (no dependency). Existing env vars win."""
     p = Path(path)
     if not p.exists():
         return
-    for line in p.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip())
+    for key, value in _dotenv_pairs(p.read_text(encoding="utf-8")):
+        os.environ.setdefault(key, value)
+
+
+# S4-10d: past either bound a .env is unusable for kill/unkill (a kill never stalls on it: setting
+# n variables costs n^2). load_dotenv has neither.
+DOTENV_MAX_BYTES = 1024 * 1024
+DOTENV_MAX_PAIRS = 4096  # parsed pairs, a repeated name included
+_DOTENV_ABSENT = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
+
+
+def _read_dotenv(path: str | Path) -> bytes | None:
+    """At most :data:`DOTENV_MAX_BYTES` of a REGULAR file, else ``None``: the file may have been
+    swapped since it was looked at, so the open does not block, the kind is checked again on
+    the descriptor, and the read itself is bounded."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = bytearray()
+        while len(data) <= DOTENV_MAX_BYTES:
+            chunk = os.read(fd, min(1 << 16, DOTENV_MAX_BYTES + 1 - len(data)))
+            if not chunk:
+                return bytes(data)
+            data += chunk
+        return None
+    finally:
+        os.close(fd)
+
+
+def try_load_dotenv(path: str | Path = ".env") -> bool:
+    """``runner kill|unkill`` ONLY (S4-10d, §S4.19.9): :func:`load_dotenv` that never raises,
+    never waits and loads ALL or NOTHING; the process environment still wins.
+
+    ``True``: absent (as ``Path.exists`` says it) or loaded. ``False``: anything else — not a
+    readable regular UTF-8 file of at most :data:`DOTENV_MAX_BYTES` and :data:`DOTENV_MAX_PAIRS`,
+    or ONE pair that cannot be an environment variable — and ``os.environ`` is exactly what it
+    was."""
+    added: list[str] = []
+    try:
+        try:
+            found = os.stat(path)
+        except OSError as exc:
+            return exc.errno in _DOTENV_ABSENT
+        if not stat.S_ISREG(found.st_mode) or found.st_size > DOTENV_MAX_BYTES:
+            return False  # never opened: a device's open may already act or wait
+        data = _read_dotenv(path)
+        if data is None:
+            return False
+        pairs = _dotenv_pairs(data.decode("utf-8"))
+        if len(pairs) > DOTENV_MAX_PAIRS:
+            return False
+        for key, value in pairs:
+            if not key or b"\0" in os.fsencode(key) + os.fsencode(value):
+                return False
+        for key, value in pairs:
+            if key not in os.environ:
+                added.append(key)
+                os.environ[key] = value
+    except Exception:
+        for key in added:
+            os.environ.pop(key, None)
+        return False
+    return True
 
 
 def state_root() -> Path:

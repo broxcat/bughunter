@@ -214,6 +214,22 @@ do not improvise; this list is only what must be ticked. Prerequisite: the recon
       - the same while recon runs (`bh recon <t>`): 14 (0 if its last tool was already launched);
       - `bh runner unkill --target <t>`, then the same resume: the subtask is replayed in full.
 
+- [ ] Optional (S4-10d, kill with an unusable `.env`; a test directory and a throwaway state root,
+      the runner is not involved; runbook §5), in this order:
+      - `cd "$(mktemp -d)"; printf 'A=\351\n' > .env` (not UTF-8), then
+        `BUGHUNTER_STATE_DIR=$PWD/st /opt/bughunter/.venv/bin/bughunter runner kill`: exit 1,
+        `kill-switch engaged: …/st/.runner/KILL`, the `.env` warning last, no "every bughunter
+        process stops" line; the same with `--llm` (`KILL_LLM`) and with `--target x`;
+      - the same `… runner unkill`: exit 2, `nothing was lifted`, the three flags still there
+        (`st/.runner/KILL`, `st/.runner/KILL_LLM`, `st/x/KILL`);
+      - `rm .env; mkfifo .env`, `rm st/.runner/KILL`, the same `runner kill`: exit 1 at once (it
+        does not wait), the flag is there; the same with `rm .env; seq -f 'V%g=x' 4097 > .env` (more
+        than 4096 variables) and with `rm .env; truncate -s 1048577 .env` (more than 1 MiB): exit 1
+        at once;
+      - `rm .env`, then the same `runner unkill` and `runner unkill --llm`: exit 0, both
+        global flags gone; `st/x/KILL` stays until `runner unkill --target x`: exit 0, gone; remove
+        the test directory.
+
 - [ ] Optional (S4-9c, LLM stop; a campaign with approved hunt work; runbook §5), in this order:
       - `bh runner kill --llm`: `systemctl status` shows the runner still active (NOT exit 14),
         `bh runner status` prints `LLM stop:`, no child is launched at the next ticks (or, if one

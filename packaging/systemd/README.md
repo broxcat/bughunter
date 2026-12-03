@@ -383,6 +383,25 @@ systemctl start bughunter-runner            # after a global unkill (exit 14 is 
   and lifted with `rm` as root; the service user can see it but cannot remove it (so `bh
   runner kill`/`unkill` report that path as failed, exit 1, while still handling
   `state/.runner/KILL`).
+- **A `.env` that cannot be used** (in the directory the command runs from: not UTF-8, unreadable,
+  a directory, a FIFO, a device, more than 1 MiB or 4096 variables, a NUL or an empty name; nothing
+  belongs in a `.env` of `/opt/bughunter`): `kill` — with or without `--llm` — ignores it **as a whole** and
+  still engages every flag of its process environment (else the defaults, under `./state`), then
+  warns last on stderr and exits **1**. Nothing proves that the runner reads those flags: run it
+  again from another directory with the runner's `BUGHUNTER_STATE_DIR` (absolute) and kill
+  variables set in the environment, or `systemctl stop bughunter-runner`. `bh` always runs in
+  `/opt/bughunter` but sets that state dir and `runner.env` itself: its flags are then the right
+  ones despite the exit 1 — check with `rm /opt/bughunter/.env` (root), then `bh runner status`. A
+  flag left in a wrong `./state` is removed by hand. `unkill` **refuses**: exit 2, nothing lifted
+  — fix or remove `.env`, change directory, or `rm` the flag. Without
+  any command: `touch <state>/.runner/KILL` (`KILL_LLM` for the LLM stop) engages, `rm` lifts.
+- **`kill` attempts every path before it prints anything**: a full or closed output, a path that
+  fails (a flag directory this user cannot read or write — never reported as "already engaged":
+  run it as the service user, `bh`, or root; a leftover `.KILL.tmp` that is not a regular file: reported, never removed — remove it by
+  hand) or any reason never prevents the other paths. Exit 1 also means that a path failed or a
+  message could not be printed: look at the flags themselves (`ls <state>/.runner`). A reason that
+  starts with `-` must be written `--reason=-text`: otherwise the command line is refused (exit
+  2), **no flag**.
 - **Not stopped by the kill-switch**: `bench` / the XBOW solver (`eval/xbow_solver.py`, own
   guard), `burp doctor` (read-only), the **server tokenizer** calls (token counting, no
   generation), the notifications (human channel), and the commands without egress

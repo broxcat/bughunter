@@ -319,6 +319,13 @@ release --budget`), **17** outside the time window (resumes in the window), **19
 cost cap (below; `runner release --budget`). The runner
 itself exits 0 (clean stop), 1, 2 (invalid config), 13 (another runner) or 14.
 
+`runner kill` (with or without `--llm`) engages its flags **whatever `.env` holds**: a `.env` that
+cannot be used (not UTF-8, unreadable, not a regular file, more than 1 MiB or 4096 variables, a NUL, an
+empty name) is ignored as a whole, the process environment (else the defaults) gives the paths, and the command
+warns and exits **1** — a process whose state root or kill variable comes from that `.env` may not
+read those flags. Every path is attempted before anything is printed. `runner unkill` then refuses
+(exit 2, nothing lifted). A reason that starts with `-` is written `--reason=-text`.
+
 #### LLM stop (`runner kill --llm`)
 
 Stops the model-driven loop only: every command (unattended or not, `mcp serve` included) stops
