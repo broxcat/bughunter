@@ -4,8 +4,10 @@
 # point the runner at it: `--config <file>` / `--runner-config <file>` or
 # $BUGHUNTER_RUNNER_CONFIG (no implicit default).
 #
-# Rules (checked at load, any violation = exit 2):
-# - unknown keys are refused at every level;
+# Rules (checked at load, any violation = exit 2; the message gives the known key or the section
+# and the rule, never a value, an unknown key nor the path of this file):
+# - unknown keys are refused at every level; an integer without a maximum of its own is at most
+#   1000000000000000000;
 # - NO SECRET here: a key naming a url/token/password/secret/key is refused; only the NAME of
 #   an environment variable is accepted, in a *_env key (notify.webhook.url_env / token_env,
 #   notify.email.username_env / password_env): the VALUE goes in /etc/bughunter/runner.env
@@ -65,6 +67,8 @@ logs:
 targets:
   - target: acme.example           # name passed to `campaign resume` (campaign created by a human)
     alias: t1                      # the ONLY target identifier a notification carries
+    # The aliases and the state root (BUGHUNTER_STATE_DIR) appear on stderr / journald: choose
+    # neutral ones for both.
     # Keep it neutral (t1, t2… are always accepted): `mcp serve --runner-config` shows it to an
     # external model and refuses an alias sharing a 4+ character part with ANY configured target's
     # name (the hosts of the scope are NOT compared).

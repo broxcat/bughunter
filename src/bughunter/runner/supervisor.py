@@ -21,7 +21,11 @@ Safety rules encoded here:
   children: globals = ``paths[:-1]``, the target's = ``paths[-1]``); only a GLOBAL kill stops
   the runner (14), a target's flag only drops that target (v1.20.3). The LLM stop (S4-9c,
   ``default_halts(t).llm``) never stops the runner: a stopped target is launched for an
-  approved recon only.
+  approved recon only;
+* its stderr (journald) carries no data (S4-10b): fixed texts, exception types, an unexpected
+  error's errno and place (``diagnostics``), the lock's ``strerror``, the default path of
+  ``runner.lock`` — never an exception's text, a kill path, a target (the notifications carry
+  the alias).
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from bughunter import config
+from bughunter.diagnostics import describe
 from bughunter.memory.durable import atomic_write_text
 from bughunter.security import (
     CostMeter,
@@ -651,7 +656,7 @@ class _Supervisor:
         kill = self.global_kill.engaged()
         if kill is not None:   # zero launch (§S4.4.7 start-up)
             self._record(now, [Event("kill_engaged", now, detail=str(kill))])
-            print(f"runner: kill-switch engaged ({kill}); nothing launched", file=sys.stderr)
+            print("runner: kill-switch engaged; nothing launched", file=sys.stderr)
             return RUNNER_KILLED
         self.deps.install_signals(self.stop)
         self.state.label, self.state.pid, self.state.started_ts = (
@@ -679,7 +684,7 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
         lock = RunnerLock.acquire(root)
     except OSError as exc:
         print(f"runner: cannot take {runner_lock_path(root)} ({type(exc).__name__}: "
-              f"{exc.strerror or exc})", file=sys.stderr)
+              f"{exc.strerror or ''})", file=sys.stderr)
         return RUNNER_ERROR
     if lock is None:
         print(f"runner: another runner holds {runner_lock_path(root)} (exit "
@@ -690,7 +695,7 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
         supervisor = _Supervisor(cfg, deps, root)
         return supervisor.run(once)
     except Exception as exc:  # noqa: BLE001 - systemd restarts on 1 (Restart=on-failure)
-        print(f"runner: unexpected error ({type(exc).__name__}: {exc})", file=sys.stderr)
+        print(f"runner: unexpected error ({describe(exc)})", file=sys.stderr)
         if supervisor is not None:
             supervisor.terminate_children()
         return RUNNER_ERROR

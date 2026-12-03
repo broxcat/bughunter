@@ -19,12 +19,14 @@ Whatever ``.env`` holds, `kill` engages its flags (an unusable one is ignored, e
 `runner run|status|review|stop|release` drive the unattended supervisor (S4-3): it resumes
 human-created campaigns in child processes, never approves anything, and lists what waits
 on a human (`runner review`); a human decides with the existing `campaign` commands.
+On stderr, `runner` commands and `campaign resume --unattended` write fixed texts, types and
+generated ids only (S4-10b): never a config value, a target, a host or a path of a target.
 """
 
 from __future__ import annotations
 
 import argparse
-import errno
+import io
 import ipaddress
 import json
 import logging
@@ -36,7 +38,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -97,6 +99,7 @@ from bughunter.campaign.model import (
 )
 from bughunter.campaign.transitions import _APPROVABLE  # single source of truth
 from bughunter.campaign.usage import read_token_usage
+from bughunter.diagnostics import describe, error_kind, in_function
 from bughunter.eval.harness import XbowAdapter, run_bench
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.eval.xbow_solver import DockerComposeRunner, SolverConfig, XbowLiveSolver
@@ -182,11 +185,12 @@ from bughunter.runner.config import (
     CostCap,
     RunnerConfig,
     RunnerConfigError,
+    RunnerConfigUnloadable,
     load_runner_config,
     resolve_runner_config_path,
 )
 from bughunter.runner.egress import EgressError, Endpoint
-from bughunter.runner.events import Event, EventLog, events_path
+from bughunter.runner.events import Event, EventLog, events_path, generated_id
 from bughunter.runner.notify import (
     Notifier,
     aliases,
@@ -233,6 +237,7 @@ from bughunter.security import (
     token_meter_path,
 )
 from bughunter.security.cost import MICRO_PER_UNIT, PICO_PER_MICRO, micro_ceil
+from bughunter.security.halt import flag_label
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
@@ -959,13 +964,16 @@ def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard |
                       provider_factory=provider)
 
 
+_UNLOADABLE = "the runner config cannot be loaded"
+
+
 def _mcp_runner_tools(args: argparse.Namespace) -> list[McpTool] | None:
     """The OPT-IN ``runner_status`` tool of ``mcp serve|doctor`` (S4-9b): ``[]`` unless
     ``--runner-config`` is given EXPLICITLY (``$BUGHUNTER_RUNNER_CONFIG`` alone enables nothing);
     ``None`` after a local message (exit 2) when that config is unusable, or when an alias
     names ANY configured target (the aliases are what the MCP client reads; the message gives
-    positions only). Any exception but ``RunnerConfigError`` gives a FIXED text: YAML puts the
-    offending VALUE in its own (v1.25.10)."""
+    positions only). ``RunnerConfigUnloadable`` (S4-10b) and any exception but
+    ``RunnerConfigError`` give a FIXED text: YAML puts the offending VALUE in its own (v1.25.10)."""
     if args.runner_config is None:
         return []
     try:
@@ -977,10 +985,12 @@ def _mcp_runner_tools(args: argparse.Namespace) -> list[McpTool] | None:
                 f"{', '.join(bad[:10])}{'…' if len(bad) > 10 else ''}: an alias names a "
                 "configured target (choose t1, t2… or a neutral word)")
         return [runner_status_tool(PublicStatusSource(cfg, _runner_now, time.monotonic))]
+    except RunnerConfigUnloadable:
+        _fail(f"--runner-config: {_UNLOADABLE}", EXIT_USAGE)
     except RunnerConfigError as exc:
         _fail(str(exc), EXIT_USAGE)
     except Exception:  # noqa: BLE001 - neither its text nor its type (it may carry a value)
-        _fail("--runner-config: the runner config cannot be loaded", EXIT_USAGE)
+        _fail(f"--runner-config: {_UNLOADABLE}", EXIT_USAGE)
     return None
 
 
@@ -1492,31 +1502,65 @@ def _load_campaign(store: CampaignStore, *, writable: bool = False) -> CampaignM
     return meta
 
 
-def _with_campaign_lock(store: CampaignStore, body: Callable[[], int]) -> int:
-    """Run ``body`` holding ``.campaign.lock``; held elsewhere => exit 13, nothing written."""
+def _with_campaign_lock(store: CampaignStore, body: Callable[[], int], *,
+                        unattended: bool = False) -> int:
+    """Run ``body`` holding ``.campaign.lock``; held elsewhere => exit 13, nothing written.
+    ``unattended``: the texts name neither the target nor its directory (S4-10b)."""
     with ExitStack() as stack:
         try:
             stack.enter_context(store.lock())
         except CampaignLocked:
+            lock = "the target's campaign lock" if unattended else store.lock_path
             print(
-                f"error: another campaign command holds {store.lock_path} (exit "
+                f"error: another campaign command holds {lock} (exit "
                 f"{EXIT_LOCKED}); nothing was written",
                 file=sys.stderr,
             )
             return EXIT_LOCKED
         except RuntimeError as exc:  # no POSIX flock on this platform (hyp. 22)
-            return _fail(f"campaign mode unavailable: {exc}", EXIT_USAGE)
+            why = f" ({type(exc).__name__})" if unattended else f": {exc}"
+            return _fail(f"campaign mode unavailable{why}", EXIT_USAGE)
         return body()
     raise AssertionError("unreachable")  # pragma: no cover - ExitStack never swallows
 
 
 @contextmanager
-def _engine_notes() -> Iterator[None]:
+def _quiet_stderr() -> Iterator[None]:
+    """Discard what a helper shared with the attended commands prints on stderr (targets, paths,
+    card values): the unattended resume says its OWN fixed text instead (S4-10b). Around a
+    helper that only reads, never around the engine nor a write; exceptions pass through."""
+    with redirect_stderr(io.StringIO()):
+        yield
+
+
+def _shown_id(campaign_id: str) -> str:
+    """A campaign id for stderr, unattended: a GENERATED one only (``campaign.json`` is a file
+    anyone with a shell can edit)."""
+    return generated_id(campaign_id, "cp") or "<unknown>"
+
+
+class _UnattendedNotes(logging.Formatter):
+    """The engine's notes, its campaign id shown as :func:`_shown_id` does."""
+
+    def __init__(self, campaign_id: str) -> None:
+        super().__init__("note: %(message)s")
+        self._id = campaign_id
+
+    def format(self, record: logging.LogRecord) -> str:
+        shown = _shown_id(self._id)
+        if shown != self._id and isinstance(record.args, tuple):
+            record = logging.makeLogRecord(record.__dict__)
+            record.args = tuple(shown if a == self._id else a for a in record.args or ())
+        return super().format(record)
+
+
+@contextmanager
+def _engine_notes(formatter: logging.Formatter | None = None) -> Iterator[None]:
     """Surface the engine's log notes (surface failure, torn line, runtime error…) on
     stderr for the duration of a run; stdout keeps only the result summary."""
     logger = logging.getLogger(_CAMPAIGN_LOGGER)
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("note: %(message)s"))
+    handler.setFormatter(formatter or logging.Formatter("note: %(message)s"))
     previous = logger.level
     logger.addHandler(handler)
     if logger.getEffectiveLevel() > logging.INFO:
@@ -1676,17 +1720,17 @@ class _Unattended:
 
 
 def _untariffed(cap: CostCap, resolved: ResolvedRouting) -> list[str]:
-    """Ids of the routed cards whose calls cannot be counted under ``cap`` (S4-9a): no tariff,
-    or one in another currency. A missing tariff is never 0: the resume is refused."""
-    bad = []
-    for card in resolved.distinct():
+    """Phases whose routed card's calls cannot be counted under ``cap`` (S4-9a): no tariff, or
+    one in another currency. A missing tariff is never 0: the resume is refused."""
+    bad: list[str] = []
+    for phase, card in resolved.cards.items():
         try:
             reserve_cost(card)
         except ValueError:
-            bad.append(card.id)
+            bad.append(phase)
             continue
         if card.tariff is None or card.tariff.currency != cap.currency:
-            bad.append(card.id)
+            bad.append(phase)
     return bad
 
 
@@ -1787,17 +1831,22 @@ def _card_use(
 
 
 def _print_campaign_result(target: str, store: CampaignStore, result: CampaignResult,
-                           card_flags: str = _RESUME_FLAGS_SINGLE) -> None:
+                           card_flags: str = _RESUME_FLAGS_SINGLE, *,
+                           unattended: bool = False) -> None:
+    """The result summary (stdout). ``unattended``: that of an ERROR (1) names no target
+    (S4-10b); the others are what the operator asked for, unchanged."""
     meta = store.load_meta()
     cid = meta.id if meta is not None else "?"
     cap = meta.config.max_iterations if meta is not None else "?"
-    t = shlex.quote(target)
+    hidden = unattended and result.exit_code == EXIT_ERROR
+    t = "<target>" if hidden else shlex.quote(target)
     print(f"campaign {cid} state={result.state} exit={result.exit_code} "
           f"iterations={result.iterations}/{cap}")
     counts = " ".join(f"{k}={v}" for k, v in result.counts.items() if v)
     print(f"  items: {counts or '(none)'}")
     for path in result.report_paths:
-        print(f"  report (local file, NOT submitted): {path}")
+        shown = f"<target>/{path.parent.name}/{path.name}" if hidden else path
+        print(f"  report (local file, NOT submitted): {shown}")
     code = result.exit_code
     pendings = store.pending_checkpoints(cid) if code == EXIT_CHECKPOINT else []
     if code == EXIT_CHECKPOINT and result.pending_checkpoint and len(pendings) > 1:
@@ -1862,24 +1911,25 @@ def _print_campaign_result(target: str, store: CampaignStore, result: CampaignRe
 
 def _drive_campaign(
     target: str, env: CampaignEnv, meta: CampaignMeta, http: HttpClient,
-    loggers: tuple[TrajectoryLogger, ...], card_flags: str = _RESUME_FLAGS_SINGLE,
+    loggers: tuple[TrajectoryLogger, ...], card_flags: str = _RESUME_FLAGS_SINGLE, *,
+    unattended: bool = False,
 ) -> int:
     """run_campaign under the caller's lock, with the HTTP client and EVERY per-card logger
     open (all closed on the way out, exception included). Runtime errors are the engine's
     EXIT_ERROR; an escaping exception (e.g. an admission ValueError) is a programming
-    error: it propagates."""
+    error: it propagates. The engine is never muted."""
     try:
         with ExitStack() as stack:
             stack.enter_context(http)
             for logger in loggers:
                 stack.enter_context(logger)
-            stack.enter_context(_engine_notes())
+            stack.enter_context(_engine_notes(_UnattendedNotes(meta.id) if unattended else None))
             result = run_campaign(env, meta)
     except KeyboardInterrupt:
         print("interrupted: campaign state is on disk; `campaign resume` continues",
               file=sys.stderr)
         return EXIT_INTERRUPTED
-    _print_campaign_result(target, env.store, result, card_flags)
+    _print_campaign_result(target, env.store, result, card_flags, unattended=unattended)
     return result.exit_code
 
 
@@ -2034,17 +2084,24 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
     Launched by the runner (usable by hand). It NEVER takes a human decision: no --extend,
     no --reroute, no config flag; the campaign must carry every gate of
     ``UNATTENDED_REQUIRED_GATES``; a pending checkpoint is left to the human (10, nothing
-    written). Every refusal and every pre-flight halt writes nothing at all."""
+    written). Every refusal and every pre-flight halt writes nothing at all.
+
+    Its stderr goes to journald (S4-10b): fixed texts, closed vocabulary, types, generated ids —
+    never a target, a path of a target, a card, a value. The helpers shared with the attended
+    commands are muted (:func:`_quiet_stderr`), each followed by ITS fixed text; the detail is
+    given by the same command run by hand without ``--unattended``."""
     config.load_dotenv()
     t = shlex.quote(args.target)
     # 1. flags: a human decision is never taken unattended; the target must be configured
     if args.extend is not None or args.reroute:
         return _fail("--unattended never extends nor reroutes a campaign (human decisions: "
-                     f"`campaign resume {t}` without --unattended); nothing written", EXIT_USAGE)
+                     "`campaign resume <target>` without --unattended); nothing written",
+                     EXIT_USAGE)
     try:
         given = _config_overrides(args)
-    except ValueError as exc:
-        return _fail(f"resume: {exc}", EXIT_USAGE)
+    except ValueError:
+        return _fail("--unattended takes no campaign config flag (the config is frozen); nothing "
+                     "written", EXIT_USAGE)
     if given:
         return _fail("--unattended takes no campaign config flag (the config is frozen): "
                      + ", ".join(_flag_name(k) for k in sorted(given)) + "; nothing written",
@@ -2055,23 +2112,27 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
         return _fail(f"{exc}; nothing written", EXIT_USAGE)
     target_cfg = runner_cfg.target(args.target)
     if target_cfg is None:
-        return _fail(f"{args.target!r} is not a target of the runner config "
-                     f"{runner_cfg.source}; nothing written", EXIT_USAGE)
-    routed = _campaign_routing(args)
+        return _fail("the given target is not a target of the runner config; nothing written",
+                     EXIT_USAGE)
+    with _quiet_stderr():
+        routed = _campaign_routing(args)
     if routed is None:
-        return EXIT_USAGE
+        return _fail("the model card(s) or the routing file given are missing or cannot be used; "
+                     "nothing written", EXIT_USAGE)
     resolved = routed.resolved
     cap = runner_cfg.budget.cost
     if cap is not None:   # S4-9a: every routed card must be countable, before the pre-flight
         bad = _untariffed(cap, resolved)
         if bad:
             return _fail(
-                f"budget.cost_per_24h is set: model card(s) {', '.join(bad)} need a `tariff` in "
-                f"{cap.currency} (a free local model declares an explicit \"0\"); nothing "
-                "written", EXIT_USAGE)
-    scope = _campaign_scope(args.target)
+                f"budget.cost_per_24h is set: the model card(s) of {', '.join(bad)} need a "
+                "`tariff` in budget.cost_currency (a free local model declares an explicit "
+                "\"0\"); nothing written", EXIT_USAGE)
+    with _quiet_stderr():
+        scope = _campaign_scope(args.target)
     if scope is None:
-        return EXIT_USAGE
+        return _fail("the target has no usable scope.json (a campaign needs an explicit one); "
+                     "nothing written", EXIT_USAGE)
     stop = StopFlag()
     halts = config.unattended_halts(
         args.target, stop=stop, requests_per_hour=target_cfg.requests_per_hour,
@@ -2090,28 +2151,37 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
     try:
         _unattended_preflight(unattended, scope, args.target)
     except Halt as halt:
-        print(f"{_halt_message(halt)} — unattended pre-flight; nothing written",
+        print(f"{_halt_message(halt, fixed=True)} — unattended pre-flight; nothing written",
               file=sys.stderr)
         return HALT_EXIT[halt.kind]
-    store = _campaign_store(args.target)
+    with _quiet_stderr():
+        store = _campaign_store(args.target)
     if store is None:
-        return EXIT_USAGE
+        return _fail("the target has no campaign (a human starts one); nothing written",
+                     EXIT_USAGE)
 
     def body() -> int:
         # 3. under the lock, BEFORE the card-use append
-        meta = _load_campaign(store, writable=True)
+        with _quiet_stderr():
+            meta = _load_campaign(store, writable=True)
         if meta is None:
-            return EXIT_USAGE
+            return _fail("the target's campaign.json is unreadable, or its campaign was "
+                         "abandoned; nothing written", EXIT_USAGE)
         missing = sorted(UNATTENDED_REQUIRED_GATES - meta.config.gates)
         if missing:
             return _fail(
-                f"campaign {meta.id} lacks the gate(s) {','.join(missing)}: an unattended "
-                f"resume needs every human gate ({','.join(sorted(UNATTENDED_REQUIRED_GATES))})"
-                f"; resume it by hand (`campaign resume {t}`); nothing written", EXIT_USAGE)
+                f"campaign {_shown_id(meta.id)} lacks the gate(s) {','.join(missing)}: an "
+                "unattended resume needs every human gate "
+                f"({','.join(sorted(UNATTENDED_REQUIRED_GATES))}); resume it by hand "
+                "(`campaign resume <target>`); nothing written", EXIT_USAGE)
         routed_ids = resolved.ids()
         frozen = effective_routing(meta)
         if frozen is not None and routed_ids != frozen:
-            return _routing_mismatch(args, store, meta, frozen, routed_ids)
+            differ = [p for p in ROUTABLE_PHASES if frozen[p] != routed_ids[p]]
+            return _fail(
+                f"campaign {_shown_id(meta.id)} runs a FROZEN model routing; the card(s) given "
+                f"differ for {', '.join(differ)}: resume it by hand (`campaign resume "
+                "<target>`); nothing written", EXIT_USAGE)
         if meta.config.gating == "per_gate":
             # S4-8: wait only when nothing outside the pending checkpoints may progress
             # (over-approximation: the engine decides exactly, hyp. 245)
@@ -2129,8 +2199,8 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
                   + (" <ck_id>" if len(pendings) > 1 else ""))
             return EXIT_CHECKPOINT
         if frozen is None:
-            print(f"note: campaign {meta.id} has no recorded model card; resuming with "
-                  f"routing={_ids_label(routed_ids)}", file=sys.stderr)
+            print(f"note: campaign {_shown_id(meta.id)} has no recorded model card; resuming "
+                  "with the card(s) given", file=sys.stderr)
         unattended.campaign_id = meta.id
         # 4. signals: SIGTERM => stop, SIGUSR1 => drain (flags only); SIGINT unchanged
         restore = _install_unattended_signals(stop)
@@ -2140,7 +2210,8 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
                 env, http, loggers = _campaign_env(args.target, scope, resolved, meta.config,
                                                    store, unattended=unattended)
             except _RuntimeBuildError as exc:
-                return _fail(f"cannot build the model runtime: {exc}", EXIT_USAGE)
+                return _fail("cannot build the model runtime "
+                             f"({error_kind(exc.__cause__ or exc)})", EXIT_USAGE)
             # 5b. S4-6: the per-request journal (unattended only), opened BEFORE anything is
             # written under state/<t>/ and before any request; unwritable => 18
             journal = RequestJournal(
@@ -2152,9 +2223,8 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
                 journal.open(tuple(lg.run_id for lg in loggers))
             except Halt as halt:
                 _close_runtime(env, http)
-                print(f"{_halt_message(halt)} — the request journal cannot be written; "
-                      f"nothing written under {config.target_dir(args.target)}/",
-                      file=sys.stderr)
+                print(f"{_halt_message(halt, fixed=True)} — the request journal cannot be "
+                      "written; nothing written under the target's directory", file=sys.stderr)
                 return HALT_EXIT[halt.kind]
             env.guard.audit = journal
             # 6. today's resume path: the card use, then the engine (codes + 14..18)
@@ -2163,12 +2233,11 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
                 store.append_card_use(_card_use(meta, "resume", resolved, loggers,
                                                 _card_sources(args, routed)))
                 cleanup.pop_all()
-            return _drive_campaign(args.target, env, meta, http, loggers,
-                                   _resume_flags(args, resolved))
+            return _drive_campaign(args.target, env, meta, http, loggers, unattended=True)
         finally:
             restore()
 
-    return _with_campaign_lock(store, body)
+    return _with_campaign_lock(store, body, unattended=True)
 
 
 def _routing_mismatch(
@@ -2781,10 +2850,11 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
     said: list[tuple[bool, str]] = []  # (on stderr, text): printed after the LAST attempt
     failed = False
     for n, path in enumerate(_kill_paths(args)):
+        label = flag_label(path, state_root=config.state_root(), llm=args.llm)  # never raises
         try:
             if n and flag_alias(path, state_root=config.state_root(), llm=args.llm):
                 failed = True
-                said.append((True, f"error: cannot engage the {noun} at {path}: {_FLAG_ALIAS}"))
+                said.append((True, f"error: cannot engage the {noun} at {label}: {_FLAG_ALIAS}"))
                 continue
             try:
                 os.lstat(path)
@@ -2794,7 +2864,8 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
                 engaged = False
         except Exception as exc:  # THIS path's failure (a RecursionError too), never the next's
             failed = True
-            said.append((True, f"error: cannot engage the {noun} at {path}: {exc}"))
+            said.append((True, f"error: cannot engage the {noun} at {label} "
+                               f"({error_kind(exc)})"))
             continue
         if engaged:
             said.append((False, f"{noun} already engaged: {path}"))
@@ -2807,9 +2878,8 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
                 mode = stat.S_IFREG  # absent, dangling…: the write itself decides, as before
             if not stat.S_ISREG(mode):  # a FIFO would wait for ever, a device swallow the flag
                 failed = True
-                why = (str(IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(tmp)))
-                       if stat.S_ISDIR(mode) else f"{tmp} exists and is not a regular file")
-                said.append((True, f"error: cannot engage the {noun} at {path}: {why}"))
+                said.append((True, f"error: cannot engage the {noun} at {label}: its temporary "
+                                   "file exists and is not a regular file"))
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(path, body)
@@ -2818,10 +2888,11 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
             try:
                 os.lstat(path)  # replaced, then the directory fsync failed (A4)
             except Exception:
-                said.append((True, f"error: cannot engage the {noun} at {path}: {exc}"))
+                said.append((True, f"error: cannot engage the {noun} at {label} "
+                                   f"({error_kind(exc)})"))
                 continue
-            said.append((True, f"error: {noun} flag engaged at {path}, but the directory fsync "
-                               f"failed ({exc}): it may not survive a power loss"))
+            said.append((True, f"error: {noun} flag engaged at {label}, but the directory fsync "
+                               f"failed ({error_kind(exc)}): it may not survive a power loss"))
             continue
         said.append((False, f"{noun} engaged: {path}"))
     if args.target is not None:
@@ -2830,9 +2901,8 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
         except Exception:
             scoped = False
         if not scoped:
-            said.insert(0, (True, f"warning: no {config.scope_path(args.target)}: is "
-                                  f"{args.target!r} the right target name? engaging its {noun} "
-                                  "anyway"))
+            said.insert(0, (True, "warning: no scope.json for the given target: is it the right "
+                                  f"target name? engaging its {noun} anyway"))
     if loaded and not failed and args.llm:
         said.append((False, "  every bughunter process stops before its next model call (exit "
                             "19); recon, gates and reports continue; lift it with `bughunter "
@@ -2863,16 +2933,19 @@ def cmd_runner_unkill(args: argparse.Namespace) -> int:
     paths = _kill_paths(args)
     for path in paths:
         if flag_alias(path, state_root=config.state_root(), llm=args.llm):
-            return _fail(f"cannot lift the {noun} at {path}: {_FLAG_ALIAS}; nothing was lifted: "
+            label = flag_label(path, state_root=config.state_root(), llm=args.llm)
+            return _fail(f"cannot lift the {noun} at {label}: {_FLAG_ALIAS}; nothing was lifted: "
                          "fix the variable, or remove the flag by hand", EXIT_USAGE)
     for path in paths:
+        label = flag_label(path, state_root=config.state_root(), llm=args.llm)
         try:
             mode = os.lstat(path).st_mode
         except (FileNotFoundError, NotADirectoryError):
             print(f"{noun} not engaged: {path}")
             continue
         except OSError as exc:
-            code = _fail(f"cannot inspect {path}: {exc}; remove it by hand", EXIT_ERROR)
+            code = _fail(f"cannot inspect the {noun} at {label} ({error_kind(exc)}); remove it "
+                         "by hand", EXIT_ERROR)
             continue
         try:
             if stat.S_ISDIR(mode):
@@ -2880,8 +2953,8 @@ def cmd_runner_unkill(args: argparse.Namespace) -> int:
             else:
                 os.unlink(path)  # file or link (never followed)
         except OSError as exc:
-            code = _fail(f"cannot lift the {noun} at {path}: {exc}; remove it by hand",
-                         EXIT_ERROR)
+            code = _fail(f"cannot lift the {noun} at {label} ({error_kind(exc)}); remove it by "
+                         "hand", EXIT_ERROR)
             continue
         print(f"{noun} lifted: {path}")
     return code
@@ -2901,7 +2974,8 @@ def _runner_deps(cfg: RunnerConfig) -> RunnerDeps:
 
 
 def _runner_config(args: argparse.Namespace) -> RunnerConfig | None:
-    """``--config`` > ``$BUGHUNTER_RUNNER_CONFIG``; invalid => message (key, never value)."""
+    """``--config`` > ``$BUGHUNTER_RUNNER_CONFIG``; invalid => a closed text (known key
+    or section, never a value, an unknown key nor the path)."""
     try:
         return load_runner_config(resolve_runner_config_path(args.config))
     except RunnerConfigError as exc:
@@ -3148,7 +3222,7 @@ def cmd_runner_stop(args: argparse.Namespace) -> int:
     try:
         write_stop(root, _runner_now())
     except OSError as exc:
-        return _fail(f"cannot request the stop ({type(exc).__name__}: {exc})", EXIT_ERROR)
+        return _fail(f"cannot request the stop ({error_kind(exc)})", EXIT_ERROR)
     print(f"stop requested under {runner_dir(root)}: the runner stops its children "
           "gracefully at its next tick, then exits 0")
     return EXIT_DONE
@@ -3193,13 +3267,15 @@ def cmd_runner_release(args: argparse.Namespace) -> int:
                 print("budget not halted: nothing to release")
                 return EXIT_DONE
             except OSError as exc:
-                return _fail(f"cannot inspect {halt}: {exc}; remove it by hand", EXIT_ERROR)
+                return _fail(f"cannot inspect {halt} ({error_kind(exc)}); remove it by hand",
+                             EXIT_ERROR)
             event = Event("budget_released", now)
             with state_lock(root):
                 try:
                     os.unlink(halt)
                 except OSError as exc:
-                    return _fail(f"cannot release the budget halt {halt}: {exc}", EXIT_ERROR)
+                    return _fail(f"cannot release the budget halt {halt} "
+                                 f"({error_kind(exc)})", EXIT_ERROR)
                 _runner_record(cfg, root, event)
             _runner_notify(cfg, notifier, event)
             print(f"budget released: {halt} removed; the runner launches again while the "
@@ -3207,16 +3283,15 @@ def cmd_runner_release(args: argparse.Namespace) -> int:
             return EXIT_DONE
         target = args.target
         if cfg.target(target) is None:
-            return _fail(f"{target!r} is not a target of the runner config {cfg.source}",
-                         EXIT_USAGE)
+            return _fail("the given target is not a target of the runner config", EXIT_USAGE)
         if not runner_state_path(root).is_file():
             print(f"{target}: not suspended (no runner state yet)")
             return EXIT_DONE
         with state_lock(root):
-            state, error = _read_runner_state(root)
+            state, _ = _read_runner_state(root)
             if state is None:
-                return _fail(f"unreadable {runner_state_path(root)} ({error}); the runner "
-                             "rebuilds it at its next tick, then retry", EXIT_ERROR)
+                return _fail(f"unreadable {runner_state_path(root)}; the runner rebuilds it at "
+                             "its next tick, then retry", EXIT_ERROR)
             current = state.targets.get(target, TargetState())
             if current.suspended is None:
                 print(f"{target}: not suspended")
@@ -3273,8 +3348,7 @@ def cmd_runner_requests(args: argparse.Namespace) -> int:
     if args.target is not None:
         chosen = cfg.target(args.target)
         if chosen is None:
-            return _fail(f"{args.target!r} is not a target of the runner config "
-                         f"{cfg.source}", EXIT_USAGE)
+            return _fail("the given target is not a target of the runner config", EXIT_USAGE)
         targets = [chosen]
     else:
         targets = list(cfg.targets)
@@ -3283,8 +3357,8 @@ def cmd_runner_requests(args: argparse.Namespace) -> int:
         try:
             entries.append(_requests_entry(tc.target, tc.alias, args.last))
         except (OSError, ValueError) as exc:
-            return _fail(f"{tc.alias} ({tc.target}): unreadable request journal "
-                         f"({type(exc).__name__})", EXIT_ERROR)
+            return _fail(f"{tc.alias}: unreadable request journal ({error_kind(exc)})",
+                         EXIT_ERROR)
     if args.json:
         print(json.dumps({"targets": entries}, ensure_ascii=False, sort_keys=True, indent=2))
         return EXIT_DONE
@@ -3302,8 +3376,9 @@ def cmd_runner_requests(args: argparse.Namespace) -> int:
 def _runner_egress_endpoints(cfg: RunnerConfig) -> list[Endpoint]:
     """S4-7b (§S4.16.4(b) v1.22.9): the hosts of the DISTINCT model cards (by id) of every
     target, in config order — ``llm endpoint #<n>`` / ``tokenizer endpoint #<n>`` (``n`` = the
-    card's rank) — identical hosts merged (the first role wins). ``ValueError`` naming the
-    alias only when a target's card(s) cannot be loaded."""
+    card's rank) — identical hosts merged (the first role wins). ``RunnerConfigError`` naming
+    the alias only when a target's card(s) cannot be loaded, the role only when its URL is not
+    one (S4-10b)."""
     cards: dict[str, ModelCard] = {}
     for target in cfg.targets:
         try:
@@ -3314,8 +3389,8 @@ def _runner_egress_endpoints(cfg: RunnerConfig) -> list[Endpoint]:
                 loaded = resolve_routing(required=ROUTABLE_PHASES, global_card=None,
                                          routing=load_phase_routing(target.routing)).distinct()
         except (OSError, ValueError, yaml.YAMLError) as exc:
-            raise ValueError(f"target {target.alias}: cannot load its model card(s) "
-                             f"({type(exc).__name__})") from None
+            raise RunnerConfigError(f"target {target.alias}: cannot load its model card(s) "
+                                    f"({type(exc).__name__})") from None
         for card in loaded:
             cards.setdefault(card.id, card)
     endpoints: list[Endpoint] = []
@@ -3323,7 +3398,10 @@ def _runner_egress_endpoints(cfg: RunnerConfig) -> list[Endpoint]:
     for rank, card in enumerate(cards.values(), start=1):
         for role, url in ((f"llm endpoint #{rank}", card.endpoint),
                           (f"tokenizer endpoint #{rank}", card.tokenize_endpoint)):
-            host = urlsplit(url).hostname if url else None
+            try:
+                host = urlsplit(url).hostname if url else None
+            except ValueError:
+                raise RunnerConfigError(f"{role}: not a valid URL") from None
             if host and host not in seen:
                 seen.add(host)
                 endpoints.append(Endpoint(role, host))
@@ -3344,7 +3422,7 @@ def cmd_runner_egress(args: argparse.Namespace) -> int:
         return _fail(f"{exc}; nothing written", EXIT_USAGE)
     try:
         endpoints = _runner_egress_endpoints(cfg)
-    except ValueError as exc:
+    except RunnerConfigError as exc:
         return _fail(str(exc), EXIT_USAGE)
     endpoints += [Endpoint(role, host) for role, host in resolved.endpoint_hosts(cfg)]
     scopes: dict[str, Scope | None] = {}
@@ -3602,20 +3680,47 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _halt_message(halt: Halt) -> str:
+def _halt_message(halt: Halt, *, fixed: bool = False) -> str:
+    """``fixed`` (S4-10b): the flag as :func:`flag_label`, never its path (the other details are
+    fixed phrases)."""
+    detail = halt.detail
+    if fixed and halt.kind in ("KILL_SWITCH", "LLM_STOP"):
+        detail = flag_label(Path(detail), state_root=config.state_root(),
+                            llm=halt.kind == "LLM_STOP")
     if halt.kind == "KILL_SWITCH":
-        return f"halted: kill-switch engaged ({halt.detail})"
-    return f"halted: {halt.kind}" + (f" ({halt.detail})" if halt.detail else "")
+        return f"halted: kill-switch engaged ({detail})"
+    return f"halted: {halt.kind}" + (f" ({detail})" if detail else "")
+
+
+def _fixed_errors(args: argparse.Namespace) -> bool:
+    """The commands whose stderr carries no data (S4-10b): ``runner *`` and ``campaign resume
+    --unattended``."""
+    return bool(args.command == "runner" or (
+        args.command == "campaign" and args.campaign_command == "resume" and args.unattended))
+
+
+def _unexpected(exc: Exception) -> str:
+    """What it was and where (S4-10b, ``diagnostics``) — never its text; an error of the ``.env``
+    loader says so."""
+    hint = "; check .env" if in_function(exc, "load_dotenv") else ""
+    return f"error: unexpected error ({describe(exc)}){hint}"
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse, run, return the exit code. ``Halt`` => its code; any other exception of a
+    :func:`_fixed_errors` command => one fixed line and 1, of another command => raised."""
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
     except Halt as halt:  # a non-campaign command stopped before an outbound action
-        print(_halt_message(halt), file=sys.stderr)
+        print(_halt_message(halt, fixed=_fixed_errors(args)), file=sys.stderr)
         return HALT_EXIT[halt.kind]
+    except Exception as exc:
+        if not _fixed_errors(args):
+            raise
+        _display([(True, _unexpected(exc))])  # an unusable stderr changes nothing
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":

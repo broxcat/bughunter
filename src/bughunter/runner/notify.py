@@ -27,7 +27,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from .config import RunnerConfig, RunnerConfigError
-from .events import Event
+from .events import Event, generated_id
 
 NOTIFY_LOGGER = "bughunter.runner.notify"
 NOTIFY_MAX_RETRIES = 3   # coordinator decision (PLAN v1.20.3): a code constant, not config
@@ -203,12 +203,14 @@ def aliases(cfg: RunnerConfig) -> dict[str, str]:
 def notification_payload(event: Event, *, runner: str,
                          alias_of: Mapping[str, str]) -> dict[str, object]:
     """The payload of ``event``: EXACTLY :data:`PAYLOAD_KEYS` (absent values are ``None``).
-    An unconfigured target gets no alias at all (``None``): its name never leaks."""
+    An unconfigured target gets no alias at all (``None``): its name never leaks; nor does an id
+    that is not of the generated form (S4-10b: the journal and the de-duplication keep it raw)."""
     return {
         "v": PAYLOAD_VERSION, "event": event.event, "severity": event.level, "ts": event.ts,
         "runner": runner,
         "alias": alias_of.get(event.target) if event.target is not None else None,
-        "campaign_id": event.campaign_id, "checkpoint_id": event.checkpoint_id,
+        "campaign_id": generated_id(event.campaign_id, "cp"),
+        "checkpoint_id": generated_id(event.checkpoint_id, "ck"),
         "gate": event.gate,
         "counts": dict(event.counts) if event.counts is not None else None,
         "exit": event.exit,

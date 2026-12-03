@@ -5,8 +5,8 @@ It writes no file.
 * Secrets come from environment variables only (``notify.webhook.url_env`` / ``token_env``,
   ``notify.email.username_env`` / ``password_env``): :func:`resolve_channels` reads them at
   START-UP (a missing variable fails before anything is written); their VALUES never appear
-  in a message, an event, a log or an exception — only the variable NAME, and exception TYPE
-  names (errors raised ``from None``).
+  in a message, an event, a log or an exception — only the NAME of a DOCUMENTED variable (S4-10b:
+  any other name may be a pasted secret) and exception TYPE names (errors raised ``from None``).
 * Hosts (webhook and SMTP) pass :func:`check_host_form`: a canonical literal IP or a DNS name
   not ending in a number, no trailing dot, no IPv6 form embedding an IPv4 that is not
   unwrapped (IPv4-compatible ``::/96``, SIIT ``::ffff:0:0:0/96``).
@@ -232,11 +232,20 @@ def check_webhook_url(url: str) -> str:
     raise RunnerConfigError("the webhook URL must use https")
 
 
+_DOCUMENTED_VARIABLES = frozenset({"BUGHUNTER_WEBHOOK_URL", "BUGHUNTER_WEBHOOK_TOKEN",
+                                   "BUGHUNTER_SMTP_USER", "BUGHUNTER_SMTP_PASSWORD"})
+
+
+def _variable(name: str) -> str:
+    """``$name`` in a message: a documented name only (hyp. 318)."""
+    return f"${name}" if name in _DOCUMENTED_VARIABLES else "the variable it names"
+
+
 def _secret(environ: Mapping[str, str], key: str, name: str) -> str:
-    """The value of ``$name``; missing or empty => ``"<key>: $<name> is not set"``."""
+    """The value of ``$name``; missing or empty => ``"<key>: <variable> is not set"``."""
     value = environ.get(name, "")
     if not value:
-        raise RunnerConfigError(f"{key}: ${name} is not set")
+        raise RunnerConfigError(f"{key}: {_variable(name)} is not set")
     return value
 
 
@@ -244,7 +253,7 @@ def _check_ca_file(path: Path) -> None:
     """A regular, readable file — a link is NOT followed (``lstat``)."""
     try:
         mode = os.lstat(path).st_mode
-    except OSError as exc:
+    except (OSError, ValueError) as exc:             # ValueError: a NUL in the path
         raise RunnerConfigError(
             f"notify.webhook.ca_file: cannot inspect it ({type(exc).__name__})") from None
     if not stat.S_ISREG(mode):
@@ -270,13 +279,13 @@ def resolve_channels(cfg: RunnerConfig,
             url = check_webhook_url(raw_url)
         except RunnerConfigError as exc:
             raise RunnerConfigError(
-                f"notify.webhook.url_env: ${webhook.url_env}: {exc}") from None
+                f"notify.webhook.url_env: {_variable(webhook.url_env)}: {exc}") from None
         if webhook.token_env is not None:
             token = _secret(env, "notify.webhook.token_env", webhook.token_env)
             if _TOKEN.fullmatch(token) is None:
                 raise RunnerConfigError(
-                    f"notify.webhook.token_env: ${webhook.token_env} must be 1..4096 visible "
-                    "ASCII characters")
+                    f"notify.webhook.token_env: {_variable(webhook.token_env)} must be 1..4096 "
+                    "visible ASCII characters")
         if webhook.ca_file is not None:
             _check_ca_file(webhook.ca_file)
     user: str | None = None
@@ -306,7 +315,8 @@ def _check_email_host(email: EmailConfig) -> None:
 def _smtp_secret(environ: Mapping[str, str], key: str, name: str) -> str:
     value = _secret(environ, key, name)
     if _SMTP_SECRET.fullmatch(value) is None:
-        raise RunnerConfigError(f"{key}: ${name} must be 1..1024 printable ASCII characters")
+        raise RunnerConfigError(
+            f"{key}: {_variable(name)} must be 1..1024 printable ASCII characters")
     return value
 
 

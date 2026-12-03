@@ -151,6 +151,25 @@ def flag_alias(path: Path, *, state_root: Path, llm: bool) -> bool:
     return bool(other) and spot == _flag_spot(Path(other))
 
 
+def flag_label(path: Path, *, state_root: Path, llm: bool) -> str:
+    """How an error message names a flag (S4-10b): the path of the DEFAULT global flag (hyp. 319),
+    ``$NAME`` for a variable's (its own family's first), else ``target flag`` — never the path of
+    a target or of a variable. Paths are only compared: no disk access, and never an exception
+    (it is called in the kill loop, for a path that already failed)."""
+    try:
+        default = state_root / RUNNER_DIRNAME / (LLM_KILL_FILENAME if llm else KILL_FILENAME)
+        if path == default:
+            return str(default)
+        names = (KILL_FILE_ENV, LLM_KILL_FILE_ENV)
+        for name in reversed(names) if llm else names:
+            value = os.environ.get(name, "")
+            if value and path == Path(value):
+                return f"${name}"
+    except Exception:  # noqa: BLE001, S110 - a label never prevents the next path
+        pass
+    return "target flag"
+
+
 def hourly_cap_path(state_root: Path, safe_target: str) -> Path:
     """``<state_root>/.runner/reqcap/<safe_target>.json`` (``config.safe_target_name``)."""
     return state_root / RUNNER_DIRNAME / REQCAP_DIRNAME / f"{safe_target}.json"
@@ -450,6 +469,6 @@ __all__ = [
     "REQCAP_DIRNAME", "RUNNER_DIRNAME", "Halt", "HaltKind", "HaltSource", "HourlyCap",
     "KillSwitch", "MeterUsage", "StopFlag", "TokenMeter", "budget_halt_engaged",
     "budget_halt_path", "cost_meter_path", "env_kill_path", "env_llm_kill_path", "flag_alias",
-    "global_kill_path", "global_kill_paths", "global_llm_kill_paths", "hourly_cap_path",
-    "target_kill_path", "target_llm_kill_path", "token_meter_path",
+    "flag_label", "global_kill_path", "global_kill_paths", "global_llm_kill_paths",
+    "hourly_cap_path", "target_kill_path", "target_llm_kill_path", "token_meter_path",
 ]

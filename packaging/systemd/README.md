@@ -188,6 +188,28 @@ bh runner requests [--target T] [--last N] [--json]   # per-request journals (be
 nothing. The event journal is `/var/lib/bughunter/state/.runner/events.jsonl` (rotated per
 `logs:` in `runner.yaml`). Notifications carry only ids, counts and the target alias.
 
+**Error output carries no data** (S4-10b). The **stderr** of every `runner` command and of the
+runner's children (so journald) holds fixed texts, known config keys, exception types, errno names,
+`file.py:line`, generated ids, aliases and the paths of the global files under `.runner/` — never a
+target, a host, a path of a target, a config / card / routing path, a card id, a config value, an
+unknown key, the text of an exception or a traceback. Two names of YOURS are there by design: the
+aliases and the state root (`BUGHUNTER_STATE_DIR`, in the global paths) — choose **neutral aliases**
+(`t1`, `t2`…) and a neutral state root. The id of a campaign or a checkpoint is shown in its exact
+generated form only (any other is `null` in a notification, `<unknown>` in a text). An unexpected
+error is one line, exit 1: `error: unexpected error (<Type>[, <ERRNO>], <file>.py:<line>)` — the last
+line of bughunter that was running. An unusable `runner.yaml` is always exit 2: the
+known key or the section and the rule, or `the runner config cannot be loaded`. **stdout** is what
+you asked for and still names your targets (`runner status`, `review`, `requests`, a successful
+`kill`/`release`, the summary of a resume — except the summary of an unattended exit 1, where the
+target reads `<target>`; the hints of an unattended summary say `--model <card.yaml>`). To find
+out **which** file or value is at fault for a target: `bh runner status` / `bh runner review`,
+or run the same command by hand without `--unattended` (`bh --model … campaign resume <target>`): the
+attended commands keep their full messages. `runner run` has no attended form: its line
+`runner: unexpected error (…)` names the errno and the place — `events.py` = `events.jsonl`,
+`state.py` = `runner.json`, `runner.lock`, `state.lock` or `STOP` — check the rights, the owner and
+the space of `state/.runner` (`ls -la`, `df`). `; check .env` at the end of a line = the `.env` of the
+`WorkingDirectory`.
+
 **Webhook (opt-in)**: `notify.channels: [log, webhook]` plus a `notify.webhook` section
 (`configs/runner.example.yaml`): `url_env` / `token_env` hold the NAMES of variables whose
 values live in `runner.env` (above) — never in `runner.yaml`. `log` stays mandatory
@@ -200,7 +222,10 @@ no proxy variable honoured, `timeout_s` 1..10 s, optional `Authorization: Bearer
 optional private CA (`ca_file`). Slack/Discord/ntfy formats: put a relay in between. `runner
 run` exits 2 with nothing written when a variable is missing or empty, the URL is refused,
 the endpoint lies inside a target's `scope.json` (a notification never goes to a target), or
-the client cannot be built; the message names the variable, never its value. A failed POST
+the client cannot be built; the message names the config key, and the variable only when it is
+one of the documented names (`BUGHUNTER_WEBHOOK_URL`, `BUGHUNTER_WEBHOOK_TOKEN`,
+`BUGHUNTER_SMTP_USER`, `BUGHUNTER_SMTP_PASSWORD`; any other: "the variable it names"), never a
+value. A failed POST
 is journaled as `notify_failed` (`detail` = `webhook:<ExceptionType>` or `webhook:HTTP status
 <n>`) and retried at the next ticks (at most 3 times, to the failed channel only: the log line
 is never repeated). A notification never delays a kill, a halt or a stop: the runner first
@@ -336,9 +361,9 @@ bh mcp serve acme.example --runner-config /etc/bughunter/runner.yaml    # starte
   instruction written as an alias. A harmless word can be refused by mistake (`ecom` next to
   `acme.com`, `prod`): choose another one. The served target's own name is already given to the
   client by the existing `status` tool.
-- **An unusable config** exits 2 before anything is built: the key at fault, never its value; a
-  value YAML itself cannot convert gives `--runner-config: the runner config cannot be loaded`
-  only.
+- **An unusable config** exits 2 before anything is built: the known key or the section at fault,
+  never a value, an unknown key nor the file's path; a value YAML itself cannot convert gives
+  `--runner-config: the runner config cannot be loaded` only.
 - **16 MiB per state file**: a larger one is not read (`readable: false`, `null` totals), so that a
   forged or huge file cannot get the runner killed by the OOM killer. Only `campaign.jsonl`
   (append-only, every campaign of the target) can get there legitimately, after many campaigns or
@@ -382,7 +407,8 @@ systemctl start bughunter-runner            # after a global unkill (exit 14 is 
   `BUGHUNTER_KILL_FILE='/etc/bughunter/KILL'`, is engaged with `touch /etc/bughunter/KILL`
   and lifted with `rm` as root; the service user can see it but cannot remove it (so `bh
   runner kill`/`unkill` report that path as failed, exit 1, while still handling
-  `state/.runner/KILL`).
+  `state/.runner/KILL`). An error message names a flag by the path of the global one,
+  `$BUGHUNTER_KILL_FILE` / `$BUGHUNTER_LLM_KILL_FILE`, or `target flag` — never another path.
 - **A `.env` that cannot be used** (in the directory the command runs from: not UTF-8, unreadable,
   a directory, a FIFO, a device, more than 1 MiB or 4096 variables, a NUL or an empty name; nothing
   belongs in a `.env` of `/opt/bughunter`): `kill` — with or without `--llm` — ignores it **as a whole** and

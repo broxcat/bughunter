@@ -2093,7 +2093,8 @@ def test_a_lift_through_an_alias_is_2_and_touches_nothing(
         assert main(argv) == 2
         captured = capsys.readouterr()
         assert captured.out == "" and "nothing was lifted" in captured.err
-        assert str(Path(path)) in captured.err
+        assert f" at ${ENV if llm else KILL_ENV}: " in captured.err
+        assert str(Path(path)) not in captured.err
         assert "$BUGHUNTER_KILL_FILE" in captured.err and ENV in captured.err
     assert everything(planted.parent) == before                # not even the default path
     monkeypatch.delenv(ENV if llm else KILL_ENV)                # the human fixes the variable
@@ -2126,7 +2127,8 @@ def test_engaging_always_engages_the_default_and_skips_the_alias(
     if target:                                                  # --target: no extra path at all
         assert code == 0 and captured.err == ""
     else:
-        assert code == 1 and str(Path(path)) in captured.err
+        assert code == 1 and f" at ${ENV if llm else KILL_ENV}: " in captured.err
+        assert str(Path(path)) not in captured.err
         assert "it is another stop's flag" in captured.err
         assert "engaged: " + str(flag) in captured.out
 

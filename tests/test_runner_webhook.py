@@ -1532,8 +1532,7 @@ def test_runner_run_closes_the_webhook_once_on_return_and_on_error(
         raise RuntimeError("runner crashed")
 
     monkeypatch.setattr(cli, "run_runner", boom)
-    with pytest.raises(RuntimeError):
-        cli.main(["runner", "run", "--config", cfg, "--once"])
+    assert cli.main(["runner", "run", "--config", cfg, "--once"]) == 1
     assert len(closed) == 2 and closed[0] is not closed[1]
 
 

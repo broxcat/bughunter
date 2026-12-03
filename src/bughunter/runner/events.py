@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -50,6 +51,19 @@ SEVERITY: Mapping[EventType, Severity] = MappingProxyType({
     "target_suspended": "critical", "notify_failed": "warn", "target_released": "info",
     "llm_stopped": "warn", "llm_resumed": "info",
 })
+
+_GENERATED_ID = re.compile(r"(cp|ck)_[0-9a-f]{24}")   # CampaignStore.new_id
+
+
+def generated_id(value: object, prefix: str) -> str | None:
+    """``value`` when it is an id EXACTLY as the campaign store generates it (``cp_…`` a campaign,
+    ``ck_…`` a checkpoint), else ``None`` (S4-10b, hyp. 330): the ids are read from files a shell
+    can edit, and a forged one is free text."""
+    if (isinstance(value, str) and _GENERATED_ID.fullmatch(value) is not None
+            and value.startswith(f"{prefix}_")):
+        return value
+    return None
+
 
 _OPTIONAL = ("target", "campaign_id", "checkpoint_id", "gate", "counts", "exit", "detail")
 _REQUIRED = ("v", "ts", "event", "severity")
@@ -170,5 +184,5 @@ def _line(record: Mapping[str, Any]) -> bytes:
 
 __all__ = [
     "EVENTS_FILENAME", "EVENT_TYPES", "EVENT_VERSION", "SEVERITIES", "SEVERITY", "Event",
-    "EventLog", "EventType", "Severity", "events_path", "validate_record",
+    "EventLog", "EventType", "Severity", "events_path", "generated_id", "validate_record",
 ]

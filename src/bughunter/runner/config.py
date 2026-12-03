@@ -17,7 +17,10 @@ Validated entirely at LOAD time; any problem is a :class:`RunnerConfigError` (ex
 * bounds > 0; ``max_concurrent_campaigns`` in 1..4; a target appears once (also after
   ``safe_target_name``: one state directory per target); exactly one of ``model`` /
   ``routing`` per target; each target's reserves fit in its hourly cap;
-* error messages name the KEY and the rule, never the value.
+* error messages name the (KNOWN) key or the section and the rule, never a value, an unknown key
+  nor the file's path; whatever else goes wrong while reading, parsing or validating (PyYAML puts
+  the offending value in its own errors) is a :class:`RunnerConfigUnloadable` with one FIXED
+  text (S4-10b).
 
 Path: ``--config`` / ``--runner-config`` > ``$BUGHUNTER_RUNNER_CONFIG`` > NO implicit default.
 The real file lives OUTSIDE the repository (``/etc/bughunter/runner.yaml``).
@@ -51,6 +54,7 @@ __all__ = [
     "NotifyConfig",
     "RunnerConfig",
     "RunnerConfigError",
+    "RunnerConfigUnloadable",
     "TargetConfig",
     "WebhookConfig",
     "load_runner_config",
@@ -65,6 +69,7 @@ RUNNER_CONFIG_ENV = "BUGHUNTER_RUNNER_CONFIG"
 RUNNER_CONFIG_VERSION = 1
 _MAX_CONFIG_BYTES = 64 * 1024
 _MAX_TARGETS = 256
+_INT_MAX = 10**18  # S4-10b: bound of every integer without a maximum of its own
 _CHANNELS = frozenset({"log", "webhook", "email"})  # S4-5 webhook, S4-7a email (§S4.16.4)
 # S4-6 (§S4.16.2): bounds of logs.requests_max_bytes (64 KiB .. 1 GiB, default 20 MiB)
 _REQUESTS_MAX_BYTES_MIN = 65536
@@ -95,6 +100,11 @@ _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 
 class RunnerConfigError(ValueError):
     """The runner config is missing, unreadable or invalid (exit 2)."""
+
+
+class RunnerConfigUnloadable(RunnerConfigError):
+    """Anything else the load met (S4-10b): the text is FIXED, the exception that caused it is
+    never shown (it may carry a value)."""
 
 
 @dataclass(frozen=True)
@@ -205,6 +215,9 @@ _WEBHOOK_KEYS = frozenset({"url_env", "token_env", "timeout_s", "ca_file"})
 _LOGS_KEYS = frozenset({"events_max_bytes", "events_keep", "requests_max_bytes",
                         "requests_keep"})
 _TARGET_KEYS = frozenset({"target", "alias", "model", "routing", "requests_per_hour"})
+# the only keys a message may name (S4-10b): any other text may be a pasted value
+_KNOWN_KEYS = (_TOP_KEYS | _BUDGET_KEYS | _NOTIFY_KEYS | _EMAIL_KEYS | _WEBHOOK_KEYS | _LOGS_KEYS
+               | _TARGET_KEYS)
 
 
 # --------------------------------------------------------------------------- path
@@ -234,14 +247,21 @@ class _UniqueKeyLoader(yaml.SafeLoader):
     """``SafeLoader`` refusing duplicate mapping keys."""
 
 
+class _DuplicateKey(yaml.constructor.ConstructorError):
+    """A mapping key given twice; ``known`` is the key when it is one of :data:`_KNOWN_KEYS`."""
+
+    def __init__(self, key: object) -> None:
+        super().__init__(None, None, "duplicate key", None)
+        self.known = key if isinstance(key, str) and key in _KNOWN_KEYS else None
+
+
 def _construct_unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> Any:
     loader.flatten_mapping(node)
     seen: list[Any] = []
     for key_node, _value in node.value:
         key = loader.construct_object(key_node)
         if key in seen:
-            raise yaml.constructor.ConstructorError(
-                None, None, f"duplicate key {_hint(key)}", key_node.start_mark)
+            raise _DuplicateKey(key)
         seen.append(key)
     return loader.construct_mapping(node)
 
@@ -250,34 +270,39 @@ _UniqueKeyLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
 
 
-def _hint(key: object) -> str:
-    """A key, for an error message: only a short identifier-shaped key is echoed."""
-    if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", key):
-        return repr(key)
-    return "<key>"
-
-
 def load_runner_config(path: Path) -> RunnerConfig:
-    """Read and validate ``path`` (size-bounded, UTF-8, safe YAML without duplicate keys)."""
+    """Read and validate ``path`` (size-bounded, UTF-8, safe YAML without duplicate keys):
+    :class:`RunnerConfigError` on ANY failure, :class:`RunnerConfigUnloadable` when it is not one
+    of the known ones (S4-10b)."""
+    try:
+        return _load(path)
+    except RunnerConfigError:
+        raise
+    except Exception:  # reading, YAML or validation: its text may carry a value
+        raise RunnerConfigUnloadable("the runner config cannot be loaded") from None
+
+
+def _load(path: Path) -> RunnerConfig:
     try:
         with path.open("rb") as fh:
             raw = fh.read(_MAX_CONFIG_BYTES + 1)
     except OSError as exc:
         raise RunnerConfigError(
-            f"cannot read runner config {path} ({type(exc).__name__})") from None
+            f"cannot read the runner config ({type(exc).__name__})") from None
     if len(raw) > _MAX_CONFIG_BYTES:
-        raise RunnerConfigError(f"runner config {path} is larger than {_MAX_CONFIG_BYTES} bytes")
+        raise RunnerConfigError(f"the runner config is larger than {_MAX_CONFIG_BYTES} bytes")
     try:
         data = yaml.load(raw.decode("utf-8"), Loader=_UniqueKeyLoader)  # SafeLoader subclass
     except UnicodeDecodeError:
-        raise RunnerConfigError(f"runner config {path} is not UTF-8") from None
-    except yaml.constructor.ConstructorError as exc:
-        what = exc.problem if exc.problem and exc.problem.startswith("duplicate key") else (
-            "unsupported YAML construct")
-        raise RunnerConfigError(f"runner config {path}: {what}") from None
+        raise RunnerConfigError("the runner config is not UTF-8") from None
+    except _DuplicateKey as exc:
+        raise RunnerConfigError("the runner config: duplicate key"
+                                + ("" if exc.known is None else f" {exc.known!r}")) from None
+    except yaml.constructor.ConstructorError:
+        raise RunnerConfigError("the runner config: unsupported YAML construct") from None
     except (yaml.YAMLError, RecursionError) as exc:
         raise RunnerConfigError(
-            f"runner config {path} is not valid YAML ({type(exc).__name__})") from None
+            f"the runner config is not valid YAML ({type(exc).__name__})") from None
     return parse_runner_config(data, source=path)
 
 
@@ -297,7 +322,7 @@ def _secret_keys(node: object, seen: set[int] | None = None) -> None:
             if isinstance(key, str) and not key.endswith("_env") and (
                     _SECRET_PARTS & set(key.lower().split("_"))):
                 raise RunnerConfigError(
-                    f"key {_hint(key)}: a secret never goes in the runner config (only the "
+                    "a key names a secret: a secret never goes in the runner config (only the "
                     "NAME of an environment variable, in a *_env key)")
             _secret_keys(value, seen)
     else:
@@ -310,16 +335,16 @@ def _mapping(value: object, where: str, allowed: frozenset[str]) -> dict[str, An
         raise RunnerConfigError(f"{where} must be a mapping")
     for key in value:
         if not isinstance(key, str) or key not in allowed:
-            raise RunnerConfigError(f"{where}: unknown key {_hint(key)}")
+            raise RunnerConfigError(f"{where}: unknown key")
     return value
 
 
 def _int(data: Mapping[str, Any], key: str, default: int, where: str, *,
-         maximum: int | None = None, minimum: int | None = None) -> int:
+         maximum: int = _INT_MAX, minimum: int | None = None) -> int:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise RunnerConfigError(f"{where}{key} must be an integer > 0")
-    if maximum is not None and value > maximum:
+    if value > maximum:
         raise RunnerConfigError(f"{where}{key} must be at most {maximum}")
     if minimum is not None and value < minimum:
         raise RunnerConfigError(f"{where}{key} must be at least {minimum}")
@@ -329,8 +354,10 @@ def _int(data: Mapping[str, Any], key: str, default: int, where: str, *,
 def _seconds(data: Mapping[str, Any], key: str, default: float) -> float:
     value = data.get(key, default)
     if (isinstance(value, bool) or not isinstance(value, int | float)
-            or not math.isfinite(value) or value <= 0):
+            or (isinstance(value, float) and not math.isfinite(value)) or value <= 0):
         raise RunnerConfigError(f"{key} must be a number of seconds > 0")
+    if isinstance(value, int) and value > _INT_MAX:  # a float has no such limit
+        raise RunnerConfigError(f"{key} must be at most {_INT_MAX}")
     return float(value)
 
 
@@ -407,8 +434,7 @@ def _webhook(raw: object) -> WebhookConfig:
     token_env = _env_name(data, "token_env", where) if "token_env" in data else None
     timeout = data.get("timeout_s", _WEBHOOK_TIMEOUT_DEFAULT)
     if (isinstance(timeout, bool) or not isinstance(timeout, int | float)
-            or not math.isfinite(timeout)
-            or not _WEBHOOK_TIMEOUT_MIN <= timeout <= _WEBHOOK_TIMEOUT_MAX):
+            or not _WEBHOOK_TIMEOUT_MIN <= timeout <= _WEBHOOK_TIMEOUT_MAX):  # nan and inf included
         raise RunnerConfigError(
             f"notify.webhook.timeout_s must be a number of seconds in "
             f"{_WEBHOOK_TIMEOUT_MIN:g}..{_WEBHOOK_TIMEOUT_MAX:g}")
@@ -482,8 +508,7 @@ def _email(raw: object) -> EmailConfig:
         raise RunnerConfigError("notify.email.recipients must be distinct")
     timeout = data.get("timeout_s", _EMAIL_TIMEOUT_DEFAULT)
     if (isinstance(timeout, bool) or not isinstance(timeout, int | float)
-            or not math.isfinite(timeout)
-            or not _EMAIL_TIMEOUT_MIN <= timeout <= _EMAIL_TIMEOUT_MAX):
+            or not _EMAIL_TIMEOUT_MIN <= timeout <= _EMAIL_TIMEOUT_MAX):  # nan and inf included
         raise RunnerConfigError(
             f"notify.email.timeout_s must be a number of seconds in "
             f"{_EMAIL_TIMEOUT_MIN:g}..{_EMAIL_TIMEOUT_MAX:g}")

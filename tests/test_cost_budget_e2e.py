@@ -238,7 +238,8 @@ def test_an_uncountable_card_under_a_cap_is_2_and_nothing_written(
     capsys.readouterr()
     assert resume(rig, capped(rig), priced(rig, NO_TARIFF[case])) == 2
     err = capsys.readouterr().err
-    assert "cost_per_24h" in err and "`tariff` in EUR" in err and "nothing written" in err
+    assert ("cost_per_24h" in err and "`tariff` in budget.cost_currency" in err
+            and "nothing written" in err)
     assert rig.tree() == before                           # not even .runner nor a lock
     assert rig.brain.requests == [] and len(rig.guards) == guards and rig.signals == []
 
@@ -267,7 +268,7 @@ def test_every_distinct_card_of_the_routing_is_checked(
     capsys.readouterr()
     assert resume(rig, capped(rig), str(routing), "--routing") == 2
     err = capsys.readouterr().err
-    assert "model card(s) other-card need a `tariff`" in err
+    assert f"model card(s) of {phase} need a `tariff`" in err and "other-card" not in err
     assert rig.tree() == before and rig.brain.requests == []
 
 
@@ -279,7 +280,8 @@ def test_a_bad_tariff_is_a_usage_error_without_its_value(
     card = priced(rig, with_tariff(input_per_mtok="73519.246"))
     assert resume(rig, capped(rig), card) == 2 and rig.tree() == before
     out = capsys.readouterr()
-    assert "73519" not in out.out + out.err and "tariff.input_per_mtok" in out.err
+    assert ("73519" not in out.out + out.err
+            and "the model card(s) or the routing file given are missing" in out.err)
 
 
 def test_the_cap_reached_mid_subtask_pauses_20_then_nothing_more(

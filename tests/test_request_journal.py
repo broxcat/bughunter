@@ -1080,7 +1080,7 @@ def test_an_unwritable_journal_at_open_is_18_and_writes_nothing(
     assert rig.items() == items and rig.target.seen == [] and rig.brain.requests == []
     err = capsys.readouterr().err
     assert "halted: JOURNAL_UNAVAILABLE (request journal unwritable (FileExistsError))" in err
-    assert f"nothing written under {rig.tdir}/" in err
+    assert "nothing written under the target's directory\n" in err
     assert rig.restored == rig.signals                     # handlers restored
 
 

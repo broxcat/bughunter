@@ -326,6 +326,14 @@ warns and exits **1** — a process whose state root or kill variable comes from
 read those flags. Every path is attempted before anything is printed. `runner unkill` then refuses
 (exit 2, nothing lifted). A reason that starts with `-` is written `--reason=-text`.
 
+The **stderr** of the `runner` commands and of `campaign resume --unattended` carries no data: fixed
+texts, known config keys, exception types, generated ids, aliases and the paths of the global
+`.runner/` files — never a target, a host, a path, a card id, a config value, an unknown key or a
+traceback (an unexpected error is one line with its type, its errno and the `file.py:line` of
+bughunter, exit 1; an unusable runner config is always exit 2). **stdout** is what you asked for and is unchanged, except that the
+summary of an unattended exit 1 says `<target>`. For the detail: `runner status`, `runner review`,
+or the same `campaign resume` by hand, without `--unattended`.
+
 #### LLM stop (`runner kill --llm`)
 
 Stops the model-driven loop only: every command (unattended or not, `mcp serve` included) stops
