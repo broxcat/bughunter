@@ -1,6 +1,21 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.27.3 — S4-10a, revue PASS avec constats LOW (2026-12-03)** : PLAN seul, aucun code. S4-10a NON
+> **Statut : v1.27.6 — S4-10d, revue PASS avec constats LOW (2026-12-03)** : PLAN seul, aucun code. S4-10d NON commitée : gate
+> 9792 passed (compte FINAL à remplir à la livraison), 398 tests, 334 rouges sur HEAD, mutants 54/54 (plus les 83
+> d'avant l'amendement). Isolation par chemin étendue à `Exception` ; D.25(p), (q) ; règle d'agent sur les écritures
+> de sonde.
+>
+> **Historique — v1.27.5 — S4-10d amendée avant revue (2026-12-03)** : PLAN seul, aucun code. S4-10d implémentée, NON
+> commitée (gate 9714 passed, aucune exception, 260 rouges avant correctif, 286 scénarios ancien/nouveau identiques,
+> 83/83 mutants). Bornes `.env` 1 Mio / 4096 paires ; un choix REJETÉ par l'architecte : `lstat` en erreur rendu
+> « already engaged », 0 (arrêt faux, reproduit). Hyp. 325 révisée, 328.
+>
+> **Historique — v1.27.4 — S4-10a LIVRÉE (2026-12-03)** : PLAN seul, aucun code. Main `dac16fb` → `d6f126b` ; docs
+> `6375d62` (v1.27.1), `b190aa8` (v1.27.2–v1.27.3), fix `d6f126b` ; gate **9394 passed, 1 skipped** ; 676 tests, 284
+> rouges sur HEAD avant correctif ; relecteur PASS deux fois (§S4.19.10) ; D.25(g) SOLDÉ. S4-10b relue contre `d6f126b` :
+> K1–K7 inchangées, SÉQUENTIELLE après S4-10d.
+>
+> **Historique — v1.27.3 (`b190aa8`) — S4-10a, revue PASS avec constats LOW (2026-12-03)** : PLAN seul, aucun code. S4-10a NON
 > commitée : gate 9357 passed (compte FINAL à remplir à la livraison), 639 tests, 268 rouges avant correctif, aucune
 > exception. Classement de surface à vue vide contrôlé (`check_kill` avant `run_surface`) ; 12 au plafond épinglé ;
 > suivi D.25(o).
@@ -295,6 +310,13 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.27.6 (2026-12-03, S4-10d — revue PASS, constats LOW)** — PLAN seul. §S4.19.9, I118 : `Exception` (jamais `BaseException`) par
+  chemin, au `lstat` d'après écriture et au contrôle de scope ; suivis D.25(p), (q) ; §S4.19.6, règle sur les sondes.
+- **v1.27.5 (2026-12-03, S4-10d avant revue)** — PLAN seul. §S4.19.9 : `DOTENV_MAX_BYTES` 1 Mio, `DOTENV_MAX_PAIRS` 4096 ; choix de
+  l'ingénieur acceptés ; REJET de « `lstat` en erreur ⇒ already engaged » à `kill` (kill lancé par un autre utilisateur :
+  0 affiché, runner non arrêté) ; résiduels ; hyp. 325, 328.
+- **v1.27.4 (2026-12-03, livraison S4-10a)** — PLAN seul. §S4.19.10 (livraison, relecture de S4-10b) ; résiduel de la vue vide en
+  §S4.19.1 ; D.25(g) SOLDÉ ; §S4.19.2(9), règle pour `tests/test_kill_dotenv.py` ; aucune exception nominative nouvelle.
 - **v1.27.3 (2026-12-03, S4-10a — revue PASS, constats LOW)** — PLAN seul. §S4.19.1 : `check_kill` AVANT `run_surface` (décision
   orchestrateur : une vue vide écrivait des priorités « script order » sous kill) ; I110, pin AST, mutant `rank_before` ;
   12 au plafond épinglé ; D.25(o) ; hyp. 327.
@@ -3014,8 +3036,11 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      coûte qu'un geste.
 324. **Aucun affichage avant la dernière tentative** *(v1.27.1)* — stderr ou stdout plein, ou un chemin non encodable,
      empêchait un flag (reproduit).
-325. **`.env` de plus de 16 Mio inutilisable pour kill/unkill** *(v1.27.1)* — borne contre `/dev/zero` et l'OOM, très
-     au-dessus d'un `.env` réel ; un chargement borné ne peut pas être « octet pour octet » au-delà.
+325. **`.env` de plus de 1 Mio ou 4096 paires inutilisable pour kill/unkill** *(v1.27.1, révisée v1.27.5 : 16 Mio retardait un
+     kill de 0,6 s à 20 000 variables distinctes, 13,5 s à 100 000)* — très au-dessus d'un `.env` réel ; « sain » = dans
+     les bornes ; un chargement borné ne peut pas être « octet pour octet » au-delà.
+328. **`kill` : « je ne peux pas lire le flag » n'est jamais « engagé »** *(v1.27.5)* — un CONTRÔLEUR échoue fermé (il s'arrête) ;
+     la commande qui POSE, elle, doit échouer bruyamment : un autre utilisateur du système voit, lui, un flag absent.
 326. **Hors boucle, sans item, l'erreur d'origine prime sur le kill** *(v1.27.2, décision orchestrateur)* — rien n'est
      plus émis, aucune transition n'existe, et 14 cacherait à l'humain (ou au client) présent une écriture perdue.
 327. **Kill contrôlé avant le classement, vue vide comprise** *(v1.27.3, décision orchestrateur)* — symétrie avec P5 : sans
@@ -7202,7 +7227,7 @@ FIGÉ S4-6 → S4-5 → S4-7a → S4-7b → S4-8). Les quatre entrées ci-dessou
 conservée pour l'historique ; §S4.16 la remplace (S4-8 = un pending PAR GATE en opt-in ; coût,
 MCP et kill du solver sortis vers un futur S4-9). *(v1.26)* **S4-9 LIVRÉ (§S4.18, clôture §S4.18.19)** (S4-9a coût,
 S4-9c arrêt LLM — nouvelle définition utilisateur de « kill du solver » —, S4-9b `runner_status`). *(v1.27)*
-**S4-10 (durcissement D.25(g), D.25(k)) : contrat §S4.19.**
+**S4-10 (durcissement D.25(g), D.25(k)) : contrat §S4.19.** *(v1.27.4)* S4-10a LIVRÉE (`d6f126b`, §S4.19.10).
 - **S4-5 (tranche 2, PROPOSÉ ; principe décidé Q3) — notificateur webhook JSON générique** : URL épinglée lue dans une variable
   d'environnement, `trust_env=False`, aucune redirection, timeout court, https (ou boucle locale /
   100.64.0.0/10 Tailscale), charge utile ids/compteurs seulement (mêmes clés FIXES que §S4.4.8),
@@ -8749,7 +8774,7 @@ version du PLAN)**
     dernière réparation, ou réponse « outil inconnu » au dernier pas ⇒ `needs_human`, `attempts` 1, exit 11 au
     lieu de 14) ; idem par construction : `BudgetExceeded`/fournisseur en erreur ⇒ 1. Remède : `halts.check()`
     aux mêmes points P1b, P3, P3b, P8 — unité séparée ; *(v1.27 : contrat S4-10a, §S4.19.1 — `check_kill`, PAS
-    `check()`, hyp. 311)* ;
+    `check()`, hyp. 311)* ; *(v1.27.4)* **SOLDÉ (`d6f126b`, §S4.19.10)** ;
     *(v1.25.8)* (h) alias non détecté si `state/<t>` est LUI-MÊME un lien symbolique (phrase au runbook, dans
     les docs S4-9b) ; (i) `.runner/STOP` désigné par une variable de flag ⇒ `unkill [--llm]` retire un arrêt
     demandé (même motif préexistant pour `BUGHUNTER_KILL_FILE`) : ajouter `STOP` à `flag_alias`, unité séparée ;
@@ -8769,7 +8794,11 @@ version du PLAN)**
     argument inconnu de la ligne de commande ; *(v1.27.1 : décision utilisateur du 2026-12-02 — stdout RESTE ainsi,
     CLOS)* ; (n) ancrage MONOTONE des fenêtres de 24 h (saut d'horloge > 24 h ACCEPTÉ
     par l'utilisateur, hors de ce lot) ; *(v1.27.3)* (o) `hunt` marque l'endpoint testé AVANT d'écrire
-    l'hypothèse puis le draft (`hunt_*_one`, antérieur) : une écriture perdue n'est pas rejouée.
+    l'hypothèse puis le draft (`hunt_*_one`, antérieur) : une écriture perdue n'est pas rejouée ;
+    *(v1.27.6)* (p) **`runner kill --target ""`** (variable de shell non posée ; antérieur) engage `state/target/KILL`
+    (`safe_target_name("")` = `target`) avec un avertissement et exit 0 : une cible vide doit être refusée bruyamment —
+    à trancher aussi pour `unkill` et `--llm` ; (q) des `kill` concurrents partagent `.KILL.tmp` : le perdant affiche un
+    texte « directory fsync failed » trompeur, exit 1, alors que le flag est présent.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -13006,6 +13035,7 @@ appel en cours est toujours réglé (`record`, `settle`). Kill non engagé ⇒ m
 | **EXEMPT** exception hors sous-tâche de `_Engine.run` (bug, disque plein du store) | inchangée ; aucune transition |
 | **EXEMPT** *(v1.27.2, hyp. 326)* exception HORS boucle : `hunt`/`surface`/`validate` attended AUTONOMES ; handlers MCP `surface`/`validate`/`recon` | erreur d'ORIGINE gardée : attended ⇒ 1 ; MCP ⇒ `-32603` (`OSError`…) ou `isError` « tool error » (`ValueError`, `KeyError`, `TypeError`), serveur vivant. ZÉRO requête, appel modèle, comptage, lancement de plus |
 | **EXEMPT** MCP sans modèle : erreur d'une requête déjà partie | réponse d'erreur ; l'acte sortant suivant ⇒ 14 |
+| RÉSIDUEL *(v1.27.4, accepté par le relecteur)* : kill posé APRÈS le contrôle de `rank_surface`, vue VIDE | priorités déterministes écrites, puis 14 au dispatch ; zéro appel ; comme l'arrêt LLM |
 | RÉSIDUEL tokenizer : `_assemble`/`cap_summary` déjà commencés, construction de carte, MCP sans modèle | D.25(a), D.25(d), inchangé |
 *Défaut révisable* : l'erreur d'outil attrapée au dernier pas sous kill (p. ex. délai d'une requête déjà partie) garde
 la transition d'aujourd'hui (une tentative), comme S4-9c.
@@ -13072,6 +13102,19 @@ processus tué par signal.
 `<Type>`) dans la liste différée de §S4.19.9 — ni l'ordre « tout tenter puis afficher », ni les deux textes `.env`, ni leurs codes
 1/2. Pour toute autre commande `runner *` et l'unattended, un `.env` illisible reste une exception de `load_dotenv` ⇒ (7) :
 texte fixe, exit 1.
+**(9)** *(v1.27.4, relecture contre `d6f126b`)* **Séquentielle** : S4-10b ATTEND que S4-10d soit sur `main` (mêmes fonctions
+`cmd_runner_kill`/`cmd_runner_unkill`, même fichier `cli.py`) ; aucune édition parallèle de `cli.py`.
+- Lignes de F6 dans `cli.py` sur `d6f126b` : `2055` (cible absente), `2039`–`2044` (options), `3145`, `3211`, `_halt_message` `3540`, `main`
+  `3546` ; elles bougeront encore avec S4-10d : les NOMS de fonction font foi.
+- **`main()` et S4-10a** : le moteur convertit lui-même un kill en 14 (`except Halt` de `run`) ; l'`except Halt` de `main` reste AVANT
+  l'`except Exception` de (7), qui ne contrôle NI kill NI arrêt : une exception hors sous-tâche de `_Engine.run` sous kill reste 1
+  (exemption de §S4.19.1), avec le texte fixe au lieu du traceback. `cmd_recon` attended : hors de (7), inchangée. `_quiet_stderr`
+  laisse passer `Halt`.
+- **`tests/test_kill_late.py`** (désormais PRÉEXISTANT) : ne fige aucun texte que S4-10b change — les messages épinglés (`:1080`, `:1116`,
+  `:1326`, `:1400`, `:1411`) sont attended ou MCP ; le non-surveillé n'y vérifie que codes, état et absence de « Traceback ».
+- **`tests/test_kill_dotenv.py`** (S4-10d) ne doit figer sur stderr que les DEUX textes `.env` ; le reste (avertissement de scope, chemins,
+  `{exc}`) se compare à une référence exécutée dans le même test, jamais à un littéral — sinon l'ingénieur S4-10b s'ARRÊTE et
+  demande une exception numérotée (K8…).
 
 #### S4.19.3 S4-10c — revue de l'ajout S4-9a non relu (`0f37fe7`)
 Le PASS du 3e passage (§S4.18.13.D) ne couvrait pas la condition « compteur racine conteneur » ajoutée ensuite
@@ -13120,7 +13163,8 @@ Résiduels (b) étendu et (e) en §S4.18.2.
 | K5 | `tests/test_llm_stop.py:2129` | idem (engagement) ; `code == 1` conservé |
 | K6 | `tests/test_request_journal.py:1083` | texte sans dossier de cible |
 | K7 | `tests/test_runner_webhook.py:1535-1536` | `pytest.raises(RuntimeError)` ⇒ `cli.main(…) == 1` ; fermeture unique conservée |
-**S4-10d** *(v1.27.1)* : aucune. **S4-10c** : Z1. K4/K5 remplacent l'assertion par le libellé attendu, ils ne la suppriment pas. Aucun golden. Non prouvé : vrai
+*(v1.27.4)* Les sept lignes relues sur `d6f126b` : mêmes numéros, mêmes textes (seul fichier de tests changé depuis `dac16fb` :
+`tests/test_kill_late.py`, nouveau). **S4-10d** *(v1.27.1)* : aucune. **S4-10c** : Z1. K4/K5 remplacent l'assertion par le libellé attendu, ils ne la suppriment pas. Aucun golden. Non prouvé : vrai
 runner + journald ; vrai serveur de modèle coupé pendant un kill ; phrases de docs ; `ruff` (la sonde avait 7 écarts de
 forme) ; mutants (à exécuter sur l'implémentation).
 
@@ -13138,7 +13182,10 @@ en double reprise ; `_INT_MAX` retirée ; nom de variable non documenté affich�
 code 2 ; nom de fichier complet ; `<target>` absent à 1 ; alias remplacé par la cible ; sous-classe rattrapée après la base (MCP).
 **Règles d'agent** : jamais `pkill`/`killall` ni motif de processus ; ne terminer que ses PROPRES PID *(v1.27.2 : écart constaté — sélection
 par `pgrep -f` ; un PID ne se choisit QUE parmi ses propres `$!` ou fichiers de PID enregistrés au lancement, jamais par
-motif de nom, `pgrep` et `ps | grep` compris)* ; jamais muter l'arbre vivant (copie
+motif de nom, `pgrep` et `ps | grep` compris)* ; *(v1.27.6)* **aucune sonde n'écrit hors de SON dossier de travail, y compris par les
+VALEURS données à la commande testée** (`BUGHUNTER_STATE_DIR`, variables de kill, `HOME`, `TMPDIR`, chemins d'argv : tous SOUS ce dossier, même
+pour simuler une racine absente) — écart constaté : une sonde de relecteur avec `BUGHUNTER_STATE_DIR=/nonexistent/a` a créé trois dossiers vides
+sur l'hôte ; leur retrait, refusé par le contrôle de sûreté, n'a pas été contourné : laissé à l'utilisateur ; jamais muter l'arbre vivant (copie
 jetable nommée, seule supprimée) ; test rouge HORS liste ⇒ S'ARRÊTER et rapporter ; ni `skip`, ni `xfail`, ni golden régénéré.
 
 #### S4.19.7 Documentation et unités de commit
@@ -13187,7 +13234,8 @@ courant et du `HOME`, seul `.env` est examiné ; aucune config ni carte lue.
 ```python
 # config.py
 def _dotenv_pairs(text: str) -> list[tuple[str, str]]: ...  # l'analyse ACTUELLE, extraite ; load_dotenv l'utilise
-DOTENV_MAX_BYTES = 16 * 1024 * 1024
+DOTENV_MAX_BYTES = 1024 * 1024    # (v1.27.5 ; 16 Mio avant)
+DOTENV_MAX_PAIRS = 4096           # (v1.27.5) paires analysées, doublons compris, comptées AVANT toute pose ; au-delà => False
 def try_load_dotenv(path: str | Path = ".env") -> bool: ...
 #   kill/unkill SEULEMENT. Jamais d'exception (Exception), jamais de blocage, TOUT ou RIEN.
 #   True  : absent au sens de Path.exists (ENOENT, ENOTDIR, ELOOP) — rien ; ou chargé comme load_dotenv (setdefault)
@@ -13198,10 +13246,11 @@ def try_load_dotenv(path: str | Path = ".env") -> bool: ...
 - **Qui gagne** : l'environnement du PROCESSUS, toujours (`setdefault`, inchangé). `.env` inutilisable ⇒ ni sa racine ni ses
   variables de flag ne comptent : chemins = environnement du processus, sinon les défauts (`state/…`).
 - **`cmd_runner_kill`** : `loaded = try_load_dotenv()` ; raison (redaction en échec ⇒ `""`) ; puis TOUS les chemins tentés, chaque chemin isolé
-  (`OSError`/`ValueError` ⇒ échec de CE chemin ; `flag_alias` qui lève ⇒ idem, chemin sauté, 1) ; `.KILL.tmp`/`.KILL_LLM.tmp`
+  (*(v1.27.6)* toute `Exception` — `RecursionError` comprise, jamais `BaseException` — ⇒ échec de CE chemin, 1 ; de même au `lstat`
+  d'après écriture et au contrôle de scope, qui ne défont rien ; avant : `OSError`/`ValueError` ; `flag_alias` qui lève ⇒ idem, chemin sauté, 1) ; `.KILL.tmp`/`.KILL_LLM.tmp`
   existant mais non régulier (`os.stat`, lien suivi comme aujourd'hui) ⇒ échec signalé du chemin, jamais de blocage, rien
   retiré. **Aucun octet sur stdout/stderr avant la dernière tentative** : messages gardés puis écrits (avertissement de scope en premier ;
-  `exists()` qui lève ⇒ « pas de scope »). Un affichage en échec ne défait rien.
+  `exists()` qui lève (toute `Exception`, v1.27.6) ⇒ « pas de scope »). Un affichage en échec ne défait rien.
 - **`.env` inutilisable à `kill`** (avec ou sans `--llm`, `--target`, flag déjà posé) : flags posés, puis EN DERNIER sur stderr, texte FIXE :
   `warning: .env cannot be used and was ignored: a process whose state root or kill variable comes from .env may not read the flag(s)
   above; run this command again from another directory with the runner's BUGHUNTER_STATE_DIR (absolute) and kill variables set in the
@@ -13209,7 +13258,7 @@ def try_load_dotenv(path: str | Path = ".env") -> bool: ...
   stops … » n'est PAS affichée (elle serait peut-être fausse).
 - **`.env` inutilisable à `unkill`** : AVANT tout contrôle et toute levée, `error: .env cannot be used: nothing was lifted; fix .env, or run
   this command from another directory with the runner's environment, or remove the flag by hand` ; **exit 2**, rien touché.
-- **`.env` sain ou absent (≤ 16 Mio)** : mêmes octets PAR FLUX, mêmes codes, mêmes chemins, même ordre d'un flux.
+- **`.env` sain (dans les bornes : ≤ 1 Mio et ≤ 4096 paires, v1.27.5) ou absent** : mêmes octets PAR FLUX, mêmes codes, mêmes chemins, même ordre d'un flux.
 - **Autres commandes** : `load_dotenv` INCHANGÉE (mêmes exceptions, mêmes blocages). **Échec fermé vérifié par lecture** : `.env` est lu
   avant toute config et tout dispatch. `runner run` (systemd, `WorkingDirectory=/opt/bughunter`, où le runbook interdit `.env`) ⇒ exception, 1,
   `Restart=on-failure` : boucle, RIEN lancé (FIFO : bloqué, rien lancé). Runner vivant, `.env` cassé ensuite : ses enfants sortent 1
@@ -13219,10 +13268,30 @@ def try_load_dotenv(path: str | Path = ".env") -> bool: ...
 - **Résiduels** : racine devinée fausse ⇒ un flag `state/.runner/KILL` de trop (arrêt conservé ; retirer à la main) ; `.env` ou racine d'état
   sur un montage (NFS/FUSE) qui ne répond plus ; disque plein (échec signalé) ; module Python homonyme dans le dossier courant avec `python -m`.
 
-**Invariants** — **I116** : pour chaque `.env` {non UTF-8, EACCES, dossier, FIFO, périphérique, > borne, NUL, nom vide, variable valide puis
+- *(v1.27.5)* **Choix de l'ingénieur ACCEPTÉS** : un message inaffichable n'empêche pas les autres, exit 1 (l'interpréteur rend 120
+  comme avant sur un stdout plein mis en tampon) ; `ValueError` = échec de CE chemin, 1 *(v1.27.6 : toute `Exception`)* ; la validation couvre aussi les paires
+  masquées par l'environnement ; erreur de `os.stat(tmp)` ⇒ l'écriture décide ; contrôle de scope APRÈS les flags,
+  avertissement affiché en premier ; `unkill` hors `.env` inchangé (ses affichages restent dans la boucle : résiduel).
+- *(v1.27.5)* **Choix REJETÉ — `lstat` en `OSError` ⇒ « already engaged », exit 0** (antérieur à S4-10d, même fonction). REPRODUIT :
+  `state/.runner` 0700 d'un autre utilisateur, `runner kill` lancé par un utilisateur sans droit ⇒ « kill-switch already engaged »,
+  « every bughunter process stops … », **0**, AUCUN fichier, et le service lit `engaged() is None` : il CONTINUE. La
+  phrase « unreadable => already engaged for every checker » est fausse dès qu'un contrôleur a d'autres droits.
+  **Contrat** : seul un `lstat` RÉUSSI vaut « already engaged » ; toute autre erreur (ENOENT, ENOTDIR, EACCES, EIO, ENAMETOOLONG…) ⇒ l'écriture est
+  TENTÉE comme pour un flag absent ; échec ⇒ message d'échec existant, exit 1 (cible démesurée comprise : 1, aucun « 0 »). Code :
+  `engaged = False` (une ligne). `KillSwitch.engaged()` (contrôleurs) INCHANGÉ. Sondé : les suites committées `test_halt_killswitch`,
+  `test_llm_stop`, `test_kill_late`, `test_s4_disk_footprint`, `test_runner_cli` restent vertes ; rouges : trois cas de
+  `tests/test_kill_dotenv.py`, NEUF (`test_an_unreadable_flag_is_still_an_engaged_one`, `test_an_oversized_target_is_no_traceback`), à
+  réécrire, sans exception. Tests : EACCES, EIO, ENAMETOOLONG sur `lstat` × {kill, `--llm`} × {global, variable, `--target`} ⇒ écriture tentée ; vrai cas
+  à deux utilisateurs si root (`setpriv`), sinon substitution. Mutant : `engaged = True` rétabli.
+- *(v1.27.5)* **Résiduels ajoutés** : FIFO substitué à `.KILL.tmp` entre le contrôle et l'ouverture ; ordre stdout/stderr différent avec `2>&1` ; `unkill` :
+  affichages dans la boucle.
+
+**Invariants** — **I116** : pour chaque `.env` {non UTF-8, EACCES, dossier, FIFO, périphérique, > 1 Mio, > 4096 paires, NUL, nom vide, variable valide puis
 ligne invalide} × {`kill`, `--llm`} × {global, `--target`, variables posées} : flags posés, 1, texte exact, `os.environ` identique, < 5 s.
 **I117** : `unkill` sur les mêmes ⇒ 2, arborescence identique ; `.env` sain ⇒ levée inchangée. **I118** : un stdout/stderr qui échoue, une raison
-quelconque, un chemin en échec n'empêchent AUCUN autre chemin ; `.env` sain ou absent ⇒ flux et codes octet pour octet ; `load_dotenv`
+quelconque, un chemin en échec n'empêchent AUCUN autre chemin *(v1.27.6 : toute `Exception` injectée à chaque étape d'un
+chemin — `lstat`, `stat` du tmp, `mkdir`, écriture, `lstat` d'après, `flag_alias` — et au contrôle de scope ; `KeyboardInterrupt`/`SystemExit`
+traversent ; mutants : `except (OSError, ValueError)`, `except BaseException`)* ; `.env` sain ou absent ⇒ flux et codes octet pour octet ; `load_dotenv`
 identique (analyse partagée, fuzz contre l'ancienne fonction).
 **Exceptions nominatives : aucune** (sonde complète sur `bac89ce`, `mypy` vert : deux rouges, dus au SEUL mot `systemctl` du texte de la sonde, épinglé par
 I74 — `tests/test_runner_egress.py`, `tests/test_systemd_unit.py` ; le texte ci-dessus ne le contient pas, la suite entière n'a pas été
@@ -13232,7 +13301,19 @@ PROPRE avec délai et `RLIMIT_AS` OBLIGATOIRES, terminé par SON PID.
 **Mutants** (chacun rouge) : `load_dotenv` remis dans kill ou unkill ; `O_NONBLOCK`, `S_ISREG` (deux fois), borne, validation, retrait des clés ôtés
 un par un ; `.env` appliqué à demi ; `.env` qui gagne sur le processus ; `False` pour un `.env` absent ; code 0 ou 2 à kill ; avertissement
 avant les flags ; arrêt au premier échec ; affichage dans la boucle ; unkill qui continue ou code 1 ; `lstat` au lieu de `stat` sur le tmp ; phrase
-« every process stops » affichée ; EACCES traité comme absent.
+« every process stops » affichée ; EACCES traité comme absent ; *(v1.27.5)* chaque
+borne ôtée ou décalée de un ; paires comptées sans les doublons, ou après la première pose ; `lstat` en erreur ⇒ « already engaged ».
 **Docs** : runbook §5 (kill malgré un `.env` cassé, code 1, quoi faire ; unkill refuse ; `touch`/`rm` ; `--reason=…`), `README.md` (kill), `SHAKEDOWN.md`
 (contrôle : `.env` non UTF-8 dans un dossier d'essai, racine jetable), docstrings.
 **Débloqué** : tooling-engineer, après le PASS de S4-10a ; S4-10b après le PASS de S4-10d.
+
+#### S4.19.10 Livraison S4-10a (v1.27.4, 2026-12-03)
+| Unité | Commit | Base → tête | Gate | Exceptions | Revue |
+|---|---|---|---|---|---|
+| docs v1.27.1 | `6375d62` | `bac89ce` → `6375d62` | 8718 (copie propre) | — | orchestrateur |
+| docs v1.27.2–v1.27.3 | `b190aa8` | → `b190aa8` | — | — | orchestrateur |
+| **S4-10a** | `d6f126b` `fix(security): a kill during an item's last call gives 14 (S4-10a)` | → `d6f126b` | 9394 passed, 1 skipped | aucune | PASS (unité), PASS (delta) ; blobs committés = blobs relus |
+Main `dac16fb` → `d6f126b`. `tests/test_kill_late.py` : 676 tests, 284 rouges sur HEAD avant correctif. I109–I112 VERTS. Trouvé à
+l'implémentation : contradiction de I110 hors boucle (v1.27.2) ; en revue (LOW) : vue vide, 12 au plafond (v1.27.3). Docs livrées avec
+l'unité : README (14), runbook §5, `SHAKEDOWN.md`. Ouverts : résiduels de §S4.19.1, D.25(l) (S4-10d, en cours), D.25(o).
+**Ordre** : S4-10d, puis S4-10b.
