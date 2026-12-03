@@ -1,6 +1,11 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.27.6 — S4-10d, revue PASS avec constats LOW (2026-12-03)** : PLAN seul, aucun code. S4-10d NON commitée : gate
+> **Statut : v1.27.7 — S4-10d LIVRÉE (2026-12-03)** : PLAN seul, aucun code. Main `d6f126b` → `9ef4551` ; docs `b501295`
+> (v1.27.4–v1.27.6), fix `9ef4551` ; gate **9918 passed, 1 skipped** ; 524 tests ; relecteur PASS deux fois (§S4.19.11) ;
+> D.25(l) SOLDÉ. S4-10b relue contre `9ef4551` : implémentable telle quelle, K1–K7 inchangées, textes de
+> `kill|unkill` figés (§S4.19.2(10)). Prochaine unité : S4-10b.
+>
+> **Historique — v1.27.6 (`b501295`) — S4-10d, revue PASS avec constats LOW (2026-12-03)** : PLAN seul, aucun code. S4-10d NON commitée : gate
 > 9792 passed (compte FINAL à remplir à la livraison), 398 tests, 334 rouges sur HEAD, mutants 54/54 (plus les 83
 > d'avant l'amendement). Isolation par chemin étendue à `Exception` ; D.25(p), (q) ; règle d'agent sur les écritures
 > de sonde.
@@ -310,6 +315,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.27.7 (2026-12-03, livraison S4-10d)** — PLAN seul. §S4.19.11 ; résiduel « chaîne de liens » ; D.25(l) SOLDÉ, D.25(q) étendu ;
+  §S4.19.2(10) : textes `kill|unkill` de S4-10b, N1 du relecteur, `flag_label` sans exception ; aucune exception nouvelle.
 - **v1.27.6 (2026-12-03, S4-10d — revue PASS, constats LOW)** — PLAN seul. §S4.19.9, I118 : `Exception` (jamais `BaseException`) par
   chemin, au `lstat` d'après écriture et au contrôle de scope ; suivis D.25(p), (q) ; §S4.19.6, règle sur les sondes.
 - **v1.27.5 (2026-12-03, S4-10d avant revue)** — PLAN seul. §S4.19.9 : `DOTENV_MAX_BYTES` 1 Mio, `DOTENV_MAX_PAIRS` 4096 ; choix de
@@ -8789,7 +8796,7 @@ version du PLAN)**
     *(v1.27)* (l) **`runner kill` échoue si `.env` n'est pas de l'UTF-8** (antérieur, reproduit :
     `UnicodeDecodeError`, exit 1, AUCUN flag posé ; `touch` fonctionne) — PRIORITAIRE (sûreté), unité séparée :
     poser d'abord les chemins de l'environnement courant ; *(v1.27.1 : décision utilisateur, DANS ce lot ; contrat
-    S4-10d, §S4.19.9)* ; (m) le résumé STDOUT d'un enfant non surveillé (codes ≠ 1)
+    S4-10d, §S4.19.9)* ; *(v1.27.7)* **SOLDÉ (`9ef4551`, §S4.19.11)** ; (m) le résumé STDOUT d'un enfant non surveillé (codes ≠ 1)
     nomme la cible dans ses lignes `next:`, et le stdout de l'unit va aussi à journald ; argparse reprend un
     argument inconnu de la ligne de commande ; *(v1.27.1 : décision utilisateur du 2026-12-02 — stdout RESTE ainsi,
     CLOS)* ; (n) ancrage MONOTONE des fenêtres de 24 h (saut d'horloge > 24 h ACCEPTÉ
@@ -8798,7 +8805,8 @@ version du PLAN)**
     *(v1.27.6)* (p) **`runner kill --target ""`** (variable de shell non posée ; antérieur) engage `state/target/KILL`
     (`safe_target_name("")` = `target`) avec un avertissement et exit 0 : une cible vide doit être refusée bruyamment —
     à trancher aussi pour `unkill` et `--llm` ; (q) des `kill` concurrents partagent `.KILL.tmp` : le perdant affiche un
-    texte « directory fsync failed » trompeur, exit 1, alors que le flag est présent.
+    texte « directory fsync failed » trompeur, exit 1, alors que le flag est présent *(v1.27.7 : ce texte couvre désormais TOUTE
+    exception après laquelle le flag est trouvé — libellé inexact, flag effectif, exit 1)*.
 
 **Débloqués** : rien n'est en attente d'implémentation dans la première tranche. Prochaines
 étapes possibles (décision utilisateur) : gel S4-5..S4-7 (tranche 2), shakedown VPS (suivi D.1),
@@ -13115,6 +13123,27 @@ texte fixe, exit 1.
 - **`tests/test_kill_dotenv.py`** (S4-10d) ne doit figer sur stderr que les DEUX textes `.env` ; le reste (avertissement de scope, chemins,
   `{exc}`) se compare à une référence exécutée dans le même test, jamais à un littéral — sinon l'ingénieur S4-10b s'ARRÊTE et
   demande une exception numérotée (K8…).
+**(10)** *(v1.27.7, relecture contre `9ef4551`)* **Implémentable telle quelle** ; S4-10d est sur `main` : (9) levée, S4-10b DÉBLOQUÉE.
+- `tests/test_kill_dotenv.py` : seuls littéraux de stderr = les DEUX textes `.env` ; le reste = références du même test, NOMBRE de lignes, codes,
+  arborescence. Donc : UNE ligne par message (le texte fixe l'assure), et `runner status|stop|review|run` sous un `.env` cassé peut
+  rendre 1 ou l'exception d'origine (les deux admis) ⇒ (7) passe.
+- K1–K7 : mêmes fichiers, lignes et textes sur `9ef4551` ; aucune K8.
+- **Textes stderr finaux** (`<L>` = `flag_label`, `<N>` = `_kill_noun`) ; stdout, ordre et codes de S4-10d INCHANGÉS :
+  | Site | Texte |
+  |---|---|
+  | kill, alias | `error: cannot engage the <N> at <L>: <_FLAG_ALIAS>` |
+  | kill, contrôle, `mkdir` ou écriture en échec | `error: cannot engage the <N> at <L> (<Type>)` — N1 : TOUJOURS le type, message vide compris |
+  | kill, tmp non régulier (dossier compris) | `error: cannot engage the <N> at <L>: its temporary file exists and is not a regular file` |
+  | kill, flag trouvé après une exception | `error: <N> flag engaged at <L>, but the directory fsync failed (<Type>): it may not survive a power loss` |
+  | kill, sans scope | `warning: no scope.json for the given target: is it the right target name? engaging its <N> anyway` |
+  | unkill, alias | `error: cannot lift the <N> at <L>: <_FLAG_ALIAS>; nothing was lifted: fix the variable, or remove the flag by hand` |
+  | unkill, `lstat` / retrait en échec | `error: cannot inspect the <N> at <L> (<Type>); remove it by hand` / `error: cannot lift the <N> at <L> (<Type>); remove it by hand` |
+  | `_DOTENV_IGNORED`, `_DOTENV_REFUSED` | INCHANGÉS |
+- `flag_label` ne lève JAMAIS (comparaisons de chaînes, aucun accès disque ; en cas d'`Exception` ⇒ `target flag`) : elle est appelée dans la boucle
+  et dans ses `except` ; mutant : `flag_label` qui lève ⇒ chemin suivant non tenté (rouge).
+- (7) : le texte fixe s'affiche par `_display` — un stderr inutilisable ne change ni le code 1 ni ne relève. `unkill` : un `print` en échec ou un
+  `flag_alias` qui lève passe désormais par (7) (1 au lieu du traceback ; rien de plus levé).
+- Lignes : seuls les noms de fonction font foi (F6, (9)).
 
 #### S4.19.3 S4-10c — revue de l'ajout S4-9a non relu (`0f37fe7`)
 Le PASS du 3e passage (§S4.18.13.D) ne couvrait pas la condition « compteur racine conteneur » ajoutée ensuite
@@ -13285,6 +13314,8 @@ def try_load_dotenv(path: str | Path = ".env") -> bool: ...
   à deux utilisateurs si root (`setpriv`), sinon substitution. Mutant : `engaged = True` rétabli.
 - *(v1.27.5)* **Résiduels ajoutés** : FIFO substitué à `.KILL.tmp` entre le contrôle et l'ouverture ; ordre stdout/stderr différent avec `2>&1` ; `unkill` :
   affichages dans la boucle.
+- *(v1.27.7)* **Résiduel** : racine d'état derrière une chaîne de liens assez profonde pour faire récurser la résolution ⇒ RIEN engagé, exit 1,
+  bruyant ; chaque contrôleur de cette racine s'arrête de lui-même (ELOOP ⇒ engagé).
 
 **Invariants** — **I116** : pour chaque `.env` {non UTF-8, EACCES, dossier, FIFO, périphérique, > 1 Mio, > 4096 paires, NUL, nom vide, variable valide puis
 ligne invalide} × {`kill`, `--llm`} × {global, `--target`, variables posées} : flags posés, 1, texte exact, `os.environ` identique, < 5 s.
@@ -13317,3 +13348,12 @@ Main `dac16fb` → `d6f126b`. `tests/test_kill_late.py` : 676 tests, 284 rouges 
 l'implémentation : contradiction de I110 hors boucle (v1.27.2) ; en revue (LOW) : vue vide, 12 au plafond (v1.27.3). Docs livrées avec
 l'unité : README (14), runbook §5, `SHAKEDOWN.md`. Ouverts : résiduels de §S4.19.1, D.25(l) (S4-10d, en cours), D.25(o).
 **Ordre** : S4-10d, puis S4-10b.
+
+#### S4.19.11 Livraison S4-10d (v1.27.7, 2026-12-03)
+| Unité | Commit | Base → tête | Gate | Exceptions | Revue |
+|---|---|---|---|---|---|
+| docs v1.27.4–v1.27.6 | `b501295` | `d6f126b` → `b501295` | — | — | orchestrateur |
+| **S4-10d** | `9ef4551` `fix(runner): kill engages even when .env is unusable (S4-10d)` | → `9ef4551` | 9918 passed, 1 skipped | aucune | PASS (unité), PASS (delta) ; blobs committés = blobs relus |
+`tests/test_kill_dotenv.py` : 524 tests. I116–I118 VERTS. Trouvé avant revue : bornes `.env`, `lstat` en erreur rendu « already engaged »
+(v1.27.5) ; en revue (LOW) : toute `Exception` par chemin (v1.27.6), N1 (repris par S4-10b). Ouverts : D.25(n), (o), (p), (q), résiduels de
+§S4.19.9. **Ordre** : S4-10b.
