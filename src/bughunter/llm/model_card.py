@@ -8,6 +8,7 @@ in the rest of the codebase may hard-code any of it.
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -16,7 +17,9 @@ import yaml
 
 from bughunter.security.cost import micro_units, valid_currency
 
-Tokenizer = Literal["hf", "server"]
+from .model_aliases import ALIASES_RELPATH, load_model_aliases, resolve_model_alias
+
+Tokenizer = Literal["hf", "server", "approx"]
 ToolCalling = Literal["prompted", "native"]
 Reasoning = Literal["hybrid", "always", "never"]
 
@@ -51,6 +54,8 @@ class ModelCard:
     tool_output_max_tokens: int
     tokenizer: Tokenizer
     hf_tokenizer_id: str | None
+    # Required (non-empty) only when ``tokenizer == "server"``; "" when absent/null
+    # otherwise (``hf`` / ``approx`` cards make no tokenize request at all).
     tokenize_endpoint: str
     chat_template: str
     tool_calling: ToolCalling
@@ -77,7 +82,6 @@ _REQUIRED_KEYS = (
     "kv_cache_budget_tokens",
     "tool_output_max_tokens",
     "tokenizer",
-    "tokenize_endpoint",
     "chat_template",
     "tool_calling",
     "reasoning",
@@ -178,6 +182,31 @@ def _tariff_amount(tariff: dict[str, Any], key: str) -> int:
             "(quote the amount)") from None
 
 
+def _aliased_model(card_path: str | Path, model: str | None, has_tariff: bool) -> str | None:
+    """A retired slug mapped to its live successor (single hop) by the DATA table at
+    ``<card dir>/ALIASES_RELPATH``; no file -> unchanged; malformed file -> error.
+
+    A retired slug on a card WITH a tariff is refused (the tariff was declared for the
+    old model: the cost cap would bill the new one at the old price). Without a tariff
+    the alias is applied and ONE notice line goes to stderr. Never echoes a tariff."""
+    aliases_path = Path(card_path).parent / ALIASES_RELPATH
+    if not aliases_path.exists():
+        return model
+    try:
+        aliases = load_model_aliases(aliases_path)
+    except (ValueError, OSError) as exc:
+        raise ModelCardError(f"model aliases: {exc}") from None
+    resolved = resolve_model_alias(model, aliases)
+    if resolved == model:
+        return model
+    if has_tariff:
+        raise ModelCardError(
+            f"model slug retired -> {resolved}: update 'model' and 'tariff' in the card")
+    print(f"notice: model slug {model} is retired, using {resolved} (update the card)",
+          file=sys.stderr)
+    return resolved
+
+
 def load_model_card(path: str | Path) -> ModelCard:
     """Load, validate and freeze a model card. Raises on any missing/invalid field."""
     raw = Path(path).read_text(encoding="utf-8")
@@ -202,23 +231,28 @@ def load_model_card(path: str | Path) -> ModelCard:
     hf_tokenizer_id = data.get("hf_tokenizer_id")
     if tokenizer == "hf" and not hf_tokenizer_id:
         raise ModelCardError("'hf_tokenizer_id' is required when tokenizer == 'hf'")
+    tokenize_endpoint = data.get("tokenize_endpoint")
+    if tokenizer == "server" and not tokenize_endpoint:
+        raise ModelCardError("'tokenize_endpoint' is required when tokenizer == 'server'")
 
     stop_raw = data["stop"]
     if not isinstance(stop_raw, list) or not all(isinstance(s, str) for s in stop_raw):
         raise ModelCardError("'stop' must be a list of strings")
 
+    tariff = _optional_tariff(data, raw)
     return ModelCard(
         id=str(data["id"]),
         endpoint=str(data["endpoint"]),
         api_key_env=(str(data["api_key_env"]) if data.get("api_key_env") else None),
-        model=(str(data["model"]) if data.get("model") else None),
+        model=_aliased_model(path, str(data["model"]) if data.get("model") else None,
+                             has_tariff=tariff is not None),
         context_window=_require_int(data, "context_window"),
         max_output_tokens=_require_int(data, "max_output_tokens"),
         kv_cache_budget_tokens=_require_int(data, "kv_cache_budget_tokens"),
         tool_output_max_tokens=_require_int(data, "tool_output_max_tokens"),
         tokenizer=tokenizer,  # type: ignore[arg-type]
         hf_tokenizer_id=(str(hf_tokenizer_id) if hf_tokenizer_id else None),
-        tokenize_endpoint=str(data["tokenize_endpoint"]),
+        tokenize_endpoint=(str(tokenize_endpoint) if tokenize_endpoint else ""),
         chat_template=str(data["chat_template"]),
         tool_calling=tool_calling,  # type: ignore[arg-type]
         reasoning=reasoning,  # type: ignore[arg-type]
@@ -227,5 +261,5 @@ def load_model_card(path: str | Path) -> ModelCard:
         stop=list(stop_raw),
         request_timeout_s=_require_int(data, "request_timeout_s"),
         disable_thinking=_optional_bool(data, "disable_thinking", False),
-        tariff=_optional_tariff(data, raw),
+        tariff=tariff,
     )

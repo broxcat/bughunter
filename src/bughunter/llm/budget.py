@@ -1,14 +1,20 @@
-"""Token budget — counting bound to the MODEL, never tiktoken/heuristics.
+"""Token budget — counting bound to the MODEL CARD, never a silent heuristic.
 
-Correctif n°1: the token-count source comes from the model card.
+Correctif n°1: the token-count source is an explicit choice of the model card.
   * ``tokenizer: hf``     -> exact local count via the ``tokenizers`` lib (OPTIONAL
                              dep, imported lazily; raises ``TokenizerUnavailable`` if
                              absent).
-  * ``tokenizer: server`` -> POST ``{endpoint}{tokenize_endpoint}`` (e.g. llama.cpp
-                             ``/tokenize``); the server reports its own token count.
+  * ``tokenizer: server`` -> POST ``{endpoint}{tokenize_endpoint}`` (a server exposing
+                             its own tokenizer); the server reports its own count.
+  * ``tokenizer: approx`` -> ``ceil(len(text) / APPROX_CHARS_PER_TOKEN)``: zero
+                             dependency, no network. For cloud endpoints (e.g.
+                             OpenRouter) that expose no tokenizer.
 
-There is NO silent heuristic fallback: an unavailable source raises
-``TokenizerUnavailable``. ``kv_cache_budget_tokens`` is the hard cap.
+``approx`` is an EXPLICIT card choice, never a fallback: an unavailable ``hf`` or
+``server`` source still raises ``TokenizerUnavailable``. ``approx`` is an UPPER BOUND
+used only for the pre-emission cap (``kv_cache_budget_tokens`` is the hard cap,
+checked before a request is sent); exact cost accounting still comes from the
+response ``usage`` block (``CompletionResult.prompt_tokens`` / ``completion_tokens``).
 """
 
 from __future__ import annotations
@@ -27,6 +33,10 @@ if TYPE_CHECKING:
 # Conservative per-message framing overhead (role/delimiters) added to content tokens.
 _PER_MESSAGE_OVERHEAD = 4
 
+# ``tokenizer: approx`` divisor (Unicode code points per token). Real BPE tokenizers
+# average ~3.5-4 chars/token on English text and code, so 3 over-counts there.
+APPROX_CHARS_PER_TOKEN = 3
+
 
 class TokenizerUnavailable(RuntimeError):
     """Raised when the card's requested token-count source cannot be used."""
@@ -38,7 +48,7 @@ class BudgetExceeded(RuntimeError):
 
 @runtime_checkable
 class TokenCounter(Protocol):
-    source: str  # "hf" | "server"
+    source: str  # "hf" | "server" | "approx"
 
     def count(self, text: str) -> int: ...
 
@@ -74,8 +84,25 @@ class HfTokenCounter:
         return len(encoded.ids)
 
 
+class ApproxTokenCounter:
+    """Conservative UPPER-BOUND estimate: ``ceil(len(text) / APPROX_CHARS_PER_TOKEN)``.
+
+    Zero dependency, no network. ``len`` counts Unicode code points: on Latin text and
+    code (~3.5-4 chars/token) the estimate over-counts, so the pre-emission cap stays
+    safe. Dense non-Latin scripts (CJK, etc.) may approach 1 char/token, where this is
+    NOT an upper bound — size ``kv_cache_budget_tokens`` with headroom for such
+    payloads. Only selected by an explicit ``tokenizer: approx`` card.
+    """
+
+    source = "approx"
+
+    def count(self, text: str) -> int:
+        # Integer ceiling division: exact for any length (no float rounding).
+        return -(-len(text) // APPROX_CHARS_PER_TOKEN)
+
+
 class ServerTokenCounter:
-    """Counting via the server's own tokenizer endpoint (e.g. llama.cpp /tokenize)."""
+    """Counting via the server's own tokenizer endpoint (``card.tokenize_endpoint``)."""
 
     source = "server"
 
@@ -126,8 +153,9 @@ class ServerTokenCounter:
 def make_counter(card: ModelCard, provider: Provider | None = None) -> TokenCounter:
     """Build the token counter whose ``source`` matches ``card.tokenizer``.
 
-    No silent fallback: if the requested source is unavailable, raises
-    ``TokenizerUnavailable`` (never a generic heuristic).
+    No silent fallback: if the requested ``hf``/``server`` source is unavailable,
+    raises ``TokenizerUnavailable``. The ``approx`` estimate is returned ONLY when the
+    card explicitly asks for it.
     """
     if card.tokenizer == "hf":
         return HfTokenCounter(card.hf_tokenizer_id or "")
@@ -135,6 +163,8 @@ def make_counter(card: ModelCard, provider: Provider | None = None) -> TokenCoun
         return ServerTokenCounter(
             card.endpoint, card.tokenize_endpoint, api_key_env=card.api_key_env
         )
+    if card.tokenizer == "approx":
+        return ApproxTokenCounter()
     raise TokenizerUnavailable(f"unknown tokenizer source: {card.tokenizer!r}")
 
 

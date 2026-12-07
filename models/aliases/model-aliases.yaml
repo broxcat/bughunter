@@ -1,0 +1,20 @@
+# Model slug aliases: retired provider slug -> live successor (applied by load_model_card
+# to `model:` of every card in the parent models/ directory; ONE hop, no chains).
+#
+# Deliberately minimal; the alias-table pattern is inspired by
+# github.com/awarexone/Agentic-Bug-Hunter.
+# Verified 2026-12-07 against the live OpenRouter catalogue
+# (https://openrouter.ai/api/v1/models): every key is ABSENT from it, every value is LIVE.
+# RE-VERIFY against the live catalogue whenever this file is edited.
+#
+# Lives in a sub-folder so it is never scanned as a model card (models/*.yaml).
+kind: model-aliases
+version: 1
+aliases:
+  anthropic/claude-3-opus: anthropic/claude-opus-4.8
+  anthropic/claude-opus-4: anthropic/claude-opus-4.8
+  anthropic/claude-3.5-sonnet: anthropic/claude-sonnet-4.6
+  anthropic/claude-3.7-sonnet: anthropic/claude-sonnet-4.6
+  anthropic/claude-sonnet-4: anthropic/claude-sonnet-4.6
+  qwen/qwen-2-72b-instruct: qwen/qwen-2.5-72b-instruct
+  openai/gpt-4-turbo: openai/gpt-5

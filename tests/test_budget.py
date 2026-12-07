@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import builtins
 import json as _json
 
 import httpx
 import pytest
 
 from bughunter.llm.budget import (
+    APPROX_CHARS_PER_TOKEN,
+    ApproxTokenCounter,
     Budget,
     BudgetExceeded,
     ServerTokenCounter,
+    TokenCounter,
     TokenizerUnavailable,
     make_counter,
 )
@@ -149,3 +153,63 @@ def test_server_tokenize_non_json_body_raises_unavailable() -> None:
     counter = ServerTokenCounter("http://llm.test/v1", "/tokenize", client=client)
     with pytest.raises(TokenizerUnavailable):
         counter.count("anything")
+
+
+# --- tokenizer: approx (explicit card choice, upper-bound estimate) -----------------------
+
+
+def test_approx_counter_source_and_constant() -> None:
+    assert APPROX_CHARS_PER_TOKEN == 3
+    counter = ApproxTokenCounter()
+    assert counter.source == "approx"
+    assert isinstance(counter, TokenCounter)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", 0),
+        ("a", 1),
+        ("abc", 1),
+        ("abcd", 2),
+        ("abcdef", 2),
+        ("abcdefg", 3),
+        ("é" * 4, 2),  # code points, not UTF-8 bytes
+        ("\U0001f600" * 3, 1),
+        ("x" * 3_000_001, 1_000_001),  # integer ceiling, no float rounding
+    ],
+)
+def test_approx_counter_ceil_arithmetic(text: str, expected: int) -> None:
+    assert ApproxTokenCounter().count(text) == expected
+
+
+def test_make_counter_approx_dispatch_no_tokenizers_no_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_import = builtins.__import__
+
+    def guarded_import(name: str, *args: object, **kwargs: object) -> object:
+        if name == "tokenizers" or name.startswith("tokenizers."):
+            raise AssertionError("approx must never import 'tokenizers'")
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    def no_client(*_a: object, **_k: object) -> None:
+        raise AssertionError("approx must never build an httpx client")
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    monkeypatch.setattr(httpx, "Client", no_client)
+    card = make_card(tokenizer="approx", hf_tokenizer_id=None, tokenize_endpoint="")
+    counter = make_counter(card)
+    assert isinstance(counter, ApproxTokenCounter)
+    assert counter.source == card.tokenizer == "approx"
+    assert counter.count("abcd") == 2
+
+
+def test_budget_with_approx_counter_enforces_cap() -> None:
+    card = make_card(tokenizer="approx", tokenize_endpoint="", kv_cache_budget_tokens=20)
+    budget = Budget(card, ApproxTokenCounter())
+    # 30 chars -> 10 tokens + 4 framing overhead = 14 <= 20
+    assert budget.count_messages([ChatMessage(role="user", content="x" * 30)]) == 14
+    budget.enforce([ChatMessage(role="user", content="x" * 30)])
+    with pytest.raises(BudgetExceeded):
+        budget.enforce([ChatMessage(role="user", content="x" * 60)])  # 20 + 4 > 20

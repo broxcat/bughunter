@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from .budget import (
+    ApproxTokenCounter,
     Budget,
     BudgetExceeded,
     TokenCounter,
     TokenizerUnavailable,
     make_counter,
+)
+from .model_aliases import (
+    ALIASES_RELPATH,
+    ModelAliasError,
+    load_model_aliases,
+    resolve_model_alias,
 )
 from .model_card import ModelCard, ModelCardError, load_model_card
 from .provider import (
@@ -16,6 +23,8 @@ from .provider import (
     CompletionResult,
     OpenAICompatibleProvider,
     Provider,
+    is_openrouter_endpoint,
+    usage_cost,
 )
 from .templates import ChatTemplate, ThinkingSwitch, ToolSpec, get_template
 from .thinking import (
@@ -40,12 +49,15 @@ from .tool_protocol import (
 
 __all__ = [
     "MAX_REPAIR_ATTEMPTS",
+    "ALIASES_RELPATH",
+    "ApproxTokenCounter",
     "Budget",
     "BudgetExceeded",
     "ChatMessage",
     "ChatTemplate",
     "CompletionRequest",
     "CompletionResult",
+    "ModelAliasError",
     "ModelCard",
     "ModelCardError",
     "OpenAICompatibleProvider",
@@ -60,6 +72,8 @@ __all__ = [
     "apply_thinking_directive",
     "canonical_action_json",
     "get_template",
+    "is_openrouter_endpoint",
+    "load_model_aliases",
     "load_model_card",
     "make_counter",
     "native_tool_schema",
@@ -67,8 +81,10 @@ __all__ = [
     "parse_tool_call",
     "parse_with_repair",
     "repair_prompt",
+    "resolve_model_alias",
     "strip_reasoning",
     "thinking_enabled",
     "thinking_label",
     "thinking_request_fields",
+    "usage_cost",
 ]
