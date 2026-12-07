@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.28 — S4-10 LIVRÉ et CLOS (2026-12-03)** : main `42bdac5` → `5891896` ; S4-10c `dac16fb`, S4-10a `d6f126b` (kill
+> **Statut : v1.29 — Cerveau LLM CLOUD via la passerelle OpenRouter (2026-12-07, branche `feat/openrouter-cloud-lot2`)** :
+> PLAN seul, aucun code. Réconcilie le PLAN avec le Lot 1 (`bc01aa9`, `38db166`, `817df25`) et le Lot 2 (tarifs) :
+> cartes livrées `models/or-*.yaml` (une clé `OPENROUTER_API_KEY`), `tokenizer: approx` LÉGITIMÉ comme choix EXPLICITE
+> de carte (borne haute du plafond pré-émission, jamais un repli), en-têtes d'attribution OpenRouter optionnels,
+> `usage_cost` informatif, table d'alias de slugs (DONNÉE, `models/aliases/`), tarif USD PLACEHOLDER sur chaque carte
+> livrée. Deux textes de contrainte amendés (comptage « jamais heuristique », S4-9a « aucun tarif livré ») : v1.29.
+> Formes des interfaces figées INCHANGÉES (seul le `Literal` du tokenizer gagne `"approx"`).
+>
+> **Historique — v1.28 — S4-10 LIVRÉ et CLOS (2026-12-03)** : main `42bdac5` → `5891896` ; S4-10c `dac16fb`, S4-10a `d6f126b` (kill
 > tardif ⇒ 14), S4-10d `9ef4551` (kill et `.env`), S4-10b `5891896` (aucune donnée sur stderr) ; gates 8693 → 8718 → 9394 →
 > 9918 → 11209 passed, 1 skipped ; exceptions K1–K7 seules ; I109–I118 VERTS ; D.25(g), (k), (l) SOLDÉS ; clôture
 > §S4.19.12. En attente : shakedown opérateur ; **S3-2..S3-4 toujours EN PAUSE**. PLAN seul, aucun code.
@@ -325,6 +333,33 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.29 (2026-12-07, cerveau CLOUD via OpenRouter — Lots 1 et 2)** — PLAN seul. Réconcilie le PLAN avec le code du Lot 1
+  (`bc01aa9` tokenizer `approx`, en-têtes d'attribution, alias de slugs ; `38db166` cartes `or-*` remplaçant
+  `qwen3-27b`/`qwen3-moe-a3b`/`smoke-local` ; `817df25` docs) et le Lot 2 (tarif USD sur chaque carte livrée).
+  §0, §1, §2 (exemple `or-claude-opus`, `tokenizer: Literal["hf","server","approx"]`, `tokenize_endpoint` requis SEULEMENT
+  si `server`, `""` sinon — forme du dataclass inchangée), §3 (`provider.py` : `is_openrouter_endpoint`, en-têtes
+  `HTTP-Referer`/`X-Title`, `usage_cost` ; `model_aliases.py` NOUVEAU ; `budget.py` : `ApproxTokenCounter`), §7, §11, §12,
+  §13 hyp. 3 et 5 RÉVISÉES + hyp. 331–338, §14 Q1, P2 (deux cartes), MCP, §S2.1, §S4 (exemple runner, runbook, égression),
+  §S4.18.2/I93 annotés. Le template `qwen3` et `tool_calling: prompted` RESTENT dans le code comme options génériques
+  (endpoint sans outils natifs) ; ce n'est PLUS le chemin de production (cartes livrées : `generic` + `native`).
+  **Textes de CONTRAINTE amendés (explicitement)** :
+  (1) **Comptage de tokens (correctif n°1, §3 `budget.py`, hyp. 5)** — AVANT : « **Interdit** : tiktoken ou toute
+  heuristique de comptage ; aucune heuristique de secours ». APRÈS : « **Interdit** : tiktoken (ou tout tokenizer d'un AUTRE
+  modèle) et tout repli SILENCIEUX. La source est un choix EXPLICITE de la carte : `hf`, `server` ou `approx` ; `approx` =
+  `ceil(len(text)/3)`, borne HAUTE conservatrice utilisée SEULEMENT pour le plafond pré-émission ; `hf`/`server`
+  indisponibles lèvent toujours `TokenizerUnavailable`. » **Justification** : OpenRouter n'expose aucun `/tokenize`, et les
+  modèles fermés (Claude, GPT, Grok) ne publient aucun tokenizer HF ; sans `approx`, aucune carte cloud ne pourrait
+  appliquer le plafond dur `kv_cache_budget_tokens`. L'esprit du correctif n°1 (jamais un comptage générique substitué en
+  silence) est conservé : `approx` est déclaré dans la carte, visible (`source == "approx"`), et le comptage EXACT
+  (tokens, coût) vient toujours du bloc `usage` de la réponse. Réserve : une écriture non latine dense peut approcher
+  1 caractère/token (la borne n'en est plus une) ; la charge envoyée par l'outil est du latin/code.
+  (2) **S4-9a « aucun tarif dans `models/*.yaml` »** (§S4.18.2 schéma A, I93) — APRÈS : « chaque carte LIVRÉE porte un
+  `tariff` USD (montants quotés, BORNES HAUTES PLACEHOLDER à vérifier contre les prix OpenRouter vivants) ». Le test
+  `test_no_shipped_card_carries_a_tariff` est inversé en « chaque carte livrée porte un tarif ». **Justification** : les
+  cartes locales étaient gratuites (aucun défaut honnête) ; une carte cloud a un prix public par slug, et la cible VPS
+  sans tarif sous plafond sort en 2. Un tarif SUR-évalué ne peut que faire suspendre plus tôt (sens sûr).
+  Le model-agnosticisme est INCHANGÉ (aucun slug dans `src/` : la table d'alias est une DONNÉE sous `models/aliases/`).
+  Les six contraintes dures restent intactes par ailleurs ; aucun texte d'entrée de changelog antérieure réécrit.
 - **v1.28 (2026-12-03, CLÔTURE S4-10)** — PLAN seul. §S4.19.12 : livraison S4-10b, table du lot, revue, suivis, incidents et règles ;
   D.25(k) SOLDÉ ; Z1 RETIRÉE (aucune ligne committée modifiée) ; §S4.19.2(12) corrigée (dédup d'ids forgés).
 - **v1.27.8 (2026-12-03, S4-10b — BLOCK du relecteur)** — PLAN seul. §S4.19.2(11) `diagnostics.py` (lieu de l'erreur, errno, indice
@@ -1423,7 +1458,10 @@ Deux couches, jamais confondues :
 - **BUILD** = l'Agent Team Claude Code (toi + sous-agents). Écrit le code. N'exécute
   aucun test de sécurité.
 - **RUNTIME** = les agents de `bughunter` (Recon, Hunter, Validator, Reporter) qui
-  tournent sur le **LLM local** de l'utilisateur et font la chasse réelle.
+  tournent sur le LLM désigné par une **model card** et font la chasse réelle.
+  *(v1.29)* Par défaut ce LLM est **cloud**, via la passerelle **OpenRouter**
+  (`https://openrouter.ai/api/v1`, une seule clé `OPENROUTER_API_KEY` pour tous les
+  fournisseurs) ; tout endpoint OpenAI-compatible reste possible en changeant de carte.
 
 Tout est **CLI + fichiers**. Zéro UI web, zéro serveur HTTP, zéro DB serveur.
 Persistance = JSONL / MD / YAML sur disque.
@@ -1435,7 +1473,7 @@ Persistance = JSONL / MD / YAML sur disque.
 ```
 bughunter-cli/
   pyproject.toml              # packaging, deps, ruff/mypy/pytest config
-  README.md                   # dont: lancer en 27B dense puis MoE en changeant --model
+  README.md                   # dont: changer de modèle (p. ex. Claude Opus ↔ DeepSeek) par --model seul
   PLAN.md                     # ce fichier
   AGENTS.md                   # routeur mince runtime (RoE + schéma finding + sélection skills)
   .gitignore                  # correctif n°4: state/ (evidence HTTP brute = tokens de session + PII comptes de test), .env, datasets de bench
@@ -1472,13 +1510,14 @@ bughunter-cli/
       recon.py  hunter.py  validator.py  reporter.py
     llm/
       __init__.py
-      provider.py             # client unique endpoint OpenAI-compatible
-      model_card.py           # dataclass + loader YAML
+      provider.py             # client unique endpoint OpenAI-compatible (OpenRouter par défaut, v1.29)
+      model_card.py           # dataclass + loader YAML (applique la table d'alias de slugs, v1.29)
+      model_aliases.py        # (v1.29) chargeur strict de <models>/aliases/model-aliases.yaml — aucun slug en dur
       templates/
         __init__.py           # registry: nom -> ChatTemplate
-        base.py  qwen3.py  generic.py
+        base.py  qwen3.py  generic.py   # generic = défaut des cartes cloud ; qwen3 = option (endpoint sans outils natifs)
       tool_protocol.py        # tool-call JSON strict (prompted) + parseur tolérant + réparation ; native optionnel
-      budget.py               # comptage tokens + application kv_cache_budget_tokens
+      budget.py               # comptage tokens (hf | server | approx) + application kv_cache_budget_tokens
       thinking.py             # applique card.disable_thinking via ChatTemplate.thinking_off() (provider + budget)
     tools/
       __init__.py
@@ -1515,9 +1554,14 @@ bughunter-cli/
     training/
       export.py               # export SFT/KTO (TRL) depuis les trajectoires — AUCUN entraînement
       README.md               # format des jeux, règles de labels, split anti-fuite
-  models/
-    qwen3-27b.yaml
-    qwen3-moe-a3b.yaml
+  models/                     # (v1.29) cartes CLOUD via OpenRouter ; seules sources de spécifique-modèle
+    or-claude-opus.yaml       # anthropic/claude-opus-4.8 — tier frontier (hunt/validate)
+    or-claude-sonnet.yaml     # anthropic/claude-sonnet-4.6
+    or-deepseek.yaml          # deepseek/deepseek-chat — tier cheap (surface)
+    or-qwen.yaml              # qwen/qwen-2.5-72b-instruct (Qwen HÉBERGÉ cloud)
+    or-gpt.yaml               # openai/gpt-5
+    routing/example.yaml      # (S2) cheap -> or-deepseek, frontier -> or-claude-opus
+    aliases/model-aliases.yaml  # (v1.29) slug retiré -> successeur (DONNÉE ; jamais scanné comme carte)
   configs/burp_mcp.example.yaml  # (S3-1, FIGÉ v1.17 (2026-11-30)) exemple de config client Burp MCP (aucun secret possible)
   state/<target>/             # (gitignored) scope.json, *.jsonl, journal.md, raw/
                               # (S1b, FIGÉ v1.12) + campaign.jsonl, checkpoints.jsonl, campaign.json,
@@ -1531,6 +1575,7 @@ bughunter-cli/
   configs/runner.example.yaml # (S4, FIGÉ v1.20 (2026-12-01)) exemple de config runner (aucun secret possible)
   packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-4 1160842) bughunter-runner.service + README (runbook) — jamais installé par les tests
   tests/                      # pytest (unit + golden-file parsers)
+    fixtures/offline-card.yaml  # (v1.29) carte de TEST seule (approx, endpoint mort localhost:9) — hors models/
 ```
 
 **Hypothèse (modifiable) :** layout `src/` + package `bughunter`. L'énoncé liste
@@ -1547,31 +1592,46 @@ modèles. **Interdit** de coder en dur ailleurs : nom de modèle, template, fen�
 de contexte, stop tokens, format de tool-call.
 
 ```yaml
-# models/qwen3-27b.yaml
-id: qwen3-27b-q4km            # identifiant unique (tague les trajectoires)
-endpoint: http://localhost:8080/v1
-api_key_env: BUGHUNTER_LLM_API_KEY   # nom de variable d'env (jamais la clé en clair)
-model: null                   # nom modèle côté serveur si requis (sinon null)
-context_window: 32768
-max_output_tokens: 4096
-kv_cache_budget_tokens: 24000 # plafond DUR appliqué par le harnais avant émission
-tool_output_max_tokens: 1500  # plafond de résumé d'outil injecté en contexte
-tokenizer: server             # hf | server — source du comptage (JAMAIS tiktoken/heuristique OpenAI)
-hf_tokenizer_id: null         # ex: "Qwen/Qwen3-27B" quand tokenizer: hf
-tokenize_endpoint: /tokenize  # chemin serveur (llama.cpp) quand tokenizer: server
-chat_template: qwen3          # sélectionne src/bughunter/llm/templates/qwen3.py
-tool_calling: prompted        # prompted | native
-reasoning: hybrid             # hybrid (toggle think) | always | never
+# models/or-claude-opus.yaml  (v1.29 — carte CLOUD via la passerelle OpenRouter)
+id: or-claude-opus            # identifiant unique (tague les trajectoires)
+endpoint: https://openrouter.ai/api/v1
+api_key_env: OPENROUTER_API_KEY   # NOM de la variable d'env (jamais la clé en clair)
+model: anthropic/claude-opus-4.8  # slug OpenRouter (vérifié contre /api/v1/models ; les slugs changent)
+context_window: 1000000       # fenêtre RÉELLE du modèle
+max_output_tokens: 8192
+kv_cache_budget_tokens: 64000 # plafond DUR appliqué par le harnais avant émission (borne la dépense par appel)
+tool_output_max_tokens: 4000  # plafond de résumé d'outil injecté en contexte
+tokenizer: approx             # hf | server | approx — modèle fermé, aucun /tokenize sur OpenRouter (JAMAIS tiktoken)
+chat_template: generic        # OpenRouter applique le chat-template du fournisseur
+tool_calling: native          # outils style OpenAI ; OpenRouter traduit par fournisseur
+reasoning: never              # aucun toggle de raisonnement côté template
 temperature: 0.2
-top_p: 0.9
-stop: ["<|im_end|>"]
-request_timeout_s: 600        # prefill lent assumé (RX 7900 XTX / ROCm)
-disable_thinking: false       # OPTIONNEL (défaut false) — true coupe le raisonnement à chaque requête
+top_p: 1.0
+stop: []
+request_timeout_s: 600
+tariff:                       # (S4-9a ; v1.29 : présent sur CHAQUE carte livrée) BORNE HAUTE PLACEHOLDER
+  currency: USD
+  input_per_mtok: "6.00"      # à vérifier contre les prix OpenRouter vivants avant budget.cost_per_24h
+  output_per_mtok: "30.00"
+# hf_tokenizer_id / tokenize_endpoint : absents (requis seulement pour tokenizer hf / server)
+# disable_thinking : OPTIONNEL (défaut false) — sans effet avec generic (switch vide)
 ```
 
-`models/qwen3-moe-a3b.yaml` : idem avec `id: qwen3-moe-a3b`, `chat_template: qwen3`,
-`context_window`/budgets adaptés. **Critère d'acceptation :**
-`bughunter hunt --model models/qwen3-moe-a3b.yaml ...` marche sans toucher au reste.
+Cartes livrées *(v1.29)* : `or-claude-opus`, `or-claude-sonnet`, `or-deepseek`, `or-qwen`
+(Qwen hébergé cloud), `or-gpt` — toutes `endpoint: https://openrouter.ai/api/v1`,
+`api_key_env: OPENROUTER_API_KEY`, `tokenizer: approx`, `chat_template: generic`,
+`tool_calling: native`, `reasoning: never`, et un `tariff` USD. `context_window` = fenêtre
+réelle ; `kv_cache_budget_tokens` est VOLONTAIREMENT bien plus petit (il borne la dépense
+par appel et la réserve du plafond de coût, pas le modèle). Les cartes locales
+`qwen3-27b`/`qwen3-moe-a3b`/`smoke-local` sont RETIRÉES (`38db166`) ; les tests utilisent
+`tests/fixtures/offline-card.yaml` (carte de test, hors `models/`, jamais listée par `doctor`).
+Le template `qwen3` et `tool_calling: prompted` restent dans le code comme **options
+génériques** pour un endpoint OpenAI-compatible sans outils natifs — ce n'est PAS le chemin
+de production. **Critère d'acceptation :** `bughunter --model models/or-deepseek.yaml hunt ...`
+marche sans toucher au reste (bascule Claude Opus ↔ DeepSeek par `--model` seul).
+
+**Alias de slugs *(v1.29)*** : `load_model_card` applique `<dossier de la carte>/aliases/model-aliases.yaml`
+(`ALIASES_RELPATH`) à `card.model` — voir §3 `model_aliases.py`.
 
 ### `model_card.py` (interface)
 ```python
@@ -1585,9 +1645,9 @@ class ModelCard:
     max_output_tokens: int
     kv_cache_budget_tokens: int
     tool_output_max_tokens: int
-    tokenizer: Literal["hf", "server"]   # source du comptage de tokens
+    tokenizer: Literal["hf", "server", "approx"]   # source du comptage (v1.29 : + "approx", choix EXPLICITE)
     hf_tokenizer_id: str | None          # requis si tokenizer == "hf"
-    tokenize_endpoint: str               # chemin serveur si tokenizer == "server"
+    tokenize_endpoint: str               # REQUIS (non vide) SEULEMENT si tokenizer == "server" ; "" sinon (absent/null)
     chat_template: str
     tool_calling: Literal["prompted", "native"]
     reasoning: Literal["hybrid", "always", "never"]
@@ -1596,8 +1656,14 @@ class ModelCard:
     stop: list[str]
     request_timeout_s: int
     disable_thinking: bool = False       # OPTIONNEL ; true => ChatTemplate.thinking_off() à CHAQUE requête
+    tariff: Tariff | None = None         # (S4-9a, §S4.18.2 ; rappelé v1.29) None = NON tarifée, jamais 0
 
 def load_model_card(path: str | Path) -> ModelCard: ...   # valide, lève sur champ manquant
+# v1.29 : `tokenize_endpoint` n'est plus une clé obligatoire ; tokenizer == "server" sans
+# tokenize_endpoint non vide ⇒ ModelCardError. Puis `card.model` passe par la table d'alias
+# (§3 model_aliases.py) : fichier absent ⇒ inchangé ; fichier invalide ⇒ ModelCardError ;
+# slug retiré sur une carte AVEC `tariff` ⇒ ModelCardError (« update 'model' and 'tariff' ») ;
+# SANS tarif ⇒ alias appliqué + UNE ligne `notice:` sur stderr. Forme de ModelCard inchangée.
 ```
 
 ---
@@ -1639,9 +1705,54 @@ class Provider(Protocol):
 
 class OpenAICompatibleProvider:          # POST {endpoint}/chat/completions
     def __init__(self, card: ModelCard): ...
+
+# v1.29 — ajouts (aucune forme existante modifiée)
+OPENROUTER_HOST = "openrouter.ai"
+OPENROUTER_ATTRIBUTION_ENV: tuple[tuple[str, str], ...] = (
+    ("HTTP-Referer", "BUGHUNTER_OR_REFERER"),
+    ("X-Title", "BUGHUNTER_OR_TITLE"),
+)
+def is_openrouter_endpoint(endpoint: str) -> bool: ...
+    # True ssi schéma https ET hôte == openrouter.ai ou un sous-domaine (urlsplit + comparaison
+    # d'hôte, point final retiré ; JAMAIS une sous-chaîne de l'URL) ; URL invalide ⇒ False.
+def usage_cost(result: CompletionResult) -> float | None: ...
+    # raw["usage"]["cost"] s'il est numérique (bool exclu) et fini ; sinon None. INFORMATIF :
+    # ni le comptage de tokens ni le plafond de coût (S4-9a, prix de la carte) ne le consomment.
 ```
-Un seul client HTTP vers un endpoint **OpenAI-compatible** (llama.cpp HIP / Ollama /
-tout serveur compatible). `base_url` = `card.endpoint`, clé lue via `card.api_key_env`.
+Un seul client HTTP vers un endpoint **OpenAI-compatible** — par défaut la passerelle
+**OpenRouter** (`https://openrouter.ai/api/v1`, *v1.29*), ou tout serveur compatible.
+`base_url` = `card.endpoint`, clé lue via `card.api_key_env` (`OPENROUTER_API_KEY` pour
+les cartes livrées). Les comptes de tokens viennent du bloc `usage` de la réponse.
+**En-têtes d'attribution *(v1.29)*** : SEULEMENT si `is_openrouter_endpoint(card.endpoint)`,
+`HTTP-Referer` (env `BUGHUNTER_OR_REFERER`) et `X-Title` (env `BUGHUNTER_OR_TITLE`) sont
+ajoutés, chacun seulement s'il est défini, non vide et en ASCII IMPRIMABLE (`0x20..0x7E` ;
+CR/LF, contrôle ou non-ASCII ⇒ en-tête OMIS, jamais envoyé, jamais une erreur). Tout autre
+endpoint (http, autre hôte) reçoit des en-têtes STRICTEMENT identiques à avant v1.29.
+
+### `model_aliases.py` — slugs retirés *(v1.29)*
+La table est une **DONNÉE**, jamais du code (aucun slug dans `src/` : contrainte
+model-agnostique) : `models/aliases/model-aliases.yaml`, à côté des cartes, dans un
+sous-dossier que `doctor` ne parcourt jamais (il ne lit que `models/*.yaml`).
+```yaml
+kind: model-aliases          # OBLIGATOIRE — discriminant
+version: 1                   # OBLIGATOIRE — seule valeur (int non-bool)
+aliases:                     # OBLIGATOIRE — mapping str -> str
+  anthropic/claude-3-opus: anthropic/claude-opus-4.8   # clé = slug ABSENT du catalogue vivant, valeur = slug VIVANT
+```
+```python
+ALIASES_RELPATH = Path("aliases") / "model-aliases.yaml"   # relatif au dossier de la carte
+class ModelAliasError(ValueError): ...    # nomme une clé (si forme de slug ≤ 80 car.), JAMAIS une valeur
+def load_model_aliases(path: str | Path) -> Mapping[str, str]: ...   # MappingProxyType, validation stricte
+def resolve_model_alias(slug: str | None, aliases: Mapping[str, str]) -> str | None: ...  # UN saut ; inconnu ⇒ inchangé
+```
+Validation : `SafeLoader` à clés UNIQUES (doublon ⇒ erreur) ; clés de premier niveau EXACTES
+`{kind, version, aliases}` ; clés et valeurs = chaînes non vides ; auto-référence refusée ;
+**aucune chaîne** (une valeur qui est aussi une clé ⇒ erreur) ; YAML invalide ⇒ nom du type
+d'exception seul. Dans `load_model_card` : fichier absent ⇒ aucun alias ; invalide ⇒
+`ModelCardError("model aliases: …")` ; slug retiré sur une carte AVEC `tariff` ⇒
+`ModelCardError` (le plafond de coût facturerait le nouveau modèle au prix déclaré pour l'ancien) ;
+SANS tarif ⇒ alias appliqué + UNE ligne `notice: model slug <old> is retired, using <new>`
+sur stderr (les slugs ne sont pas des secrets ; aucun tarif n'est jamais affiché).
 
 ### `templates/`
 `ChatTemplate` isole les spécificités d'une famille de modèles :
@@ -1668,14 +1779,18 @@ class ThinkingSwitch:
 (tout ce qui suit l'ouvrant est du raisonnement), ou marqueur de fin isolé situé dans
 une chaîne entre guillemets (indiscernable d'une donnée d'action). Le tour est alors
 réparé, jamais exécuté.
-`qwen3.py` (tokens `<|im_*|>`, balises `<think>`), `generic.py` (neutre). Le serveur
-OpenAI-compatible applique son propre chat-template côté modèle ; l'adaptateur ici
+`qwen3.py` (tokens `<|im_*|>`, balises `<think>`), `generic.py` (neutre — *v1.29* : template
+de TOUTES les cartes livrées ; `qwen3` reste une option pour un endpoint auto-hébergé, hors
+chemin de production). Le serveur
+OpenAI-compatible (OpenRouter : le fournisseur) applique son propre chat-template côté modèle ; l'adaptateur ici
 gouverne **le toggle de raisonnement, le catalogue d'outils en mode `prompted`, et le
 découpage think/visible** — jamais un token codé en dur hors de ces adaptateurs.
 
-### `tool_protocol.py` (mode `prompted` par défaut)
-Beaucoup de modèles locaux n'ont pas de native tool-calling fiable. Enveloppe JSON
-stricte que le modèle doit émettre :
+### `tool_protocol.py` (modes `prompted` et `native`)
+*(v1.29)* Les cartes livrées (cloud, OpenRouter) sont en `tool_calling: native` ; OpenRouter
+traduit le format d'outils par fournisseur. Le mode `prompted` reste une **option générique**
+pour un endpoint sans tool-calling natif fiable (hors chemin de production). Enveloppe JSON
+stricte que le modèle doit émettre en mode `prompted` :
 ```json
 {"thought": "…", "action": {"tool": "http_get", "args": {"url": "…"}}}
 ```
@@ -1688,7 +1803,7 @@ class ParseOutcome: ok: bool; call: ToolCall | None; error: str | None
 
 def strip_reasoning(text: str, template: ChatTemplate) -> str:
     # correctif n°2 : ISOLE puis RETIRE tout bloc de raisonnement (<think>…</think>
-    # ou équivalent Qwen3 hybrid) AVANT l'extraction JSON. 27B et MoE diffèrent
+    # ou équivalent Qwen3 hybrid) AVANT l'extraction JSON. Les modèles diffèrent
     # selon le mode thinking ; on normalise ici. Le think retiré est loggué séparément.
     ...
 def parse_tool_call(text: str, template: ChatTemplate) -> ParseOutcome: ...
@@ -1702,26 +1817,45 @@ def repair_prompt(error: str) -> str: ...             # re-prompt sur échec
 MAX_REPAIR_ATTEMPTS = 2   # correctif n°2 : CAP dur. Au-delà -> échec propre loggué
                           # (RepairExhausted), jamais de boucle qui brûle le prefill.
 ```
-Chemin `native` (optionnel) : passe `tools=[…]`, lit `tool_calls`. Sélectionné par
-`card.tool_calling`.
+Chemin `native` : passe `tools=[…]`, lit `tool_calls`. Sélectionné par
+`card.tool_calling` (*v1.29* : chemin des cartes livrées).
 
-### `budget.py` — comptage **lié au modèle** (correctif n°1)
-**Interdit** : tiktoken ou toute heuristique de comptage « OpenAI ». La source du
-comptage vient de la **model card** :
+### `budget.py` — comptage **lié à la model card** (correctif n°1, amendé v1.29)
+**Interdit** : tiktoken (ou tout tokenizer d'un AUTRE modèle) et tout repli
+**silencieux** vers un comptage générique. La source du comptage est un choix
+**EXPLICITE** de la **model card** :
 - `tokenizer: hf` → tokenizer HF du modèle (`hf_tokenizer_id`), comptage exact local.
 - `tokenizer: server` → appel à l'endpoint `card.endpoint + card.tokenize_endpoint`
-  (ex. llama.cpp `/tokenize`), qui renvoie le nombre de tokens du serveur lui-même.
+  (serveur exposant son propre tokenizer), qui renvoie le nombre de tokens du serveur.
+- `tokenizer: approx` *(v1.29)* → `ApproxTokenCounter` : `ceil(len(text) / APPROX_CHARS_PER_TOKEN)`
+  avec `APPROX_CHARS_PER_TOKEN = 3` (plafond ENTIER `-(-n // 3)`, aucun flottant), zéro
+  dépendance, aucun réseau. Borne **HAUTE conservatrice** (les BPE réels font ~3,5–4
+  caractères/token sur du latin et du code) utilisée **SEULEMENT** pour le plafond
+  pré-émission `kv_cache_budget_tokens`. Le comptage EXACT (tokens facturés, coût) vient
+  TOUJOURS du bloc `usage` de la réponse (`CompletionResult.prompt_tokens`/`completion_tokens`).
+  Raison : OpenRouter n'expose aucun `/tokenize` et les modèles fermés (Claude, GPT, Grok) ne
+  publient aucun tokenizer HF. Réserve : une écriture non latine dense (CJK…) peut approcher
+  1 caractère/token — la borne n'en est alors plus une ; la charge envoyée par l'outil (prompts,
+  résumés d'outils, JSON, code) est du latin/code ; dimensionner `kv_cache_budget_tokens` avec
+  marge sinon.
 
 ```python
+APPROX_CHARS_PER_TOKEN = 3
+
 class TokenCounter(Protocol):
-    source: Literal["hf", "server"]
+    source: Literal["hf", "server", "approx"]   # == card.tokenizer (v1.29 : + "approx" ; le code annote `str`, mêmes valeurs)
     def count(self, text: str) -> int: ...
 
+class ApproxTokenCounter:  # v1.29
+    source = "approx"
+    def count(self, text: str) -> int: ...   # -(-len(text) // APPROX_CHARS_PER_TOKEN)
+
 def make_counter(card: ModelCard, provider: Provider | None = None) -> TokenCounter:
-    # tokenizer == "hf"  -> HfTokenCounter(card.hf_tokenizer_id)
+    # tokenizer == "hf"     -> HfTokenCounter(card.hf_tokenizer_id)
     # tokenizer == "server" -> ServerTokenCounter(card.endpoint + card.tokenize_endpoint)
-    # AUCUN fallback silencieux : si la source demandée est indisponible -> lève
-    # TokenizerUnavailable (ne retombe jamais sur une heuristique générique).
+    # tokenizer == "approx" -> ApproxTokenCounter()   (SEULEMENT sur demande explicite de la carte)
+    # AUCUN fallback silencieux : si la source hf/server demandée est indisponible -> lève
+    # TokenizerUnavailable (ne bascule JAMAIS vers approx ni vers une autre heuristique).
     ...
 
 class Budget:
@@ -1737,6 +1871,8 @@ comptage-là**.
 **Test requis (correctif n°1)** : un test vérifie que `make_counter` produit bien un
 counter dont `source` correspond à `card.tokenizer`, et qu'une source indisponible
 lève `TokenizerUnavailable` au lieu de retomber silencieusement sur une heuristique.
+*(v1.29)* Plus : `approx` = plafond entier exact (vecteurs 0, 1, 3, 4 caractères…), et une
+carte `hf`/`server` dont la source est indisponible ne produit JAMAIS un `ApproxTokenCounter`.
 
 ---
 
@@ -1926,7 +2062,7 @@ réécritures atomiques — cf. « Incrément S1.5 » §S1.5.1.
 ```json
 {"id":"hy_…","ts":"…","endpoint_id":"ep_…","family":"idor","wstg":["WSTG-ATHZ-04"],
  "state":"open|confirmed|rejected","rationale":"…","reject_reason":null,
- "skill":"idor","agent":"hunter","model_id":"qwen3-27b-q4km"}
+ "skill":"idor","agent":"hunter","model_id":"or-claude-opus"}
 ```
 
 ### `findings.jsonl`
@@ -2022,7 +2158,7 @@ bughunter export-dataset --target <t> --format sft|kto [--model <model_id|card.y
                    [--heldout-fraction F] [--strict-labels]
 ```
 `--target` résout `state/<target>/`. `--model` est le **seul** levier pour changer de
-modèle (27B dense ↔ MoE).
+modèle (p. ex. Claude Opus ↔ DeepSeek, *v1.29*).
 
 **(S1b, FIGÉ v1.12)** `bughunter [--model <card>] campaign run|resume|status|review|approve|reject|
 requeue|discard|report <target> …` — surface complète, codes de sortie : « Incrément S1 » §S1.12.
@@ -2048,7 +2184,7 @@ unkill` et `campaign resume … --unattended --runner-config <f>` ; codes moteur
 | **P0** Fondations | squelette CLI, `llm/*` + 2 model cards, `scope_guard`+`policy`, `budget`, `tool_protocol`, logger trajectoires, 1 wrapper outil parsé, boucle ReAct minimale contre endpoint local ; tests unitaires scope_guard+budget | core-engineer, tooling-engineer, eval-engineer | reviewer |
 | **P1** Verticale IDOR | `AGENTS.md` + `recon/SKILL.md` + `idor/SKILL.md` + agents recon/hunter + ledgers + vues ; IDOR bout-en-bout sur Juice Shop, finding avec evidence | skill-author, core-engineer, tooling-engineer | reviewer |
 | **P2** Validator + couverture | Validator indépendant + SSRF/XSS/auth-bypass ; harnais XBOW local + baseline chiffrée | core-engineer, skill-author, eval-engineer | reviewer |
-| **P3** Durcissement | compaction mémoire, business-logic, rapport final triable, doc multi-modèles (27B vs MoE), métriques comparées | tous | reviewer |
+| **P3** Durcissement | compaction mémoire, business-logic, rapport final triable, doc multi-modèles (27B vs MoE ; *v1.29* : cartes cloud frontier vs cheap), métriques comparées | tous | reviewer |
 | **S1a** Refacto per-item (FIGÉ v1.12 ; commits S1a-1/2/3) | `*_one` per-item + `FactsDigest`/`HuntOutcome`/`ValidateOutcome` ; `run_hunt*`/`run_validate*` = boucles minces ; `orchestrator/verticals.py` (déplacement pur depuis `cli.py`, alias conservés) ; golden de câblage IDOR seul (S1a-1) + tests d'entrée per-item (S1a-2) ; autres familles = tests existants inchangés | core-engineer, eval-engineer | reviewer (équivalence octet pour octet) |
 | **S1b-1** Noyau campagne (FIGÉ v1.12) | `campaign/{model,transitions,feedback,admission,store}.py` + tests unitaires | core-engineer, tooling-engineer, eval-engineer | reviewer (I1, I2, I7, I8, I10, I14, I15) |
 | **S1b-2** Moteur + HITL + rapport (FIGÉ v1.12) | `campaign/{engine,checkpoints,report}.py` + tests moteur hermétiques | core-engineer, eval-engineer | reviewer (I3–I6, I9, I13 rapport, I16, I17) |
@@ -2070,15 +2206,22 @@ les PID qu'il a lancés (§S4.18.10.D).
 1. **Langage** : Python ≥ 3.11. Outils : `uv` (fallback `pip`), `ruff`, `mypy`,
    `pytest`. Typage strict.
 2. **Layout** `src/bughunter/` (paths logiques de l'énoncé respectés dessous).
-3. **Endpoint LLM** : OpenAI-compatible `/chat/completions` par défaut (llama.cpp HIP
-   / Ollama). Mode `prompted` tool-calling par défaut (plus fiable en local), `native`
-   optionnel via la model card.
+3. **Endpoint LLM** *(révisée v1.29)* : OpenAI-compatible `/chat/completions`, par défaut la
+   passerelle **OpenRouter** (`https://openrouter.ai/api/v1`, une clé `OPENROUTER_API_KEY`
+   pour tous les fournisseurs). Cartes livrées : `tool_calling: native` + `chat_template:
+   generic` ; `prompted` (et le template `qwen3`) restent des options génériques pour un
+   endpoint sans outils natifs, hors chemin de production. *(Avant v1.29 : llama.cpp HIP /
+   Ollama, `prompted` par défaut.)*
 4. **Rate-limit & plages horaires** : locaux (mémoire + verrou fichier), **pas de
    Redis** (contrainte « zéro DB serveur »). Défauts hérités : 5 req/s, concurrency 2.
-5. **Comptage tokens (correctif n°1)** : source liée à la model card — tokenizer HF
-   (`tokenizer: hf`) ou endpoint serveur `/tokenize` (`tokenizer: server`). **Aucune
-   heuristique de secours** : source indisponible ⇒ `TokenizerUnavailable` (jamais un
-   fallback silencieux). `kv_cache_budget_tokens` = plafond dur sur ce comptage.
+5. **Comptage tokens (correctif n°1, révisée v1.29)** : source choisie EXPLICITEMENT par la
+   model card — tokenizer HF (`tokenizer: hf`), endpoint serveur (`tokenizer: server`) ou
+   estimation `approx` = `ceil(len(text)/3)` (`tokenizer: approx`, borne HAUTE conservatrice,
+   pour les endpoints cloud sans tokenizer : OpenRouter n'a pas de `/tokenize`, les modèles
+   fermés n'ont pas de tokenizer HF). **Aucun repli silencieux** : source `hf`/`server`
+   indisponible ⇒ `TokenizerUnavailable` (jamais une bascule vers `approx`) ; tiktoken
+   toujours interdit. `kv_cache_budget_tokens` = plafond dur sur ce comptage ; le comptage
+   exact (tokens, coût) vient du bloc `usage` de la réponse.
 6. **Datasets de bench** (XBOW/DVWA/Juice Shop) : fournis/placés par l'utilisateur,
    lus depuis un chemin/URL configurable, **jamais commités**.
 7. **git** : `git init` au tout début de P0 (dépôt absent actuellement).
@@ -2099,7 +2242,7 @@ les PID qu'il a lancés (§S4.18.10.D).
 12. **Épuisement différencié** : négatifs cohérents ⇒ `discarded` (`EXHAUSTED_NEGATIVE`) ; désaccord
     hunter/validator ou « non sondé » ⇒ `needs_human` — n'inonde pas l'humain de vrais négatifs.
 13. **`attempts` = nombre d'essais en échec ; épuisé ssi `attempts >= max_attempts` ; défaut 2**
-    (1 reformulation) — coût LLM local ; les probes actuelles sont largement déterministes.
+    (1 reformulation) — coût LLM (cloud, v1.29) ; les probes actuelles sont largement déterministes.
 14. **`approved_by` obligatoire pour toute recon/chasse** (`ck_…`|`human`|`scope`|`auto:no-gate`|
     `import`) — un seul invariant vérifiable quelle que soit la config des gates.
 15. **Gates = fichiers + CLI, jamais stdin** ; `approve` exige une sélection explicite
@@ -2737,7 +2880,8 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      le guard reste sans E/S de journal.
 190. **URL du webhook par `url_env`, résolue au démarrage** — la règle des secrets l'impose (H2) ;
      une variable manquante doit échouer avant toute écriture, pas à la première alerte.
-191. **`http` seulement vers une IP littérale de bouclage/Tailscale** — WireGuard chiffre le lien ;
+191. **`http` seulement vers une IP littérale de bouclage/Tailscale** *(notifications ; v1.29 : le LLM par défaut est
+     OpenRouter en `https`, ce lien Tailscale n'est plus LE montage)* — WireGuard chiffre le lien ;
      un nom (MagicDNS compris) peut résoudre ailleurs.
 192. **`FanoutNotifier` à mémoire de livraison par canal** — un réessai ne duplique pas le log ;
      `Notifier`, `RunnerDeps` et la file de réessais du superviseur restent inchangés.
@@ -2948,7 +3092,8 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 269. **Montants : chaînes décimales quotées SEULEMENT** *(révisée v1.25.2 : « ou entier » retiré)* —
      la résolution YAML 1.1 des entiers (`010`, `1:30`, `1_000`, `0x10`) peut sous-compter ; `0.1` n'est
      pas représentable ; deux guillemets suffisent.
-270. **Zéro explicite ≠ absent** — un modèle local gratuit se déclare ; l'oubli est un refus.
+270. **Zéro explicite ≠ absent** — un modèle local gratuit se déclare ; l'oubli est un refus. *(v1.29 : les cartes
+     livrées sont cloud et portent un tarif USD NON nul, hyp. 338 ; `"0"` reste valide pour un endpoint auto-hébergé.)*
 271. **Réservation write-ahead atomique pour le coût** — un crash ou la concurrence ne doit jamais
      faire compter moins que la réserve *(formulation v1.25.3)* ; `TokenMeter` n'est pas modifié (suivi
      D.25(b)).
@@ -3073,11 +3218,35 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 330. **Id de notification : forme générée EXACTE, sinon `null`** *(v1.27.8)* — aucun test committé n'en dépend (sondé) ;
      un jeu de caractères plus large (`[A-Za-z0-9]{1,32}`) laisserait passer un nom de cible sans point.
 
+**Hypothèses v1.29 — cerveau cloud via OpenRouter**
+
+331. **OpenRouter = endpoint par défaut, toujours lu depuis la carte** — une clé pour tous les fournisseurs ;
+     aucun nom d'hôte ni slug n'entre dans `src/` hors `OPENROUTER_HOST` (constante de PROTOCOLE pour les en-têtes
+     d'attribution, pas un choix de modèle : un endpoint non OpenRouter reste servi à l'identique).
+332. **`tokenizer: approx` = choix déclaré, jamais un repli** — sans lui aucune carte cloud ne peut appliquer le plafond
+     dur ; `hf`/`server` indisponibles lèvent toujours (correctif n°1 préservé dans son intention).
+333. **Diviseur 3, plafond entier** — sur-compte le latin/code (~3,5–4 car./token) ⇒ le plafond reste sûr ; l'arithmétique
+     entière évite tout arrondi flottant ; le dépassement réel éventuel (écriture dense) est borné par `usage` a posteriori.
+334. **`tokenize_endpoint` requis seulement pour `server`** — une carte `hf`/`approx` ne fait aucune requête de
+     tokenisation ; `""` garde la forme figée `str` du dataclass (l'égression l'ignore déjà quand il est vide).
+335. **En-têtes d'attribution : OpenRouter https seulement, ASCII imprimable, valeur fautive OMISE** — ne rien fuiter
+     vers un autre endpoint ; une valeur avec CR/LF ne doit ni injecter un en-tête ni faire échouer l'appel.
+336. **`usage_cost` informatif seulement** — le coût rapporté est en crédits de la passerelle, absent ailleurs ; le
+     plafond S4-9a reste calculé sur le tarif DÉCLARÉ de la carte (write-ahead, exact, indépendant du fournisseur).
+337. **Alias de slugs : DONNÉE à côté des cartes, un saut, strict ; refus si tarif** — un slug en dur dans `src/` violerait
+     le model-agnosticisme ; une chaîne masquerait un cycle ; un tarif déclaré pour l'ancien modèle serait faux pour le
+     nouveau (le plafond de coût sous-facturerait) ⇒ l'humain met à jour `model` ET `tariff`.
+338. **Tarif USD sur chaque carte livrée = BORNE HAUTE PLACEHOLDER** — au-dessus de chaque fournisseur listé au
+     2026-12-07 (surcoûts d'écriture de cache non modélisés) ; sur-évaluer suspend plus tôt (sens sûr) ; à vérifier
+     contre `https://openrouter.ai/api/v1/models` avant de compter sur `budget.cost_per_24h`.
+
 ---
 
 ## 14. Questions ouvertes — TRANCHÉES (validation v1.1)
 
-- **Q1 (endpoint)** : défaut `http://localhost:8080/v1`, **toujours lu depuis la model
+- **Q1 (endpoint)** *(historique v1.1 ; RÉVISÉE v1.29 : défaut `https://openrouter.ai/api/v1`,
+  cartes `models/or-*.yaml`, smoke de plomberie = carte de test `tests/fixtures/offline-card.yaml`
+  sans réseau ; le texte ci-dessous décrit l'ancien montage local)* : défaut `http://localhost:8080/v1`, **toujours lu depuis la model
   card**. P0 smoke-teste la plomberie (ReAct, tool_protocol, scope_guard, budget) avec
   un **petit modèle rapide**, pas le gros Qwen. Variante Ollama documentée dans le
   README : `ollama serve` + un 7B, card pointant `http://localhost:11434/v1`. Bascule
@@ -3141,7 +3310,7 @@ si `cross_user_access` et evidence capturée → `Hypothesis(confirmed)` + `Find
 `run_validate` → pour chaque finding `draft`, sous-tâche validator à contexte
 indépendant qui re-teste ; écrit `validator` + `status=validated|retracted`.
 Démo P1 : IDOR réel sur Juice Shop (`/rest/basket/{id}`), evidence = diff HTTP
-cross-user, re-validé. Pilote LLM scriptable (pas d'endpoint Qwen dans le sandbox) ;
+cross-user, re-validé. Pilote LLM scriptable (aucun endpoint LLM dans le sandbox) ;
 l'exploit, l'evidence et la validation sont réels.
 
 ## P2 — Recon CLI + agents sur deux cards (contrats figés)
@@ -3200,14 +3369,17 @@ dérive/charge ; `seed_urls` gère l'apex d'un wildcard. `validate` lit un
 `accounts.json` optionnel (gitignoré). `status` = doctor (model cards + outils recon).
 
 ### Validation deux cards (`tests/test_two_cards.py`)
-La chaîne recon→hunt→validate donne le MÊME résultat (tag `model_id` par carte) sur
-`qwen3-27b.yaml` et `qwen3-moe-a3b.yaml` ; un budget KV serré déclenche la compaction
-d'historique model-bound. Carte MoE : Ollama `:11434`, `tokenizer: hf` (pas de `/tokenize`).
-**Shakedown sur le vrai Qwen (27B + MoE) = étape utilisateur** ; le sandbox n'a pas d'endpoint.
+*(v1.29)* La chaîne recon→hunt→validate donne le MÊME résultat (tag `model_id` par carte) sur
+deux cartes cloud LIVRÉES : `or-claude-opus.yaml` (frontier) et `or-deepseek.yaml` (cheap) —
+même template `generic`, ids et `context_window` distincts ; un budget KV serré déclenche la
+compaction d'historique model-bound. Aucun endpoint n'est contacté (cerveau déterministe,
+compteur stubbé). **Shakedown sur OpenRouter réel = étape utilisateur** (clé
+`OPENROUTER_API_KEY`) ; le sandbox n'a pas d'endpoint. *(Avant v1.29 : deux cartes Qwen
+locales `qwen3-27b`/`qwen3-moe-a3b`, retirées.)*
 
 ## Incrément MCP — Serveur unique + packaging Claude/ChatGPT (contrats figés)
 
-Cerveau "client MCP externe" AJOUTÉ au cerveau Qwen local, jamais à sa place. Un seul
+Cerveau "client MCP externe" AJOUTÉ au cerveau `hunt` intégré (model card ; *v1.29* : cloud via OpenRouter, auparavant Qwen local), jamais à sa place. Un seul
 serveur sert Claude ET ChatGPT ; moteur, `scope_guard`, skills partagés. Aucun nouvel
 outil offensif (on expose l'existant). IDOR reste la seule famille.
 
@@ -5315,14 +5487,15 @@ l'engineer en S2-1, à l'identique aux commentaires près, et sert de fixture au
 kind: routing                 # OBLIGATOIRE — discriminant : un fichier de routing n'est jamais une card
 version: 1                    # OBLIGATOIRE — seule valeur acceptée
 tiers:                        # OPTIONNEL — étiquettes LIBRES de l'utilisateur (Q1) -> chemin de card
-  light: ../qwen3-moe-a3b.yaml
-  heavy: ../qwen3-27b.yaml
-default: heavy                # OPTIONNEL — tier ou chemin ; phase non listée ⇒ default, puis --model
+  cheap: ../or-deepseek.yaml  # (v1.29 ; avant : light -> ../qwen3-moe-a3b.yaml)
+  frontier: ../or-claude-opus.yaml  # (v1.29 ; avant : heavy -> ../qwen3-27b.yaml)
+default: frontier             # OPTIONNEL — tier ou chemin ; phase non listée ⇒ default, puis --model
 phases:                       # OPTIONNEL — sous-ensemble de ROUTABLE_PHASES -> tier ou chemin
-  surface: light
-  hunt: heavy
-  validate: heavy
+  surface: cheap
+  hunt: frontier
+  validate: frontier
 ```
+*(v1.29)* Les deux tiers passent par OpenRouter : une seule `OPENROUTER_API_KEY`.
 Règles de validation (toutes AU CHARGEMENT, avant toute construction de provider) :
 - YAML `safe_load` ⇒ mapping ; clés de premier niveau ⊆ `{kind, version, tiers, default, phases}`
   (inconnue ⇒ erreur, même discipline que `CampaignConfig.from_record`) ; `kind == "routing"`,
@@ -7862,7 +8035,7 @@ logs:
 targets:
   - target: acme.example           # nom passé à `campaign resume` (campagne créée par un humain)
     alias: t1                      # seul identifiant de cible envoyé dans une notification
-    model: /opt/bughunter/models/qwen3-27b.yaml   # OU routing: <routing.yaml> — exactement un
+    model: /opt/bughunter/models/or-claude-opus.yaml   # OU routing: <routing.yaml> — exactement un (v1.29 ; avant : qwen3-27b.yaml)
     requests_per_hour: 1200
 ```
 Les gates exigés ne sont PAS configurables (constante, Q10) et le budget n'a pas de mode
@@ -7961,7 +8134,8 @@ WantedBy=multi-user.target
 ```
 Docs (`packaging/systemd/README.md`, README, annexe SHAKEDOWN) : utilisateur système dédié,
 installation `/opt/bughunter` (`uv sync --frozen --no-dev`), config `/etc/bughunter/runner.yaml`
-(`root:bughunter 0640`), secrets dans `runner.env` (`0640`), LLM local ou via IP Tailscale,
+(`root:bughunter 0640`), secrets dans `runner.env` (`0640`, dont `OPENROUTER_API_KEY` *v1.29*), LLM cloud via OpenRouter
+en `https` *(v1.29 ; avant : LLM local ou via IP Tailscale, toujours possible par une autre carte)*,
 `systemctl enable --now`, `journalctl -u bughunter-runner`, `runner kill`/`unkill` + `systemctl
 start`, contrôle `systemd-analyze security`. Option Docker : DOCUMENTÉE seulement (Docker absent
 du VPS) — même commande `runner run` dans l'image existante, volume `state/`.
@@ -9448,7 +9622,7 @@ class EmailNotifier:
 maintenant**, **B en opt-in seulement**, C et D documentées seulement) :
 | Option | Couvre | Limites | Statut |
 |---|---|---|---|
-| **A. Drop-in « deny-internal »** (`IPAddressDeny=` des plages internes, `IPAddressAllow=` bouclage + LLM/tokenizer/notifications internes + IP/CIDR littéraux du scope) | TOUT le cgroup : HTTP Python, LLM, **binaires Go de recon** ; ferme métadonnées cloud, lien-local, RFC 1918, CGNAT même si un hôte du scope y RÉSOUT (rebinding DNS) | statique, sans DNS des cibles ; ne restreint PAS l'Internet public (le guard le fait par nom) ; le bouclage reste joignable (LLM local, résolveur `127.0.0.53`, Burp) | **ACTIVÉE** (rendue par `runner egress`, installée par l'opérateur) |
+| **A. Drop-in « deny-internal »** (`IPAddressDeny=` des plages internes, `IPAddressAllow=` bouclage + LLM/tokenizer/notifications internes + IP/CIDR littéraux du scope) | TOUT le cgroup : HTTP Python, LLM, **binaires Go de recon** ; ferme métadonnées cloud, lien-local, RFC 1918, CGNAT même si un hôte du scope y RÉSOUT (rebinding DNS) | statique, sans DNS des cibles ; ne restreint PAS l'Internet public (le guard le fait par nom ; *v1.29* : OpenRouter, public, reste donc joignable) ; le bouclage reste joignable (LLM local éventuel, résolveur `127.0.0.53`, Burp) | **ACTIVÉE** (rendue par `runner egress`, installée par l'opérateur) |
 | **B. Drop-in « allowlist »** (`IPAddressDeny=any` + allow bouclage, LLM, tokenizer, notifications, IP résolues des hôtes EXACTS et IP/CIDR du scope) | tout le cgroup, Internet compris | instantané DNS au rendu : IP de CDN tournantes ⇒ connexions bloquées jusqu'au re-rendu (échec fermé, erreurs de transport) ; IP de CDN PARTAGÉES ⇒ n'isole pas un hôte hors scope (le guard le fait) ; impossible avec un actif `WILDCARD_DOMAIN` | **OPT-IN** (`--egress-mode allowlist`, v1.22.10) |
 | **C. nftables `meta skuid`** + assistant root mettant à jour des jeux d'IP | idem B, dynamique | démon privilégié qui résout le DNS : nouvelle surface root, hors « CLI + fichiers » | documentée seulement |
 | **D. Contrôle applicatif des IP résolues** dans `HttpClient` après l'ALLOW du guard | HTTP Python seulement | TOCTOU (httpx re-résout), DNS dans le chemin chaud, pas la recon Go ; doublon de A | documentée seulement |
@@ -9579,6 +9753,18 @@ le texte (b) ci-dessus.)*
   `card.tokenize_endpoint` s'il est non vide, des cartes DISTINCTES (par `card.id`) de toutes les
   cibles, numérotés `llm endpoint #<n>` / `tokenizer endpoint #<n>` dans l'ordre de la config ;
   hôtes identiques fusionnés (le premier rôle gagne).
+- **Cartes cloud OpenRouter *(v1.29, aucun changement de code d'égression)*** : l'hôte LLM est
+  DÉRIVÉ de `card.endpoint` ⇒ `openrouter.ai` pour les cartes livrées (`tokenize_endpoint` vide pour
+  `approx` ⇒ aucun endpoint tokenizer). **deny-internal** : `openrouter.ai` résout vers des adresses
+  PUBLIQUES, hors `INTERNAL_RANGES` ⇒ aucune ligne `IPAddressAllow=` à son nom ; l'Internet public
+  (donc OpenRouter) reste ouvert par construction (Allow gagne sur Deny, Deny = plages internes
+  seulement). **allowlist** : les adresses de `openrouter.ai` RÉSOLUES AU RENDU sont listées
+  (`llm endpoint #<n>`) — instantané de CDN : si les appels LLM échouent (erreurs de transport),
+  RE-RENDRE le drop-in ; `--no-resolve` ⇒ `EgressError` (2) en allowlist. `IPAddressAllow=` est
+  IP-SEULEMENT : le port `:443` NE PEUT PAS être exprimé à cette couche ; la restriction au service
+  vient de la couche applicative (TLS vers `openrouter.ai` + clé bearer `OPENROUTER_API_KEY`).
+  Le LLM n'étant plus sur le bouclage ni sur Tailscale, les exemples « LLM sur Tailscale `100.x` »
+  ci-dessus ne décrivent plus le montage par défaut (ils restent valides pour une carte auto-hébergée).
 - **Endpoints de notification et secrets** : `runner egress` lit l'environnement comme `runner
   run` (`config.load_dotenv()`, puis `resolved = resolve_channels(cfg)` : variable manquante ⇒
   2) et prend `resolved.endpoint_hosts(cfg)` (`webhook endpoint`, `smtp endpoint`). La sortie ne
@@ -12052,7 +12238,9 @@ Pièges trouvés : un attribut `.open` dans `runner/**` fait rougir `tests/test_
 | B — `budget.tariffs: [{card: <id>, …}]` de la config runner | hors dépôt, clés strictes | lien par id (dérive, faute de frappe) ; F10 ; duplique l'identité de carte |
 | C — fichier séparé | isolé | un fichier, un chemin, un chargeur de plus ; mêmes défauts que B |
 
-Schéma (A) — `models/*.yaml` du dépôt : AUCUN tarif ajouté (aucun défaut) :
+Schéma (A) — `models/*.yaml` du dépôt : AUCUN tarif ajouté (aucun défaut) *(texte v1.25 ; AMENDÉ v1.29 :
+CHAQUE carte livrée `models/or-*.yaml` porte un `tariff` `currency: USD`, montants quotés, BORNES HAUTES
+PLACEHOLDER au-dessus des prix OpenRouter listés le 2026-12-07, à vérifier contre les prix vivants ; hyp. 338)* :
 ```yaml
 tariff:                     # OPTIONNEL ; absent ou null => carte NON TARIFÉE (jamais 0)
   currency: EUR             # [A-Z]{3}, obligatoire
@@ -12533,7 +12721,8 @@ def runner_status_tool(source: Callable[[], str]) -> McpTool: ...
 montants ; non quotés `010`, `1:30`, `1_000`, `0x10`, `0b11`, `5`, `0`, `0.25`, `08`, `true`, `~`, date, `!!int "5"`,
 `! 010` refusés à la carte ET à la config par un vrai chargement YAML ; `"010"` refusé ; clés exactes,
 doublons, signe/exposant refusés, valeur jamais dans le message ; `tariff` absent ⇒ `ModelCard` égale à aujourd'hui ; aucun
-tarif dans `models/*.yaml`. **I94 Arithmétique exacte** : `call_cost` sur vecteurs connus ; 10^6
+tarif dans `models/*.yaml` *(v1.29 : INVERSÉ — chaque carte livrée porte un tarif valide ; test
+`test_no_shipped_card_carries_a_tariff` remplacé par « every shipped card carries a tariff »)*. **I94 Arithmétique exacte** : `call_cost` sur vecteurs connus ; 10^6
 appels d'un token = le montant exact ; AST `llm/cost.py`/`security/cost.py` : aucun `float(`, `ast.Div`,
 constante flottante ni `decimal` (seule exception : la conversion `float(self.clock())` de
 `security/cost.py`, qui ne touche aucun montant). **I95 Réserve avant l'appel** *(v1.25.3 : `call_reserve` — outils natifs, octets des messages,
