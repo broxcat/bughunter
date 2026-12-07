@@ -114,7 +114,7 @@ comment text.
 BUGHUNTER_USER_AGENT='bughunter-research/0.0 (+authorized-bug-bounty)'
 BUGHUNTER_HUNTER_USERNAME='your-platform-username'
 # the model card's api_key_env holds this NAME, never the value
-BUGHUNTER_LLM_API_KEY='replace-me'
+OPENROUTER_API_KEY='replace-me'
 # optional extra global kill path (§5); uncomment to use
 # BUGHUNTER_KILL_FILE='/etc/bughunter/KILL'
 # optional extra global LLM-stop path (§5 "LLM stop"); uncomment to use
@@ -134,16 +134,19 @@ The webhook and SMTP variables follow the SAME rule (`BUGHUNTER_WEBHOOK_URL='…
 closing quote would become part of the URL, the bearer token or the password for systemd but
 not for `bh`.
 
-**LLM**: local (`endpoint: http://127.0.0.1:<port>/v1` in the model card) or another box
-reached over Tailscale (`http://100.x.y.z:<port>/v1`). Model cards live under
-`/opt/bughunter/models/` and are referenced by absolute path in `runner.yaml`. A card with
-`tokenizer: hf` needs the `hf` extra (§2.3) and caches its tokenizer under the service home
-(`/var/lib/bughunter/.cache`): fetch it once beforehand, as the service user, rather than
-from the unattended service (the id is the card's `hf_tokenizer_id`):
+**LLM**: a cloud model reached through the OpenRouter gateway
+(`endpoint: https://openrouter.ai/api/v1` in the shipped `models/or-*.yaml` cards; the key is
+`OPENROUTER_API_KEY` in `runner.env`). The host therefore needs HTTPS egress to `openrouter.ai`
+(see §9 "Egress drop-in"). Model cards live under `/opt/bughunter/models/` and are referenced by
+absolute path in `runner.yaml`. The shipped cards use `tokenizer: approx` (no dependency,
+nothing to fetch). Only a custom card with `tokenizer: hf` needs the `hf` extra (§2.3); it
+caches its tokenizer under the service home (`/var/lib/bughunter/.cache`): fetch it once
+beforehand, as the service user, rather than from the unattended service (the id is the
+card's `hf_tokenizer_id`):
 
 ```bash
 cd /opt/bughunter && sudo -u bughunter -H /opt/bughunter/.venv/bin/python -c \
-  'from tokenizers import Tokenizer; Tokenizer.from_pretrained("Qwen/Qwen3-30B-A3B")'
+  'from tokenizers import Tokenizer; Tokenizer.from_pretrained("<hf_tokenizer_id>")'
 ```
 
 **Targets**: for each target of `runner.yaml`, put `scope.json` (and `accounts.json` for the
@@ -169,7 +172,7 @@ exec sudo -u bughunter -- sh -c 'umask 077; set -a; . /etc/bughunter/runner.env;
 (equivalent to `--config /etc/bughunter/runner.yaml`).
 
 ```bash
-bh --model /opt/bughunter/models/qwen3-27b.yaml campaign run acme.example   # human start, exit 10
+bh --model /opt/bughunter/models/or-claude-opus.yaml campaign run acme.example   # human start, exit 10
 ```
 
 ## 4. Start, stop, status
@@ -501,7 +504,7 @@ bh campaign approve acme.example <ck_id> --all          # or --only '#1,#3' / --
 bh campaign reject  acme.example <ck_id> [--note "…"]
 bh campaign requeue acme.example <wi_id>                # needs_human items (exit 11)
 bh campaign discard acme.example <wi_id>
-bh --model /opt/bughunter/models/qwen3-27b.yaml campaign resume acme.example --extend N   # capped (12)
+bh --model /opt/bughunter/models/or-claude-opus.yaml campaign resume acme.example --extend N   # capped (12)
 ```
 
 No `campaign resume` is needed after an approve/reject: the runner sees the campaign changed

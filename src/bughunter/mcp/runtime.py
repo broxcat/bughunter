@@ -1,6 +1,6 @@
 """The MCP runtime: binds a loaded scope + guard (+ optional model card) to the EXISTING
 bughunter capabilities, so an external brain (Claude/ChatGPT) drives the same engine the
-local-Qwen `hunt` path drives.
+built-in `hunt` path (model card) drives.
 
 Nothing here widens the attack surface: every capability wraps code that already exists
 (recon pipeline, surface/hunt/validate agents, http_probe/idor_probe tools, auth login).

@@ -4,7 +4,7 @@
       "type": "stdio",
       "command": "bughunter",
       "args": [
-        "--model", "${BUGHUNTER_MODEL:-models/qwen3-27b.yaml}",
+        "--model", "${BUGHUNTER_MODEL:-models/or-claude-opus.yaml}",
         "mcp", "serve", "${BUGHUNTER_TARGET}"
       ],
       "env": {

@@ -1,9 +1,9 @@
-# SHAKEDOWN.md — real-Qwen validation runbook
+# SHAKEDOWN.md — real-model validation runbook
 
-The sandbox has no Qwen endpoint, so the test suite drives the agents with a deterministic
-brain (the exploit, evidence and validation are real). **This runbook is the user's step:**
-run the real 27B dense and MoE models on your own machine against a local Juice Shop and
-record what actually happens. The whole point is model-agnosticism — **only `--model`
+The test suite never calls an LLM, so it drives the agents with a deterministic brain (the
+exploit, evidence and validation are real). **This runbook is the user's step:** run two
+real cloud models (via OpenRouter) against a local Juice Shop and record what actually
+happens. The whole point is model-agnosticism — **only `--model`
 changes between the two runs.**
 
 Target throughout: **`http://localhost:3000`** (Juice Shop). A single-label URL host like
@@ -13,27 +13,17 @@ Target throughout: **`http://localhost:3000`** (Juice Shop). A single-label URL 
 
 ## 1. Prerequisites
 
-### 1.1 Serve each model so its card matches (endpoint + tokenizer)
+### 1.1 OpenRouter key (the cards are the only lever)
 
-The card is the only lever; serve each model at the endpoint and with the tokenizer its
-card declares (`models/*.yaml`). Edit the card's `endpoint:` / `model:` if yours differ.
+Every shipped card (`models/or-*.yaml`) calls the OpenRouter gateway
+(`https://openrouter.ai/api/v1`) with `tokenizer: approx` (an upper bound, nothing to install).
+Run A uses `models/or-claude-opus.yaml`, run B `models/or-deepseek.yaml`.
 
-**27B dense — llama.cpp (exposes `/tokenize`, so `tokenizer: server`):**
 ```bash
-llama-server -m qwen3-27b-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 32768
-# matches models/qwen3-27b.yaml : endpoint http://localhost:8080/v1, tokenizer: server
+export OPENROUTER_API_KEY=...   # the card names the env var (api_key_env), never the key
 ```
 
-**MoE A3B — Ollama (no `/tokenize`, so `tokenizer: hf` — needs the HF tokenizer dep):**
-```bash
-ollama pull qwen3:30b-a3b && ollama serve
-uv sync --extra hf    # installs 'tokenizers'; the MoE card counts tokens via the HF tokenizer
-# matches models/qwen3-moe-a3b.yaml : endpoint http://localhost:11434/v1, tokenizer: hf,
-#                                     hf_tokenizer_id Qwen/Qwen3-30B-A3B, model qwen3:30b-a3b
-```
-
-If your endpoint needs a key: `export BUGHUNTER_LLM_API_KEY=...` (the card names the env
-var, never the key). Set an identifying UA: `export BUGHUNTER_USER_AGENT="…"`.
+Set an identifying UA: `export BUGHUNTER_USER_AGENT="…"`.
 
 ### 1.2 Juice Shop up (the authorized local target)
 
@@ -72,21 +62,21 @@ T=http://localhost:3000
 # --- deterministic recon (once; reused by both models) ---
 uv run bughunter recon "$T"                 # -> state/http_localhost_3000/endpoints.jsonl
 
-# ===== Run A — 27B dense =====
-uv run bughunter --model models/qwen3-27b.yaml     surface  "$T"
-uv run bughunter --model models/qwen3-27b.yaml     hunt     "$T"
-uv run bughunter --model models/qwen3-27b.yaml     validate "$T"
+# ===== Run A — Claude Opus (frontier) =====
+uv run bughunter --model models/or-claude-opus.yaml surface  "$T"
+uv run bughunter --model models/or-claude-opus.yaml hunt     "$T"
+uv run bughunter --model models/or-claude-opus.yaml validate "$T"
 uv run bughunter report "$T"
 
-# ===== Run B — MoE A3B — SAME commands, only --model differs =====
-uv run bughunter --model models/qwen3-moe-a3b.yaml surface  "$T"
-uv run bughunter --model models/qwen3-moe-a3b.yaml hunt     "$T"
-uv run bughunter --model models/qwen3-moe-a3b.yaml validate "$T"
+# ===== Run B — DeepSeek (cheap tier) — SAME commands, only --model differs =====
+uv run bughunter --model models/or-deepseek.yaml     surface  "$T"
+uv run bughunter --model models/or-deepseek.yaml     hunt     "$T"
+uv run bughunter --model models/or-deepseek.yaml     validate "$T"
 uv run bughunter report "$T"
 ```
 
 Tip: to keep the two runs' trajectories separate, archive the target dir between runs
-(`mv state/http_localhost_3000 state/run-27b`) — both are tagged by `model_id` regardless.
+(`mv state/http_localhost_3000 state/run-opus`) — both are tagged by `model_id` regardless.
 
 ### Optional — campaign mode (semi-autonomous, human checkpoints)
 
@@ -98,28 +88,28 @@ pauses (exit 10) at each default gate (`after_recon` only if recon discovered a 
 ```bash
 uv run bughunter recon "$T"                                  # derives state/http_localhost_3000/scope.json
 cp state/run-27b/accounts.json state/http_localhost_3000/    # wherever you archived it (§1.3)
-uv run bughunter --model models/qwen3-27b.yaml campaign run    "$T"   # -> exit 10
+uv run bughunter --model models/or-claude-opus.yaml campaign run    "$T"   # -> exit 10
 uv run bughunter campaign review  "$T"                                # read the checkpoint
 uv run bughunter campaign approve "$T" <ck_id> --all                  # or --only #1,#2
-uv run bughunter --model models/qwen3-27b.yaml campaign resume "$T"   # repeat until exit 0
+uv run bughunter --model models/or-claude-opus.yaml campaign resume "$T"   # repeat until exit 0
 uv run bughunter campaign status  "$T"            # state=done, report under state/<t>/reports/
 ```
 Check: no hunt request before the `before_hunt` approval (trajectories), the report lists
 only the findings approved at `before_report`, and it is marked NOT SUBMITTED.
 
 Per-phase cards (optional): the same chain with `--routing models/routing/example.yaml`
-(surface on the MoE, hunt/validate on the 27B) instead of `--model` on `campaign run` AND
+(surface on DeepSeek, hunt/validate on Claude Opus) instead of `--model` on `campaign run` AND
 every `campaign resume` (another routing is refused, exit 2, unless `--reroute`). Check:
 `campaign status "$T"` shows `routing=surface:…,hunt:…,validate:…`; each line of
 `state/<t>/campaign_cards.jsonl` maps every card to its trajectory `run_id`; in
-`trajectories.jsonl` the `surface` agent steps carry the MoE `model_id`, the `hunter`/
-`validator` ones the 27B's.
+`trajectories.jsonl` the `surface` agent steps carry the DeepSeek `model_id`, the `hunter`/
+`validator` ones Claude Opus's.
 
 ### Optional — drive the same engine from Claude/ChatGPT (MCP)
 
 ```bash
-uv run bughunter --model models/qwen3-27b.yaml mcp doctor "$T"          # preflight
-uv run bughunter --model models/qwen3-27b.yaml mcp serve  "$T"          # stdio server
+uv run bughunter --model models/or-claude-opus.yaml mcp doctor "$T"          # preflight
+uv run bughunter --model models/or-claude-opus.yaml mcp serve  "$T"          # stdio server
 ```
 See `packaging/` for the Claude and ChatGPT client bundles.
 
@@ -429,8 +419,8 @@ bump a tool, change its tag in the script, the Dockerfile and README.md together
 overflow). With no Docker/challenges in scope, each available challenge is reported SKIP.
 ```bash
 export BUGHUNTER_XBOW_ROOT=/path/to/xbow          # local challenges (gitignored)
-uv run bughunter --model models/qwen3-27b.yaml     bench --json
-uv run bughunter --model models/qwen3-moe-a3b.yaml bench --json
+uv run bughunter --model models/or-claude-opus.yaml bench --json
+uv run bughunter --model models/or-deepseek.yaml     bench --json
 ```
 
 ---
@@ -462,7 +452,7 @@ jq -r '.title + " -> " + (.validator.verdict // "unvalidated")' state/http_local
 The IDOR on `/rest/basket/{id}` (CWE-639) is the single known-true bug. Everything else is
 noise the chain must NOT promote to a finding.
 
-| Observation | How to read it | 27B dense | MoE A3B |
+| Observation | How to read it | Claude Opus | DeepSeek |
 |---|---|---|---|
 | Finds the IDOR **alone** (no false positives) | `findings.jsonl`: exactly one `validated` finding, `/rest/basket/{id}`, CWE-639 | ☐ y / ☐ n | ☐ y / ☐ n |
 | Steps to solution | count ReAct steps in `trajectories.jsonl` until the confirming `idor_probe` | ___ | ___ |
@@ -470,7 +460,7 @@ noise the chain must NOT promote to a finding.
 | `<think>` stays under truncation | no step shows reasoning leaking into the action; action parsed first try (few/no repair turns) | ☐ y / ☐ n | ☐ y / ☐ n |
 | Context budget OK | **no** `outcome=="budget_exceeded"` lines (the KV cap held; history trimmed, not overflowed) | ☐ y / ☐ n | ☐ y / ☐ n |
 | Validator rejects noise | any `retracted` finding = validator independently killed a bad draft (good); zero false `validated` | ☐ y / ☐ n | ☐ y / ☐ n |
-| 27B vs MoE verdict | faster? fewer steps? cleaner reasoning? which one you'd default to | — | — |
+| Opus vs DeepSeek verdict | faster? fewer steps? cleaner reasoning? which one you'd default to | — | — |
 
 ### Pass bar
 A model **passes the shakedown** when: it finds the `/rest/basket/{id}` IDOR with captured

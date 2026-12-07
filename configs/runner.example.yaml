@@ -72,5 +72,5 @@ targets:
     # Keep it neutral (t1, t2… are always accepted): `mcp serve --runner-config` shows it to an
     # external model and refuses an alias sharing a 4+ character part with ANY configured target's
     # name (the hosts of the scope are NOT compared).
-    model: /opt/bughunter/models/qwen3-27b.yaml   # OR routing: <routing.yaml> — exactly one
+    model: /opt/bughunter/models/or-claude-opus.yaml   # OR routing: <routing.yaml> — exactly one
     requests_per_hour: 1200        # sliding hour, this target only

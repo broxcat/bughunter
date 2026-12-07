@@ -2,7 +2,7 @@
 #
 #   docker compose build
 #   docker compose run --rm bughunter status
-#   docker compose run --rm bughunter --model models/qwen3-moe-a3b.yaml recon example.com
+#   docker compose run --rm bughunter --model models/or-deepseek.yaml recon example.com
 #
 # `docker compose up` runs the default command (status) and exits 0 — bughunter is a
 # CLI, not a daemon, so use `docker compose run --rm` for real commands.
@@ -13,16 +13,12 @@ services:
       context: .
       dockerfile: Dockerfile
     image: bughunter:dev
-    # Program identity + LLM endpoint come from .env (copied from .env.example).
+    # Program identity + OPENROUTER_API_KEY come from .env (copied from .env.example).
     # .env is gitignored; never bake secrets into the image.
     env_file:
       - .env
     environment:
       BUGHUNTER_STATE_DIR: /app/state
-    # Reach a model server running on the HOST from inside the container: set the model
-    # card's `endpoint` to http://host.docker.internal:<port>.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       # Raw evidence persists on the host (gitignored); models are read-only.
       - ./state:/app/state
@@ -30,7 +26,10 @@ services:
     # Default to the no-network preview. Override per invocation with `run`.
     command: ["status"]
     # Egress is open for now (recon needs outbound access; scope_guard gates every
-    # request in code). To restrict egress later, attach a locked-down network here:
+    # request in code). The LLM is a CLOUD endpoint: the model cards call
+    # https://openrouter.ai/api/v1, so any egress restriction added later MUST allow
+    # openrouter.ai:443 (HTTPS) in addition to the in-scope targets. To restrict egress,
+    # attach a locked-down network here:
     # networks: [egress]
 #
 # networks:

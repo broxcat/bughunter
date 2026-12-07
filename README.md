@@ -2,7 +2,8 @@
 
 CLI assistant for **authorized** web vulnerability research (bug-bounty, YesWeHack
 style). Hunting is performed by RUNTIME agents (Recon / Surface / Hunter / Validator)
-running on **your local LLM** (Qwen, or any OpenAI-compatible endpoint). No web UI, no
+running on a **cloud LLM** reached through the OpenRouter gateway (Claude, GPT, DeepSeek,
+Qwen… — one key, any vendor). No web UI, no
 server, no server database — CLI + JSONL/MD/YAML files only.
 
 > ⚠️ **Authorized testing only.** Test exclusively targets you have explicit written
@@ -94,7 +95,7 @@ compose wires that alias).
 cp .env.example .env            # program identity + endpoint (no secrets committed)
 docker compose build
 docker compose run --rm bughunter status
-docker compose run --rm bughunter --model models/qwen3-moe-a3b.yaml recon example.com
+docker compose run --rm bughunter --model models/or-deepseek.yaml recon example.com
 ```
 
 The image ships no nuclei templates: `recon --nuclei` skips the nuclei step there unless a
@@ -122,31 +123,49 @@ The hook runs `scripts/check.sh` (no network, nothing outside the repo). `make h
 required once per clone — git does not clone hook configuration. To push past a
 known-broken gate in an emergency, `git push --no-verify` skips it.
 
-## Serving Qwen locally
+## LLM cloud via OpenRouter
 
-The endpoint and tokenizer always come from the **model card** (`models/*.yaml`); the
-card is the only lever. Two reference setups:
-
-**27B dense — llama.cpp (HIP / ROCm):** serve an OpenAI-compatible endpoint on `:8080`
-with the built-in `/tokenize` route (exact token counts).
-
-```bash
-llama-server -m qwen3-27b-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 32768
-# -> models/qwen3-27b.yaml : endpoint http://localhost:8080/v1, tokenizer: server
-```
-
-**MoE A3B — Ollama:** OpenAI-compatible endpoint on `:11434`. Ollama has no `/tokenize`,
-so this card counts tokens with the HF tokenizer (install the optional `tokenizers` dep).
+The endpoint, model and tokenizer always come from the **model card** (`models/*.yaml`);
+the card is the only lever. Every shipped card goes through the
+[OpenRouter](https://openrouter.ai) gateway (`https://openrouter.ai/api/v1`), so **one key**
+covers every vendor:
 
 ```bash
-ollama pull qwen3:30b-a3b && ollama serve
-uv sync --extra hf    # provides the 'tokenizers' package for tokenizer: hf
-# -> models/qwen3-moe-a3b.yaml : endpoint http://localhost:11434/v1, tokenizer: hf
+cp .env.example .env
+# then set OPENROUTER_API_KEY in .env (or: export OPENROUTER_API_KEY=...)
 ```
 
-Point a card at your server by editing its `endpoint:` / `model:` / `tokenizer:` fields.
-If your endpoint needs a key: `export BUGHUNTER_LLM_API_KEY=...` (the card names the env
-var, never the key).
+The card names the env var (`api_key_env: OPENROUTER_API_KEY`), never the key. Optional
+attribution headers `HTTP-Referer` / `X-Title` are sent to OpenRouter only when
+`BUGHUNTER_OR_REFERER` / `BUGHUNTER_OR_TITLE` are set.
+
+| Card | OpenRouter model | Intended use |
+|---|---|---|
+| `models/or-claude-opus.yaml`   | `anthropic/claude-opus-4.8`   | frontier: hunt / validate / report |
+| `models/or-claude-sonnet.yaml` | `anthropic/claude-sonnet-4.6` | cheaper frontier |
+| `models/or-deepseek.yaml`      | `deepseek/deepseek-chat`      | cheap volume: recon / surface |
+| `models/or-qwen.yaml`          | `qwen/qwen-2.5-72b-instruct`  | triage / second-opinion review |
+| `models/or-gpt.yaml`           | `openai/gpt-5`                | independent review |
+
+OpenRouter slugs change: check the live catalogue (`https://openrouter.ai/api/v1/models`)
+before editing a card's `model:`. A small built-in alias table maps a few retired slugs to
+their current replacement when a card is loaded, so an old card does not 404.
+
+**Token counting.** OpenRouter exposes no `/tokenize` and closed models ship no public
+tokenizer, so the cloud cards declare `tokenizer: approx`: an explicit, dependency-free
+**upper bound** (`ceil(chars / 3)`) used only to enforce the card's hard
+`kv_cache_budget_tokens` cap **before** a request is sent. Actual usage and cost are read
+from the `usage` block of each response. `hf` / `server` remain available for a custom card.
+
+**Routing.** One card per LLM phase is one file:
+[`models/routing/example.yaml`](models/routing/example.yaml) sends `surface` to the cheap
+tier (DeepSeek) and `hunt` / `validate` to the frontier tier (Claude Opus):
+
+```bash
+uv run bughunter --routing models/routing/example.yaml campaign run acme.com
+```
+
+`uv run bughunter doctor` lists every card in `models/` and flags an invalid one.
 
 ## Commands
 
@@ -168,14 +187,14 @@ uv run bughunter recon acme.com --nuclei  # add a light nuclei signal sweep
 uv run bughunter recon acme.com --no-crawl
 
 # 2. Surface — the model ranks the (script-generated) attack surface for hunting.
-uv run bughunter --model models/qwen3-27b.yaml surface acme.com
+uv run bughunter --model models/or-deepseek.yaml surface acme.com
 
-# 3. Hunt — run the ReAct loop. Only --model changes between the two Qwen models:
-uv run bughunter --model models/qwen3-27b.yaml     hunt acme.com   # 27B dense ; alias: h
-uv run bughunter --model models/qwen3-moe-a3b.yaml hunt acme.com   # MoE — SAME command
+# 3. Hunt — run the ReAct loop. Only --model changes between two models:
+uv run bughunter --model models/or-claude-opus.yaml   hunt acme.com   # alias: h
+uv run bughunter --model models/or-claude-sonnet.yaml hunt acme.com   # SAME command
 
 # 4. Validate — independent re-test of draft findings (needs test accounts, below).
-uv run bughunter --model models/qwen3-27b.yaml validate acme.com   # alias: v
+uv run bughunter --model models/or-claude-opus.yaml validate acme.com   # alias: v
 
 # 5. Report — findings sorted by severity.
 uv run bughunter report acme.com
@@ -191,7 +210,7 @@ each dispatch, and every request still goes through the scope guard. It needs an
 `state/<target>/scope.json` (and `accounts.json` for the verticals, below).
 
 ```bash
-M=models/qwen3-27b.yaml
+M=models/or-claude-opus.yaml
 uv run bughunter --model $M campaign run acme.com      # config is FROZEN here
 uv run bughunter campaign status acme.com [--json] [--tokens]  # read-only, no model/lock
 uv run bughunter campaign review acme.com [<ck_id>] [--json]
@@ -256,12 +275,12 @@ uv run bughunter campaign report  acme.com              # (re)write state/<t>/re
   skipped). Without `--tokens` nothing more is read and the output is unchanged.
 
 ```bash
-R=models/routing/example.yaml   # surface on the MoE card, hunt/validate on the 27B card
+R=models/routing/example.yaml   # surface on DeepSeek, hunt/validate on Claude Opus
 uv run bughunter --routing $R campaign run acme.com
 uv run bughunter --routing $R campaign resume acme.com
-uv run bughunter --routing $R --model-validate models/qwen3-moe-a3b.yaml \
-    campaign resume acme.com --reroute          # validate moves to the MoE: explicit, recorded
-uv run bughunter --routing $R --model-validate models/qwen3-moe-a3b.yaml \
+uv run bughunter --routing $R --model-validate models/or-gpt.yaml \
+    campaign resume acme.com --reroute          # validate moves to GPT-5: explicit, recorded
+uv run bughunter --routing $R --model-validate models/or-gpt.yaml \
     campaign resume acme.com                    # the new routing is now the frozen one
 ```
 
@@ -413,17 +432,17 @@ unit. Docker is documented there as an option only; egress hardening comes with 
 
 ### MCP server — drive the same engine from Claude / ChatGPT
 
-bughunter is a model-agnostic engine with **interchangeable brains**. Besides the local
-Qwen `hunt` loop, it can be driven by an **external MCP client** (Claude Code, ChatGPT)
+bughunter is a model-agnostic engine with **interchangeable brains**. Besides the built-in
+`hunt` loop (cloud model card), it can be driven by an **external MCP client** (Claude Code, ChatGPT)
 over a single stdio server — the engine, the `scope_guard` and the skills are shared, and
-nothing about the Qwen path changes.
+nothing about the built-in path changes.
 
 ```bash
 # Preview what WOULD be exposed (and what is hidden until --enable-mutation):
-uv run bughunter --model models/qwen3-27b.yaml mcp doctor acme.com
+uv run bughunter --model models/or-claude-opus.yaml mcp doctor acme.com
 
 # Serve the scope-gated tools over stdio (JSON-RPC; stdout is the protocol channel):
-uv run bughunter --model models/qwen3-27b.yaml mcp serve acme.com
+uv run bughunter --model models/or-claude-opus.yaml mcp serve acme.com
 uv run bughunter mcp serve acme.com            # no model: probe/recon tools only
 uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow auth/login
 uv run bughunter mcp serve acme.com --runner-config /etc/bughunter/runner.yaml  # + runner_status
@@ -570,17 +589,19 @@ evidence. Put the config in `state/<target>/accounts.json` (gitignored — never
 ## Model-agnostic & constrained context
 
 Switching models is a card swap, nothing else. Token counting is bound to the card
-(`tokenizer: server` or `hf`, never tiktoken/heuristics); raw tool output never enters
+(`approx` upper bound on the shipped cloud cards — an explicit card choice, never a silent
+fallback — or exact `server` / `hf` counting on a custom card); raw tool output never enters
 the model — a deterministic parser writes raw to disk and feeds back only a capped,
 credential-scrubbed summary; each subtask rebuilds a fresh minimal context under the
 card's hard KV-cache budget, trimming oldest history to fit.
 
-## Validating on the real Qwen
+## Validating on a real model
 
-The sandbox has no Qwen endpoint, so the test suite drives the agents with a
-deterministic brain (the exploit/evidence/validation are real). **Running the full chain
-against your real 27B dense and MoE models on your own machine is your shakedown** — use
-the commands above, changing only `--model`.
+The test suite never calls an LLM: it drives the agents with a deterministic brain (the
+exploit/evidence/validation are real) and a test-only offline card
+(`tests/fixtures/offline-card.yaml`). **Running the full chain against a real OpenRouter
+card, on an authorized target, is your shakedown** — use the commands above, changing only
+`--model`.
 
 ## Layout
 

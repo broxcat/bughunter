@@ -532,7 +532,7 @@ def test_runbook_env_template_is_read_identically_by_systemd_and_sh() -> None:
     assert env_template_violations(lines) == []
     names = {line.strip().lstrip("#").strip().split("=", 1)[0]
              for line in lines if "=" in line}
-    assert {"BUGHUNTER_USER_AGENT", "BUGHUNTER_LLM_API_KEY", "BUGHUNTER_KILL_FILE"} <= names
+    assert {"BUGHUNTER_USER_AGENT", "OPENROUTER_API_KEY", "BUGHUNTER_KILL_FILE"} <= names
 
 
 def test_runbook_helper_and_docker_blocks() -> None:

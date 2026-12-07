@@ -27,7 +27,7 @@ You are the **eval-engineer** of the BUILD layer for `bughunter`.
 
 ## Non-negotiables
 - 100% model-agnostic: every record carries the model-card id; nothing assumes a
-  specific model. Compare 27B dense vs MoE by swapping `--model` only.
+  specific model. Compare two cloud cards (e.g. Claude Opus vs DeepSeek) by swapping `--model` only.
 - No benchmark answers/hints baked in. Respect scope_guard for any live target.
 - Typed + pytest (logger schema, metric math, adapter contracts).
 

@@ -1,15 +1,16 @@
 """bughunter CLI — status | recon | surface | hunt | validate | report | campaign.
 
 Model selection is a SINGLE global lever placed BEFORE the command:
-    bughunter --model models/qwen3-moe-a3b.yaml recon target.com
-Swapping ``--model`` is the only change needed to run on a different model (27B ↔ MoE).
+    bughunter --model models/<card>.yaml recon target.com
+Swapping ``--model`` is the only change needed to run on a different model
+(e.g. Claude Opus ↔ DeepSeek).
 Optionally, one card per LLM phase (surface / hunt / validate), also BEFORE the command:
 ``--routing models/routing/<file>.yaml`` and/or ``--model-surface|--model-hunt|
 --model-validate <card.yaml>`` (per phase: flag > routing phases > routing default >
 ``--model``). Without them, behaviour is byte-for-byte the single ``--model`` one.
 
 `recon` is deterministic and NON-LLM (it burns no model tokens); `surface`/`hunt`/
-`validate` drive the local model through the model-agnostic ReAct loop. `campaign` chains
+`validate` drive the card's LLM through the model-agnostic ReAct loop. `campaign` chains
 them semi-autonomously behind human checkpoints; it never submits anything anywhere.
 `runner kill|unkill` engage / lift the kill-switch (human only): while engaged, every
 command stops before its next request, model call or recon launch (exit 14). With `--llm`
@@ -289,7 +290,7 @@ def _require_model(args: argparse.Namespace) -> ModelCard | None:
     if not getattr(args, "model", None):
         print(
             "error: this command needs a model card. Put --model BEFORE the command:\n"
-            "       bughunter --model models/qwen3-27b.yaml "
+            "       bughunter --model models/<card>.yaml "
             f"{args.command} <target>",
             file=sys.stderr,
         )
@@ -1294,7 +1295,7 @@ def _campaign_card(args: argparse.Namespace) -> ModelCard | None:
     if not getattr(args, "model", None):
         print(
             "error: campaign run/resume need a model card. Put --model BEFORE the command:\n"
-            f"       bughunter --model models/qwen3-27b.yaml campaign {args.campaign_command} "
+            f"       bughunter --model models/<card>.yaml campaign {args.campaign_command} "
             "<target>",
             file=sys.stderr,
         )

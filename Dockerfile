@@ -1,9 +1,9 @@
 # bughunter — runtime image: Python orchestrator + the Go recon toolchain.
 #
-# The LLM is NOT in this image. bughunter talks to an OpenAI-compatible endpoint
-# named by the model card (models/*.yaml). When you run bughunter in this container
-# and serve the model on the host, point the card's `endpoint` at
-# http://host.docker.internal:<port> (docker-compose wires that host alias for you).
+# The LLM is NOT in this image: bughunter talks to the cloud endpoint named by the
+# model card (models/*.yaml) — the OpenRouter gateway, https://openrouter.ai/api/v1.
+# The container therefore needs HTTPS egress to openrouter.ai; the key
+# (OPENROUTER_API_KEY) is passed at run time via .env, never baked into the image.
 
 # ---- Stage 1: build the Go recon tools -------------------------------------
 # Versions are pinned to explicit tags for reproducible images (kept in sync with the

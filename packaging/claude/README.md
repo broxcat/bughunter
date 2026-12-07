@@ -18,7 +18,7 @@ Claude Code there:
 
 ```bash
 export BUGHUNTER_TARGET=example.com
-export BUGHUNTER_MODEL=models/qwen3-27b.yaml   # optional; defaults to the 27B card
+export BUGHUNTER_MODEL=models/or-claude-opus.yaml   # optional; defaults to the Claude Opus card
 ```
 
 `${VAR:-default}` expansion is handled by Claude Code. Claude prompts before using a
@@ -28,7 +28,7 @@ project-scoped MCP server the first time (reset with `claude mcp reset-project-c
 
 ```bash
 claude mcp add --scope project --transport stdio bughunter \
-  -- bughunter --model models/qwen3-27b.yaml mcp serve example.com
+  -- bughunter --model models/or-claude-opus.yaml mcp serve example.com
 ```
 
 Everything after `--` is passed to the server untouched (so bughunter's own flags are not
@@ -52,7 +52,7 @@ it:
 - **The engine injects the canonical files.** The server loads
   [`src/bughunter/AGENTS.md`](../../src/bughunter/AGENTS.md) (rules of engagement + finding
   schema) and the triggered [`src/bughunter/skills/**/SKILL.md`](../../src/bughunter/skills)
-  into its own agent context — the same files the local-Qwen `hunt` path uses.
+  into its own agent context — the same files the built-in `hunt` path uses.
 - **For Claude's own planning**, point it at those same files in the repo. They are the one
   source of truth; do not copy them into the plugin (that would drift).
 

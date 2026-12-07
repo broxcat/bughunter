@@ -2,7 +2,7 @@
 
 bughunter is a **model-agnostic engine with interchangeable brains**. This folder adds the
 "external MCP client" brain (Claude / ChatGPT) **without removing or degrading** the
-local-Qwen `hunt` brain. The engine, the `scope_guard`, and the skills are **shared**; the
+built-in `hunt` brain (cloud model card via OpenRouter). The engine, the `scope_guard`, and the skills are **shared**; the
 brain is just whatever speaks MCP to the one server.
 
 ```
@@ -11,7 +11,7 @@ brain is just whatever speaks MCP to the one server.
                  │   bughunter mcp serve  (stdio JSON-RPC)     │
   ChatGPT    ──▶ │   ── THE scope gate (in code) ──            │ ──▶ shared engine:
                  │   status recon surface hunt validate        │     recon pipeline,
-  local Qwen ──▶ │   http_probe idor_probe [auth_login]        │     ReAct agents,
+  card LLM   ──▶ │   http_probe idor_probe [auth_login]        │     ReAct agents,
   (`hunt`)       │                                            │     tools, memory
                  └────────────────────────────────────────────┘
 ```
@@ -26,7 +26,7 @@ brain is just whatever speaks MCP to the one server.
 
 ## The guarantees that hold for every front-end
 
-These are enforced in code by the server, identically for Claude, ChatGPT and the local
+These are enforced in code by the server, identically for Claude, ChatGPT and the built-in
 `hunt` loop:
 
 1. **Scope must be loaded.** The server refuses to start without
@@ -44,7 +44,7 @@ These are enforced in code by the server, identically for Claude, ChatGPT and th
 ## Preflight
 
 ```
-bughunter --model models/qwen3-27b.yaml mcp doctor <target>
+bughunter --model models/or-claude-opus.yaml mcp doctor <target>
 ```
 
 lists exactly what would be exposed (and what is hidden until `--enable-mutation`),

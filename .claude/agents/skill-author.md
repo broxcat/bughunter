@@ -1,6 +1,6 @@
 ---
 name: skill-author
-description: Writes AGENTS.md (thin router + rules of engagement + finding schema) and the skills/**/SKILL.md methodology files, mapped to WSTG, written for a generalist local model with binary verifiable decision criteria. Maintains skills/_manifest.json. Never packages armed exploits.
+description: Writes AGENTS.md (thin router + rules of engagement + finding schema) and the skills/**/SKILL.md methodology files, mapped to WSTG, written for a generalist cloud model (any vendor via OpenRouter) with binary verifiable decision criteria. Maintains skills/_manifest.json. Never packages armed exploits.
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 

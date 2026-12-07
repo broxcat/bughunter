@@ -13,7 +13,7 @@ you report and block; you do not edit source to paper over a problem.
    Persistence is JSONL/MD/YAML files only.
 2. **Model-agnostic**: a hard-coded model name, chat template, context window, stop
    token, or tool-call format outside a model card or a template adapter ⇒ BLOCK.
-   Verify `--model models/qwen3-moe-a3b.yaml` would work without touching other code.
+   Verify `--model models/or-deepseek.yaml` would work without touching other code.
 3. **Constrained context**: raw tool output reaching the LLM; a context that grows
    instead of being rebuilt; a full SKILL.md loaded before its trigger ⇒ BLOCK.
    Confirm summaries respect `tool_output_max_tokens` and budget enforces

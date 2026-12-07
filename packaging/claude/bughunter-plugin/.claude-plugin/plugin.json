@@ -13,8 +13,8 @@
     "model": {
       "type": "string",
       "title": "Model card",
-      "description": "Path to a model card YAML (27B dense or MoE). Omit to run probe/recon tools only.",
-      "default": "models/qwen3-27b.yaml"
+      "description": "Path to a model card YAML (e.g. models/or-claude-opus.yaml). Omit to run probe/recon tools only.",
+      "default": "models/or-claude-opus.yaml"
     }
   }
 }
