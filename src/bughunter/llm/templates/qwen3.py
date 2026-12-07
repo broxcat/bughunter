@@ -141,7 +141,7 @@ class Qwen3Template:
 
     def thinking_off(self) -> ThinkingSwitch:
         # Hard switch: Qwen3's own chat template reads ``enable_thinking`` from the
-        # server's ``chat_template_kwargs`` (vLLM, LM Studio, recent llama.cpp).
+        # server's ``chat_template_kwargs`` (any server that applies the Qwen3 template).
         # Soft switch fallback: ``/no_think`` for servers that drop that kwarg.
         return ThinkingSwitch(
             request_fields={"chat_template_kwargs": {"enable_thinking": False}},

@@ -12408,7 +12408,7 @@ class CostMeter:
   MAX des deux par classe : c'est pourquoi N est jointe ET fusionnée (deux inégalités séparées
   laisseraient `E` couvrir une fois le déclaré en sortie et une fois le plausible en entrée). Si
   contradictoire, `X ≥ do + di` ⇒ même plancher, et jamais moins que la réserve.
-  **Formes rejouées** (prototype) — EXACTES : OpenAI, llama.cpp, vLLM (`null`), Groq (durées), DeepSeek
+  **Formes rejouées** (prototype, historique : couvre aussi des serveurs auto-hébergés) — EXACTES : OpenAI, llama.cpp, vLLM (`null`), Groq (durées), DeepSeek
   (`prompt_cache_hit/miss_tokens`), Moonshot (`cached_tokens`), OpenRouter (`cost`, détails), double forme
   `input_tokens`/`output_tokens`, xAI (raisonnement hors `completion`, dans `total`), Gemini (`total` >
   somme). SUR-comptées à la réserve, accepté : flottant sous une clé `token`
