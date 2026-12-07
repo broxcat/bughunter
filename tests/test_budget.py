@@ -25,7 +25,7 @@ from bughunter.llm.provider import ChatMessage
 def make_card(**overrides: object) -> ModelCard:
     base: dict[str, object] = dict(
         id="test",
-        endpoint="http://localhost:8080/v1",
+        endpoint="http://llm.test.invalid/v1",
         api_key_env=None,
         model=None,
         context_window=8192,
@@ -75,7 +75,7 @@ def test_make_counter_hf_unavailable_raises_not_heuristic() -> None:
         pass
     else:
         pytest.skip("'tokenizers' is installed; hf counting is available, nothing to assert")
-    card = make_card(tokenizer="hf", hf_tokenizer_id="Qwen/Qwen3-27B")
+    card = make_card(tokenizer="hf", hf_tokenizer_id="example-org/example-tokenizer")
     with pytest.raises(TokenizerUnavailable):
         make_counter(card)
 

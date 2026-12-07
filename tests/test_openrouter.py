@@ -354,7 +354,7 @@ def test_openrouter_only_one_header_set(tmp_path: Path, env: pytest.MonkeyPatch)
     "https://notopenrouter.ai/v1",
     "https://openrouter.ai@evil.example/v1",
     "https://evil.example/v1#openrouter.ai",
-    "http://localhost:11434/v1",
+    "http://localhost:9/v1",
 ])
 def test_non_openrouter_endpoint_no_headers_even_with_env(
         tmp_path: Path, env: pytest.MonkeyPatch, endpoint: str) -> None:

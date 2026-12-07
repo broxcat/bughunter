@@ -17,7 +17,7 @@ bughunter export-dataset --target <t> --format {sft,kto}
   `hypotheses.jsonl`, `endpoints.jsonl`) for the code's verdicts.
 - Output (default `state/<t>/datasets/<format>/`, gitignored with the rest of `state/`):
   `<model_slug>/train.jsonl`, `<model_slug>/heldout.jsonl`, `manifest.json`.
-- `--model` keeps only one `model_id` (27B dense ≠ MoE behaviour, never mixed by accident);
+- `--model` keeps only one `model_id` (two cards behave differently: never mixed by accident);
   a card YAML path is accepted and resolved to its `id`. The global `--model <card.yaml>`
   works too.
 
@@ -221,5 +221,5 @@ The same inputs always give byte-identical outputs.
   - KTO: `KTOTrainer` tokenizes `prompt`/`completion`/`label` and renders `tools` into the prompt.
     KTO needs a per-device batch size > 1.
   - The chat template must have `{% generation %}` markers for `assistant_only_loss`, and must
-    accept `arguments` as a JSON string (Qwen3's template does). Check that for any other model
-    family's template.
+    accept `arguments` as a JSON string. Check both for the template of the model family you
+    train (the export itself is model-neutral and needs no model).

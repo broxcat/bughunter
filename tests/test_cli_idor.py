@@ -58,7 +58,7 @@ def _balanced(text: str, marker: str) -> dict[str, object] | None:
 
 
 class _Brain:
-    """Deterministic stand-in for the local model (picks the tool from the prompt)."""
+    """Deterministic stand-in for the LLM (picks the tool from the prompt)."""
 
     def complete(self, req: CompletionRequest) -> CompletionResult:
         done = any(

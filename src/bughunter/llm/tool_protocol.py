@@ -7,6 +7,9 @@ Terminal action: {"action": {"tool": "final", "args": {...}}}
 Correctif n°2: ``strip_reasoning`` removes any reasoning block BEFORE JSON
 extraction; the repair loop is capped at ``MAX_REPAIR_ATTEMPTS`` and raises
 ``RepairExhausted`` beyond the cap (no prefill-burning loop).
+
+Prompted mode is a generic option for an endpoint without native tool calling; the
+shipped cloud cards (``models/or-*.yaml``) use ``tool_calling: native``.
 """
 
 from __future__ import annotations

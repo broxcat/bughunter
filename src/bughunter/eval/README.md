@@ -2,8 +2,8 @@
 
 This package holds the evaluation machinery for bughunter agent runs. It is
 **model-agnostic**: every record is tagged with the model-card `id` (`model_id`),
-nothing assumes a specific model, and comparing e.g. a 27B dense model vs. a MoE is
-done by swapping `--model` only.
+nothing assumes a specific model, and comparing e.g. the Claude Opus and DeepSeek cloud
+cards is done by swapping `--model` only.
 
 Status by phase (see `PLAN.md` §10, §12):
 
@@ -20,7 +20,7 @@ Status by phase (see `PLAN.md` §10, §12):
 `bughunter bench --model <card> [--suite xbow] [--xbow-root PATH] [--select ids]
 [--limit N] [--include-holdout] [--json]` runs a suite against any model card and prints a
 metrics report (`BenchReport.render()` / `--json`). The run is tagged with `card.id`, so
-27B-vs-MoE is a `--model` swap only.
+comparing two cards is a `--model` swap only.
 
 - **`metrics.py`** — `ChallengeResult` + `score_run` → `BenchMetrics`: solve-rate (over
   *attempted*), steps-to-solution (over solved), **false-positive rate** (`claimed and not
@@ -91,7 +91,7 @@ Each line is exactly:
   "step": 0,
   "ts": "2026-11-25T12:00:00Z",
   "agent": "hunter",
-  "model_id": "qwen-27b-dense",
+  "model_id": "or-claude-opus",
   "state_slice_ref": "state/<target>/slice-0.json",
   "action": {"tool": "http_get", "args": {"url": "https://t/api/1"}},
   "observation_summary": "200 OK, small JSON user object",

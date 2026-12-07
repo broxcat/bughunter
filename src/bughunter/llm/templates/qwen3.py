@@ -4,6 +4,10 @@ Isolates the Qwen3 family specifics: the ``<think>…</think>`` reasoning block 
 the ``/think`` ``/no_think`` hybrid toggle. The ``<|im_*|>`` turn tokens are applied
 server-side by the model's own chat template; they are referenced ONLY here so no
 model-specific token leaks into the rest of the codebase.
+
+A generic option for an endpoint that serves the Qwen3 template itself (e.g. with
+``tool_calling: prompted``); it is NOT the production path: the shipped cloud cards
+(``models/or-*.yaml``) use ``chat_template: generic`` + ``tool_calling: native``.
 """
 
 from __future__ import annotations

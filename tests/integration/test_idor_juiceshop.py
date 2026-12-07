@@ -76,7 +76,7 @@ def _balanced(text: str, marker: str) -> dict[str, object] | None:
 
 
 class _DemoBrain:
-    """Deterministic stand-in for the local model: picks the tool from the prompt state."""
+    """Deterministic stand-in for the LLM: picks the tool from the prompt state."""
 
     def __init__(self) -> None:
         self.calls = 0

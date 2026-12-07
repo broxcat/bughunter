@@ -87,12 +87,13 @@ key and must name the real provider, exactly (lower case, no port): `intelx:
 ### Run in Docker (optional)
 
 A `Dockerfile` + `docker-compose.yml` bundle the Python CLI with the Go recon
-toolchain, so you don't install Go tools on the host. The LLM is **not** in the image:
-point the model card's `endpoint` at your host (`http://host.docker.internal:<port>` —
-compose wires that alias).
+toolchain, so you don't install Go tools on the host. The LLM is **not** in the image and
+nothing runs on the host for it: the cards call the cloud endpoint
+`https://openrouter.ai/api/v1`. The container only needs `OPENROUTER_API_KEY` (from `.env`)
+and HTTPS egress to `openrouter.ai`.
 
 ```bash
-cp .env.example .env            # program identity + endpoint (no secrets committed)
+cp .env.example .env            # program identity + OPENROUTER_API_KEY (.env is gitignored)
 docker compose build
 docker compose run --rm bughunter status
 docker compose run --rm bughunter --model models/or-deepseek.yaml recon example.com
@@ -104,7 +105,8 @@ templates checkout is mounted read-only at `/opt/nuclei-templates` (or at the pa
 
 `state/` (raw evidence) is a host-mounted volume and stays gitignored. Egress is open for
 now — `scope_guard` gates every request in code — with a commented network placeholder in
-the compose file for locking egress down later.
+the compose file for locking egress down later; any such restriction must keep
+`openrouter.ai` (HTTPS) reachable, or every LLM call fails.
 
 ## Quality gate (local only)
 
@@ -374,17 +376,19 @@ launches approved recon only, and `mcp serve` answers `refused [LLM_STOP]` until
 #### Cost cap (optional, unattended only)
 
 Off by default. To cap what the unattended runner may spend on a paid model, declare what the
-model costs in its **card** (no shipped card has a tariff; no price is ever guessed or fetched):
+model costs in its **card**. Every shipped `models/or-*.yaml` card carries a USD `tariff` that
+is a **placeholder upper bound** (above the prices OpenRouter listed on 2026-12-07): verify the
+live prices and adjust it before relying on the cap. No price is ever fetched at run time:
 
 ```yaml
 tariff:                     # optional; absent or null = NO tariff (never 0)
-  currency: EUR
+  currency: USD
   input_per_mtok: "0.25"    # per 1 000 000 prompt tokens — quoted decimal
   output_per_mtok: "1.00"   # per 1 000 000 generated tokens (reasoning included)
 ```
 
-and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "5.00"` and
-`budget.cost_currency: EUR` — global (all targets, all cards), rolling 24 h.
+and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "10.00"` and
+`budget.cost_currency: USD` — global (all targets, all cards), rolling 24 h.
 
 - Quote the amounts: anything unquoted (a YAML integer included) is refused; no leading zero
   (YAML reads an unquoted `010` as 8). An unknown, missing or duplicate key is refused too (a
@@ -393,8 +397,8 @@ and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "
   modelled (a cache-write surcharge must be included in the input price). The card's
   tokenizer (`hf` included) is **approximate** for a paid model: the cap does not rely on it.
 - Every routed card needs a tariff in that currency, else the child exits 2 with nothing
-  written and the target is suspended (`usage`); the other targets continue. A free local
-  model declares it explicitly: `"0"` for both prices.
+  written and the target is suspended (`usage`); the other targets continue. A free model
+  declares it explicitly: `"0"` for both prices.
 - Before each model call a reservation is written to disk (`state/.runner/cost.json`): the
   larger of the card's prompt budget and the **bytes** of the messages, plus the native tool
   schema, plus a framing allowance (1024 + 16 per message), plus the output cap. It is a byte
@@ -413,6 +417,19 @@ and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "
   `max_tokens` (reasoning outside the cap), per-call fees or surcharges not in the tariff. A
   coherent but false usage is believed.
 - Set the cap to **at least 10 reservations**: below one reservation no call is ever admitted.
+  Order of magnitude with the shipped placeholders: one `or-claude-opus` reservation is about
+  64 000 prompt tokens × $6/Mtok + 8 192 output tokens × $30/Mtok ≈ **$0.65**, so a cap below
+  ~$7 admits fewer than 10 calls.
+- **How OpenRouter bills**: per token, at the price of the provider that actually served the
+  request (one slug can have several providers at different prices: the placeholder bounds
+  the dearest one listed), from prepaid credits (the credit-purchase fee is not per token and
+  not modelled). Reasoning tokens (e.g. GPT-5) are billed as output and are part of the
+  declared completion tokens. Cache discounts and cache-write surcharges are not modelled.
+- **`usage.cost`**: OpenRouter's response may carry its own computed `usage.cost` (credits,
+  USD). It is kept in the response (`CompletionResult.raw`) and `usage_cost()` reads it, as an
+  **informational cross-check** only: the cap never uses it — it counts declared tokens × the
+  card's tariff. Compare with the OpenRouter activity page, and set a credit limit on the
+  OpenRouter key: that is the real backstop.
 - Cap reached (or meter unreadable, or not a regular file): exit 20, the campaign is paused,
   the runner poses `HALT` and launches nothing until a human runs `runner release --budget`.
   Nothing resumes by itself.
