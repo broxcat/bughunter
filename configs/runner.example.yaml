@@ -35,8 +35,8 @@ budget:
   # OPTIONAL monetary cap (S4-9a), both keys or neither; same scope (GLOBAL, rolling 24 h),
   # same release (`runner release --budget`), child exit code 20. Needs a `tariff` in this
   # currency on EVERY routed model card (README « Cost cap »); unattended runs ONLY.
-  # cost_per_24h: "5.00"           # quoted decimal string, > 0; anything unquoted is refused
-  # cost_currency: EUR             # [A-Z]{3}
+  # cost_per_24h: "10.00"          # quoted decimal string, > 0; anything unquoted is refused
+  # cost_currency: USD             # [A-Z]{3}; the shipped or-* cards are USD
 notify:
   channels: [log]                  # `log` is MANDATORY; add `webhook` and/or `email` to opt in
   # webhook:                       # required with `webhook` in channels, refused without it

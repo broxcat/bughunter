@@ -20,3 +20,13 @@ temperature: 0.2
 top_p: 1.0
 stop: []
 request_timeout_s: 600
+# Cost-cap tariff (USD per 1 000 000 tokens). PLACEHOLDER UPPER BOUND, not a quoted price:
+# OpenRouter listed 3.00 in / 15.00 out for this slug on 2026-12-07
+# (all providers 3.00/15.00). The bound is kept ABOVE every listed provider: cache-write
+# surcharges are not modelled (README "Cost cap"). Verify the live prices
+# (https://openrouter.ai/api/v1/models, "pricing" is USD per token) and adjust before
+# relying on budget.cost_per_24h.
+tariff:
+  currency: USD
+  input_per_mtok: "4.00"
+  output_per_mtok: "20.00"

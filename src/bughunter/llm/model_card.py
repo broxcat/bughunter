@@ -70,7 +70,8 @@ class ModelCard:
     # or token lives here.
     disable_thinking: bool = False
     # OPTIONAL (S4-9a): None = NO tariff, which is never a zero one. Only read under a cost
-    # cap (``budget.cost_per_24h`` of the runner config); no default, no shipped card has one.
+    # cap (``budget.cost_per_24h`` of the runner config); no default. Every shipped cloud card
+    # declares a PLACEHOLDER upper bound, to be checked against live prices.
     tariff: Tariff | None = None
 
 

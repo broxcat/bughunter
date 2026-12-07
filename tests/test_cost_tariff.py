@@ -257,12 +257,18 @@ def test_one_id_means_one_tariff(tmp_path: Path) -> None:
         load_phase_routing(routing)
 
 
-def test_no_shipped_card_carries_a_tariff() -> None:
-    cards = sorted((REPO / "models").rglob("*.yaml"))
-    assert len(cards) >= 3
+def test_every_shipped_card_carries_a_placeholder_usd_tariff() -> None:
+    # Every cloud call is paid, so every shipped card is countable under a cost cap. The
+    # amounts are PLACEHOLDER upper bounds: each card says so and says to verify live prices
+    # (a price is never presented as a real, current one).
+    cards = sorted((REPO / "models").glob("*.yaml"))   # top level only: what doctor scans
+    assert len(cards) >= 5
     for path in cards:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        assert "tariff" not in data, path
+        text = path.read_text(encoding="utf-8")
+        tariff = load_model_card(path).tariff
+        assert tariff is not None and tariff.currency == "USD", path
+        assert tariff.input_micro > 0 and tariff.output_micro > 0, path
+        assert "PLACEHOLDER UPPER BOUND" in text and "Verify the live prices" in text, path
 
 
 # --- I94: exact arithmetic ---------------------------------------------------------------------

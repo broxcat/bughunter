@@ -2127,7 +2127,7 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
         if bad:
             return _fail(
                 f"budget.cost_per_24h is set: the model card(s) of {', '.join(bad)} need a "
-                "`tariff` in budget.cost_currency (a free local model declares an explicit "
+                "`tariff` in budget.cost_currency (a free model declares an explicit "
                 "\"0\"); nothing written", EXIT_USAGE)
     with _quiet_stderr():
         scope = _campaign_scope(args.target)

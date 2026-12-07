@@ -1383,14 +1383,14 @@ def _conflict(rig: _unattended_rig.URig, mp: pytest.MonkeyPatch) -> list[str]:
 
 
 @scenario("no tariff", 2, "error: budget.cost_per_24h is set: the model card(s) of surface, hunt, "
-          "validate need a `tariff` in budget.cost_currency (a free local model declares an "
+          "validate need a `tariff` in budget.cost_currency (a free model declares an "
           f"explicit \"0\"){NW}\n")
 def _no_tariff(rig: _unattended_rig.URig, mp: pytest.MonkeyPatch) -> list[str]:
     return resume(rig, cap_of(rig))
 
 
 @scenario("no tariff for one phase", 2, "error: budget.cost_per_24h is set: the model card(s) of "
-          "validate need a `tariff` in budget.cost_currency (a free local model declares an "
+          "validate need a `tariff` in budget.cost_currency (a free model declares an "
           f"explicit \"0\"){NW}\n")
 def _one_tariff(rig: _unattended_rig.URig, mp: pytest.MonkeyPatch) -> list[str]:
     good, bad = make_card(rig.tmp, "good"), make_card(rig.tmp, f"{MARK}-bad")
@@ -1400,7 +1400,7 @@ def _one_tariff(rig: _unattended_rig.URig, mp: pytest.MonkeyPatch) -> list[str]:
 
 @scenario("a tariff in another currency", 2, "error: budget.cost_per_24h is set: the model "
           "card(s) of surface, hunt, validate need a `tariff` in budget.cost_currency (a free "
-          f"local model declares an explicit \"0\"){NW}\n")
+          f"model declares an explicit \"0\"){NW}\n")
 def _other_currency(rig: _unattended_rig.URig, mp: pytest.MonkeyPatch) -> list[str]:
     card = make_card(rig.tmp, f"{MARK}-eur")
     write(card, card.read_text(encoding="utf-8") + TARIFF)
