@@ -1,0 +1,19 @@
+# TEST-ONLY card — never a production card, deliberately outside models/ (so `doctor`
+# never lists it). Every test stubs the provider and the token counter: no request ever
+# leaves the process. The endpoint is a dead sink (discard port 9 on localhost).
+id: test-offline
+endpoint: http://localhost:9/v1
+api_key_env: BUGHUNTER_TEST_LLM_KEY   # NAME of an env var no test sets
+model: test/offline
+context_window: 8192
+max_output_tokens: 1024
+kv_cache_budget_tokens: 6000          # HARD cap enforced before emission
+tool_output_max_tokens: 1000          # cap on a tool summary injected into context
+tokenizer: approx                     # no tokenizer dependency, no network
+chat_template: generic
+tool_calling: prompted                # prompted | native
+reasoning: never
+temperature: 0.2
+top_p: 0.9
+stop: []
+request_timeout_s: 120

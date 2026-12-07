@@ -530,7 +530,7 @@ FEEDBACK_SENTINEL = "FEEDBACK_SENTINEL_7"
 THOUGHT_SENTINEL = "THOUGHT_SENTINEL_hunter_9"
 
 
-_CARD = Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml"
+_CARD = Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml"
 _TEMPLATE_URL = "https://shop.example/rest/basket/{id}"
 
 

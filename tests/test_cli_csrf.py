@@ -35,7 +35,7 @@ from bughunter.tools.http import HttpClient
 
 TARGET = "http://localhost:3000"
 HOST = "localhost"
-CARD = "models/smoke-local.yaml"
+CARD = "tests/fixtures/offline-card.yaml"
 PATH = "/vulnerabilities/csrf/"
 URL = f"{TARGET}{PATH}"
 VALID_TOKEN = "a1b2c3d4e5f6a7b8c9d0VALIDTOKEN"

@@ -1,0 +1,22 @@
+# Claude Sonnet 4.6 — cheaper frontier: hunt/validate when Opus is overkill.
+# Cloud card via the OpenRouter gateway (one key for every vendor). Slug verified live
+# against https://openrouter.ai/api/v1/models on 2026-12-07 (slugs change: re-check).
+# context_window = the model's real window; kv_cache_budget_tokens is DELIBERATELY much
+# smaller: it bounds per-call spend (and the cost-cap worst-case reserve), not the model.
+id: or-claude-sonnet                    # unique id; tags trajectories
+endpoint: https://openrouter.ai/api/v1
+api_key_env: OPENROUTER_API_KEY       # NAME of the env var, never the key itself
+model: anthropic/claude-sonnet-4.6
+context_window: 1000000
+max_output_tokens: 8192
+kv_cache_budget_tokens: 64000            # HARD cap enforced before emission
+tool_output_max_tokens: 4000            # cap on a tool summary injected into context
+tokenizer: approx                     # hf | server | approx — closed model, no /tokenize on OpenRouter:
+                                      # conservative UPPER bound for the cap; cost = response usage
+chat_template: generic                # OpenRouter applies the vendor's own chat template
+tool_calling: native                  # OpenAI-style tools; OpenRouter translates per vendor
+reasoning: never                      # no template-level thinking toggle
+temperature: 0.2
+top_p: 1.0
+stop: []
+request_timeout_s: 600

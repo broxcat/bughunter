@@ -30,7 +30,7 @@ from bughunter.campaign import CampaignStore
 from bughunter.cli import main
 
 TARGET = "shop.example"
-_CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+_CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 _FROZEN = datetime(2026, 11, 30, 12, 34, 56, tzinfo=UTC)
 _STAMP = ".bak.20261130T123456Z"
 _GENERIC = "       remedy: move it aside to an unused name, then `campaign run`\n"

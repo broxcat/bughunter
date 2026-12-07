@@ -158,7 +158,7 @@ def test_cli_hunt_then_validate_yields_one_validated_idor(
 ) -> None:
     _wire(monkeypatch)
     _write_scope_and_accounts()
-    card = "models/smoke-local.yaml"
+    card = "tests/fixtures/offline-card.yaml"
 
     assert main(["--model", card, "hunt", TARGET]) == 0
     # hunt must have created EXACTLY one draft finding through run_hunt.
@@ -199,7 +199,7 @@ def test_cli_hunt_without_id_map_falls_back_to_generic_probe(
     scope_file.write_text(
         json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8"
     )
-    assert main(["--model", "models/smoke-local.yaml", "hunt", TARGET]) == 0
+    assert main(["--model", "tests/fixtures/offline-card.yaml", "hunt", TARGET]) == 0
     out = capsys.readouterr().out
     assert "mode=idor" not in out
     assert not (config.target_dir(TARGET) / "findings.jsonl").exists()

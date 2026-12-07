@@ -12,7 +12,7 @@ def test_report_lists_cards_and_tools(tmp_path: Path) -> None:
     models = tmp_path / "models"
     models.mkdir()
     (models / "good.yaml").write_text(
-        (Path("models/qwen3-27b.yaml").read_text()), encoding="utf-8"
+        (Path("models/or-claude-opus.yaml").read_text()), encoding="utf-8"
     )
     (models / "bad.yaml").write_text("not: a valid card\n", encoding="utf-8")
     runner = FakeRunner({}, present={"subfinder"})
@@ -20,7 +20,7 @@ def test_report_lists_cards_and_tools(tmp_path: Path) -> None:
 
     ok = [c for c in report.cards if c.ok]
     bad = [c for c in report.cards if not c.ok]
-    assert any(c.id == "qwen3-27b-q4km" for c in ok)
+    assert any(c.id == "or-claude-opus" for c in ok)
     assert len(bad) == 1 and "bad.yaml" in bad[0].path
 
     rendered = report.render()

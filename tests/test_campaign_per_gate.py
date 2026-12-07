@@ -653,7 +653,7 @@ def test_rejecting_a_gate_runs_nothing_from_it(tmp_path: Path) -> None:
 # --- CLI -------------------------------------------------------------------------------------
 
 TARGET = HOST
-CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 
 
 class _Brain:

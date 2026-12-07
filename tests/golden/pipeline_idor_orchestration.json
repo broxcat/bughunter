@@ -33,7 +33,7 @@
      "endpoint_id": "<ep_1>",
      "family": "idor",
      "id": "<hy_1>",
-     "model_id": "smoke-local",
+     "model_id": "test-offline",
      "rationale": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
      "reject_reason": null,
      "skill": "idor",
@@ -102,7 +102,7 @@
      "endpoint_id": "<ep_2>",
      "family": "idor",
      "id": "<hy_2>",
-     "model_id": "smoke-local",
+     "model_id": "test-offline",
      "rationale": "attacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False",
      "reject_reason": "no cross-user access",
      "skill": "idor",
@@ -143,7 +143,7 @@
      "endpoint_id": "<ep_3>",
      "family": "idor",
      "id": "<hy_3>",
-     "model_id": "smoke-local",
+     "model_id": "test-offline",
      "rationale": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
      "reject_reason": null,
      "skill": "idor",
@@ -212,7 +212,7 @@
      "endpoint_id": "<ep_4>",
      "family": "idor",
      "id": "<hy_4>",
-     "model_id": "smoke-local",
+     "model_id": "test-offline",
      "rationale": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
      "reject_reason": null,
      "skill": "idor",
@@ -787,7 +787,7 @@
      "validator": {
       "evidence_ref": "<raw_7.http>",
       "independent": true,
-      "model_id": "smoke-local",
+      "model_id": "test-offline",
       "verdict": "CONFIRMED"
      },
      "wstg": [
@@ -820,7 +820,7 @@
      "validator": {
       "evidence_ref": "<raw_8.http>",
       "independent": true,
-      "model_id": "smoke-local",
+      "model_id": "test-offline",
       "verdict": "REJECTED"
      },
      "wstg": [
@@ -853,7 +853,7 @@
      "validator": {
       "evidence_ref": "",
       "independent": true,
-      "model_id": "smoke-local",
+      "model_id": "test-offline",
       "verdict": "REJECTED"
      },
      "wstg": [
@@ -1050,7 +1050,7 @@
     "validator": {
      "evidence_ref": "<raw_7.http>",
      "independent": true,
-     "model_id": "smoke-local",
+     "model_id": "test-offline",
      "verdict": "CONFIRMED"
     },
     "wstg": [
@@ -1080,7 +1080,7 @@
     "validator": {
      "evidence_ref": "<raw_8.http>",
      "independent": true,
-     "model_id": "smoke-local",
+     "model_id": "test-offline",
      "verdict": "REJECTED"
     },
     "wstg": [
@@ -1110,7 +1110,7 @@
     "validator": {
      "evidence_ref": "",
      "independent": true,
-     "model_id": "smoke-local",
+     "model_id": "test-offline",
      "verdict": "REJECTED"
     },
     "wstg": [

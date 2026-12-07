@@ -1,6 +1,6 @@
 """End-to-end P1 demo: a REAL IDOR on OWASP Juice Shop, found then independently validated.
 
-The LLM is stood in for by a deterministic ``_DemoBrain`` (no Qwen endpoint in CI): it
+The LLM is stood in for by a deterministic ``_DemoBrain`` (no LLM endpoint is ever contacted): it
 reads the task/claim state from the prompt and emits the tool call a model would. The
 exploit, the cross-user HTTP evidence and the validator's re-test are all REAL. Skipped
 unless Juice Shop is reachable at JUICE_SHOP_URL (default http://localhost:3000).
@@ -32,7 +32,7 @@ from bughunter.tools.http import HttpClient
 
 BASE = os.environ.get("JUICE_SHOP_URL", "http://localhost:3000").rstrip("/")
 _HOST = httpx.URL(BASE).host
-_CARD = Path(__file__).resolve().parents[2] / "models" / "smoke-local.yaml"
+_CARD = Path(__file__).resolve().parents[1] / "fixtures" / "offline-card.yaml"
 
 
 def _reachable() -> bool:

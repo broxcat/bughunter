@@ -64,7 +64,7 @@ def assert_resume_argv(argv: Sequence[str]) -> str:
 class RunawayLoop(BaseException):
     """Raised by the fake sleep past :data:`RUNAWAY_S` (a BaseException: the runner's
     ``except Exception`` cannot turn a runaway into a plausible exit code)."""
-CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 
 
 class FakeClock:

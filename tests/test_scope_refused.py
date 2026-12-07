@@ -81,7 +81,7 @@ from test_step_budget import (
 
 TARGET = "shop.example"
 OUTSIDE = "https://other.invalid/c/1"            # never covered by any test scope
-_CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+_CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 HINT = HINTS["HUNT_UNPROBED"]
 
 

@@ -94,14 +94,14 @@ def test_routable_phases_are_the_llm_phases_in_order() -> None:
 def test_example_file_loads_with_tiers_default_and_phases() -> None:
     routing = load_phase_routing(_EXAMPLE)
     models = _REPO / "models"
-    light = load_model_card(models / "qwen3-moe-a3b.yaml")
-    heavy = load_model_card(models / "qwen3-27b.yaml")
+    cheap = load_model_card(models / "or-deepseek.yaml")
+    frontier = load_model_card(models / "or-claude-opus.yaml")
     assert routing.source == _EXAMPLE.resolve()
-    assert dict(routing.tiers) == {"light": light, "heavy": heavy}
-    assert routing.default is routing.tiers["heavy"]
-    assert routing.phases["surface"] is routing.tiers["light"]
-    assert routing.phases["hunt"] is routing.tiers["heavy"]
-    assert routing.phases["validate"] is routing.tiers["heavy"]
+    assert dict(routing.tiers) == {"cheap": cheap, "frontier": frontier}
+    assert routing.default is routing.tiers["frontier"]
+    assert routing.phases["surface"] is routing.tiers["cheap"]
+    assert routing.phases["hunt"] is routing.tiers["frontier"]
+    assert routing.phases["validate"] is routing.tiers["frontier"]
     assert list(routing.phases) == list(ROUTABLE_PHASES)
 
 

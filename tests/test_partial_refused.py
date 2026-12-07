@@ -92,7 +92,7 @@ from test_training_export import SYS, _all_rows, _final, _one_episode, _step
 TARGET = "shop.example"
 FROZEN = 1_700_000_000.0
 TEMPLATE = "https://shop.example/c/{id}"
-_CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+_CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 _PKG = Path(__file__).resolve().parents[1] / "src" / "bughunter"
 PARTIAL_HINT = "some requests were sent before a refusal (e.g. rate limit); retry later"
 SUFFIX = " — partial: requests sent before a refusal"

@@ -2,13 +2,14 @@
 # (its scan of models/*.yaml is not recursive). Usage:
 #   bughunter --routing models/routing/example.yaml campaign run <target> …
 # Card paths are relative to THIS file's folder (absolute paths are accepted; no ~ nor $VAR).
+# Cloud routing: both tiers go through OpenRouter — one OPENROUTER_API_KEY for all.
 kind: routing                 # REQUIRED — discriminant: a routing file is never a card
 version: 1                    # REQUIRED — the only accepted value
 tiers:                        # OPTIONAL — FREE user labels -> card path
-  light: ../qwen3-moe-a3b.yaml
-  heavy: ../qwen3-27b.yaml
-default: heavy                # OPTIONAL — tier or path; unlisted phase => default, then --model
+  cheap: ../or-deepseek.yaml
+  frontier: ../or-claude-opus.yaml
+default: frontier             # OPTIONAL — tier or path; unlisted phase => default, then --model
 phases:                       # OPTIONAL — subset of surface/hunt/validate -> tier or path
-  surface: light
-  hunt: heavy
-  validate: heavy
+  surface: cheap
+  hunt: frontier
+  validate: frontier

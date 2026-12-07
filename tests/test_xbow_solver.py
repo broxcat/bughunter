@@ -25,7 +25,7 @@ from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.http import HttpClient
 from test_pipeline import _balanced
 
-_CARD = load_model_card(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+_CARD = load_model_card(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 BASE = "http://shop.test/"
 
 

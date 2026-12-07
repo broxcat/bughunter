@@ -34,7 +34,7 @@ from test_halt_engine import Brain, Target
 
 HOST = "shop.example"
 FROZEN = 1_700_000_000.0            # 2023-11-14 22:13:20 UTC
-CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 RESERVE = 6000 + 1024               # smoke card: kv_cache_budget_tokens + max_output_tokens
 OPEN_WINDOW = {"start": "22:00", "end": "23:00", "tz": "UTC"}      # open at FROZEN
 CLOSED_WINDOW = {"start": "00:00", "end": "00:01", "tz": "UTC"}    # closed at FROZEN

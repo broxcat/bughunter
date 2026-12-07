@@ -70,7 +70,7 @@ from test_step_budget import Script, make_deps
 HOST = "shop.example"
 FROZEN = 1_700_000_000.0            # 2023-11-14 22:13:20 UTC
 TEMPLATE = f"https://{HOST}/c/{{id}}"
-_CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+_CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 _PKG = Path(__file__).resolve().parents[1] / "src" / "bughunter"
 CLOSED = TimeWindow("00:00", "00:01", "UTC")   # closed at FROZEN
 

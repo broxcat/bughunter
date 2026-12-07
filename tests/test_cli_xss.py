@@ -35,7 +35,7 @@ from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.http import HttpClient
 
 TARGET = "http://localhost:3000"
-CARD = "models/smoke-local.yaml"
+CARD = "tests/fixtures/offline-card.yaml"
 PATH = "/search"
 URL = f"{TARGET}{PATH}"
 

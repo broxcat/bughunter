@@ -1,7 +1,7 @@
-"""Deliverable B/9: the LLM chain runs IDENTICALLY on both Qwen model cards.
+"""Deliverable B/9: the LLM chain runs IDENTICALLY on two shipped cloud model cards.
 
-No live Qwen endpoint exists in the sandbox, so a deterministic brain stands in — but the
-two real cards (qwen3-27b dense + qwen3-moe-a3b) drive the SAME code with no model-specific
+No live endpoint is ever contacted here, so a deterministic brain stands in — but two real
+cards (or-claude-opus frontier + or-deepseek cheap tier) drive the SAME code with no model-specific
 branch. A smaller budget triggers model-bound history compaction. Any assumption baked to
 one model would make one of these fall.
 """
@@ -30,7 +30,7 @@ from bughunter.tools.http import HttpClient
 from test_pipeline import _Brain, _Counter, _mock_shop
 
 _MODELS = Path(__file__).resolve().parents[1] / "models"
-_CARDS = [_MODELS / "qwen3-27b.yaml", _MODELS / "qwen3-moe-a3b.yaml"]
+_CARDS = [_MODELS / "or-claude-opus.yaml", _MODELS / "or-deepseek.yaml"]
 BASE = "https://shop.test"
 
 
@@ -79,11 +79,11 @@ def test_chain_runs_identically_on_each_card(card_path: Path, tmp_path: Path) ->
 
 
 def test_both_cards_share_template_but_differ_in_context_window() -> None:
-    dense = load_model_card(_CARDS[0])
-    moe = load_model_card(_CARDS[1])
-    assert dense.chat_template == moe.chat_template == "qwen3"  # same reasoning handling
-    assert dense.id != moe.id  # distinct ids tag trajectories
-    assert dense.context_window != moe.context_window  # the configs genuinely differ
+    frontier = load_model_card(_CARDS[0])
+    cheap = load_model_card(_CARDS[1])
+    assert frontier.chat_template == cheap.chat_template == "generic"  # same handling
+    assert frontier.id != cheap.id  # distinct ids tag trajectories
+    assert frontier.context_window != cheap.context_window  # the configs genuinely differ
 
 
 def _html(request: httpx.Request) -> httpx.Response:

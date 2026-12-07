@@ -63,7 +63,7 @@ from bughunter.tools.http import HttpClient
 from test_pipeline import _balanced, _Brain, _Counter
 
 _REPO = Path(__file__).resolve().parents[1]
-_CARD = _REPO / "models" / "smoke-local.yaml"
+_CARD = _REPO / "tests" / "fixtures" / "offline-card.yaml"
 _GOLDEN = Path(__file__).resolve().parent / "golden" / "pipeline_idor_orchestration.json"
 _REGEN_ENV = "BUGHUNTER_REGEN_GOLDEN"
 

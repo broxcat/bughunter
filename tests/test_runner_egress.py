@@ -42,7 +42,7 @@ from bughunter.security.scope import Scope, detect_scope_asset
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "bughunter"
-SMOKE = ROOT / "models" / "smoke-local.yaml"
+SMOKE = ROOT / "tests" / "fixtures" / "offline-card.yaml"
 UNIT = ROOT / "packaging" / "systemd" / "bughunter-runner.service"
 URL_ENV, TOKEN_ENV = "BUGHUNTER_WEBHOOK_URL", "BUGHUNTER_WEBHOOK_TOKEN"
 WEBHOOK_URL = "https://hooks.canaryhook.example/s/CANARYPATH?k=CANARYQUERY"
@@ -366,9 +366,12 @@ def test_the_runner_parser_offers_egress_without_installing(
 
 def card(tmp: Path, name: str, endpoint: str, tokenize: str = "/tokenize") -> Path:
     text = SMOKE.read_text(encoding="utf-8")
-    text = text.replace("id: smoke-local", f"id: {name}")
-    text = text.replace("endpoint: http://localhost:11434/v1", f"endpoint: {endpoint}")
-    text = text.replace("tokenize_endpoint: /tokenize", f"tokenize_endpoint: {tokenize}")
+    text = text.replace("id: test-offline", f"id: {name}")
+    text = text.replace("endpoint: http://localhost:9/v1", f"endpoint: {endpoint}")
+    # The offline fixture is an approx card; these cases need a SERVER tokenizer, whose
+    # host is the second egress endpoint a card can name.
+    assert "tokenizer: approx" in text
+    text = text.replace("tokenizer: approx", f"tokenizer: server\ntokenize_endpoint: {tokenize}")
     path = tmp / "cards" / f"{name}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -419,7 +422,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Rig, FakeDNS
 def _targets(rig: Rig) -> list[dict[str, Any]]:
     a = card(rig.tmp, "card-a", "http://llm.canaryllm.example:8080/v1",
              "http://tok.canaryllm.example:8081/tokenize")
-    card(rig.tmp, "card-b", "http://localhost:11434/v1")
+    card(rig.tmp, "card-b", "http://localhost:9/v1")
     routing = rig.tmp / "cards" / "routing.yaml"
     routing.write_text(yaml.safe_dump({"kind": "routing", "version": 1, "default": "card-b.yaml",
                                        "phases": {"hunt": "card-a.yaml"}}), encoding="utf-8")

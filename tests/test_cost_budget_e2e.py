@@ -190,7 +190,7 @@ def priced(rig: URig, block: str = TARIFF, name: str = "priced.yaml", *,
     path = rig.tmp / name
     text = Path(CARD).read_text(encoding="utf-8") + block
     if card_id is not None:
-        text = text.replace("id: smoke-local", f"id: {card_id}")
+        text = text.replace("id: test-offline", f"id: {card_id}")
     path.write_text(text, encoding="utf-8")
     return str(path)
 

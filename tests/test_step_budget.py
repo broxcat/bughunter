@@ -58,7 +58,7 @@ from bughunter.tools.base import RunCtx, ToolResult
 
 FAMILIES: tuple[Family, ...] = get_args(Family)
 KINDS = ("hunt", "validate")
-_CARD = Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml"
+_CARD = Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml"
 _PKG = Path(__file__).resolve().parents[1] / "src" / "bughunter"
 _SPECS = {"idor": _IDOR_PROBE, "cmdi": _CMDI_PROBE, "xss": _XSS_PROBE, "sqli": _SQLI_PROBE,
           "csrf": _CSRF_PROBE}

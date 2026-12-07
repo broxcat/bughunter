@@ -132,7 +132,7 @@ def test_routing_drift_is_refused_never_rerouted(rig: URig, tmp_path: Path) -> N
     rig.ready_to_hunt()
     other = tmp_path / "other.yaml"
     other.write_text(Path(CARD).read_text(encoding="utf-8").replace(
-        "id: smoke-local", "id: other-card"), encoding="utf-8")
+        "id: test-offline", "id: other-card"), encoding="utf-8")
     before = rig.tree()
     cfg = rig.config()
     assert cli.main(["--model", str(other), "campaign", "resume", HOST, "--unattended",

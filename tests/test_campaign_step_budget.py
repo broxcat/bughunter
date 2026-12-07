@@ -65,7 +65,7 @@ from test_campaign_transitions import DRAFT, LEGAL, _item, _kwargs
 FAMILIES: tuple[Family, ...] = get_args(Family)
 CAUSE = CAUSE_HINTS["STEP_BUDGET"]
 NO_GATES: frozenset[Any] = frozenset()
-_CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+_CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 
 
 @pytest.fixture(autouse=True)

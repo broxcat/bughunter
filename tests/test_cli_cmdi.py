@@ -34,7 +34,7 @@ from bughunter.tools.http import HttpClient
 from bughunter.tools.vuln.cmdi_probe import compute_markers
 
 TARGET = "http://localhost:3000"
-CARD = "models/smoke-local.yaml"
+CARD = "tests/fixtures/offline-card.yaml"
 
 
 @pytest.fixture(autouse=True)

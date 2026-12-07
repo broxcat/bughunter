@@ -54,7 +54,7 @@ from bughunter.tools.http import HttpClient
 from bughunter.tools.recon.external import CommandResult
 
 TARGET = "shop.example"
-CARD = "models/smoke-local.yaml"
+CARD = "tests/fixtures/offline-card.yaml"
 ASSETS = ["shop.example", "*.shop.example"]
 DISCOVERED = "https://app.shop.example/x/1"          # in scope (wildcard), found by "katana"
 LOCK_FILE = ".campaign.lock"                          # rewritten (pid + ts) by every holder

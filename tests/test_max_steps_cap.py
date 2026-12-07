@@ -43,7 +43,7 @@ from test_campaign_step_budget import NeverFinishes
 from test_step_budget import FAMILIES, KINDS, NEVER, Script, call, endpoint, make_deps
 
 TARGET = "shop.example"
-_CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+_CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 
 
 @pytest.fixture(autouse=True)

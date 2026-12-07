@@ -18,7 +18,7 @@ from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.base import RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
 
-_CARD = Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml"
+_CARD = Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml"
 
 
 def _balanced(text: str, marker: str) -> dict[str, object]:

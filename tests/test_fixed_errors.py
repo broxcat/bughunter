@@ -74,7 +74,7 @@ DIGITS = "7391582640"
 TARGET = f"{MARK}.example"
 TESTS = Path(__file__).resolve().parent
 SRC = TESTS.parent / "src" / "bughunter"
-SMOKE = TESTS.parent / "models" / "smoke-local.yaml"
+SMOKE = TESTS / "fixtures" / "offline-card.yaml"
 KILL_ENV, LLM_ENV = "BUGHUNTER_KILL_FILE", "BUGHUNTER_LLM_KILL_FILE"
 UNLOADABLE = "the runner config cannot be loaded"
 NW = "; nothing written"
@@ -148,8 +148,10 @@ def write(path: Path, data: str | bytes) -> Path:
 
 
 def make_card(tmp: Path, name: str = f"{MARK}-card", **fields: str) -> Path:
-    text = SMOKE.read_text(encoding="utf-8").replace("id: smoke-local", f"id: {name}")
-    text = text.replace("localhost:11434", f"{MARK}-llm.example")
+    text = SMOKE.read_text(encoding="utf-8").replace("id: test-offline", f"id: {name}")
+    text = text.replace("localhost:9", f"{MARK}-llm.example")
+    if "tokenize_endpoint" in fields:  # the offline fixture is approx: make it a server card
+        text = text.replace("tokenizer: approx", "tokenizer: server\ntokenize_endpoint: /tokenize")
     for key, value in fields.items():
         lines = [f"{key}: {value}" if line.startswith(f"{key}:") else line
                  for line in text.splitlines()]

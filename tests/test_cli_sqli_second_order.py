@@ -538,7 +538,7 @@ def test_second_order_diff_floor_is_load_bearing(
 # --- CLI end-to-end ----------------------------------------------------------------------------
 
 TARGET = "http://localhost:3000"
-CARD = "models/smoke-local.yaml"
+CARD = "tests/fixtures/offline-card.yaml"
 
 
 @pytest.fixture(autouse=True)

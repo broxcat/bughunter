@@ -396,7 +396,7 @@ def _string_literals(path: Path) -> list[tuple[int, str]]:
 
 # Tier labels a maintainer would be tempted to hard-code: the example's own tiers plus the
 # fixed pair the user explicitly REJECTED for S2 (Q1: free named tiers, no cheap/strong).
-_EXTRA_TIER_NAMES = frozenset({"cheap", "strong"})
+_EXTRA_TIER_NAMES = frozenset({"cheap", "strong", "light", "heavy"})
 # Ordinary English words that legitimately occur in src prose (e.g. "add a light nuclei signal
 # sweep", the nuclei help texts of cli.py / mcp/tools.py): whole-word matching would flag that
 # prose, so for THESE words only a string literal that IS the word counts as a hard-coded tier.
@@ -441,7 +441,7 @@ def test_scan_helpers_see_literals_and_skip_docstrings(tmp_path: Path) -> None:
 
 def test_no_card_model_or_tier_name_is_hard_coded_in_src() -> None:
     card_names, tier_names = _forbidden_names()
-    assert card_names and {"light", "heavy", "cheap", "strong"} <= tier_names
+    assert card_names and {"light", "heavy", "cheap", "strong", "frontier"} <= tier_names
     hits: list[str] = []
     for path in sorted(_SRC.rglob("*.py")):
         for line, value in _string_literals(path):

@@ -42,7 +42,7 @@ from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.http import HttpClient
 
 TARGET = "shop.example"
-CARD = str(Path(__file__).resolve().parents[1] / "models" / "smoke-local.yaml")
+CARD = str(Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml")
 ASSETS = ["shop.example", "*.shop.example"]
 MEMORY_LEDGERS = ("endpoints.jsonl", "hypotheses.jsonl", "findings.jsonl")
 CAMPAIGN_LEDGERS = ("campaign.jsonl", "checkpoints.jsonl")
