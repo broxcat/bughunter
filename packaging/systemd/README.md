@@ -389,7 +389,7 @@ systemctl start bughunter-runner            # after a global unkill (exit 14 is 
 - **A model call in flight** finishes and its tokens and cost are settled, but an answer received
   after the kill has **no effect**: no tool, no repair, no prompt count, no attempt consumed, the
   item is untouched and replayed after the lift. An error that comes out of a subtask after the
-  kill (model server, tokenizer, journal, ledger, recon) is the kill too: in a campaign exit 14,
+  kill (model endpoint, tokenizer, journal, ledger, recon) is the kill too: in a campaign exit 14,
   never an error, a failed recon or a ranking kept in script order.
 - **Exempt**, they end as without a kill and the next dispatch is 14: a conclusion (`final`: the
   model asks for nothing more), a tool already launched at the last step, the last recon tool
@@ -480,8 +480,9 @@ bh runner unkill --llm [--target acme.example]  # HUMAN only (or rm the flag)
   works without a restart.
 - **Not stopped by the LLM stop**: `bench` (own guard), and — with a `tokenizer: server` card — the
   **token counting of a tool's output** (the running loop's tool, and `http_probe`/`idor_probe` of
-  an `mcp serve` with a card): that output is POSTed to the model server to be counted, nothing is
-  generated; a count already started also finishes. To send nothing at all, use the kill-switch.
+  an `mcp serve` with a card): that output is POSTed to the card's tokenizer endpoint to be
+  counted, nothing is generated; a count already started also finishes. The shipped
+  `tokenizer: approx` cards count locally and send nothing for it. To send nothing at all, use the kill-switch.
 - **Path aliases**: an `unkill` (with or without `--llm`) whose path — after resolving the links and
   `..` of its parent directories — is another stop's flag (the other switch's file of any target or
   of `.runner`, `HALT`, or the other variable) is refused: exit 2, **nothing is lifted**, not even
@@ -571,7 +572,7 @@ bh runner release --budget                # removes state/.runner/HALT
     carries `counts: {cost_used_micro, cost_cap_micro}` only (millionths of the currency, no
     currency name; `null` when the meter is unreadable).
   - A routed card without a `tariff` in that currency: the child exits 2 (nothing written), the
-    target is suspended `usage`, the others continue. Add the tariff to the card (a free local
+    target is suspended `usage`, the others continue. Add the tariff to the card (a free
     model: `"0"` explicitly), then `release --target`.
   - Changing `cost_currency`, a damaged `cost.json`, or a `cost.json` / `cost.lock` /
     `.cost.json.tmp` that is not a **regular file** (link, FIFO, directory — never opened nor
@@ -633,12 +634,22 @@ one matching `IPAddressDeny=` is refused, else allowed (Allow wins over Deny); `
 `bughunter runner egress` only RENDERS the drop-in on stdout: it writes nothing, creates
 nothing under the state directory and installs nothing. Two modes:
 
+**The LLM is a cloud endpoint.** The shipped cards (`models/or-*.yaml`) call
+`https://openrouter.ai/api/v1`: `runner egress` takes that host from each card's `endpoint`
+(role `llm endpoint #<n>`), so OpenRouter is covered without any manual line. In
+**deny-internal** it is a public address, left open like the rest of the Internet (nothing to
+add); in **allowlist** its addresses resolved at render time are listed — a CDN snapshot, so
+re-render when LLM calls start failing with transport errors. `IPAddressAllow=` filters
+addresses, not ports: "openrouter.ai:443 only" cannot be expressed at this layer; the port and
+the peer are pinned by the card's `https` URL, TLS certificate checking and the bearer key.
+No example here allows a model server on the host: none is needed.
+
 - **deny-internal** (default): `IPAddressDeny=` every internal range (`0.0.0.0/8`,
   `10.0.0.0/8`, `100.64.0.0/10`, `169.254.0.0/16` — cloud metadata —, `172.16.0.0/12`,
   `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, multicast/reserved, `fc00::/7`,
   `fe80::/10`, `ff00::/8`); `IPAddressAllow=localhost` plus only the INTERNAL addresses the
-  service needs: the LLM / tokenizer endpoints of the model cards (e.g. a box on Tailscale
-  `100.x`), an internal webhook / SMTP host, a non-loopback DNS resolver of
+  service needs: an LLM / tokenizer endpoint of a custom card when it is internal (the shipped
+  cloud cards are public: nothing added), an internal webhook / SMTP host, a non-loopback DNS resolver of
   `/etc/resolv.conf` (e.g. Tailscale's `100.100.100.100`, a VPC resolver), and the IP / CIDR
   assets of the targets' `scope.json` that are internal. A scope host NAME is never resolved
   nor allowed: a name that resolves to an internal address stays blocked (DNS rebinding). The
@@ -715,7 +726,7 @@ Expected result: an IMMEDIATE `curl: (7) … Operation not permitted` — the BP
 `connect()` fail with EPERM. A timeout (`curl: (28)`) is NOT a pass: on a VPS without a
 metadata service the request would time out even with no filter at all.
 
-The same probe towards the LLM endpoint (e.g. `http://100.101.102.103:8080/v1/models`) MUST
+The same probe towards the LLM endpoint (`https://openrouter.ai/api/v1/models`, no key) MUST
 succeed. Then run a shakedown under the drop-in: one recon, one LLM call and one notification
 must still succeed.
 

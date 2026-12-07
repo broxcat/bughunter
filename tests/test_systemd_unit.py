@@ -600,6 +600,9 @@ def test_s4_5_runbook_documents_the_webhook_variables_single_quoted() -> None:
     'if [ -z "$CGP" ] || [ ! -d "$CG" ]; then', 'echo "runner not running"',
     "Operation not permitted", "EPERM", "A timeout (`curl: (28)`) is NOT a pass",
     "cat /proc/self/cgroup",
+    # cloud LLM (OpenRouter): taken from the cards, port not expressible, no host model server
+    "https://openrouter.ai/api/v1", "llm endpoint #<n>", "cannot be expressed at this layer",
+    "https://openrouter.ai/api/v1/models",
 ])
 def test_s4_7b_runbook_mentions(phrase: str) -> None:
     assert phrase in RUNBOOK_PATH.read_text(encoding="utf-8")
