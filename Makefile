@@ -1,5 +1,10 @@
 # Local quality gate — the project's only quality gate (no GitHub CI).
-.PHONY: check hooks check-all
+.PHONY: check hooks check-all setup
+
+# One-shot bootstrap: install bughunter + deps, ensure the project .mcp.json registers
+# both MCP servers (bughunter + burp), then run `bughunter doctor`.
+setup:
+	./scripts/setup.sh
 
 # Run the full gate (ruff + mypy + pytest) on the default interpreter.
 check:
