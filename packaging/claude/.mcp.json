@@ -3,13 +3,14 @@
     "bughunter": {
       "type": "stdio",
       "command": "bughunter",
-      "args": [
-        "--model", "${BUGHUNTER_MODEL:-models/or-claude-opus.yaml}",
-        "mcp", "serve", "${BUGHUNTER_TARGET}"
-      ],
+      "args": ["mcp", "serve", "${BUGHUNTER_TARGET}"],
       "env": {
         "BUGHUNTER_USER_AGENT": "bughunter-research/1.0 (authorized testing)"
       }
+    },
+    "burp": {
+      "type": "http",
+      "url": "${BURP_MCP_URL:-http://127.0.0.1:9876/mcp}"
     }
   }
 }

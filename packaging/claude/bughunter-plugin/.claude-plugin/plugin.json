@@ -1,20 +1,14 @@
 {
   "name": "bughunter",
-  "version": "0.1.0",
-  "description": "Authorized IDOR bug-bounty research via the bughunter MCP server (shared engine, scope enforced in code, stdio only).",
+  "version": "0.2.0",
+  "description": "Authorized IDOR recon & research driven from Claude Code. Claude Code is the brain (OAuth); the bughunter MCP server runs model-free and exposes read-only tools only (status/recon/http_probe/idor_probe; surface/hunt/validate are catalogued but need a card). Mutation is OFF by default; scope is enforced in code.",
   "author": { "name": "bughunter" },
-  "keywords": ["security", "bug-bounty", "idor", "mcp", "authorized-testing"],
+  "keywords": ["security", "bug-bounty", "idor", "mcp", "authorized-testing", "claude-code"],
   "userConfig": {
     "target": {
       "type": "string",
       "title": "Target",
       "description": "In-scope asset that already has state/<target>/scope.json (the server refuses to start without it)."
-    },
-    "model": {
-      "type": "string",
-      "title": "Model card",
-      "description": "Path to a model card YAML (e.g. models/or-claude-opus.yaml). Omit to run probe/recon tools only.",
-      "default": "models/or-claude-opus.yaml"
     }
   }
 }
