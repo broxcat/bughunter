@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.30 — Cerveau CLAUDE-ONLY via l'API NATIVE Anthropic (2026-12-09, branche `feat/claude-only-anthropic`)** :
+> **Statut : v1.31 — Incrément S5 FIGÉ : chemins indépendants du CWD, workspace `bughunter_<target>/` (2026-12-09, branche `feat/s5-paths-cwd`)** :
+> PLAN seul, aucun code. Quatre racines DISTINCTES dans `config.py` : workspace (`$BUGHUNTER_STATE_DIR` sinon le CWD) → `bughunter_<t>/`
+> (+ `scope.md`, vue GÉNÉRÉE jamais lue, `scope.json` fait foi) ; racine runner `.runner/` (`$BUGHUNTER_STATE_DIR` sinon
+> `$XDG_STATE_HOME/bughunter`) ; `user_config_dir()` (placeholder S4B) ; `models_dir()` depuis le dépôt/package, plus jamais `./models`.
+> `state_root()` RENOMMÉ `runner_state_root()` (sans alias). VPS : seul `<t>/` → `bughunter_<t>/` change (migration `mv` documentée,
+> AUCUNE migration automatique). Formats, scope_guard, budget INCHANGÉS. Invariants I119–I125, hyp. 339–348. « Incrément S5 ».
+> **v1.31.1** : dérive d'implémentation acceptée (§S5.9, prévaut) : 2 goldens de plus régénérés, `view=False` unattended, textes `bughunter_<t>`, alias kill/unkill par workspace (I126).
+>
+> **Historique — v1.30 — Cerveau CLAUDE-ONLY via l'API NATIVE Anthropic (2026-12-09, branche `feat/claude-only-anthropic`)** :
 > OpenRouter et tous les autres fournisseurs (DeepSeek/Qwen/GPT) SORTIS. Le moteur autonome
 > (ReAct / runner / campaign / cost-cap) est CONSERVÉ : simplification mono-fournisseur, pas une amputation.
 > Transport : nouveau `AnthropicProvider` (`src/bughunter/llm/anthropic_provider.py`) contre
@@ -352,6 +360,13 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.31.1 (2026-12-09, S5 — dérive d'implémentation acceptée)** — PLAN seul. §S5.9 (prévaut sur S5.0–S5.8) : goldens `routing_single_card`/`burp_off` régénérés, `view=False` unattended, textes d'aide/MCP `bughunter_<t>`, alias kill/unkill par workspace (I126), I122 en sous-processus, écarts de tests acceptés, 2 constats LOW ouverts.
+- **v1.31 (2026-12-09, Incrément S5 — chemins indépendants du CWD, chantier 4A)** — PLAN seul. Nouvelle section « Incrément S5 »
+  (fin du fichier) : résolveurs `workspace_root` / `target_dir` (`bughunter_<t>/`) / `bench_dir` / `runner_state_root` (ex-`state_root`,
+  renommé sans alias) / `xdg_state_home` / `user_config_dir` (placeholder) / `models_dir` ; `child_env(base=None)` n'injecte plus
+  `BUGHUNTER_STATE_DIR` absent ; vue `scope.md` (`render_scope_md`, `write_scope_view`) ; aucune migration automatique ; I119–I125.
+  Retouches : §1 (arborescence, `.gitignore`), §5 axe 1 (`.ratelimit`), §13 hyp. 339–348. Sections S1…S4.19 inchangées (S5 prévaut).
+- **v1.30 (2026-12-09, cerveau Claude-only via l'API native Anthropic)** — décrit dans le bandeau de statut seulement (« Historique — v1.30 »).
 - **v1.29 (2026-12-07, cerveau CLOUD via OpenRouter — Lots 1 et 2)** — PLAN seul. Réconcilie le PLAN avec le code du Lot 1
   (`bc01aa9` tokenizer `approx`, en-têtes d'attribution, alias de slugs ; `38db166` cartes `or-*` remplaçant
   `qwen3-27b`/`qwen3-moe-a3b`/`smoke-local` ; `817df25` docs) et le Lot 2 (tarif USD sur chaque carte livrée).
@@ -1495,13 +1510,13 @@ bughunter-cli/
   README.md                   # dont: changer de modèle (p. ex. Claude Opus ↔ DeepSeek) par --model seul
   PLAN.md                     # ce fichier
   AGENTS.md                   # routeur mince runtime (RoE + schéma finding + sélection skills)
-  .gitignore                  # correctif n°4: state/ (evidence HTTP brute = tokens de session + PII comptes de test), .env, datasets de bench
+  .gitignore                  # correctif n°4: state/ + (S5) bughunter_*/ (evidence HTTP brute = tokens de session + PII comptes de test), .env, datasets de bench
   .env.example                # BUGHUNTER_* (endpoint, api key, user-agent, hunter username)
   .claude/agents/             # l'Agent Team (BUILD) — déjà créée
   src/bughunter/
     __init__.py
     cli.py                    # entrée: recon | hunt | validate | report | bench
-    config.py                 # chargement env + résolution des chemins state/
+    config.py                 # chargement env + (S5, v1.31) résolveurs workspace_root / target_dir / runner_state_root / user_config_dir / models_dir
     orchestrator/
       __init__.py
       planner.py              # map-reduce sur la surface d'attaque
@@ -1581,16 +1596,22 @@ bughunter-cli/
     or-gpt.yaml               # openai/gpt-5
     routing/example.yaml      # (S2) cheap -> or-deepseek, frontier -> or-claude-opus
     aliases/model-aliases.yaml  # (v1.29) slug retiré -> successeur (DONNÉE ; jamais scanné comme carte)
+                              # (S5, v1.31) listé via config.models_dir() (dépôt, sinon package) — un ./models du CWD n'est JAMAIS lu
   configs/burp_mcp.example.yaml  # (S3-1, FIGÉ v1.17 (2026-11-30)) exemple de config client Burp MCP (aucun secret possible)
-  state/<target>/             # (gitignored) scope.json, *.jsonl, journal.md, raw/
+  <workspace>/                # (S5, v1.31) workspace_root() = $BUGHUNTER_STATE_DIR si posé et non vide, sinon le CWD — HORS dépôt en général
+  bughunter_<target>/         # (S5, ex-state/<target>/ ; gitignored bughunter_*/) sous <workspace>/ : scope.json (fait foi), *.jsonl, journal.md, raw/
+                              # (S5, v1.31) + scope.md (vue GÉNÉRÉE depuis scope.json, jamais lue par le code ; attended seulement)
                               # (S1b, FIGÉ v1.12) + campaign.jsonl, checkpoints.jsonl, campaign.json,
                               #   .campaign.lock, reports/<campaign_id>-<NN>.{md,json}
                               # (S1.5-1, FIGÉ v1.13) + .ledger.lock (verrou d'append des ledgers mémoire)
                               # (S3-2, FIGÉ v1.17 sous réserve v1.17.1) + burp/imports.jsonl (compteurs d'import, origines scrubées)
                               # (S4, FIGÉ v1.20 (2026-12-01)) + KILL (posé/levé par un humain seulement) ; AUCUN autre nouveau fichier
-  state/.runner/              # (S4, FIGÉ v1.20, gitignoré ; créé SEULEMENT par `runner …` et `campaign resume --unattended`) runner.lock, runner.json, events.jsonl[.N], KILL, STOP, HALT,
+  bughunter_bench/            # (S5, ex-state/bench) sous <workspace>/ : banc (bench_dir(), défaut xbow_solver aligné)
+  <runner_state_root>/.runner/  # (S5 : racine = $BUGHUNTER_STATE_DIR si posé et non vide, sinon $XDG_STATE_HOME/bughunter ; ex-state/.runner/)
+                              # (S4, FIGÉ v1.20, gitignoré ; créé SEULEMENT par `runner …` et `campaign resume --unattended`) runner.lock, runner.json, events.jsonl[.N], KILL, STOP, HALT,
                               #   meter.json/.lock, reqcap/<t>.json/.lock — jamais créé par les commandes attended
                               #   (v1.20.3) + state.lock (verrou voisin : runner.json + events.jsonl, runner ET `runner release`)
+  ~/.config/bughunter/        # (S5, PLACEHOLDER) user_config_dir() = $XDG_CONFIG_HOME/bughunter sinon ~/.config/bughunter ; jamais créé ni lu avant S4B
   configs/runner.example.yaml # (S4, FIGÉ v1.20 (2026-12-01)) exemple de config runner (aucun secret possible)
   packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-4 1160842) bughunter-runner.service + README (runbook) — jamais installé par les tests
   tests/                      # pytest (unit + golden-file parsers)
@@ -1995,7 +2016,7 @@ class ScopeGuard:
   appel qui **repasse par `check_url`**. Un 302 vers un host hors-scope ⇒
   `REDIRECT_OUT_OF_SCOPE`, jamais suivi.
 - **Rate-limit local** (pas de Redis) : `RateLimiter` fenêtre glissante en mémoire +
-  verrou fichier `state/<target>/.ratelimit` pour la cohérence inter-process. (On
+  verrou fichier `bughunter_<target>/.ratelimit` (sous le workspace, S5) pour la cohérence inter-process. (On
   réimplémente l'idée INCR+TTL de `rateLimit.ts` sans serveur.)
 
 **Axe 2 — hôtes de callback/collaborator des payloads** (`check_callback`) :
@@ -3258,6 +3279,26 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 338. **Tarif USD sur chaque carte livrée = BORNE HAUTE PLACEHOLDER** — au-dessus de chaque fournisseur listé au
      2026-12-07 (surcoûts d'écriture de cache non modélisés) ; sur-évaluer suspend plus tôt (sens sûr) ; à vérifier
      contre `https://openrouter.ai/api/v1/models` avant de compter sur `budget.cost_per_24h`.
+339. **(S5) Workspace = `$BUGHUNTER_STATE_DIR` sinon le CWD** — une session (Claude Code dans un projet, terminal) travaille là où
+     elle est lancée ; le VPS garde sa variable. Sans variable : `Path()` RELATIF (v1.31, amendement coordinateur), résolu contre le
+     CWD à l'usage comme l'ancien défaut `"state"` ; les refs `raw_ref` restent relatives, donc aucun chemin du HOME (nom
+     d'utilisateur) n'entre dans les ledgers, le contexte LLM envoyé à l'API ni les exports training.
+340. **(S5) Préfixe `bughunter_`** — sans parent `state/`, les dossiers cible doivent être reconnaissables et ignorables (`bughunter_*/`)
+     au milieu des fichiers d'un projet ; aucune collision possible avec `.runner/`.
+341. **(S5) Racine runner séparée du workspace (XDG state)** — un kill global, un plafond ou un compteur 24 h ne doivent pas dépendre
+     du dossier d'où l'on tape la commande ; sur le VPS la variable commune garde `.runner/` à sa place.
+342. **(S5) `$XDG_STATE_HOME` / `$XDG_CONFIG_HOME` relatifs ou vides ⇒ ignorés** — spec XDG Base Directory ; un relatif ramènerait le CWD.
+343. **(S5) Valeur de `$BUGHUNTER_STATE_DIR` gardée TELLE QUELLE ; vide = absente** — non-régression VPS octet pour octet (le runner
+     absolutise déjà) ; une chaîne vide ne doit pas désigner silencieusement le CWD comme racine runner.
+344. **(S5) `models_dir()` depuis le dépôt/package, aucune variable nouvelle** — les cartes livrées sont des assets, pas des données
+     du projet ; `--model`/`--routing` couvrent déjà toute carte personnelle.
+345. **(S5) `child_env` n'injecte plus une variable absente** — l'injecter ferait de la racine XDG le workspace de l'enfant ; hériter
+     du CWD et de HOME/XDG donne à l'enfant les mêmes résolutions que le runner.
+346. **(S5) `scope.md` = vue générée, jamais lue, textes en anglais** — une seule source de vérité (`scope.json`) ; sorties du CLI en
+     anglais ; valeurs en littéraux JSON ASCII (aucune ligne injectable, aucun caractère de contrôle ou bidi affiché).
+347. **(S5) Aucune migration automatique ni avertissement** — déplacer des preuves brutes est irréversible ; un message nommerait la
+     cible sur stderr (S4-10b) ; la note de migration est documentaire.
+348. **(S5) `user_config_dir()` défini sans lecteur** — fige le lieu avant S4B pour que les tests et la doc le pinent dès maintenant.
 
 ---
 
@@ -13668,3 +13709,225 @@ séquentielles (hôte 8 Go).
 **G. Reste à faire** : shakedown OPÉRATEUR (S4-9 et S4-10 : kill pendant un appel, `.env` cassé, journald sans nom de cible) ; retrait de
 `/nonexistent` par l'utilisateur ; S3-2..S3-4 EN PAUSE (`burp doctor --item-shape`). Prochaine étape : commit `docs(plan)` v1.28 SEUL, puis décision
 utilisateur (D.25(p) et (i) recommandés : sûreté des flags).
+
+---
+
+## Incrément S5 — chemins indépendants du CWD, workspace `bughunter_<target>/` (chantier 4A) (FIGÉ v1.31, 2026-12-09 ; base `57ad1f6`)
+
+> PLAN seul. S5 PRÉVAUT sur toute mention antérieure de `state/<target>/`, `state/.runner/`, `state/bench` ou d'un `models/` relatif
+> au CWD ; les sections S1…S4.19 restent telles quelles (état d'alors). But : lancé depuis N'IMPORTE quel dossier (session Claude Code
+> dans un projet, terminal, VPS systemd), bughunter range une cible dans `./bughunter_<target>/`, garde son état GLOBAL hors du CWD et
+> trouve ses cartes sans `./models`. Formats JSON/JSONL, sémantique scope_guard / verticales / budget, recon déterministe : INCHANGÉS.
+> Aucune web stack, aucune DB. Hypothèses : §13 hyp. 339–348.
+
+### S5.0 Faits vérifiés (main `57ad1f6`)
+- `config.state_root()` = `Path($BUGHUNTER_STATE_DIR or "state")` sert DEUX usages : per-cible via `target_dir(t) = state_root()/safe_target_name(t)`
+  (point UNIQUE de jointure : `raw_dir`, `trajectories_path`, `scope_path`, `.ratelimit`, `KILL`/`KILL_LLM` cible en dérivent) ; GLOBAL via
+  `state_root()/.runner/…` (`security/halt.py` : kill/LLM-kill globaux, meters jetons/coût, `reqcap`, `HALT`, labels de flag ; `runner/state.py` ;
+  `tools/requestlog.py` `<root>/.runner/requests/<t>.jsonl`) ; banc `state_root()/"bench"` (`cli.py` `bench`, défaut `xbow_solver` `"state/bench"`).
+- Tous les appelants DIRECTS de `state_root()` sont un usage global runner ou banc (`config.default_halts`/`unattended_halts`, `cli.py`,
+  `runner/supervisor.py:682`, `runner/public_status.py:430`) ; `target_dir` : `cli.py`, `mcp/runtime.py`, `runner/views.py`, `runner/public_status.py`.
+  Aucun code n'énumère la racine.
+- `runner/supervisor.child_env(state_root, base)` FORCE `BUGHUNTER_STATE_DIR=<abs>` ; `PopenSpawner` ne passe pas de `cwd`.
+- Le runner charge le scope par `load_scope(config.scope_path(t))` direct ; seules les commandes attended passent par `resolve_scope`
+  (`cli._resolve_scope`) ; `ensure_scope_file` est le SEUL créateur de `scope.json`.
+- `cli._MODELS_DIR = Path("models")` (CWD) ne sert qu'à LISTER les cartes (`doctor.build_report` pour `status`/`doctor`, `build_mcp_report`,
+  `McpRuntime.models_dir` dont le défaut est aussi `Path("models")`). `--model`/`--routing` = chemins utilisateur ; alias lus dans le dossier
+  de la carte ; skills déjà résolues via le package.
+- VPS : `packaging/systemd` pose `BUGHUNTER_STATE_DIR=/var/lib/bughunter/state`. `.gitignore` ignore `state/`, pas `bughunter_*/`. Le `state/`
+  du dépôt de dev contient des données réelles : RIEN n'y est lu, déplacé ni supprimé.
+- Golden `tests/golden/s4_state_files.json` liste chaque entrée sous la racine ; `test_s4_disk_footprint.py` vérifie l'empreinte ; S4-10b :
+  ni valeur ni nom de cible sur stderr.
+
+### S5.1 Résolveurs — contrat (`src/bughunter/config.py`, SEUL lecteur de ces variables)
+```python
+STATE_DIR_ENV: Final = "BUGHUNTER_STATE_DIR"
+WORKSPACE_PREFIX: Final = "bughunter_"
+BENCH_DIR_NAME: Final = "bughunter_bench"        # frère des dossiers cible (même statut qu'ex-`state/bench`)
+
+def _state_dir_override() -> Path | None:
+    """Path($BUGHUNTER_STATE_DIR) TEL QUEL (jamais absolutisé) s'il est posé ET non vide ; sinon None (vide = absent)."""
+def workspace_root() -> Path:
+    """Parent des dossiers cible : override, sinon Path() (RELATIF : résolu contre le CWD à l'usage, comme l'ancien défaut
+    "state"). Évalué à chaque appel, jamais mis en cache."""
+def target_dir(target: str) -> Path:
+    """workspace_root() / f"{WORKSPACE_PREFIX}{safe_target_name(target)}" — reste le SEUL point de jointure per-cible."""
+def bench_dir() -> Path:
+    """workspace_root() / BENCH_DIR_NAME (cli `bench` ; défaut de xbow_solver aligné : None ⇒ config.bench_dir())."""
+def xdg_state_home() -> Path:
+    """$XDG_STATE_HOME s'il est ABSOLU, sinon Path.home() / ".local" / "state" (relatif ou vide ⇒ ignoré, spec XDG)."""
+def runner_state_root() -> Path:
+    """Racine de `.runner/` : override, sinon xdg_state_home() / "bughunter". REMPLACE state_root() (renommé, AUCUN alias)."""
+def user_config_dir() -> Path:
+    """PLACEHOLDER S4B : $XDG_CONFIG_HOME/bughunter si absolu, sinon Path.home()/".config"/"bughunter". Jamais créé ni lu en S5."""
+def models_dir() -> Path:
+    """Cartes LIVRÉES (lecture seule). repo = Path(__file__).resolve().parents[2], valide SEULEMENT si (repo/"pyproject.toml").is_file() ;
+    repo valide et (repo/"models").is_dir() ⇒ repo/"models" ; sinon Path(__file__).resolve().parent/"models" (embarqué, peut ne pas
+    exister ⇒ zéro carte listée). Aucune variable d'env ; le CWD n'est JAMAIS consulté."""
+```
+1. Aucun résolveur ne crée de dossier ; les créations restent celles des écrivains existants (mêmes moments, mêmes modes).
+2. `state_root` disparaît de `config` (`hasattr(config, "state_root") is False`). Chaque ancien appel `config.state_root()` devient
+   `runner_state_root()` (usage global), sauf le banc ⇒ `bench_dir()`. Paramètres/locales nommés `state_root` : renommage facultatif.
+3. Suit `runner_state_root()` : TOUT `.runner/` (KILL/KILL_LLM/STOP/HALT globaux, labels, `meter.json`, `cost.json`, `reqcap/<t>.json`,
+   `requests/<t>.jsonl`, `runner.lock`, `state.lock`, `runner.json`, `events.jsonl[.N]`). Restent dans `target_dir(t)` : `KILL`/`KILL_LLM`
+   CIBLE et `.ratelimit`. Les noms `<t>` sous `.runner/` gardent `safe_target_name(t)` SANS préfixe (fichiers, pas dossiers cible).
+4. Hors VPS, `.runner/` est commun à TOUS les workspaces de l'utilisateur : un runner par utilisateur (13 sinon), un kill global
+   arrête tout, `reqcap`/`requests` partagés par nom de cible (sens prudent). Deux runners ⇒ deux `BUGHUNTER_STATE_DIR` distincts.
+5. Variable absente : les chemins affichés sur stdout et les refs restent RELATIFS (`bughunter_<t>/…`), même forme qu'avant
+   (`state/<t>/…`) ; aucun chemin du HOME n'entre dans les ledgers, le contexte LLM ni les exports. Variable absolue (VPS) : refs
+   absolues comme aujourd'hui. Aucun nouveau message ; textes d'erreur et d'aide INCHANGÉS (dont `--model models/<card>.yaml`).
+6. Restent relatifs au CWD, À DESSEIN : `.env` (`load_dotenv`/`try_load_dotenv`) et `doctor.bootstrap_checks(Path.cwd(), …)` (il inspecte le
+   `.mcp.json` du PROJET).
+7. Une cible dont le nom sûr est `bench` partage `bughunter_bench/` avec le banc : statut d'avant (`state/bench`), documenté, non corrigé.
+
+### S5.2 Runner — `child_env` (`runner/supervisor.py`)
+```python
+def child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Copie de os.environ (ou de base). Si BUGHUNTER_STATE_DIR y est posé ET non vide, sa valeur devient str(Path(v).absolute()) ;
+    sinon RIEN n'est injecté ni retiré (une valeur vide reste telle quelle). L'enfant hérite du CWD (workspace) et de
+    HOME/XDG_STATE_HOME (racine runner) : il résout exactement les racines du runner."""
+```
+1. Seul appelant : `Supervisor` (`child_env()`), `root = config.runner_state_root().absolute()` (l.682). Le runner ne fait jamais `chdir` ;
+   `PopenSpawner` continue sans `cwd`.
+2. `tests/test_runner_cli.py:276` change (justifié par S5.2) : `child_env({"PATH": "/bin", "BUGHUNTER_STATE_DIR": "rel/state"})` ⇒ valeur
+   absolue ; `child_env({"PATH": "/bin"}) == {"PATH": "/bin"}`.
+
+### S5.3 Vue `scope.md` (`config.py`)
+```python
+SCOPE_VIEW_NAME: Final = "scope.md"
+def scope_view_path(target: str) -> Path:          # target_dir(target) / SCOPE_VIEW_NAME
+def render_scope_md(scope: Scope) -> str:          # PURE : aucune date, heure, chemin, nom de cible ni d'hôte local
+def write_scope_view(target: str, scope: Scope) -> bool:
+    """Écrit render_scope_md(scope) par memory.durable.atomic_write_text SEULEMENT si le fichier existant (régulier selon lstat,
+    lu en UTF-8) diffère ; True si écrit. OSError / UnicodeDecodeError avalés ⇒ False, AUCUN message : la vue est régénérable."""
+```
+Rendu EXACT ci-dessous (LF, un seul `\n` final ; ordre du fichier conservé). `<fmt>` = `ScopeAsset.fmt` en clair ; `<normalized>` et
+`<exclusion>` = `json.dumps(v)` (ASCII : aucune valeur ne peut commencer une ligne `~~~` ni porter un contrôle/bidi) ; une ligne par
+asset / exclusion / fenêtre. M = 0 ⇒ la ligne `(none)` remplace le bloc `~~~` des exclusions. K = 0 ⇒ section « Time windows » OMISE.
+```text
+<!-- Generated from scope.json by bughunter. Do not edit: scope.json is authoritative. -->
+# Scope
+
+## Assets (<N>)
+~~~text
+<fmt> <normalized>
+~~~
+
+## Exclusions (<M>)
+~~~text
+<exclusion>
+~~~
+
+## Time windows (<K>)
+~~~text
+<start_hhmm>-<end_hhmm> <tz>
+~~~
+```
+1. Écrivains (LISTE FERMÉE) : `ensure_scope_file` À LA CRÉATION, rendu depuis `load_scope(path)` du fichier qu'elle vient d'écrire
+   (`OSError`/`ValueError` de ce rendu avalés) ; `resolve_scope` après un `load_scope` RÉUSSI. Erreurs de `load_scope` : inchangées, vue intacte
+   (une vue périmée reste ; l'en-tête dit que `scope.json` fait foi).
+2. Les chemins qui appellent `load_scope` directement (runner, `campaign resume --unattended`) n'écrivent PAS la vue : empreinte runner inchangée.
+   MCP : écrit ssi il passe par `ensure_scope_file`/`resolve_scope` (aucun cas particulier).
+3. Aucun code ne lit `scope.md` (pin : `SCOPE_VIEW_NAME` et `"scope.md"` n'apparaissent dans `src/` qu'aux définitions ci-dessus).
+   `scope.json` n'est jamais modifié par le rendu. Import de `memory.durable` local à la fonction si un cycle apparaît.
+
+### S5.4 Cartes — `models_dir()`
+1. `cli._MODELS_DIR` SUPPRIMÉ ; `cmd_status`/`cmd_doctor` appellent `doctor.build_report(config.models_dir())` ; `McpRuntime.models_dir` a pour
+   `default_factory` `config.models_dir` ; `build_mcp_report` reçoit la même valeur. Résolution à l'appel.
+2. Un `./models` du CWD n'est PLUS consulté (documenté) ; `--model`/`--routing` primant toujours, chemins utilisateur inchangés.
+3. Cible S4B (NON figée) : cartes livrées comme données du package (`bughunter/models/*.yaml` dans la wheel, lues via
+   `importlib.resources.files("bughunter")`) ; `models_dir()` y retombe hors dépôt ; éventuellement `--model <nom>` résolu contre lui et
+   cartes personnelles sous `user_config_dir()/models`. Rien de cela n'est implémenté en S5.
+
+### S5.5 Compatibilité et migration (aucune automatique, hyp. 347)
+1. Aucun code ne lit, déplace ni signale l'ancien `state/<t>/` ou `state/.runner/` ; plus aucun littéral `"state"` dans la résolution de
+   chemins de `src/` (`Path("state")`, `"state/bench"` disparaissent).
+2. Note documentaire : stopper le runner ; VPS `mv "$BUGHUNTER_STATE_DIR/<t>" "$BUGHUNTER_STATE_DIR/bughunter_<t>"` par cible (et `bench`
+   → `bughunter_bench`) ; `.runner/` du VPS ne bouge pas. Dev : `mv state/<t> ./bughunter_<t>` depuis le dossier de travail choisi.
+3. Hors VPS, l'ancien `state/.runner/` n'est plus lu : un KILL/KILL_LLM/HALT global qui y est posé N'ARRÊTE PLUS rien ⇒ le reposer
+   par `bughunter runner kill` AVANT de relancer ; les fenêtres 24 h (jetons, coût) repartent de zéro. Écrit en tête de la note.
+4. `.gitignore` gagne `bughunter_*/` (correctif n°4 : preuves brutes) ; `state/` y reste. Aucun fichier suivi ne correspond.
+
+### S5.6 Invariants (mutation-testés, copie jetable §S1.5.8)
+- **I119 Workspace vierge** — `tmp_path`, `chdir`, `BUGHUNTER_STATE_DIR` absent, `XDG_*` → tmp : `bughunter recon example.com` (réseau
+  neutralisé par le double des tests de recon existants) ⇒ `./bughunter_example.com/scope.json` ET `scope.md` ; aucun `./state`,
+  aucun `./models` requis ni créé, aucun `.runner` dans le CWD ; entrées créées dans le CWD ⊆ `bughunter_example.com/…` ; refs
+  `raw_ref` des ledgers relatives (préfixe `bughunter_example.com/raw/`), aucune ne contient `str(tmp_path)`.
+  Mutants : préfixe retiré, défaut `"state"`, `Path.cwd()` (rouges).
+- **I120 Cartes hors CWD** — même CWD vierge : `bughunter status` (et `doctor`) liste exactement les cartes de `<dépôt>/models` ; un leurre
+  `./models/decoy.yaml` n'est pas listé ; `McpRuntime().models_dir == config.models_dir()` ; sans `pyproject.toml` à `parents[2]` (monkeypatch
+  de l'emplacement) ⇒ `<package>/models`, absent ⇒ zéro carte, exit inchangé. Mutant `Path("models")` (rouge).
+- **I121 Non-régression VPS** — `BUGHUNTER_STATE_DIR=$D` (absolu ET relatif) : cible sous `$D/bughunter_<t>/`, `.runner/` sous `$D/.runner/`,
+  banc `$D/bughunter_bench`, `workspace_root() == runner_state_root() == Path(valeur)` ; deux `chdir` ⇒ mêmes chemins. Valeur vide ⇒ comme absente.
+- **I122 Racines XDG** — variable absente : `.runner/` sous `$XDG_STATE_HOME/bughunter/` pour `runner kill`, `campaign resume --unattended` et
+  le runner, JAMAIS dans le CWD ; `XDG_STATE_HOME` relatif ou vide ⇒ `$HOME/.local/state/bughunter` ; `user_config_dir()` idem
+  (`XDG_CONFIG_HOME`, `.config`), jamais créé par aucune commande ; `hasattr(config, "state_root") is False`.
+- **I123 Vue `scope.md`** — rendu EXACT de S5.3 (golden en ligne : trois formats d'asset, exclusions, fenêtres ; puis M = 0 et K = 0) ;
+  deux rendus sous `TZ`/horloge différents ⇒ mêmes octets ; valeur avec saut de ligne, `~~~`, accent ou bidi ⇒ échappée, bloc intact ;
+  2ᵉ commande ⇒ inode et `st_mtime_ns` inchangés ; `scope.json` modifié ⇒ vue à jour à la commande attended suivante ; octets de
+  `scope.json` jamais modifiés ; `scope.json` invalide ⇒ erreur d'aujourd'hui, vue intacte ; écriture impossible (dossier à la place,
+  dossier en lecture seule) ⇒ résultat, stdout et stderr identiques ; chemins unattended/runner ⇒ aucun `scope.md`.
+- **I124 `child_env`** — relatif ⇒ absolu ; absolu ⇒ identique ; absent ⇒ non injecté, autres clés identiques ; vide ⇒ laissé tel quel ;
+  `base=None` ⇒ `os.environ` ; un démarrage par le faux spawner ne reçoit aucun `cwd`. Mutant « injection si absent » (rouge).
+- **I125 Aucune migration** — CWD contenant `state/<t>/scope.json` et `state/.runner/KILL`, variable absente : `recon <t>` crée
+  `bughunter_<t>/` depuis la cible ; arborescence `state/` identique (empreinte avant/après) ; stderr sans `state` ni nom de cible ;
+  l'ancien `KILL` n'arrête rien (conséquence documentée S5.5(3), épinglée).
+
+### S5.7 Tests, golden, gate (tests écrits par le core-engineer, vérifiés et mutation-testés par le reviewer)
+1. `tests/conftest.py` : fixture autouse posant `XDG_STATE_HOME=tmp_path/"xdg-state"` et `XDG_CONFIG_HOME=tmp_path/"xdg-config"` (non créés) ;
+   `BUGHUNTER_STATE_DIR` reste à la main de chaque test (inchangé). Aucun test n'écrit dans le vrai `~/.local/state` ni `~/.config`.
+2. Modifications de tests EXISTANTS — LISTE FERMÉE : (a) `test_runner_cli.py:276` (S5.2(2)) ; (b) `config.state_root` → `runner_state_root` /
+   `bench_dir` / `target_dir` selon S5.1(2) ; (c) jointures écrites à la main `<racine>/<t>` → `config.target_dir(t)` ou `bughunter_<t>` ;
+   (d) littéraux `state/…` attendus → nouvelle disposition ; (e) test qui écrivait dans le CWD du dépôt ⇒ `chdir`/variable vers `tmp_path`.
+   Toute autre assertion existante INCHANGÉE ; le message de commit liste les fichiers touchés par (b)–(e).
+3. Golden `s4_state_files.json` RÉGÉNÉRÉ (`BUGHUNTER_REGEN_GOLDEN=1 uv run pytest tests/test_s4_golden.py`), SEUL diff autorisé : `<t>/` →
+   `bughunter_<t>/` et `bughunter_<t>/scope.md` là où une commande attended a résolu le scope ; exits, états de campagne, entrées `.runner`
+   identiques. Le reviewer le vérifie par script (diff normalisé du renommage = ajouts `scope.md` seuls). `test_s4_disk_footprint.py` :
+   `scope.md` ajouté à l'ensemble attendu des commandes attended, empreinte runner/unattended inchangée.
+4. Aucun autre golden ne change (`routing_single_card`, équivalence pipeline) : un diff y est un DÉFAUT à signaler, pas à régénérer.
+5. Gate : `./scripts/check.sh` vert ; sonde : `ls -A` de la racine du dépôt et de `~/.local/state`, `~/.config` identiques avant/après la suite
+   (aucun `bughunter_*` ni `bughunter/` nouveau). Mutants de revue : préfixe retiré, vide traité comme posé, XDG relatif accepté,
+   `child_env` injectant si absent, vue réécrite si identique, vue écrite par un `load_scope` direct, `models_dir` lisant le CWD.
+
+### S5.8 Documentation, unités, hors périmètre
+1. Docs (même lot) : `README.md` (« où bughunter écrit » : workspace, racine runner, `models_dir`, `user_config_dir` ; note de migration) ;
+   `packaging/systemd/README.md` (migration VPS, S5.5(2)) ; `.gitignore` ; docstrings citant `state/<target>` (`config.py`, `tools/base.py`
+   `write_raw`, halts) ; commentaires de `configs/runner.example.yaml` qui citent `state/`. Textes stdout/stderr du CLI : inchangés.
+2. Unités (commit SEULEMENT sur ordre du coordinateur) : S5-1 `feat(config): CWD-independent roots, bughunter_<target>/ workspace (S5)` (code,
+   tests, golden régénéré) ; S5-2 `docs: workspace layout and migration note (S5)`.
+3. Hors S5 : chargement de `user_config_dir()` et cartes embarquées (S4B) ; refs relatives au dossier cible (changement de contenu des
+   JSONL) ; D.25(h) (alias et lien de dossier cible) reste ouvert sous le nouveau nom `bughunter_<t>`.
+4. Points ouverts : un seul runner par utilisateur hors VPS (S5.1(4)) ; remise à zéro des fenêtres 24 h à la migration hors VPS (S5.5(3)).
+
+### S5.9 Dérive d'implémentation acceptée (v1.31.1 — contrat, prévaut sur S5.0–S5.8)
+1. **S5.7(4) était FAUX** : `tests/golden/routing_single_card.json` et `burp_off.json` enregistrent `<STATE>/<t>/…`. Les deux sont
+   RÉGÉNÉRÉS. Diff normalisé vérifié par le coordinateur et le reviewer : renommage `bughunter_` + 2 entrées `scope.md` par golden,
+   rien d'autre. L'équivalence pipeline ne change pas. *Justification* : ces chemins sont exactement ce que S5 renomme.
+2. **S5.0 était inexact** : `campaign resume --unattended` passait par `resolve_scope`. Un paramètre PRIVÉ `view=False` (cli.py) lui fait
+   faire un `load_scope` direct, sans `scope.md`. *Justification* : S5.3(2) est tenu (empreinte unattended inchangée) ; mutant tué.
+3. **`campaign/engine.py`** : le contrôle d'appartenance du dossier compare `config.target_dir(t).name` (préfixe inclus). *Justification* :
+   même sémantique, préfixe en plus ; aucun nom en dur.
+4. **S5.1(5) amendé (consigne de l'utilisateur)** : les textes d'aide (`--target` de `runner kill|unkill`, `--target`/`--out` d'export) et
+   le message de refus de la gate MCP qui citaient `state/<t>` disent `bughunter_<t>`. AUCUN autre texte stdout/stderr ne change.
+   *Justification* : un texte qui désignerait un dossier qui n'existe plus induirait en erreur.
+5. **BLOCK 1 du reviewer, corrigé** : `runner kill|unkill` utilisent `flag_alias(runner_state_root()) or flag_alias(workspace_root())` ;
+   `security/halt.py` INCHANGÉ. Sans la variable, les dossiers cible ne sont plus sous la racine runner : l'alias inter-famille
+   `bughunter_<t>/KILL_LLM` n'était plus vu et `unkill` répondait 0 au lieu de 2. Avec la variable : identique à avant. Sans elle :
+   la règle couvre tout dossier directement sous le CWD. C'est plus large, dans le sens sûr : `unkill` ne lève rien et `kill` pose
+   quand même le flag global.
+   - **I126 Alias de flag par workspace** — variable absente ⇒ un alias d'un dossier sous le CWD (`bughunter_<t>/KILL_LLM`, autre
+     famille) ⇒ `unkill` exit 2, rien de levé ; `kill` pose le flag global ; variable posée ⇒ décisions et codes d'avant. Tests :
+     `tests/test_s5_paths.py`.
+6. **BLOCK 2 du reviewer, corrigé** : I122 est couvert en VRAI sous-processus (`python -m bughunter runner kill` sans aucune `BUGHUNTER_*`)
+   et par une reprise `--unattended` sans variable (journal de requêtes sous XDG). Le mutant « journal sous `workspace_root` » est tué.
+7. **Écarts ACCEPTÉS à la liste fermée S5.7(2)** :
+   - (i) Quatre tests « n'écrit rien » (`test_cli_nothing_written`, `test_campaign_routing`, `test_remedy_backup_name`,
+     `test_mcp_runner_status`) pré-créent `scope.md`. Une commande refusée en exit 2 APRÈS un `resolve_scope` réussi écrit donc la vue
+     une fois. *Justification* : la vue est dérivée, idempotente et exigée par l'utilisateur ; le reviewer a vérifié que rien d'autre
+     n'est masqué.
+   - (ii) `test_kill_dotenv.py` : un shim dans les sous-processus du test garde la racine runner par CWD (`override or ./state`).
+     *Justification* : ses comparaisons de messages entre les dossiers bad et ref en dépendent. Le shim est identique à la production
+     quand la variable est posée ; le vrai résolveur est couvert par I122.
+8. **Constats LOW OUVERTS** :
+   - `xdg_state_home()` lève `RuntimeError` si `HOME` est absent et qu'il n'y a pas d'entrée passwd (hors VPS seulement).
+   - Le runbook systemd montre `state/.runner/KILL` : cela reste EXACT sur le VPS (variable posée).
