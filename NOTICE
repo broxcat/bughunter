@@ -1,0 +1,61 @@
+bughunter — THIRD-PARTY ATTRIBUTION NOTICE
+===========================================
+
+bughunter is proprietary software. This NOTICE records third-party material whose
+license requires attribution, and satisfies that obligation.
+
+-------------------------------------------------------------------------------
+Agentic-Bug-Hunter (awarexone)
+-------------------------------------------------------------------------------
+Project : Agentic-Bug-Hunter
+Author  : awarexone
+Source  : https://github.com/awarexone/Agentic-Bug-Hunter
+License : MIT
+
+What was used
+-------------
+Portions of bughunter's methodology skills and its web2 vulnerability-class skills
+were ADAPTED (not copied verbatim) from Agentic-Bug-Hunter. Specifically, the bug
+bounty methodology (5-phase non-linear flow, attacker mindset, rotation clock), the
+triage/validation gate, the report-writing templates, the recon pipeline, the
+security-arsenal bypass patterns, and the catalogue of web2 vulnerability classes
+informed the corresponding skills under `src/bughunter/skills/`.
+
+The adaptation is substantial: all imported material was REFORMULATED into bughunter's
+own model — binary, evidence-first, benign-only decision criteria grounded in OWASP WSTG,
+with scope enforcement and execution kept IN CODE (`security/scope_guard.py`, the tools
+and the engine), never in the skill markdown. bughunter did NOT import the reference
+project's prompt-based guardrail model, its `brain.py`, or any armed exploit code. No
+offensive probe was added for the ported classes; the new classes are guidance-only skills.
+
+License compatibility
+---------------------
+The MIT License permits inclusion of the licensed material in a proprietary work, provided
+the copyright notice and permission notice are preserved. This NOTICE preserves them (the
+full MIT license text, including its original copyright line, is reproduced verbatim below),
+which satisfies that condition. bughunter as a whole remains proprietary; this NOTICE covers
+only the third-party material described above.
+
+Original MIT license text (reproduced verbatim)
+------------------------------------------------
+MIT License
+
+Copyright (c) 2026 Claude Bug Bounty Hunter Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

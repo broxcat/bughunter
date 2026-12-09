@@ -133,25 +133,54 @@ def _check_project_mcp_json(path: Path) -> EnvCheck:
     return EnvCheck(name, True, f"registers bughunter{' + burp' if has_burp else ''} at {path}")
 
 
+def _check_project_qwen_settings(path: Path) -> EnvCheck:
+    """Validate the Qwen Code project config: ``.qwen/settings.json`` must register BOTH the
+    bughunter and burp MCP servers under ``mcpServers``."""
+    name = "project .qwen settings"
+    if not path.exists():
+        return EnvCheck(name, False, f"missing at {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return EnvCheck(name, False, f"invalid JSON ({type(exc).__name__})")
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(servers, dict) or "bughunter" not in servers:
+        return EnvCheck(name, False, "no 'mcpServers.bughunter' entry")
+    if "burp" not in servers:
+        return EnvCheck(name, False, "no 'mcpServers.burp' entry")
+    return EnvCheck(name, True, f"registers bughunter + burp at {path}")
+
+
 def bootstrap_checks(
     project_root: Path,
     burp_url: str = DEFAULT_BURP_MCP_URL,
     *,
+    harness: str = "claude",
     which: Callable[[str], str | None] = shutil.which,
     burp_probe: BurpProbe | None = None,
 ) -> list[EnvCheck]:
-    """The Claude Code bootstrap checks. All probes are injectable so the suite stays
-    hermetic. Only the Burp check is advisory (bughunter never launches Burp itself)."""
+    """Bootstrap checks for the selected ``harness`` (default ``claude``, preserving the
+    original behaviour). All probes are injectable so the suite stays hermetic. Only the Burp
+    check is advisory (bughunter never launches Burp itself)."""
     probe = burp_probe or _default_burp_probe
     checks: list[EnvCheck] = []
 
-    claude = which("claude")
-    checks.append(EnvCheck("claude CLI on PATH", claude is not None,
-                           claude or "not found — install Claude Code"))
-    bh = which("bughunter")
-    checks.append(EnvCheck("bughunter on PATH", bh is not None,
-                           bh or "not found — `uv pip install -e .` or `pipx install .`"))
-    checks.append(_check_project_mcp_json(project_root / ".mcp.json"))
+    if harness == "qwen-code":
+        qwen = which("qwen")
+        checks.append(EnvCheck("qwen CLI on PATH", qwen is not None,
+                               qwen or "not found — install Qwen Code"))
+        bh = which("bughunter")
+        checks.append(EnvCheck("bughunter on PATH", bh is not None,
+                               bh or "not found — `uv pip install -e .` or `pipx install .`"))
+        checks.append(_check_project_qwen_settings(project_root / ".qwen" / "settings.json"))
+    else:
+        claude = which("claude")
+        checks.append(EnvCheck("claude CLI on PATH", claude is not None,
+                               claude or "not found — install Claude Code"))
+        bh = which("bughunter")
+        checks.append(EnvCheck("bughunter on PATH", bh is not None,
+                               bh or "not found — `uv pip install -e .` or `pipx install .`"))
+        checks.append(_check_project_mcp_json(project_root / ".mcp.json"))
 
     ok, detail = probe(burp_url)
     if not ok:
@@ -160,8 +189,9 @@ def bootstrap_checks(
     return checks
 
 
-def render_bootstrap(checks: list[EnvCheck]) -> str:
-    lines = ["bootstrap (Claude Code):"]
+def render_bootstrap(checks: list[EnvCheck], harness: str = "claude") -> str:
+    label = "Qwen Code" if harness == "qwen-code" else "Claude Code"
+    lines = [f"bootstrap ({label}):"]
     for c in checks:
         mark = "ok" if c.ok else ("advisory" if c.advisory else "MISSING")
         lines.append(f"  - {c.name}: {mark} ({c.detail})")

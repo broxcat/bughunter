@@ -657,8 +657,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     report = doctor.build_report(_MODELS_DIR)
     print(report.render())
     burp_url = os.environ.get("BURP_MCP_URL") or doctor.DEFAULT_BURP_MCP_URL
-    checks = doctor.bootstrap_checks(Path.cwd(), burp_url)
-    print(doctor.render_bootstrap(checks))
+    harness = getattr(args, "harness", "claude")
+    checks = doctor.bootstrap_checks(Path.cwd(), burp_url, harness=harness)
+    print(doctor.render_bootstrap(checks, harness))
     return 0
 
 
@@ -3556,8 +3557,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_doctor = sub.add_parser(
         "doctor",
-        help="environment + Claude Code bootstrap checks (cards, recon tools, claude CLI, "
-             "project .mcp.json, Burp Suite MCP)",
+        help="environment + harness bootstrap checks (cards, recon tools, CLI on PATH, "
+             "project MCP config, Burp Suite MCP)",
+    )
+    p_doctor.add_argument(
+        "--harness", choices=("claude", "qwen-code"), default="claude",
+        help="which harness to check (claude: .mcp.json + claude CLI; "
+             "qwen-code: .qwen/settings.json + qwen CLI). Default claude.",
     )
     p_doctor.set_defaults(func=cmd_doctor)
 

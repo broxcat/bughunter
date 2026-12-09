@@ -2,65 +2,737 @@
   {
     "name": "recon",
     "description": "Enumerate in-scope endpoints and record them (method, url, path, auth) to the endpoints ledger so hunters have targets.",
-    "triggers": ["new target", "empty endpoints ledger", "base url", "enumerate", "map attack surface"],
-    "wstg": ["WSTG-INFO-07", "WSTG-INFO-08", "WSTG-INFO-09"],
+    "triggers": [
+      "new target",
+      "empty endpoints ledger",
+      "base url",
+      "enumerate",
+      "map attack surface"
+    ],
+    "wstg": [
+      "WSTG-INFO-07",
+      "WSTG-INFO-08",
+      "WSTG-INFO-09"
+    ],
     "budget_tokens": 2200,
     "path": "recon/SKILL.md"
   },
   {
     "name": "surface",
     "description": "Rank the script-generated attack-surface view and prioritise endpoints for hunting. Reorders only; never invents endpoints.",
-    "triggers": ["prioritise", "rank surface", "attack surface", "which endpoint first", "triage"],
-    "wstg": ["WSTG-INFO-09"],
+    "triggers": [
+      "prioritise",
+      "rank surface",
+      "attack surface",
+      "which endpoint first",
+      "triage"
+    ],
+    "wstg": [
+      "WSTG-INFO-09"
+    ],
     "budget_tokens": 2000,
     "path": "surface/SKILL.md"
   },
   {
     "name": "idor",
     "description": "Test an authenticated object-id endpoint for cross-user access (IDOR). Confirm only with captured cross-user evidence.",
-    "triggers": ["authz", "object id", "idor", "/{id}", "/orders/{id}", "/basket/{id}", "broken access control"],
-    "wstg": ["WSTG-ATHZ-04"],
+    "triggers": [
+      "authz",
+      "object id",
+      "idor",
+      "/{id}",
+      "/orders/{id}",
+      "/basket/{id}",
+      "broken access control"
+    ],
+    "wstg": [
+      "WSTG-ATHZ-04"
+    ],
     "budget_tokens": 2800,
     "path": "vuln/idor/SKILL.md"
   },
   {
     "name": "cmdi",
     "description": "Test one injectable parameter for OS command injection (CWE-78). Confirm only with a captured, server-computed benign marker absent from the payload (execution, not reflection).",
-    "triggers": ["command injection", "cmdi", "os command", "rce", "shell", "WSTG-INPV-12", "ping", "lookup", "exec", "CWE-78"],
-    "wstg": ["WSTG-INPV-12"],
+    "triggers": [
+      "command injection",
+      "cmdi",
+      "os command",
+      "rce",
+      "shell",
+      "WSTG-INPV-12",
+      "ping",
+      "lookup",
+      "exec",
+      "CWE-78"
+    ],
+    "wstg": [
+      "WSTG-INPV-12"
+    ],
     "budget_tokens": 2900,
     "path": "vuln/cmdi/SKILL.md"
   },
   {
     "name": "xss",
     "description": "Test one parameter for reflected XSS (CWE-79). Confirm only with a captured, benign, inert marker whose '<' '>' are reflected UN-escaped in a rendered-HTML context (reflection, not browser-verified execution).",
-    "triggers": ["xss", "cross-site scripting", "reflected", "reflection", "html injection", "WSTG-INPV-01", "CWE-79", "search param", "echo", "script", "onerror", "unescaped"],
-    "wstg": ["WSTG-INPV-01"],
+    "triggers": [
+      "xss",
+      "cross-site scripting",
+      "reflected",
+      "reflection",
+      "html injection",
+      "WSTG-INPV-01",
+      "CWE-79",
+      "search param",
+      "echo",
+      "script",
+      "onerror",
+      "unescaped"
+    ],
+    "wstg": [
+      "WSTG-INPV-01"
+    ],
     "budget_tokens": 2900,
     "path": "vuln/xss/SKILL.md"
   },
   {
     "name": "sqli",
     "description": "Test one parameter for SQL injection (CWE-89). Confirm only with a captured, benign injectability signal — a reproducible boolean differential, or a known SQL error signature absent from the baseline (never data extraction).",
-    "triggers": ["sql injection", "sqli", "WSTG-INPV-05", "CWE-89", "boolean blind", "error-based", "time-based", "second-order", "stored", "union", "id param", "sleep", "' OR", "database error", "mysql", "postgres", "mssql", "oracle", "sqlite"],
-    "wstg": ["WSTG-INPV-05"],
+    "triggers": [
+      "sql injection",
+      "sqli",
+      "WSTG-INPV-05",
+      "CWE-89",
+      "boolean blind",
+      "error-based",
+      "time-based",
+      "second-order",
+      "stored",
+      "union",
+      "id param",
+      "sleep",
+      "' OR",
+      "database error",
+      "mysql",
+      "postgres",
+      "mssql",
+      "oracle",
+      "sqlite"
+    ],
+    "wstg": [
+      "WSTG-INPV-05"
+    ],
     "budget_tokens": 3000,
     "path": "vuln/sqli/SKILL.md"
   },
   {
     "name": "csrf",
     "description": "Test a state-changing action for Cross-Site Request Forgery (CWE-352). Confirm only with a captured, benign, reversible change replayed WITHOUT a valid anti-CSRF token, then restored. MUTATING.",
-    "triggers": ["csrf", "cross-site request forgery", "state change", "no token", "anti-csrf", "SameSite", "referer check", "WSTG-SESS-05", "CWE-352", "change password", "update profile"],
-    "wstg": ["WSTG-SESS-05"],
+    "triggers": [
+      "csrf",
+      "cross-site request forgery",
+      "state change",
+      "no token",
+      "anti-csrf",
+      "SameSite",
+      "referer check",
+      "WSTG-SESS-05",
+      "CWE-352",
+      "change password",
+      "update profile"
+    ],
+    "wstg": [
+      "WSTG-SESS-05"
+    ],
     "budget_tokens": 3000,
     "path": "vuln/csrf/SKILL.md"
   },
   {
     "name": "validate",
     "description": "Independently re-test a draft finding (IDOR, cmdi, xss, sqli or csrf) from its claim + repro_steps only. Emit CONFIRMED / REJECTED / INCONCLUSIVE with its own captured evidence.",
-    "triggers": ["draft finding", "validate", "re-test", "verdict", "second opinion"],
-    "wstg": ["WSTG-ATHZ-04", "WSTG-INPV-12", "WSTG-INPV-01", "WSTG-INPV-05", "WSTG-SESS-05"],
+    "triggers": [
+      "draft finding",
+      "validate",
+      "re-test",
+      "verdict",
+      "second opinion"
+    ],
+    "wstg": [
+      "WSTG-ATHZ-04",
+      "WSTG-INPV-12",
+      "WSTG-INPV-01",
+      "WSTG-INPV-05",
+      "WSTG-SESS-05"
+    ],
     "budget_tokens": 2400,
     "path": "validate/SKILL.md"
+  },
+  {
+    "name": "bb-methodology",
+    "description": "Session orchestrator — the non-linear 5-phase hunting flow, attacker mindset, session discipline, tool routing and the 20-minute rotation clock. Pure guidance; scope and execution stay in the engine.",
+    "triggers": [
+      "methodology",
+      "where do I start",
+      "what next",
+      "lost",
+      "session start",
+      "hunting flow",
+      "rotation",
+      "mindset",
+      "plan the hunt"
+    ],
+    "wstg": [
+      "WSTG-INFO-09"
+    ],
+    "budget_tokens": 2600,
+    "path": "bb-methodology/SKILL.md"
+  },
+  {
+    "name": "triage-validation",
+    "description": "Kill-fast gate before any report — the 7-Question Gate (incl. the identity check), 4 pre-submission gates, NEVER-SUBMIT list, N/A kill signals, the chain-required table, and a CVSS 3.1 quick reference. Binary criteria; one wrong answer kills the finding.",
+    "triggers": [
+      "triage",
+      "validate",
+      "gate",
+      "kill",
+      "N/A",
+      "pre-submission",
+      "severity",
+      "CVSS",
+      "is this a bug",
+      "dedupe"
+    ],
+    "wstg": [
+      "WSTG-INFO-09"
+    ],
+    "budget_tokens": 2800,
+    "path": "triage-validation/SKILL.md"
+  },
+  {
+    "name": "report-writing",
+    "description": "Turn a confirmed, redacted finding into a draft write-up — HackerOne / Bugcrowd / Intigriti templates, the title formula, severity/CVSS, impact-first prose. The tool never submits; the human submits.",
+    "triggers": [
+      "report",
+      "write-up",
+      "hackerone",
+      "bugcrowd",
+      "intigriti",
+      "template",
+      "title",
+      "submit",
+      "disclosure",
+      "PoC write-up"
+    ],
+    "wstg": [
+      "WSTG-INFO-09"
+    ],
+    "budget_tokens": 2600,
+    "path": "report-writing/SKILL.md"
+  },
+  {
+    "name": "web2-recon",
+    "description": "Passive→active recon methodology (crt.sh, subfinder, dns/httpx, crawl, historical URLs, gf triage, JS analysis) that ROUTES to bughunter's deterministic in-code recon engine. Guidance only; the engine does the enumeration and scope-gates every request.",
+    "triggers": [
+      "recon",
+      "asset discovery",
+      "subdomain",
+      "attack surface",
+      "crawl",
+      "JS analysis",
+      "endpoints",
+      "waybackurls",
+      "httpx"
+    ],
+    "wstg": [
+      "WSTG-INFO-07",
+      "WSTG-INFO-08",
+      "WSTG-INFO-09"
+    ],
+    "budget_tokens": 2400,
+    "path": "web2-recon/SKILL.md"
+  },
+  {
+    "name": "security-arsenal",
+    "description": "Cross-class reference of benign bypass patterns, gf-style triage patterns and wordlist pointers, routing to each class's payloads.md. Guidance only; includes a HARD prohibitions section. No armed payloads live here.",
+    "triggers": [
+      "arsenal",
+      "bypass",
+      "wordlist",
+      "gf patterns",
+      "payloads",
+      "encoding",
+      "filter bypass",
+      "cheatsheet"
+    ],
+    "wstg": [
+      "WSTG-INFO-09"
+    ],
+    "budget_tokens": 2400,
+    "path": "security-arsenal/SKILL.md"
+  },
+  {
+    "name": "auth-sso",
+    "description": "Router for authentication / SSO flaws (OAuth, SAML, MFA, password-reset). Confirm only when a control request and its subversion behave differently, PROVEN on your OWN test accounts with a negative control — never a real account takeover or mass OTP brute-force.",
+    "triggers": [
+      "auth",
+      "sso",
+      "oauth",
+      "openid",
+      "saml",
+      "mfa",
+      "2fa",
+      "otp",
+      "password reset",
+      "redirect_uri",
+      "pkce",
+      "state parameter",
+      "account takeover",
+      "WSTG-ATHN-01",
+      "WSTG-ATHZ-05",
+      "CWE-287"
+    ],
+    "wstg": [
+      "WSTG-ATHN-01",
+      "WSTG-ATHZ-05"
+    ],
+    "budget_tokens": 2800,
+    "path": "vuln/auth-sso/SKILL.md"
+  },
+  {
+    "name": "broken-access-control",
+    "description": "Test a function-level endpoint for missing authorization. Confirm only when a captured request SUCCEEDS under the wrong identity AND the baseline blocked identity is REFUSED (both directions), with no destructive admin action.",
+    "triggers": [
+      "broken access control",
+      "bac",
+      "authz",
+      "function level",
+      "missing authorization",
+      "forced browsing",
+      "privilege",
+      "admin route",
+      "method swap",
+      "vertical privilege",
+      "WSTG-ATHZ-02",
+      "CWE-285"
+    ],
+    "wstg": [
+      "WSTG-ATHZ-02"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/broken-access-control/SKILL.md"
+  },
+  {
+    "name": "business-logic",
+    "description": "Test an application workflow for a business-logic flaw. Confirm only with a captured, BENIGN, REVERSIBLE sequence that violates a named invariant while a control respects it, then restore.",
+    "triggers": [
+      "business logic",
+      "logic flaw",
+      "workflow",
+      "invariant",
+      "step skip",
+      "negative value",
+      "replay",
+      "coupon stacking",
+      "WSTG-BUSL-01",
+      "CWE-840"
+    ],
+    "wstg": [
+      "WSTG-BUSL-01"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/business-logic/SKILL.md"
+  },
+  {
+    "name": "cache-poisoning",
+    "description": "Test one cacheable endpoint for web cache poisoning via an unkeyed input. Confirm only with a captured cache-HIT serving back YOUR nonced marker, isolated by your own cache-buster.",
+    "triggers": [
+      "cache poisoning",
+      "cache-poisoning",
+      "web cache",
+      "unkeyed input",
+      "x-forwarded-host",
+      "x-cache",
+      "cf-cache-status",
+      "age header",
+      "cache-buster",
+      "WSTG-INPV-17",
+      "CWE-349"
+    ],
+    "wstg": [
+      "WSTG-INPV-17"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/cache-poisoning/SKILL.md"
+  },
+  {
+    "name": "cors",
+    "description": "Test one endpoint for a credentialed cross-origin misconfiguration. Confirm only with captured headers reflecting YOUR origin plus credentials-true over a private body.",
+    "triggers": [
+      "cors",
+      "cross-origin",
+      "access-control-allow-origin",
+      "acao",
+      "access-control-allow-credentials",
+      "origin reflection",
+      "preflight",
+      "WSTG-CLNT-07",
+      "CWE-942"
+    ],
+    "wstg": [
+      "WSTG-CLNT-07"
+    ],
+    "budget_tokens": 2500,
+    "path": "vuln/cors/SKILL.md"
+  },
+  {
+    "name": "crlf",
+    "description": "Test one parameter for CRLF / response-header injection. Confirm only with a captured, nonced response header injected by your input that is ABSENT from the baseline — never a Set-Cookie, body split, or cache poison.",
+    "triggers": [
+      "crlf",
+      "crlf injection",
+      "response header injection",
+      "response splitting",
+      "header injection",
+      "%0d%0a",
+      "location",
+      "redirect",
+      "WSTG-INPV-15",
+      "CWE-113"
+    ],
+    "wstg": [
+      "WSTG-INPV-15"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/crlf/SKILL.md"
+  },
+  {
+    "name": "deserialization",
+    "description": "Test an endpoint for unsafe deserialization of untrusted input (detection only). Confirm only with BENIGN proof it deserializes — a serialized-format/magic-byte differential or an OOB callback from a MARKER — with NO gadget chain and NO code execution.",
+    "triggers": [
+      "deserialization",
+      "deserialisation",
+      "insecure deserialization",
+      "serialized object",
+      "magic bytes",
+      "java serialized",
+      "php object injection",
+      "pickle",
+      "dotnet binaryformatter",
+      "viewstate",
+      "WSTG-INPV-11",
+      "CWE-502"
+    ],
+    "wstg": [
+      "WSTG-INPV-11"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/deserialization/SKILL.md"
+  },
+  {
+    "name": "file-upload",
+    "description": "Test a file-upload endpoint for an unrestricted-type bypass. Confirm only with a captured, BENIGN, INERT marker file that crosses the type filter and lands somewhere served, while an honest control is rejected, then delete/restore.",
+    "triggers": [
+      "file upload",
+      "unrestricted upload",
+      "upload bypass",
+      "double extension",
+      "content-type spoof",
+      "magic bytes",
+      "web shell",
+      "WSTG-BUSL-09",
+      "CWE-434"
+    ],
+    "wstg": [
+      "WSTG-BUSL-09"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/file-upload/SKILL.md"
+  },
+  {
+    "name": "graphql",
+    "description": "Test a GraphQL endpoint for an authorization differential, node() IDOR, or a BOUNDED query-cost signal. Confirm only with captured cross-identity or bounded evidence — introspection ALONE is never a finding.",
+    "triggers": [
+      "graphql",
+      "gql",
+      "introspection",
+      "node query",
+      "node(id:)",
+      "field authz",
+      "query cost",
+      "aliased batching",
+      "resolver",
+      "schema",
+      "api authorization",
+      "WSTG-APIT-01",
+      "CWE-285"
+    ],
+    "wstg": [
+      "WSTG-APIT-01"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/graphql/SKILL.md"
+  },
+  {
+    "name": "host-header",
+    "description": "Test one endpoint for Host-header injection. Confirm only with a captured, benign nonced marker reflected in the body or in a generated link.",
+    "triggers": [
+      "host header",
+      "host-header",
+      "host header injection",
+      "x-forwarded-host",
+      "x-host",
+      "password reset poisoning",
+      "absolute uri",
+      "WSTG-INPV-17",
+      "CWE-644"
+    ],
+    "wstg": [
+      "WSTG-INPV-17"
+    ],
+    "budget_tokens": 2500,
+    "path": "vuln/host-header/SKILL.md"
+  },
+  {
+    "name": "jwt",
+    "description": "Test one JWT-bearing endpoint for signature-verification bypass. Confirm only when a captured tampered-but-accepted token (alg:none / empty signature, one nonce claim changed) is accepted while a MANDATORY negative control (a genuinely corrupted token) is rejected.",
+    "triggers": [
+      "jwt",
+      "json web token",
+      "alg none",
+      "alg:none",
+      "signature bypass",
+      "none algorithm",
+      "hs256",
+      "rs256 confusion",
+      "kid injection",
+      "jku",
+      "session token",
+      "WSTG-SESS-10",
+      "CWE-347"
+    ],
+    "wstg": [
+      "WSTG-SESS-10"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/jwt/SKILL.md"
+  },
+  {
+    "name": "mass-assignment",
+    "description": "Test an object-write endpoint for mass assignment / prototype pollution. Confirm only with a captured, BENIGN marker written to a PROTECTED field on YOUR OWN object while a control cannot, then restore.",
+    "triggers": [
+      "mass assignment",
+      "autobinding",
+      "over-posting",
+      "extra parameter",
+      "prototype pollution",
+      "__proto__",
+      "protected field",
+      "WSTG-APIT-01",
+      "CWE-915"
+    ],
+    "wstg": [
+      "WSTG-APIT-01"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/mass-assignment/SKILL.md"
+  },
+  {
+    "name": "nosqli",
+    "description": "Test one data-endpoint parameter for NoSQL injection. Confirm only with a captured, reproducible operator-vs-literal differential (e.g. {\"$ne\":null} behaves unlike a literal) — never an auth bypass, $where JS, or data extraction.",
+    "triggers": [
+      "nosqli",
+      "nosql injection",
+      "mongodb",
+      "mongo",
+      "operator injection",
+      "$ne",
+      "$gt",
+      "$regex",
+      "json injection",
+      "WSTG-INPV-05",
+      "CWE-943"
+    ],
+    "wstg": [
+      "WSTG-INPV-05"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/nosqli/SKILL.md"
+  },
+  {
+    "name": "open-redirect",
+    "description": "Test one redirect parameter for an off-origin open redirect. Confirm only with a captured Location header pointing to YOUR benign origin, reproducible on disk.",
+    "triggers": [
+      "open redirect",
+      "open-redirect",
+      "redirect",
+      "redirect_uri",
+      "returnUrl",
+      "next",
+      "url param",
+      "location header",
+      "off-origin",
+      "WSTG-CLNT-04",
+      "CWE-601"
+    ],
+    "wstg": [
+      "WSTG-CLNT-04"
+    ],
+    "budget_tokens": 2400,
+    "path": "vuln/open-redirect/SKILL.md"
+  },
+  {
+    "name": "path-traversal",
+    "description": "Test one path/filename parameter for directory traversal. Confirm only with a captured BENIGN marker file resolved from OUTSIDE the intended root, or a reproducible in-root-vs-escaped differential — never reading a secret or system file.",
+    "triggers": [
+      "path traversal",
+      "directory traversal",
+      "lfi",
+      "local file inclusion",
+      "../",
+      "dot dot slash",
+      "file parameter",
+      "download",
+      "include",
+      "WSTG-ATHZ-01",
+      "CWE-22"
+    ],
+    "wstg": [
+      "WSTG-ATHZ-01"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/path-traversal/SKILL.md"
+  },
+  {
+    "name": "race-conditions",
+    "description": "Test a state-changing action for a race condition (TOCTOU). Confirm only with a captured, BENIGN, REVERSIBLE bounded parallel burst that breaks a single-request invariant while a sequential control respects it, then restore.",
+    "triggers": [
+      "race condition",
+      "race",
+      "toctou",
+      "time-of-check",
+      "concurrency",
+      "parallel",
+      "double spend",
+      "limit overrun",
+      "WSTG-BUSL-04",
+      "CWE-362"
+    ],
+    "wstg": [
+      "WSTG-BUSL-04"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/race-conditions/SKILL.md"
+  },
+  {
+    "name": "request-smuggling",
+    "description": "Detection-only test for HTTP request-smuggling desync (CL.TE / TE.CL). Confirm only with a bounded, reproducible, self-contained desync timing signal captured on disk.",
+    "triggers": [
+      "request smuggling",
+      "request-smuggling",
+      "http desync",
+      "cl.te",
+      "te.cl",
+      "transfer-encoding",
+      "content-length",
+      "chunked",
+      "WSTG-INPV-15",
+      "CWE-444"
+    ],
+    "wstg": [
+      "WSTG-INPV-15"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/request-smuggling/SKILL.md"
+  },
+  {
+    "name": "ssrf",
+    "description": "Test one URL-taking parameter for Server-Side Request Forgery. Confirm only with a captured out-of-band callback from the server to your listener, or a reproducible internal-vs-external differential — never by fetching a secret.",
+    "triggers": [
+      "ssrf",
+      "server-side request forgery",
+      "url fetch",
+      "callback",
+      "out-of-band",
+      "oob",
+      "internal",
+      "metadata",
+      "169.254.169.254",
+      "WSTG-INPV-19",
+      "CWE-918",
+      "webhook"
+    ],
+    "wstg": [
+      "WSTG-INPV-19"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/ssrf/SKILL.md"
+  },
+  {
+    "name": "ssti",
+    "description": "Test one parameter for Server-Side Template Injection. Confirm only with a captured arithmetic result COMPUTED by the server (e.g. {{7*41}} → 287) in a nonced position, absent from the payload — never object traversal or RCE.",
+    "triggers": [
+      "ssti",
+      "template injection",
+      "server-side template injection",
+      "jinja2",
+      "twig",
+      "freemarker",
+      "velocity",
+      "smarty",
+      "erb",
+      "thymeleaf",
+      "WSTG-INPV-18",
+      "CWE-1336"
+    ],
+    "wstg": [
+      "WSTG-INPV-18"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/ssti/SKILL.md"
+  },
+  {
+    "name": "subdomain-takeover",
+    "description": "Detect a dangling DNS record pointing to an unclaimed service. Report as a POINTER only — never claim the resource. Confirm with a resolved CNAME plus the service's not-configured fingerprint on disk.",
+    "triggers": [
+      "subdomain takeover",
+      "subdomain-takeover",
+      "dangling dns",
+      "dangling cname",
+      "unclaimed",
+      "nxdomain",
+      "github pages",
+      "nosuchbucket",
+      "fingerprint",
+      "WSTG-CONF-10",
+      "CWE-350"
+    ],
+    "wstg": [
+      "WSTG-CONF-10"
+    ],
+    "budget_tokens": 2600,
+    "path": "vuln/subdomain-takeover/SKILL.md"
+  },
+  {
+    "name": "xxe",
+    "description": "Test an XML-parsing endpoint for XML External Entity processing. Confirm only with a captured out-of-band callback from the parser, or an internal entity-expansion differential — never file exfiltration or billion-laughs DoS.",
+    "triggers": [
+      "xxe",
+      "xml external entity",
+      "xml injection",
+      "doctype",
+      "entity",
+      "svg upload",
+      "docx",
+      "ooxml",
+      "external dtd",
+      "WSTG-INPV-07",
+      "CWE-611",
+      "soap"
+    ],
+    "wstg": [
+      "WSTG-INPV-07"
+    ],
+    "budget_tokens": 2700,
+    "path": "vuln/xxe/SKILL.md"
   }
 ]
