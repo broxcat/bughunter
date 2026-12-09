@@ -2,8 +2,8 @@
 
 CLI assistant for **authorized** web vulnerability research (bug-bounty, YesWeHack
 style). Hunting is performed by RUNTIME agents (Recon / Surface / Hunter / Validator)
-running on a **cloud LLM** reached through the OpenRouter gateway (Claude, GPT, DeepSeek,
-Qwen… — one key, any vendor). No web UI, no
+running on a **cloud LLM** reached through the **native Anthropic API** (Claude Opus /
+Sonnet / Haiku — one key, with prompt caching and exact token counting). No web UI, no
 server, no server database — CLI + JSONL/MD/YAML files only.
 
 > ⚠️ **Authorized testing only.** Test exclusively targets you have explicit written
@@ -89,14 +89,14 @@ key and must name the real provider, exactly (lower case, no port): `intelx:
 A `Dockerfile` + `docker-compose.yml` bundle the Python CLI with the Go recon
 toolchain, so you don't install Go tools on the host. The LLM is **not** in the image and
 nothing runs on the host for it: the cards call the cloud endpoint
-`https://openrouter.ai/api/v1`. The container only needs `OPENROUTER_API_KEY` (from `.env`)
-and HTTPS egress to `openrouter.ai`.
+`https://api.anthropic.com/v1/messages`. The container only needs `ANTHROPIC_API_KEY` (from `.env`)
+and HTTPS egress to `api.anthropic.com`.
 
 ```bash
-cp .env.example .env            # program identity + OPENROUTER_API_KEY (.env is gitignored)
+cp .env.example .env            # program identity + ANTHROPIC_API_KEY (.env is gitignored)
 docker compose build
 docker compose run --rm bughunter status
-docker compose run --rm bughunter --model models/or-deepseek.yaml recon example.com
+docker compose run --rm bughunter --model models/claude-haiku.yaml recon example.com
 ```
 
 The image ships no nuclei templates: `recon --nuclei` skips the nuclei step there unless a
@@ -106,7 +106,7 @@ templates checkout is mounted read-only at `/opt/nuclei-templates` (or at the pa
 `state/` (raw evidence) is a host-mounted volume and stays gitignored. Egress is open for
 now — `scope_guard` gates every request in code — with a commented network placeholder in
 the compose file for locking egress down later; any such restriction must keep
-`openrouter.ai` (HTTPS) reachable, or every LLM call fails.
+`api.anthropic.com` (HTTPS) reachable, or every LLM call fails.
 
 ## Quality gate (local only)
 
@@ -125,43 +125,40 @@ The hook runs `scripts/check.sh` (no network, nothing outside the repo). `make h
 required once per clone — git does not clone hook configuration. To push past a
 known-broken gate in an emergency, `git push --no-verify` skips it.
 
-## LLM cloud via OpenRouter
+## LLM cloud via the Anthropic API
 
 The endpoint, model and tokenizer always come from the **model card** (`models/*.yaml`);
-the card is the only lever. Every shipped card goes through the
-[OpenRouter](https://openrouter.ai) gateway (`https://openrouter.ai/api/v1`), so **one key**
-covers every vendor:
+the card is the only lever. Every shipped card calls the native
+[Anthropic API](https://api.anthropic.com) (`https://api.anthropic.com/v1/messages`) with
+**one key** — the native transport unlocks prompt caching and exact token counting
+(`/v1/messages/count_tokens`):
 
 ```bash
 cp .env.example .env
-# then set OPENROUTER_API_KEY in .env (or: export OPENROUTER_API_KEY=...)
+# then set ANTHROPIC_API_KEY in .env (or: export ANTHROPIC_API_KEY=...)
 ```
 
-The card names the env var (`api_key_env: OPENROUTER_API_KEY`), never the key. Optional
-attribution headers `HTTP-Referer` / `X-Title` are sent to OpenRouter only when
-`BUGHUNTER_OR_REFERER` / `BUGHUNTER_OR_TITLE` are set.
+The card names the env var (`api_key_env: ANTHROPIC_API_KEY`), never the key.
 
-| Card | OpenRouter model | Intended use |
+| Card | Anthropic model | Intended use |
 |---|---|---|
-| `models/or-claude-opus.yaml`   | `anthropic/claude-opus-4.8`   | frontier: hunt / validate / report |
-| `models/or-claude-sonnet.yaml` | `anthropic/claude-sonnet-4.6` | cheaper frontier |
-| `models/or-deepseek.yaml`      | `deepseek/deepseek-chat`      | cheap volume: recon / surface |
-| `models/or-qwen.yaml`          | `qwen/qwen-2.5-72b-instruct`  | triage / second-opinion review |
-| `models/or-gpt.yaml`           | `openai/gpt-5`                | independent review |
+| `models/claude-opus.yaml`   | `claude-opus-5-5`   | frontier: hunt / validate / report |
+| `models/claude-sonnet.yaml` | `claude-sonnet-5-5` | intermediate |
+| `models/claude-haiku.yaml`  | `claude-haiku-5-5`  | volume: recon / surface |
 
-OpenRouter slugs change: check the live catalogue (`https://openrouter.ai/api/v1/models`)
-before editing a card's `model:`. A small built-in alias table maps a few retired slugs to
-their current replacement when a card is loaded, so an old card does not 404.
+Anthropic model ids are stable; set a card's `model:` to the id you want. A small built-in
+alias table maps a few retired ids to their current replacement when a card is loaded, so an
+old card does not 404.
 
-**Token counting.** OpenRouter exposes no `/tokenize` and closed models ship no public
-tokenizer, so the cloud cards declare `tokenizer: approx`: an explicit, dependency-free
-**upper bound** (`ceil(chars / 3)`) used only to enforce the card's hard
+**Token counting.** The shipped cards declare `tokenizer: anthropic`: an exact count from the
+native `/v1/messages/count_tokens` endpoint, used to enforce the card's hard
 `kv_cache_budget_tokens` cap **before** a request is sent. Actual usage and cost are read
-from the `usage` block of each response. `hf` / `server` remain available for a custom card.
+from the `usage` block of each response. `approx` (a dependency-free upper bound,
+`ceil(chars / 3)`) remains available as an alternative, and `hf` / `server` for a custom card.
 
 **Routing.** One card per LLM phase is one file:
-[`models/routing/example.yaml`](models/routing/example.yaml) sends `surface` to the cheap
-tier (DeepSeek) and `hunt` / `validate` to the frontier tier (Claude Opus):
+[`models/routing/example.yaml`](models/routing/example.yaml) sends `surface` to the volume
+tier (Claude Haiku) and `hunt` / `validate` to the frontier tier (Claude Opus):
 
 ```bash
 uv run bughunter --routing models/routing/example.yaml campaign run acme.com
@@ -189,14 +186,14 @@ uv run bughunter recon acme.com --nuclei  # add a light nuclei signal sweep
 uv run bughunter recon acme.com --no-crawl
 
 # 2. Surface — the model ranks the (script-generated) attack surface for hunting.
-uv run bughunter --model models/or-deepseek.yaml surface acme.com
+uv run bughunter --model models/claude-haiku.yaml surface acme.com
 
 # 3. Hunt — run the ReAct loop. Only --model changes between two models:
-uv run bughunter --model models/or-claude-opus.yaml   hunt acme.com   # alias: h
-uv run bughunter --model models/or-claude-sonnet.yaml hunt acme.com   # SAME command
+uv run bughunter --model models/claude-opus.yaml   hunt acme.com   # alias: h
+uv run bughunter --model models/claude-sonnet.yaml hunt acme.com   # SAME command
 
 # 4. Validate — independent re-test of draft findings (needs test accounts, below).
-uv run bughunter --model models/or-claude-opus.yaml validate acme.com   # alias: v
+uv run bughunter --model models/claude-opus.yaml validate acme.com   # alias: v
 
 # 5. Report — findings sorted by severity.
 uv run bughunter report acme.com
@@ -212,7 +209,7 @@ each dispatch, and every request still goes through the scope guard. It needs an
 `state/<target>/scope.json` (and `accounts.json` for the verticals, below).
 
 ```bash
-M=models/or-claude-opus.yaml
+M=models/claude-opus.yaml
 uv run bughunter --model $M campaign run acme.com      # config is FROZEN here
 uv run bughunter campaign status acme.com [--json] [--tokens]  # read-only, no model/lock
 uv run bughunter campaign review acme.com [<ck_id>] [--json]
@@ -277,12 +274,12 @@ uv run bughunter campaign report  acme.com              # (re)write state/<t>/re
   skipped). Without `--tokens` nothing more is read and the output is unchanged.
 
 ```bash
-R=models/routing/example.yaml   # surface on DeepSeek, hunt/validate on Claude Opus
+R=models/routing/example.yaml   # surface on Claude Haiku, hunt/validate on Claude Opus
 uv run bughunter --routing $R campaign run acme.com
 uv run bughunter --routing $R campaign resume acme.com
-uv run bughunter --routing $R --model-validate models/or-gpt.yaml \
-    campaign resume acme.com --reroute          # validate moves to GPT-5: explicit, recorded
-uv run bughunter --routing $R --model-validate models/or-gpt.yaml \
+uv run bughunter --routing $R --model-validate models/claude-sonnet.yaml \
+    campaign resume acme.com --reroute          # validate moves to Sonnet: explicit, recorded
+uv run bughunter --routing $R --model-validate models/claude-sonnet.yaml \
     campaign resume acme.com                    # the new routing is now the frozen one
 ```
 
@@ -376,15 +373,16 @@ launches approved recon only, and `mcp serve` answers `refused [LLM_STOP]` until
 #### Cost cap (optional, unattended only)
 
 Off by default. To cap what the unattended runner may spend on a paid model, declare what the
-model costs in its **card**. Every shipped `models/or-*.yaml` card carries a USD `tariff` that
-is a **placeholder upper bound** (above the prices OpenRouter listed on 2026-12-07): verify the
-live prices and adjust it before relying on the cap. No price is ever fetched at run time:
+model costs in its **card**. Every shipped `models/claude-*.yaml` card carries a USD `tariff`
+with Anthropic's published per-1M-token prices (Opus 5.5 $4.00 / $20.00, Sonnet 5.5
+$2.00 / $10.00, Haiku 5.5 $0.10 / $0.50): verify the live prices and adjust before relying on
+the cap. No price is ever fetched at run time:
 
 ```yaml
 tariff:                     # optional; absent or null = NO tariff (never 0)
   currency: USD
-  input_per_mtok: "0.25"    # per 1 000 000 prompt tokens — quoted decimal
-  output_per_mtok: "1.00"   # per 1 000 000 generated tokens (reasoning included)
+  input_per_mtok: "4.00"    # per 1 000 000 prompt tokens — quoted decimal (Opus 5.5)
+  output_per_mtok: "20.00"  # per 1 000 000 generated tokens (reasoning included)
 ```
 
 and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "10.00"` and
@@ -394,8 +392,9 @@ and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "
   (YAML reads an unquoted `010` as 8). An unknown, missing or duplicate key is refused too (a
   card with a `tariff` key is read as strict YAML).
 - Declare an **upper bound**: cached-token discounts, per-call fees and surcharges are not
-  modelled (a cache-write surcharge must be included in the input price). The card's
-  tokenizer (`hf` included) is **approximate** for a paid model: the cap does not rely on it.
+  modelled (a cache-write surcharge must be included in the input price). The cap never relies
+  on the card's tokenizer, which (`approx`/`hf`) is **approximate** for a paid model: it uses
+  a byte bound (below) instead.
 - Every routed card needs a tariff in that currency, else the child exits 2 with nothing
   written and the target is suspended (`usage`); the other targets continue. A free model
   declares it explicitly: `"0"` for both prices.
@@ -417,19 +416,15 @@ and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "
   `max_tokens` (reasoning outside the cap), per-call fees or surcharges not in the tariff. A
   coherent but false usage is believed.
 - Set the cap to **at least 10 reservations**: below one reservation no call is ever admitted.
-  Order of magnitude with the shipped placeholders: one `or-claude-opus` reservation is about
-  64 000 prompt tokens × $6/Mtok + 8 192 output tokens × $30/Mtok ≈ **$0.65**, so a cap below
-  ~$7 admits fewer than 10 calls.
-- **How OpenRouter bills**: per token, at the price of the provider that actually served the
-  request (one slug can have several providers at different prices: the placeholder bounds
-  the dearest one listed), from prepaid credits (the credit-purchase fee is not per token and
-  not modelled). Reasoning tokens (e.g. GPT-5) are billed as output and are part of the
-  declared completion tokens. Cache discounts and cache-write surcharges are not modelled.
-- **`usage.cost`**: OpenRouter's response may carry its own computed `usage.cost` (credits,
-  USD). It is kept in the response (`CompletionResult.raw`) and `usage_cost()` reads it, as an
-  **informational cross-check** only: the cap never uses it — it counts declared tokens × the
-  card's tariff. Compare with the OpenRouter activity page, and set a credit limit on the
-  OpenRouter key: that is the real backstop.
+  Order of magnitude with the shipped prices: one `claude-opus` reservation is about
+  64 000 prompt tokens × $4/Mtok + 8 192 output tokens × $20/Mtok ≈ **$0.42**, so a cap below
+  ~$5 admits fewer than 10 calls.
+- **How Anthropic bills**: per token, at the card's model price, metered from the response's
+  `usage` block. Reasoning tokens are billed as output and are part of the declared completion
+  tokens. Cache discounts and cache-write surcharges are not modelled.
+- **No provider-supplied cost**: the Anthropic response reports token `usage`, not a dollar
+  amount, so the cap computes cost itself as declared tokens × the card's tariff. Set a
+  spending limit on the Anthropic key in the console: that is the real backstop.
 - Cap reached (or meter unreadable, or not a regular file): exit 20, the campaign is paused,
   the runner poses `HALT` and launches nothing until a human runs `runner release --budget`.
   Nothing resumes by itself.
@@ -449,17 +444,17 @@ unit. Docker is documented there as an option only; egress hardening comes with 
 
 ### MCP server — drive the same engine from Claude / ChatGPT
 
-bughunter is a model-agnostic engine with **interchangeable brains**. Besides the built-in
-`hunt` loop (cloud model card), it can be driven by an **external MCP client** (Claude Code, ChatGPT)
-over a single stdio server — the engine, the `scope_guard` and the skills are shared, and
-nothing about the built-in path changes.
+bughunter is a **provider-agnostic engine** that this build drives with Claude cards. Besides
+the built-in `hunt` loop (cloud model card), it can be driven by an **external MCP client**
+(Claude Code, ChatGPT) over a single stdio server — the engine, the `scope_guard` and the
+skills are shared, and nothing about the built-in path changes.
 
 ```bash
 # Preview what WOULD be exposed (and what is hidden until --enable-mutation):
-uv run bughunter --model models/or-claude-opus.yaml mcp doctor acme.com
+uv run bughunter --model models/claude-opus.yaml mcp doctor acme.com
 
 # Serve the scope-gated tools over stdio (JSON-RPC; stdout is the protocol channel):
-uv run bughunter --model models/or-claude-opus.yaml mcp serve acme.com
+uv run bughunter --model models/claude-opus.yaml mcp serve acme.com
 uv run bughunter mcp serve acme.com            # no model: probe/recon tools only
 uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow auth/login
 uv run bughunter mcp serve acme.com --runner-config /etc/bughunter/runner.yaml  # + runner_status
@@ -603,20 +598,20 @@ evidence. Put the config in `state/<target>/accounts.json` (gitignored — never
   Regimes it distinguishes: no token → CONFIRMED; weak Referer check → CONFIRMED via a forged
   Referer; an unpredictable required token → **no finding** (true negative).
 
-## Model-agnostic & constrained context
+## Provider-agnostic engine & constrained context
 
-Switching models is a card swap, nothing else. Token counting is bound to the card
-(`approx` upper bound on the shipped cloud cards — an explicit card choice, never a silent
-fallback — or exact `server` / `hf` counting on a custom card); raw tool output never enters
-the model — a deterministic parser writes raw to disk and feeds back only a capped,
-credential-scrubbed summary; each subtask rebuilds a fresh minimal context under the
-card's hard KV-cache budget, trimming oldest history to fit.
+Switching models is a card swap, nothing else (this build ships Claude cards). Token counting
+is bound to the card (`anthropic` exact count via `/v1/messages/count_tokens` on the shipped
+cards — an explicit card choice, never a silent fallback — or `approx` / `server` / `hf` on a
+custom card); raw tool output never enters the model — a deterministic parser writes raw to
+disk and feeds back only a capped, credential-scrubbed summary; each subtask rebuilds a fresh
+minimal context under the card's hard KV-cache budget, trimming oldest history to fit.
 
 ## Validating on a real model
 
 The test suite never calls an LLM: it drives the agents with a deterministic brain (the
 exploit/evidence/validation are real) and a test-only offline card
-(`tests/fixtures/offline-card.yaml`). **Running the full chain against a real OpenRouter
+(`tests/fixtures/offline-card.yaml`). **Running the full chain against a real Anthropic
 card, on an authorized target, is your shakedown** — use the commands above, changing only
 `--model`.
 

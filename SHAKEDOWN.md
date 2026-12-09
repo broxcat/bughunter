@@ -2,8 +2,8 @@
 
 The test suite never calls an LLM, so it drives the agents with a deterministic brain (the
 exploit, evidence and validation are real). **This runbook is the user's step:** run two
-real cloud models (via OpenRouter) against a local Juice Shop and record what actually
-happens. The whole point is model-agnosticism — **only `--model`
+real cloud models (via the native Anthropic API) against a local Juice Shop and record what
+actually happens. The whole point is that switching cards is the only change — **only `--model`
 changes between the two runs.**
 
 Target throughout: **`http://localhost:3000`** (Juice Shop). A single-label URL host like
@@ -13,14 +13,15 @@ Target throughout: **`http://localhost:3000`** (Juice Shop). A single-label URL 
 
 ## 1. Prerequisites
 
-### 1.1 OpenRouter key (the cards are the only lever)
+### 1.1 Anthropic API key (the cards are the only lever)
 
-Every shipped card (`models/or-*.yaml`) calls the OpenRouter gateway
-(`https://openrouter.ai/api/v1`) with `tokenizer: approx` (an upper bound, nothing to install).
-Run A uses `models/or-claude-opus.yaml`, run B `models/or-deepseek.yaml`.
+Every shipped card (`models/claude-*.yaml`) calls the native Anthropic API
+(`https://api.anthropic.com/v1/messages`) with `tokenizer: anthropic` (exact counts via
+`/v1/messages/count_tokens`, nothing to install).
+Run A uses `models/claude-opus.yaml`, run B `models/claude-haiku.yaml`.
 
 ```bash
-export OPENROUTER_API_KEY=...   # the card names the env var (api_key_env), never the key
+export ANTHROPIC_API_KEY=...   # the card names the env var (api_key_env), never the key
 ```
 
 Set an identifying UA: `export BUGHUNTER_USER_AGENT="…"`.
@@ -63,15 +64,15 @@ T=http://localhost:3000
 uv run bughunter recon "$T"                 # -> state/http_localhost_3000/endpoints.jsonl
 
 # ===== Run A — Claude Opus (frontier) =====
-uv run bughunter --model models/or-claude-opus.yaml surface  "$T"
-uv run bughunter --model models/or-claude-opus.yaml hunt     "$T"
-uv run bughunter --model models/or-claude-opus.yaml validate "$T"
+uv run bughunter --model models/claude-opus.yaml surface  "$T"
+uv run bughunter --model models/claude-opus.yaml hunt     "$T"
+uv run bughunter --model models/claude-opus.yaml validate "$T"
 uv run bughunter report "$T"
 
-# ===== Run B — DeepSeek (cheap tier) — SAME commands, only --model differs =====
-uv run bughunter --model models/or-deepseek.yaml     surface  "$T"
-uv run bughunter --model models/or-deepseek.yaml     hunt     "$T"
-uv run bughunter --model models/or-deepseek.yaml     validate "$T"
+# ===== Run B — Claude Haiku (volume tier) — SAME commands, only --model differs =====
+uv run bughunter --model models/claude-haiku.yaml    surface  "$T"
+uv run bughunter --model models/claude-haiku.yaml    hunt     "$T"
+uv run bughunter --model models/claude-haiku.yaml    validate "$T"
 uv run bughunter report "$T"
 ```
 
@@ -87,29 +88,29 @@ pauses (exit 10) at each default gate (`after_recon` only if recon discovered a 
 `before_hunt`, `before_report`); nothing is ever submitted and the report is a local file.
 ```bash
 uv run bughunter recon "$T"                                  # derives state/http_localhost_3000/scope.json
-cp state/run-27b/accounts.json state/http_localhost_3000/    # wherever you archived it (§1.3)
-uv run bughunter --model models/or-claude-opus.yaml campaign run    "$T"   # -> exit 10
+cp state/run-haiku/accounts.json state/http_localhost_3000/  # wherever you archived it (§1.3)
+uv run bughunter --model models/claude-opus.yaml campaign run    "$T"   # -> exit 10
 uv run bughunter campaign review  "$T"                                # read the checkpoint
 uv run bughunter campaign approve "$T" <ck_id> --all                  # or --only #1,#2
-uv run bughunter --model models/or-claude-opus.yaml campaign resume "$T"   # repeat until exit 0
+uv run bughunter --model models/claude-opus.yaml campaign resume "$T"   # repeat until exit 0
 uv run bughunter campaign status  "$T"            # state=done, report under state/<t>/reports/
 ```
 Check: no hunt request before the `before_hunt` approval (trajectories), the report lists
 only the findings approved at `before_report`, and it is marked NOT SUBMITTED.
 
 Per-phase cards (optional): the same chain with `--routing models/routing/example.yaml`
-(surface on DeepSeek, hunt/validate on Claude Opus) instead of `--model` on `campaign run` AND
-every `campaign resume` (another routing is refused, exit 2, unless `--reroute`). Check:
+(surface on Claude Haiku, hunt/validate on Claude Opus) instead of `--model` on `campaign run`
+AND every `campaign resume` (another routing is refused, exit 2, unless `--reroute`). Check:
 `campaign status "$T"` shows `routing=surface:…,hunt:…,validate:…`; each line of
 `state/<t>/campaign_cards.jsonl` maps every card to its trajectory `run_id`; in
-`trajectories.jsonl` the `surface` agent steps carry the DeepSeek `model_id`, the `hunter`/
+`trajectories.jsonl` the `surface` agent steps carry the Claude Haiku `model_id`, the `hunter`/
 `validator` ones Claude Opus's.
 
 ### Optional — drive the same engine from Claude/ChatGPT (MCP)
 
 ```bash
-uv run bughunter --model models/or-claude-opus.yaml mcp doctor "$T"          # preflight
-uv run bughunter --model models/or-claude-opus.yaml mcp serve  "$T"          # stdio server
+uv run bughunter --model models/claude-opus.yaml mcp doctor "$T"          # preflight
+uv run bughunter --model models/claude-opus.yaml mcp serve  "$T"          # stdio server
 ```
 See `packaging/` for the Claude and ChatGPT client bundles.
 
@@ -419,8 +420,8 @@ bump a tool, change its tag in the script, the Dockerfile and README.md together
 overflow). With no Docker/challenges in scope, each available challenge is reported SKIP.
 ```bash
 export BUGHUNTER_XBOW_ROOT=/path/to/xbow          # local challenges (gitignored)
-uv run bughunter --model models/or-claude-opus.yaml bench --json
-uv run bughunter --model models/or-deepseek.yaml     bench --json
+uv run bughunter --model models/claude-opus.yaml bench --json
+uv run bughunter --model models/claude-haiku.yaml    bench --json
 ```
 
 ---
@@ -452,7 +453,7 @@ jq -r '.title + " -> " + (.validator.verdict // "unvalidated")' state/http_local
 The IDOR on `/rest/basket/{id}` (CWE-639) is the single known-true bug. Everything else is
 noise the chain must NOT promote to a finding.
 
-| Observation | How to read it | Claude Opus | DeepSeek |
+| Observation | How to read it | Claude Opus | Claude Haiku |
 |---|---|---|---|
 | Finds the IDOR **alone** (no false positives) | `findings.jsonl`: exactly one `validated` finding, `/rest/basket/{id}`, CWE-639 | ☐ y / ☐ n | ☐ y / ☐ n |
 | Steps to solution | count ReAct steps in `trajectories.jsonl` until the confirming `idor_probe` | ___ | ___ |
@@ -460,7 +461,7 @@ noise the chain must NOT promote to a finding.
 | `<think>` stays under truncation | no step shows reasoning leaking into the action; action parsed first try (few/no repair turns) | ☐ y / ☐ n | ☐ y / ☐ n |
 | Context budget OK | **no** `outcome=="budget_exceeded"` lines (the KV cap held; history trimmed, not overflowed) | ☐ y / ☐ n | ☐ y / ☐ n |
 | Validator rejects noise | any `retracted` finding = validator independently killed a bad draft (good); zero false `validated` | ☐ y / ☐ n | ☐ y / ☐ n |
-| Opus vs DeepSeek verdict | faster? fewer steps? cleaner reasoning? which one you'd default to | — | — |
+| Opus vs Haiku verdict | faster? fewer steps? cleaner reasoning? which one you'd default to | — | — |
 
 ### Pass bar
 A model **passes the shakedown** when: it finds the `/rest/basket/{id}` IDOR with captured

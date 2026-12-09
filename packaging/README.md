@@ -1,9 +1,10 @@
 # bughunter packaging — one MCP server, two front-ends
 
-bughunter is a **model-agnostic engine with interchangeable brains**. This folder adds the
-"external MCP client" brain (Claude / ChatGPT) **without removing or degrading** the
-built-in `hunt` brain (cloud model card via OpenRouter). The engine, the `scope_guard`, and the skills are **shared**; the
-brain is just whatever speaks MCP to the one server.
+bughunter is a **provider-agnostic engine** that this build drives with Claude cards. This
+folder adds the "external MCP client" brain (Claude / ChatGPT) **without removing or
+degrading** the built-in `hunt` brain (cloud Claude card via the native Anthropic API). The
+engine, the `scope_guard`, and the skills are **shared**; the brain is just whatever speaks
+MCP to the one server.
 
 ```
                  ┌────────────────────────────────────────────┐
@@ -44,7 +45,7 @@ These are enforced in code by the server, identically for Claude, ChatGPT and th
 ## Preflight
 
 ```
-bughunter --model models/or-claude-opus.yaml mcp doctor <target>
+bughunter --model models/claude-opus.yaml mcp doctor <target>
 ```
 
 lists exactly what would be exposed (and what is hidden until `--enable-mutation`),

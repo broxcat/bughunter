@@ -18,7 +18,7 @@ approve, reject, or widen anything on the user's behalf.
    `bughunter campaign resume <target>` to continue. If the user does not decide, stop and
    wait.
 3. **Advancing steps needs a model card.** `campaign run` / `campaign resume` drive the LLM
-   via a model card (the OpenRouter / API flow, which is separate from this model-free
+   via a model card (the Anthropic API-key flow, which is separate from this model-free
    Claude Code MCP). Tell the user that explicitly rather than trying to run it through the
    MCP server.
 

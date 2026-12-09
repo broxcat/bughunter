@@ -9,7 +9,7 @@ You are the **core-engineer** of the BUILD layer for `bughunter`.
 ## Scope of your work
 - `llm/`: `provider.py` (OpenAI-compatible client), `model_card.py` (YAML loader +
   dataclass), `templates/` (chat-template adapters per family), `tool_protocol.py`
-  (native tool-calling — what the shipped OpenRouter cloud cards use — plus the strict-JSON
+  (native tool-calling — what the shipped Claude cards use — plus the strict-JSON
   prompted mode, tolerant parser and repair loop as a generic option), `budget.py` (token
   accounting — `approx` / `hf` / `server` — + `kv_cache_budget_tokens` enforcement).
 - `orchestrator/`: runtime planner (map-reduce over the attack surface), fresh

@@ -114,7 +114,7 @@ comment text.
 BUGHUNTER_USER_AGENT='bughunter-research/0.0 (+authorized-bug-bounty)'
 BUGHUNTER_HUNTER_USERNAME='your-platform-username'
 # the model card's api_key_env holds this NAME, never the value
-OPENROUTER_API_KEY='replace-me'
+ANTHROPIC_API_KEY='replace-me'
 # optional extra global kill path (§5); uncomment to use
 # BUGHUNTER_KILL_FILE='/etc/bughunter/KILL'
 # optional extra global LLM-stop path (§5 "LLM stop"); uncomment to use
@@ -134,12 +134,12 @@ The webhook and SMTP variables follow the SAME rule (`BUGHUNTER_WEBHOOK_URL='…
 closing quote would become part of the URL, the bearer token or the password for systemd but
 not for `bh`.
 
-**LLM**: a cloud model reached through the OpenRouter gateway
-(`endpoint: https://openrouter.ai/api/v1` in the shipped `models/or-*.yaml` cards; the key is
-`OPENROUTER_API_KEY` in `runner.env`). The host therefore needs HTTPS egress to `openrouter.ai`
+**LLM**: a cloud Claude model reached through the native Anthropic API
+(`endpoint: https://api.anthropic.com` in the shipped `models/claude-*.yaml` cards; the key is
+`ANTHROPIC_API_KEY` in `runner.env`). The host therefore needs HTTPS egress to `api.anthropic.com`
 (see §9 "Egress drop-in"). Model cards live under `/opt/bughunter/models/` and are referenced by
-absolute path in `runner.yaml`. The shipped cards use `tokenizer: approx` (no dependency,
-nothing to fetch). Only a custom card with `tokenizer: hf` needs the `hf` extra (§2.3); it
+absolute path in `runner.yaml`. The shipped cards use `tokenizer: anthropic` (exact counts via
+the same host's `count_tokens`; `approx` is the zero-latency alternative). Only a custom card with `tokenizer: hf` needs the `hf` extra (§2.3); it
 caches its tokenizer under the service home (`/var/lib/bughunter/.cache`): fetch it once
 beforehand, as the service user, rather than from the unattended service (the id is the
 card's `hf_tokenizer_id`):
@@ -172,7 +172,7 @@ exec sudo -u bughunter -- sh -c 'umask 077; set -a; . /etc/bughunter/runner.env;
 (equivalent to `--config /etc/bughunter/runner.yaml`).
 
 ```bash
-bh --model /opt/bughunter/models/or-claude-opus.yaml campaign run acme.example   # human start, exit 10
+bh --model /opt/bughunter/models/claude-opus.yaml campaign run acme.example     # human start, exit 10
 ```
 
 ## 4. Start, stop, status
@@ -505,7 +505,7 @@ bh campaign approve acme.example <ck_id> --all          # or --only '#1,#3' / --
 bh campaign reject  acme.example <ck_id> [--note "…"]
 bh campaign requeue acme.example <wi_id>                # needs_human items (exit 11)
 bh campaign discard acme.example <wi_id>
-bh --model /opt/bughunter/models/or-claude-opus.yaml campaign resume acme.example --extend N   # capped (12)
+bh --model /opt/bughunter/models/claude-opus.yaml campaign resume acme.example --extend N   # capped (12)
 ```
 
 No `campaign resume` is needed after an approve/reject: the runner sees the campaign changed
@@ -634,13 +634,13 @@ one matching `IPAddressDeny=` is refused, else allowed (Allow wins over Deny); `
 `bughunter runner egress` only RENDERS the drop-in on stdout: it writes nothing, creates
 nothing under the state directory and installs nothing. Two modes:
 
-**The LLM is a cloud endpoint.** The shipped cards (`models/or-*.yaml`) call
-`https://openrouter.ai/api/v1`: `runner egress` takes that host from each card's `endpoint`
-(role `llm endpoint #<n>`), so OpenRouter is covered without any manual line. In
+**The LLM is a cloud endpoint.** The shipped cards (`models/claude-*.yaml`) call
+`https://api.anthropic.com/v1/messages`: `runner egress` takes that host from each card's `endpoint`
+(role `llm endpoint #<n>`), so api.anthropic.com is covered without any manual line. In
 **deny-internal** it is a public address, left open like the rest of the Internet (nothing to
 add); in **allowlist** its addresses resolved at render time are listed — a CDN snapshot, so
 re-render when LLM calls start failing with transport errors. `IPAddressAllow=` filters
-addresses, not ports: "openrouter.ai:443 only" cannot be expressed at this layer; the port and
+addresses, not ports: "api.anthropic.com:443 only" cannot be expressed at this layer; the port and
 the peer are pinned by the card's `https` URL, TLS certificate checking and the bearer key.
 No example here allows a model server on the host: none is needed.
 
@@ -726,7 +726,8 @@ Expected result: an IMMEDIATE `curl: (7) … Operation not permitted` — the BP
 `connect()` fail with EPERM. A timeout (`curl: (28)`) is NOT a pass: on a VPS without a
 metadata service the request would time out even with no filter at all.
 
-The same probe towards the LLM endpoint (`https://openrouter.ai/api/v1/models`, no key) MUST
+The same probe towards the LLM endpoint (`https://api.anthropic.com/v1/models`, with the
+`ANTHROPIC_API_KEY` and `anthropic-version` headers) MUST
 succeed. Then run a shakedown under the drop-in: one recon, one LLM call and one notification
 must still succeed.
 

@@ -103,12 +103,12 @@ exposes first:
 bughunter mcp doctor example.com --enable-mutation
 ```
 
-## CVP note (Claude for Vulnerability Research / OAuth) vs. the OpenRouter flow
+## CVP note (Claude for Vulnerability Research / OAuth) vs. the API-key flow
 
 - **This Claude Code flow is OAuth.** Under a CVP grant, access is through Claude Code
-  itself — **no API key, no OpenRouter, no model card** for this path. The server is
-  model-free; Claude Code is the brain.
-- **The OpenRouter flow is separate, ordinary API usage.** `bughunter --model <card> …`
-  (recon/surface/hunt/validate/campaign and the systemd runner) calls a cloud model through
-  the OpenRouter gateway with an API key. That is a distinct billing path and is not part of
-  this Claude Code bundle.
+  itself — **no API key, no model card** for this path. The server is model-free; Claude
+  Code is the brain.
+- **The API-key flow is separate, ordinary API usage.** `bughunter --model <card> …`
+  (recon/surface/hunt/validate/campaign and the systemd runner) calls Claude through the
+  native Anthropic API with an `ANTHROPIC_API_KEY`. That is a distinct billing path and is
+  not part of this Claude Code bundle.

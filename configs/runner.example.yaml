@@ -36,7 +36,7 @@ budget:
   # same release (`runner release --budget`), child exit code 20. Needs a `tariff` in this
   # currency on EVERY routed model card (README « Cost cap »); unattended runs ONLY.
   # cost_per_24h: "10.00"          # quoted decimal string, > 0; anything unquoted is refused
-  # cost_currency: USD             # [A-Z]{3}; the shipped or-* cards are USD
+  # cost_currency: USD             # [A-Z]{3}; the shipped claude-* cards are USD
 notify:
   channels: [log]                  # `log` is MANDATORY; add `webhook` and/or `email` to opt in
   # webhook:                       # required with `webhook` in channels, refused without it
@@ -72,5 +72,5 @@ targets:
     # Keep it neutral (t1, t2… are always accepted): `mcp serve --runner-config` shows it to an
     # external model and refuses an alias sharing a 4+ character part with ANY configured target's
     # name (the hosts of the scope are NOT compared).
-    model: /opt/bughunter/models/or-claude-opus.yaml   # OR routing: <routing.yaml> — exactly one
+    model: /opt/bughunter/models/claude-opus.yaml      # OR routing: <routing.yaml> — exactly one
     requests_per_hour: 1200        # sliding hour, this target only

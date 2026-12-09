@@ -13,7 +13,7 @@ services:
       context: .
       dockerfile: Dockerfile
     image: bughunter:dev
-    # Program identity + OPENROUTER_API_KEY come from .env (copied from .env.example).
+    # Program identity + ANTHROPIC_API_KEY come from .env (copied from .env.example).
     # .env is gitignored; never bake secrets into the image.
     env_file:
       - .env
@@ -27,8 +27,8 @@ services:
     command: ["status"]
     # Egress is open for now (recon needs outbound access; scope_guard gates every
     # request in code). The LLM is a CLOUD endpoint: the model cards call
-    # https://openrouter.ai/api/v1, so any egress restriction added later MUST allow
-    # openrouter.ai:443 (HTTPS) in addition to the in-scope targets. To restrict egress,
+    # https://api.anthropic.com, so any egress restriction added later MUST allow
+    # api.anthropic.com:443 (HTTPS) in addition to the in-scope targets. To restrict egress,
     # attach a locked-down network here:
     # networks: [egress]
 #

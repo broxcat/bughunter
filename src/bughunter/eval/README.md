@@ -1,8 +1,8 @@
-# `eval/` — Evaluation (100% model-agnostic)
+# `eval/` — Evaluation (100% provider-agnostic)
 
 This package holds the evaluation machinery for bughunter agent runs. It is
-**model-agnostic**: every record is tagged with the model-card `id` (`model_id`),
-nothing assumes a specific model, and comparing e.g. the Claude Opus and DeepSeek cloud
+**provider-agnostic**: every record is tagged with the model-card `id` (`model_id`),
+nothing assumes a specific model, and comparing e.g. the Claude Opus and Claude Haiku cloud
 cards is done by swapping `--model` only.
 
 Status by phase (see `PLAN.md` §10, §12):
@@ -91,7 +91,7 @@ Each line is exactly:
   "step": 0,
   "ts": "2026-11-25T12:00:00Z",
   "agent": "hunter",
-  "model_id": "or-claude-opus",
+  "model_id": "claude-opus",
   "state_slice_ref": "state/<target>/slice-0.json",
   "action": {"tool": "http_get", "args": {"url": "https://t/api/1"}},
   "observation_summary": "200 OK, small JSON user object",

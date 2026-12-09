@@ -1,9 +1,9 @@
 # bughunter — runtime image: Python orchestrator + the Go recon toolchain.
 #
 # The LLM is NOT in this image: bughunter talks to the cloud endpoint named by the
-# model card (models/*.yaml) — the OpenRouter gateway, https://openrouter.ai/api/v1.
-# The container therefore needs HTTPS egress to openrouter.ai; the key
-# (OPENROUTER_API_KEY) is passed at run time via .env, never baked into the image.
+# model card (models/*.yaml) — the native Anthropic API, https://api.anthropic.com.
+# The container therefore needs HTTPS egress to api.anthropic.com; the key
+# (ANTHROPIC_API_KEY) is passed at run time via .env, never baked into the image.
 
 # ---- Stage 1: build the Go recon tools -------------------------------------
 # Versions are pinned to explicit tags for reproducible images (kept in sync with the

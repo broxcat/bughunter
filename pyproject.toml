@@ -1,7 +1,7 @@
 [project]
 name = "bughunter"
 version = "0.0.0"
-description = "CLI assistant for authorized web vulnerability research, driven by cloud LLM runtime agents (any vendor via the OpenRouter gateway)."
+description = "CLI assistant for authorized web vulnerability research, driven by cloud LLM runtime agents (Claude via the native Anthropic API)."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = { text = "Proprietary" }

@@ -1,6 +1,25 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.29 — Cerveau LLM CLOUD via la passerelle OpenRouter (2026-12-07, branche `feat/openrouter-cloud-lot2`)** :
+> **Statut : v1.30 — Cerveau CLAUDE-ONLY via l'API NATIVE Anthropic (2026-12-09, branche `feat/claude-only-anthropic`)** :
+> OpenRouter et tous les autres fournisseurs (DeepSeek/Qwen/GPT) SORTIS. Le moteur autonome
+> (ReAct / runner / campaign / cost-cap) est CONSERVÉ : simplification mono-fournisseur, pas une amputation.
+> Transport : nouveau `AnthropicProvider` (`src/bughunter/llm/anthropic_provider.py`) contre
+> `POST https://api.anthropic.com/v1/messages` — en-tête `x-api-key` (depuis `card.api_key_env`),
+> `anthropic-version` épinglée. `temperature`/`top_p` NON transmis (les modèles 5.x refusent les paramètres
+> d'échantillonnage). Prompt caching : `cache_control {type: ephemeral}` sur le préfixe stable (system + catalogue
+> d'outils) quand `prompt_caching: true` — LE levier de coût des étapes ReAct. Comptage EXACT : `tokenizer: anthropic`
+> → `POST /v1/messages/count_tokens` (un aller-retour par comptage ; `approx` reste l'alternative zéro-latence).
+> Fabrique `make_provider` : `AnthropicProvider` si la carte vise Anthropic (`provider: anthropic` ou hôte
+> `api.anthropic.com`), sinon l'`OpenAICompatibleProvider` générique (gardé pour l'offline/tests).
+> Cartes livrées `models/claude-{opus,sonnet,haiku}.yaml` (`claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-5-5`,
+> une clé `ANTHROPIC_API_KEY`, `provider: anthropic`, `tokenizer: anthropic`, `prompt_caching: true`, tarifs USD réels :
+> Opus 4.00/20.00, Sonnet 2.00/10.00, Haiku 0.10/0.50). Table d'alias repeuplée Claude-only. Egress VPS : `api.anthropic.com:443`.
+> Burp MCP enregistré au niveau PROJET (`.mcp.json`) et vérifié par `bughunter doctor`.
+> **Formes des interfaces figées RESPECTÉES** : le `Protocol` `Provider` (`complete(req) -> CompletionResult`) inchangé ;
+> `ModelCard` gagne deux champs OPTIONNELS (`provider`, `prompt_caching`, défauts rétro-compatibles) ; le `Literal`
+> du tokenizer gagne `"anthropic"`. Purge anti-résidu : `grep -rI 'openrouter|OPENROUTER|BUGHUNTER_OR_' = 0`. v1.30.
+>
+> **Historique — v1.29 — Cerveau LLM CLOUD via la passerelle OpenRouter (2026-12-07, branche `feat/openrouter-cloud-lot2`)** :
 > PLAN seul, aucun code. Réconcilie le PLAN avec le Lot 1 (`bc01aa9`, `38db166`, `817df25`) et le Lot 2 (tarifs) :
 > cartes livrées `models/or-*.yaml` (une clé `OPENROUTER_API_KEY`), `tokenizer: approx` LÉGITIMÉ comme choix EXPLICITE
 > de carte (borne haute du plafond pré-émission, jamais un repli), en-têtes d'attribution OpenRouter optionnels,
