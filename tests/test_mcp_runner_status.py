@@ -1106,7 +1106,7 @@ def canary_world(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[Canaries, P
     path and the served target's name."""
     c, root, rd = Canaries(), rig.state, rig.runner_dir()
     target, other = f"{c()}.example", f"www.{c()}.example"
-    for var in ("BUGHUNTER_HUNTER_USERNAME", "OPENROUTER_API_KEY", "BUGHUNTER_USER_AGENT",
+    for var in ("BUGHUNTER_HUNTER_USERNAME", "ANTHROPIC_API_KEY", "BUGHUNTER_USER_AGENT",
                 "BUGHUNTER_WEBHOOK_URL", "BUGHUNTER_SMTP_USER", "BUGHUNTER_RUNNER_CONFIG"):
         monkeypatch.setenv(var, c())
     monkeypatch.setenv("BUGHUNTER_KILL_FILE", str(rig.tmp / c()))
@@ -1615,7 +1615,7 @@ def test_a_model_card_and_a_network_are_never_needed(
     def refuse(*_a: object, **_k: object) -> Any:
         raise AssertionError("model or network")
 
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", refuse)
+    monkeypatch.setattr(cli, "make_provider", refuse)
     real = McpRuntime
 
     def runtime(**k: Any) -> McpRuntime:

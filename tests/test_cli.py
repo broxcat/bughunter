@@ -96,7 +96,7 @@ def test_commands_needing_a_model_fail_clearly_without_one(
 
 def test_global_model_is_parsed_before_command() -> None:
     # Placing --model before the command is accepted (status ignores it, but it parses).
-    assert main(["--model", "models/or-claude-opus.yaml", "status"]) == 0
+    assert main(["--model", "models/claude-opus.yaml", "status"]) == 0
 
 
 def test_recon_on_non_asset_target_is_a_clean_error(
@@ -116,10 +116,10 @@ def test_bench_runs_and_emits_json_metrics(
 ) -> None:
     # No XBOW root / no docker in the sandbox -> everything skips gracefully, but the
     # harness still runs and emits a metrics report.
-    code = main(["--model", "models/or-claude-opus.yaml", "bench",
+    code = main(["--model", "models/claude-opus.yaml", "bench",
                  "--xbow-root", str(tmp_path / "nope"), "--json"])
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["suite"] == "xbow"
-    assert payload["model_id"] == "or-claude-opus"
+    assert payload["model_id"] == "claude-opus"
     assert payload["metrics"]["attempted"] == 0  # nothing to run, cleanly

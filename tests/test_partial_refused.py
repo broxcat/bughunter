@@ -726,7 +726,7 @@ def test_cli_campaign_partial_refused_exit_11(
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
     brain, target = InScopeBrain(), Target()
     transport = httpx.MockTransport(target)
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: brain)
+    monkeypatch.setattr(cli, "make_provider", lambda card: brain)
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Tokens())
     monkeypatch.setattr(cli, "HttpClient", lambda guard, **_k: HttpClient(
         guard, client=httpx.Client(transport=transport)))
@@ -772,7 +772,7 @@ def test_cli_hunt_seeds_branch_passes_the_counter(
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
     brain, target = InScopeBrain(), Target()
     transport = httpx.MockTransport(target)
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: brain)
+    monkeypatch.setattr(cli, "make_provider", lambda card: brain)
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Tokens())
     monkeypatch.setattr(cli, "HttpClient", lambda guard, **_k: HttpClient(
         guard, client=httpx.Client(transport=transport)))

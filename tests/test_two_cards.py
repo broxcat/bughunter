@@ -1,7 +1,7 @@
 """Deliverable B/9: the LLM chain runs IDENTICALLY on two shipped cloud model cards.
 
 No live endpoint is ever contacted here, so a deterministic brain stands in — but two real
-cards (or-claude-opus frontier + or-deepseek cheap tier) drive the SAME code with no model-specific
+cards (claude-opus frontier + claude-haiku cheap tier) drive the SAME code with no model-specific
 branch. A smaller budget triggers model-bound history compaction. Any assumption baked to
 one model would make one of these fall.
 """
@@ -30,7 +30,7 @@ from bughunter.tools.http import HttpClient
 from test_pipeline import _Brain, _Counter, _mock_shop
 
 _MODELS = Path(__file__).resolve().parents[1] / "models"
-_CARDS = [_MODELS / "or-claude-opus.yaml", _MODELS / "or-deepseek.yaml"]
+_CARDS = [_MODELS / "claude-opus.yaml", _MODELS / "claude-haiku.yaml"]
 BASE = "https://shop.test"
 
 
@@ -78,12 +78,14 @@ def test_chain_runs_identically_on_each_card(card_path: Path, tmp_path: Path) ->
     assert validated[0].validator.model_id == deps.card.id
 
 
-def test_both_cards_share_template_but_differ_in_context_window() -> None:
+def test_both_cards_share_template_but_differ_in_model_and_tariff() -> None:
     frontier = load_model_card(_CARDS[0])
     cheap = load_model_card(_CARDS[1])
     assert frontier.chat_template == cheap.chat_template == "generic"  # same handling
     assert frontier.id != cheap.id  # distinct ids tag trajectories
-    assert frontier.context_window != cheap.context_window  # the configs genuinely differ
+    # The two Claude tiers genuinely differ (model id + price), driving the same code.
+    assert frontier.model != cheap.model
+    assert frontier.tariff != cheap.tariff
 
 
 def _html(request: httpx.Request) -> httpx.Response:

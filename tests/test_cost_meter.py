@@ -984,7 +984,7 @@ U_COHERENT: list[tuple[str, dict[str, Any], int]] = [
                     **_details(completion={"reasoning_tokens": 3})), EXACT),
     ("moonshot", _u(total_tokens=110, **_details(prompt={"cached_tokens": 100})), EXACT),
     ("moonshot top level", _u(total_tokens=110, cached_tokens=100), EXACT),
-    ("openrouter", _u(total_tokens=110, cost=0.00014, is_byok=False, cost_details={
+    ("gateway extra cost fields", _u(total_tokens=110, cost=0.00014, is_byok=False, cost_details={
         "upstream_inference_cost": None}, **_details(prompt={"cached_tokens": 0},
                                                      completion={"reasoning_tokens": 0})), EXACT),
     ("double form", _u(total_tokens=110, input_tokens=100, output_tokens=10), EXACT),

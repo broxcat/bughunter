@@ -71,10 +71,10 @@ def test_report_render_and_as_dict() -> None:
         _r("b", claimed_solved=True, verified_solved=False),
         _r("c", skipped=True, skip_reason="docker not installed"),
     ]
-    report = BenchReport(suite="xbow", model_id="or-claude-opus", results=results,
+    report = BenchReport(suite="xbow", model_id="claude-opus", results=results,
                          metrics=score_run(results))
     text = report.render()
-    assert "benchmark: xbow" in text and "or-claude-opus" in text
+    assert "benchmark: xbow" in text and "claude-opus" in text
     assert "solve-rate: 50.0%" in text
     assert "false-positive rate: 50.0%" in text
     assert "skipped: c" in text

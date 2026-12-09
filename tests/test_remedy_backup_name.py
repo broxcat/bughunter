@@ -57,7 +57,7 @@ def meta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An unreadable ``campaign.json`` in a hermetic state dir; returns its path."""
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(cli, "_utc_now", lambda: _FROZEN)
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", _forbidden("a provider"))
+    monkeypatch.setattr(cli, "make_provider", _forbidden("a provider"))
     monkeypatch.setattr(cli, "HttpClient", _forbidden("an HTTP client"))
     tdir = config.target_dir(TARGET)
     tdir.mkdir(parents=True)

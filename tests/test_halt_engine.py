@@ -590,7 +590,7 @@ def cli_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, brain: Brain,
     monkeypatch.setenv("BUGHUNTER_RPS", "1000")
     monkeypatch.chdir(tmp_path)
     transport = httpx.MockTransport(target)
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: brain)
+    monkeypatch.setattr(cli, "make_provider", lambda card: brain)
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Tokens())
     monkeypatch.setattr(cli, "HttpClient", lambda guard, **_k: HttpClient(
         guard, client=httpx.Client(transport=transport)))

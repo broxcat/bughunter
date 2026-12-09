@@ -331,7 +331,7 @@ def test_status_tokens_takes_no_lock_builds_no_model_and_writes_nothing(
     def no_model(*_a: object, **_k: object) -> None:
         raise AssertionError("status --tokens built a model runtime")
 
-    for name in ("OpenAICompatibleProvider", "make_counter", "HttpClient"):
+    for name in ("make_provider", "make_counter", "HttpClient"):
         monkeypatch.setattr(cli, name, no_model)
     monkeypatch.setattr(config, "build_guard", no_model)
     holder = CampaignStore(config.target_dir(C))

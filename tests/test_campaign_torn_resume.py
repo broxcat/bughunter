@@ -107,7 +107,7 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Rig:
         return ScopeGuard(scope.assets,
                           ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=100))
 
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: _Brain())
+    monkeypatch.setattr(cli, "make_provider", lambda card: _Brain())
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Counter())
     monkeypatch.setattr(cli, "HttpClient", fake_http)
     monkeypatch.setattr(config, "build_guard", fast_guard)

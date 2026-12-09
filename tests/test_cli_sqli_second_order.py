@@ -607,7 +607,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport) -> No
             ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=1000),
         )
 
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: _Brain())
+    monkeypatch.setattr(cli, "make_provider", lambda card: _Brain())
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Counter())
     monkeypatch.setattr(cli, "HttpClient", _fake_http)
     monkeypatch.setattr(config, "build_guard", _fast_guard)

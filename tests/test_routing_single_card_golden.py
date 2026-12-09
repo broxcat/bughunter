@@ -324,7 +324,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, rig: Rig) -> None:
             rig.bump("TrajectoryLogger")
             super().__init__(*args, **kwargs)
 
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", provider)
+    monkeypatch.setattr(cli, "make_provider", provider)
     monkeypatch.setattr(cli, "TrajectoryLogger", _CountingLogger)
     monkeypatch.setattr(cli, "make_counter", counter)
     monkeypatch.setattr(cli, "HttpClient", http)

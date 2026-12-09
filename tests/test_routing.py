@@ -94,8 +94,8 @@ def test_routable_phases_are_the_llm_phases_in_order() -> None:
 def test_example_file_loads_with_tiers_default_and_phases() -> None:
     routing = load_phase_routing(_EXAMPLE)
     models = _REPO / "models"
-    cheap = load_model_card(models / "or-deepseek.yaml")
-    frontier = load_model_card(models / "or-claude-opus.yaml")
+    cheap = load_model_card(models / "claude-haiku.yaml")
+    frontier = load_model_card(models / "claude-opus.yaml")
     assert routing.source == _EXAMPLE.resolve()
     assert dict(routing.tiers) == {"cheap": cheap, "frontier": frontier}
     assert routing.default is routing.tiers["frontier"]

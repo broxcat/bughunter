@@ -70,7 +70,7 @@ UNREADABLE = {
 # Every seam that could build a request, a model call or a recon process, plus the engine
 # and the report writer: an unreadable meta (and a decision command) must reach none.
 _SENDING = {
-    cli: ("OpenAICompatibleProvider", "HttpClient", "make_counter", "run_campaign"),
+    cli: ("make_provider", "HttpClient", "make_counter", "run_campaign"),
     recon_pipeline: ("SubprocessRunner",),
 }
 

@@ -158,7 +158,7 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Rig:
         r.envs.append(env)
         return real_run(env, meta)
 
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: r.brain)
+    monkeypatch.setattr(cli, "make_provider", lambda card: r.brain)
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Counter())
     monkeypatch.setattr(cli, "HttpClient", fake_http)
     monkeypatch.setattr(config, "build_guard", fast_guard)
@@ -360,7 +360,7 @@ def test_status_and_review_need_no_lock_no_model_no_network(
         raise AssertionError("status/review must not touch a model")
 
     monkeypatch.setattr(cli, "load_model_card", no_model)
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", no_model)
+    monkeypatch.setattr(cli, "make_provider", no_model)
     capsys.readouterr()
     with store().lock():                                               # a run "in progress"
         before = snapshot(skip_lock=False)

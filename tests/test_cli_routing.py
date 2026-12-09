@@ -150,7 +150,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         fakes.append((card, _RecordingProvider(rig, card)))
         return fakes[-1][1]
 
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", provider)
+    monkeypatch.setattr(cli, "make_provider", provider)
     _setup_target(T, [T])
     capsys.readouterr()
     yield World(tmp_path, state, rig, cards, paths, capsys)

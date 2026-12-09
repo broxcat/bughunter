@@ -124,7 +124,7 @@ def test_simulated_mini_run_report_on_two_cards(tmp_path: Path) -> None:
         return ChallengeResult(cid, claimed_solved=True, verified_solved=solved, steps=4)
 
     root = _xbow_root(tmp_path)
-    for card_name in ("or-claude-opus.yaml", "or-deepseek.yaml"):
+    for card_name in ("claude-opus.yaml", "claude-haiku.yaml"):
         card = load_model_card(Path(__file__).resolve().parents[1] / "models" / card_name)
         adapter = XbowAdapter(
             root, solver, holdout_fraction=0.0, docker_available=lambda: True

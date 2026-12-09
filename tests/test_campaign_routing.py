@@ -182,7 +182,7 @@ def cw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         fakes.append((card, _ClosingProvider(rig, card, closed)))
         return fakes[-1][1]
 
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", provider)
+    monkeypatch.setattr(cli, "make_provider", provider)
     _setup_target(C, [C, f"*.{C}"])
     capsys.readouterr()
     yield CW(tmp_path, state, rig, cards, paths, closed, capsys)

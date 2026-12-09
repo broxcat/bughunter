@@ -942,19 +942,19 @@ def test_s4_7c_runbook_states_the_rules() -> None:
     assert "glibc" not in text
 
 
-# --- the shipped cloud cards (OpenRouter) ---------------------------------------------------------
+# --- the shipped cloud cards (native Anthropic API) -----------------------------------------------
 
 
-def test_shipped_cloud_routing_allows_openrouter_from_the_cards(
+def test_shipped_cloud_routing_allows_anthropic_from_the_cards(
         setup: tuple[Rig, FakeDNS, Path], monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
-    # The LLM host comes from the cards' `endpoint` (https://openrouter.ai/api/v1): the two
-    # tiers of the shipped routing share it (merged), no tokenizer endpoint (approx), no host
-    # model server. deny-internal: a public address, nothing added; allowlist: its addresses
-    # resolved NOW. Never the host name in the output.
+    # The LLM host comes from the cards' `endpoint` (https://api.anthropic.com): the two
+    # tiers of the shipped routing share it (merged), no tokenizer endpoint (the anthropic
+    # tokenizer reuses the same host), no host model server. deny-internal: a public address,
+    # nothing added; allowlist: its addresses resolved NOW. Never the host name in the output.
     rig, dns, _ = setup
     cdn = ["104.18.2.115", "104.18.3.115"]
-    dns.answers["openrouter.ai"] = cdn
+    dns.answers["api.anthropic.com"] = cdn
     make_campaign(rig.state, "canary-target.example")
     _scope_file(rig, "canary-target.example", ["canary-target.example"])
     routing = ROOT / "models" / "routing" / "example.yaml"
@@ -963,11 +963,11 @@ def test_shipped_cloud_routing_allows_openrouter_from_the_cards(
     code, out, err = _run(["runner", "egress", "--config", cfg], capsys)
     assert (code, err) == (0, "")
     assert allow_line(out) == ["localhost", "100.100.100.100/32"]
-    assert dns.queries.count("openrouter.ai") == 1 and "llm endpoint #2" not in out
+    assert dns.queries.count("api.anthropic.com") == 1 and "llm endpoint #2" not in out
     code, out, err = _run(["runner", "egress", "--config", cfg, "--egress-mode", "allowlist"],
                           capsys)
     assert (code, err) == (0, "")
     for address in cdn:
         assert f"# allow {address}/32: llm endpoint #1" in out
-    assert "tokenizer endpoint" not in out and "openrouter" not in out
+    assert "tokenizer endpoint" not in out and "anthropic" not in out
     assert ":8080" not in out and ":11434" not in out

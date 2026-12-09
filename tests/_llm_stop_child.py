@@ -38,7 +38,7 @@ def main(argv: list[str]) -> int:
     target, recon = Target(), FakeRecon(clock)
     transport = httpx.MockTransport(target)
     patched: Any = cli
-    patched.OpenAICompatibleProvider = lambda card: brain
+    patched.make_provider = lambda card: brain
     patched.make_counter = lambda card, provider=None: _Tokens()
     patched.HttpClient = lambda guard, **_k: HttpClient(
         guard, client=httpx.Client(transport=transport))

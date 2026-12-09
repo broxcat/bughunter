@@ -569,7 +569,7 @@ def cli_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CliRig:
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handle)
-    monkeypatch.setattr(cli, "OpenAICompatibleProvider", lambda card: rig.brain)
+    monkeypatch.setattr(cli, "make_provider", lambda card: rig.brain)
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Counter())
     monkeypatch.setattr(cli, "HttpClient", lambda guard, **_k: HttpClient(
         guard, client=httpx.Client(transport=transport)))
