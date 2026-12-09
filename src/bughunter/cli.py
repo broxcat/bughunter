@@ -107,13 +107,13 @@ from bughunter.eval.xbow_solver import DockerComposeRunner, SolverConfig, XbowLi
 from bughunter.llm import (
     Budget,
     ModelCard,
-    OpenAICompatibleProvider,
     Provider,
     TokenizerUnavailable,
     ToolSpec,
     get_template,
     load_model_card,
     make_counter,
+    make_provider,
     thinking_label,
 )
 from bughunter.llm.cost import reserve_cost
@@ -412,7 +412,7 @@ def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeD
     The provider is ALWAYS wrapped in a :class:`HaltingProvider` (S4-1: the kill-switch is
     checked before every model call; requests are handed over unchanged); the tokenizer
     gets the bare provider (it generates nothing)."""
-    provider = OpenAICompatibleProvider(card)
+    provider = make_provider(card)
     with ExitStack() as cleanup:
         cleanup.callback(_close_provider, provider)  # this card's counter/logger may fail
         template = get_template(card.chat_template)
@@ -647,6 +647,18 @@ def cmd_status(args: argparse.Namespace) -> int:
     config.load_dotenv()
     report = doctor.build_report(_MODELS_DIR)
     print(report.render())
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Environment + Claude Code bootstrap checks (cards, recon tools, claude CLI,
+    project .mcp.json, Burp Suite MCP reachability). Pure inspection, always exit 0."""
+    config.load_dotenv()
+    report = doctor.build_report(_MODELS_DIR)
+    print(report.render())
+    burp_url = os.environ.get("BURP_MCP_URL") or doctor.DEFAULT_BURP_MCP_URL
+    checks = doctor.bootstrap_checks(Path.cwd(), burp_url)
+    print(doctor.render_bootstrap(checks))
     return 0
 
 
@@ -958,7 +970,7 @@ def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard |
     halts = _halts_of(guard, target)
 
     def provider(c: ModelCard) -> Provider:
-        return HaltingProvider(OpenAICompatibleProvider(c), halts, card=c)
+        return HaltingProvider(make_provider(c), halts, card=c)
 
     return McpRuntime(target=target, scope=scope, guard=guard, card=card,
                       enable_mutation=enable_mutation, models_dir=_MODELS_DIR,
@@ -3541,6 +3553,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", help="list model cards + external recon tools")
     p_status.set_defaults(func=cmd_status)
+
+    p_doctor = sub.add_parser(
+        "doctor",
+        help="environment + Claude Code bootstrap checks (cards, recon tools, claude CLI, "
+             "project .mcp.json, Burp Suite MCP)",
+    )
+    p_doctor.set_defaults(func=cmd_doctor)
 
     p_recon = sub.add_parser("recon", aliases=["r"], help="deterministic recon -> endpoints.jsonl")
     add_target(p_recon)

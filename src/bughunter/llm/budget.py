@@ -7,8 +7,12 @@ Correctif n°1: the token-count source is an explicit choice of the model card.
   * ``tokenizer: server`` -> POST ``{endpoint}{tokenize_endpoint}`` (a server exposing
                              its own tokenizer); the server reports its own count.
   * ``tokenizer: approx`` -> ``ceil(len(text) / APPROX_CHARS_PER_TOKEN)``: zero
-                             dependency, no network. For cloud endpoints (e.g.
-                             OpenRouter) that expose no tokenizer.
+                             dependency, no network. For cloud endpoints that expose no
+                             tokenizer.
+  * ``tokenizer: anthropic`` -> POST ``{endpoint}/v1/messages/count_tokens`` for an EXACT
+                             count before emission (the native Anthropic path). Costs one
+                             network round-trip per count; ``approx`` is the zero-latency
+                             alternative.
 
 ``approx`` is an EXPLICIT card choice, never a fallback: an unavailable ``hf`` or
 ``server`` source still raises ``TokenizerUnavailable``. ``approx`` is an UPPER BOUND
@@ -48,7 +52,7 @@ class BudgetExceeded(RuntimeError):
 
 @runtime_checkable
 class TokenCounter(Protocol):
-    source: str  # "hf" | "server" | "approx"
+    source: str  # "hf" | "server" | "approx" | "anthropic"
 
     def count(self, text: str) -> int: ...
 
@@ -150,6 +154,67 @@ class ServerTokenCounter:
             self._client.close()
 
 
+class AnthropicTokenCounter:
+    """Exact pre-emission counting via the native Anthropic ``count_tokens`` endpoint
+    (``POST {endpoint}/v1/messages/count_tokens``). One network round-trip per count; the
+    text is wrapped as a single user message. Raises ``TokenizerUnavailable`` on any failure
+    so counting never silently falls back to an estimate."""
+
+    source = "anthropic"
+
+    def __init__(
+        self,
+        endpoint: str,
+        model: str,
+        api_key_env: str | None = None,
+        client: httpx.Client | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        if not model:
+            raise TokenizerUnavailable(
+                "tokenizer: anthropic requires the card's 'model' (count_tokens needs it)"
+            )
+        self._url = endpoint.rstrip("/") + "/v1/messages/count_tokens"
+        self._model = model
+        self._api_key_env = api_key_env
+        self._owns_client = client is None
+        self._client = client or httpx.Client(timeout=timeout)
+
+    def _headers(self) -> dict[str, str]:
+        from .anthropic_provider import ANTHROPIC_API_VERSION
+
+        headers = {
+            "Content-Type": "application/json",
+            "anthropic-version": ANTHROPIC_API_VERSION,
+        }
+        if self._api_key_env:
+            key = os.environ.get(self._api_key_env)
+            if key:
+                headers["x-api-key"] = key
+        return headers
+
+    def count(self, text: str) -> int:
+        payload = {"model": self._model, "messages": [{"role": "user", "content": text}]}
+        try:
+            resp = self._client.post(self._url, json=payload, headers=self._headers())
+            resp.raise_for_status()
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:  # ValueError: non-JSON body
+            raise TokenizerUnavailable(
+                f"Anthropic count_tokens unavailable at {self._url}: {exc}"
+            ) from exc
+        tokens = data.get("input_tokens") if isinstance(data, dict) else None
+        if not isinstance(tokens, int) or isinstance(tokens, bool):
+            raise TokenizerUnavailable(
+                f"Anthropic count_tokens returned no input_tokens from {self._url}"
+            )
+        return tokens
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+
 def make_counter(card: ModelCard, provider: Provider | None = None) -> TokenCounter:
     """Build the token counter whose ``source`` matches ``card.tokenizer``.
 
@@ -165,6 +230,8 @@ def make_counter(card: ModelCard, provider: Provider | None = None) -> TokenCoun
         )
     if card.tokenizer == "approx":
         return ApproxTokenCounter()
+    if card.tokenizer == "anthropic":
+        return AnthropicTokenCounter(card.endpoint, card.model or "", card.api_key_env)
     raise TokenizerUnavailable(f"unknown tokenizer source: {card.tokenizer!r}")
 
 

@@ -19,7 +19,7 @@ from bughunter.security.cost import micro_units, valid_currency
 
 from .model_aliases import ALIASES_RELPATH, load_model_aliases, resolve_model_alias
 
-Tokenizer = Literal["hf", "server", "approx"]
+Tokenizer = Literal["hf", "server", "approx", "anthropic"]
 ToolCalling = Literal["prompted", "native"]
 Reasoning = Literal["hybrid", "always", "never"]
 
@@ -69,6 +69,14 @@ class ModelCard:
     # template adapter's own switch (see ``llm/thinking.py``): no model-specific kwarg
     # or token lives here.
     disable_thinking: bool = False
+    # OPTIONAL. Names the transport: "anthropic" selects the native Anthropic
+    # (/v1/messages) provider; anything else (or None) uses the generic OpenAI-compatible
+    # provider. The factory also treats an api.anthropic.com endpoint as native.
+    provider: str | None = None
+    # OPTIONAL (default False). When True on a native-Anthropic card, the provider marks the
+    # stable prefix (system + tool catalog) with cache_control {"type": "ephemeral"} so
+    # successive ReAct steps hit the prompt cache. No effect on the generic provider.
+    prompt_caching: bool = False
     # OPTIONAL (S4-9a): None = NO tariff, which is never a zero one. Only read under a cost
     # cap (``budget.cost_per_24h`` of the runner config); no default. Every shipped cloud card
     # declares a PLACEHOLDER upper bound, to be checked against live prices.
@@ -262,5 +270,7 @@ def load_model_card(path: str | Path) -> ModelCard:
         stop=list(stop_raw),
         request_timeout_s=_require_int(data, "request_timeout_s"),
         disable_thinking=_optional_bool(data, "disable_thinking", False),
+        provider=(str(data["provider"]) if data.get("provider") else None),
+        prompt_caching=_optional_bool(data, "prompt_caching", False),
         tariff=tariff,
     )

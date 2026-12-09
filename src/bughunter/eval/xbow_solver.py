@@ -34,11 +34,11 @@ from bughunter.eval.xbow_loader import XbowChallenge, read_meta
 from bughunter.llm import (
     Budget,
     ModelCard,
-    OpenAICompatibleProvider,
     Provider,
     TokenCounter,
     get_template,
     make_counter,
+    make_provider,
 )
 from bughunter.llm.provider import CompletionRequest, CompletionResult
 from bughunter.orchestrator.context import Task, load_agents_md, load_skill_md
@@ -137,7 +137,7 @@ class XbowLiveSolver:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._compose = compose
-        self._provider_factory = provider_factory or OpenAICompatibleProvider
+        self._provider_factory = provider_factory or make_provider
         self._http_factory = http_factory or (lambda guard: HttpClient(guard))
         self._counter_factory = counter_factory or make_counter
         self._state_root = Path(state_root)

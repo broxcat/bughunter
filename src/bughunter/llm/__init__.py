@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from .anthropic_provider import (
+    ANTHROPIC_API_VERSION,
+    AnthropicProvider,
+    is_anthropic_card,
+    make_provider,
+)
 from .budget import (
+    AnthropicTokenCounter,
     ApproxTokenCounter,
     Budget,
     BudgetExceeded,
@@ -23,7 +30,7 @@ from .provider import (
     CompletionResult,
     OpenAICompatibleProvider,
     Provider,
-    is_openrouter_endpoint,
+    ProviderError,
     usage_cost,
 )
 from .templates import ChatTemplate, ThinkingSwitch, ToolSpec, get_template
@@ -48,8 +55,11 @@ from .tool_protocol import (
 )
 
 __all__ = [
+    "ANTHROPIC_API_VERSION",
     "MAX_REPAIR_ATTEMPTS",
     "ALIASES_RELPATH",
+    "AnthropicProvider",
+    "AnthropicTokenCounter",
     "ApproxTokenCounter",
     "Budget",
     "BudgetExceeded",
@@ -63,6 +73,7 @@ __all__ = [
     "OpenAICompatibleProvider",
     "ParseOutcome",
     "Provider",
+    "ProviderError",
     "RepairExhausted",
     "TokenCounter",
     "TokenizerUnavailable",
@@ -72,10 +83,11 @@ __all__ = [
     "apply_thinking_directive",
     "canonical_action_json",
     "get_template",
-    "is_openrouter_endpoint",
+    "is_anthropic_card",
     "load_model_aliases",
     "load_model_card",
     "make_counter",
+    "make_provider",
     "native_tool_schema",
     "parse_native_tool_calls",
     "parse_tool_call",

@@ -22,11 +22,11 @@ from bughunter.eval.logger import TrajectoryLogger
 from bughunter.llm import (
     Budget,
     ModelCard,
-    OpenAICompatibleProvider,
     Provider,
     TokenCounter,
     get_template,
     make_counter,
+    make_provider,
 )
 from bughunter.memory import Memory
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
@@ -76,7 +76,7 @@ class McpRuntime:
     enable_mutation: bool = False
     models_dir: Path = field(default_factory=lambda: Path("models"))
     http_factory: HttpFactory = field(default=lambda guard: HttpClient(guard))
-    provider_factory: ProviderFactory = OpenAICompatibleProvider
+    provider_factory: ProviderFactory = make_provider
     counter_factory: CounterFactory = make_counter
     _http: HttpClient | None = field(default=None, init=False, repr=False)
     _sessions: SessionStore = field(default_factory=SessionStore, init=False, repr=False)
