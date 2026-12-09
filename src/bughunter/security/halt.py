@@ -56,7 +56,7 @@ KILL_FILE_ENV = "BUGHUNTER_KILL_FILE"  # an EXTRA global flag (never replaces th
 RUNNER_DIRNAME = ".runner"
 KILL_FILENAME = "KILL"
 LLM_KILL_FILE_ENV = "BUGHUNTER_LLM_KILL_FILE"  # S4-9c: an EXTRA global LLM-stop flag
-LLM_KILL_FILENAME = "KILL_LLM"  # S4-9c: <state_root>/.runner/KILL_LLM, <state_root>/<t>/KILL_LLM
+LLM_KILL_FILENAME = "KILL_LLM"  # S4-9c: <state_root>/.runner/KILL_LLM, bughunter_<t>/KILL_LLM
 REQCAP_DIRNAME = "reqcap"       # S4-2: <state_root>/.runner/reqcap/<safe_target>.json
 METER_FILENAME = "meter.json"   # S4-2: <state_root>/.runner/meter.json
 COST_FILENAME = "cost.json"     # S4-9a: <state_root>/.runner/cost.json
@@ -103,7 +103,7 @@ def global_kill_paths(state_root: Path) -> tuple[Path, ...]:
 
 
 def target_kill_path(target_dir: Path) -> Path:
-    """``<state_root>/<t>/KILL`` (``target_dir`` is ``config.target_dir(t)``)."""
+    """``bughunter_<t>/KILL`` (``target_dir`` is ``config.target_dir(t)``)."""
     return target_dir / KILL_FILENAME
 
 
@@ -122,7 +122,7 @@ def global_llm_kill_paths(state_root: Path) -> tuple[Path, ...]:
 
 
 def target_llm_kill_path(target_dir: Path) -> Path:
-    """``<state_root>/<t>/KILL_LLM`` (S4-9c; ``target_dir`` is ``config.target_dir(t)``)."""
+    """``bughunter_<t>/KILL_LLM`` (S4-9c; ``target_dir`` is ``config.target_dir(t)``)."""
     return target_dir / LLM_KILL_FILENAME
 
 

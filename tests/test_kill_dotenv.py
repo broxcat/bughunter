@@ -183,9 +183,22 @@ _LIMIT = (f"import resource; resource.setrlimit(resource.RLIMIT_AS, ({CHILD_AS},
           "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n")
 
 
+# S5: without BUGHUNTER_STATE_DIR the runner root left the CWD (XDG). These tests compare one CWD
+# per run (a "bad" and a "ref" directory), so each keeps its OWN global root at the pre-S5 place,
+# ./state, unless the variable is set (in this process: the autouse fixture; in a child: this
+# prefix). Target folders are the real S5 ones (./bughunter_<t>/).
+_PRE_S5_ROOT = ("import bughunter.config as _c, pathlib as _p\n"
+                "_c.runner_state_root = lambda: _c._state_dir_override() or _p.Path('state')\n")
+
+
+def _per_cwd_runner_root() -> Path:
+    return config._state_dir_override() or Path("state")
+
+
 def python(code: str, *argv: str, cwd: Path, flags: tuple[str, ...] = (), **kwargs: Any
            ) -> tuple[int, str, str]:
-    return bounded([sys.executable, "-B", *flags, "-c", _LIMIT + code, *argv], cwd=cwd, **kwargs)
+    return bounded([sys.executable, "-B", *flags, "-c", _LIMIT + _PRE_S5_ROOT + code, *argv],
+                   cwd=cwd, **kwargs)
 
 
 def execute_all(jobs: list[dict[str, Any]], cwd: Path) -> list[dict[str, Any]]:
@@ -223,6 +236,7 @@ def _clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for name in [k for k in os.environ if k.startswith("BUGHUNTER_")]:
         del os.environ[name]
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "runner_state_root", _per_cwd_runner_root)
     yield
     os.environ.clear()
     os.environ.update(saved)
@@ -238,10 +252,10 @@ def scenario(mode: str, llm: bool) -> tuple[list[str], dict[str, str], list[str]
     if mode == "global" or mode == "engaged":
         return flags, {}, [f"state/.runner/{name}"]
     if mode == "target":
-        return [*flags, "--target", "acme.example"], {}, [f"state/acme.example/{name}"]
+        return [*flags, "--target", "acme.example"], {}, [f"bughunter_acme.example/{name}"]
     if mode == "target-of-root":
         return ([*flags, "--target", "acme.example"], {"BUGHUNTER_STATE_DIR": "st"},
-                [f"st/acme.example/{name}"])
+                [f"st/bughunter_acme.example/{name}"])
     assert mode == "variables"
     return flags, {"BUGHUNTER_STATE_DIR": "st", var: "ops/PANIC"}, [f"st/.runner/{name}",
                                                                     "ops/PANIC"]
@@ -1055,7 +1069,7 @@ def test_an_unreadable_flag_is_not_an_engaged_one(
 ) -> None:
     """hyp. 328: only a SUCCESSFUL ``lstat`` is "already engaged"; else the write is tried."""
     name, var, flags = own(llm)
-    default, extra, target = f"state/.runner/{name}", "ops/PANIC", f"state/acme.example/{name}"
+    default, extra, target = f"state/.runner/{name}", "ops/PANIC", f"bughunter_acme.example/{name}"
     unreadable = {"global": default, "variable": extra, "target": target}[where]
     paths = [target] if where == "target" else [default, extra]
     tail = ["--target", "acme.example"] if where == "target" else []
@@ -1076,8 +1090,8 @@ def test_an_unreadable_flag_is_not_an_engaged_one(
             real_write(path, text)
 
         cwd = directory(tmp_path, f"d{n}", None)
-        (cwd / "state" / "acme.example").mkdir(parents=True)
-        (cwd / "state" / "acme.example" / "scope.json").write_text("{}", encoding="utf-8")
+        (cwd / "bughunter_acme.example").mkdir(parents=True)
+        (cwd / "bughunter_acme.example" / "scope.json").write_text("{}", encoding="utf-8")
         with monkeypatch.context() as m:
             m.setattr(os, "lstat", lstat)
             m.setattr(cli, "atomic_write_text", write)
@@ -1100,13 +1114,13 @@ def test_another_users_private_flag_directory_is_never_engaged(
     directory 0700 of another one. The owner's checker sees the truth, so must the exit code."""
     name, var, flags = own(llm)
     cwd = directory(tmp_path, "d", None)
-    private = cwd / "state" / (".runner" if where == "global" else "acme.example")
+    private = cwd / ("state/.runner" if where == "global" else "bughunter_acme.example")
     private.mkdir(parents=True)
     if engaged:
         (private / name).write_text("posed by its owner", encoding="utf-8")
     (cwd / "ops").mkdir()
     os.chown(cwd / "ops", 65534, 65534)
-    for path, mode in ((cwd, 0o755), (cwd / "state", 0o755), (private, 0o700)):
+    for path, mode in ((cwd, 0o755), (private.parent, 0o755), (private, 0o700)):
         path.chmod(mode)
     tail = ["--target", "acme.example"] if where == "target" else []
     before = tree(private)
@@ -1163,10 +1177,10 @@ def test_a_tmp_that_is_not_regular_fails_its_path_only(tmp_path: Path, kind: str
     name, var, flags = own(llm)
     cwd = directory(tmp_path, "d", None)
     tmp = {"default": cwd / f"state/.runner/.{name}.tmp", "variable": cwd / "ops/.PANIC.tmp",
-           "target": cwd / f"state/acme.example/.{name}.tmp"}[which]
+           "target": cwd / f"bughunter_acme.example/.{name}.tmp"}[which]
     plant_tmp(kind, tmp)
-    (cwd / "state" / "acme.example").mkdir(parents=True, exist_ok=True)
-    (cwd / "state" / "acme.example" / "scope.json").write_text("{}", encoding="utf-8")
+    (cwd / "bughunter_acme.example").mkdir(parents=True, exist_ok=True)
+    (cwd / "bughunter_acme.example" / "scope.json").write_text("{}", encoding="utf-8")
     before = tree(cwd)
     tail = ["--target", "acme.example"] if which == "target" else []
     run = job(cwd, ["kill", *flags, *tail], {var: "ops/PANIC"}, kind)
@@ -1228,14 +1242,13 @@ def test_a_scope_check_that_fails_is_no_scope_and_engages(
     got = execute(job(cwd, ["kill", "--target", "acme.example"]))
     assert [got[k] for k in ("code", "out", "err")] == [want[k] for k in ("code", "out", "err")]
     assert got["code"] == 0 and got["err"]                        # the warning is there
-    assert (cwd / "state" / "acme.example" / "KILL").is_file()
+    assert (cwd / "bughunter_acme.example" / "KILL").is_file()
 
 
 def test_the_scope_warning_is_the_first_message_of_stderr(tmp_path: Path) -> None:
     cwd, ref = directory(tmp_path, "d", "latin1"), directory(tmp_path, "ref", None)
     for top in (cwd, ref):
-        (top / "state").mkdir()
-        (top / "state" / "acme.example").write_text("a file", encoding="utf-8")
+        (top / "bughunter_acme.example").write_text("a file", encoding="utf-8")
     argv = ["kill", "--target", "acme.example"]
     alone = directory(tmp_path, "alone", None)
     warning = execute(job(alone, argv))["err"]                   # the scope warning, only
@@ -1383,7 +1396,7 @@ def test_any_exception_of_a_path_is_a_failure_of_that_path_only(
 ) -> None:
     name, var, flags = own(llm)
     noun = "LLM stop" if llm else "kill-switch"
-    default, target = f"state/.runner/{name}", f"state/acme.example/{name}"
+    default, target = f"state/.runner/{name}", f"bughunter_acme.example/{name}"
     cwd, ref = directory(tmp_path, "d", None), directory(tmp_path, "ref", None)
     if step == "scope":                                       # "no scope", and engaged
         argv = ["kill", *flags, "--target", "acme.example"]

@@ -69,7 +69,7 @@ class ScopeGate:
         if tool.requires_scope and self._guard is None:
             return GateDecision(
                 False, "SCOPE_NOT_LOADED",
-                f"'{tool.name}' requires a loaded scope (state/<target>/scope.json)",
+                f"'{tool.name}' requires a loaded scope (bughunter_<target>/scope.json)",
             )
         # 4. per-URL scope membership — refuse out-of-scope BEFORE any send.
         if self._guard is not None:

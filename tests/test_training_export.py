@@ -70,7 +70,7 @@ IDOR_URL = B + "/api/users/{id}"
 @pytest.fixture()
 def target(tmp_path: Path) -> Path:
     """A known target: 4 runs covering every labelling rule."""
-    tdir = tmp_path / "state" / "t"
+    tdir = tmp_path / "state" / "bughunter_t"
     traj = tdir / "trajectories.jsonl"
     with TrajectoryLogger(traj, run_id="run-a", model_id="m-27b") as log:
         _step(log, "recon", "recon_probe", {"base": B}, "3 endpoints", "observed")

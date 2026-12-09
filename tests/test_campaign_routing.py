@@ -588,7 +588,7 @@ def test_meta_routing_record_round_trip_and_single_representation() -> None:
 
 
 def test_new_campaign_freezes_routing_only_for_several_cards(tmp_path: Path) -> None:
-    store = CampaignStore(tmp_path / "t")
+    store = CampaignStore(tmp_path / "bughunter_t")
     with store.lock():
         meta = new_campaign(store, "t", CampaignConfig(), card_id="a",
                             routing=dict.fromkeys(ROUTABLE_PHASES, "a"))
@@ -774,6 +774,7 @@ def test_an_unexpected_build_error_keeps_its_traceback_and_still_closes(
     # propagates (traceback) — after the runtime already built was closed, nothing written.
     spy = _failing_second_counter(monkeypatch, ZeroDivisionError)
     r3 = cw.routing("three.yaml", ROUTING_3)
+    config.resolve_scope(C, create=False)   # S5: its scope.md view, as any command makes it
     before = files(cw.state)
     with pytest.raises(ZeroDivisionError, match="second card"):
         cli.main(["--routing", r3, "campaign", "run", C])
@@ -923,7 +924,7 @@ def _validator_view(rec: golden.Recording) -> list[Any]:
 
 
 def _feedback(rec: golden.Recording) -> set[str]:
-    lines = (rec.state_root / C / "campaign.jsonl").read_text("utf-8").splitlines()
+    lines = (rec.state_root / f"bughunter_{C}" / "campaign.jsonl").read_text("utf-8").splitlines()
     return {e for line in lines for e in json.loads(line).get("feedback", [])}
 
 
@@ -967,7 +968,7 @@ def test_validator_on_another_card_sees_exactly_the_single_card_validator_contex
     assert any('"idor_probe"' in m for m in replayed)
     assert not any(THOUGHT_SENTINEL in m for m in replayed)
     for target in (golden.STANDALONE, C):
-        traj = (routed.state_root / target / "trajectories.jsonl").read_text("utf-8")
+        traj = (routed.state_root / f"bughunter_{target}" / "trajectories.jsonl").read_text("utf-8")
         assert THOUGHT_SENTINEL not in traj
     for c in calls:
         if c.card_id != CARD_ID:

@@ -1076,7 +1076,7 @@ def test_an_unwritable_journal_at_open_is_18_and_writes_nothing(
     before, items = rig.tree(), rig.items()
     capsys.readouterr()
     assert rig.unattended() == 18
-    assert changed(before, rig.tree()) <= {f"{HOST}/{LOCK}"}
+    assert changed(before, rig.tree()) <= {f"bughunter_{HOST}/{LOCK}"}
     assert rig.items() == items and rig.target.seen == [] and rig.brain.requests == []
     err = capsys.readouterr().err
     assert "halted: JOURNAL_UNAVAILABLE (request journal unwritable (FileExistsError))" in err

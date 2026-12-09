@@ -781,7 +781,7 @@ def _spy_deps(monkeypatch: pytest.MonkeyPatch, rig: Rig, server: Server) -> list
 
 
 def _scope(rig: Rig, target: str, assets: list[str]) -> None:
-    path = rig.state / target / "scope.json"
+    path = rig.state / f"bughunter_{target}" / "scope.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"assets": assets, "exclusions": []}), encoding="utf-8")
 

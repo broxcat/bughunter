@@ -145,7 +145,7 @@ class RateLimiter:
     """Sliding-window limiter. Optional file lock for inter-process coherence.
 
     Reimplements the INCR+TTL idea of rateLimit.ts without any server. When
-    ``path`` is set, state lives at ``state/<target>/.ratelimit`` under an
+    ``path`` is set, state lives at ``bughunter_<target>/.ratelimit`` under an
     exclusive lock; otherwise it is purely in-memory.
     """
 

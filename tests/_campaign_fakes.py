@@ -277,7 +277,7 @@ def world(
     deps_for: Callable[[Any], Any] | None = None,
 ) -> World:
     clock = Clock()
-    target_dir = tmp_path / "t"
+    target_dir = tmp_path / "bughunter_t"
     store = CampaignStore(target_dir, clock=clock)
     memory = Memory(target_dir, clock=clock)
     log: list[tuple[str, str]] = []

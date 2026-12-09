@@ -619,7 +619,8 @@ def test_an_endpoint_inside_a_scope_names_the_alias_only(
     state = tmp_path / "state"
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(state))
     monkeypatch.setenv(DOCUMENTED[0], f"https://{TARGET}/{MARK}")
-    write(state / TARGET / "scope.json", json.dumps({"assets": [TARGET], "exclusions": []}))
+    write(state / f"bughunter_{TARGET}" / "scope.json",
+          json.dumps({"assets": [TARGET], "exclusions": []}))
     path = webhook_config(tmp_path, DOCUMENTED[0])
     for command in ("run", "release-budget", "release-target"):
         assert outcome(capsys, argv_of(command, str(path))) == Outcome(
@@ -692,7 +693,7 @@ def test_another_runner_is_13_and_the_global_lock_path(
 def test_a_launch_failure_names_no_target(
         runner: _runner_rig.Rig, capsys: pytest.CaptureFixture[str]) -> None:
     runner.spawner.fail.add(TARGET)
-    camp = CampaignStore(runner.state / TARGET)
+    camp = CampaignStore(runner.state / f"bughunter_{TARGET}")
     meta = camp.load_meta()
     assert meta is not None
     seen = outcome(capsys, argv_of("run-once", str(make_config(runner.tmp))))
@@ -865,7 +866,7 @@ def at(root: Path, monkeypatch: pytest.MonkeyPatch, llm: bool, where: str) -> tu
         path = root.parent / f"{MARK}-ops" / f"{MARK}-FLAG"
         monkeypatch.setenv(own, str(path))
         return path, f"${own}", tail
-    return (root / safe_target_name(TARGET) / name, "target flag",
+    return (root / f"bughunter_{safe_target_name(TARGET)}" / name, "target flag",
             [*tail, "--target", TARGET])
 
 
@@ -885,7 +886,7 @@ def test_a_failed_kill_path_is_its_label_and_type(
         llm: bool, where: str, step: str, exc: Exception) -> None:
     noun = flags(llm)[0]
     path, label, tail = at(root, monkeypatch, llm, where)
-    write(root / TARGET / "scope.json", "{}")
+    write(root / f"bughunter_{TARGET}" / "scope.json", "{}")
     if step == "lstat":
         real = os.lstat
 
@@ -929,7 +930,7 @@ def test_a_flag_found_after_an_exception(
         llm: bool, where: str, exc: Exception) -> None:
     noun = flags(llm)[0]
     path, label, tail = at(root, monkeypatch, llm, where)
-    write(root / TARGET / "scope.json", "{}")
+    write(root / f"bughunter_{TARGET}" / "scope.json", "{}")
     real = cli.atomic_write_text
 
     def atomic(p: Path, text: str) -> None:
@@ -952,7 +953,7 @@ def test_a_tmp_that_is_not_regular_is_a_fixed_text(
         llm: bool, where: str, kind: str) -> None:
     noun = flags(llm)[0]
     path, label, tail = at(root, monkeypatch, llm, where)
-    write(root / TARGET / "scope.json", "{}")
+    write(root / f"bughunter_{TARGET}" / "scope.json", "{}")
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.parent.mkdir(parents=True, exist_ok=True)
     (os.mkdir if kind == "dir" else os.mkfifo)(tmp)
@@ -990,7 +991,8 @@ def test_the_scope_warning_names_no_target(
     assert seen.code == 0 and seen.err == (
         "warning: no scope.json for the given target: is it the right target name? engaging its "
         f"{noun} anyway\n")
-    assert seen.out.startswith(f"{noun} engaged: {root / TARGET / name}\n")   # stdout unchanged
+    flag = root / f"bughunter_{TARGET}" / name
+    assert seen.out.startswith(f"{noun} engaged: {flag}\n")   # stdout unchanged
 
 
 @pytest.mark.parametrize("llm", [False, True])
@@ -1168,7 +1170,7 @@ def test_egress_of_an_unusable_card_is_the_alias_and_a_type(
 
 def test_egress_of_a_scope_names_the_alias_only(
         root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    write(root / TARGET / "scope.json",
+    write(root / f"bughunter_{TARGET}" / "scope.json",
           json.dumps({"assets": [TARGET, "169.254.0.0/16"], "exclusions": []}))
     seen = outcome(capsys, argv_of("egress", str(make_config(root.parent))))
     assert seen.code == 2 and seen.err.startswith("error: scope of t1: an asset overlaps")
@@ -1180,7 +1182,7 @@ def test_egress_of_a_scope_names_the_alias_only(
 def test_the_lists_still_name_the_target_on_stdout(
         root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write(root / ".runner" / "KILL", "")
-    write(root / TARGET / "KILL", "")
+    write(root / f"bughunter_{TARGET}" / "KILL", "")
     camp = _runner_rig.make_campaign(root, TARGET, pending=True)
     pending = camp.store.pending_checkpoint(camp.meta_id())
     assert pending is not None
@@ -1200,7 +1202,7 @@ def test_the_lists_still_name_the_target_on_stdout(
         "target kill-switch engaged\n")
     full = json.loads(outcome(capsys, argv_of("status-json", path)).out)
     assert full["targets"][0]["target"] == TARGET
-    assert full["targets"][0]["kill"] == str(root / TARGET / "KILL")
+    assert full["targets"][0]["kill"] == str(root / f"bughunter_{TARGET}" / "KILL")
     review = outcome(capsys, argv_of("review", path))
     assert (review.code, review.err) == (0, "")
     assert f"  t1 ({TARGET}) campaign cp_" in review.out
@@ -1578,7 +1580,7 @@ def test_an_unattended_refusal_is_a_fixed_text(
     before = rig.tree()
     assert outcome(capsys, argv) == Outcome(code, "", shown(rig, err))
     no_canary(shown(rig, err))
-    assert _unattended_rig.changed(before, rig.tree()) <= {f"{TARGET}/.campaign.lock"}
+    assert _unattended_rig.changed(before, rig.tree()) <= {f"bughunter_{TARGET}/.campaign.lock"}
     assert rig.target.seen == [] and rig.signals in ([], rig.restored)
 
 
@@ -2128,17 +2130,18 @@ def test_the_canaries_are_on_no_stderr_of_a_real_process(tmp_path: Path, name: s
     (command,), code, head = REAL[name]
     state, cfg = tmp_path / "state", make_config(tmp_path)
     env: dict[str, str] = {}
-    write(state / TARGET / "scope.json", json.dumps({"assets": [TARGET], "exclusions": []}))
+    write(state / f"bughunter_{TARGET}" / "scope.json",
+          json.dumps({"assets": [TARGET], "exclusions": []}))
     if "unknown" in name:
         cfg = make_config(tmp_path, target={"target": "other.example"})
     elif name.endswith("no scope"):
-        (state / TARGET / "scope.json").unlink()
+        (state / f"bughunter_{TARGET}" / "scope.json").unlink()
     elif name.endswith("dotenv"):
         write(tmp_path / ".env", f"{MARK}=".encode() + b"\xe9")
     elif "deep" in name:
-        write(state / TARGET / "campaign.json", f'{{"{MARK}":' + "[" * 100000)
+        write(state / f"bughunter_{TARGET}" / "campaign.json", f'{{"{MARK}":' + "[" * 100000)
     elif name == "unattended, killed":
-        write(state / TARGET / "KILL", MARK)
+        write(state / f"bughunter_{TARGET}" / "KILL", MARK)
     elif name == "run, killed":
         env[KILL_ENV] = str(write(tmp_path / MARK, ""))
     elif name == "run, variable":
@@ -2164,7 +2167,7 @@ def test_kill_and_unkill_in_a_real_process(tmp_path: Path, target: bool, llm: bo
     noun, name, own, tail = flags(llm)
     env = {} if target else {own: f"{tmp_path}/{MARK}-file/{MARK}"}
     write(tmp_path / f"{MARK}-file", "")
-    write(tmp_path / "state" / (TARGET if target else ".runner"), "not a directory")
+    write(tmp_path / "state" / (f"bughunter_{TARGET}" if target else ".runner"), "not a directory")
     more = ["--target", TARGET] if target else []
     code, out, err = process(tmp_path, ["runner", "kill", "--reason", MARK, *tail, *more], **env)
     warning = ("warning: no scope.json for the given target: is it the right target name? "
@@ -2183,9 +2186,10 @@ def test_the_runner_and_its_real_child_show_no_canary(tmp_path: Path) -> None:
     """``runner run --once`` in a real process, launching a real unattended child whose card
     cannot be loaded (2): both write to the same stderr (journald)."""
     state = tmp_path / "state"
-    (state / TARGET).mkdir(parents=True)
-    write(state / TARGET / "scope.json", json.dumps({"assets": [TARGET], "exclusions": []}))
-    store = CampaignStore(state / TARGET)
+    (state / f"bughunter_{TARGET}").mkdir(parents=True)
+    write(state / f"bughunter_{TARGET}" / "scope.json",
+          json.dumps({"assets": [TARGET], "exclusions": []}))
+    store = CampaignStore(state / f"bughunter_{TARGET}")
     with store.lock():
         new_campaign(store, TARGET, CampaignConfig(surface=False), card_id=f"{MARK}-card")
     card = make_card(tmp_path, "bad", context_window=f"!!int {MARK}")
@@ -2755,7 +2759,7 @@ def test_a_generated_id_reaches_every_channel(
 
 def forge_ids(rig: _runner_rig.Rig, campaign: Any, checkpoints: list[Any]) -> tuple[str, list[str]]:
     """Rewrite the ids of the campaign's files; what they become once loaded (``str()``)."""
-    tdir = rig.state / TARGET
+    tdir = rig.state / f"bughunter_{TARGET}"
     meta = json.loads((tdir / "campaign.json").read_text(encoding="utf-8"))
     shown_id = str(campaign)
     meta["id"] = campaign
@@ -2784,7 +2788,7 @@ def waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, journald: None
 
 def test_a_campaign_as_the_code_makes_it_is_notified_with_its_ids(
         waiting: _runner_rig.Rig, capsys: pytest.CaptureFixture[str]) -> None:
-    store = CampaignStore(waiting.state / TARGET)
+    store = CampaignStore(waiting.state / f"bughunter_{TARGET}")
     meta = store.load_meta()
     assert meta is not None
     ck = store.pending_checkpoint(meta.id)

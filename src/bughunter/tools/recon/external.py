@@ -894,7 +894,7 @@ def run_nuclei(
     if not urls:
         return ReconStep(tool=NUCLEI, ran=True, note="no in-scope URLs to sweep")
     argv = nuclei_argv(tdir, identity, severity)
-    # Private, never under state/: mkdtemp (0700), removed on every exit path.
+    # Private, never under the workspace: mkdtemp (0700), removed on every exit path.
     res = launch_isolated(runner, NUCLEI, argv, source=source, stdin="\n".join(urls),
                           timeout=timeout, files={NUCLEI_IGNORE_HOME_PATH: ignore})
     if res is None:

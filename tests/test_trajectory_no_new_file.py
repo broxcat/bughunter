@@ -77,7 +77,7 @@ def _tear(path: Path) -> None:
 @pytest.mark.parametrize("tail", ["clean", "torn"])
 def test_an_append_creates_no_file_in_the_state_tree(state: Path, tail: str) -> None:
     traj = config.trajectories_path(TARGET)
-    assert traj == state / TARGET / "trajectories.jsonl"
+    assert traj == state / f"bughunter_{TARGET}" / "trajectories.jsonl"
     _seed(traj, "r1", "card-a", n=2)
     if tail == "torn":
         _tear(traj)

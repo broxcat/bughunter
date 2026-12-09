@@ -550,7 +550,7 @@ def test_one_meter_for_the_halt_source_the_preflight_and_the_provider(
     ((cost, halts_cost, guard_cost, reserve),) = seen
     assert isinstance(cost, CostMeter) and cost is halts_cost is guard_cost
     assert (cost.cap, cost.currency, cost.window_s, reserve) == (10**12, "EUR", DAY, RESERVE)
-    assert cost.path == cost_meter_path(config.state_root())
+    assert cost.path == cost_meter_path(config.runner_state_root())
 
 
 # --- attended, mcp serve: never metered -------------------------------------------------------

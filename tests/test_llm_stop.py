@@ -164,8 +164,9 @@ def test_every_halt_source_carries_both_independent_sets(
 ) -> None:
     monkeypatch.setenv(ENV, str(tmp_path / "NO_LLM"))
     monkeypatch.setenv(halt_mod.KILL_FILE_ENV, str(tmp_path / "PANIC"))
-    kills = (state / ".runner" / "KILL", tmp_path / "PANIC", state / "acme" / "KILL")
-    stops = (state / ".runner" / "KILL_LLM", tmp_path / "NO_LLM", state / "acme" / "KILL_LLM")
+    kills = (state / ".runner" / "KILL", tmp_path / "PANIC", state / "bughunter_acme" / "KILL")
+    stops = (state / ".runner" / "KILL_LLM", tmp_path / "NO_LLM",
+             state / "bughunter_acme" / "KILL_LLM")
 
     def refuse(*_a: object, **_k: object) -> Any:
         raise AssertionError("disk access while building a halt source")
@@ -745,7 +746,7 @@ def test_p5_the_ranking_is_deferred_then_done_after_the_lift(
     raise_flag(llm_flag(tmp_path))
     assert w.run().exit_code == 19
     assert calls == [] and [i.priority for i in w.items()] == [None, None]
-    assert not (tmp_path / "t" / "surface.json").exists()
+    assert not (tmp_path / "bughunter_t" / "surface.json").exists()
     llm_flag(tmp_path).unlink()
     assert w.run().exit_code == 0 and calls == [1]
     order = sorted(w.items(), key=lambda i: i.id, reverse=True)
@@ -1390,10 +1391,10 @@ def test_kill_llm_engages_only_the_llm_stop(state: Path, capsys: pytest.CaptureF
 
 
 def test_kill_llm_on_one_target(state: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (state / "acme.example").mkdir(parents=True)
-    (state / "acme.example" / "scope.json").write_text("{}", encoding="utf-8")
+    (state / "bughunter_acme.example").mkdir(parents=True)
+    (state / "bughunter_acme.example" / "scope.json").write_text("{}", encoding="utf-8")
     assert main(["runner", "kill", "--llm", "--target", "acme.example"]) == 0
-    flag = state / "acme.example" / "KILL_LLM"
+    flag = state / "bughunter_acme.example" / "KILL_LLM"
     captured = capsys.readouterr()
     assert captured.err == "" and flag.is_file() and not (state / ".runner").exists()
     assert captured.out.endswith("lift it with `bughunter runner unkill --llm --target "
@@ -1483,7 +1484,7 @@ def test_the_scope_warning_and_the_fsync_failure(
     assert main(["runner", "kill", "--llm", "--target", "typo.example"]) == 0
     err = capsys.readouterr().err
     assert "warning: no" in err and "scope.json" in err and "its LLM stop anyway" in err
-    assert (state / "typo.example" / "KILL_LLM").is_file()
+    assert (state / "bughunter_typo.example" / "KILL_LLM").is_file()
 
     def broken(path: Path) -> None:
         raise OSError(errno.EIO, "fsync failed")
@@ -1784,7 +1785,7 @@ def drive(tmp_path: Path, kind: str, issue: str, *, at: int, how: str) -> Outcom
         findings=[json.dumps(f.to_record(), sort_keys=True) if hasattr(f, "to_record") else repr(f)
                   for f in w.memory.findings()],
         outcomes=[json.loads(x)["outcome"] for x in lines],
-        surface_json=(tmp_path / "t" / "surface.json").exists(),
+        surface_json=(tmp_path / "bughunter_t" / "surface.json").exists(),
         iterations=w.meta().iterations)
 
 
@@ -2022,35 +2023,43 @@ KILL_ENV = halt_mod.KILL_FILE_ENV
 #: (why, llm command?, value of ITS family's variable relative to the state root)
 ALIASES: list[tuple[str, bool, str]] = [
     ("global other", True, ".runner/KILL"), ("global other", False, ".runner/KILL_LLM"),
-    ("target other", True, "acme/KILL"), ("target other", False, "acme/KILL_LLM"),
-    ("any directory", True, "never-seen/KILL"), ("any directory", False, "never-seen/KILL_LLM"),
+    ("target other", True, "bughunter_acme/KILL"),
+    ("target other", False, "bughunter_acme/KILL_LLM"),
+    ("any directory", True, "bughunter_never-seen/KILL"),
+    ("any directory", False, "bughunter_never-seen/KILL_LLM"),
+    ("any directory, no prefix", True, "never-seen/KILL"),
+    ("any directory, no prefix", False, "never-seen/KILL_LLM"),
     ("HALT", True, ".runner/HALT"), ("HALT", False, ".runner/HALT"),
-    ("dot-dot", True, "acme/../.runner/KILL"), ("dot-dot", False, "acme/../.runner/KILL_LLM"),
-    ("dot-dot HALT", True, "acme/../.runner/HALT"), ("dot-dot HALT", False, "x/../.runner/HALT"),
+    ("dot-dot", True, "bughunter_acme/../.runner/KILL"),
+    ("dot-dot", False, "bughunter_acme/../.runner/KILL_LLM"),
+    ("dot-dot HALT", True, "bughunter_acme/../.runner/HALT"),
+    ("dot-dot HALT", False, "x/../.runner/HALT"),
     ("linked parent", True, "@link/KILL"), ("linked parent", False, "@link/KILL_LLM"),
     ("linked parent HALT", True, "@link/HALT"), ("linked parent HALT", False, "@link/HALT"),
     ("link to a target", True, "@tlink/KILL"), ("link to a target", False, "@tlink/KILL_LLM"),
-    ("linked target", True, "linked/KILL"), ("linked target", False, "linked/KILL_LLM"),
+    ("linked target", True, "bughunter_linked/KILL"),
+    ("linked target", False, "bughunter_linked/KILL_LLM"),
     ("other variable", True, "@other"), ("other variable", False, "@other"),
     ("other variable, dot-dot", True, "@other-dots"),
     ("other variable, dot-dot", False, "@other-dots"),
     ("no name", True, "/"), ("no name", False, "/"),
-    ("dots", True, "acme/.."), ("dots", False, "acme/.."),
+    ("dots", True, "bughunter_acme/.."), ("dots", False, "bughunter_acme/.."),
 ]
 
 
 @pytest.fixture
 def planted(state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Both switches and HALT engaged, a target, a linked target, a link to ``.runner``."""
-    for rel in (".runner/KILL", ".runner/KILL_LLM", ".runner/HALT", "acme/KILL",
-                "acme/KILL_LLM", "never-seen/KILL", "never-seen/KILL_LLM"):
+    for rel in (".runner/KILL", ".runner/KILL_LLM", ".runner/HALT", "bughunter_acme/KILL",
+                "bughunter_acme/KILL_LLM", "bughunter_never-seen/KILL",
+                "bughunter_never-seen/KILL_LLM", "never-seen/KILL", "never-seen/KILL_LLM"):
         raise_flag(state / rel)
-    (state / "acme" / "scope.json").write_text("{}", encoding="utf-8")
+    (state / "bughunter_acme" / "scope.json").write_text("{}", encoding="utf-8")
     raise_flag(tmp_path / "moved" / "KILL")
     raise_flag(tmp_path / "moved" / "KILL_LLM")
-    (state / "linked").symlink_to(tmp_path / "moved")
+    (state / "bughunter_linked").symlink_to(tmp_path / "moved")
     (tmp_path / "link").symlink_to(state / ".runner")
-    (tmp_path / "tlink").symlink_to(state / "acme")
+    (tmp_path / "tlink").symlink_to(state / "bughunter_acme")
     (tmp_path / "ops").mkdir()
     return state
 
@@ -2111,7 +2120,7 @@ def test_engaging_always_engages_the_default_and_skips_the_alias(
     why: str, llm: bool, value: str, target: bool
 ) -> None:
     own = "KILL_LLM" if llm else "KILL"
-    flag = planted / ("acme" if target else ".runner") / own
+    flag = planted / ("bughunter_acme" if target else ".runner") / own
     flag.unlink()
     path = set_variable(planted, monkeypatch, llm, value)
     before = everything(planted.parent)
@@ -2152,12 +2161,12 @@ def test_a_target_lift_is_checked_too(planted: Path, monkeypatch: pytest.MonkeyP
                                       ) -> None:
     """``--target``'s own flag IS the other family's variable."""
     own = "KILL_LLM" if llm else "KILL"
-    monkeypatch.setenv(KILL_ENV if llm else ENV, str(planted / "acme" / own))
+    monkeypatch.setenv(KILL_ENV if llm else ENV, str(planted / "bughunter_acme" / own))
     before = everything(planted.parent)
     argv = ["runner", "unkill", *(["--llm"] if llm else []), "--target"]
     assert main([*argv, "acme"]) == 2 and everything(planted.parent) == before
     assert main([*argv, "never-seen"]) == 0                      # another target: not aliased
-    assert not (planted / "never-seen" / own).exists()
+    assert not (planted / "bughunter_never-seen" / own).exists()
 
 
 @pytest.mark.parametrize("llm", [True, False])

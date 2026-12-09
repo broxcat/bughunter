@@ -859,7 +859,7 @@ def test_a_ranking_that_fails_under_the_kill_writes_no_priority(
     res = w.run()
     assert (res.exit_code, w.meta().state, w.meta().iterations) == (14, "paused", 0)
     assert [i.priority for i in w.items()] == [None, None] and v.hunt_calls == []
-    assert not (tmp_path / "t" / "surface.json").exists()
+    assert not (tmp_path / "bughunter_t" / "surface.json").exists()
 
 
 def test_a_ranking_that_returns_garbage_under_the_kill_is_the_kill(
@@ -1511,7 +1511,7 @@ def test_an_empty_ranking_under_the_kill_writes_no_priority(
         assert (res.exit_code, w.meta().state, w.meta().iterations) == (14, "paused", 0)
         assert [i.priority for i in w.items()] == [None, None] and v.hunt_calls == []
         assert w.store.pending_checkpoint(w.meta().id) is None
-        assert not (tmp_path / "t" / "surface.json").exists()
+        assert not (tmp_path / "bughunter_t" / "surface.json").exists()
 
 
 def test_an_empty_ranking_killed_on_entry_writes_no_priority(

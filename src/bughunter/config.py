@@ -1,6 +1,10 @@
 """Runtime configuration: env, per-target paths, and policy/guard assembly.
 
-CLI + files only — no server, no DB. State lives under ``state/<target>/`` (gitignored).
+CLI + files only — no server, no DB (S5). A target's data lives in ``bughunter_<target>/``
+under :func:`workspace_root` (the CWD unless ``$BUGHUNTER_STATE_DIR`` is set); the GLOBAL
+runner state (``.runner/``) lives under :func:`runner_state_root` (``$BUGHUNTER_STATE_DIR``,
+else ``$XDG_STATE_HOME/bughunter``); shipped model cards are found by :func:`models_dir`,
+never in the CWD.
 """
 
 from __future__ import annotations
@@ -12,7 +16,9 @@ import re
 import stat
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
+from typing import Final
 from urllib.parse import urlsplit
 
 from bughunter.security import (
@@ -41,7 +47,7 @@ from bughunter.security.policy import (
     ExecutionPolicy,
 )
 
-# A target name becomes a directory under state/; keep it to a safe charset so a scope
+# A target name becomes a directory ``bughunter_<name>/``; keep it to a safe charset so a scope
 # like "*.example.com" cannot smuggle path separators or globs into a filesystem path.
 _UNSAFE_TARGET = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -134,12 +140,72 @@ def try_load_dotenv(path: str | Path = ".env") -> bool:
     return True
 
 
-def state_root() -> Path:
-    return Path(os.environ.get("BUGHUNTER_STATE_DIR", "state"))
+STATE_DIR_ENV: Final = "BUGHUNTER_STATE_DIR"
+WORKSPACE_PREFIX: Final = "bughunter_"
+BENCH_DIR_NAME: Final = "bughunter_bench"
+SCOPE_VIEW_NAME: Final = "scope.md"
+
+
+def _state_dir_override() -> Path | None:
+    """``Path($BUGHUNTER_STATE_DIR)`` AS IS (never made absolute) when set and non-empty;
+    ``None`` otherwise (an empty value counts as unset)."""
+    value = os.environ.get(STATE_DIR_ENV)
+    return Path(value) if value else None
+
+
+def workspace_root() -> Path:
+    """Parent of the per-target folders: the override, else ``Path()`` — RELATIVE, resolved
+    against the CWD at use, so refs stored in ledgers never carry the user's home. Evaluated
+    on every call, never cached; never created here."""
+    override = _state_dir_override()
+    return override if override is not None else Path()
 
 
 def target_dir(target: str) -> Path:
-    return state_root() / safe_target_name(target)
+    """``<workspace_root>/bughunter_<safe name>`` — the ONLY per-target join point."""
+    return workspace_root() / f"{WORKSPACE_PREFIX}{safe_target_name(target)}"
+
+
+def bench_dir() -> Path:
+    """The benchmark folder, a sibling of the target folders (``bughunter_bench``)."""
+    return workspace_root() / BENCH_DIR_NAME
+
+
+def xdg_state_home() -> Path:
+    """``$XDG_STATE_HOME`` when ABSOLUTE, else ``~/.local/state`` (relative or empty values
+    are ignored, per the XDG spec)."""
+    value = os.environ.get("XDG_STATE_HOME", "")
+    if value and Path(value).is_absolute():
+        return Path(value)
+    return Path.home() / ".local" / "state"
+
+
+def runner_state_root() -> Path:
+    """Root of the GLOBAL ``.runner/`` state (kill/stop/halt flags, meters, request caps and
+    logs, runner lock/status/events): the override, else ``$XDG_STATE_HOME/bughunter``.
+    Never created here; the existing writers create what they write, when they write it."""
+    override = _state_dir_override()
+    return override if override is not None else xdg_state_home() / "bughunter"
+
+
+def user_config_dir() -> Path:
+    """PLACEHOLDER (S4B): ``$XDG_CONFIG_HOME/bughunter`` when absolute, else
+    ``~/.config/bughunter``. Never created nor read yet."""
+    value = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(value) if value and Path(value).is_absolute() else Path.home() / ".config"
+    return base / "bughunter"
+
+
+def models_dir() -> Path:
+    """The SHIPPED model cards (read only): ``<repo>/models`` when this module runs from a
+    source checkout (``<repo>/pyproject.toml`` is a file and ``<repo>/models`` a folder),
+    else ``<package>/models`` (may not exist => zero card listed). No environment variable;
+    the CWD is NEVER consulted."""
+    here = Path(__file__).resolve()
+    repo = here.parents[2]
+    if (repo / "pyproject.toml").is_file() and (repo / "models").is_dir():
+        return repo / "models"
+    return here.parent / "models"
 
 
 def raw_dir(target: str) -> Path:
@@ -152,6 +218,56 @@ def trajectories_path(target: str) -> Path:
 
 def scope_path(target: str) -> Path:
     return target_dir(target) / "scope.json"
+
+
+def scope_view_path(target: str) -> Path:
+    """The human-readable view of the target's scope, next to its ``scope.json``."""
+    return target_dir(target) / SCOPE_VIEW_NAME
+
+
+_SCOPE_VIEW_HEADER = ("<!-- Generated from scope.json by bughunter. "
+                      "Do not edit: scope.json is authoritative. -->")
+
+
+def render_scope_md(scope: Scope) -> str:
+    """The Markdown view of ``scope`` — PURE: no date, time, path, target or local host name.
+
+    Values go through ``json.dumps`` (ASCII-escaped) so none can start a ``~~~`` line or carry
+    a control / bidi character; the file's order is kept."""
+    lines = [_SCOPE_VIEW_HEADER, "# Scope", "", f"## Assets ({len(scope.assets)})", "~~~text"]
+    lines += [f"{a.fmt} {json.dumps(a.normalized)}" for a in scope.assets]
+    lines += ["~~~", "", f"## Exclusions ({len(scope.exclusions)})"]
+    if scope.exclusions:
+        lines += ["~~~text", *(json.dumps(e) for e in scope.exclusions), "~~~"]
+    else:
+        lines.append("(none)")
+    if scope.time_windows:
+        lines += ["", f"## Time windows ({len(scope.time_windows)})", "~~~text"]
+        lines += [f"{w.start_hhmm}-{w.end_hhmm} {w.tz}" for w in scope.time_windows]
+        lines.append("~~~")
+    return "\n".join(lines) + "\n"
+
+
+def write_scope_view(target: str, scope: Scope) -> bool:
+    """Write :func:`render_scope_md` to :func:`scope_view_path` (atomically) ONLY when the
+    existing regular file differs; ``True`` if written. ``OSError`` / ``UnicodeDecodeError``
+    are swallowed (``False``, no message): the view is always regenerable."""
+    from bughunter.memory.durable import atomic_write_text
+
+    path = scope_view_path(target)
+    text = render_scope_md(scope)
+    try:
+        try:
+            st = path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISREG(st.st_mode) and path.read_text(encoding="utf-8") == text:
+                return False
+        atomic_write_text(path, text)
+    except (OSError, UnicodeDecodeError):
+        return False
+    return True
 
 
 def required_user_agent() -> str:
@@ -216,11 +332,11 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
 
 def default_halts(target: str) -> HaltSource:
     """The attended halt source of ``target``: the kill-switch — the global flag
-    ``<state_root>/.runner/KILL``, ``$BUGHUNTER_KILL_FILE`` when set (an EXTRA flag, A2) and
-    ``<state_root>/<t>/KILL`` — and, independent of it, the LLM stop (S4-9c: the same three
+    ``<runner_state_root>/.runner/KILL``, ``$BUGHUNTER_KILL_FILE`` when set (an EXTRA flag, A2)
+    and ``bughunter_<t>/KILL`` — and, independent of it, the LLM stop (S4-9c: the same three
     places, ``KILL_LLM`` / ``$BUGHUNTER_LLM_KILL_FILE``). Building it touches NOTHING on disk
     (paths only; checks are ``lstat`` at use, I76)."""
-    root, tdir = state_root(), target_dir(target)
+    root, tdir = runner_state_root(), target_dir(target)
     return HaltSource(
         kill=KillSwitch((*global_kill_paths(root), target_kill_path(tdir))),
         llm=KillSwitch((*global_llm_kill_paths(root), target_llm_kill_path(tdir))))
@@ -232,12 +348,13 @@ def unattended_halts(target: str, *, stop: StopFlag, requests_per_hour: int,
                      cost: tuple[int, str] | None = None) -> HaltSource:
     """The halt source of an UNATTENDED ``campaign resume`` (S4-2, §S4.4.6 step 5): the same
     kill-switch and LLM stop as :func:`default_halts`, the process's stop flag, windows as
-    halts, the target's :class:`HourlyCap` (``state/.runner/reqcap/<t>.json``) and the GLOBAL
-    :class:`TokenMeter` (``state/.runner/meter.json``). Building it touches NOTHING on disk
-    (the cap files appear at the first consumption); attended commands never call it (I76).
-    ``cost`` (S4-9a): ``(cap in pico-units, currency)`` => also the GLOBAL
-    :class:`CostMeter` (``state/.runner/cost.json``); ``None`` => none is ever built (I99)."""
-    root, base = state_root(), default_halts(target)
+    halts, the target's :class:`HourlyCap` (``<runner_state_root>/.runner/reqcap/<t>.json``)
+    and the GLOBAL :class:`TokenMeter` (``<runner_state_root>/.runner/meter.json``). Building
+    it touches NOTHING on disk (the cap files appear at the first consumption); attended
+    commands never call it (I76). ``cost`` (S4-9a): ``(cap in pico-units, currency)`` => also
+    the GLOBAL :class:`CostMeter` (``<runner_state_root>/.runner/cost.json``); ``None`` =>
+    none is ever built (I99)."""
+    root, base = runner_state_root(), default_halts(target)
     return HaltSource(
         kill=base.kill, stop=stop, window_halts=True,
         hourly=HourlyCap(hourly_cap_path(root, safe_target_name(target)),
@@ -264,12 +381,13 @@ def build_guard(scope: Scope, target: str, *, halts: HaltSource | None = None) -
 
 
 def ensure_scope_file(target: str) -> tuple[Path, bool]:
-    """Ensure ``state/<target>/scope.json`` exists; derive it from the target if not.
+    """Ensure ``bughunter_<target>/scope.json`` exists; derive it from the target if not.
 
     Returns ``(path, created)``. The target must itself parse as a scope asset (domain,
     wildcard, URL, IP or CIDR) for auto-creation; scope stays enforced in code, and this
     only materialises the asset the user named on the command line. Raises ``ScopeError``
-    if the target is not a valid asset and no scope file exists yet.
+    if the target is not a valid asset and no scope file exists yet. On creation the scope
+    view is rendered from the file just written (its failures are swallowed).
     """
     path = scope_path(target)
     if path.exists():
@@ -280,14 +398,19 @@ def ensure_scope_file(target: str) -> tuple[Path, bool]:
         json.dumps({"assets": [asset.normalized], "exclusions": []}, indent=2) + "\n",
         encoding="utf-8",
     )
+    with suppress(OSError, ValueError):  # the view is regenerable: never fails the command
+        write_scope_view(target, load_scope(path))
     return path, True
 
 
 def resolve_scope(target: str, *, create: bool) -> Scope:
-    """Load the target's scope, optionally deriving it from the target name first."""
+    """Load the target's scope, optionally deriving it from the target name first; a
+    successful load refreshes the scope view (a failed one leaves it untouched)."""
     if create:
         ensure_scope_file(target)
-    return load_scope(scope_path(target))
+    scope = load_scope(scope_path(target))
+    write_scope_view(target, scope)
+    return scope
 
 
 def seed_urls(scope: Scope) -> list[str]:

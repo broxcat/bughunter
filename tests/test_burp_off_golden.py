@@ -117,7 +117,8 @@ CRAWL: dict[str, list[str]] = {
     ],
     f"https://app.{CAMPAIGN}/": [f"https://app.{CAMPAIGN}/api/notes/11"],
 }
-SKIPPED_FILES = {f"state/{CAMPAIGN}/.campaign.lock"}  # pid + ts; every other file is recorded
+# pid + ts; every other file is recorded
+SKIPPED_FILES = {f"state/bughunter_{CAMPAIGN}/.campaign.lock"}
 BURP_ENV = "BUGHUNTER_BURP_CONFIG"
 MAX_GATES = 8  # bound on the approve/resume loop (a stuck campaign fails, never spins)
 
@@ -365,7 +366,7 @@ def test_recorded_behaviour_is_the_burp_off_baseline(recording: Recording) -> No
     # recon: deterministic, no LLM, exit 0; only in-scope, non-excluded endpoints
     first, second = recording.recon
     assert (first.exit, second.exit, first.calls, second.calls) == (0, 0, [], [])
-    endpoints = _jsonl(root / RECON / "endpoints.jsonl")
+    endpoints = _jsonl(root / f"bughunter_{RECON}" / "endpoints.jsonl")
     hosts = {e["host"] for e in endpoints}
     assert hosts == {RECON, f"cdn.{RECON}"}
     assert not any(e["path"].startswith("/admin") for e in endpoints)
@@ -378,10 +379,11 @@ def test_recorded_behaviour_is_the_burp_off_baseline(recording: Recording) -> No
         if s.argv[:2] == recording.card_flags:
             assert s.built == {f"provider:{CARD_ID}": 1, "make_counter": 1, "build_guard": 1,
                                "HttpClient": 1, "TrajectoryLogger": 1}, s.argv
-    meta = json.loads((root / CAMPAIGN / "campaign.json").read_text(encoding="utf-8"))
+    tdir = root / f"bughunter_{CAMPAIGN}"
+    meta = json.loads((tdir / "campaign.json").read_text(encoding="utf-8"))
     assert meta["state"] == "done" and meta["card_id"] == CARD_ID
     assert "burp_history" not in meta["config"] and "routing" not in meta
-    items = {i["key"]: i for i in _jsonl(root / CAMPAIGN / "campaign.jsonl") if "key" in i}
+    items = {i["key"]: i for i in _jsonl(tdir / "campaign.jsonl") if "key" in i}
     assert f"https://app.{CAMPAIGN}/" in items
     assert {i["source"] for i in items.values()} <= {"scope", "recon", "config", "import"}
     assert not any(f"admin.{CAMPAIGN}" in k or "elsewhere" in k for k in items)

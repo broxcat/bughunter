@@ -186,7 +186,8 @@ def make_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *,
     monkeypatch.chdir(tmp_path)
     clock = Clock()
     brain, target = Brain(on_call), Target(on_request)
-    rig = URig(tmp=tmp_path, state=state, tdir=state / HOST, brain=brain, target=target,
+    rig = URig(tmp=tmp_path, state=state, tdir=state / f"bughunter_{HOST}", brain=brain,
+               target=target,
                clock=clock, recon=FakeRecon(clock, recon_seconds))
     transport = httpx.MockTransport(target)
     monkeypatch.setattr(cli, "make_provider", lambda card: brain)

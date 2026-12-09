@@ -1,7 +1,7 @@
 """Read-only views of the campaigns a runner supervises (S4-3, PLAN « Incrément S4 »
 §S4.4.7/§S4.4.8).
 
-:func:`read_view` is ``RunnerDeps.read_view``: a lock-free read of ``state/<t>/`` (like
+:func:`read_view` is ``RunnerDeps.read_view``: a lock-free read of ``bughunter_<t>/`` (like
 ``campaign status``) that NEVER writes there (I73) — it opens the campaign store only once
 ``campaign.json`` exists (the store's constructor would otherwise create the directory).
 Anything unreadable gives ``readable=False`` (the target is then simply not eligible).
@@ -54,7 +54,7 @@ def unreadable_view(target: str) -> CampaignView:
 
 
 def _store(target: str) -> CampaignStore | None:
-    """The store of an EXISTING campaign, else ``None`` (never creates ``state/<t>/``):
+    """The store of an EXISTING campaign, else ``None`` (never creates ``bughunter_<t>/``):
     ``campaign.json`` must be a REGULAR file per ``lstat`` (a link is not followed)."""
     try:
         mode = os.lstat(config.target_dir(target) / "campaign.json").st_mode

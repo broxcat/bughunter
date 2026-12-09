@@ -110,7 +110,7 @@ def test_default_three_gate_path_ends_with_a_local_report(tmp_path: Path) -> Non
     r4 = w.run()
     assert (r4.exit_code, r4.state) == (EXIT_DONE, "done")
     md, js = r4.report_paths
-    assert md.parent == tmp_path / "t" / "reports" and md.exists() and js.exists()
+    assert md.parent == tmp_path / "bughunter_t" / "reports" and md.exists() and js.exists()
     assert w.meta().reports == (f"reports/{w.meta().id}-01.md", f"reports/{w.meta().id}-01.json")
     assert json.loads(js.read_text())["requested_ids"] == [w.item("idor:").id]
     assert w.meta().last_exit == EXIT_DONE

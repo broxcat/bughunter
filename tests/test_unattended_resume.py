@@ -137,7 +137,7 @@ def test_routing_drift_is_refused_never_rerouted(rig: URig, tmp_path: Path) -> N
     cfg = rig.config()
     assert cli.main(["--model", str(other), "campaign", "resume", HOST, "--unattended",
                      "--runner-config", str(cfg)]) == 2
-    assert changed(before, rig.tree()) <= {f"{HOST}/{LOCK}"} and rig.brain.requests == []
+    assert changed(before, rig.tree()) <= {f"bughunter_{HOST}/{LOCK}"} and rig.brain.requests == []
 
 
 # --- (2) pre-flight: 14 / 17 / 16 / 15, NOTHING written (no lock, no .runner) ------------------
@@ -222,7 +222,8 @@ def test_a_campaign_missing_a_required_gate_is_refused(
     before, cards = rig.tree(), cards_bytes(rig)
     capsys.readouterr()
     assert rig.unattended() == 2
-    assert changed(before, rig.tree()) <= {f"{HOST}/{LOCK}"}   # hyp. 112: lock diagnostic only
+    # hyp. 112: lock diagnostic only
+    assert changed(before, rig.tree()) <= {f"bughunter_{HOST}/{LOCK}"}
     assert cards_bytes(rig) == cards
     assert missing in capsys.readouterr().err
     assert rig.brain.requests[len(rig.brain.requests):] == [] and rig.signals == []
@@ -232,7 +233,7 @@ def test_a_campaign_without_any_gate_is_refused(rig: URig) -> None:
     assert rig.run(*RUN_FLAGS, "--gates", "none", "--max-iterations", "1") in (0, 11, 12)
     before = rig.tree()
     assert rig.unattended() == 2
-    assert changed(before, rig.tree()) <= {f"{HOST}/{LOCK}"}
+    assert changed(before, rig.tree()) <= {f"bughunter_{HOST}/{LOCK}"}
 
 
 def test_required_gates_are_the_default_gates_and_not_configurable() -> None:
@@ -261,7 +262,7 @@ def test_a_pending_checkpoint_is_10_without_any_card_use(
     capsys.readouterr()
     for _ in range(3):                                     # K launches: never a CardUse
         assert rig.unattended() == 10
-    assert changed(before, rig.tree()) <= {f"{HOST}/{LOCK}"}
+    assert changed(before, rig.tree()) <= {f"bughunter_{HOST}/{LOCK}"}
     assert cards_bytes(rig) == cards
     out = capsys.readouterr().out
     assert ck.id in out and "waits for a human" in out
@@ -276,13 +277,13 @@ def test_unreadable_abandoned_or_absent_meta_is_2(rig: URig) -> None:
     meta_path.write_bytes(b"{not json")
     before = rig.tree()
     assert rig.unattended() == 2
-    assert changed(before, rig.tree()) <= {f"{HOST}/{LOCK}"}
+    assert changed(before, rig.tree()) <= {f"bughunter_{HOST}/{LOCK}"}
     record = json.loads(good)
     record["state"] = "abandoned"
     meta_path.write_text(json.dumps(record), encoding="utf-8")
     before = rig.tree()
     assert rig.unattended() == 2
-    assert changed(before, rig.tree()) <= {f"{HOST}/{LOCK}"}
+    assert changed(before, rig.tree()) <= {f"bughunter_{HOST}/{LOCK}"}
     meta_path.unlink()
     before = rig.tree()
     assert rig.unattended() == 2 and rig.tree() == before

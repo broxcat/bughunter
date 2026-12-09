@@ -202,19 +202,18 @@ def test_build_guard_wires_the_default_kill_switch_and_creates_nothing(
     guard = config.build_guard(scope, "acme/../x")
     assert guard.halts is not None
     assert guard.halts.kill.paths == (tmp_path / "state" / ".runner" / "KILL",
-                                      tmp_path / "state" / config.safe_target_name("acme/../x")
-                                      / "KILL")
+                                      config.target_dir("acme/../x") / "KILL")
     assert guard.halts.stop is None and guard.halts.window_halts is False
     monkeypatch.setenv(halt_mod.KILL_FILE_ENV, str(tmp_path / "ops" / "PANIC"))
     extra = config.build_guard(scope, "acme").halts
     assert extra is not None and extra.kill.paths == (
         tmp_path / "state" / ".runner" / "KILL", tmp_path / "ops" / "PANIC",
-        tmp_path / "state" / "acme" / "KILL")
+        tmp_path / "state" / "bughunter_acme" / "KILL")
     assert not (tmp_path / "state").exists() and not (tmp_path / "ops").exists()
     given = HaltSource(kill=KillSwitch((tmp_path / "K",)))
     assert config.build_guard(scope, "acme", halts=given).halts is given
     # a target can never be named ".runner": the leading dot is stripped
-    assert config.target_dir(".runner").name == "runner"
+    assert config.target_dir(".runner").name == "bughunter_runner"
 
 
 # --- I59: the kill-switch blocks HTTP --------------------------------------------------------
@@ -706,14 +705,14 @@ def test_runner_kill_global_is_atomic_idempotent_and_scrubbed(
 
 def test_runner_kill_target_touches_only_its_flag(state: Path) -> None:
     assert main(["runner", "kill", "--target", "acme.example"]) == 0
-    flag = state / "acme.example" / "KILL"
+    flag = state / "bughunter_acme.example" / "KILL"
     assert flag.is_file() and not (state / ".runner").exists()
     assert sorted(p.relative_to(state).as_posix() for p in state.rglob("*")) == [
-        "acme.example", "acme.example/KILL"]
+        "bughunter_acme.example", "bughunter_acme.example/KILL"]
     assert main(["runner", "unkill"]) == 0               # the global one: not engaged
     assert flag.exists() and not (state / ".runner").exists()
     assert main(["runner", "unkill", "--target", "acme.example"]) == 0
-    assert not flag.exists() and (state / "acme.example").is_dir()
+    assert not flag.exists() and (state / "bughunter_acme.example").is_dir()
 
 
 def test_runner_kill_with_the_env_engages_both_global_flags(
@@ -752,9 +751,9 @@ def test_runner_kill_target_without_scope_warns_but_engages(
     assert main(["runner", "kill", "--target", "typo.example"]) == 0
     err = capsys.readouterr().err
     assert "warning: no" in err and "scope.json" in err and "anyway" in err
-    assert (state / "typo.example" / "KILL").is_file()
-    (state / "acme.example").mkdir()
-    (state / "acme.example" / "scope.json").write_text('{"assets": [], "exclusions": []}',
+    assert (state / "bughunter_typo.example" / "KILL").is_file()
+    (state / "bughunter_acme.example").mkdir()
+    (state / "bughunter_acme.example" / "scope.json").write_text('{"assets": [], "exclusions": []}',
                                                        encoding="utf-8")
     assert main(["runner", "kill", "--target", "acme.example"]) == 0
     assert "warning" not in capsys.readouterr().err

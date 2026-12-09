@@ -1,4 +1,5 @@
-"""Runner files under ``state/.runner/`` (S4-3, PLAN « Incrément S4 » §S4.4.7, v1.20.3).
+"""Runner files under ``<runner_state_root>/.runner/`` (S4-3, PLAN « Incrément S4 » §S4.4.7,
+v1.20.3; root moved by S5).
 
 * ``runner.lock`` — ``flock(LOCK_EX|LOCK_NB)`` held by THE runner for its lifetime (one per
   state root; held elsewhere => exit 13, nothing written).

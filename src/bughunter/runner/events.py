@@ -1,10 +1,11 @@
 """Runner events and their journal (S4-3, PLAN « Incrément S4 » §S4.4.8).
 
 An :class:`Event` is pure data (built by the PURE planner, ``runner/plan.py``). The journal
-``state/.runner/events.jsonl`` is written by THIS module only (:class:`EventLog`, I72), under
-the runner's state lock: one durable append per record (``memory.durable.append_jsonl``, a
-torn tail is repaired before the next append), rotated by SIZE by the writer itself
-(``events.jsonl`` -> ``.1`` -> … -> ``.<keep>``; no logrotate daemon, hyp. 129).
+``<runner_state_root>/.runner/events.jsonl`` is written by THIS module only (:class:`EventLog`,
+I72), under the runner's state lock: one durable append per record
+(``memory.durable.append_jsonl``, a torn tail is repaired before the next append), rotated by
+SIZE by the writer itself (``events.jsonl`` -> ``.1`` -> … -> ``.<keep>``; no logrotate
+daemon, hyp. 129).
 
 Record schema (exact): ``{"v": 1, "ts", "event", "severity"}`` plus, when set, ``target``,
 ``campaign_id``, ``checkpoint_id``, ``gate``, ``counts`` (``{str: int}``), ``exit``,

@@ -682,7 +682,7 @@ def test_s4_9a_shakedown_mentions() -> None:
 
 @pytest.mark.parametrize("phrase", [
     "runner kill --llm", "runner unkill --llm", "state/.runner/KILL_LLM",
-    "state/<target>/KILL_LLM", "$BUGHUNTER_LLM_KILL_FILE", "LLM_STOP", "19 LLM stop",
+    "state/bughunter_<target>/KILL_LLM", "$BUGHUNTER_LLM_KILL_FILE", "LLM_STOP", "19 LLM stop",
     "`refused [LLM_STOP]`", "`llm_stopped`", "`llm_resumed`", "locked_backoff_s",
     "**in a campaign that is\n  running**", "**unattended target without an approved recon\n  is "
     "not launched**", "`llm_resumed`/`llm_stopped` pair per\n  `locked_backoff_s`",
@@ -701,7 +701,7 @@ def test_s4_9c_runbook_mentions(phrase: str) -> None:
 
 
 @pytest.mark.parametrize("phrase", [
-    "runner kill   --llm", "runner unkill --llm", "**19** LLM stop", "state/<t>/KILL_LLM",
+    "runner kill   --llm", "runner unkill --llm", "**19** LLM stop", "bughunter_<t>/KILL_LLM",
     "$BUGHUNTER_LLM_KILL_FILE", "only a human lifts it", "`refused [LLM_STOP]`",
     "continue in a campaign that is\nrunning", "lifts\nnothing",
     "`kill` always engages the default",
@@ -752,7 +752,7 @@ CHATGPT_PATH = _REPO / "packaging" / "chatgpt" / "instructions.md"
     "A target **without** a campaign counts 0", "**16 MiB per state file**",
     "**hosts of the scope** are not compared", "a compound word (`acme-red`)",
     "`--runner-config: the runner config cannot be loaded`",
-    "`state/<target>` is **itself** a symbolic link"])           # D.25(h)
+    "`state/bughunter_<target>` is **itself** a symbolic link"])           # D.25(h)
 def test_s4_9b_runbook_mentions(phrase: str) -> None:
     assert " ".join(phrase.split()) in " ".join(
         RUNBOOK_PATH.read_text(encoding="utf-8").split())
