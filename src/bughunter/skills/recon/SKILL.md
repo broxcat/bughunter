@@ -48,6 +48,7 @@ Append to `endpoints.jsonl` (via the memory façade) one row per discovered endp
 Fields `method/url/path/auth/status/content_type` must come from tool facts. Finish with
 `final{summary}` stating how many endpoints were written and how many carry an object-id
 param (IDOR leads). Recon never writes hypotheses or findings.
+The deterministic `recon` also writes `assets.json` (consolidated asset inventory); `recon.md` is only its human view.
 
 # Pour aller plus loin
 On demand, load `recon/sources.md` for additional passive-discovery source patterns

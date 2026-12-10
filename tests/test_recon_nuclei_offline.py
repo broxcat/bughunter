@@ -328,7 +328,8 @@ def test_pipeline_guard_still_refuses_the_nuclei_launch(tmp_path: Path,
     report = _pipeline(tmp_path, runner, guard, HOST)  # a host asset: httpx + nuclei launch
     assert runner.calls == []  # check_launch refused every tool, nuclei included
     assert _launches(j) == [("refused", "httpx"), ("refused", "nuclei")]
-    assert [s.tool for s in report.steps] == ["httpx", "nuclei"]
+    # S6-2: the synthetic phase0 step heads the steps; nmap (no IP) never launches
+    assert [s.tool for s in report.steps] == ["phase0", "httpx", "nmap", "nuclei"]
 
 
 # --- the entry points: `recon --nuclei` (CLI) and the MCP `recon` tool ----------------------

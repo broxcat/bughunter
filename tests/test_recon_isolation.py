@@ -284,9 +284,10 @@ def test_home_removed_after_guard_refusal_126(tmp_path: Path,
                                 memory=Memory(tmp_path / "state"), runner=runner,
                                 light_nuclei=True, crawl=True)
     assert runner.calls == []  # the guard refused every launch (returncode 126)
-    assert [s.tool for s in report.steps] == ["subfinder", "httpx", "katana", "gau", "nuclei"]
-    assert [Path(h).name.split("-")[1] for h in created] == [
-        "subfinder", "httpx", "katana", "gau", "nuclei"]
+    # S6-2: phase0 heads the steps; a DOMAIN feeds httpx only (hyp. 395); nmap (no IP)
+    # never launches, so it gets no HOME.
+    assert [s.tool for s in report.steps] == ["phase0", "httpx", "nmap", "katana", "nuclei"]
+    assert [Path(h).name.split("-")[1] for h in created] == ["httpx", "katana", "nuclei"]
     assert all(not os.path.exists(h) for h in created)
     assert {phase for phase, _tool in _launches(j)} == {"refused"}
 

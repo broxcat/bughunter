@@ -312,7 +312,8 @@ def test_recon_flag_between_two_tools_stops_the_next_launch(tmp_path: Path) -> N
 def test_recon_without_a_halt_runs_every_tool(tmp_path: Path) -> None:
     runner = FakeRunner()
     report = recon(tmp_path, halted_guard(tmp_path), runner)
-    assert [r[0] for r in runner.runs] == ["subfinder", "httpx", "katana", "gau"]
+    # S6-2 (hyp. 395): a DOMAIN asset feeds httpx only (no subfinder / gau); nmap has no IP
+    assert [r[0] for r in runner.runs] == ["httpx", "katana"]
     assert report.hosts == [HOST]
 
 
