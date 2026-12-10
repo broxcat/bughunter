@@ -727,6 +727,14 @@ no payloads were copied, and no armed payloads are shipped.
 - **Claude-BugHunter** — https://github.com/elementalsouls/Claude-BugHunter — SQLi from
   `skills/hunt-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `skills/hunt-*`).
 
+The static hunt checklists (`skills/hunt/*.md`) distil the hunting *methodology* of a third
+open-source collection under the same rules: detection layer only, exploitation layers
+dropped, no payload copied, reformulated into bughunter's binary, evidence-first criteria.
+
+- **BugHunterMethodology** — https://github.com/alihussainzada/BugHunterMethodology —
+  `Methodology/` (the README flow and its linked pages, commit `d192319`); its XSS "WAF
+  Bypass" and "Payloads" pages were deliberately not used. No license file at that commit.
+
 ## License
 
 Proprietary — all rights reserved. See [`LICENSE`](LICENSE). Use the tool only against
