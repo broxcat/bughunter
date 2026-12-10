@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.32 — S5-B FIGÉ : assets embarqués, config globale, install system-wide (2026-12-10, branche `feat/s5-assets-install`)** :
+> **Statut : v1.33 — S6-1 FIGÉ : wrappers recon nmap + ffuf isolés (2026-12-10, branche `feat/s6-recon-nmap-ffuf`)** :
+> PLAN seul (« Incrément S6-1 », fin du fichier). `external.py` : `run_nmap` (TCP connect `-n -Pn -sT --noninteractive`, sans `-sV` ni NSE,
+> IPv4 canoniques en scope, `-oX -`, ports `open` ⇒ `ReconStep.services`), `run_ffuf` (`-s -noninteractive`, wordlist copiée dans le HOME
+> privé, guard sur CHAQUE `base/mot`, rapport JSON = dernière ligne, hits triés), `nmap_http_targets`, `KNOWN_TOOLS` à 7. Install : ffuf
+> `go install` v2.3.0 (nom de binaire sans `/vN`), nmap par apt (exception non épinglée). Câblage pipeline = S1B. I138–I151, hyp. 361–373.
+>
+> **Historique — v1.32 — S5-B FIGÉ : assets embarqués, config globale, install system-wide (2026-12-10, branche `feat/s5-assets-install`)** :
 > PLAN seul (§S5.10, prévaut sur S5.4(3)). `assets.py` : cartes et routings par NOM (`--models-dir` > `~/.config/bughunter/models` >
 > checkout > embarqué ; jamais le CWD), skills utilisateur en remplacement d'arbre ; `models/` copié dans le package, force-include
 > RETIRÉ (le wheel ne se construisait pas) ; `~/.config/bughunter/config.toml` (clés fermées, flag > env > fichier > défaut, invalide ⇒
@@ -367,6 +373,11 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.33 (2026-12-10, S6-1 — wrappers recon nmap + ffuf)** — PLAN seul. Section « Incrément S6-1 » (fin du fichier) : `run_nmap`,
+  `run_ffuf`, `nmap_http_targets`, constantes `NMAP_*`/`FFUF_*`, `ReconStep.services` (DERNIER champ, défaut vide), `KNOWN_TOOLS` à 7 ;
+  install : `bin_name` (saute `/vN`), ffuf épinglé v2.3.0 (script, Dockerfile, README), nmap par apt (`APT_PACKAGES`, exception non
+  épinglée). I138–I151, hyp. 361–373 (§13). Rôles : tooling-engineer (code, install, tests) ‖ reviewer (gate, mutants). Hors périmètre :
+  `recon_pipeline.py` (S1B), MCP, CLI.
 - **v1.32.1 (2026-12-10, S5-B — dérive d'implémentation acceptée)** — PLAN seul. §S5.11 (prévaut sur S5.10) : fait VPS corrigé (HOME `/var/lib/bughunter` non masqué par ProtectHome), `config.checkout_models_dir()`, doctor `INVALID [<origine>]`, kill/unkill sans résolution de carte, `ConfigFileError` isolée par cible au superviseur, `install.sh --link`, `test_s5_paths.py` modifié, 2 suivis LOW ; §1 : cartes `or-*` → `claude-*`.
 - **v1.32 (2026-12-10, S5-B — assets embarqués, config globale, install system-wide, chantier 4B)** — PLAN seul. §S5.10 (fin du fichier) :
   `src/bughunter/assets.py` (`embedded_dir`, `asset_dirs`/`search_dirs` (a) `--models-dir` > (b) `user_config_dir()/kind` > (c) checkout >
@@ -3346,6 +3357,32 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      connexion fournisseur reportée au Chantier 3.
 360. **(S5-B) Listing MCP inchangé (`config.models_dir()`)** — I120 épingle ce défaut ; l'inspection des cartes utilisateur passe par
      `bughunter doctor`/`status`.
+361. **(S6-1) nmap = TCP connect `-sT`, ni `-sV` ni NSE** — le service tourne non-root ; les sondes de version partent sans notre UA
+     (règle « UA sur chaque requête ») ; sans requête applicative, `http.useragent` est sans objet.
+362. **(S6-1) nmap : IPv4 littérales canoniques en scope seulement, `-n`** — nmap ne résout rien hors du guard ; un hostname passe par
+     httpx ; IPv6 et CIDR attendent un incrément (le guard décide IP par IP, jamais un bloc).
+363. **(S6-1) Refusé ≠ hors scope** — `dropped_out_of_scope` garde son sens (le guard a dit non) ; une entrée mal formée est une erreur
+     d'appelant, comptée dans la note seulement.
+364. **(S6-1) Ports : liste numérique fermée en `[0-9]`, état `open` EXACT** — `int()` accepte les chiffres Unicode, la regex non ; ni
+     `T:`/`U:` ni nom ⇒ argv prévisible ; `open|filtered` n'est pas un fait.
+365. **(S6-1) `ReconStep.services` séparé d'`endpoints`, DERNIER champ** — le pipeline consomme `endpoints` comme endpoints HTTP (nuclei y
+     range déjà des signaux) ; défaut vide et aucun `asdict` dans `src/` ⇒ aucun appelant ni golden touché.
+366. **(S6-1) `http` = nom de service contenant « http » OU port par défaut** — sans `-sV` le nom vient de `nmap-services` (8888 =
+     sun-answerbook) ; un faux positif coûte une sonde httpx, un faux négatif une surface ratée.
+367. **(S6-1) Wordlist : alphabet restreint + guard sur CHAQUE `base/mot`** (renforce le brief « sans CR/LF/NUL ») — ffuf émet `base/mot` :
+     `../`, `%2e`, `\` ou un sous-chemin EXCLU contourneraient un actif à préfixe de chemin ou une exclusion ; le guard décide avant émission.
+368. **(S6-1) Autocalibration `-ac` gardée, résidu accepté** — ses chaînes (générées par ffuf) remplacent `FUZZ` dans le même gabarit ⇒ même
+     hôte, sous `base/` ; seule une exclusion placée sous `base/` pourrait être effleurée ; `-acc` (chaînes à nous, passées au guard) =
+     delta PLAN si un cas réel l'exige.
+369. **(S6-1) Rapport ffuf = dernière ligne, résultats triés par url** — ffuf est multi-thread (ordre brut variable) ; le rapport est écrit en
+     Finalize, après toute ligne de résultat.
+370. **(S6-1) `-maxtime = max(1, int(timeout) - 5)`** — ffuf s'arrête et écrit son rapport avant le `TimeoutExpired` qui viderait stdout.
+371. **(S6-1) nmap NON épinglé (apt) : exception actée à « seulement des artefacts épinglés »** — paquet de la distribution suivi par ses
+     mises à jour de sécurité ; le wrapper ne dépend que du format `-oX`, stable ; nmap n'est pas un module Go.
+372. **(S6-1) Nom de binaire Go = dernier élément, l'avant-dernier si le dernier est `v[0-9]+`** — règle de `go install` ; la même règle
+     en bash (`bin_name`) et dans les tests (`_binary_name`).
+373. **(S6-1) Raisons de refus d'URL fermées, URL jamais recopiée, userinfo refusé** — argv visible dans la table des processus, notes
+     journalisées (S4-10b).
 
 ---
 
@@ -14210,3 +14247,206 @@ chemin disparu. `campaign resume --model <nom>` re-résout et réussit si l'`id`
 11. **Suivis LOW OUVERTS** : le refus « sans ouvrir » d'un fichier de plus de 64 KiB n'est pas testé (`config.py:252`, le mutant survit) ;
     le suivi d'un lien symbolique par `os.stat` n'est pas testé (`config.py:247`). Corrigé dans cette passe : §1 listait encore les
     cartes `or-*.yaml` (dérive v1.29).
+
+## Incrément S6-1 — wrappers recon nmap + ffuf (FIGÉ v1.33, 2026-12-10 ; base d7331f3)
+> PLAN seul, aucun code. Deux wrappers recon ISOLÉS de plus dans `src/bughunter/tools/recon/external.py` (`run_nmap`, `run_ffuf`, helper
+> pur `nmap_http_targets`), leur installation (`scripts/install-recon-tools.sh`, `Dockerfile`, `README.md`) et leurs tests. HORS périmètre
+> EXPLICITE : `orchestrator/recon_pipeline.py` (câblage, réinjection httpx = S1B), surface MCP, CLI, source des wordlists (aucune n'est
+> livrée, §S5.10 fait 5), IPv6, UDP. Contraintes dures rappelées : recon DÉTERMINISTE, aucun token LLM ; scope_guard INTACT (chaque cible
+> concrète passe par le guard AVANT le lancement, chaque résultat est re-filtré : aucun chemin d'émission ne le contourne) ; aucune web
+> stack ; sortie brute écrite sur disque par `write_raw`, JAMAIS vers un LLM. Invariants I138–I151, hyp. 361–373 (§13).
+
+**Faits (d7331f3 ; sources ffuf v2.3.0 et documentation nmap lues par l'orchestrateur).**
+(1) ffuf : dernier tag v2.3.0 (commit `256c1b02499f5f8672af965d4ad7a321d606bc65`), `go 1.20` dans go.mod (≤ GO_MIN 1.26). Module
+`github.com/ffuf/ffuf/v2`, paquet `main` à la RACINE ⇒ `go install github.com/ffuf/ffuf/v2@v2.3.0` produit `ffuf` (Go retire `/vN`).
+PIÈGE : `name="${pkg##*/}"` (script, DEUX boucles : installation l.224, résumé l.304) et `package.rsplit("/", 1)[1]` (tests) donnent `v2`.
+(2) ffuf lit `$XDG_CONFIG_HOME/ffuf/ffufrc` puis `~/.ffufrc`, écrit history/scraper/autocalibration sous `$XDG_CONFIG_HOME/ffuf/` ⇒ tout
+tombe dans le HOME privé de `launch_isolated` (rien d'opérateur lu, tout détruit). Aucun appel réseau propre (pas de vérification de version).
+(3) ffuf : `-H "User-Agent: X"` REMPLACE l'UA par défaut (« Fuzz Faster U Fool ») sur toutes les requêtes, autocalibration comprise.
+`-w wordlist.txt` (sans `:`) ⇒ mot-clé `FUZZ`, chemin relatif résolu contre le cwd = HOME privé. `-s` : une ligne par résultat sur stdout.
+`-o /dev/stdout -of json` : rapport `json.Marshal` sur UNE ligne (clé `results` ; chaque résultat a `url`, `status`, `length`, `words`,
+`lines`, `host`…) écrit dans Finalize APRÈS tous les résultats ⇒ DERNIÈRE ligne non vide de stdout. `-noninteractive` coupe la console.
+`-maxtime N` arrête ffuf proprement (rapport écrit) avant notre timeout (sinon `TimeoutExpired` ⇒ `SubprocessRunner` rend `stdout=""`).
+Sans `-r`, redirections non suivies. L'autocalibration substitue `FUZZ` dans le MÊME gabarit `-u` ⇒ même hôte, sous le chemin de base.
+(4) nmap : paquet de la distribution (Ubuntu 24.04 : 7.94+git20230807 ; Debian bookworm : 7.93), aucun `go install`. Service non-root ⇒
+scan connect `-sT`. `-sV` INTERDIT : les sondes `nmap-service-probes` (GetRequest/HTTPOptions) partent SANS User-Agent, hors contrôle.
+Sans NSE ni `-sV`, nmap ne fait que des connexions TCP : aucune requête applicative ⇒ aucun UA à porter (`--script-args http.useragent`
+est donc INUTILE : ne pas l'ajouter). `-n` : aucune résolution DNS (ni inverse). Fichiers de données cherchés dans `~/.nmap` ⇒ HOME privé ;
+`NMAPDIR` hors `TOOL_ENV_ALLOW`. `--noninteractive` existe. Sans `-sV`, le nom de service vient de `nmap-services` (80 http, 443 https,
+8080 http-proxy, 8443 https-alt, 8000 http-alt, 8888 sun-answerbook).
+(5) `external.py` : `launch_isolated` est le SEUL lanceur (env = `tool_env`, cwd = HOME 0700 détruit, stdin `None` ⇒ `/dev/null`) ;
+`KNOWN_TOOLS` n'a qu'un consommateur (`doctor.py:134`) ; aucun `asdict(ReconStep)` dans `src/` ; `parse_http_url` existe
+(`security/scope.py:252`) ; le Dockerfile copie les binaires Go par `COPY --from=gotools /out/<outil> … /usr/local/bin/` (l.37).
+
+### S6-1.1 Contrat commun (`external.py`, tooling-engineer)
+```python
+# Docstring de tête : « (subfinder / httpx / katana / gau / nuclei / nmap / ffuf) » + une phrase : nmap = scan TCP connect sans -sV
+# ni NSE sur des IPv4 en scope ; ffuf = fuzz de chemins sous UNE URL en scope, chaque URL concrète passée au guard avant le lancement.
+NMAP = "nmap"
+FFUF = "ffuf"
+KNOWN_TOOLS = (SUBFINDER, HTTPX, KATANA, GAU, NUCLEI, NMAP, FFUF)     # effet hors module : doctor/status listent 7 outils
+
+@dataclass
+class ReconStep:
+    ...                                                                # champs existants INCHANGÉS, même ordre
+    services: list[dict[str, object]] = field(default_factory=list)    # NOUVEAU, DERNIER champ ; rempli par run_nmap SEULEMENT
+```
+1. Clés d'un service — ensemble FERMÉ : `host` (str, IPv4 canonique), `port` (int), `proto` (`"tcp"`), `service` (str, `""` si absent),
+   `http` (bool). `endpoints` garde son sens (endpoints HTTP / signaux nuclei) : un port n'y entre JAMAIS. ffuf n'ajoute AUCUN champ.
+2. Aucun wrapper existant ne change (argv, notes, parse, `services == []`).
+3. Les deux wrappers : `source = os.environ if env is None else env` ; lancement par `launch_isolated` SEULEMENT (jamais `subprocess`, jamais
+   d'env hérité) ; `None` ⇒ `_home_unavailable(tool)` ; `res.returncode` ignoré (comme les autres wrappers) ; seul `res.stdout` est parsé ;
+   AUCUN fichier lu après le run ; parseurs déterministes ; imports ajoutés : `ipaddress`, `xml.etree.ElementTree`,
+   `from bughunter.security.scope import parse_http_url` — RIEN d'autre (aucun module LLM, fournisseur ou orchestrateur).
+4. Ordre des refus : outil absent ⇒ `_skipped` AVANT toute validation ; entrée invalide ou hors scope ⇒ rien lancé, aucun HOME créé.
+
+### S6-1.2 `run_nmap` (tooling-engineer)
+```python
+NMAP_PINS = ("-n", "-Pn", "-sT", "--noninteractive")                  # juste après le binaire
+NMAP_DEFAULT_PORTS = "80,443,8000,8080,8443,8888"
+NMAP_DEFAULT_PORTS_SET = frozenset({80, 443, 8000, 8080, 8443, 8888})
+NMAP_PORTS_RE = re.compile(r"[0-9]{1,5}(?:-[0-9]{1,5})?(?:,[0-9]{1,5}(?:-[0-9]{1,5})?)*")   # fullmatch ; [0-9], JAMAIS \d
+def run_nmap(runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, ips: list[str], identity: ReconIdentity, *,
+             ports: str | None = None, timeout: float = 300.0, env: Mapping[str, str] | None = None) -> ReconStep: ...
+def nmap_http_targets(step: ReconStep) -> list[str]:
+    """[f"{s['host']}:{s['port']}" for s in step.services if s['http'] is True] — ordre de step.services ; pur, aucun I/O."""
+```
+Ordre FIGÉ :
+(i) `runner.available(NMAP)` faux ⇒ `_skipped(NMAP, "nmap not installed")`.
+(ii) `ports` : `None` ⇒ `NMAP_DEFAULT_PORTS` ; sinon fullmatch `NMAP_PORTS_RE` ET chaque élément `N` ou `N-M` avec 1 ≤ N ≤ M ≤ 65535 ;
+     invalide ⇒ `_skipped(NMAP, f"invalid nmap ports: {ports!r}")`, rien lancé. La chaîne validée passe TELLE QUELLE sur argv.
+(iii) Entrées : `_dedupe(ips)` (ordre d'entrée, un doublon compte une fois) puis, pour chaque `x` : `str(ipaddress.IPv4Address(x)) != x` ou
+     `ValueError` (hostname, CIDR, IPv6, zéros de tête, espaces) ⇒ `refused += 1` (PAS dans dropped) ; sinon `_in_scope_host(guard, x)`
+     faux ⇒ `dropped += 1`, JAMAIS sur argv ; sinon gardée.
+(iv) Aucune IP gardée ⇒ `ReconStep(tool=NMAP, ran=True, note="no in-scope IPs to scan", dropped_out_of_scope=dropped)`, rien lancé.
+(v) argv EXACT : `[NMAP, *NMAP_PINS, "--max-rate", str(identity.rate_per_second), "-p", ports, "-oX", "-", *gardées]`. JAMAIS `-sV`, `-sC`,
+     `-A`, `-O`, `--script*`, `-sS`, `-sU`, `-6`, `-R`, `-iL`, ni nom d'hôte.
+(vi) `launch_isolated(runner, NMAP, argv, source=source, timeout=timeout)` (sans stdin ni fichier) ; `None` ⇒ `_home_unavailable(NMAP)`.
+(vii) `raw_ref = write_raw(ctx, NMAP, res.stdout, "xml")`.
+(viii) `xml.etree.ElementTree.fromstring(res.stdout)` ; `ParseError` (stdout vide compris) ⇒ `ReconStep(tool=NMAP, ran=True, raw_ref=raw_ref,
+     dropped_out_of_scope=dropped, note="nmap XML unparsable")`. Sinon, pour chaque `host` de la racine : adresse =
+     `address[@addrtype="ipv4"]/@addr` (absente ⇒ hôte ignoré, non compté) ; adresse ∉ IPs lancées OU `_in_scope_host` faux ⇒ hôte
+     ignoré, `dropped += 1` (UNE fois par élément `host`) ; pour chaque `ports/port` : `@protocol == "tcp"`, `@portid` entier 1–65535,
+     `state/@state == "open"` EXACTEMENT (`open|filtered`, `filtered`, `closed` ignorés) ; `service = service/@name` ou `""` ;
+     `http = ("http" in service) or port in NMAP_DEFAULT_PORTS_SET`.
+     `services` dédoublonnés par (host, port), triés par `(int(IPv4Address(host)), port)` ; `hosts` = IPs ayant ≥ 1 port ouvert, triées
+     numériquement ; `urls = endpoints = []` ; note EXACTE : `f"{len(services)} open port(s) on {len(hosts)} in-scope host(s), {dropped}
+     dropped out of scope"` + `f", {refused} refused"` si `refused > 0`.
+
+### S6-1.3 `run_ffuf` (tooling-engineer)
+```python
+FFUF_PINS = ("-s", "-noninteractive")                                 # juste après le binaire
+FFUF_WORDLIST_HOME_PATH = "wordlist.txt"                              # relatif au HOME privé (= cwd) ; JAMAIS un chemin opérateur
+FFUF_WORD_MAX = 256
+FFUF_WORD_RE = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?")   # fullmatch ; en plus : aucun segment "." ni ".."
+FFUF_URL_REFUSALS = ("not an http(s) URL", "query or fragment", "credentials in URL", "contains FUZZ", "out of scope")  # FERMÉ, ordonné
+def run_ffuf(runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, url: str, identity: ReconIdentity, wordlist: list[str], *,
+             timeout: float = 120.0, env: Mapping[str, str] | None = None) -> ReconStep: ...
+```
+Ordre FIGÉ :
+(i) `runner.available(FFUF)` faux ⇒ `_skipped(FFUF, "ffuf not installed")`.
+(ii) `url` — première raison qui s'applique, dans l'ordre du tuple : `parse_http_url(url) is None` ou schéma ∉ {http, https} ; `"?"` ou `"#"`
+     dans `url` ; `urlsplit(url).username is not None` ou `"@"` dans le netloc ; `"FUZZ" in url` ; `_in_scope_url(guard, url)` faux.
+     Refus ⇒ `ReconStep(tool=FFUF, ran=False, note=f"skipped: ffuf url refused: {raison}")`, `dropped_out_of_scope=1` pour « out of
+     scope » seulement ; l'URL n'est JAMAIS recopiée dans la note ; rien lancé. Puis `base = url.rstrip("/")`, `target = base + "/FUZZ"`.
+(iii) Wordlist : `_dedupe(wordlist)` puis, pour chaque mot : `len > FFUF_WORD_MAX`, pas de fullmatch `FFUF_WORD_RE` ou un segment `.`/`..`
+     ⇒ `invalid += 1` ; sinon `_in_scope_url(guard, f"{base}/{mot}")` faux ⇒ `dropped += 1` (absent du fichier) ; sinon gardé. Aucun mot
+     gardé ⇒ `ReconStep(tool=FFUF, ran=True, dropped_out_of_scope=dropped, note=f"empty wordlist ({invalid} invalid, {dropped} dropped
+     out of scope)")`, rien lancé. `data = ("\n".join(gardés) + "\n").encode("utf-8")` (ASCII par construction).
+(iv) argv EXACT : `[FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH, "-ac", "-of", "json", "-o", "/dev/stdout", "-rate",
+     str(identity.rate_per_second), "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args()]`. JAMAIS `-r`, `-x`,
+     `-replay-proxy`, `-recursion`, `-e`, `-D`, `-request`, `-config`, `-acc`, `-acs`, ni chemin absolu ou `:MOT` après `-w` (chacun
+     ferait émettre une URL que le guard n'a pas vue).
+(v) `launch_isolated(runner, FFUF, argv, source=source, timeout=timeout, files={FFUF_WORDLIST_HOME_PATH: data})` ; `None` ⇒
+     `_home_unavailable(FFUF)`. Aucun fichier du HOME relu après le run.
+(vi) `raw_ref = write_raw(ctx, FFUF, res.stdout, "txt")` (lignes de mots + rapport).
+(vii) Parse de la DERNIÈRE ligne non vide SEULEMENT : `json.loads` ; un dict dont `results` est une liste, sinon (`JSONDecodeError`, stdout
+     vide compris) 0 résultat et note `f"no ffuf JSON report, {dropped} dropped out of scope, {invalid} invalid word(s)"`. Chaque élément
+     dict avec `url` str non vide (sinon ignoré, non compté), dédoublonné par `url` (premier gardé) ; `_in_scope_url` faux ⇒ `dropped += 1` ;
+     endpoint = `{"method": "GET", "url", "path": split.path or "/", "host": split.hostname or "", "auth": status in (401, 403), "status",
+     "length", "words", "lines"}` (`split = urlsplit(url)` comme httpx ; chaque nombre gardé s'il est `int` et pas `bool`, sinon `None`).
+     `endpoints` TRIÉS par url ; `urls` = leurs urls ; `hosts` = hôtes non vides triés ; note EXACTE `f"{len(endpoints)} in-scope hit(s),
+     {dropped} dropped out of scope, {invalid} invalid word(s)"` (dropped = mots + résultats).
+
+### S6-1.4 Installation (tooling-engineer)
+1. `scripts/install-recon-tools.sh` : (a) `RECON_TOOLS` += `"github.com/ffuf/ffuf/v2@v2.3.0"` (dernière ligne du tableau) ; (b) fonction
+   `bin_name` (nom figé) : `local n="${1##*/}"` ; si `[[ "$n" =~ ^v[0-9]+$ ]]` ⇒ élément précédent de `$1` ; `printf '%s\n' "$n"` — les
+   DEUX boucles font `name="$(bin_name "$pkg")"`, plus AUCUNE occurrence de `name="${pkg##*/}"` ; `installed_at_pin` INCHANGÉ (vérifie
+   `path` et `mod` du build info, valable pour ffuf) ; (c) nmap : tableau `APT_PACKAGES=(nmap)` dans le bloc des pins ; étape dédiée APRÈS
+   la boucle Go et AVANT les templates : `command -v nmap` échoue ⇒ `apt-get update` puis `DEBIAN_FRONTEND=noninteractive apt-get install
+   -y --no-install-recommends "${APT_PACKAGES[@]}"`, sinon `log "nmap: already installed"` ; aucune version (`nmap=…`) ; résumé final : une
+   ligne `nmap` + `command -v nmap` ; (d) en-tête : étape 2 cite ffuf, nouvelle étape nmap, « ONLY pinned artefacts » et « Prerequisites »
+   amendés : EXCEPTION ACTÉE nmap (paquet de la distribution, non épinglé, suit les mises à jour de sécurité ; le wrapper ne dépend que du
+   format `-oX`), hyp. 371.
+2. `Dockerfile` : étage `gotools` : `go install github.com/ffuf/ffuf/v2@v2.3.0` (même forme que les cinq autres) ; l.37 : `/out/ffuf`
+   ajouté au `COPY --from=gotools` ; DERNIER étage : `apt-get install -y --no-install-recommends ca-certificates nmap`.
+3. `README.md` : ligne `go install github.com/ffuf/ffuf/v2@v2.3.0` dans le bloc des installs (même forme) ; tableau/liste des outils +
+   note « nmap = `apt-get install nmap` (distribution, non épinglé) ; ffuf = `go install` épinglé ».
+4. `tests/test_recon_install_script.py` (extension) : `TOOLS` += `"ffuf"` (outils Go SEULEMENT ; nmap n'y entre pas) ; `_binary_name(package)`
+   (dernier élément, l'avant-dernier si le dernier fullmatch `v[0-9]+`) remplace TOUT `rsplit("/", 1)[1]` ; `test_dockerfile_carries_the_
+   five_pinned_tools` RENOMMÉ `test_dockerfile_carries_the_pinned_go_tools` (seule modification d'un test existant, listée au commit) ;
+   « pin déplacé » paramétré couvre ffuf via `TOOLS` ; tests nmap/`bin_name` de I150–I151. `test_no_unpinned_fetch`, `test_script_shape`,
+   `bash -n` : verts SANS modification.
+
+### S6-1.5 Invariants (tests écrits par le tooling-engineer, vérifiés et mutation-testés par le reviewer)
+Fichier NOUVEAU `tests/test_recon_nmap_ffuf.py` (I138–I149) : `FakeRunner` de `tests/test_recon_external.py` réutilisé ou espion qui capture,
+AU LANCEMENT, argv / stdin / env / cwd / mode du HOME / contenu des fichiers du HOME ; XML nmap et JSON ffuf réalistes ; aucun outil réel.
+- **I138 Surface figée** — `NMAP == "nmap"`, `FFUF == "ffuf"`, `KNOWN_TOOLS` = les 7 dans l'ordre S6-1.1 ; `inspect.signature` de `run_nmap`,
+  `run_ffuf`, `nmap_http_targets` = S6-1.2/S6-1.3 (noms, ordre, keyword-only, défauts) ; `services` = DERNIER de `dataclasses.fields(ReconStep)`,
+  défaut `[]` non partagé ; constantes `NMAP_*`/`FFUF_*` exactes.
+- **I139 Absent ⇒ skipped, rien créé** — `available` faux ⇒ `ran False`, note `skipped: nmap not installed` / `skipped: ffuf not installed`,
+  `runner.run` et `isolated_home` jamais appelés (espions), même avec ports / url / wordlist invalides.
+- **I140 argv nmap** — égalité de liste avec S6-1.2(v) (défaut et ports explicites) ; `argv[1:5] == list(NMAP_PINS)` ; aucun élément interdit
+  de S6-1.2(v) ; stdin `None`. Mutants : `-sV` ajouté, pins permutés (rouges).
+- **I141 Entrées nmap** — `"10.0.0.1"` gardée ; `"h.example"`, `"10.0.0.0/24"`, `"::1"`, `"010.0.0.1"`, `" 10.0.0.1"`, `"10.0.0"` ⇒ refused
+  (note `, N refused`, dropped inchangé) ; IP hors scope ⇒ dropped, absente d'argv ; doublon ⇒ une fois sur argv, compté une fois ; rien de
+  gardé ⇒ `ran True`, note `no in-scope IPs to scan`, `runner.run` jamais appelé.
+- **I142 Ports nmap** — valides (`None` ⇒ défaut ; `"80"`, `"1-65535"`, `"80,443,8000-8100"` tels quels) ; invalides ⇒ `skipped: invalid nmap
+  ports: '…'`, rien lancé : `""`, `"-"`, `"0"`, `"65536"`, `"10-5"`, `"T:80"`, `"http"`, `"80,"`, `",80"`, `"80 "`, `"80-"`, chiffres
+  arabes-indiens, chiffres pleine chasse. Mutant `\d` (rouge).
+- **I143 Parse nmap** — XML réaliste (DOCTYPE + stylesheet ; deux hôtes lancés ; ports open / closed / filtered / open|filtered ; un port sans
+  `<service>` ; un hôte NON lancé ; un hôte lancé que le guard refuse en sortie) ⇒ `services` exacts (clés et types S6-1.1(1)), triés
+  numériquement (`10.0.0.9` avant `10.0.0.10`, puis port), `hosts` exacts, dropped = entrée + sortie (une fois par hôte), note exacte ;
+  stdout `""` ou XML tronqué ⇒ `nmap XML unparsable`, 0 service ; `write_raw(…, "xml")` reçoit le stdout brut. `nmap_http_targets` : ordre
+  de `services`, ports non-http exclus, 8888 inclus. Mutants : `open|filtered` accepté, re-filtre de sortie retiré (rouges).
+- **I144 URL ffuf** — un cas par raison de `FFUF_URL_REFUSALS` (`ftp://…`, `…?a=1`, `…#x`, `https://u:p@h/`, `…/FUZZ`, hors scope) ⇒ note
+  `skipped: ffuf url refused: <raison>` SANS l'URL, `dropped_out_of_scope == 1` pour « out of scope » seulement, rien lancé ;
+  `https://h/app/` et `https://h/app` ⇒ même `-u https://h/app/FUZZ`.
+- **I145 Wordlist ffuf** — invalides comptés (`""`, `"."`, `"../x"`, `"a/../b"`, `"/abs"`, `"a%2e"`, `"a?b"`, `"a#b"`, `"a b"`, `"a\\b"`,
+  `"a\r"`, `"a\x00"`, 257 caractères) ; mot dont `base/mot` est EXCLU par le scope (exclusion sous le chemin de base) ⇒ dropped et ABSENT
+  du fichier ; doublons retirés ; `wordlist.txt` du HOME au lancement = octets exacts, mode 0600 ; rien de gardé ⇒ `ran True`, note
+  `empty wordlist (…)`, rien lancé. Mutant « garde par mot retirée » (rouge).
+- **I146 argv ffuf** — égalité de liste avec S6-1.3(iv) ; `argv[1:3] == list(FFUF_PINS)` ; `"-H", "User-Agent: <ua>"` puis chaque en-tête
+  extra ; `-maxtime` : 120 ⇒ `"115"`, 3 ⇒ `"1"`, 5.9 ⇒ `"1"` ; `-w wordlist.txt` (relatif) ; aucun drapeau interdit de S6-1.3(iv).
+- **I147 Parse ffuf** — rapport lu sur la DERNIÈRE ligne seulement (rapport valide suivi d'une ligne non JSON ⇒ `no ffuf JSON report…`) ;
+  JSON non-dict, `results` absent ou non-liste ⇒ idem ; résultat hors scope ⇒ dropped ; ordre brut permuté ⇒ `endpoints` identiques
+  (tri) ; url en double ⇒ une ; `status` `"200"` ou `true` ⇒ `None` ; `auth` vrai pour 401/403 seulement ; `write_raw(…, "txt")` reçoit
+  le stdout brut. Mutants : première ligne au lieu de la dernière, tri retiré (rouges).
+- **I148 Isolation (les deux)** — au lancement : `env == tool_env(source, home)` EXACTEMENT (canaris `HTTP_PROXY`, `NMAPDIR`, `BUGHUNTER_X`,
+  `XDG_CONFIG_HOME`, `TMPDIR` de la source absents ou remplacés), `cwd == env["HOME"]`, HOME 0700 ; HOME supprimé après, y compris quand
+  `runner.run` lève (l'exception se propage) ; HOME impossible ⇒ `skipped: <tool> private home unavailable` ; `env=None` ⇒ `os.environ`
+  filtré (monkeypatch). Mutant « env hérité » (rouge).
+- **I149 Pas de LLM, pas de subprocess** — imports d'`external.py` = ceux de d7331f3 + les trois de S6-1.1(3) (analyse `ast`) ; aucun appel
+  `subprocess.` hors `SubprocessRunner` ; les wrappers ne lisent que `CommandResult.stdout`.
+Extension de `tests/test_recon_install_script.py` (I150–I151) :
+- **I150 Anti-dérive Go + nom de binaire** — égalité script = Dockerfile = README avec ffuf ; `_binary_name` : `…/subfinder/v2/cmd/subfinder`
+  ⇒ subfinder, `github.com/lc/gau/v2/cmd/gau` ⇒ gau, `github.com/ffuf/ffuf/v2` ⇒ ffuf, `x.io/a/b` ⇒ b ; `bin_name` bash exécuté
+  hermétiquement (`_function` + `_run_bash`) donne les MÊMES noms pour les 6 paquets de `RECON_TOOLS` ; aucune occurrence de
+  `name="${pkg##*/}"` ; `/out/ffuf` dans le `COPY --from=gotools`. Mutant « bin_name sans saut de /vN » (rouge).
+- **I151 nmap par apt** — script : `APT_PACKAGES=(nmap)`, étape gardée par `command -v nmap`, `apt-get install -y --no-install-recommends`,
+  aucun `nmap=`, placée après la boucle Go ; Dockerfile : la ligne `apt-get install` du DERNIER étage contient `ca-certificates` et `nmap` ;
+  README : `nmap` et `apt` ; aucune ligne `go install …nmap…` dans les trois fichiers.
+
+### S6-1.6 Attribution, tests existants, gate, unités
+- **tooling-engineer** : `src/bughunter/tools/recon/external.py`, `scripts/install-recon-tools.sh`, `Dockerfile`, `README.md`,
+  `tests/test_recon_nmap_ffuf.py` (NOUVEAU), `tests/test_recon_install_script.py` (extension). **reviewer** (sans outil d'écriture) : gate
+  `make check` (ruff → mypy --strict sur le package → pytest) + mutants nommés en S6-1.5 ; un mutant survivant ⇒ test demandé au tooling.
+1. Tests existants : aucune modification attendue hors S6-1.4(4) ; un test qui pinerait la liste doctor/status des outils est mis à jour et
+   LISTÉ au commit (seul effet hors module de `KNOWN_TOOLS`). `tests/test_recon_isolation.py` et `tests/test_recon_external.py` restent verts.
+2. AUCUN golden ne change (`routing_single_card`, `burp_off`, `s4_state_files`, équivalence pipeline) : le pipeline n'appelle pas les
+   nouveaux wrappers (S1B). Un diff = DÉFAUT à signaler.
+3. Unités (commit SEULEMENT sur ordre du coordinateur) : (1) `docs(plan): freeze S6-1 — nmap/ffuf isolated recon wrappers (v1.33)` (architect) ;
+   (2) `feat(recon): nmap/ffuf isolated wrappers + tests (S6-1)` (external.py, `tests/test_recon_nmap_ffuf.py`) ; (3) `build(recon): install
+   nmap (apt) and ffuf (go install) + anti-drift (S6-1)` (script, Dockerfile, README, `tests/test_recon_install_script.py`).
+4. Hors S6-1 : câblage `recon_pipeline.py` et réinjection `nmap_http_targets` → httpx (S1B), outils MCP, flags CLI, wordlist livrée, IPv6/CIDR,
+   UDP, `-acc` (hyp. 368).
