@@ -1,0 +1,19 @@
+# bughunter embedded ffuf wordlist (S6-2): generic discovery path names only, never a payload.
+# stack: python
+admin/
+admin/login/
+static/admin/
+api/
+docs
+redoc
+openapi.json
+requirements.txt
+settings.py
+manage.py
+app.py
+wsgi.py
+__debug__/
+flower
+media/
+static/
+graphql

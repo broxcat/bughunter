@@ -1,0 +1,31 @@
+# bughunter embedded ffuf wordlist (S6-2): generic discovery path names only, never a payload.
+# stack: api
+api
+api/v1
+api/v2
+v1
+v2
+swagger
+swagger/
+swagger-ui/
+swagger-ui.html
+swagger.json
+swagger.yaml
+openapi.json
+openapi.yaml
+api-docs
+v2/api-docs
+v3/api-docs
+api/swagger.json
+api/openapi.json
+graphql
+graphiql
+api/graphql
+.well-known/openid-configuration
+docs
+redoc
+api/docs
+api/health
+api/status
+api/users
+api/config

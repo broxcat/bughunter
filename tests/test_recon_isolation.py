@@ -355,8 +355,11 @@ def test_cwd_is_the_private_home(tmp_path: Path, tool: str) -> None:
 
 def _expected_argv(tool: str) -> list[str]:
     return {
-        "subfinder": ["subfinder", "-duc", "-silent", "-d", APEX],
-        "httpx": ["httpx", "-duc", "-json", "-silent", "-rl", "7", *HEADERS],
+        # S6-2.1(1)(2): subfinder passive -all -recursive -oJ; httpx -nfs (R2) + passive
+        # fingerprint flags.
+        "subfinder": ["subfinder", "-duc", "-all", "-recursive", "-oJ", "-silent", "-d", APEX],
+        "httpx": ["httpx", "-duc", "-json", "-silent", "-rl", "7", "-nfs",
+                  "-cdn", "-title", "-cl", "-td", *HEADERS],
         "katana": ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent", "-u", URL, "-depth", "2",
                    "-rate-limit", "7", *HEADERS],
         "gau": ["gau", "--subs", APEX],
@@ -373,9 +376,10 @@ def test_argv_is_exactly_pinned(tmp_path: Path, tool: str) -> None:
     assert runner.calls == [_expected_argv(tool)]
 
 
+# S6-2.1(2) puts "-all" on the subfinder argv (passive sources only, F3): dropped from this list.
 NEVER = {
     "subfinder": "-dL -list -config -pc -provider-config -proxy -r -rL -rlist -nW -active -o "
-                 "-oD -all -s -sources -up -update",
+                 "-oD -s -sources -up -update",
     "httpx": "-u -target -l -list -rr -request -config -proxy -http-proxy -fr -follow-redirects "
              "-tls-probe -csp-probe -hae -http-api-endpoint -o -sr -srd -pd -dashboard -up "
              "-update",

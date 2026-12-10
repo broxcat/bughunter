@@ -1,0 +1,20 @@
+# bughunter embedded ffuf wordlist (S6-2): generic discovery path names only, never a payload.
+# stack: node
+package.json
+package-lock.json
+yarn.lock
+.npmrc
+server.js
+app.js
+main.js
+bundle.js
+env.js
+config.js
+node_modules/
+_next/
+.next/
+_nuxt/
+dist/
+build/
+socket.io/
+api/health
