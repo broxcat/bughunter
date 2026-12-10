@@ -7,6 +7,7 @@
 > `is_excluded` aussi sur `lower().rstrip(".")` (F3, nouveau). `scope_guard.py` : `_url_excluded` = ancien test brut OU préfixe canonique
 > insensible à la casse (chemin ou règle invalide ⇒ exclu) ; `check_host` : blanc/contrôle ⇒ `BAD_URL`, plus de `.strip()`. Resserrement
 > SEUL (I189). Ferme §S6-3.7(3)(a)/(b)/(d). I184–I189, hyp. 414–420.
+> **v1.36.1** : S6-4 LIVRÉ — revue PASS après deux BLOCK (§S6-4.6 : tests de journal renforcés, assertion `OUT_OF_SCOPE`), gate vert `12370 passed, 2 skipped` (exécution finale du lead après le correctif de la raison), mutants 42/45 tués (3 équivalents, 0 survivant) ; I189 et différentiel : 0 refusé → admis ; erratum F7 ; suivis (c), (e), (f), (g) ouverts.
 >
 > **Historique — v1.35 — S6-3 FIGÉ : guard — actifs IP/CIDR et segments point (2026-12-10, branche `feat/s6-guard-ip-cidr`, base 1470b0e)** :
 > PLAN seul (« Incrément S6-3 », fin du fichier), décisions utilisateur. `scope.py` SEUL : `_ip_literal` (IPv4 décimal pointé strict, IPv6
@@ -402,6 +403,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.36.1 (2026-12-10, S6-4 — livraison)** — PLAN seul. §S6-4.6 : revue PASS après deux BLOCK (deux tests de
+  `test_request_journal.py` épinglant l'ancien comportement, renforcés sous §S6-4.5(1) ; assertion `OUT_OF_SCOPE` tuant un mutant
+  survivant) ; gate vert `12370 passed, 2 skipped` (exécution finale du lead après le correctif de la raison) ; mutants 42/45 tués (M01, M45, M43 équivalents) ; I189 et différentiel : 0 refusé → admis ; erratum F7 ;
+  commits `bc45b89` + deux commits du lead ; suivis (c), (e), (f), (g) ouverts.
 - **v1.36 (2026-12-10, S6-4 — guard : chemin canonique, exclusions durcies)** — PLAN seul. Section « Incrément S6-4 » (fin du fichier),
   décisions utilisateur + lead : `canonical_path` (`scope.py`, public, ne lève jamais) = porte de validité de la couverture (jamais
   comparée, F6) et base de `_url_excluded` (ancien test brut conservé OU préfixe canonique insensible à la casse ; chemin ou règle
@@ -15318,3 +15323,35 @@ def canonical_path(path: str) -> str | None: ...   # LE point unique de normalis
    `Scope.allows_host`/`allows_url`).
 3. Unités (commit SEULEMENT par le lead) : (1) `docs(plan): S6-4 frozen — canonical path, exclusion hardening (v1.36)` ;
    (2) `feat(scope): canonical path normalisation, case-insensitive exclusions, host hardening (S6-4)`.
+
+### S6-4.6 Livraison S6-4 (v1.36.1, 2026-12-10) (prévaut sur S6-4.5 pour ces points)
+> Revue : BLOCK au premier passage (gate rouge : deux tests existants de `tests/test_request_journal.py` épinglaient l'ANCIEN
+> comportement, un chemin à C1 brut `\x9b` et un chemin à substitut isolé `/a\udcffb` remis au client ; sous S6-4, `canonical_path` les
+> refuse avant tout envoi, étapes (3) et (2)/F8). BLOCK au second passage (mutant survivant, point 1) ; PASS après correction, vérifiée
+> par le reviewer. Gate : ruff OK, mypy OK, `12370 passed, 2 skipped` (exécution finale du lead après le correctif de la raison). Commits : `bc45b89` PLAN v1.36, puis `feat(scope): canonical path normalisation,
+> case-insensitive exclusions, host hardening (S6-4)` et `docs(plan): S6-4 delivered — review PASS (v1.36.1)`.
+
+1. **Tests existants modifiés (décision lead, §S6-4.5(1), renforcements)** — `test_request_journal.py` : `\x9b` retiré de
+   `test_non_ascii_urls_are_journaled_ascii_and_sent` (`ü`, `中` : journalisation ASCII et envoi conservés) ;
+   `test_a_lone_surrogate_url_is_journaled_and_handed_to_the_client` REMPLACÉ par le paramétré
+   `test_a_c1_or_lone_surrogate_path_is_refused_with_an_ascii_record` (`ScopeViolation`, `sent_count` 0, refus journalisé en ASCII, motif
+   `OUT_OF_SCOPE`, la requête suivante part). L'assertion `reason == "OUT_OF_SCOPE"`, ajoutée au second passage, tue le mutant « porte de
+   couverture ramenée à `_has_dot_segment` » qui y survivait (`_url_excluded` refusait encore, en `EXCLUDED`) ; vérifié sur copie.
+   `test_scope_ip_cidr.py` (acceptés) : `test_i180_garbage_never_raises_in_the_guard`, littéraux IP à blancs désormais refusés par
+   `check_host` (admis avant = défaut (d)) ; `OLD_EXCLUDED_BY_RULE["example.com"]` gagne `"EXAMPLE.COM"` (l'ensemble ne fait que
+   croître, §S6-4.2(4)).
+2. **Preuve de resserrement** — I189 figé : 5 scopes × 28 hôtes × 52 URL = 660 verdicts (`check_host`, `check_url`, `covers_url`) ;
+   0 refusé → admis ; 13 bascules hôte et 61 URL admis → refusé figées en littéraux ; anciens littéraux re-dérivés indépendamment sur
+   04ee258 par le reviewer (5 scopes). Différentiel généré du reviewer, 12 scopes (admis → refusé / refusé → admis) : `check_host` 5 988
+   cas (380 / 0) ; `is_excluded` 5 988 (59 / 0) ; `check_url`/`covers_url` 124 776 (30 514 / 0) ; `Scope.allows_url` 124 776
+   (23 349 / 0) ; `covers_url == check_url().allow` partout ; 4 598 refus réétiquetés `EXCLUDED` → `OUT_OF_SCOPE` (§S6-4.2(6)).
+3. **Mutants** — 45 lancés par le reviewer, 42 tués, 3 équivalents, 0 survivant : M01 (étape (1) retirée, F8), M45 (étape (1) réduite à
+   un chiffre hexadécimal, même raison), M43 (`.strip()` après le refus des blancs, sans effet) ; plus le mutant de journal du point 1,
+   tué après correction. Passe du core-engineer : 19 mutants nommés tués.
+4. **Usages négatifs (F5/F7) revérifiés** — hôtes e-mail (runner/config.py:452) et webhook (runner/channels.py:198) refusent déjà blancs
+   et contrôles ; `covers_url` en cli.py:3186 ne peut changer `inside` à lui seul ; l'admission ne fait que réétiqueter. ERRATUM F7
+   (architecte) : un webhook `https://admin.w.example./` est refusé en amont par `check_host_form` (runner/channels.py:183, point final
+   interdit) ⇒ la bascule décrite en F7 est inatteignable.
+5. **Périmètre** — diff `src/` = `scope.py` + `scope_guard.py` seuls ; tests : nouveau `tests/test_scope_exclusion_hardening.py`
+   (183 cas) + `test_scope_ip_cidr.py` + `test_request_journal.py` (point 1) ; pipeline recon, `parse_http_url`, `config.py` INCHANGÉS.
+6. **Suivis OUVERTS** inchangés : (c), (e), (f), (g) (§S6-4.3).
