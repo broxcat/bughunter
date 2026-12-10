@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.34 — S6-2 FIGÉ : orchestration recon déterministe (2026-12-10, branche `feat/s6-recon-pipeline`, base 94a30fa)** :
+> **Statut : v1.35 — S6-3 FIGÉ : guard — actifs IP/CIDR et segments point (2026-12-10, branche `feat/s6-guard-ip-cidr`, base 1470b0e)** :
+> PLAN seul (« Incrément S6-3 », fin du fichier), décisions utilisateur. `scope.py` SEUL : `_ip_literal` (IPv4 décimal pointé strict, IPv6
+> sans zone ni crochets, ne lève jamais) ; `asset_allows_host` admet un littéral IP sous un actif IP (égalité canonique) ou CIDR
+> (appartenance, `strict=False`, R1 : CIDR à zone jamais) — syntaxique, sans DNS, disjonction nom/IP, ajout strict côté admission ;
+> `is_excluded` ajoute les exclusions IP/CIDR (deny-first, IPv4 mappée comprise) ; `asset_allows_url` REJETTE tout segment `.`/`..`
+> (`..;`, `%3b` compris) pour tout format d'actif ⇒ `OUT_OF_SCOPE`. `scope_guard.py` (diff VIDE), `parse_http_url`, pipeline INCHANGÉS ;
+> flux 3 (nmap) effectif. Hyp. 376 REMPLACÉE. I177–I183, hyp. 404–413.
+>
+> **Historique — v1.34 — S6-2 FIGÉ : orchestration recon déterministe (2026-12-10, branche `feat/s6-recon-pipeline`, base 94a30fa)** :
 > PLAN seul (« Incrément S6-2 », fin du fichier). `recon_pipeline.py` : `phase0` (wildcard → subfinder, hôte/URL → httpx, IP/CIDR → nmap,
 > fail closed tant que le guard refuse IP/CIDR), ordre FIGÉ subfinder → httpx → favicon gardé → clustering → nmap (hors CDN) → httpx ports
 > → katana/gau/ffuf → nuclei `-tags` ; `oos_drops` à 9 clés fixes ; `assets.json` + `recon.md` dans `bughunter_<t>/`. Outillage : httpx
@@ -384,6 +392,12 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.35 (2026-12-10, S6-3 — guard : actifs IP/CIDR et segments point)** — PLAN seul. Section « Incrément S6-3 » (fin du fichier),
+  décisions utilisateur : `_ip_literal` + branche IP (égalité canonique) / CIDR (`strict=False`) dans `asset_allows_host` (syntaxique, sans
+  DNS, disjonction nom/IP, ajout strict ; R1 : CIDR à zone jamais) ; exclusions IP/CIDR deny-first dans `is_excluded` (IPv4 mappée
+  comprise) ; `_has_dot_segment` en tête de `asset_allows_url` (rejet ⇒ `OUT_OF_SCOPE`, `..;`/`%3b` compris). `scope.py` seul,
+  `scope_guard.py` diff vide, pipeline inchangé (flux 3 effectif). Hyp. 376 REMPLACÉE, 375/377/380 annotées. I177–I183, hyp. 404–413.
+  Rôles : core-engineer ‖ reviewer.
 - **v1.34.2 (2026-12-10, S6-2 — livraison)** — PLAN seul. §S6-2.13 : revue PASS au second passage ; gate vert ; mutants 72/75 tués
   (P37, W06, N04 équivalents) ; commits `7f50010`, `c2faff7`, `16cf8ce`, `a0e2111`, `e09ffd9` ; suivis ouverts listés.
 - **v1.34.1 (2026-12-10, S6-2 — amendement BLOCK du relecteur)** — PLAN seul. §S6-2.12 (prévaut sur S6-2.2(2), S6-2.3(2)/(7)/(9),
@@ -3426,17 +3440,22 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      ffuf serait bruyant ⇒ refus plutôt que repli.
 375. **(S6-1, v1.33.1) Segments `.`/`..` et échappements refusés DANS `run_ffuf`, guard intact** — le guard « couvre » `…/app/../admin`
      que le serveur normalise hors scope ; corriger le guard touche tous les outils ⇒ incrément dédié (suivi §S6-1.7(8)).
-376. **(S6-1, v1.33.1) Actif IP/CIDR refusé par `asset_allows_host` ⇒ `run_nmap` ne scanne qu'une IP nommée par un actif URL** —
+     *(v1.35 : le guard rejette AUSSI les segments point, à paramètre compris, pour tous les outils — §S6-3.2(6), hyp. 408 ; le refus
+     local de `run_ffuf` reste en défense en profondeur.)*
+376. **(S6-1, v1.33.1) Actif IP/CIDR refusé par `asset_allows_host` ⇒ `run_nmap` ne scanne qu'une IP nommée par un actif URL**
+     *(REMPLACÉE par S6-3 (hyp. 404), v1.35 : un actif IP/CIDR admet ses littéraux IP ; texte d'origine conservé)* —
      fail closed, rien ne sort ; étendre le guard change sa sémantique pour tous les outils ⇒ incrément guard, décision utilisateur. Complète 362.
 377. **(S6-2) Flux 3 (IP/CIDR → nmap) routé mais fail closed** — le guard refuse les actifs IP/CIDR (hyp. 376, F4) : chaque IP d'entrée est
      retirée par `run_nmap` et comptée sous `nmap` ; une IP n'est scannée que si le guard l'admet (aujourd'hui : nommée par un actif URL).
      Voulu, pas un défaut : le routage reste observable et devient effectif le jour où le guard admet IP/CIDR.
+     *(v1.35 : flux 3 EFFECTIF dès qu'un actif IP/CIDR admet l'IP — §S6-3, I183.)*
 378. **(S6-2) Apex wildcard proposé à httpx puis refusé** — `matches_host` ne couvre jamais l'apex (F7) ⇒ compté sous `phase0` sauf si un
      actif DOMAIN/HOSTNAME le nomme ; même comportement que `_seed_targets` (qui le retirait en silence), désormais compté.
 379. **(S6-2) Apex subfinder non filtré** — subfinder interroge des sources passives (F3), aucune requête vers la cible ; ses SORTIES sont
      filtrées (wrapper + pipeline).
 380. **(S6-2) IP résolues hors scope comptées sous `httpx`** — re-filtre IP ⇒ `check_host` ; tant que le guard refuse les IP, un nom a en
      général `ips == []` et `ports == []` dans `assets.json`. Compter plutôt que taire : l'écart est auditable.
+     *(v1.35 : une IP résolue est admise quand un actif IP/CIDR la couvre — §S6-3.2(2), I183.)*
 381. **(S6-2) « Jamais écrite » vise les valeurs DÉCOUVERTES** — les listes `phase0` viennent de `scope.json` (saisie utilisateur) ;
      `subfinder`/`nmap` y restent non filtrées pour rendre le routage observable ; `raw/` reste régi par son contrat existant.
 382. **(S6-2) Favicon par `HttpClient`, catégorie `ACTIVE_SCANNING`, `/favicon.ico` seulement** — convention recon (F9) ; jamais un `href`
@@ -3480,6 +3499,27 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      sans élargir le scope.
 403. **(S6-2, v1.34.1) Écarts acceptés** — `-all` sur l'argv subfinder (passif, erratum I89) ; tests et sortie CLI mis à jour
      (S6-2.12(5)(c)) ; cosmétique de `recon.md` (S6-2.12(5)(d)).
+404. **(S6-3) Appartenance IP/CIDR purement syntaxique, sans DNS** — littéraux comparés par `ipaddress` ; aucune résolution dans le guard
+     (pas de dépendance réseau ni de TOCTOU DNS) ; disjonction nom/IP dans les deux sens ; ajout strict côté admission. Remplace 376.
+405. **(S6-3) IPv6 mappée IPv4 (`::ffff:a.b.c.d`) jamais admise par un actif IPv4** — versions différentes ⇒ faux, fail closed ; côté
+     exclusions elle EST refusée (deny-first, `ipv4_mapped`, §S6-3.2(5)).
+406. **(S6-3) Zone id (`%`) et crochets refusés dans l'hôte** — `ipaddress` ignore la zone dans l'appartenance (F4) ⇒ refus explicite ;
+     un actif IP à zone ne correspond jamais (égalité avec la zone).
+407. **(S6-3) IPv4 en décimal pointé strict seulement** — `0x7f.0.0.1`, `2130706433`, `127.1`, zéros de tête, point final ne sont pas des
+     IP (règle de `_detect_ip`) ⇒ refusés sous IP/CIDR ; verdict des actifs nom inchangé (I179).
+408. **(S6-3) Segments point : REJET, pas normalisation ; motif `OUT_OF_SCOPE`** — normaliser ferait dépendre le verdict de la lecture du
+     serveur (`..;` sous Tomcat/Jetty/Spring) ; rejeter est fail closed et ne crée aucun motif. Règle dans `asset_allows_url`, pas dans
+     `parse_http_url` (classifieur partagé ; ordre des motifs de `run_ffuf`, F5). Requête non inspectée (pas un chemin).
+409. **(S6-3) Pipeline INCHANGÉ ; IPv6 toujours non scannée par nmap** — `_asset_seeds` écarte l'IPv6 avec note (F3) ; le guard admet
+     désormais l'IPv6 couverte (`check_host`/`check_url`), le flux nmap reste IPv4.
+410. **(S6-3, R1) Actif CIDR à zone id jamais correspondant** — `detect_scope_asset` accepte `fe80::%eth0/64` et `ipaddress` ignore la zone
+     (F6) ; symétrique de 406, fail closed, réversible par amendement.
+411. **(S6-3) Adresse construite par `IPv4Address`/`IPv6Address`** — `$` des regex tolère un `
+` final, le constructeur le rejette (F6) ;
+     `_ip_literal` ne lève jamais (ValueError ⇒ None).
+412. **(S6-3) `ScopeAsset.executable` INCHANGÉ** — jamais lu à l'exécution (F1) ; le modifier élargirait le diff sans effet.
+413. **(S6-3) Exclusions IP/CIDR effectives, deny-first** — avant, une exclusion CIDR n'excluait rien (F2) ; l'ajout n'élargit que le
+     refus, les contrôles chaîne/wildcard restent premiers.
 
 ---
 
@@ -14983,3 +15023,120 @@ les deux racines (F8) ; `https://ex.com/` est semé dans `endpoints.jsonl` (:833
        comptée sous `oos_drops["nmap"]` ;
    (b) `assets.json` non écrit par la campagne (`views_dir=None`, hyp. 384) ;
    (c) S6-1.8(3)(a) (segments point à paramètre, guard) toujours ouvert.
+
+## Incrément S6-3 — guard : actifs IP/CIDR et segments point (FIGÉ v1.35, 2026-12-10 ; base 1470b0e)
+> PLAN seul, aucun code. Sémantique DÉCIDÉE par l'utilisateur (via le lead), figée telle quelle ; une seule résolution architecte (R1,
+> fail closed). Seul `src/bughunter/security/scope.py` change (+ tests) ; `scope_guard.py` (diff VIDE, contrainte dure), `parse_http_url`,
+> `config.py`, `recon_pipeline.py`, `external.py` INCHANGÉS. Prévaut sur hyp. 376 et S6-2 F4. Ferme S6-1.7(8)(a)/(b), S6-1.8(3)(a)/(b),
+> S6-2.13(2)(a)/(c). Invariants I177–I183, hyp. 404–413 (§13).
+
+### S6-3.1 Faits (F1–F5 vérifiés par le lead, F6 par l'architecte ; lignes à 1470b0e)
+(F1) `asset_allows_host` (scope.py:285) finit par `return False` pour les formats IP/CIDR (hyp. 376). `detect_scope_asset` normalise déjà
+l'IP (`_detect_ip` : IPv4 décimal pointé strict sans zéro de tête ; IPv6 via `ipaddress`, `str` canonique) et le CIDR
+(`f"{address}/{prefix}"`, bits d'hôte possibles ⇒ parser avec `strict=False`). `ScopeAsset.executable` n'est jamais lu à l'exécution
+(grep) — INCHANGÉ.
+(F2) `config._split_exclusions` (config.py:453) range les exclusions IP/CIDR, normalisées, dans `policy.host_exclusions` ; `is_excluded`
+(scope.py:213) ne fait que du filtrage chaîne/wildcard ⇒ aujourd'hui une exclusion CIDR n'exclut RIEN.
+(F3) `recon_pipeline._asset_seeds` développe déjà les CIDR IPv4 (≤ 256 hôtes, troncature notée) et écarte l'IPv6 avec note ; chaque IP
+passe ensuite par `guard.check_host` (recon_pipeline.py:462/624, `run_nmap` external.py:1160). Aucun changement de pipeline : le flux 3
+(IP/CIDR → nmap) s'allume de lui-même.
+(F4) `ipaddress` : `IPv4Address in IPv6Network` vaut False (pas d'exception) ; `ip_address('fe80::1%eth0') in ip_network('fe80::/64')`
+vaut True (zone ignorée) ⇒ les zone ids doivent être refusés EXPLICITEMENT ; `urlsplit('http://[fe80::1%25eth0]/').hostname ==
+'fe80::1%25eth0'`.
+(F5) `asset_allows_url` est l'UNIQUE prédicat d'appartenance d'URL (`check_url`, `check_redirect`, `covers_url`, `check_callback`,
+`Scope.allows_url`) ; `run_ffuf` applique son refus local de segment point (motif [4]) AVANT le guard (motif [5]) ⇒ motifs de
+`FFUF_URL_REFUSALS` inchangés. Règle dans `parse_http_url` REJETÉE : aussi classifieur URL/hôte (campagne, admission, moteur, checkpoints),
+et l'ordre des motifs de `run_ffuf` changerait (I153).
+(F6) `detect_scope_asset('fe80::%eth0/64')` ⇒ CIDR `fe80::%eth0/64` et `IPv6Address('fe80::1') in ip_network('fe80::%eth0/64')` vaut
+True ; `_IPV4_RE`/`_OCTET_RE` (ancrés par `$`) tolèrent un `\n` final, alors que `ipaddress.IPv4Address('1.2.3.4\n')` lève.
+
+### S6-3.2 Sémantique FIGÉE (`scope.py` seul ; core-engineer)
+Contrat (privé, non exporté) :
+```python
+def _ip_literal(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None: ...
+def _has_dot_segment(path: str) -> bool: ...
+```
+1. **`_ip_literal`** — IPv4 UNIQUEMENT en décimal pointé strict (même règle que `_detect_ip` : `_IPV4_RE` + `_OCTET_RE` ≤ 255) ⇒
+   `0x7f.0.0.1`, `2130706433`, `127.1`, `203.000.113.005`, `203.0.113.5.` ne sont PAS des IP. IPv6 seulement si `value` contient `:`,
+   AUCUN `%` (zone id), AUCUN `[`/`]`, et si `ipaddress.IPv6Address(value)` parse. Sinon None. Ne lève JAMAIS. L'adresse est construite par
+   `ipaddress.IPv4Address(value)` / `IPv6Address(value)` (ValueError ⇒ None) : un `\n` final toléré par `$` est donc refusé (F6, hyp. 411).
+2. **`asset_allows_host`** — nouvelle branche pour `fmt` `IP`/`CIDR` : `address = _ip_literal(host)` ; None ⇒ False. `IP` ⇒
+   `address == ipaddress.ip_address(asset.normalized)` (égalité canonique v4/v6 ; un actif à zone ne correspond jamais). `CIDR` ⇒
+   `address in ipaddress.ip_network(asset.normalized, strict=False)` (versions différentes ⇒ False). Toute ValueError ⇒ False. RIEN
+   d'autre ne change dans la fonction : branches DOMAIN/SUBDOMAIN/HOSTNAME/WILDCARD et URL identiques à l'octet près.
+   **R1 (résolution architecte, fail closed, F6)** : un actif `CIDR` dont `normalized` contient `%` ne correspond JAMAIS (symétrique de
+   l'actif IP à zone ; sans cela `fe80::1` serait admis sous `fe80::%eth0/64`). Hyp. 410.
+3. **Disjonction (invariant)** — un actif IP/CIDR n'admet JAMAIS un nom DNS (`_ip_literal` vaut None pour tout nom) ; un actif
+   DOMAIN/SUBDOMAIN/HOSTNAME/WILDCARD n'admet JAMAIS un littéral IP (code inchangé : `normalize_fqdn` rejette l'IPv4-comme-FQDN et `:` ;
+   HOSTNAME = un seul label). Actifs URL INCHANGÉS (égalité de chaîne sur leur propre autorité : une URL à autorité IP littérale continue de
+   couvrir ce littéral, une URL nommée ne couvre jamais une IP). AUCUNE résolution DNS dans le guard : appartenance purement syntaxique.
+   L'IPv6 mappée IPv4 (`::ffff:a.b.c.d`) ne correspond PAS à un actif IPv4 (versions différentes, fail closed).
+4. **Strictement additif côté admission** — l'ensemble des paires (actif, hôte) admises ne grandit QUE pour des hôtes littéraux IP sous
+   des actifs IP/CIDR.
+5. **Exclusions deny-first** — `is_excluded` garde ses contrôles chaîne/wildcard EN PREMIER puis AJOUTE : si `_ip_literal(host)` est une
+   adresse et que la règle parse en `ipaddress.ip_network(rule, strict=False)` (IP nue = /32 ou /128 ; ValueError ⇒ règle ignorée), exclu
+   si l'adresse est dans ce réseau, OU si l'hôte est IPv6 avec `ipv4_mapped` non None et l'IPv4 mappée dans ce réseau. N'élargit que
+   l'ensemble refusé.
+6. **Segments point = REJET (pas de normalisation)** — `_has_dot_segment(path)` vrai ssi un segment `s` de `path.split("/")` vérifie
+   `unquote(s).split(";", 1)[0] in (".", "..")` : couvre `.`, `..`, `..;`, `.;x`, `..%3b`, `..;jsessionid=x` (`%2e`/`%2f`/`%5c`/`%25`/`\`
+   déjà refusés par `parse_http_url`). Appliqué en tête de `asset_allows_url` sur le chemin de l'URL DEMANDÉE (après le refus existant
+   parse/userinfo), pour TOUT format d'actif (un segment point contourne aussi une exclusion d'URL à préfixe `/admin/*` sous un actif
+   DOMAIN). Effet : `check_url` ⇒ `OUT_OF_SCOPE` (aucun actif ne couvre), `covers_url` ⇒ False. `https://h/app/.well-known`,
+   `https://h/app/x..y`, `https://h/app/...` restent couverts. La requête n'est pas inspectée. `parse_http_url` INCHANGÉ ; le refus local
+   de `run_ffuf` reste en défense en profondeur.
+
+### S6-3.3 Suivis fermés et textes remplacés
+- §S6-1.7(8)(a) FERMÉ : segments point rejetés par le guard pour tous les outils (point 6) ; échappements déjà refusés en amont (erratum
+  I153, §S6-1.8(1)). §S6-1.8(3)(a) FERMÉ (segments point à paramètre, point 6). §S6-1.7(8)(b) et §S6-1.8(3)(b) FERMÉS (points 1–5).
+- S6-2 F4 (« Guard INCHANGÉ ») REMPLACÉ ; §S6-2.13(2)(a)/(c) et la partie guard de §S6-2.11(3) FERMÉES : le flux 3 est effectif (I183).
+- Hyp. 376 REMPLACÉE par 404 ; 375, 377 et 380 annotées en place (§13).
+- Restent OUVERTS : §S6-2.13(2)(b) (`assets.json` non écrit par la campagne) ; IPv6 jamais scannée par nmap (hyp. 409).
+
+### S6-3.4 Invariants (core-engineer, `tests/test_scope_ip_cidr.py` sauf I183 ; vérifiés et mutation-testés par le reviewer)
+- **I177 Égalité IP canonique** — actif `203.0.113.5` admet `203.0.113.5`, refuse `203.0.113.6` ; actif `2001:db8::1` (saisi aussi
+  `2001:DB8:0:0::1` et `[2001:db8::1]`) admet `2001:db8::1`, `2001:DB8::1`, `2001:0db8:0:0:0:0:0:1`, refuse `2001:db8::2` ; actif
+  `fe80::1%eth0` ne correspond jamais. `ScopeGuard` RÉEL : `check_host` ALLOW, `check_url("http://[2001:db8::1]/")` ALLOW. Mutant : branche
+  IP retirée (rouge).
+- **I178 Appartenance CIDR** — `10.0.0.0/24` admet `10.0.0.0`, `10.0.0.1`, `10.0.0.255`, refuse `10.0.1.0` et `9.255.255.255` (juste hors
+  bornes) ; `10.0.0.5/24` (bits d'hôte) admet `10.0.0.77` ; `2001:db8::/32` admet `2001:db8:ffff::1`, refuse `2001:db9::` ; `/32` IPv4 et
+  `/128` IPv6 = égalité ; `10.0.0.0/8` refuse `2001:db8::1` et `::ffff:10.0.0.1` (versions) ; `fe80::%eth0/64` refuse `fe80::1` (R1).
+  Mutants : `strict=False` retiré, `in` → `==`, garde `%` CIDR retirée (rouges).
+- **I179 Disjonction et ajout strict** — actifs IP/CIDR refusent `example.com`, `localhost`, `a.10.0.0.1.example` ; actifs DOMAIN
+  `example.com`, SUBDOMAIN, HOSTNAME `localhost`, WILDCARD `*.example.com` refusent `127.0.0.1`, `::1`, `203.0.113.5`. Preuve d'ajout
+  strict : (i) `git diff 1470b0e -- src/bughunter/security/scope.py` ne touche AUCUNE ligne des branches nom/URL de `asset_allows_host`
+  (relu par le reviewer) ; (ii) corpus FIGÉ de paires (actif non IP/CIDR, hôte) — actifs DOMAIN, SUBDOMAIN, HOSTNAME, WILDCARD, URL
+  `https://203.0.113.5/app/`, URL `https://example.com/` ; hôtes `example.com`, `a.example.com`, `localhost`, `203.0.113.5`, `127.0.0.1`,
+  `::1`, `2001:db8::1`, `0x7f.0.0.1`, `2130706433`, `[::1]`, `fe80::1%eth0`, `""` — verdicts attendus calculés sur 1470b0e (copie
+  jetable) et figés en LITTÉRAUX dans le test. Toute paire changée = BLOCK.
+- **I180 Formes alternatives refusées, jamais d'exception** — sous `127.0.0.1` et `127.0.0.0/8` : `0x7f.0.0.1`, `2130706433`, `127.1`,
+  `127.000.000.001`, `127.0.0.1.`, `127.0.0.1\n`, ` 127.0.0.1`, `[127.0.0.1]` ; sous `fe80::/64` : `fe80::1%eth0`, `fe80::1%25eth0`,
+  `[fe80::1]` ; plus `""`, `:`, `::::`, `1.2.3`, `256.0.0.1` ⇒ tous False, aucune exception (`_ip_literal` direct ET `asset_allows_host`) ;
+  `check_url("http://[fe80::1%25eth0]/")` sous `fe80::/64` ⇒ refus. Mutants : garde `%` retirée (rouge) ; gardes `:` et `[`/`]` retirées
+  = équivalents attendus (`IPv6Address` les rejette déjà), à documenter.
+- **I181 Exclusions IP/CIDR deny-first** — actif `10.0.0.0/24` + exclusion `10.0.0.128/25` ⇒ `10.0.0.129` refusé, `10.0.0.127` admis ;
+  exclusion IP nue `10.0.0.7` ⇒ `10.0.0.7` refusé ; `is_excluded("::ffff:10.0.0.9", ["10.0.0.0/24"])` vrai ; règle non réseau
+  (`*.example.com`) ignorée par la nouvelle branche sans exception ; résultats chaîne/wildcard existants inchangés. `ScopeGuard` RÉEL
+  chargé par `config` : `check_host` ⇒ motif d'exclusion existant. Mutants : branche `ipv4_mapped` retirée, `in` → `==` (rouges).
+- **I182 Segments point rejetés** — actif `https://h/app/` + exclusion `/admin/*`, puis actif DOMAIN `h` : `https://h/app/../admin/`,
+  `https://h/app/./x`, `https://h/app/..`, `https://h/app/..;/admin/`, `https://h/app/.;/x`, `https://h/app/..%3b/admin/`,
+  `https://h/app/..;jsessionid=x/admin/` ⇒ `check_url` `OUT_OF_SCOPE`, `covers_url` False ; `https://h/app/.well-known`,
+  `https://h/app/x..y`, `https://h/app/...`, `https://h/app/?q=../x` couverts. `test_recon_nmap_ffuf.py` (I153, `FFUF_URL_REFUSALS`) vert
+  SANS modification. Mutants : `unquote` retiré, `split(";", 1)[0]` retiré, contrôle limité aux actifs URL (rouges).
+- **I183 Pipeline** (core, `tests/test_recon_orchestration.py`, runner FAKE) — monde `world` : argv nmap = `[INPUT_IP, SCAN_IP]` (tri
+  `_ipv4_int`), `CDN_IP` absent ; `EXPECTED_DROPS["nmap"]` 2 ⇒ 1 (`STRAY_IP` seul) ; `phase0.nmap` de `assets.json` inchangé. Une IP
+  résolue en passe 1, couverte par un actif CIDR mais hors des graines Phase 0 (CIDR `/22` tronqué à 256, I154) : `cdn` True ⇒ absente de
+  l'argv nmap, `cdn_excluded == 1`, `oos_drops` NON incrémenté ; sans `cdn` ⇒ présente. Une IP Phase 0 n'est jamais exclue CDN (I157
+  inchangé).
+
+### S6-3.5 Tests existants, rôles, gate, unités
+1. `tests/test_recon_orchestration.py` fige l'ancien refus : commentaire de `INPUT_IP` (« refused by the guard (hyp. 376) »),
+   `test_nmap_argv_keeps_the_url_named_ip_only`, `EXPECTED_DROPS["nmap"]`. Ces assertions sont MISES À JOUR à la nouvelle vérité
+   (`INPUT_IP` scanné), chaque changement justifié par I183 et listé au commit. AUCUNE autre assertion existante ne peut être affaiblie ;
+   `tests/test_scope.py` (dont `executable` False pour IP/CIDR), `test_recon_nmap_ffuf.py`, `test_runner_egress.py` restent verts SANS
+   modification.
+2. Rôles. **core-engineer** : `src/bughunter/security/scope.py` SEUL + nouveau `tests/test_scope_ip_cidr.py` (I177–I182) + mises à jour de
+   `tests/test_recon_orchestration.py` (I183). **reviewer** (sans outil d'écriture) : gate `./scripts/check.sh` (make non installé) vert ;
+   mutants nommés en I177–I182 sur copie jetable avec `PYTHONDONTWRITEBYTECODE=1` et `__pycache__` purgé ; `git diff --stat 1470b0e --
+   src/` ne liste QUE `scope.py` ; contrainte dure : `git diff 1470b0e -- src/bughunter/security/scope_guard.py` VIDE ; relit I179(i).
+3. Unités (commit SEULEMENT sur ordre du lead) : (1) `docs(plan): S6-3 frozen — guard IP/CIDR membership, dot-segment rejection (v1.35)` ;
+   (2) `feat(scope): IP/CIDR asset membership and exclusions, dot-segment rejection (S6-3)`.
