@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, get_args
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_to_bytes, urlsplit
 
 from .policy import TimeWindow
 
@@ -32,6 +32,9 @@ _ESCAPE_RE = re.compile(r"\\([*.])")
 _FORBIDDEN_CHARS_RE = re.compile(r"[\s\x00-\x1f\x7f\\]")
 _AMBIGUOUS_ENCODING_RE = re.compile(r"%2e|%2f|%5c|%25", re.IGNORECASE)
 _IPV4_AS_FQDN_RE = re.compile(r"^\d+(\.\d+){3}$")
+_MALFORMED_ESCAPE_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_DECODED_FORBIDDEN_RE = re.compile(r"[%\\\x00-\x1f\x7f-\x9f]")
+_SLASH_RUN_RE = re.compile(r"/{2,}")
 
 
 class ScopeError(ValueError):
@@ -236,7 +239,17 @@ def is_excluded(host: str, exclusions: list[str]) -> bool:
     A wildcard host that overlaps an exclusion also counts as excluded. A strict IP literal
     host is also excluded by any IP/CIDR rule containing it (an IPv4-mapped IPv6 host by
     its IPv4 too); a rule that is not a network is skipped by that check (S6-3.2 (5)).
+    The verdict on ``host`` as given OR on ``host.lower().rstrip(".")`` (if non-empty): an
+    exclusion normalises at least as much as coverage (``normalize_fqdn``) — S6-4.2 (4), F3.
     """
+    if _is_excluded_as_is(host, exclusions):
+        return True
+    folded = host.lower().rstrip(".")
+    return bool(folded) and _is_excluded_as_is(folded, exclusions)
+
+
+def _is_excluded_as_is(host: str, exclusions: list[str]) -> bool:
+    """The pre-S6-4 ``is_excluded`` body, unchanged: ``host`` compared exactly as given."""
     for rule in exclusions:
         if matches_host(host, rule):
             return True
@@ -355,12 +368,39 @@ def _has_dot_segment(path: str) -> bool:
     return any(unquote(s).split(";", 1)[0] in (".", "..") for s in path.split("/"))
 
 
+def canonical_path(path: str) -> str | None:
+    """THE single path normalisation point (S6-4.2 (1)); None = malformed. Never raises.
+
+    In order: (1) a ``%`` not followed by two hex digits; (2) ONE percent-decoding to bytes
+    then strict UTF-8 (overlong, invalid, surrogate, truncated sequences — and a raw lone
+    surrogate, F8); (3) a decoded ``%`` (no second decoding), ``\\`` or a C0/DEL/C1 control;
+    (4) a ``/`` introduced by decoding; (5) a dot segment (``_has_dot_segment``) — each ⇒
+    None. Else the decoded text, every segment cut at its first ``;``, then runs of ``/``
+    merged into one; case PRESERVED. A validity gate for coverage, the comparison basis for
+    path exclusions only (hyp. 414).
+    """
+    if _MALFORMED_ESCAPE_RE.search(path):
+        return None
+    try:
+        decoded = unquote_to_bytes(path).decode("utf-8")
+    except UnicodeError:
+        return None
+    if _DECODED_FORBIDDEN_RE.search(decoded):
+        return None
+    if decoded.count("/") != path.count("/"):
+        return None
+    if _has_dot_segment(path):
+        return None
+    cut = "/".join(segment.split(";", 1)[0] for segment in decoded.split("/"))
+    return _SLASH_RUN_RE.sub("/", cut)
+
+
 def asset_allows_url(asset: ScopeAsset, value: str) -> bool:
     """True if ``asset`` authorises the full URL (origin + path-prefix for URL assets)."""
     split = parse_http_url(value)
     if split is None or split.username or split.password:
         return False
-    if _has_dot_segment(split.path):
+    if canonical_path(split.path) is None:  # validity gate only, never the comparison (F6)
         return False
     if not asset_allows_host(asset, split.hostname):
         return False

@@ -38,6 +38,7 @@ from .scope import (
     ScopeAsset,
     asset_allows_host,
     asset_allows_url,
+    canonical_path,
     is_excluded,
     parse_http_url,
 )
@@ -112,6 +113,9 @@ _ACTION_RE = re.compile(
     re.IGNORECASE,
 )
 _ACTION_PARAM_KEY_RE = re.compile(r"^(action|method|operation|command|cmd)$", re.IGNORECASE)
+# S6-4.2 (5): a host carrying any whitespace (Unicode ``\s``) or control is refused as is,
+# never stripped — ``.strip()`` judged a different string from the caller's.
+_HOST_BLANK_OR_CONTROL_RE = re.compile(r"[\s\x00-\x1f\x7f]")
 
 
 def is_safe_read_url(value: str) -> bool:
@@ -263,8 +267,10 @@ class ScopeGuard:
     # -- axis 1 ---------------------------------------------------------------
 
     def check_host(self, host: str) -> Decision:
-        """Host-level check: exclusions (deny wins) then asset coverage."""
-        h = host.strip().lower()
+        """Host-level check: blank/control refusal, exclusions (deny wins), asset coverage."""
+        if _HOST_BLANK_OR_CONTROL_RE.search(host):
+            return Decision(False, "BAD_URL", "host contains whitespace or a control character")
+        h = host.lower()
         if not h:
             return Decision(False, "BAD_URL", "empty host")
         if is_excluded(h, self.policy.host_exclusions):
@@ -405,9 +411,20 @@ class ScopeGuard:
         return float(self._clock())
 
     def _url_excluded(self, path: str) -> bool:
+        """S6-4.2 (3): a malformed path (``canonical_path`` None) is excluded (fail closed).
+        Per rule: the legacy raw prefix test (kept verbatim: monotone by construction) OR a
+        malformed rule (deny wins: excludes everything) OR a case-insensitive prefix match of
+        the canonical forms (``str.lower()`` on both sides)."""
+        canon = canonical_path(path)
+        if canon is None:
+            return True
+        folded = canon.lower()
         for rule in self.policy.url_exclusions:
             prefix = rule[:-2] if rule.endswith("/*") else rule
             if path == prefix or path.startswith(prefix):
+                return True
+            canon_prefix = canonical_path(prefix)
+            if canon_prefix is None or folded.startswith(canon_prefix.lower()):
                 return True
         return False
 

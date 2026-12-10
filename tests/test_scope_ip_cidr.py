@@ -301,10 +301,9 @@ def test_i180_zone_ids_refused_under_a_link_local_cidr() -> None:
 @pytest.mark.parametrize("value", NOT_IP_LITERALS)
 def test_i180_garbage_never_raises_in_the_guard(value: str) -> None:
     guard = _guard(["127.0.0.0/8", "fe80::/64", "203.0.113.5"], ["10.0.0.0/8", "bad/99"])
-    # check_host strips + lowercases its input first (pre-S6-3, unchanged): only a padded
-    # strict literal survives that, the predicates themselves refuse it (above).
-    padded_literal = value != value.strip() and value.strip() in ("127.0.0.1", "203.0.113.5")
-    assert guard.check_host(value).allow is padded_literal
+    # S6-4.2(5) (strengthened, was: a padded strict literal admitted after strip): check_host
+    # refuses any blank/control char before anything else; nothing here is admitted.
+    assert guard.check_host(value).allow is False
     assert is_excluded(value, ["10.0.0.0/8", "garbage", "1.2.3.4/33", "::/129"]) is False
 
 
@@ -347,7 +346,7 @@ def test_i181_is_excluded_ip_branch(host: str, rules: list[str], expected: bool)
 # Name/wildcard results of is_excluded, generated once on 1470b0e (same procedure as I179).
 EXCLUSION_HOSTS = CORPUS_HOSTS + ["*.example.com", "*.b.example.com"]
 OLD_EXCLUDED_BY_RULE: dict[str, tuple[str, ...]] = {
-    "example.com": ("example.com",),
+    "example.com": ("example.com", "EXAMPLE.COM"),  # S6-4.2(4): case-folded host form too
     "*.example.com": ("a.example.com", "b.a.example.com", "*.example.com", "*.b.example.com"),
     "localhost": ("localhost",),
     "a.example.com": ("a.example.com", "*.example.com"),
