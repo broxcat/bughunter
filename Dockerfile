@@ -10,8 +10,9 @@
 # README install lines). To bump a tool, resolve its latest stable tag
 # (e.g. `go list -m github.com/projectdiscovery/nuclei/v3@latest`) and update both here
 # and README.md.
-# Go base: the five pinned tools' go.mod require Go >= 1.26, and the official golang images set
-# GOTOOLCHAIN=local (no implicit toolchain download), so the image MUST carry Go >= 1.26.
+# Go base: the pinned tools' go.mod require Go >= 1.26 (ffuf: >= 1.20), and the official golang
+# images set GOTOOLCHAIN=local (no implicit toolchain download), so the image MUST carry
+# Go >= 1.26.
 # Kept equal to GO_VERSION of scripts/install-recon-tools.sh (tests/test_recon_install_script.py).
 FROM golang:1.27.4-bookworm AS gotools
 ENV GOBIN=/out
@@ -20,21 +21,25 @@ RUN mkdir -p /out \
     && go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0 \
     && go install github.com/projectdiscovery/katana/cmd/katana@v1.8.0 \
     && go install github.com/lc/gau/v2/cmd/gau@v2.2.4 \
-    && go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1
+    && go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1 \
+    && go install github.com/ffuf/ffuf/v2@v2.3.0
 
 # ---- Stage 2: Python runtime ----------------------------------------------
 FROM python:3.12-slim-bookworm AS runtime
 
 # ca-certificates: the recon tools make outbound TLS requests (scope-gated by bughunter).
+# nmap: the distribution package — NOT pinned (follows the distribution's security updates;
+# bughunter only depends on its -oX XML format), run as a TCP connect scan by the non-root user.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates nmap \
     && rm -rf /var/lib/apt/lists/*
 
 # uv: pinned, copied from the official distroless image (matches the dev toolchain).
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /usr/local/bin/
 
 # The recon binaries, onto PATH. `bughunter status` will now list them as present.
-COPY --from=gotools /out/subfinder /out/httpx /out/katana /out/gau /out/nuclei /usr/local/bin/
+COPY --from=gotools /out/subfinder /out/httpx /out/katana /out/gau /out/nuclei /out/ffuf \
+    /usr/local/bin/
 
 WORKDIR /app
 
