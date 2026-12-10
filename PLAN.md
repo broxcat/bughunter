@@ -7,6 +7,7 @@
 > `is_excluded` ajoute les exclusions IP/CIDR (deny-first, IPv4 mappée comprise) ; `asset_allows_url` REJETTE tout segment `.`/`..`
 > (`..;`, `%3b` compris) pour tout format d'actif ⇒ `OUT_OF_SCOPE`. `scope_guard.py` (diff VIDE), `parse_http_url`, pipeline INCHANGÉS ;
 > flux 3 (nmap) effectif. Hyp. 376 REMPLACÉE. I177–I183, hyp. 404–413.
+> **v1.35.2** : S6-3 LIVRÉ — revue PASS au second passage (§S6-3.7), gate vert `12187 passed, 2 skipped`, mutants 22/25 tués (3 équivalents, 0 survivant) ; suivis ouverts dont (a) HIGH contournement des exclusions de chemin.
 > **v1.35.1** : amendement (§S6-3.6, prévaut) : assertion guard de `test_recon_nmap_ffuf.py:714` inversée (renforcement), deltas I183 (`assets.json`, `recon.md`, `EXPECTED_DROPS`) listés, erratum I182 (actif DOMAIN `h.example`) ; actif URL IPv6 à crochets = suivi.
 >
 > **Historique — v1.34 — S6-2 FIGÉ : orchestration recon déterministe (2026-12-10, branche `feat/s6-recon-pipeline`, base 94a30fa)** :
@@ -15158,3 +15159,23 @@ def _has_dot_segment(path: str) -> bool: ...
 3. **ERRATUM I182** : « actif DOMAIN `h` » est un label unique, classé HOSTNAME. Lire actif DOMAIN `h.example`, avec les URL de I182 sur
    l'hôte `h.example`. Bizarrerie PRÉEXISTANTE, hors S6-3 et INCHANGÉE : l'actif URL `https://[2001:db8::1]/` est normalisé en
    `https://2001:db8::1/` et ne couvre rien (fail closed). Suivi OUVERT (normalisation des actifs URL IPv6, incrément ultérieur).
+
+### S6-3.7 Livraison S6-3 (v1.35.2, 2026-12-10) (prévaut sur S6-3.5 pour ces points)
+> Revue : BLOCK au premier passage (trou de test : mutant X18 `strict=False` → `strict=True` dans `is_excluded` SURVIVANT, alors que
+> `_split_exclusions` conserve une exclusion à bits d'hôte `10.0.0.5/24` ⇒ le guard aurait échoué OUVERT), corrigé par tests seuls
+> (`f5747b4`) ; PASS au second passage. Gate : ruff OK, mypy OK, `12187 passed, 2 skipped`. Mutants : 25 lancés, 22 tués, 0 survivant.
+> Commits : `73fa0e9` PLAN v1.35, `803fa28` PLAN v1.35.1, `a0e1401` guard, `f5747b4` tests de revue.
+
+1. **Équivalents** : M4 (Python ≥ 3.11 : `ipaddress` impose déjà les règles d'octet ; fuzz de 402 220 entrées, 0 différence), M6 (crochets)
+   et X21 (contrôle `:`), tous deux déjà rejetés par `IPv6Address` (attendus, I180).
+2. **Preuve de disjonction (I179)** : 1 602 paires (actif non IP, hôte) identiques à 1470b0e. URL : 792 × 35, seuls changements = segment
+   point True ⇒ False et littéral IP sous IP/CIDR False ⇒ True. `is_excluded` n'exclut jamais moins qu'avant.
+3. **Suivis OUVERTS** (hors S6-3, décision utilisateur) :
+   (a) **HIGH**, guard, `scope_guard.py:407-410` `_url_excluded` : actif `h.example` + exclusion `/admin/*` ⇒ `/%61dmin/`, `//admin/` et
+       `/ADMIN/` admis (vérifié par le reviewer). Contournement PRÉEXISTANT des exclusions de chemin.
+   (b) `..%00` et l'UTF-8 surlong `%c0%ae%c0%ae` ne sont pas traités comme segments point.
+   (c) Un hôte IPv4 n'est pas exclu par une règle `::ffff:…/120` ; NAT64, 6to4 et IPv4-compatible non dépliés (n'importe que si un actif
+       IPv6 couvre ces plages).
+   (d) `check_host` retire les blancs avant comparaison ⇒ `"10.0.0.1\n"` admis au niveau du guard (hyp. 411 ne vaut qu'au niveau
+       `_ip_literal`).
+   (e) Actif URL `https://[2001:db8::1]/` normalisé sans crochets, ne couvre rien (fail closed ; §S6-3.6(3)).
