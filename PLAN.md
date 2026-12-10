@@ -1,6 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.36 — S6-4 FIGÉ : guard — chemin canonique, exclusions durcies (2026-12-10, branche `feat/s6-guard-exclusion-hardening`, base 04ee258)** :
+> **Statut : v1.37 — S8-A FIGÉ : checklists de hunt statiques, méthodologie externe distillée (2026-12-10, branche `feat/s8-hunt-methodology`, base 61a75e0)** :
+> PLAN seul (« Incrément S8-A », fin du fichier), décisions utilisateur + lead. DONNÉES seules : 18 checklists `src/bughunter/skills/hunt/<id>.md`
+> (frontmatter `vuln_class`/`stack`/`surface`/`wstg`/`risk`/`source`) + index-objet `hunt/_manifest.json` (vocabulaires fermés) ; résolution
+> `assets.skills_root() / "hunt"` ; aucun `src/**.py`, aucun `AssetKind`, manifeste principal octet pour octet inchangé, goldens intacts.
+> Clé `risk` ajoutée (S8B ne sélectionne jamais `mutating` par défaut), `source` = liste d'URL au commit `d192319`. Chargeur et sélection = S8B.
+> I190–I199, hyp. 421–436.
+>
+> **Historique — v1.36 — S6-4 FIGÉ : guard — chemin canonique, exclusions durcies (2026-12-10, branche `feat/s6-guard-exclusion-hardening`, base 04ee258)** :
 > PLAN seul (« Incrément S6-4 », fin du fichier), décisions utilisateur + lead. `scope.py` : `canonical_path` (public, point UNIQUE de
 > normalisation, ne lève jamais ; échappement malformé, UTF-8 non strict, `%`/`\`/contrôle décodé, `/` introduit, segment point ⇒ None ;
 > sinon décodé une fois, `;` coupé, `/` fusionnés, casse conservée) = PORTE de validité de `asset_allows_url`, jamais comparée (F6) ;
@@ -403,6 +410,12 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.37 (2026-12-10, S8-A — checklists de hunt statiques)** — PLAN seul. Section « Incrément S8-A » (fin du fichier), décisions
+  utilisateur + lead : méthodologie `alihussainzada/BugHunterMethodology` (`Methodology/`, 23 pages au commit `d192319`, sous-pages XSS
+  « WAF Bypass »/« Payloads » exclues) distillée en 18 checklists STATIQUES `skills/hunt/<id>.md` (détection seule, aucun texte copié,
+  aucune charge armée, aucun fetch à l'exécution) + index-objet `hunt/_manifest.json` (`schema`, `vocab` fermés, `checklists`) ;
+  frontmatter = entrée d'index ; clé `risk` ajoutée, `source` en liste ; manifeste principal et goldens INCHANGÉS (F4) ; aucun `.py`
+  sous `src/` ; chargeur/sélection = S8B. I190–I199, hyp. 421–436. Rôles : architect ‖ skill-author ‖ reviewer.
 - **v1.36.1 (2026-12-10, S6-4 — livraison)** — PLAN seul. §S6-4.6 : revue PASS après deux BLOCK (deux tests de
   `test_request_journal.py` épinglant l'ancien comportement, renforcés sous §S6-4.5(1) ; assertion `OUT_OF_SCOPE` tuant un mutant
   survivant) ; gate vert `12370 passed, 2 skipped` (exécution finale du lead après le correctif de la raison) ; mutants 42/45 tués (M01, M45, M43 équivalents) ; I189 et différentiel : 0 refusé → admis ; erratum F7 ;
@@ -1678,6 +1691,7 @@ bughunter-cli/
       vuln/{idor,ssrf,xss,auth-bypass,business-logic}/SKILL.md
       validate/SKILL.md
       report/SKILL.md
+      hunt/                   # (S8-A, FIGÉ v1.37) <id>.md (18 checklists statiques) + _manifest.json (index-objet) ; jamais dans le manifeste principal
     wordlists/                # (S6-2, FIGÉ v1.34) {common,php,wordpress,java,dotnet,node,python,api}.txt — ≤ 40 mots ffuf valides chacun, aucune charge
     eval/
       __init__.py
@@ -3554,6 +3568,35 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 419. **(S6-4) Décodage UNIQUE, `%` décodé rejeté** — un double encodage (`%2561`) se lit différemment selon la chaîne serveur ; rejeter
      est fail closed.
 420. **(S6-4) Aucun repli Unicode (NFKC, pleine chasse)** — hors périmètre S6-4, backlog §S6-4.3 (g).
+421. **(S8-A) Checklists sous `skills/hunt/`, plates, index propre** — héritent de l'embarqué, de la surcharge utilisateur et de la wheel
+     sans code (F1, F3) ; un nouvel `AssetKind` casserait `test_recon_wordlists.py:70` (F2).
+422. **(S8-A) Manifeste principal octet pour octet inchangé** — `render_manifest` l'injecte dans tout contexte hunter/surface et son sha256
+     est épinglé (F4) : y lister 18 checklists coûterait du contexte à chaque tour et régénérerait les goldens.
+423. **(S8-A) Index = OBJET JSON avec `vocab`** — S8B valide contre des données, pas du code ; un objet aiguillé par erreur vers
+     `load_manifest` donne `[]` (F5).
+424. **(S8-A) Clé `risk` ajoutée (écart aux 5 clés utilisateur)** — S8B ne doit jamais choisir seul une checklist mutante ; `risk` = MAX des
+     checks, une checklist `passive`/`active` ne contient aucun check mutant (variante renvoyée en « Out of bounds »).
+425. **(S8-A) `source` = LISTE d'URL au commit `d192319` (écart à « chaîne »)** — `recon`, `xss` et les 4 checklists de pile fusionnent
+     plusieurs pages ; commit épinglé = crédit reproductible, aucune résolution réseau.
+426. **(S8-A) Mass assignment ⇒ `WSTG-BUSL-02` (+ `WSTG-ATHZ-03`)** — v4.2 n'a pas d'id dédié ; `WSTG-INPV-20` n'existe que dans la
+     version courante, mêler les versions casserait le vocabulaire v4.2 uniforme du manifeste principal.
+427. **(S8-A) Checklists de pile en `vuln_class: misconfig`** — leurs checks sont des signaux d'exposition (page de debug, listing,
+     énumération, source maps) ; la sélection se fait par `stack`.
+428. **(S8-A) `any` exclusif dans `stack`** — une checklist générique n'a pas de rang par pile ; les indices de pile restent dans le corps.
+429. **(S8-A) Vocabulaires = exactement les valeurs utilisées, triés (`risk` par sévérité)** — aucune valeur morte ; en ajouter une =
+     amendement du PLAN.
+430. **(S8-A) Budget mesuré par `ApproxTokenCounter` sur le fichier ENTIER** — borne supérieure sans modèle (F8) ; frontmatter compris
+     car la forme d'injection S8B n'est pas figée.
+431. **(S8-A) Titres de section anglais FIXES** — vérifiables par test ; les titres français des `SKILL.md` existants restent intacts.
+432. **(S8-A) Denylist large (début de balise, expression de gabarit, IPv4 littérale, séquences de remontée) sur tout le fichier** — un
+     faux positif coûte une reformulation, un faux négatif une charge armée commitée.
+433. **(S8-A) Pages souches (XXE, SSTI, LFI, SQLi) ⇒ reformulation générique propre à bughunter, source créditée et dite « stub »** —
+     rien d'utile n'y est récupérable sans charge armée.
+434. **(S8-A) Aucun fichier de licence dans le dépôt source (F10)** — crédit seul, aucun texte copié ; non bloquant, consigné au README.
+435. **(S8-A) Surcharge utilisateur sans `hunt/` ⇒ aucune checklist** — sémantique d'arbre entier existante (jamais fusionnée) ; S8B
+     traite l'absence.
+436. **(S8-A) Une checklist ne produit jamais de finding** — YES = piste transmise (skill existant ou « candidate lead ») ; un finding exige
+     toujours la preuve brute capturée d'une verticale et le Validator (règle 5).
 
 ---
 
@@ -15355,3 +15398,157 @@ def canonical_path(path: str) -> str | None: ...   # LE point unique de normalis
 5. **Périmètre** — diff `src/` = `scope.py` + `scope_guard.py` seuls ; tests : nouveau `tests/test_scope_exclusion_hardening.py`
    (183 cas) + `test_scope_ip_cidr.py` + `test_request_journal.py` (point 1) ; pipeline recon, `parse_http_url`, `config.py` INCHANGÉS.
 6. **Suivis OUVERTS** inchangés : (c), (e), (f), (g) (§S6-4.3).
+
+## Incrément S8-A — checklists de hunt statiques, méthodologie externe distillée (FIGÉ v1.37, 2026-12-10 ; base 61a75e0)
+> PLAN seul, aucun code. Décisions utilisateur + lead figées telles quelles ; les « (précision) » de l'architecte n'en changent pas le sens.
+> DONNÉES seules : aucun `src/**.py` modifié, aucun nouvel `AssetKind`, `skills/_manifest.json` principal OCTET POUR OCTET inchangé,
+> goldens intacts. Chargeur et sélection par tags = S8B, HORS S8-A. Source : `alihussainzada/BugHunterMethodology`, `Methodology/`
+> (README + 16 pages liées + 7 sous-pages, récupérées une fois, 0 injoignable ; sous-pages XSS « WAF Bypass » et « Payloads » NON
+> récupérées = kits armés) ; notes de recherche reformulées fournies par le lead (hors dépôt). I190–I199, hyp. 421–436 (§13).
+
+### S8-A.1 Faits (lignes à 61a75e0 ; F1–F9 architecte, F10 dépôt source)
+(F1) `assets.skills_root()` (assets.py:146-154) = `user_config_dir()/skills` (`$XDG_CONFIG_HOME/bughunter` si absolu, config.py:195-201)
+si son `_manifest.json` existe — arbre ENTIER, jamais fusionné — sinon `embedded_dir("skills")` (assets.py:44-47, `importlib.resources`) ;
+jamais le CWD ⇒ `skills_root() / "hunt"` hérite de tout sans code. (F2) `AssetKind` épinglé à `("models", "skills", "wordlists")`
+(assets.py:24, tests/test_recon_wordlists.py:70). (F3) `packages = ["src/bughunter"]` (pyproject.toml:33) et `rglob("*")` de `skills/`
+comparé à la wheel (tests/test_s5b_wheel.py:81-90) ⇒ `hunt/**` livré ET vérifié, sans force-include (interdit, §S5-B).
+(F4) `render_manifest(load_manifest(root))` (context.py:84-92, 141) injecte CHAQUE entrée du manifeste principal dans tout contexte
+hunter/surface ; sha256 et comptes de jetons épinglés (tests/test_routing_single_card_golden.py:357, 575). (F5) `load_manifest` exige un
+TABLEAU (context.py:60-61, sinon `[]`) ; `load_skill_md` ne lit que `<root>/<n>/SKILL.md`, `<root>/vuln/<n>/SKILL.md` (context.py:102-110).
+(F6) Rien n'énumère l'arbre des skills (`skills_root()` seulement en cli.py:439/1000, mcp/runtime.py:183/250, eval/xbow_solver.py:255) ⇒
+`hunt/` inerte jusqu'à S8B. (F7) sha256 du manifeste principal = `4fe78286af9d419ff25936dec3a4fb060f05e4c122fde7ca441430a82511096d` ;
+noms, dans l'ordre : recon, surface, idor, cmdi, xss, sqli, csrf, validate. (F8) `bughunter.llm.budget.ApproxTokenCounter.count` =
+`ceil(len/3)`, borne supérieure sans modèle (llm/budget.py:42, 91-105). (F9) La garde anti-résidu balaie `src/` (tests/test_packaging.py:206-209).
+(F10) Source : HEAD `d192319c328bad446f339eb05ef11eec53072e40` (`git ls-remote`, 2026-12-10) ; `Methodology/` = `README.md` + 25 pages sous
+`Methodology/Methodology Flow/` (dont `…(XSS)/Payloads.md`, `…(XSS)/WAF Bypass.md`) ; AUCUN fichier de licence ; `Checklist/`, `webAppRecon/` HORS périmètre. Souches : XXE, SSTI, LFI
+(titre seul), SQLi (chaînes armées seules).
+
+### S8-A.2 Emplacement, index, frontmatter (FIGÉS)
+1. `src/bughunter/skills/hunt/` PLAT = `_manifest.json` + un `<id>.md` par checklist, RIEN d'autre (ni sous-dossier, ni `SKILL.md`, ni
+   `__init__.py`). `id` = nom de fichier sans `.md`, `^[a-z0-9]+(-[a-z0-9]+)*$`. Résolution = `assets.skills_root() / "hunt"` (F1).
+2. Manifeste principal INCHANGÉ (F4, F5, F7) : aucune entrée `hunt/`.
+3. `hunt/_manifest.json` = OBJET, clés EXACTES `schema` (= 1), `vocab` (clés EXACTES `vuln_class`, `stack`, `surface`, `risk` = les
+   littéraux §S8-A.3), `checklists` (triées par `id`, ids uniques). Entrée = clés EXACTES `id`, `path` (= `"<id>.md"`, relatif à `hunt/`),
+   `vuln_class`, `stack`, `surface`, `wstg`, `risk`, `source`, `budget_tokens` (int, ≤ 1500).
+4. Frontmatter : bloc `---`…`---` en tête de fichier ; `yaml.safe_load` ⇒ dict de clés EXACTES `vuln_class, stack, surface, wstg, risk,
+   source` (écrites dans cet ordre, listes en FLOW, entrées `source` entre guillemets doubles), ÉGAL à l'entrée d'index privée de `id`,
+   `path`, `budget_tokens`. `vuln_class`, `risk` : chaînes ; autres : listes non vides, sans doublon, ordre de la table §S8-A.3 ; `any`
+   EXCLUSIF dans `stack` ; `wstg` ⊂ `^WSTG-(INFO|CONF|IDNT|ATHN|ATHZ|SESS|INPV|ERRH|CRYP|BUSL|CLNT|APIT)-\d{2}$` (ids v4.2).
+5. `risk` (hyp. 424) : `passive` = requêtes d'un visiteur normal seulement ; `active` = requêtes forgées NON mutantes (marqueur inerte,
+   variante d'en-tête, découverte) ; `mutating` = peut changer l'état serveur, envoyer courriel/notification, toucher un canal partagé
+   (cache, connexion) ou un autre utilisateur, verrouiller un compte. `risk` = MAX des checks ; checklist `passive`/`active` ⇒ AUCUN check
+   mutant (variante mutante citée en « Out of bounds »). S8B ne sélectionne JAMAIS `mutating` par défaut.
+6. `source` (hyp. 425) = liste d'URL `https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c328bad446f339eb05ef11eec53072e40/`
+   + `urllib.parse.quote(page, safe="/")`, `page` = `Methodology/Methodology Flow/<page de la table>`, dans l'ordre de la table.
+
+### S8-A.3 Vocabulaires FERMÉS et table (FIGÉS ; chaque valeur utilisée ≥ 1 fois, hyp. 429)
+- `vuln_class` (15) : auth, cors, csrf, idor, mass-assignment, misconfig, open-redirect, path-traversal, recon, request-smuggling, sqli,
+  ssrf, ssti, xss, xxe.
+- `stack` (9) : any, django, laravel, php, proxy-cdn, python, react, spa, wordpress.
+- `surface` (15) : api, auth-flow, cookie, dom, file-upload, form-body, header, json-body, query-param, raw-request, redirect-param,
+  state-change, static-file, url-path, xml-body.
+- `risk` (3, par sévérité) : passive, active, mutating.
+
+Pages relatives à `Methodology/Methodology Flow/` ; `TaC` = `Technologies and CMS` ; `XS` = `Cross Site Scripting (XSS)` ; wstg sans le
+préfixe `WSTG-` (le fichier le porte) ; « lead » = la phrase `candidate lead` ; (s) = souche (hyp. 433).
+
+| id | vuln_class | risk | stack | surface | wstg | pages | hand-off |
+|---|---|---|---|---|---|---|---|
+| auth | auth | mutating | any | auth-flow, header, cookie | ATHN-04, ATHN-09, IDNT-04, INPV-17 | `Authentication Class.md` | lead |
+| cms-wordpress | misconfig | active | wordpress, php | url-path, api, static-file | INFO-08, IDNT-04, CONF-04 | `TaC.md`, `TaC/WordPress.md` | `recon`, lead |
+| cors | cors | active | any | header, api | CLNT-07 | `CORS Misconfigure.md` | lead |
+| csrf | csrf | active | any | state-change, form-body, json-body, cookie | SESS-05, SESS-02 | `Cross Site Request Forgery.md` | `csrf` (mutant, opt-in) |
+| fw-django | misconfig | active | django, python | url-path, header, form-body | INFO-08, ERRH-01 | `TaC.md`, `TaC/Django.md` | `xss`, lead |
+| fw-laravel | misconfig | active | laravel, php | url-path, header, static-file | INFO-08, ERRH-01 | `TaC.md`, `TaC/Laravel.md` | lead |
+| idor | idor | active | any | url-path, query-param, json-body, api | ATHZ-04, ATHZ-02 | `Insecure direct Object Reference (IDOR).md` | `idor` |
+| mass-assignment | mass-assignment | mutating | any | json-body, form-body, api, state-change | BUSL-02, ATHZ-03 | `Mass assignment.md` | lead |
+| open-redirect | open-redirect | active | any | redirect-param, query-param, auth-flow | CLNT-04 | `Open Redirect.md` | lead |
+| path-traversal | path-traversal | active | any | query-param, url-path | ATHZ-01 | `LFI Directory Traversal.md` (s) | lead |
+| recon | recon | active | any | url-path, query-param, header, cookie, static-file | INFO-02, INFO-06, INFO-07, INFO-08, CONF-04, CONF-06 | `What to do.md`, `Fuzzing on various properities.md` | `recon`, `surface` |
+| request-smuggling | request-smuggling | mutating | proxy-cdn | raw-request, header | INPV-15 | `HTTP Request Smuggling.md` | lead |
+| spa-react | misconfig | passive | react, spa | dom, static-file, api | INFO-05, CLNT-12 | `TaC.md`, `TaC/React.md` | `recon`, lead |
+| sqli | sqli | active | any | query-param, form-body, json-body, url-path, header, cookie | INPV-05 | `SQL Injection.md` (s) | `sqli` |
+| ssrf | ssrf | active | any | query-param, json-body, file-upload, header | INPV-19 | `Server Site Request Forgery (SSRF).md` | lead |
+| ssti | ssti | active | any | query-param, form-body, json-body | INPV-18 | `Sever Site Template Injection (SSTI).md` (s) | lead |
+| xss | xss | active | any | query-param, url-path, form-body, json-body, header, dom | INPV-01, CLNT-01, CLNT-11 | `XS.md`, `XS/XSS Discovery.md`, `XS/Dom Based XSS.md`, `XS/Methodology.md` | `xss` |
+| xxe | xxe | active | any | xml-body, file-upload | INPV-07 | `XXE.md` (s) | lead |
+
+Union des pages = exactement 23 (16 + 7) ; `README.md`, `XS/Payloads.md`, `XS/WAF Bypass.md` JAMAIS cités. Fautes d'orthographe des noms de
+page (`properities`, `Sever Site`) conservées : ce sont les chemins réels (F10).
+
+### S8-A.4 Corps (FIGÉ ; esprit des `skills/vuln/*/SKILL.md`, en anglais)
+Après le frontmatter : `# <Title> — hunt checklist` ; pour (s), ligne suivante `> Source page is a stub: this checklist is bughunter's own
+generic detection reformulation.` ; puis EXACTEMENT ces `##`, une fois chacun, dans cet ordre, aucun autre titre :
+1. `## Applies when` — puces `- `, préconditions BINAIRES décidables depuis les ledgers / la recon (pile, attribut d'endpoint).
+2. `## Checks` — 3 à 12 items `N. <question>? YES: <preuve observable capturée, nommée>. NO: <issue>.` (suite indentée de 3 espaces) ;
+   YES nomme un observable de la requête/réponse brute capturée (statut, en-tête, marqueur dans le corps, différentiel reproductible),
+   jamais une inférence.
+3. `## Benign confirmation` — marqueurs uniques inertes ; sondes décrites PAR PROPRIÉTÉ (« an expression whose evaluated result is
+   absent from the request »), jamais une chaîne d'attaque littérale ; aucune extraction ni lecture de donnée non possédée par le testeur ;
+   `mutating` : comptes du testeur, réversible, opt-in explicite.
+4. `## Out of bounds` — couches d'exploitation abandonnées (§« Risky material » des notes : métadonnées cloud, lecture de fichier, scan
+   de ports, chaînes RCE, PoC d'exfiltration, dump SQL, DoS, drapeau d'exécution Ignition…) + variantes mutantes d'une checklist `active`.
+5. `## Hand-off` — selon la table : skill existant entre accents graves et/ou la phrase `candidate lead` (consignée, jamais un finding,
+   hyp. 436).
+Bornes : ≤ 80 lignes ; `ApproxTokenCounter().count(fichier) ≤ budget_tokens ≤ 1500` (F8, hyp. 430). Aucune URL dans le corps (`://`
+absent hors frontmatter), aucune phrase copiée de la source, aucun nom d'outil d'exploitation présenté comme à lancer.
+
+### S8-A.5 Denylist (FIGÉE, insensible à la casse, sur le fichier ENTIER de chaque checklist et sur `hunt/_manifest.json`)
+- Sous-chaînes : `javascript:`, `onerror=`, `onload=`, `alert(`, `document.cookie`, `union select`, `union all select`, `sleep(`,
+  `waitfor delay`, `pg_sleep`, `benchmark(`, `xp_cmdshell`, `load_file(`, `into outfile`, `/etc/passwd`, `/etc/shadow`, `win.ini`,
+  `169.254.169.254`, `metadata.google.internal`, `localhost`, `gopher://`, `file://`, `dict://`, `php://`, `expect://`, `data:text/html`,
+  `${jndi:`, `{{7*7}}`, `${7*7}`, `system "file`, `../`, `..\`, `%2e%2e`, `%0d`, `%0a`.
+- Regex (`re.I`) : `<[a-z!?%/]` (toute balise, entité, directive : `<script`, `<svg`, `<!ENTITY`, `<?xml`, `<%=`), `\{\{.*?\}\}`,
+  `\$\{.*?\}`, `#\{.*?\}`, `\b(or|and)\s+\d+\s*=\s*\d+`, `'\s*(or|and)\s+'`, `\b(?:\d{1,3}\.){3}\d{1,3}\b` (IPv4 littérale).
+- Le test prouve que le scanner n'est pas vide : chaque entrée attrape un échantillon construit EN MÉMOIRE dans le test (jamais commité
+  dans un `.md`).
+
+### S8-A.6 README « Acknowledgements / Crédits » (texte FIGÉ, ajouté après la puce Claude-BugHunter, avant `## License`)
+```
+The static hunt checklists (`skills/hunt/*.md`) distil the hunting *methodology* of a third
+open-source collection under the same rules: detection layer only, exploitation layers
+dropped, no payload copied, reformulated into bughunter's binary, evidence-first criteria.
+
+- **BugHunterMethodology** — https://github.com/alihussainzada/BugHunterMethodology —
+  `Methodology/` (the README flow and its linked pages, commit `d192319`); its XSS "WAF
+  Bypass" and "Payloads" pages were deliberately not used. No license file at that commit.
+```
+
+### S8-A.7 Invariants (skill-author, NOUVEAU `tests/test_hunt_checklists.py`, statique ; vérifiés et mutation-testés par le reviewer)
+- **I190 Arbre** — `hunt/` = `_manifest.json` + `{id}.md` pour les 18 ids LITTÉRAUX de §S8-A.3, rien d'autre (aucun dossier, `SKILL.md`,
+  `__init__.py`, autre suffixe) ; regex d'id ; bijection fichiers ↔ entrées.
+- **I191 Index** — objet, clés exactes (§S8-A.2(3)), `schema == 1`, `vocab` == littéraux §S8-A.3, entrées triées, ids uniques, clés
+  exactes, `path == f"{id}.md"`, `budget_tokens` int ≤ 1500 ; chaque valeur de `vocab` utilisée ≥ 1 fois.
+- **I192 Frontmatter** — `safe_load` == entrée privée de `id`/`path`/`budget_tokens` ; types, non-vide, sans doublon ; tags ∈ `vocab` ;
+  `any` exclusif ; regex wstg ; `vuln_class` et `risk` par id == table LITTÉRALE (sécurité : `request-smuggling`, `mass-assignment`,
+  `auth` = `mutating`, `spa-react` = `passive`).
+- **I193 Sources** — chaque URL == préfixe au commit + `quote(page, safe="/")`, `page` ∈ les 23 pages LITTÉRALES ; union == les 23 ; aucune
+  ne finit par `README.md`, `Payloads.md`, `WAF Bypass.md`.
+- **I194 Corps** — titre `# … — hunt checklist` ; les 5 `##` exacts, ordre, unicité, aucun autre titre ; 3–12 checks, chacun (suites
+  jointes) contient `?`, puis `YES:`, puis `NO:` ; ligne « stub » présente pour (s) seulement ; `Hand-off` contient un nom du manifeste
+  principal entre accents graves ou `candidate lead` ; aucun `://` après le frontmatter.
+- **I195 Taille** — ≤ 80 lignes ; `ApproxTokenCounter().count(texte) ≤ budget_tokens`.
+- **I196 Denylist** — §S8-A.5 : zéro occurrence ; chaque entrée attrape son échantillon en mémoire.
+- **I197 Résolution** — CWD étranger (`monkeypatch.chdir`) portant un HOMONYME `skills/_manifest.json` + `skills/hunt/_manifest.json`
+  différent, `XDG_CONFIG_HOME` = tmp vide : `assets.skills_root() == SRC/"skills"` et `skills_root()/"hunt"/"_manifest.json"` a les
+  octets du dépôt, jamais ceux de l'homonyme ; surcharge `XDG/bughunter/skills/_manifest.json` sans `hunt/` ⇒ `skills_root()/"hunt"`
+  absent (arbre entier, hyp. 435).
+- **I198 Isolation du manifeste principal** — sha256 == F7 ; noms == F7 ; aucun `path` ne commence par `hunt/` ;
+  `load_manifest(SRC/"skills"/"hunt") == []` ; `load_skill_md(root, "hunt") == ""` ; pour tout id, `load_skill_md(root, id)` n'est
+  jamais le texte de `hunt/{id}.md`.
+- **I199 Aucun fetch à l'exécution** — aucun `src/bughunter/**/*.py` ne contient (casse ignorée) `bughuntermethodology`,
+  `alihussainzada`, `raw.githubusercontent`.
+
+### S8-A.8 Rôles, gate, unités
+1. Rôles, EXACTEMENT 3 (aucun autre agent). **architect** : ce PLAN. **skill-author** (SEUL écrivain) : les 18 checklists,
+   `hunt/_manifest.json`, l'entrée README §S8-A.6, `tests/test_hunt_checklists.py` (I190–I199). **reviewer** (sans outil d'écriture) :
+   gate `./scripts/check.sh` (make non installé) vert ; `git diff --stat 61a75e0` ne liste QUE `src/bughunter/skills/hunt/**`,
+   `tests/test_hunt_checklists.py`, `README.md`, `PLAN.md` — tout diff de `tests/golden/`, du manifeste principal, d'un `SKILL.md` ou
+   d'un `.py` sous `src/` = BLOCK ; mutants sur copie jetable (`PYTHONDONTWRITEBYTECODE=1`, `__pycache__` purgé) : fichier en trop/en
+   moins, tag hors vocab, frontmatter ≠ entrée, `risk` de `request-smuggling` → `active`, titre retiré/permuté, check sans `YES:`, 81
+   lignes, `budget_tokens` 1501, une entrée de chaque famille de denylist insérée, `source` vers `Payloads.md`, `skills_root` remplacé par
+   `Path.cwd()/"skills"`, un octet ajouté au manifeste principal ⇒ tous rouges ; lecture des 18 corps : aucune phrase copiée, aucune
+   chaîne armée, « Out of bounds » couvre les couches abandonnées, aucun check mutant dans une checklist `passive`/`active`, hand-off
+   conforme à la table.
+2. Unités (commit SEULEMENT par le lead) : (1) `docs(plan): S8-A frozen — static hunt checklists (v1.37)` ; (2) `feat(skills): static
+   hunt checklists distilled from external methodology (S8-A)`.
