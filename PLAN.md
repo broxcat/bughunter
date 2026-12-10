@@ -6,6 +6,7 @@
 > → katana/gau/ffuf → nuclei `-tags` ; `oos_drops` à 9 clés fixes ; `assets.json` + `recon.md` dans `bughunter_<t>/`. Outillage : httpx
 > passif `-cdn -title -cl -td` + `-nfs` (`-favicon` REFUSÉ), subfinder `-all -recursive -oJ`, `fingerprint.py`, `wordlists.py`. R1/R2
 > signalées (§S6-2.9). Guard INCHANGÉ. I154–I170, hyp. 377–398.
+> **v1.34.1** : amendement BLOCK (§S6-2.12, prévaut) : hôte nu en passe 1 seulement si `covers_url` couvre `https://h/` ET `http://h/`, graine `https://{h}/` et balayage nuclei sous `covers_url` ; écarts acceptés (`-all` subfinder = erratum I89, repli katana filtré, tests/CLI, cosmétique `recon.md`). I171–I176, hyp. 399–403.
 >
 > **Historique — v1.33 — S6-1 FIGÉ : wrappers recon nmap + ffuf isolés (2026-12-10, branche `feat/s6-recon-nmap-ffuf`)** :
 > PLAN seul (« Incrément S6-1 », fin du fichier). `external.py` : `run_nmap` (TCP connect `-n -Pn -sT --noninteractive`, sans `-sV` ni NSE,
@@ -382,6 +383,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.34.1 (2026-12-10, S6-2 — amendement BLOCK du relecteur)** — PLAN seul. §S6-2.12 (prévaut sur S6-2.2(2), S6-2.3(2)/(7)/(9),
+  S6-2.8(2), S6-2.11(1)) : un hôte nu n'entre en passe 1 que si `covers_url` couvre `https://h/` ET `http://h/` (refus comptés sous
+  `phase0`/`subfinder`) ; graine `https://{h}/` sous `covers_url` ; `sweep_urls` nuclei filtrées. Écarts acceptés : `-all` subfinder
+  (erratum S4.17.3/I89), repli katana filtré, tests et sortie CLI mis à jour, cosmétique de `recon.md`. I171–I176, hyp. 399–403.
 - **v1.34 (2026-12-10, S6-2 — orchestration recon déterministe)** — PLAN seul. Section « Incrément S6-2 » (fin du fichier) : `phase0` /
   `ReconSeeds` (3 flux : wildcard → subfinder, hôte/URL → httpx, IP/CIDR → nmap fail closed ; `_seed_targets` supprimé, DOMAIN hors
   subfinder/gau) ; ordre FIGÉ subfinder → httpx → favicon gardé (`HttpClient`, `-favicon` REFUSÉ) → clustering → nmap (exclusion CDN) →
@@ -3461,6 +3466,17 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      chargent bougent ; manifeste inchangé ; tout autre diff = défaut.
 398. **(S6-2) Passe 2 présente ssi nmap a ≥ 1 service `http`** — pas d'étape vide en plus dans `tool_lines()` ; ses refus R1 restent
      visibles dans sa note.
+399. **(S6-2, v1.34.1) Hôte nu en passe 1 seulement si les DEUX racines sont couvertes** — httpx sonde https puis http (F8) ;
+     `check_host` ignore le chemin (F7). Même règle que R1 (hyp. 389). Fail closed : une racine exclue suffit à retirer l'hôte nu ; un
+     actif URL qui le nomme reste sondé.
+400. **(S6-2, v1.34.1) Refus compté sous l'étape productrice** — `phase0` pour une graine, `subfinder` pour un hôte découvert ; aucune clé
+     nouvelle dans `OOS_KEYS`.
+401. **(S6-2, v1.34.1) Balayage nuclei filtré par `covers_url` avant le lancement** — défense en profondeur : rien n'atteint nuclei sans
+     le guard, même si une graine amont régresse.
+402. **(S6-2, v1.34.1) Repli katana `https://{h}/` sous `covers_url` quand la passe 1 ne rend rien** — le crawl reste utile sans httpx,
+     sans élargir le scope.
+403. **(S6-2, v1.34.1) Écarts acceptés** — `-all` sur l'argv subfinder (passif, erratum I89) ; tests et sortie CLI mis à jour
+     (S6-2.12(5)(c)) ; cosmétique de `recon.md` (S6-2.12(5)(d)).
 
 ---
 
@@ -11895,7 +11911,7 @@ gau:       [GAU, "--subs", domain]                                     # inchang
 nuclei:    nuclei_argv(...)                                            # inchangé
 ```
 Jamais sur argv (vérifié par I89) — subfinder : `-dL -list -config -pc -provider-config -proxy
--r -rL -rlist -nW -active -o -oD -all -s -sources -up -update` ; httpx : `-u -target -l -list -rr
+-r -rL -rlist -nW -active -o -oD -s -sources -up -update` (`-all` RETIRÉ v1.34.1, autorisé par §S6-2.1(2)/§S6-2.12(5)(a)) ; httpx : `-u -target -l -list -rr
 -request -config -proxy -http-proxy -fr -follow-redirects -tls-probe -csp-probe -hae
 -http-api-endpoint -o -sr -srd -pd -dashboard -up -update` ; katana : `-list -config -resume
 -proxy -ns -no-scope -cs -crawl-scope -hl -headless -cwu -chrome-ws-url -o -sr -srd -up -update` ;
@@ -14905,3 +14921,47 @@ FAKE scripté). **reviewer** (sans outil d'écriture) : `./scripts/check.sh` ver
    (3) `feat(recon): phase-0 routing, nmap/ffuf wiring, assets.json + recon.md (S6-2)`.
 3. Suivis OUVERTS : câblage campagne (`http`, `views_dir`) ; actifs IP/CIDR dans le guard (rend le flux 3 effectif, F4) ; segments point
    à paramètre (S6-1.8(3)(a)).
+
+### S6-2.12 Amendement v1.34.1 — BLOCK du relecteur (prévaut sur S6-2.2(2), S6-2.3(2)/(7)/(9), S6-2.8(2), S6-2.11(1) pour ces points)
+> PLAN seul, aucun code. Revue de `16cf8ce` (core) : BLOCK, contrainte dure n°4. `c2faff7` (tooling) n'est pas en cause. Le défaut
+> existait déjà à 94a30fa. Guard INCHANGÉ : `git diff -- src/bughunter/security` reste VIDE. Tout ce que S6-2.12 ne cite pas est inchangé.
+
+**Constat (16cf8ce).** Scope `*.ex.com` + actif URL `https://ex.com/shop/` : `check_host("ex.com")` est vrai (F7) mais `covers_url` est
+faux pour `https://ex.com/` et `http://ex.com/`. Pourtant `ex.com` nu atteint le stdin httpx (recon_pipeline.py:392/:839) ⇒ httpx sonde
+les deux racines (F8) ; `https://ex.com/` est semé dans `endpoints.jsonl` (:833) et, avec `light_nuclei`, atteint le stdin nuclei (:909).
+
+1. **Porte d'entrée de la passe 1 (même règle que R1)** : un hôte `h` n'entre dans la passe 1 que si `check_host(h).allow` ET
+   `covers_url(f"https://{h}/")` ET `covers_url(f"http://{h}/")`. Sinon il est retiré et compté sous l'étape qui l'a produit : `phase0`
+   pour une graine de scope (S6-2.2(2), `ReconSeeds.httpx_hosts` filtré ainsi), `subfinder` pour un hôte découvert (re-filtre
+   S6-2.4(2)). Fail closed : un scope qui exclut une seule racine retire l'hôte nu. Celui-ci reste sondé à travers tout actif URL qui le
+   nomme (`seeds.httpx_urls`).
+2. **Graine d'endpoint** (S6-2.3(9)) : `https://{h}/` n'est enregistré que si `covers_url(f"https://{h}/")`.
+3. **Balayage nuclei** (S6-2.3(8)) : `sweep_urls` sont filtrées par `covers_url` AVANT le lancement ; chaque refus compte sous `nuclei`.
+4. **Repli katana** (écart (b) ci-dessous) : il garde son filtre `covers_url`.
+5. **Écarts ACCEPTÉS** (actés, sans effet sur la sécurité) :
+   (a) **ERRATUM S4.17.3/I89** : `-all` est légitime sur l'argv subfinder (S6-2.1(2), sources passives F3). Il est retiré de la liste
+       « jamais sur argv » de §S4.17.3 (renvoi posé sur place) ; I89 se lit avec cette liste corrigée.
+   (b) **Repli katana** (amende S6-2.3(7)) : si la passe 1 ne rend aucune URL vivante, katana reçoit `https://{h}/` pour chaque hôte de
+       `candidate_hosts` vérifiant `covers_url`. Même ordre, dédup et cap `_MAX_CRAWL_TARGETS` que S6-2.3(7).
+   (c) **Errata S6-2.11(1)/S6-2.8(2)** : `test_recon_isolation`, `test_recon_nuclei_offline`, `test_halt_engine`, `test_hourly_cap` et
+       `test_unattended_resume` ont été mis à jour légitimement. Sortie CLI `recon` : + ligne `[ran ] phase0`, + ligne `[skip] nmap`
+       (nmap absent) ; plus de ligne subfinder/gau pour un scope sans wildcard (hyp. 395) ; UNE construction de `HttpClient` comptée par
+       run `recon`.
+   (d) **Cosmétique `recon.md`** (amende S6-2.7) : ligne séparatrice de table, `cdn` rendu `yes`/`no`, ligne vide après l'en-tête. Le
+       rendu reste pur et octet-déterministe.
+6. **Invariants** (tests écrits par le core-engineer, scope F7 = `*.ex.com` + `https://ex.com/shop/`, `ScopeGuard` RÉEL, runner FAKE) :
+   - **I171 Porte de passe 1** — `ex.com` absent du stdin httpx et compté sous `phase0`. subfinder rend `ex.com` (gardé par son wrapper,
+     F7) ⇒ absent du stdin et compté sous `subfinder`. `https://ex.com/shop/` reste sur le stdin. Mutants : une seule racine vérifiée,
+     `check_host` seul (rouges).
+   - **I172 Graine d'endpoint** — aucune ligne `https://ex.com/` dans `endpoints.jsonl` ; la ligne `https://ex.com/shop/` est présente.
+   - **I173 Balayage nuclei** — `light_nuclei=True` et une URL non couverte injectée en amont par monkeypatch ⇒ elle est absente du stdin
+     nuclei et comptée sous `nuclei`.
+   - **I174 Repli katana** — httpx absent + scope F7 ⇒ aucune cible katana `https://ex.com/` ; les replis restants vérifient
+     `covers_url`. Tue P26 (filtre du repli retiré ⇒ rouge).
+   - **I175 R1 sur une racine** — actif URL http seul `http://203.0.113.10:8080/` + service nmap http 8080 sur cette IP ⇒
+     `https://203.0.113.10:8080/` est refusé ⇒ cible non réinjectée et comptée sous `httpx_ports`. Tue P20 (un seul schéma vérifié).
+   - **I176 Re-filtre des endpoints** — un wrapper rend un endpoint hors scope dont l'URL n'est pas dans `urls` ⇒ endpoint retiré de
+     tout fichier et compté sous sa phase. Tue P08 (re-filtre limité à `urls`).
+7. **Hypothèses** : NOUVELLES 399–403 (§13).
+8. **Attribution** : core-engineer (`recon_pipeline.py`, I171–I176) ; reviewer : gate, mutants P08/P20/P26 + mutants de I171–I173, diff
+   `security/` vide. Unité suggérée : `fix(recon): gate pass-1 bare hosts on both scheme roots, filter nuclei sweep (S6-2.12)`.
