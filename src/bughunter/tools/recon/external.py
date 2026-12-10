@@ -1,4 +1,7 @@
-"""Wrappers around external recon CLIs (subfinder / httpx / katana / gau / nuclei).
+"""Wrappers around external recon CLIs (subfinder / httpx / katana / gau / nuclei / nmap / ffuf).
+
+nmap = a TCP connect scan without -sV nor NSE over in-scope IPv4 literals; ffuf = a path fuzz
+under ONE in-scope URL, every concrete URL it will request passed to the guard before launch.
 
 These are DETERMINISTIC, NON-LLM steps. Each wrapper:
   (a) receives ONLY in-scope inputs from the caller;
@@ -24,6 +27,7 @@ private HOME (:func:`load_subfinder_providers`).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -33,6 +37,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -54,6 +59,7 @@ from yaml.events import (
 
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
+from bughunter.security.scope import parse_http_url
 
 from ..base import RunCtx, write_raw
 
@@ -66,7 +72,9 @@ HTTPX = "httpx"
 KATANA = "katana"
 GAU = "gau"
 NUCLEI = "nuclei"
-KNOWN_TOOLS = (SUBFINDER, HTTPX, KATANA, GAU, NUCLEI)
+NMAP = "nmap"
+FFUF = "ffuf"
+KNOWN_TOOLS = (SUBFINDER, HTTPX, KATANA, GAU, NUCLEI, NMAP, FFUF)
 
 
 @dataclass(frozen=True)
@@ -186,6 +194,9 @@ class ReconStep:
     endpoints: list[dict[str, object]] = field(default_factory=list)
     raw_ref: str = ""
     dropped_out_of_scope: int = 0
+    # Open TCP ports ({host, port, proto, service, http}), filled by run_nmap ONLY: a port
+    # never goes into ``endpoints`` (HTTP endpoints / nuclei signals). Last field.
+    services: list[dict[str, object]] = field(default_factory=list)
 
 
 def _skipped(tool: str, reason: str) -> ReconStep:
@@ -926,4 +937,304 @@ def run_nuclei(
     return ReconStep(
         tool=NUCLEI, ran=True, endpoints=signals, raw_ref=raw_ref, dropped_out_of_scope=dropped,
         note=f"{len(signals)} signal(s), {dropped} dropped out of scope",
+    )
+
+
+# --- nmap: TCP connect port scan (PLAN S6-1.2) -------------------------------
+
+# Pinned right after the binary: -n = no DNS (nor reverse) resolution, nothing is resolved
+# outside the guard; -Pn = no host discovery probes; -sT = TCP connect (the service runs
+# non-root); --noninteractive = no runtime console. NEVER -sV / NSE: version probes would be
+# application requests sent without our User-Agent (hyp. 361).
+NMAP_PINS = ("-n", "-Pn", "-sT", "--noninteractive")
+NMAP_DEFAULT_PORTS = "80,443,8000,8080,8443,8888"
+NMAP_DEFAULT_PORTS_SET = frozenset({80, 443, 8000, 8080, 8443, 8888})
+# fullmatch only; [0-9], NEVER \d (int() would accept Unicode digits): no T:/U: prefix, no
+# service name => a predictable argv.
+NMAP_PORTS_RE = re.compile(r"[0-9]{1,5}(?:-[0-9]{1,5})?(?:,[0-9]{1,5}(?:-[0-9]{1,5})?)*")
+_NMAP_PORTID_RE = re.compile(r"[0-9]{1,5}")  # fullmatch only
+
+
+def _nmap_ports_ok(ports: str) -> bool:
+    """NMAP_PORTS_RE fullmatch AND every item ``N`` / ``N-M`` with 1 <= N <= M <= 65535."""
+    if NMAP_PORTS_RE.fullmatch(ports) is None:
+        return False
+    for item in ports.split(","):
+        low, _, high = item.partition("-")
+        first = int(low)
+        last = int(high) if high else first
+        if not 1 <= first <= last <= 65535:
+            return False
+    return True
+
+
+def _canonical_ipv4(value: str) -> bool:
+    """True iff ``value`` is an IPv4 literal in its canonical text form (no hostname, CIDR,
+    IPv6, leading zero or whitespace)."""
+    try:
+        return str(ipaddress.IPv4Address(value)) == value
+    except ValueError:
+        return False
+
+
+def _nmap_open_ports(host: ET.Element) -> list[tuple[int, str]]:
+    """(port, service name) of each ``ports/port`` that is tcp, 1-65535 and EXACTLY open."""
+    found: list[tuple[int, str]] = []
+    for port in host.findall("ports/port"):
+        if port.get("protocol") != "tcp":
+            continue
+        portid = port.get("portid", "")
+        if _NMAP_PORTID_RE.fullmatch(portid) is None or not 1 <= int(portid) <= 65535:
+            continue
+        state = port.find("state")
+        if state is None or state.get("state") != "open":
+            continue  # closed / filtered / open|filtered are not facts
+        service = port.find("service")
+        found.append((int(portid), "" if service is None else service.get("name", "")))
+    return found
+
+
+def _parse_nmap(
+    root: ET.Element, launched: set[str], guard: ScopeGuard
+) -> tuple[list[dict[str, object]], int]:
+    """Services of the ``-oX`` document, re-filtered (launched AND in scope), deduplicated by
+    (host, port), sorted numerically; plus the number of ``host`` elements dropped."""
+    seen: dict[tuple[str, int], dict[str, object]] = {}
+    dropped = 0
+    for host in root.findall("host"):
+        address = host.find('address[@addrtype="ipv4"]')
+        addr = None if address is None else address.get("addr")
+        if addr is None:
+            continue
+        if addr not in launched or not _in_scope_host(guard, addr):
+            dropped += 1  # once per <host>, never trusted blindly
+            continue
+        for port, service in _nmap_open_ports(host):
+            seen.setdefault((addr, port), {
+                "host": addr, "port": port, "proto": "tcp", "service": service,
+                "http": "http" in service or port in NMAP_DEFAULT_PORTS_SET,
+            })
+    ordered = sorted(seen.items(), key=lambda kv: (int(ipaddress.IPv4Address(kv[0][0])), kv[0][1]))
+    return [svc for _key, svc in ordered], dropped
+
+
+def run_nmap(
+    runner: CommandRunner,
+    guard: ScopeGuard,
+    ctx: RunCtx,
+    ips: list[str],
+    identity: ReconIdentity,
+    *,
+    ports: str | None = None,
+    timeout: float = 300.0,
+    env: Mapping[str, str] | None = None,
+) -> ReconStep:
+    """TCP connect scan of the in-scope IPv4 literals of ``ips`` on ``ports``.
+
+    A malformed input (hostname, CIDR, IPv6, non-canonical form) is REFUSED (a caller error,
+    counted in the note only); an IP the guard refuses is dropped and never goes on argv.
+    Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``); every
+    reported host is re-filtered (launched AND in scope); only open TCP ports are kept, in
+    ``services`` (never ``endpoints``)."""
+    if not runner.available(NMAP):
+        return _skipped(NMAP, "nmap not installed")
+    if ports is None:
+        ports = NMAP_DEFAULT_PORTS
+    elif not _nmap_ports_ok(ports):
+        return _skipped(NMAP, f"invalid nmap ports: {ports!r}")
+    kept: list[str] = []
+    refused = 0
+    dropped = 0
+    for ip in _dedupe(ips):
+        if not _canonical_ipv4(ip):
+            refused += 1
+        elif not _in_scope_host(guard, ip):
+            dropped += 1  # never on argv
+        else:
+            kept.append(ip)
+    if not kept:
+        return ReconStep(tool=NMAP, ran=True, note="no in-scope IPs to scan",
+                         dropped_out_of_scope=dropped)
+    argv = [
+        NMAP, *NMAP_PINS, "--max-rate", str(identity.rate_per_second), "-p", ports,
+        "-oX", "-", *kept,
+    ]
+    source = os.environ if env is None else env
+    res = launch_isolated(runner, NMAP, argv, source=source, timeout=timeout)
+    if res is None:
+        return _home_unavailable(NMAP)
+    raw_ref = write_raw(ctx, NMAP, res.stdout, "xml")
+    try:
+        root = ET.fromstring(res.stdout)
+    except ET.ParseError:
+        return ReconStep(tool=NMAP, ran=True, raw_ref=raw_ref, dropped_out_of_scope=dropped,
+                         note="nmap XML unparsable")
+    services, out_dropped = _parse_nmap(root, set(kept), guard)
+    dropped += out_dropped
+    hosts = sorted({str(s["host"]) for s in services}, key=lambda h: int(ipaddress.IPv4Address(h)))
+    note = (f"{len(services)} open port(s) on {len(hosts)} in-scope host(s), {dropped} dropped "
+            f"out of scope")
+    if refused > 0:
+        note += f", {refused} refused"
+    return ReconStep(tool=NMAP, ran=True, hosts=hosts, raw_ref=raw_ref, services=services,
+                     dropped_out_of_scope=dropped, note=note)
+
+
+def nmap_http_targets(step: ReconStep) -> list[str]:
+    """``host:port`` of each service flagged ``http``, in ``step.services`` order (pure)."""
+    return [f"{s['host']}:{s['port']}" for s in step.services if s["http"] is True]
+
+
+# --- ffuf: path fuzzing under ONE in-scope URL (PLAN S6-1.3) -----------------
+
+# Pinned right after the binary: -s = one line per result; -noninteractive = no console.
+FFUF_PINS = ("-s", "-noninteractive")
+# Relative to the private HOME (= cwd): NEVER an operator path.
+FFUF_WORDLIST_HOME_PATH = "wordlist.txt"
+FFUF_WORD_MAX = 256
+# fullmatch only; on top of it, no "." / ".." segment: ffuf requests base/<word>, so a
+# traversal, an encoding or a backslash could escape a path-prefix asset or an exclusion.
+FFUF_WORD_RE = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?")
+# Closed, ordered: the first that applies is the reason; the URL itself is NEVER echoed.
+FFUF_URL_REFUSALS = (
+    "not an http(s) URL", "query or fragment", "credentials in URL", "contains FUZZ",
+    "out of scope",
+)
+
+
+def _ffuf_url_refusal(guard: ScopeGuard, url: str) -> str | None:
+    parsed = parse_http_url(url)
+    if parsed is None or parsed.scheme not in ("http", "https"):
+        return FFUF_URL_REFUSALS[0]
+    if "?" in url or "#" in url:
+        return FFUF_URL_REFUSALS[1]
+    split = urlsplit(url)
+    if split.username is not None or "@" in split.netloc:
+        return FFUF_URL_REFUSALS[2]
+    if "FUZZ" in url:
+        return FFUF_URL_REFUSALS[3]
+    if not _in_scope_url(guard, url):
+        return FFUF_URL_REFUSALS[4]
+    return None
+
+
+def _ffuf_word_ok(word: str) -> bool:
+    return (len(word) <= FFUF_WORD_MAX and FFUF_WORD_RE.fullmatch(word) is not None
+            and not any(seg in (".", "..") for seg in word.split("/")))
+
+
+def _ffuf_number(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ffuf_report(stdout: str) -> list[object] | None:
+    """``results`` of the JSON report on the LAST non-blank line only (ffuf writes it in
+    Finalize, after every result line), or None when that line is not such a report."""
+    lines = _nonblank_lines(stdout)
+    try:
+        obj = json.loads(lines[-1] if lines else "")
+    except (ValueError, RecursionError):  # JSONDecodeError is a ValueError
+        return None
+    if not isinstance(obj, dict) or not isinstance(obj.get("results"), list):
+        return None
+    results: list[object] = obj["results"]
+    return results
+
+
+def _parse_ffuf(
+    results: list[object], guard: ScopeGuard
+) -> tuple[list[dict[str, object]], int]:
+    """In-scope endpoints of the report (deduplicated by url, first kept; sorted by url) and
+    the number of results dropped out of scope."""
+    by_url: dict[str, dict[str, object]] = {}
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if isinstance(url, str) and url and url not in by_url:
+            by_url[url] = item
+    endpoints: list[dict[str, object]] = []
+    dropped = 0
+    for url, item in by_url.items():
+        if not _in_scope_url(guard, url):
+            dropped += 1
+            continue
+        split = urlsplit(url)
+        status = _ffuf_number(item.get("status"))
+        endpoints.append({
+            "method": "GET", "url": url, "path": split.path or "/",
+            "host": split.hostname or "", "auth": status in (401, 403), "status": status,
+            "length": _ffuf_number(item.get("length")),
+            "words": _ffuf_number(item.get("words")),
+            "lines": _ffuf_number(item.get("lines")),
+        })
+    endpoints.sort(key=lambda e: str(e["url"]))
+    return endpoints, dropped
+
+
+def run_ffuf(
+    runner: CommandRunner,
+    guard: ScopeGuard,
+    ctx: RunCtx,
+    url: str,
+    identity: ReconIdentity,
+    wordlist: list[str],
+    *,
+    timeout: float = 120.0,
+    env: Mapping[str, str] | None = None,
+) -> ReconStep:
+    """Fuzz paths ``<url>/<word>`` under ONE in-scope ``url``.
+
+    The URL is refused (closed reason, never echoed) unless it is a plain in-scope http(s)
+    URL; each word must be a safe relative path AND ``base/word`` in scope, else it never
+    reaches the wordlist file (written in the private HOME, never an operator path).
+    Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``);
+    ``-maxtime`` stops ffuf (report written) before our timeout; every hit is re-filtered."""
+    if not runner.available(FFUF):
+        return _skipped(FFUF, "ffuf not installed")
+    reason = _ffuf_url_refusal(guard, url)
+    if reason is not None:
+        return ReconStep(tool=FFUF, ran=False, note=f"skipped: ffuf url refused: {reason}",
+                         dropped_out_of_scope=1 if reason == FFUF_URL_REFUSALS[4] else 0)
+    base = url.rstrip("/")
+    target = base + "/FUZZ"
+    kept: list[str] = []
+    invalid = 0
+    dropped = 0
+    for word in _dedupe(wordlist):
+        if not _ffuf_word_ok(word):
+            invalid += 1
+        elif not _in_scope_url(guard, f"{base}/{word}"):
+            dropped += 1  # never in the file: ffuf would request it
+        else:
+            kept.append(word)
+    if not kept:
+        return ReconStep(tool=FFUF, ran=True, dropped_out_of_scope=dropped,
+                         note=f"empty wordlist ({invalid} invalid, {dropped} dropped out of "
+                              f"scope)")
+    data = ("\n".join(kept) + "\n").encode("utf-8")  # ASCII by construction
+    argv = [
+        FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH, "-ac", "-of", "json",
+        "-o", "/dev/stdout", "-rate", str(identity.rate_per_second),
+        "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args(),
+    ]
+    source = os.environ if env is None else env
+    res = launch_isolated(runner, FFUF, argv, source=source, timeout=timeout,
+                          files={FFUF_WORDLIST_HOME_PATH: data})
+    if res is None:
+        return _home_unavailable(FFUF)
+    raw_ref = write_raw(ctx, FFUF, res.stdout, "txt")
+    results = _ffuf_report(res.stdout)
+    if results is None:
+        return ReconStep(tool=FFUF, ran=True, raw_ref=raw_ref, dropped_out_of_scope=dropped,
+                         note=f"no ffuf JSON report, {dropped} dropped out of scope, "
+                              f"{invalid} invalid word(s)")
+    endpoints, out_dropped = _parse_ffuf(results, guard)
+    dropped += out_dropped
+    return ReconStep(
+        tool=FFUF, ran=True, hosts=sorted({str(e["host"]) for e in endpoints if e["host"]}),
+        urls=[str(e["url"]) for e in endpoints], endpoints=endpoints, raw_ref=raw_ref,
+        dropped_out_of_scope=dropped,
+        note=f"{len(endpoints)} in-scope hit(s), {dropped} dropped out of scope, "
+             f"{invalid} invalid word(s)",
     )
