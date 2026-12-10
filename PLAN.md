@@ -5,6 +5,7 @@
 > IPv4 canoniques en scope, `-oX -`, ports `open` ⇒ `ReconStep.services`), `run_ffuf` (`-s -noninteractive`, wordlist copiée dans le HOME
 > privé, guard sur CHAQUE `base/mot`, rapport JSON = dernière ligne, hits triés), `nmap_http_targets`, `KNOWN_TOOLS` à 7. Install : ffuf
 > `go install` v2.3.0 (nom de binaire sans `/vN`), nmap par apt (exception non épinglée). Câblage pipeline = S1B. I138–I151, hyp. 361–373.
+> **v1.33.1** : amendement BLOCK (§S6-1.7, prévaut) : calibration ffuf par `-acc` à 2 chaînes fixes gardées (fail closed, `-ac` interdit), URL de base à segment `.`/`..`/échappement refusée dans `run_ffuf` (guard intact), I152–I153, hyp. 374–376, suivis guard.
 >
 > **Historique — v1.32 — S5-B FIGÉ : assets embarqués, config globale, install system-wide (2026-12-10, branche `feat/s5-assets-install`)** :
 > PLAN seul (§S5.10, prévaut sur S5.4(3)). `assets.py` : cartes et routings par NOM (`--models-dir` > `~/.config/bughunter/models` >
@@ -373,6 +374,9 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.33.1 (2026-12-10, S6-1 — amendement BLOCK du relecteur)** — PLAN seul. §S6-1.7 (prévaut sur S6-1.3/S6-1.5, hyp. 368) : `-ac` RETIRÉ,
+  `FFUF_CALIBRATION_WORDS` (2 chaînes fixes) passées par `-acc` et vérifiées par le guard avant lancement (échec ⇒ skipped) ; raison fermée
+  « dot segment or escape in path » ; I144/I146 amendés, I152–I153 ; hyp. 374–376 ; suivis guard (segments point, actifs IP/CIDR) ouverts.
 - **v1.33 (2026-12-10, S6-1 — wrappers recon nmap + ffuf)** — PLAN seul. Section « Incrément S6-1 » (fin du fichier) : `run_nmap`,
   `run_ffuf`, `nmap_http_targets`, constantes `NMAP_*`/`FFUF_*`, `ReconStep.services` (DERNIER champ, défaut vide), `KNOWN_TOOLS` à 7 ;
   install : `bin_name` (saute `/vN`), ffuf épinglé v2.3.0 (script, Dockerfile, README), nmap par apt (`APT_PACKAGES`, exception non
@@ -3371,7 +3375,7 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      sun-answerbook) ; un faux positif coûte une sonde httpx, un faux négatif une surface ratée.
 367. **(S6-1) Wordlist : alphabet restreint + guard sur CHAQUE `base/mot`** (renforce le brief « sans CR/LF/NUL ») — ffuf émet `base/mot` :
      `../`, `%2e`, `\` ou un sous-chemin EXCLU contourneraient un actif à préfixe de chemin ou une exclusion ; le guard décide avant émission.
-368. **(S6-1) Autocalibration `-ac` gardée, résidu accepté** — ses chaînes (générées par ffuf) remplacent `FUZZ` dans le même gabarit ⇒ même
+368. **(S6-1) Autocalibration `-ac` gardée, résidu accepté** *(REMPLACÉE v1.33.1 par 374, §S6-1.7 : violation, pas un résidu)* — ses chaînes (générées par ffuf) remplacent `FUZZ` dans le même gabarit ⇒ même
      hôte, sous `base/` ; seule une exclusion placée sous `base/` pourrait être effleurée ; `-acc` (chaînes à nous, passées au guard) =
      delta PLAN si un cas réel l'exige.
 369. **(S6-1) Rapport ffuf = dernière ligne, résultats triés par url** — ffuf est multi-thread (ordre brut variable) ; le rapport est écrit en
@@ -3383,6 +3387,13 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      en bash (`bin_name`) et dans les tests (`_binary_name`).
 373. **(S6-1) Raisons de refus d'URL fermées, URL jamais recopiée, userinfo refusé** — argv visible dans la table des processus, notes
      journalisées (S4-10b).
+374. **(S6-1, v1.33.1) Calibration ffuf = `-acc` à 2 chaînes FIXES gardées, fail closed** — `-ac` envoie des chaînes de ffuf
+     (`admin…`, `.htaccess…`) que le guard ne voit pas ; deux longueurs distinctes gardent la calibration utile ; sans calibration
+     ffuf serait bruyant ⇒ refus plutôt que repli.
+375. **(S6-1, v1.33.1) Segments `.`/`..` et échappements refusés DANS `run_ffuf`, guard intact** — le guard « couvre » `…/app/../admin`
+     que le serveur normalise hors scope ; corriger le guard touche tous les outils ⇒ incrément dédié (suivi §S6-1.7(8)).
+376. **(S6-1, v1.33.1) Actif IP/CIDR refusé par `asset_allows_host` ⇒ `run_nmap` ne scanne qu'une IP nommée par un actif URL** —
+     fail closed, rien ne sort ; étendre le guard change sa sémantique pour tous les outils ⇒ incrément guard, décision utilisateur. Complète 362.
 
 ---
 
@@ -14450,3 +14461,56 @@ Extension de `tests/test_recon_install_script.py` (I150–I151) :
    nmap (apt) and ffuf (go install) + anti-drift (S6-1)` (script, Dockerfile, README, `tests/test_recon_install_script.py`).
 4. Hors S6-1 : câblage `recon_pipeline.py` et réinjection `nmap_http_targets` → httpx (S1B), outils MCP, flags CLI, wordlist livrée, IPv6/CIDR,
    UDP, `-acc` (hyp. 368).
+
+### S6-1.7 Amendement v1.33.1 — BLOCK du relecteur (calibration ffuf) (prévaut sur S6-1.3, S6-1.4(3), S6-1.5, S6-1.6(4) et hyp. 368 pour ces points)
+> PLAN seul, aucun code. Revue S6-1 : BLOCK, contrainte dure n°4 (scope en code). Le guard reste INTACT : `git diff -- src/bughunter/security`
+> doit rester VIDE ; les deux corrections vivent dans `run_ffuf`. Tout ce que S6-1.7 ne cite pas est inchangé.
+
+**Faits (ffuf v2.3.0 et `security/scope.py`, vérifiés par le coordinateur).** (1) `-ac` seul ⇒ stratégie « basic » lue depuis AUTOCALIBDIR ⇒
+requêtes `base/admin<rand16>`, `base/admin<rand8>`, `base/.htaccess<rand…>`, `base/<rand>`, jamais vues par le guard. `_url_excluded` matche
+par préfixe brut : avec une exclusion `/admin/*` (ou `/app/admin` sous l'actif `https://app.example.com/app/`), `check_url(".../adminQx7…")`
+= EXCLUDED, mais ffuf l'envoie quand même ⇒ VIOLATION, pas un résidu (hyp. 368 caduque). (2) `pkg/engine/autocalibration.go:20-23` :
+`AutoCalibrationStrings` (`-acc`) non vide ⇒ ffuf n'utilise QUE ces chaînes (retour anticipé, aucune stratégie lue) ; `-acc` implique `-ac`
+(`optionsparser.go:521-522`) ; la chaîne remplace `FUZZ` ⇒ requête = `base/<chaîne>`. (3) `parse_http_url`/`asset_allows_url` acceptent les
+segments `.`/`..` (`https://t.example/app/../admin/x` est « couvert ») et le client Go de ffuf les envoie tels quels. (4) `asset_allows_host`
+(`scope.py:285`) rend False pour un actif IP/CIDR.
+
+1. **Calibration à chaînes FIXES** (remplace `-ac`) :
+   ```python
+   FFUF_CALIBRATION_WORDS = ("bhcal-4f1c9e27", "bhcal-a83d06b5e21f7c94")   # FIGÉES : 14 et 22 caractères, aucun aléa ⇒ argv déterministe
+   ```
+   Chacune fullmatch `FFUF_WORD_RE`, sans segment `.`/`..`, sans `admin`/`.htaccess` ; deux longueurs distinctes (une réponse dont la taille
+   dépend du chemin reste repérable par la calibration).
+2. **Ordre (ii-bis)**, inséré entre S6-1.3(ii) (URL) et (iii) (wordlist) : pour chaque `c` de `FFUF_CALIBRATION_WORDS`,
+   `_in_scope_url(guard, f"{base}/{c}")` ; UN échec ⇒ `_skipped(FFUF, "ffuf calibration refused")` (`ran=False`, dropped 0), rien lancé,
+   aucun HOME, AUCUN repli sans calibration (fail closed). Le reste de l'ordre S6-1.3 est inchangé.
+3. **argv EXACT** (remplace S6-1.3(iv)) : `"-ac"` remplacé À LA MÊME POSITION par `"-acc", c1, "-acc", c2` :
+   `[FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH, "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],
+   "-of", "json", "-o", "/dev/stdout", "-rate", str(identity.rate_per_second), "-maxtime", str(max(1, int(timeout) - 5)),
+   *identity.header_args()]`. Drapeaux INTERDITS : `-acc` en SORT (autorisé exactement deux fois, suivi des deux constantes dans l'ordre) ;
+   `-ac`, `-ach`, `-acs` y ENTRENT ; le reste de la liste S6-1.3(iv) est inchangé.
+4. **URL de base sans segment point ni échappement** : `FFUF_URL_REFUSALS = ("not an http(s) URL", "query or fragment", "credentials in URL",
+   "contains FUZZ", "dot segment or escape in path", "out of scope")` (nouvelle raison AVANT « out of scope », le guard couvrant à tort ces
+   URL). Condition, sur `path = urlsplit(url).path` : un élément de `path.split("/")` vaut `"."` ou `".."`, OU `path.lower()` contient
+   `%2e`, `%2f` ou `%5c`, OU `"\\"` figure dans `url`. Refus ⇒ `skipped: ffuf url refused: dot segment or escape in path`, URL jamais
+   recopiée, dropped 0, rien lancé. `.well-known` ou `x..y` ne sont PAS des segments point (acceptés si en scope).
+5. **README** (amende S6-1.4(3)) : le paragraphe réseau ffuf/nmap dit « calibration ffuf = 2 chaînes fixes de bughunter, vérifiées par le
+   guard comme chaque mot ; jamais les stratégies intégrées de ffuf (`-ac`) » et « URL de base à segment `.`/`..` ou échappement refusée ».
+6. **Invariants** — I146 AMENDÉ : égalité avec l'argv du point 3 ; `"-ac"` absent ; `"-acc"` exactement deux fois, suivis de
+   `FFUF_CALIBRATION_WORDS` dans l'ordre ; aucun de `-ach`/`-acs`. Mutant « `-ac` rétabli » (rouge). I144 AMENDÉ : la table des raisons inclut
+   « dot segment or escape in path » (cas en I153). I147 INCHANGÉ (parse du rapport non affecté). NOUVEAUX :
+   - **I152 Calibration gardée** (tooling, `tests/test_recon_nmap_ffuf.py`, `ScopeGuard` RÉEL) — actif `https://app.example.com/app/` avec
+     exclusion `/app/admin` : argv sans `-ac`, chaque valeur suivant `-acc` vérifie `guard.covers_url(f"{base}/{v}")`, mots `admin` et
+     `admin-panel` droppés et absents du fichier ; constantes : fullmatch `FFUF_WORD_RE`, aucun segment point, longueurs distinctes,
+     identiques d'un appel à l'autre. Exclusion couvrant une chaîne (p. ex. `/app/bhcal`) ⇒ `skipped: ffuf calibration refused`,
+     `runner.run` et `isolated_home` jamais appelés. Mutants : vérification retirée, repli `-ac` (rouges).
+   - **I153 URL de base sans point ni échappement** (tooling) — `https://h/app/../admin`, `https://h/app/./x`, `https://h/app/..`,
+     `https://h/app/%2e%2e/x`, `https://h/app/%2E/x`, `https://h/app/%2fadmin`, `https://h/a%5cb`, `https://h/app\..\admin` (tous en
+     scope pour le guard) ⇒ `skipped: ffuf url refused: dot segment or escape in path`, URL absente de la note, rien lancé, aucun HOME ;
+     `https://h/app/.well-known` et `https://h/app/x..y` acceptés. Revue : `git diff -- src/bughunter/security` vide.
+7. **Hypothèses** : 368 REMPLACÉE par 374 ; NOUVELLES 374–376 (§13).
+8. **Suivis OUVERTS (hors S6-1, incrément guard dédié, décision utilisateur)** : (a) `parse_http_url`/`asset_allows_url` doivent refuser ou
+   normaliser `.`/`..` et les échappements (`%2e`, `%2f`, `%5c`, `\`) pour TOUS les outils ; (b) actifs IP/CIDR dans `asset_allows_host`
+   (hyp. 376). Le refus local de `run_ffuf` (point 4) reste ensuite comme défense en profondeur.
+9. Attribution et unités INCHANGÉES : tooling-engineer (`external.py`, `README.md`, tests) dans les unités (2) et (3) de S6-1.6(3) ;
+   reviewer : gate, mutants de I146/I152/I153, diff vide sous `src/bughunter/security`. S6-1.6(4) « `-acc` (hyp. 368) » est caduc.
