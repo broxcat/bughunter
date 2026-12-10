@@ -6,6 +6,9 @@
 > `assets.skills_root() / "hunt"` ; aucun `src/**.py`, aucun `AssetKind`, manifeste principal octet pour octet inchangé, goldens intacts.
 > Clé `risk` ajoutée (S8B ne sélectionne jamais `mutating` par défaut), `source` = liste d'URL au commit `d192319`. Chargeur et sélection = S8B.
 > I190–I199, hyp. 421–436.
+> **v1.37.1** : S8-A LIVRÉ — revue PASS au second passage (§S8-A.9 : 2 checks `active` à méthode mutante restreints, I194 resserré sur
+> tout titre `#`), gate vert `12390 passed, 2 skipped`, mutants 29/29 tués ; 0 copie verbatim, denylist 0 ; manifeste principal et goldens
+> intacts ; suivi S8B ouvert (`ssrf.md` check 4, téléversement).
 >
 > **Historique — v1.36 — S6-4 FIGÉ : guard — chemin canonique, exclusions durcies (2026-12-10, branche `feat/s6-guard-exclusion-hardening`, base 04ee258)** :
 > PLAN seul (« Incrément S6-4 », fin du fichier), décisions utilisateur + lead. `scope.py` : `canonical_path` (public, point UNIQUE de
@@ -410,6 +413,9 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.37.1 (2026-12-10, S8-A — livraison)** — PLAN seul. §S8-A.9 : revue BLOCK (méthodes mutantes dans `recon.md` check 5 et
+  `fw-django.md` check 4 ; I194 aveugle à `###`) puis PASS ; gate vert `12390 passed, 2 skipped` ; mutants 29/29 tués ; commits `c0cc333`
+  + `c468ec7` + commit du lead ; suivi S8B ouvert (`ssrf.md` check 4).
 - **v1.37 (2026-12-10, S8-A — checklists de hunt statiques)** — PLAN seul. Section « Incrément S8-A » (fin du fichier), décisions
   utilisateur + lead : méthodologie `alihussainzada/BugHunterMethodology` (`Methodology/`, 23 pages au commit `d192319`, sous-pages XSS
   « WAF Bypass »/« Payloads » exclues) distillée en 18 checklists STATIQUES `skills/hunt/<id>.md` (détection seule, aucun texte copié,
@@ -15552,3 +15558,25 @@ dropped, no payload copied, reformulated into bughunter's binary, evidence-first
    conforme à la table.
 2. Unités (commit SEULEMENT par le lead) : (1) `docs(plan): S8-A frozen — static hunt checklists (v1.37)` ; (2) `feat(skills): static
    hunt checklists distilled from external methodology (S8-A)`.
+
+### S8-A.9 Livraison S8-A (v1.37.1, 2026-12-10) (prévaut sur S8-A.8 pour ces points)
+> Revue : BLOCK au premier passage (2 points), PASS au second. Gate : `./scripts/check.sh` vert, `12390 passed, 2 skipped`, « all checks
+> passed ». Commits : `c0cc333` PLAN v1.37, `c468ec7` `feat(skills): static hunt checklists distilled from external methodology (S8-A)`,
+> puis `docs(plan)` v1.37.1 du lead.
+
+1. **BLOCK (1), §S8-A.2(5)** — deux checklists `active` impliquaient l'envoi de méthodes mutantes : `recon.md` check 5 (méthodes
+   « honorées ») et `fw-django.md` check 4 (changement de méthode). Restreints à OPTIONS/HEAD (+ GET pour django) et à l'en-tête
+   `Allow` ; la variante en écriture est passée en « Out of bounds ».
+2. **BLOCK (2), I194** — un titre `###` passait. Désormais toute ligne `#` du corps == `[titre, *HEADINGS]`.
+3. **Durcissements (non bloquants)** — I192 : le fichier commence par `---\n` ; NOUVEAU `test_i192_frontmatter_is_flow_style` (liste en
+   bloc refusée). `csrf.md` check 4 (logique preflight/content-type non fondée) remplacé par « le jeton circule-t-il dans une query
+   string d'URL ? ».
+4. **Preuves** — mutants 29/29 tués, 0 survivant. Verbatim (reviewer, indépendant du rédacteur) : plus longue suite de mots commune avec
+   les 23 pages brutes = 3 mots génériques ; contrôle 12-grammes du rédacteur : 0. Denylist §S8-A.5 : 0 occurrence. sha256 du manifeste
+   principal inchangé (`4fe78286…096d`, F7) ; goldens intacts ; `git diff --stat 61a75e0 -- src` = données `hunt/` seules, aucun `.py`.
+5. **Totaux** — 18 checklists ; `vuln_class` misconfig ×4, les 14 autres ×1 ; `stack` any ×13 ; `risk` mutating ×3 (auth,
+   mass-assignment, request-smuggling), passive ×1 (spa-react), active ×14. Sources : 23 pages récupérées une fois, 0 injoignable ;
+   sous-pages XSS « WAF Bypass » et « Payloads » volontairement non récupérées.
+6. **Suivi OUVERT (S8B, non bloquant, décision architecte)** — `ssrf.md` check 4 téléverse un document : peut laisser un fichier sur le
+   serveur, ce que la table figée autorise (`ssrf` `active` + `file-upload`). Options : requalifier ce check (variante en « Out of
+   bounds » ou `risk` relevé), ou le filtrer à la sélection S8B. À trancher au gel de S8B.
