@@ -325,6 +325,8 @@ def test_i181_cidr_and_bare_ip_exclusions_win_over_a_covering_asset() -> None:
     ("10.0.0.127", ["10.0.0.128/25"], False),
     ("10.0.0.7", ["10.0.0.7"], True),              # bare IP rule = /32
     ("10.0.0.8", ["10.0.0.7"], False),
+    ("10.0.0.77", ["10.0.0.5/24"], True),          # host bits kept by _split_exclusions
+    ("2001:db8::77", ["2001:db8::5/32"], True),
     ("::ffff:10.0.0.9", ["10.0.0.0/24"], True),    # IPv4-mapped host, IPv4 rule
     ("::ffff:10.0.1.9", ["10.0.0.0/24"], False),
     ("::ffff:10.0.0.9", ["10.0.0.9"], True),
@@ -382,6 +384,14 @@ def test_i181_real_guard_loaded_through_config(monkeypatch: pytest.MonkeyPatch) 
         assert guard.check_host(host).allow, host
     assert _verdict(guard, "https://203.0.113.16/") == (True, "ALLOW")
     assert guard.check_host("::ffff:203.0.113.16").reason == "OUT_OF_SCOPE"  # fail closed
+    # A rule with host bits (config keeps "10.0.0.5/24" as is) still excludes: strict=False.
+    bits = Scope(assets=[_a("10.0.0.0/16")], exclusions=["10.0.0.5/24"])
+    bits_policy = build_policy(bits)
+    assert bits_policy.host_exclusions == ["10.0.0.5/24"]
+    bits_guard = ScopeGuard(bits.assets, bits_policy)
+    assert bits_guard.check_host("10.0.0.77").reason == "EXCLUDED"
+    assert _verdict(bits_guard, "http://10.0.0.77/") == (False, "EXCLUDED")
+    assert bits_guard.check_host("10.0.1.77").allow
 
 
 # --- I182 dot segments rejected --------------------------------------------------------------
