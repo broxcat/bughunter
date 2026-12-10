@@ -315,7 +315,8 @@ class ReconSeeds:
     """Phase 0 routing of ``scope.assets`` (pure: no launch, no I/O, no rate consumed)."""
 
     subfinder: list[str]        # apex of each WILDCARD_DOMAIN — NOT filtered (passive, hyp. 379)
-    httpx_hosts: list[str]      # DOMAIN/SUBDOMAIN/HOSTNAME hostnames + wildcard apexes, guarded
+    httpx_hosts: list[str]      # DOMAIN/SUBDOMAIN/HOSTNAME hostnames + wildcard apexes, through
+    #                             the pass-1 gate (S6-2.12(1): check_host + BOTH scheme roots)
     httpx_urls: list[str]       # URL assets (normalized), guarded by covers_url; never widened
     nmap_ips: list[str]         # IPv4 + expanded IPv4 CIDRs — NOT filtered (run_nmap guards)
     dropped: int = 0            # refused hosts + URLs => oos_drops["phase0"]
@@ -367,10 +368,19 @@ def _asset_seeds(asset: ScopeAsset) -> _AssetSeeds:
     return _AssetSeeds()
 
 
+def _pass1_host_ok(guard: ScopeGuard, host: str) -> bool:
+    """S6-2.12(1) (hyp. 399): a BARE host enters httpx pass 1 only if the guard admits it AND
+    covers both scheme roots — httpx probes https then http (F8) and ``check_host`` ignores the
+    path (F7), so a host named only by a path-restricted URL asset never goes bare."""
+    return (guard.check_host(host).allow and guard.covers_url(f"https://{host}/")
+            and guard.covers_url(f"http://{host}/"))
+
+
 def phase0(scope: Scope, guard: ScopeGuard) -> ReconSeeds:
     """Route each asset to its flow (S6-2.2): wildcard -> subfinder (+ its apex as a host
     candidate), exact host -> httpx, URL -> httpx (never widened to its bare host), IP/CIDR
-    -> nmap. Host candidates pass ``check_host``, URL candidates ``covers_url``; each distinct
+    -> nmap. Host candidates pass the pass-1 gate (``check_host`` + both scheme roots under
+    ``covers_url``, S6-2.12(1)), URL candidates ``covers_url``; each distinct
     refused value counts once in ``dropped``. ``subfinder`` / ``nmap_ips`` are NOT filtered
     here (routing stays observable). Lists are deduplicated and sorted (IPs numerically)."""
     apexes: list[str] = []
@@ -389,7 +399,7 @@ def phase0(scope: Scope, guard: ScopeGuard) -> ReconSeeds:
         ips.update(seeds.ips)
         if seeds.note:
             notes.append(seeds.note)
-    kept_hosts = sorted(h for h in hosts if guard.check_host(h).allow)
+    kept_hosts = sorted(h for h in hosts if _pass1_host_ok(guard, h))
     kept_urls = sorted(u for u in urls if guard.covers_url(u))
     return ReconSeeds(
         subfinder=sorted(set(apexes)), httpx_hosts=kept_hosts, httpx_urls=kept_urls,
@@ -420,7 +430,8 @@ class _Oos:
 
 
 def _refilter_hosts(guard: ScopeGuard, step: ReconStep) -> int:
-    refused = {h for h in step.hosts if not guard.check_host(h).allow}
+    """subfinder: a discovered host is kept only through the pass-1 gate (S6-2.12(1))."""
+    refused = {h for h in step.hosts if not _pass1_host_ok(guard, h)}
     step.hosts = [h for h in step.hosts if h not in refused]
     return len(refused)
 
@@ -831,7 +842,8 @@ def run_recon_pipeline(
                                      auth=bool(ep.get("auth"))))
 
     for host in candidate_hosts:
-        _record(_endpoint_record(f"https://{host}/"))
+        if guard.covers_url(f"https://{host}/"):  # S6-2.12(2): never an uncovered root
+            _record(_endpoint_record(f"https://{host}/"))
     for seed in seeds.httpx_urls:  # URL assets: the URL itself, never its bare host
         _record(_endpoint_record(seed))
 
@@ -906,10 +918,13 @@ def run_recon_pipeline(
 
     # (8) optional light discovery sweep — recon signals, NEVER findings (PLAN §9).
     if light_nuclei:
-        sweep_urls = _dedupe(str(r["url"]) for r in records.values())
+        # S6-2.12(3) (hyp. 401): nothing reaches nuclei's stdin without covers_url
+        sweep = _dedupe(str(r["url"]) for r in records.values())
+        sweep_urls = [u for u in sweep if guard.covers_url(u)]
+        unswept = len(sweep) - len(sweep_urls)
         nuclei_step = run_nuclei(runner, guard, ctx, sweep_urls, identity,
                                  tags=NUCLEI_DISCOVERY_TAGS)
-        oos.close("nuclei", nuclei_step, _refilter_signals(guard, nuclei_step))
+        oos.close("nuclei", nuclei_step, _refilter_signals(guard, nuclei_step) + unswept)
         for signal in nuclei_step.endpoints:
             matched = str(signal.get("matched_at", ""))
             if not matched:

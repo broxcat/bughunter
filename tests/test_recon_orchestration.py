@@ -881,3 +881,134 @@ def test_campaign_recon_passes_neither_http_nor_views() -> None:
     text = (SRC / "cli.py").read_text(encoding="utf-8")
     assert ("return run_recon_pipeline(scope=sub, guard=guard, ctx=recon_ctx, memory=memory)"
             in text)
+
+
+# --- S6-2.12 (v1.34.1): pass-1 bare-host gate, endpoint seed, nuclei sweep, fallback --------
+
+F7 = ["*.ex.com", "https://ex.com/shop/"]  # check_host("ex.com") true, neither root covered
+
+
+def _endpoint_urls(memory: Memory) -> list[str]:
+    return [json.loads(ln)["url"]
+            for ln in memory.endpoints_path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_pass1_gate_requires_both_scheme_roots(tmp_path: Path) -> None:
+    # I171 + I172: ex.com (path-restricted URL asset only), ex.net (https root only), ex.org
+    # (http root only) never go bare to httpx — neither as Phase-0 apexes nor as subfinder
+    # discoveries (the wrapper keeps them: check_host is true) — while their URL assets do.
+    scope = _scope([*F7, "*.ex.net", "https://ex.net/", "*.ex.org", "http://ex.org/"])
+    guard = _guard(scope)
+    assert all(guard.check_host(h).allow for h in ("ex.com", "ex.net", "ex.org"))
+    runner = Scripted(subfinder="ex.com\na.ex.com\nex.net\nex.org\n", present={
+        "subfinder", "httpx"})
+    memory = Memory(tmp_path / "state")
+    report = run_recon_pipeline(scope=scope, guard=guard, ctx=_ctx(tmp_path), memory=memory,
+                                runner=runner)
+    assert runner.of("httpx")[0].stdin == "\n".join(
+        ["a.ex.com", "http://ex.org/", "https://ex.com/shop/", "https://ex.net/"])
+    assert report.hosts == ["a.ex.com"]
+    assert report.oos_drops["phase0"] == 3                 # the 3 apexes
+    assert report.oos_drops["subfinder"] == 9              # 3 per apex run (3 runs)
+    subs = [s for s in report.steps if s.tool == "subfinder"]
+    assert [s.hosts for s in subs] == [["a.ex.com"]] * 3
+    assert all(s.note.endswith(" [oos: 3 dropped]") for s in subs)
+    urls = _endpoint_urls(memory)
+    assert "https://ex.com/shop/" in urls and "https://a.ex.com/" in urls
+    for root in ("https://ex.com/", "https://ex.net/x", "https://ex.org/"):
+        assert root not in urls
+    assert phase0(scope, guard).httpx_hosts == []
+
+
+def _with_upstream(monkeypatch: pytest.MonkeyPatch, *, hosts: tuple[str, ...] = (),
+                   urls: tuple[str, ...] = ()) -> None:
+    """Simulate an UPSTREAM regression: Phase 0 hands over values the gate would refuse."""
+    from dataclasses import replace
+
+    real = rp.phase0
+
+    def leaky(scope: Scope, guard: ScopeGuard) -> rp.ReconSeeds:
+        seeds = real(scope, guard)
+        return replace(seeds, httpx_hosts=sorted({*seeds.httpx_hosts, *hosts}),
+                       httpx_urls=sorted({*seeds.httpx_urls, *urls}))
+
+    monkeypatch.setattr(rp, "phase0", leaky)
+
+
+def test_nuclei_sweep_is_filtered_before_launch(tmp_path: Path,
+                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    # I173: an uncovered URL injected upstream never reaches nuclei's stdin; counted.
+    monkeypatch.setenv(NUCLEI_TEMPLATES_ENV, _tdir(tmp_path))
+    _with_upstream(monkeypatch, urls=("https://ex.com/",))
+    scope = _scope(F7)
+    runner = Scripted(present={"httpx", "nuclei"})
+    report = run_recon_pipeline(scope=scope, guard=_guard(scope), ctx=_ctx(tmp_path),
+                                memory=Memory(tmp_path / "state"), runner=runner,
+                                crawl=False, light_nuclei=True)
+    (nuclei,) = runner.of("nuclei")
+    assert (nuclei.stdin or "").split("\n") == ["https://ex.com/shop/"]
+    assert report.oos_drops["nuclei"] == 1
+    assert report.steps[-1].note.endswith(" [oos: 1 dropped]")
+
+
+def test_katana_fallback_and_endpoint_seed_stay_under_covers_url(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # I174 (+ I172 in depth): httpx absent => katana falls back to the covered host roots only
+    def run(root: Path) -> tuple[Scripted, Memory]:
+        scope = _scope(F7)
+        runner = Scripted(subfinder="ex.com\na.ex.com\n", present={"subfinder", "katana"})
+        memory = Memory(root / "state")
+        run_recon_pipeline(scope=scope, guard=_guard(scope), ctx=_ctx(root), memory=memory,
+                           runner=runner)
+        return runner, memory
+
+    for root, leak in ((tmp_path / "plain", ()), (tmp_path / "leak", ("ex.com",))):
+        if leak:  # the gate regressed upstream: ex.com IS a candidate host
+            _with_upstream(monkeypatch, hosts=leak)
+        runner, memory = run(root)
+        targets = [c.argv[c.argv.index("-u") + 1] for c in runner.of("katana")]
+        assert targets == ["https://ex.com/shop/", "https://a.ex.com/"], leak
+        assert "https://ex.com/" not in _endpoint_urls(memory), leak
+
+
+def test_r1_refuses_a_target_whose_https_root_is_uncovered(tmp_path: Path) -> None:
+    # I175: an http-only URL asset on 8080; nmap finds 8080/http on its IP => https://t:p/ is
+    # refused, so t:p is NOT reinjected and is counted under httpx_ports.
+    ip = "203.0.113.10"
+    scope = _scope([f"http://{ip}:8080/"])
+    guard = _guard(scope)
+    assert guard.covers_url(f"http://{ip}:8080/") and not guard.covers_url(f"https://{ip}:8080/")
+    runner = Scripted(httpx=[_hx(f"http://{ip}:8080/", status_code=200, host_ip=ip) + "\n",
+                             _hx(f"http://{ip}:8080/", status_code=200) + "\n"],
+                      nmap=_nmap_xml({ip: [(8080, "http-proxy")]}), present={"httpx", "nmap"})
+    report = run_recon_pipeline(scope=scope, guard=guard, ctx=_ctx(tmp_path),
+                                memory=Memory(tmp_path / "state"), runner=runner, crawl=False)
+    assert runner.of("nmap")[0].argv[-1] == ip
+    assert len(runner.of("httpx")) == 1                    # nothing reinjected
+    assert report.oos_drops["httpx_ports"] == 1
+    assert report.steps[-1].note == "no in-scope hosts to probe [oos: 1 dropped]"
+
+
+def test_refilter_drops_an_endpoint_absent_from_urls(tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    # I176: a wrapper returns an out-of-scope ENDPOINT whose url is not in `urls`
+    def ffuf(*_a: Any, **_k: Any) -> ReconStep:
+        eps: list[dict[str, object]] = [
+            {"method": "GET", "url": u, "host": "", "path": "/", "auth": False, "status": 200}
+            for u in ("https://a.ex.com/f", f"https://{OOS}/g")]
+        return ReconStep(tool="ffuf", ran=True, note="raw", urls=["https://a.ex.com/f"],
+                         endpoints=eps)
+
+    monkeypatch.setattr(rp, "run_ffuf", ffuf)
+    scope = _scope(["*.ex.com"])
+    runner = Scripted(subfinder="a.ex.com\n", httpx=[_hx("https://a.ex.com/") + "\n"],
+                      present={"subfinder", "httpx"})
+    memory = Memory(tmp_path / "state")
+    report = run_recon_pipeline(scope=scope, guard=_guard(scope), ctx=_ctx(tmp_path),
+                                memory=memory, runner=runner, views_dir=tmp_path / "ws")
+    (step,) = [s for s in report.steps if s.tool == "ffuf"]
+    assert report.oos_drops["ffuf"] == 1 and step.note == "raw [oos: 1 dropped]"
+    assert [e["url"] for e in step.endpoints] == ["https://a.ex.com/f"]
+    assert "https://a.ex.com/f" in _endpoint_urls(memory)
+    for name, data in _files_outside_raw(tmp_path).items():
+        assert OOS.encode() not in data, name
