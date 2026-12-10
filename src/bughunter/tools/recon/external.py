@@ -1085,7 +1085,7 @@ def nmap_http_targets(step: ReconStep) -> list[str]:
     return [f"{s['host']}:{s['port']}" for s in step.services if s["http"] is True]
 
 
-# --- ffuf: path fuzzing under ONE in-scope URL (PLAN S6-1.3) -----------------
+# --- ffuf: path fuzzing under ONE in-scope URL (PLAN S6-1.3, S6-1.7) ---------
 
 # Pinned right after the binary: -s = one line per result; -noninteractive = no console.
 FFUF_PINS = ("-s", "-noninteractive")
@@ -1095,11 +1095,28 @@ FFUF_WORD_MAX = 256
 # fullmatch only; on top of it, no "." / ".." segment: ffuf requests base/<word>, so a
 # traversal, an encoding or a backslash could escape a path-prefix asset or an exclusion.
 FFUF_WORD_RE = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?")
+# Calibration (S6-1.7): ffuf's built-in -ac strategies request base/admin<rand>,
+# base/.htaccess<rand>… that the guard never sees. -acc makes ffuf use ONLY these fixed
+# strings (FUZZ replaced in the same -u template => base/<string>), each checked by the guard
+# before launch; two distinct lengths keep a path-length-dependent response detectable. No
+# randomness => a deterministic argv. A refused string => no launch (fail closed, no -ac).
+FFUF_CALIBRATION_WORDS = ("bhcal-4f1c9e27", "bhcal-a83d06b5e21f7c94")
 # Closed, ordered: the first that applies is the reason; the URL itself is NEVER echoed.
 FFUF_URL_REFUSALS = (
     "not an http(s) URL", "query or fragment", "credentials in URL", "contains FUZZ",
-    "out of scope",
+    "dot segment or escape in path", "out of scope",
 )
+_FFUF_PATH_ESCAPES = ("%2e", "%2f", "%5c")
+
+
+def _ffuf_dot_or_escape(url: str) -> bool:
+    """A ``.`` / ``..`` path segment, a ``%2e`` / ``%2f`` / ``%5c`` escape (any case) in the
+    path, or a backslash anywhere: the guard would "cover" such a base URL (path-prefix match
+    on the raw path) that the server normalises elsewhere (S6-1.7(4), hyp. 375)."""
+    path = urlsplit(url).path
+    lowered = path.lower()
+    return (any(seg in (".", "..") for seg in path.split("/"))
+            or any(esc in lowered for esc in _FFUF_PATH_ESCAPES) or "\\" in url)
 
 
 def _ffuf_url_refusal(guard: ScopeGuard, url: str) -> str | None:
@@ -1113,8 +1130,10 @@ def _ffuf_url_refusal(guard: ScopeGuard, url: str) -> str | None:
         return FFUF_URL_REFUSALS[2]
     if "FUZZ" in url:
         return FFUF_URL_REFUSALS[3]
-    if not _in_scope_url(guard, url):
+    if _ffuf_dot_or_escape(url):
         return FFUF_URL_REFUSALS[4]
+    if not _in_scope_url(guard, url):
+        return FFUF_URL_REFUSALS[5]
     return None
 
 
@@ -1186,8 +1205,10 @@ def run_ffuf(
     """Fuzz paths ``<url>/<word>`` under ONE in-scope ``url``.
 
     The URL is refused (closed reason, never echoed) unless it is a plain in-scope http(s)
-    URL; each word must be a safe relative path AND ``base/word`` in scope, else it never
-    reaches the wordlist file (written in the private HOME, never an operator path).
+    URL without dot segment or escape; every calibration string ``base/c`` must be in scope,
+    else nothing is launched; each word must be a safe relative path AND ``base/word`` in
+    scope, else it never reaches the wordlist file (written in the private HOME, never an
+    operator path).
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``);
     ``-maxtime`` stops ffuf (report written) before our timeout; every hit is re-filtered."""
     if not runner.available(FFUF):
@@ -1195,9 +1216,11 @@ def run_ffuf(
     reason = _ffuf_url_refusal(guard, url)
     if reason is not None:
         return ReconStep(tool=FFUF, ran=False, note=f"skipped: ffuf url refused: {reason}",
-                         dropped_out_of_scope=1 if reason == FFUF_URL_REFUSALS[4] else 0)
+                         dropped_out_of_scope=1 if reason == FFUF_URL_REFUSALS[5] else 0)
     base = url.rstrip("/")
     target = base + "/FUZZ"
+    if not all(_in_scope_url(guard, f"{base}/{c}") for c in FFUF_CALIBRATION_WORDS):
+        return _skipped(FFUF, "ffuf calibration refused")  # fail closed: never a bare -ac
     kept: list[str] = []
     invalid = 0
     dropped = 0
@@ -1214,8 +1237,9 @@ def run_ffuf(
                               f"scope)")
     data = ("\n".join(kept) + "\n").encode("utf-8")  # ASCII by construction
     argv = [
-        FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH, "-ac", "-of", "json",
-        "-o", "/dev/stdout", "-rate", str(identity.rate_per_second),
+        FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH,
+        "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],
+        "-of", "json", "-o", "/dev/stdout", "-rate", str(identity.rate_per_second),
         "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args(),
     ]
     source = os.environ if env is None else env

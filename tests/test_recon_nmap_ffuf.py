@@ -1,4 +1,4 @@
-"""nmap + ffuf recon wrappers (PLAN S6-1, invariants I138–I149).
+"""nmap + ffuf recon wrappers (PLAN S6-1, invariants I138–I149; S6-1.7: I152–I153).
 
 Hermetic: neither tool is run. A spy runner captures, AT launch, argv / stdin / env / cwd /
 the private HOME (mode and the bytes of each file); stdout is a realistic ``-oX`` document
@@ -25,6 +25,7 @@ from bughunter.security import ExecutionPolicy, ScopeGuard, detect_scope_asset
 from bughunter.tools.recon import external
 from bughunter.tools.recon.external import (
     FFUF,
+    FFUF_CALIBRATION_WORDS,
     FFUF_PINS,
     FFUF_URL_REFUSALS,
     FFUF_WORD_MAX,
@@ -273,8 +274,9 @@ FFUF_ENDPOINTS = [
 
 
 def _ffuf_argv(timeout: str = "115", target: str = TARGET) -> list[str]:
-    return [FFUF, "-s", "-noninteractive", "-u", target, "-w", "wordlist.txt", "-ac", "-of",
-            "json", "-o", "/dev/stdout", "-rate", "7", "-maxtime", timeout, *HEADERS]
+    return [FFUF, "-s", "-noninteractive", "-u", target, "-w", "wordlist.txt",
+            "-acc", "bhcal-4f1c9e27", "-acc", "bhcal-a83d06b5e21f7c94", "-of", "json",
+            "-o", "/dev/stdout", "-rate", "7", "-maxtime", timeout, *HEADERS]
 
 
 # --- I138: frozen surface --------------------------------------------------------------------
@@ -297,7 +299,9 @@ def test_constants_are_exact() -> None:
     assert FFUF_WORD_MAX == 256
     assert FFUF_WORD_RE.pattern == r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?"
     assert FFUF_URL_REFUSALS == ("not an http(s) URL", "query or fragment",
-                                 "credentials in URL", "contains FUZZ", "out of scope")
+                                 "credentials in URL", "contains FUZZ",
+                                 "dot segment or escape in path", "out of scope")
+    assert FFUF_CALIBRATION_WORDS == ("bhcal-4f1c9e27", "bhcal-a83d06b5e21f7c94")
 
 
 def _sig(fn: Any) -> list[tuple[str, str, object, str]]:
@@ -549,6 +553,10 @@ _URL_CASES = [
     ("https://evil.test/app/", "out of scope"),
     ("https://app.example.com/other/", "out of scope"),
     ("https://app.example.com/app/admin/", "out of scope"),
+    ("https://app.example.com/app/../admin", "dot segment or escape in path"),
+    ("https://app.example.com/app/./x", "dot segment or escape in path"),
+    ("https://app.example.com/app/..", "dot segment or escape in path"),
+    ("https://evil.test/app/../x", "dot segment or escape in path"),  # before out of scope
 ]
 
 
@@ -614,7 +622,7 @@ def test_ffuf_empty_wordlist_launches_nothing(tmp_path: Path, monkeypatch: pytes
 # --- I146: ffuf argv -------------------------------------------------------------------------
 
 _FFUF_FORBIDDEN = ("-r", "-x", "-replay-proxy", "-recursion", "-e", "-D", "-request", "-config",
-                   "-acc", "-acs", "-mode", "-input-cmd", "-input-shell")
+                   "-ac", "-ach", "-acs", "-mode", "-input-cmd", "-input-shell")
 
 
 @pytest.mark.parametrize(("timeout", "maxtime"), [(120.0, "115"), (3, "1"), (5.9, "1"),
@@ -628,6 +636,8 @@ def test_ffuf_argv_is_exact(tmp_path: Path, timeout: float, maxtime: str) -> Non
     assert argv[argv.index("-w") + 1] == "wordlist.txt"
     assert argv[-4:] == HEADERS
     assert not set(argv) & set(_FFUF_FORBIDDEN)
+    acc = [i for i, a in enumerate(argv) if a == "-acc"]
+    assert len(acc) == 2 and [argv[i + 1] for i in acc] == list(FFUF_CALIBRATION_WORDS)
     assert runner.stdins == [None]
 
 
@@ -638,6 +648,98 @@ def test_ffuf_default_timeout_and_user_agent(tmp_path: Path) -> None:
     assert argv == _ffuf_argv("115")
     i = argv.index(f"User-Agent: {UA}")
     assert argv[i - 1] == "-H"
+
+
+# --- I152: calibration through guarded -acc strings (S6-1.7) ---------------------------------
+
+
+def test_calibration_words_are_safe_fixed_and_distinct() -> None:
+    for word in FFUF_CALIBRATION_WORDS:
+        assert FFUF_WORD_RE.fullmatch(word)
+        assert not {".", ".."} & set(word.split("/"))
+        assert "admin" not in word and ".htaccess" not in word
+    assert len({len(w) for w in FFUF_CALIBRATION_WORDS}) == 2
+    assert [len(w) for w in FFUF_CALIBRATION_WORDS] == [14, 22]
+
+
+def test_calibration_strings_are_covered_by_the_real_guard(tmp_path: Path) -> None:
+    guard = _app_guard()  # real ScopeGuard: asset /app/, exclusion /app/admin under the base
+    runner = IsoSpy({"ffuf": _report([])})
+    step = _ffuf(tmp_path, runner, ["login", "admin", "admin-panel", "x"], guard=guard)
+    _ffuf(tmp_path, runner, ["login", "admin", "admin-panel", "x"], guard=guard)
+    argv = runner.calls[0]
+    assert "-ac" not in argv and runner.calls[0] == runner.calls[1]
+    values = [argv[i + 1] for i, a in enumerate(argv) if a == "-acc"]
+    assert values == list(FFUF_CALIBRATION_WORDS)
+    assert all(guard.covers_url(f"{BASE}/{v}") for v in values)
+    assert runner.snaps[0].files == {FFUF_WORDLIST_HOME_PATH: b"login\nx\n"}
+    assert step.dropped_out_of_scope == 2  # admin, admin-panel: never in the file
+
+
+@pytest.mark.parametrize("exclusion", ["/app/bhcal", "/app/bhcal-a83d", "/app/bhcal-4f1c9e27"])
+def test_excluded_calibration_string_launches_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exclusion: str
+) -> None:
+    created = _home_spy(monkeypatch)
+    guard = ScopeGuard([detect_scope_asset(APP)], _policy(url_exclusions=[exclusion]))
+    runner = IsoSpy({"ffuf": FFUF_STDOUT})
+    step = _ffuf(tmp_path, runner, ["login"], guard=guard)
+    assert (step.ran, step.note) == (False, "skipped: ffuf calibration refused")
+    assert step.dropped_out_of_scope == 0 and step.raw_ref == ""
+    assert runner.calls == [] and created == []
+
+
+# --- I153: base URL without dot segment or escape (S6-1.7) -----------------------------------
+
+_H_GUARD_ASSET = "https://h/"
+_DOT_SEGMENTS = ["https://h/app/../admin", "https://h/app/./x", "https://h/app/.."]
+# parse_http_url (hence the guard) already rejects these, so reason 0 applies FIRST in the
+# closed order of FFUF_URL_REFUSALS; _ffuf_dot_or_escape still flags them (defence in depth).
+_ESCAPES = ["https://h/app/%2e%2e/x", "https://h/app/%2E/x", "https://h/app/%2fadmin",
+            "https://h/a%5cb", "https://h/app\\..\\admin"]
+
+
+def _h_guard() -> ScopeGuard:
+    return ScopeGuard([detect_scope_asset(_H_GUARD_ASSET)], _policy())
+
+
+@pytest.mark.parametrize("url", [*_DOT_SEGMENTS, *_ESCAPES])
+def test_dot_segment_or_escape_base_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                               url: str) -> None:
+    created = _home_spy(monkeypatch)
+    guard = _h_guard()
+    runner = IsoSpy({"ffuf": FFUF_STDOUT})
+    step = _ffuf(tmp_path, runner, ["login"], url=url, guard=guard)
+    if url in _DOT_SEGMENTS:
+        assert guard.covers_url(url)  # the guard alone would let it through
+        reason = "dot segment or escape in path"
+    else:
+        reason = "not an http(s) URL"
+    assert (step.ran, step.note) == (False, f"skipped: ffuf url refused: {reason}")
+    assert url not in step.note and "h/" not in step.note and "admin" not in step.note
+    assert step.dropped_out_of_scope == 0 and step.raw_ref == ""
+    assert runner.calls == [] and created == []
+
+
+@pytest.mark.parametrize("url", [*_DOT_SEGMENTS, *_ESCAPES, "https://h/app/x%2Fy",
+                                 "https://h/app/%5C", "https://h/./", "https://h/app/x/."])
+def test_dot_or_escape_predicate_flags(url: str) -> None:
+    assert external._ffuf_dot_or_escape(url) is True
+
+
+@pytest.mark.parametrize("url", ["https://h/app/.well-known", "https://h/app/x..y",
+                                 "https://h/app/...", "https://h/app/.x/", "https://h/a%41"])
+def test_dot_or_escape_predicate_accepts(url: str) -> None:
+    assert external._ffuf_dot_or_escape(url) is False
+
+
+@pytest.mark.parametrize("url", ["https://h/app/.well-known", "https://h/app/x..y"])
+def test_dot_like_but_safe_base_is_accepted(tmp_path: Path, url: str) -> None:
+    runner = IsoSpy({"ffuf": _report([])})
+    step = _ffuf(tmp_path, runner, ["login"], url=url, guard=_h_guard())
+    assert step.ran is True
+    (argv,) = runner.calls
+    assert argv[argv.index("-u") + 1] == f"{url}/FUZZ"
 
 
 # --- I147: ffuf parse ------------------------------------------------------------------------

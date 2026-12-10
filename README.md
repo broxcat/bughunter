@@ -122,8 +122,10 @@ in-scope host, never follow a redirect — a root that only redirects yields no 
 Network per tool: subfinder sends the in-scope apex to its passive third-party sources; httpx
 probes the in-scope hosts; katana crawls the in-scope URL; gau queries wayback, commoncrawl,
 otx and urlscan (no config, no API key); nmap only opens TCP connections to the in-scope
-IPv4 addresses (`-n`: no DNS at all); ffuf requests `<url>/<word>` for the checked words (plus
-its own autocalibration strings under the same `<url>/`); httpx, katana and nuclei resolve names through
+IPv4 addresses (`-n`: no DNS at all); ffuf requests `<url>/<word>` for the checked words, plus
+its calibration: 2 fixed bughunter strings (`-acc`), checked by the guard like every word —
+never ffuf's built-in strategies (`-ac`); a base URL with a `.`/`..` segment or an escape
+(`%2e`, `%2f`, `%5c`, `\`) is refused; httpx, katana and nuclei resolve names through
 public DNS resolvers (1.1.1.1, 8.8.8.8…) as well as the system's. Every result is
 re-filtered through the scope guard.
 
