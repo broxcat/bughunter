@@ -6,6 +6,7 @@
 > → katana/gau/ffuf → nuclei `-tags` ; `oos_drops` à 9 clés fixes ; `assets.json` + `recon.md` dans `bughunter_<t>/`. Outillage : httpx
 > passif `-cdn -title -cl -td` + `-nfs` (`-favicon` REFUSÉ), subfinder `-all -recursive -oJ`, `fingerprint.py`, `wordlists.py`. R1/R2
 > signalées (§S6-2.9). Guard INCHANGÉ. I154–I170, hyp. 377–398.
+> **v1.34.2** : S6-2 LIVRÉ — revue PASS au second passage (§S6-2.13), gate vert `11817 passed, 2 skipped`, mutants 72/75 tués (3 équivalents).
 > **v1.34.1** : amendement BLOCK (§S6-2.12, prévaut) : hôte nu en passe 1 seulement si `covers_url` couvre `https://h/` ET `http://h/`, graine `https://{h}/` et balayage nuclei sous `covers_url` ; écarts acceptés (`-all` subfinder = erratum I89, repli katana filtré, tests/CLI, cosmétique `recon.md`). I171–I176, hyp. 399–403.
 >
 > **Historique — v1.33 — S6-1 FIGÉ : wrappers recon nmap + ffuf isolés (2026-12-10, branche `feat/s6-recon-nmap-ffuf`)** :
@@ -383,6 +384,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.34.2 (2026-12-10, S6-2 — livraison)** — PLAN seul. §S6-2.13 : revue PASS au second passage ; gate vert ; mutants 72/75 tués
+  (P37, W06, N04 équivalents) ; commits `7f50010`, `c2faff7`, `16cf8ce`, `a0e2111`, `e09ffd9` ; suivis ouverts listés.
 - **v1.34.1 (2026-12-10, S6-2 — amendement BLOCK du relecteur)** — PLAN seul. §S6-2.12 (prévaut sur S6-2.2(2), S6-2.3(2)/(7)/(9),
   S6-2.8(2), S6-2.11(1)) : un hôte nu n'entre en passe 1 que si `covers_url` couvre `https://h/` ET `http://h/` (refus comptés sous
   `phase0`/`subfinder`) ; graine `https://{h}/` sous `covers_url` ; `sweep_urls` nuclei filtrées. Écarts acceptés : `-all` subfinder
@@ -14965,3 +14968,18 @@ les deux racines (F8) ; `https://ex.com/` est semé dans `endpoints.jsonl` (:833
 7. **Hypothèses** : NOUVELLES 399–403 (§13).
 8. **Attribution** : core-engineer (`recon_pipeline.py`, I171–I176) ; reviewer : gate, mutants P08/P20/P26 + mutants de I171–I173, diff
    `security/` vide. Unité suggérée : `fix(recon): gate pass-1 bare hosts on both scheme roots, filter nuclei sweep (S6-2.12)`.
+
+### S6-2.13 Livraison S6-2 (v1.34.2, 2026-12-10) (prévaut sur S6-2.11 pour ces points)
+> Revue : BLOCK au premier passage (élargissement hôte nu en passe 1, préexistant à 94a30fa), corrigé par §S6-2.12 ; PASS au second
+> passage. Gate : ruff OK, mypy --strict OK (126 fichiers), `11817 passed, 2 skipped`. Mutants : 75 lancés, 72 tués, avec
+> `PYTHONDONTWRITEBYTECODE=1` et `__pycache__` purgé. Diff `security/` vide (guard INCHANGÉ). Commits : `7f50010` PLAN v1.34, `c2faff7`
+> outillage, `16cf8ce` orchestration + vues, `a0e2111` PLAN v1.34.1, `e09ffd9` correctif.
+
+1. **Survivants équivalents** : P37 (aucune autre IP n'atteint nmap sous F4), W06 (`_word_ok` rejette déjà `#`), N04 (`check_host` retiré
+   de `_pass1_host_ok` : redondant tel que câblé, le wrapper subfinder l'applique et les hôtes phase0 sont déjà parsés). Test optionnel
+   (hôte malformé sur stdin httpx) pour tuer N04.
+2. **Suivis OUVERTS** (décision utilisateur, hors S6-2) :
+   (a) flux 3 (IP/CIDR → nmap) routé mais fermé tant que le guard refuse les actifs IP/CIDR (hyp. 376) : chaque IP d'entrée est
+       comptée sous `oos_drops["nmap"]` ;
+   (b) `assets.json` non écrit par la campagne (`views_dir=None`, hyp. 384) ;
+   (c) S6-1.8(3)(a) (segments point à paramètre, guard) toujours ouvert.
