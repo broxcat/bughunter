@@ -6,6 +6,7 @@
 > privé, guard sur CHAQUE `base/mot`, rapport JSON = dernière ligne, hits triés), `nmap_http_targets`, `KNOWN_TOOLS` à 7. Install : ffuf
 > `go install` v2.3.0 (nom de binaire sans `/vN`), nmap par apt (exception non épinglée). Câblage pipeline = S1B. I138–I151, hyp. 361–373.
 > **v1.33.1** : amendement BLOCK (§S6-1.7, prévaut) : calibration ffuf par `-acc` à 2 chaînes fixes gardées (fail closed, `-ac` interdit), URL de base à segment `.`/`..`/échappement refusée dans `run_ffuf` (guard intact), I152–I153, hyp. 374–376, suivis guard.
+> **v1.33.2** : S6-1 LIVRÉ (§S6-1.8, prévaut) : revue PASS, gate vert (11641 passed), 46/46 mutants tués ; erratum I153 (échappements refusés en amont par `parse_http_url`) ; suivis ouverts : segments point à paramètre (`..;`, MEDIUM, guard), IP/CIDR, câblage S1B.
 >
 > **Historique — v1.32 — S5-B FIGÉ : assets embarqués, config globale, install system-wide (2026-12-10, branche `feat/s5-assets-install`)** :
 > PLAN seul (§S5.10, prévaut sur S5.4(3)). `assets.py` : cartes et routings par NOM (`--models-dir` > `~/.config/bughunter/models` >
@@ -374,6 +375,9 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.33.2 (2026-12-10, S6-1 — livraison)** — PLAN seul. §S6-1.8 (prévaut sur S6-1.7 pour ces points) : revue PASS au second passage, gate
+  vert, 46/46 mutants tués ; commits `1b2b3c8`, `3ecc488`, `1d5b28b` ; erratum I153 (`%2e`/`%2f`/`%5c`/`\` ⇒ « not an http(s) URL ») ;
+  messages de commit actés ; suivis ouverts : segments point à paramètre (MEDIUM, guard), actifs IP/CIDR, câblage S1B.
 - **v1.33.1 (2026-12-10, S6-1 — amendement BLOCK du relecteur)** — PLAN seul. §S6-1.7 (prévaut sur S6-1.3/S6-1.5, hyp. 368) : `-ac` RETIRÉ,
   `FFUF_CALIBRATION_WORDS` (2 chaînes fixes) passées par `-acc` et vérifiées par le guard avant lancement (échec ⇒ skipped) ; raison fermée
   « dot segment or escape in path » ; I144/I146 amendés, I152–I153 ; hyp. 374–376 ; suivis guard (segments point, actifs IP/CIDR) ouverts.
@@ -14514,3 +14518,22 @@ segments `.`/`..` (`https://t.example/app/../admin/x` est « couvert ») et le c
    (hyp. 376). Le refus local de `run_ffuf` (point 4) reste ensuite comme défense en profondeur.
 9. Attribution et unités INCHANGÉES : tooling-engineer (`external.py`, `README.md`, tests) dans les unités (2) et (3) de S6-1.6(3) ;
    reviewer : gate, mutants de I146/I152/I153, diff vide sous `src/bughunter/security`. S6-1.6(4) « `-acc` (hyp. 368) » est caduc.
+
+### S6-1.8 Livraison S6-1 et dérive acceptée (v1.33.2, 2026-12-10) (prévaut sur S6-1.7 pour ces points)
+> Revue : PASS au second passage. Le premier passage avait bloqué sur `-ac`, corrigé par §S6-1.7. Gate : ruff OK, mypy --strict OK
+> (123 fichiers), `11641 passed, 2 skipped`. Mutants : 46/46 tués, run avec `PYTHONDONTWRITEBYTECODE=1` (un `.pyc` périmé avait faussé un
+> run). Commits : `5c874cd` PLAN v1.33, `1b2b3c8` wrappers + tests, `3ecc488` install + anti-dérive, `f33e326` PLAN v1.33.1, `1d5b28b` fix.
+
+1. **ERRATUM I153 / §S6-1.7(6)** : `parse_http_url` rejette DÉJÀ `%2e`, `%2E`, `%2f`, `%5c` et `\`. Ces URL sont donc refusées sous le
+   motif « not an http(s) URL » (ordre FIGÉ de `FFUF_URL_REFUSALS` inchangé), toujours sans lancement ni HOME. Seuls les segments `.` et
+   `..` donnent « dot segment or escape in path ». Les branches d'échappement de `_ffuf_dot_or_escape` sont une défense en profondeur testée
+   directement : `run_ffuf` ne peut pas les atteindre tant que le guard n'est pas modifié. I153 se lit avec ce motif pour ces cas.
+2. **Messages de commit** : ceux de `1b2b3c8`, `3ecc488` et `1d5b28b` diffèrent légèrement de S6-1.6(3). Acté, sans effet sur le contrat.
+3. **Suivis OUVERTS** (décision utilisateur, hors S6-1) :
+   (a) **MEDIUM**, étend §S6-1.7(8)(a) : les segments point à paramètre passent le guard ET le refus local. Avec l'actif `https://h/app/` et
+       l'exclusion `/admin/*`, `covers_url` est vrai pour `https://h/app/..;/admin/`, `https://h/app/.;/x` et `https://h/app/..%3b/admin/`,
+       que Tomcat, Jetty et Spring lisent comme `..`. Le guard est consulté : la contrainte n°4 n'est pas violée. Correctif guard
+       (`scope.py`) dans l'incrément dédié. Défense en profondeur bon marché proposée pour `_ffuf_dot_or_escape` : refuser un segment dont
+       la partie avant `;` vaut `.` ou `..`, et `%3b`.
+   (b) Actifs IP/CIDR dans `asset_allows_host` (hyp. 376) : inchangé.
+   (c) S1B : câblage nmap → httpx (`nmap_http_targets`) et ffuf dans `recon_pipeline.py`.
