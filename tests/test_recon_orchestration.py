@@ -48,7 +48,7 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "bughunter"
 OOS = "evil.attacker.com"          # a discovered out-of-scope host (every phase)
 REFUSED_IP = "192.0.2.99"          # resolved by httpx, refused by the guard
 STRAY_IP = "192.0.2.50"            # reported by nmap, never launched
-INPUT_IP = "198.51.100.7"          # an IP asset: routed to nmap, refused by the guard (hyp. 376)
+INPUT_IP = "198.51.100.7"          # an IP asset: routed to nmap, admitted by the guard (S6-3)
 CDN_IP = "203.0.113.10"            # in scope (URL asset), CDN-fronted
 SCAN_IP = "203.0.113.20"           # in scope (URL asset), scanned
 BLOCKED = "blocked.ex.com"         # a host exclusion
@@ -255,7 +255,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     return _run_world(root, monkeypatch)
 
 
-EXPECTED_DROPS = {"phase0": 1, "subfinder": 2, "httpx": 2, "nmap": 2, "httpx_ports": 3,
+EXPECTED_DROPS = {"phase0": 1, "subfinder": 2, "httpx": 2, "nmap": 1, "httpx_ports": 3,
                   "katana": 1, "gau": 1, "ffuf": 1, "nuclei": 1}
 
 
@@ -319,10 +319,13 @@ def test_tool_order_and_stdin(world: World) -> None:
     assert r.of("gau")[0].argv[-1] == "ex.com"
 
 
-def test_nmap_argv_keeps_the_url_named_ip_only(world: World) -> None:
+def test_nmap_argv_scans_the_ip_asset_and_the_url_named_ip(world: World) -> None:
     (nmap,) = world.runner.of("nmap")
-    assert nmap.argv[nmap.argv.index("-") + 1:] == [SCAN_IP]   # the only target
-    assert INPUT_IP not in nmap.argv and CDN_IP not in nmap.argv
+    # I183 (S6-3): the IP asset is now admitted by the guard; _ipv4_int order
+    assert nmap.argv[nmap.argv.index("-") + 1:] == [INPUT_IP, SCAN_IP]
+    assert CDN_IP not in nmap.argv
+    assert world.report.oos_drops["nmap"] == 1             # STRAY_IP only: CDN_IP is not OOS
+    assert world.inventory()["cdn_excluded"] == 1          # CDN_IP is counted there instead
 
 
 def test_katana_and_ffuf_skip_the_clone_and_use_the_stack_wordlist(world: World) -> None:
@@ -509,6 +512,30 @@ def test_an_input_ip_is_never_cdn_excluded(tmp_path: Path) -> None:
     assert inv["cdn_excluded"] == 0 and report.oos_drops["nmap"] == 0
 
 
+@pytest.mark.parametrize("cdn", [True, False])
+def test_a_resolved_ip_under_a_cidr_asset_is_scanned_unless_cdn(tmp_path: Path,
+                                                               cdn: bool) -> None:
+    """I183 (S6-3): an IP resolved in pass 1, covered by a CIDR asset but outside the Phase 0
+    seeds (10.0.0.0/22 is truncated to 10.0.0.1..10.0.1.0, I154), is admitted by the guard.
+    A cdn-flagged record keeps it out of nmap (cdn_excluded, never an oos drop); a Phase 0
+    seed resolved by the same record is never CDN-excluded (I157)."""
+    resolved, seed = "10.0.2.7", "10.0.0.5"
+    scope = _scope(["ex.org", "10.0.0.0/22"])
+    flags: dict[str, object] = {"cdn": True, "cdn_name": "akamai"} if cdn else {}
+    runner = Scripted(httpx=[_hx("https://ex.org/", status_code=200, a=[resolved, seed],
+                                 **flags) + "\n"], nmap=_nmap_xml({}))
+    report = run_recon_pipeline(scope=scope, guard=_guard(scope), ctx=_ctx(tmp_path),
+                                memory=Memory(tmp_path / "state"), runner=runner,
+                                crawl=False, views_dir=tmp_path / "ws")
+    (nmap,) = runner.of("nmap")
+    targets = nmap.argv[nmap.argv.index("-") + 1:]
+    inv = json.loads((tmp_path / "ws" / "assets.json").read_text("ascii"))
+    assert seed in targets and (resolved in targets) is not cdn
+    assert len(targets) == 256 + (0 if cdn else 1)
+    assert inv["cdn_excluded"] == (1 if cdn else 0)
+    assert report.oos_drops == dict.fromkeys(OOS_KEYS, 0)  # never an oos drop either way
+
+
 # --- I158 pass-2 reinjection -----------------------------------------------------------------
 
 def test_http_ports_are_reinjected_into_httpx_pass_2(world: World) -> None:
@@ -602,8 +629,8 @@ def test_assets_json_schema_types_and_order(world: World) -> None:
     assert inv["exclusions"] == [BLOCKED]
     assert set(inv["oos_drops"]) == set(OOS_KEYS) and isinstance(inv["cdn_excluded"], int)
     hosts = [a["host"] for a in inv["assets"]]
-    assert hosts == sorted(hosts) == [CDN_IP, SCAN_IP, "a.ex.com", "app.ex.io", "b.ex.com",
-                                      "c.ex.com", "cdn.ex.com", "ex.org"]
+    assert hosts == sorted(hosts) == [INPUT_IP, CDN_IP, SCAN_IP, "a.ex.com", "app.ex.io",
+                                      "b.ex.com", "c.ex.com", "cdn.ex.com", "ex.org"]
     for a in inv["assets"]:
         assert set(a) == ASSET_KEYS
         assert isinstance(a["host"], str) and isinstance(a["fmt"], str)
@@ -622,6 +649,7 @@ def test_assets_json_schema_types_and_order(world: World) -> None:
     assert inv["assets"] == world.report.assets
     fmt_source = {a["host"]: (a["source"], a["fmt"]) for a in inv["assets"]}
     assert fmt_source == {
+        INPUT_IP: ("scope", "IP"),                     # I183 (S6-3): admitted, so recorded
         CDN_IP: ("scope", "URL"), SCAN_IP: ("scope", "URL"), "app.ex.io": ("scope", "URL"),
         "ex.org": ("scope", "DOMAIN"), "a.ex.com": ("subfinder", "WILDCARD_DOMAIN"),
         "b.ex.com": ("subfinder", "WILDCARD_DOMAIN"), "c.ex.com": ("subfinder", "WILDCARD_DOMAIN"),
@@ -648,7 +676,7 @@ def test_no_views_dir_writes_no_view(tmp_path: Path, monkeypatch: pytest.MonkeyP
     w = _run_world(tmp_path, monkeypatch, views=False)
     assert not (tmp_path / "ws").exists()
     assert not list(tmp_path.rglob("assets.json")) and not list(tmp_path.rglob("recon.md"))
-    assert len(w.report.assets) == 8                       # the report still carries them
+    assert len(w.report.assets) == 9                       # the report still carries them
 
 
 # --- I161 recon.md ---------------------------------------------------------------------------

@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, get_args
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from .policy import TimeWindow
 
@@ -61,6 +61,26 @@ def _detect_ip(value: str) -> str | None:
             return str(ipaddress.ip_address(value.strip("[]")))
         except ValueError:
             return None
+    return None
+
+
+def _ip_literal(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address ``value`` denotes as a STRICT literal, else None (S6-3.2 (1)). Never raises.
+
+    IPv4 only in strict dotted-quad (``_detect_ip``'s rule: no hex, integer, short or
+    zero-padded forms); IPv6 only without a zone id (``%``) or brackets. The address is built
+    by ``ipaddress`` itself, so a trailing newline tolerated by ``$`` is refused (F6).
+    """
+    try:
+        if _IPV4_RE.match(value):
+            parts = value.split(".")
+            if not all(_OCTET_RE.match(p) and int(p) <= 255 for p in parts):
+                return None
+            return ipaddress.IPv4Address(value)
+        if ":" in value and "%" not in value and "[" not in value and "]" not in value:
+            return ipaddress.IPv6Address(value)
+    except ValueError:
+        return None
     return None
 
 
@@ -213,12 +233,25 @@ def matches_host(host: str, rule: str) -> bool:
 def is_excluded(host: str, exclusions: list[str]) -> bool:
     """Deny wins: a host is excluded if any exclusion rule matches it.
 
-    A wildcard host that overlaps an exclusion also counts as excluded.
+    A wildcard host that overlaps an exclusion also counts as excluded. A strict IP literal
+    host is also excluded by any IP/CIDR rule containing it (an IPv4-mapped IPv6 host by
+    its IPv4 too); a rule that is not a network is skipped by that check (S6-3.2 (5)).
     """
     for rule in exclusions:
         if matches_host(host, rule):
             return True
         if host.startswith("*.") and matches_host(rule, host):
+            return True
+    address = _ip_literal(host)
+    if address is None:
+        return False
+    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+    for rule in exclusions:
+        try:
+            network = ipaddress.ip_network(rule, strict=False)
+        except ValueError:
+            continue
+        if address in network or (mapped is not None and mapped in network):
             return True
     return False
 
@@ -292,15 +325,42 @@ def asset_allows_host(asset: ScopeAsset, hostname: str) -> bool:
         if asset.fmt in ("DOMAIN", "SUBDOMAIN", "HOSTNAME", "WILDCARD_DOMAIN"):
             normalized_host = host if asset.fmt == "HOSTNAME" else normalize_fqdn(host)
             return matches_host(normalized_host, asset.normalized)
+        if asset.fmt in ("IP", "CIDR"):
+            return _ip_asset_allows(asset, host)
         return False
     except ScopeError:
         return False
+
+
+def _ip_asset_allows(asset: ScopeAsset, host: str) -> bool:
+    """IP/CIDR membership of a strict IP literal ``host`` (S6-3.2 (2)): canonical equality for
+    ``IP``, network membership for ``CIDR``; a zoned CIDR never matches (R1), nor does a
+    zoned IP (``host`` cannot carry a zone). Purely syntactic, never resolves DNS."""
+    address = _ip_literal(host)
+    if address is None:
+        return False
+    try:
+        if asset.fmt == "IP":
+            return address == ipaddress.ip_address(asset.normalized)
+        if "%" in asset.normalized:
+            return False
+        return address in ipaddress.ip_network(asset.normalized, strict=False)
+    except ValueError:
+        return False
+
+
+def _has_dot_segment(path: str) -> bool:
+    """True iff a segment of ``path`` is ``.``/``..`` once unquoted and stripped of its
+    ``;`` parameters (``..;``, ``.;x``, ``..%3b``, ``..;jsessionid=x``) — S6-3.2 (6)."""
+    return any(unquote(s).split(";", 1)[0] in (".", "..") for s in path.split("/"))
 
 
 def asset_allows_url(asset: ScopeAsset, value: str) -> bool:
     """True if ``asset`` authorises the full URL (origin + path-prefix for URL assets)."""
     split = parse_http_url(value)
     if split is None or split.username or split.password:
+        return False
+    if _has_dot_segment(split.path):
         return False
     if not asset_allows_host(asset, split.hostname):
         return False

@@ -711,7 +711,7 @@ def test_dot_segment_or_escape_base_is_refused(tmp_path: Path, monkeypatch: pyte
     runner = IsoSpy({"ffuf": FFUF_STDOUT})
     step = _ffuf(tmp_path, runner, ["login"], url=url, guard=guard)
     if url in _DOT_SEGMENTS:
-        assert guard.covers_url(url)  # the guard alone would let it through
+        assert not guard.covers_url(url)  # S6-3.2(6): the guard rejects it too
         reason = "dot segment or escape in path"
     else:
         reason = "not an http(s) URL"
