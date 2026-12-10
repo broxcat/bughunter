@@ -7,6 +7,7 @@
 > `is_excluded` ajoute les exclusions IP/CIDR (deny-first, IPv4 mappée comprise) ; `asset_allows_url` REJETTE tout segment `.`/`..`
 > (`..;`, `%3b` compris) pour tout format d'actif ⇒ `OUT_OF_SCOPE`. `scope_guard.py` (diff VIDE), `parse_http_url`, pipeline INCHANGÉS ;
 > flux 3 (nmap) effectif. Hyp. 376 REMPLACÉE. I177–I183, hyp. 404–413.
+> **v1.35.1** : amendement (§S6-3.6, prévaut) : assertion guard de `test_recon_nmap_ffuf.py:714` inversée (renforcement), deltas I183 (`assets.json`, `recon.md`, `EXPECTED_DROPS`) listés, erratum I182 (actif DOMAIN `h.example`) ; actif URL IPv6 à crochets = suivi.
 >
 > **Historique — v1.34 — S6-2 FIGÉ : orchestration recon déterministe (2026-12-10, branche `feat/s6-recon-pipeline`, base 94a30fa)** :
 > PLAN seul (« Incrément S6-2 », fin du fichier). `recon_pipeline.py` : `phase0` (wildcard → subfinder, hôte/URL → httpx, IP/CIDR → nmap,
@@ -15140,3 +15141,20 @@ def _has_dot_segment(path: str) -> bool: ...
    src/` ne liste QUE `scope.py` ; contrainte dure : `git diff 1470b0e -- src/bughunter/security/scope_guard.py` VIDE ; relit I179(i).
 3. Unités (commit SEULEMENT sur ordre du lead) : (1) `docs(plan): S6-3 frozen — guard IP/CIDR membership, dot-segment rejection (v1.35)` ;
    (2) `feat(scope): IP/CIDR asset membership and exclusions, dot-segment rejection (S6-3)`.
+
+### S6-3.6 Amendement v1.35.1 (prévaut sur S6-3.4 I182/I183 et S6-3.5(1) pour ces points)
+> PLAN seul. Trois points relevés par le core-engineer à l'implémentation, acceptés par le lead. Sémantique S6-3.2 INCHANGÉE.
+1. **CONTRADICTION S6-3.5(1)/I182** : `tests/test_recon_nmap_ffuf.py:714` (`test_dot_segment_or_escape_base_is_refused`) affirme
+   `guard.covers_url(url)  # the guard alone would let it through` pour `_DOT_SEGMENTS` (`https://h/app/../admin`, `/app/./x`, `/app/..`),
+   c.-à-d. épingle le trou que S6-3.2(6) ferme. Devient `assert not guard.covers_url(url)  # S6-3.2(6): the guard rejects it too`. La note
+   d'étape reste `dot segment or escape in path` : l'ordre des refus de `run_ffuf` est inchangé (F5 ; vérifié, 31 passed). AJOUTÉE à la
+   liste des assertions modifiables de S6-3.5(1) ; c'est un RENFORCEMENT. « `test_recon_nmap_ffuf.py` vert SANS modification » (I182,
+   S6-3.5(1)) se lit : sans autre modification que celle-ci.
+2. **Deltas I183** (conséquences directes de l'admission de `INPUT_IP`, autorisés et listés au commit) : `assets.json` gagne un
+   enregistrement d'hôte `INPUT_IP` (fmt IP, source scope) ⇒ la liste des hôtes de `test_assets_json_schema_types_and_order` le contient et
+   le nombre d'actifs de `test_no_views_dir_writes_no_view` passe de 8 à 9 ; `recon.md` : `- nmap: 2` ⇒ `- nmap: 1` ;
+   `test_oos_drops_exact_per_phase_with_suffixes` et `test_cdn_ip_is_excluded_from_nmap_but_not_counted_oos` suivent via
+   `EXPECTED_DROPS["nmap"]` 2 ⇒ 1. Aucune autre assertion ne peut être affaiblie.
+3. **ERRATUM I182** : « actif DOMAIN `h` » est un label unique, classé HOSTNAME. Lire actif DOMAIN `h.example`, avec les URL de I182 sur
+   l'hôte `h.example`. Bizarrerie PRÉEXISTANTE, hors S6-3 et INCHANGÉE : l'actif URL `https://[2001:db8::1]/` est normalisé en
+   `https://2001:db8::1/` et ne couvre rien (fail closed). Suivi OUVERT (normalisation des actifs URL IPv6, incrément ultérieur).
