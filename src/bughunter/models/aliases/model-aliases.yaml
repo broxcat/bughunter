@@ -1,0 +1,19 @@
+# Model slug aliases: retired model id -> live successor (applied by load_model_card
+# to `model:` of every card in the parent models/ directory; ONE hop, no chains).
+#
+# Deliberately minimal; the alias-table pattern is inspired by
+# github.com/awarexone/Agentic-Bug-Hunter.
+# Claude-only build (native Anthropic API). Verified 2026-12-09 against the live model list
+# (https://platform.claude.com/docs/en/about-claude/models): every key is a retired id ABSENT
+# from it, every value is a LIVE id. RE-VERIFY whenever this file is edited.
+#
+# Lives in a sub-folder so it is never scanned as a model card (models/*.yaml).
+kind: model-aliases
+version: 1
+aliases:
+  claude-opus-4-7: claude-opus-5-5
+  claude-opus-4-8: claude-opus-5-5
+  claude-opus-5: claude-opus-5-5
+  claude-sonnet-5: claude-sonnet-5-5
+  claude-sonnet-4-6: claude-sonnet-5-5
+  claude-haiku-4-5: claude-haiku-5-5

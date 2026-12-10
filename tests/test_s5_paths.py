@@ -179,7 +179,10 @@ def test_i120_mcp_runtime_default_models_dir(ws: Path) -> None:
 
 def _fake_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, pyproject: bool,
                   repo_models: bool) -> Path:
-    """Relocate ``config.__file__`` to ``<root>/lib/bughunter/config.py`` (parents[2] = root)."""
+    """Relocate ``config.__file__`` to ``<root>/lib/bughunter/config.py`` (parents[2] = root)
+    and, since S5-B lists the embedded copy too (§S5.10.5), the package's embedded folders."""
+    from bughunter import assets
+
     root = tmp_path / "install"
     pkg = root / "lib" / "bughunter"
     pkg.mkdir(parents=True)
@@ -188,6 +191,7 @@ def _fake_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, pyproject:
     if repo_models:
         (root / "models").mkdir()
     monkeypatch.setattr(config, "__file__", str(pkg / "config.py"))
+    monkeypatch.setattr(assets, "embedded_dir", lambda kind: pkg / kind)
     return pkg
 
 
@@ -202,7 +206,9 @@ def test_i120_outside_a_checkout_falls_back_to_the_package(
     (pkg / "models").mkdir()
     (pkg / "models" / "embedded.yaml").write_text("x: 1\n", encoding="utf-8")
     assert main(["status"]) == 0
-    assert _listed_cards(capsys.readouterr().out) == [str(pkg / "models" / "embedded.yaml")]
+    out = capsys.readouterr().out
+    assert _listed_cards(out) == [str(pkg / "models" / "embedded.yaml")]
+    assert "[embedded]" in out and "[checkout]" not in out     # S5-B: a wheel has no checkout
 
 
 def test_i120_checkout_without_models_falls_back_to_the_package(
