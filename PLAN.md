@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.35 — S6-3 FIGÉ : guard — actifs IP/CIDR et segments point (2026-12-10, branche `feat/s6-guard-ip-cidr`, base 1470b0e)** :
+> **Statut : v1.36 — S6-4 FIGÉ : guard — chemin canonique, exclusions durcies (2026-12-10, branche `feat/s6-guard-exclusion-hardening`, base 04ee258)** :
+> PLAN seul (« Incrément S6-4 », fin du fichier), décisions utilisateur + lead. `scope.py` : `canonical_path` (public, point UNIQUE de
+> normalisation, ne lève jamais ; échappement malformé, UTF-8 non strict, `%`/`\`/contrôle décodé, `/` introduit, segment point ⇒ None ;
+> sinon décodé une fois, `;` coupé, `/` fusionnés, casse conservée) = PORTE de validité de `asset_allows_url`, jamais comparée (F6) ;
+> `is_excluded` aussi sur `lower().rstrip(".")` (F3, nouveau). `scope_guard.py` : `_url_excluded` = ancien test brut OU préfixe canonique
+> insensible à la casse (chemin ou règle invalide ⇒ exclu) ; `check_host` : blanc/contrôle ⇒ `BAD_URL`, plus de `.strip()`. Resserrement
+> SEUL (I189). Ferme §S6-3.7(3)(a)/(b)/(d). I184–I189, hyp. 414–420.
+>
+> **Historique — v1.35 — S6-3 FIGÉ : guard — actifs IP/CIDR et segments point (2026-12-10, branche `feat/s6-guard-ip-cidr`, base 1470b0e)** :
 > PLAN seul (« Incrément S6-3 », fin du fichier), décisions utilisateur. `scope.py` SEUL : `_ip_literal` (IPv4 décimal pointé strict, IPv6
 > sans zone ni crochets, ne lève jamais) ; `asset_allows_host` admet un littéral IP sous un actif IP (égalité canonique) ou CIDR
 > (appartenance, `strict=False`, R1 : CIDR à zone jamais) — syntaxique, sans DNS, disjonction nom/IP, ajout strict côté admission ;
@@ -394,6 +402,12 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.36 (2026-12-10, S6-4 — guard : chemin canonique, exclusions durcies)** — PLAN seul. Section « Incrément S6-4 » (fin du fichier),
+  décisions utilisateur + lead : `canonical_path` (`scope.py`, public, ne lève jamais) = porte de validité de la couverture (jamais
+  comparée, F6) et base de `_url_excluded` (ancien test brut conservé OU préfixe canonique insensible à la casse ; chemin ou règle
+  invalide ⇒ exclu) ; `is_excluded` normalise l'hôte au moins autant que la couverture (F3, nouveau) ; `check_host` : blanc/contrôle ⇒
+  `BAD_URL`. Resserrement seul (I189). `scope.py` + `scope_guard.py` seuls. §S6-3.7(3)(a)/(b)/(d) FERMÉS, hyp. 411 annotée ; suivis (c),
+  (e), (f), (g) ouverts. I184–I189, hyp. 414–420. Rôles : architect ‖ core-engineer ‖ reviewer.
 - **v1.35 (2026-12-10, S6-3 — guard : actifs IP/CIDR et segments point)** — PLAN seul. Section « Incrément S6-3 » (fin du fichier),
   décisions utilisateur : `_ip_literal` + branche IP (égalité canonique) / CIDR (`strict=False`) dans `asset_allows_host` (syntaxique, sans
   DNS, disjonction nom/IP, ajout strict ; R1 : CIDR à zone jamais) ; exclusions IP/CIDR deny-first dans `is_excluded` (IPv4 mappée
@@ -3516,12 +3530,25 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      désormais l'IPv6 couverte (`check_host`/`check_url`), le flux nmap reste IPv4.
 410. **(S6-3, R1) Actif CIDR à zone id jamais correspondant** — `detect_scope_asset` accepte `fe80::%eth0/64` et `ipaddress` ignore la zone
      (F6) ; symétrique de 406, fail closed, réversible par amendement.
-411. **(S6-3) Adresse construite par `IPv4Address`/`IPv6Address`** — `$` des regex tolère un `
-` final, le constructeur le rejette (F6) ;
-     `_ip_literal` ne lève jamais (ValueError ⇒ None).
+411. **(S6-3) Adresse construite par `IPv4Address`/`IPv6Address`** — `$` des regex tolère un `\n` final, le constructeur le rejette (F6) ;
+     `_ip_literal` ne lève jamais (ValueError ⇒ None). *(v1.36 : vaut aussi au niveau `check_host` — blanc/contrôle ⇒ `BAD_URL`,
+     plus de `.strip()`, §S6-4.2(5) ; erratum de rendu : `\n` littéral restauré.)*
 412. **(S6-3) `ScopeAsset.executable` INCHANGÉ** — jamais lu à l'exécution (F1) ; le modifier élargirait le diff sans effet.
 413. **(S6-3) Exclusions IP/CIDR effectives, deny-first** — avant, une exclusion CIDR n'excluait rien (F2) ; l'ajout n'élargit que le
      refus, les contrôles chaîne/wildcard restent premiers.
+414. **(S6-4) Chemin canonique = PORTE de couverture, jamais base de comparaison** — comparer le chemin décodé élargirait l'admission
+     des actifs URL (`/%61pp/x`, `//app/x` sous `/app/`, F6) ; la porte ne fait que refuser.
+415. **(S6-4) Ancien test brut conservé en disjonction ⇒ monotone par construction ; exclusion INSENSIBLE à la casse** — un serveur
+     insensible à la casse sert `/ADMIN/` comme `/admin/` ; sur-exclure est fail closed (`str.lower()` figé, limite F9 en backlog).
+416. **(S6-4) Règle d'exclusion de chemin malformée ⇒ exclut TOUT** — les règles issues de `_normalize_url` peuvent porter `%zz` ou
+     `/../` ; le refus gagne plutôt que d'ignorer la règle en silence.
+417. **(S6-4) Une exclusion d'hôte normalise au moins autant que la couverture** — `lower()` + `rstrip(".")` comme `normalize_fqdn` (F3) ;
+     ancien verdict conservé en disjonction.
+418. **(S6-4) Hôte à blanc ou contrôle ⇒ `BAD_URL`, aucun nouveau motif** — `.strip()` jugeait une autre chaîne que celle de l'appelant
+     (suivi (d)) ; le motif existant suffit.
+419. **(S6-4) Décodage UNIQUE, `%` décodé rejeté** — un double encodage (`%2561`) se lit différemment selon la chaîne serveur ; rejeter
+     est fail closed.
+420. **(S6-4) Aucun repli Unicode (NFKC, pleine chasse)** — hors périmètre S6-4, backlog §S6-4.3 (g).
 
 ---
 
@@ -15172,10 +15199,122 @@ def _has_dot_segment(path: str) -> bool: ...
    point True ⇒ False et littéral IP sous IP/CIDR False ⇒ True. `is_excluded` n'exclut jamais moins qu'avant.
 3. **Suivis OUVERTS** (hors S6-3, décision utilisateur) :
    (a) **HIGH**, guard, `scope_guard.py:407-410` `_url_excluded` : actif `h.example` + exclusion `/admin/*` ⇒ `/%61dmin/`, `//admin/` et
-       `/ADMIN/` admis (vérifié par le reviewer). Contournement PRÉEXISTANT des exclusions de chemin.
-   (b) `..%00` et l'UTF-8 surlong `%c0%ae%c0%ae` ne sont pas traités comme segments point.
+       `/ADMIN/` admis (vérifié par le reviewer). Contournement PRÉEXISTANT des exclusions de chemin. **FERMÉ v1.36, §S6-4.**
+   (b) `..%00` et l'UTF-8 surlong `%c0%ae%c0%ae` ne sont pas traités comme segments point. **FERMÉ v1.36, §S6-4.**
    (c) Un hôte IPv4 n'est pas exclu par une règle `::ffff:…/120` ; NAT64, 6to4 et IPv4-compatible non dépliés (n'importe que si un actif
        IPv6 couvre ces plages).
    (d) `check_host` retire les blancs avant comparaison ⇒ `"10.0.0.1\n"` admis au niveau du guard (hyp. 411 ne vaut qu'au niveau
-       `_ip_literal`).
+       `_ip_literal`). **FERMÉ v1.36, §S6-4.**
    (e) Actif URL `https://[2001:db8::1]/` normalisé sans crochets, ne couvre rien (fail closed ; §S6-3.6(3)).
+
+## Incrément S6-4 — guard : normalisation canonique du chemin, exclusions durcies (FIGÉ v1.36, 2026-12-10 ; base 04ee258)
+> PLAN seul, aucun code. Sémantique DÉCIDÉE par l'utilisateur et le lead, figée telle quelle ; les « (précision) » de l'architecte n'en
+> changent pas le sens. Contrainte dure : RESSERREMENT SEUL (aucune requête refusée à 04ee258 n'est admise). Seuls
+> `src/bughunter/security/scope.py` et `scope_guard.py` changent (+ tests) ; `parse_http_url`, `config.py`, `recon_pipeline.py` INCHANGÉS.
+> Ferme §S6-3.7(3)(a)/(b)/(d). Invariants I184–I189, hyp. 414–420 (§13).
+
+### S6-4.1 Faits (F1–F6 vérifiés par le lead, F7–F9 par l'architecte ; lignes à 04ee258)
+(F1) `ScopeGuard._url_excluded` (scope_guard.py:407) teste `path.startswith(prefix)` sur le chemin BRUT. Actif DOMAIN `h.example` +
+exclusion `https://h.example/admin/*` (⇒ `url_exclusions` `/admin/*`, `config._split_exclusions`) : `/%61dmin/`, `//admin/`, `/ADMIN/` ⇒
+`check_url` ALLOW, `covers_url` True (suivi §S6-3.7(3)(a), HIGH).
+(F2) `/x/..%00/admin/`, `/%c0%ae%c0%ae/admin/`, `/%zz` ⇒ ALLOW (suivi (b) + échappements malformés).
+(F3) NOUVEAU (hors suivis) : contournement d'exclusion d'HÔTE par point final. Actif `*.w.example` + exclusion `admin.w.example` :
+`admin.w.example.`, `admin.w.example..`, `ADMIN.w.example.` ⇒ `check_url` et `check_host` ALLOW — la couverture normalise
+(`normalize_fqdn` : `lower` + `rstrip(".")`), `is_excluded` compare brut. Même classe que (a) ⇒ traité ici.
+(F4) `check_host` fait `host.strip()` : `"10.0.0.1\n"`, `" 10.0.0.1"`, `"10.0.0.1\t"` ⇒ ALLOW sous `10.0.0.0/24` (suivi (d)).
+(F5) Usages NÉGATIFS de `check_host` (refus = « hors scope ») : cli.py:3184 (`_runner_check_endpoints`), campaign/admission.py:112/117/269.
+Hôte e-mail déjà refusé s'il porte blanc/contrôle (runner/config.py:452 `_email_host`), hôte webhook issu de `urlsplit`, la CLI retire
+d'abord UN point final ⇒ aucun relâchement pratique ; l'admission ne fait que réétiqueter des rejets. Le reviewer revérifie.
+(F6) La couverture des actifs URL compare le chemin BRUT (`split.path.startswith(f"{path}/")`) ; comparer un chemin décodé ÉLARGIRAIT
+l'admission (`/%61pp/x` ou `//app/x` sous l'actif `https://h/app/`).
+(F7) `_runner_check_endpoints` lit AUSSI `covers_url` négativement (cli.py:3186) : un webhook `https://admin.w.example./` (cas F3) passe
+de « dans le scope » (config refusée) à « hors scope », exactement comme la forme sans point, déjà acceptée à 04ee258 (`check_host`
+EXCLUDED, `covers_url` False) ⇒ alignement, aucune admission guard. `check_webhook_url` (runner/channels.py:206) refuse blancs et
+contrôles ⇒ le point 5 n'y change rien.
+(F8) `unquote_to_bytes` laisse tel quel un `%` malformé, que l'étape (3) rejette ensuite : l'étape (1) est SUBSUMÉE (mutant « (1)
+retirée » équivalent). `unquote_to_bytes("/\ud800")` lève `UnicodeEncodeError` (substitut isolé brut).
+(F9) `str.lower()` applique le contexte du sigma final : `"/AΣ".lower() == "/aς"` mais `"/AΣB".lower() == "/aσb"`.
+
+### S6-4.2 Sémantique FIGÉE (core-engineer)
+Contrat : signatures existantes INCHANGÉES ; une seule fonction nouvelle, PUBLIQUE, dans `scope.py` :
+```python
+def canonical_path(path: str) -> str | None: ...   # LE point unique de normalisation de chemin ; ne lève JAMAIS
+```
+1. **`canonical_path`** — étapes DANS L'ORDRE, tout échec ⇒ None :
+   (1) un `%` non suivi de 2 chiffres hexadécimaux (échappement malformé ou tronqué) ⇒ None ;
+   (2) décodage UNIQUE en octets (`urllib.parse.unquote_to_bytes`) puis UTF-8 STRICT ; toute `UnicodeError` ⇒ None (surlong `%c0%ae`,
+       `%ff`, substitut `%ed%a0%80`, tronqué `%e2%82` ; (précision, F8) substitut isolé brut ⇒ `UnicodeEncodeError` ⇒ None) ;
+   (3) texte décodé contenant `%` (l'entrée portait `%25` : pas de second décodage), `\` ou un caractère de `[\x00-\x1f\x7f-\x9f]` (NUL,
+       contrôles C0, DEL, C1) ⇒ None ;
+   (4) nombre de `/` décodés ≠ nombre de `/` bruts (le décodage a introduit un `/`) ⇒ None ;
+   (5) `_has_dot_segment(path)` (fonction S6-3 réutilisée telle quelle ; après (1)–(4), son `unquote` par segment égale le décodage
+       strict) ⇒ None ;
+   (6) retour : texte décodé, chaque segment coupé à son premier `;` (paramètres de chemin retirés), PUIS suites de `/` fusionnées en une
+       seule ((précision) un segment vidé par la coupe fusionne : `/;x/admin` → `/admin`), CASSE CONSERVÉE.
+   `%2e`/`%2f`/`%5c`/`%25`, `\` et contrôles bruts sont déjà refusés en amont (`parse_http_url`, `_normalize_url`) : défense en
+   profondeur, `canonical_path` ne s'appuie pas sur eux.
+2. **Couverture** — dans `asset_allows_url`, `_has_dot_segment(split.path)` est REMPLACÉ par `canonical_path(split.path) is None ⇒
+   False` ; rien d'autre ne change. PORTE DE VALIDITÉ, JAMAIS base de la comparaison de préfixe (F6, hyp. 414). Refus ⊇ refus S6-3
+   (étape (5)) ⇒ `OUT_OF_SCOPE`.
+3. **Exclusion de chemin** (`ScopeGuard._url_excluded(path)`) — `canon = canonical_path(path)` ; None ⇒ True (fail closed). Pour chaque
+   règle, `prefix` dérivé COMME AUJOURD'HUI (`/admin/*` → `/admin` ; `/administrator` reste exclu). Exclu ssi : l'ancien test brut
+   (`path == prefix or path.startswith(prefix)`, conservé tel quel ⇒ monotone par construction) OU `canonical_path(prefix)` vaut None
+   (règle malformée ⇒ le refus gagne, tout est exclu) OU `canon.lower().startswith(canonical_path(prefix).lower())`. Correspondance
+   INSENSIBLE À LA CASSE figée (`str.lower()` des deux côtés) : `/admin/*` couvre `/ADMIN/`. Même fonction que la couverture, aucune
+   seconde normalisation.
+4. **Exclusion d'hôte** (F3) — `is_excluded(host, rules)` = ancien verdict sur `host` OU ancien verdict sur `host.lower().rstrip(".")`
+   (si non vide). Corps actuel (chaîne/wildcard puis IP/CIDR) inchangé. Principe : une exclusion normalise AU MOINS autant que la couverture.
+5. **`check_host`** (suivi (d)) — hôte contenant un blanc ou un contrôle (`[\s\x00-\x1f\x7f]`, `\s` Unicode compris) ⇒
+   `Decision(False, "BAD_URL", …)` AVANT tout autre contrôle ; plus de `.strip()` ; hôte vide toujours `BAD_URL` ; puis `lower()` et la
+   logique existante inchangés. Aucun nouveau `DecisionReason`.
+6. **Motifs** — chemins malformés / (b) ⇒ `OUT_OF_SCOPE` (dans `check_url` la couverture échoue avant l'exclusion) ; vecteurs F1/F3 ⇒
+   `EXCLUDED` ; hôte à blanc/contrôle ⇒ `BAD_URL`. `covers_url` ⇒ False dans tous ces cas.
+7. **Monotonie** — chaque changement AJOUTE une condition de refus (porte, disjonction, rejet préalable) sans en retirer ; sans blanc ni
+   contrôle, `host.strip().lower() == host.lower()`. Preuve empirique : I189.
+
+### S6-4.3 Suivis fermés, annotations, backlog écrit
+- §S6-3.7(3)(a), (b), (d) FERMÉS (annotés en place « FERMÉ v1.36, §S6-4 ») ; F3 fermé dès sa découverte. Hyp. 411 annotée (vaut aussi au
+  niveau `check_host`, point 5).
+- Restent OUVERTS : (c) exclusions IPv4 par règle `::ffff:…/120`, NAT64/6to4/IPv4-compatible ; (e) actif URL IPv6 à crochets. NOUVEAUX :
+  (f) `check_callback` fait encore `.strip()` sur un hôte nu (axe 2, même classe que (d)) ; (g) formes de compatibilité Unicode (pleine
+  chasse, NFKC) et segments point à blanc final (`..%20`) non repliés ; casse contextuelle du sigma final (F9 : `/aσb` n'est pas exclu
+  par `/AΣ/*`).
+
+### S6-4.4 Invariants (core-engineer, NOUVEAU `tests/test_scope_exclusion_hardening.py` ; vérifiés et mutation-testés par le reviewer)
+- **I184 Table `canonical_path`** — `/a//b`→`/a/b`, `/%61dmin/`→`/admin/`, `/ADMIN/`→`/ADMIN/`, `/a;x/b`→`/a/b`, `/;x/admin`→`/admin`,
+  `/%C3%A9` et `/é` brut →`/é`, `/`→`/` ; None pour `%zz`, `%4`, `%`, `%c0%ae%c0%ae`, `%ff`, `%ed%a0%80`, `%e2%82`, `..%00`, `%00`, `%0a`,
+  `%7f`, `%c2%85`, `%2f`, `%5c`, `%2561`, `..`, `.`, `..;`, `..%3b`, `"/\ud800"` ; ne lève jamais. Mutants : chaque étape (2)–(6) retirée
+  ou affaiblie (`errors="replace"`, C1 ou `\` omis, contrôle des `/` retiré, (5) retirée, coupe `;` ou fusion retirée, sortie brute,
+  `lower()` en sortie) ⇒ rouges ; (1) retirée = ÉQUIVALENT attendu (F8), à documenter.
+- **I185 Vecteurs d'exclusion** — `ScopeGuard` RÉEL issu de `config.build_policy(load_scope(...))`, une fois sous l'actif DOMAIN
+  `h.example`, une fois sous l'actif URL `https://h.example/` ; exclusions `https://h.example/admin/*`, `https://h.example/api/admin/*` et
+  (précision) `https://h.example/Private/*` : `/%61dmin/`, `//admin/`, `/ADMIN/`, `/%41DMIN/x`, `/api;v=1/admin/x`, `/private/x` ⇒
+  `check_url` `EXCLUDED`, `covers_url` False ; témoins `/adm/`, `/public/admin/` ⇒ ALLOW / True. (précision) Scope à exclusion malformée
+  `https://h.example/x/../admin/*` (acceptée par `config`, vérifié) ⇒ `/public/` `EXCLUDED` ; appel direct `guard._url_excluded("/%zz")`
+  ⇒ True. Mutants : `lower()` retiré de chaque côté, fusion, décodage, coupe `;`, fail closed de règle malformée, fail closed de chemin
+  None ⇒ rouges ; disjonct brut retiré = équivalent attendu SAUF sigma final (F9 : préfixe `/AΣ`, chemin `/AΣB`), documenté ou tué.
+- **I186 Chemins (b) et malformés** — sous les deux scopes de I185 : `/x/..%00/admin/`, `/%c0%ae%c0%ae/admin/`, `/x/..%3b/admin/`,
+  `/%zz`, `/%ff` ⇒ `check_url` `OUT_OF_SCOPE`, `covers_url` False, aucune exception. Mutant : porte ramenée à `_has_dot_segment` ⇒ rouge.
+- **I187 Exclusion d'hôte canonique (F3)** — actif `*.w.example`, exclusions `admin.w.example` et `*.x.w.example` : `admin.w.example.`,
+  `admin.w.example..`, `ADMIN.w.example.`, `a.x.w.example.` ⇒ `check_host` et `check_url` `EXCLUDED`, `covers_url` False ; (précision)
+  témoin `www.w.example.` ⇒ ALLOW / True, et `is_excluded("ADMIN.w.example.", ["admin.w.example"])` vrai en appel direct (le guard abaisse
+  déjà la casse : seul tueur du mutant `lower()` retiré). Mutants : `rstrip(".")` ou `lower()` retiré ⇒ rouges.
+- **I188 Hôte à blanc ou contrôle (d)** — actifs `10.0.0.0/24` et DOMAIN `h.example` : `"10.0.0.1\n"`, `" 10.0.0.1"`, `"10.0.0.1\t"`,
+  `"h.example "`, `"h.\x00example"`, `"h .example"`, (précision) `"h.example "` ⇒ `check_host` `BAD_URL` ; `"H.EXAMPLE"` et
+  `"10.0.0.1"` ⇒ ALLOW. Mutants : `.strip()` rétabli avant le contrôle, `\s` restreint à l'ASCII ⇒ rouges.
+- **I189 PREUVE DE RESSERREMENT** — corpus FIGÉ hôtes × actifs (`check_host`) et URL × actifs (`check_url` `mutating=True`, limiteur
+  permissif, sans fenêtre ni catégorie interdite ; `covers_url`), contenant au moins les vecteurs et témoins de I184–I188 ; actifs DOMAIN,
+  WILDCARD, HOSTNAME, URL `https://h.example/app/`, IP, CIDR, avec exclusions d'hôte et de chemin. Verdicts à 04ee258 calculés sur un
+  worktree jetable et figés en LITTÉRAUX ; le test affirme : aucun cas refusé → admis, et l'ensemble admis → refusé ÉGAL à une liste
+  littérale figée. Le reviewer lance en plus un différentiel généré plus large (non figé) et en rapporte les comptes.
+
+### S6-4.5 Tests existants, rôles, gate, unités
+1. Tests existants INCHANGÉS ; tout changement nécessaire est signalé au lead AVANT et ne peut être qu'un renforcement.
+2. Rôles (architect ‖ core-engineer ‖ reviewer). **architect** : ce PLAN. **core-engineer** : `scope.py` (`canonical_path`,
+   `asset_allows_url`, `is_excluded`) + `scope_guard.py` (`_url_excluded`, `check_host`) + `tests/test_scope_exclusion_hardening.py`
+   (I184–I189). **reviewer** (sans outil d'écriture) : gate `./scripts/check.sh` (make non installé) vert ; `git diff --stat 04ee258 --
+   src/` ne liste QUE `scope.py` et `scope_guard.py` ; mutants nommés en I184–I188 sur copie jetable (`PYTHONDONTWRITEBYTECODE=1`,
+   `__pycache__` purgé) ; différentiel I189 élargi ; revérifie F5/F7 (tout appelant négatif de `check_host`, `covers_url`, `is_excluded`,
+   `Scope.allows_host`/`allows_url`).
+3. Unités (commit SEULEMENT par le lead) : (1) `docs(plan): S6-4 frozen — canonical path, exclusion hardening (v1.36)` ;
+   (2) `feat(scope): canonical path normalisation, case-insensitive exclusions, host hardening (S6-4)`.
