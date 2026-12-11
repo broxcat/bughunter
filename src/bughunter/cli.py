@@ -1235,14 +1235,28 @@ def _mcp_runner_tools(args: argparse.Namespace) -> list[McpTool] | None:
     return None
 
 
+MCP_TARGET_ENV: Final = "BUGHUNTER_TARGET"
+MCP_TARGET_MISSING: Final = "error: mcp serve needs a target: pass <target> or set BUGHUNTER_TARGET"
+
+
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the scope-gated bughunter tools over stdio MCP (the Claude/ChatGPT brain).
+
+    The target (S9-B.4): the positional when given — even empty, the environment is then
+    not read — else the :data:`MCP_TARGET_ENV` variable of the PROCESS, read first (before
+    ``.env`` is loaded: a CWD ``.env`` never picks the workspace). Empty =>
+    :data:`MCP_TARGET_MISSING`, exit 2, nothing loaded nor created. Kept AS IS (no strip).
 
     Requires an EXPLICITLY loaded scope (bughunter_<target>/scope.json). The model card is
     optional: without one, recon/http_probe/idor_probe still run and the LLM-backed tools
     report a clear error when called. stdout is the JSON-RPC channel — all human-facing
     messages go to stderr.
     """
+    raw = args.target if args.target is not None else os.environ.get(MCP_TARGET_ENV, "")
+    if raw == "":
+        print(MCP_TARGET_MISSING, file=sys.stderr)
+        return EXIT_USAGE
+    args.target = raw
     refused = _refuse_routing(args, "mcp serve")
     if refused is not None:
         return refused
@@ -3882,7 +3896,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp = sub.add_parser("mcp", help="MCP server: expose the engine to Claude/ChatGPT")
     mcp_sub = p_mcp.add_subparsers(dest="mcp_command", required=True)
     p_serve = mcp_sub.add_parser("serve", help="serve the scope-gated tools over stdio")
-    add_target(p_serve)
+    p_serve.add_argument(  # the ONLY optional target (S9-B.4): add_target stays mandatory
+        "target", nargs="?", default=None,
+        help=f"target name / asset (domain, *.wildcard, URL, IP) (default: ${MCP_TARGET_ENV})")
     p_serve.add_argument(
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="allow mutating tools (auth/login); off by default",
