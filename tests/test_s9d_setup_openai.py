@@ -227,6 +227,35 @@ def test_unsafe_endpoints_write_nothing(
     assert tree(tmp_path) == before and KEY not in err
 
 
+CHAR_AND_PORT_REFUSALS = [
+    ("http://127.0.0.1:11434\\v1", "--endpoint: blank, control, backslash"),
+    ("http://127.0.0.1\\@evil.example/v1", "--endpoint: blank, control, backslash"),
+    ("https://h.example\\v1", "--endpoint: blank, control, backslash"),        # only the "\\"
+    ("http://127.0.0.1:11434/v1\\chat", "--endpoint: blank, control, backslash"),
+    ("https://h.example/v1\\", "--endpoint: blank, control, backslash"),
+    ("https://h\u00e9.example/v1", "--endpoint: blank, control, backslash or non-ASCII"),
+    ("http://\u0127.0.0.1:8080/v1", "--endpoint: blank, control, backslash or non-ASCII"),
+    ("https://h.example:0/v1", "--endpoint: not a valid URL (host or port)"),
+    ("http://127.0.0.1:0/v1", "--endpoint: not a valid URL (host or port)"),
+]
+
+
+@pytest.mark.parametrize(("url", "reason"), CHAR_AND_PORT_REFUSALS)
+@pytest.mark.parametrize("with_key", [False, True])
+def test_backslash_non_ascii_and_port_0_are_refused(
+        ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], url: str, reason: str, with_key: bool) -> None:
+    with pytest.raises(SetupError) as exc:
+        validate_endpoint(url, with_key=with_key)
+    assert str(exc.value).startswith(reason)
+    before = tree(tmp_path)
+    extra = ["--api-key-env", VAR, "--key-stdin"] if with_key else []
+    code, out, err = run(monkeypatch, capsys, oai(*extra, endpoint=url), KEY.encode())
+    assert (code, out) == (2, "")
+    assert err.startswith(f"error: setup: {reason}") and KEY not in err
+    assert tree(tmp_path) == before
+
+
 @pytest.mark.parametrize(("url", "with_key", "normalized"), [
     ("https://h.example/v1", True, "https://h.example/v1"),
     ("https://h.example:8443/api/v1/", True, "https://h.example:8443/api/v1"),
