@@ -5,6 +5,8 @@
 > dossier de scripts Python l'est (ferme suivi S9B (5), contournement du test nmap réel retiré) ; `burp doctor [target]` : UA du `scope.json`
 > EXISTANT, lecture seule, absent ⇒ exit 2 avant connexion (ferme (4)) ; connecteur ChatGPT `models/claude-opus.yaml`, docs `bughunter_<target>/`
 > (ferme (6)). Goldens, scope_guard, parseurs recon intacts ; (3) UA des sorties non cible ouvert. I231–I235, hyp. 481–486.
+> **v1.41.1** : S9-C LIVRÉ — revue PASS au premier passage (§S9-C.9), gate vert `12797 passed, 2 skipped`, mutants 23/24 tués (survivant M09
+> équivalent) ; `available('nmap')`/`available('httpx')` réels = `True False` ; écart lead : textes `packaging/claude/**` corrigés (prévaut sur I235).
 >
 > **Historique — v1.40 — S9-B FIGÉ : packaging harness externes (Pi, OpenCode, Qwen Code) + durcissements UA (2026-12-11, branche `feat/s9-harness-packaging`, base 343e548)** :
 > PLAN seul (« Incrément S9-B », fin du fichier), décisions lead. Trois manifestes pour le MÊME `bughunter mcp serve` stdio (+ Burp HTTP loopback
@@ -450,6 +452,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.41.1 (2026-12-11, S9-C — livraison)** — §S9-C.9 : PASS au premier passage, `12797 passed, 2 skipped` ; mutants 23/24 (M09 équivalent) ;
+  écart lead : les 9 lignes `state/<target>/` de `packaging/claude/**` passent à `bughunter_<target>/` (commit 203e410), exemption du test retirée.
 - **v1.41 (2026-12-11, S9-C — correctifs post-S9-B)** — PLAN seul. « Incrément S9-C » : `available` ELF-aware (règle A : un ELF n'est jamais exclu ;
   non-ELF ou illisible sous un dossier Python exclu ; hors de ces dossiers rien n'est lu), `_is_elf`/`ELF_MAGIC` ; `burp doctor [target]` (UA du
   `scope.json` existant, lecture seule ; absent/invalide ⇒ exit 2 avant connexion, `BURP_DOCTOR_NO_SCOPE`) ; connecteur ChatGPT `models/claude-opus.yaml`,
@@ -16376,3 +16380,19 @@ def _burp_client_factory(cfg: BurpMcpConfig, *, user_agent: str) -> BurpMcpClien
   « scope.json absent » ⇒ exit 2 ; aucun nouveau validateur de nom.
 - **hyp. 485** Scope absent ⇒ erreur, pas de repli global : nommer une cible = vouloir l'UA de CETTE cible ; un repli masquerait une faute de frappe.
 - **hyp. 486** `README.md` racine seulement LU par I234 (déjà conforme) ; le Get Started reste un sujet S9C distinct.
+
+### S9-C.9 Livraison S9-C (v1.41.1, 2026-12-11) (prévaut sur S9-C.4(2), S9-C.7(2) et I235 pour ces points)
+1. Commits : `b366c81` (plan), `33586d8` (tooling : `available` ELF-aware, `burp doctor [target]`, connecteur/docs ChatGPT, tests I231–I234, retrait du
+   contournement nmap), `203e410` (tooling : textes du plugin Claude), puis ce § (lead). Revue : PASS au premier passage ; `./scripts/check.sh` vert
+   (`12797 passed, 2 skipped`, 248 s) ; aucun golden déplacé ni régénéré.
+2. Constat réel (ce poste) : `_python_script_dirs()` = {`.venv/bin`, `.venv/lib/python3.12/site-packages`, `/usr/bin`} ; `SubprocessRunner().available`
+   ⇒ `nmap` `True` (`/usr/bin/nmap`, ELF pie), `httpx` `False` (`.venv/bin/httpx`, script Python) ; `tests/test_s9b_nmap_real.py` vert SANS contournement.
+3. Écart lead (a) : §S9-C.4(2)/I235 gelaient `packaging/claude/**`, mais le gate utilisateur exige « aucune référence `state/<target>/` dans packaging/ ».
+   Les 9 lignes de prose (`bughunter-plugin/README.md`, `commands/{scope,recon,report}.md`, `.claude-plugin/plugin.json`) passent à `bughunter_<target>/`,
+   substitution seule (JSON toujours model-free : ni `qwen`, `.yaml`, `--model`, `model_card`) ; `test_s9c_packaging_paths.py` couvre désormais
+   `packaging/claude/**` ; seule exception : la ligne « Migration from the » de `packaging/systemd/README.md`. Écarts (b) : précision « sous
+   `$BUGHUNTER_STATE_DIR` si défini, sinon le répertoire courant » dans `instructions.md`, `packaging/README.md` et le `$comment` ; (c) hyp. 484 confirmée.
+4. Mutants : 23/24 tués (détection 9, `burp doctor` 8, packaging 6). Survivant M09 `_is_elf(real)`→`_is_elf(path)` : ÉQUIVALENT (`open()` suit les
+   liens, même fichier lu) ; durcissement optionnel : PATH via un dossier symlinké dans le test espion.
+5. Suivis : S9B (3) UA des sorties non cible OUVERT ; S9B (4), (5), (6) FERMÉS ; validation `pi/opencode/qwen mcp list` (§S9-B.11(4)) et Get Started
+   restent ouverts ; `burp doctor <target>` non essayé contre un Burp réel (`httpx.MockTransport` seulement).
