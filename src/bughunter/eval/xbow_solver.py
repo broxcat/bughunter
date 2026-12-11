@@ -132,7 +132,7 @@ class XbowLiveSolver:
         provider_factory: ProviderFactory | None = None,
         http_factory: HttpClientFactory | None = None,
         counter_factory: CounterFactory | None = None,
-        state_root: str | Path = "state/bench",
+        state_root: str | Path | None = None,
         config: SolverConfig | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -140,6 +140,10 @@ class XbowLiveSolver:
         self._provider_factory = provider_factory or make_provider
         self._http_factory = http_factory or (lambda guard: HttpClient(guard))
         self._counter_factory = counter_factory or make_counter
+        if state_root is None:  # S5: the bench folder of the workspace (bughunter_bench)
+            from bughunter.config import bench_dir
+
+            state_root = bench_dir()
         self._state_root = Path(state_root)
         self._config = config or SolverConfig()
         self._clock = clock

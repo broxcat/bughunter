@@ -1301,7 +1301,7 @@ def test_pending_retries_never_delay_the_signals_nor_the_persistence(
 
 
 def _scope(rig: Rig, target: str, assets: list[str]) -> None:
-    path = rig.state / target / "scope.json"
+    path = rig.state / f"bughunter_{target}" / "scope.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"assets": assets, "exclusions": []}), encoding="utf-8")
 
@@ -1471,7 +1471,7 @@ def test_an_endpoint_outside_every_scope_runs_and_unreadable_scopes_are_skipped(
     make_campaign(rig.state, "a.example")
     make_campaign(rig.state, "b.example")
     _scope(rig, "a.example", ["a.example", "*.a.example", "127.0.0.2", "100.64.0.0/16"])
-    (rig.state / "b.example" / "scope.json").write_text("{torn", encoding="utf-8")
+    (rig.state / "bughunter_b.example" / "scope.json").write_text("{torn", encoding="utf-8")
     hook = Hook()
     calls = _spy_deps(monkeypatch, rig, hook)
     urls = ("http://100.65.0.1/h", "http://127.0.0.1:8/h", "https://hooks.other.example/h",

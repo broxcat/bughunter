@@ -64,13 +64,13 @@ def test_a_pending_checkpoint_stays_pending_after_k_ticks(tmp_path: Path,
     rig = make_rig(tmp_path, monkeypatch, script=lambda t, n: (None, 0, {}))
     camp = make_campaign(rig.state, "a.example", pending=True)
     ck_file = camp.store.checkpoints_path
-    before, campaign_tree = ck_file.read_bytes(), tree(rig.state / "a.example")
+    before, campaign_tree = ck_file.read_bytes(), tree(rig.state / "bughunter_a.example")
     cfg = rig.config(["a.example"])
     rig.stop_after(K_TICKS * POLL - 1)       # the stop lands during the K-th sleep
     assert run_runner(cfg, rig.deps()) == 0
     assert rig.views.count("a.example") == K_TICKS          # K planning ticks, exactly
     assert ck_file.read_bytes() == before                   # still pending, byte for byte
-    assert tree(rig.state / "a.example") == campaign_tree   # I73: nothing written there
+    assert tree(rig.state / "bughunter_a.example") == campaign_tree   # I73: nothing written there
     assert rig.spawner.launches() == 0
     assert rig.notifier.events().count("checkpoint_pending") == 1
     assert rig.event_names().count("checkpoint_pending") == 1
@@ -769,7 +769,7 @@ def test_an_unreadable_scope_lets_the_child_refuse_then_suspends(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rig = make_rig(tmp_path, monkeypatch, script=lambda t, n: (1.0, 2, {}))
     make_campaign(rig.state, "a.example")
-    (rig.state / "a.example" / "scope.json").write_text("{not json")
+    (rig.state / "bughunter_a.example" / "scope.json").write_text("{not json")
     rig.stop_after(3 * POLL)
     assert run_runner(rig.config(["a.example"]), rig.deps()) == 0
     assert rig.spawner.launches() == 1

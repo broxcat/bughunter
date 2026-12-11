@@ -114,7 +114,7 @@ def make_world(root: Path, verticals: Sequence[Any], *, config_: CampaignConfig,
                target: str = "t", found: dict[str, list[str]] | None = None) -> World:
     """``_campaign_fakes.world`` with a chosen target name (state/<target>/)."""
     clock = Clock()
-    target_dir = root / target
+    target_dir = root / f"bughunter_{target}"
     store = CampaignStore(target_dir, clock=clock)
     memory = Memory(target_dir, clock=clock)
     log: list[tuple[str, str]] = []
@@ -241,7 +241,7 @@ def test_validate_config_refuses_a_hand_built_unknown_gating() -> None:
 
 
 def test_campaign_json_of_a_default_campaign_has_no_gating_key(tmp_path: Path) -> None:
-    store = CampaignStore(tmp_path / "t", clock=Clock())
+    store = CampaignStore(tmp_path / "bughunter_t", clock=Clock())
     with store.lock():
         meta = new_campaign(store, "t", CampaignConfig(surface=False), card_id="c")
     raw = store.meta_path.read_bytes()
@@ -251,7 +251,7 @@ def test_campaign_json_of_a_default_campaign_has_no_gating_key(tmp_path: Path) -
 
 
 def test_campaign_json_of_a_per_gate_campaign_freezes_it(tmp_path: Path) -> None:
-    store = CampaignStore(tmp_path / "t", clock=Clock())
+    store = CampaignStore(tmp_path / "bughunter_t", clock=Clock())
     with store.lock():
         meta = new_campaign(store, "t", per_gate(), card_id="c")
     assert json.loads(store.meta_path.read_bytes())["config"]["gating"] == "per_gate"
@@ -338,7 +338,7 @@ def test_pending_checkpoint_unchanged_for_zero_or_one(store: CampaignStore) -> N
 def test_open_checkpoint_follows_the_frozen_gating(tmp_path: Path) -> None:
     for gating, opens_two in (("per_gate", True), ("campaign", False)):
         root = tmp_path / gating
-        store = CampaignStore(root / "t", clock=Clock())
+        store = CampaignStore(root / "bughunter_t", clock=Clock())
         guard = SpyGuard(ASSETS, [])
         with store.lock():
             meta = new_campaign(store, "t", CampaignConfig(surface=False,
@@ -602,7 +602,7 @@ def test_approved_items_run_while_a_gate_is_pending(tmp_path: Path) -> None:
     assert (r.exit_code, r.state, r.pending_checkpoint) == (EXIT_CHECKPOINT, "paused",
                                                             recon_ck.id)
     assert w.store.pending_checkpoints(w.meta().id) == [recon_ck]
-    assert r.report_paths == () and not (tmp_path / "t" / "reports").exists()
+    assert r.report_paths == () and not (tmp_path / "bughunter_t" / "reports").exists()
 
     human_decides(w, recon_ck.id)                                 # then after_recon
     r2 = engine_run(w)
@@ -733,7 +733,7 @@ def cmeta() -> CampaignMeta:
 
 
 def state_files(*, skip_lock: bool = True) -> dict[str, bytes]:
-    root = config.state_root()
+    root = config.runner_state_root()
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
             if p.is_file() and not (skip_lock and p.name == LOCK_FILE)}
 
@@ -908,7 +908,7 @@ def test_unattended_per_gate_waits_when_nothing_may_progress(
     capsys.readouterr()
     for _ in range(2):
         assert urig.unattended() == EXIT_CHECKPOINT
-    assert changed(before, urig.tree()) <= {f"{HOST}/{LOCK_FILE}"}
+    assert changed(before, urig.tree()) <= {f"bughunter_{HOST}/{LOCK_FILE}"}
     assert runner_files(urig.state) == []                         # no journal, no meter
     out = capsys.readouterr().out
     assert f"checkpoint {ck.id} (before_hunt" in out and "waits for a human" in out
@@ -1127,7 +1127,7 @@ def test_runner_launches_a_per_gate_campaign_with_work_never_a_campaign_one(
     no_popen(monkeypatch)
     rig = make_rig(tmp_path, monkeypatch, script=lambda t, n: (0.0, 10, {}))
     for target, gating in (("a.example", "per_gate"), ("b.example", "campaign")):
-        tdir = rig.state / target
+        tdir = rig.state / f"bughunter_{target}"
         tdir.mkdir(parents=True)
         (tdir / "scope.json").write_text(json.dumps({"assets": [target], "exclusions": []}),
                                          encoding="utf-8")
@@ -1136,7 +1136,7 @@ def test_runner_launches_a_per_gate_campaign_with_work_never_a_campaign_one(
         if gating == "per_gate":
             (_, hunt_ck) = w.store.pending_checkpoints(w.meta().id)
             human_decides(w, hunt_ck.id)          # the human acted on ONE gate
-    cks = {t: (rig.state / t / "checkpoints.jsonl").read_bytes()
+    cks = {t: (rig.state / f"bughunter_{t}" / "checkpoints.jsonl").read_bytes()
            for t in ("a.example", "b.example")}
     views = {t: views_mod.read_view(t) for t in ("a.example", "b.example")}
     assert views["a.example"].pending is not None and views["a.example"].dispatchable
@@ -1146,7 +1146,7 @@ def test_runner_launches_a_per_gate_campaign_with_work_never_a_campaign_one(
     assert rig.spawner.launches("a.example") == 1
     assert rig.spawner.launches("b.example") == 0
     for t, raw in cks.items():                                    # never decided by the runner
-        assert (rig.state / t / "checkpoints.jsonl").read_bytes() == raw
+        assert (rig.state / f"bughunter_{t}" / "checkpoints.jsonl").read_bytes() == raw
 
 
 # --- v1.22.13: a human decision on ONE gate is never consumed by the « first seen » block ------
@@ -1187,7 +1187,7 @@ def test_runner_resumes_a_per_gate_campaign_after_a_human_decides_one_of_two_gat
     no_popen(monkeypatch)
     rig = make_rig(tmp_path, monkeypatch, script=lambda t, n: (0.0, 10, {}))
     target = "a.example"
-    tdir = rig.state / target
+    tdir = rig.state / f"bughunter_{target}"
     tdir.mkdir(parents=True)
     (tdir / "scope.json").write_text(json.dumps({"assets": [target], "exclusions": []}),
                                      encoding="utf-8")
@@ -1349,7 +1349,7 @@ def test_unattended_hint_names_the_id_only_with_several_pendings(
     out = capsys.readouterr().out
     assert f"checkpoint {pend[0].id} ({pend[0].gate}" in out
     assert f"  next: bughunter campaign review {HOST} <ck_id>\n" in out
-    assert changed(before, urig.tree()) <= {f"{HOST}/{LOCK_FILE}"}
+    assert changed(before, urig.tree()) <= {f"bughunter_{HOST}/{LOCK_FILE}"}
 
 
 def test_cli_withdrawn_held_item_approve_is_2_reject_continues(

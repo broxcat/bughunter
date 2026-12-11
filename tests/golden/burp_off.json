@@ -17,13 +17,13 @@
    },
    "exit": 10,
    "files": {
-    "<STATE>/shop.example/.ledger.lock": {
+    "<STATE>/bughunter_shop.example/.ledger.lock": {
      "content": ""
     },
-    "<STATE>/shop.example/campaign.json": {
+    "<STATE>/bughunter_shop.example/campaign.json": {
      "content": "{\n  \"card_id\": \"golden-single-card\",\n  \"config\": {\n    \"enable_mutation\": false,\n    \"enable_second_order\": false,\n    \"enable_timing\": false,\n    \"families\": [],\n    \"gates\": [\n      \"after_recon\",\n      \"before_hunt\",\n      \"before_report\"\n    ],\n    \"max_attempts\": 2,\n    \"max_items\": 500,\n    \"max_iterations\": 200,\n    \"max_steps\": 6,\n    \"retest\": false,\n    \"skip_recon\": false,\n    \"surface\": true\n  },\n  \"created_ts\": \"<ts>\",\n  \"id\": \"<cp_1>\",\n  \"iterations\": 2,\n  \"last_exit\": 10,\n  \"lead_key_version\": 2,\n  \"reports\": [],\n  \"state\": \"paused\",\n  \"target\": \"shop.example\"\n}\n"
     },
-    "<STATE>/shop.example/campaign.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign.jsonl": {
      "created": [
       "{\"approved_by\": \"scope\", \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": null, \"feedback\": [], \"finding_id\": null, \"id\": \"<wi_1>\", \"key\": \"shop.example\", \"kind\": \"asset\", \"last\": {\"actor\": \"engine\", \"dst\": \"to_recon\", \"event\": \"CREATED\", \"note\": \"\", \"reason\": \"CREATED\", \"src\": null, \"step\": 0}, \"max_attempts\": 2, \"priority\": null, \"ref_id\": \"shop.example\", \"source\": \"scope\", \"status\": \"to_recon\", \"ts\": \"<ts>\", \"type\": \"work_item\"}",
       "{\"approved_by\": \"scope\", \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": null, \"feedback\": [], \"finding_id\": null, \"id\": \"<wi_2>\", \"key\": \"*.shop.example\", \"kind\": \"asset\", \"last\": {\"actor\": \"engine\", \"dst\": \"to_recon\", \"event\": \"CREATED\", \"note\": \"\", \"reason\": \"CREATED\", \"src\": null, \"step\": 0}, \"max_attempts\": 2, \"priority\": null, \"ref_id\": \"*.shop.example\", \"source\": \"scope\", \"status\": \"to_recon\", \"ts\": \"<ts>\", \"type\": \"work_item\"}",
@@ -36,17 +36,17 @@
       "{\"approved_by\": null, \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": \"idor\", \"feedback\": [], \"finding_id\": null, \"id\": \"<wi_5>\", \"key\": \"idor:GET:https://shop.example/api/profile/{id}:id\", \"kind\": \"endpoint\", \"last\": {\"actor\": \"engine\", \"dst\": \"to_hunt\", \"event\": \"CREATED\", \"note\": \"\", \"reason\": \"CREATED\", \"src\": null, \"step\": 2}, \"max_attempts\": 2, \"priority\": 6, \"ref_id\": \"<ep_10>\", \"source\": \"config\", \"status\": \"to_hunt\", \"ts\": \"<ts>\", \"type\": \"work_item\"}"
      ]
     },
-    "<STATE>/shop.example/campaign_cards.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign_cards.jsonl": {
      "created": [
       "{\"campaign_id\": \"<cp_1>\", \"event\": \"run\", \"iteration\": 0, \"routing\": {\"hunt\": \"golden-single-card\", \"surface\": \"golden-single-card\", \"validate\": \"golden-single-card\"}, \"run_ids\": {\"golden-single-card\": \"<run_1>\"}, \"sources\": {\"golden-single-card\": \"<TMP>/cards/golden.yaml\"}, \"ts\": \"<ts>\", \"type\": \"card_use\"}"
      ]
     },
-    "<STATE>/shop.example/checkpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/checkpoints.jsonl": {
      "created": [
       "{\"approved_ids\": [], \"campaign_id\": \"<cp_1>\", \"decided_ts\": null, \"gate\": \"after_recon\", \"id\": \"<ck_1>\", \"item_ids\": [\"<wi_3>\"], \"note\": \"\", \"rejected_ids\": [], \"state\": \"pending\", \"ts\": \"<ts>\", \"type\": \"checkpoint\"}"
      ]
     },
-    "<STATE>/shop.example/endpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/endpoints.jsonl": {
      "created": [
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"app.shop.example\", \"id\": \"<ep_11>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [{\"in\": \"path\", \"name\": \"id\"}], \"path\": \"/api/profile/21\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://app.shop.example/api/profile/21\"}",
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"shop.example\", \"id\": \"<ep_15>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://shop.example/\"}",
@@ -58,16 +58,19 @@
       "{\"auth\": true, \"content_type\": \"\", \"host\": \"shop.example\", \"id\": \"<ep_10>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [{\"in\": \"path\", \"name\": \"id\"}], \"path\": \"/api/profile/{id}\", \"source\": \"id_map\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://shop.example/api/profile/{id}\"}"
      ]
     },
-    "<STATE>/shop.example/raw/katana/<raw_3>.txt": {
+    "<STATE>/bughunter_shop.example/raw/katana/<raw_3>.txt": {
      "content": "https://shop.example/api/notes/10\nhttps://app.shop.example/api/profile/21\nhttps://admin.shop.example/panel\nhttps://elsewhere.example/z\n"
     },
-    "<STATE>/shop.example/raw/katana/<raw_4>.txt": {
+    "<STATE>/bughunter_shop.example/raw/katana/<raw_4>.txt": {
      "content": "https://shop.example/api/notes/10\nhttps://app.shop.example/api/profile/21\nhttps://admin.shop.example/panel\nhttps://elsewhere.example/z\n"
     },
-    "<STATE>/shop.example/surface.json": {
+    "<STATE>/bughunter_shop.example/scope.md": {
+     "content": "<!-- Generated from scope.json by bughunter. Do not edit: scope.json is authoritative. -->\n# Scope\n\n## Assets (2)\n~~~text\nDOMAIN \"shop.example\"\nWILDCARD_DOMAIN \"*.shop.example\"\n~~~\n\n## Exclusions (1)\n~~~text\n\"admin.shop.example\"\n~~~\n"
+    },
+    "<STATE>/bughunter_shop.example/surface.json": {
      "content": "[\n  {\n    \"endpoint_id\": \"<ep_16>\",\n    \"reason\": \"priority 1\"\n  },\n  {\n    \"endpoint_id\": \"<ep_15>\",\n    \"reason\": \"priority 2\"\n  },\n  {\n    \"endpoint_id\": \"<ep_14>\",\n    \"reason\": \"priority 3\"\n  },\n  {\n    \"endpoint_id\": \"<ep_13>\",\n    \"reason\": \"priority 4\"\n  },\n  {\n    \"endpoint_id\": \"<ep_12>\",\n    \"reason\": \"priority 5\"\n  },\n  {\n    \"endpoint_id\": \"<ep_11>\",\n    \"reason\": \"priority 6\"\n  },\n  {\n    \"endpoint_id\": \"<ep_10>\",\n    \"reason\": \"priority 7\"\n  },\n  {\n    \"endpoint_id\": \"<ep_9>\",\n    \"reason\": \"priority 8\"\n  }\n]"
     },
-    "<STATE>/shop.example/trajectories.jsonl": {
+    "<STATE>/bughunter_shop.example/trajectories.jsonl": {
      "created": [
       "{\"run_id\":\"<run_1>\",\"step\":0,\"ts\":\"<ts>\",\"agent\":\"surface\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"final\",\"args\":{\"ranking\":[{\"endpoint_id\":\"<ep_16>\",\"reason\":\"priority 1\"},{\"endpoint_id\":\"<ep_15>\",\"reason\":\"priority 2\"},{\"endpoint_id\":\"<ep_14>\",\"reason\":\"priority 3\"},{\"endpoint_id\":\"<ep_13>\",\"reason\":\"priority 4\"},{\"endpoint_id\":\"<ep_12>\",\"reason\":\"priority 5\"},{\"endpoint_id\":\"<ep_11>\",\"reason\":\"priority 6\"},{\"endpoint_id\":\"<ep_10>\",\"reason\":\"priority 7\"},{\"endpoint_id\":\"<ep_9>\",\"reason\":\"priority 8\"}]}},\"observation_summary\":\"\",\"observation_raw_ref\":\"\",\"result\":\"final\",\"tokens\":{\"prompt\":2357,\"completion\":49},\"latency_ms\":\"<ms>\",\"outcome\":\"done\"}"
      ]
@@ -190,12 +193,12 @@
    "built": {},
    "exit": 0,
    "files": {
-    "<STATE>/shop.example/campaign.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign.jsonl": {
      "appended": [
       "{\"approved_by\": \"<ck_1>\", \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": null, \"feedback\": [], \"finding_id\": null, \"id\": \"<wi_3>\", \"key\": \"https://app.shop.example/\", \"kind\": \"asset\", \"last\": {\"actor\": \"engine\", \"dst\": \"to_recon\", \"event\": \"CREATED\", \"note\": \"\", \"reason\": \"CREATED\", \"src\": null, \"step\": 1}, \"max_attempts\": 2, \"priority\": null, \"ref_id\": \"https://app.shop.example/\", \"source\": \"recon\", \"status\": \"to_recon\", \"ts\": \"<ts>\", \"type\": \"work_item\"}"
      ]
     },
-    "<STATE>/shop.example/checkpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/checkpoints.jsonl": {
      "appended": [
       "{\"approved_ids\": [\"<wi_3>\"], \"campaign_id\": \"<cp_1>\", \"decided_ts\": \"<ts>\", \"gate\": \"after_recon\", \"id\": \"<ck_1>\", \"item_ids\": [\"<wi_3>\"], \"note\": \"\", \"rejected_ids\": [], \"state\": \"decided\", \"ts\": \"<ts>\", \"type\": \"checkpoint\"}"
      ]
@@ -226,31 +229,31 @@
    },
    "exit": 10,
    "files": {
-    "<STATE>/shop.example/campaign.json": {
+    "<STATE>/bughunter_shop.example/campaign.json": {
      "content": "{\n  \"card_id\": \"golden-single-card\",\n  \"config\": {\n    \"enable_mutation\": false,\n    \"enable_second_order\": false,\n    \"enable_timing\": false,\n    \"families\": [],\n    \"gates\": [\n      \"after_recon\",\n      \"before_hunt\",\n      \"before_report\"\n    ],\n    \"max_attempts\": 2,\n    \"max_items\": 500,\n    \"max_iterations\": 200,\n    \"max_steps\": 6,\n    \"retest\": false,\n    \"skip_recon\": false,\n    \"surface\": true\n  },\n  \"created_ts\": \"<ts>\",\n  \"id\": \"<cp_1>\",\n  \"iterations\": 3,\n  \"last_exit\": 10,\n  \"lead_key_version\": 2,\n  \"reports\": [],\n  \"state\": \"paused\",\n  \"target\": \"shop.example\"\n}\n"
     },
-    "<STATE>/shop.example/campaign.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign.jsonl": {
      "appended": [
       "{\"approved_by\": \"<ck_1>\", \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": null, \"feedback\": [], \"finding_id\": null, \"id\": \"<wi_3>\", \"key\": \"https://app.shop.example/\", \"kind\": \"asset\", \"last\": {\"actor\": \"engine\", \"dst\": \"done\", \"event\": \"RECON_DONE\", \"note\": \"\", \"reason\": \"RECON_DONE\", \"src\": \"to_recon\", \"step\": 3}, \"max_attempts\": 2, \"priority\": null, \"ref_id\": \"https://app.shop.example/\", \"source\": \"recon\", \"status\": \"done\", \"ts\": \"<ts>\", \"type\": \"work_item\"}"
      ]
     },
-    "<STATE>/shop.example/campaign_cards.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign_cards.jsonl": {
      "appended": [
       "{\"campaign_id\": \"<cp_1>\", \"event\": \"resume\", \"iteration\": 2, \"routing\": {\"hunt\": \"golden-single-card\", \"surface\": \"golden-single-card\", \"validate\": \"golden-single-card\"}, \"run_ids\": {\"golden-single-card\": \"<run_2>\"}, \"sources\": {\"golden-single-card\": \"<TMP>/cards/golden.yaml\"}, \"ts\": \"<ts>\", \"type\": \"card_use\"}"
      ]
     },
-    "<STATE>/shop.example/checkpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/checkpoints.jsonl": {
      "appended": [
       "{\"approved_ids\": [], \"campaign_id\": \"<cp_1>\", \"decided_ts\": null, \"gate\": \"before_hunt\", \"id\": \"<ck_2>\", \"item_ids\": [\"<wi_5>\", \"<wi_4>\"], \"note\": \"\", \"rejected_ids\": [], \"state\": \"pending\", \"ts\": \"<ts>\", \"type\": \"checkpoint\"}"
      ]
     },
-    "<STATE>/shop.example/endpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/endpoints.jsonl": {
      "appended": [
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"app.shop.example\", \"id\": \"<ep_17>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://app.shop.example/\"}",
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"app.shop.example\", \"id\": \"<ep_18>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [{\"in\": \"path\", \"name\": \"id\"}], \"path\": \"/api/notes/11\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://app.shop.example/api/notes/11\"}"
      ]
     },
-    "<STATE>/shop.example/raw/katana/<raw_5>.txt": {
+    "<STATE>/bughunter_shop.example/raw/katana/<raw_5>.txt": {
      "content": "https://app.shop.example/api/notes/11\n"
     }
    },
@@ -295,13 +298,13 @@
    "built": {},
    "exit": 0,
    "files": {
-    "<STATE>/shop.example/campaign.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign.jsonl": {
      "appended": [
       "{\"approved_by\": \"<ck_2>\", \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": \"idor\", \"feedback\": [], \"finding_id\": null, \"id\": \"<wi_5>\", \"key\": \"idor:GET:https://shop.example/api/profile/{id}:id\", \"kind\": \"endpoint\", \"last\": {\"actor\": \"engine\", \"dst\": \"to_hunt\", \"event\": \"CREATED\", \"note\": \"\", \"reason\": \"CREATED\", \"src\": null, \"step\": 2}, \"max_attempts\": 2, \"priority\": 6, \"ref_id\": \"<ep_10>\", \"source\": \"config\", \"status\": \"to_hunt\", \"ts\": \"<ts>\", \"type\": \"work_item\"}",
       "{\"approved_by\": \"<ck_2>\", \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": \"idor\", \"feedback\": [], \"finding_id\": null, \"id\": \"<wi_4>\", \"key\": \"idor:GET:https://shop.example/api/notes/{id}:id\", \"kind\": \"endpoint\", \"last\": {\"actor\": \"engine\", \"dst\": \"to_hunt\", \"event\": \"CREATED\", \"note\": \"\", \"reason\": \"CREATED\", \"src\": null, \"step\": 2}, \"max_attempts\": 2, \"priority\": 7, \"ref_id\": \"<ep_9>\", \"source\": \"config\", \"status\": \"to_hunt\", \"ts\": \"<ts>\", \"type\": \"work_item\"}"
      ]
     },
-    "<STATE>/shop.example/checkpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/checkpoints.jsonl": {
      "appended": [
       "{\"approved_ids\": [\"<wi_5>\", \"<wi_4>\"], \"campaign_id\": \"<cp_1>\", \"decided_ts\": \"<ts>\", \"gate\": \"before_hunt\", \"id\": \"<ck_2>\", \"item_ids\": [\"<wi_5>\", \"<wi_4>\"], \"note\": \"\", \"rejected_ids\": [], \"state\": \"decided\", \"ts\": \"<ts>\", \"type\": \"checkpoint\"}"
      ]
@@ -332,10 +335,10 @@
    },
    "exit": 10,
    "files": {
-    "<STATE>/shop.example/campaign.json": {
+    "<STATE>/bughunter_shop.example/campaign.json": {
      "content": "{\n  \"card_id\": \"golden-single-card\",\n  \"config\": {\n    \"enable_mutation\": false,\n    \"enable_second_order\": false,\n    \"enable_timing\": false,\n    \"families\": [],\n    \"gates\": [\n      \"after_recon\",\n      \"before_hunt\",\n      \"before_report\"\n    ],\n    \"max_attempts\": 2,\n    \"max_items\": 500,\n    \"max_iterations\": 200,\n    \"max_steps\": 6,\n    \"retest\": false,\n    \"skip_recon\": false,\n    \"surface\": true\n  },\n  \"created_ts\": \"<ts>\",\n  \"id\": \"<cp_1>\",\n  \"iterations\": 7,\n  \"last_exit\": 10,\n  \"lead_key_version\": 2,\n  \"reports\": [],\n  \"state\": \"paused\",\n  \"target\": \"shop.example\"\n}\n"
     },
-    "<STATE>/shop.example/campaign.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign.jsonl": {
      "appended": [
       "{\"approved_by\": \"<ck_2>\", \"attempts\": 1, \"campaign_id\": \"<cp_1>\", \"family\": \"idor\", \"feedback\": [\"a1 HUNT_NEGATIVE idor: cross_user_access=false status_self_own=200 status_self_other=403 …; hint: previous attempt was negative with these facts; change ONE thing (identity order, variant, parameter form) instead of repeating the same call\"], \"finding_id\": null, \"id\": \"<wi_5>\", \"key\": \"idor:GET:https://shop.example/api/profile/{id}:id\", \"kind\": \"endpoint\", \"last\": {\"actor\": \"engine\", \"dst\": \"to_hunt\", \"event\": \"HUNT_NEGATIVE\", \"note\": \"\", \"reason\": \"HUNT_NEGATIVE\", \"src\": \"to_hunt\", \"step\": 4}, \"max_attempts\": 2, \"priority\": 6, \"ref_id\": \"<ep_10>\", \"source\": \"config\", \"status\": \"to_hunt\", \"ts\": \"<ts>\", \"type\": \"work_item\"}",
       "{\"approved_by\": \"<ck_2>\", \"attempts\": 2, \"campaign_id\": \"<cp_1>\", \"family\": \"idor\", \"feedback\": [\"a1 HUNT_NEGATIVE idor: cross_user_access=false status_self_own=200 status_self_other=403 …; hint: previous attempt was negative with these facts; change ONE thing (identity order, variant, parameter form) instead of repeating the same call\", \"a2 HUNT_NEGATIVE idor: cross_user_access=false status_self_own=200 status_self_other=403 …; hint: previous attempt was negative with these facts; change ONE thing (identity order, variant, parameter form) instead of repeating the same call\"], \"finding_id\": null, \"id\": \"<wi_5>\", \"key\": \"idor:GET:https://shop.example/api/profile/{id}:id\", \"kind\": \"endpoint\", \"last\": {\"actor\": \"engine\", \"dst\": \"discarded\", \"event\": \"HUNT_NEGATIVE\", \"note\": \"\", \"reason\": \"EXHAUSTED_NEGATIVE\", \"src\": \"to_hunt\", \"step\": 5}, \"max_attempts\": 2, \"priority\": 6, \"ref_id\": \"<ep_10>\", \"source\": \"config\", \"status\": \"discarded\", \"ts\": \"<ts>\", \"type\": \"work_item\"}",
@@ -343,69 +346,69 @@
       "{\"approved_by\": \"<ck_2>\", \"attempts\": 0, \"campaign_id\": \"<cp_1>\", \"family\": \"idor\", \"feedback\": [], \"finding_id\": \"<fd_1>\", \"id\": \"<wi_4>\", \"key\": \"idor:GET:https://shop.example/api/notes/{id}:id\", \"kind\": \"endpoint\", \"last\": {\"actor\": \"engine\", \"dst\": \"confirmed\", \"event\": \"VALIDATE_CONFIRMED\", \"note\": \"\", \"reason\": \"VALIDATE_CONFIRMED\", \"src\": \"to_validate\", \"step\": 7}, \"max_attempts\": 2, \"priority\": 7, \"ref_id\": \"<ep_9>\", \"source\": \"config\", \"status\": \"confirmed\", \"ts\": \"<ts>\", \"type\": \"work_item\"}"
      ]
     },
-    "<STATE>/shop.example/campaign_cards.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign_cards.jsonl": {
      "appended": [
       "{\"campaign_id\": \"<cp_1>\", \"event\": \"resume\", \"iteration\": 3, \"routing\": {\"hunt\": \"golden-single-card\", \"surface\": \"golden-single-card\", \"validate\": \"golden-single-card\"}, \"run_ids\": {\"golden-single-card\": \"<run_3>\"}, \"sources\": {\"golden-single-card\": \"<TMP>/cards/golden.yaml\"}, \"ts\": \"<ts>\", \"type\": \"card_use\"}"
      ]
     },
-    "<STATE>/shop.example/checkpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/checkpoints.jsonl": {
      "appended": [
       "{\"approved_ids\": [], \"campaign_id\": \"<cp_1>\", \"decided_ts\": null, \"gate\": \"before_report\", \"id\": \"<ck_3>\", \"item_ids\": [\"<wi_4>\"], \"note\": \"\", \"rejected_ids\": [], \"state\": \"pending\", \"ts\": \"<ts>\", \"type\": \"checkpoint\"}"
      ]
     },
-    "<STATE>/shop.example/endpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/endpoints.jsonl": {
      "appended": [
       "{\"auth\": true, \"content_type\": \"\", \"host\": \"shop.example\", \"id\": \"<ep_10>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [{\"in\": \"path\", \"name\": \"id\"}], \"path\": \"/api/profile/{id}\", \"source\": \"id_map\", \"status\": null, \"tested_for\": [\"idor\"], \"ts\": \"<ts>\", \"url\": \"https://shop.example/api/profile/{id}\"}",
       "{\"auth\": true, \"content_type\": \"\", \"host\": \"shop.example\", \"id\": \"<ep_10>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [{\"in\": \"path\", \"name\": \"id\"}], \"path\": \"/api/profile/{id}\", \"source\": \"id_map\", \"status\": null, \"tested_for\": [\"idor\"], \"ts\": \"<ts>\", \"url\": \"https://shop.example/api/profile/{id}\"}",
       "{\"auth\": true, \"content_type\": \"\", \"host\": \"shop.example\", \"id\": \"<ep_9>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [{\"in\": \"path\", \"name\": \"id\"}], \"path\": \"/api/notes/{id}\", \"source\": \"id_map\", \"status\": null, \"tested_for\": [\"idor\"], \"ts\": \"<ts>\", \"url\": \"https://shop.example/api/notes/{id}\"}"
      ]
     },
-    "<STATE>/shop.example/findings.jsonl": {
+    "<STATE>/bughunter_shop.example/findings.jsonl": {
      "created": [
-      "{\"cwe\": [\"CWE-639\"], \"evidence\": {\"captured\": true, \"diff\": \"attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\", \"request_ref\": \"<STATE>/shop.example/raw/idor_probe/<raw_6>.txt\", \"response_ref\": \"<STATE>/shop.example/raw/idor_probe/<raw_7>.http\"}, \"hypothesis_id\": \"<hy_1>\", \"id\": \"<fd_1>\", \"repro_steps\": [\"Authenticate as two users (alice, bob).\", \"As alice, GET https://shop.example/api/notes/11 (bob's object).\", \"Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\"], \"severity\": \"HIGH\", \"status\": \"draft\", \"title\": \"IDOR on /api/notes/{id}\", \"ts\": \"<ts>\", \"validator\": null, \"wstg\": [\"WSTG-ATHZ-04\"]}",
-      "{\"cwe\": [\"CWE-639\"], \"evidence\": {\"captured\": true, \"diff\": \"attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\", \"request_ref\": \"<STATE>/shop.example/raw/idor_probe/<raw_6>.txt\", \"response_ref\": \"<STATE>/shop.example/raw/idor_probe/<raw_7>.http\"}, \"hypothesis_id\": \"<hy_1>\", \"id\": \"<fd_1>\", \"repro_steps\": [\"Authenticate as two users (alice, bob).\", \"As alice, GET https://shop.example/api/notes/11 (bob's object).\", \"Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\"], \"severity\": \"HIGH\", \"status\": \"validated\", \"title\": \"IDOR on /api/notes/{id}\", \"ts\": \"<ts>\", \"validator\": {\"evidence_ref\": \"<STATE>/shop.example/raw/idor_probe/<raw_8>.http\", \"independent\": true, \"model_id\": \"golden-single-card\", \"verdict\": \"CONFIRMED\"}, \"wstg\": [\"WSTG-ATHZ-04\"]}"
+      "{\"cwe\": [\"CWE-639\"], \"evidence\": {\"captured\": true, \"diff\": \"attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\", \"request_ref\": \"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_6>.txt\", \"response_ref\": \"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_7>.http\"}, \"hypothesis_id\": \"<hy_1>\", \"id\": \"<fd_1>\", \"repro_steps\": [\"Authenticate as two users (alice, bob).\", \"As alice, GET https://shop.example/api/notes/11 (bob's object).\", \"Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\"], \"severity\": \"HIGH\", \"status\": \"draft\", \"title\": \"IDOR on /api/notes/{id}\", \"ts\": \"<ts>\", \"validator\": null, \"wstg\": [\"WSTG-ATHZ-04\"]}",
+      "{\"cwe\": [\"CWE-639\"], \"evidence\": {\"captured\": true, \"diff\": \"attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\", \"request_ref\": \"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_6>.txt\", \"response_ref\": \"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_7>.http\"}, \"hypothesis_id\": \"<hy_1>\", \"id\": \"<fd_1>\", \"repro_steps\": [\"Authenticate as two users (alice, bob).\", \"As alice, GET https://shop.example/api/notes/11 (bob's object).\", \"Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\"], \"severity\": \"HIGH\", \"status\": \"validated\", \"title\": \"IDOR on /api/notes/{id}\", \"ts\": \"<ts>\", \"validator\": {\"evidence_ref\": \"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_8>.http\", \"independent\": true, \"model_id\": \"golden-single-card\", \"verdict\": \"CONFIRMED\"}, \"wstg\": [\"WSTG-ATHZ-04\"]}"
      ]
     },
-    "<STATE>/shop.example/hypotheses.jsonl": {
+    "<STATE>/bughunter_shop.example/hypotheses.jsonl": {
      "created": [
       "{\"agent\": \"hunter\", \"endpoint_id\": \"<ep_10>\", \"family\": \"idor\", \"id\": \"<hy_2>\", \"model_id\": \"golden-single-card\", \"rationale\": \"attacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False\", \"reject_reason\": \"no cross-user access\", \"skill\": \"idor\", \"state\": \"rejected\", \"ts\": \"<ts>\", \"wstg\": [\"WSTG-ATHZ-04\"]}",
       "{\"agent\": \"hunter\", \"endpoint_id\": \"<ep_10>\", \"family\": \"idor\", \"id\": \"<hy_3>\", \"model_id\": \"golden-single-card\", \"rationale\": \"attacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False\", \"reject_reason\": \"no cross-user access\", \"skill\": \"idor\", \"state\": \"rejected\", \"ts\": \"<ts>\", \"wstg\": [\"WSTG-ATHZ-04\"]}",
       "{\"agent\": \"hunter\", \"endpoint_id\": \"<ep_9>\", \"family\": \"idor\", \"id\": \"<hy_1>\", \"model_id\": \"golden-single-card\", \"rationale\": \"attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\", \"reject_reason\": null, \"skill\": \"idor\", \"state\": \"confirmed\", \"ts\": \"<ts>\", \"wstg\": [\"WSTG-ATHZ-04\"]}"
      ]
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_10>.txt": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_10>.txt": {
      "content": "GET https://shop.example/api/profile/21 as alice (attacker) vs as bob (victim)"
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_11>.http": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_11>.http": {
      "content": "# attacker reads own object: GET https://shop.example/api/profile/20 -> 200 OK\ncontent-length: 42\ncontent-type: application/json\n\n{\"kind\":\"profile\",\"id\":20,\"owner\":\"alice\"}\n\n# attacker reads VICTIM object (IDOR attempt): GET https://shop.example/api/profile/21 -> 403 Forbidden\ncontent-length: 21\ncontent-type: application/json\n\n{\"error\":\"forbidden\"}\n\n# victim reads own object (control): GET https://shop.example/api/profile/21 -> 200 OK\ncontent-length: 40\ncontent-type: application/json\n\n{\"kind\":\"profile\",\"id\":21,\"owner\":\"bob\"}\n\n# anonymous reads VICTIM object (authz control): GET https://shop.example/api/profile/21 -> 401 Unauthorized\ncontent-length: 26\ncontent-type: application/json\n\n{\"error\":\"login required\"}"
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_12>.txt": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_12>.txt": {
      "content": "GET https://shop.example/api/profile/21 as alice (attacker) vs as bob (victim)"
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_13>.txt": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_13>.txt": {
      "content": "GET https://shop.example/api/notes/11 as alice (attacker) vs as bob (victim)"
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_6>.txt": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_6>.txt": {
      "content": "GET https://shop.example/api/notes/11 as alice (attacker) vs as bob (victim)"
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_7>.http": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_7>.http": {
      "content": "# attacker reads own object: GET https://shop.example/api/notes/10 -> 200 OK\ncontent-length: 40\ncontent-type: application/json\n\n{\"kind\":\"notes\",\"id\":10,\"owner\":\"alice\"}\n\n# attacker reads VICTIM object (IDOR attempt): GET https://shop.example/api/notes/11 -> 200 OK\ncontent-length: 38\ncontent-type: application/json\n\n{\"kind\":\"notes\",\"id\":11,\"owner\":\"bob\"}\n\n# victim reads own object (control): GET https://shop.example/api/notes/11 -> 200 OK\ncontent-length: 38\ncontent-type: application/json\n\n{\"kind\":\"notes\",\"id\":11,\"owner\":\"bob\"}\n\n# anonymous reads VICTIM object (authz control): GET https://shop.example/api/notes/11 -> 401 Unauthorized\ncontent-length: 26\ncontent-type: application/json\n\n{\"error\":\"login required\"}"
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_8>.http": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_8>.http": {
      "content": "# attacker reads own object: GET https://shop.example/api/notes/10 -> 200 OK\ncontent-length: 40\ncontent-type: application/json\n\n{\"kind\":\"notes\",\"id\":10,\"owner\":\"alice\"}\n\n# attacker reads VICTIM object (IDOR attempt): GET https://shop.example/api/notes/11 -> 200 OK\ncontent-length: 38\ncontent-type: application/json\n\n{\"kind\":\"notes\",\"id\":11,\"owner\":\"bob\"}\n\n# victim reads own object (control): GET https://shop.example/api/notes/11 -> 200 OK\ncontent-length: 38\ncontent-type: application/json\n\n{\"kind\":\"notes\",\"id\":11,\"owner\":\"bob\"}\n\n# anonymous reads VICTIM object (authz control): GET https://shop.example/api/notes/11 -> 401 Unauthorized\ncontent-length: 26\ncontent-type: application/json\n\n{\"error\":\"login required\"}"
     },
-    "<STATE>/shop.example/raw/idor_probe/<raw_9>.http": {
+    "<STATE>/bughunter_shop.example/raw/idor_probe/<raw_9>.http": {
      "content": "# attacker reads own object: GET https://shop.example/api/profile/20 -> 200 OK\ncontent-length: 42\ncontent-type: application/json\n\n{\"kind\":\"profile\",\"id\":20,\"owner\":\"alice\"}\n\n# attacker reads VICTIM object (IDOR attempt): GET https://shop.example/api/profile/21 -> 403 Forbidden\ncontent-length: 21\ncontent-type: application/json\n\n{\"error\":\"forbidden\"}\n\n# victim reads own object (control): GET https://shop.example/api/profile/21 -> 200 OK\ncontent-length: 40\ncontent-type: application/json\n\n{\"kind\":\"profile\",\"id\":21,\"owner\":\"bob\"}\n\n# anonymous reads VICTIM object (authz control): GET https://shop.example/api/profile/21 -> 401 Unauthorized\ncontent-length: 26\ncontent-type: application/json\n\n{\"error\":\"login required\"}"
     },
-    "<STATE>/shop.example/trajectories.jsonl": {
+    "<STATE>/bughunter_shop.example/trajectories.jsonl": {
      "appended": [
-      "{\"run_id\":\"<run_3>\",\"step\":0,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/profile/{id}\",\"id_self\":20,\"id_other\":21,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/profile/21: no cross-user access\\nattacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False\",\"observation_raw_ref\":\"<STATE>/shop.example/raw/idor_probe/<raw_9>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":2418,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
+      "{\"run_id\":\"<run_3>\",\"step\":0,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/profile/{id}\",\"id_self\":20,\"id_other\":21,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/profile/21: no cross-user access\\nattacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False\",\"observation_raw_ref\":\"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_9>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":2418,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
       "{\"run_id\":\"<run_3>\",\"step\":1,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"final\",\"args\":{}},\"observation_summary\":\"\",\"observation_raw_ref\":\"\",\"result\":\"final\",\"tokens\":{\"prompt\":2442,\"completion\":9},\"latency_ms\":\"<ms>\",\"outcome\":\"done\"}",
-      "{\"run_id\":\"<run_3>\",\"step\":2,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/profile/{id}\",\"id_self\":20,\"id_other\":21,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/profile/21: no cross-user access\\nattacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False\",\"observation_raw_ref\":\"<STATE>/shop.example/raw/idor_probe/<raw_11>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":2450,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
+      "{\"run_id\":\"<run_3>\",\"step\":2,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/profile/{id}\",\"id_self\":20,\"id_other\":21,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/profile/21: no cross-user access\\nattacker@own=200 attacker@victim=403 victim@own=200; attacker_got_victim_data=False\",\"observation_raw_ref\":\"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_11>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":2450,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
       "{\"run_id\":\"<run_3>\",\"step\":3,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"final\",\"args\":{}},\"observation_summary\":\"\",\"observation_raw_ref\":\"\",\"result\":\"final\",\"tokens\":{\"prompt\":2474,\"completion\":9},\"latency_ms\":\"<ms>\",\"outcome\":\"done\"}",
-      "{\"run_id\":\"<run_3>\",\"step\":4,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/notes/{id}\",\"id_self\":10,\"id_other\":11,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/notes/11: IDOR CONFIRMED\\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\",\"observation_raw_ref\":\"<STATE>/shop.example/raw/idor_probe/<raw_7>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":2418,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
+      "{\"run_id\":\"<run_3>\",\"step\":4,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/notes/{id}\",\"id_self\":10,\"id_other\":11,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/notes/11: IDOR CONFIRMED\\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\",\"observation_raw_ref\":\"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_7>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":2418,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
       "{\"run_id\":\"<run_3>\",\"step\":5,\"ts\":\"<ts>\",\"agent\":\"hunter\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"final\",\"args\":{}},\"observation_summary\":\"\",\"observation_raw_ref\":\"\",\"result\":\"final\",\"tokens\":{\"prompt\":2441,\"completion\":9},\"latency_ms\":\"<ms>\",\"outcome\":\"done\"}",
-      "{\"run_id\":\"<run_3>\",\"step\":6,\"ts\":\"<ts>\",\"agent\":\"validator\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/notes/{id}\",\"id_self\":10,\"id_other\":11,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/notes/11: IDOR CONFIRMED\\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\",\"observation_raw_ref\":\"<STATE>/shop.example/raw/idor_probe/<raw_8>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":1325,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
+      "{\"run_id\":\"<run_3>\",\"step\":6,\"ts\":\"<ts>\",\"agent\":\"validator\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"idor_probe\",\"args\":{\"url_template\":\"https://shop.example/api/notes/{id}\",\"id_self\":10,\"id_other\":11,\"identity_self\":\"alice\",\"identity_other\":\"bob\"}},\"observation_summary\":\"idor_probe https://shop.example/api/notes/11: IDOR CONFIRMED\\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\",\"observation_raw_ref\":\"<STATE>/bughunter_shop.example/raw/idor_probe/<raw_8>.http\",\"result\":\"ok\",\"tokens\":{\"prompt\":1325,\"completion\":18},\"latency_ms\":\"<ms>\",\"outcome\":\"observed\"}",
       "{\"run_id\":\"<run_3>\",\"step\":7,\"ts\":\"<ts>\",\"agent\":\"validator\",\"model_id\":\"golden-single-card\",\"state_slice_ref\":\"\",\"action\":{\"tool\":\"final\",\"args\":{}},\"observation_summary\":\"\",\"observation_raw_ref\":\"\",\"result\":\"final\",\"tokens\":{\"prompt\":1348,\"completion\":9},\"latency_ms\":\"<ms>\",\"outcome\":\"done\"}"
      ]
     }
@@ -972,7 +975,7 @@
    "built": {},
    "exit": 0,
    "files": {
-    "<STATE>/shop.example/checkpoints.jsonl": {
+    "<STATE>/bughunter_shop.example/checkpoints.jsonl": {
      "appended": [
       "{\"approved_ids\": [\"<wi_4>\"], \"campaign_id\": \"<cp_1>\", \"decided_ts\": \"<ts>\", \"gate\": \"before_report\", \"id\": \"<ck_3>\", \"item_ids\": [\"<wi_4>\"], \"note\": \"\", \"rejected_ids\": [], \"state\": \"decided\", \"ts\": \"<ts>\", \"type\": \"checkpoint\"}"
      ]
@@ -1003,18 +1006,18 @@
    },
    "exit": 0,
    "files": {
-    "<STATE>/shop.example/campaign.json": {
+    "<STATE>/bughunter_shop.example/campaign.json": {
      "content": "{\n  \"card_id\": \"golden-single-card\",\n  \"config\": {\n    \"enable_mutation\": false,\n    \"enable_second_order\": false,\n    \"enable_timing\": false,\n    \"families\": [],\n    \"gates\": [\n      \"after_recon\",\n      \"before_hunt\",\n      \"before_report\"\n    ],\n    \"max_attempts\": 2,\n    \"max_items\": 500,\n    \"max_iterations\": 200,\n    \"max_steps\": 6,\n    \"retest\": false,\n    \"skip_recon\": false,\n    \"surface\": true\n  },\n  \"created_ts\": \"<ts>\",\n  \"id\": \"<cp_1>\",\n  \"iterations\": 7,\n  \"last_exit\": 0,\n  \"lead_key_version\": 2,\n  \"reports\": [\n    \"reports/<cp_1>-01.md\",\n    \"reports/<cp_1>-01.json\"\n  ],\n  \"state\": \"done\",\n  \"target\": \"shop.example\"\n}\n"
     },
-    "<STATE>/shop.example/campaign_cards.jsonl": {
+    "<STATE>/bughunter_shop.example/campaign_cards.jsonl": {
      "appended": [
       "{\"campaign_id\": \"<cp_1>\", \"event\": \"resume\", \"iteration\": 7, \"routing\": {\"hunt\": \"golden-single-card\", \"surface\": \"golden-single-card\", \"validate\": \"golden-single-card\"}, \"run_ids\": {\"golden-single-card\": \"<run_4>\"}, \"sources\": {\"golden-single-card\": \"<TMP>/cards/golden.yaml\"}, \"ts\": \"<ts>\", \"type\": \"card_use\"}"
      ]
     },
-    "<STATE>/shop.example/reports/<cp_1>-01.json": {
+    "<STATE>/bughunter_shop.example/reports/<cp_1>-01.json": {
      "content": "{\n  \"banner\": \"NOT SUBMITTED — NON SOUMIS : manual review and MANUAL submission only; bughunter sends nothing to any platform.\",\n  \"campaign_id\": \"<cp_1>\",\n  \"excluded\": [],\n  \"findings\": [\n    {\n      \"campaign_id\": \"<cp_1>\",\n      \"cwe\": [\n        \"CWE-639\"\n      ],\n      \"diff\": \"attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\",\n      \"evidence\": {\n        \"request_ref\": \"raw/idor_probe/<raw_6>.txt\",\n        \"response_ref\": \"raw/idor_probe/<raw_7>.http\",\n        \"validator_ref\": \"raw/idor_probe/<raw_8>.http\"\n      },\n      \"family\": \"idor\",\n      \"finding_id\": \"<fd_1>\",\n      \"hunter_model_id\": \"golden-single-card\",\n      \"item_id\": \"<wi_4>\",\n      \"method\": \"GET\",\n      \"repro_steps\": [\n        \"Authenticate as two users (alice, bob).\",\n        \"As alice, GET https://shop.example/api/notes/11 (bob's object).\",\n        \"Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\"\n      ],\n      \"severity\": \"HIGH\",\n      \"title\": \"IDOR on /api/notes/{id}\",\n      \"url\": \"https://shop.example/api/notes/{id}\",\n      \"validator_model_id\": \"golden-single-card\",\n      \"verdict\": \"CONFIRMED\",\n      \"wstg\": [\n        \"WSTG-ATHZ-04\"\n      ]\n    }\n  ],\n  \"requested_ids\": [\n    \"<wi_4>\"\n  ],\n  \"seq\": 1\n}\n"
     },
-    "<STATE>/shop.example/reports/<cp_1>-01.md": {
+    "<STATE>/bughunter_shop.example/reports/<cp_1>-01.md": {
      "content": "# bughunter campaign report <cp_1>-01\n\n> **NOT SUBMITTED — NON SOUMIS : manual review and MANUAL submission only; bughunter sends nothing to any platform.**\n\n- campaign: `<cp_1>`\n- target: `shop.example`\n- findings: 1\n\n## 1. [HIGH] IDOR on /api/notes/{id}\n\n- item: `<wi_4>` — finding: `<fd_1>` — family: idor\n- CWE: CWE-639 — WSTG: WSTG-ATHZ-04\n- endpoint: `GET https://shop.example/api/notes/{id}`\n- verdict: CONFIRMED (validator model: `golden-single-card`; hunter model: `golden-single-card`)\n- evidence: request `raw/idor_probe/<raw_6>.txt`, response `raw/idor_probe/<raw_7>.http`, validator `raw/idor_probe/<raw_8>.http`\n\n### Reproduction\n\n1. Authenticate as two users (alice, bob).\n2. As alice, GET https://shop.example/api/notes/11 (bob's object).\n3. Observe HTTP 200: the response equals bob's own view of the object (cross-user read).\n\n### Diff (scrubbed, capped)\n\n```\nattacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True\n```\n"
     }
    },
@@ -1024,8 +1027,8 @@
    "stdout": [
     "campaign <cp_1> state=done exit=0 iterations=7/200",
     "  items: confirmed=1 discarded=1 done=3",
-    "  report (local file, NOT submitted): <STATE>/shop.example/reports/<cp_1>-01.md",
-    "  report (local file, NOT submitted): <STATE>/shop.example/reports/<cp_1>-01.json",
+    "  report (local file, NOT submitted): <STATE>/bughunter_shop.example/reports/<cp_1>-01.md",
+    "  report (local file, NOT submitted): <STATE>/bughunter_shop.example/reports/<cp_1>-01.json",
     "  campaign done"
    ],
    "target_requests": []
@@ -1046,8 +1049,8 @@
     "campaign <cp_1> target=shop.example state=done last_exit=0 iterations=7/200 model=golden-single-card",
     "  gates=after_recon,before_hunt,before_report families=all configured max_attempts=2 mutation=off timing=off second_order=off lead_keys=v2",
     "  items: confirmed=1 discarded=1 done=3  dropped: 0",
-    "  report: <STATE>/shop.example/reports/<cp_1>-01.md",
-    "  report: <STATE>/shop.example/reports/<cp_1>-01.json"
+    "  report: <STATE>/bughunter_shop.example/reports/<cp_1>-01.md",
+    "  report: <STATE>/bughunter_shop.example/reports/<cp_1>-01.json"
    ],
    "target_requests": []
   }
@@ -1063,10 +1066,10 @@
    },
    "exit": 0,
    "files": {
-    "<STATE>/files.example/.ledger.lock": {
+    "<STATE>/bughunter_files.example/.ledger.lock": {
      "content": ""
     },
-    "<STATE>/files.example/endpoints.jsonl": {
+    "<STATE>/bughunter_files.example/endpoints.jsonl": {
      "created": [
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"cdn.files.example\", \"id\": \"<ep_1>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/static/app.js\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://cdn.files.example/static/app.js\"}",
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"files.example\", \"id\": \"<ep_2>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://files.example/\"}",
@@ -1074,8 +1077,11 @@
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"files.example\", \"id\": \"<ep_4>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/search\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://files.example/search?q=report&page=2\"}"
      ]
     },
-    "<STATE>/files.example/raw/katana/<raw_1>.txt": {
+    "<STATE>/bughunter_files.example/raw/katana/<raw_1>.txt": {
      "content": "https://files.example/api/notes/12\nhttps://files.example/api/notes/12\nhttps://files.example/search?q=report&page=2\nhttps://files.example/admin/users\nhttps://cdn.files.example/static/app.js\nhttps://private.files.example/x\nhttps://elsewhere.example/y\n"
+    },
+    "<STATE>/bughunter_files.example/scope.md": {
+     "content": "<!-- Generated from scope.json by bughunter. Do not edit: scope.json is authoritative. -->\n# Scope\n\n## Assets (2)\n~~~text\nDOMAIN \"files.example\"\nWILDCARD_DOMAIN \"*.files.example\"\n~~~\n\n## Exclusions (2)\n~~~text\n\"private.files.example\"\n\"https://files.example/admin\"\n~~~\n"
     }
    },
    "requests": [],
@@ -1104,7 +1110,7 @@
     "  [skip] httpx: skipped: httpx not installed",
     "  [ran ] katana: 3 in-scope URL(s), 3 dropped out of scope",
     "  [skip] gau: skipped: gau not installed",
-    "endpoints recorded: 4 -> <STATE>/files.example/endpoints.jsonl"
+    "endpoints recorded: 4 -> <STATE>/bughunter_files.example/endpoints.jsonl"
    ],
    "target_requests": []
   },
@@ -1118,7 +1124,7 @@
    },
    "exit": 0,
    "files": {
-    "<STATE>/files.example/endpoints.jsonl": {
+    "<STATE>/bughunter_files.example/endpoints.jsonl": {
      "appended": [
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"cdn.files.example\", \"id\": \"<ep_5>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/static/app.js\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://cdn.files.example/static/app.js\"}",
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"files.example\", \"id\": \"<ep_6>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://files.example/\"}",
@@ -1126,7 +1132,7 @@
       "{\"auth\": false, \"content_type\": \"\", \"host\": \"files.example\", \"id\": \"<ep_8>\", \"method\": \"GET\", \"notes\": \"\", \"params\": [], \"path\": \"/search\", \"source\": \"recon\", \"status\": null, \"tested_for\": [], \"ts\": \"<ts>\", \"url\": \"https://files.example/search?q=report&page=2\"}"
      ]
     },
-    "<STATE>/files.example/raw/katana/<raw_2>.txt": {
+    "<STATE>/bughunter_files.example/raw/katana/<raw_2>.txt": {
      "content": "https://files.example/api/notes/12\nhttps://files.example/api/notes/12\nhttps://files.example/search?q=report&page=2\nhttps://files.example/admin/users\nhttps://cdn.files.example/static/app.js\nhttps://private.files.example/x\nhttps://elsewhere.example/y\n"
     }
    },
@@ -1156,7 +1162,7 @@
     "  [skip] httpx: skipped: httpx not installed",
     "  [ran ] katana: 3 in-scope URL(s), 3 dropped out of scope",
     "  [skip] gau: skipped: gau not installed",
-    "endpoints recorded: 4 -> <STATE>/files.example/endpoints.jsonl"
+    "endpoints recorded: 4 -> <STATE>/bughunter_files.example/endpoints.jsonl"
    ],
    "target_requests": []
   }

@@ -275,7 +275,7 @@ def make_campaign(state: Path, target: str, *, gates: frozenset[Gate] = DEFAULT_
                   pending: bool = False, windows: list[dict[str, str]] | None = None,
                   note_asset: str = "sub") -> Campaign:
     """A human-created campaign for ``target`` (a placeholder host) and its scope.json."""
-    tdir = state / safe_target_name(target)
+    tdir = state / f"bughunter_{safe_target_name(target)}"
     tdir.mkdir(parents=True, exist_ok=True)
     doc: dict[str, Any] = {"assets": [target, f"*.{target}"], "exclusions": []}
     if windows is not None:

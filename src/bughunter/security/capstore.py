@@ -1,7 +1,7 @@
 """Persistence of the unattended caps (S4-2, PLAN « Incrément S4 » §S4.4.2, §S4.4.5).
 
-One small JSON document per counter (``state/.runner/reqcap/<t>.json``,
-``state/.runner/meter.json``), shared by every process of a state root:
+One small JSON document per counter (``<runner_state_root>/.runner/reqcap/<t>.json``,
+``<runner_state_root>/.runner/meter.json``), shared by every process of a state root:
 
 * a read-modify-write holds ``flock(LOCK_EX)`` on a SIBLING lock file (never the file that is
   replaced, whose inode changes at each write);

@@ -26,6 +26,17 @@ If you move anything, change `WorkingDirectory=`, `ExecStart=`, `Environment=
 BUGHUNTER_STATE_DIR=`, `ReadWritePaths=` and the config path **together** (a state dir
 outside `ReadWritePaths=` is read-only under `ProtectSystem=strict`).
 
+Each target lives in `$BUGHUNTER_STATE_DIR/bughunter_<target>/` (the benchmark in
+`bughunter_bench/`); the global runner state stays in `$BUGHUNTER_STATE_DIR/.runner/`.
+
+**Migration from the `state/<target>/` layout (S5, nothing is moved automatically).** Stop the
+runner (`systemctl stop`), then, as the service user, for each configured target:
+`mv "$BUGHUNTER_STATE_DIR/<target>" "$BUGHUNTER_STATE_DIR/bughunter_<target>"` (and `bench` →
+`bughunter_bench`). `.runner/` does not move (its flags, meters and caps keep working). A
+target folder left under its old name is simply not seen (a fresh, empty target). Off the VPS
+(no `BUGHUNTER_STATE_DIR`), the old `state/.runner/` is no longer read: re-engage any global
+kill with `bughunter runner kill` before relaunching (see the main README).
+
 ## 2. Install (Ubuntu 24.04, as root)
 
 ```bash
@@ -150,7 +161,7 @@ cd /opt/bughunter && sudo -u bughunter -H /opt/bughunter/.venv/bin/python -c \
 ```
 
 **Targets**: for each target of `runner.yaml`, put `scope.json` (and `accounts.json` for the
-verticals) under `/var/lib/bughunter/state/<target>/`, then **start the campaign by hand**
+verticals) under `/var/lib/bughunter/state/bughunter_<target>/`, then **start the campaign by hand**
 (`campaign run`, §3) — the runner never creates a campaign.
 
 ## 3. Running commands as the service user
@@ -376,7 +387,7 @@ bh mcp serve acme.example --runner-config /etc/bughunter/runner.yaml    # starte
 
 ```bash
 bh runner kill [--reason "…"]               # global: state/.runner/KILL (+ $BUGHUNTER_KILL_FILE)
-bh runner kill --target acme.example        # one target: state/<target>/KILL
+bh runner kill --target acme.example        # one target: state/bughunter_<target>/KILL
 bh runner unkill [--target acme.example]    # HUMAN only (or rm the flag)
 systemctl start bughunter-runner            # after a global unkill (exit 14 is not restarted)
 ```
@@ -441,7 +452,7 @@ systemctl start bughunter-runner            # after a global unkill (exit 14 is 
 
 ```bash
 bh runner kill --llm [--reason "…"]             # global: state/.runner/KILL_LLM (+ $BUGHUNTER_LLM_KILL_FILE)
-bh runner kill --llm --target acme.example      # one target: state/<target>/KILL_LLM
+bh runner kill --llm --target acme.example      # one target: state/bughunter_<target>/KILL_LLM
 bh runner unkill --llm [--target acme.example]  # HUMAN only (or rm the flag)
 ```
 
@@ -489,7 +500,7 @@ bh runner unkill --llm [--target acme.example]  # HUMAN only (or rm the flag)
   the default path. Fix the variable, or `rm` the right flag by hand. `kill` is **never** blocked:
   the default path is always engaged, only the variable's aliased extra path is skipped (exit 1).
   Double mounts and case-insensitive file systems are not detected; neither is an alias when
-  `state/<target>` is **itself** a symbolic link (keep it a real directory).
+  `state/bughunter_<target>` is **itself** a symbolic link (keep it a real directory).
 - `bh runner status` shows `LLM stop: <path>` / `target LLM stop engaged` (JSON `llm_stop`) only
   while engaged. Nothing ever engages or lifts it automatically.
 

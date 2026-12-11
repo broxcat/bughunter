@@ -202,7 +202,7 @@ def items() -> list[Any]:
 
 
 def snapshot(*, skip_lock: bool = True) -> dict[str, bytes]:
-    root = config.state_root()
+    root = config.runner_state_root()
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
             if p.is_file() and not (skip_lock and p.name == LOCK_FILE)}
 

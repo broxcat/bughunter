@@ -268,7 +268,7 @@ def test_every_store_append_is_fsynced(
     for name in (*CAMPAIGN_LEDGERS, *MEMORY_LEDGERS):
         appended = len((tdir() / name).read_bytes().splitlines())
         assert synced[name] == appended, name              # one file fsync per append
-    assert dirs.count(TARGET) >= len(CAMPAIGN_LEDGERS) + len(MEMORY_LEDGERS)
+    assert dirs.count(f"bughunter_{TARGET}") >= len(CAMPAIGN_LEDGERS) + len(MEMORY_LEDGERS)
 
 
 # --- I21 (store): repairing a tail never revives a forged record nor admits a stale put -----
@@ -342,7 +342,7 @@ def test_whole_file_rewrites_fsync_the_directory_after_replace(
         replaced.add(dst)
         assert src == f".{dst}.tmp"
         assert events[i - 1] == ("file", src)              # tmp durable BEFORE the rename
-        parent = "reports" if dst.startswith(f"{cid}-") else TARGET
+        parent = "reports" if dst.startswith(f"{cid}-") else f"bughunter_{TARGET}"
         assert events[i + 1] == ("dir", parent)            # the rename made durable
     assert {"campaign.json", "surface.json", f"{cid}-01.md", f"{cid}-01.json"} <= replaced
     surface = (tdir() / "surface.json").read_bytes()       # same bytes as before S1.5-1

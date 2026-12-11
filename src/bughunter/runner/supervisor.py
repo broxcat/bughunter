@@ -9,9 +9,9 @@ views), so the tests drive it without any real child, signal or sleep.
 Safety rules encoded here:
 
 * it never approves, decides, requeues, discards, opens a checkpoint nor writes a campaign
-  file (AST-checked, I68): its only writes are under ``state/.runner/`` (``runner.json``,
-  ``events.jsonl`` via :mod:`.events`, ``HALT``, its locks) and the removal of a consumed
-  ``STOP``;
+  file (AST-checked, I68): its only writes are under ``<runner_state_root>/.runner/``
+  (``runner.json``, ``events.jsonl`` via :mod:`.events`, ``HALT``, its locks) and the
+  removal of a consumed ``STOP``;
 * its caps are READ only: ``HourlyCap.headroom/next_free_ts``, ``TokenMeter.admit`` and
   (S4-9a, only under a cost cap) ``CostMeter.admit/usage`` — never ``try_consume``/``charge``/
   ``record`` nor a reservation;
@@ -207,10 +207,15 @@ def child_argv(cfg: RunnerConfig, target: TargetConfig, *,
             target.target, "--unattended", "--runner-config", str(cfg.source.absolute())]
 
 
-def child_env(state_root: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The child's environment: the runner's, with an ABSOLUTE ``BUGHUNTER_STATE_DIR``."""
+def child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The child's environment: a copy of ``os.environ`` (or ``base``). A set, non-empty
+    ``BUGHUNTER_STATE_DIR`` is made ABSOLUTE; otherwise NOTHING is injected nor removed (an
+    empty value stays as is). The child inherits the CWD (workspace) and ``HOME`` /
+    ``XDG_STATE_HOME`` (runner root), so it resolves exactly the runner's roots (S5.2)."""
     env = dict(os.environ if base is None else base)
-    env["BUGHUNTER_STATE_DIR"] = str(state_root.absolute())
+    value = env.get(config.STATE_DIR_ENV)
+    if value:
+        env[config.STATE_DIR_ENV] = str(Path(value).absolute())
     return env
 
 
@@ -573,7 +578,7 @@ class _Supervisor:
         for target in names:
             argv = child_argv(self.cfg, self.by_name[target])
             try:
-                handle = self.deps.spawn.start(argv, child_env(self.root))
+                handle = self.deps.spawn.start(argv, child_env())
             except Exception as exc:  # noqa: BLE001 - a launch failure is a child error
                 print(f"runner: cannot launch a child ({type(exc).__name__})", file=sys.stderr)
                 view = self._view(target)
@@ -679,7 +684,7 @@ def run_runner(cfg: RunnerConfig, deps: RunnerDeps, *, once: bool = False) -> in
     """The runner (§S4.4.7). The config was validated by the caller (2); then the runner
     lock (13, nothing written), then the kill-switch (14, zero launch). Exit codes: 0 clean
     stop (signal, ``STOP``, ``--once`` done), 1 unexpected error, 13, 14."""
-    root = config.state_root().absolute()
+    root = config.runner_state_root().absolute()
     try:
         lock = RunnerLock.acquire(root)
     except OSError as exc:

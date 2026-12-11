@@ -135,7 +135,7 @@ def checkpoint(ck: str, gate: Any, ts: str, items: Iterable[str] = ("wi_1",),
 def campaign(state: Path, target: str, *, st: Any = "paused", last_exit: int | None = None,
              iterations: int = 0, gating: Any = "campaign", items: Iterable[Any] = (),
              cks: Iterable[Any] = (), max_iterations: int = 200) -> Path:
-    tdir = state / config.safe_target_name(target)
+    tdir = state / f"bughunter_{config.safe_target_name(target)}"
     meta = CampaignMeta(id="cp_1", target=target, created_ts="2023-11-14T00:00:00.000Z",
                         config=CampaignConfig(gating=gating, surface=False,
                                               max_iterations=max_iterations),
@@ -178,8 +178,8 @@ def full_world(rig: Rig) -> RunnerConfig:
         str(MINUTE): [1_500_000, 2, 0]}, "open": {"0" * 32: [MINUTE, 700_001]}})
     dump(hourly_cap_path(root, "a.example"), {"v": 1, "events": [T0 - 1 - n for n in range(7)]})
     dump(hourly_cap_path(root, "b.example"), {"v": 1, "events": [T0 - 1] * 1300})
-    (root / "b.example" / "KILL").write_text("{}", encoding="utf-8")
-    (root / "c.example" / "KILL_LLM").write_text("{}", encoding="utf-8")
+    (root / "bughunter_b.example" / "KILL").write_text("{}", encoding="utf-8")
+    (root / "bughunter_c.example" / "KILL_LLM").write_text("{}", encoding="utf-8")
     assert rd.is_dir()
     return cfg
 
@@ -363,7 +363,8 @@ def test_a_pre_s4_9_runner_json_without_a_field_is_unreadable(rig: Rig) -> None:
 @pytest.mark.parametrize(("flag", "path"), [
     (".runner/KILL", "halts.kill_global"), (".runner/KILL_LLM", "halts.llm_stop_global"),
     (".runner/HALT", "halts.budget_halt"), (".runner/STOP", "halts.stop_requested"),
-    ("a.example/KILL", "targets.0.kill"), ("a.example/KILL_LLM", "targets.0.llm_stop")])
+    ("bughunter_a.example/KILL", "targets.0.kill"),
+    ("bughunter_a.example/KILL_LLM", "targets.0.llm_stop")])
 @pytest.mark.parametrize("kind", ["file", "dir", "fifo", "dangling", "loop"])
 def test_each_flag_sets_exactly_its_boolean(rig: Rig, flag: str, path: str, kind: str) -> None:
     cfg = full_world(rig)
@@ -480,7 +481,7 @@ def test_the_paths_are_those_of_the_safe_target_name(rig: Rig, target: str) -> N
     assert safe != target
     campaign(rig.state, target, st="blocked")
     dump(hourly_cap_path(rig.state, safe), {"v": 1, "events": [T0, T0]})
-    (rig.state / safe / "KILL").touch()
+    (rig.state / f"bughunter_{safe}" / "KILL").touch()
     (shown,) = build(rig, cfg)["targets"]
     assert (shown["campaign_state"], shown["requests_margin"], shown["kill"]) == (
         "blocked", 1198, True)
@@ -568,7 +569,7 @@ def test_a_target_the_runner_does_not_know_yet_has_default_values(rig: Rig) -> N
     ([iso(T0 - 3), iso(T0 - 9), iso(T0 - 4)], 9)])
 def test_the_oldest_checkpoint_age(rig: Rig, stamps: list[str], age: int | None) -> None:
     cfg = full_world(rig)
-    dump(rig.state / "a.example" / "checkpoints.jsonl",
+    dump(rig.state / "bughunter_a.example" / "checkpoints.jsonl",
          *[checkpoint(f"ck_{n}", "before_hunt", ts) for n, ts in enumerate(stamps)])
     doc = build(rig, cfg)
     if stamps == ["0001-01-01T00:00:00"]:                     # platform-dependent: an age or none
@@ -586,7 +587,7 @@ def test_decided_checkpoints_and_other_campaigns_do_not_count(rig: Rig) -> None:
     decided = Checkpoint(id="ck_2", ts=iso(T0), campaign_id="cp_1", gate="before_hunt",
                          state="decided", item_ids=("wi_1",), approved_ids=("wi_1",),
                          decided_ts=iso(T0)).to_record()
-    path = rig.state / "a.example" / "checkpoints.jsonl"
+    path = rig.state / "bughunter_a.example" / "checkpoints.jsonl"
     dump(path, checkpoint("ck_1", "after_recon", iso(T0 - 100)), decided,
          checkpoint("ck_9", "before_report", iso(T0 - 900), cid="cp_other"))
     doc = build(rig, cfg)
@@ -602,7 +603,7 @@ CAMPAIGN_FILES = ("campaign.json", "campaign.jsonl", "checkpoints.jsonl")
 @pytest.mark.parametrize("bad", ["torn middle", "list", "utf8", "deep", "foreign"])
 def test_an_unreadable_campaign_nulls_its_target_only(rig: Rig, name: str, bad: str) -> None:
     cfg = full_world(rig)
-    path = rig.state / "a.example" / name
+    path = rig.state / "bughunter_a.example" / name
     content = {"torn middle": b'{"id":"x\n{}\n', "list": b"[]\n{}\n", "utf8": b"\xff\n{}\n",
                "deep": b"[" * 200_000 + b"\n", "foreign": b'{"type":"work_item","id":"w"}\n'
                b'{"type":"checkpoint","id":"c"}\n'}[bad]
@@ -618,7 +619,7 @@ def test_an_unreadable_campaign_nulls_its_target_only(rig: Rig, name: str, bad: 
 @pytest.mark.parametrize("config_value", [[], "x", None, {"unknown": 1}, {"gates": "all"}, 3])
 def test_a_foreign_campaign_config_is_unreadable_not_fatal(rig: Rig, config_value: object) -> None:
     cfg = full_world(rig)
-    path = rig.state / "a.example" / "campaign.json"
+    path = rig.state / "bughunter_a.example" / "campaign.json"
     doc = json.loads(path.read_text(encoding="utf-8"))
     dump(path, {**doc, "config": config_value})
     expected = (patched(FULL, NO_CAMPAIGN_A))
@@ -628,13 +629,13 @@ def test_a_foreign_campaign_config_is_unreadable_not_fatal(rig: Rig, config_valu
 def test_an_older_campaign_document_is_readable(rig: Rig) -> None:
     """Pre-S1.5/S2/S4-8 files: no lead_key_version, routing nor gating, sparse config."""
     cfg = full_world(rig)
-    dump(rig.state / "c.example" / "campaign.json", {
+    dump(rig.state / "bughunter_c.example" / "campaign.json", {
         "id": "cp_1", "target": "c.example", "created_ts": "x", "state": "blocked",
         "config": {"gates": ["before_hunt"]}})
-    dump(rig.state / "c.example" / "campaign.jsonl", {
+    dump(rig.state / "bughunter_c.example" / "campaign.jsonl", {
         "type": "work_item", "id": "wi_1", "campaign_id": "cp_1", "kind": "asset", "key": "k",
         "ref_id": "k", "status": "needs_human", "source": "scope"})
-    (rig.state / "c.example" / "checkpoints.jsonl").unlink()
+    (rig.state / "bughunter_c.example" / "checkpoints.jsonl").unlink()
     assert build(rig, cfg) == patched(FULL, {
         "targets.2.campaign_state": "blocked", "targets.2.last_exit": None,
         "targets.2.needs_human": 1, "review.needs_human": 4})
@@ -718,7 +719,7 @@ def test_the_totals_cover_the_omitted_targets(rig: Rig) -> None:
 def test_one_unreadable_campaign_nulls_its_totals_and_no_other(
         rig: Rig, monkeypatch: pytest.MonkeyPatch, target: str, name: str, how: str) -> None:
     cfg = wide_world(rig)
-    break_file(monkeypatch, rig.state / target / name, how)
+    break_file(monkeypatch, rig.state / f"bughunter_{target}" / name, how)
     doc = build(rig, cfg)
     assert doc["review"] == {**WIDE_REVIEW, **CAMPAIGN_NULLS}
     assert doc["review"]["suspended"] == 1
@@ -743,7 +744,7 @@ def test_an_unreadable_runner_json_nulls_capped_and_suspended_only(
 def test_both_unreadable_null_everything(rig: Rig) -> None:
     cfg = wide_world(rig)
     runner_state_path(rig.state).write_bytes(b"{")
-    (rig.state / "x39.example" / "campaign.json").write_bytes(b"{")
+    (rig.state / "bughunter_x39.example" / "campaign.json").write_bytes(b"{")
     assert build(rig, cfg)["review"] == dict.fromkeys(REVIEW)
 
 
@@ -759,7 +760,7 @@ def test_the_other_files_never_null_a_total(rig: Rig, rel: str) -> None:
 @pytest.mark.parametrize("target", ["a.example", "x39.example"])
 def test_an_absent_campaign_is_a_certain_zero(rig: Rig, target: str, how: str) -> None:
     cfg = wide_world(rig)
-    tdir = rig.state / target
+    tdir = rig.state / f"bughunter_{target}"
     if how in ("no file", "ledgers only"):
         (tdir / "campaign.json").unlink()
         if how == "ledgers only":                    # ABSENT whatever else is there
@@ -780,7 +781,7 @@ def test_an_absent_campaign_is_a_certain_zero(rig: Rig, target: str, how: str) -
 @pytest.mark.parametrize("how", ["state is a file", "loop"])
 def test_an_uninspectable_campaign_directory_is_unreadable_not_absent(rig: Rig, how: str) -> None:
     cfg = wide_world(rig)
-    tdir = rig.state / "x39.example"
+    tdir = rig.state / "bughunter_x39.example"
     os.rename(tdir, rig.tmp / "moved")
     if how == "loop":
         tdir.symlink_to(tdir.name)
@@ -810,7 +811,7 @@ def test_one_pending_without_an_age_nulls_the_oldest_age_only(
         rig: Rig, target: str, stamps: list[str]) -> None:
     cfg = wide_world(rig)
     old = {"a.example": 3, "x39.example": 1}[target]
-    dump(rig.state / target / "checkpoints.jsonl",
+    dump(rig.state / f"bughunter_{target}" / "checkpoints.jsonl",
          *[checkpoint(f"ck_{n}", "before_hunt", ts) for n, ts in enumerate(stamps)])
     assert build(rig, cfg)["review"] == {
         **WIDE_REVIEW, "checkpoints": 4 - old + len(stamps), "oldest_checkpoint_age_s": None}
@@ -834,7 +835,7 @@ def test_a_second_read_that_disagrees_nulls_the_oldest_age_only(
 
 def test_no_pending_at_all_has_no_age_and_zero_checkpoints(rig: Rig) -> None:
     cfg = full_world(rig)
-    (rig.state / "a.example" / "checkpoints.jsonl").unlink()
+    (rig.state / "bughunter_a.example" / "checkpoints.jsonl").unlink()
     review = build(rig, cfg)["review"]
     assert review == {**REVIEW, "checkpoints": 0, "oldest_checkpoint_age_s": None}
 
@@ -879,7 +880,7 @@ def test_waiting_on_human_is_unknown_without_a_readable_campaign(
         rig: Rig, how: str, last_exit: int) -> None:
     """Even with the fingerprint an unreadable view has (the empty one)."""
     cfg = full_world(rig)
-    path = rig.state / "a.example" / "campaign.json"
+    path = rig.state / "bughunter_a.example" / "campaign.json"
     path.unlink()
     if how == "invalid":
         path.write_bytes(b"{")
@@ -1203,8 +1204,9 @@ def reply_text(message: dict[str, Any]) -> str:
 
 
 def with_scope(rig: Rig, target: str = "a.example") -> None:
-    dump(rig.state / config.safe_target_name(target) / "scope.json",
+    dump(rig.state / f"bughunter_{config.safe_target_name(target)}" / "scope.json",
          {"assets": [target], "exclusions": []})
+    config.resolve_scope(target, create=False)   # S5: its scope.md view, as any command makes it
 
 
 def test_no_canary_reaches_the_client_from_valid_files(
@@ -1259,7 +1261,7 @@ def test_no_canary_in_any_key_or_leaf_of_any_document(rig: Rig) -> None:
     in every document that is read."""
     cfg = full_world(rig)
     files = [".runner/runner.json", ".runner/meter.json", ".runner/cost.json",
-             ".runner/reqcap/a.example.json", *(f"a.example/{n}" for n in CAMPAIGN_FILES)]
+             ".runner/reqcap/a.example.json", *(f"bughunter_a.example/{n}" for n in CAMPAIGN_FILES)]
     planted = replies = 0
     for rel in files:
         path = rig.state / rel
@@ -1394,7 +1396,7 @@ def corrupt_world(rig: Rig) -> RunnerConfig:
     cfg = full_world(rig)
     for path in (runner_state_path(rig.state), token_meter_path(rig.state),
                  cost_meter_path(rig.state), hourly_cap_path(rig.state, "a.example"),
-                 *(rig.state / "a.example" / n for n in CAMPAIGN_FILES)):
+                 *(rig.state / "bughunter_a.example" / n for n in CAMPAIGN_FILES)):
         path.write_bytes(b'{"torn": ')
     return cfg
 
@@ -1416,7 +1418,7 @@ def test_nothing_is_written_locked_nor_created(rig: Rig, monkeypatch: pytest.Mon
     assert out.is_error is False and spies.ops == []
     assert snapshot(rig.tmp) == before
     if world == "normal":       # the only tolerated primitive: mkdir of an EXISTING directory
-        assert set(spies.mkdir_existing) == {str(rig.state / n) for n in NAMES[:4]}
+        assert set(spies.mkdir_existing) == {str(rig.state / f"bughunter_{n}") for n in NAMES[:4]}
         assert len(spies.opened) >= 12
     elif world == "blank":
         assert spies.mkdir_existing == [] and not rig.state.exists()
@@ -1433,12 +1435,13 @@ def test_the_write_spies_are_not_vacuous(rig: Rig, monkeypatch: pytest.MonkeyPat
 
 
 STATE_FILES = (".runner/runner.json", ".runner/meter.json", ".runner/cost.json",
-               ".runner/reqcap/a.example.json", *(f"a.example/{n}" for n in CAMPAIGN_FILES))
+               ".runner/reqcap/a.example.json",
+               *(f"bughunter_a.example/{n}" for n in CAMPAIGN_FILES))
 WHEN_BAD: dict[str, dict[str, object]] = {
     ".runner/runner.json": BAD_STATE,
     ".runner/meter.json": NO_METER, ".runner/cost.json": NO_COST,
     ".runner/reqcap/a.example.json": {"targets.0.requests_margin": None},
-    **{f"a.example/{n}": NO_CAMPAIGN_A for n in CAMPAIGN_FILES}}
+    **{f"bughunter_a.example/{n}": NO_CAMPAIGN_A for n in CAMPAIGN_FILES}}
 
 
 def place(path: Path, kind: str) -> None:
@@ -1545,7 +1548,7 @@ def test_each_campaign_file_is_checked_again_before_the_second_read(
 
     def view(target: str) -> Any:
         found = real(target)
-        path = rig.state / "a.example" / "checkpoints.jsonl"
+        path = rig.state / "bughunter_a.example" / "checkpoints.jsonl"
         if target == "a.example" and path.is_file():
             place(path, "fifo")
         return found
@@ -1556,7 +1559,7 @@ def test_each_campaign_file_is_checked_again_before_the_second_read(
 
 
 @pytest.mark.parametrize(("rel", "kind"), [
-    (rel, kind) for rel in (".runner", ".runner/reqcap", "a.example")
+    (rel, kind) for rel in (".runner", ".runner/reqcap", "bughunter_a.example")
     for kind in ("fifo", "file", "dangling", "loop")])
 def test_a_special_directory_never_blocks(rig: Rig, rel: str, kind: str) -> None:
     cfg = full_world(rig)
@@ -1564,7 +1567,7 @@ def test_a_special_directory_never_blocks(rig: Rig, rel: str, kind: str) -> None
     before = snapshot(rig.tmp)
     doc = build(rig, cfg)
     assert snapshot(rig.tmp) == before
-    if rel == "a.example":
+    if rel == "bughunter_a.example":
         assert doc["targets"][0]["readable"] is False
     assert doc["targets"][1]["readable"] is True
 
@@ -1573,7 +1576,7 @@ def test_it_works_while_every_lock_is_held(rig: Rig) -> None:
     cfg = full_world(rig)
     runner = RunnerLock.acquire(rig.state)
     assert runner is not None
-    with state_lock(rig.state), CampaignStore(rig.state / "a.example").lock(), \
+    with state_lock(rig.state), CampaignStore(rig.state / "bughunter_a.example").lock(), \
             (rig.runner_dir() / "meter.lock").open("w") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         assert build(rig, cfg) == FULL
@@ -1665,7 +1668,7 @@ def test_files_replaced_and_torn_while_it_reads(rig: Rig) -> None:
 
 def test_large_readable_files_are_read_whole(rig: Rig) -> None:
     cfg = full_world(rig)
-    path = rig.state / "a.example" / "campaign.jsonl"
+    path = rig.state / "bughunter_a.example" / "campaign.jsonl"
     line = json.dumps(item("wi_1", "needs_human")) + "\n"
     path.write_text(line * 20_000 + json.dumps(item("wi_2", "to_recon")) + "\n",
                     encoding="utf-8")
@@ -2088,7 +2091,7 @@ def test_rendering_never_cuts_nor_mutates_a_document() -> None:
 def test_256_targets_with_special_files_stay_bounded(rig: Rig) -> None:
     cfg = many_targets(rig, 256, "t{0}")
     for tc in cfg.targets[::5]:
-        place(rig.state / tc.target / "campaign.jsonl", "fifo")
+        place(rig.state / f"bughunter_{tc.target}" / "campaign.jsonl", "fifo")
     doc = json.loads(PublicStatusSource(cfg, rig.clock, lambda: 0.0)())
     assert doc["targets"][0]["readable"] is False and doc["targets"][1]["readable"] is True
 
@@ -2219,7 +2222,7 @@ def test_the_hosts_of_the_scope_are_not_compared(
         rig: Rig, capsys: pytest.CaptureFixture[str]) -> None:
     """Documented limit: only the target NAMES are."""
     cfg = rig.config(["h1-prog"], target_over={0: {"alias": "acme"}})
-    dump(rig.state / "h1-prog" / "scope.json", {"assets": ["acme.com"], "exclusions": []})
+    dump(rig.state / "bughunter_h1-prog" / "scope.json", {"assets": ["acme.com"], "exclusions": []})
     assert cli.main(["mcp", "doctor", "h1-prog", "--runner-config", str(cfg.source)]) == 0
 
 

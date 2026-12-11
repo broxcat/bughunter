@@ -89,7 +89,7 @@ class Tool(Protocol):
 
 
 def write_raw(ctx: RunCtx, tool: str, data: bytes | str, ext: str) -> str:
-    """Write raw tool output to ``state/<target>/raw/<tool>/`` and return its path."""
+    """Write raw tool output to ``bughunter_<target>/raw/<tool>/`` and return its path."""
     directory = ctx.raw_dir / tool
     directory.mkdir(parents=True, exist_ok=True)
     stamp = f"{ctx.clock():.6f}".replace(".", "_")

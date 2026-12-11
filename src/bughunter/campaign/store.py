@@ -72,7 +72,7 @@ def _fold(records: list[dict[str, Any]], rtype: str) -> list[dict[str, Any]]:
 
 
 class CampaignStore:
-    """File-backed campaign state under ``state/<target>/``."""
+    """File-backed campaign state under ``bughunter_<target>/``."""
 
     def __init__(self, target_dir: Path, *, clock: Callable[[], float] = time.time) -> None:
         self._dir = Path(target_dir)

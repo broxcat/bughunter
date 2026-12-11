@@ -74,7 +74,7 @@ class McpRuntime:
     guard: ScopeGuard
     card: ModelCard | None = None
     enable_mutation: bool = False
-    models_dir: Path = field(default_factory=lambda: Path("models"))
+    models_dir: Path = field(default_factory=config.models_dir)
     http_factory: HttpFactory = field(default=lambda guard: HttpClient(guard))
     provider_factory: ProviderFactory = make_provider
     counter_factory: CounterFactory = make_counter

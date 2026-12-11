@@ -391,7 +391,7 @@ def write_cfg(rig: Rig, targets: list[dict[str, Any]], notify: dict[str, Any] | 
 
 
 def _scope_file(rig: Rig, target: str, assets: list[str]) -> None:
-    path = rig.state / target / "scope.json"
+    path = rig.state / f"bughunter_{target}" / "scope.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"assets": assets, "exclusions": []}), encoding="utf-8")
 
@@ -545,7 +545,7 @@ def test_unreadable_scope_is_a_note(setup: tuple[Rig, FakeDNS, Path],
                                     capsys: pytest.CaptureFixture[str]) -> None:
     rig, _, _ = setup
     targets = _targets(rig)
-    (rig.state / "other.example" / "scope.json").write_text("{torn")
+    (rig.state / "bughunter_other.example" / "scope.json").write_text("{torn")
     cfg = write_cfg(rig, targets)
     code, out, _ = _run(["runner", "egress", "--config", cfg], capsys)
     assert code == 0 and "# scope of t2 unreadable: its IP/CIDR assets are not allowed" in out

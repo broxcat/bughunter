@@ -427,7 +427,7 @@ class PublicStatusSource:
             if 0 <= self._monotonic() - self._cached[0] < PUBLIC_CACHE_S:
                 return self._cached[1]
             self._cached = None
-        doc = public_status(self._cfg, state_root=config.state_root(), now=self._clock())
+        doc = public_status(self._cfg, state_root=config.runner_state_root(), now=self._clock())
         validate_public_status(doc, self._aliases)
         text = render_public_status(doc)
         self._cached = (self._monotonic(), text)

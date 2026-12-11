@@ -4,6 +4,8 @@
 !.env.example
 # Per-target state holds RAW HTTP evidence: session tokens, test-account PII, scans.
 state/
+# Per-target workspaces (S5): bughunter_<target>/ and bughunter_bench/ hold the same evidence.
+bughunter_*/
 # Benchmark datasets / challenge content are never committed.
 eval/datasets/
 **/xbow/

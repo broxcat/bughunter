@@ -176,7 +176,7 @@ def test_attended_commands_only_lstat_the_kill_paths(
         # the attended kill check is LIVE: both kill paths were lstat-ed (read-only)
         kills = {Path(p).relative_to(state_root).as_posix() for p in spy.lstats}
         assert ".runner/KILL" in kills, kills
-        assert kills & {f"{CAMPAIGN}/KILL", f"{STANDALONE}/KILL"}, kills
+        assert kills & {f"bughunter_{CAMPAIGN}/KILL", f"bughunter_{STANDALONE}/KILL"}, kills
     if any(s.target_requests for s in sc.steps):
         assert ".ratelimit" in spy.names                     # the real guard's own file
 
@@ -194,7 +194,7 @@ def test_runner_kill_global_is_the_only_creator_of_the_runner_dir(
         assert spy.touched == [] and tree(state_root) == before   # unkill of nothing
         assert main(["runner", "kill", "--target", CAMPAIGN]) == 0
         after_target = tree(state_root)
-        assert set(after_target) - set(before) == {f"{CAMPAIGN}/KILL"}
+        assert set(after_target) - set(before) == {f"bughunter_{CAMPAIGN}/KILL"}
         assert not (state_root / ".runner").exists()
         assert main(["runner", "kill"]) == 0
         after_global = tree(state_root)
@@ -283,7 +283,7 @@ def _runner_yaml(root: Path, card: str) -> Path:
 def _to_hunt(sc: Scenario, run: Driver) -> None:
     """``campaign run`` (attended, three gates) up to the approved before_hunt gate."""
     step = run(["campaign", "run", CAMPAIGN], llm=True)
-    store = CampaignStore(sc.state_root / CAMPAIGN)
+    store = CampaignStore(sc.state_root / f"bughunter_{CAMPAIGN}")
     for _ in range(4):
         meta = store.load_meta()
         assert meta is not None
@@ -322,12 +322,12 @@ def test_runner_dir_appears_only_with_an_unattended_child(
                           f".runner/reqcap/{CAMPAIGN}.json", f".runner/reqcap/{CAMPAIGN}.lock",
                           ".runner/requests", f".runner/requests/{CAMPAIGN}.jsonl"]
     # no new KIND of file under state/<t>/ (same top-level names as the attended resume)
-    names = {k.split("/")[1] for k in step.after if k.startswith(f"{CAMPAIGN}/")}
+    names = {k.split("/")[1] for k in step.after if k.startswith(f"bughunter_{CAMPAIGN}/")}
     assert names <= {".campaign.lock", ".ledger.lock", ".ratelimit", "accounts.json",
                      "campaign.json", "campaign.jsonl", "campaign_cards.jsonl",
                      "checkpoints.jsonl", "endpoints.jsonl", "findings.jsonl",
-                     "hypotheses.jsonl", "raw", "reports", "scope.json", "surface.json",
-                     "trajectories.jsonl"}, names
+                     "hypotheses.jsonl", "raw", "reports", "scope.json", "scope.md",
+                     "surface.json", "trajectories.jsonl"}, names
     assert not any(k.endswith("/KILL") for k in step.after)
 
 
@@ -616,8 +616,8 @@ def test_s4_9c_attended_commands_only_lstat_the_llm_flags(
     assert not any("KILL_LLM" in k for s in sc.steps for k in s.after)
     if any(s.llm_calls for s in sc.steps):                    # the check is live: both flags
         rel = {Path(p).relative_to(state_root).as_posix() for p in seen}
-        assert ".runner/KILL_LLM" in rel and rel & {f"{CAMPAIGN}/KILL_LLM",
-                                                    f"{STANDALONE}/KILL_LLM"}, rel
+        assert ".runner/KILL_LLM" in rel and rel & {f"bughunter_{CAMPAIGN}/KILL_LLM",
+                                                    f"bughunter_{STANDALONE}/KILL_LLM"}, rel
 
 
 def test_s4_9c_only_runner_kill_llm_creates_the_llm_flags(
@@ -633,7 +633,7 @@ def test_s4_9c_only_runner_kill_llm_creates_the_llm_flags(
         assert spy.touched == [] and tree(state_root) == before
         assert main(["runner", "kill", "--llm", "--target", CAMPAIGN]) == 0
         one = tree(state_root)
-        assert set(one) - set(before) == {f"{CAMPAIGN}/KILL_LLM"}
+        assert set(one) - set(before) == {f"bughunter_{CAMPAIGN}/KILL_LLM"}
         assert main(["runner", "kill", "--llm"]) == 0
         both = tree(state_root)
         assert set(both) - set(one) == {".runner", ".runner/KILL_LLM"}

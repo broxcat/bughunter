@@ -63,6 +63,7 @@ def meta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     tdir.mkdir(parents=True)
     (tdir / "scope.json").write_text(json.dumps({"assets": [TARGET], "exclusions": []}),
                                      encoding="utf-8")
+    config.resolve_scope(TARGET, create=False)   # S5: its scope.md view, as any command makes it
     path = CampaignStore(tdir).meta_path
     path.write_text("{not json", encoding="utf-8")
     return path

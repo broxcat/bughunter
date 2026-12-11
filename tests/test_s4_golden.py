@@ -95,7 +95,7 @@ _REGEN_ENV = "BUGHUNTER_REGEN_GOLDEN"
 _REAL_BUILD_GUARD = config.build_guard       # captured at import: never a test's patch
 LOCK = ".campaign.lock"
 # The S4 paths that must NOT exist after any attended command (I76 base, §S4.4.1 rule 7).
-WATCHED = (".runner", f"{CAMPAIGN}/KILL", f"{STANDALONE}/KILL")
+WATCHED = (".runner", f"bughunter_{CAMPAIGN}/KILL", f"bughunter_{STANDALONE}/KILL")
 HOME = "home"  # HOME / XDG_* / TMPDIR of every test, under its tmp root
 MAX_GATES = 8  # bound on the approve/resume loop (a stuck campaign fails, never spins)
 
@@ -361,7 +361,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 
 
 def _state_of(t: Tree) -> dict[str, Any]:
-    raw = t.get(f"{CAMPAIGN}/campaign.json")
+    raw = t.get(f"bughunter_{CAMPAIGN}/campaign.json")
     if raw is None or not isinstance(raw[1], bytes):
         return {}
     meta = json.loads(raw[1])
@@ -468,7 +468,8 @@ def test_no_s4_path_exists_after_any_attended_command(recording: dict[str, Scena
             assert not any(p in s.after for p in WATCHED), (sc.name, s.argv)
             assert not (sc.state_root / ".runner").exists()
             # the state root only ever holds target directories
-            assert {k for k in s.after if "/" not in k} <= {CAMPAIGN, STANDALONE}, s.argv
+            assert {k for k in s.after if "/" not in k} <= {f"bughunter_{CAMPAIGN}",
+                                                         f"bughunter_{STANDALONE}"}, s.argv
 
 
 def test_no_attended_command_writes_outside_the_state_tree(
@@ -523,7 +524,7 @@ def test_exit_code_table_end_to_end(recording: dict[str, Scenario]) -> None:
 def test_usage_and_locked_write_nothing(recording: dict[str, Scenario]) -> None:
     # exit 2 (frozen config drift): the tree is identical, only the lock diagnostic moves
     usage = recording["usage"].steps[-1]
-    assert changed(usage.before, usage.after) <= {f"{CAMPAIGN}/{LOCK}"}
+    assert changed(usage.before, usage.after) <= {f"bughunter_{CAMPAIGN}/{LOCK}"}
     assert set(usage.before) == set(usage.after)
     # exit 13 (lock held elsewhere): byte-for-byte identical, the lock included
     locked = recording["locked"].steps[-1]
@@ -539,8 +540,8 @@ def test_pending_checkpoint_resume_appends_one_card_use_and_nothing_else(
     # CardUse before the engine returns 10; the engine itself writes nothing.
     run, again = recording["pending_rerun"].steps[:2]
     assert (run.exit, again.exit) == (EXIT_CHECKPOINT, EXIT_CHECKPOINT)
-    cards = f"{CAMPAIGN}/campaign_cards.jsonl"
-    assert changed(again.before, again.after) == {cards, f"{CAMPAIGN}/{LOCK}"}
+    cards = f"bughunter_{CAMPAIGN}/campaign_cards.jsonl"
+    assert changed(again.before, again.after) == {cards, f"bughunter_{CAMPAIGN}/{LOCK}"}
     old, new = again.before[cards][1], again.after[cards][1]
     assert isinstance(old, bytes) and isinstance(new, bytes) and new.startswith(old)
     appended = new[len(old):].decode("utf-8").splitlines()
@@ -553,9 +554,10 @@ def test_real_guard_files_are_only_the_rate_limiter(recording: dict[str, Scenari
     complete = recording["complete"]
     assert complete.rig.guards and set(complete.rig.guards) == {CAMPAIGN}
     final = complete.steps[-1].after
-    assert f"{CAMPAIGN}/.ratelimit" in final
+    assert f"bughunter_{CAMPAIGN}/.ratelimit" in final
     hidden = sorted(k.rsplit("/", 1)[-1] for k in final
-                    if k.startswith(f"{CAMPAIGN}/") and k.rsplit("/", 1)[-1].startswith("."))
+                    if k.startswith(f"bughunter_{CAMPAIGN}/")
+                    and k.rsplit("/", 1)[-1].startswith("."))
     assert hidden == [LOCK, ".ledger.lock", ".ratelimit"]  # no runner/cap/meter/kill file
     assert not any(word in k for k in final for word in ("reqcap", "meter", "KILL", "runner"))
 

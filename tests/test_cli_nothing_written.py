@@ -124,6 +124,7 @@ def unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     tdir.mkdir(parents=True)
     (tdir / "scope.json").write_text('{"assets": ["shop.example"], "exclusions": []}',
                                      encoding="utf-8")
+    config.resolve_scope(TARGET, create=False)   # S5: its scope.md view, as any command makes it
     meta = CampaignStore(tdir).meta_path
     meta.write_text("{not json", encoding="utf-8")
     (tdir / LOCK).write_text("", encoding="utf-8")       # an existing campaign has one
@@ -153,7 +154,8 @@ def test_unreadable_meta_exits_2_and_writes_nothing(
     assert after[unreadable.relative_to(tmp_path).as_posix()] == ("file", b"{not json")
     assert built == []
     state = tmp_path / "state"
-    assert not (state / ".runner").exists() and not (state / TARGET / "KILL").exists()
+    assert not (state / ".runner").exists()
+    assert not (state / f"bughunter_{TARGET}" / "KILL").exists()
 
 
 def test_the_matrix_covers_every_locked_decision_command() -> None:
@@ -215,7 +217,7 @@ def _done(b: Built) -> list[str]:
 
 def _done_reports_removed(b: Built) -> list[str]:
     _done(b)
-    reports = sorted((b.state_root / TARGET / "reports").iterdir())
+    reports = sorted((b.state_root / f"bughunter_{TARGET}" / "reports").iterdir())
     assert [r.suffix for r in reports] == [".json", ".md"]
     for r in reports:
         r.unlink()                                       # the human deleted the local copy
@@ -272,7 +274,7 @@ def test_success_path_opens_no_socket_and_writes_only_under_state_target(
     assert sockets == [] and built == []
     assert (len(b.rig.calls), len(b.rig.target_requests), len(b.rig.crawled)) == (
         calls, requests, crawled)                         # nothing sent anywhere
-    tdir = (b.state_root / TARGET).relative_to(tmp_path).as_posix()
+    tdir = (b.state_root / f"bughunter_{TARGET}").relative_to(tmp_path).as_posix()
     moved = changed(before, after)
     assert all(p.startswith(f"{tdir}/") for p in moved), moved   # only under state/<t>/
     local = {p[len(tdir) + 1:] for p in moved}

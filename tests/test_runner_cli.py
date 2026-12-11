@@ -273,8 +273,9 @@ def test_child_argv_and_env(rig: Rig) -> None:
     rcfg = load_runner_config(routing)
     assert child_argv(rcfg, rcfg.targets[0])[3:5] == [
         "--routing", str((rig.tmp / "etc" / "routing.yaml").absolute())]
-    env = child_env(Path("rel/state"), {"PATH": "/bin"})
+    env = child_env({"PATH": "/bin", "BUGHUNTER_STATE_DIR": "rel/state"})
     assert env == {"PATH": "/bin", "BUGHUNTER_STATE_DIR": str(Path("rel/state").absolute())}
+    assert child_env({"PATH": "/bin"}) == {"PATH": "/bin"}
 
 
 def test_popen_spawner_with_a_fake_popen() -> None:

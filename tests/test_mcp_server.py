@@ -99,7 +99,7 @@ def test_idor_probe_confirms_cross_user_access_from_captured_evidence() -> None:
     }}
     import os
 
-    target_dir = Path(os.environ["BUGHUNTER_STATE_DIR"]) / HOST
+    target_dir = Path(os.environ["BUGHUNTER_STATE_DIR"]) / f"bughunter_{HOST}"
     target_dir.mkdir(parents=True, exist_ok=True)
     (target_dir / "accounts.json").write_text(json.dumps(accounts), encoding="utf-8")
 

@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import get_args
 from urllib.parse import urlsplit
 
-from bughunter.config import safe_target_name
+from bughunter.config import target_dir as config_target_dir
 from bughunter.llm.routing import ROUTABLE_PHASES, RoutablePhase
 from bughunter.memory import Finding, Hypothesis, Memory
 from bughunter.memory.durable import torn_tail
@@ -115,7 +115,7 @@ class CampaignEnv:
     verticals: list[Vertical]
     deps_for: Callable[[Phase], RuntimeDeps]   # S2: one deps per DISTINCT routed card
     recon: Callable[[Scope], ReconReport]      # S1: run_recon_pipeline(scope=s, guard=env.guard…)
-    report_dir: Path                           # state/<t>/reports
+    report_dir: Path                           # bughunter_<t>/reports
     halt_check: Callable[[], None] | None = None  # S4-1: raises Halt; None => no check
     llm_check: Callable[[], None] | None = None   # S4-9c: LLM stop (hunt/validate/surface)
 
@@ -141,7 +141,7 @@ def new_campaign(
     ``meta.routing``; ``None`` or ``card_id`` on every phase stores ``()`` (single card:
     ``campaign.json`` unchanged)."""
     frozen = _canonical_routing(card_id, routing)  # before any read/write: fail early
-    if safe_target_name(target) != store.meta_path.parent.name:
+    if config_target_dir(target).name != store.meta_path.parent.name:  # bughunter_<t> (S5)
         raise ValueError(f"target {target!r} does not own {store.meta_path.parent}")
     existing = store.load_meta()
     if existing is not None and existing.state not in ("done", "abandoned"):
@@ -335,7 +335,7 @@ class _Engine:
         if not self.store.locked:
             raise RuntimeError("run_campaign needs the campaign lock held by the caller")
         target_dir = self.store.meta_path.parent
-        if safe_target_name(self.meta.target) != target_dir.name:
+        if config_target_dir(self.meta.target).name != target_dir.name:
             raise RuntimeError(f"campaign target {self.meta.target!r} does not match "
                                f"{target_dir}")
         stored = self.store.load_meta()

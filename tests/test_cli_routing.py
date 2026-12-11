@@ -605,6 +605,7 @@ def test_single_card_routing_replays_the_golden(
         assert s.built == {f"provider:{CARD_ID}": 1, "make_counter": 1, "build_guard": 1,
                            "HttpClient": 1, "TrajectoryLogger": 1}, s.argv
         assert {c.card_id for c in s.calls} <= {CARD_ID}
-    meta = json.loads((rec.state_root / "shop.example" / "campaign.json").read_text("utf-8"))
+    meta_path = rec.state_root / "bughunter_shop.example" / "campaign.json"
+    meta = json.loads(meta_path.read_text("utf-8"))
     assert "routing" not in meta and meta["card_id"] == CARD_ID
 

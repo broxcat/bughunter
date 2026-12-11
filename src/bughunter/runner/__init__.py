@@ -6,7 +6,7 @@ S4-5: the network channels (``channels``, webhook) — never imported here (no n
 when the package is imported).
 
 The runner never approves anything, never creates a campaign and writes only under
-``state/.runner/`` (§S4.4.1)."""
+``<runner_state_root>/.runner/`` (§S4.4.1)."""
 
 from __future__ import annotations
 

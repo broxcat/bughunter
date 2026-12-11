@@ -1,7 +1,7 @@
 """Local campaign report (PLAN §S1.11, FIGÉ v1.12) — a FILE, never a submission.
 
 ``write_report`` renders the approved ``confirmed`` items of a campaign to
-``state/<t>/reports/<campaign_id>-<seq:02d>.md`` and ``.json``. It is deterministic (sorted
+``bughunter_<t>/reports/<campaign_id>-<seq:02d>.md`` and ``.json``. It is deterministic (sorted
 by severity, then item id; no timestamp in the content), sends NOTHING anywhere — no network
 import, no platform client, no submit function exists in this package — and re-checks
 every item at write time: the item must be ``confirmed`` AND its current finding must pass
@@ -36,7 +36,7 @@ _SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 
 
 def _reports_dir(store: CampaignStore) -> Path:
-    """The ONLY directory a campaign report may be written to: ``state/<t>/reports``."""
+    """The ONLY directory a campaign report may be written to: ``bughunter_<t>/reports``."""
     return store.meta_path.parent / "reports"
 
 
@@ -45,7 +45,7 @@ def _scrub(text: str) -> str:
 
 
 def _relative_ref(ref: str, base: Path) -> str:
-    """An evidence ref as a path relative to ``state/<t>/`` (never raw bytes)."""
+    """An evidence ref as a path relative to ``bughunter_<t>/`` (never raw bytes)."""
     if not ref:
         return ""
     path = Path(ref)
@@ -130,7 +130,7 @@ def write_report(
 ) -> tuple[Path, Path]:
     """Write ``<out_dir>/<campaign_id>-<seq:02d>.md`` + ``.json`` (local files only).
 
-    ``out_dir`` must BE ``state/<t>/reports`` of this store (I13) and the store lock must be
+    ``out_dir`` must BE ``bughunter_<t>/reports`` of this store (I13) and the store lock must be
     held (a report is a campaign write; its paths go to ``meta.reports``). Each requested
     item is re-checked: ``confirmed`` + FULL ``is_confirmable`` of its current finding,
     otherwise excluded with a warning. Deterministic: severity, then item id.

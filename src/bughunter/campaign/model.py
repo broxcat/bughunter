@@ -490,7 +490,7 @@ class CampaignMeta:
     state: CampaignState
     iterations: int = 0
     card_id: str = ""                # S1: --model card ; S2: routing id
-    reports: tuple[str, ...] = ()    # paths relative to state/<t>/
+    reports: tuple[str, ...] = ()    # paths relative to bughunter_<t>/
     last_exit: int | None = None
     # v1.13 (S1.5-2, §S1.5.2): Lead.key format frozen for the WHOLE campaign — absent from an
     # older campaign.json => 1; new_campaign sets CURRENT_LEAD_KEY_VERSION; never changed after.
@@ -645,7 +645,7 @@ def _pairs_from_record(raw: object, order: list[str], what: str) -> tuple[tuple[
 
 @dataclass(frozen=True)
 class CardUse:
-    """One line of ``state/<t>/campaign_cards.jsonl``: the cards ONE run/resume used."""
+    """One line of ``bughunter_<t>/campaign_cards.jsonl``: the cards ONE run/resume used."""
 
     campaign_id: str
     ts: str                          # "" => stamped by the store

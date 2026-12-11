@@ -215,7 +215,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Rig:
 
 def approve_recon(rig: Rig, target: str) -> None:
     """A human-approved asset waiting for its recon (the test plays the human)."""
-    store = CampaignStore(rig.state / target)
+    store = CampaignStore(rig.state / f"bughunter_{target}")
     meta = store.load_meta()
     assert meta is not None
     guard = SpyGuard((target, f"*.{target}"), [])
@@ -385,7 +385,8 @@ def test_the_supervisor_only_lstats_the_llm_flags(rig: Rig, monkeypatch: pytest.
     rig.stop_after(3 * POLL)
     assert run_runner(rig.config(), rig.deps()) == 0
     # every tick, global then target, never cached
-    each = [str(rig.state / ".runner" / "KILL_LLM"), str(rig.state / "a.example" / "KILL_LLM")]
+    each = [str(rig.state / ".runner" / "KILL_LLM"),
+            str(rig.state / "bughunter_a.example" / "KILL_LLM")]
     assert seen == each * 3 and len(seen) == 6
     assert not any(p.name == "KILL_LLM" for p in rig.state.rglob("*"))
 
@@ -414,7 +415,7 @@ def test_status_shows_the_stop_only_while_engaged(
     data = json.loads(status(rig, capsys, monkeypatch, "--json"))
     assert "target LLM stop engaged" in out and "  LLM stop:" not in out
     assert "llm_stop" not in data and "llm_stop" not in data["targets"][0]
-    assert data["targets"][1]["llm_stop"] == str(rig.state / "b.example" / "KILL_LLM")
+    assert data["targets"][1]["llm_stop"] == str(rig.state / "bughunter_b.example" / "KILL_LLM")
     assert data["targets"][1]["kill"] is None
     assert tree(rig.state) == before                              # read-only
     assert cli.main(["runner", "kill", "--llm"]) == 0

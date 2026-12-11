@@ -258,7 +258,6 @@ if TYPE_CHECKING:  # Burp MCP client: typing only, imported LAZILY at run time (
 
 _PKG_ROOT = Path(__file__).resolve().parent
 _SKILLS_ROOT = _PKG_ROOT / "skills"
-_MODELS_DIR = Path("models")
 # Ledger rotation: compact a ledger once it passes this size (correctness-preserving).
 _LEDGER_MAX_BYTES = 2_000_000
 
@@ -268,10 +267,13 @@ def _fail(msg: str, code: int = 2) -> int:
     return code
 
 
-def _resolve_scope(target: str, *, create: bool) -> Scope | None:
-    """Load (optionally derive) the target's scope, or print guidance and return None."""
+def _resolve_scope(target: str, *, create: bool, view: bool = True) -> Scope | None:
+    """Load (optionally derive) the target's scope, or print guidance and return None.
+    ``view=False`` (unattended paths, S5.3(2)): a direct ``load_scope`` — no scope view."""
     path = config.scope_path(target)
     try:
+        if not view:
+            return load_scope(path)
         return config.resolve_scope(target, create=create)
     except ScopeError as exc:
         print(
@@ -318,7 +320,7 @@ def _optional_model(args: argparse.Namespace) -> tuple[ModelCard | None, bool]:
 
 
 def _load_accounts(target: str) -> dict[str, object] | None:
-    """Optional test-account config at state/<target>/accounts.json (gitignored)."""
+    """Optional test-account config at bughunter_<target>/accounts.json (gitignored)."""
     path = config.target_dir(target) / "accounts.json"
     if not path.exists():
         return None
@@ -645,7 +647,7 @@ def _card_flags_for(args: argparse.Namespace, phase: RoutablePhase,
 def cmd_status(args: argparse.Namespace) -> int:
     """Doctor: list model cards + which external recon tools are present."""
     config.load_dotenv()
-    report = doctor.build_report(_MODELS_DIR)
+    report = doctor.build_report(config.models_dir())
     print(report.render())
     return 0
 
@@ -654,7 +656,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     """Environment + Claude Code bootstrap checks (cards, recon tools, claude CLI,
     project .mcp.json, Burp Suite MCP reachability). Pure inspection, always exit 0."""
     config.load_dotenv()
-    report = doctor.build_report(_MODELS_DIR)
+    report = doctor.build_report(config.models_dir())
     print(report.render())
     burp_url = os.environ.get("BURP_MCP_URL") or doctor.DEFAULT_BURP_MCP_URL
     checks = doctor.bootstrap_checks(Path.cwd(), burp_url)
@@ -716,7 +718,7 @@ def cmd_surface(args: argparse.Namespace) -> int:
 def cmd_hunt(args: argparse.Namespace) -> int:
     """Hunt for IDOR via the model when accounts.json gives an id_map; else probe seeds.
 
-    With ``state/<target>/accounts.json`` providing attacker/victim/id_map (and unless
+    With ``bughunter_<target>/accounts.json`` providing attacker/victim/id_map (and unless
     ``--goal`` overrides), the real IDOR vertical runs: each id_map path is seeded as an
     endpoint, then the model-driven ``run_hunt`` persists draft findings for
     ``validate`` to re-test independently. Without an id_map (or behind ``--goal``) it
@@ -973,7 +975,7 @@ def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard |
         return HaltingProvider(make_provider(c), halts, card=c)
 
     return McpRuntime(target=target, scope=scope, guard=guard, card=card,
-                      enable_mutation=enable_mutation, models_dir=_MODELS_DIR,
+                      enable_mutation=enable_mutation, models_dir=config.models_dir(),
                       provider_factory=provider)
 
 
@@ -1010,7 +1012,7 @@ def _mcp_runner_tools(args: argparse.Namespace) -> list[McpTool] | None:
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the scope-gated bughunter tools over stdio MCP (the Claude/ChatGPT brain).
 
-    Requires an EXPLICITLY loaded scope (state/<target>/scope.json). The model card is
+    Requires an EXPLICITLY loaded scope (bughunter_<target>/scope.json). The model card is
     optional: without one, recon/http_probe/idor_probe still run and the LLM-backed tools
     report a clear error when called. stdout is the JSON-RPC channel — all human-facing
     messages go to stderr.
@@ -1075,7 +1077,7 @@ def cmd_mcp_doctor(args: argparse.Namespace) -> int:
         return 2
     report = build_mcp_report(
         target=args.target, scope=scope, card=card,
-        enable_mutation=args.enable_mutation, models_dir=_MODELS_DIR, extra_tools=extra,
+        enable_mutation=args.enable_mutation, models_dir=config.models_dir(), extra_tools=extra,
     )
     print(report.render())
     return 0
@@ -1123,7 +1125,7 @@ def _burp_doctor_lines(cfg: BurpMcpConfig, client: BurpMcpClient,
 def cmd_burp_doctor(args: argparse.Namespace) -> int:
     """Connect to the configured Burp MCP server (initialize + tools/list), print what is
     resolved/unavailable/denied; ``--item-shape`` reads ONE history item and prints its
-    shape only. Writes nothing (no state/). Config invalid / Burp unavailable => exit 2."""
+    shape only. Writes nothing (no workspace). Config invalid / Burp unavailable => exit 2."""
     from bughunter.integrations.burp_mcp import (
         BurpConfigError,
         BurpUnavailable,
@@ -1170,7 +1172,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     # always). With no Docker in scope, every available challenge is simply skipped.
     solver = XbowLiveSolver(
         DockerComposeRunner(),
-        state_root=config.state_root() / "bench",
+        state_root=config.bench_dir(),
         config=SolverConfig(max_steps=args.max_steps, timeout_s=args.timeout),
     )
     adapter = XbowAdapter(root, solver, include_holdout=args.include_holdout)
@@ -1440,8 +1442,9 @@ def _stored_resume_flags(store: CampaignStore, meta: CampaignMeta) -> str:
     return _flags_from_sources(frozen, uses) or "--routing <routing.yaml>"
 
 
-def _campaign_scope(target: str) -> Scope | None:
-    """A campaign needs an EXPLICIT scope.json (never derived on the fly)."""
+def _campaign_scope(target: str, *, view: bool = True) -> Scope | None:
+    """A campaign needs an EXPLICIT scope.json (never derived on the fly). ``view=False``
+    (``campaign resume --unattended``): loaded directly, the scope view is not written."""
     if not config.scope_path(target).is_file():
         print(
             f"error: a campaign needs an explicit scope: create {config.scope_path(target)}\n"
@@ -1449,7 +1452,7 @@ def _campaign_scope(target: str) -> Scope | None:
             file=sys.stderr,
         )
         return None
-    return _resolve_scope(target, create=False)
+    return _resolve_scope(target, create=False, view=view)
 
 
 def _campaign_store(target: str) -> CampaignStore | None:
@@ -1797,7 +1800,7 @@ def _unattended_preflight(u: _Unattended, scope: Scope, target: str) -> None:
     recon (a relaunch that could only halt at its first dispatch never appends a ``CardUse``),
     else ``dispatch_reserve``."""
     u.halts.check()
-    if budget_halt_engaged(config.state_root()):  # S4-3 (hyp. 147): right after the kill
+    if budget_halt_engaged(config.runner_state_root()):  # S4-3 (hyp. 147): right after the kill
         raise Halt("TOKEN_BUDGET", "budget halted: a human releases it with "
                                    "`bughunter runner release --budget`")
     if not _preflight_recon_next(target):   # S4-9c: recon goes on under the LLM stop
@@ -1973,7 +1976,7 @@ def cmd_campaign_run(args: argparse.Namespace) -> int:
                 "`campaign run --new` abandons it and starts over",
                 EXIT_USAGE,
             )
-        # Every card is built BEFORE the first write: a failure leaves state/ untouched.
+        # Every card is built BEFORE the first write: a failure leaves the workspace untouched.
         try:
             env, http, loggers = _campaign_env(args.target, scope, resolved, cfg, store)
         except _RuntimeBuildError as exc:
@@ -2142,7 +2145,7 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
                 "`tariff` in budget.cost_currency (a free model declares an explicit "
                 "\"0\"); nothing written", EXIT_USAGE)
     with _quiet_stderr():
-        scope = _campaign_scope(args.target)
+        scope = _campaign_scope(args.target, view=False)
     if scope is None:
         return _fail("the target has no usable scope.json (a campaign needs an explicit one); "
                      "nothing written", EXIT_USAGE)
@@ -2226,9 +2229,9 @@ def _cmd_campaign_resume_unattended(args: argparse.Namespace) -> int:
                 return _fail("cannot build the model runtime "
                              f"({error_kind(exc.__cause__ or exc)})", EXIT_USAGE)
             # 5b. S4-6: the per-request journal (unattended only), opened BEFORE anything is
-            # written under state/<t>/ and before any request; unwritable => 18
+            # written under bughunter_<t>/ and before any request; unwritable => 18
             journal = RequestJournal(
-                request_log_path(config.state_root(), config.safe_target_name(args.target)),
+                request_log_path(config.runner_state_root(), config.safe_target_name(args.target)),
                 session=uuid.uuid4().hex, campaign_id=meta.id,
                 max_bytes=runner_cfg.logs.requests_max_bytes,
                 keep=runner_cfg.logs.requests_keep, clock=_unattended_clock)
@@ -2620,7 +2623,7 @@ def _report_requested(path: Path) -> list[str]:
 
 
 def cmd_campaign_report(args: argparse.Namespace) -> int:
-    """(Re)write the latest approved local report under state/<t>/reports. Sends nothing."""
+    """(Re)write the latest approved local report under bughunter_<t>/reports. Sends nothing."""
     store = _campaign_store(args.target)
     if store is None:
         return EXIT_USAGE
@@ -2797,17 +2800,17 @@ KILL_REASON_MAX_CHARS = 200
 
 
 def _kill_paths(args: argparse.Namespace) -> tuple[Path, ...]:
-    """``--target``: ``state/<t>/KILL``; global: ``state/.runner/KILL`` AND, when set,
-    ``$BUGHUNTER_KILL_FILE`` (A2: both are engaged / lifted together). ``--llm`` (S4-9c): the
-    LLM-stop flags of the same places INSTEAD (``KILL_LLM``, ``$BUGHUNTER_LLM_KILL_FILE``) —
-    never both sets."""
+    """``--target``: ``bughunter_<t>/KILL``; global: ``<runner_state_root>/.runner/KILL`` AND,
+    when set, ``$BUGHUNTER_KILL_FILE`` (A2: both are engaged / lifted together). ``--llm``
+    (S4-9c): the LLM-stop flags of the same places INSTEAD (``KILL_LLM``,
+    ``$BUGHUNTER_LLM_KILL_FILE``) — never both sets."""
     if args.llm:
         if args.target is not None:
             return (target_llm_kill_path(config.target_dir(args.target)),)
-        return global_llm_kill_paths(config.state_root())
+        return global_llm_kill_paths(config.runner_state_root())
     if args.target is not None:
         return (target_kill_path(config.target_dir(args.target)),)
-    return global_kill_paths(config.state_root())
+    return global_kill_paths(config.runner_state_root())
 
 
 def _kill_noun(args: argparse.Namespace) -> str:
@@ -2863,9 +2866,11 @@ def cmd_runner_kill(args: argparse.Namespace) -> int:
     said: list[tuple[bool, str]] = []  # (on stderr, text): printed after the LAST attempt
     failed = False
     for n, path in enumerate(_kill_paths(args)):
-        label = flag_label(path, state_root=config.state_root(), llm=args.llm)  # never raises
+        label = flag_label(path, state_root=config.runner_state_root(),
+                           llm=args.llm)  # never raises
         try:
-            if n and flag_alias(path, state_root=config.state_root(), llm=args.llm):
+            if n and (flag_alias(path, state_root=config.runner_state_root(), llm=args.llm)
+                      or flag_alias(path, state_root=config.workspace_root(), llm=args.llm)):
                 failed = True
                 said.append((True, f"error: cannot engage the {noun} at {label}: {_FLAG_ALIAS}"))
                 continue
@@ -2945,12 +2950,13 @@ def cmd_runner_unkill(args: argparse.Namespace) -> int:
     code = EXIT_DONE
     paths = _kill_paths(args)
     for path in paths:
-        if flag_alias(path, state_root=config.state_root(), llm=args.llm):
-            label = flag_label(path, state_root=config.state_root(), llm=args.llm)
+        if (flag_alias(path, state_root=config.runner_state_root(), llm=args.llm)
+                or flag_alias(path, state_root=config.workspace_root(), llm=args.llm)):
+            label = flag_label(path, state_root=config.runner_state_root(), llm=args.llm)
             return _fail(f"cannot lift the {noun} at {label}: {_FLAG_ALIAS}; nothing was lifted: "
                          "fix the variable, or remove the flag by hand", EXIT_USAGE)
     for path in paths:
-        label = flag_label(path, state_root=config.state_root(), llm=args.llm)
+        label = flag_label(path, state_root=config.runner_state_root(), llm=args.llm)
         try:
             mode = os.lstat(path).st_mode
         except (FileNotFoundError, NotADirectoryError):
@@ -3076,7 +3082,7 @@ def _runner_money(micro: int) -> str:
 
 def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
     """Everything `runner status` shows — read-only: lstat/read, nothing created."""
-    root = config.state_root()
+    root = config.runner_state_root()
     state, error = _read_runner_state(root)
     halts = {t.target: config.default_halts(t.target) for t in cfg.targets}
     kills = {t: source.kill.paths for t, source in halts.items()}
@@ -3136,7 +3142,7 @@ def _runner_status_payload(cfg: RunnerConfig, now: float) -> dict[str, Any]:
 
 
 def cmd_runner_status(args: argparse.Namespace) -> int:
-    """Read-only (no lock, no model, no network; creates NOTHING, not even state/.runner/)."""
+    """Read-only (no lock, no model, no network; creates NOTHING, not even the runner .runner/)."""
     config.load_dotenv()
     cfg = _runner_config(args)
     if cfg is None:
@@ -3202,7 +3208,7 @@ def cmd_runner_review(args: argparse.Namespace) -> int:
     cfg = _runner_config(args)
     if cfg is None:
         return EXIT_USAGE
-    state, _ = _read_runner_state(config.state_root())
+    state, _ = _read_runner_state(config.runner_state_root())
     entries = review_queue(cfg, state.targets if state is not None else {}, _runner_now())
     if args.json:
         print(json.dumps({"queue": [e.to_record() for e in entries]}, ensure_ascii=False,
@@ -3226,12 +3232,12 @@ def cmd_runner_review(args: argparse.Namespace) -> int:
 
 
 def cmd_runner_stop(args: argparse.Namespace) -> int:
-    """Pose ``state/.runner/STOP``: the runner stops its children gracefully, removes the
-    request and exits 0 (v1.20.3)."""
+    """Pose ``<runner_state_root>/.runner/STOP``: the runner stops its children gracefully,
+    removes the request and exits 0 (v1.20.3)."""
     config.load_dotenv()
     if args.config is not None and _runner_config(args) is None:
         return EXIT_USAGE
-    root = config.state_root()
+    root = config.runner_state_root()
     try:
         write_stop(root, _runner_now())
     except OSError as exc:
@@ -3271,7 +3277,7 @@ def cmd_runner_release(args: argparse.Namespace) -> int:
     except RunnerConfigError as exc:
         return _fail(f"{exc}; nothing written", EXIT_USAGE)
     try:
-        root, now = config.state_root(), _runner_now()
+        root, now = config.runner_state_root(), _runner_now()
         if args.budget:
             halt = budget_halt_path(root)
             try:
@@ -3332,7 +3338,7 @@ def _request_key(record: dict[str, Any]) -> str:
 def _requests_entry(target: str, alias: str, last: int) -> dict[str, Any]:
     """One target of `runner requests`: the LIVE journal only, read-only (rotated files are
     never read). ``OSError``/``ValueError`` (unreadable file) propagate to the caller."""
-    path = request_log_path(config.state_root(), config.safe_target_name(target))
+    path = request_log_path(config.runner_state_root(), config.safe_target_name(target))
     records = read_request_log(path)
     summary: dict[str, int] = {}
     valid: list[dict[str, Any]] = []
@@ -3351,7 +3357,7 @@ def _requests_entry(target: str, alias: str, last: int) -> dict[str, Any]:
 
 def cmd_runner_requests(args: argparse.Namespace) -> int:
     """The per-request journals (S4-6, §S4.16.2): read-only — no lock, no network, creates
-    NOTHING (not even state/.runner/). Local output for the operator, never notified."""
+    NOTHING (not even .runner/). Local output for the operator, never notified."""
     config.load_dotenv()
     cfg = _runner_config(args)
     if cfg is None:
@@ -3424,7 +3430,7 @@ def _runner_egress_endpoints(cfg: RunnerConfig) -> list[Endpoint]:
 def cmd_runner_egress(args: argparse.Namespace) -> int:
     """S4-7b: RENDER the kernel egress drop-in on stdout (an extra layer under the scope
     guard, never a replacement). Reads the environment like `runner run`; writes nothing,
-    creates no state/.runner/, installs nothing: the operator reviews and installs it."""
+    creates no .runner/, installs nothing: the operator reviews and installs it."""
     config.load_dotenv()
     cfg = _runner_config(args)
     if cfg is None:
@@ -3524,12 +3530,12 @@ def _add_runner_parser(sub: Any) -> None:
     p_kill = rsub.add_parser(
         "kill", help="engage the kill-switch (global, or one --target): stops every "
                      "request, model call and recon launch")
-    p_kill.add_argument("--target", default=None, help="only this target (state/<t>/KILL)")
+    p_kill.add_argument("--target", default=None, help="only this target (bughunter_<t>/KILL)")
     p_kill.add_argument("--llm", action="store_true", help=_LLM_HELP)
     p_kill.add_argument("--reason", default="", help="diagnostic note (scrubbed, capped)")
     p_kill.set_defaults(func=cmd_runner_kill)
     p_unkill = rsub.add_parser("unkill", help="lift the kill-switch (human only)")
-    p_unkill.add_argument("--target", default=None, help="only this target (state/<t>/KILL)")
+    p_unkill.add_argument("--target", default=None, help="only this target (bughunter_<t>/KILL)")
     p_unkill.add_argument("--llm", action="store_true", help=_LLM_HELP)
     p_unkill.set_defaults(func=cmd_runner_unkill)
 
@@ -3651,14 +3657,14 @@ def build_parser() -> argparse.ArgumentParser:
         "export-dataset",
         help="export SFT/KTO training data from trajectories (files only, no training)",
     )
-    p_export.add_argument("--target", required=True, help="target name (reads state/<target>/)")
+    p_export.add_argument("--target", required=True, help="target name (reads bughunter_<target>/)")
     p_export.add_argument("--format", required=True, choices=["sft", "kto"], dest="fmt")
     p_export.add_argument(
         "--model", default=None, dest="model_filter",
         help="export only this model_id (or the id of this model card YAML)",
     )
     p_export.add_argument(
-        "--out", default=None, help="output dir (default: state/<target>/datasets/<format>)"
+        "--out", default=None, help="output dir (default: bughunter_<target>/datasets/<format>)"
     )
     p_export.add_argument(
         "--expectations", default=None,
@@ -3705,7 +3711,7 @@ def _halt_message(halt: Halt, *, fixed: bool = False) -> str:
     fixed phrases)."""
     detail = halt.detail
     if fixed and halt.kind in ("KILL_SWITCH", "LLM_STOP"):
-        detail = flag_label(Path(detail), state_root=config.state_root(),
+        detail = flag_label(Path(detail), state_root=config.runner_state_root(),
                             llm=halt.kind == "LLM_STOP")
     if halt.kind == "KILL_SWITCH":
         return f"halted: kill-switch engaged ({detail})"

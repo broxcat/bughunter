@@ -137,7 +137,8 @@ CRAWL = {
 }
 # Paths RELATIVE to the state root: only the campaign target's lock (pid + ts) and its
 # S2-3 card-use history. Any other target writing either file is still recorded.
-SKIPPED_FILES = {f"{CAMPAIGN}/.campaign.lock", f"{CAMPAIGN}/campaign_cards.jsonl"}
+SKIPPED_FILES = {f"bughunter_{CAMPAIGN}/.campaign.lock",
+                 f"bughunter_{CAMPAIGN}/campaign_cards.jsonl"}
 
 GlobalFlags = Callable[[Path], list[str]]
 
@@ -664,17 +665,20 @@ def test_recorded_behaviour_is_the_single_card_baseline(recording: Recording) ->
             assert body["chat_template_kwargs"] == {"enable_thinking": False}
     root = recording.state_root
     for target in (STANDALONE, CAMPAIGN):
-        lines = (root / target / "trajectories.jsonl").read_text(encoding="utf-8").splitlines()
+        traj = root / f"bughunter_{target}" / "trajectories.jsonl"
+        lines = traj.read_text(encoding="utf-8").splitlines()
         records = [json.loads(line) for line in lines]
         # every LLM phase ran, each on the single card
         assert {r["agent"] for r in records} == {"surface", "hunter", "validator"}, target
         assert {r["model_id"] for r in records} == {CARD_ID}, target
 
-    meta = json.loads((root / CAMPAIGN / "campaign.json").read_text(encoding="utf-8"))
+    meta_path = root / f"bughunter_{CAMPAIGN}" / "campaign.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
     assert "routing" not in meta and meta["card_id"] == CARD_ID
     assert meta["state"] == "done" and len(meta["reports"]) == 2
     folded = {}
-    for line in (root / STANDALONE / "findings.jsonl").read_text("utf-8").splitlines():
+    findings = root / f"bughunter_{STANDALONE}" / "findings.jsonl"
+    for line in findings.read_text("utf-8").splitlines():
         rec = json.loads(line)
         folded[rec["id"]] = rec
     assert [(f["title"], f["status"]) for f in folded.values()] == [

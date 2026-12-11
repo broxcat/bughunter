@@ -204,10 +204,10 @@ class TrajectoryLogger:
         with TrajectoryLogger(path, run_id="run-1", model_id=card.id) as log:
             log.log_step(
                 agent="hunter",
-                state_slice_ref="state/t/slice-3.json",
+                state_slice_ref="bughunter_t/slice-3.json",
                 action=Action("http_get", {"url": "https://t/api/1"}),
                 observation_summary="200 OK, 1.2kB JSON user object",
-                observation_raw_ref="state/t/obs/0007.raw",
+                observation_raw_ref="bughunter_t/obs/0007.raw",
                 result="candidate IDOR on /api/{id}",
                 tokens=TokenUsage(prompt=812, completion=64),
                 latency_ms=430,

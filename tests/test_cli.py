@@ -77,7 +77,7 @@ def test_target_name_is_sanitised_for_wildcard() -> None:
     assert main(["recon", "*.example.com"]) == 0
     # "*.example.com" -> safe dir name (no glob / separators)
     assert config.safe_target_name("*.example.com") == "example.com"
-    assert config.target_dir("*.example.com").name == "example.com"
+    assert config.target_dir("*.example.com").name == "bughunter_example.com"
 
 
 def test_report_with_no_findings(capsys: pytest.CaptureFixture[str]) -> None:
