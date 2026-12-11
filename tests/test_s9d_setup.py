@@ -6,6 +6,7 @@ exit 2 and nothing written; the key never on stdout/stderr nor in any other file
 
 from __future__ import annotations
 
+import argparse
 import errno
 import io
 import os
@@ -176,15 +177,33 @@ def test_notes_env_wins_and_user_card_masks(
     assert user_card.read_text() == "id: mine\n"
 
 
+REFUSE_KEY = "error: setup never takes a key as an option: use the prompt or --key-stdin\n"
+
+
 @pytest.mark.parametrize("argv", [
-    ["--key", KEY], [f"--key={KEY}"], ["--api-key", KEY], [f"--api-key={KEY}"],
+    ["--key", KEY], [f"--key={KEY}"], ["--api-key", KEY], [f"--api-key={KEY}"], ["--key"],
     ["--provider", "anthropic", "--key", KEY], ["--provider", "anthropic", "--api-key", KEY],
     ["--provider", "openai-compatible", "--endpoint", "https://h.example/v1", "--model-id", "m",
-     "--api-key", KEY],
-    ["--provider", "anthropic", "--key-std"],          # no abbreviation either
-    ["--provider", "anthropic", "--card", "claude-opus"],
+     f"--api-key={KEY}"],
+    ["--api-key", KEY, "--provider", "nope"], ["--key", f"-{KEY}"],
 ])
-def test_no_option_carries_a_key(ws: Path, tmp_path: Path, argv: list[str]) -> None:
+def test_a_key_option_is_refused_without_echo(
+        ws: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], argv: list[str]) -> None:
+    before = tree(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        main(["setup", *argv])
+    out, err = capsys.readouterr()
+    assert exc.value.code == 2
+    assert (out, err) == ("", REFUSE_KEY) and KEY not in out + err
+    assert tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("argv", [
+    ["--provider", "anthropic", "--key-std"], ["--provider", "anthropic", "--card", "x"],
+    ["--provider", "openai-compatible", "--endpoint", "https://h.example/v1", "--model-id", "m",
+     "--api-key-e", "S9D_ENDPOINT_KEY"],
+])
+def test_no_abbreviation_is_accepted(ws: Path, tmp_path: Path, argv: list[str]) -> None:
     before = tree(tmp_path)
     with pytest.raises(SystemExit) as exc:
         main(["setup", *argv])
@@ -192,14 +211,19 @@ def test_no_option_carries_a_key(ws: Path, tmp_path: Path, argv: list[str]) -> N
     assert tree(tmp_path) == before
 
 
-def test_parser_has_no_key_option() -> None:
+def test_parser_has_no_key_bearing_option() -> None:
     parser = cli.build_parser()
     sub = next(a for a in parser._actions if a.dest == "command")
     setup = sub.choices["setup"]  # type: ignore[index]
     flags = {s for a in setup._actions for s in a.option_strings}
     assert flags == {"-h", "--help", "--provider", "--card-name", "--endpoint", "--model-id",
-                     "--api-key-env", "--context-window", "--key-stdin", "--force"}
+                     "--api-key-env", "--context-window", "--key-stdin", "--force", "--key",
+                     "--api-key"}
+    refusing = [a for a in setup._actions if "--key" in a.option_strings]
+    assert len(refusing) == 1 and refusing[0].option_strings == ["--key", "--api-key"]
+    assert refusing[0].help == argparse.SUPPRESS and "--api-key " not in setup.format_help()
     assert setup.allow_abbrev is False
+    assert "key" not in vars(parser.parse_args(["setup"]))
 
 
 @pytest.mark.parametrize("provider", [
@@ -307,6 +331,81 @@ def test_a_group_writable_folder_refuses_to_store_a_key(
     assert tree(tmp_path) == before
     code, _, _ = run(monkeypatch, capsys, ["--provider", "anthropic"])   # no key: allowed
     assert code == 0 and stat.S_IMODE(folder.stat().st_mode) == 0o775
+
+
+def write_cred(text: str, mode: int) -> Path:
+    cred = config.user_credentials_path()
+    cred.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cred.write_text(text)
+    cred.chmod(mode)
+    return cred
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o640, 0o604, 0o660, 0o666])
+def test_an_open_mode_is_restored_in_place(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        mode: int) -> None:
+    text = f"{HEADER}ANTHROPIC_API_KEY={KEY}\n"
+    cred = write_cred(text, mode)
+    before = cred.stat()
+    argv = ["--provider", "anthropic", "--key-stdin"]
+    code, out, err = run(monkeypatch, capsys, argv, KEY.encode())
+    assert (code, err) == (0, "")
+    assert f"credentials: {cred} (permissions fixed (0600))\n" in out and KEY not in out
+    after = cred.stat()
+    assert stat.S_IMODE(after.st_mode) == 0o600 and cred.read_text() == text
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert sorted(os.listdir(cred.parent)) == ["config.toml", "credentials.env"]
+    assert config.load_user_credentials() is True and os.environ["ANTHROPIC_API_KEY"] == KEY
+    code, out, _ = run(monkeypatch, capsys, argv, KEY.encode())
+    assert code == 0 and f"credentials: {cred} (ANTHROPIC_API_KEY unchanged)\n" in out
+
+
+def test_an_open_mode_with_new_bytes_is_rewritten_0600(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    cred = write_cred(f"{HEADER}ANTHROPIC_API_KEY=old\n", 0o644)
+    code, out, _ = run(monkeypatch, capsys, ["--provider", "anthropic", "--key-stdin"],
+                       KEY.encode())
+    assert code == 0 and f"credentials: {cred} (ANTHROPIC_API_KEY stored)\n" in out
+    assert stat.S_IMODE(cred.stat().st_mode) == 0o600
+
+
+def test_an_open_mode_not_owned_is_refused(
+        ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    cred = write_cred(f"{HEADER}ANTHROPIC_API_KEY={KEY}\n", 0o644)
+    real = os.geteuid()
+    monkeypatch.setattr(os, "geteuid", lambda: real + 4242)
+    before = tree(tmp_path)
+    code, out, err = run(monkeypatch, capsys, ["--provider", "anthropic", "--key-stdin"],
+                         KEY.encode())
+    assert (code, out) == (2, "")
+    assert err == (f"error: setup: {cred} is readable by group or others and not owned by "
+                   "you; fix it by hand\n")
+    assert tree(tmp_path) == before and stat.S_IMODE(cred.stat().st_mode) == 0o644
+
+
+def test_a_file_swapped_before_the_chmod_is_left_alone(
+        ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    text = f"{HEADER}ANTHROPIC_API_KEY={KEY}\n"
+    cred = write_cred(text, 0o644)
+    real_create = provider_setup.create_config_dir
+
+    def swap(folder: Path) -> None:
+        real_create(folder)
+        if folder == cred.parent:                  # another file (new inode), same bytes
+            other = cred.with_name("other.env")
+            other.write_text(text)
+            other.chmod(0o644)
+            os.rename(other, cred)
+
+    monkeypatch.setattr(provider_setup, "create_config_dir", swap)
+    code, _, err = run(monkeypatch, capsys, ["--provider", "anthropic", "--key-stdin"],
+                       KEY.encode())
+    assert code == 1
+    assert err == f"error: setup: {cred} changed during setup; nothing written to it\n"
+    assert stat.S_IMODE(cred.stat().st_mode) == 0o644
 
 
 @pytest.mark.parametrize("kind", ["link", "directory", "invalid entry", "not UTF-8"])

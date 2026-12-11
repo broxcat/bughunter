@@ -34,6 +34,7 @@ from bughunter.llm.anthropic_provider import ANTHROPIC_HOST
 
 ProviderKind = Literal["anthropic", "openai-compatible"]
 FileAction = Literal["created", "updated", "replaced", "unchanged"]
+CredentialsAction = Literal["stored", "unchanged", "permissions fixed"]
 
 PROVIDERS: Final[tuple[ProviderKind, ...]] = ("anthropic", "openai-compatible")
 CONFIG_TEMPLATE: Final = "config.example.toml"
@@ -82,7 +83,7 @@ class SetupResult:
     endpoint: str | None
     key_env: str | None
     credentials_path: Path | None
-    credentials_action: Literal["stored", "unchanged"] | None
+    credentials_action: CredentialsAction | None
     notes: tuple[str, ...]
 
 
@@ -409,6 +410,24 @@ def _write_replace(path: Path, data: bytes, *, expect: os.stat_result | None = N
     _write(path, lambda: _replace(path, data, expect=expect))
 
 
+def _fix_mode(path: Path, expect: os.stat_result) -> None:
+    """``chmod 600`` of the SAME file (never followed through a link, never rewritten: inode
+    and bytes kept); another file there by now => :func:`_changed`."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or (st.st_dev, st.st_ino) != (expect.st_dev,
+                                                                      expect.st_ino):
+            raise _changed(path)
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+
+
+def _write_mode(path: Path, expect: os.stat_result) -> None:
+    _write(path, lambda: _fix_mode(path, expect))
+
+
 def _write_card(path: Path, data: bytes, force: bool) -> None:
     _write(path.parent, lambda: create_config_dir(path.parent))
     if force:
@@ -509,7 +528,8 @@ def apply_setup(req: SetupRequest) -> SetupResult:
             notes.append(f"{user_card} masks the shipped card {req.card_name}: it is the one "
                          "used")
     cred_path: Path | None = None
-    cred_action: Literal["stored", "unchanged"] | None = None
+    cred_action: CredentialsAction | None = None
+    cred_stat: os.stat_result | None = None
     cred_text = new_cred = ""
     if req.key is not None and key_env is not None:
         cred_path = config.user_credentials_path()
@@ -528,7 +548,16 @@ def apply_setup(req: SetupRequest) -> SetupResult:
         if dir_mode is not None and stat.S_ISDIR(dir_mode) and dir_mode & 0o022:
             raise SetupError(f"{folder} is writable by group or others; run: chmod 700 {folder}")
         new_cred = set_credential(cred_text, key_env, req.key)
-        cred_action = "unchanged" if new_cred == cred_text else "stored"
+        if new_cred != cred_text:
+            cred_action = "stored"
+        elif current_cred is not None and current_cred[1].st_mode & 0o077:
+            # setup is its sole writer: an open mode on unchanged bytes is restored in place
+            if current_cred[1].st_uid != os.geteuid():
+                raise SetupError(f"{cred_path} is readable by group or others and not owned by "
+                                 "you; fix it by hand")
+            cred_action, cred_stat = "permissions fixed", current_cred[1]
+        else:
+            cred_action = "unchanged"
         if key_env in os.environ:
             notes.append(f"{key_env} is already set in the environment: it wins over "
                          f"{cred_path}")
@@ -555,6 +584,8 @@ def apply_setup(req: SetupRequest) -> SetupResult:
         _write_card(card_path, card_data, card_action == "replaced")
     if cred_path is not None and cred_action == "stored":
         _write_replace(cred_path, new_cred.encode("utf-8"))
+    elif cred_path is not None and cred_stat is not None:
+        _write_mode(cred_path, cred_stat)
     if current_config is None:
         _write_created(config_path, new_config.encode("utf-8"))
     elif config_action == "updated":

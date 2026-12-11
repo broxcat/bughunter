@@ -986,8 +986,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if result.endpoint is not None:
         print(f"endpoint: {result.endpoint}/chat/completions")
     if result.credentials_path is not None:
-        print(f"credentials: {result.credentials_path} ({result.key_env} "
-              f"{result.credentials_action})")
+        state = ("permissions fixed (0600)" if result.credentials_action == "permissions fixed"
+                 else f"{result.key_env} {result.credentials_action}")
+        print(f"credentials: {result.credentials_path} ({state})")
     elif result.key_env is not None:
         print(f"key: {result.key_env} not stored; read from the environment at run time")
     for note in result.notes:
@@ -4015,8 +4016,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="list model cards + external recon tools")
     p_status.set_defaults(func=cmd_status)
 
-    # No option ever carries a key (S9-D.3(1)); no abbreviation either: `--api-key x` must be
-    # refused, never read as --api-key-env.
+    # No option ever carries a key (S9-D.3(1)): --key/--api-key exist only to refuse it without
+    # echoing it; no abbreviation either (`--api-key-e x` is never read as --api-key-env).
     p_setup = sub.add_parser(
         "setup", allow_abbrev=False,
         help="configure the LLM provider (or create the config file if absent)")
@@ -4047,6 +4048,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument("--force", action="store_true",
                          help="openai-compatible: replace a different existing card of that "
                               "name")
+
+    class RefuseKeyOption(argparse.Action):
+        """``--key`` / ``--api-key``: refused with a FIXED line, the value never printed."""
+
+        def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace,
+                     values: object, option_string: str | None = None) -> None:
+            parser.exit(EXIT_USAGE, "error: setup never takes a key as an option: use the "
+                                    "prompt or --key-stdin\n")
+
+    p_setup.add_argument("--key", "--api-key", nargs="?", action=RefuseKeyOption,
+                         default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     p_setup.set_defaults(func=cmd_setup)
 
     p_doctor = sub.add_parser(
