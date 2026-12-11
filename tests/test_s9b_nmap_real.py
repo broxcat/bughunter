@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from bughunter.security import ExecutionPolicy, ScopeGuard, detect_scope_asset
-from bughunter.tools.recon import external
 from bughunter.tools.recon.external import (
     NMAP,
     NMAP_NO_NSE_NOTE,
@@ -93,11 +92,7 @@ def listener() -> Iterator[int]:
 
 @pytest.mark.skipif(shutil.which("nmap") is None, reason="nmap not installed")
 def test_i228_the_real_nmap_runs_run_nmaps_argv_against_loopback(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listener: int) -> None:
-    # Only the console-script heuristic is neutralised: when the venv interpreter resolves to
-    # /usr/bin (a distro Python), _python_script_dirs() holds /usr/bin and would hide an apt
-    # nmap there. Everything else — available()/run(), launch_isolated, the parsing — is real.
-    monkeypatch.setattr(external, "_python_script_dirs", lambda: set())
+        tmp_path: Path, listener: int) -> None:
     runner = _Recording()
     guard = _guard(listener)
     step = run_nmap(runner, guard, _ctx(tmp_path), [LOOPBACK], ReconIdentity.from_guard(guard),

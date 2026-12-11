@@ -105,9 +105,11 @@ class CommandRunner(Protocol):
 def _python_script_dirs() -> set[str]:
     """Directories that hold Python console scripts (venv/interpreter bin).
 
-    Our recon tools are Go binaries installed system-wide; they are NEVER Python console
-    scripts. Excluding these dirs stops a name collision — e.g. the ``httpx`` CLI from the
-    Python ``httpx`` package shadowing ProjectDiscovery's ``httpx`` — from a false positive.
+    Our recon tools are native binaries (Go, or nmap from the distro); they are NEVER Python
+    console scripts. Under these dirs :meth:`SubprocessRunner.available` accepts a tool ONLY
+    if it is an ELF (:func:`_is_elf`, PLAN §S9-C.2): the ``httpx`` CLI of the Python
+    ``httpx`` package (a TEXT script with a Python shebang) cannot pass for ProjectDiscovery's
+    ``httpx``, while ``/usr/bin/nmap`` next to a system ``python3`` is still found.
     """
     import contextlib
 
@@ -118,15 +120,34 @@ def _python_script_dirs() -> set[str]:
     return {os.path.realpath(d) for d in dirs if d}
 
 
+ELF_MAGIC: Final = b"\x7fELF"
+
+
+def _is_elf(path: str) -> bool:
+    """True iff ``path`` starts with :data:`ELF_MAGIC`. Reads at most 4 bytes; a short file
+    or any ``OSError`` (unreadable, a directory, vanished) => False. Never raises."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(len(ELF_MAGIC))
+    except OSError:
+        return False
+    return head == ELF_MAGIC
+
+
 class SubprocessRunner:
     """Default runner: resolves tools via PATH and runs them without a shell."""
 
     def available(self, tool: str) -> bool:
+        """PATH lookup (PLAN §S9-C.2): outside every :func:`_python_script_dirs` dir the
+        tool is accepted WITHOUT being read; inside one, only an ELF is (a Python console
+        script of the same name — text, shebang — stays excluded, fail closed)."""
         path = shutil.which(tool)
         if path is None:
             return False
         real = os.path.realpath(path)
-        return not any(real.startswith(d + os.sep) for d in _python_script_dirs())
+        if not any(real.startswith(d + os.sep) for d in _python_script_dirs()):
+            return True
+        return _is_elf(real)
 
     def run(
         self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,

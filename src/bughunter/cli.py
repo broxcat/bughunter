@@ -1362,10 +1362,16 @@ def _burp_doctor_lines(cfg: BurpMcpConfig, client: BurpMcpClient,
     return lines, None
 
 
+BURP_DOCTOR_NO_SCOPE: Final = ("burp doctor: no scope.json for '{target}'; create it first "
+                               "(e.g. bughunter recon {target})")
+
+
 def cmd_burp_doctor(args: argparse.Namespace) -> int:
     """Connect to the configured Burp MCP server (initialize + tools/list), print what is
     resolved/unavailable/denied; ``--item-shape`` reads ONE history item and prints its
-    shape only. Writes nothing (no workspace). Config invalid / Burp unavailable => exit 2."""
+    shape only. Writes nothing (no workspace). ``target`` (optional): connect with the
+    User-Agent of that workspace's existing ``scope.json`` (read only). Config invalid,
+    scope.json absent/invalid or Burp unavailable => exit 2."""
     from bughunter.integrations.burp_mcp import (
         BurpConfigError,
         BurpUnavailable,
@@ -1378,8 +1384,22 @@ def cmd_burp_doctor(args: argparse.Namespace) -> int:
         cfg = load_burp_config(resolve_burp_config_path(args.burp_config))
     except BurpConfigError as exc:
         return _fail(f"Burp MCP config: {exc}")
-    try:  # no target => no workspace: the global resolution (PLAN §S9.7(2)), before connecting
-        user_agent = config.required_user_agent()
+    scope: Scope | None = None
+    if args.target is not None:  # read only (§S9-C.3): no derivation, no view, no workspace
+        path = config.scope_path(args.target)
+        try:
+            regular = stat.S_ISREG(path.lstat().st_mode)
+        except OSError:
+            regular = False
+        if not regular:  # never the global fallback: a typo must not go unnoticed
+            return _fail(BURP_DOCTOR_NO_SCOPE.format(target=args.target))
+        try:
+            scope = load_scope(path)
+        except (ValueError, OSError) as exc:  # ScopeError included
+            return _fail(f"burp doctor: invalid scope.json: {exc}")
+    try:  # resolved BEFORE connecting; no target => the global resolution (PLAN §S9.7(2))
+        user_agent = (config.required_user_agent() if scope is None
+                      else config.resolve_user_agent(scope)[0])
     except config.ConfigFileError as exc:  # fixed reason: never a value nor a key of the file
         return _fail(f"invalid config file {exc.path}: {exc.reason}")
     try:
@@ -3923,6 +3943,10 @@ def build_parser() -> argparse.ArgumentParser:
     burp_sub = p_burp.add_subparsers(dest="burp_command", required=True)
     p_burp_doctor = burp_sub.add_parser(
         "doctor", help="connect to Burp MCP and list resolved/unavailable/denied tools")
+    p_burp_doctor.add_argument(
+        "target", nargs="?", default=None,
+        help="connect with the User-Agent of this workspace's existing scope.json "
+             "(read only; else the global User-Agent)")
     p_burp_doctor.add_argument(
         "--burp-config", default=None, dest="burp_config",
         help="Burp MCP config YAML (else $BUGHUNTER_BURP_CONFIG; no implicit default)")
