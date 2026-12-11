@@ -1261,13 +1261,13 @@ def cmd_mcp_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
-def _burp_client_factory(cfg: BurpMcpConfig) -> BurpMcpClient:
+def _burp_client_factory(cfg: BurpMcpConfig, *, user_agent: str) -> BurpMcpClient:
     """The ONLY way the CLI builds a Burp MCP client (I46: tests spy on this module-global
     name, looked up at call time). Lazy import: no Burp code is loaded without a burp
-    command or flag."""
+    command or flag. ``user_agent``: the resolved User-Agent (PLAN §S9.7)."""
     from bughunter.integrations.burp_mcp.client import open_burp_client
 
-    return open_burp_client(cfg)
+    return open_burp_client(cfg, user_agent=user_agent)
 
 
 def _burp_doctor_lines(cfg: BurpMcpConfig, client: BurpMcpClient,
@@ -1316,8 +1316,12 @@ def cmd_burp_doctor(args: argparse.Namespace) -> int:
         cfg = load_burp_config(resolve_burp_config_path(args.burp_config))
     except BurpConfigError as exc:
         return _fail(f"Burp MCP config: {exc}")
+    try:  # no target => no workspace: the global resolution (PLAN §S9.7(2)), before connecting
+        user_agent = config.required_user_agent()
+    except config.ConfigFileError as exc:  # fixed reason: never a value nor a key of the file
+        return _fail(f"invalid config file {exc.path}: {exc.reason}")
     try:
-        with _burp_client_factory(cfg) as client:
+        with _burp_client_factory(cfg, user_agent=user_agent) as client:
             lines, failure = _burp_doctor_lines(cfg, client, args.item_shape)
     except BurpUnavailable as exc:
         return _fail(f"Burp MCP unavailable: {type(exc).__name__}: {exc}")

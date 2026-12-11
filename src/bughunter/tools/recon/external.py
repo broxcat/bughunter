@@ -590,6 +590,9 @@ def run_subfinder(
 ) -> ReconStep:
     """Enumerate subdomains of ``domain``; keep ONLY hosts the guard still allows.
 
+    No User-Agent on argv, by design (PLAN §S9.6(3)): subfinder only queries THIRD-PARTY
+    passive sources, never the target itself.
+
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``); the
     provider-keys file (``providers`` > ``$BUGHUNTER_SUBFINDER_PROVIDERS`` > default) is
     copied into the private HOME when valid, absent => no keys, invalid => skipped step."""
@@ -850,6 +853,9 @@ def run_gau(
 ) -> ReconStep:
     """Pull historical URLs for ``domain`` (gau has no header/rate flags we rely on).
 
+    No User-Agent on argv, by design (PLAN §S9.6(3)): gau only queries THIRD-PARTY archives,
+    never the target itself, so there is no target request to identify.
+
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``): no
     ``.gau.toml`` in the private HOME => gau's built-in defaults, no API key, no proxy."""
     if not runner.available(GAU):
@@ -1056,8 +1062,10 @@ def run_nuclei(
 
 # Pinned right after the binary: -n = no DNS (nor reverse) resolution, nothing is resolved
 # outside the guard; -Pn = no host discovery probes; -sT = TCP connect (the service runs
-# non-root); --noninteractive = no runtime console. NEVER -sV / NSE: version probes would be
-# application requests sent without our User-Agent (hyp. 361).
+# non-root); --noninteractive = no runtime console. NEVER -sV / -sC / -A / --script: version
+# probes and scripts would be application requests (hyp. 361). The workspace User-Agent still
+# rides on argv right after the pins (``--script-args http.useragent=...``, PLAN §S9.6(2)):
+# inert today (no NSE runs), it guarantees the UA if an HTTP script is ever added (hyp. 464).
 NMAP_PINS = ("-n", "-Pn", "-sT", "--noninteractive")
 NMAP_DEFAULT_PORTS = "80,443,8000,8080,8443,8888"
 NMAP_DEFAULT_PORTS_SET = frozenset({80, 443, 8000, 8080, 8443, 8888})
@@ -1065,6 +1073,16 @@ NMAP_DEFAULT_PORTS_SET = frozenset({80, 443, 8000, 8080, 8443, 8888})
 # service name => a predictable argv.
 NMAP_PORTS_RE = re.compile(r"[0-9]{1,5}(?:-[0-9]{1,5})?(?:,[0-9]{1,5}(?:-[0-9]{1,5})?)*")
 _NMAP_PORTID_RE = re.compile(r"[0-9]{1,5}")  # fullmatch only
+
+
+def nmap_useragent_arg(user_agent: str) -> str:
+    """The ``--script-args`` value carrying ``user_agent`` to NSE HTTP scripts. PURE.
+
+    NSE script-args grammar: inside a double-quoted value a backslash escapes the next
+    character, so ``\\`` and ``"`` are backslash-escaped (backslash FIRST); ``,`` and ``=``
+    need nothing inside the quotes."""
+    escaped = user_agent.replace("\\", "\\\\").replace('"', '\\"')
+    return f'http.useragent="{escaped}"'
 
 
 def _nmap_ports_ok(ports: str) -> bool:
@@ -1168,8 +1186,8 @@ def run_nmap(
         return ReconStep(tool=NMAP, ran=True, note="no in-scope IPs to scan",
                          dropped_out_of_scope=dropped)
     argv = [
-        NMAP, *NMAP_PINS, "--max-rate", str(identity.rate_per_second), "-p", ports,
-        "-oX", "-", *kept,
+        NMAP, *NMAP_PINS, "--script-args", nmap_useragent_arg(identity.user_agent),
+        "--max-rate", str(identity.rate_per_second), "-p", ports, "-oX", "-", *kept,
     ]
     source = os.environ if env is None else env
     res = launch_isolated(runner, NMAP, argv, source=source, timeout=timeout)

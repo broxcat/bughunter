@@ -45,13 +45,15 @@ class World:
         self.config = write_config(tmp_path, HTTP_CONFIG)
         self.server = FakeBurpServer()
         self.built: list[BurpMcpConfig] = []
+        self.user_agents: list[str] = []  # S9: the UA each factory call received (kw-only)
         self.monkeypatch = monkeypatch
-        self.spy(lambda cfg: BurpMcpClient(CallableTransport(self.server.handle), cfg))
+        self.spy(lambda cfg, _ua: BurpMcpClient(CallableTransport(self.server.handle), cfg))
 
-    def spy(self, make: Callable[[BurpMcpConfig], BurpMcpClient]) -> None:
-        def factory(cfg: BurpMcpConfig) -> BurpMcpClient:
+    def spy(self, make: Callable[[BurpMcpConfig, str], BurpMcpClient]) -> None:
+        def factory(cfg: BurpMcpConfig, *, user_agent: str) -> BurpMcpClient:
             self.built.append(cfg)
-            return make(cfg)
+            self.user_agents.append(user_agent)
+            return make(cfg, user_agent)
 
         self.monkeypatch.setattr(cli, "_burp_client_factory", factory)
 
@@ -146,7 +148,7 @@ def test_real_factory_path_over_mock_http(world: World, capsys: pytest.CaptureFi
     # only httpx.Client swapped for a MockTransport-backed one (no socket); counted.
     from bughunter.integrations.burp_mcp import transport_http
 
-    world.spy(_REAL_FACTORY)
+    world.spy(lambda cfg, ua: _REAL_FACTORY(cfg, user_agent=ua))
     endpoint = FakeHttpEndpoint(world.server, sse=True)
     made: list[dict[str, Any]] = []
     real_client = httpx.Client
@@ -205,7 +207,7 @@ def test_burp_unavailable_is_exit_2_never_a_crash(world: World,
     def down(_msg: dict[str, Any]) -> dict[str, Any] | None:
         raise BurpUnavailable("Burp MCP HTTP request failed (ConnectError)")
 
-    world.spy(lambda cfg: BurpMcpClient(CallableTransport(down), cfg))
+    world.spy(lambda cfg, _ua: BurpMcpClient(CallableTransport(down), cfg))
     code, out, err = _run(_doctor(world), capsys)
     assert (code, out) == (2, "")
     assert err == ("error: Burp MCP unavailable: BurpUnavailable: Burp MCP HTTP request "
@@ -214,7 +216,7 @@ def test_burp_unavailable_is_exit_2_never_a_crash(world: World,
 
 def test_factory_raising_unavailable_is_exit_2(world: World,
                                                capsys: pytest.CaptureFixture[str]) -> None:
-    def boom(cfg: BurpMcpConfig) -> BurpMcpClient:
+    def boom(cfg: BurpMcpConfig, _ua: str) -> BurpMcpClient:
         raise BurpUnavailable("cannot start the Burp MCP stdio proxy (FileNotFoundError)")
 
     world.spy(boom)

@@ -159,8 +159,14 @@ BurpProbe = Callable[[str], "tuple[bool, str]"]
 def _default_burp_probe(url: str) -> tuple[bool, str]:
     import httpx
 
+    from bughunter.config import ConfigFileError, required_user_agent
+
     try:
-        resp = httpx.get(url, timeout=2.0)
+        user_agent = required_user_agent()  # the resolved UA, never httpx's default (§S9.7)
+    except ConfigFileError:  # fixed reason, and NO request at all
+        return False, "config.toml invalid — fix it before probing Burp"
+    try:
+        resp = httpx.get(url, timeout=2.0, headers={"User-Agent": user_agent})
     except httpx.HTTPError as exc:
         return False, f"not reachable at {url} ({type(exc).__name__})"
     return True, f"reachable at {url} (HTTP {resp.status_code})"

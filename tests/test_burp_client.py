@@ -725,12 +725,13 @@ def test_open_burp_client_builds_without_connecting(tmp_path: Path) -> None:
     from bughunter.integrations.burp_mcp.transport_http import StreamableHttpTransport
     from bughunter.integrations.burp_mcp.transport_stdio import StdioSubprocessTransport
 
-    http = open_burp_client(_cfg(tmp_path))
+    http = open_burp_client(_cfg(tmp_path), user_agent="bh/1.0")
     assert isinstance(http._transport, StreamableHttpTransport)
     assert http._transport._client.follow_redirects is False
     assert http._transport._client.trust_env is False
     http.close()
-    stdio = open_burp_client(load_burp_config(write_config(tmp_path, STDIO_CONFIG, "s.yaml")))
+    stdio = open_burp_client(load_burp_config(write_config(tmp_path, STDIO_CONFIG, "s.yaml")),
+                             user_agent="bh/1.0")
     assert isinstance(stdio._transport, StdioSubprocessTransport)
     assert stdio._transport._proc is None  # spawned lazily, at the first message only
     stdio.close()

@@ -40,11 +40,13 @@ from bughunter.integrations.burp_mcp.transport_http import StreamableHttpTranspo
 assert no_network  # autouse anti-socket fixture (imported for pytest)
 
 URL = "http://127.0.0.1:9876/mcp"
+UA = "bh-burp-test/1.0"
 SMALL = BurpLimits(max_response_bytes=64 * 1024)
 
 
 def _transport(endpoint: Any, limits: BurpLimits = SMALL) -> StreamableHttpTransport:
-    return StreamableHttpTransport(URL, limits=limits, client=mock_client(endpoint))
+    return StreamableHttpTransport(URL, limits=limits, user_agent=UA,
+                                   client=mock_client(endpoint))
 
 
 def _req(i: int = 1, method: str = "tools/list") -> dict[str, Any]:
@@ -63,7 +65,7 @@ def _json(body: dict[str, Any], headers: dict[str, str] | None = None) -> httpx.
 
 
 def test_default_client_never_follows_redirects_nor_reads_the_env() -> None:
-    transport = StreamableHttpTransport(URL, limits=BurpLimits())
+    transport = StreamableHttpTransport(URL, limits=BurpLimits(), user_agent=UA)
     client = transport._client
     assert client.follow_redirects is False
     assert client.trust_env is False
@@ -77,14 +79,14 @@ def test_default_client_never_follows_redirects_nor_reads_the_env() -> None:
 def test_injected_client_must_be_locked_down(kwargs: dict[str, bool]) -> None:
     client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200)), **kwargs)
     with pytest.raises(ValueError, match="follow_redirects=False"):
-        StreamableHttpTransport(URL, limits=SMALL, client=client)
+        StreamableHttpTransport(URL, limits=SMALL, user_agent=UA, client=client)
 
 
 @pytest.mark.parametrize("url", ["http://localhost:9876/mcp", "http://example.com/mcp",
                                  "http://10.1.2.3/mcp", "http://127.0.0.1/mcp?x=1"])
 def test_non_loopback_url_refused_at_the_transport_too(url: str) -> None:
     with pytest.raises(BurpConfigError):
-        StreamableHttpTransport(url, limits=SMALL,
+        StreamableHttpTransport(url, limits=SMALL, user_agent=UA,
                                 client=mock_client(lambda r: httpx.Response(200)))
 
 

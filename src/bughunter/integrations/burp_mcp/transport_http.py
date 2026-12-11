@@ -12,7 +12,9 @@ imports ``httpx``.
   server->client requests ignored, until the response with the expected id; same cumulative
   cap;
 * ``Mcp-Session-Id`` captured from the ``initialize`` reply and echoed verbatim (never
-  logged); ``MCP-Protocol-Version`` sent once negotiated.
+  logged); ``MCP-Protocol-Version`` sent once negotiated;
+* ``User-Agent`` = the resolved User-Agent passed to the constructor (PLAN §S9.7), on every
+  request — never a built-in constant.
 """
 
 from __future__ import annotations
@@ -32,7 +34,6 @@ __all__ = ["StreamableHttpTransport"]
 
 _ACCEPT = "application/json, text/event-stream"
 _SESSION_ID = re.compile(r"[\x21-\x7e]{1,256}")  # MCP: visible ASCII only
-_USER_AGENT = "bughunter-burp-mcp-client"
 _monotonic = time.monotonic  # seam for deadline tests
 
 
@@ -43,10 +44,14 @@ def _media_type(response: httpx.Response) -> str:
 
 class StreamableHttpTransport:
     def __init__(
-        self, url: str, *, limits: BurpLimits, client: httpx.Client | None = None
+        self, url: str, *, limits: BurpLimits, user_agent: str,
+        client: httpx.Client | None = None,
     ) -> None:
         self._url = check_loopback_url(url)
         self._limits = limits
+        # The RESOLVED User-Agent (PLAN §S9.7(2)), set on EVERY request below, an injected
+        # client included: no constant identity on the wire.
+        self._user_agent = user_agent
         if client is None:
             client = httpx.Client(
                 follow_redirects=False,
@@ -100,7 +105,7 @@ class StreamableHttpTransport:
             "Content-Type": "application/json",
             "Accept": _ACCEPT,
             "Accept-Encoding": "identity",
-            "User-Agent": _USER_AGENT,
+            "User-Agent": self._user_agent,
         }
         if self._session_id is not None:
             headers["Mcp-Session-Id"] = self._session_id
