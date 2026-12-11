@@ -1,0 +1,13 @@
+{
+  "schema": "bughunter/assets@1",
+  "assets": [
+    {"host": "app.demo.example", "ips": [], "fmt": "WILDCARD_DOMAIN", "source": "subfinder", "status": 200, "title": "Demo app", "tech": ["Cloudflare", "Next.js:13", "React"], "favicon_hash": null, "content_length": 1200, "cdn": true, "cdn_name": "cloudflare", "cluster_id": "c1", "clone_of": null, "ports": [443], "urls": ["https://app.demo.example/"]},
+    {"host": "app2.demo.example", "ips": [], "fmt": "WILDCARD_DOMAIN", "source": "subfinder", "status": 200, "title": "Demo app", "tech": ["Cloudflare", "React"], "favicon_hash": null, "content_length": 1200, "cdn": true, "cdn_name": "cloudflare", "cluster_id": "c1", "clone_of": "app.demo.example", "ports": [443], "urls": ["https://app2.demo.example/"]},
+    {"host": "blog.demo.example", "ips": [], "fmt": "WILDCARD_DOMAIN", "source": "subfinder", "status": 200, "title": "Demo blog", "tech": ["Nginx", "PHP:8.1", "WordPress:6.4"], "favicon_hash": null, "content_length": 5300, "cdn": false, "cdn_name": null, "cluster_id": null, "clone_of": null, "ports": [80, 443, 8080], "urls": ["https://blog.demo.example/"]},
+    {"host": "api.demo.example", "ips": [], "fmt": "WILDCARD_DOMAIN", "source": "subfinder", "status": 200, "title": "", "tech": ["Django", "Python"], "favicon_hash": null, "content_length": 90, "cdn": false, "cdn_name": null, "cluster_id": null, "clone_of": null, "ports": [443, 8443], "urls": ["https://api.demo.example/"]}
+  ],
+  "clusters": [],
+  "oos_drops": {},
+  "cdn_excluded": 0,
+  "exclusions": ["legacy.demo.example"]
+}

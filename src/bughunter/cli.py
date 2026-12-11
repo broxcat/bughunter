@@ -1122,6 +1122,26 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_notebook(args: argparse.Namespace) -> int:
+    """OFFLINE (§S8-B.2): regenerate ``hunt.md`` and the ``findings/`` drafts from local files
+    only — no card, no ScopeGuard, no HTTP client; nothing is created without a workspace."""
+    config.load_dotenv()
+    tdir = config.target_dir(args.target)
+    if not tdir.is_dir():
+        print(f"error: no workspace for '{args.target}': run bughunter recon {args.target} first",
+              file=sys.stderr)
+        return EXIT_USAGE
+    from bughunter.notebook import write_notebook
+
+    result = write_notebook(tdir, hunt_root=assets.skills_root() / "hunt",
+                            show_mutating=args.show_mutating)
+    for name, status in result.statuses:
+        print(f"{name}: {status}")
+    for note in result.notes:
+        print(f"note: {note}", file=sys.stderr)
+    return EXIT_USAGE if result.refused else 0
+
+
 def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard | None, *,
                  enable_mutation: bool) -> McpRuntime:
     """The MCP runtime of ``mcp serve``: its model calls (surface / hunt / validate) go
@@ -3785,6 +3805,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser("report", help="print findings sorted by severity")
     add_target(p_report)
     p_report.set_defaults(func=cmd_report)
+
+    p_notebook = sub.add_parser(
+        "notebook", help="offline: refresh hunt.md + findings/ drafts from local files")
+    add_target(p_notebook)
+    p_notebook.add_argument(
+        "--show-mutating", action="store_true", dest="show_mutating",
+        help="also list the checks of the human opt-in (mutating) checklists; enables nothing")
+    p_notebook.set_defaults(func=cmd_notebook)
 
     p_mcp = sub.add_parser("mcp", help="MCP server: expose the engine to Claude/ChatGPT")
     mcp_sub = p_mcp.add_subparsers(dest="mcp_command", required=True)
