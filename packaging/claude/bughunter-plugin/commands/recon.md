@@ -10,8 +10,8 @@ Enumerate the in-scope attack surface using the engine — do not guess endpoint
    deterministic and burns no model tokens.
 2. Read back a concise summary of the resulting endpoint ledger: counts, which endpoints
    are authenticated, and which carry object-id parameters (IDOR candidates). The raw
-   output stays on disk in `state/<target>/`; surface only bounded facts here.
+   output stays on disk in `bughunter_<target>/`; surface only bounded facts here.
 3. Keep every request in scope — the `scope_guard` rejects anything outside
-   `state/<target>/scope.json`. Do not fabricate findings; recon only maps surface.
+   `bughunter_<target>/scope.json`. Do not fabricate findings; recon only maps surface.
 
 Next step is usually `/surface` to prioritise, then `/hunt` on the top IDOR candidate.

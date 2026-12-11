@@ -10,7 +10,7 @@ of truth.
 
 - **Authorized testing only.** Test exclusively assets you are authorized to test.
 - **In-scope only.** Scope is enforced in code (`security/scope_guard.py`,
-  `state/<target>/scope.json`). The commands never bypass the guard or widen scope.
+  `bughunter_<target>/scope.json`). The commands never bypass the guard or widen scope.
 - **Non-destructive PoC.** Read-only probes; benign evidence only. Mutation is OFF by
   default.
 - **No exfiltration.** Redact tokens, cookies, session ids and other users' PII. Reference

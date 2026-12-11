@@ -8,7 +8,7 @@ Assemble a human-reviewable report from **confirmed** findings for the active ta
 
 1. Read the finding schema and rules of engagement in `src/bughunter/AGENTS.md`, and the
    relevant `src/bughunter/skills/vuln/*/SKILL.md` for the vuln class. Use the engine's
-   `status` tool / the on-disk `state/<target>/` ledger as the source of findings — do not
+   `status` tool / the on-disk `bughunter_<target>/` ledger as the source of findings — do not
    invent or upgrade a finding's severity.
 2. Include only findings with captured evidence (`evidence.captured == true` with real
    `request_ref`/`response_ref`). Drop anything unconfirmed.

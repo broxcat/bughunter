@@ -4,10 +4,6 @@
 card that exists) and every packaging text names the workspace ``bughunter_<target>/``.
 (2) Under ``packaging/`` the old ``state/<target>`` layout is only named by the systemd
 migration note; every ``models/*.yaml`` cited under ``packaging/`` or in ``README.md`` exists.
-
-Deviation (reported): ``packaging/claude/**`` still names ``state/<target>/`` in its plugin
-texts, but it is frozen byte for byte by I235 and out of this increment's files, so it is left
-out of check (2) — a follow-up, not a regression this test can carry.
 """
 
 from __future__ import annotations
@@ -21,7 +17,6 @@ PACKAGING = REPO / "packaging"
 CONNECTOR = PACKAGING / "chatgpt" / "connector.json"
 OLD_LAYOUT = "state/<target>"
 MODEL_REF = re.compile(r"models/[A-Za-z0-9_./-]+\.yaml")
-FROZEN_ELSEWHERE = PACKAGING / "claude"   # I235: not touched by S9-C (see module docstring)
 
 
 def _texts(root: Path) -> list[Path]:
@@ -50,8 +45,6 @@ def test_i234_packaging_texts_name_the_workspace() -> None:
 def test_i234_old_layout_only_in_the_systemd_migration_note() -> None:
     hits: list[tuple[str, str]] = []
     for path in _texts(PACKAGING):
-        if path.is_relative_to(FROZEN_ELSEWHERE):
-            continue
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             if OLD_LAYOUT in line:
                 hits.append((path.relative_to(REPO).as_posix(), line))

@@ -8,7 +8,7 @@
     "target": {
       "type": "string",
       "title": "Target",
-      "description": "In-scope asset that already has state/<target>/scope.json (the server refuses to start without it)."
+      "description": "In-scope asset that already has bughunter_<target>/scope.json (the server refuses to start without it)."
     }
   }
 }
