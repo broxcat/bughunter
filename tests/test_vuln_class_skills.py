@@ -152,22 +152,22 @@ SIGNAL_KINDS: dict[str, dict[str, object]] = {
         "from": "endpoints.jsonl: names in the query string of url, plus params[].name",
     },
     "path": {"produced": True, "from": "endpoints.jsonl: path"},
-    "request_content_type": {
+    "request_content_type": {  # v1.47 (S10-C1.7): Bloc C2 adds a DISTINCT field
         "produced": False,
-        "from": "none: no ledger field records a request media type",
+        "from": "none: not observable from a recon GET (inferred from forms/hints in Bloc C2)",
     },
     "response_content_type": {
-        "produced": False,
-        "from": "endpoints.jsonl: content_type (recon leaves it empty)",
+        "produced": True,
+        "from": "endpoints.jsonl: content_type (response media type seen by recon httpx)",
     },
     "response_header": {
-        "produced": False,
-        "from": "none: recon persists no response header value",
+        "produced": True,
+        "from": "assets.json: assets[].headers of the endpoint host (allow-listed, scrubbed)",
     },
     "tech": {"produced": True, "from": "assets.json: assets[].tech of the endpoint host"},
     "dns_cname": {
-        "produced": False,
-        "from": "none: recon resolves no CNAME (httpx runs without -cname)",
+        "produced": True,
+        "from": "assets.json: assets[].cname of the endpoint host (httpx -cname)",
     },
 }
 # subject key read by each kind (the reference evaluator below is the executable semantics)
@@ -801,6 +801,17 @@ def test_i252_class_map_shape_and_canonical_bytes() -> None:
     assert list(t["signal_kinds"]) == list(SIGNAL_KINDS)
     for kind in SIGNAL_KINDS.values():
         assert list(kind) == ["produced", "from"]
+
+
+def test_i273_signal_kinds_produced_flags() -> None:
+    """S10-C1.7: recon now produces 3 of the 4 formerly inert kinds; request_content_type
+    stays unobservable from a recon GET."""
+    t = _class_map()
+    assert {k: v["produced"] for k, v in t["signal_kinds"].items()} == {
+        "param_name": True, "path": True, "request_content_type": False,
+        "response_content_type": True, "response_header": True, "tech": True,
+        "dns_cname": True,
+    }
 
 
 def test_i252_rules_are_well_formed() -> None:

@@ -15,7 +15,8 @@ from urllib.parse import parse_qsl, urlsplit
 
 from bughunter.memory import Endpoint
 
-ASSETS_SCHEMA: Final = "bughunter/assets@1"
+# S10-C1.6: @2 is a strict superset of @1 (the notebook reads only the @1 keys).
+ASSETS_SCHEMAS: Final = ("bughunter/assets@1", "bughunter/assets@2")
 
 STACK_RULES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("django", ("django",)),
@@ -70,7 +71,7 @@ def _is_int(value: object) -> bool:
 
 def usable_assets(doc: object | None) -> list[AssetFacts] | None:
     """The entries of a usable ``assets.json`` (first entry of a host wins), else ``None``."""
-    if not isinstance(doc, dict) or doc.get("schema") != ASSETS_SCHEMA:
+    if not isinstance(doc, dict) or doc.get("schema") not in ASSETS_SCHEMAS:
         return None
     entries = doc.get("assets")
     if not isinstance(entries, list):

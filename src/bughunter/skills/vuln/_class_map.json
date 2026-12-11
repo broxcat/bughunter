@@ -12,23 +12,23 @@
     },
     "request_content_type": {
       "produced": false,
-      "from": "none: no ledger field records a request media type"
+      "from": "none: not observable from a recon GET (inferred from forms/hints in Bloc C2)"
     },
     "response_content_type": {
-      "produced": false,
-      "from": "endpoints.jsonl: content_type (recon leaves it empty)"
+      "produced": true,
+      "from": "endpoints.jsonl: content_type (response media type seen by recon httpx)"
     },
     "response_header": {
-      "produced": false,
-      "from": "none: recon persists no response header value"
+      "produced": true,
+      "from": "assets.json: assets[].headers of the endpoint host (allow-listed, scrubbed)"
     },
     "tech": {
       "produced": true,
       "from": "assets.json: assets[].tech of the endpoint host"
     },
     "dns_cname": {
-      "produced": false,
-      "from": "none: recon resolves no CNAME (httpx runs without -cname)"
+      "produced": true,
+      "from": "assets.json: assets[].cname of the endpoint host (httpx -cname)"
     }
   },
   "rules": [

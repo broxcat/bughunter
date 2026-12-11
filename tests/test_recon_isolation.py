@@ -357,10 +357,10 @@ def test_cwd_is_the_private_home(tmp_path: Path, tool: str) -> None:
 def _expected_argv(tool: str) -> list[str]:
     return {
         # S6-2.1(1)(2): subfinder passive -all -recursive -oJ; httpx -nfs (R2) + passive
-        # fingerprint flags.
+        # fingerprint flags + S10-C1.2 passive signal flags.
         "subfinder": ["subfinder", "-duc", "-all", "-recursive", "-oJ", "-silent", "-d", APEX],
         "httpx": ["httpx", "-duc", "-json", "-silent", "-rl", "7", "-nfs",
-                  "-cdn", "-title", "-cl", "-td", *HEADERS],
+                  "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS],
         "katana": ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent", "-u", URL, "-depth", "2",
                    "-rate-limit", "7", *HEADERS],
         "gau": ["gau", "--subs", APEX],

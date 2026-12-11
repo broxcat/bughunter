@@ -37,6 +37,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "bughunter"
 HEADERS = ["-H", "User-Agent: bh/1.0", "-H", "X-Program: p"]
 NEW_KEYS = ["scheme", "port", "content_length", "tech", "cdn", "cdn_name", "ips"]
 OLD_KEYS = ["method", "url", "path", "host", "auth", "status", "title", "server"]
+SIGNAL_KEYS = ["headers", "content_type", "cname"]  # S10-C1.4, appended after NEW_KEYS
 
 
 class FakeRunner:
@@ -87,7 +88,7 @@ def test_httpx_argv_is_exact_with_nfs_and_never_favicon(tmp_path: Path) -> None:
     run_httpx(runner, _guard(), _ctx(tmp_path), hosts, _identity(), env={})
     (argv,) = runner.calls
     assert argv == ["httpx", "-duc", "-json", "-silent", "-rl", "7", "-nfs",
-                    "-cdn", "-title", "-cl", "-td", *HEADERS]
+                    "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS]  # S10-C1
     assert "-nfs" in argv
     assert not any(arg.startswith("-favicon") for arg in argv)  # F2 anti-regression
     assert runner.stdins == ["\n".join(hosts)]  # inputs on stdin ONLY
@@ -111,7 +112,7 @@ def test_httpx_full_record_keeps_old_keys_and_adds_the_new_ones() -> None:
         "host_ip": "10.0.0.2",
     }
     ep = _one(json.dumps(obj))
-    assert list(ep) == OLD_KEYS + NEW_KEYS
+    assert list(ep) == OLD_KEYS + NEW_KEYS + SIGNAL_KEYS
     assert ep == {
         "method": "GET", "url": "https://api.example.com:8443/x", "path": "/x",
         "host": "api.example.com", "auth": True, "status": 403, "title": "Hi",
@@ -120,6 +121,7 @@ def test_httpx_full_record_keeps_old_keys_and_adds_the_new_ones() -> None:
         "cdn": True, "cdn_name": "cloudflare",
         # canonical only (leading zero / upper case / junk ignored), numeric (version, int) order
         "ips": ["10.0.0.2", "10.0.0.10", "2001:db8::1"],
+        "headers": {}, "content_type": None, "cname": [],  # S10-C1: no signal in the record
     }
 
 
@@ -178,12 +180,12 @@ def test_httpx_tech_and_ips_tolerate_wrong_types() -> None:
 
 def test_httpx_plain_line_takes_scheme_and_port_from_the_url() -> None:
     ep = _one("http://www.example.com:8080/a")
-    assert list(ep) == OLD_KEYS + NEW_KEYS
+    assert list(ep) == OLD_KEYS + NEW_KEYS + SIGNAL_KEYS
     assert ep == {
         "method": "GET", "url": "http://www.example.com:8080/a", "path": "/a",
         "host": "www.example.com", "auth": False, "status": None, "title": "", "server": "",
         "scheme": "http", "port": 8080, "content_length": None, "tech": [], "cdn": False,
-        "cdn_name": None, "ips": [],
+        "cdn_name": None, "ips": [], "headers": {}, "content_type": None, "cname": [],
     }
 
 

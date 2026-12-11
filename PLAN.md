@@ -1,6 +1,15 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.46 — S10-B2 FIGÉ : 3 verticales bénignes déterministes (path_traversal, nosqli, jwt) câblées dans la boucle hunt (2026-12-11, branche `feat/s10-b2-verticals`, base 082684a)** :
+> **Statut : v1.47 — S10-C1 FIGÉ : signaux de réponse dans la recon déterministe (en-têtes allow-listés, Content-Type, CNAME) (2026-12-11, branche `feat/s10-c1-recon-signals`, base 163de1a)** :
+> PLAN + contrat exécutable (« Incrément S10-C1 », fin du fichier). httpx gagne `HTTPX_SIGNAL_FLAGS=("-irh","-ct","-cname")` (PASSIFS : même réponse unique +
+> une résolution CNAME de l'hôte en scope ; jamais `-irr`). `assets.json` passe à `bughunter/assets@2` (sur-ensemble strict de @1 : par asset `headers`
+> allow-listés + scrubés, `content_type`, `cname`) ; lecteurs acceptent {@1, @2}. Allow-list FIGÉE de 7 en-têtes, scrub de valeur (`location` via
+> `scrub_request_url`, nonce CSP masqué, cap 512, caractères de contrôle). `endpoints.jsonl` `content_type` rempli par httpx (média de RÉPONSE).
+> `recon.md` gagne « ## Response signals ». `_class_map.json` : response_header / response_content_type / dns_cname `produced:true`, request_content_type
+> reste false (Bloc C2). Zéro token LLM, aucun nouveau step, OOS_KEYS inchangé. I264–I276, hyp. 530–541. Reviewer PASS : `check.sh` vert (13897 passed,
+> 2 skipped), 20/20 mutants tués, delta golden exact. 1 suivi ouvert LOW (scrub CSP, §S10-C1.13).
+>
+> **Historique — v1.46 — S10-B2 FIGÉ : 3 verticales bénignes déterministes (path_traversal, nosqli, jwt) câblées dans la boucle hunt (2026-12-11, branche `feat/s10-b2-verticals`, base 082684a)** :
 > PLAN + contrat exécutable (« Incrément S10-B2 », fin du fichier). 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli et sur B1 :
 > sondes `tools/vuln/{path_traversal,nosqli,jwt}_probe.py`, décision par CODE sur bytes capturés, ordre canonique `idor,cmdi,xss,sqli,ssti,open_redirect,cors,path_traversal,nosqli,jwt,csrf`
 > (3 nouvelles actives read-only APRÈS cors et AVANT csrf mutante). Lève l'inertie S10-A pour ces 3 skills (nommés par la verticale ; `test_i253` amendé,
@@ -487,6 +496,19 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.47 (2026-12-11, S10-C1 — signaux de réponse dans la recon déterministe)** — PLAN + contrat exécutable. « Incrément S10-C1 » (fin du fichier) :
+  httpx `HTTPX_SIGNAL_FLAGS=("-irh","-ct","-cname")` après `HTTPX_FINGERPRINT_FLAGS` (passifs ; `-irr`/`-irrb`/`-sr`/`-srd`/`-fr`/`-fhr`/`-favicon`/`-bp`
+  interdits). Brut httpx complet sur disque local (inchangé, jamais relu ni donné à un modèle) ; seule l'allow-list FIGÉE (`access-control-allow-credentials,
+  access-control-allow-origin, content-security-policy, content-type, location, server, x-powered-by`) scrubée entre dans les dérivés. `assets.json`
+  `bughunter/assets@2` (+`headers`, `content_type`, `cname` par asset ; `base` + remplissage pass 2 comme `status` ; cname = union). Lecteurs notebook
+  acceptent {@1, @2} (`ASSETS_SCHEMAS`), @3/inconnu restent refusés. `endpoints.jsonl` `content_type` = média de réponse httpx (aucun nouveau champ
+  ledger). `recon.md` « ## Response signals » après « ## Open ports ». `_class_map.json` : 3 kinds `produced:true` + textes `from` (table §S10-A.6(2)
+  amendée), règles et `schema` 1 inchangés. Goldens routing/burp_off : seuls schéma, 3 clés par asset et la section vide bougent. I264–I276, hyp. 530–541.
+  Amendement (retour tooling) : `""` après nettoyage ⇒ absent AVANT le traitement par nom ; collision canonique = 1re clé brute triée possède le nom ;
+  `test_recon_nmap_ffuf.py` (imports épinglés) ajouté au périmètre I276. Amendement (retour core) : CSP — toute valeur de query masquée sans regarder le
+  nom (URL relative `report-uri /csp?sentry_key=` passait le filet), hyp. 533 corrigée, I266/I267 étendus ; `_asset_headers` filtre avant de trier ;
+  README l.207+l.213 ; helper e2e à horloge et `uuid4` épinglés (I274). Gate reviewer : `check.sh` vert (13897 passed, 2 skipped), 20/20 mutants
+  tués, delta golden exact. Suivi ouvert LOW §S10-C1.13 (CSP : query sans `=`, segment de chemin d'allure secrète).
 - **v1.46 (2026-12-11, S10-B2 — 3 verticales bénignes path_traversal/nosqli/jwt câblées dans la boucle hunt)** — PLAN + contrat exécutable. « Incrément
   S10-B2 » (fin du fichier) : 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli et sur B1. Sondes `tools/vuln/{path_traversal,nosqli,jwt}_probe.py`
   (mirror `ssti_probe`/`cors_probe`) ; décision par CODE sur bytes capturés. path_traversal : `known_file` PUBLIC REQUIS (jamais `/etc/passwd`), `facts.traversed`
@@ -16942,11 +16964,11 @@ consultées à la RÉDACTION ; rien n'est récupéré au runtime ; aucune de ces
    |---|---|---|---|
    | `param_name` | true | `endpoints.jsonl: names in the query string of url, plus params[].name` | `params: [str]` |
    | `path` | true | `endpoints.jsonl: path` | `path: str` |
-   | `request_content_type` | false | `none: no ledger field records a request media type` | `request_content_type: str` |
-   | `response_content_type` | false | `endpoints.jsonl: content_type (recon leaves it empty)` | `response_content_type: str` |
-   | `response_header` | false | `none: recon persists no response header value` | `headers: {nom: valeur}` |
+   | `request_content_type` | false | `none: not observable from a recon GET (inferred from forms/hints in Bloc C2)` *(amendé v1.47, §S10-C1.7)* | `request_content_type: str` |
+   | `response_content_type` | **true** *(v1.47)* | `endpoints.jsonl: content_type (response media type seen by recon httpx)` | `response_content_type: str` |
+   | `response_header` | **true** *(v1.47)* | `assets.json: assets[].headers of the endpoint host (allow-listed, scrubbed)` | `headers: {nom: valeur}` |
    | `tech` | true | `assets.json: assets[].tech of the endpoint host` | `tech: [str]` |
-   | `dns_cname` | false | `none: recon resolves no CNAME (httpx runs without -cname)` | `cname: [str]` |
+   | `dns_cname` | **true** *(v1.47)* | `assets.json: assets[].cname of the endpoint host (httpx -cname)` | `cname: [str]` |
 3. `rules` = liste ORDONNÉE ; règle = clés EXACTES `id, kind, pattern, classes`, ou `id, kind, header, pattern, classes` ssi `kind ==
    "response_header"` (`header` = nom en minuscules `^[a-z0-9]+(-[a-z0-9]+)*$`). `id` unique `^[a-z0-9]+(-[a-z0-9]+)*$` ; `pattern` = regex Python
    compilable, 1..200 caractères, `re.search(pattern, "") is None` (ne tire jamais sur une valeur vide) ; `classes` non vide, triée, sans doublon,
@@ -16959,6 +16981,8 @@ consultées à la RÉDACTION ; rien n'est récupéré au runtime ; aucune de ces
 5. **Construction du sujet** (contrat du futur consommateur, non implémentée en S10-A) depuis un endpoint `e` : `params` = noms de
    `parse_qsl(urlsplit(e.url).query, keep_blank_values=True)` + `[p["name"] for p in e.params]` ; `path = e.path` ; `response_content_type` = média de
    `e.content_type` (minuscules, sans paramètres) ; `tech` = `assets.json` `assets[host == e.host].tech` ; kinds non produits = vides.
+   *(v1.47, §S10-C1.7)* `headers` = `assets[host == e.host].headers` ; `cname` = `assets[host == e.host].cname` ; `request_content_type` = `""`
+   jusqu'au Bloc C2.
 6. **Couverture** : chaque kind est utilisé par ≥ 1 règle ; chaque classe est atteinte par ≥ 1 règle, dont ≥ 1 d'un kind `produced` (routable dès
    aujourd'hui) ; chaque `param_hints`/`endpoint_hints` d'une classe la route ; les échantillons canoniques `MUST_ROUTE` du test (redirect, next →
    open-redirect ; url → ssrf ; file, path → path-traversal ; template → ssti ; id_token, `/.well-known/jwks.json` → jwt ; requête `application/xml`,
@@ -17393,3 +17417,226 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
 - **hyp. 528** jwt « accepté/rejeté » décidé par 2xx vs non-2xx avec un contrôle OBLIGATOIRE de rejet sans token, qui élimine le faux positif documenté
   « l'endpoint se cale sur un cookie de session ».
 - **hyp. 529** reproductibilité nosqli : ≥ 2 essais du couple VRAI/FAUX, gardés petits pour respecter le budget RPS.
+
+## Incrément S10-C1 — signaux de réponse dans la recon déterministe : en-têtes allow-listés, Content-Type, CNAME (FIGÉ v1.47, 2026-12-11 ; base 163de1a)
+> La recon déterministe (zéro token LLM) capture 3 des 4 kinds `produced:false` de `skills/vuln/_class_map.json` : `response_header`,
+> `response_content_type`, `dns_cname`. `request_content_type` n'est PAS observable sur un GET de recon ⇒ reste `produced:false` (Bloc C2 : inféré des
+> formulaires/indices). Aucun nouveau step, aucun nouvel outil, aucune nouvelle requête HTTP, `OOS_KEYS` inchangé. Le brut httpx reste complet sur disque
+> local ; seule une allow-list FIGÉE de 7 en-têtes, scrubée valeur par valeur, entre dans les artefacts dérivés (`assets.json`, `recon.md`,
+> `endpoints.jsonl`) — lus par le LLM du harness (`/recon`, `/hunt` du plugin). Gate `./scripts/check.sh`, aucun réseau. I264–I276, hyp. 530–541.
+
+### S10-C1.1 Périmètre et non-buts
+- DANS : flags httpx (§.2), allow-list + scrub (§.3), contrat parseur (§.4), `bughunter/assets@2` (§.5), lecteurs {@1,@2} (§.6), `endpoints.jsonl`
+  `content_type` + `_class_map.json` (§.7), section `recon.md` (§.8).
+- HORS (non-buts FIGÉS) : aucun consommateur de `_class_map.json` dans `src/**.py` (I255 reste vrai) ; notebook ne LIT PAS `headers`/`content_type`/`cname`
+  d'asset (`AssetFacts` inchangé) ; `memory/views.py::surface_candidates` inchangé (aucun de ces champs n'entre dans la vue surface du modèle) ; ffuf /
+  katana / gau / nuclei ne produisent pas de `content_type` ; aucun `SKILL.md`, `skills/_manifest.json`, `skills/vuln/_manifest.json`, `skills/hunt/**`,
+  `AGENTS.md`, `packaging/**`, `memory/**`, `tools/safety.py`, `tools/requestlog.py` modifié (les deux derniers sont UTILISÉS, pas modifiés).
+
+### S10-C1.2 argv httpx (tooling, `tools/recon/external.py`)
+- Nouvelle constante, juste après `HTTPX_FINGERPRINT_FLAGS` : `HTTPX_SIGNAL_FLAGS: Final = ("-irh", "-ct", "-cname")`.
+- `run_httpx` : `argv = [HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(rate), *HTTPX_SCHEME_FLAGS, *HTTPX_FINGERPRINT_FLAGS, *HTTPX_SIGNAL_FLAGS,
+  *identity.header_args()]` ⇒ exactement `["httpx","-duc","-json","-silent","-rl",N,"-nfs","-cdn","-title","-cl","-td","-irh","-ct","-cname",*HEADERS]`.
+  Pass 1 et pass 2 partagent ce même argv (un seul `run_httpx`).
+- PASSIFS : `-irh` (en-têtes de la réponse, JSON seul) et `-ct` (média) sont calculés sur la MÊME réponse unique déjà reçue ; `-cname` = une requête DNS
+  CNAME sur l'hôte d'entrée, déjà en scope et déjà résolu par httpx. Zéro requête HTTP supplémentaire, zéro requête vers un autre hôte.
+- INTERDITS (anti-régression, `startswith`) : `-irr`, `-irrb` (vident aussi la REQUÊTE, donc les en-têtes d'identité), `-sr`, `-srd` (écrivent hors
+  workspace), `-fr`, `-fhr` (suivent un 3xx vers n'importe quel hôte), `-favicon` (F2), `-bp` (aperçu de corps).
+- Brut : `write_raw(ctx, HTTPX, res.stdout, "jsonl")` INCHANGÉ. Il contient désormais les en-têtes de réponse COMPLETS (Set-Cookie, WWW-Authenticate…)
+  sous `bughunter_<t>/raw/httpx/`, disque local seul — comme les dumps de sondes (qui incluent déjà les en-têtes de réponse). Aucun code ne relit ce brut
+  (`raw_ref` ne circule que comme pointeur ; `training/export` ne le lit pas) ; aucun chemin de code ne le passe à un modèle. Le scrub se fait à la
+  frontière brut → dérivés (§.3–§.5).
+
+### S10-C1.3 Allow-list + scrub de valeur (tooling, `tools/recon/external.py`, fonctions PURES, signatures FIGÉES)
+- `RESPONSE_HEADER_ALLOWLIST: Final = ("access-control-allow-credentials", "access-control-allow-origin", "content-security-policy", "content-type",
+  "location", "server", "x-powered-by")` — EXACTEMENT ces 7, triés. ALLOW-list : tout autre nom est ignoré par construction (en particulier `set-cookie`,
+  `cookie`, `authorization`, `www-authenticate`, `proxy-authenticate`, `x-api-key`, tout nom `*token*`/`*secret*`/`*session*`/`*auth*`).
+- `HEADER_VALUE_MAX_CHARS: Final = 512` ; `MAX_CNAMES: Final = 10`.
+- `canonical_header_name(raw: str) -> str` = `raw.strip().lower().replace("_", "-")` (httpx émet `access_control_allow_origin` ; forme stockée = nom HTTP
+  minuscule à tirets, celle de `_class_map.json` `header` et d'`evaluate()`).
+- `scrub_header_value(name: str, value: object, url: str) -> str | None` — ordre FIXE :
+  1. `str` tel quel ; `list` dont tous les éléments sont `str` ⇒ `", ".join(...)` ; autre ⇒ `None`. (Multi-valué httpx déjà joint par `", "` : gardé tel quel.)
+  2. chaque caractère de `\x00-\x1f` ou `\x7f` (CR, LF, TAB inclus) ⇒ une espace ; puis `.strip()` ; résultat `""` ⇒ `None` IMMÉDIATEMENT, AVANT
+     l'étape 3 (sinon `urljoin(url, "")` ferait d'un `location` vide l'URL du record elle-même ; amendement v1.47, retour tooling).
+  3. `name == "location"` ⇒ `scrub_request_url(urljoin(url, v))` (`tools/requestlog.py`, NON modifié : `safe_observation_url` retire userinfo + fragment et
+     masque TOUTES les valeurs de query, segments de chemin/labels d'hôte d'allure secrète masqués, ASCII, cap 512 avec `TRUNCATED_SUFFIX` ; `urljoin`
+     qui lève `ValueError` ⇒ `"[REDACTED URL]"`). Vérifié : `/login?next=%2Fhome&code=S#access_token=T` sur `https://app.example/a/b` ⇒
+     `https://app.example/login?next=[REDACTED]&code=[REDACTED]`.
+     `name == "content-security-policy"` ⇒ (a) `re.sub(r"'nonce-[^']*'", "'nonce-[REDACTED]'", v, flags=re.IGNORECASE)` ; (b) *(amendé v1.47)* TOUTE
+     valeur de paramètre de query de la chaîne, indépendamment du nom et de l'URL relative/absolue : `re.sub(r"([?&][^=\s;&?#]+=)[^&\s;#]*",
+     r"\1[REDACTED]", v)` (une CSP sans query reste octet pour octet ; sources `'sha256-…'` intactes) ; (c) `redact_observation_text(v)`.
+     Autres noms ⇒ `redact_observation_text(v)` (`tools/safety.py`, NON modifié ; vérifié : `*`, `true`, `null`, `https://a.example`, `nginx/1.25.3`,
+     `text/html; charset=utf-8` inchangés ; `report-uri …?sentry_key=X` ⇒ `sentry_key=[REDACTED]`).
+  4. `len(v) > 512` ⇒ `v[:512 - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX` (exactement 512 ; `TRUNCATED_SUFFIX` importé de `requestlog`).
+  5. `v == ""` ⇒ `None` (la clé sera ABSENTE, jamais `null`) — filet final après scrub ; l'étape 2 a déjà écarté le vide d'entrée.
+- `select_response_headers(header: object, url: str) -> dict[str, str]` : `header` = `obj.get("header")` httpx ; non-`dict` ⇒ `{}` ; clés `str` seules,
+  parcourues dans l'ordre TRIÉ des clés brutes ; nom canonique ∉ allow-list ⇒ ignoré ; collision de noms canoniques ⇒ la 1re (ordre trié brut) POSSÈDE
+  le nom MÊME si sa valeur scrube à `None` (nom alors absent ; une clé brute ultérieure ne comble PAS le trou) ; valeur `scrub_header_value` ;
+  `None` ⇒ absente ; résultat à clés triées.
+- `normalize_media_type(value: object) -> str | None` : `str` seul ; `value.split(";", 1)[0].strip().lower()` ; garde ssi fullmatch
+  `[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}`, sinon `None`.
+- `normalize_cnames(value: object) -> list[str]` : `list` seule (sinon `[]`) ; éléments `str` ; `.strip().lower().rstrip(".")` ; garde ssi longueur
+  1..253 et fullmatch `[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*` ; `sorted(set(...))[:MAX_CNAMES]`.
+
+### S10-C1.4 Contrat parseur `_parse_httpx` (tooling)
+- Le dict endpoint gagne 3 clés, APRÈS `**fingerprint` : `headers: dict[str,str]`, `content_type: str | None`, `cname: list[str]`.
+- Ligne JSON : APRÈS le test `_in_scope_url` (jamais avant : un record hors scope est compté dans `dropped` sans qu'aucun en-tête ne soit lu),
+  `signals = _httpx_signals(obj, url)` = `{"headers": h, "content_type": ct, "cname": normalize_cnames(obj.get("cname"))}` avec
+  `h = select_response_headers(obj.get("header"), url)` et `ct = normalize_media_type(obj.get("content_type")) or normalize_media_type(h.get("content-type"))`.
+- Ligne non JSON (URL nue) : `_httpx_no_signals()` ⇒ `{"headers": {}, "content_type": None, "cname": []}` (objets FRAIS, jamais partagés).
+- Pur et déterministe (aucune E/S, aucune horloge) ; docstring de `_parse_httpx` mise à jour. `run_httpx` inchangé hors argv.
+
+### S10-C1.5 `assets.json` = `bughunter/assets@2` (core, `orchestrator/recon_pipeline.py`)
+- `ASSETS_SCHEMA: Final = "bughunter/assets@2"`. @2 = SUR-ENSEMBLE STRICT de @1 : clés de premier niveau (`TOP_KEYS`) inchangées ; les 15 clés d'asset @1
+  inchangées (nom, type, règle de valeur) ; 3 clés d'asset NOUVELLES, TOUJOURS présentes :
+  - `headers` : objet `{nom: str}`, noms ⊂ `RESPONSE_HEADER_ALLOWLIST`, valeurs scrubées (§.3), `{}` si aucune, jamais `null`, jamais de valeur `""`.
+  - `content_type` : média de réponse nu, minuscule (`str`), ou `null`.
+  - `cname` : `list[str]` triée sans doublon, `[]` si aucun.
+- `_build_assets` (même `base` que titre/statut) :
+  `headers = _asset_headers(base)` ; `if not headers and second: headers = _asset_headers(second[0])` ;
+  `content_type = _asset_media(base)` ; `if content_type is None and second: content_type = _asset_media(second[0])` (miroir EXACT de la règle `status`) ;
+  `cname = sorted({c for r in records for c in _str_list(r.get("cname"))})[:MAX_CNAMES]` (union : propriété DNS de l'hôte, pas du port).
+  `_asset_headers(rec)` = `{k: v for k, v in sorted(headers.items()) if k in RESPONSE_HEADER_ALLOWLIST and isinstance(v, str) and v}` (écart admis : filtrer
+  AVANT de trier, pour ne jamais lever sur des clés de types mêlés ; résultat identique) (allow-list
+  RÉ-APPLIQUÉE en défense en profondeur ; `rec is None` ou non-dict ⇒ `{}`) ; `_asset_media(rec)` = `str` non vide sinon `None`. Hôtes sans record httpx
+  (IP nmap, etc.) ⇒ `{}` / `null` / `[]`.
+- Écrivain inchangé (`sort_keys`, `indent=2`, `ensure_ascii=True`, atomique). `README.md` l.207 et l.213 : `bughunter/assets@2` + mention des signaux de réponse.
+
+### S10-C1.6 Lecteurs : compatibilité {@1, @2} (core, `notebook/`)
+- `notebook/scoring.py` : `ASSETS_SCHEMA` REMPLACÉ par `ASSETS_SCHEMAS: Final = ("bughunter/assets@1", "bughunter/assets@2")` ; `usable_assets` :
+  `doc.get("schema") not in ASSETS_SCHEMAS` ⇒ `None`. Rien d'autre (le notebook ne lit pas les 3 nouveaux champs ; garde I211 inchangée, le notebook
+  n'importe toujours pas `orchestrator`).
+- `notebook/writer.py:107` : note EXACTE `"assets.json absent or not bughunter/assets@1|@2: assets derived from the endpoint hosts"`.
+- Tout autre schéma (`bughunter/assets@3`, `bughunter/assets`, absent) ⇒ refusé (pseudo-assets) comme avant. Règle : un futur @3 exige un bump PLAN.
+- `tests/test_notebook.py:505` : `{"schema": "bughunter/assets@2", ...}` REMPLACÉ par `{"schema": "bughunter/assets@3", "assets": []}` dans `bad`.
+- Fixture `tests/fixtures/notebook_ws/demo.example/assets.json` RESTE @1 (elle exerce la rétro-compatibilité ; NE PAS migrer).
+
+### S10-C1.7 `endpoints.jsonl` `content_type` + `_class_map.json` (core)
+- DÉCISION : `Endpoint.content_type` est REMPLI pour les endpoints produits par httpx (source déclarée de la table, précise par URL, champ existant ⇒
+  aucun changement de schéma ledger). `_endpoint_record(url, *, status=None, auth=False, content_type="")` gagne la clé `content_type` ; `_record_httpx`
+  passe `content_type=ct if isinstance(ct := ep.get("content_type"), str) else ""` ; `_record` : quand un record en remplace un existant (statut non `None`)
+  avec `content_type == ""` alors que l'existant en a un, il en HÉRITE ; persistance `Endpoint(..., content_type=str(rec.get("content_type") or ""))`.
+  Seeds / katana / gau / ffuf / nuclei ⇒ `""` (inchangé).
+- Sémantique FIGÉE : `Endpoint.content_type` = média de la RÉPONSE vue par la recon httpx ; provenance = `source == "recon"` + texte `from` de la table.
+  JAMAIS un média de requête : le Bloc C2 ajoutera un champ DISTINCT pour `request_content_type` (ne pas réutiliser celui-ci). Aucun champ de provenance
+  ajouté au ledger (bougerait chaque ligne `endpoints.jsonl` des goldens).
+- Conséquence vérifiée : lecteurs de `Endpoint.content_type` = `memory/ledger.py` (sérialisation) et `notebook/scoring.py::surfaces_of` SEULS (`json` ⇒
+  `api`+`json-body`, `form` ⇒ `form-body`, `xml` ⇒ `xml-body`) ; aucun hunter ne l'émet comme en-tête de requête ; `surface_candidates` ne l'expose pas.
+  Les scores notebook des workspaces RÉELS gagnent ces surfaces (voulu) ; fixtures/goldens inchangés (`content_type` y vaut `""`).
+- `_class_map.json` : `signal_kinds` = table §S10-A.6(2) amendée v1.47, LITTÉRALE :
+  `request_content_type` `{"produced": false, "from": "none: not observable from a recon GET (inferred from forms/hints in Bloc C2)"}` ;
+  `response_content_type` `{"produced": true, "from": "endpoints.jsonl: content_type (response media type seen by recon httpx)"}` ;
+  `response_header` `{"produced": true, "from": "assets.json: assets[].headers of the endpoint host (allow-listed, scrubbed)"}` ;
+  `dns_cname` `{"produced": true, "from": "assets.json: assets[].cname of the endpoint host (httpx -cname)"}`. Ordre des clés, autres kinds, `semantics`,
+  `rules` et `schema` (= 1) INCHANGÉS ; octets canoniques `json.dumps(t, indent=2, ensure_ascii=False) + "\n"`. Miroir octet pour octet dans
+  `tests/test_vuln_class_skills.py::SIGNAL_KINDS`. Vérifié : aucun golden ne hache `_class_map.json` ; I244 le liste par nom seulement.
+- Construction du sujet (§S10-A.6(5), contrat du futur consommateur, NON implémenté ici) : `headers`/`cname` = ceux de `assets[host == e.host]`
+  (signal d'HÔTE, pas d'endpoint) ; `response_content_type` = `e.content_type` ; `request_content_type` = `""` jusqu'au Bloc C2.
+
+### S10-C1.8 `recon.md` (core, `render_recon_md`)
+- Nouvelle section `## Response signals`, placée ENTRE `## Open ports` et `## Candidates`.
+- Une ligne par asset (ordre de `assets`, donc hôte trié) ayant `content_type` non nul OU `cname` non vide OU `headers` non vide :
+  `f"- {_md_value(host)}: type={_md_value(content_type)}; cname={_md_value(cname)}"` + pour chaque `(nom, valeur)` de `sorted(headers.items())` :
+  `f"; {nom}={_md_header(valeur)}"`, avec `_md_header(v) = _md_clean(v)[:_MAX_MD_HEADER]` et `_MAX_MD_HEADER: Final = 120` ; lecture via `_md_map`.
+  Exemple : `- app.example: type=application/json; cname=app.herokudns.com; access-control-allow-origin=*; server=nginx`.
+- Aucune ligne ⇒ `- none` (`_md_section`). Pur, octet-déterministe ; `test_no_src_code_reads_recon_md` inchangé.
+- PIÈGE : ce test refuse la sous-chaîne littérale `recon.md` dans TOUT `src/**.py` hors `recon_pipeline.py` ; aucun commentaire/docstring
+  d'un autre module (p.ex. `external.py`) ne doit l'écrire (dire « la vue humaine de la recon »).
+
+### S10-C1.9 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I264 argv httpx** — `HTTPX_SIGNAL_FLAGS == ("-irh","-ct","-cname")` ; argv == la liste exacte §.2 ; aucun argument ne commence par `-irr`, `-irrb`, `-sr`,
+  `-srd`, `-fr`, `-fhr`, `-favicon`, `-bp` (`test_recon_httpx_signals.py::test_i264_httpx_argv_signal_flags_exact` + argv amendés dans
+  `test_recon_s6_2_tooling.py`, `test_recon_isolation.py`).
+- **I265 Allow-list** — `RESPONSE_HEADER_ALLOWLIST` == le tuple littéral §.3 ; `select_response_headers` sur les 7 + {`set_cookie`, `cookie`, `authorization`,
+  `www_authenticate`, `proxy_authenticate`, `x_api_key`, `x_auth_token`, `x_csrf_token`, `x_session_id`, `x_secret`} ⇒ clés == les 7 seuls, triées
+  (`test_recon_httpx_signals.py`).
+- **I266 Scrub unitaire** — table épinglée : nonce CSP ; `location` relative / absolue / userinfo / fragment / `code=` / `access_token=` ; CR/LF/TAB/NUL ;
+  CSP `report-uri /csp?sentry_key=<s>` RELATIVE ⇒ `?sentry_key=[REDACTED]`, CSP sans query et `'sha256-…'` inchangées ; cap exact 512
+  finissant par `TRUNCATED_SUFFIX` ; liste jointe ; non-`str` et `""` ⇒ absent ; ACAO `*`, `https://a.example`, `null` et ACAC `true`
+  préservés OCTET POUR OCTET (`test_recon_httpx_signals.py`).
+- **I267 SCRUB bout en bout** — `tests/test_recon_signals_e2e.py::test_i267_no_secret_reaches_assets_recon_md_or_endpoints` : FakeRunner httpx émet un record
+  en scope dont `header` porte `set_cookie` (2 cookies), `authorization: Bearer …`, `x_api_key`, `www_authenticate`, `location:
+  https://u:<s>@app.example/cb?code=<s>&access_token=<s>#id_token=<s>`, `content_security_policy: script-src 'nonce-<s>';
+  report-uri /csp?sentry_key=<s>` (variante RELATIVE), ACAO `*`, plus
+  `content_type`, `cname`, chaque secret `<s>` contenant `S10C1SECRET` ⇒ `b"S10C1SECRET"` ABSENT des octets de `assets.json`, `recon.md` et
+  `endpoints.jsonl` ; ET PRÉSENT dans le brut `raw/httpx/*.jsonl` (anti-vacuité : le test injecte vraiment) ; ET `headers` de l'asset == dict attendu exact.
+- **I268 Parseur** — 3 clés + valeurs par défaut (ligne nue) ; deux appels sur le même stdout ⇒ égaux ; record hors scope : `_httpx_signals` jamais appelé
+  (espion monkeypatch : nb d'appels == nb de lignes JSON en scope) et `dropped` incrémenté ; tables de normalisation média (`Application/JSON;
+  charset=utf-8` ⇒ `application/json`, invalide ⇒ repli sur l'en-tête puis `None`) et CNAME (point final, casse, doublons, invalide, > 10)
+  (`test_recon_httpx_signals.py`).
+- **I269 assets@2** — `schema == "bughunter/assets@2"` ; `ASSET_KEYS` = les 15 @1 ∪ {`headers`,`content_type`,`cname`} ; types §.5 ; règle base +
+  remplissage pass 2 ; union cname ; un record injectant `set-cookie` dans `headers` ⇒ écarté par `_asset_headers` ; tous les tests d'assets @1 existants
+  passent sans autre modification que l'ensemble de clés (`test_recon_orchestration.py`, `test_recon_signals_e2e.py`).
+- **I270 Lecteurs** — `usable_assets` accepte @1 et @2 (mêmes `AssetFacts` pour les mêmes entrées : `test_s10c1_assets_v2_is_usable_and_scores_like_v1`) ;
+  refuse `@3`, `bughunter/assets`, schéma absent ; note writer exacte (`test_notebook.py`).
+- **I271 recon.md** — titre et position de section ; format de ligne épinglé sur l'exemple §.8 ; `- none` ; cap 120 ; `|`/CR/LF nettoyés ; pureté
+  (`test_recon_orchestration.py` : `SECTIONS` et la boucle `- none` incluent `## Response signals`).
+- **I272 endpoints.jsonl** — endpoint httpx ⇒ `content_type` = média nu ; autres sources ⇒ `""` ; héritage §.7 ; clés de `surface_candidates` ==
+  `{"id","method","path","host","auth","has_id","status","notes"}` (`test_recon_signals_e2e.py`).
+- **I273 Table** — `SIGNAL_KINDS` miroir ; drapeaux `{param_name:T, path:T, request_content_type:F, response_content_type:T, response_header:T, tech:T,
+  dns_cname:T}` ; `rules`, `semantics`, `schema` inchangés ; octets canoniques ; I252–I255 verts (`test_vuln_class_skills.py`).
+- **I274 Déterminisme, zéro modèle** — `test_zero_model_imports[orchestrator/recon_pipeline.py]` et `test_no_model_or_orchestrator_import[external.py]`
+  (I169) verts SANS modification ; deux runs sur la même sortie FakeRunner porteuse de signaux ⇒ `assets.json`, `recon.md`, `endpoints.jsonl`
+  identiques octet pour octet (`test_recon_signals_e2e.py` ; le helper épingle l'horloge de `Memory` et monkeypatche `uuid.uuid4`, seules sources non
+  déterministes hors code S10-C1).
+- **I275 Aucune nouvelle surface d'action** — `OOS_KEYS` inchangé ; liste des steps (outils, ordre) et nombre d'appels httpx inchangés ; aucune valeur
+  `cname` ni `location` n'apparaît dans `report.hosts`, les hôtes candidats, les `url`/`host` d'endpoints, un argv/stdin FakeRunner, ni une requête
+  `HttpClient` (favicon) (`test_recon_signals_e2e.py`).
+- **I276 Périmètre** (reviewer, git) — `git diff --stat 163de1a` ⊂ les fichiers de §.11 ; `git diff 163de1a --` sur `src/bughunter/skills/` (hors
+  `vuln/_class_map.json`), `src/bughunter/AGENTS.md`, `src/bughunter/memory`, `src/bughunter/tools/safety.py`, `src/bughunter/tools/requestlog.py`,
+  `packaging` VIDE.
+
+### S10-C1.10 Goldens et tests existants qui bougent (diff légitime EXHAUSTIF)
+- `tests/golden/routing_single_card.json` et `tests/golden/burp_off.json` (snapshot de `<STATE>/<t>/assets.json` + `recon.md`) : SEULS (a)
+  `bughunter/assets@1` ⇒ `@2`, (b) chaque asset + `"cname": []`, `"content_type": null`, `"headers": {}` (httpx absent du rig), (c) bloc
+  `## Response signals\n- none` entre Open ports et Candidates. RIEN d'autre : ni compte de tokens de trajectoire, ni prompt, ni ligne `endpoints.jsonl`,
+  ni hash de manifeste (aucun code de prompt ne lit `assets.json`/`recon.md`). Régénération : `BUGHUNTER_REGEN_GOLDEN=1 uv run pytest
+  tests/test_routing_single_card_golden.py tests/test_burp_off_golden.py tests/test_pipeline_item_equivalence.py`, puis relance sans la variable ; diff
+  normalisé relu. Si `tests/test_s4_disk_footprint.py` dérive une taille de ces snapshots, seul l'écart d'octets ci-dessus est admis.
+- Non bougés : `s4_state_files.json`, `campaign_report.{json,md}`, `pipeline_idor_orchestration.json`.
+- Tests amendés : `test_recon_s6_2_tooling.py` (argv l.~90 ; `SIGNAL_KEYS` + valeurs par défaut ajoutés aux listes de clés / dicts attendus
+  épinglés l.40/115/124/183/188, exigés par §.4, additif seul), `test_recon_isolation.py` (`_expected_argv["httpx"]`), `test_recon_orchestration.py`
+  (`ASSET_KEYS`, `SECTIONS`, l.623 `@2`, boucle `- none` de `test_render_recon_md_is_pure_and_cleans_cells`), `test_notebook.py` (l.505 + nouveau test
+  I270), `test_vuln_class_skills.py` (`SIGNAL_KINDS`), `test_recon_nmap_ffuf.py::test_imports_are_the_baseline_plus_three` (ensemble EXACT des imports
+  d'`external.py` : + `..requestlog` {`TRUNCATED_SUFFIX`, `scrub_request_url`} et `..safety` {`redact_observation_text`} exigés par §.3).
+
+### S10-C1.11 Répartition des rôles et fichiers FIGÉS
+- **tooling-engineer** (EN PREMIER : core importe ses constantes/fonctions) : `src/bughunter/tools/recon/external.py` (§.2–§.4) ;
+  `tests/test_recon_httpx_signals.py` (NOUVEAU : I264–I266, I268) ; `tests/test_recon_s6_2_tooling.py`, `tests/test_recon_isolation.py` (argv) ;
+  `tests/test_recon_nmap_ffuf.py` (imports épinglés d'`external.py`, §.10) ; `tests/test_recon_s6_2_tooling.py` couvre aussi `SIGNAL_KEYS` (§.10).
+- **core-engineer** (ENSUITE) : `src/bughunter/orchestrator/recon_pipeline.py` (§.5, §.7 endpoints, §.8) ; `src/bughunter/notebook/scoring.py`,
+  `src/bughunter/notebook/writer.py` (§.6) ; `src/bughunter/skills/vuln/_class_map.json` (§.7) ; `README.md` (l.207) ; `tests/test_recon_orchestration.py`,
+  `tests/test_notebook.py`, `tests/test_vuln_class_skills.py` ; `tests/test_recon_signals_e2e.py` (NOUVEAU : I267, I269, I272, I274, I275) ;
+  `tests/golden/{routing_single_card,burp_off}.json` (régénérés §.10).
+- **reviewer** (sans écriture) : gate, I276, relecture binaire de chaque invariant ; mutations attendues ROUGES sur I267 : ajouter `set-cookie` à
+  l'allow-list, retirer la règle nonce, remplacer `scrub_request_url` par l'identité pour `location`, lire les en-têtes AVANT `_in_scope_url` (I268).
+
+### S10-C1.12 Hypothèses prises (S10-C1)
+- **hyp. 530** ALLOW-list de 7 noms (pas une deny-list) : aucun en-tête porteur de secret ne peut entrer par construction ; les 7 couvrent les règles
+  actuelles (cors-acao/acac) + fingerprint (`server`, `x-powered-by`), CSP, média et redirections.
+- **hyp. 531** nom stocké = nom HTTP minuscule à tirets (forme de `_class_map.json` et d'`evaluate()`) ; `_`→`-` sur les clés httpx ; la collision avec un
+  vrai en-tête à underscore est acceptée (rare ; 1re clé brute triée gagne).
+- **hyp. 532** `location` résolu contre l'URL du record (`urljoin`) PUIS `scrub_request_url` : absolu donc exploitable comme indice open-redirect, valeurs
+  de query masquées, userinfo/fragment retirés ; stocké comme TEXTE, jamais une cible.
+- **hyp. 533** nonce CSP masqué (`'nonce-[REDACTED]'`) : jeton aléatoire par réponse, sans valeur de détection. *(Corrigé v1.47)* Le filet
+  `redact_observation_text` ne masque que les URL ABSOLUES : `report-uri /csp?sentry_key=X` passait en clair (trouvé par core). D'où la règle (b) :
+  toute valeur de query de la CSP masquée sans regarder le nom, AVANT le filet.
+- **hyp. 534** `headers`/`content_type` d'asset = record `base`, pass 2 ne remplit que l'absent (miroir de `status`) ; `cname` = union de tous les records
+  de l'hôte (propriété DNS, indépendante du port/schéma).
+- **hyp. 535** `endpoints.jsonl` `content_type` rempli (source déclarée de la table, précise par URL, champ existant) ; provenance = `source="recon"` + texte
+  `from` ; pas de nouveau champ ledger (bougerait tous les goldens `endpoints.jsonl`).
+- **hyp. 536** `request_content_type` reste `produced:false` ; le Bloc C2 ajoute un champ DISTINCT, `Endpoint.content_type` n'est jamais réutilisé pour un
+  média de requête.
+- **hyp. 537** bump `assets@2` (plutôt qu'enrichir @1 en place) : changement de contrat visible des consommateurs ; @2 sur-ensemble strict ; lecteurs
+  {@1,@2} ; la fixture notebook reste @1 pour exercer la compatibilité.
+- **hyp. 538** `_class_map.json` garde `schema` 1 : seule la valeur des drapeaux/`from` change, forme identique (bascule anticipée par §S10-A.6(2)).
+- **hyp. 539** brut httpx complet conservé (disque local, comme les dumps de sondes) ; le scrub est à la frontière brut → dérivés car `assets.json` /
+  `recon.md` sont lus par le LLM du harness (plugin `/recon`, `/hunt`).
+- **hyp. 540** valeurs d'en-tête tronquées à 120 car. dans `recon.md` (vue humaine/harness) ; le JSON garde le cap 512.
+- **hyp. 541** les valeurs `cname` ne passent PAS par le guard (hors scope par nature : c'est le signal de takeover) ; elles ne deviennent jamais hôte, URL
+  ni cible (I275).
+
+### S10-C1.13 Suivis ouverts (NON corrigés en C1 ; regex §.3 FIGÉE)
+- **F-C1-1 (LOW) scrub CSP incomplet** — survivent au scrub CSP : une query SANS `=` (`report-uri /csp?TOKEN`) et un segment de chemin d'allure secrète
+  (`/csp/<32hex>/report`, relatif ou absolu), alors que `location` masque de tels segments (`scrub_request_url`). Donnée issue d'un GET public anonyme.
+  Correctif suggéré (incrément ultérieur, amende I266/I267 et hyp. 533) : passer chaque jeton d'allure URL de la CSP par `safe_observation_url`.

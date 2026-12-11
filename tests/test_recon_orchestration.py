@@ -36,6 +36,7 @@ from bughunter.tools.base import RunCtx
 from bughunter.tools.http import HttpClient
 from bughunter.tools.recon.external import (
     NUCLEI_TEMPLATES_ENV,
+    RESPONSE_HEADER_ALLOWLIST,
     CommandResult,
     ReconStep,
 )
@@ -58,11 +59,12 @@ NEVER_WRITTEN = (OOS, REFUSED_IP, STRAY_IP)
 ASSETS = ["*.ex.com", "ex.org", "https://app.ex.io/app/", f"https://{CDN_IP}/",
           f"https://{SCAN_IP}/", INPUT_IP]
 TOP_KEYS = {"schema", "phase0", "assets", "clusters", "oos_drops", "cdn_excluded", "exclusions"}
-ASSET_KEYS = {"host", "ips", "fmt", "source", "status", "title", "tech", "favicon_hash",
-              "content_length", "cdn", "cdn_name", "cluster_id", "clone_of", "ports", "urls"}
+ASSET_KEYS_V1 = {"host", "ips", "fmt", "source", "status", "title", "tech", "favicon_hash",
+                 "content_length", "cdn", "cdn_name", "cluster_id", "clone_of", "ports", "urls"}
+ASSET_KEYS = ASSET_KEYS_V1 | {"headers", "content_type", "cname"}  # S10-C1.5: @2 superset
 CLUSTER_KEYS = {"id", "favicon_hash", "title", "content_length", "members"}
 SECTIONS = ["# Recon", "## Phase 0", "## Assets in scope", "## Clone clusters", "## CDN",
-            "## Open ports", "## Candidates", "## Out-of-Scope"]
+            "## Open ports", "## Response signals", "## Candidates", "## Out-of-Scope"]
 
 
 # --- scripted runner -------------------------------------------------------------------------
@@ -620,7 +622,7 @@ def test_assets_json_schema_types_and_order(world: World) -> None:
     raw = (world.views / "assets.json").read_bytes()
     inv = world.inventory()
     assert raw == (json.dumps(inv, sort_keys=True, indent=2, ensure_ascii=True) + "\n").encode()
-    assert set(inv) == TOP_KEYS and inv["schema"] == "bughunter/assets@1"
+    assert set(inv) == TOP_KEYS and inv["schema"] == "bughunter/assets@2"
     assert inv["phase0"] == {
         "subfinder": ["ex.com"],
         "httpx": ["ex.org", f"https://{CDN_IP}/", f"https://{SCAN_IP}/",
@@ -644,6 +646,12 @@ def test_assets_json_schema_types_and_order(world: World) -> None:
             assert all(isinstance(v, str) for v in a[key])
         assert a["tech"] == sorted(a["tech"]) and a["urls"] == sorted(set(a["urls"]))
         assert all(type(p) is int for p in a["ports"]) and a["ports"] == sorted(a["ports"])
+        assert isinstance(a["headers"], dict) and all(
+            k in RESPONSE_HEADER_ALLOWLIST and isinstance(v, str) and v
+            for k, v in a["headers"].items())
+        assert a["content_type"] is None or (isinstance(a["content_type"], str)
+                                             and a["content_type"])
+        assert isinstance(a["cname"], list) and a["cname"] == sorted(set(a["cname"]))
     for c in inv["clusters"]:
         assert set(c) == CLUSTER_KEYS and c["members"] == sorted(c["members"])
     assert inv["assets"] == world.report.assets
@@ -722,9 +730,56 @@ def test_render_recon_md_is_pure_and_cleans_cells() -> None:
     row = lines[lines.index("## Assets in scope") + 3]
     assert row.startswith("| h | - | ab\\|cyyy") and "\r" not in text
     assert len(row.split(" | ")[2]) == 80
-    for section in ("## Clone clusters", "## CDN", "## Open ports", "## Candidates"):
+    for section in ("## Clone clusters", "## CDN", "## Open ports", "## Response signals",
+                    "## Candidates"):
         assert lines[lines.index(section) + 1] == "- none"
     assert "- exclusions: -" in lines
+
+
+def _signals_inv(*assets: dict[str, object]) -> dict[str, object]:
+    return {"phase0": {}, "assets": list(assets), "clusters": [],
+            "oos_drops": dict.fromkeys(OOS_KEYS, 0), "cdn_excluded": 0, "exclusions": []}
+
+
+def _signal_lines(text: str) -> list[str]:
+    lines = text.split("\n")
+    start = lines.index("## Response signals")
+    return lines[start + 1:lines.index("", start)]
+
+
+def test_i271_response_signals_section_format_cap_and_cleaning() -> None:
+    """S10-C1.8: one line per asset carrying a signal, in asset order; the pinned example."""
+    long_csp = "default-src 'self' | x\r\ny" + "z" * 200
+    quiet: dict[str, object] = {"host": "a.example", "content_type": None, "cname": [],
+                                "headers": {}}
+    inv = _signals_inv(
+        quiet,
+        {"host": "app.example", "content_type": "application/json",
+         "cname": ["app.herokudns.com"],
+         "headers": {"server": "nginx", "access-control-allow-origin": "*"}},
+        {"host": "b.example", "content_type": None, "cname": ["b.github.io", "c.github.io"],
+         "headers": {}},
+        {"host": "c.example", "content_type": None, "cname": [],
+         "headers": {"content-security-policy": long_csp}},
+        {"host": "d.example", "content_type": "text/html"},
+    )
+    text = render_recon_md(inv, [])
+    assert text == render_recon_md(inv, [])
+    lines = text.split("\n")
+    assert lines.index("## Open ports") < lines.index("## Response signals") \
+        < lines.index("## Candidates")
+    got = _signal_lines(text)
+    assert got[:2] == [
+        "- app.example: type=application/json; cname=app.herokudns.com; "
+        "access-control-allow-origin=*; server=nginx",
+        "- b.example: type=-; cname=b.github.io, c.github.io",
+    ]
+    csp_value = got[2].split("; content-security-policy=", 1)[1]
+    assert got[2].startswith("- c.example: type=-; cname=-; content-security-policy=")
+    assert len(csp_value) == 120 and csp_value.startswith("default-src 'self' \\| xyzz")
+    assert "\r" not in text and got[3] == "- d.example: type=text/html; cname=-"
+    assert len(got) == 4  # a.example carries no signal: no line
+    assert _signal_lines(render_recon_md(_signals_inv(quiet), [])) == ["- none"]
 
 
 def test_no_src_code_reads_recon_md() -> None:

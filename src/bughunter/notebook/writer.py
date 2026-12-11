@@ -104,7 +104,7 @@ def _read_assets(target_dir: Path, notes: list[str]) -> object | None:
     except (OSError, ValueError, RecursionError):
         doc = None
     if usable_assets(doc) is None:
-        notes.append("assets.json absent or not bughunter/assets@1: assets derived from "
+        notes.append("assets.json absent or not bughunter/assets@1|@2: assets derived from "
                      "the endpoint hosts")
     return doc
 

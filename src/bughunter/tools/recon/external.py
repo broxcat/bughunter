@@ -41,7 +41,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Protocol
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, urljoin, urlsplit
 
 import yaml
 from yaml.events import (
@@ -62,6 +62,8 @@ from bughunter.security.policy import TestCategory
 from bughunter.security.scope import parse_http_url
 
 from ..base import RunCtx, write_raw
+from ..requestlog import TRUNCATED_SUFFIX, scrub_request_url
+from ..safety import redact_observation_text
 
 # Recon egress is active scanning; the guard applies the same axis-1 checks as any tool.
 _CATEGORY: TestCategory = "ACTIVE_SCANNING"
@@ -658,6 +660,13 @@ HTTPX_SCHEME_FLAGS = ("-nfs",)
 # wappalyzergo). NEVER "-favicon" (F2): it follows the target page's <link rel=icon href> /
 # <base href> to ANY host, unchecked by the guard; the favicon is fetched by HttpClient.
 HTTPX_FINGERPRINT_FLAGS = ("-cdn", "-title", "-cl", "-td")
+# S10-C1.2: PASSIVE response signals. -irh = the response headers (JSON only) and -ct = the
+# media type, both computed on the SAME single response already received; -cname = one DNS
+# CNAME query on the input host, already in scope and already resolved by httpx. Zero extra
+# HTTP request, zero request to another host. NEVER -irr / -irrb (they also dump the REQUEST,
+# identity headers included), -sr / -srd (write outside the workspace), -fr / -fhr (follow a
+# 3xx to ANY host), -favicon (F2), -bp (body preview).
+HTTPX_SIGNAL_FLAGS: Final = ("-irh", "-ct", "-cname")
 _HTTPX_PORT_RE = re.compile(r"[0-9]{1,5}")  # fullmatch
 
 
@@ -720,12 +729,144 @@ def _httpx_no_fingerprint() -> dict[str, object]:
     return {"content_length": None, "tech": [], "cdn": False, "cdn_name": None, "ips": []}
 
 
+# --- S10-C1.3: response signals — ALLOW-list + per-value scrub (pure functions) ---------------
+# The raw httpx JSONL keeps the COMPLETE response headers (local disk only, never re-read);
+# only these 7 names, scrubbed value by value, cross the raw -> derived boundary (assets.json,
+# the recon markdown and endpoints.jsonl are read by the harness LLM). ALLOW-list, not a
+# deny-list: any other name (set-cookie, cookie, authorization, www-authenticate, x-api-key,
+# *token*, ...) is ignored by construction. Sorted, frozen.
+RESPONSE_HEADER_ALLOWLIST: Final = (
+    "access-control-allow-credentials", "access-control-allow-origin",
+    "content-security-policy", "content-type", "location", "server", "x-powered-by",
+)
+HEADER_VALUE_MAX_CHARS: Final = 512
+MAX_CNAMES: Final = 10
+_CONTROL_CHARS_RE: Final = re.compile(r"[\x00-\x1f\x7f]")
+_CSP_NONCE_RE: Final = re.compile(r"'nonce-[^']*'", re.IGNORECASE)
+# Every query-parameter VALUE inside a CSP, name-agnostic: a RELATIVE ``report-uri
+# /csp?sentry_key=X`` is not a URL to redact_observation_text, only absolute ones are.
+_CSP_QUERY_VALUE_RE: Final = re.compile(r"([?&][^=\s;&?#]+=)[^&\s;#]*")
+_MEDIA_TYPE_RE: Final = re.compile(  # fullmatch
+    r"[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}")
+_CNAME_RE: Final = re.compile(  # fullmatch
+    r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*")
+
+
+def canonical_header_name(raw: str) -> str:
+    """httpx emits ``access_control_allow_origin``; the stored form is the lower-case dashed
+    HTTP name (the header-name form of the vuln class map)."""
+    return raw.strip().lower().replace("_", "-")
+
+
+def scrub_header_value(name: str, value: object, url: str) -> str | None:
+    """Scrub ONE allow-listed header value, FIXED order (PLAN §S10-C1.3):
+
+    1. ``str`` as is; a ``list`` of ``str`` joined by ``", "``; anything else => None;
+    2. every ``\\x00-\\x1f`` / ``\\x7f`` (CR, LF, TAB included) => one space, then strip;
+    3. ``location`` => ``scrub_request_url(urljoin(url, v))`` (``ValueError`` =>
+       ``[REDACTED URL]``); ``content-security-policy`` => nonces masked, then EVERY
+       query-parameter value masked (relative ``report-uri`` included, name-agnostic), then
+       :func:`redact_observation_text`; any other name => :func:`redact_observation_text`;
+    4. capped at EXACTLY :data:`HEADER_VALUE_MAX_CHARS`, ending with ``TRUNCATED_SUFFIX``;
+    5. ``""`` => None (the key is ABSENT, never null). An empty value is absent BEFORE step 3:
+       ``urljoin(url, "")`` would otherwise invent a ``location`` equal to the record URL."""
+    if isinstance(value, str):
+        v = value
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        v = ", ".join(value)
+    else:
+        return None
+    v = _CONTROL_CHARS_RE.sub(" ", v).strip()
+    if not v:
+        return None
+    if name == "location":
+        try:
+            joined = urljoin(url, v)
+        except ValueError:
+            v = "[REDACTED URL]"
+        else:
+            v = scrub_request_url(joined)
+    elif name == "content-security-policy":
+        v = _CSP_NONCE_RE.sub("'nonce-[REDACTED]'", v)
+        v = _CSP_QUERY_VALUE_RE.sub(r"\1[REDACTED]", v)
+        v = redact_observation_text(v)
+    else:
+        v = redact_observation_text(v)
+    if len(v) > HEADER_VALUE_MAX_CHARS:
+        v = v[:HEADER_VALUE_MAX_CHARS - len(TRUNCATED_SUFFIX)] + TRUNCATED_SUFFIX
+    return v or None
+
+
+def select_response_headers(header: object, url: str) -> dict[str, str]:
+    """The allow-listed, scrubbed subset of httpx's ``header`` object, keys sorted.
+
+    Non-dict => ``{}``; ``str`` keys only, walked in SORTED raw-key order; a canonical name
+    outside :data:`RESPONSE_HEADER_ALLOWLIST` is ignored; on a canonical-name collision the
+    first raw key (sorted order) claims the name; a value scrubbed to None is absent."""
+    if not isinstance(header, dict):
+        return {}
+    selected: dict[str, str] = {}
+    claimed: set[str] = set()
+    for raw in sorted(key for key in header if isinstance(key, str)):
+        name = canonical_header_name(raw)
+        if name not in RESPONSE_HEADER_ALLOWLIST or name in claimed:
+            continue
+        claimed.add(name)
+        value = scrub_header_value(name, header[raw], url)
+        if value is not None:
+            selected[name] = value
+    return dict(sorted(selected.items()))
+
+
+def normalize_media_type(value: object) -> str | None:
+    """The bare, lower-case media type of a ``Content-Type`` value (parameters dropped), or
+    None unless it is a well-formed ``type/subtype``."""
+    if not isinstance(value, str):
+        return None
+    media = value.split(";", 1)[0].strip().lower()
+    return media if _MEDIA_TYPE_RE.fullmatch(media) else None
+
+
+def normalize_cnames(value: object) -> list[str]:
+    """httpx ``cname`` list => lower-case names, trailing dot stripped, well-formed DNS names
+    (1..253 chars) only, unique, sorted, at most :data:`MAX_CNAMES`. Never passed to the guard
+    and never turned into a host / URL / target (out of scope by nature: takeover signal)."""
+    if not isinstance(value, list):
+        return []
+    names: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        name = item.strip().lower().rstrip(".")
+        if 1 <= len(name) <= 253 and _CNAME_RE.fullmatch(name):
+            names.add(name)
+    return sorted(names)[:MAX_CNAMES]
+
+
+def _httpx_signals(obj: Mapping[str, object], url: str) -> dict[str, object]:
+    """The 3 S10-C1.4 keys of an IN-SCOPE JSON record (never called before the scope test)."""
+    headers = select_response_headers(obj.get("header"), url)
+    content_type = (normalize_media_type(obj.get("content_type"))
+                    or normalize_media_type(headers.get("content-type")))
+    return {"headers": headers, "content_type": content_type,
+            "cname": normalize_cnames(obj.get("cname"))}
+
+
+def _httpx_no_signals() -> dict[str, object]:
+    """The 3 S10-C1.4 keys of a plain (non-JSON) line: fresh objects, never shared."""
+    return {"headers": {}, "content_type": None, "cname": []}
+
+
 def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]], int]:
     """Parse httpx ``-json`` (one JSON object per line); tolerate plain URL lines.
 
     Keys: ``method url path host auth status title server`` (unchanged) + S6-2.1(1)
-    ``scheme port content_length tech cdn cdn_name ips``; a plain line takes ``scheme`` /
-    ``port`` from its URL, the other new keys at their default (None, ``[]``, False)."""
+    ``scheme port content_length tech cdn cdn_name ips`` + S10-C1.4 ``headers content_type
+    cname`` (allow-listed + scrubbed response headers, bare media type, normalized CNAMEs);
+    a plain line takes ``scheme`` / ``port`` from its URL, the other new keys at their
+    default (None, ``[]``, ``{}``, False). The signals of a JSON record are read only AFTER
+    its scope test: an out-of-scope record is counted in ``dropped`` with no header read.
+    Pure and deterministic (no I/O, no clock)."""
     endpoints: list[dict[str, object]] = []
     dropped = 0
     for line in _nonblank_lines(stdout):
@@ -733,6 +874,7 @@ def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]
         rec: dict[str, object] = {}
         raw_port: object = None
         fingerprint = _httpx_no_fingerprint()
+        record: Mapping[str, object] | None = None
         if line.startswith("{"):
             try:
                 obj = json.loads(line)
@@ -748,11 +890,14 @@ def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]
             }
             raw_port = obj.get("port")
             fingerprint = _httpx_fingerprint(obj)
+            record = obj
         else:
             url = line
         if not url or not _in_scope_url(guard, url):
             dropped += 1 if url else 0
             continue
+        # S10-C1.4: AFTER the scope test, never before.
+        signals = _httpx_no_signals() if record is None else _httpx_signals(record, url)
         split = urlsplit(url)
         endpoints.append(
             {
@@ -767,6 +912,7 @@ def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]
                 "scheme": split.scheme,
                 "port": _httpx_port(raw_port, split),
                 **fingerprint,
+                **signals,
             }
         )
     return endpoints, dropped
@@ -792,7 +938,8 @@ def run_httpx(
         return ReconStep(tool=HTTPX, ran=True, note="no in-scope hosts to probe")
     argv = [
         HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(identity.rate_per_second),
-        *HTTPX_SCHEME_FLAGS, *HTTPX_FINGERPRINT_FLAGS, *identity.header_args(),
+        *HTTPX_SCHEME_FLAGS, *HTTPX_FINGERPRINT_FLAGS, *HTTPX_SIGNAL_FLAGS,
+        *identity.header_args(),
     ]
     source = os.environ if env is None else env
     res = launch_isolated(runner, HTTPX, argv, source=source, stdin="\n".join(hosts),

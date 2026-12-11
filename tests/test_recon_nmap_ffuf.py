@@ -896,10 +896,16 @@ def test_imports_are_the_baseline_plus_three() -> None:
         elif isinstance(node, ast.ImportFrom):
             found.add("." * node.level + (node.module or ""))
     assert found == BASELINE_IMPORTS | {"ipaddress", "xml.etree.ElementTree",
-                                        "bughunter.security.scope"}
+                                        "bughunter.security.scope",
+                                        "..requestlog", "..safety"}  # S10-C1.3 scrub helpers
     scope_from = [n for n in ast.walk(_tree()) if isinstance(n, ast.ImportFrom)
                   and n.module == "bughunter.security.scope"]
     assert [[a.name for a in n.names] for n in scope_from] == [["parse_http_url"]]
+    scrub_from = {n.module: [a.name for a in n.names] for n in ast.walk(_tree())
+                  if isinstance(n, ast.ImportFrom) and n.level == 2
+                  and n.module in ("requestlog", "safety")}
+    assert scrub_from == {"requestlog": ["TRUNCATED_SUFFIX", "scrub_request_url"],
+                          "safety": ["redact_observation_text"]}
 
 
 def test_subprocess_only_inside_subprocess_runner() -> None:

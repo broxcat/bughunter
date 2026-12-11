@@ -204,13 +204,15 @@ Outputs, in `bughunter_<target>/`:
 
 - `endpoints.jsonl`: the endpoint ledger. It is always written, even with no tool installed,
   because the in-scope URLs are seeded.
-- `assets.json`: the asset inventory (`bughunter/assets@1`). Per host: IPs, status, title,
-  technologies, favicon hash, CDN, clone cluster, open ports and live URLs; plus the phase-0
+- `assets.json`: the asset inventory (`bughunter/assets@2`). Per host: IPs, status, title,
+  technologies, favicon hash, CDN, clone cluster, open ports, live URLs and the response
+  signals: `headers` (an allow-list of 7 response headers, values scrubbed), `content_type`
+  (the bare response media type) and `cname` (the DNS CNAMEs of the host); plus the phase-0
   lists, the clusters and the out-of-scope counters. It is byte-deterministic: the same tool
   output gives the same bytes.
 - `recon.md`: the human view of `assets.json` (phase 0, assets, clone clusters, CDN, open
-  ports, IDOR candidates, out-of-scope counters). It is rewritten on every recon and never
-  read by the code, so do not edit it.
+  ports, response signals, IDOR candidates, out-of-scope counters). It is rewritten on every
+  recon and never read by the code, so do not edit it.
 - `raw/`: the raw tool output, cited by ref and never sent to a model.
 
 Next, `bughunter notebook <target>` turns these files into the ranked `hunt.md` (see

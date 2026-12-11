@@ -36,7 +36,7 @@ from bughunter.notebook import (
     write_notebook,
 )
 from bughunter.notebook.markers import MARKER_RE, SALVAGE_NOTICE
-from bughunter.notebook.scoring import priority_of, stacks_of, surfaces_of
+from bughunter.notebook.scoring import priority_of, stacks_of, surfaces_of, usable_assets
 from test_burp_architecture import WEB_MODULES
 from test_notebook_templates import _deny_hits
 
@@ -502,7 +502,7 @@ def test_i206_priorities_ties_and_clone() -> None:
         ("e.example", 2, "P3", 0), ("d.example", 0, "clone", 0)]
 
 
-@pytest.mark.parametrize("bad", [None, [], {"schema": "bughunter/assets@2", "assets": []},
+@pytest.mark.parametrize("bad", [None, [], {"schema": "bughunter/assets@3", "assets": []},
                                  {"schema": "bughunter/assets@1", "assets": {}}])
 def test_i206_unusable_assets_json_gives_pseudo_assets(bad: object) -> None:
     eps = [ep(host="z.example", auth=True), ep(host="Y.example")]
@@ -510,6 +510,51 @@ def test_i206_unusable_assets_json_gives_pseudo_assets(bad: object) -> None:
     assert sorted(s.host for s in scores) == ["y.example", "z.example"]
     assert dict(only(scores, "z.example").signals)["auth"] == 3
     assert "live" not in dict(only(scores, "y.example").signals)
+
+
+ASSETS_NOTE = ("assets.json absent or not bughunter/assets@1|@2: assets derived from the "
+               "endpoint hosts")
+V2_SIGNALS = {"headers": {"access-control-allow-origin": "*", "server": "nginx"},
+              "content_type": "application/json", "cname": ["x.herokudns.com"]}
+
+
+def test_s10c1_assets_v2_is_usable_and_scores_like_v1(ws: Path) -> None:
+    """I270: @2 (strict superset of @1) gives the SAME AssetFacts / scores / notebook as @1;
+    the 3 new asset keys are never read by the notebook."""
+    entries = [{"host": "h.example", "status": 200, "tech": ["Django"], "ports": [8080]},
+               {"host": "c.example", "clone_of": "h.example"}]
+    v1 = doc(*entries)
+    v2 = {"schema": "bughunter/assets@2", "assets": [{**e, **V2_SIGNALS} for e in entries]}
+    facts = usable_assets(v1)
+    assert facts is not None and facts == usable_assets(v2)
+    eps = [ep(auth=True), ep("/a/1", has_id=True)]
+    assert score_assets(v1, eps) == score_assets(v2, eps)
+
+    res_v1 = run(ws)
+    hunt_v1 = block(read(ws / "hunt.md"), "assets")
+    assert ASSETS_NOTE not in res_v1.notes
+    path = ws / "assets.json"
+    fixture = json.loads(read(path))
+    assert fixture["schema"] == "bughunter/assets@1"  # the fixture stays @1 (compatibility)
+    upgraded = {**fixture, "schema": "bughunter/assets@2",
+                "assets": [{**a, **V2_SIGNALS} for a in fixture["assets"]]}
+    path.write_text(json.dumps(upgraded), encoding="utf-8")
+    res_v2 = run(ws)
+    assert ASSETS_NOTE not in res_v2.notes
+    assert block(read(ws / "hunt.md"), "assets") == hunt_v1
+
+
+@pytest.mark.parametrize("schema", ["bughunter/assets@3", "bughunter/assets", None])
+def test_s10c1_other_assets_schemas_are_refused_with_the_exact_note(ws: Path,
+                                                                    schema: str | None) -> None:
+    path = ws / "assets.json"
+    fixture = json.loads(read(path))
+    fixture.pop("schema")
+    if schema is not None:
+        fixture["schema"] = schema
+    assert usable_assets(fixture) is None
+    path.write_text(json.dumps(fixture), encoding="utf-8")
+    assert ASSETS_NOTE in run(ws).notes
 
 
 def test_i206_invalid_fields_take_defaults() -> None:

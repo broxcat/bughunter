@@ -53,6 +53,8 @@ from bughunter.security import (
 from bughunter.security.scope import asset_allows_host
 from bughunter.tools.base import RunCtx
 from bughunter.tools.recon.external import (
+    MAX_CNAMES,
+    RESPONSE_HEADER_ALLOWLIST,
     CommandResult,
     CommandRunner,
     ReconIdentity,
@@ -82,7 +84,7 @@ NUCLEI_DISCOVERY_TAGS: Final = "tech,panel,login,exposure,swagger,misconfig"
 # One counter per phase, in pipeline order (S6-2.4): 0 for a phase that did not run.
 OOS_KEYS: Final = ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana", "gau",
                    "ffuf", "nuclei")
-ASSETS_SCHEMA: Final = "bughunter/assets@1"
+ASSETS_SCHEMA: Final = "bughunter/assets@2"
 ASSETS_FILE: Final = "assets.json"
 RECON_MD_FILE: Final = "recon.md"
 RECON_MD_HEADER: Final = (
@@ -90,6 +92,7 @@ RECON_MD_HEADER: Final = (
 )
 _MAX_MD_CANDIDATES = 50
 _MAX_MD_TITLE = 80
+_MAX_MD_HEADER: Final = 120
 # A path segment that is all digits or a UUID is treated as an object id (IDOR candidate).
 _ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,})$")
 
@@ -256,7 +259,7 @@ def _templated(path: str) -> tuple[str, bool]:
 
 
 def _endpoint_record(
-    url: str, *, status: int | None = None, auth: bool = False
+    url: str, *, status: int | None = None, auth: bool = False, content_type: str = ""
 ) -> dict[str, object]:
     split = urlsplit(url)
     path = split.path or "/"
@@ -270,6 +273,7 @@ def _endpoint_record(
         "auth": auth,
         "status": status,
         "has_id": has_id,
+        "content_type": content_type,
     }
 
 
@@ -282,6 +286,21 @@ def _status(value: object) -> int | None:
 
 def _str_list(value: object) -> list[str]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _asset_headers(rec: object) -> dict[str, str]:
+    """S10-C1.5: the allow-list is RE-APPLIED here (defence in depth over the parser)."""
+    headers = rec.get("headers") if isinstance(rec, dict) else None
+    if not isinstance(headers, dict):
+        return {}
+    kept = [(k, v) for k, v in headers.items()
+            if k in RESPONSE_HEADER_ALLOWLIST and isinstance(v, str) and v]
+    return dict(sorted(kept))  # filtered BEFORE sorting: only str keys are ever compared
+
+
+def _asset_media(rec: object) -> str | None:
+    media = rec.get("content_type") if isinstance(rec, dict) else None
+    return media if isinstance(media, str) and media else None
 
 
 def _ipv4_int(ip: str) -> int:
@@ -673,6 +692,14 @@ def _build_assets(
         status = None if base is None else _status(base.get("status"))
         if status is None and second:
             status = _status(second[0].get("status"))  # pass 2 fills a missing status only
+        headers = _asset_headers(base)
+        if not headers and second:
+            headers = _asset_headers(second[0])  # S10-C1.5: mirror of the status rule
+        content_type = _asset_media(base)
+        if content_type is None and second:
+            content_type = _asset_media(second[0])
+        # A DNS property of the host, not of the port: the union over every record.
+        cname = sorted({c for r in records for c in _str_list(r.get("cname"))})[:MAX_CNAMES]
         cdn_records = [r for r in records if r.get("cdn") is True]
         cdn_name = cdn_records[0].get("cdn_name") if cdn_records else None
         assets.append({
@@ -684,6 +711,7 @@ def _build_assets(
             "cdn_name": cdn_name if isinstance(cdn_name, str) else None,
             "cluster_id": clusters.ids.get(host), "clone_of": clusters.clone_of.get(host),
             "ports": ports, "urls": sorted({str(r.get("url", "")) for r in records}),
+            "headers": headers, "content_type": content_type, "cname": cname,
         })
     return assets
 
@@ -705,6 +733,10 @@ def _md_value(value: object) -> str:
 
 def _md_title(value: object) -> str:
     return _md_clean(value if isinstance(value, str) else "")[:_MAX_MD_TITLE]
+
+
+def _md_header(value: object) -> str:
+    return _md_clean(value)[:_MAX_MD_HEADER]
 
 
 def _md_map(value: object) -> Mapping[str, object]:
@@ -745,6 +777,16 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str]) -> 
            for a in entries if a.get("cdn") is True]
     ports = [f"- {_md_value(a.get('host'))}: {_md_value(a.get('ports'))}"
              for a in entries if a.get("ports")]
+    signals: list[str] = []
+    for a in entries:
+        headers = _md_map(a.get("headers"))
+        if a.get("content_type") is None and not a.get("cname") and not headers:
+            continue
+        line = (f"- {_md_value(a.get('host'))}: type={_md_value(a.get('content_type'))}; "
+                f"cname={_md_value(a.get('cname'))}")
+        line += "".join(f"; {name}={_md_header(value)}"
+                        for name, value in sorted(headers.items()))
+        signals.append(line)
     drops = _md_map(assets.get("oos_drops"))
     oos = [f"- exclusions: {_md_value(assets.get('exclusions'))}"]
     oos += [f"- {key}: {_md_value(drops.get(key, 0))}" for key in OOS_KEYS]
@@ -758,6 +800,7 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str]) -> 
         _md_section("## Clone clusters", clones),
         _md_section("## CDN", cdn),
         _md_section("## Open ports", ports),
+        _md_section("## Response signals", signals),
         _md_section("## Candidates", [f"- {_md_clean(c)}" for c in candidates]),
         _md_section("## Out-of-Scope", oos),
     ]
@@ -832,14 +875,18 @@ def run_recon_pipeline(
         if key in records:
             # Prefer a concrete status / auth signal over a bare seed.
             if rec.get("status") is not None:
+                prior = records[key].get("content_type")
+                if rec.get("content_type") == "" and isinstance(prior, str) and prior:
+                    rec = {**rec, "content_type": prior}  # S10-C1.7: keep a known media
                 records[key] = rec
         else:
             records[key] = rec
 
     def _record_httpx(found: Iterable[dict[str, object]]) -> None:
         for ep in found:
-            _record(_endpoint_record(str(ep["url"]), status=_status(ep.get("status")),
-                                     auth=bool(ep.get("auth"))))
+            _record(_endpoint_record(
+                str(ep["url"]), status=_status(ep.get("status")), auth=bool(ep.get("auth")),
+                content_type=ct if isinstance(ct := ep.get("content_type"), str) else ""))
 
     for host in candidate_hosts:
         if guard.covers_url(f"https://{host}/"):  # S6-2.12(2): never an uncovered root
@@ -948,6 +995,7 @@ def run_recon_pipeline(
             params=params, auth=bool(rec.get("auth", False)), source="recon",
             status=int(status_val) if isinstance(status_val, int) else None,
             tested_for=[], notes=str(rec.get("notes", "")),
+            content_type=str(rec.get("content_type") or ""),
         )
         persisted.append(memory.add_endpoint(endpoint))
 
