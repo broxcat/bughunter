@@ -42,8 +42,11 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 REDACTING = ("hunt", "validate", "report")
 
 # Exact-case substrings no command may carry (§S9-D.2(4)).
-FORBIDDEN = ("/surface", "state/<target>", "--enable-mutation", "--set", "--unset",
-             "auth_login", "models/")
+FORBIDDEN = ("state/<target>", "--enable-mutation", "--set", "--unset", "auth_login",
+             "models/")
+# The deleted SLASH COMMAND only (lead ruling on §S9-D.2(4)): `/surface` not preceded by a
+# word char or `/`, so the skill path `src/bughunter/skills/surface/SKILL.md` stays citable.
+SURFACE_COMMAND = re.compile(r"(?<![\w/])/surface\b")
 
 ARGUMENT_HINTS = {
     "scope": "<asset>",
@@ -123,6 +126,23 @@ def test_no_command_carries_a_forbidden_string(name: str) -> None:
     text = _text(name)
     hits = [s for s in FORBIDDEN if s in text]
     assert hits == [], f"{name}.md carries {hits}"
+    assert SURFACE_COMMAND.search(text) is None, f"{name}.md names the deleted /surface"
+
+
+@pytest.mark.parametrize(
+    ("text", "banned"),
+    [
+        ("use /surface", True),
+        ("run `/surface` first", True),
+        ("then /surface.", True),
+        ("skills/surface/SKILL.md", False),
+        ("`src/bughunter/skills/surface/SKILL.md`", False),
+        ("the MCP `surface` tool", False),
+        ("/surfaced", False),
+    ],
+)
+def test_the_surface_ban_targets_the_slash_command_only(text: str, banned: bool) -> None:
+    assert (SURFACE_COMMAND.search(text) is not None) is banned
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
@@ -152,11 +172,11 @@ def test_cited_engine_paths_exist(name: str) -> None:
             assert (REPO / ref).exists(), ref
 
 
-def test_hunt_points_at_the_ranking_skill_without_the_old_command() -> None:
-    # The ranking skill is cited as `surface/SKILL.md` of src/bughunter/skills/ — never as a
-    # `/surface` substring, which §S9-D.2(4) forbids in every command.
+def test_hunt_cites_the_ranking_skill_path_literally() -> None:
+    # Claude must be able to open it: the real path, written out in full.
     text = _text("hunt")
-    assert "surface/SKILL.md" in text and "src/bughunter/skills/" in text
+    assert "`src/bughunter/skills/surface/SKILL.md`" in text
+    assert SURFACE_COMMAND.search(text) is None
     assert (SKILLS / "surface" / "SKILL.md").is_file()
     assert (SKILLS / "hunt" / "idor.md").is_file()
 

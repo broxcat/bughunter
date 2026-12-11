@@ -20,8 +20,8 @@ is enforced in code, mutation is OFF, and nothing is ever submitted.
 2. Pick the mode from `$ARGUMENTS`:
    - **Empty, or the target itself** — build a short IDOR shortlist from
      `bughunter_<target>/endpoints.jsonl`, following `src/bughunter/skills/vuln/idor/SKILL.md`
-     and the ranking skill `surface/SKILL.md` of the same `src/bughunter/skills/` tree
-     (paths relative to the bughunter checkout): endpoint, why it is a candidate
+     and the ranking skill `src/bughunter/skills/surface/SKILL.md` (paths relative to the
+     bughunter checkout): endpoint, why it is a candidate
      (authenticated, object-id parameter, not yet tested for IDOR), the identities and ids it
      needs. Stop there; the human picks.
    - **An endpoint, or an IDOR item of `hunt.md`** — follow
