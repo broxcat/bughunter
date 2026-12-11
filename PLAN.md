@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.39 — S9 FIGÉ : User-Agent propre à chaque workspace (2026-12-11, branche `feat/s9-user-agent-workspace`, base 8996d01)** :
+> **Statut : v1.40 — S9-B FIGÉ : packaging harness externes (Pi, OpenCode, Qwen Code) + durcissements UA (2026-12-11, branche `feat/s9-harness-packaging`, base 343e548)** :
+> PLAN seul (« Incrément S9-B », fin du fichier), décisions lead. Trois manifestes pour le MÊME `bughunter mcp serve` stdio (+ Burp HTTP loopback
+> littéral), model-free, mutation off, UA littéral Claude ; `mcp serve` : cible positionnelle optionnelle, sinon `$BUGHUNTER_TARGET` (Pi) ; env UA
+> validée (`UserAgentEnvError` ⊂ `ConfigFileError`, message sans valeur) ; nmap vérifié sur vrai binaire (relance sans `--script-args` seulement
+> si un build NOLUA la refuse) ; smoke E2E par harness. `src/bughunter/mcp/**`, packaging Claude/ChatGPT, README racine intacts. I223–I230, hyp. 467–480.
+>
+> **Historique — v1.39 — S9 FIGÉ : User-Agent propre à chaque workspace (2026-12-11, branche `feat/s9-user-agent-workspace`, base 8996d01)** :
 > PLAN seul (« Incrément S9 », fin du fichier), décisions utilisateur + lead. `scope.json` `user_agent` optionnel = AUTORITAIRE par workspace,
 > réglé par `bughunter user-agent <t> [--set UA | --unset]` (`scope.md` : lecture seule, UA résolu + source) ; précédence
 > scope > `config.toml` > env > fallback (INVERSION env/fichier) ; toute requête sortante vers une cible (HttpClient, httpx/katana/nuclei/ffuf, nmap `--script-args`,
@@ -435,6 +441,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.40 (2026-12-11, S9-B — packaging harness externes + durcissements UA)** — PLAN seul. « Incrément S9-B » : faits Pi/OpenCode/Qwen Code
+  (docs officielles), manifestes figés `packaging/{pi,opencode,qwencode}/` (objet JSON exact, clés exactes, Burp littéral), glue `mcp serve` :
+  `target` optionnelle ⇒ `$BUGHUNTER_TARGET` (lue avant `load_dotenv`, positionnelle prime), `UserAgentEnvError` (remplace §S9.2(4), hyp. 460),
+  nmap réel à deux branches, contrat smoke E2E (S1)–(S6) par harness ; I222 amendé en I230. Ferme S9B (1)–(2) ; (3)–(4) ouverts. I223–I230, hyp. 467–480.
 - **v1.39.1 (2026-12-11, S9 — livraison)** — §S9.11 : PASS au premier passage ; écarts (a)–(h) acceptés ; indice `scope.md` `--set <UA>` (ASCII) ;
   amendement : `src/bughunter/config.example.toml` (commentaire de précédence) ajouté à l'ensemble autorisé du §S9.10(2) ; README aligné.
 - **v1.39 (2026-12-11, S9 — User-Agent par workspace)** — PLAN seul. « Incrément S9 » : `Scope.user_agent` (dernier champ, fail closed),
@@ -3674,13 +3684,27 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 457. **(S9) Inversion env/fichier (utilisateur)** — un réglage persistant doit battre l'env posé par le packaging (F7), sinon `config.toml` est inopérant sous plugin/connecteur.
 458. **(S9) Prédicat partagé `is_valid_user_agent`, chaque appelant lève son type à message fixe sans valeur** — une règle ; aucun écho d'une entrée possiblement hostile.
 459. **(S9) UA de scope présent ⇒ `config.toml` non lu pour l'UA** — le plus fort gagne ; `build_policy` peut encore le lire pour `rps` (inchangé).
-460. **(S9) Env non validé (F1 conservé)** — hors décision utilisateur ; valider l'env par le même prédicat = suivi S9B.
+460. **(S9) Env non validé (F1 conservé)** — hors décision utilisateur ; valider l'env par le même prédicat = suivi S9B. **Remplacée v1.40 (§S9-B.5, hyp. 477–478).**
 461. **(S9) UA résolu une fois par garde, aucun rechargement à chaud** — une session (`mcp serve`, run) garde son identité ; note stderr après `--set`.
 462. **(S9) Candidat validé par `load_scope` AVANT écriture ; `--set`/`--unset` peuvent réparer un `user_agent` invalide** — un `scope.json` invalide n'est jamais écrit.
 463. **(S9) Clé ajoutée en fin, remplacée en place, `json.dumps(indent=2)` ASCII comme `ensure_scope_file`** — diff minimal, format identique à la dérivation.
 464. **(S9) nmap `--script-args http.useragent` posé dès maintenant, inerte** — un futur script HTTP hérite de l'UA sans dépendre de la mémoire de l'auteur.
 465. **(S9) `burp doctor`/sonde doctor sans cible ⇒ `resolve_user_agent(None)` ; sonde : `ConfigFileError` ⇒ échec consultatif sans requête** — bootstrap jamais bloquant.
 466. **(S9) subfinder, gau sans objet** — ils ne contactent jamais la cible (F4) ; leur imposer un UA travestirait l'invariant.
+467. **(S9-B) Le smoke prouve le serveur RÉEL lancé avec l'argv/env que produit chaque manifeste selon les règles documentées du harness, pas le harness** — binaires absents (F4).
+468. **(S9-B) Env enfant = base isolée ∪ env du manifeste, rien d'autre de l'hôte** — pire cas (clients MCP à liste blanche d'env) : le manifeste doit se suffire.
+469. **(S9-B) Pi, `${VAR}` inconnue : `""` ou littéral, les deux testés** — non documenté ; les deux mènent au refus (glue ou `scope.json` absent).
+470. **(S9-B) Qwen : pas de `${VAR:-défaut}`, variable inconnue laissée telle quelle** — comportement hérité de Gemini CLI, non vérifié sur binaire.
+471. **(S9-B) URL Burp littérale `http://127.0.0.1:9876/mcp` dans les trois** — aucun ne garantit une valeur par défaut sûre ; l'utilisateur édite le port.
+472. **(S9-B) Jeux de clés EXACTS, défauts des harness (Pi `exposure` codemode, Qwen sans `trust` ⇒ confirmation par appel, OpenCode `timeout`)** — manifestes minimaux, options au README.
+473. **(S9-B) OpenCode : forme V2 livrée, V1 au README seulement** — la doc courante déclare V1 ancienne.
+474. **(S9-B) Positionnelle présente ⇒ elle prime, même vide ; env lue seulement si absente** — une règle déterministe ; vide = pas de cible.
+475. **(S9-B) Cible lue dans l'env du processus AVANT `load_dotenv`** — choix explicite du harness ; un `.env` du CWD ne choisit jamais un workspace.
+476. **(S9-B) Aucune détection de placeholder non développé** — `scope.json` absent suffit (fail closed, rien créé) ; moins de règles, même sûreté.
+477. **(S9-B) `UserAgentEnvError` sans argument, pseudo-chemin `$BUGHUNTER_USER_AGENT`** — gestionnaires et `main` inchangés ; l'env est une source de configuration ; texte doctor « config.toml invalid » conservé (consultatif).
+478. **(S9-B) Env non consultée (UA de scope/config) ⇒ non validée** — cohérent avec hyp. 459 ; seule la valeur utilisée est contrôlée.
+479. **(S9-B) Relance nmap conditionnée aussi à l'absence de `<nmaprun` sur stdout** — preuve observable que le refus précède tout scan, zéro paquet.
+480. **(S9-B) NOLUA non compilable dans le budget ⇒ résidu consigné, suivi S9B (1) fermé pour les builds Lua** — échec sûr déjà établi (§S9.11(2)(f)).
 
 ---
 
@@ -16070,3 +16094,160 @@ class StreamableHttpTransport:
 4. Suivis S9B (OUVERTS) : (1) vérifier `--script-args` sans script sur un vrai nmap (dont build NOLUA) ; (2) valider la valeur de
    `BUGHUNTER_USER_AGENT` (même règle, CR/LF hors `-H`) ; (3) UA des sorties non cible (fournisseurs LLM, webhooks runner, banc xbow — F9) ;
    (4) sonde de `burp doctor` à cible optionnelle (UA du workspace au lieu du global).
+
+## Incrément S9-B — packaging harness externes (Pi, OpenCode, Qwen Code) + durcissements UA (FIGÉ v1.40, 2026-12-11 ; base 343e548)
+> PLAN seul. Décisions lead figées ; « (précision) » = architecte. Trois front-ends de plus pour le MÊME serveur stdio `bughunter mcp serve`
+> (+ Burp MCP HTTP, lecture seule) : AUCUN transport nouveau, `src/bughunter/mcp/**` inchangé. Ferme les suivis S9B (1) nmap réel et (2) env UA
+> (§S9.11(4)) ; (3) UA des sorties non cible et (4) `burp doctor` à cible restent OUVERTS. Plugin Claude, connecteur ChatGPT, README racine
+> (Get Started = S9C) hors périmètre. I223–I230, hyp. 467–480.
+
+### S9-B.1 Faits (recherche du lead, 2026-12-11, documentation officielle téléchargée ; code à 343e548)
+(F1) **Pi** (pi.dev ; repo `earendil-works/pi`, `packages/coding-agent/docs/mcp.md`) : MCP natif stdio + streamable HTTP (SSE rejeté). Fichiers :
+`~/.pi/agent/mcp.json` (utilisateur), `.pi/mcp.json` (projet, lu après « project trust »). `{"$schema":"https://pi.dev/schemas/mcp.schema.json",
+"mcpServers":{<nom>:{command,args,env,cwd,timeout(s),enabled,exposure,toolExposure,description}}}` ; HTTP `url`, `headers` ; `type` optionnel
+(`stdio`|`http`|`streamable-http`). `${VAR}` développé SEULEMENT dans les valeurs de `env` et `headers` ; `args`/`command`/`url` : seul un `~/`
+initial. Exposition par défaut `codemode` (`direct` déclare les outils au modèle). Validation : `pi mcp list`.
+(F2) **OpenCode** (opencode.ai/docs/mcp-servers, /docs/config, docs V2) : `opencode.json(c)` racine projet (ou `.opencode/opencode.json` ;
+utilisateur `~/.config/opencode/opencode.json`). V2 : `{"$schema":"https://opencode.ai/config.json","mcp":{"servers":{<nom>:{"type":"local",
+"command":[exe,…args],"environment",cwd,disabled,codemode,timeout}}}}` ; distant `{"type":"remote","url","headers","oauth":false|{…}}` (OAuth ACTIF
+par défaut). `{env:NOM}` substitué dans toute chaîne (absente ⇒ `""`) ; `$NOM` non développé. V1 (serveurs directement sous `mcp`, `enabled`) =
+ancienne forme (« V2 does not place server names directly under mcp »).
+(F3) **Qwen Code** (qwenlm.github.io/qwen-code-docs, developers/tools/mcp-server) : `.qwen/settings.json` ou `~/.qwen/settings.json`.
+`{"mcpServers":{<nom>:{command,args,env,cwd,timeout(ms),trust,includeTools,excludeTools}}}` ; streamable HTTP = `httpUrl` (`url` = SSE).
+`$VAR`/`${VAR}` développés dans les chaînes (l'exemple Docker de la doc place `${PWD}` DANS `args`).
+(F4) Aucun des trois binaires n'est installé sur la machine de build. (F5) Modèles : `packaging/claude/.mcp.json` (args `["mcp","serve",
+"${BUGHUNTER_TARGET}"]`, env `BUGHUNTER_USER_AGENT: "bughunter-research/1.0 (authorized testing)"`, burp `${BURP_MCP_URL:-…}`),
+`packaging/chatgpt/{connector.json,instructions.md}` ; `tests/test_packaging.py` garde les configs Claude model-free.
+(F6) nmap `7.94SVN` (Ubuntu, liblua 5.4.6, apt) : argv réel de `run_nmap` (`-n -Pn -sT --noninteractive --script-args http.useragent="…"
+--max-rate 5 -p 9 -oX - 127.0.0.1`) ⇒ exit 0, XML valide : le build Lua ACCEPTE `--script-args` sans `--script`. Build NOLUA : non vérifié.
+(F7) `resolve_user_agent` (config.py:438) : env « non vide, NOT validated ». `ConfigFileError(path, reason)` (config.py:215) attrapée par `main`
+(`error: invalid config file {path}: {reason}`, exit 2), `write_scope_view` (avalée), sonde doctor (sans requête), `cmd_burp_doctor`,
+`Supervisor._window` (fermé). `cmd_mcp_serve` (cli.py:1238) : `load_dotenv()` (`setdefault`, l'env existante prime) puis scope puis `build_guard`
+⇒ UA résolu AU DÉMARRAGE. I217 : seuls config.py et security/policy.py nomment l'env UA. `mcp serve` : `add_target(p_serve)` obligatoire
+(cli.py:3885) ; `workspace_root()` = `$BUGHUNTER_STATE_DIR` sinon CWD (S5).
+
+### S9-B.2 Layout (FIGÉ)
+1. `packaging/pi/{mcp.json,README.md,instructions.md}` (copie vers `.pi/mcp.json` ou `~/.pi/agent/mcp.json`) ; `packaging/opencode/{opencode.json,
+   README.md,instructions.md}` (JSON strict donc JSONC valide ; forme V2 ; le README montre aussi la forme V1) ; `packaging/qwencode/{settings.json,
+   README.md,instructions.md}` (copie vers `.qwen/settings.json`). `packaging/README.md` : ajout minimal des trois front-ends à la liste.
+2. `instructions.md` = préambule sur le modèle de `packaging/chatgpt/instructions.md` (scope d'abord, outils exposés, mutation off, AGENTS.md/skills),
+   aucun nom de modèle. README de chaque harness : copie, `BUGHUNTER_TARGET` à exporter, CWD = dossier contenant `bughunter_<t>/` (ou
+   `$BUGHUNTER_STATE_DIR`), validation (`pi mcp list` …), branchement du préambule (OpenCode clé `instructions`, Qwen `QWEN.md`/contexte, Pi
+   `AGENTS.md`), port Burp à éditer, mutation off ; Pi : `exposure: direct` en option ; OpenCode : forme V1.
+
+### S9-B.3 Manifestes (FIGÉS ; objet JSON parsé == ci-dessous, espacement libre, ASCII, LF, `\n` final)
+```json
+pi/mcp.json         {"$schema":"https://pi.dev/schemas/mcp.schema.json","mcpServers":{
+                       "bughunter":{"command":"bughunter","args":["mcp","serve"],
+                         "env":{"BUGHUNTER_TARGET":"${BUGHUNTER_TARGET}","BUGHUNTER_USER_AGENT":"bughunter-research/1.0 (authorized testing)"}},
+                       "burp":{"type":"http","url":"http://127.0.0.1:9876/mcp"}}}
+opencode/opencode.json {"$schema":"https://opencode.ai/config.json","mcp":{"servers":{
+                       "bughunter":{"type":"local","command":["bughunter","mcp","serve","{env:BUGHUNTER_TARGET}"],
+                         "environment":{"BUGHUNTER_USER_AGENT":"bughunter-research/1.0 (authorized testing)"}},
+                       "burp":{"type":"remote","url":"http://127.0.0.1:9876/mcp","oauth":false}}}}
+qwencode/settings.json {"mcpServers":{
+                       "bughunter":{"command":"bughunter","args":["mcp","serve","${BUGHUNTER_TARGET}"],
+                         "env":{"BUGHUNTER_USER_AGENT":"bughunter-research/1.0 (authorized testing)"}},
+                       "burp":{"httpUrl":"http://127.0.0.1:9876/mcp"}}}
+```
+1. Le harness est le cerveau : AUCUN `--model`/`.yaml`/`model_card`/`--enable-mutation` ; aucune autre clé (pas de `trust`, `exposure`, `timeout`,
+   `cwd`, `codemode` : défauts du harness, hyp. 472). UA = EXACTEMENT le littéral Claude, DÉFAUT de repli (scope.json > config.toml > env > fallback).
+2. Burp : URL loopback LITTÉRALE dans les trois (aucun ne garantit `${VAR:-défaut}`, hyp. 471) ; transport HTTP propre au harness (Qwen : `httpUrl`,
+   jamais `url` = SSE ; OpenCode : `oauth:false`). Le serveur `bughunter` ne lit jamais l'entrée burp.
+3. Cible non développée : Qwen littéral `${BUGHUNTER_TARGET}` ⇒ `scope.json` absent ⇒ refus de démarrer ; OpenCode variable absente ⇒ `""` ⇒
+   refus (§S9-B.4(2)) ; Pi : §S9-B.4. Aucune détection de placeholder (hyp. 476).
+
+### S9-B.4 Glue CLI : `mcp serve` prend sa cible dans `BUGHUNTER_TARGET` (FIGÉE ; core)
+1. Parseur : pour `p_serve` SEUL, `target` devient `nargs="?"`, `default=None` (help : `… (default: $BUGHUNTER_TARGET)`) ; `add_target` et
+   toutes les autres commandes (dont `mcp doctor`) INCHANGÉS (positionnelle obligatoire, env ignorée).
+2. PREMIÈRE instruction de `cmd_mcp_serve` (avant `_refuse_routing` et `load_dotenv`) : `raw = args.target if args.target is not None else
+   os.environ.get(MCP_TARGET_ENV, "")` ; positionnelle présente ⇒ elle prime, même vide (env non lue) ; `raw == ""` ⇒ stderr `MCP_TARGET_MISSING`
+   (une ligne), exit 2, stdout vide, rien créé, rien chargé. Sinon `args.target = raw` TEL QUEL (ni strip ni normalisation) et la suite est
+   inchangée (contrôle `scope.json`, `_resolve_scope(create=False)`, `build_guard`, …). Le `.env` du CWD ne fournit jamais la cible (hyp. 475).
+3. `MCP_TARGET_ENV` = seule référence à `BUGHUNTER_TARGET` sous `src/` (cli.py) ; aucune mention de l'env UA dans cli.py (I217).
+
+### S9-B.5 Durcissement 1 : validation de l'env UA (FIGÉ ; tooling ; remplace §S9.2(4), hyp. 460, §S9.11(2)(h))
+1. `resolve_user_agent` : UA de scope ⇒ scope ; sinon `config.toml` (lu, `ConfigFileError` se propage) ; sinon env : vide/absente ⇒ ignorée
+   (fallback) ; non vide ⇒ `is_valid_user_agent` vrai ⇒ `(valeur, "env")`, faux ⇒ `raise UserAgentEnvError()`. Couche plus forte présente ⇒ env
+   NON consultée donc non validée (hyp. 478). Précédence, `rps`, messages `config.toml`/`scope.json` inchangés.
+2. `UserAgentEnvError(ConfigFileError)` SANS argument : `path = UA_ENV_PATH` (pseudo-chemin jamais ouvert), `reason = UA_ENV_REASON` ⇒ tous les
+   gestionnaires existants s'appliquent SANS modification ; ligne de `main` : `error: invalid config file $BUGHUNTER_USER_AGENT: environment variable
+   must be 1 to 256 printable ASCII characters` (hyp. 477). La valeur n'entre dans aucun attribut ni message.
+3. Conséquences : `mcp serve` sans UA de scope/config, env à CR/LF ⇒ exit 2 avant tout JSON-RPC, zéro requête ; commandes construisant une
+   politique ⇒ exit 2 ; `write_scope_view` ⇒ False ; sonde doctor ⇒ échec consultatif sans requête (texte fixe inchangé) ; `burp doctor` ⇒ exit 2
+   avant connexion ; `Supervisor._window` ⇒ fermé ; `bughunter user-agent <t>` (affichage) ⇒ exit 2 sauf UA de scope.
+
+### S9-B.6 Durcissement 2 : nmap sur vrai binaire (FIGÉ, deux branches ; tooling consigne la branche appliquée)
+1. Test `skipif(shutil.which("nmap") is None)` : argv OBTENU de `run_nmap` (jamais retapé), lancé par le vrai `SubprocessRunner`/`launch_isolated`
+   contre un écouteur local `127.0.0.1:<port>` ⇒ exit 0, XML parsable, port rapporté ; seule cible : 127.0.0.1. Absent ⇒ skip, jamais rouge.
+2. **Branche A** (build Lua, F6 ; défaut) : aucun code ; vérification NOLUA manuelle documentée en livraison ; si la compilation bornée
+   `--without-liblua` échoue, résidu consigné (échec sûr §S9.11(2)(f)), suivi (1) fermé pour les builds Lua (hyp. 480).
+3. **Branche B** (SEULEMENT si un build NOLUA réel refuse `--script-args`) : `run_nmap` relance UNE fois, argv identique moins EXACTEMENT
+   (`--script-args`, valeur), ssi returncode ≠ 0 ET stdout sans `<nmaprun` ET stderr correspond à `NMAP_NOLUA_REFUSAL` (signature FERMÉE figée
+   d'après la sortie réelle) ; note `NMAP_NO_NSE_NOTE`. Tout autre échec ⇒ aucune relance. Zéro paquet de plus (refus au parsing, hyp. 479).
+
+### S9-B.7 Contrat E2E smoke `tests/test_s9b_harness_smoke.py` (FIGÉ ; core ; un cas paramétré PAR harness)
+1. Loader fidèle `load_launch(harness, host_env) -> (argv, env)` du serveur `bughunter` : **Pi** `${NOM}` dans les valeurs `env` seules (absente ⇒
+   `""`, variante littérale aussi testée, hyp. 469), `args`/`command` : `~/` initial seul ; **OpenCode** `{env:NOM}` dans toute chaîne, absente ⇒ `""`,
+   `$NOM` littéral, argv = `command` ; **Qwen** `$NOM`/`${NOM}` dans toute chaîne, inconnue laissée telle quelle (hyp. 470), argv = `[command, *args]`.
+2. `argv[0]` remplacé par le point d'entrée `bughunter` du venv (absent ⇒ échec, pas skip) ; sous-processus RÉEL ; env enfant = base isolée {PATH,
+   HOME/XDG_* temporaires, LANG} ∪ env développée du manifeste, RIEN d'autre de l'hôte (aucun proxy, aucun autre `BUGHUNTER_*`, hyp. 468) ;
+   CWD temporaire (= workspace) ; JSON-RPC ligne à ligne, délais bornés, processus tué au teardown. Uniquement 127.0.0.x ; Burp jamais contacté.
+3. Cas : (S1) sans `bughunter_<t>/scope.json` ⇒ exit 2, stdout vide, message scope sur stderr ; `host_env` sans `BUGHUNTER_TARGET` ⇒ exit 2
+   (Pi/OpenCode : `MCP_TARGET_MISSING` ; Qwen : message scope), aucun `bughunter_*` créé. (S2) scope chargé (actif = écouteur `127.0.0.1:<p1>`) ⇒
+   `initialize` OK, `tools/list` ⊇ {status, recon, http_probe, idor_probe}, `auth_login` ABSENT. (S3) `tools/call http_probe` in-scope ⇒ pas
+   d'`isError`, l'écouteur reçoit l'UA du manifeste (couche env). (S4) `scope.json` `user_agent` = X ⇒ l'écouteur reçoit X. (S5) appel vers un
+   2e écouteur `127.0.0.2:<p2>` hors scope ⇒ refusé, 0 requête reçue. (S6) env UA remplacée par une valeur à `\r\n`, sans UA de scope ⇒ exit 2,
+   stdout vide, valeur absente de stderr. Pi : (S1)–(S6) exercent la glue §S9-B.4.
+4. Statique (par harness) : JSON strict ; objet == §S9-B.3 ; redondant exprès : aucune chaîne `--model`/`.yaml`/`model_card`/`--enable-mutation`,
+   UA == littéral lu dans `packaging/claude/.mcp.json`, burp loopback au transport du harness ; README.md et instructions.md présents, non vides.
+
+### S9-B.8 Contrat (signatures figées, corps libres)
+```python
+# config.py (tooling)
+UA_ENV_PATH: Final = Path("$BUGHUNTER_USER_AGENT")          # pseudo-chemin, jamais ouvert
+UA_ENV_REASON: Final = "environment variable must be 1 to 256 printable ASCII characters"
+class UserAgentEnvError(ConfigFileError):
+    def __init__(self) -> None                              # super().__init__(UA_ENV_PATH, UA_ENV_REASON) ; aucune valeur acceptée
+def resolve_user_agent(scope: Scope | None) -> tuple[str, UaSource]   # inchangée + UserAgentEnvError (env consultée invalide)
+# cli.py (core)
+MCP_TARGET_ENV: Final = "BUGHUNTER_TARGET"
+MCP_TARGET_MISSING: Final = "error: mcp serve needs a target: pass <target> or set BUGHUNTER_TARGET"
+def cmd_mcp_serve(args: argparse.Namespace) -> int          # inchangée ; args.target: str | None
+# tools/recon/external.py (tooling, branche B SEULEMENT)
+NMAP_NOLUA_REFUSAL: Final[re.Pattern[str]]
+NMAP_NO_NSE_NOTE: Final = "nmap without NSE: --script-args dropped"
+```
+
+### S9-B.9 Invariants (tests NOUVEAUX ; le reviewer les vérifie et les mutation-teste)
+- **I223 Manifestes** — §S9-B.7(4) pour les trois ; une clé ajoutée, un `--enable-mutation`, un UA ≠ littéral, Qwen `url` au lieu de `httpUrl`,
+  OpenCode sans `oauth:false` ou en forme V1 ⇒ rouge.
+- **I224 Loader** — règles §S9-B.7(1) testées seules : Pi n'étend pas `args` (`${X}` littéral), `~/` initial seul ; OpenCode absent ⇒ `""`, `$X`
+  littéral ; Qwen `$X` et `${X}`, inconnue littérale.
+- **I225 Glue** — positionnelle prime sur l'env (même vide) ; env seule ⇒ utilisée telle quelle (espaces conservés) ; ni l'une ni l'autre ou vide ⇒
+  exit 2, stderr == `MCP_TARGET_MISSING`, stdout vide, rien créé ; `.env` portant `BUGHUNTER_TARGET` ignoré ; `recon`, `mcp doctor` sans
+  positionnelle ⇒ erreur parseur même env posée ; garde : `BUGHUNTER_TARGET` sous `src/` hors cli.py ⇒ rouge.
+- **I226 Env UA** — longueur 0 (ignorée)/1/256/257, 0x1F, 0x7F, CR, LF, non-ASCII ⇒ `UserAgentEnvError` (instance de `ConfigFileError`), valeur
+  absente de `str()`, `path`, `reason` ; UA de scope ou de config + env invalide ⇒ aucune exception, valeur de la couche forte ; I214 vert.
+- **I227 Gestionnaires** — env invalide sans couche forte : `main` exit 2 à la ligne exacte §S9-B.5(2), stdout vide ; `write_scope_view` False, vue
+  intacte ; sonde doctor et `burp doctor` : aucune requête ; `cmd_mcp_serve` exit 2, écouteur à 0 requête.
+- **I228 nmap** — §S9-B.6(1) ; branche B : runner factice ⇒ signature + stdout sans `<nmaprun` ⇒ une relance, argv moins 2 éléments, note ;
+  autre stderr, `<nmaprun` présent ou returncode 0 ⇒ aucune relance.
+- **I229 Smoke** — (S1)–(S6) §S9-B.7(3) verts pour pi, opencode, qwencode.
+- **I230 Périmètre** — I222 amendé : `packaging/{claude,chatgpt,systemd}/**`, `scripts/setup.sh`, `README.md`, `src/bughunter/mcp/**`,
+  `security/**`, `tests/golden/**` octet pour octet inchangés (vérifié par `git diff 343e548`).
+
+### S9-B.10 Rôles, gate, commits
+1. **architect** : ce PLAN. **tooling-engineer** : `packaging/{pi,opencode,qwencode}/**`, `packaging/README.md` (ajout), config.py (§S9-B.5),
+   tools/recon/external.py (branche B seule), `tests/test_s9b_ua_env.py` (I226–I227), `tests/test_s9b_nmap_real.py` (I228), mise à jour DÉLIBÉRÉE
+   des tests S9 épinglant « env non validé » s'il y en a. **core-engineer** (après tooling : manifestes et S6 en dépendent) : cli.py (§S9-B.4),
+   `tests/test_s9b_mcp_target.py` (I225), `tests/test_s9b_harness_smoke.py` (I223, I224, I229). **reviewer** (sans écriture) : gate.
+2. Gate : `./scripts/check.sh` vert ; `git diff --stat 343e548` ⊂ {`PLAN.md`, `packaging/{pi,opencode,qwencode}/**`, `packaging/README.md`,
+   `src/bughunter/config.py`, `src/bughunter/cli.py`, `src/bughunter/tools/recon/external.py` (branche B), `tests/test_s9b_*.py`, tests S9 mis à jour}
+   et I230, sinon BLOCK ; aucune régénération de golden ; aucune pile web. Mutants ROUGES : env non validée, valeur dans le message, `UserAgentEnvError`
+   hors `ConfigFileError`, env validée alors qu'une couche forte existe, env vide ⇒ erreur, positionnelle ne primant plus, env lue après
+   `load_dotenv`, `BUGHUNTER_TARGET` accepté par `recon`, `auth_login` exposé, UA manifeste ≠ littéral, clé `trust`/`exposure` ajoutée, Qwen `url`,
+   expansion Pi des `args`, loader OpenCode laissant `{env:X}` absent intact ; branche B : relance sans signature, double relance.
+3. Commits : `docs(plan): S9-B frozen — Pi/OpenCode/Qwen Code packaging, env UA validation, nmap check (v1.40)` (architect) ;
+   `feat(packaging): Pi, OpenCode and Qwen Code harness manifests; validate env User-Agent (S9-B)` (tooling) ;
+   `feat(mcp): mcp serve takes its target from BUGHUNTER_TARGET; harness E2E smoke (S9-B)` (core) ; docs de livraison (lead, PLAN).
