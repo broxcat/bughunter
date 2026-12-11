@@ -50,7 +50,7 @@ SURFACE_COMMAND = re.compile(r"(?<![\w/])/surface\b")
 
 ARGUMENT_HINTS = {
     "scope": "<asset>",
-    "recon": "[base-url, optional]",
+    "recon": "[nuclei, optional]",  # amended: MCP recon takes nuclei/crawl, no URL
     "notebook": "[--show-mutating]",
     "hunt": "[endpoint | hunt.md item, optional]",
     "validate": "<finding id or endpoint>",
@@ -170,6 +170,15 @@ def test_cited_engine_paths_exist(name: str) -> None:
             assert any((REPO / parent).glob(pattern.replace("<id>", "*"))), ref
         else:
             assert (REPO / ref).exists(), ref
+
+
+def test_recon_takes_no_base_url() -> None:
+    # The MCP `recon` tool accepts only `nuclei` and `crawl`; it covers the loaded scope.
+    text = _text("recon")
+    low = text.lower()
+    assert "base url" not in low and "base-url" not in low
+    assert "nuclei: true" in text and "crawl: false" in text
+    assert "bughunter_<target>/scope.json" in text
 
 
 def test_hunt_cites_the_ranking_skill_path_literally() -> None:
