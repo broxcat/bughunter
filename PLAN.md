@@ -1,8 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.42.1 — S9-D LIVRÉ : revue PASS au second passage (§S9-D.10), gate vert `13225 passed, 2 skipped`, branche `feat/s9-plugin-setup`** :
-> commits `13ba02c` (plan) `138f879` `ecd6e9f` `3dc9304` (tooling) `1bc0691` `ccce625` `98ebc87` (core). Amendements lead (A) interdit `/surface` = commande
-> seule, (B) `--key`/`--api-key` refusées sans écho, (C) `credentials.env` rechmodé 0600, (D) `/recon` sans URL de base (amende §S9-D.2(5)).
+> **Statut : v1.43 — REL-1 : intégration des 4 chantiers (S5, S6, S8, S9) dans `main`, `/surface` tranché (FINAL), docs alignées (2026-12-11, `feat/s9-plugin-setup` → `main`)** :
+> PLAN + docs seuls (« §REL-1 », fin du fichier) ; aucune feature, aucun contrat de code, test ni golden modifié. `/surface` retiré du plugin = DÉFINITIF
+> (moteur conservé : `bughunter surface`, outil MCP `surface`) ; README racine à l'état livré, `SHAKEDOWN.md` sans `state/<t>/` ; S9→S9-D entrent dans
+> `main` par UN merge de `feat/s9-plugin-setup`, sans force-push ; backlog reporté consigné (§REL-1(4)). Hyp. 501–502.
 >
 > **Historique — v1.42 — S9-D FIGÉ : plugin Claude Code (pipeline réel), `bughunter setup` configurateur de provider, README Get Started (2026-12-11, branche `feat/s9-plugin-setup`, base 49391d9)** :
 > PLAN seul (« Incrément S9-D », fin du fichier), décisions lead + architecte. Plugin v0.3.0 : 7 façades `{scope,recon,notebook,hunt,validate,report,campaign}`
@@ -10,6 +11,8 @@
 > `setup` : `--provider anthropic|openai-compatible` ou assistant TTY (mode S5 inchangé sinon), carte custom `~/.config/bughunter/models/<nom>.yaml`, clé par
 > `getpass`/`--key-stdin` seulement ⇒ `credentials.env` 0600 (shell > `./.env` > credentials), édition atomique de la SEULE ligne `model` (amende §S5.10.4),
 > zéro réseau ; Get Started réécrit (section d'ouverture seule). scope_guard, `mcp/**`, skills, goldens intacts. I236–I243, hyp. 487–500.
+> **v1.42.1** : S9-D LIVRÉ — revue PASS au second passage (§S9-D.10), gate vert `13225 passed, 2 skipped` ; amendements lead (A) interdit `/surface` =
+> commande seule, (B) `--key`/`--api-key` refusées sans écho, (C) `credentials.env` rechmodé 0600, (D) `/recon` sans URL de base (amende §S9-D.2(5)).
 >
 > **Historique — v1.41 — S9-C FIGÉ : correctifs post-S9-B — détection d'outils ELF-aware, `burp doctor [target]`, packaging (2026-12-11, branche `feat/s9-fixes`, base 180c217)** :
 > PLAN seul (« Incrément S9-C », fin du fichier), décisions lead. `SubprocessRunner.available` : un ELF n'est JAMAIS exclu, seul un non-ELF sous un
@@ -463,6 +466,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.43 (2026-12-11, REL-1 — intégration dans `main`, `/surface` FINAL)** — PLAN + docs. « §REL-1 » (fin du fichier) : décision `/surface` figée
+  (retrait du plugin définitif, hyp. 487 confirmée ; moteur CLI/MCP conservé) ; README racine à l'état livré, `SHAKEDOWN.md` `state/<t>/` corrigés
+  (core-engineer) ; stratégie : un merge de `feat/s9-plugin-setup` dans `main`, sans force-push ; backlog reporté consigné. Aucun contrat de code,
+  test ni golden modifié. Hyp. 501–502.
 - **v1.42.1 (2026-12-11, S9-D — livraison)** — §S9-D.10 : BLOCK-1 au premier passage (`/recon` annonçait une URL de base que l'outil MCP
   `recon` ignore), PASS au second ; `13225 passed, 2 skipped` ; mutants §S9-D.8(2) tués (3 survivants équivalents/inatteignables) ; amendements (A)–(D).
 - **v1.42 (2026-12-11, S9-D — plugin pipeline réel, setup provider, Get Started)** — PLAN seul. « Incrément S9-D » : commandes du plugin =
@@ -16712,3 +16719,33 @@ Gabarit `src/bughunter/card.openai-compatible.yaml.in` (DONNÉE, ASCII, commenta
 5. Suivis ouverts : une option mal tapée (`setup --api-k VALEUR`) reçoit le message générique d'argparse qui affiche la valeur sur stderr (conseil revue :
    `error()` dédié) ; S9B (3) UA des sorties non cible ; validation `pi/opencode/qwen mcp list` ; `setup` jamais essayé contre un endpoint réel (zéro réseau
    par conception, hyp. 492). Get Started : FERMÉ.
+
+## §REL-1 Note de release — intégration des 4 chantiers dans main (v1.43, 2026-12-11)
+> PLAN + docs seuls ; session d'intégration : AUCUNE feature, AUCUN travail de backlog ; `src/**`, tests, goldens, contrats de code INCHANGÉS.
+> 4 chantiers (numérotation utilisateur) = familles d'incréments : Ch1 = S6 (recon nmap/ffuf + pipeline, guard IP/CIDR + exclusions),
+> Ch2 = S8 (checklists de hunt, `hunt.md` vivant), Ch3 = S9 (UA par workspace, harness externes, correctifs, plugin/setup),
+> Ch4 = S5 (chemins/workspace, assets/install).
+
+1. **Décision `/surface` — FINALE, ce n'est plus une question ouverte.** « /surface retiré du plugin ; le scoring déterministe de hunt.md assure la
+   priorisation ; moteur surface conservé en CLI (`bughunter surface`) et MCP (outil `surface`) ». Retrait initial : §S9-D.2(1) et hyp. 487 (§S9-D.9) ;
+   interdit textuel borné à la commande slash : §S9-D.10(2)(A). Fondement : score d'actif PUR, entier, P1/P2/P3, ordre `(-score, host)` (§S8-B.4) ; au
+   niveau endpoint, `/hunt` sans argument = shortlist IDOR depuis `endpoints.jsonl` selon `skills/surface/SKILL.md` (§S9-D.2(3)). Vérifié : `commands/` =
+   les 7 façades, `surface.md` absent (`tests/test_packaging.py:43,118-121`, `tests/test_s9d_plugin_commands.py:28,94-97`) ; moteur présent (`cli.py:1034`
+   `cmd_surface`, `cli.py:4077` parseur ; `mcp/tools.py:180` outil `surface`, carte requise ; `mcp/runtime.py:223` `run_surface`). Hyp. 501.
+2. **Docs (core-engineer, doc seule, dans cette release)** — README racine porté à l'état final livré des 4 chantiers ; chemins `state/<t>/` obsolètes de
+   `SHAKEDOWN.md` corrigés (workspace `bughunter_<t>/`, §S5.1). Trois correctifs doc seuls de plus : en-tête de `docker-compose.yml` (exemple
+   `--model models/or-deepseek.yaml` retiré, cartes `claude-*` par nom) ; `.env.example` (vraie règle de la racine d'état : non posé ⇒
+   `./bughunter_<t>/` + `$XDG_STATE_HOME/bughunter/.runner/`, posé ⇒ parent des workspaces ET racine runner, §S5.1) ; `packaging/systemd/README.md`
+   (emplacements réels des drapeaux de kill par défaut : `bughunter_<t>/` du dossier courant, `<racine runner>/.runner/`, plus `./state`).
+3. **Stratégie d'intégration** — pile `feat/*` LINÉAIRE : s5-paths-cwd → s5-assets-install → s6-recon-nmap-ffuf → s6-recon-pipeline → s6-guard-ip-cidr →
+   s6-guard-exclusion-hardening → s8-hunt-methodology → s8-hunt-workspace → s9-user-agent-workspace → s9-harness-packaging → s9-fixes → s9-plugin-setup.
+   S5→S8-B déjà dans `main` (PR #3–#8 ; `main` = arbre de `feat/s8-hunt-workspace` + commits de merge, donc pas d'avance rapide). S9, S9-B, S9-C, S9-D
+   entrent par UN merge de `feat/s9-plugin-setup` dans `main` ; jamais de force-push, ni rebase, ni squash (hyp. 502).
+4. **Backlog reporté (sessions ultérieures)** — suivis guard (c), (e), (f), (g) (§S6-4.3, §S6-4.6(6)) ; valeur affichée par `setup --api-k` (§S9-D.10(5)) ;
+   `assets.json` écrit par la campagne (§S6-2.13(2)(b)) ; polissage hunt (§S8-B.11(5)(a)–(c)) ; UA des sorties hors cible (S9B (3), §S9-B.11(5)) ;
+   validations manuelles : `pi/opencode/qwen mcp list` (§S9-B.11(4)), shakedown opérateur.
+5. **Hypothèses prises**
+- **hyp. 501** `/surface` FINAL : la priorisation du plugin est déterministe (actifs §S8-B.4, puis shortlist IDOR de `/hunt`), zéro jeton côté serveur ;
+  le classement LLM par endpoint reste accessible (CLI/MCP, carte requise) ; le rouvrir = nouvel incrément, pas une question pendante.
+- **hyp. 502** Merge sans rebase ni squash : le PLAN cite les commits de la pile (livraisons S5→S9-D) ; les réécrire les rendrait orphelins sur `main`.
+6. **Amendement** — §S8-A.6 : chemins des Remerciements préfixés `src/bughunter/` (pas de `skills/` racine) — amende le texte figé, fond inchangé.
