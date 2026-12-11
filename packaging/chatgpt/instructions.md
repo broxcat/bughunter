@@ -24,8 +24,9 @@ bughunter is **stdio-only on purpose** (zero HTTP server, zero listening socket)
 ## Setup
 
 1. Pick an in-scope target and make sure its scope is loaded:
-   `state/<target>/scope.json` must exist (e.g. run `bughunter recon <target>` once, or
-   write the file by hand). The server **refuses to start without a loaded scope.**
+   `bughunter_<target>/scope.json` (under `$BUGHUNTER_STATE_DIR` if set, else the working
+   directory) must exist (e.g. run `bughunter recon <target>` once, or write the file by
+   hand). The server **refuses to start without a loaded scope.**
 2. Edit `connector.json`: set `<TARGET>`; drop `--model …` if you only need the
    deterministic/probe tools; add `--enable-mutation` **only** to allow auth/login.
 3. Register the connector in your MCP-capable ChatGPT client (import the `mcpServers`

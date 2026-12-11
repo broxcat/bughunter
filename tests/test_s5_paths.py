@@ -316,6 +316,10 @@ def test_i122_user_config_dir_is_never_created(ws: Path, tmp_path: Path,
 
 # --- I123 the scope.md view -------------------------------------------------------------------
 
+# S9.5(1): the fixed last line of the User-Agent section (no target name).
+UA_HINT = ("set with `bughunter user-agent <target> --set <UA>` (stored in scope.json; "
+           "editing this file has no effect)\n")
+
 GOLDEN_FULL = """\
 <!-- Generated from scope.json by bughunter. Do not edit: scope.json is authoritative. -->
 # Scope
@@ -338,7 +342,13 @@ URL "https://app.example.net/api"
 09:00-18:00 Europe/Paris
 22:00-06:00 UTC
 ~~~
-"""
+
+## User-Agent (read-only)
+~~~text
+"t/1.0"
+~~~
+source: env
+""" + UA_HINT
 
 GOLDEN_EMPTY = """\
 <!-- Generated from scope.json by bughunter. Do not edit: scope.json is authoritative. -->
@@ -351,7 +361,15 @@ CIDR "10.0.0.0/8"
 
 ## Exclusions (0)
 (none)
-"""
+
+## User-Agent (read-only)
+~~~text
+"t/1.0"
+~~~
+source: env
+""" + UA_HINT
+
+UA_SHOWN: tuple[str, config.UaSource] = ("t/1.0", "env")  # S9.5: the caller resolves
 
 
 def _full_scope() -> Scope:
@@ -364,18 +382,18 @@ def _full_scope() -> Scope:
 
 
 def test_i123_exact_rendering() -> None:
-    assert config.render_scope_md(_full_scope()) == GOLDEN_FULL
+    assert config.render_scope_md(_full_scope(), UA_SHOWN) == GOLDEN_FULL
     empty = Scope(assets=[detect_scope_asset("10.0.0.0/8")], exclusions=[])
-    assert config.render_scope_md(empty) == GOLDEN_EMPTY
+    assert config.render_scope_md(empty, UA_SHOWN) == GOLDEN_EMPTY
 
 
 def test_i123_rendering_ignores_tz_and_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    first = config.render_scope_md(_full_scope()).encode()
+    first = config.render_scope_md(_full_scope(), UA_SHOWN).encode()
     monkeypatch.setenv("TZ", "Pacific/Kiritimati")
     time.tzset()
     monkeypatch.setattr(time, "time", lambda: 4_000_000_000.0)
     try:
-        assert config.render_scope_md(_full_scope()).encode() == first
+        assert config.render_scope_md(_full_scope(), UA_SHOWN).encode() == first
     finally:
         monkeypatch.undo()
         time.tzset()
@@ -385,10 +403,10 @@ def test_i123_rendering_ignores_tz_and_clock(monkeypatch: pytest.MonkeyPatch) ->
                                    "‮evil", "tab\there", "\x00nul"])
 def test_i123_values_are_escaped(value: str) -> None:
     scope = Scope(assets=[detect_scope_asset("example.com")], exclusions=[value])
-    text = config.render_scope_md(scope)
-    assert text.isascii()
+    text = config.render_scope_md(scope, UA_SHOWN)
     lines = text.split("\n")
-    assert lines.count("~~~text") == 2 and lines.count("~~~") == 2
+    assert all(line.isascii() for line in lines)
+    assert lines.count("~~~text") == 3 and lines.count("~~~") == 3
     body = lines[lines.index("## Exclusions (1)") + 2]
     assert body == json.dumps(value) and json.loads(body) == value
 
@@ -406,8 +424,9 @@ def test_i123_second_command_does_not_rewrite(ws: Path) -> None:
     st2 = view.stat()
     assert (st2.st_ino, st2.st_mtime_ns) == (st.st_ino, st.st_mtime_ns)
     assert _scope_json(ws).read_bytes() == scope_bytes
+    scope = config.resolve_scope(TARGET, create=False)
     assert view.read_text(encoding="utf-8") == config.render_scope_md(
-        config.resolve_scope(TARGET, create=False))
+        scope, config.resolve_user_agent(scope))
 
 
 def test_i123_edited_scope_refreshes_the_view(ws: Path) -> None:
@@ -476,10 +495,11 @@ def test_i123_write_scope_view_contract(ws: Path) -> None:
     assert config.write_scope_view(TARGET, scope) is False
     view.unlink()
     view.symlink_to(ws / "elsewhere.md")
-    (ws / "elsewhere.md").write_text(config.render_scope_md(scope), encoding="utf-8")
+    shown = config.resolve_user_agent(scope)
+    (ws / "elsewhere.md").write_text(config.render_scope_md(scope, shown), encoding="utf-8")
     assert config.write_scope_view(TARGET, scope) is True            # not regular => rewritten
     assert not view.is_symlink() and view.read_text(encoding="utf-8") == \
-        config.render_scope_md(scope)
+        config.render_scope_md(scope, shown)
 
 
 def test_i123_unattended_and_runner_paths_never_write_the_view() -> None:

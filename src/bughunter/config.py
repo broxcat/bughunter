@@ -16,13 +16,14 @@ import math
 import os
 import re
 import stat
+import sys
 import time
 import tomllib
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 from urllib.parse import urlsplit
 
 from bughunter.security import (
@@ -48,7 +49,9 @@ from bughunter.security import (
 from bughunter.security.policy import (
     DEFAULT_REQUESTS_PER_SECOND,
     FALLBACK_USER_AGENT,
+    USER_AGENT_MAX,
     ExecutionPolicy,
+    is_valid_user_agent,
 )
 
 # A target name becomes a directory ``bughunter_<name>/``; keep it to a safe charset so a scope
@@ -74,12 +77,14 @@ def _dotenv_pairs(text: str) -> list[tuple[str, str]]:
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
-    """Minimal .env loader (no dependency). Existing env vars win."""
+    """Minimal .env loader (no dependency). Existing env vars win. Then the user's
+    ``credentials.env`` (:func:`load_user_credentials`, S9-D.4): shell > ``./.env`` >
+    ``credentials.env``. :func:`try_load_dotenv` never reads the latter."""
     p = Path(path)
-    if not p.exists():
-        return
-    for key, value in _dotenv_pairs(p.read_text(encoding="utf-8")):
-        os.environ.setdefault(key, value)
+    if p.exists():
+        for key, value in _dotenv_pairs(p.read_text(encoding="utf-8")):
+            os.environ.setdefault(key, value)
+    load_user_credentials()
 
 
 # S4-10d: past either bound a .env is unusable for kill/unkill (a kill never stalls on it: setting
@@ -144,6 +149,119 @@ def try_load_dotenv(path: str | Path = ".env") -> bool:
     return True
 
 
+# --- the user's API keys: credentials.env next to config.toml (S9-D.4) -------------------------
+
+CREDENTIALS_FILE_NAME: Final = "credentials.env"
+# A stored name can only be an API key / token variable: never PATH, LD_*, BUGHUNTER_*, XDG_*.
+API_KEY_ENV_RE: Final = re.compile(r"[A-Z][A-Z0-9_]{0,62}_(?:KEY|TOKEN)")  # fullmatch
+SECRET_RE: Final = re.compile(r"[\x21-\x7e]{1,1024}")  # fullmatch
+
+
+class _CredentialsRefused(Exception):
+    """A fixed reason (never a value) why ``credentials.env`` is ignored as a whole."""
+
+
+def user_credentials_path() -> Path:
+    """``user_config_dir() / credentials.env`` (evaluated on every call)."""
+    return user_config_dir() / CREDENTIALS_FILE_NAME
+
+
+def _credential_line(raw: str) -> tuple[str, str] | None:
+    """``(name, value)`` of one ``credentials.env`` line as written (blanks around both
+    removed); ``None`` for a blank or comment line; ``("", "")`` for a line without ``=``."""
+    line = raw.removesuffix("\r").strip(" \t")
+    if not line or line.startswith("#"):
+        return None
+    name, sep, value = line.partition("=")
+    return (name.strip(" \t"), value.strip(" \t")) if sep else ("", "")
+
+
+def _credential_entries(text: str) -> list[tuple[str, str]]:
+    """The ``NAME=value`` entries of a ``credentials.env`` text, in order, ALL valid (name
+    :data:`API_KEY_ENV_RE`, value :data:`SECRET_RE`) or :class:`_CredentialsRefused`."""
+    found = [(n, entry) for n, raw in enumerate(text.split("\n"), 1)
+             if (entry := _credential_line(raw)) is not None]
+    if len(found) > DOTENV_MAX_PAIRS:
+        raise _CredentialsRefused(f"more than {DOTENV_MAX_PAIRS} entries")
+    for n, (name, value) in found:
+        if API_KEY_ENV_RE.fullmatch(name) is None or SECRET_RE.fullmatch(value) is None:
+            raise _CredentialsRefused(f"invalid entry on line {n}")
+    return [entry for _, entry in found]
+
+
+def _read_credentials(path: Path) -> bytes | None:
+    """``None``: absent (``lstat`` ENOENT/ENOTDIR). Else the bytes of a REGULAR file (never a
+    link) of mode ``0o600`` or stricter and at most :data:`DOTENV_MAX_BYTES`, else
+    :class:`_CredentialsRefused`. The open never follows a link nor blocks; the kind, mode
+    and size are checked again on the descriptor and the read is bounded."""
+    try:
+        found = os.lstat(path)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return None
+        raise _CredentialsRefused("unreadable") from None
+    if not stat.S_ISREG(found.st_mode):
+        raise _CredentialsRefused("not a regular file")
+    if found.st_mode & 0o077:
+        raise _CredentialsRefused("permissions too open (chmod 600)")
+    if found.st_size > DOTENV_MAX_BYTES:
+        raise _CredentialsRefused(f"larger than {DOTENV_MAX_BYTES} bytes")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except OSError as exc:
+        reason = "not a regular file" if exc.errno == errno.ELOOP else "unreadable"
+        raise _CredentialsRefused(reason) from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise _CredentialsRefused("not a regular file")
+        if st.st_mode & 0o077:
+            raise _CredentialsRefused("permissions too open (chmod 600)")
+        data = bytearray()
+        while len(data) <= DOTENV_MAX_BYTES:
+            chunk = os.read(fd, min(1 << 16, DOTENV_MAX_BYTES + 1 - len(data)))
+            if not chunk:
+                return bytes(data)
+            data += chunk
+        raise _CredentialsRefused(f"larger than {DOTENV_MAX_BYTES} bytes")
+    except OSError:
+        raise _CredentialsRefused("unreadable") from None
+    finally:
+        os.close(fd)
+
+
+def load_user_credentials() -> bool:
+    """Load :func:`user_credentials_path` ALL or NOTHING with ``setdefault`` (the process and
+    ``./.env`` win); never raises. ``True``: absent (no effect) or loaded. ``False``: refused —
+    ``os.environ`` exactly as it was and ONE stderr line ``warning: ignoring <path>:
+    <reason>``, the reason a fixed text (never a value): a link or not a regular file, mode
+    beyond ``0o600``, oversized, not UTF-8, too many entries, an invalid name or value."""
+    added: list[str] = []
+    path: Path | None = None
+    try:
+        path = user_credentials_path()
+        data = _read_credentials(path)
+        if data is None:
+            return True
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise _CredentialsRefused("not UTF-8") from None
+        for name, value in _credential_entries(text):
+            if name not in os.environ:
+                added.append(name)
+                os.environ[name] = value
+        return True
+    except Exception as exc:  # noqa: BLE001 - never raises: refused as a whole
+        for name in added:
+            os.environ.pop(name, None)
+        reason = str(exc) if isinstance(exc, _CredentialsRefused) else "unreadable"
+        with suppress(Exception):
+            print(f"warning: ignoring {path or CREDENTIALS_FILE_NAME}: {reason}",
+                  file=sys.stderr)
+        return False
+
+
 STATE_DIR_ENV: Final = "BUGHUNTER_STATE_DIR"
 WORKSPACE_PREFIX: Final = "bughunter_"
 BENCH_DIR_NAME: Final = "bughunter_bench"
@@ -206,7 +324,7 @@ def user_config_dir() -> Path:
 CONFIG_FILE_NAME: Final = "config.toml"
 CONFIG_MAX_BYTES: Final = 64 * 1024
 CONFIG_KEYS: Final = frozenset({"user_agent", "rps", "model", "routing"})
-_USER_AGENT_MAX: Final = 256
+_USER_AGENT_MAX: Final = USER_AGENT_MAX  # alias: the ONE rule is security.policy's
 _TOML_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)")
 
 
@@ -219,6 +337,19 @@ class ConfigFileError(Exception):
         super().__init__(f"invalid config file {path}: {reason}")
         self.path = path
         self.reason = reason
+
+
+UA_ENV_PATH: Final = Path("$BUGHUNTER_USER_AGENT")  # pseudo-path: NEVER opened
+UA_ENV_REASON: Final = "environment variable must be 1 to 256 printable ASCII characters"
+
+
+class UserAgentEnvError(ConfigFileError):
+    """``$BUGHUNTER_USER_AGENT`` was CONSULTED (no scope / config UA), is non-empty and fails
+    :func:`is_valid_user_agent` (S9-B.5). A :class:`ConfigFileError` so every existing handler
+    applies unchanged; takes NO argument: the value never reaches an attribute nor a message."""
+
+    def __init__(self) -> None:
+        super().__init__(UA_ENV_PATH, UA_ENV_REASON)
 
 
 @dataclass(frozen=True)
@@ -303,9 +434,7 @@ def _parse_user_config(path: Path, data: bytes) -> UserConfig:
         raise ConfigFileError(
             path, f"unknown key (allowed: {', '.join(sorted(CONFIG_KEYS))})")
     user_agent = table.get("user_agent")
-    if user_agent is not None and not (
-            isinstance(user_agent, str) and 1 <= len(user_agent) <= _USER_AGENT_MAX
-            and all(0x20 <= ord(c) <= 0x7E for c in user_agent)):
+    if user_agent is not None and not is_valid_user_agent(user_agent):
         raise ConfigFileError(path, f"user_agent: expected a string of 1 to {_USER_AGENT_MAX} "
                                     "printable ASCII characters")
     rps = table.get("rps")
@@ -376,15 +505,19 @@ def scope_view_path(target: str) -> Path:
     return target_dir(target) / SCOPE_VIEW_NAME
 
 
+# Where the workspace's resolved User-Agent comes from (S9.3).
+UaSource = Literal["scope", "config", "env", "fallback"]
+
 _SCOPE_VIEW_HEADER = ("<!-- Generated from scope.json by bughunter. "
                       "Do not edit: scope.json is authoritative. -->")
 
 
-def render_scope_md(scope: Scope) -> str:
+def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
     """The Markdown view of ``scope`` — PURE: no date, time, path, target or local host name.
 
     Values go through ``json.dumps`` (ASCII-escaped) so none can start a ``~~~`` line or carry
-    a control / bidi character; the file's order is kept."""
+    a control / bidi character; the file's order is kept. ``user_agent`` is the RESOLVED
+    ``(value, source)`` (the caller resolves, S9.5(1)): shown last, read-only."""
     lines = [_SCOPE_VIEW_HEADER, "# Scope", "", f"## Assets ({len(scope.assets)})", "~~~text"]
     lines += [f"{a.fmt} {json.dumps(a.normalized)}" for a in scope.assets]
     lines += ["~~~", "", f"## Exclusions ({len(scope.exclusions)})"]
@@ -396,17 +529,27 @@ def render_scope_md(scope: Scope) -> str:
         lines += ["", f"## Time windows ({len(scope.time_windows)})", "~~~text"]
         lines += [f"{w.start_hhmm}-{w.end_hhmm} {w.tz}" for w in scope.time_windows]
         lines.append("~~~")
+    value, source = user_agent
+    lines += ["", "## User-Agent (read-only)", "~~~text", json.dumps(value), "~~~",
+              f"source: {source}",
+              "set with `bughunter user-agent <target> --set <UA>` (stored in scope.json; "
+              "editing this file has no effect)"]
     return "\n".join(lines) + "\n"
 
 
 def write_scope_view(target: str, scope: Scope) -> bool:
     """Write :func:`render_scope_md` to :func:`scope_view_path` (atomically) ONLY when the
     existing regular file differs; ``True`` if written. ``OSError`` / ``UnicodeDecodeError``
-    are swallowed (``False``, no message): the view is always regenerable."""
+    are swallowed (``False``, no message): the view is always regenerable. The User-Agent
+    shown is :func:`resolve_user_agent` of ``scope``; a :class:`ConfigFileError` is swallowed
+    too (view NOT rewritten, ``False``) — :func:`build_policy` raises it (S9.5(2))."""
     from bughunter.memory.durable import atomic_write_text
 
     path = scope_view_path(target)
-    text = render_scope_md(scope)
+    try:
+        text = render_scope_md(scope, resolve_user_agent(scope))
+    except ConfigFileError:
+        return False
     try:
         try:
             st = path.lstat()
@@ -421,13 +564,69 @@ def write_scope_view(target: str, scope: Scope) -> bool:
     return True
 
 
-def required_user_agent() -> str:
-    """``$BUGHUNTER_USER_AGENT`` when non-empty (the file is then NOT read), else the config
-    file's ``user_agent``, else the fallback. A :class:`ConfigFileError` propagates."""
+def resolve_user_agent(scope: Scope | None) -> tuple[str, UaSource]:
+    """The workspace's User-Agent and where it comes from (S9.3, strongest first):
+    ``scope.json`` ``user_agent`` > ``config.toml`` ``user_agent`` > ``$BUGHUNTER_USER_AGENT``
+    (empty/unset: ignored) > :data:`FALLBACK_USER_AGENT`. Without a scope UA the config
+    file is ALWAYS read: a :class:`ConfigFileError` propagates even with the env set; with
+    one, the file is not read. The env is validated ONLY when consulted (S9-B.5, hyp. 478):
+    non-empty and not :func:`is_valid_user_agent` => :class:`UserAgentEnvError`."""
+    if scope is not None and scope.user_agent is not None:
+        return scope.user_agent, "scope"
+    from_file = load_user_config().user_agent
+    if from_file is not None:
+        return from_file, "config"
     value = os.environ.get("BUGHUNTER_USER_AGENT")
     if value:
-        return value
-    return load_user_config().user_agent or FALLBACK_USER_AGENT
+        if not is_valid_user_agent(value):
+            raise UserAgentEnvError()
+        return value, "env"
+    return FALLBACK_USER_AGENT, "fallback"
+
+
+def set_scope_user_agent(target: str, user_agent: str | None) -> bool:
+    """Set (``str``) or remove (``None``) the ``user_agent`` key of the target's EXISTING
+    ``scope.json``; ``True`` if the file was written (S9.4(3)).
+
+    Absent or not a regular file => ``FileNotFoundError`` (nothing derived, nothing created).
+    The key is replaced IN PLACE or appended LAST (the other keys keep their order and
+    values); the candidate ``json.dumps(data, indent=2) + "\n"`` passes the full
+    :func:`load_scope` validation (else ``ScopeError``, file intact) and is written atomically
+    ONLY when its bytes differ. Removing an absent key writes nothing."""
+    from bughunter.memory.durable import atomic_write_text
+    from bughunter.security.scope import parse_scope
+
+    path = scope_path(target)
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        raise FileNotFoundError(errno.ENOENT, "scope.json not found") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise FileNotFoundError(errno.ENOENT, "scope.json is not a regular file")
+    current = path.read_bytes()
+    try:
+        data = json.loads(current.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError / JSONDecodeError: the value is never echoed
+        raise ScopeError("scope.json is not valid UTF-8 JSON") from None
+    if not isinstance(data, dict):
+        raise ScopeError("scope.json must be a JSON object")
+    absent = "user_agent" not in data
+    if user_agent is None:
+        data.pop("user_agent", None)
+    else:
+        data["user_agent"] = user_agent  # dict order: in place if present, else last
+    candidate = json.dumps(data, indent=2) + "\n"
+    parse_scope(candidate)  # ScopeError (or ValueError) before ANY write
+    if (user_agent is None and absent) or candidate.encode("utf-8") == current:
+        return False
+    atomic_write_text(path, candidate)
+    return True
+
+
+def required_user_agent() -> str:
+    """The User-Agent without a workspace: ``resolve_user_agent(None)[0]`` (a
+    :class:`ConfigFileError` propagates)."""
+    return resolve_user_agent(None)[0]
 
 
 def requests_per_second() -> float:
@@ -468,7 +667,8 @@ def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
 
 
 def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
-    """ExecutionPolicy from env identity + scope exclusions (inherited rate defaults) + the
+    """ExecutionPolicy from the workspace's resolved User-Agent (:func:`resolve_user_agent`,
+    resolved ONCE here) + env identity + scope exclusions (inherited rate defaults) + the
     scope's optional authorised hours (``time_windows``, S4-2; none => any hour)."""
     host_rules: list[str] = []
     url_prefixes: list[str] = []
@@ -479,7 +679,7 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     if username:
         headers.append(("X-Bughunter-Researcher", username))
     return ExecutionPolicy(
-        required_user_agent=required_user_agent(),
+        required_user_agent=resolve_user_agent(scope)[0],
         required_headers=headers,
         requests_per_second=requests_per_second(),
         host_exclusions=host_rules,

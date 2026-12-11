@@ -1,10 +1,14 @@
 # bughunter
 
 CLI assistant for **authorized** web vulnerability research (bug-bounty, YesWeHack
-style). Hunting is performed by RUNTIME agents (Recon / Surface / Hunter / Validator)
-running on a **cloud LLM** reached through the **native Anthropic API** (Claude Opus /
-Sonnet / Haiku — one key, with prompt caching and exact token counting). No web UI, no
-server, no server database — CLI + JSONL/MD/YAML files only.
+style). A deterministic recon pipeline (no LLM) maps the in-scope surface, an offline
+notebook ranks it into a hunt checklist, and hunting is performed by RUNTIME agents
+(Surface / Hunter / Validator) running on the LLM of a **model card**: the shipped cards
+reach Claude Opus / Sonnet / Haiku through the **native Anthropic API** (one key, with
+prompt caching and exact token counting), and `bughunter setup` can write a card for a local
+or OpenAI-compatible endpoint. The same engine can be driven over MCP by Claude Code,
+ChatGPT, Pi, OpenCode or Qwen Code. No web UI, no web server, no server database — CLI +
+JSONL/MD/YAML files only.
 
 > ⚠️ **Authorized testing only.** Test exclusively targets you have explicit written
 > permission to test (your own systems, or an in-scope bug-bounty program). Scope is
@@ -13,27 +17,101 @@ server, no server database — CLI + JSONL/MD/YAML files only.
 
 ## Get Started
 
+### 1. Install
+
 ```bash
-# 1. Install the `bughunter` command for your user, from this checkout:
-#    `uv tool install --editable .` (else `pipx install .`). Re-running is harmless.
+# Install the `bughunter` command for your user, from this checkout:
+# `uv tool install --editable .` (else `pipx install .`). Re-running is harmless.
 ./scripts/install.sh          # --link: also ${PREFIX:-/usr/local}/bin/bughunter (never sudo)
-
-# 2. Once: create ~/.config/bughunter/config.toml (default card: claude-sonnet)
-bughunter setup
-
-# 3. The API key lives in the environment (or ./.env), never in config.toml
-export ANTHROPIC_API_KEY=...
-
-# 4. Cards, config file, recon tools
-bughunter doctor
-
-# 5. From ANY folder: each target gets ./bughunter_<target>/ in the current folder
-bughunter recon target.com
-bughunter hunt target.com
 ```
 
-In Claude Code, open your working folder and drive the same engine with `/hunt target.com`
-(see [`packaging/claude/README.md`](packaging/claude/README.md)).
+### 2. Configure a provider
+
+`bughunter setup` configures the LLM the CLI uses. Run with no option in a terminal, it asks
+the questions (provider, card, endpoint, key) and writes nothing before your final `Write?`.
+Without a terminal and without `--provider` (scripts), it only creates `config.toml` when
+absent, as before. The options below do the same without prompts; no option ever carries a
+key — a key is typed at a hidden prompt or read from stdin with `--key-stdin`.
+
+```bash
+# In a terminal: the interactive configurator.
+bughunter setup
+
+# Anthropic API (shipped Claude cards; --card-name picks one, default: claude-sonnet).
+# Key read from a file or a pipe, never from argv:
+bughunter setup --provider anthropic --key-stdin < ./anthropic.key
+# ...or keep the key in the environment only (nothing stored):
+bughunter setup --provider anthropic
+export ANTHROPIC_API_KEY=...
+
+# A free local OpenAI-compatible endpoint (no key). --endpoint is the base URL, the part
+# before /chat/completions; <model-tag> is the model id your server expects:
+bughunter setup --provider openai-compatible --endpoint http://127.0.0.1:11434/v1 --model-id <model-tag> --card-name local
+
+# A hosted OpenAI-compatible endpoint that needs a key (https; plain http only to loopback):
+bughunter setup --provider openai-compatible --endpoint https://llm.example.com/v1 --model-id <model-tag> --card-name hosted --api-key-env LLM_API_KEY --key-stdin < ./llm.key
+```
+
+It writes only under `~/.config/bughunter/` (folder `0700`): `config.toml` (`0600`; its
+top-level `model` line selects the card, nothing else in it changes),
+`credentials.env` (`0600`; only when a key is given) and, for an OpenAI-compatible endpoint,
+`~/.config/bughunter/models/<card-name>.yaml` (`0600`). Keys: the shell environment wins
+over `./.env`, which wins over `credentials.env`; `config.toml` never holds a key. Re-running
+with the same answers writes nothing (`unchanged`); a different card under the same name
+needs `--force`. `setup` sends no request.
+
+### 3. Check
+
+```bash
+bughunter doctor    # cards, config file, recon tools
+bughunter status    # what will run: every card name and its origin, recon tools present
+```
+
+### 4. Hunt from the CLI
+
+Work from any folder: each target gets `./bughunter_<target>/` in the current folder.
+
+```bash
+bughunter recon target.com        # deterministic, no LLM; derives scope.json if absent
+bughunter notebook target.com     # offline: ranked hunt.md + findings/ drafts
+bughunter hunt target.com         # the ReAct loop, on the configured card
+bughunter validate target.com     # independent re-test of draft findings (test accounts)
+bughunter report target.com       # findings sorted by severity
+bughunter user-agent target.com   # the User-Agent this workspace sends
+```
+
+### 5. Drive it from Claude Code
+
+The Claude Code plugin ([`packaging/claude/bughunter-plugin/`](packaging/claude/bughunter-plugin/))
+drives the same engine with no API key and no card: Claude Code is the brain (OAuth), the
+bughunter MCP server is model-free. Set the plugin's `target` option (`userConfig.target`)
+to `target.com`, then launch `claude` in the working folder that holds
+`bughunter_target.com/` (run `bughunter recon target.com` there once: the server needs its
+`scope.json`):
+
+```bash
+claude --plugin-dir /path/to/bughunter/packaging/claude/bughunter-plugin   # this session only
+```
+
+Then follow the pipeline: `/scope target.com` → `/recon` → `/notebook` → `/hunt` →
+`/validate` → `/report`. IDOR is the only vertical exposed, mutation is OFF, nothing is ever
+submitted. Other install options: [`packaging/claude/README.md`](packaging/claude/README.md).
+
+### 6. The workspace
+
+```
+bughunter_target.com/
+├── scope.json           # the authorized scope: derived by recon if absent, edited by you
+├── scope.md             # generated read-only view of scope.json
+├── endpoints.jsonl      # endpoint ledger (recon)
+├── assets.json          # assets and technologies (recon)
+├── recon.md             # recon view (recon)
+├── hunt.md              # ranked hunt checklist (notebook, offline)
+├── findings/            # one draft per finding (notebook)
+├── findings.jsonl       # findings ledger (hunt, validate; read by report)
+├── raw/                 # raw evidence, cited by ref
+└── trajectories.jsonl   # agent trajectories (hunt, validate)
+```
 
 - **Editable install.** The uv install runs THIS checkout: `git pull` updates it, moving or
   deleting the folder breaks it. A pipx install is a copy (`pipx install --force .` to update).
@@ -46,9 +124,14 @@ In Claude Code, open your working folder and drive the same engine with `/hunt t
   folder is never searched (write `./card.yaml`). Aliases and routing tiers stay relative to
   their own folder: a routing in `~/.config/bughunter/models/routing/` targets the cards of
   `~/.config/bughunter/models/`. `bughunter status` lists every name and its origin.
-- **Precedence.** flag > environment (`./.env` included) > `config.toml` (`model`, `routing`,
-  `user_agent`, `rps`) > built-in default. Any card flag ignores BOTH `model` and `routing` of
-  the file; `mcp serve`, `bench`, `export-dataset` never read them. The config folder is
+- **Precedence.** flag > environment (`./.env` included; `BUGHUNTER_RPS`) > `config.toml`
+  (`model`, `routing`, `rps`) > built-in default (none for cards: `model` / `routing` have no
+  environment variable). API keys: the shell environment > `./.env` > `credentials.env`
+  (both files only fill variables that are unset). The User-Agent is the exception, resolved
+  per workspace: `scope.json` `user_agent` > `config.toml` `user_agent` >
+  `BUGHUNTER_USER_AGENT` > built-in default (see *Rules of engagement*). Any card flag
+  ignores BOTH `model` and `routing` of the file; `mcp serve`, `bench`, `export-dataset`
+  never read them. The config folder is
   `$XDG_CONFIG_HOME/bughunter/` (default `~/.config/bughunter/`); a `skills/` there with its
   own `_manifest.json` replaces the embedded skills as a whole.
 - **Campaigns** freeze card `id`s, not paths: `campaign resume --model <name>` re-resolves the
@@ -58,24 +141,93 @@ In Claude Code, open your working folder and drive the same engine with `/hunt t
 
 ### Development checkout
 
-`uv` manages Python 3.12 + dependencies.
+For working ON bughunter. `uv` manages Python 3.12 + dependencies, and `uv run bughunter …`
+runs the checkout's code without installing it. That is the only place this README uses
+`uv run`: every other example is the installed command, plain `bughunter …` (step 1 above;
+the editable uv install also runs this checkout).
 
 ```bash
 # uv is a standalone binary; it may live in ~/.local/bin, which is not on PATH by default
 export PATH="$HOME/.local/bin:$PATH"
 
 uv sync                 # create the venv + install deps
-uv run bughunter --help
+uv run bughunter --help # the checkout's CLI, without installing it
 uv run bughunter status # what will run: model cards + which recon tools are present
 ```
 
+## Recon (deterministic, no LLM)
+
+`bughunter recon <target>` maps the in-scope attack surface with scripts only: it burns no
+model tokens and nothing it collects is sent to a model. The scope is
+`bughunter_<target>/scope.json`, derived from the target on the first run (see [Scope](#scope)).
+
+### The pipeline
+
+subfinder → httpx → nmap → katana / gau → ffuf → nuclei, each step starting only after the
+previous one:
+
+1. **Phase 0, scope triage.** Every asset of `scope.json` goes to one of three flows: a
+   wildcard `*.acme.com` → subfinder (its apex); an exact host or a URL → httpx; an IPv4
+   address or CIDR → nmap (a CIDR larger than 256 hosts is cut to its first 256, with a note;
+   an IPv6 asset is noted, not scanned). A bare host is probed only when both its `https://` and
+   `http://` roots are in scope; otherwise only through the URL assets that name it.
+2. **subfinder** (`-all -recursive`): subdomains of each wildcard apex, from third-party
+   passive sources only.
+3. **httpx**, first pass: the in-scope hosts and URL assets, with a passive fingerprint read
+   from the response it already received (`-cdn -title -cl -td`: CDN, title, content length,
+   technologies); `-nfs` keeps a URL asset's scheme. bughunter then fetches each origin's
+   `/favicon.ico` itself, through the scope-gated HTTP client (at most 25; never httpx
+   `-favicon`, which follows a page's icon link to any host), and hashes it (Shodan-compatible
+   mmh3).
+4. **Clone clustering.** Hosts with the same favicon hash, title and content length form one
+   cluster; only its representative (the smallest host name) is crawled and fuzzed.
+5. **nmap**, CDN-aware: a TCP connect scan of the IP/CIDR assets plus the IPv4 addresses httpx
+   resolved for in-scope hosts, minus every address that a httpx record flags as CDN (a shared
+   CDN edge is never port-scanned; counted as `cdn_excluded`). An IP asset you listed is never
+   excluded. Web services found on other ports go to a second httpx pass, each `host:port`
+   re-checked by the scope guard on both schemes.
+6. **katana / gau** (skipped with `--no-crawl`): katana crawls the URL assets and the live URLs
+   of non-clone hosts (at most 25); gau queries public archives for each wildcard apex.
+7. **ffuf** (skipped with `--no-crawl`): a path fuzz of at most 10 live URLs of non-clone
+   hosts, with a wordlist picked from the fingerprinted stack (`common` plus `php`,
+   `wordpress`, `java`, `dotnet`, `node`, `python`, `api`; at most 80 words, discovery path
+   names only). The lists ship in the package; a file
+   `~/.config/bughunter/wordlists/<stack>.txt` replaces that one list.
+8. **nuclei**, only with `--nuclei`: a light signal sweep (tags
+   `tech,panel,login,exposure,swagger,misconfig`). Recon signals, never findings.
+
+Every step's output is re-filtered through the scope guard, on top of the wrapper's own
+filter. A refused value is dropped and only counted: `[oos: N dropped]` on each step line,
+per phase in `oos_drops` of `assets.json`. It is never written to any file except `raw/`.
+
+Outputs, in `bughunter_<target>/`:
+
+- `endpoints.jsonl`: the endpoint ledger. It is always written, even with no tool installed,
+  because the in-scope URLs are seeded.
+- `assets.json`: the asset inventory (`bughunter/assets@1`). Per host: IPs, status, title,
+  technologies, favicon hash, CDN, clone cluster, open ports and live URLs; plus the phase-0
+  lists, the clusters and the out-of-scope counters. It is byte-deterministic: the same tool
+  output gives the same bytes.
+- `recon.md`: the human view of `assets.json` (phase 0, assets, clone clusters, CDN, open
+  ports, IDOR candidates, out-of-scope counters). It is rewritten on every recon and never
+  read by the code, so do not edit it.
+- `raw/`: the raw tool output, cited by ref and never sent to a model.
+
+Next, `bughunter notebook <target>` turns these files into the ranked `hunt.md` (see
+[Hunt notebook](#hunt-notebook-huntmd-and-findings)). `campaign` runs the same pipeline but
+writes neither `assets.json` nor `recon.md` (open follow-up): run `bughunter recon` for them.
+
 ### External recon tools (optional — skipped if absent)
 
-`bughunter recon` can drive the standard ProjectDiscovery / recon toolchain. All are
+`bughunter recon` drives the standard ProjectDiscovery / recon toolchain. All are
 **optional**: any tool that is not installed is *gracefully skipped* with a logged note,
 and `bughunter status` shows you which are present before you run.
 
-Install [Go](https://go.dev/dl/) first, then:
+On an Ubuntu 24.04 VPS (amd64 or arm64), `sudo bash scripts/install-recon-tools.sh` installs
+the whole toolchain reproducibly: the pinned Go (SHA256-checked), the six Go tools below at
+the same tags into `/usr/local/bin`, the distribution's nmap with apt, and the pinned nuclei
+templates into `/opt/nuclei-templates` (details: SHAKEDOWN.md "Recon toolchain install
+(VPS)"). By hand, install [Go](https://go.dev/dl/) first, then:
 
 ```bash
 go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@v2.17.0  # subdomains
@@ -97,7 +249,9 @@ bughunter drives nmap as a TCP connect scan
 without our User-Agent) over in-scope IPv4 literals only, and ffuf as a path fuzz under ONE
 in-scope URL (`-u <url>/FUZZ`, our User-Agent and identification headers on every request),
 each `<url>/<word>` checked by the scope guard BEFORE launch and every hit re-filtered after.
-The nmap and ffuf wrappers are not yet called by the `bughunter recon` pipeline.
+nmap also receives the User-Agent as `--script-args http.useragent=…` (inert without NSE);
+a build without NSE support refuses that option, and bughunter then retries once without it.
+Both run inside `bughunter recon` (steps 5 and 7 of [the pipeline](#the-pipeline)).
 
 nuclei never fetches anything for itself: bughunter passes `-duc -ni -ept whois` (no update
 check, no template download, no OAST/interactsh, no third-party RDAP) and the pinned templates
@@ -147,10 +301,10 @@ key and must name the real provider, exactly (lower case, no port): `intelx:
 > Note: the Python `httpx` package also ships an `httpx` CLI. bughunter ignores a
 > `httpx` found inside a Python environment so it never masquerades as ProjectDiscovery's.
 
-### Run in Docker (optional)
+## Run in Docker (optional)
 
-A `Dockerfile` + `docker-compose.yml` bundle the Python CLI with the Go recon
-toolchain, so you don't install Go tools on the host. The LLM is **not** in the image and
+A `Dockerfile` + `docker-compose.yml` bundle the Python CLI with the Go recon toolchain and
+nmap, so you don't install recon tools on the host. The LLM is **not** in the image and
 nothing runs on the host for it: the cards call the cloud endpoint
 `https://api.anthropic.com/v1/messages`. The container only needs `ANTHROPIC_API_KEY` (from `.env`)
 and HTTPS egress to `api.anthropic.com`.
@@ -159,23 +313,27 @@ and HTTPS egress to `api.anthropic.com`.
 cp .env.example .env            # program identity + ANTHROPIC_API_KEY (.env is gitignored)
 docker compose build
 docker compose run --rm bughunter status
-docker compose run --rm bughunter --model models/claude-haiku.yaml recon example.com
+docker compose run --rm bughunter recon example.com
+docker compose run --rm bughunter --model claude-haiku hunt example.com
 ```
 
 The image ships no nuclei templates: `recon --nuclei` skips the nuclei step there unless a
 templates checkout is mounted read-only at `/opt/nuclei-templates` (or at the path set in
 `NUCLEI_TEMPLATES_DIR`).
 
-`state/` (raw evidence) is a host-mounted volume and stays gitignored. Egress is open for
-now — `scope_guard` gates every request in code — with a commented network placeholder in
-the compose file for locking egress down later; any such restriction must keep
-`api.anthropic.com` (HTTPS) reachable, or every LLM call fails.
+The compose file sets `BUGHUNTER_STATE_DIR=/app/state` and mounts the host's `./state/` there.
+That variable makes `/app/state` both the workspace parent and the runner root, so on the
+host `./state/` holds the workspaces (`./state/bughunter_<target>/`, raw evidence included)
+and the container's runner state (`./state/.runner/`). It stays gitignored. `./models` is
+mounted read-only. Egress is open for now (`scope_guard` gates every request in code), with
+a commented network placeholder in the compose file for locking egress down later. Any such
+restriction must keep `api.anthropic.com` (HTTPS) reachable, or every LLM call fails.
 
 ## Quality gate (local only)
 
 **There is no GitHub CI.** This is a private repo (Actions minutes are billed), and a local
-gate covers the whole suite in ~2s, so the quality gate lives entirely in the repo: a
-versioned `pre-push` hook that runs `ruff check` → `mypy` → `pytest` and **blocks the push**
+gate covers the whole suite in a few minutes, so the quality gate lives entirely in the repo:
+a versioned `pre-push` hook that runs `ruff check` → `mypy` → `pytest` and **blocks the push**
 if anything fails.
 
 ```bash
@@ -184,9 +342,10 @@ make check     # run the gate now (ruff + mypy + pytest, default Python)
 make check-all # optional: run it across Python 3.11 / 3.12 / 3.13 (slower; not in the hook)
 ```
 
-The hook runs `scripts/check.sh` (no network, nothing outside the repo). `make hooks` is
-required once per clone — git does not clone hook configuration. To push past a
-known-broken gate in an emergency, `git push --no-verify` skips it.
+The hook runs `scripts/check.sh` (no network, nothing outside the repo); without `make`, run
+`./scripts/check.sh` directly. `make hooks` is required once per clone — git does not clone
+hook configuration. To push past a known-broken gate in an emergency, `git push --no-verify`
+skips it.
 
 ## LLM cloud via the Anthropic API
 
@@ -207,11 +366,22 @@ The card names the env var (`api_key_env: ANTHROPIC_API_KEY`), never the key.
 |---|---|---|
 | `models/claude-opus.yaml`   | `claude-opus-5-5`   | frontier: hunt / validate / report |
 | `models/claude-sonnet.yaml` | `claude-sonnet-5-5` | intermediate |
-| `models/claude-haiku.yaml`  | `claude-haiku-5-5`  | volume: recon / surface |
+| `models/claude-haiku.yaml`  | `claude-haiku-5-5`  | volume: surface (recon uses no model) |
 
 Anthropic model ids are stable; set a card's `model:` to the id you want. A small built-in
 alias table maps a few retired ids to their current replacement when a card is loaded, so an
 old card does not 404.
+
+Cards are picked by NAME (`--model claude-opus`) or by path (see *Cards by name* in
+[Get Started](#get-started)). Without any card flag, `surface`, `hunt`, `validate` and
+`campaign run|resume` use the top-level `model` of `~/.config/bughunter/config.toml`, which
+`bughunter setup` writes (default `claude-sonnet`). **Your own endpoint**: `bughunter setup
+--provider openai-compatible` writes a card for a local or OpenAI-compatible server to
+`~/.config/bughunter/models/<card-name>.yaml` (it refuses the shipped card names), and that
+card is then used by name like the shipped ones. A key never goes on the command line: it is
+typed at a hidden prompt or piped with `--key-stdin`, and stored in
+`~/.config/bughunter/credentials.env` (`0600`). Only the config is written: `setup` sends no
+request (Get Started, step 2).
 
 **Token counting.** The shipped cards declare `tokenizer: anthropic`: an exact count from the
 native `/v1/messages/count_tokens` endpoint, used to enforce the card's hard
@@ -224,43 +394,129 @@ from the `usage` block of each response. `approx` (a dependency-free upper bound
 tier (Claude Haiku) and `hunt` / `validate` to the frontier tier (Claude Opus):
 
 ```bash
-uv run bughunter --routing models/routing/example.yaml campaign run acme.com
+bughunter --routing example campaign run acme.com    # a NAME: models/routing/example.yaml
 ```
 
-`uv run bughunter doctor` lists every card in `models/` and flags an invalid one.
+`bughunter doctor` lists every card it can find (shipped, checkout, `~/.config/bughunter/models/`,
+`--models-dir`) with its origin, and flags an invalid one.
 
 ## Commands
 
-The model is a **single global lever placed BEFORE the command**:
+The model card is a **single global lever placed BEFORE the command**: a NAME listed by
+`bughunter status`, or a path to a card YAML. Without it, `surface` / `hunt` / `validate` /
+`campaign run|resume` use the `model` of `config.toml` (set by `bughunter setup`).
 
 ```bash
 bughunter --model <name|card.yaml> <command> <target>
 ```
 
-`recon` is deterministic and **burns no model tokens**; `surface` / `hunt` / `validate`
-drive the model.
+`recon`, `notebook`, `report` and `user-agent` never call a model (**no model tokens**);
+`surface` / `hunt` / `validate` drive the model.
 
 ```bash
-# 1. Recon — deterministic enumeration into endpoints.jsonl (no LLM). Scope is derived
-#    from the target if bughunter_<target>/scope.json does not exist yet.
-uv run bughunter recon acme.com           # alias: r
-uv run bughunter recon '*.acme.com'       # wildcard: subdomain-enum + crawl, in scope only
-uv run bughunter recon acme.com --nuclei  # add a light nuclei signal sweep
-uv run bughunter recon acme.com --no-crawl
+# 1. Recon — deterministic, no LLM: endpoints.jsonl, assets.json, recon.md. Scope is
+#    derived from the target if bughunter_<target>/scope.json does not exist yet.
+bughunter recon acme.com           # alias: r
+bughunter recon '*.acme.com'       # wildcard: subdomain-enum + crawl, in scope only
+bughunter recon acme.com --nuclei  # add a light nuclei signal sweep
+bughunter recon acme.com --no-crawl   # skip katana, gau and ffuf
 
-# 2. Surface — the model ranks the (script-generated) attack surface for hunting.
-uv run bughunter --model models/claude-haiku.yaml surface acme.com
+# 2. Notebook — offline, no LLM, no network: ranked hunt.md + findings/ drafts.
+bughunter notebook acme.com
+bughunter notebook acme.com --show-mutating   # also print the opt-in checklists' checks
 
 # 3. Hunt — run the ReAct loop. Only --model changes between two models:
-uv run bughunter --model models/claude-opus.yaml   hunt acme.com   # alias: h
-uv run bughunter --model models/claude-sonnet.yaml hunt acme.com   # SAME command
+bughunter --model claude-opus   hunt acme.com   # alias: h
+bughunter --model claude-sonnet hunt acme.com   # SAME command
 
 # 4. Validate — independent re-test of draft findings (needs test accounts, below).
-uv run bughunter --model models/claude-opus.yaml validate acme.com   # alias: v
+bughunter --model claude-opus validate acme.com   # alias: v
 
-# 5. Report — findings sorted by severity.
-uv run bughunter report acme.com
+# 5. Report — findings sorted by severity (findings.jsonl).
+bughunter report acme.com
+
+# Optional — Surface: the model ranks the untested endpoints (surface.json).
+bughunter --model claude-haiku surface acme.com
 ```
+
+**In the CLI and plugin flow, prioritisation comes from `hunt.md`**, scored deterministically
+by `bughunter notebook` (below), with no model and no tokens. `surface` stays available as an
+optional LLM ranking of endpoints, as a CLI command and as an MCP tool (both need a card). The
+Claude Code plugin has no slash command for it. `campaign run` never reads `hunt.md`: it still
+ranks with `surface` unless `--no-surface`.
+
+### Hunt notebook: `hunt.md` and `findings/`
+
+`bughunter notebook <target>` reads local files only (`scope.json`, `assets.json`,
+`endpoints.jsonl`, `findings.jsonl`), with no card, no scope guard and no HTTP client.
+Nothing runs it automatically, so re-run it after a recon or a hunt. Without the workspace
+it exits 2 and creates nothing (run `bughunter recon <target>` first). It prints one line per
+file: `created`, `updated`, `unchanged` or `stale`.
+
+- **`hunt.md`**, the living hunt checklist. It holds the scope as text (`scope.json` stays
+  authoritative), then the assets ranked **P1 / P2 / P3** by an integer score. The score
+  counts a live host, authenticated endpoints, `id` path parameters, nuclei signals,
+  fingerprinted stacks, input surfaces and non-standard ports; a clone is counted on its
+  representative. For each asset it lists the static checklists of
+  `src/bughunter/skills/hunt/` that match its stack and surfaces: passive and active ones in
+  the main block, mutating ones only in a separate human opt-in block (their checks are
+  printed with `--show-mutating`, which enables nothing), then the findings table. Your own
+  sections (`Program rules (human)`, `Leads and notes (human)`, `Journal (human)`) sit around
+  the generated blocks.
+- **`findings/<id>.md`**: one YesWeHack / HackerOne submission draft per confirmed finding
+  (validated, independent CONFIRMED verdict) whose raw request, response and validator
+  evidence exist under `raw/`. A draft holds the facts (title, asset in scope, endpoint, CWE,
+  WSTG, and bughunter's own severity, which is not a CVSS score) and the evidence refs to
+  attach by hand. Nothing is ever submitted.
+- **Your edits survive.** Only the content between bughunter's `<!-- bughunter:begin … -->` /
+  `<!-- bughunter:end … -->` markers is regenerated. Human text edited inside a block is moved,
+  unchanged, right after it. A malformed marker pair makes bughunter refuse that file (exit 2,
+  bytes unchanged). A draft whose finding is no longer eligible is left intact and reported
+  `stale`; nothing is ever deleted.
+
+### User-Agent (per workspace)
+
+Every request to a target carries the workspace's User-Agent: the internal HTTP client, the
+recon tools, the MCP server's tools.
+
+```bash
+bughunter user-agent acme.com                 # the resolved User-Agent and its source
+bughunter user-agent acme.com --set "<UA>"    # stored in bughunter_acme.com/scope.json
+bughunter user-agent acme.com --unset         # back to config.toml / environment / default
+```
+
+- **Precedence, deliberate:** `scope.json` `user_agent` > `config.toml` `user_agent` >
+  `BUGHUNTER_USER_AGENT` > built-in fallback. The workspace identity beats the global config,
+  which beats the environment (for example the value a harness manifest sets). This is the
+  reverse of `rps`, where `BUGHUNTER_RPS` beats the file (`model` / `routing` have no
+  environment variable).
+- The value must be 1 to 256 printable ASCII characters. A refused value is never echoed;
+  an invalid `BUGHUNTER_USER_AGENT`, when it is the one in use, stops the command (exit 2).
+- `user-agent` needs an existing `scope.json` (exit 2 otherwise, nothing created) and works
+  offline. `scope.md` shows the value read-only: editing `scope.md` has no effect. A running
+  `mcp serve` or `hunt` keeps its User-Agent until restarted.
+
+### Provider setup (`bughunter setup`)
+
+Configures the LLM the CLI uses (full walk-through: [Get Started](#get-started), step 2):
+
+```bash
+bughunter setup                                              # interactive, in a terminal
+bughunter setup --provider anthropic --key-stdin < ./anthropic.key
+bughunter setup --provider openai-compatible --endpoint http://127.0.0.1:11434/v1 \
+    --model-id <model-tag> --card-name local                 # a local server, no key
+```
+
+- **Anthropic** (a shipped Claude card), or **a local / OpenAI-compatible endpoint**, for which
+  `setup` writes the card `~/.config/bughunter/models/<card-name>.yaml`.
+- **No option ever carries a key.** It is typed at a hidden prompt (getpass), or read from a
+  pipe or a file with `--key-stdin`, then stored in `~/.config/bughunter/credentials.env`
+  (`0600`). Key precedence: shell environment > `./.env` > `credentials.env`. Every entry in
+  that file must be a `*_KEY` / `*_TOKEN` name with a valid value, and the file must stay a
+  regular file (not a link) of mode `0600` or stricter; otherwise the whole file is ignored,
+  with one warning on stderr.
+- In an existing `config.toml`, only the top-level `model` line is ever edited. Re-running
+  with the same answers writes nothing. `setup` sends no request.
 
 ### Campaign mode (semi-autonomous, human-in-the-loop)
 
@@ -272,17 +528,17 @@ each dispatch, and every request still goes through the scope guard. It needs an
 `bughunter_<target>/scope.json` (and `accounts.json` for the verticals, below).
 
 ```bash
-M=models/claude-opus.yaml
-uv run bughunter --model $M campaign run acme.com      # config is FROZEN here
-uv run bughunter campaign status acme.com [--json] [--tokens]  # read-only, no model/lock
-uv run bughunter campaign review acme.com [<ck_id>] [--json]
-uv run bughunter campaign approve acme.com <ck_id> --all          # or --only #1,#3
-uv run bughunter campaign approve acme.com <ck_id> --reject #2    # approve the rest
-uv run bughunter campaign reject  acme.com <ck_id> [--note "…"]   # reject every item
-uv run bughunter --model $M campaign resume acme.com [--extend N]
-uv run bughunter campaign requeue acme.com <wi_id>      # a needs_human item, scope re-checked
-uv run bughunter campaign discard acme.com <wi_id>[,<wi_id>…]
-uv run bughunter campaign report  acme.com              # (re)write bughunter_<t>/reports/…
+M=claude-opus
+bughunter --model $M campaign run acme.com      # config is FROZEN here
+bughunter campaign status acme.com [--json] [--tokens]  # read-only, no model/lock
+bughunter campaign review acme.com [<ck_id>] [--json]
+bughunter campaign approve acme.com <ck_id> --all          # or --only '#1,#3'
+bughunter campaign approve acme.com <ck_id> --reject '#2'  # approve the rest
+bughunter campaign reject  acme.com <ck_id> [--note "…"]   # reject every item
+bughunter --model $M campaign resume acme.com [--extend N]
+bughunter campaign requeue acme.com <wi_id>      # a needs_human item, scope re-checked
+bughunter campaign discard acme.com <wi_id>[,<wi_id>…]
+bughunter campaign report  acme.com              # (re)write bughunter_<t>/reports/…
 ```
 
 - **Default gates** (`--gates` absent): `after_recon` (approve newly *discovered* assets
@@ -308,9 +564,9 @@ uv run bughunter campaign report  acme.com              # (re)write bughunter_<t
   `bughunter_<t>/.campaign.lock`; `status`/`review` work while a campaign is running.
 - **Per-phase model cards (optional)**: `surface`, `hunt` and `validate` can each run on
   their own card, with flags placed BEFORE the command, like `--model`:
-  `--routing models/routing/<file>.yaml` (free tier labels -> cards, see
+  `--routing <name|file.yaml>` (free tier labels -> cards; the name `example` is
   `models/routing/example.yaml`) and/or `--model-surface|--model-hunt|--model-validate
-  <card.yaml>`. Per phase the first given wins: `--model-<phase>` > routing `phases` >
+  <name|card.yaml>`. Per phase the first given wins: `--model-<phase>` > routing `phases` >
   routing `default` > `--model`. `recon` and the report never call a model. Without these
   flags (or when every phase resolves to one card) the requests, ledgers and
   `campaign.json` are exactly those of the single `--model`. An empty value
@@ -337,12 +593,12 @@ uv run bughunter campaign report  acme.com              # (re)write bughunter_<t
   skipped). Without `--tokens` nothing more is read and the output is unchanged.
 
 ```bash
-R=models/routing/example.yaml   # surface on Claude Haiku, hunt/validate on Claude Opus
-uv run bughunter --routing $R campaign run acme.com
-uv run bughunter --routing $R campaign resume acme.com
-uv run bughunter --routing $R --model-validate models/claude-sonnet.yaml \
+R=example   # models/routing/example.yaml: surface on Claude Haiku, hunt/validate on Claude Opus
+bughunter --routing $R campaign run acme.com
+bughunter --routing $R campaign resume acme.com
+bughunter --routing $R --model-validate claude-sonnet \
     campaign resume acme.com --reroute          # validate moves to Sonnet: explicit, recorded
-uv run bughunter --routing $R --model-validate models/claude-sonnet.yaml \
+bughunter --routing $R --model-validate claude-sonnet \
     campaign resume acme.com                    # the new routing is now the frozen one
 ```
 
@@ -372,18 +628,19 @@ at every human gate; you decide asynchronously:
 
 ```bash
 C=/etc/bughunter/runner.yaml
-uv run bughunter runner run     --config $C [--once]   # the supervisor (systemd runs it)
-uv run bughunter runner status  --config $C [--json]   # heartbeat, kill, HALT, meter, targets
-uv run bughunter runner review  --config $C [--json]   # what waits for a human, with commands
-uv run bughunter campaign review|approve|reject acme.com <ck_id> …   # your decision
-uv run bughunter runner stop    [--config $C]          # graceful stop (STOP, consumed)
-uv run bughunter runner release --config $C --target acme.com   # clear a suspension
-uv run bughunter runner release --config $C --budget            # remove the budget HALT
-uv run bughunter runner kill   [--target acme.com] [--reason "…"]   # kill-switch
-uv run bughunter runner unkill [--target acme.com]                  # human only
-uv run bughunter runner kill   --llm [--target acme.com]   # LLM stop: only what the model drives
-uv run bughunter runner unkill --llm [--target acme.com]   # human only
-uv run bughunter runner egress --config $C [--egress-mode allowlist] > 50-egress.conf   # review, install
+bughunter runner run     --config $C [--once]   # the supervisor (systemd runs it)
+bughunter runner status  --config $C [--json]   # heartbeat, kill, HALT, meter, targets
+bughunter runner review  --config $C [--json]   # what waits for a human, with commands
+bughunter campaign review|approve|reject acme.com <ck_id> …   # your decision
+bughunter runner requests --config $C [--target acme.com] [--last N] [--json]   # request journal
+bughunter runner stop    [--config $C]          # graceful stop (STOP, consumed)
+bughunter runner release --config $C --target acme.com   # clear a suspension
+bughunter runner release --config $C --budget            # remove the budget HALT
+bughunter runner kill   [--target acme.com] [--reason "…"]   # kill-switch
+bughunter runner unkill [--target acme.com]                  # human only
+bughunter runner kill   --llm [--target acme.com]   # LLM stop: only what the model drives
+bughunter runner unkill --llm [--target acme.com]   # human only
+bughunter runner egress --config $C [--egress-mode allowlist] > 50-egress.conf   # review, install
 ```
 
 Notifications: one JSON line per event on journald (`log`, always); an opt-in webhook
@@ -503,34 +760,49 @@ the hardened unit [`packaging/systemd/bughunter-runner.service`](packaging/syste
 (`systemctl enable --now bughunter-runner`, `journalctl -u bughunter-runner`), the stop /
 drain / kill semantics, releases and what the kill-switch does not cover — is the runbook
 [`packaging/systemd/README.md`](packaging/systemd/README.md). The repo never installs the
-unit. Docker is documented there as an option only; egress hardening comes with S4-7.
+unit. Docker is documented there as an option only; the kernel egress drop-in rendered by
+`runner egress` is its §9. On the VPS, the unit sets
+`BUGHUNTER_STATE_DIR=/var/lib/bughunter/state`: targets live in
+`/var/lib/bughunter/state/bughunter_<target>/`, the runner state in
+`/var/lib/bughunter/state/.runner/` (see [Where bughunter writes](#where-bughunter-writes)).
 
-### MCP server — drive the same engine from Claude / ChatGPT
+### MCP server — drive the same engine from Claude Code, ChatGPT, Pi, OpenCode, Qwen Code
 
 bughunter is a **provider-agnostic engine** that this build drives with Claude cards. Besides
-the built-in `hunt` loop (cloud model card), it can be driven by an **external MCP client**
-(Claude Code, ChatGPT) over a single stdio server — the engine, the `scope_guard` and the
-skills are shared, and nothing about the built-in path changes.
+the built-in `hunt` loop (model card), it can be driven by an **external MCP client**
+(Claude Code, ChatGPT, Pi, OpenCode, Qwen Code) over a single stdio server — the engine, the
+`scope_guard` and the skills are shared, and nothing about the built-in path changes.
 
 ```bash
 # Preview what WOULD be exposed (and what is hidden until --enable-mutation):
-uv run bughunter --model models/claude-opus.yaml mcp doctor acme.com
+bughunter mcp doctor acme.com
+bughunter --model claude-opus mcp doctor acme.com
 
 # Serve the scope-gated tools over stdio (JSON-RPC; stdout is the protocol channel):
-uv run bughunter --model models/claude-opus.yaml mcp serve acme.com
-uv run bughunter mcp serve acme.com            # no model: probe/recon tools only
-uv run bughunter --model <card> mcp serve acme.com --enable-mutation   # allow auth/login
-uv run bughunter mcp serve acme.com --runner-config /etc/bughunter/runner.yaml  # + runner_status
+bughunter mcp serve acme.com            # no model: probe/recon tools only
+bughunter --model claude-opus mcp serve acme.com   # + surface / hunt / validate on that card
+bughunter --model <card> mcp serve acme.com --enable-mutation   # allow auth/login
+bughunter mcp serve acme.com --runner-config /etc/bughunter/runner.yaml  # + runner_status
+BUGHUNTER_TARGET=acme.com bughunter mcp serve   # no positional: the target comes from the env
 ```
 
+`mcp serve` never reads the `model` / `routing` of `config.toml`: without `--model` it is
+model-free, which is how the harnesses below run it (their own model is the brain). It serves
+the workspace `bughunter_<target>/` of its working directory (under `$BUGHUNTER_STATE_DIR`
+when set) and refuses to start without its `scope.json`: launch the client from the folder
+that holds it, after one `bughunter recon <target>` there.
+
 Exposed tools: `status`, `recon`, `surface`, `hunt`, `validate`, `http_probe`,
-`idor_probe`, and (only with `--enable-mutation`) `auth_login`. The CLI-only offensive
-verticals (`cmdi_probe`, `xss_probe`, `sqli_probe`, and the mutating `csrf_probe`) are **never**
-exposed over MCP — IDOR stays the only MCP vulnerability family. **Every `tools/call`
-passes the scope gate in code before any network egress** — an out-of-scope host/path is
-refused before a single request is sent, the server refuses to start without a loaded
-scope, mutating tools are off by default, and credentials never leave the server (probes
-take identity **labels**). It is stdio JSON-RPC — no HTTP server, no socket, no DB.
+`idor_probe`, and (only with `--enable-mutation`) `auth_login`. `surface` / `hunt` /
+`validate` need a card. `recon` takes no URL: it covers the scope loaded from `scope.json`
+(options: `nuclei`, `crawl`) and writes `endpoints.jsonl`, `assets.json` and `recon.md`. The
+CLI-only offensive verticals (`cmdi_probe`, `xss_probe`, `sqli_probe`, and the mutating
+`csrf_probe`) are **never** exposed over MCP — IDOR stays the only MCP vulnerability family.
+**Every `tools/call` passes the scope gate in code before any network egress** — an
+out-of-scope host/path is refused before a single request is sent, the server refuses to
+start without a loaded scope, mutating tools are off by default, and credentials never leave
+the server (probes take identity **labels**). It is stdio JSON-RPC — no HTTP server, no
+socket, no DB.
 
 **`runner_status`** (opt-in, read-only): an overview of the unattended runner for the MCP client.
 It exists only when `--runner-config <file>` is given **explicitly** to `mcp serve` (and to
@@ -555,37 +827,69 @@ mistake (`ecom` next to `acme.com`, `prod`): choose another one.
 A state file larger than 16 MiB is not read (`readable: false`, `null`): this tool only, the runner
 and the CLI are unchanged.
 
-Ready-made client bundles (one server, two front-ends — see [`packaging/`](packaging/)):
-[`packaging/claude/`](packaging/claude/) (project `.mcp.json`, `claude mcp add`, or a
-plugin) and [`packaging/chatgpt/`](packaging/chatgpt/) (connector config + preamble).
+Ready-made client bundles (one server, five front-ends — see [`packaging/`](packaging/)).
+Every manifest is model-free except the ChatGPT connector. The Claude Code, Pi, OpenCode and
+Qwen Code ones also register the optional Burp Suite MCP server (`burp`, on loopback, default
+`http://127.0.0.1:9876/mcp`; bughunter never reads that entry). The `BUGHUNTER_USER_AGENT` a
+manifest sets is only a default: the workspace User-Agent wins (see
+[User-Agent](#user-agent-per-workspace)).
+
+| Front-end | Bundle | How the target reaches `mcp serve` |
+|---|---|---|
+| Claude Code | [`packaging/claude/`](packaging/claude/): project `.mcp.json`, `claude mcp add`, or the plugin [`bughunter-plugin/`](packaging/claude/bughunter-plugin/) | `${BUGHUNTER_TARGET}` / the plugin's `userConfig.target` |
+| ChatGPT | [`packaging/chatgpt/`](packaging/chatgpt/): connector config + preamble (serves with `--model models/claude-opus.yaml`, so it needs the Anthropic key) | replace `<TARGET>` in the connector's arguments |
+| Pi | [`packaging/pi/`](packaging/pi/): `mcp.json` → `.pi/mcp.json` or `~/.pi/agent/mcp.json`; Pi has native MCP | `BUGHUNTER_TARGET` in the server's `env` (Pi expands `${VAR}` only in `env` / `headers`, never in `args`) |
+| OpenCode | [`packaging/opencode/`](packaging/opencode/): `opencode.json` (`mcp.servers`) | `{env:BUGHUNTER_TARGET}` in `command` |
+| Qwen Code | [`packaging/qwencode/`](packaging/qwencode/): `settings.json` → `.qwen/settings.json` (`mcpServers`) | `${BUGHUNTER_TARGET}` in `args` |
+
+An unset or empty target makes the server refuse to start (exit 2). Each folder's README
+covers the copy, the validation (`claude plugin validate`, `pi mcp list`, `opencode mcp list`,
+`qwen mcp list`), the Burp port and the instruction preamble.
+
+**The Claude Code plugin** drives the pipeline with exactly seven slash commands: `/scope`,
+`/recon`, `/notebook`, `/hunt`, `/validate`, `/report`, `/campaign`. Claude Code is the brain
+(OAuth): no API key, no card. `/recon` takes **no URL**: it recons the scope loaded from
+`bughunter_<target>/scope.json`, and a new asset is added to that file by hand first.
+`/notebook` runs the offline `bughunter notebook`. There is no surface slash command:
+prioritisation comes from `hunt.md`, and `/hunt` without an argument shortlists IDOR
+candidates from `endpoints.jsonl` following `src/bughunter/skills/surface/SKILL.md`. Only IDOR
+is exposed, mutation is OFF, and nothing is ever submitted.
 
 ### Where bughunter writes
 
 bughunter can be started from any folder (a Claude Code project, a terminal, a VPS unit):
 
-- **Workspace** — each target lives in `./bughunter_<target>/` of the current folder
-  (`scope.json`, the generated read-only view `scope.md`, ledgers, `raw/` evidence,
-  campaign files, reports). Refs stored in the ledgers stay relative (`bughunter_<t>/raw/…`).
-  The benchmark uses `./bughunter_bench/` (a target named `bench` shares it, as it shared
-  `state/bench` before). Both are gitignored (`bughunter_*/`).
+- **Workspace** — each target lives in `./bughunter_<target>/` of the current folder:
+  `scope.json`, the generated read-only view `scope.md`, `endpoints.jsonl`, `assets.json`,
+  `recon.md`, `hunt.md`, `findings/`, the other ledgers (`findings.jsonl`,
+  `trajectories.jsonl`…), `raw/` evidence, `accounts.json` (yours), campaign files and
+  `reports/`. Refs stored in the ledgers stay relative (`bughunter_<t>/raw/…`). The benchmark
+  uses `./bughunter_bench/` (a target named `bench` shares it). Both are gitignored
+  (`bughunter_*/`).
 - **Runner root** — the GLOBAL `.runner/` state (kill / LLM-stop / `HALT` / `STOP` flags,
   token and cost meters, request caps and journals, runner lock and events) lives in
-  `$XDG_STATE_HOME/bughunter/` (default `~/.local/state/bughunter/`), never in the
-  current folder: one runner per user, and a global `runner kill` stops every workspace.
+  `$XDG_STATE_HOME/bughunter/.runner/` (default `~/.local/state/bughunter/.runner/`), never in
+  the current folder: one runner per user, and a global `runner kill` stops every workspace.
+  Per-target flags (`bughunter_<t>/KILL`, `bughunter_<t>/KILL_LLM`) stay in the workspace.
 - **`BUGHUNTER_STATE_DIR`** (VPS, Docker) — when set, it is BOTH the workspace parent and
   the runner root (`$BUGHUNTER_STATE_DIR/bughunter_<t>/`, `$BUGHUNTER_STATE_DIR/.runner/`).
+  The systemd unit sets `/var/lib/bughunter/state`, the compose file `/app/state`.
 - **Model cards** — looked up by NAME (see [Get Started](#get-started)); `status` / `doctor`
   list the cards of every folder with their origin, MCP the shipped ones. A `./models` of the
   current folder is never consulted (`--model` / `--routing` still take any path).
-- **User config** — `~/.config/bughunter/` (`config.toml`, optional `models/`, `skills/`) is
-  read, never written, except by `bughunter setup`, which creates `config.toml` when absent.
+- **User config** — `~/.config/bughunter/` (`config.toml`, `credentials.env`, optional
+  `models/`, `skills/`, `wordlists/`) is read. Only `bughunter setup` writes there: it creates
+  the folder (`0700`) and `config.toml` when absent, edits only the top-level `model` line of
+  an existing `config.toml`, and writes `credentials.env` (`0600`) and
+  `models/<card-name>.yaml` when asked.
 - `.env` is still read from the current folder.
 
-**Migration from `state/` (nothing is moved automatically).** Stop the runner first. Outside
-a VPS the old `state/.runner/` is **no longer read**: a global KILL / KILL_LLM / HALT posed
-there **stops nothing any more** — re-engage it with `bughunter runner kill` (`--llm`) before
-relaunching; the 24 h token / cost windows restart from zero. Move each target by hand from the
-folder you will work in: `mv state/<t> ./bughunter_<t>` (and `state/bench` → `bughunter_bench`).
+**Migration from `state/` (upgrading a pre-S5 checkout; nothing is moved automatically).**
+Stop the runner first. Outside a VPS the old `state/.runner/` is **no longer read**: a global
+KILL / KILL_LLM / HALT posed there **stops nothing any more** — re-engage it with
+`bughunter runner kill` (`--llm`) before relaunching; the 24 h token / cost windows restart
+from zero. Move each target by hand from the folder you will work in:
+`mv state/<t> ./bughunter_<t>` (and `state/bench` → `bughunter_bench`).
 VPS: see [`packaging/systemd/README.md`](packaging/systemd/README.md).
 
 ### Scope
@@ -598,14 +902,29 @@ VPS: see [`packaging/systemd/README.md`](packaging/systemd/README.md).
 
 A bare `recon acme.com` auto-creates it from the target. A wildcard `*.acme.com` matches
 **sub**domains only (not the apex), the YesWeHack convention. Every host a recon tool
-discovers is re-checked against the scope before it is probed.
+discovers is re-checked against the scope before it is probed. Optional keys:
+`time_windows`, and `user_agent` (set with `bughunter user-agent`, see above).
+
+- **IP / CIDR assets** (`203.0.113.7`, `203.0.113.0/24`, IPv6 too) admit only IP literals
+  inside them, with no DNS resolution in the guard; a name asset never admits an IP literal.
+  IP / CIDR exclusions work the same way, and every exclusion is checked first.
+- **Path exclusions** (`https://acme.com/admin/*`) are matched on the canonical, decoded path,
+  case-insensitively: `/%61dmin/`, `//admin/` and `/ADMIN/` are excluded too. A URL with a
+  `.` / `..` segment is refused.
 
 ### Rules of engagement & rate limiting
 
 - Every outbound request passes the mandatory `scope_guard` (host + path + category +
   rate limit + no-follow redirects). Out of scope ⇒ the request is never sent.
-- Identity headers are forced on every request: set a mandatory User-Agent with
-  `BUGHUNTER_USER_AGENT`, and an optional researcher tag with `BUGHUNTER_HUNTER_USERNAME`.
+- Identity headers are forced on every request (internal HTTP client, httpx / katana / nuclei /
+  ffuf `-H`, nmap `--script-args http.useragent`, the MCP server's tools, the Burp MCP
+  transport). The User-Agent is per workspace: `bughunter user-agent <target> --set "<UA>"`
+  stores it in `bughunter_<target>/scope.json` (`--unset` removes it; no option prints the
+  resolved value and its source). `scope.md` shows it read-only: editing it has no effect.
+  Precedence: `scope.json` > `config.toml` `user_agent` > `BUGHUNTER_USER_AGENT` > built-in
+  default (see [User-Agent](#user-agent-per-workspace)). A running `mcp serve` keeps the
+  User-Agent it resolved at start. subfinder and gau only query third-party sources, never
+  the target. An optional researcher tag: `BUGHUNTER_HUNTER_USERNAME`.
 - Rate limit defaults are conservative; recon tools inherit the same rate + headers.
 - **No captured raw evidence ⇒ no finding.** A finding requires on-disk request/response
   bytes and is re-tested by an independent validator.
@@ -684,8 +1003,8 @@ evidence. Put the config in `bughunter_<target>/accounts.json` (gitignored — n
   prior value (`restore`). It is OFF by default and OUT of the MCP surface; run it explicitly
   with `--enable-mutation`:
   ```bash
-  uv run bughunter --model <card> hunt     <target> --enable-mutation
-  uv run bughunter --model <card> validate <target> --enable-mutation
+  bughunter --model <card> hunt     <target> --enable-mutation
+  bughunter --model <card> validate <target> --enable-mutation
   ```
   Regimes it distinguishes: no token → CONFIRMED; weak Referer check → CONFIRMED via a forged
   Referer; an unpredictable required token → **no finding** (true negative).
@@ -705,7 +1024,8 @@ The test suite never calls an LLM: it drives the agents with a deterministic bra
 exploit/evidence/validation are real) and a test-only offline card
 (`tests/fixtures/offline-card.yaml`). **Running the full chain against a real Anthropic
 card, on an authorized target, is your shakedown** — use the commands above, changing only
-`--model`.
+`--model`. The step-by-step runbook (a local Juice Shop, two Claude cards, an observation
+grid, and the VPS runner acceptance) is [`SHAKEDOWN.md`](SHAKEDOWN.md).
 
 ## Layout
 
@@ -714,9 +1034,9 @@ contract. The codebase is built by the Agent Team in `.claude/agents/`.
 
 ## Acknowledgements / Crédits
 
-The vulnerability-class skills (`skills/vuln/**/SKILL.md`) — IDOR, command injection,
-reflected XSS, **SQL injection**, and CSRF — adapt the detection *methodology* (what each
-class is, where it appears, separators/contexts, and filter-bypass techniques) from two
+The vulnerability-class skills (`src/bughunter/skills/vuln/**/SKILL.md`) — IDOR, command
+injection, reflected XSS, **SQL injection**, and CSRF — adapt the detection *methodology*
+(what each class is, where it appears, separators/contexts, and filter-bypass techniques) from two
 open-source Claude security skill collections. Only the **detection** layer was taken; their
 extraction/exploitation layers were deliberately dropped. The methodology was reformulated
 into bughunter's binary, evidence-first criteria and its benign-confirmation-only constraint;
@@ -727,9 +1047,10 @@ no payloads were copied, and no armed payloads are shipped.
 - **Claude-BugHunter** — https://github.com/elementalsouls/Claude-BugHunter — SQLi from
   `skills/hunt-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `skills/hunt-*`).
 
-The static hunt checklists (`skills/hunt/*.md`) distil the hunting *methodology* of a third
-open-source collection under the same rules: detection layer only, exploitation layers
-dropped, no payload copied, reformulated into bughunter's binary, evidence-first criteria.
+The static hunt checklists (`src/bughunter/skills/hunt/*.md`) distil the hunting
+*methodology* of a third open-source collection under the same rules: detection layer only,
+exploitation layers dropped, no payload copied, reformulated into bughunter's binary,
+evidence-first criteria.
 
 - **BugHunterMethodology** — https://github.com/alihussainzada/BugHunterMethodology —
   `Methodology/` (the README flow and its linked pages, commit `d192319`); its XSS "WAF

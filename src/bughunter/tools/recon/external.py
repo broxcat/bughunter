@@ -40,7 +40,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Final, Protocol
 from urllib.parse import SplitResult, urlsplit
 
 import yaml
@@ -105,9 +105,11 @@ class CommandRunner(Protocol):
 def _python_script_dirs() -> set[str]:
     """Directories that hold Python console scripts (venv/interpreter bin).
 
-    Our recon tools are Go binaries installed system-wide; they are NEVER Python console
-    scripts. Excluding these dirs stops a name collision — e.g. the ``httpx`` CLI from the
-    Python ``httpx`` package shadowing ProjectDiscovery's ``httpx`` — from a false positive.
+    Our recon tools are native binaries (Go, or nmap from the distro); they are NEVER Python
+    console scripts. Under these dirs :meth:`SubprocessRunner.available` accepts a tool ONLY
+    if it is an ELF (:func:`_is_elf`, PLAN §S9-C.2): the ``httpx`` CLI of the Python
+    ``httpx`` package (a TEXT script with a Python shebang) cannot pass for ProjectDiscovery's
+    ``httpx``, while ``/usr/bin/nmap`` next to a system ``python3`` is still found.
     """
     import contextlib
 
@@ -118,15 +120,34 @@ def _python_script_dirs() -> set[str]:
     return {os.path.realpath(d) for d in dirs if d}
 
 
+ELF_MAGIC: Final = b"\x7fELF"
+
+
+def _is_elf(path: str) -> bool:
+    """True iff ``path`` starts with :data:`ELF_MAGIC`. Reads at most 4 bytes; a short file
+    or any ``OSError`` (unreadable, a directory, vanished) => False. Never raises."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(len(ELF_MAGIC))
+    except OSError:
+        return False
+    return head == ELF_MAGIC
+
+
 class SubprocessRunner:
     """Default runner: resolves tools via PATH and runs them without a shell."""
 
     def available(self, tool: str) -> bool:
+        """PATH lookup (PLAN §S9-C.2): outside every :func:`_python_script_dirs` dir the
+        tool is accepted WITHOUT being read; inside one, only an ELF is (a Python console
+        script of the same name — text, shebang — stays excluded, fail closed)."""
         path = shutil.which(tool)
         if path is None:
             return False
         real = os.path.realpath(path)
-        return not any(real.startswith(d + os.sep) for d in _python_script_dirs())
+        if not any(real.startswith(d + os.sep) for d in _python_script_dirs()):
+            return True
+        return _is_elf(real)
 
     def run(
         self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
@@ -590,6 +611,9 @@ def run_subfinder(
 ) -> ReconStep:
     """Enumerate subdomains of ``domain``; keep ONLY hosts the guard still allows.
 
+    No User-Agent on argv, by design (PLAN §S9.6(3)): subfinder only queries THIRD-PARTY
+    passive sources, never the target itself.
+
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``); the
     provider-keys file (``providers`` > ``$BUGHUNTER_SUBFINDER_PROVIDERS`` > default) is
     copied into the private HOME when valid, absent => no keys, invalid => skipped step."""
@@ -850,6 +874,9 @@ def run_gau(
 ) -> ReconStep:
     """Pull historical URLs for ``domain`` (gau has no header/rate flags we rely on).
 
+    No User-Agent on argv, by design (PLAN §S9.6(3)): gau only queries THIRD-PARTY archives,
+    never the target itself, so there is no target request to identify.
+
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``): no
     ``.gau.toml`` in the private HOME => gau's built-in defaults, no API key, no proxy."""
     if not runner.available(GAU):
@@ -1056,15 +1083,36 @@ def run_nuclei(
 
 # Pinned right after the binary: -n = no DNS (nor reverse) resolution, nothing is resolved
 # outside the guard; -Pn = no host discovery probes; -sT = TCP connect (the service runs
-# non-root); --noninteractive = no runtime console. NEVER -sV / NSE: version probes would be
-# application requests sent without our User-Agent (hyp. 361).
+# non-root); --noninteractive = no runtime console. NEVER -sV / -sC / -A / --script: version
+# probes and scripts would be application requests (hyp. 361). The workspace User-Agent still
+# rides on argv right after the pins (``--script-args http.useragent=...``, PLAN §S9.6(2)):
+# inert today (no NSE runs), it guarantees the UA if an HTTP script is ever added (hyp. 464).
 NMAP_PINS = ("-n", "-Pn", "-sT", "--noninteractive")
+# A build WITHOUT NSE (./configure --without-liblua) rejects --script-args at option parsing,
+# before any packet (S9-B.6(3), branch B). This is its EXACT stderr (nmap 7.94 built with
+# --without-liblua, glibc getopt; argv[0] as passed: bare ``nmap`` or a path ending in it).
+# CLOSED: fullmatch on the whole stderr; anything else is a plain failure, never a retry.
+NMAP_NOLUA_REFUSAL: Final[re.Pattern[str]] = re.compile(
+    r"(?:[^\n]*/)?nmap: unrecognized option '--script-args'\n"
+    r"See the output of nmap -h for a summary of options\.\n?"
+)
+NMAP_NO_NSE_NOTE: Final = "nmap without NSE: --script-args dropped"
 NMAP_DEFAULT_PORTS = "80,443,8000,8080,8443,8888"
 NMAP_DEFAULT_PORTS_SET = frozenset({80, 443, 8000, 8080, 8443, 8888})
 # fullmatch only; [0-9], NEVER \d (int() would accept Unicode digits): no T:/U: prefix, no
 # service name => a predictable argv.
 NMAP_PORTS_RE = re.compile(r"[0-9]{1,5}(?:-[0-9]{1,5})?(?:,[0-9]{1,5}(?:-[0-9]{1,5})?)*")
 _NMAP_PORTID_RE = re.compile(r"[0-9]{1,5}")  # fullmatch only
+
+
+def nmap_useragent_arg(user_agent: str) -> str:
+    """The ``--script-args`` value carrying ``user_agent`` to NSE HTTP scripts. PURE.
+
+    NSE script-args grammar: inside a double-quoted value a backslash escapes the next
+    character, so ``\\`` and ``"`` are backslash-escaped (backslash FIRST); ``,`` and ``=``
+    need nothing inside the quotes."""
+    escaped = user_agent.replace("\\", "\\\\").replace('"', '\\"')
+    return f'http.useragent="{escaped}"'
 
 
 def _nmap_ports_ok(ports: str) -> bool:
@@ -1130,6 +1178,14 @@ def _parse_nmap(
     return [svc for _key, svc in ordered], dropped
 
 
+def _nmap_nolua_refused(res: CommandResult) -> bool:
+    """A build without NSE refused ``--script-args`` before scanning: non-zero exit, NO
+    ``<nmaprun`` on stdout (nothing was scanned, hyp. 479) AND stderr is EXACTLY
+    :data:`NMAP_NOLUA_REFUSAL`. Every other failure is reported as is."""
+    return (res.returncode != 0 and "<nmaprun" not in res.stdout
+            and NMAP_NOLUA_REFUSAL.fullmatch(res.stderr) is not None)
+
+
 def run_nmap(
     runner: CommandRunner,
     guard: ScopeGuard,
@@ -1147,7 +1203,9 @@ def run_nmap(
     counted in the note only); an IP the guard refuses is dropped and never goes on argv.
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``); every
     reported host is re-filtered (launched AND in scope); only open TCP ports are kept, in
-    ``services`` (never ``endpoints``)."""
+    ``services`` (never ``endpoints``). A build without NSE that refuses ``--script-args``
+    (:func:`_nmap_nolua_refused`) is relaunched ONCE without that pair, noted
+    :data:`NMAP_NO_NSE_NOTE` (S9-B.6(3))."""
     if not runner.available(NMAP):
         return _skipped(NMAP, "nmap not installed")
     if ports is None:
@@ -1167,20 +1225,25 @@ def run_nmap(
     if not kept:
         return ReconStep(tool=NMAP, ran=True, note="no in-scope IPs to scan",
                          dropped_out_of_scope=dropped)
-    argv = [
-        NMAP, *NMAP_PINS, "--max-rate", str(identity.rate_per_second), "-p", ports,
-        "-oX", "-", *kept,
-    ]
+    tail = ["--max-rate", str(identity.rate_per_second), "-p", ports, "-oX", "-", *kept]
+    argv = [NMAP, *NMAP_PINS, "--script-args", nmap_useragent_arg(identity.user_agent), *tail]
     source = os.environ if env is None else env
     res = launch_isolated(runner, NMAP, argv, source=source, timeout=timeout)
     if res is None:
         return _home_unavailable(NMAP)
+    no_nse = _nmap_nolua_refused(res)
+    if no_nse:  # ONE retry, argv minus exactly (--script-args, value); never a second one
+        res = launch_isolated(runner, NMAP, [NMAP, *NMAP_PINS, *tail], source=source,
+                              timeout=timeout)
+        if res is None:
+            return _home_unavailable(NMAP)
+    suffix = f"; {NMAP_NO_NSE_NOTE}" if no_nse else ""
     raw_ref = write_raw(ctx, NMAP, res.stdout, "xml")
     try:
         root = ET.fromstring(res.stdout)
     except ET.ParseError:
         return ReconStep(tool=NMAP, ran=True, raw_ref=raw_ref, dropped_out_of_scope=dropped,
-                         note="nmap XML unparsable")
+                         note="nmap XML unparsable" + suffix)
     services, out_dropped = _parse_nmap(root, set(kept), guard)
     dropped += out_dropped
     hosts = sorted({str(s["host"]) for s in services}, key=lambda h: int(ipaddress.IPv4Address(h)))
@@ -1189,7 +1252,7 @@ def run_nmap(
     if refused > 0:
         note += f", {refused} refused"
     return ReconStep(tool=NMAP, ran=True, hosts=hosts, raw_ref=raw_ref, services=services,
-                     dropped_out_of_scope=dropped, note=note)
+                     dropped_out_of_scope=dropped, note=note + suffix)
 
 
 def nmap_http_targets(step: ReconStep) -> list[str]:

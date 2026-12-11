@@ -27,7 +27,7 @@ generated ids only (S4-10b): never a config value, a target, a host or a path of
 from __future__ import annotations
 
 import argparse
-import importlib.resources
+import getpass
 import io
 import ipaddress
 import json
@@ -40,7 +40,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, redirect_stderr, suppress
+from contextlib import ExitStack, contextmanager, redirect_stderr
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,7 +49,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from bughunter import assets, config, doctor
+from bughunter import assets, config, doctor, provider_setup
 from bughunter.agents.base import HUNTER, MAX_STEPS_CAP
 from bughunter.campaign import (
     DEFAULT_GATES,
@@ -174,6 +174,7 @@ from bughunter.orchestrator.verticals import (
     _xss_config,
     build_verticals,
 )
+from bughunter.provider_setup import SetupError, SetupRequest
 from bughunter.runner import egress
 from bughunter.runner.channels import (
     ResolvedChannels,
@@ -240,6 +241,7 @@ from bughunter.security import (
 )
 from bughunter.security.cost import MICRO_PER_UNIT, PICO_PER_MICRO, micro_ceil
 from bughunter.security.halt import flag_label
+from bughunter.security.policy import is_valid_user_agent
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
@@ -741,77 +743,260 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
-# --- setup (PLAN §S5.10.4): the user config file, created once, never rewritten --------------
-
-CONFIG_TEMPLATE: Final = "config.example.toml"
+# --- setup (PLAN §S5.10.4, §S9-D.3): the provider configurator ----------------------------------
 
 
-def _config_template() -> bytes:
-    return importlib.resources.files("bughunter").joinpath(CONFIG_TEMPLATE).read_bytes()
-
-
-def _create_config_dir(folder: Path) -> None:
-    """``folder`` and its parents; the leaf 0o700 when created HERE, an existing one left as
-    it is (mode included)."""
+def _interactive() -> bool:
+    """A terminal on stdout AND stdin (the wizard); any exception => ``False``."""
     try:
-        folder.mkdir(parents=True, mode=0o700)
-    except FileExistsError:
-        return
-    os.chmod(folder, 0o700)
-
-
-def _create_exclusive(path: Path, data: bytes) -> bool:
-    """``data`` as ``path`` iff absent (``lstat`` ENOENT): a 0o600 temporary of the same folder,
-    then ``os.link`` (atomic, exclusive). ``False``: ``path`` exists, whatever it is (an invalid
-    file, a link), and is left untouched."""
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        pass
-    else:
+        return bool(sys.stdout.isatty() and sys.stdin.isatty())
+    except Exception:  # noqa: BLE001 - no usable terminal: never the wizard
         return False
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+
+
+def _read_key_stdin() -> str:
+    """The key piped on stdin: at most 1026 bytes of ``sys.stdin.buffer``, strict ASCII, ONE
+    final ``\\n`` (and a ``\\r`` right before it) removed, then :data:`config.SECRET_RE`. A
+    terminal would echo it: refused. :class:`SetupError` never carries the key, its length
+    nor a prefix."""
+    limit = 1026  # SECRET_RE's 1024 + "\r\n"
+    stdin = sys.stdin
     try:
+        tty = stdin is not None and stdin.isatty()
+    except Exception:  # noqa: BLE001 - unusable: refused below
+        tty = False
+    if tty:
+        raise SetupError("--key-stdin: standard input is a terminal (the key would be echoed); "
+                         "pipe it from a file, or run `bughunter setup` without --provider")
+    data = bytearray()
+    try:
+        if stdin is None:
+            raise ValueError
+        buffer = stdin.buffer
+        while len(data) <= limit:
+            chunk = buffer.read(limit + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+    except (OSError, ValueError, AttributeError):
+        raise SetupError("--key-stdin: cannot read standard input") from None
+    rule = f"--key-stdin: {provider_setup.KEY_RULE}, on one line"
+    if len(data) > limit:
+        raise SetupError(rule)
+    try:
+        key = bytes(data).decode("ascii")
+    except UnicodeDecodeError:
+        raise SetupError(rule) from None
+    if key.endswith("\n"):
+        key = key[:-1].removesuffix("\r")
+    if config.SECRET_RE.fullmatch(key) is None:
+        raise SetupError(rule)
+    return key
+
+
+def _setup_wizard() -> SetupRequest | None:
+    """The terminal assistant (§S9-D.3(9)): :func:`provider_setup.preflight` BEFORE any
+    question, every answer before any write, the key through ``getpass`` ONLY; ``None`` when
+    « Write? » is declined. An invalid answer is asked again (3 tries, then
+    :class:`SetupError`); ``EOFError``/``KeyboardInterrupt`` propagate (exit 130)."""
+    ps = provider_setup
+    ps.preflight()
+
+    def ask(prompt: str, default: str, check: Callable[[str], object], *,
+            secret: bool = False) -> str:
+        for _ in range(3):
+            answer = getpass.getpass(prompt) if secret else input(prompt).strip()
+            answer = answer or default
+            try:
+                check(answer)
+            except SetupError as exc:
+                print(f"  {exc}")
+                continue
+            return answer
+        raise SetupError("no valid answer after 3 tries; nothing written")
+
+    def one_of(allowed: tuple[str, ...]) -> Callable[[str], None]:
+        def check(answer: str) -> None:
+            if answer.lower() not in allowed:
+                raise SetupError(f"answer one of: {', '.join(allowed)}")
+        return check
+
+    def key_ok(answer: str) -> None:
+        if answer and config.SECRET_RE.fullmatch(answer) is None:
+            raise SetupError(f"{ps.KEY_RULE} (empty: not stored)")
+
+    yes_no = one_of(("y", "yes", "n", "no"))
+    hidden = "(hidden; empty: not stored, read from the environment at run time): "
+    print("LLM provider:")
+    print("  [1] Anthropic API (shipped Claude cards)")
+    print("  [2] OpenAI-compatible endpoint (local or hosted)")
+    if ask("Provider [1]: ", "1", one_of(("1", "2"))) == "1":
+        names = ps.anthropic_card_names()
+        if not names:
+            raise SetupError("no shipped Anthropic card found")
+        default = ps.default_card_name()
+        default = default if default in names else names[0]
+        name = ask(f"Card ({', '.join(names)}) [{default}]: ", default, one_of(tuple(names)))
+        key = ask(f"Anthropic API key {hidden}", "", key_ok, secret=True)
+        request = SetupRequest("anthropic", name, key=key or None)
+        summary = [("provider", "anthropic"), ("card", name)]
+    else:
+        print("Endpoint: the base URL before /chat/completions, e.g. "
+              "http://127.0.0.1:11434/v1 or http://127.0.0.1:8080/v1")
+        endpoint = ps.validate_endpoint(
+            ask("Endpoint: ", "", lambda a: ps.validate_endpoint(a, with_key=False)),
+            with_key=False)
+
+        def model_ok(answer: str) -> None:
+            if ps.MODEL_ID_RE.fullmatch(answer) is None:
+                raise SetupError("a model id is 1 to 128 printable ASCII characters, "
+                                 "without spaces")
+
+        def name_ok(answer: str) -> None:
+            if assets.CARD_NAME_RE.fullmatch(answer) is None:
+                raise SetupError("a card name is 1 to 64 of A-Z a-z 0-9 . _ -, starting "
+                                 "with a letter or a digit")
+            if answer in ps.shipped_card_names():
+                raise SetupError(f"{answer} is a shipped card; choose another name")
+
+        def window_ok(answer: str) -> None:
+            low, high = ps.CONTEXT_WINDOW_RANGE
+            if not answer.isdigit() or not low <= int(answer) <= high:
+                raise SetupError(f"an integer from {low} to {high}")
+
+        def env_ok(answer: str) -> None:
+            if answer:
+                if config.API_KEY_ENV_RE.fullmatch(answer) is None:
+                    raise SetupError("a variable name of A-Z 0-9 _ ending in _KEY or _TOKEN")
+                ps.validate_endpoint(endpoint, with_key=True)
+
+        model_id = ask("Model id (as the server names it): ", "", model_ok)
+        name = ask(f"Card name [{ps.DEFAULT_CUSTOM_CARD}]: ", ps.DEFAULT_CUSTOM_CARD, name_ok)
+        window = int(ask(f"Context window in tokens [{ps.DEFAULT_CONTEXT_WINDOW}]: ",
+                         str(ps.DEFAULT_CONTEXT_WINDOW), window_ok))
+        key_env = ask("API key variable name, ending in _KEY or _TOKEN (empty: keyless "
+                      "endpoint): ", "", env_ok) or None
+        key = ask(f"{key_env} value {hidden}", "", key_ok, secret=True) if key_env else ""
+        request = SetupRequest("openai-compatible", name, endpoint, model_id, key_env, window,
+                               key=key or None)
+        card_path = config.user_config_dir() / "models" / f"{name}.yaml"
         try:
-            os.fchmod(fd, 0o600)
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view):]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        try:
-            os.link(tmp, path)
-        except FileExistsError:
-            return False
-        return True
-    finally:
-        with suppress(OSError):
-            tmp.unlink()
+            differs = (stat.S_ISREG(card_path.lstat().st_mode)
+                       and card_path.read_bytes() != ps.render_card(request))
+        except OSError:
+            differs = False
+        if differs:
+            print(f"{card_path} exists and differs from the card for these answers.")
+            if ask("Replace? [y/N]: ", "n", yes_no).lower() not in ("y", "yes"):
+                raise SetupError(f"{card_path} exists and differs; nothing written")
+            request = replace(request, force=True)
+        summary = [("provider", "openai-compatible"), ("card", name),
+                   ("endpoint", f"{endpoint}/chat/completions"), ("model id", model_id),
+                   ("context window", str(window))]
+        if request.force:
+            summary.append(("existing card", "replaced"))
+    if request.key is not None:
+        summary.append(("key", "stored in credentials.env (mode 0600)"))
+    elif request.provider == "anthropic" or request.api_key_env is not None:
+        summary.append(("key", "not stored; read from the environment at run time"))
+    else:
+        summary.append(("key", "none (keyless endpoint)"))
+    print("summary (the key is never shown):")
+    for label, value in summary:
+        print(f"  {label}: {value}")
+    if ask("Write? [Y/n]: ", "y", yes_no).lower() in ("n", "no"):
+        return None
+    return request
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
-    """Create the user config file from the template if absent (never rewritten), then say
-    what to do next. No card, no network, no ``.env``; nothing else is created."""
-    folder, path = config.user_config_dir(), config.user_config_path()
+    """§S9-D.3(2), in this order: ``--provider`` => the options, no prompt; another setup
+    option without it => exit 2; a terminal => the wizard; else the S5 behaviour, byte for
+    byte (the config file created from the template if absent, never rewritten; no card, no
+    network, no ``.env``). Never a network call; never a ``.env`` read."""
+    ps = provider_setup
+    flags = (("card_name", "--card-name"), ("endpoint", "--endpoint"),
+             ("model_id", "--model-id"), ("api_key_env", "--api-key-env"),
+             ("context_window", "--context-window"), ("key_stdin", "--key-stdin"),
+             ("force", "--force"))
+    given = [flag for attr, flag in flags
+             if (value := getattr(args, attr, None)) is not None and value is not False]
+    if args.provider is None and given:
+        return _fail(f"setup: {given[0]} requires --provider")
+    if args.provider is None and not _interactive():
+        folder, path = config.user_config_dir(), config.user_config_path()
+        try:
+            template = ps.config_template()
+            ps.create_config_dir(folder)
+        except OSError as exc:
+            return _fail(f"cannot create {folder}: {exc.strerror or type(exc).__name__}", 1)
+        try:
+            created = ps.create_exclusive(path, template)
+        except OSError as exc:
+            return _fail(f"cannot create {path}: {exc.strerror or type(exc).__name__}", 1)
+        print(f"config: {path} ({'created' if created else 'already present, left unchanged'})")
+        print(f"config state: {config.user_config_state()}")
+        print("next steps:")
+        print("  1. export ANTHROPIC_API_KEY=...   (in your shell or a .env file; never in "
+              "config.toml)")
+        print("  2. bughunter doctor")
+        print("  3. bughunter recon <target>   (workspace: ./bughunter_<target>/)")
+        print("  4. bughunter hunt <target>   (or /hunt <target> in Claude Code)")
+        return 0
+    request: SetupRequest | None
     try:
-        template = _config_template()
-        _create_config_dir(folder)
+        if args.provider is None:
+            try:
+                request = _setup_wizard()
+            except (EOFError, KeyboardInterrupt):
+                print("setup: aborted, nothing written", file=sys.stderr)
+                return 130
+            if request is None:
+                print("nothing written")
+                return 0
+        elif args.provider == "anthropic":
+            refused = [flag for flag in given if flag not in ("--card-name", "--key-stdin")]
+            if refused:
+                return _fail(f"setup: {refused[0]} is not used with --provider anthropic "
+                             "(a shipped card is used as is)")
+            request = SetupRequest("anthropic", args.card_name if args.card_name is not None
+                                   else ps.default_card_name())
+        else:
+            for attr, flag in (("endpoint", "--endpoint"), ("model_id", "--model-id")):
+                if getattr(args, attr) is None:
+                    return _fail(f"setup: --provider openai-compatible requires {flag}")
+            if args.key_stdin and args.api_key_env is None:
+                return _fail("setup: --key-stdin requires --api-key-env")
+            request = SetupRequest(
+                "openai-compatible",
+                args.card_name if args.card_name is not None else ps.DEFAULT_CUSTOM_CARD,
+                args.endpoint, args.model_id, args.api_key_env,
+                (args.context_window if args.context_window is not None
+                 else ps.DEFAULT_CONTEXT_WINDOW), args.force)
+        if args.provider is not None and args.key_stdin:
+            request = replace(request, key=_read_key_stdin())
+        result = ps.apply_setup(request)
+    except SetupError as exc:
+        return _fail(f"setup: {exc}", exc.exit_code)
     except OSError as exc:
-        return _fail(f"cannot create {folder}: {exc.strerror or type(exc).__name__}", 1)
-    try:
-        created = _create_exclusive(path, template)
-    except OSError as exc:
-        return _fail(f"cannot create {path}: {exc.strerror or type(exc).__name__}", 1)
-    print(f"config: {path} ({'created' if created else 'already present, left unchanged'})")
-    print(f"config state: {config.user_config_state()}")
+        return _fail(f"cannot write {exc.filename}: {exc.strerror or type(exc).__name__}", 1)
+    print(f'config: {result.config_path} ({result.config_action}; model = "{result.model}")')
+    if result.card_path is not None:
+        print(f"card: {result.card_path} ({result.card_action})")
+    if result.endpoint is not None:
+        print(f"endpoint: {result.endpoint}/chat/completions")
+    if result.credentials_path is not None:
+        state = ("permissions fixed (0600)" if result.credentials_action == "permissions fixed"
+                 else f"{result.key_env} {result.credentials_action}")
+        print(f"credentials: {result.credentials_path} ({state})")
+    elif result.key_env is not None:
+        print(f"key: {result.key_env} not stored; read from the environment at run time")
+    for note in result.notes:
+        print(f"note: {note}")
     print("next steps:")
-    print("  1. export ANTHROPIC_API_KEY=...   (in your shell or a .env file; never in "
-          "config.toml)")
-    print("  2. bughunter doctor")
-    print("  3. bughunter recon <target>   (workspace: ./bughunter_<target>/)")
-    print("  4. bughunter hunt <target>   (or /hunt <target> in Claude Code)")
+    print("  1. bughunter doctor")
+    print("  2. bughunter recon <target>   (workspace: ./bughunter_<target>/)")
+    print("  3. bughunter hunt <target>   (or /hunt <target> in Claude Code)")
     return 0
 
 
@@ -1142,6 +1327,53 @@ def cmd_notebook(args: argparse.Namespace) -> int:
     return EXIT_USAGE if result.refused else 0
 
 
+_UA_CMD = "bughunter user-agent"
+
+
+def cmd_user_agent(args: argparse.Namespace) -> int:
+    """OFFLINE (§S9.4): show, set (``--set UA``) or remove (``--unset``) the workspace's
+    User-Agent — the ``user_agent`` key of an EXISTING ``scope.json``, the ONE authority (no
+    card, no ScopeGuard, no HTTP; nothing derived nor created). A refused value is never
+    echoed; an invalid ``scope.json`` / candidate or config file => exit 2, nothing written."""
+    config.load_dotenv()
+    path = config.scope_path(args.target)
+    try:
+        regular = stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        print(f"{_UA_CMD}: scope.json not found; create it first "
+              f"(e.g. bughunter recon {args.target})", file=sys.stderr)
+        return EXIT_USAGE
+    if args.set_ua is not None and not is_valid_user_agent(args.set_ua):
+        print(f"{_UA_CMD}: invalid User-Agent (1 to 256 printable ASCII characters)",
+              file=sys.stderr)
+        return EXIT_USAGE
+    status: str | None = None
+    try:
+        scope = load_scope(path)
+        if args.set_ua is None and not args.unset:
+            shown = config.resolve_user_agent(scope)  # ConfigFileError => main: exit 2
+        else:
+            # Resolved on the CANDIDATE before any write: an invalid config file refuses here.
+            config.resolve_user_agent(replace(scope, user_agent=args.set_ua))
+            written = config.set_scope_user_agent(args.target, args.set_ua)
+            status = "updated" if written else "unchanged"
+            scope = config.resolve_scope(args.target, create=False)  # refreshes the view
+            shown = config.resolve_user_agent(scope)
+    except (ValueError, OSError) as exc:  # ScopeError included: never the refused UA
+        print(f"{_UA_CMD}: invalid scope.json: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if status is not None:
+        print(f"scope.json: {status}")
+    print(f"user_agent: {json.dumps(shown[0])}")
+    print(f"source: {shown[1]}")
+    if status == "updated":
+        print("note: running sessions (mcp serve, hunt) keep their User-Agent until restarted",
+              file=sys.stderr)
+    return 0
+
+
 def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard | None, *,
                  enable_mutation: bool) -> McpRuntime:
     """The MCP runtime of ``mcp serve``: its model calls (surface / hunt / validate) go
@@ -1187,14 +1419,28 @@ def _mcp_runner_tools(args: argparse.Namespace) -> list[McpTool] | None:
     return None
 
 
+MCP_TARGET_ENV: Final = "BUGHUNTER_TARGET"
+MCP_TARGET_MISSING: Final = "error: mcp serve needs a target: pass <target> or set BUGHUNTER_TARGET"
+
+
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
     """Serve the scope-gated bughunter tools over stdio MCP (the Claude/ChatGPT brain).
+
+    The target (S9-B.4): the positional when given — even empty, the environment is then
+    not read — else the :data:`MCP_TARGET_ENV` variable of the PROCESS, read first (before
+    ``.env`` is loaded: a CWD ``.env`` never picks the workspace). Empty =>
+    :data:`MCP_TARGET_MISSING`, exit 2, nothing loaded nor created. Kept AS IS (no strip).
 
     Requires an EXPLICITLY loaded scope (bughunter_<target>/scope.json). The model card is
     optional: without one, recon/http_probe/idor_probe still run and the LLM-backed tools
     report a clear error when called. stdout is the JSON-RPC channel — all human-facing
     messages go to stderr.
     """
+    raw = args.target if args.target is not None else os.environ.get(MCP_TARGET_ENV, "")
+    if raw == "":
+        print(MCP_TARGET_MISSING, file=sys.stderr)
+        return EXIT_USAGE
+    args.target = raw
     refused = _refuse_routing(args, "mcp serve")
     if refused is not None:
         return refused
@@ -1261,13 +1507,13 @@ def cmd_mcp_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
-def _burp_client_factory(cfg: BurpMcpConfig) -> BurpMcpClient:
+def _burp_client_factory(cfg: BurpMcpConfig, *, user_agent: str) -> BurpMcpClient:
     """The ONLY way the CLI builds a Burp MCP client (I46: tests spy on this module-global
     name, looked up at call time). Lazy import: no Burp code is loaded without a burp
-    command or flag."""
+    command or flag. ``user_agent``: the resolved User-Agent (PLAN §S9.7)."""
     from bughunter.integrations.burp_mcp.client import open_burp_client
 
-    return open_burp_client(cfg)
+    return open_burp_client(cfg, user_agent=user_agent)
 
 
 def _burp_doctor_lines(cfg: BurpMcpConfig, client: BurpMcpClient,
@@ -1300,10 +1546,16 @@ def _burp_doctor_lines(cfg: BurpMcpConfig, client: BurpMcpClient,
     return lines, None
 
 
+BURP_DOCTOR_NO_SCOPE: Final = ("burp doctor: no scope.json for '{target}'; create it first "
+                               "(e.g. bughunter recon {target})")
+
+
 def cmd_burp_doctor(args: argparse.Namespace) -> int:
     """Connect to the configured Burp MCP server (initialize + tools/list), print what is
     resolved/unavailable/denied; ``--item-shape`` reads ONE history item and prints its
-    shape only. Writes nothing (no workspace). Config invalid / Burp unavailable => exit 2."""
+    shape only. Writes nothing (no workspace). ``target`` (optional): connect with the
+    User-Agent of that workspace's existing ``scope.json`` (read only). Config invalid,
+    scope.json absent/invalid or Burp unavailable => exit 2."""
     from bughunter.integrations.burp_mcp import (
         BurpConfigError,
         BurpUnavailable,
@@ -1316,8 +1568,26 @@ def cmd_burp_doctor(args: argparse.Namespace) -> int:
         cfg = load_burp_config(resolve_burp_config_path(args.burp_config))
     except BurpConfigError as exc:
         return _fail(f"Burp MCP config: {exc}")
+    scope: Scope | None = None
+    if args.target is not None:  # read only (§S9-C.3): no derivation, no view, no workspace
+        path = config.scope_path(args.target)
+        try:
+            regular = stat.S_ISREG(path.lstat().st_mode)
+        except OSError:
+            regular = False
+        if not regular:  # never the global fallback: a typo must not go unnoticed
+            return _fail(BURP_DOCTOR_NO_SCOPE.format(target=args.target))
+        try:
+            scope = load_scope(path)
+        except (ValueError, OSError) as exc:  # ScopeError included
+            return _fail(f"burp doctor: invalid scope.json: {exc}")
+    try:  # resolved BEFORE connecting; no target => the global resolution (PLAN §S9.7(2))
+        user_agent = (config.required_user_agent() if scope is None
+                      else config.resolve_user_agent(scope)[0])
+    except config.ConfigFileError as exc:  # fixed reason: never a value nor a key of the file
+        return _fail(f"invalid config file {exc.path}: {exc.reason}")
     try:
-        with _burp_client_factory(cfg) as client:
+        with _burp_client_factory(cfg, user_agent=user_agent) as client:
             lines, failure = _burp_doctor_lines(cfg, client, args.item_shape)
     except BurpUnavailable as exc:
         return _fail(f"Burp MCP unavailable: {type(exc).__name__}: {exc}")
@@ -3746,7 +4016,49 @@ def build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="list model cards + external recon tools")
     p_status.set_defaults(func=cmd_status)
 
-    p_setup = sub.add_parser("setup", help="create the user config file if absent")
+    # No option ever carries a key (S9-D.3(1)): --key/--api-key exist only to refuse it without
+    # echoing it; no abbreviation either (`--api-key-e x` is never read as --api-key-env).
+    p_setup = sub.add_parser(
+        "setup", allow_abbrev=False,
+        help="configure the LLM provider (or create the config file if absent)")
+    p_setup.add_argument("--provider", choices=provider_setup.PROVIDERS, default=None,
+                         help="anthropic (a shipped Claude card) or openai-compatible (a card "
+                              "written for your endpoint); absent: the wizard on a terminal, "
+                              "else only create the config file")
+    p_setup.add_argument("--card-name", default=None, metavar="NAME",
+                         help="the card to use (anthropic: a shipped card, default from the "
+                              "config template; openai-compatible: the card to write, default "
+                              f"{provider_setup.DEFAULT_CUSTOM_CARD})")
+    p_setup.add_argument("--endpoint", default=None, metavar="URL",
+                         help="openai-compatible: the base URL before /chat/completions, e.g. "
+                              "http://127.0.0.1:11434/v1")
+    p_setup.add_argument("--model-id", default=None, metavar="ID",
+                         help="openai-compatible: the model id as the server names it")
+    p_setup.add_argument("--api-key-env", default=None, metavar="NAME",
+                         help="openai-compatible: NAME of the variable holding the key (ends in "
+                              "_KEY or _TOKEN); absent: a keyless endpoint")
+    p_setup.add_argument("--context-window", type=int, default=None, metavar="N",
+                         help="openai-compatible: context window in tokens (default "
+                              f"{provider_setup.DEFAULT_CONTEXT_WINDOW}, "
+                              f"{provider_setup.CONTEXT_WINDOW_RANGE[0]} to "
+                              f"{provider_setup.CONTEXT_WINDOW_RANGE[1]})")
+    p_setup.add_argument("--key-stdin", action="store_true",
+                         help="read the key from standard input (a pipe or a file, never a "
+                              "terminal) and store it in credentials.env (mode 0600)")
+    p_setup.add_argument("--force", action="store_true",
+                         help="openai-compatible: replace a different existing card of that "
+                              "name")
+
+    class RefuseKeyOption(argparse.Action):
+        """``--key`` / ``--api-key``: refused with a FIXED line, the value never printed."""
+
+        def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace,
+                     values: object, option_string: str | None = None) -> None:
+            parser.exit(EXIT_USAGE, "error: setup never takes a key as an option: use the "
+                                    "prompt or --key-stdin\n")
+
+    p_setup.add_argument("--key", "--api-key", nargs="?", action=RefuseKeyOption,
+                         default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     p_setup.set_defaults(func=cmd_setup)
 
     p_doctor = sub.add_parser(
@@ -3814,10 +4126,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="also list the checks of the human opt-in (mutating) checklists; enables nothing")
     p_notebook.set_defaults(func=cmd_notebook)
 
+    p_ua = sub.add_parser(
+        "user-agent", help="offline: show or set the workspace's User-Agent (scope.json)")
+    add_target(p_ua)
+    ua_change = p_ua.add_mutually_exclusive_group()
+    ua_change.add_argument(
+        "--set", default=None, dest="set_ua", metavar="UA",
+        help="store UA in scope.json (1 to 256 printable ASCII characters); it beats "
+             "config.toml and the environment for this workspace")
+    ua_change.add_argument(
+        "--unset", action="store_true",
+        help="remove the workspace's User-Agent (config.toml, then the environment, apply)")
+    p_ua.set_defaults(func=cmd_user_agent)
+
     p_mcp = sub.add_parser("mcp", help="MCP server: expose the engine to Claude/ChatGPT")
     mcp_sub = p_mcp.add_subparsers(dest="mcp_command", required=True)
     p_serve = mcp_sub.add_parser("serve", help="serve the scope-gated tools over stdio")
-    add_target(p_serve)
+    p_serve.add_argument(  # the ONLY optional target (S9-B.4): add_target stays mandatory
+        "target", nargs="?", default=None,
+        help=f"target name / asset (domain, *.wildcard, URL, IP) (default: ${MCP_TARGET_ENV})")
     p_serve.add_argument(
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="allow mutating tools (auth/login); off by default",
@@ -3842,6 +4169,10 @@ def build_parser() -> argparse.ArgumentParser:
     burp_sub = p_burp.add_subparsers(dest="burp_command", required=True)
     p_burp_doctor = burp_sub.add_parser(
         "doctor", help="connect to Burp MCP and list resolved/unavailable/denied tools")
+    p_burp_doctor.add_argument(
+        "target", nargs="?", default=None,
+        help="connect with the User-Agent of this workspace's existing scope.json "
+             "(read only; else the global User-Agent)")
     p_burp_doctor.add_argument(
         "--burp-config", default=None, dest="burp_config",
         help="Burp MCP config YAML (else $BUGHUNTER_BURP_CONFIG; no implicit default)")

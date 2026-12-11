@@ -207,18 +207,20 @@ class BurpMcpClient:
         return self._request("tools/call", {"name": name, "arguments": dict(arguments)})
 
 
-def open_burp_client(config: BurpMcpConfig) -> BurpMcpClient:
+def open_burp_client(config: BurpMcpConfig, *, user_agent: str) -> BurpMcpClient:
     """The ONLY factory of real transports (tests inject through ``cli._burp_client_factory``).
 
     Builds the transport of ``config`` WITHOUT connecting (a stdio proxy is spawned at the
-    first message)."""
+    first message). ``user_agent`` (keyword REQUIRED: the resolved User-Agent, PLAN §S9.7)
+    is sent on every loopback HTTP request; ignored in stdio (no HTTP at all)."""
     transport: ClientTransport
     if config.transport == "http":
         from .transport_http import StreamableHttpTransport
 
         if config.http_url is None:
             raise BurpProtocolError("http transport without a URL")  # pragma: no cover
-        transport = StreamableHttpTransport(config.http_url, limits=config.limits)
+        transport = StreamableHttpTransport(config.http_url, limits=config.limits,
+                                            user_agent=user_agent)
     else:
         from .transport_stdio import StdioSubprocessTransport
 

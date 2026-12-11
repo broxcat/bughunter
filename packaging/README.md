@@ -24,6 +24,11 @@ MCP to the one server.
   Claude at the existing methodology (`AGENTS.md` + `skills/**/SKILL.md`).
 - **Livrable C — ChatGPT**: [`chatgpt/`](chatgpt/) — connector config + instruction
   preamble for the **same** server. Not a second integration.
+- **Other MCP harnesses** (same server, same guarantees, model-free manifests):
+  [`pi/`](pi/) (Pi, `mcp.json`), [`opencode/`](opencode/) (OpenCode, `opencode.json`),
+  [`qwencode/`](qwencode/) (Qwen Code, `settings.json`). Each folder: the manifest, a
+  README (copy, `BUGHUNTER_TARGET`, User-Agent precedence, Burp port, validation) and an
+  instruction preamble.
 
 ## The guarantees that hold for every front-end
 
@@ -31,7 +36,8 @@ These are enforced in code by the server, identically for Claude, ChatGPT and th
 `hunt` loop:
 
 1. **Scope must be loaded.** The server refuses to start without
-   `state/<target>/scope.json`, and refuses any scoped tool call if no scope is bound.
+   `bughunter_<target>/scope.json` (under `$BUGHUNTER_STATE_DIR` if set, else the working
+   directory), and refuses any scoped tool call if no scope is bound.
 2. **Out-of-scope is refused before any send.** For every URL a tool would hit, the gate
    asks the real `ScopeGuard`; one out-of-scope target refuses the whole call.
 3. **Mutating tools are off by default.** `auth_login` (and any future mutating tool) is

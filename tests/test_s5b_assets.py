@@ -27,6 +27,7 @@ from bughunter.llm.model_card import load_model_card
 from bughunter.llm.provider import CompletionRequest, CompletionResult
 from bughunter.llm.routing import load_phase_routing
 from bughunter.orchestrator.context import load_skill_md
+from bughunter.security import Scope, detect_scope_asset
 from bughunter.security.policy import DEFAULT_REQUESTS_PER_SECOND, FALLBACK_USER_AGENT
 
 REPO = Path(__file__).resolve().parents[1]
@@ -330,16 +331,20 @@ def test_i131_campaign_freezes_the_id_not_the_path(
 
 # --- I132 precedence --------------------------------------------------------------------------
 
-def test_i132_user_agent_env_beats_file_beats_default(
+def test_i132_user_agent_file_beats_env_beats_default(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S9.3(2): the env/file order is DELIBERATELY inverted (user decision): a set
+    ``config.toml`` ``user_agent`` beats ``$BUGHUNTER_USER_AGENT`` (the packaging's env)."""
     assert config.required_user_agent() == FALLBACK_USER_AGENT
+    monkeypatch.setenv("BUGHUNTER_USER_AGENT", "")       # empty == unset
+    assert config.required_user_agent() == FALLBACK_USER_AGENT
+    monkeypatch.setenv("BUGHUNTER_USER_AGENT", "from-env/2.0")
+    assert config.required_user_agent() == "from-env/2.0"
     write_config('user_agent = "from-file/1.0"\n')
     assert config.required_user_agent() == "from-file/1.0"
     assert config.build_policy().required_user_agent == "from-file/1.0"
-    monkeypatch.setenv("BUGHUNTER_USER_AGENT", "")       # empty == unset
+    monkeypatch.setenv("BUGHUNTER_USER_AGENT", "")
     assert config.required_user_agent() == "from-file/1.0"
-    monkeypatch.setenv("BUGHUNTER_USER_AGENT", "from-env/2.0")
-    assert config.required_user_agent() == "from-env/2.0"
 
 
 def test_i132_rps_env_beats_file_and_an_invalid_env_is_5(
@@ -358,7 +363,7 @@ def test_i132_rps_env_beats_file_and_an_invalid_env_is_5(
 
 
 def test_i132_dotenv_is_env(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_config('user_agent = "from-file/1.0"\nrps = 9\n')
+    write_config("rps = 9\n")
     for var in ("BUGHUNTER_USER_AGENT", "BUGHUNTER_RPS"):
         monkeypatch.setenv(var, "x")       # recorded as absent: restored after the test
         monkeypatch.delenv(var)
@@ -366,18 +371,28 @@ def test_i132_dotenv_is_env(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config.load_dotenv()
     policy = config.build_policy()
     assert (policy.required_user_agent, policy.requests_per_second) == ("from-dotenv/3.0", 3.0)
+    write_config('user_agent = "from-file/1.0"\nrps = 9\n')   # S9.3: the file beats the env
+    policy = config.build_policy()
+    assert (policy.required_user_agent, policy.requests_per_second) == ("from-file/1.0", 3.0)
 
 
-def test_i132_env_for_both_keys_never_reads_the_file(
+def test_i132_env_rps_skips_the_file_but_the_user_agent_reads_it(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S9.3(2), updated DELIBERATELY: without a scope User-Agent the file is ALWAYS read (an
+    env UA no longer skips it); a scope UA does skip it; ``rps`` is unchanged (env > file)."""
     write_config("rps = true\n")
     with pytest.raises(config.ConfigFileError):
         config.build_policy()
     monkeypatch.setenv("BUGHUNTER_USER_AGENT", "ua/1")
     with pytest.raises(config.ConfigFileError):
-        config.build_policy()                              # rps still comes from the file
+        config.build_policy()
     monkeypatch.setenv("BUGHUNTER_RPS", "4")
-    assert config.build_policy().requests_per_second == 4.0
+    with pytest.raises(config.ConfigFileError):
+        config.build_policy()                              # the UA still reads the file
+    scope = Scope(assets=[detect_scope_asset(TARGET)], exclusions=[],
+                  user_agent="scope/1")
+    policy = config.build_policy(scope)
+    assert (policy.required_user_agent, policy.requests_per_second) == ("scope/1", 4.0)
 
 
 def test_i132_cards_from_the_file_only_without_any_card_flag(ws: Path, spy: Spy) -> None:

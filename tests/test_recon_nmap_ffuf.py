@@ -386,12 +386,14 @@ def test_nmap_argv_is_exact(tmp_path: Path, ports: str | None) -> None:
     runner = IsoSpy({"nmap": _nmaprun()})
     _nmap(tmp_path, runner, ["10.0.0.10", "10.0.0.9"], ports=ports)
     (argv,) = runner.calls
-    assert argv == ["nmap", "-n", "-Pn", "-sT", "--noninteractive", "--max-rate", "7", "-p",
+    assert argv == ["nmap", "-n", "-Pn", "-sT", "--noninteractive",
+                    "--script-args", f'http.useragent="{UA}"', "--max-rate", "7", "-p",
                     NMAP_DEFAULT_PORTS if ports is None else ports, "-oX", "-",
                     "10.0.0.10", "10.0.0.9"]
     assert argv[1:5] == list(NMAP_PINS)
     assert not set(argv) & set(_NMAP_FORBIDDEN)
-    assert not any(a.startswith("--script") for a in argv)
+    # S9: --script-args (the UA) is the ONLY --script* element; no NSE script is selected
+    assert [a for a in argv if a.startswith("--script")] == ["--script-args"]
     assert runner.stdins == [None]
 
 
@@ -411,7 +413,7 @@ def test_nmap_inputs_refused_dropped_deduplicated(tmp_path: Path) -> None:
     runner = IsoSpy({"nmap": _nmaprun()})
     step = _nmap(tmp_path, runner, ["10.0.0.1", *REFUSED, OUT_IP, "10.0.0.1", OUT_IP])
     (argv,) = runner.calls
-    assert argv[11:] == ["10.0.0.1"]  # once; the out-of-scope IP never on argv
+    assert argv[13:] == ["10.0.0.1"]  # once; the out-of-scope IP never on argv
     assert OUT_IP not in argv and not set(REFUSED) & set(argv)
     assert step.ran is True and step.dropped_out_of_scope == 1  # refusals are not drops
     assert step.note == ("0 open port(s) on 0 in-scope host(s), 1 dropped out of scope, "
@@ -469,7 +471,7 @@ def test_nmap_parse_exact(tmp_path: Path) -> None:
     runner = ExcludeOnRun({"nmap": NMAP_XML}, guard, ["10.0.0.2"])
     step = _nmap(tmp_path, runner, ["10.0.0.10", "10.0.0.9", "10.0.0.2", OUT_IP, "h.example"],
                  guard=guard, ports=NMAP_PORTS)
-    assert runner.calls[0][11:] == ["10.0.0.10", "10.0.0.9", "10.0.0.2"]
+    assert runner.calls[0][13:] == ["10.0.0.10", "10.0.0.9", "10.0.0.2"]
     assert step.services == NMAP_SERVICES
     for svc in step.services:
         assert set(svc) == {"host", "port", "proto", "service", "http"}

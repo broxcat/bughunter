@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "bughunter": {
+      "command": "bughunter",
+      "args": ["mcp", "serve", "${BUGHUNTER_TARGET}"],
+      "env": {
+        "BUGHUNTER_USER_AGENT": "bughunter-research/1.0 (authorized testing)"
+      }
+    },
+    "burp": {
+      "httpUrl": "http://127.0.0.1:9876/mcp"
+    }
+  }
+}

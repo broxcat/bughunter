@@ -15,10 +15,10 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Final, Literal, get_args
 from urllib.parse import unquote, unquote_to_bytes, urlsplit
 
-from .policy import TimeWindow
+from .policy import TimeWindow, is_valid_user_agent
 
 AssetFormat = Literal[
     "URL", "WILDCARD_DOMAIN", "DOMAIN", "SUBDOMAIN", "HOSTNAME", "IP", "CIDR"
@@ -418,14 +418,21 @@ def asset_allows_url(asset: ScopeAsset, value: str) -> bool:
 # --- scope.json loader -------------------------------------------------------
 
 
+# Fixed (S9.2(3)): never the offending value.
+SCOPE_UA_ERROR: Final = ("scope.json 'user_agent' must be a string of 1 to 256 printable ASCII "
+                         "characters")
+
+
 @dataclass(frozen=True)
 class Scope:
     """A loaded ``scope.json``: authorised assets + deny-wins exclusions (+ the program's
-    optional authorised hours, S4-2)."""
+    optional authorised hours, S4-2) (+ the workspace's own User-Agent, S9: authoritative
+    when set, ``None`` => ``config.toml`` / env / fallback)."""
 
     assets: list[ScopeAsset]
     exclusions: list[str]
     time_windows: tuple[TimeWindow, ...] = ()
+    user_agent: str | None = None
 
     def allows_host(self, host: str) -> bool:
         return any(asset_allows_host(a, host) for a in self.assets)
@@ -435,8 +442,15 @@ class Scope:
 
 
 def load_scope(path: str | Path) -> Scope:
-    """Load and validate ``scope.json`` ({"assets": [...], "exclusions": [...]})."""
-    raw = Path(path).read_text(encoding="utf-8")
+    """Load and validate ``scope.json`` ({"assets": [...], "exclusions": [...]}, optional
+    ``time_windows`` and ``user_agent``: absent / ``null`` => ``None``, invalid =>
+    ``ScopeError(SCOPE_UA_ERROR)``)."""
+    return parse_scope(Path(path).read_text(encoding="utf-8"))
+
+
+def parse_scope(raw: str) -> Scope:
+    """The FULL validation of :func:`load_scope` on a ``scope.json`` text (a candidate is
+    checked by it before it is ever written, S9.4(3)). Invalid JSON => ``ValueError``."""
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ScopeError("scope.json must be a JSON object")
@@ -446,8 +460,12 @@ def load_scope(path: str | Path) -> Scope:
         raise ScopeError("scope.json 'assets' and 'exclusions' must be arrays")
     assets = [detect_scope_asset(str(a)) for a in assets_raw]
     exclusions = [str(e) for e in exclusions_raw]
+    user_agent = data.get("user_agent")
+    if user_agent is not None and not is_valid_user_agent(user_agent):
+        raise ScopeError(SCOPE_UA_ERROR)  # FAIL CLOSED, the value never echoed
     return Scope(assets=assets, exclusions=exclusions,
-                 time_windows=_load_time_windows(data.get("time_windows", [])))
+                 time_windows=_load_time_windows(data.get("time_windows", [])),
+                 user_agent=user_agent)
 
 
 _WINDOW_KEYS = frozenset({"start", "end", "tz"})
