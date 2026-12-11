@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.37 — S8-A FIGÉ : checklists de hunt statiques, méthodologie externe distillée (2026-12-10, branche `feat/s8-hunt-methodology`, base 61a75e0)** :
+> **Statut : v1.38 — S8-B FIGÉ : workspace de hunt — `hunt.md` vivant + `findings/` (brouillons YWH/H1) (2026-12-11, branche `feat/s8-hunt-workspace`, base b1f2b10)** :
+> PLAN seul (« Incrément S8-B », fin du fichier), décisions utilisateur + lead. `bughunter notebook <t>` HORS LIGNE et explicite (goldens intacts) :
+> `hunt.md` à blocs générés balisés (empreinte ; édition humaine RÉCUPÉRÉE, jamais écrasée) + `findings/<fd_id>.md` (finding confirmable à preuve
+> brute présente) ; score entier ; sélection par `risk_rules` (`mutating` en opt-in séparé, règle sous chaque checklist) ; zéro jeton, zéro egress.
+> Ferme §S8-A.10 Livraison (1)–(3). I203–I212, hyp. 444–455.
+>
+> **Historique — v1.37 — S8-A FIGÉ : checklists de hunt statiques, méthodologie externe distillée (2026-12-10, branche `feat/s8-hunt-methodology`, base 61a75e0)** :
 > PLAN seul (« Incrément S8-A », fin du fichier), décisions utilisateur + lead. DONNÉES seules : 18 checklists `src/bughunter/skills/hunt/<id>.md`
 > (frontmatter `vuln_class`/`stack`/`surface`/`wstg`/`risk`/`source`) + index-objet `hunt/_manifest.json` (vocabulaires fermés) ; résolution
 > `assets.skills_root() / "hunt"` ; aucun `src/**.py`, aucun `AssetKind`, manifeste principal octet pour octet inchangé, goldens intacts.
@@ -418,6 +424,9 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.38 (2026-12-11, S8-B — workspace de hunt)** — PLAN seul. « Incrément S8-B » : `notebook`, marqueurs + empreinte + récupération, score à 7
+  signaux plafonnés, tech → pile / endpoint → surface, plancher `mutating`, `findings/` vs `reports/`, `notebook/templates/`. Faits : `has_id` et
+  nuclei absents du ledger (`params`, `notes`), aucune limite de débit dans `scope.json`. I203–I212, hyp. 444–455.
 - **v1.37.3 (2026-12-11, S8-A.10 — livraison)** — PLAN seul. « S8-A.10 Livraison » : revue PASS au premier passage ; commits `31b20bd`
   + `4c79894` ; gate vert `12394 passed, 2 skipped` ; mutants 31/31 tués + 29/29 rejoués (schema 2) ; suivis S8B (1)–(3) ouverts.
 - **v1.37.2 (2026-12-11, S8-A — amendement risk/effet de bord)** — PLAN seul. §S8-A.10 (addendum utilisateur, partie B) : invariant
@@ -3630,6 +3639,18 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      mutant `csrf`).
 443. **(S8-A.10) Jetons de méthode en casse SENSIBLE, verbes à complément** — évite l'anglais « put »/« patch », `send an OPTIONS
      request`, `registers a handler`, `an email address` ; mesuré : 0 après corrections, 17 en zones exemptées (lexique non vide de sens).
+444. **(S8-B) Déclencheur = sous-commande explicite `notebook`, aucun rafraîchissement auto** — goldens par cible intacts (F11) ; l'humain choisit.
+445. **(S8-B) Marqueurs HTML + empreinte ; édition dans un bloc ⇒ récupérée, pas refusée ; brouillons sur le même moteur** — aucun octet perdu, idempotent.
+446. **(S8-B) Marqueurs malformés ⇒ fichier refusé ; bloc supprimé ⇒ non réinséré** — deviner une frontière avalerait du texte ; supprimer = choix humain.
+447. **(S8-B) Score additif entier plafonné, seuils 12/6 ; `has_id` lu dans `params`, nuclei dans `notes`** — explicable ; formes réellement persistées (F1, F2).
+448. **(S8-B) tech → pile par sous-chaîne (hyp. 392) ; `url-path`/`header` toujours** — faux positifs acceptés (php ⇒ fw-laravel) ; toute requête en a.
+449. **(S8-B) Plancher `mutating` en code ; index invalide ⇒ zéro checklist, exit 0** — `selection` d'une surcharge jamais crue ; carnet consultatif.
+450. **(S8-B) `--show-mutating` (pas `--enable-mutation`) ; rappel de débit statique** — `notebook` n'active rien ; aucune limite dans `scope.json` (F5).
+451. **(S8-B) `is_confirmable` importé, pas recopié** — une seule définition du « confirmé » ; la CLI charge déjà `campaign` (F9).
+452. **(S8-B) Ref relative résolue depuis `target_dir.parent`, confinée à `<t>/raw/`** — forme réelle (F7) ; refs absolues d'un espace déplacé ⇒ inéligible.
+453. **(S8-B) Gabarits sous `notebook/templates/`, embarqués seuls** — I190 (hunt/ plat), `AssetKind` épinglé ; une surcharge skills les cacherait.
+454. **(S8-B) Fixture hors `bughunter_*`** — motif ignoré par git partout (F10) ; le test la copie en `tmp/bughunter_demo.example/`.
+455. **(S8-B) CVSS jamais calculé** — `Finding` n'en porte aucune donnée (F3) ; vecteur en section humaine, sévérité bughunter affichée.
 
 ---
 
@@ -15682,3 +15703,161 @@ dropped, no payload copied, reformulated into bughunter's binary, evidence-first
    `passive` ⇒ restreindre aux maps référencées par le bundle, ou requalifier en `active`. (3) **Entrée S8B** = partie A de l'addendum :
    `hunt.md` à sélection par risque (`passive` toujours, `active` par défaut, `mutating` jamais auto-sélectionnée, opt-in dans une
    section séparée) + test reviewer « aucune checklist `mutating` dans l'ensemble par défaut » ; attend le brief S8B principal.
+
+## Incrément S8-B — workspace de hunt : `hunt.md` vivant + `findings/` (brouillons YWH/H1) (FIGÉ v1.38, 2026-12-11 ; base b1f2b10)
+> PLAN seul. Décisions utilisateur + lead figées ; « (précision) » = architecte. Génération DÉTERMINISTE, zéro jeton LLM, zéro egress, humain dans
+> la boucle ; scope_guard, verticales, goldens, manifeste principal et `skills/hunt/**` INCHANGÉS ; aucune pile web. Ferme §S8-A.10 Livraison :
+> (1) par §S8-B.5(5) ; (2) FERMÉ par `b1f2b10` (spa-react check 3 : maps référencées par le bundle) ; (3) = cet incrément. I203–I212, hyp. 444–455.
+
+### S8-B.1 Faits (lignes à b1f2b10)
+(F1) `Endpoint` (memory/ledger.py:47-62) = id, ts, method, url, host, path, params, auth, source, status, content_type, tested_for, notes : **aucun
+`has_id`**, persisté en `params == [{"name": "id", "in": "path"}]` (orchestrator/recon_pipeline.py:943) ; `auth` = statut httpx ∈ {401, 403}
+(tools/recon/external.py:739) ; recon : `method` toujours `GET` (:265), `content_type` jamais posé. (F2) **Aucun fichier nuclei** : jetons
+`nuclei:<template>(<severity>)` joints par `; ` dans `notes` (recon_pipeline.py:928-937). (F3) `Finding` (ledger.py:167-180) = id, ts, hypothesis_id,
+title, severity, cwe, wstg, repro_steps, evidence{request_ref, response_ref, diff, captured}, validator{verdict, independent, model_id, evidence_ref},
+status (draft|validated|retracted) : **aucun** actif, CVSS, impact, remédiation ; endpoint via `hypothesis.endpoint_id` (campaign/report.py:167-168) ;
+id `fd_` + 24 hex (ledger.py:253-256) ; ledgers ledger.py:244-246, repli last-wins. (F4) `assets.json` (recon_pipeline.py:85-86, 961-967), entrée
+(:679-686) = host, ips, fmt, **source**, status, title, tech, favicon_hash, content_length, cdn, **cdn_name**, cluster_id, clone_of, ports, urls ;
+`tech` = chaînes brutes httpx `-td` (external.py:682-687), précédent `STACK_RULES` par sous-chaîne (tools/recon/wordlists.py:22-30). (F5) `scope.json`
+= assets, exclusions, time_windows SEULS (security/scope.py:422-450) : **aucune limite de débit** (`BUGHUNTER_RPS` > `rps` > 5/s, config.py:433).
+(F6) `scope.md` (config.py:379-380, 402-419) et `recon.md` (recon_pipeline.py:88-89, 781-785) : « do not edit », réécrits EN ENTIER. (F7)
+`atomic_write_text` (memory/durable.py:183-200) ; `workspace_root()` = `Path()` relatif (config.py:160-170) ⇒ refs `bughunter_<t>/raw/<tool>/…`
+relatives au CWD (tools/base.py:91-101). (F8) `write_report` (campaign/report.py:127-183) : par campagne, sous verrou, items `confirmed` + `is_confirmable` (campaign/transitions.py:91-100),
+entrée (:71-97) = ids campagne/item, famille, titre, sévérité, CWE, WSTG, endpoint, repro, refs, diff ≤ 400, verdict, modèles. (F9) Importer
+`bughunter.campaign.*` charge `llm.routing`, `tools.safety` charge `httpx` ⇒ garde AST d'imports DIRECTS (tests/test_burp_architecture.py:26-35).
+(F10) `.gitignore:8` `bughunter_*/` ignore toute fixture ainsi nommée. (F11) goldens `routing_single_card.json`, `burp_off.json` = arbres par cible.
+
+### S8-B.2 Déclencheur et écritures (FIGÉS)
+1. `bughunter notebook <target> [--show-mutating]` — sous-commande HORS LIGNE (parseur + `cmd_notebook`, cli.py), fichiers locaux seuls, ni carte,
+   ni `ScopeGuard`, ni `HttpClient` ; `--model`/routage ignorés comme `report` ; AUCUN rafraîchissement auto ⇒ aucun golden déplacé (F11, hyp. 444).
+2. `config.target_dir(t)` doit être un dossier, sinon exit 2 (`run bughunter recon <t> first`), RIEN créé (`ensure_scope` jamais appelé). Écritures
+   permises : `<t>/hunt.md`, `<t>/findings/` (`mkdir` si un brouillon), `<t>/findings/<id>.md` ; jamais de suppression ; ledgers lus seulement.
+3. Stdout `hunt.md|findings/<id>.md: created|updated|unchanged|stale`, notes sur stderr ; exit 2 si espace absent ou ≥ 1 fichier REFUSÉ (§S8-B.3(4)),
+   les autres traités, sinon 0. `atomic_write_text` SEULEMENT si octets différents ; cible absente ou régulière (lstat), UTF-8 strict, sinon refus.
+
+### S8-B.3 Préservation (FIGÉE ; même moteur pour `hunt.md` et `findings/*.md`)
+Contraste : `scope.md`/`recon.md` sont des VUES réécrites en entier (F6) ; `hunt.md` et un brouillon, une fois créés, JAMAIS : seul le contenu
+ENTRE les marqueurs d'un bloc connu est remplacé, le reste est préservé octet pour octet.
+1. Marqueur = ligne ENTIÈRE (un `\r` final toléré), fullmatch `<!-- bughunter:(begin|end) ([a-z][a-z0-9-]*)(?: sha256=([0-9a-f]{16}))? -->` ;
+   écrits `<!-- bughunter:begin <id> sha256=<h> -->` / `<!-- bughunter:end <id> -->`, `h` = 16 premiers hex du sha256 UTF-8 du contenu (lignes
+   entre marqueurs, `\n` compris). Ids CONNUS : `hunt.md` = scope, assets, checklists, optin, findings ; brouillon = facts, evidence.
+2. Absent ⇒ échafaudage (gabarit §S8-B.7, paires nues) puis même fusion. Bloc bien formé ⇒ contenu remplacé, `begin` réécrit avec l'empreinte du
+   rendu. **Édition humaine** (contenu non vide ET empreinte absente ou ≠ ET contenu ≠ rendu) ⇒ RÉCUPÉRATION juste après `end` : ligne
+   `> [bughunter] Human edits found inside generated block "<id>" were moved here unchanged; the block above was regenerated.`, ancien contenu
+   VERBATIM, ligne vide — zone humaine désormais (hyp. 445).
+3. Bloc connu ABSENT (deux marqueurs supprimés) ⇒ non réinséré, note ; paire nue recollée ⇒ restauré. Paire d'id INCONNU ⇒ texte humain, note.
+4. **Malformé ⇒ fichier REFUSÉ** (exit 2, octets inchangés, lignes sur stderr ; hyp. 446) : id connu à > 1 `begin` ou > 1 `end`, orphelin, `end`
+   avant `begin`, blocs connus imbriqués ou chevauchants.
+5. Valeur interpolée (ledgers, assets, scope, corps de checklist, surcharge comprise) : `\r`/`\n`/tab ⇒ espace, `<!--` ⇒ `&lt;!--`, `|` ⇒ `\|` en
+   tableau ; texte par `redact_observation_text`, URL par `safe_observation_url` ⇒ aucune ligne générée ne forme un marqueur.
+6. Idempotence : second passage `unchanged`, octets identiques ; aucune horloge, chemin absolu ni variable d'environnement en sortie ; tris à clé explicite.
+
+### S8-B.4 Score d'actif (FIGÉ ; entiers, fonction pure)
+1. `assets.json` utilisable ⇔ objet, `schema == "bughunter/assets@1"`, `assets` liste ; sinon note + PSEUDO-actifs (un par `Endpoint.host`, champs
+   absents). Champ invalide ⇒ défaut : `host` non chaîne/vide ⇒ ignoré ; `status` non int ⇒ None ; `tech` chaînes seules ; `cdn` `is True` ;
+   `clone_of` non chaîne/vide ⇒ None ; `ports` int seuls. `endpoints.jsonl` absent/illisible (`ValueError`, `KeyError`) ⇒ aucun signal, note.
+   Endpoint ↔ actif : `host.lower()` égal ; hôtes absents d'`assets.json` : comptés en note, non scorés.
+2. Signaux : `live` +2 si `status` int ; `auth` +3 si ∃ endpoint `auth` ; `id` +2 par endpoint à `{"name": "id", "in": "path"}` (F1), plafond +6 ;
+   `nuclei` +2 par jeton `nuclei:…` distinct (F2), plafond +6 ; `stack` +1 par pile ≠ `any`, plafond +3 ; `surface` +1 par surface ∉ {url-path,
+   header}, plafond +5 ; `ports` +1 par port ∉ {80, 443}, plafond +2 (hyp. 447).
+3. `P1` si ≥ 12, `P2` si ≥ 6, sinon `P3` ; clone (`clone_of` = hôte listé) NON scoré, `clone`, compté chez son représentant ; ordre `(-score, host)`.
+4. Bloc `assets` : `| # | priority | score | host | status | stacks | surfaces | signals | checklists | clones |` (ids passive/active SEULS), 50 lignes + `… N more`.
+
+### S8-B.5 Sélection des checklists (FIGÉE ; consomme `risk_rules`)
+1. tech → pile (sous-chaîne de `tech.lower()`, hyp. 448) : `django` ← django ; `laravel` ← laravel ; `php` ← php, laravel, wordpress, drupal, joomla,
+   symfony ; `python` ← python, django, flask, fastapi ; `react` ← react, next.js ; `spa` ← react, next.js, angular, vue, nuxt, svelte, ember ;
+   `wordpress` ← wordpress ; `proxy-cdn` ← `cdn is True` ou cloudflare, cloudfront, akamai, fastly, varnish, haproxy, envoy, squid ; `any` implicite.
+2. endpoint → surface (segments de `path` et noms `parse_qsl(query)`, en minuscules) : `url-path`, `header` TOUJOURS (hyp. 448) ; `query-param` ⇐
+   ≥ 1 nom ; `redirect-param` ⇐ nom ∈ {callback, continue, dest, destination, goto, next, redirect, redirect_uri, redirect_url, return, return_to,
+   returnurl, url} ; `api` ⇐ segment ∈ {api, graphql, rest} ou `v[0-9]+`, ou `json` dans `content_type` ; `json-body` ⇐ `api` ; `auth-flow` ⇐
+   `auth` ou segment contenant login, logout, signin, oauth, sso, saml, auth, session, password, token ; `cookie` ⇐ `auth-flow` ; `form-body` ⇐
+   POST, `form` dans `content_type`, ou `auth-flow` ; `xml-body` ⇐ `xml` dans `content_type`, dernier segment `.xml`/`.wsdl`, segment ∈ {soap,
+   xmlrpc.php} ; `static-file` ⇐ dernier segment en .js .mjs .css .map .txt .ico .png .jpg .jpeg .gif .svg .woff .woff2 ; `dom` ⇐ pile react/spa ou
+   endpoint `.js`/`.mjs` ; `raw-request` ⇐ pile `proxy-cdn` ; `state-change` ⇐ POST, PUT, PATCH, DELETE. Actif = union de ses endpoints.
+   Checklist retenue pour l'actif ⇔ (`any` ∈ stack ou stack ∩ piles ≠ ∅) ET surface ∩ surfaces ≠ ∅ ; valeur hors vocab : jamais.
+3. Index = `assets.skills_root() / "hunt" / "_manifest.json"`, jamais le CWD. Valide ⇔ objet, `schema == 2`, `risk_rules` à clés EXACTES
+   passive/active/mutating à `rule` chaîne non vide, `checklists` liste ; sinon (surcharge sans `hunt/`, hyp. 435, comprise) ⇒ AUCUNE checklist,
+   `no_checklists` + raison, reste généré, exit 0 (hyp. 449). Entrée à `id` ≠ `^[a-z0-9]+(-[a-z0-9]+)*$`, `stack`/`surface` non listes, `risk` non
+   chaîne ⇒ ignorée ; corps lu à `hunt/<id>.md` SEUL (`path` ignoré), ≤ 64 KiB, `## Checks` (jusqu'au `## ` suivant) non vide, sinon ignorée.
+4. Plancher EN CODE (hyp. 449) : `passive` (`always`) et `active` (`default`) ⇒ bloc `checklists` ; TOUT autre `risk` (`mutating`, inconnu) ⇒
+   bloc `optin` SEUL ; `selection` jamais lue pour décider ; `risk_rules` ne fournit que les textes.
+5. `checklists` : `checklists_intro`, union, ordre `(passive < active, id)` ; par checklist `### <id> (<risk>)`, LIGNE SUIVANTE `> Rule (<risk>): <risk_rules[risk].rule>`
+   — la règle `active` (état serveur inchangé, aucun verbe d'écriture, sonde OPTIONS/HEAD) suit donc CHAQUE checklist `active` rendue —,
+   `Applies to: <hôtes par priorité, 10 max, + N more>`, puis les items de `## Checks` verbatim (échappés §S8-B.3(5)).
+6. `optin` (après `checklists`) : `## Human opt-in only — mutating checklists (never selected by default)`, `optin_intro`, par id `### <id>
+   (mutating)`, `> Rule (mutating): …`, `Applies to: …` ; items `## Checks` SEULEMENT avec `--show-mutating` (hyp. 450), sinon `optin_how`.
+7. `scope` (TEXTE, rien n'est appliqué ici) : `load_scope` ⇒ actifs (`fmt json.dumps(normalized)`), exclusions (hors scope), fenêtres,
+   `oos_reminder`, `rate_reminder` (statique, F5, hyp. 450), « scope.json fait foi, appliqué par scope_guard » ; absent/invalide ⇒ une ligne.
+
+### S8-B.6 `findings/` — brouillons YesWeHack + HackerOne (FIGÉ)
+1. ÉLIGIBLE ⇔ `is_confirmable(f)` (seul import permis de `bughunter.campaign`, hyp. 451) ET `evidence.captured` ET `request_ref`, `response_ref`,
+   `validator.evidence_ref` résolus (relatif ⇒ depuis `target_dir.parent`, F7 ; absolu tel quel) en fichiers RÉGULIERS sous `(<t>/raw).resolve()`
+   (`..`, lien sortant ⇒ inéligible ; hyp. 452). Pas de preuve brute, pas de brouillon. `findings.jsonl` illisible ⇒ aucun brouillon, note.
+2. Nom `findings/<f.id>.md`, `f.id` fullmatch `fd_[0-9a-f]{24}` (F3), sinon ignoré ; tout autre fichier de `findings/` = humain, jamais touché.
+3. Régénération = §S8-B.3 (blocs facts, evidence ; hyp. 445) ; finding devenu inéligible ⇒ brouillon INTACT, `stale` ; jamais de suppression.
+4. `facts` : `# <title>` + `| Field (YesWeHack / HackerOne) | Value |` : Title ; Asset in scope (Scope / Asset) = 1er actif de `scope.json` avec
+   `asset_allows_url` et non `is_excluded`, sinon `NOT MATCHED — verify scope before any submission` ; Endpoint (`METHOD safe_url`) ; Weakness
+   (Bug type / Weakness) = CWE ; Severity (bughunter, not CVSS) ; WSTG ; Family ; Finding id. `evidence` : `## Steps to reproduce` (numérotés,
+   nettoyés) ; `## Evidence (attach manually from raw/)` : request, response, validator re-test, relatifs à `bughunter_<t>/`. CVSS jamais calculé (F3, hyp. 455).
+5. **Partage avec `campaign/report.py` (INCHANGÉ)** : `reports/` = rapport AGRÉGÉ d'une campagne (items approuvés, ids, verdict + modèles, diff,
+   exclusions, JSON, bannière). `findings/` = UN brouillon de soumission par finding confirmable (campagne ou non), faits minimaux + prose humaine ;
+   JAMAIS `diff`, id de modèle/campagne/item ni `BANNER` ; rien sous `reports/`. Bloc `findings` : `| severity | finding | title | draft |`, inéligibles + raison, `stale`.
+
+### S8-B.7 Gabarits (skill-author ; données du package, hyp. 453)
+1. `src/bughunter/notebook/templates/` = `hunt.md`, `finding.md`, `wording.json`, rien d'autre ; `importlib.resources.files("bughunter.notebook")
+   / "templates"`, jamais le CWD, sans surcharge ; `AssetKind` inchangé ; hors `skills/hunt/` (I190). `string.Template.substitute` strict :
+   `hunt.md` = {`$target`}, `finding.md` = {`$target`, `$finding_id`}. Denylist §S8-A.5 = 0 sur les trois fichiers.
+2. `hunt.md` : paires nues une fois, ordre scope, assets, checklists, optin, findings ; titres EXACTS `## Program rules (human)` (avant scope ; débit
+   du programme), `## Leads and notes (human)` (entre assets et checklists), `## Journal (human)` (dernier). `finding.md` : facts, `## Summary (human)`,
+   evidence, `## Impact (human)`, `## Severity — CVSS v3.1 (human)`, `## Remediation (human)`, `## Platform notes — YesWeHack / HackerOne (human)`.
+3. `wording.json` : clés EXACTES `oos_reminder`, `rate_reminder`, `checklists_intro`, `optin_intro`, `optin_how`, `no_checklists` ; anglais, 1 ligne, sans `<!--`.
+
+### S8-B.8 Contrat (core-engineer ; signatures figées, corps libres ; paquet NOUVEAU `src/bughunter/notebook/`)
+```python
+HUNT_BLOCKS: Final = ("scope", "assets", "checklists", "optin", "findings"); DRAFT_BLOCKS: Final = ("facts", "evidence")
+class MalformedMarkers(ValueError): ...                     # dataclasses ci-dessous : frozen=True
+class MergeResult: text: str; salvaged: tuple[str, ...]; absent: tuple[str, ...]; unknown: tuple[str, ...]
+def merge_blocks(existing: str, rendered: Mapping[str, str], known: tuple[str, ...]) -> MergeResult                   # PURE
+class AssetScore: host: str; score: int; priority: str; stacks: tuple[str, ...]; surfaces: tuple[str, ...]
+                  signals: tuple[tuple[str, int], ...]; clones: int
+def score_assets(assets_doc: object | None, endpoints: Sequence[Endpoint]) -> list[AssetScore]                        # PURE, triée
+class NotebookResult: statuses: tuple[tuple[str, str], ...]; notes: tuple[str, ...]; refused: tuple[str, ...]
+def write_notebook(target_dir: Path, *, hunt_root: Path, show_mutating: bool = False) -> NotebookResult  # hunt_root = skills_root()/"hunt"
+```
+
+### S8-B.9 Invariants (tests NOUVEAUX ; le reviewer les vérifie et les mutation-teste)
+- **I203 Note humaine** — démo : texte humain dans CHAQUE zone humaine (avant, entre, après les blocs, sans `\n` final) ⇒ régénération sur entrées
+  modifiées le garde octet pour octet ; édition DANS chaque bloc ⇒ récupérée verbatim (§S8-B.3(2)), bloc régénéré ; relance `unchanged`. Idem brouillon.
+- **I204 Marqueurs** — chaque cas §S8-B.3(4) ⇒ exit 2, fichier inchangé, autres traités ; bloc absent non réinséré ; paire nue remplie ; id inconnu
+  intact ; `\r` toléré ; `<!-- bughunter:end assets -->` planté dans titre, `tech`, `notes`, corps de checklist ⇒ relance sans refus ni dérive.
+- **I205 Déterminisme** — deux passages ⇒ octets identiques ; `time.time`, `TZ`, racine relative/absolue variés, lignes d'entrée permutées ⇒ mêmes octets.
+- **I206 Score** — tableau littéral sur la démo ; chaque poids et plafond par un cas à signal unique ; égalité ⇒ `host` ; replis §S8-B.4(1) ; clone.
+- **I207 Sélection** — un cas par règle §S8-B.5(1)–(2) ; AUCUN id `mutating` dans `checklists` ni la colonne d'`assets`, avec ou sans flag ;
+  `optin` sans flag sans item `## Checks` ; `schema` 1/3, `risk_rules` incomplet, surcharge `XDG` sans `hunt/` ⇒ zéro checklist, exit 0 ; `risk`
+  inconnu ou `selection` mutating → `default` ⇒ `optin` ; `path: "../x.md"` ignoré ; homonyme `skills/` du CWD ignoré.
+- **I208 Règle** — chaque `### <id> (active)` est SUIVI de `> Rule (active): ` + `risk_rules.active.rule` LITTÉRAL de l'index embarqué (contient
+  `OPTIONS and HEAD`) ; idem `passive`, `mutating` rendus.
+- **I209 Preuve brute** — chaque condition §S8-B.6(1) basculée seule (status, verdict, independent, evidence_ref, captured, chaque ref absente, `..`,
+  lien sortant) ⇒ aucun brouillon, raison dans `findings` ; id hors motif ⇒ aucun fichier ; inéligible ⇒ intact, `stale` ; aucune suppression.
+- **I210 Partage report.py** — `campaign/report.py` inchangé ; garde AST : `bughunter.campaign` SEULEMENT via `transitions.is_confirmable` ;
+  brouillons sans `diff`, ids de modèle/campagne/item, `BANNER` ; rien sous `reports/`.
+- **I211 Zéro LLM/egress/empreinte** — garde AST sur `notebook/**` : aucun import direct de `bughunter.{llm, agents, mcp, orchestrator, integrations, eval,
+  training, runner, tools.http, tools.recon}`, socket, ssl, http, urllib.request, httpx, requests, subprocess, asyncio, time, datetime, random, uuid,
+  secrets, anthropic, mcp, `WEB_MODULES` ; écritures = `atomic_write_text` + un `mkdir` ; CLI sous anti-socket ⇒ 0 socket, `make_provider`/`ScopeGuard`/
+  `HttpClient` piégés jamais appelés ; arbre après = avant + `hunt.md`, `findings/*.md` ; espace absent ⇒ exit 2, rien créé ; goldens, `skills/**` inchangés.
+- **I212 Gabarits** (skill-author) — §S8-B.7 : arbre exact, importlib (homonyme CWD ignoré), placeholders exacts (`substitute` réussit avec,
+  échoue sans), paires et titres exacts et ordonnés, clés de `wording.json`, denylist 0 ; livrés dans la wheel.
+
+### S8-B.10 Rôles, démo, gate, unités
+1. EXACTEMENT 4 rôles. **architect** : ce PLAN. **core-engineer** : `notebook/*.py`, parseur + `cmd_notebook`, fixture, `tests/test_notebook.py` (I203–I211),
+   +1 test `tests/test_s5b_wheel.py`. **skill-author** : `notebook/templates/**`, `tests/test_notebook_templates.py` (I212). **reviewer** (sans écriture) : gate.
+2. Démo : fixture `tests/fixtures/notebook_ws/demo.example/` (hors `bughunter_*`, F10, hyp. 454) : `scope.json` (`demo.example`, `*.demo.example`, 1
+   exclusion), `assets.json` @1 (SPA React sur CDN, WordPress/PHP, API à `has_id`, un clone), `endpoints.jsonl` (auth, `has_id`, redirection, nuclei),
+   `hypotheses.jsonl`, `findings.jsonl` (confirmable à preuves, confirmable sans réponse brute, draft, retracted), `raw/` inerte (denylist 0), refs
+   `bughunter_demo.example/raw/…` ; copiée en `tmp/bughunter_demo.example/` ⇒ `hunt.md` + UN `findings/<fd>.md` figés par le test ; relance `unchanged`.
+3. Gate : `./scripts/check.sh` vert ; `git diff --stat <base>` ⊂ {`src/bughunter/notebook/**`, `src/bughunter/cli.py`, `tests/test_notebook*.py`,
+   `tests/fixtures/notebook_ws/**`, `tests/test_s5b_wheel.py`, `README.md` (usage), `PLAN.md`}, sinon BLOCK. Mutants ROUGES : récupération retirée, empreinte
+   ignorée, malformé deviné, bloc absent réinséré, `<!--` non échappé, `mutating` dans `checklists`, `Rule` omise, preuve non vérifiée, confinement
+   `raw/` retiré, `diff` au brouillon, `auth` 3 → 2, plafond `id` retiré, départage inversé, horloge en sortie, `skills_root` → CWD, `scope.md` écrit.
+4. Commits (lead) : `docs(plan): S8-B frozen — hunt workspace notebook (v1.38)` ; `feat(notebook): templates and wording (S8-B)` ;
+   `feat(notebook): living hunt.md and findings drafts (S8-B)`.
