@@ -1,0 +1,22 @@
+# bughunter embedded ffuf wordlist (S6-2): generic discovery path names only, never a payload.
+# stack: dotnet
+web.config
+elmah.axd
+trace.axd
+default.aspx
+login.aspx
+admin.aspx
+Account/Login
+api/values
+bin/
+App_Data/
+aspnet_client/
+_vti_bin/
+iisstart.htm
+appsettings.json
+appsettings.Development.json
+Telerik.Web.UI.WebResource.axd
+_framework/blazor.boot.json
+hangfire
+umbraco/
+signalr/

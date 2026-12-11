@@ -83,8 +83,21 @@ go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0             # liv
 go install github.com/projectdiscovery/katana/cmd/katana@v1.8.0            # crawl
 go install github.com/lc/gau/v2/cmd/gau@v2.2.4                             # historical URLs
 go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1        # light signals
+go install github.com/ffuf/ffuf/v2@v2.3.0                                  # path fuzzing
 export PATH="$PATH:$(go env GOPATH)/bin"
+sudo apt-get install -y --no-install-recommends nmap                       # TCP port scan
 ```
+
+The seven tools `bughunter status` / `doctor` list: subfinder, httpx, katana, gau, nuclei,
+nmap, ffuf. nmap = `apt-get install nmap` — the distribution package, NOT pinned (it follows
+the distribution's security updates; bughunter only depends on its `-oX` XML format).
+ffuf = `go install`, pinned like the five others.
+bughunter drives nmap as a TCP connect scan
+(`-n -Pn -sT --noninteractive`, never `-sV` nor NSE scripts, so no application request leaves
+without our User-Agent) over in-scope IPv4 literals only, and ffuf as a path fuzz under ONE
+in-scope URL (`-u <url>/FUZZ`, our User-Agent and identification headers on every request),
+each `<url>/<word>` checked by the scope guard BEFORE launch and every hit re-filtered after.
+The nmap and ffuf wrappers are not yet called by the `bughunter recon` pipeline.
 
 nuclei never fetches anything for itself: bughunter passes `-duc -ni -ept whois` (no update
 check, no template download, no OAST/interactsh, no third-party RDAP) and the pinned templates
@@ -95,19 +108,24 @@ holding a copy of the checkout's `.nuclei-ignore`. It still resolves the in-scop
 its default public DNS resolvers. If the dir or its `.nuclei-ignore` is missing, the nuclei
 step is skipped, never launched.
 
-Every tool (subfinder, httpx, katana, gau, nuclei) is isolated the same way: its whole
+Every tool (subfinder, httpx, katana, gau, nuclei, nmap, ffuf) is isolated the same way: its whole
 environment is an allowlist (`PATH`, `LANG`, `LC_*`, `TZ`, `SSL_CERT_FILE`, `SSL_CERT_DIR`)
 plus `HOME` / `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` / `TMPDIR` in a fresh private temp dir that
 is also its working directory and is removed after the run (with the tools' own temp files);
 stdin is `/dev/null` unless bughunter
 feeds the target list. So no `~/.config/<tool>/config.yaml`, `~/.gau.toml`, `~/.pdcp`,
+`~/.ffufrc`, `~/.nmap`, `NMAPDIR`,
 proxy variable or `<SOURCE>_API_KEY` from your shell ever reaches a tool, and the targets
 are only the ones bughunter puts on argv/stdin. subfinder, httpx and katana always get
 `-duc` (no version check to `api.pdtm.sh`); katana also `-fs fqdn -dr` (crawl the exact
 in-scope host, never follow a redirect — a root that only redirects yields no crawled URLs).
 Network per tool: subfinder sends the in-scope apex to its passive third-party sources; httpx
 probes the in-scope hosts; katana crawls the in-scope URL; gau queries wayback, commoncrawl,
-otx and urlscan (no config, no API key); httpx, katana and nuclei resolve names through
+otx and urlscan (no config, no API key); nmap only opens TCP connections to the in-scope
+IPv4 addresses (`-n`: no DNS at all); ffuf requests `<url>/<word>` for the checked words, plus
+its calibration: 2 fixed bughunter strings (`-acc`), checked by the guard like every word —
+never ffuf's built-in strategies (`-ac`); a base URL with a `.`/`..` segment or an escape
+(`%2e`, `%2f`, `%5c`, `\`) is refused; httpx, katana and nuclei resolve names through
 public DNS resolvers (1.1.1.1, 8.8.8.8…) as well as the system's. Every result is
 re-filtered through the scope guard.
 

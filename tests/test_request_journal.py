@@ -1586,7 +1586,7 @@ def test_an_odd_exception_class_is_exception_and_reraised(tmp_path: Path,
 
 
 @pytest.mark.parametrize(("url", "fragment"), [
-    (f"{IN}/a\u009bb", "\\x9b"), (f"{IN}/bücher", "\\xfc"), (f"{IN}/c中", "\\u4e2d"),
+    (f"{IN}/bücher", "\\xfc"), (f"{IN}/c中", "\\u4e2d"),
 ])
 def test_non_ascii_urls_are_journaled_ascii_and_sent(tmp_path: Path, url: str,
                                                     fragment: str) -> None:
@@ -1599,24 +1599,25 @@ def test_non_ascii_urls_are_journaled_ascii_and_sent(tmp_path: Path, url: str,
     assert send["url"].isascii() and fragment in send["url"] and j._broken is None
 
 
-def test_a_lone_surrogate_url_is_journaled_and_handed_to_the_client(tmp_path: Path) -> None:
-    """The journal no longer stops it (no 18): the ``send`` record is written in ASCII and the
-    request is handed to the HTTP client (counted); httpx itself cannot encode U+DCFF and
-    raises — exactly as without a journal — and the next request goes."""
+@pytest.mark.parametrize(("url", "fragment"), [
+    (f"{IN}/a\u009bb", "\\x9b"), (f"{IN}/a\udcffb", "\\udcff"),
+])
+def test_a_c1_or_lone_surrogate_path_is_refused_with_an_ascii_record(
+        tmp_path: Path, url: str, fragment: str) -> None:
+    """S6-4.2(1) (strengthened, was: journaled and handed to the client): a raw C1 control or a
+    lone surrogate in the path fails ``canonical_path`` => the guard refuses it before any
+    send (OUT_OF_SCOPE); the refusal is journaled in ASCII and the next request goes."""
     j = opened(tmp_path)
     target = Target()
     client = http(a_guard(tmp_path, audit=j), target)
-    plain = http(a_guard(tmp_path), Target())
-    url = f"{IN}/a\udcffb"
-    with pytest.raises(UnicodeEncodeError):
-        plain.get(url, "ACTIVE_SCANNING")                # today's behaviour, no journal
-    with pytest.raises(UnicodeEncodeError):
+    with pytest.raises(ScopeViolation):
         client.get(url, "ACTIVE_SCANNING")
-    assert client.sent_count == 1 and j._broken is None
-    send, done = records(j.path)[1:3]
-    assert send["url"] == f"{IN}/a\\udcffb" and done["error"] == "UnicodeEncodeError"
+    assert client.sent_count == 0 and not target.requests
+    refused = records(j.path)[-1]
+    assert refused["phase"] == "refused" and refused["url"].isascii()
+    assert fragment in refused["url"] and refused["reason"] == "OUT_OF_SCOPE"
     assert client.get(f"{IN}/c/2", "ACTIVE_SCANNING").status == 200
-    assert len(target.requests) == 1
+    assert j._broken is None and len(target.requests) == 1
 
 
 def test_an_idn_host_is_refused_with_an_ascii_record_and_never_blocks(tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bughunter.memory import Memory
-from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
+from bughunter.orchestrator.recon_pipeline import OOS_KEYS, run_recon_pipeline
 from bughunter.security import Scope, ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.base import RunCtx
@@ -79,8 +79,16 @@ def test_all_tools_absent_still_records_in_scope_seeds(tmp_path: Path) -> None:
         scope=_scope("example.com"), guard=_guard("example.com"),  # DOMAIN: apex in scope
         ctx=_ctx(tmp_path), memory=memory, runner=runner,
     )
-    assert all(not s.ran for s in report.steps)  # every step skipped gracefully
+    # S6-2: the synthetic phase0 step (ran, never a tool) heads the steps; every TOOL step
+    # is skipped gracefully. A DOMAIN feeds httpx only (no subfinder / gau, hyp. 395).
+    assert report.steps[0].tool == "phase0" and report.steps[0].ran
+    assert report.steps[0].note == "0 apex, 1 host(s), 0 URL(s), 0 IP(s) [oos: 0 dropped]"
+    assert all(not s.ran for s in report.steps[1:])
+    assert [s.tool for s in report.steps] == ["phase0", "httpx", "nmap", "katana"]
+    assert all("[oos:" not in s.note for s in report.steps[1:])  # skipped => no suffix
     assert {e.url for e in report.endpoints} == {"https://example.com/"}  # seed still recorded
+    assert report.oos_drops == dict.fromkeys(OOS_KEYS, 0)
+    assert list(report.oos_drops) == list(OOS_KEYS)
 
 
 def test_url_path_scope_rejects_sibling_paths(tmp_path: Path) -> None:
@@ -109,4 +117,31 @@ def test_crawl_disabled_skips_katana_and_gau(tmp_path: Path) -> None:
         scope=_scope("*.example.com"), guard=_guard("*.example.com"),
         ctx=_ctx(tmp_path), memory=memory, runner=runner, crawl=False,
     )
-    assert not any(c[0] in ("katana", "gau") for c in runner.calls)
+    assert not any(c[0] in ("katana", "gau", "ffuf") for c in runner.calls)
+
+
+def test_domain_no_longer_feeds_subfinder_or_gau(tmp_path: Path) -> None:
+    # S6-2.2 (hyp. 395): an exact DOMAIN is probed by httpx only; enumeration (subfinder) and
+    # history (gau) need a WILDCARD asset.
+    runner = FakeRunner({"subfinder": "api.example.com\n", "httpx": "", "gau": "", "katana": ""})
+    report = run_recon_pipeline(
+        scope=_scope("example.com"), guard=_guard("example.com"),
+        ctx=_ctx(tmp_path), memory=Memory(tmp_path / "state"), runner=runner,
+    )
+    assert [c[0] for c in runner.calls] == ["httpx", "katana"]  # katana on the host root
+    assert [s.tool for s in report.steps] == ["phase0", "httpx", "nmap", "katana"]
+
+
+def test_wildcard_steps_carry_the_oos_suffix(tmp_path: Path) -> None:
+    runner = FakeRunner({"subfinder": "api.example.com\nevil.attacker.com\n", "httpx": ""})
+    report = run_recon_pipeline(
+        scope=_scope("*.example.com"), guard=_guard("*.example.com"),
+        ctx=_ctx(tmp_path), memory=Memory(tmp_path / "state"), runner=runner, crawl=False,
+    )
+    # the apex example.com is proposed to httpx then refused by the guard (hyp. 378)
+    assert report.steps[0].note == "1 apex, 0 host(s), 0 URL(s), 0 IP(s) [oos: 1 dropped]"
+    sub = report.steps[1]
+    assert sub.tool == "subfinder" and sub.note.endswith(" [oos: 1 dropped]")
+    assert report.oos_drops["phase0"] == 1 and report.oos_drops["subfinder"] == 1
+    assert "  [ran ] subfinder: 1 in-scope subdomain(s), 1 dropped out of scope " \
+        "[oos: 1 dropped]" in report.tool_lines()

@@ -396,7 +396,8 @@ def test_drain_after_a_recon_lets_the_gate_open(rig: URig, monkeypatch: pytest.M
 
     monkeypatch.setattr(rig.recon, "run", run)
     assert rig.unattended() == 10
-    assert len(rig.recon.runs) == 4 and rig.meta().iterations == 1
+    # S6-2 (hyp. 395): a DOMAIN asset feeds httpx + katana only (no subfinder / gau)
+    assert len(rig.recon.runs) == 2 and rig.meta().iterations == 1
 
 
 def test_the_result_line_names_the_stop(rig: URig, capsys: pytest.CaptureFixture[str]) -> None:

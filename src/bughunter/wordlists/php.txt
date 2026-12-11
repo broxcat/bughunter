@@ -1,0 +1,26 @@
+# bughunter embedded ffuf wordlist (S6-2): generic discovery path names only, never a payload.
+# stack: php
+index.php
+admin.php
+login.php
+config.php
+config.inc.php
+config.php.bak
+info.php
+phpinfo.php
+test.php
+api.php
+server.php
+phpmyadmin/
+adminer.php
+composer.json
+composer.lock
+vendor/composer/installed.json
+.user.ini
+storage/logs/laravel.log
+_profiler/
+app_dev.php
+CHANGELOG.txt
+user/login
+configuration.php
+administrator/

@@ -1,4 +1,7 @@
-"""Wrappers around external recon CLIs (subfinder / httpx / katana / gau / nuclei).
+"""Wrappers around external recon CLIs (subfinder / httpx / katana / gau / nuclei / nmap / ffuf).
+
+nmap = a TCP connect scan without -sV nor NSE over in-scope IPv4 literals; ffuf = a path fuzz
+under ONE in-scope URL, every concrete URL it will request passed to the guard before launch.
 
 These are DETERMINISTIC, NON-LLM steps. Each wrapper:
   (a) receives ONLY in-scope inputs from the caller;
@@ -24,6 +27,7 @@ private HOME (:func:`load_subfinder_providers`).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -33,10 +37,11 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import yaml
 from yaml.events import (
@@ -54,6 +59,7 @@ from yaml.events import (
 
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
+from bughunter.security.scope import parse_http_url
 
 from ..base import RunCtx, write_raw
 
@@ -66,7 +72,9 @@ HTTPX = "httpx"
 KATANA = "katana"
 GAU = "gau"
 NUCLEI = "nuclei"
-KNOWN_TOOLS = (SUBFINDER, HTTPX, KATANA, GAU, NUCLEI)
+NMAP = "nmap"
+FFUF = "ffuf"
+KNOWN_TOOLS = (SUBFINDER, HTTPX, KATANA, GAU, NUCLEI, NMAP, FFUF)
 
 
 @dataclass(frozen=True)
@@ -186,6 +194,9 @@ class ReconStep:
     endpoints: list[dict[str, object]] = field(default_factory=list)
     raw_ref: str = ""
     dropped_out_of_scope: int = 0
+    # Open TCP ports ({host, port, proto, service, http}), filled by run_nmap ONLY: a port
+    # never goes into ``endpoints`` (HTTP endpoints / nuclei signals). Last field.
+    services: list[dict[str, object]] = field(default_factory=list)
 
 
 def _skipped(tool: str, reason: str) -> ReconStep:
@@ -554,6 +565,25 @@ def load_subfinder_providers(path: str) -> tuple[bytes | None, str | None]:
     return render_subfinder_providers(keys), None
 
 
+def _parse_subfinder(stdout: str) -> list[str]:
+    """Hosts of subfinder ``-oJ`` lines: a ``{``-line whose object has a non-empty ``host``
+    string => that host; any other ``{``-line (invalid JSON, not an object, no ``host``
+    string) is IGNORED (neither kept nor counted); a plain line is kept as is (compat)."""
+    hosts: list[str] = []
+    for line in _nonblank_lines(stdout):
+        if not line.startswith("{"):
+            hosts.append(line)
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        host = obj.get("host") if isinstance(obj, dict) else None
+        if isinstance(host, str) and host:
+            hosts.append(host)
+    return hosts
+
+
 def run_subfinder(
     runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, domain: str, *,
     timeout: float = 120.0, providers: str | None = None, env: Mapping[str, str] | None = None,
@@ -571,14 +601,17 @@ def run_subfinder(
     if problem is not None:
         return _skipped(SUBFINDER, f"subfinder provider config {problem}: {path}")
     files = {} if data is None else {SUBFINDER_PROVIDERS_HOME_PATH: data}
-    argv = [SUBFINDER, *SUBFINDER_PINS, "-silent", "-d", domain]
+    # v2.17.0 (S6-2.1(2), F3): -all = every source, -recursive = sources supporting recursive
+    # enumeration, -oJ = one {"host","input","source"} object per line. All PASSIVE sources
+    # (third-party APIs): nothing is sent to the target.
+    argv = [SUBFINDER, *SUBFINDER_PINS, "-all", "-recursive", "-oJ", "-silent", "-d", domain]
     res = launch_isolated(runner, SUBFINDER, argv, source=source, timeout=timeout, files=files)
     if res is None:
         return _home_unavailable(SUBFINDER)
     raw_ref = write_raw(ctx, SUBFINDER, res.stdout, "txt")
     in_scope: list[str] = []
     dropped = 0
-    for host in _dedupe(h.lower() for h in _nonblank_lines(res.stdout)):
+    for host in _dedupe(h.lower() for h in _parse_subfinder(res.stdout)):
         if _in_scope_host(guard, host):
             in_scope.append(host)
         else:
@@ -594,15 +627,88 @@ def run_subfinder(
 
 # httpx v1.12.0: -duc = no version check to api.pdtm.sh.
 HTTPX_PINS = ("-duc",)
+# R2 (S6-2.9, F8): -nfs = no fallback scheme, the scheme of a URL input is respected (an
+# ``http://h/app/`` asset never leaves as ``https://h/app/``, an origin the guard never saw).
+HTTPX_SCHEME_FLAGS = ("-nfs",)
+# F1: PASSIVE, computed on the response already received (cdncheck, title, length,
+# wappalyzergo). NEVER "-favicon" (F2): it follows the target page's <link rel=icon href> /
+# <base href> to ANY host, unchecked by the guard; the favicon is fetched by HttpClient.
+HTTPX_FINGERPRINT_FLAGS = ("-cdn", "-title", "-cl", "-td")
+_HTTPX_PORT_RE = re.compile(r"[0-9]{1,5}")  # fullmatch
+
+
+def _valid_port(value: int | None) -> int | None:
+    return value if value is not None and 1 <= value <= 65535 else None
+
+
+def _httpx_port(raw: object, split: SplitResult) -> int | None:
+    """JSON ``port`` (an int — never a bool — or a ``[0-9]{1,5}`` string) in 1..65535, else
+    the URL's explicit port, else None."""
+    port: int | None = None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        port = _valid_port(raw)
+    elif isinstance(raw, str) and _HTTPX_PORT_RE.fullmatch(raw):
+        port = _valid_port(int(raw))
+    if port is not None:
+        return port
+    try:
+        return _valid_port(split.port)
+    except ValueError:  # a non-numeric / out-of-range port in the URL
+        return None
+
+
+def _httpx_ips(obj: Mapping[str, object]) -> list[str]:
+    """CANONICAL IP literals (``str(ip_address(x)) == x``) of ``a`` + ``host_ip``, unique,
+    sorted by ``(version, int)``; anything else is ignored."""
+    raw_a = obj.get("a")
+    values: list[object] = list(raw_a) if isinstance(raw_a, list) else []
+    values.append(obj.get("host_ip"))
+    found: dict[str, ipaddress.IPv4Address | ipaddress.IPv6Address] = {}
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError:
+            continue
+        if str(ip) == value:
+            found[value] = ip
+    return [text for text, _ in sorted(found.items(),
+                                       key=lambda item: (item[1].version, int(item[1])))]
+
+
+def _httpx_fingerprint(obj: Mapping[str, object]) -> dict[str, object]:
+    length = obj.get("content_length")
+    raw_tech = obj.get("tech")
+    tech = raw_tech if isinstance(raw_tech, list) else []
+    cdn_name = obj.get("cdn_name")
+    return {
+        "content_length": length if type(length) is int and length >= 0 else None,
+        "tech": sorted({t for t in tech if isinstance(t, str)}),
+        "cdn": obj.get("cdn") is True,
+        "cdn_name": cdn_name if isinstance(cdn_name, str) and cdn_name else None,
+        "ips": _httpx_ips(obj),
+    }
+
+
+def _httpx_no_fingerprint() -> dict[str, object]:
+    """The new keys of a plain (non-JSON) line: fresh lists, never shared between records."""
+    return {"content_length": None, "tech": [], "cdn": False, "cdn_name": None, "ips": []}
 
 
 def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]], int]:
-    """Parse httpx ``-json`` (one JSON object per line); tolerate plain URL lines."""
+    """Parse httpx ``-json`` (one JSON object per line); tolerate plain URL lines.
+
+    Keys: ``method url path host auth status title server`` (unchanged) + S6-2.1(1)
+    ``scheme port content_length tech cdn cdn_name ips``; a plain line takes ``scheme`` /
+    ``port`` from its URL, the other new keys at their default (None, ``[]``, False)."""
     endpoints: list[dict[str, object]] = []
     dropped = 0
     for line in _nonblank_lines(stdout):
         url = ""
         rec: dict[str, object] = {}
+        raw_port: object = None
+        fingerprint = _httpx_no_fingerprint()
         if line.startswith("{"):
             try:
                 obj = json.loads(line)
@@ -615,8 +721,9 @@ def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]
                 "status": obj.get("status_code"),
                 "title": obj.get("title", ""),
                 "server": obj.get("webserver", ""),
-                "tech": obj.get("tech", []),
             }
+            raw_port = obj.get("port")
+            fingerprint = _httpx_fingerprint(obj)
         else:
             url = line
         if not url or not _in_scope_url(guard, url):
@@ -633,6 +740,9 @@ def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]
                 "status": rec.get("status"),
                 "title": rec.get("title", ""),
                 "server": rec.get("server", ""),
+                "scheme": split.scheme,
+                "port": _httpx_port(raw_port, split),
+                **fingerprint,
             }
         )
     return endpoints, dropped
@@ -658,7 +768,7 @@ def run_httpx(
         return ReconStep(tool=HTTPX, ran=True, note="no in-scope hosts to probe")
     argv = [
         HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(identity.rate_per_second),
-        *identity.header_args(),
+        *HTTPX_SCHEME_FLAGS, *HTTPX_FINGERPRINT_FLAGS, *identity.header_args(),
     ]
     source = os.environ if env is None else env
     res = launch_isolated(runner, HTTPX, argv, source=source, stdin="\n".join(hosts),
@@ -846,11 +956,20 @@ def nuclei_templates_dir_problem(path: str) -> str | None:
     return None
 
 
-def nuclei_argv(templates_dir: str, identity: ReconIdentity, severity: str) -> list[str]:
-    """The nuclei command line: offline pins + templates dir FIRST, then the sweep options."""
+# S6-2.1(3): a comma list of lowercase tag names (fullmatch). Validated even though the only
+# caller passes a constant: the argv is never built from an unchecked string (hyp. 393).
+NUCLEI_TAGS_RE = re.compile(r"[a-z0-9][a-z0-9-]*(?:,[a-z0-9][a-z0-9-]*)*")
+
+
+def nuclei_argv(templates_dir: str, identity: ReconIdentity, severity: str,
+                tags: str | None = None) -> list[str]:
+    """The nuclei command line: offline pins + templates dir FIRST, then the sweep options;
+    ``tags`` (validated by :func:`run_nuclei`) => ``-tags <tags>`` right after the severity
+    pair, None => the S6-1 argv unchanged."""
+    tag_args = [] if tags is None else ["-tags", tags]
     return [
         NUCLEI, *NUCLEI_OFFLINE_FLAGS, NUCLEI_TEMPLATES_FLAG, templates_dir,
-        "-jsonl", "-silent", "-severity", severity,
+        "-jsonl", "-silent", "-severity", severity, *tag_args,
         "-rate-limit", str(identity.rate_per_second), *identity.header_args(),
     ]
 
@@ -866,6 +985,7 @@ def run_nuclei(
     timeout: float = 300.0,
     templates_dir: str | None = None,
     env: Mapping[str, str] | None = None,
+    tags: str | None = None,
 ) -> ReconStep:
     """Light nuclei sweep over in-scope URLs. Results are recon SIGNALS, never findings.
 
@@ -878,10 +998,13 @@ def run_nuclei(
     (:func:`launch_isolated`: :func:`tool_env` allowlist taken from ``env``/``os.environ``)
     with a fresh 0700 temp HOME, also its cwd, holding only the checkout's ``.nuclei-ignore``;
     the dir is removed after the run, whatever happens. An unusable templates dir or ignore
-    file is a skipped step — nuclei is NOT launched.
+    file is a skipped step — nuclei is NOT launched. ``tags`` (S6-2.1(3)) must fullmatch
+    :data:`NUCLEI_TAGS_RE`, else a skipped step and nothing is launched.
     """
     if not runner.available(NUCLEI):
         return _skipped(NUCLEI, "nuclei not installed")
+    if tags is not None and NUCLEI_TAGS_RE.fullmatch(tags) is None:
+        return _skipped(NUCLEI, "invalid nuclei tags")
     source = os.environ if env is None else env
     tdir = resolve_nuclei_templates_dir(templates_dir, source)
     problem = nuclei_templates_dir_problem(tdir)
@@ -893,7 +1016,7 @@ def run_nuclei(
                                 f"{os.path.join(tdir, NUCLEI_IGNORE_FILE)}")
     if not urls:
         return ReconStep(tool=NUCLEI, ran=True, note="no in-scope URLs to sweep")
-    argv = nuclei_argv(tdir, identity, severity)
+    argv = nuclei_argv(tdir, identity, severity, tags)
     # Private, never under the workspace: mkdtemp (0700), removed on every exit path.
     res = launch_isolated(runner, NUCLEI, argv, source=source, stdin="\n".join(urls),
                           timeout=timeout, files={NUCLEI_IGNORE_HOME_PATH: ignore})
@@ -926,4 +1049,328 @@ def run_nuclei(
     return ReconStep(
         tool=NUCLEI, ran=True, endpoints=signals, raw_ref=raw_ref, dropped_out_of_scope=dropped,
         note=f"{len(signals)} signal(s), {dropped} dropped out of scope",
+    )
+
+
+# --- nmap: TCP connect port scan (PLAN S6-1.2) -------------------------------
+
+# Pinned right after the binary: -n = no DNS (nor reverse) resolution, nothing is resolved
+# outside the guard; -Pn = no host discovery probes; -sT = TCP connect (the service runs
+# non-root); --noninteractive = no runtime console. NEVER -sV / NSE: version probes would be
+# application requests sent without our User-Agent (hyp. 361).
+NMAP_PINS = ("-n", "-Pn", "-sT", "--noninteractive")
+NMAP_DEFAULT_PORTS = "80,443,8000,8080,8443,8888"
+NMAP_DEFAULT_PORTS_SET = frozenset({80, 443, 8000, 8080, 8443, 8888})
+# fullmatch only; [0-9], NEVER \d (int() would accept Unicode digits): no T:/U: prefix, no
+# service name => a predictable argv.
+NMAP_PORTS_RE = re.compile(r"[0-9]{1,5}(?:-[0-9]{1,5})?(?:,[0-9]{1,5}(?:-[0-9]{1,5})?)*")
+_NMAP_PORTID_RE = re.compile(r"[0-9]{1,5}")  # fullmatch only
+
+
+def _nmap_ports_ok(ports: str) -> bool:
+    """NMAP_PORTS_RE fullmatch AND every item ``N`` / ``N-M`` with 1 <= N <= M <= 65535."""
+    if NMAP_PORTS_RE.fullmatch(ports) is None:
+        return False
+    for item in ports.split(","):
+        low, _, high = item.partition("-")
+        first = int(low)
+        last = int(high) if high else first
+        if not 1 <= first <= last <= 65535:
+            return False
+    return True
+
+
+def _canonical_ipv4(value: str) -> bool:
+    """True iff ``value`` is an IPv4 literal in its canonical text form (no hostname, CIDR,
+    IPv6, leading zero or whitespace)."""
+    try:
+        return str(ipaddress.IPv4Address(value)) == value
+    except ValueError:
+        return False
+
+
+def _nmap_open_ports(host: ET.Element) -> list[tuple[int, str]]:
+    """(port, service name) of each ``ports/port`` that is tcp, 1-65535 and EXACTLY open."""
+    found: list[tuple[int, str]] = []
+    for port in host.findall("ports/port"):
+        if port.get("protocol") != "tcp":
+            continue
+        portid = port.get("portid", "")
+        if _NMAP_PORTID_RE.fullmatch(portid) is None or not 1 <= int(portid) <= 65535:
+            continue
+        state = port.find("state")
+        if state is None or state.get("state") != "open":
+            continue  # closed / filtered / open|filtered are not facts
+        service = port.find("service")
+        found.append((int(portid), "" if service is None else service.get("name", "")))
+    return found
+
+
+def _parse_nmap(
+    root: ET.Element, launched: set[str], guard: ScopeGuard
+) -> tuple[list[dict[str, object]], int]:
+    """Services of the ``-oX`` document, re-filtered (launched AND in scope), deduplicated by
+    (host, port), sorted numerically; plus the number of ``host`` elements dropped."""
+    seen: dict[tuple[str, int], dict[str, object]] = {}
+    dropped = 0
+    for host in root.findall("host"):
+        address = host.find('address[@addrtype="ipv4"]')
+        addr = None if address is None else address.get("addr")
+        if addr is None:
+            continue
+        if addr not in launched or not _in_scope_host(guard, addr):
+            dropped += 1  # once per <host>, never trusted blindly
+            continue
+        for port, service in _nmap_open_ports(host):
+            seen.setdefault((addr, port), {
+                "host": addr, "port": port, "proto": "tcp", "service": service,
+                "http": "http" in service or port in NMAP_DEFAULT_PORTS_SET,
+            })
+    ordered = sorted(seen.items(), key=lambda kv: (int(ipaddress.IPv4Address(kv[0][0])), kv[0][1]))
+    return [svc for _key, svc in ordered], dropped
+
+
+def run_nmap(
+    runner: CommandRunner,
+    guard: ScopeGuard,
+    ctx: RunCtx,
+    ips: list[str],
+    identity: ReconIdentity,
+    *,
+    ports: str | None = None,
+    timeout: float = 300.0,
+    env: Mapping[str, str] | None = None,
+) -> ReconStep:
+    """TCP connect scan of the in-scope IPv4 literals of ``ips`` on ``ports``.
+
+    A malformed input (hostname, CIDR, IPv6, non-canonical form) is REFUSED (a caller error,
+    counted in the note only); an IP the guard refuses is dropped and never goes on argv.
+    Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``); every
+    reported host is re-filtered (launched AND in scope); only open TCP ports are kept, in
+    ``services`` (never ``endpoints``)."""
+    if not runner.available(NMAP):
+        return _skipped(NMAP, "nmap not installed")
+    if ports is None:
+        ports = NMAP_DEFAULT_PORTS
+    elif not _nmap_ports_ok(ports):
+        return _skipped(NMAP, f"invalid nmap ports: {ports!r}")
+    kept: list[str] = []
+    refused = 0
+    dropped = 0
+    for ip in _dedupe(ips):
+        if not _canonical_ipv4(ip):
+            refused += 1
+        elif not _in_scope_host(guard, ip):
+            dropped += 1  # never on argv
+        else:
+            kept.append(ip)
+    if not kept:
+        return ReconStep(tool=NMAP, ran=True, note="no in-scope IPs to scan",
+                         dropped_out_of_scope=dropped)
+    argv = [
+        NMAP, *NMAP_PINS, "--max-rate", str(identity.rate_per_second), "-p", ports,
+        "-oX", "-", *kept,
+    ]
+    source = os.environ if env is None else env
+    res = launch_isolated(runner, NMAP, argv, source=source, timeout=timeout)
+    if res is None:
+        return _home_unavailable(NMAP)
+    raw_ref = write_raw(ctx, NMAP, res.stdout, "xml")
+    try:
+        root = ET.fromstring(res.stdout)
+    except ET.ParseError:
+        return ReconStep(tool=NMAP, ran=True, raw_ref=raw_ref, dropped_out_of_scope=dropped,
+                         note="nmap XML unparsable")
+    services, out_dropped = _parse_nmap(root, set(kept), guard)
+    dropped += out_dropped
+    hosts = sorted({str(s["host"]) for s in services}, key=lambda h: int(ipaddress.IPv4Address(h)))
+    note = (f"{len(services)} open port(s) on {len(hosts)} in-scope host(s), {dropped} dropped "
+            f"out of scope")
+    if refused > 0:
+        note += f", {refused} refused"
+    return ReconStep(tool=NMAP, ran=True, hosts=hosts, raw_ref=raw_ref, services=services,
+                     dropped_out_of_scope=dropped, note=note)
+
+
+def nmap_http_targets(step: ReconStep) -> list[str]:
+    """``host:port`` of each service flagged ``http``, in ``step.services`` order (pure)."""
+    return [f"{s['host']}:{s['port']}" for s in step.services if s["http"] is True]
+
+
+# --- ffuf: path fuzzing under ONE in-scope URL (PLAN S6-1.3, S6-1.7) ---------
+
+# Pinned right after the binary: -s = one line per result; -noninteractive = no console.
+FFUF_PINS = ("-s", "-noninteractive")
+# Relative to the private HOME (= cwd): NEVER an operator path.
+FFUF_WORDLIST_HOME_PATH = "wordlist.txt"
+FFUF_WORD_MAX = 256
+# fullmatch only; on top of it, no "." / ".." segment: ffuf requests base/<word>, so a
+# traversal, an encoding or a backslash could escape a path-prefix asset or an exclusion.
+FFUF_WORD_RE = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?")
+# Calibration (S6-1.7): ffuf's built-in -ac strategies request base/admin<rand>,
+# base/.htaccess<rand>… that the guard never sees. -acc makes ffuf use ONLY these fixed
+# strings (FUZZ replaced in the same -u template => base/<string>), each checked by the guard
+# before launch; two distinct lengths keep a path-length-dependent response detectable. No
+# randomness => a deterministic argv. A refused string => no launch (fail closed, no -ac).
+FFUF_CALIBRATION_WORDS = ("bhcal-4f1c9e27", "bhcal-a83d06b5e21f7c94")
+# Closed, ordered: the first that applies is the reason; the URL itself is NEVER echoed.
+FFUF_URL_REFUSALS = (
+    "not an http(s) URL", "query or fragment", "credentials in URL", "contains FUZZ",
+    "dot segment or escape in path", "out of scope",
+)
+_FFUF_PATH_ESCAPES = ("%2e", "%2f", "%5c")
+
+
+def _ffuf_dot_or_escape(url: str) -> bool:
+    """A ``.`` / ``..`` path segment, a ``%2e`` / ``%2f`` / ``%5c`` escape (any case) in the
+    path, or a backslash anywhere: the guard would "cover" such a base URL (path-prefix match
+    on the raw path) that the server normalises elsewhere (S6-1.7(4), hyp. 375)."""
+    path = urlsplit(url).path
+    lowered = path.lower()
+    return (any(seg in (".", "..") for seg in path.split("/"))
+            or any(esc in lowered for esc in _FFUF_PATH_ESCAPES) or "\\" in url)
+
+
+def _ffuf_url_refusal(guard: ScopeGuard, url: str) -> str | None:
+    parsed = parse_http_url(url)
+    if parsed is None or parsed.scheme not in ("http", "https"):
+        return FFUF_URL_REFUSALS[0]
+    if "?" in url or "#" in url:
+        return FFUF_URL_REFUSALS[1]
+    split = urlsplit(url)
+    if split.username is not None or "@" in split.netloc:
+        return FFUF_URL_REFUSALS[2]
+    if "FUZZ" in url:
+        return FFUF_URL_REFUSALS[3]
+    if _ffuf_dot_or_escape(url):
+        return FFUF_URL_REFUSALS[4]
+    if not _in_scope_url(guard, url):
+        return FFUF_URL_REFUSALS[5]
+    return None
+
+
+def _ffuf_word_ok(word: str) -> bool:
+    return (len(word) <= FFUF_WORD_MAX and FFUF_WORD_RE.fullmatch(word) is not None
+            and not any(seg in (".", "..") for seg in word.split("/")))
+
+
+def _ffuf_number(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ffuf_report(stdout: str) -> list[object] | None:
+    """``results`` of the JSON report on the LAST non-blank line only (ffuf writes it in
+    Finalize, after every result line), or None when that line is not such a report."""
+    lines = _nonblank_lines(stdout)
+    try:
+        obj = json.loads(lines[-1] if lines else "")
+    except (ValueError, RecursionError):  # JSONDecodeError is a ValueError
+        return None
+    if not isinstance(obj, dict) or not isinstance(obj.get("results"), list):
+        return None
+    results: list[object] = obj["results"]
+    return results
+
+
+def _parse_ffuf(
+    results: list[object], guard: ScopeGuard
+) -> tuple[list[dict[str, object]], int]:
+    """In-scope endpoints of the report (deduplicated by url, first kept; sorted by url) and
+    the number of results dropped out of scope."""
+    by_url: dict[str, dict[str, object]] = {}
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if isinstance(url, str) and url and url not in by_url:
+            by_url[url] = item
+    endpoints: list[dict[str, object]] = []
+    dropped = 0
+    for url, item in by_url.items():
+        if not _in_scope_url(guard, url):
+            dropped += 1
+            continue
+        split = urlsplit(url)
+        status = _ffuf_number(item.get("status"))
+        endpoints.append({
+            "method": "GET", "url": url, "path": split.path or "/",
+            "host": split.hostname or "", "auth": status in (401, 403), "status": status,
+            "length": _ffuf_number(item.get("length")),
+            "words": _ffuf_number(item.get("words")),
+            "lines": _ffuf_number(item.get("lines")),
+        })
+    endpoints.sort(key=lambda e: str(e["url"]))
+    return endpoints, dropped
+
+
+def run_ffuf(
+    runner: CommandRunner,
+    guard: ScopeGuard,
+    ctx: RunCtx,
+    url: str,
+    identity: ReconIdentity,
+    wordlist: list[str],
+    *,
+    timeout: float = 120.0,
+    env: Mapping[str, str] | None = None,
+) -> ReconStep:
+    """Fuzz paths ``<url>/<word>`` under ONE in-scope ``url``.
+
+    The URL is refused (closed reason, never echoed) unless it is a plain in-scope http(s)
+    URL without dot segment or escape; every calibration string ``base/c`` must be in scope,
+    else nothing is launched; each word must be a safe relative path AND ``base/word`` in
+    scope, else it never reaches the wordlist file (written in the private HOME, never an
+    operator path).
+    Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``);
+    ``-maxtime`` stops ffuf (report written) before our timeout; every hit is re-filtered."""
+    if not runner.available(FFUF):
+        return _skipped(FFUF, "ffuf not installed")
+    reason = _ffuf_url_refusal(guard, url)
+    if reason is not None:
+        return ReconStep(tool=FFUF, ran=False, note=f"skipped: ffuf url refused: {reason}",
+                         dropped_out_of_scope=1 if reason == FFUF_URL_REFUSALS[5] else 0)
+    base = url.rstrip("/")
+    target = base + "/FUZZ"
+    if not all(_in_scope_url(guard, f"{base}/{c}") for c in FFUF_CALIBRATION_WORDS):
+        return _skipped(FFUF, "ffuf calibration refused")  # fail closed: never a bare -ac
+    kept: list[str] = []
+    invalid = 0
+    dropped = 0
+    for word in _dedupe(wordlist):
+        if not _ffuf_word_ok(word):
+            invalid += 1
+        elif not _in_scope_url(guard, f"{base}/{word}"):
+            dropped += 1  # never in the file: ffuf would request it
+        else:
+            kept.append(word)
+    if not kept:
+        return ReconStep(tool=FFUF, ran=True, dropped_out_of_scope=dropped,
+                         note=f"empty wordlist ({invalid} invalid, {dropped} dropped out of "
+                              f"scope)")
+    data = ("\n".join(kept) + "\n").encode("utf-8")  # ASCII by construction
+    argv = [
+        FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH,
+        "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],
+        "-of", "json", "-o", "/dev/stdout", "-rate", str(identity.rate_per_second),
+        "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args(),
+    ]
+    source = os.environ if env is None else env
+    res = launch_isolated(runner, FFUF, argv, source=source, timeout=timeout,
+                          files={FFUF_WORDLIST_HOME_PATH: data})
+    if res is None:
+        return _home_unavailable(FFUF)
+    raw_ref = write_raw(ctx, FFUF, res.stdout, "txt")
+    results = _ffuf_report(res.stdout)
+    if results is None:
+        return ReconStep(tool=FFUF, ran=True, raw_ref=raw_ref, dropped_out_of_scope=dropped,
+                         note=f"no ffuf JSON report, {dropped} dropped out of scope, "
+                              f"{invalid} invalid word(s)")
+    endpoints, out_dropped = _parse_ffuf(results, guard)
+    dropped += out_dropped
+    return ReconStep(
+        tool=FFUF, ran=True, hosts=sorted({str(e["host"]) for e in endpoints if e["host"]}),
+        urls=[str(e["url"]) for e in endpoints], endpoints=endpoints, raw_ref=raw_ref,
+        dropped_out_of_scope=dropped,
+        note=f"{len(endpoints)} in-scope hit(s), {dropped} dropped out of scope, "
+             f"{invalid} invalid word(s)",
     )

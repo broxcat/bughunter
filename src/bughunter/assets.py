@@ -1,5 +1,5 @@
-"""Asset resolver (S5-B, PLAN §S5.10.1): model cards and routing files BY NAME, and the skills
-tree, found in FIXED folders — never the CWD.
+"""Asset resolver (S5-B, PLAN §S5.10.1): model cards and routing files BY NAME, the skills
+tree and (S6-2) the ffuf wordlists, found in FIXED folders — never the CWD.
 
 Search order for a kind (only the folders that exist; the first holding a name wins):
 (a) ``--models-dir`` (models only, as typed), (b) ``user_config_dir()/<kind>``, (c) the
@@ -19,7 +19,9 @@ from typing import Final, Literal
 
 from bughunter import config
 
-AssetKind = Literal["models", "skills"]  # CLOSED: a new kind is a PLAN delta
+# CLOSED: a new kind is a PLAN delta. "wordlists" (S6-2.1(5)): user > embedded, resolved PER
+# FILE by ``tools.recon.wordlists``; like "skills", no checkout tier.
+AssetKind = Literal["models", "skills", "wordlists"]
 AssetOrigin = Literal["explicit", "user", "checkout", "embedded"]
 CARD_NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # fullmatch
 SKILLS_MANIFEST: Final = "_manifest.json"

@@ -1,6 +1,42 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.32 — S5-B FIGÉ : assets embarqués, config globale, install system-wide (2026-12-10, branche `feat/s5-assets-install`)** :
+> **Statut : v1.36 — S6-4 FIGÉ : guard — chemin canonique, exclusions durcies (2026-12-10, branche `feat/s6-guard-exclusion-hardening`, base 04ee258)** :
+> PLAN seul (« Incrément S6-4 », fin du fichier), décisions utilisateur + lead. `scope.py` : `canonical_path` (public, point UNIQUE de
+> normalisation, ne lève jamais ; échappement malformé, UTF-8 non strict, `%`/`\`/contrôle décodé, `/` introduit, segment point ⇒ None ;
+> sinon décodé une fois, `;` coupé, `/` fusionnés, casse conservée) = PORTE de validité de `asset_allows_url`, jamais comparée (F6) ;
+> `is_excluded` aussi sur `lower().rstrip(".")` (F3, nouveau). `scope_guard.py` : `_url_excluded` = ancien test brut OU préfixe canonique
+> insensible à la casse (chemin ou règle invalide ⇒ exclu) ; `check_host` : blanc/contrôle ⇒ `BAD_URL`, plus de `.strip()`. Resserrement
+> SEUL (I189). Ferme §S6-3.7(3)(a)/(b)/(d). I184–I189, hyp. 414–420.
+> **v1.36.1** : S6-4 LIVRÉ — revue PASS après deux BLOCK (§S6-4.6 : tests de journal renforcés, assertion `OUT_OF_SCOPE`), gate vert `12370 passed, 2 skipped` (exécution finale du lead après le correctif de la raison), mutants 42/45 tués (3 équivalents, 0 survivant) ; I189 et différentiel : 0 refusé → admis ; erratum F7 ; suivis (c), (e), (f), (g) ouverts.
+>
+> **Historique — v1.35 — S6-3 FIGÉ : guard — actifs IP/CIDR et segments point (2026-12-10, branche `feat/s6-guard-ip-cidr`, base 1470b0e)** :
+> PLAN seul (« Incrément S6-3 », fin du fichier), décisions utilisateur. `scope.py` SEUL : `_ip_literal` (IPv4 décimal pointé strict, IPv6
+> sans zone ni crochets, ne lève jamais) ; `asset_allows_host` admet un littéral IP sous un actif IP (égalité canonique) ou CIDR
+> (appartenance, `strict=False`, R1 : CIDR à zone jamais) — syntaxique, sans DNS, disjonction nom/IP, ajout strict côté admission ;
+> `is_excluded` ajoute les exclusions IP/CIDR (deny-first, IPv4 mappée comprise) ; `asset_allows_url` REJETTE tout segment `.`/`..`
+> (`..;`, `%3b` compris) pour tout format d'actif ⇒ `OUT_OF_SCOPE`. `scope_guard.py` (diff VIDE), `parse_http_url`, pipeline INCHANGÉS ;
+> flux 3 (nmap) effectif. Hyp. 376 REMPLACÉE. I177–I183, hyp. 404–413.
+> **v1.35.2** : S6-3 LIVRÉ — revue PASS au second passage (§S6-3.7), gate vert `12187 passed, 2 skipped`, mutants 22/25 tués (3 équivalents, 0 survivant) ; suivis ouverts dont (a) HIGH contournement des exclusions de chemin.
+> **v1.35.1** : amendement (§S6-3.6, prévaut) : assertion guard de `test_recon_nmap_ffuf.py:714` inversée (renforcement), deltas I183 (`assets.json`, `recon.md`, `EXPECTED_DROPS`) listés, erratum I182 (actif DOMAIN `h.example`) ; actif URL IPv6 à crochets = suivi.
+>
+> **Historique — v1.34 — S6-2 FIGÉ : orchestration recon déterministe (2026-12-10, branche `feat/s6-recon-pipeline`, base 94a30fa)** :
+> PLAN seul (« Incrément S6-2 », fin du fichier). `recon_pipeline.py` : `phase0` (wildcard → subfinder, hôte/URL → httpx, IP/CIDR → nmap,
+> fail closed tant que le guard refuse IP/CIDR), ordre FIGÉ subfinder → httpx → favicon gardé → clustering → nmap (hors CDN) → httpx ports
+> → katana/gau/ffuf → nuclei `-tags` ; `oos_drops` à 9 clés fixes ; `assets.json` + `recon.md` dans `bughunter_<t>/`. Outillage : httpx
+> passif `-cdn -title -cl -td` + `-nfs` (`-favicon` REFUSÉ), subfinder `-all -recursive -oJ`, `fingerprint.py`, `wordlists.py`. R1/R2
+> signalées (§S6-2.9). Guard INCHANGÉ. I154–I170, hyp. 377–398.
+> **v1.34.2** : S6-2 LIVRÉ — revue PASS au second passage (§S6-2.13), gate vert `11817 passed, 2 skipped`, mutants 72/75 tués (3 équivalents).
+> **v1.34.1** : amendement BLOCK (§S6-2.12, prévaut) : hôte nu en passe 1 seulement si `covers_url` couvre `https://h/` ET `http://h/`, graine `https://{h}/` et balayage nuclei sous `covers_url` ; écarts acceptés (`-all` subfinder = erratum I89, repli katana filtré, tests/CLI, cosmétique `recon.md`). I171–I176, hyp. 399–403.
+>
+> **Historique — v1.33 — S6-1 FIGÉ : wrappers recon nmap + ffuf isolés (2026-12-10, branche `feat/s6-recon-nmap-ffuf`)** :
+> PLAN seul (« Incrément S6-1 », fin du fichier). `external.py` : `run_nmap` (TCP connect `-n -Pn -sT --noninteractive`, sans `-sV` ni NSE,
+> IPv4 canoniques en scope, `-oX -`, ports `open` ⇒ `ReconStep.services`), `run_ffuf` (`-s -noninteractive`, wordlist copiée dans le HOME
+> privé, guard sur CHAQUE `base/mot`, rapport JSON = dernière ligne, hits triés), `nmap_http_targets`, `KNOWN_TOOLS` à 7. Install : ffuf
+> `go install` v2.3.0 (nom de binaire sans `/vN`), nmap par apt (exception non épinglée). Câblage pipeline = S1B. I138–I151, hyp. 361–373.
+> **v1.33.1** : amendement BLOCK (§S6-1.7, prévaut) : calibration ffuf par `-acc` à 2 chaînes fixes gardées (fail closed, `-ac` interdit), URL de base à segment `.`/`..`/échappement refusée dans `run_ffuf` (guard intact), I152–I153, hyp. 374–376, suivis guard.
+> **v1.33.2** : S6-1 LIVRÉ (§S6-1.8, prévaut) : revue PASS, gate vert (11641 passed), 46/46 mutants tués ; erratum I153 (échappements refusés en amont par `parse_http_url`) ; suivis ouverts : segments point à paramètre (`..;`, MEDIUM, guard), IP/CIDR, câblage S1B.
+>
+> **Historique — v1.32 — S5-B FIGÉ : assets embarqués, config globale, install system-wide (2026-12-10, branche `feat/s5-assets-install`)** :
 > PLAN seul (§S5.10, prévaut sur S5.4(3)). `assets.py` : cartes et routings par NOM (`--models-dir` > `~/.config/bughunter/models` >
 > checkout > embarqué ; jamais le CWD), skills utilisateur en remplacement d'arbre ; `models/` copié dans le package, force-include
 > RETIRÉ (le wheel ne se construisait pas) ; `~/.config/bughunter/config.toml` (clés fermées, flag > env > fichier > défaut, invalide ⇒
@@ -367,6 +403,47 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.36.1 (2026-12-10, S6-4 — livraison)** — PLAN seul. §S6-4.6 : revue PASS après deux BLOCK (deux tests de
+  `test_request_journal.py` épinglant l'ancien comportement, renforcés sous §S6-4.5(1) ; assertion `OUT_OF_SCOPE` tuant un mutant
+  survivant) ; gate vert `12370 passed, 2 skipped` (exécution finale du lead après le correctif de la raison) ; mutants 42/45 tués (M01, M45, M43 équivalents) ; I189 et différentiel : 0 refusé → admis ; erratum F7 ;
+  commits `bc45b89` + deux commits du lead ; suivis (c), (e), (f), (g) ouverts.
+- **v1.36 (2026-12-10, S6-4 — guard : chemin canonique, exclusions durcies)** — PLAN seul. Section « Incrément S6-4 » (fin du fichier),
+  décisions utilisateur + lead : `canonical_path` (`scope.py`, public, ne lève jamais) = porte de validité de la couverture (jamais
+  comparée, F6) et base de `_url_excluded` (ancien test brut conservé OU préfixe canonique insensible à la casse ; chemin ou règle
+  invalide ⇒ exclu) ; `is_excluded` normalise l'hôte au moins autant que la couverture (F3, nouveau) ; `check_host` : blanc/contrôle ⇒
+  `BAD_URL`. Resserrement seul (I189). `scope.py` + `scope_guard.py` seuls. §S6-3.7(3)(a)/(b)/(d) FERMÉS, hyp. 411 annotée ; suivis (c),
+  (e), (f), (g) ouverts. I184–I189, hyp. 414–420. Rôles : architect ‖ core-engineer ‖ reviewer.
+- **v1.35 (2026-12-10, S6-3 — guard : actifs IP/CIDR et segments point)** — PLAN seul. Section « Incrément S6-3 » (fin du fichier),
+  décisions utilisateur : `_ip_literal` + branche IP (égalité canonique) / CIDR (`strict=False`) dans `asset_allows_host` (syntaxique, sans
+  DNS, disjonction nom/IP, ajout strict ; R1 : CIDR à zone jamais) ; exclusions IP/CIDR deny-first dans `is_excluded` (IPv4 mappée
+  comprise) ; `_has_dot_segment` en tête de `asset_allows_url` (rejet ⇒ `OUT_OF_SCOPE`, `..;`/`%3b` compris). `scope.py` seul,
+  `scope_guard.py` diff vide, pipeline inchangé (flux 3 effectif). Hyp. 376 REMPLACÉE, 375/377/380 annotées. I177–I183, hyp. 404–413.
+  Rôles : core-engineer ‖ reviewer.
+- **v1.34.2 (2026-12-10, S6-2 — livraison)** — PLAN seul. §S6-2.13 : revue PASS au second passage ; gate vert ; mutants 72/75 tués
+  (P37, W06, N04 équivalents) ; commits `7f50010`, `c2faff7`, `16cf8ce`, `a0e2111`, `e09ffd9` ; suivis ouverts listés.
+- **v1.34.1 (2026-12-10, S6-2 — amendement BLOCK du relecteur)** — PLAN seul. §S6-2.12 (prévaut sur S6-2.2(2), S6-2.3(2)/(7)/(9),
+  S6-2.8(2), S6-2.11(1)) : un hôte nu n'entre en passe 1 que si `covers_url` couvre `https://h/` ET `http://h/` (refus comptés sous
+  `phase0`/`subfinder`) ; graine `https://{h}/` sous `covers_url` ; `sweep_urls` nuclei filtrées. Écarts acceptés : `-all` subfinder
+  (erratum S4.17.3/I89), repli katana filtré, tests et sortie CLI mis à jour, cosmétique de `recon.md`. I171–I176, hyp. 399–403.
+- **v1.34 (2026-12-10, S6-2 — orchestration recon déterministe)** — PLAN seul. Section « Incrément S6-2 » (fin du fichier) : `phase0` /
+  `ReconSeeds` (3 flux : wildcard → subfinder, hôte/URL → httpx, IP/CIDR → nmap fail closed ; `_seed_targets` supprimé, DOMAIN hors
+  subfinder/gau) ; ordre FIGÉ subfinder → httpx → favicon gardé (`HttpClient`, `-favicon` REFUSÉ) → clustering → nmap (exclusion CDN) →
+  httpx `ports` → katana/gau/ffuf (wordlist par stack) → nuclei `-tags` ; `oos_drops` à 9 clés fixes + suffixe ` [oos: N dropped]` ;
+  `assets.json` (`bughunter/assets@1`) + `recon.md` (vue) ; `run_recon_pipeline(http=, views_dir=)`, `ReconReport.assets/oos_drops` ;
+  outillage : httpx `-nfs -cdn -title -cl -td` + nouvelles clés, subfinder `-all -recursive -oJ`, `run_nuclei(tags=)`, `fingerprint.py`
+  (mmh3), `wordlists.py` + `AssetKind` `"wordlists"` ; skill recon +1 ligne (golden routing régénéré). Résolutions R1 (réinjection sous
+  `covers_url`) et R2 (`-nfs`) signalées. I154–I170, hyp. 377–398. Rôles : tooling-engineer ‖ core-engineer ‖ reviewer.
+- **v1.33.2 (2026-12-10, S6-1 — livraison)** — PLAN seul. §S6-1.8 (prévaut sur S6-1.7 pour ces points) : revue PASS au second passage, gate
+  vert, 46/46 mutants tués ; commits `1b2b3c8`, `3ecc488`, `1d5b28b` ; erratum I153 (`%2e`/`%2f`/`%5c`/`\` ⇒ « not an http(s) URL ») ;
+  messages de commit actés ; suivis ouverts : segments point à paramètre (MEDIUM, guard), actifs IP/CIDR, câblage S1B.
+- **v1.33.1 (2026-12-10, S6-1 — amendement BLOCK du relecteur)** — PLAN seul. §S6-1.7 (prévaut sur S6-1.3/S6-1.5, hyp. 368) : `-ac` RETIRÉ,
+  `FFUF_CALIBRATION_WORDS` (2 chaînes fixes) passées par `-acc` et vérifiées par le guard avant lancement (échec ⇒ skipped) ; raison fermée
+  « dot segment or escape in path » ; I144/I146 amendés, I152–I153 ; hyp. 374–376 ; suivis guard (segments point, actifs IP/CIDR) ouverts.
+- **v1.33 (2026-12-10, S6-1 — wrappers recon nmap + ffuf)** — PLAN seul. Section « Incrément S6-1 » (fin du fichier) : `run_nmap`,
+  `run_ffuf`, `nmap_http_targets`, constantes `NMAP_*`/`FFUF_*`, `ReconStep.services` (DERNIER champ, défaut vide), `KNOWN_TOOLS` à 7 ;
+  install : `bin_name` (saute `/vN`), ffuf épinglé v2.3.0 (script, Dockerfile, README), nmap par apt (`APT_PACKAGES`, exception non
+  épinglée). I138–I151, hyp. 361–373 (§13). Rôles : tooling-engineer (code, install, tests) ‖ reviewer (gate, mutants). Hors périmètre :
+  `recon_pipeline.py` (S1B), MCP, CLI.
 - **v1.32.1 (2026-12-10, S5-B — dérive d'implémentation acceptée)** — PLAN seul. §S5.11 (prévaut sur S5.10) : fait VPS corrigé (HOME `/var/lib/bughunter` non masqué par ProtectHome), `config.checkout_models_dir()`, doctor `INVALID [<origine>]`, kill/unkill sans résolution de carte, `ConfigFileError` isolée par cible au superviseur, `install.sh --link`, `test_s5_paths.py` modifié, 2 suivis LOW ; §1 : cartes `or-*` → `claude-*`.
 - **v1.32 (2026-12-10, S5-B — assets embarqués, config globale, install system-wide, chantier 4B)** — PLAN seul. §S5.10 (fin du fichier) :
   `src/bughunter/assets.py` (`embedded_dir`, `asset_dirs`/`search_dirs` (a) `--models-dir` > (b) `user_config_dir()/kind` > (c) checkout >
@@ -1534,6 +1611,7 @@ bughunter-cli/
     config.py                 # chargement env + (S5, v1.31) résolveurs workspace_root / target_dir / runner_state_root / user_config_dir / models_dir
                               # (S5-B, v1.32) + load_user_config (config.toml utilisateur, clés fermées, ConfigFileError ⇒ exit 2)
     assets.py                 # (S5-B, FIGÉ v1.32) cartes/routings par NOM (--models-dir > user > checkout > embarqué, jamais le CWD), skills_root()
+                              # (S6-2, FIGÉ v1.34) AssetKind + "wordlists" (user > embarqué, aucun tiers checkout)
     config.example.toml       # (S5-B, FIGÉ v1.32) gabarit embarqué écrit par `bughunter setup` (jamais de clé API)
     models/                   # (S5-B, FIGÉ v1.32) COPIE octet pour octet de models/ (racine) — embarquée dans le wheel, test de synchro
     orchestrator/
@@ -1542,6 +1620,7 @@ bughunter-cli/
       context.py              # assemblage de CONTEXTE FRAIS minimal par sous-tâche
       react.py                # boucle ReAct partagée (observe→think→act)
       pipeline.py             # (existant) run_hunt*/run_validate* ; (S1a, FIGÉ v1.12) + *_one per-item, FactsDigest, Hunt/ValidateOutcome
+      recon_pipeline.py       # (existant, NON-LLM) ; (S6-2, FIGÉ v1.34) phase0/ReconSeeds, ordre figé, oos_drops, clustering, assets.json + recon.md
       verticals.py            # (S1a, FIGÉ v1.12) Vertical/Lead + build_verticals (configs/seed déplacés de cli.py)
     campaign/                 # (S1b, FIGÉ v1.12) mode campagne semi-autonome — voir « Incrément S1 »
       __init__.py
@@ -1577,6 +1656,8 @@ bughunter-cli/
       base.py                 # ToolResult + contrat run(args, guard, ctx)
       http.py                 # client HTTP g-passant par scope_guard (aucun bypass)
       recon/                  # wrappers (dns, http-probe, crawl…) + parseurs déterministes
+        fingerprint.py        # (S6-2, FIGÉ v1.34) mmh3_32 + favicon_hash (compatible Shodan), pur, stdlib seule
+        wordlists.py          # (S6-2, FIGÉ v1.34) STACKS, STACK_RULES, load_wordlist, select_wordlist (user > embarqué, par fichier)
       parsers/                # parseurs purs (raw -> summary structuré ≤ cap)
       safety.py               # port Python de observationSafety (scrub + is_safe_read_url)
     security/
@@ -1597,6 +1678,7 @@ bughunter-cli/
       vuln/{idor,ssrf,xss,auth-bypass,business-logic}/SKILL.md
       validate/SKILL.md
       report/SKILL.md
+    wordlists/                # (S6-2, FIGÉ v1.34) {common,php,wordpress,java,dotnet,node,python,api}.txt — ≤ 40 mots ffuf valides chacun, aucune charge
     eval/
       __init__.py
       logger.py               # trajectoires JSONL
@@ -1624,6 +1706,7 @@ bughunter-cli/
                               # (S1.5-1, FIGÉ v1.13) + .ledger.lock (verrou d'append des ledgers mémoire)
                               # (S3-2, FIGÉ v1.17 sous réserve v1.17.1) + burp/imports.jsonl (compteurs d'import, origines scrubées)
                               # (S4, FIGÉ v1.20 (2026-12-01)) + KILL (posé/levé par un humain seulement) ; AUCUN autre nouveau fichier
+                              # (S6-2, FIGÉ v1.34) + assets.json (inventaire bughunter/assets@1, écrit par `recon` CLI/MCP) + recon.md (vue GÉNÉRÉE, jamais lue)
   bughunter_bench/            # (S5, ex-state/bench) sous <workspace>/ : banc (bench_dir(), défaut xbow_solver aligné)
   <runner_state_root>/.runner/  # (S5 : racine = $BUGHUNTER_STATE_DIR si posé et non vide, sinon $XDG_STATE_HOME/bughunter ; ex-state/.runner/)
                               # (S4, FIGÉ v1.20, gitignoré ; créé SEULEMENT par `runner …` et `campaign resume --unattended`) runner.lock, runner.json, events.jsonl[.N], KILL, STOP, HALT,
@@ -1633,6 +1716,7 @@ bughunter-cli/
     config.toml               # (S5-B) optionnel : user_agent, rps, model, routing (env et flags priment) ; écrit par `setup` si absent
     models/                   # (S5-B) optionnel : cartes personnelles (+ routing/, aliases/) cherchées par nom avant les cartes livrées
     skills/                   # (S5-B) optionnel : arbre complet avec _manifest.json, REMPLACE les skills embarquées
+    wordlists/                # (S6-2, FIGÉ v1.34) optionnel : <stack>.txt remplace le fichier embarqué de même nom (résolution PAR FICHIER)
   scripts/install.sh          # (S5-B, FIGÉ v1.32) install system-wide : uv tool install --editable . (sinon pipx install .), --link opt-in, jamais sudo
   configs/runner.example.yaml # (S4, FIGÉ v1.20 (2026-12-01)) exemple de config runner (aucun secret possible)
   packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-4 1160842) bughunter-runner.service + README (runbook) — jamais installé par les tests
@@ -3346,6 +3430,130 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      connexion fournisseur reportée au Chantier 3.
 360. **(S5-B) Listing MCP inchangé (`config.models_dir()`)** — I120 épingle ce défaut ; l'inspection des cartes utilisateur passe par
      `bughunter doctor`/`status`.
+361. **(S6-1) nmap = TCP connect `-sT`, ni `-sV` ni NSE** — le service tourne non-root ; les sondes de version partent sans notre UA
+     (règle « UA sur chaque requête ») ; sans requête applicative, `http.useragent` est sans objet.
+362. **(S6-1) nmap : IPv4 littérales canoniques en scope seulement, `-n`** — nmap ne résout rien hors du guard ; un hostname passe par
+     httpx ; IPv6 et CIDR attendent un incrément (le guard décide IP par IP, jamais un bloc).
+363. **(S6-1) Refusé ≠ hors scope** — `dropped_out_of_scope` garde son sens (le guard a dit non) ; une entrée mal formée est une erreur
+     d'appelant, comptée dans la note seulement.
+364. **(S6-1) Ports : liste numérique fermée en `[0-9]`, état `open` EXACT** — `int()` accepte les chiffres Unicode, la regex non ; ni
+     `T:`/`U:` ni nom ⇒ argv prévisible ; `open|filtered` n'est pas un fait.
+365. **(S6-1) `ReconStep.services` séparé d'`endpoints`, DERNIER champ** — le pipeline consomme `endpoints` comme endpoints HTTP (nuclei y
+     range déjà des signaux) ; défaut vide et aucun `asdict` dans `src/` ⇒ aucun appelant ni golden touché.
+366. **(S6-1) `http` = nom de service contenant « http » OU port par défaut** — sans `-sV` le nom vient de `nmap-services` (8888 =
+     sun-answerbook) ; un faux positif coûte une sonde httpx, un faux négatif une surface ratée.
+367. **(S6-1) Wordlist : alphabet restreint + guard sur CHAQUE `base/mot`** (renforce le brief « sans CR/LF/NUL ») — ffuf émet `base/mot` :
+     `../`, `%2e`, `\` ou un sous-chemin EXCLU contourneraient un actif à préfixe de chemin ou une exclusion ; le guard décide avant émission.
+368. **(S6-1) Autocalibration `-ac` gardée, résidu accepté** *(REMPLACÉE v1.33.1 par 374, §S6-1.7 : violation, pas un résidu)* — ses chaînes (générées par ffuf) remplacent `FUZZ` dans le même gabarit ⇒ même
+     hôte, sous `base/` ; seule une exclusion placée sous `base/` pourrait être effleurée ; `-acc` (chaînes à nous, passées au guard) =
+     delta PLAN si un cas réel l'exige.
+369. **(S6-1) Rapport ffuf = dernière ligne, résultats triés par url** — ffuf est multi-thread (ordre brut variable) ; le rapport est écrit en
+     Finalize, après toute ligne de résultat.
+370. **(S6-1) `-maxtime = max(1, int(timeout) - 5)`** — ffuf s'arrête et écrit son rapport avant le `TimeoutExpired` qui viderait stdout.
+371. **(S6-1) nmap NON épinglé (apt) : exception actée à « seulement des artefacts épinglés »** — paquet de la distribution suivi par ses
+     mises à jour de sécurité ; le wrapper ne dépend que du format `-oX`, stable ; nmap n'est pas un module Go.
+372. **(S6-1) Nom de binaire Go = dernier élément, l'avant-dernier si le dernier est `v[0-9]+`** — règle de `go install` ; la même règle
+     en bash (`bin_name`) et dans les tests (`_binary_name`).
+373. **(S6-1) Raisons de refus d'URL fermées, URL jamais recopiée, userinfo refusé** — argv visible dans la table des processus, notes
+     journalisées (S4-10b).
+374. **(S6-1, v1.33.1) Calibration ffuf = `-acc` à 2 chaînes FIXES gardées, fail closed** — `-ac` envoie des chaînes de ffuf
+     (`admin…`, `.htaccess…`) que le guard ne voit pas ; deux longueurs distinctes gardent la calibration utile ; sans calibration
+     ffuf serait bruyant ⇒ refus plutôt que repli.
+375. **(S6-1, v1.33.1) Segments `.`/`..` et échappements refusés DANS `run_ffuf`, guard intact** — le guard « couvre » `…/app/../admin`
+     que le serveur normalise hors scope ; corriger le guard touche tous les outils ⇒ incrément dédié (suivi §S6-1.7(8)).
+     *(v1.35 : le guard rejette AUSSI les segments point, à paramètre compris, pour tous les outils — §S6-3.2(6), hyp. 408 ; le refus
+     local de `run_ffuf` reste en défense en profondeur.)*
+376. **(S6-1, v1.33.1) Actif IP/CIDR refusé par `asset_allows_host` ⇒ `run_nmap` ne scanne qu'une IP nommée par un actif URL**
+     *(REMPLACÉE par S6-3 (hyp. 404), v1.35 : un actif IP/CIDR admet ses littéraux IP ; texte d'origine conservé)* —
+     fail closed, rien ne sort ; étendre le guard change sa sémantique pour tous les outils ⇒ incrément guard, décision utilisateur. Complète 362.
+377. **(S6-2) Flux 3 (IP/CIDR → nmap) routé mais fail closed** — le guard refuse les actifs IP/CIDR (hyp. 376, F4) : chaque IP d'entrée est
+     retirée par `run_nmap` et comptée sous `nmap` ; une IP n'est scannée que si le guard l'admet (aujourd'hui : nommée par un actif URL).
+     Voulu, pas un défaut : le routage reste observable et devient effectif le jour où le guard admet IP/CIDR.
+     *(v1.35 : flux 3 EFFECTIF dès qu'un actif IP/CIDR admet l'IP — §S6-3, I183.)*
+378. **(S6-2) Apex wildcard proposé à httpx puis refusé** — `matches_host` ne couvre jamais l'apex (F7) ⇒ compté sous `phase0` sauf si un
+     actif DOMAIN/HOSTNAME le nomme ; même comportement que `_seed_targets` (qui le retirait en silence), désormais compté.
+379. **(S6-2) Apex subfinder non filtré** — subfinder interroge des sources passives (F3), aucune requête vers la cible ; ses SORTIES sont
+     filtrées (wrapper + pipeline).
+380. **(S6-2) IP résolues hors scope comptées sous `httpx`** — re-filtre IP ⇒ `check_host` ; tant que le guard refuse les IP, un nom a en
+     général `ips == []` et `ports == []` dans `assets.json`. Compter plutôt que taire : l'écart est auditable.
+     *(v1.35 : une IP résolue est admise quand un actif IP/CIDR la couvre — §S6-3.2(2), I183.)*
+381. **(S6-2) « Jamais écrite » vise les valeurs DÉCOUVERTES** — les listes `phase0` viennent de `scope.json` (saisie utilisateur) ;
+     `subfinder`/`nmap` y restent non filtrées pour rendre le routage observable ; `raw/` reste régi par son contrat existant.
+382. **(S6-2) Favicon par `HttpClient`, catégorie `ACTIVE_SCANNING`, `/favicon.ico` seulement** — convention recon (F9) ; jamais un `href`
+     de la page (F2) ; `covers_url` avant (un actif URL à chemin n'est pas élargi) ; filtrer puis plafonner à 25 ; toute `Exception` ⇒ None.
+383. **(S6-2) mmh3 en Python pur** — aucune dépendance nouvelle ; vecteurs publics (`foo`, `hello`) + `favicon_hash(b"foo")` calculé par
+     une implémentation de référence de l'architecte.
+384. **(S6-2) CLI `recon` et MCP passent `http` et `views_dir`, la campagne non** — sans appelant, le favicon serait du code mort ; la
+     campagne garde son comportement (suivi).
+385. **(S6-2) Non-clone = `clone_of is None` ; katana/ffuf sur les URL vivantes des passes 1 ET 2** — la réinjection n'a d'intérêt que si
+     les ports trouvés sont explorés ; un hôte sans clé (cluster nul) est unique, donc exploré.
+386. **(S6-2) Champs de vue d'un hôte** — `status`/`title`/`content_length` du primaire (déterministe), `tech` = union (la wordlist
+     profite de toutes les empreintes), `cdn` = au moins un enregistrement (cohérent avec l'exclusion nmap « any »).
+387. **(S6-2) Suffixe OOS sur les étapes `ran=True` seulement** — une étape skipped n'a rien émis ; ses notes existantes restent intactes.
+388. **(S6-2) Étape synthétique `phase0` en tête de `steps`** — ses refus doivent être visibles dans `tool_lines()` comme ceux des outils.
+389. **(S6-2) R1 : réinjection `t:p` seulement si `covers_url` en https ET en http** — httpx essaie les deux schémas sur une entrée sans
+     schéma (F8) ; un actif URL restreint au chemin n'est jamais élargi (F7) ; refus comptés sous `httpx_ports`. Signalé au lead.
+390. **(S6-2) R2 : `-nfs` sur httpx** — la passe 1 reçoit les URL d'actifs ; sans `-nfs` un actif `http://` partirait en `https://`,
+     origine non couverte (F8). Sans effet sur une entrée sans schéma. Signalé au lead.
+391. **(S6-2) Wordlists résolues PAR FICHIER, 40 mots valides max partout, illisible ⇒ `[]`** — ≠ skills (arbre) : un utilisateur
+     surcharge une stack sans recopier les autres ; aucun repli silencieux vers l'embarqué quand le fichier utilisateur est cassé.
+392. **(S6-2) Règle de stack par sous-chaîne** — faux positifs acceptés (`javascript` ⇒ java, `expressionengine` ⇒ node) : ≤ 40 mots
+     inoffensifs de plus, plafond 80, chaque mot gardé.
+393. **(S6-2) Tags nuclei validés (`NUCLEI_TAGS_RE`)** — même si seul le pipeline passe une constante : l'argv n'est jamais bâti d'une
+     chaîne libre (style `NMAP_PORTS_RE`).
+394. **(S6-2) `cluster_id` = hash de la clé, pas des membres** — stable d'un run à l'autre quand un clone apparaît ou disparaît.
+395. **(S6-2) DOMAIN ne nourrit plus subfinder ni gau** — hôte exact ⇒ httpx seulement ; seul un WILDCARD autorise l'énumération
+     (changement de comportement voulu vs `_seed_targets`).
+396. **(S6-2) CIDR : `.hosts()` IPv4, 256 premiers, note ; IPv6 non scanné** — borne le scan ; `run_nmap` est IPv4 seulement (S6-1).
+397. **(S6-2) Golden routing régénéré délibérément** — la skill recon gagne une ligne ⇒ seuls les compteurs de tokens des prompts qui la
+     chargent bougent ; manifeste inchangé ; tout autre diff = défaut.
+398. **(S6-2) Passe 2 présente ssi nmap a ≥ 1 service `http`** — pas d'étape vide en plus dans `tool_lines()` ; ses refus R1 restent
+     visibles dans sa note.
+399. **(S6-2, v1.34.1) Hôte nu en passe 1 seulement si les DEUX racines sont couvertes** — httpx sonde https puis http (F8) ;
+     `check_host` ignore le chemin (F7). Même règle que R1 (hyp. 389). Fail closed : une racine exclue suffit à retirer l'hôte nu ; un
+     actif URL qui le nomme reste sondé.
+400. **(S6-2, v1.34.1) Refus compté sous l'étape productrice** — `phase0` pour une graine, `subfinder` pour un hôte découvert ; aucune clé
+     nouvelle dans `OOS_KEYS`.
+401. **(S6-2, v1.34.1) Balayage nuclei filtré par `covers_url` avant le lancement** — défense en profondeur : rien n'atteint nuclei sans
+     le guard, même si une graine amont régresse.
+402. **(S6-2, v1.34.1) Repli katana `https://{h}/` sous `covers_url` quand la passe 1 ne rend rien** — le crawl reste utile sans httpx,
+     sans élargir le scope.
+403. **(S6-2, v1.34.1) Écarts acceptés** — `-all` sur l'argv subfinder (passif, erratum I89) ; tests et sortie CLI mis à jour
+     (S6-2.12(5)(c)) ; cosmétique de `recon.md` (S6-2.12(5)(d)).
+404. **(S6-3) Appartenance IP/CIDR purement syntaxique, sans DNS** — littéraux comparés par `ipaddress` ; aucune résolution dans le guard
+     (pas de dépendance réseau ni de TOCTOU DNS) ; disjonction nom/IP dans les deux sens ; ajout strict côté admission. Remplace 376.
+405. **(S6-3) IPv6 mappée IPv4 (`::ffff:a.b.c.d`) jamais admise par un actif IPv4** — versions différentes ⇒ faux, fail closed ; côté
+     exclusions elle EST refusée (deny-first, `ipv4_mapped`, §S6-3.2(5)).
+406. **(S6-3) Zone id (`%`) et crochets refusés dans l'hôte** — `ipaddress` ignore la zone dans l'appartenance (F4) ⇒ refus explicite ;
+     un actif IP à zone ne correspond jamais (égalité avec la zone).
+407. **(S6-3) IPv4 en décimal pointé strict seulement** — `0x7f.0.0.1`, `2130706433`, `127.1`, zéros de tête, point final ne sont pas des
+     IP (règle de `_detect_ip`) ⇒ refusés sous IP/CIDR ; verdict des actifs nom inchangé (I179).
+408. **(S6-3) Segments point : REJET, pas normalisation ; motif `OUT_OF_SCOPE`** — normaliser ferait dépendre le verdict de la lecture du
+     serveur (`..;` sous Tomcat/Jetty/Spring) ; rejeter est fail closed et ne crée aucun motif. Règle dans `asset_allows_url`, pas dans
+     `parse_http_url` (classifieur partagé ; ordre des motifs de `run_ffuf`, F5). Requête non inspectée (pas un chemin).
+409. **(S6-3) Pipeline INCHANGÉ ; IPv6 toujours non scannée par nmap** — `_asset_seeds` écarte l'IPv6 avec note (F3) ; le guard admet
+     désormais l'IPv6 couverte (`check_host`/`check_url`), le flux nmap reste IPv4.
+410. **(S6-3, R1) Actif CIDR à zone id jamais correspondant** — `detect_scope_asset` accepte `fe80::%eth0/64` et `ipaddress` ignore la zone
+     (F6) ; symétrique de 406, fail closed, réversible par amendement.
+411. **(S6-3) Adresse construite par `IPv4Address`/`IPv6Address`** — `$` des regex tolère un `\n` final, le constructeur le rejette (F6) ;
+     `_ip_literal` ne lève jamais (ValueError ⇒ None). *(v1.36 : vaut aussi au niveau `check_host` — blanc/contrôle ⇒ `BAD_URL`,
+     plus de `.strip()`, §S6-4.2(5) ; erratum de rendu : `\n` littéral restauré.)*
+412. **(S6-3) `ScopeAsset.executable` INCHANGÉ** — jamais lu à l'exécution (F1) ; le modifier élargirait le diff sans effet.
+413. **(S6-3) Exclusions IP/CIDR effectives, deny-first** — avant, une exclusion CIDR n'excluait rien (F2) ; l'ajout n'élargit que le
+     refus, les contrôles chaîne/wildcard restent premiers.
+414. **(S6-4) Chemin canonique = PORTE de couverture, jamais base de comparaison** — comparer le chemin décodé élargirait l'admission
+     des actifs URL (`/%61pp/x`, `//app/x` sous `/app/`, F6) ; la porte ne fait que refuser.
+415. **(S6-4) Ancien test brut conservé en disjonction ⇒ monotone par construction ; exclusion INSENSIBLE à la casse** — un serveur
+     insensible à la casse sert `/ADMIN/` comme `/admin/` ; sur-exclure est fail closed (`str.lower()` figé, limite F9 en backlog).
+416. **(S6-4) Règle d'exclusion de chemin malformée ⇒ exclut TOUT** — les règles issues de `_normalize_url` peuvent porter `%zz` ou
+     `/../` ; le refus gagne plutôt que d'ignorer la règle en silence.
+417. **(S6-4) Une exclusion d'hôte normalise au moins autant que la couverture** — `lower()` + `rstrip(".")` comme `normalize_fqdn` (F3) ;
+     ancien verdict conservé en disjonction.
+418. **(S6-4) Hôte à blanc ou contrôle ⇒ `BAD_URL`, aucun nouveau motif** — `.strip()` jugeait une autre chaîne que celle de l'appelant
+     (suivi (d)) ; le motif existant suffit.
+419. **(S6-4) Décodage UNIQUE, `%` décodé rejeté** — un double encodage (`%2561`) se lit différemment selon la chaîne serveur ; rejeter
+     est fail closed.
+420. **(S6-4) Aucun repli Unicode (NFKC, pleine chasse)** — hors périmètre S6-4, backlog §S6-4.3 (g).
 
 ---
 
@@ -11780,7 +11988,7 @@ gau:       [GAU, "--subs", domain]                                     # inchang
 nuclei:    nuclei_argv(...)                                            # inchangé
 ```
 Jamais sur argv (vérifié par I89) — subfinder : `-dL -list -config -pc -provider-config -proxy
--r -rL -rlist -nW -active -o -oD -all -s -sources -up -update` ; httpx : `-u -target -l -list -rr
+-r -rL -rlist -nW -active -o -oD -s -sources -up -update` (`-all` RETIRÉ v1.34.1, autorisé par §S6-2.1(2)/§S6-2.12(5)(a)) ; httpx : `-u -target -l -list -rr
 -request -config -proxy -http-proxy -fr -follow-redirects -tls-probe -csp-probe -hae
 -http-api-endpoint -o -sr -srd -pd -dashboard -up -update` ; katana : `-list -config -resume
 -proxy -ns -no-scope -cs -crawl-scope -hl -headless -cwu -chrome-ws-url -o -sr -srd -up -update` ;
@@ -14210,3 +14418,940 @@ chemin disparu. `campaign resume --model <nom>` re-résout et réussit si l'`id`
 11. **Suivis LOW OUVERTS** : le refus « sans ouvrir » d'un fichier de plus de 64 KiB n'est pas testé (`config.py:252`, le mutant survit) ;
     le suivi d'un lien symbolique par `os.stat` n'est pas testé (`config.py:247`). Corrigé dans cette passe : §1 listait encore les
     cartes `or-*.yaml` (dérive v1.29).
+
+## Incrément S6-1 — wrappers recon nmap + ffuf (FIGÉ v1.33, 2026-12-10 ; base d7331f3)
+> PLAN seul, aucun code. Deux wrappers recon ISOLÉS de plus dans `src/bughunter/tools/recon/external.py` (`run_nmap`, `run_ffuf`, helper
+> pur `nmap_http_targets`), leur installation (`scripts/install-recon-tools.sh`, `Dockerfile`, `README.md`) et leurs tests. HORS périmètre
+> EXPLICITE : `orchestrator/recon_pipeline.py` (câblage, réinjection httpx = S1B), surface MCP, CLI, source des wordlists (aucune n'est
+> livrée, §S5.10 fait 5), IPv6, UDP. Contraintes dures rappelées : recon DÉTERMINISTE, aucun token LLM ; scope_guard INTACT (chaque cible
+> concrète passe par le guard AVANT le lancement, chaque résultat est re-filtré : aucun chemin d'émission ne le contourne) ; aucune web
+> stack ; sortie brute écrite sur disque par `write_raw`, JAMAIS vers un LLM. Invariants I138–I151, hyp. 361–373 (§13).
+
+**Faits (d7331f3 ; sources ffuf v2.3.0 et documentation nmap lues par l'orchestrateur).**
+(1) ffuf : dernier tag v2.3.0 (commit `256c1b02499f5f8672af965d4ad7a321d606bc65`), `go 1.20` dans go.mod (≤ GO_MIN 1.26). Module
+`github.com/ffuf/ffuf/v2`, paquet `main` à la RACINE ⇒ `go install github.com/ffuf/ffuf/v2@v2.3.0` produit `ffuf` (Go retire `/vN`).
+PIÈGE : `name="${pkg##*/}"` (script, DEUX boucles : installation l.224, résumé l.304) et `package.rsplit("/", 1)[1]` (tests) donnent `v2`.
+(2) ffuf lit `$XDG_CONFIG_HOME/ffuf/ffufrc` puis `~/.ffufrc`, écrit history/scraper/autocalibration sous `$XDG_CONFIG_HOME/ffuf/` ⇒ tout
+tombe dans le HOME privé de `launch_isolated` (rien d'opérateur lu, tout détruit). Aucun appel réseau propre (pas de vérification de version).
+(3) ffuf : `-H "User-Agent: X"` REMPLACE l'UA par défaut (« Fuzz Faster U Fool ») sur toutes les requêtes, autocalibration comprise.
+`-w wordlist.txt` (sans `:`) ⇒ mot-clé `FUZZ`, chemin relatif résolu contre le cwd = HOME privé. `-s` : une ligne par résultat sur stdout.
+`-o /dev/stdout -of json` : rapport `json.Marshal` sur UNE ligne (clé `results` ; chaque résultat a `url`, `status`, `length`, `words`,
+`lines`, `host`…) écrit dans Finalize APRÈS tous les résultats ⇒ DERNIÈRE ligne non vide de stdout. `-noninteractive` coupe la console.
+`-maxtime N` arrête ffuf proprement (rapport écrit) avant notre timeout (sinon `TimeoutExpired` ⇒ `SubprocessRunner` rend `stdout=""`).
+Sans `-r`, redirections non suivies. L'autocalibration substitue `FUZZ` dans le MÊME gabarit `-u` ⇒ même hôte, sous le chemin de base.
+(4) nmap : paquet de la distribution (Ubuntu 24.04 : 7.94+git20230807 ; Debian bookworm : 7.93), aucun `go install`. Service non-root ⇒
+scan connect `-sT`. `-sV` INTERDIT : les sondes `nmap-service-probes` (GetRequest/HTTPOptions) partent SANS User-Agent, hors contrôle.
+Sans NSE ni `-sV`, nmap ne fait que des connexions TCP : aucune requête applicative ⇒ aucun UA à porter (`--script-args http.useragent`
+est donc INUTILE : ne pas l'ajouter). `-n` : aucune résolution DNS (ni inverse). Fichiers de données cherchés dans `~/.nmap` ⇒ HOME privé ;
+`NMAPDIR` hors `TOOL_ENV_ALLOW`. `--noninteractive` existe. Sans `-sV`, le nom de service vient de `nmap-services` (80 http, 443 https,
+8080 http-proxy, 8443 https-alt, 8000 http-alt, 8888 sun-answerbook).
+(5) `external.py` : `launch_isolated` est le SEUL lanceur (env = `tool_env`, cwd = HOME 0700 détruit, stdin `None` ⇒ `/dev/null`) ;
+`KNOWN_TOOLS` n'a qu'un consommateur (`doctor.py:134`) ; aucun `asdict(ReconStep)` dans `src/` ; `parse_http_url` existe
+(`security/scope.py:252`) ; le Dockerfile copie les binaires Go par `COPY --from=gotools /out/<outil> … /usr/local/bin/` (l.37).
+
+### S6-1.1 Contrat commun (`external.py`, tooling-engineer)
+```python
+# Docstring de tête : « (subfinder / httpx / katana / gau / nuclei / nmap / ffuf) » + une phrase : nmap = scan TCP connect sans -sV
+# ni NSE sur des IPv4 en scope ; ffuf = fuzz de chemins sous UNE URL en scope, chaque URL concrète passée au guard avant le lancement.
+NMAP = "nmap"
+FFUF = "ffuf"
+KNOWN_TOOLS = (SUBFINDER, HTTPX, KATANA, GAU, NUCLEI, NMAP, FFUF)     # effet hors module : doctor/status listent 7 outils
+
+@dataclass
+class ReconStep:
+    ...                                                                # champs existants INCHANGÉS, même ordre
+    services: list[dict[str, object]] = field(default_factory=list)    # NOUVEAU, DERNIER champ ; rempli par run_nmap SEULEMENT
+```
+1. Clés d'un service — ensemble FERMÉ : `host` (str, IPv4 canonique), `port` (int), `proto` (`"tcp"`), `service` (str, `""` si absent),
+   `http` (bool). `endpoints` garde son sens (endpoints HTTP / signaux nuclei) : un port n'y entre JAMAIS. ffuf n'ajoute AUCUN champ.
+2. Aucun wrapper existant ne change (argv, notes, parse, `services == []`).
+3. Les deux wrappers : `source = os.environ if env is None else env` ; lancement par `launch_isolated` SEULEMENT (jamais `subprocess`, jamais
+   d'env hérité) ; `None` ⇒ `_home_unavailable(tool)` ; `res.returncode` ignoré (comme les autres wrappers) ; seul `res.stdout` est parsé ;
+   AUCUN fichier lu après le run ; parseurs déterministes ; imports ajoutés : `ipaddress`, `xml.etree.ElementTree`,
+   `from bughunter.security.scope import parse_http_url` — RIEN d'autre (aucun module LLM, fournisseur ou orchestrateur).
+4. Ordre des refus : outil absent ⇒ `_skipped` AVANT toute validation ; entrée invalide ou hors scope ⇒ rien lancé, aucun HOME créé.
+
+### S6-1.2 `run_nmap` (tooling-engineer)
+```python
+NMAP_PINS = ("-n", "-Pn", "-sT", "--noninteractive")                  # juste après le binaire
+NMAP_DEFAULT_PORTS = "80,443,8000,8080,8443,8888"
+NMAP_DEFAULT_PORTS_SET = frozenset({80, 443, 8000, 8080, 8443, 8888})
+NMAP_PORTS_RE = re.compile(r"[0-9]{1,5}(?:-[0-9]{1,5})?(?:,[0-9]{1,5}(?:-[0-9]{1,5})?)*")   # fullmatch ; [0-9], JAMAIS \d
+def run_nmap(runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, ips: list[str], identity: ReconIdentity, *,
+             ports: str | None = None, timeout: float = 300.0, env: Mapping[str, str] | None = None) -> ReconStep: ...
+def nmap_http_targets(step: ReconStep) -> list[str]:
+    """[f"{s['host']}:{s['port']}" for s in step.services if s['http'] is True] — ordre de step.services ; pur, aucun I/O."""
+```
+Ordre FIGÉ :
+(i) `runner.available(NMAP)` faux ⇒ `_skipped(NMAP, "nmap not installed")`.
+(ii) `ports` : `None` ⇒ `NMAP_DEFAULT_PORTS` ; sinon fullmatch `NMAP_PORTS_RE` ET chaque élément `N` ou `N-M` avec 1 ≤ N ≤ M ≤ 65535 ;
+     invalide ⇒ `_skipped(NMAP, f"invalid nmap ports: {ports!r}")`, rien lancé. La chaîne validée passe TELLE QUELLE sur argv.
+(iii) Entrées : `_dedupe(ips)` (ordre d'entrée, un doublon compte une fois) puis, pour chaque `x` : `str(ipaddress.IPv4Address(x)) != x` ou
+     `ValueError` (hostname, CIDR, IPv6, zéros de tête, espaces) ⇒ `refused += 1` (PAS dans dropped) ; sinon `_in_scope_host(guard, x)`
+     faux ⇒ `dropped += 1`, JAMAIS sur argv ; sinon gardée.
+(iv) Aucune IP gardée ⇒ `ReconStep(tool=NMAP, ran=True, note="no in-scope IPs to scan", dropped_out_of_scope=dropped)`, rien lancé.
+(v) argv EXACT : `[NMAP, *NMAP_PINS, "--max-rate", str(identity.rate_per_second), "-p", ports, "-oX", "-", *gardées]`. JAMAIS `-sV`, `-sC`,
+     `-A`, `-O`, `--script*`, `-sS`, `-sU`, `-6`, `-R`, `-iL`, ni nom d'hôte.
+(vi) `launch_isolated(runner, NMAP, argv, source=source, timeout=timeout)` (sans stdin ni fichier) ; `None` ⇒ `_home_unavailable(NMAP)`.
+(vii) `raw_ref = write_raw(ctx, NMAP, res.stdout, "xml")`.
+(viii) `xml.etree.ElementTree.fromstring(res.stdout)` ; `ParseError` (stdout vide compris) ⇒ `ReconStep(tool=NMAP, ran=True, raw_ref=raw_ref,
+     dropped_out_of_scope=dropped, note="nmap XML unparsable")`. Sinon, pour chaque `host` de la racine : adresse =
+     `address[@addrtype="ipv4"]/@addr` (absente ⇒ hôte ignoré, non compté) ; adresse ∉ IPs lancées OU `_in_scope_host` faux ⇒ hôte
+     ignoré, `dropped += 1` (UNE fois par élément `host`) ; pour chaque `ports/port` : `@protocol == "tcp"`, `@portid` entier 1–65535,
+     `state/@state == "open"` EXACTEMENT (`open|filtered`, `filtered`, `closed` ignorés) ; `service = service/@name` ou `""` ;
+     `http = ("http" in service) or port in NMAP_DEFAULT_PORTS_SET`.
+     `services` dédoublonnés par (host, port), triés par `(int(IPv4Address(host)), port)` ; `hosts` = IPs ayant ≥ 1 port ouvert, triées
+     numériquement ; `urls = endpoints = []` ; note EXACTE : `f"{len(services)} open port(s) on {len(hosts)} in-scope host(s), {dropped}
+     dropped out of scope"` + `f", {refused} refused"` si `refused > 0`.
+
+### S6-1.3 `run_ffuf` (tooling-engineer)
+```python
+FFUF_PINS = ("-s", "-noninteractive")                                 # juste après le binaire
+FFUF_WORDLIST_HOME_PATH = "wordlist.txt"                              # relatif au HOME privé (= cwd) ; JAMAIS un chemin opérateur
+FFUF_WORD_MAX = 256
+FFUF_WORD_RE = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?")   # fullmatch ; en plus : aucun segment "." ni ".."
+FFUF_URL_REFUSALS = ("not an http(s) URL", "query or fragment", "credentials in URL", "contains FUZZ", "out of scope")  # FERMÉ, ordonné
+def run_ffuf(runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, url: str, identity: ReconIdentity, wordlist: list[str], *,
+             timeout: float = 120.0, env: Mapping[str, str] | None = None) -> ReconStep: ...
+```
+Ordre FIGÉ :
+(i) `runner.available(FFUF)` faux ⇒ `_skipped(FFUF, "ffuf not installed")`.
+(ii) `url` — première raison qui s'applique, dans l'ordre du tuple : `parse_http_url(url) is None` ou schéma ∉ {http, https} ; `"?"` ou `"#"`
+     dans `url` ; `urlsplit(url).username is not None` ou `"@"` dans le netloc ; `"FUZZ" in url` ; `_in_scope_url(guard, url)` faux.
+     Refus ⇒ `ReconStep(tool=FFUF, ran=False, note=f"skipped: ffuf url refused: {raison}")`, `dropped_out_of_scope=1` pour « out of
+     scope » seulement ; l'URL n'est JAMAIS recopiée dans la note ; rien lancé. Puis `base = url.rstrip("/")`, `target = base + "/FUZZ"`.
+(iii) Wordlist : `_dedupe(wordlist)` puis, pour chaque mot : `len > FFUF_WORD_MAX`, pas de fullmatch `FFUF_WORD_RE` ou un segment `.`/`..`
+     ⇒ `invalid += 1` ; sinon `_in_scope_url(guard, f"{base}/{mot}")` faux ⇒ `dropped += 1` (absent du fichier) ; sinon gardé. Aucun mot
+     gardé ⇒ `ReconStep(tool=FFUF, ran=True, dropped_out_of_scope=dropped, note=f"empty wordlist ({invalid} invalid, {dropped} dropped
+     out of scope)")`, rien lancé. `data = ("\n".join(gardés) + "\n").encode("utf-8")` (ASCII par construction).
+(iv) argv EXACT : `[FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH, "-ac", "-of", "json", "-o", "/dev/stdout", "-rate",
+     str(identity.rate_per_second), "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args()]`. JAMAIS `-r`, `-x`,
+     `-replay-proxy`, `-recursion`, `-e`, `-D`, `-request`, `-config`, `-acc`, `-acs`, ni chemin absolu ou `:MOT` après `-w` (chacun
+     ferait émettre une URL que le guard n'a pas vue).
+(v) `launch_isolated(runner, FFUF, argv, source=source, timeout=timeout, files={FFUF_WORDLIST_HOME_PATH: data})` ; `None` ⇒
+     `_home_unavailable(FFUF)`. Aucun fichier du HOME relu après le run.
+(vi) `raw_ref = write_raw(ctx, FFUF, res.stdout, "txt")` (lignes de mots + rapport).
+(vii) Parse de la DERNIÈRE ligne non vide SEULEMENT : `json.loads` ; un dict dont `results` est une liste, sinon (`JSONDecodeError`, stdout
+     vide compris) 0 résultat et note `f"no ffuf JSON report, {dropped} dropped out of scope, {invalid} invalid word(s)"`. Chaque élément
+     dict avec `url` str non vide (sinon ignoré, non compté), dédoublonné par `url` (premier gardé) ; `_in_scope_url` faux ⇒ `dropped += 1` ;
+     endpoint = `{"method": "GET", "url", "path": split.path or "/", "host": split.hostname or "", "auth": status in (401, 403), "status",
+     "length", "words", "lines"}` (`split = urlsplit(url)` comme httpx ; chaque nombre gardé s'il est `int` et pas `bool`, sinon `None`).
+     `endpoints` TRIÉS par url ; `urls` = leurs urls ; `hosts` = hôtes non vides triés ; note EXACTE `f"{len(endpoints)} in-scope hit(s),
+     {dropped} dropped out of scope, {invalid} invalid word(s)"` (dropped = mots + résultats).
+
+### S6-1.4 Installation (tooling-engineer)
+1. `scripts/install-recon-tools.sh` : (a) `RECON_TOOLS` += `"github.com/ffuf/ffuf/v2@v2.3.0"` (dernière ligne du tableau) ; (b) fonction
+   `bin_name` (nom figé) : `local n="${1##*/}"` ; si `[[ "$n" =~ ^v[0-9]+$ ]]` ⇒ élément précédent de `$1` ; `printf '%s\n' "$n"` — les
+   DEUX boucles font `name="$(bin_name "$pkg")"`, plus AUCUNE occurrence de `name="${pkg##*/}"` ; `installed_at_pin` INCHANGÉ (vérifie
+   `path` et `mod` du build info, valable pour ffuf) ; (c) nmap : tableau `APT_PACKAGES=(nmap)` dans le bloc des pins ; étape dédiée APRÈS
+   la boucle Go et AVANT les templates : `command -v nmap` échoue ⇒ `apt-get update` puis `DEBIAN_FRONTEND=noninteractive apt-get install
+   -y --no-install-recommends "${APT_PACKAGES[@]}"`, sinon `log "nmap: already installed"` ; aucune version (`nmap=…`) ; résumé final : une
+   ligne `nmap` + `command -v nmap` ; (d) en-tête : étape 2 cite ffuf, nouvelle étape nmap, « ONLY pinned artefacts » et « Prerequisites »
+   amendés : EXCEPTION ACTÉE nmap (paquet de la distribution, non épinglé, suit les mises à jour de sécurité ; le wrapper ne dépend que du
+   format `-oX`), hyp. 371.
+2. `Dockerfile` : étage `gotools` : `go install github.com/ffuf/ffuf/v2@v2.3.0` (même forme que les cinq autres) ; l.37 : `/out/ffuf`
+   ajouté au `COPY --from=gotools` ; DERNIER étage : `apt-get install -y --no-install-recommends ca-certificates nmap`.
+3. `README.md` : ligne `go install github.com/ffuf/ffuf/v2@v2.3.0` dans le bloc des installs (même forme) ; tableau/liste des outils +
+   note « nmap = `apt-get install nmap` (distribution, non épinglé) ; ffuf = `go install` épinglé ».
+4. `tests/test_recon_install_script.py` (extension) : `TOOLS` += `"ffuf"` (outils Go SEULEMENT ; nmap n'y entre pas) ; `_binary_name(package)`
+   (dernier élément, l'avant-dernier si le dernier fullmatch `v[0-9]+`) remplace TOUT `rsplit("/", 1)[1]` ; `test_dockerfile_carries_the_
+   five_pinned_tools` RENOMMÉ `test_dockerfile_carries_the_pinned_go_tools` (seule modification d'un test existant, listée au commit) ;
+   « pin déplacé » paramétré couvre ffuf via `TOOLS` ; tests nmap/`bin_name` de I150–I151. `test_no_unpinned_fetch`, `test_script_shape`,
+   `bash -n` : verts SANS modification.
+
+### S6-1.5 Invariants (tests écrits par le tooling-engineer, vérifiés et mutation-testés par le reviewer)
+Fichier NOUVEAU `tests/test_recon_nmap_ffuf.py` (I138–I149) : `FakeRunner` de `tests/test_recon_external.py` réutilisé ou espion qui capture,
+AU LANCEMENT, argv / stdin / env / cwd / mode du HOME / contenu des fichiers du HOME ; XML nmap et JSON ffuf réalistes ; aucun outil réel.
+- **I138 Surface figée** — `NMAP == "nmap"`, `FFUF == "ffuf"`, `KNOWN_TOOLS` = les 7 dans l'ordre S6-1.1 ; `inspect.signature` de `run_nmap`,
+  `run_ffuf`, `nmap_http_targets` = S6-1.2/S6-1.3 (noms, ordre, keyword-only, défauts) ; `services` = DERNIER de `dataclasses.fields(ReconStep)`,
+  défaut `[]` non partagé ; constantes `NMAP_*`/`FFUF_*` exactes.
+- **I139 Absent ⇒ skipped, rien créé** — `available` faux ⇒ `ran False`, note `skipped: nmap not installed` / `skipped: ffuf not installed`,
+  `runner.run` et `isolated_home` jamais appelés (espions), même avec ports / url / wordlist invalides.
+- **I140 argv nmap** — égalité de liste avec S6-1.2(v) (défaut et ports explicites) ; `argv[1:5] == list(NMAP_PINS)` ; aucun élément interdit
+  de S6-1.2(v) ; stdin `None`. Mutants : `-sV` ajouté, pins permutés (rouges).
+- **I141 Entrées nmap** — `"10.0.0.1"` gardée ; `"h.example"`, `"10.0.0.0/24"`, `"::1"`, `"010.0.0.1"`, `" 10.0.0.1"`, `"10.0.0"` ⇒ refused
+  (note `, N refused`, dropped inchangé) ; IP hors scope ⇒ dropped, absente d'argv ; doublon ⇒ une fois sur argv, compté une fois ; rien de
+  gardé ⇒ `ran True`, note `no in-scope IPs to scan`, `runner.run` jamais appelé.
+- **I142 Ports nmap** — valides (`None` ⇒ défaut ; `"80"`, `"1-65535"`, `"80,443,8000-8100"` tels quels) ; invalides ⇒ `skipped: invalid nmap
+  ports: '…'`, rien lancé : `""`, `"-"`, `"0"`, `"65536"`, `"10-5"`, `"T:80"`, `"http"`, `"80,"`, `",80"`, `"80 "`, `"80-"`, chiffres
+  arabes-indiens, chiffres pleine chasse. Mutant `\d` (rouge).
+- **I143 Parse nmap** — XML réaliste (DOCTYPE + stylesheet ; deux hôtes lancés ; ports open / closed / filtered / open|filtered ; un port sans
+  `<service>` ; un hôte NON lancé ; un hôte lancé que le guard refuse en sortie) ⇒ `services` exacts (clés et types S6-1.1(1)), triés
+  numériquement (`10.0.0.9` avant `10.0.0.10`, puis port), `hosts` exacts, dropped = entrée + sortie (une fois par hôte), note exacte ;
+  stdout `""` ou XML tronqué ⇒ `nmap XML unparsable`, 0 service ; `write_raw(…, "xml")` reçoit le stdout brut. `nmap_http_targets` : ordre
+  de `services`, ports non-http exclus, 8888 inclus. Mutants : `open|filtered` accepté, re-filtre de sortie retiré (rouges).
+- **I144 URL ffuf** — un cas par raison de `FFUF_URL_REFUSALS` (`ftp://…`, `…?a=1`, `…#x`, `https://u:p@h/`, `…/FUZZ`, hors scope) ⇒ note
+  `skipped: ffuf url refused: <raison>` SANS l'URL, `dropped_out_of_scope == 1` pour « out of scope » seulement, rien lancé ;
+  `https://h/app/` et `https://h/app` ⇒ même `-u https://h/app/FUZZ`.
+- **I145 Wordlist ffuf** — invalides comptés (`""`, `"."`, `"../x"`, `"a/../b"`, `"/abs"`, `"a%2e"`, `"a?b"`, `"a#b"`, `"a b"`, `"a\\b"`,
+  `"a\r"`, `"a\x00"`, 257 caractères) ; mot dont `base/mot` est EXCLU par le scope (exclusion sous le chemin de base) ⇒ dropped et ABSENT
+  du fichier ; doublons retirés ; `wordlist.txt` du HOME au lancement = octets exacts, mode 0600 ; rien de gardé ⇒ `ran True`, note
+  `empty wordlist (…)`, rien lancé. Mutant « garde par mot retirée » (rouge).
+- **I146 argv ffuf** — égalité de liste avec S6-1.3(iv) ; `argv[1:3] == list(FFUF_PINS)` ; `"-H", "User-Agent: <ua>"` puis chaque en-tête
+  extra ; `-maxtime` : 120 ⇒ `"115"`, 3 ⇒ `"1"`, 5.9 ⇒ `"1"` ; `-w wordlist.txt` (relatif) ; aucun drapeau interdit de S6-1.3(iv).
+- **I147 Parse ffuf** — rapport lu sur la DERNIÈRE ligne seulement (rapport valide suivi d'une ligne non JSON ⇒ `no ffuf JSON report…`) ;
+  JSON non-dict, `results` absent ou non-liste ⇒ idem ; résultat hors scope ⇒ dropped ; ordre brut permuté ⇒ `endpoints` identiques
+  (tri) ; url en double ⇒ une ; `status` `"200"` ou `true` ⇒ `None` ; `auth` vrai pour 401/403 seulement ; `write_raw(…, "txt")` reçoit
+  le stdout brut. Mutants : première ligne au lieu de la dernière, tri retiré (rouges).
+- **I148 Isolation (les deux)** — au lancement : `env == tool_env(source, home)` EXACTEMENT (canaris `HTTP_PROXY`, `NMAPDIR`, `BUGHUNTER_X`,
+  `XDG_CONFIG_HOME`, `TMPDIR` de la source absents ou remplacés), `cwd == env["HOME"]`, HOME 0700 ; HOME supprimé après, y compris quand
+  `runner.run` lève (l'exception se propage) ; HOME impossible ⇒ `skipped: <tool> private home unavailable` ; `env=None` ⇒ `os.environ`
+  filtré (monkeypatch). Mutant « env hérité » (rouge).
+- **I149 Pas de LLM, pas de subprocess** — imports d'`external.py` = ceux de d7331f3 + les trois de S6-1.1(3) (analyse `ast`) ; aucun appel
+  `subprocess.` hors `SubprocessRunner` ; les wrappers ne lisent que `CommandResult.stdout`.
+Extension de `tests/test_recon_install_script.py` (I150–I151) :
+- **I150 Anti-dérive Go + nom de binaire** — égalité script = Dockerfile = README avec ffuf ; `_binary_name` : `…/subfinder/v2/cmd/subfinder`
+  ⇒ subfinder, `github.com/lc/gau/v2/cmd/gau` ⇒ gau, `github.com/ffuf/ffuf/v2` ⇒ ffuf, `x.io/a/b` ⇒ b ; `bin_name` bash exécuté
+  hermétiquement (`_function` + `_run_bash`) donne les MÊMES noms pour les 6 paquets de `RECON_TOOLS` ; aucune occurrence de
+  `name="${pkg##*/}"` ; `/out/ffuf` dans le `COPY --from=gotools`. Mutant « bin_name sans saut de /vN » (rouge).
+- **I151 nmap par apt** — script : `APT_PACKAGES=(nmap)`, étape gardée par `command -v nmap`, `apt-get install -y --no-install-recommends`,
+  aucun `nmap=`, placée après la boucle Go ; Dockerfile : la ligne `apt-get install` du DERNIER étage contient `ca-certificates` et `nmap` ;
+  README : `nmap` et `apt` ; aucune ligne `go install …nmap…` dans les trois fichiers.
+
+### S6-1.6 Attribution, tests existants, gate, unités
+- **tooling-engineer** : `src/bughunter/tools/recon/external.py`, `scripts/install-recon-tools.sh`, `Dockerfile`, `README.md`,
+  `tests/test_recon_nmap_ffuf.py` (NOUVEAU), `tests/test_recon_install_script.py` (extension). **reviewer** (sans outil d'écriture) : gate
+  `make check` (ruff → mypy --strict sur le package → pytest) + mutants nommés en S6-1.5 ; un mutant survivant ⇒ test demandé au tooling.
+1. Tests existants : aucune modification attendue hors S6-1.4(4) ; un test qui pinerait la liste doctor/status des outils est mis à jour et
+   LISTÉ au commit (seul effet hors module de `KNOWN_TOOLS`). `tests/test_recon_isolation.py` et `tests/test_recon_external.py` restent verts.
+2. AUCUN golden ne change (`routing_single_card`, `burp_off`, `s4_state_files`, équivalence pipeline) : le pipeline n'appelle pas les
+   nouveaux wrappers (S1B). Un diff = DÉFAUT à signaler.
+3. Unités (commit SEULEMENT sur ordre du coordinateur) : (1) `docs(plan): freeze S6-1 — nmap/ffuf isolated recon wrappers (v1.33)` (architect) ;
+   (2) `feat(recon): nmap/ffuf isolated wrappers + tests (S6-1)` (external.py, `tests/test_recon_nmap_ffuf.py`) ; (3) `build(recon): install
+   nmap (apt) and ffuf (go install) + anti-drift (S6-1)` (script, Dockerfile, README, `tests/test_recon_install_script.py`).
+4. Hors S6-1 : câblage `recon_pipeline.py` et réinjection `nmap_http_targets` → httpx (S1B), outils MCP, flags CLI, wordlist livrée, IPv6/CIDR,
+   UDP, `-acc` (hyp. 368).
+
+### S6-1.7 Amendement v1.33.1 — BLOCK du relecteur (calibration ffuf) (prévaut sur S6-1.3, S6-1.4(3), S6-1.5, S6-1.6(4) et hyp. 368 pour ces points)
+> PLAN seul, aucun code. Revue S6-1 : BLOCK, contrainte dure n°4 (scope en code). Le guard reste INTACT : `git diff -- src/bughunter/security`
+> doit rester VIDE ; les deux corrections vivent dans `run_ffuf`. Tout ce que S6-1.7 ne cite pas est inchangé.
+
+**Faits (ffuf v2.3.0 et `security/scope.py`, vérifiés par le coordinateur).** (1) `-ac` seul ⇒ stratégie « basic » lue depuis AUTOCALIBDIR ⇒
+requêtes `base/admin<rand16>`, `base/admin<rand8>`, `base/.htaccess<rand…>`, `base/<rand>`, jamais vues par le guard. `_url_excluded` matche
+par préfixe brut : avec une exclusion `/admin/*` (ou `/app/admin` sous l'actif `https://app.example.com/app/`), `check_url(".../adminQx7…")`
+= EXCLUDED, mais ffuf l'envoie quand même ⇒ VIOLATION, pas un résidu (hyp. 368 caduque). (2) `pkg/engine/autocalibration.go:20-23` :
+`AutoCalibrationStrings` (`-acc`) non vide ⇒ ffuf n'utilise QUE ces chaînes (retour anticipé, aucune stratégie lue) ; `-acc` implique `-ac`
+(`optionsparser.go:521-522`) ; la chaîne remplace `FUZZ` ⇒ requête = `base/<chaîne>`. (3) `parse_http_url`/`asset_allows_url` acceptent les
+segments `.`/`..` (`https://t.example/app/../admin/x` est « couvert ») et le client Go de ffuf les envoie tels quels. (4) `asset_allows_host`
+(`scope.py:285`) rend False pour un actif IP/CIDR.
+
+1. **Calibration à chaînes FIXES** (remplace `-ac`) :
+   ```python
+   FFUF_CALIBRATION_WORDS = ("bhcal-4f1c9e27", "bhcal-a83d06b5e21f7c94")   # FIGÉES : 14 et 22 caractères, aucun aléa ⇒ argv déterministe
+   ```
+   Chacune fullmatch `FFUF_WORD_RE`, sans segment `.`/`..`, sans `admin`/`.htaccess` ; deux longueurs distinctes (une réponse dont la taille
+   dépend du chemin reste repérable par la calibration).
+2. **Ordre (ii-bis)**, inséré entre S6-1.3(ii) (URL) et (iii) (wordlist) : pour chaque `c` de `FFUF_CALIBRATION_WORDS`,
+   `_in_scope_url(guard, f"{base}/{c}")` ; UN échec ⇒ `_skipped(FFUF, "ffuf calibration refused")` (`ran=False`, dropped 0), rien lancé,
+   aucun HOME, AUCUN repli sans calibration (fail closed). Le reste de l'ordre S6-1.3 est inchangé.
+3. **argv EXACT** (remplace S6-1.3(iv)) : `"-ac"` remplacé À LA MÊME POSITION par `"-acc", c1, "-acc", c2` :
+   `[FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH, "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],
+   "-of", "json", "-o", "/dev/stdout", "-rate", str(identity.rate_per_second), "-maxtime", str(max(1, int(timeout) - 5)),
+   *identity.header_args()]`. Drapeaux INTERDITS : `-acc` en SORT (autorisé exactement deux fois, suivi des deux constantes dans l'ordre) ;
+   `-ac`, `-ach`, `-acs` y ENTRENT ; le reste de la liste S6-1.3(iv) est inchangé.
+4. **URL de base sans segment point ni échappement** : `FFUF_URL_REFUSALS = ("not an http(s) URL", "query or fragment", "credentials in URL",
+   "contains FUZZ", "dot segment or escape in path", "out of scope")` (nouvelle raison AVANT « out of scope », le guard couvrant à tort ces
+   URL). Condition, sur `path = urlsplit(url).path` : un élément de `path.split("/")` vaut `"."` ou `".."`, OU `path.lower()` contient
+   `%2e`, `%2f` ou `%5c`, OU `"\\"` figure dans `url`. Refus ⇒ `skipped: ffuf url refused: dot segment or escape in path`, URL jamais
+   recopiée, dropped 0, rien lancé. `.well-known` ou `x..y` ne sont PAS des segments point (acceptés si en scope).
+5. **README** (amende S6-1.4(3)) : le paragraphe réseau ffuf/nmap dit « calibration ffuf = 2 chaînes fixes de bughunter, vérifiées par le
+   guard comme chaque mot ; jamais les stratégies intégrées de ffuf (`-ac`) » et « URL de base à segment `.`/`..` ou échappement refusée ».
+6. **Invariants** — I146 AMENDÉ : égalité avec l'argv du point 3 ; `"-ac"` absent ; `"-acc"` exactement deux fois, suivis de
+   `FFUF_CALIBRATION_WORDS` dans l'ordre ; aucun de `-ach`/`-acs`. Mutant « `-ac` rétabli » (rouge). I144 AMENDÉ : la table des raisons inclut
+   « dot segment or escape in path » (cas en I153). I147 INCHANGÉ (parse du rapport non affecté). NOUVEAUX :
+   - **I152 Calibration gardée** (tooling, `tests/test_recon_nmap_ffuf.py`, `ScopeGuard` RÉEL) — actif `https://app.example.com/app/` avec
+     exclusion `/app/admin` : argv sans `-ac`, chaque valeur suivant `-acc` vérifie `guard.covers_url(f"{base}/{v}")`, mots `admin` et
+     `admin-panel` droppés et absents du fichier ; constantes : fullmatch `FFUF_WORD_RE`, aucun segment point, longueurs distinctes,
+     identiques d'un appel à l'autre. Exclusion couvrant une chaîne (p. ex. `/app/bhcal`) ⇒ `skipped: ffuf calibration refused`,
+     `runner.run` et `isolated_home` jamais appelés. Mutants : vérification retirée, repli `-ac` (rouges).
+   - **I153 URL de base sans point ni échappement** (tooling) — `https://h/app/../admin`, `https://h/app/./x`, `https://h/app/..`,
+     `https://h/app/%2e%2e/x`, `https://h/app/%2E/x`, `https://h/app/%2fadmin`, `https://h/a%5cb`, `https://h/app\..\admin` (tous en
+     scope pour le guard) ⇒ `skipped: ffuf url refused: dot segment or escape in path`, URL absente de la note, rien lancé, aucun HOME ;
+     `https://h/app/.well-known` et `https://h/app/x..y` acceptés. Revue : `git diff -- src/bughunter/security` vide.
+7. **Hypothèses** : 368 REMPLACÉE par 374 ; NOUVELLES 374–376 (§13).
+8. **Suivis OUVERTS (hors S6-1, incrément guard dédié, décision utilisateur)** : (a) `parse_http_url`/`asset_allows_url` doivent refuser ou
+   normaliser `.`/`..` et les échappements (`%2e`, `%2f`, `%5c`, `\`) pour TOUS les outils ; (b) actifs IP/CIDR dans `asset_allows_host`
+   (hyp. 376). Le refus local de `run_ffuf` (point 4) reste ensuite comme défense en profondeur.
+9. Attribution et unités INCHANGÉES : tooling-engineer (`external.py`, `README.md`, tests) dans les unités (2) et (3) de S6-1.6(3) ;
+   reviewer : gate, mutants de I146/I152/I153, diff vide sous `src/bughunter/security`. S6-1.6(4) « `-acc` (hyp. 368) » est caduc.
+
+### S6-1.8 Livraison S6-1 et dérive acceptée (v1.33.2, 2026-12-10) (prévaut sur S6-1.7 pour ces points)
+> Revue : PASS au second passage. Le premier passage avait bloqué sur `-ac`, corrigé par §S6-1.7. Gate : ruff OK, mypy --strict OK
+> (123 fichiers), `11641 passed, 2 skipped`. Mutants : 46/46 tués, run avec `PYTHONDONTWRITEBYTECODE=1` (un `.pyc` périmé avait faussé un
+> run). Commits : `5c874cd` PLAN v1.33, `1b2b3c8` wrappers + tests, `3ecc488` install + anti-dérive, `f33e326` PLAN v1.33.1, `1d5b28b` fix.
+
+1. **ERRATUM I153 / §S6-1.7(6)** : `parse_http_url` rejette DÉJÀ `%2e`, `%2E`, `%2f`, `%5c` et `\`. Ces URL sont donc refusées sous le
+   motif « not an http(s) URL » (ordre FIGÉ de `FFUF_URL_REFUSALS` inchangé), toujours sans lancement ni HOME. Seuls les segments `.` et
+   `..` donnent « dot segment or escape in path ». Les branches d'échappement de `_ffuf_dot_or_escape` sont une défense en profondeur testée
+   directement : `run_ffuf` ne peut pas les atteindre tant que le guard n'est pas modifié. I153 se lit avec ce motif pour ces cas.
+2. **Messages de commit** : ceux de `1b2b3c8`, `3ecc488` et `1d5b28b` diffèrent légèrement de S6-1.6(3). Acté, sans effet sur le contrat.
+3. **Suivis OUVERTS** (décision utilisateur, hors S6-1) :
+   (a) **MEDIUM**, étend §S6-1.7(8)(a) : les segments point à paramètre passent le guard ET le refus local. Avec l'actif `https://h/app/` et
+       l'exclusion `/admin/*`, `covers_url` est vrai pour `https://h/app/..;/admin/`, `https://h/app/.;/x` et `https://h/app/..%3b/admin/`,
+       que Tomcat, Jetty et Spring lisent comme `..`. Le guard est consulté : la contrainte n°4 n'est pas violée. Correctif guard
+       (`scope.py`) dans l'incrément dédié. Défense en profondeur bon marché proposée pour `_ffuf_dot_or_escape` : refuser un segment dont
+       la partie avant `;` vaut `.` ou `..`, et `%3b`.
+   (b) Actifs IP/CIDR dans `asset_allows_host` (hyp. 376) : inchangé.
+   (c) S1B : câblage nmap → httpx (`nmap_http_targets`) et ffuf dans `recon_pipeline.py`.
+
+## Incrément S6-2 — orchestration recon déterministe (FIGÉ v1.34, 2026-12-10 ; base 94a30fa)
+> PLAN seul, aucun code. Câblage S1B dans `orchestrator/recon_pipeline.py` : tri d'entrée « Phase 0 » à 3 flux (wildcard → subfinder,
+> hôte exact/URL → httpx, IP/CIDR → nmap), empreinte httpx passive, favicon gardé, clustering de clones, exclusion CDN de nmap,
+> réinjection httpx des ports trouvés, ffuf par stack, nuclei à tags, inventaire `assets.json` + vue `recon.md`. Contraintes dures :
+> ZÉRO appel modèle ; scope_guard INCHANGÉ (`git diff -- src/bughunter/security` VIDE) ; toute requête sortante passe par le guard AVANT
+> émission et tout résultat est re-filtré ; aucune web stack ; sortie brute sur disque (`write_raw`) seulement, jamais vers un LLM.
+> Prévaut sur S6-1.6(4) et S6-1.8(3)(c) (câblage S1B, wordlists livrées). Invariants I154–I170, hyp. 377–398 (§13).
+
+**Faits.** F1–F6 établis par le lead (sources épinglées sous `~/go/pkg/mod/github.com/projectdiscovery/`), F7–F9 vérifiés par l'architecte.
+(F1) httpx v1.12.0 : `-cdn` (options.go:425), `-title` (:411), `-cl` (:402), `-td` (:414) sont PASSIFS sur la réponse déjà reçue (tech =
+wappalyzergo sur en-têtes + corps ; cdn = cdncheck). Champs JSON (runner/types.go) : `title`, `content_length` (int), `tech` ([]string),
+`cdn` (bool), `cdn_name`, `cdn_type`, `a` ([]string, enregistrements A), `host_ip`, `port`, `url`, `input`, `status_code`, `webserver`.
+(F2) httpx `-favicon` REFUSÉ : runner.go:2773 `HandleFaviconHash` résout `<link rel=icon href>` et `<base href>` de la page CIBLE contre
+l'URL de la page et récupère le résultat par `hp.Do` ⇒ n'importe quel hôte, sortie jamais vue par le guard. Remplacement : S6-2.3(2).
+(F3) subfinder v2.17.0 : `-recursive` (pkg/runner/options.go:104), `-all` (:105), `-oJ` (:129) ; outputter.go `jsonSourceResult`
+{`host`, `input`, `source`}. `-all`/`-recursive` = sources PASSIVES (aucune sortie vers la cible).
+(F4) Guard INCHANGÉ : `asset_allows_host` refuse les actifs IP/CIDR (hyp. 376, suivi S6-1.8(3)(b) ouvert, décision utilisateur).
+(F5) Calibration ffuf = `-acc` gardé + `FFUF_CALIBRATION_WORDS` (S6-1.7) ; `-acc` implique l'auto-calibration (`-ac`) ⇒ le « -ac » demandé
+est satisfait ; `-ac` nu reste INTERDIT (ses chaînes aléatoires contournent le guard).
+(F6) nuclei accepte `-tags` ; pins `-duc -ni -ept whois` + `-ud <dir>` inchangés et toujours en tête.
+(F7) `asset_allows_host` (scope.py:285) est VRAI pour l'hôte d'un actif URL restreint au chemin : `check_host` ne protège PAS le chemin,
+seul `covers_url` (scope_guard.py:347) le fait. `matches_host` (scope.py:205) : `*.x` ne couvre JAMAIS l'apex `x`.
+(F8) httpx v1.12.0 runner.go:1526 `NoFallbackScheme && u.Scheme == HTTP || u.Scheme == HTTPS` (précédence Go) puis :1866
+`URL.Scheme = protocol` : sans `-nfs`, une entrée `http://h/app/` peut partir en `https://h/app/` ; une entrée SANS schéma (`h`, `t:port`)
+part en https PUIS http (:1677-1678).
+(F9) `run_httpx` ne passe PAS ses entrées au guard (le pipeline pré-filtre) ; `HttpClient.request` lève `ScopeViolation` (refus) ou `Halt`
+(arrêt) AVANT tout envoi, sans suivre de redirection (http.py:85-105) ; catégorie recon par convention `ACTIVE_SCANNING` (external.py:67) ;
+`assets.asset_dirs(kind)` (assets.py:48) = `user` puis `embedded` (le tiers `checkout` est réservé à `models`).
+
+### S6-2.1 Surface outillage (`external.py`, `fingerprint.py`, `wordlists.py`, `assets.py` ; tooling-engineer)
+1. **httpx** (`external.py`) :
+   ```python
+   HTTPX_SCHEME_FLAGS = ("-nfs",)                               # R2 (S6-2.9) : le schéma d'une entrée URL est respecté (F8)
+   HTTPX_FINGERPRINT_FLAGS = ("-cdn", "-title", "-cl", "-td")   # passifs (F1) ; "-favicon" JAMAIS (F2)
+   # argv EXACT : [HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(identity.rate_per_second),
+   #               *HTTPX_SCHEME_FLAGS, *HTTPX_FINGERPRINT_FLAGS, *identity.header_args()]
+   ```
+   Entrées toujours sur stdin seulement (hôtes, `h:port`, URL). `_parse_httpx` : clés existantes INCHANGÉES (`method`, `url`, `path`,
+   `host`, `auth`, `status`, `title`, `server`) ; NOUVELLES clés : `scheme` (`urlsplit(url).scheme`) ; `port` (int 1–65535 depuis le champ
+   JSON `port`, int ou chaîne `[0-9]{1,5}`, bool rejeté ; sinon `urlsplit(url).port` ; sinon None) ; `content_length` (`type(v) is int` et
+   ≥ 0, sinon None) ; `tech` (les `str` de `tech`, uniques, triées) ; `cdn` (`obj.get("cdn") is True`) ; `cdn_name` (str non vide sinon
+   None) ; `ips` (littéraux CANONIQUES `str(ip_address(x)) == x` de `a` + `host_ip`, uniques, triés par `(version, int)`, le reste ignoré).
+   Ligne non JSON : `scheme`/`port` tirés de l'URL, autres clés à leur défaut (None, `[]`, False).
+2. **subfinder** (`external.py`) : `SUBFINDER_PINS` inchangé ; argv EXACT `[SUBFINDER, *SUBFINDER_PINS, "-all", "-recursive", "-oJ",
+   "-silent", "-d", domain]`. Parse : ligne commençant par `{` ⇒ `json.loads` ; objet avec `host` str non vide ⇒ ce host ; sinon (JSON
+   invalide, pas un objet, pas de `host` str) ⇒ ligne IGNORÉE, non comptée ; autre ligne non vide ⇒ la ligne (compat). Puis `lower()`,
+   dédup, guard et comptage comme aujourd'hui. Note et extension `write_raw` inchangées.
+3. **nuclei** (`external.py`) : `NUCLEI_TAGS_RE = re.compile(r"[a-z0-9][a-z0-9-]*(?:,[a-z0-9][a-z0-9-]*)*")` (fullmatch) ;
+   `nuclei_argv(templates_dir, identity, severity, tags: str | None = None)` ; `run_nuclei(..., *, ..., tags: str | None = None)`. Après le
+   test de disponibilité : `tags` non None et invalide ⇒ `_skipped(NUCLEI, "invalid nuclei tags")`, rien lancé. `tags` posé ⇒ `"-tags", tags`
+   inséré JUSTE APRÈS la paire `"-severity", severity` ; `tags=None` ⇒ argv identique à 94a30fa. Sévérité par défaut inchangée.
+4. **`tools/recon/fingerprint.py`** (NOUVEAU, pur, stdlib seule) :
+   ```python
+   def mmh3_32(data: bytes, seed: int = 0) -> int:
+       """MurmurHash3 x86_32, résultat SIGNÉ 32 bits. Vecteurs : b"foo" -> -156908512 ; b"" -> 0 ; b"hello" -> 613153351."""
+   def favicon_hash(body: bytes) -> str:
+       """Empreinte compatible Shodan : str(mmh3_32(base64.encodebytes(body))). favicon_hash(b"foo") == "851989093"."""
+   ```
+5. **Wordlists** : `assets.py` `AssetKind = Literal["models", "skills", "wordlists"]` (littéral FERMÉ ⇒ delta PLAN ; `asset_dirs`
+   inchangé : `user_config_dir()/wordlists` puis embarqué, aucun tiers checkout). Embarqué : `src/bughunter/wordlists/<stack>.txt` pour
+   les 8 stacks (livré par `packages = ["src/bughunter"]`, AUCUN force-include). Contenu = noms de chemins de découverte génériques, jamais
+   de charge armée. `tools/recon/wordlists.py` (NOUVEAU) :
+   ```python
+   STACKS: Final = ("common", "php", "wordpress", "java", "dotnet", "node", "python", "api")      # FERMÉ, ordonné
+   STACK_RULES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+       ("php", ("php", "laravel", "symfony", "drupal", "joomla")), ("wordpress", ("wordpress",)),
+       ("java", ("java", "tomcat", "spring", "jsp", "jetty", "jboss", "weblogic")), ("dotnet", ("asp.net", "iis", ".net")),
+       ("node", ("node.js", "express", "next.js", "nuxt")), ("python", ("python", "django", "flask", "fastapi")),
+       ("api", ("swagger", "graphql", "openapi")),
+   )
+   WORDLIST_MAX_WORDS: Final = 40
+   FFUF_WORDS_PER_HOST: Final = 80
+   def load_wordlist(stack: str) -> list[str]: ...
+   def select_wordlist(tech: Sequence[str]) -> tuple[list[str], list[str]]: ...    # (stacks utilisées, mots)
+   ```
+   - `load_wordlist` : `stack ∉ STACKS` ⇒ `ValueError`. Source = PREMIER dossier de `asset_dirs("wordlists")` contenant le fichier
+     `<stack>.txt` (résolution PAR FICHIER, ≠ skills). Lecture UTF-8 ; `OSError`/`UnicodeDecodeError` ⇒ `[]`. Ligne `strip()` ; vide ou
+     `#…` ⇒ ignorée ; mot gardé ssi la règle de mot de `run_ffuf` (`FFUF_WORD_RE` fullmatch, aucun élément `.`/`..`) ; dédup dans l'ordre du
+     fichier ; `WORDLIST_MAX_WORDS` premiers (fichier utilisateur compris).
+   - `select_wordlist` : `t = [x.lower() for x in tech]` ; une stack de `STACK_RULES` est retenue ssi une de ses sous-chaînes est contenue
+     dans un élément de `t` ; stacks = `["common", *retenues dans l'ordre STACK_RULES]` ; mots = concaténation des `load_wordlist(s)` dans
+     cet ordre, dédup (première occurrence), tronquée à `FFUF_WORDS_PER_HOST`. Déterministe à fichiers constants.
+6. Imports ajoutés : `fingerprint.py` = `base64` ; `wordlists.py` = `bughunter.assets`, `FFUF_WORD_RE` de `external.py`, stdlib. RIEN de
+   `bughunter.llm`, `bughunter.agents`, d'un fournisseur ou de l'orchestrateur.
+
+### S6-2.2 Phase 0 (`recon_pipeline.py`, core-engineer)
+```python
+_MAX_CIDR_HOSTS = 256
+
+@dataclass(frozen=True)
+class ReconSeeds:
+    subfinder: list[str]        # apex de chaque WILDCARD_DOMAIN — NON filtré (requête passive, hyp. 379)
+    httpx_hosts: list[str]      # hostname des DOMAIN/SUBDOMAIN/HOSTNAME + apex wildcard, APRÈS guard.check_host
+    httpx_urls: list[str]       # URL (normalized), APRÈS guard.covers_url ; jamais élargies à l'hôte nu
+    nmap_ips: list[str]         # IP + CIDR IPv4 développés — NON filtrés ici (run_nmap garde et compte, F4/hyp. 377)
+    dropped: int = 0            # hôtes + URL refusés ⇒ oos_drops["phase0"]
+    notes: list[str] = field(default_factory=list)   # troncature CIDR, IPv6 non scanné ; jamais une valeur refusée
+
+def phase0(scope: Scope, guard: ScopeGuard) -> ReconSeeds: ...
+```
+1. Parcours de `scope.assets` dans l'ordre : `WILDCARD_DOMAIN` ⇒ apex (`normalized[2:]` si préfixe `*.`, sinon `normalized`) vers
+   `subfinder` ET candidats hôtes ; `DOMAIN`/`SUBDOMAIN`/`HOSTNAME` ⇒ `asset.hostname` (vide ⇒ ignoré) vers candidats hôtes SEULEMENT
+   (CHANGEMENT vs `_seed_targets` : un DOMAIN ne nourrit plus ni subfinder ni gau, hyp. 395) ; `URL` ⇒ `normalized` vers candidats URL ;
+   `IP` IPv4 ⇒ `str(IPv4Address(normalized))` ; `CIDR` IPv4 ⇒ `IPv4Network(normalized, strict=False).hosts()` en ordre numérique, les
+   `_MAX_CIDR_HOSTS` premiers, note `cidr <normalized> truncated to 256 hosts` au-delà ; IP/CIDR IPv6 ⇒ rien, note
+   `ipv6 asset not scanned: <normalized>` ; valeur non analysable ou autre fmt ⇒ ignorée.
+2. Candidat hôte : `guard.check_host(h).allow` faux ⇒ retiré, `dropped += 1` ; candidat URL : `guard.covers_url(u)` faux ⇒ idem. Une valeur
+   distincte compte une fois. `subfinder` et `nmap_ips` ne sont PAS filtrés (routage observable).
+3. Listes dédupliquées et triées (`str` ; IP par `int(IPv4Address)`). PURE : aucun lancement, aucun I/O, aucun rate consommé.
+4. `_seed_targets` SUPPRIMÉ, sans alias.
+
+### S6-2.3 Ordre FIGÉ du pipeline (core-engineer)
+```python
+_MAX_CRAWL_TARGETS = 25         # existant
+_MAX_FUZZ_TARGETS = 10
+_MAX_FAVICONS = 25
+NUCLEI_DISCOVERY_TAGS = "tech,panel,login,exposure,swagger,misconfig"
+OOS_KEYS = ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana", "gau", "ffuf", "nuclei")
+```
+1. Séquence (une étape ne commence qu'après la précédente ; « filtré » = re-filtre S6-2.4) :
+   (0) `seeds = phase0(scope, guard)` ; étape synthétique `ReconStep(tool="phase0", ran=True, note=…)` EN TÊTE de `steps`, note =
+       `f"{a} apex, {h} host(s), {u} URL(s), {i} IP(s)"` + `"; " + "; ".join(seeds.notes)` si non vide + suffixe OOS (hyp. 388).
+   (1) subfinder : un `run_subfinder` par apex de `seeds.subfinder` (ordre trié).
+   (2) httpx passe 1 : `candidate_hosts = sorted(set(seeds.httpx_hosts) | hôtes subfinder filtrés)` ; UN `run_httpx`, stdin =
+       `candidate_hosts` puis `seeds.httpx_urls`. Graines d'endpoints inchangées (`https://{h}/` par hôte candidat + URL d'actifs) ;
+       `ReconReport.hosts = candidate_hosts` (sens inchangé).
+   (3) favicon (si `http is not None`, point 2) ; (4) clustering (S6-2.5).
+   (5) nmap : UN `run_nmap(runner, guard, ctx, ips, identity)` (ports par défaut), toujours appelé (absent ⇒ étape skipped).
+       `ips` = dédup, tri numérique de `seeds.nmap_ips` ∪ {IPv4 des `ips` filtrées des enregistrements passe 1, non exclues CDN}. Une IP de
+       passe 1 est exclue CDN ssi AU MOINS UN enregistrement passe 1 qui la liste a `cdn` True ; une IP de `seeds.nmap_ips` n'est JAMAIS
+       exclue (la passe 1 ne la sonde pas). `cdn_excluded` = nombre d'IP distinctes exclues (hors `oos_drops`).
+   (6) httpx passe 2 (`httpx_ports`) : point 3 ; étape présente ssi l'étape nmap a ≥ 1 service `http` (hyp. 398).
+   (7) si `crawl` : katana sur `sorted(seeds.httpx_urls)` puis les URL vivantes triées (passes 1 et 2) des hôtes NON-CLONES (S6-2.5(6)),
+       dédup, `[:_MAX_CRAWL_TARGETS]` ; gau : un par apex de `seeds.subfinder` (passif, inchangé) ; ffuf : un `run_ffuf` par URL vivante des
+       non-clones, triées, `[:_MAX_FUZZ_TARGETS]`, `wordlist = select_wordlist(<tech de l'actif de cet hôte>)[1]`.
+   (8) si `light_nuclei` (défaut False, inchangé) : `run_nuclei(..., tags=NUCLEI_DISCOVERY_TAGS)`, URL de balayage et sévérité inchangées.
+   (9) `endpoints.jsonl` : format et tri INCHANGÉS ; s'ajoutent les URL vivantes de passe 2 (avec `status`) et les hits ffuf
+       (`_endpoint_record(url, status=status)`).
+   (10) vues : `views_dir is not None` ⇒ `assets.json` puis `recon.md` (S6-2.6, S6-2.7) ; sinon aucun fichier.
+2. **Favicon** (remplace `-favicon`, F2) : pour chaque hôte ayant un enregistrement passe 1, origine `scheme://netloc` de son enregistrement
+   PRIMAIRE (S6-2.5(2)) ; candidate `f"{origin}/favicon.ico"`, gardée ssi `guard.covers_url(candidate)` ; candidates uniques, triées,
+   `[:_MAX_FAVICONS]` (filtrer puis plafonner). Requête : `http.get(candidate, "ACTIVE_SCANNING")` SEULEMENT (check_url, UA, rate, journal
+   d'audit, aucune redirection suivie) — jamais httpx, jamais un `href` de la page. `favicon_hash(body)` ssi `status == 200` et corps non
+   vide ; sinon, ou toute `Exception` (dont `ScopeViolation`, erreur de transport) ⇒ None ; `Halt` (BaseException) se propage INCHANGÉ.
+   Hash d'un hôte = celui de l'origine de son primaire. `http is None` ⇒ aucune requête, tous None.
+3. **Réinjection passe 2** : pour chaque service `s` de l'étape nmap avec `s["http"] is True`, `ip = s["host"]`, `p = s["port"]`, cibles
+   `t` = `ip` si `ip ∈ seeds.nmap_ips` ou si un actif `URL` a `hostname == ip` ; plus chaque hôte de `candidate_hosts` dont les `ips`
+   filtrées de passe 1 contiennent `ip`. `f"{t}:{p}"` est gardée ssi (`p ∉ {80, 443}` OU `t ∉ candidate_hosts`) ET (R1, S6-2.9)
+   `guard.covers_url(f"https://{t}:{p}/")` ET `guard.covers_url(f"http://{t}:{p}/")` ; un refus R1 compte dans `oos_drops["httpx_ports"]`.
+   Dédup, tri, UN `run_httpx`. Fusion : enregistrements passe 2 ⇒ `urls`, `tech` (union), `status` seulement s'il est None, endpoints.
+
+### S6-2.4 Invariant OOS auditable (core-engineer)
+1. `oos_drops: dict[str, int]` : EXACTEMENT les clés `OOS_KEYS`, dans cet ordre, 0 pour une phase qui n'a pas tourné.
+2. Après CHAQUE étape, le pipeline re-filtre ce qu'il en garde, EN PLUS du filtre du wrapper : hôte ⇒ `check_host(h).allow`, URL ⇒
+   `covers_url(u)`, IP (dont les `ips` des enregistrements httpx) ⇒ `check_host(ip).allow`. Un enregistrement httpx dont l'URL est refusée
+   est retiré entier ; une IP refusée est retirée de son enregistrement. Une valeur refusée ne sert plus à rien en aval.
+3. `oos_drops[k]` = Σ `step.dropped_out_of_scope` des étapes de la phase `k` + refus du re-filtre (valeurs distinctes par étape) + refus
+   propres à la phase (`seeds.dropped` pour `phase0`, R1 pour `httpx_ports`). Phase ← étape par POSITION dans la séquence, jamais par
+   `step.tool` (les deux passes httpx ont `tool == "httpx"`).
+4. Toute étape `ran=True` reçoit le suffixe EXACT `f" [oos: {n} dropped]"` (n = refus de CETTE étape) ; une étape skipped n'en a pas
+   (hyp. 387). Visible dans `tool_lines()`, donc dans les sorties CLI et MCP.
+5. Compteurs seulement : une valeur refusée n'est JAMAIS écrite dans `endpoints.jsonl`, `assets.json`, `recon.md`, une note ou
+   `ReconReport`. Hors règle : `raw/` (sortie brute `write_raw`, contrat existant) et les listes `phase0` de `assets.json`, dérivées de
+   `scope.json` (saisie utilisateur ; `subfinder`/`nmap` non filtrées par conception, hyp. 381).
+6. Exclusion CDN ≠ refus du guard : `cdn_excluded` seulement, jamais dans `oos_drops`.
+
+### S6-2.5 Clustering de clones (core-engineer)
+1. Domaine : hôtes ayant ≥ 1 enregistrement httpx de passe 1 après re-filtre.
+2. Enregistrement PRIMAIRE d'un hôte = min de ses enregistrements passe 1 selon `(scheme != "https", url)`.
+3. Clé = `(favicon_hash, title, content_length)` du primaire (`title` non str ⇒ `""`). Clé `(None, "", None)` ⇒ `cluster_id = None`.
+4. `cluster_id = "c" + sha256(json.dumps([favicon_hash, title, content_length]).encode("utf-8")).hexdigest()[:10]` (`json.dumps` aux
+   défauts) : stable d'un run à l'autre, indépendant des membres (hyp. 394).
+5. Représentant = plus petit hôte (ordre `str`) du cluster ; autres membres `clone_of = représentant` ; représentant, singleton, hôte sans
+   cluster ou hors domaine : `clone_of = None`.
+6. NON-CLONE = `clone_of is None`. Seuls les non-clones alimentent katana et ffuf (hyp. 385).
+
+### S6-2.6 `assets.json` (core-engineer)
+Chemin `views_dir / "assets.json"` (`bughunter_<target>/`) ; écrit ssi `views_dir is not None` ; écriture atomique (temporaire dans
+`views_dir` puis `os.replace`) ; octets = `json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=True) + "\n"` ; aucun horodatage, chemin
+absolu ni aléa ⇒ mêmes sorties d'outils ⇒ mêmes octets.
+```
+{"schema": "bughunter/assets@1",
+ "phase0": {"subfinder": [str], "httpx": [str],            # httpx = seeds.httpx_hosts puis seeds.httpx_urls
+            "nmap": [str]},
+ "assets": [{"host": str, "ips": [str], "fmt": str, "source": "scope"|"subfinder"|"httpx", "status": int|null, "title": str,
+             "tech": [str], "favicon_hash": str|null, "content_length": int|null, "cdn": bool, "cdn_name": str|null,
+             "cluster_id": str|null, "clone_of": str|null, "ports": [int], "urls": [str]}],        # triés par host
+ "clusters": [{"id": str, "favicon_hash": str|null, "title": str, "content_length": int|null, "members": [str]}],  # triés par id
+ "oos_drops": {OOS_KEYS: int}, "cdn_excluded": int,
+ "exclusions": [str]}                                        # sorted(set(scope.exclusions))
+```
+1. Hôtes : `candidate_hosts`, hôtes des `seeds.httpx_urls`, IP de `seeds.nmap_ips` admises par `check_host`, IP filtrées des `ips` httpx.
+2. `source` : première qui s'applique parmi `scope` (graine phase 0 admise) > `subfinder` > `httpx` (IP découverte admise par le guard).
+   `fmt` : `scope` ⇒ fmt du premier actif de `scope.assets` qui l'a semé (`WILDCARD_DOMAIN` pour un apex) ; `subfinder` ⇒
+   `"WILDCARD_DOMAIN"` ; `httpx` ⇒ fmt du premier actif de `scope.assets` avec `asset_allows_host(asset, host)`.
+3. `ips` : IP filtrées des enregistrements de l'hôte (passes 1 et 2), tri `(version, int)` ; un actif IP a `[host]`. `ports` : pour une IP,
+   ses ports `open` (nmap) ; pour un nom, l'union des ports de ses `ips` ; triés. `urls` : URL vivantes (passes 1 et 2), uniques, triées.
+4. `status`, `title` (`""`), `content_length` : du primaire passe 1, à défaut du premier enregistrement passe 2 (même clé de tri), sinon
+   None ; `tech` : union triée de tous ses enregistrements ; `cdn` : un de ses enregistrements a `cdn` True ; `cdn_name` : celui du premier
+   tel enregistrement, sinon None (hyp. 386). `favicon_hash`/`cluster_id`/`clone_of` : S6-2.3(2) et S6-2.5, None hors domaine.
+5. `clusters` : un objet par `cluster_id` non nul, singletons compris, `members` triés.
+
+### S6-2.7 `recon.md` (core-engineer)
+`render_recon_md(assets: Mapping[str, object], candidates: Sequence[str]) -> str` PURE ; écrite après `assets.json`, même dossier, même
+écriture atomique ; vue HUMAINE jamais lue par le code (comme `scope.md`), NON autoritative.
+1. Ligne 1 EXACTE : `<!-- GENERATED by bughunter recon from assets.json — not authoritative, do not edit -->`.
+2. Sections, dans cet ordre, séparées par une ligne vide : `# Recon` ; `## Phase 0` (puces `- subfinder: …`, `- httpx: …`, `- nmap: …`) ;
+   `## Assets in scope` (table `| host | status | title | tech | cdn | cluster | ports |`, ordre de `assets`) ; `## Clone clusters`
+   (clusters à ≥ 2 membres : `- <id> (<title>): <membres>`) ; `## CDN` (hôtes `cdn` True, exclus de nmap : `- <host> (<cdn_name>)`) ;
+   `## Open ports` (`- <host>: <ports>`) ; `## Candidates` (point 4) ; `## Out-of-Scope` (`- exclusions: …`, puis `- <clé>: <n>` dans
+   l'ordre `OOS_KEYS`, puis `- cdn_excluded: <n>`). Section vide ⇒ `- none`. Fichier terminé par `"\n"`.
+3. Cellule/valeur : `\r` et `\n` supprimés, `|` ⇒ `\|`, `title` tronqué à 80 caractères après nettoyage, listes jointes par `", "`,
+   None ou liste vide ⇒ `-`.
+4. `candidates` = `sorted({host + templated_path des enregistrements d'endpoints avec has_id})[:50]`, une puce chacun, même nettoyage.
+5. Octet-déterministe : mêmes `assets`/`candidates` ⇒ mêmes octets.
+
+### S6-2.8 Signature, câblage, skill (core-engineer)
+```python
+@dataclass
+class ReconReport:
+    steps: list[ReconStep]
+    endpoints: list[Endpoint]
+    hosts: list[str]
+    scope_assets: int = 0
+    assets: list[dict[str, object]] = field(default_factory=list)   # NOUVEAU = assets.json["assets"], même si views_dir is None
+    oos_drops: dict[str, int] = field(default_factory=dict)         # NOUVEAU ; complet (OOS_KEYS) en sortie de pipeline
+
+def run_recon_pipeline(*, scope: Scope, guard: ScopeGuard, ctx: RunCtx, memory: Memory, runner: CommandRunner | None = None,
+                       identity: ReconIdentity | None = None, light_nuclei: bool = False, crawl: bool = True,
+                       http: HttpClient | None = None, views_dir: Path | None = None) -> ReconReport: ...
+```
+1. Paramètres existants inchangés ; `http`/`views_dir` keyword-only, défaut None. `HttpClient` importé sous `TYPE_CHECKING` SEULEMENT
+   (I78 : aucun module d'`orchestrator/` n'importe le journal). ZÉRO appel modèle : `recon_pipeline.py`, `fingerprint.py`, `wordlists.py`
+   n'importent rien de `bughunter.llm`, `bughunter.agents` ni d'un fournisseur.
+2. Câblage (hyp. 384) : CLI `recon` ⇒ `http = HttpClient(guard)` (fermé en `finally`) et `views_dir = config.target_dir(args.target)` ;
+   MCP `run_recon` ⇒ `http = self.http`, `views_dir = config.target_dir(<cible du runtime>)` ; campagne (`cli.py`, callable `recon`) ⇒
+   ni l'un ni l'autre (suivi). Sorties CLI/MCP inchangées hors suffixes OOS des notes.
+3. Skill (C11) : `src/bughunter/skills/recon/SKILL.md` reçoit EXACTEMENT UNE ligne, insérée juste après la ligne
+   `param (IDOR leads). Recon never writes hypotheses or findings.`, texte EXACT :
+   ``The deterministic `recon` also writes `assets.json` (consolidated asset inventory); `recon.md` is only its human view.``
+   `_manifest.json` INCHANGÉ (hash de manifeste inchangé). Golden routing régénéré DÉLIBÉRÉMENT (hyp. 397) : diff attendu = compteurs de
+   tokens des prompts qui chargent la skill recon ; si un golden enregistre l'arbre `bughunter_<t>/` après un recon, l'apparition de
+   `assets.json`/`recon.md` est attendue (diff normalisé AVANT régénération) ; tout autre diff = DÉFAUT à signaler.
+
+### S6-2.9 Résolutions de l'architecte (contradictions relevées, signalées au lead ; fail closed, réversibles par amendement)
+- **R1** (S6-2.3(3)) : C3 nu réinjecterait `t:p` pour un `t` couvert SEULEMENT par un actif URL restreint au chemin (`check_host` vrai, F7) ;
+  httpx sonderait `https://t:p/` puis `http://t:p/` (F8), URL que `covers_url` refuse ⇒ élargissement interdit par S6-2.2 et la contrainte
+  n°4. Correction : la double condition `covers_url` ; refus comptés sous `httpx_ports`.
+- **R2** (S6-2.1(1)) : la passe 1 reçoit désormais les URL d'actifs ; sans `-nfs` un actif `http://h/app/` partirait en `https://h/app/`
+  (origine non couverte, F8). Correction : `-nfs`.
+
+### S6-2.10 Invariants (tests écrits par l'ingénieur nommé, vérifiés et mutation-testés par le reviewer)
+- **I154 Phase 0** (core, `tests/test_recon_orchestration.py`, `ScopeGuard` RÉEL) — scope `*.ex.com`, `ex.org` (DOMAIN), `h.ex.net`
+  (HOSTNAME), `https://app.ex.io/app/` (URL), `198.51.100.7` (IP), `198.51.100.0/30`, un CIDR IPv6, une exclusion sur un hôte : listes
+  EXACTES (apex `ex.com` refusé et compté, `ex.org` absent de subfinder, URL non élargie, IP en ordre numérique), `dropped` et notes exacts ;
+  `/22` ⇒ 256 IP + note ; runner jamais appelé. Mutants : DOMAIN → subfinder, tri lexical des IP, `nmap_ips` pré-filtrées (rouges).
+- **I155 Ordre et 3 flux** (core, runner FAKE scripté) — ordre des argv : subfinder < httpx passe 1 < nmap < httpx passe 2 < katana < gau <
+  ffuf < nuclei ; stdin passe 1 = hôtes triés puis URL ; IP d'entrée refusée par le guard ⇒ absente de l'argv nmap et comptée sous `nmap` ;
+  IP nommée par un actif URL ⇒ dans l'argv nmap ; caps 25/10 ; clones absents de katana/ffuf ; wordlist ffuf = `select_wordlist`.
+- **I156 OOS à chaque étape** (core) — un élément hors scope injecté à CHACUNE des 9 phases est retiré ET compté : `list(oos_drops) ==
+  list(OOS_KEYS)`, valeurs exactes, suffixe ` [oos: N dropped]` exact ; la valeur n'apparaît dans aucun fichier écrit hors `raw/`, aucune
+  note, aucun champ de `ReconReport`. Au moins un wrapper monkeypatché rend une valeur hors scope : le re-filtre pipeline la retire et la
+  compte. Mutants : re-filtre retiré sur une phase, clé manquante ou réordonnée (rouges).
+- **I157 CDN** (core) — IP en scope (actif `https://203.0.113.10/`) listée par un enregistrement `cdn` True ⇒ absente de l'argv nmap,
+  `cdn_excluded == 1`, `oos_drops` inchangé ; la même IP comme IP d'entrée ⇒ présente. Mutants : « any » → « all », IP d'entrée exclue.
+- **I158 Réinjection** (core) — service http 8080 d'une IP listée par un hôte DOMAIN ⇒ `host:8080` sur stdin passe 2 ; 443 d'un hôte de
+  passe 1 ⇒ absent ; hôte couvert seulement par un actif URL ⇒ absent (R1) et compté `httpx_ports` ; résultat fusionné (`urls`, endpoints).
+- **I159 Clustering** (core) — 3 hôtes à clé identique ⇒ un cluster, id = formule S6-2.5(4), représentant = min, `clone_of` ; clé nulle ⇒
+  `cluster_id` None ; id identique entre deux runs à membres différents.
+- **I160 `assets.json`** (core) — clés EXACTES à chaque niveau, types, tris ; octets = sérialisation figée ; deux runs ⇒ octets égaux ;
+  aucun temporaire résiduel ; `views_dir=None` ⇒ aucun fichier.
+- **I161 `recon.md`** (core) — ligne 1 exacte, sections dans l'ordre, `|` échappé, titre ≤ 80, déterminisme ; aucun code de `src/` ne le lit.
+- **I162 `endpoints.jsonl`** (core) — toujours produit (même sans aucun outil installé), format inchangé, hits ffuf avec `status`.
+- **I163 Favicon** (core, `HttpClient` RÉEL + transport simulé + guard RÉEL) — `covers_url` faux ⇒ aucune requête ; > 25 origines ⇒ 25
+  requêtes triées ; URL toujours `<origine>/favicon.ico` ; 404/corps vide/exception ⇒ None ; `Halt` propagé ; `http=None` ⇒ zéro requête.
+- **I164 Empreinte** (tooling, `tests/test_recon_fingerprint.py`) — vecteurs de S6-2.1(4), longueurs de queue 0–3, `favicon_hash` décimal
+  signé ; aucune dépendance nouvelle (`pyproject.toml` inchangé).
+- **I165 httpx** (tooling) — argv EXACT ; aucun élément ne commence par `-favicon` (anti-régression) ; `-nfs` présent ; nouvelles clés et
+  types de `_parse_httpx` (bool rejeté pour `content_length`, IP non canonique ignorée, tri des `ips`).
+- **I166 subfinder** (tooling) — argv EXACT, pin en tête ; lignes JSON ⇒ `host` ; ligne simple ⇒ compat ; JSON invalide ignoré non compté.
+- **I167 nuclei** (tooling) — `tags=None` ⇒ argv identique à 94a30fa ; `tags` ⇒ `-tags` juste après la paire `-severity` ; pins en tête ;
+  tags invalides ⇒ skipped, rien lancé.
+- **I168 Wordlists** (tooling, `tests/test_recon_wordlists.py`) — 8 fichiers embarqués, ≤ 40 mots, TOUS valides ; surcharge utilisateur
+  par fichier (`XDG_CONFIG_HOME` temporaire) ; mots invalides écartés ; `select_wordlist` : `[]` ⇒ `["common"]`, `["PHP", "WordPress"]`
+  ⇒ `["common", "php", "wordpress"]`, plafond 80 ; `AssetKind` contient `"wordlists"`.
+- **I169 Zéro modèle, guard intact** (core + tooling) — test d'imports (AST) des trois modules ; `HttpClient` sous `TYPE_CHECKING` dans
+  `recon_pipeline.py` ; revue : `git diff -- src/bughunter/security` VIDE.
+- **I170 Skill et goldens** (core) — diff de `recon/SKILL.md` = la ligne figée seule ; `_manifest.json` inchangé ; régénération limitée au
+  diff attendu de S6-2.8(3).
+
+### S6-2.11 Rôles, tests existants, gate, unités
+Exactement 4 rôles. **architect** : ce PLAN. **tooling-engineer** : S6-2.1 (`external.py`, `fingerprint.py`, `wordlists.py`,
+`src/bughunter/wordlists/*.txt`, `assets.py`) + I164–I168 et sa part de I169. **core-engineer** : S6-2.2–S6-2.8 (`recon_pipeline.py`,
+câblage CLI/MCP, skill, régénération golden) + I154–I163, I169, I170, dont le test de gate `tests/test_recon_orchestration.py` (runner
+FAKE scripté). **reviewer** (sans outil d'écriture) : `./scripts/check.sh` vert, mutants nommés, invariants, diff `security/` vide.
+1. Tests existants mis à jour et LISTÉS au commit : `tests/test_recon_pipeline.py` (`_seed_targets` supprimé, DOMAIN hors subfinder/gau,
+   étapes `phase0`/`nmap` en plus, suffixes OOS), `tests/test_recon_external.py` (argv subfinder/httpx), `tests/test_s5b_assets.py` si le
+   littéral `AssetKind` y est épinglé. `test_recon_nuclei_offline.py`, `test_recon_nmap_ffuf.py`, `test_recon_isolation.py` restent verts sans
+   modification.
+2. Ordre : tooling (unité 2) AVANT core (unité 3). Unités (commit SEULEMENT sur ordre du lead) : (1) `docs(plan): freeze S6-2 —
+   deterministic recon orchestration (v1.34)` ; (2) `feat(recon): httpx fingerprint, subfinder json, nuclei tags, wordlists (S6-2)` ;
+   (3) `feat(recon): phase-0 routing, nmap/ffuf wiring, assets.json + recon.md (S6-2)`.
+3. Suivis OUVERTS : câblage campagne (`http`, `views_dir`) ; actifs IP/CIDR dans le guard (rend le flux 3 effectif, F4) ; segments point
+   à paramètre (S6-1.8(3)(a)).
+
+### S6-2.12 Amendement v1.34.1 — BLOCK du relecteur (prévaut sur S6-2.2(2), S6-2.3(2)/(7)/(9), S6-2.8(2), S6-2.11(1) pour ces points)
+> PLAN seul, aucun code. Revue de `16cf8ce` (core) : BLOCK, contrainte dure n°4. `c2faff7` (tooling) n'est pas en cause. Le défaut
+> existait déjà à 94a30fa. Guard INCHANGÉ : `git diff -- src/bughunter/security` reste VIDE. Tout ce que S6-2.12 ne cite pas est inchangé.
+
+**Constat (16cf8ce).** Scope `*.ex.com` + actif URL `https://ex.com/shop/` : `check_host("ex.com")` est vrai (F7) mais `covers_url` est
+faux pour `https://ex.com/` et `http://ex.com/`. Pourtant `ex.com` nu atteint le stdin httpx (recon_pipeline.py:392/:839) ⇒ httpx sonde
+les deux racines (F8) ; `https://ex.com/` est semé dans `endpoints.jsonl` (:833) et, avec `light_nuclei`, atteint le stdin nuclei (:909).
+
+1. **Porte d'entrée de la passe 1 (même règle que R1)** : un hôte `h` n'entre dans la passe 1 que si `check_host(h).allow` ET
+   `covers_url(f"https://{h}/")` ET `covers_url(f"http://{h}/")`. Sinon il est retiré et compté sous l'étape qui l'a produit : `phase0`
+   pour une graine de scope (S6-2.2(2), `ReconSeeds.httpx_hosts` filtré ainsi), `subfinder` pour un hôte découvert (re-filtre
+   S6-2.4(2)). Fail closed : un scope qui exclut une seule racine retire l'hôte nu. Celui-ci reste sondé à travers tout actif URL qui le
+   nomme (`seeds.httpx_urls`).
+2. **Graine d'endpoint** (S6-2.3(9)) : `https://{h}/` n'est enregistré que si `covers_url(f"https://{h}/")`.
+3. **Balayage nuclei** (S6-2.3(8)) : `sweep_urls` sont filtrées par `covers_url` AVANT le lancement ; chaque refus compte sous `nuclei`.
+4. **Repli katana** (écart (b) ci-dessous) : il garde son filtre `covers_url`.
+5. **Écarts ACCEPTÉS** (actés, sans effet sur la sécurité) :
+   (a) **ERRATUM S4.17.3/I89** : `-all` est légitime sur l'argv subfinder (S6-2.1(2), sources passives F3). Il est retiré de la liste
+       « jamais sur argv » de §S4.17.3 (renvoi posé sur place) ; I89 se lit avec cette liste corrigée.
+   (b) **Repli katana** (amende S6-2.3(7)) : si la passe 1 ne rend aucune URL vivante, katana reçoit `https://{h}/` pour chaque hôte de
+       `candidate_hosts` vérifiant `covers_url`. Même ordre, dédup et cap `_MAX_CRAWL_TARGETS` que S6-2.3(7).
+   (c) **Errata S6-2.11(1)/S6-2.8(2)** : `test_recon_isolation`, `test_recon_nuclei_offline`, `test_halt_engine`, `test_hourly_cap` et
+       `test_unattended_resume` ont été mis à jour légitimement. Sortie CLI `recon` : + ligne `[ran ] phase0`, + ligne `[skip] nmap`
+       (nmap absent) ; plus de ligne subfinder/gau pour un scope sans wildcard (hyp. 395) ; UNE construction de `HttpClient` comptée par
+       run `recon`.
+   (d) **Cosmétique `recon.md`** (amende S6-2.7) : ligne séparatrice de table, `cdn` rendu `yes`/`no`, ligne vide après l'en-tête. Le
+       rendu reste pur et octet-déterministe.
+6. **Invariants** (tests écrits par le core-engineer, scope F7 = `*.ex.com` + `https://ex.com/shop/`, `ScopeGuard` RÉEL, runner FAKE) :
+   - **I171 Porte de passe 1** — `ex.com` absent du stdin httpx et compté sous `phase0`. subfinder rend `ex.com` (gardé par son wrapper,
+     F7) ⇒ absent du stdin et compté sous `subfinder`. `https://ex.com/shop/` reste sur le stdin. Mutants : une seule racine vérifiée,
+     `check_host` seul (rouges).
+   - **I172 Graine d'endpoint** — aucune ligne `https://ex.com/` dans `endpoints.jsonl` ; la ligne `https://ex.com/shop/` est présente.
+   - **I173 Balayage nuclei** — `light_nuclei=True` et une URL non couverte injectée en amont par monkeypatch ⇒ elle est absente du stdin
+     nuclei et comptée sous `nuclei`.
+   - **I174 Repli katana** — httpx absent + scope F7 ⇒ aucune cible katana `https://ex.com/` ; les replis restants vérifient
+     `covers_url`. Tue P26 (filtre du repli retiré ⇒ rouge).
+   - **I175 R1 sur une racine** — actif URL http seul `http://203.0.113.10:8080/` + service nmap http 8080 sur cette IP ⇒
+     `https://203.0.113.10:8080/` est refusé ⇒ cible non réinjectée et comptée sous `httpx_ports`. Tue P20 (un seul schéma vérifié).
+   - **I176 Re-filtre des endpoints** — un wrapper rend un endpoint hors scope dont l'URL n'est pas dans `urls` ⇒ endpoint retiré de
+     tout fichier et compté sous sa phase. Tue P08 (re-filtre limité à `urls`).
+7. **Hypothèses** : NOUVELLES 399–403 (§13).
+8. **Attribution** : core-engineer (`recon_pipeline.py`, I171–I176) ; reviewer : gate, mutants P08/P20/P26 + mutants de I171–I173, diff
+   `security/` vide. Unité suggérée : `fix(recon): gate pass-1 bare hosts on both scheme roots, filter nuclei sweep (S6-2.12)`.
+
+### S6-2.13 Livraison S6-2 (v1.34.2, 2026-12-10) (prévaut sur S6-2.11 pour ces points)
+> Revue : BLOCK au premier passage (élargissement hôte nu en passe 1, préexistant à 94a30fa), corrigé par §S6-2.12 ; PASS au second
+> passage. Gate : ruff OK, mypy --strict OK (126 fichiers), `11817 passed, 2 skipped`. Mutants : 75 lancés, 72 tués, avec
+> `PYTHONDONTWRITEBYTECODE=1` et `__pycache__` purgé. Diff `security/` vide (guard INCHANGÉ). Commits : `7f50010` PLAN v1.34, `c2faff7`
+> outillage, `16cf8ce` orchestration + vues, `a0e2111` PLAN v1.34.1, `e09ffd9` correctif.
+
+1. **Survivants équivalents** : P37 (aucune autre IP n'atteint nmap sous F4), W06 (`_word_ok` rejette déjà `#`), N04 (`check_host` retiré
+   de `_pass1_host_ok` : redondant tel que câblé, le wrapper subfinder l'applique et les hôtes phase0 sont déjà parsés). Test optionnel
+   (hôte malformé sur stdin httpx) pour tuer N04.
+2. **Suivis OUVERTS** (décision utilisateur, hors S6-2) :
+   (a) flux 3 (IP/CIDR → nmap) routé mais fermé tant que le guard refuse les actifs IP/CIDR (hyp. 376) : chaque IP d'entrée est
+       comptée sous `oos_drops["nmap"]` ;
+   (b) `assets.json` non écrit par la campagne (`views_dir=None`, hyp. 384) ;
+   (c) S6-1.8(3)(a) (segments point à paramètre, guard) toujours ouvert.
+
+## Incrément S6-3 — guard : actifs IP/CIDR et segments point (FIGÉ v1.35, 2026-12-10 ; base 1470b0e)
+> PLAN seul, aucun code. Sémantique DÉCIDÉE par l'utilisateur (via le lead), figée telle quelle ; une seule résolution architecte (R1,
+> fail closed). Seul `src/bughunter/security/scope.py` change (+ tests) ; `scope_guard.py` (diff VIDE, contrainte dure), `parse_http_url`,
+> `config.py`, `recon_pipeline.py`, `external.py` INCHANGÉS. Prévaut sur hyp. 376 et S6-2 F4. Ferme S6-1.7(8)(a)/(b), S6-1.8(3)(a)/(b),
+> S6-2.13(2)(a)/(c). Invariants I177–I183, hyp. 404–413 (§13).
+
+### S6-3.1 Faits (F1–F5 vérifiés par le lead, F6 par l'architecte ; lignes à 1470b0e)
+(F1) `asset_allows_host` (scope.py:285) finit par `return False` pour les formats IP/CIDR (hyp. 376). `detect_scope_asset` normalise déjà
+l'IP (`_detect_ip` : IPv4 décimal pointé strict sans zéro de tête ; IPv6 via `ipaddress`, `str` canonique) et le CIDR
+(`f"{address}/{prefix}"`, bits d'hôte possibles ⇒ parser avec `strict=False`). `ScopeAsset.executable` n'est jamais lu à l'exécution
+(grep) — INCHANGÉ.
+(F2) `config._split_exclusions` (config.py:453) range les exclusions IP/CIDR, normalisées, dans `policy.host_exclusions` ; `is_excluded`
+(scope.py:213) ne fait que du filtrage chaîne/wildcard ⇒ aujourd'hui une exclusion CIDR n'exclut RIEN.
+(F3) `recon_pipeline._asset_seeds` développe déjà les CIDR IPv4 (≤ 256 hôtes, troncature notée) et écarte l'IPv6 avec note ; chaque IP
+passe ensuite par `guard.check_host` (recon_pipeline.py:462/624, `run_nmap` external.py:1160). Aucun changement de pipeline : le flux 3
+(IP/CIDR → nmap) s'allume de lui-même.
+(F4) `ipaddress` : `IPv4Address in IPv6Network` vaut False (pas d'exception) ; `ip_address('fe80::1%eth0') in ip_network('fe80::/64')`
+vaut True (zone ignorée) ⇒ les zone ids doivent être refusés EXPLICITEMENT ; `urlsplit('http://[fe80::1%25eth0]/').hostname ==
+'fe80::1%25eth0'`.
+(F5) `asset_allows_url` est l'UNIQUE prédicat d'appartenance d'URL (`check_url`, `check_redirect`, `covers_url`, `check_callback`,
+`Scope.allows_url`) ; `run_ffuf` applique son refus local de segment point (motif [4]) AVANT le guard (motif [5]) ⇒ motifs de
+`FFUF_URL_REFUSALS` inchangés. Règle dans `parse_http_url` REJETÉE : aussi classifieur URL/hôte (campagne, admission, moteur, checkpoints),
+et l'ordre des motifs de `run_ffuf` changerait (I153).
+(F6) `detect_scope_asset('fe80::%eth0/64')` ⇒ CIDR `fe80::%eth0/64` et `IPv6Address('fe80::1') in ip_network('fe80::%eth0/64')` vaut
+True ; `_IPV4_RE`/`_OCTET_RE` (ancrés par `$`) tolèrent un `\n` final, alors que `ipaddress.IPv4Address('1.2.3.4\n')` lève.
+
+### S6-3.2 Sémantique FIGÉE (`scope.py` seul ; core-engineer)
+Contrat (privé, non exporté) :
+```python
+def _ip_literal(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None: ...
+def _has_dot_segment(path: str) -> bool: ...
+```
+1. **`_ip_literal`** — IPv4 UNIQUEMENT en décimal pointé strict (même règle que `_detect_ip` : `_IPV4_RE` + `_OCTET_RE` ≤ 255) ⇒
+   `0x7f.0.0.1`, `2130706433`, `127.1`, `203.000.113.005`, `203.0.113.5.` ne sont PAS des IP. IPv6 seulement si `value` contient `:`,
+   AUCUN `%` (zone id), AUCUN `[`/`]`, et si `ipaddress.IPv6Address(value)` parse. Sinon None. Ne lève JAMAIS. L'adresse est construite par
+   `ipaddress.IPv4Address(value)` / `IPv6Address(value)` (ValueError ⇒ None) : un `\n` final toléré par `$` est donc refusé (F6, hyp. 411).
+2. **`asset_allows_host`** — nouvelle branche pour `fmt` `IP`/`CIDR` : `address = _ip_literal(host)` ; None ⇒ False. `IP` ⇒
+   `address == ipaddress.ip_address(asset.normalized)` (égalité canonique v4/v6 ; un actif à zone ne correspond jamais). `CIDR` ⇒
+   `address in ipaddress.ip_network(asset.normalized, strict=False)` (versions différentes ⇒ False). Toute ValueError ⇒ False. RIEN
+   d'autre ne change dans la fonction : branches DOMAIN/SUBDOMAIN/HOSTNAME/WILDCARD et URL identiques à l'octet près.
+   **R1 (résolution architecte, fail closed, F6)** : un actif `CIDR` dont `normalized` contient `%` ne correspond JAMAIS (symétrique de
+   l'actif IP à zone ; sans cela `fe80::1` serait admis sous `fe80::%eth0/64`). Hyp. 410.
+3. **Disjonction (invariant)** — un actif IP/CIDR n'admet JAMAIS un nom DNS (`_ip_literal` vaut None pour tout nom) ; un actif
+   DOMAIN/SUBDOMAIN/HOSTNAME/WILDCARD n'admet JAMAIS un littéral IP (code inchangé : `normalize_fqdn` rejette l'IPv4-comme-FQDN et `:` ;
+   HOSTNAME = un seul label). Actifs URL INCHANGÉS (égalité de chaîne sur leur propre autorité : une URL à autorité IP littérale continue de
+   couvrir ce littéral, une URL nommée ne couvre jamais une IP). AUCUNE résolution DNS dans le guard : appartenance purement syntaxique.
+   L'IPv6 mappée IPv4 (`::ffff:a.b.c.d`) ne correspond PAS à un actif IPv4 (versions différentes, fail closed).
+4. **Strictement additif côté admission** — l'ensemble des paires (actif, hôte) admises ne grandit QUE pour des hôtes littéraux IP sous
+   des actifs IP/CIDR.
+5. **Exclusions deny-first** — `is_excluded` garde ses contrôles chaîne/wildcard EN PREMIER puis AJOUTE : si `_ip_literal(host)` est une
+   adresse et que la règle parse en `ipaddress.ip_network(rule, strict=False)` (IP nue = /32 ou /128 ; ValueError ⇒ règle ignorée), exclu
+   si l'adresse est dans ce réseau, OU si l'hôte est IPv6 avec `ipv4_mapped` non None et l'IPv4 mappée dans ce réseau. N'élargit que
+   l'ensemble refusé.
+6. **Segments point = REJET (pas de normalisation)** — `_has_dot_segment(path)` vrai ssi un segment `s` de `path.split("/")` vérifie
+   `unquote(s).split(";", 1)[0] in (".", "..")` : couvre `.`, `..`, `..;`, `.;x`, `..%3b`, `..;jsessionid=x` (`%2e`/`%2f`/`%5c`/`%25`/`\`
+   déjà refusés par `parse_http_url`). Appliqué en tête de `asset_allows_url` sur le chemin de l'URL DEMANDÉE (après le refus existant
+   parse/userinfo), pour TOUT format d'actif (un segment point contourne aussi une exclusion d'URL à préfixe `/admin/*` sous un actif
+   DOMAIN). Effet : `check_url` ⇒ `OUT_OF_SCOPE` (aucun actif ne couvre), `covers_url` ⇒ False. `https://h/app/.well-known`,
+   `https://h/app/x..y`, `https://h/app/...` restent couverts. La requête n'est pas inspectée. `parse_http_url` INCHANGÉ ; le refus local
+   de `run_ffuf` reste en défense en profondeur.
+
+### S6-3.3 Suivis fermés et textes remplacés
+- §S6-1.7(8)(a) FERMÉ : segments point rejetés par le guard pour tous les outils (point 6) ; échappements déjà refusés en amont (erratum
+  I153, §S6-1.8(1)). §S6-1.8(3)(a) FERMÉ (segments point à paramètre, point 6). §S6-1.7(8)(b) et §S6-1.8(3)(b) FERMÉS (points 1–5).
+- S6-2 F4 (« Guard INCHANGÉ ») REMPLACÉ ; §S6-2.13(2)(a)/(c) et la partie guard de §S6-2.11(3) FERMÉES : le flux 3 est effectif (I183).
+- Hyp. 376 REMPLACÉE par 404 ; 375, 377 et 380 annotées en place (§13).
+- Restent OUVERTS : §S6-2.13(2)(b) (`assets.json` non écrit par la campagne) ; IPv6 jamais scannée par nmap (hyp. 409).
+
+### S6-3.4 Invariants (core-engineer, `tests/test_scope_ip_cidr.py` sauf I183 ; vérifiés et mutation-testés par le reviewer)
+- **I177 Égalité IP canonique** — actif `203.0.113.5` admet `203.0.113.5`, refuse `203.0.113.6` ; actif `2001:db8::1` (saisi aussi
+  `2001:DB8:0:0::1` et `[2001:db8::1]`) admet `2001:db8::1`, `2001:DB8::1`, `2001:0db8:0:0:0:0:0:1`, refuse `2001:db8::2` ; actif
+  `fe80::1%eth0` ne correspond jamais. `ScopeGuard` RÉEL : `check_host` ALLOW, `check_url("http://[2001:db8::1]/")` ALLOW. Mutant : branche
+  IP retirée (rouge).
+- **I178 Appartenance CIDR** — `10.0.0.0/24` admet `10.0.0.0`, `10.0.0.1`, `10.0.0.255`, refuse `10.0.1.0` et `9.255.255.255` (juste hors
+  bornes) ; `10.0.0.5/24` (bits d'hôte) admet `10.0.0.77` ; `2001:db8::/32` admet `2001:db8:ffff::1`, refuse `2001:db9::` ; `/32` IPv4 et
+  `/128` IPv6 = égalité ; `10.0.0.0/8` refuse `2001:db8::1` et `::ffff:10.0.0.1` (versions) ; `fe80::%eth0/64` refuse `fe80::1` (R1).
+  Mutants : `strict=False` retiré, `in` → `==`, garde `%` CIDR retirée (rouges).
+- **I179 Disjonction et ajout strict** — actifs IP/CIDR refusent `example.com`, `localhost`, `a.10.0.0.1.example` ; actifs DOMAIN
+  `example.com`, SUBDOMAIN, HOSTNAME `localhost`, WILDCARD `*.example.com` refusent `127.0.0.1`, `::1`, `203.0.113.5`. Preuve d'ajout
+  strict : (i) `git diff 1470b0e -- src/bughunter/security/scope.py` ne touche AUCUNE ligne des branches nom/URL de `asset_allows_host`
+  (relu par le reviewer) ; (ii) corpus FIGÉ de paires (actif non IP/CIDR, hôte) — actifs DOMAIN, SUBDOMAIN, HOSTNAME, WILDCARD, URL
+  `https://203.0.113.5/app/`, URL `https://example.com/` ; hôtes `example.com`, `a.example.com`, `localhost`, `203.0.113.5`, `127.0.0.1`,
+  `::1`, `2001:db8::1`, `0x7f.0.0.1`, `2130706433`, `[::1]`, `fe80::1%eth0`, `""` — verdicts attendus calculés sur 1470b0e (copie
+  jetable) et figés en LITTÉRAUX dans le test. Toute paire changée = BLOCK.
+- **I180 Formes alternatives refusées, jamais d'exception** — sous `127.0.0.1` et `127.0.0.0/8` : `0x7f.0.0.1`, `2130706433`, `127.1`,
+  `127.000.000.001`, `127.0.0.1.`, `127.0.0.1\n`, ` 127.0.0.1`, `[127.0.0.1]` ; sous `fe80::/64` : `fe80::1%eth0`, `fe80::1%25eth0`,
+  `[fe80::1]` ; plus `""`, `:`, `::::`, `1.2.3`, `256.0.0.1` ⇒ tous False, aucune exception (`_ip_literal` direct ET `asset_allows_host`) ;
+  `check_url("http://[fe80::1%25eth0]/")` sous `fe80::/64` ⇒ refus. Mutants : garde `%` retirée (rouge) ; gardes `:` et `[`/`]` retirées
+  = équivalents attendus (`IPv6Address` les rejette déjà), à documenter.
+- **I181 Exclusions IP/CIDR deny-first** — actif `10.0.0.0/24` + exclusion `10.0.0.128/25` ⇒ `10.0.0.129` refusé, `10.0.0.127` admis ;
+  exclusion IP nue `10.0.0.7` ⇒ `10.0.0.7` refusé ; `is_excluded("::ffff:10.0.0.9", ["10.0.0.0/24"])` vrai ; règle non réseau
+  (`*.example.com`) ignorée par la nouvelle branche sans exception ; résultats chaîne/wildcard existants inchangés. `ScopeGuard` RÉEL
+  chargé par `config` : `check_host` ⇒ motif d'exclusion existant. Mutants : branche `ipv4_mapped` retirée, `in` → `==` (rouges).
+- **I182 Segments point rejetés** — actif `https://h/app/` + exclusion `/admin/*`, puis actif DOMAIN `h` : `https://h/app/../admin/`,
+  `https://h/app/./x`, `https://h/app/..`, `https://h/app/..;/admin/`, `https://h/app/.;/x`, `https://h/app/..%3b/admin/`,
+  `https://h/app/..;jsessionid=x/admin/` ⇒ `check_url` `OUT_OF_SCOPE`, `covers_url` False ; `https://h/app/.well-known`,
+  `https://h/app/x..y`, `https://h/app/...`, `https://h/app/?q=../x` couverts. `test_recon_nmap_ffuf.py` (I153, `FFUF_URL_REFUSALS`) vert
+  SANS modification. Mutants : `unquote` retiré, `split(";", 1)[0]` retiré, contrôle limité aux actifs URL (rouges).
+- **I183 Pipeline** (core, `tests/test_recon_orchestration.py`, runner FAKE) — monde `world` : argv nmap = `[INPUT_IP, SCAN_IP]` (tri
+  `_ipv4_int`), `CDN_IP` absent ; `EXPECTED_DROPS["nmap"]` 2 ⇒ 1 (`STRAY_IP` seul) ; `phase0.nmap` de `assets.json` inchangé. Une IP
+  résolue en passe 1, couverte par un actif CIDR mais hors des graines Phase 0 (CIDR `/22` tronqué à 256, I154) : `cdn` True ⇒ absente de
+  l'argv nmap, `cdn_excluded == 1`, `oos_drops` NON incrémenté ; sans `cdn` ⇒ présente. Une IP Phase 0 n'est jamais exclue CDN (I157
+  inchangé).
+
+### S6-3.5 Tests existants, rôles, gate, unités
+1. `tests/test_recon_orchestration.py` fige l'ancien refus : commentaire de `INPUT_IP` (« refused by the guard (hyp. 376) »),
+   `test_nmap_argv_keeps_the_url_named_ip_only`, `EXPECTED_DROPS["nmap"]`. Ces assertions sont MISES À JOUR à la nouvelle vérité
+   (`INPUT_IP` scanné), chaque changement justifié par I183 et listé au commit. AUCUNE autre assertion existante ne peut être affaiblie ;
+   `tests/test_scope.py` (dont `executable` False pour IP/CIDR), `test_recon_nmap_ffuf.py`, `test_runner_egress.py` restent verts SANS
+   modification.
+2. Rôles. **core-engineer** : `src/bughunter/security/scope.py` SEUL + nouveau `tests/test_scope_ip_cidr.py` (I177–I182) + mises à jour de
+   `tests/test_recon_orchestration.py` (I183). **reviewer** (sans outil d'écriture) : gate `./scripts/check.sh` (make non installé) vert ;
+   mutants nommés en I177–I182 sur copie jetable avec `PYTHONDONTWRITEBYTECODE=1` et `__pycache__` purgé ; `git diff --stat 1470b0e --
+   src/` ne liste QUE `scope.py` ; contrainte dure : `git diff 1470b0e -- src/bughunter/security/scope_guard.py` VIDE ; relit I179(i).
+3. Unités (commit SEULEMENT sur ordre du lead) : (1) `docs(plan): S6-3 frozen — guard IP/CIDR membership, dot-segment rejection (v1.35)` ;
+   (2) `feat(scope): IP/CIDR asset membership and exclusions, dot-segment rejection (S6-3)`.
+
+### S6-3.6 Amendement v1.35.1 (prévaut sur S6-3.4 I182/I183 et S6-3.5(1) pour ces points)
+> PLAN seul. Trois points relevés par le core-engineer à l'implémentation, acceptés par le lead. Sémantique S6-3.2 INCHANGÉE.
+1. **CONTRADICTION S6-3.5(1)/I182** : `tests/test_recon_nmap_ffuf.py:714` (`test_dot_segment_or_escape_base_is_refused`) affirme
+   `guard.covers_url(url)  # the guard alone would let it through` pour `_DOT_SEGMENTS` (`https://h/app/../admin`, `/app/./x`, `/app/..`),
+   c.-à-d. épingle le trou que S6-3.2(6) ferme. Devient `assert not guard.covers_url(url)  # S6-3.2(6): the guard rejects it too`. La note
+   d'étape reste `dot segment or escape in path` : l'ordre des refus de `run_ffuf` est inchangé (F5 ; vérifié, 31 passed). AJOUTÉE à la
+   liste des assertions modifiables de S6-3.5(1) ; c'est un RENFORCEMENT. « `test_recon_nmap_ffuf.py` vert SANS modification » (I182,
+   S6-3.5(1)) se lit : sans autre modification que celle-ci.
+2. **Deltas I183** (conséquences directes de l'admission de `INPUT_IP`, autorisés et listés au commit) : `assets.json` gagne un
+   enregistrement d'hôte `INPUT_IP` (fmt IP, source scope) ⇒ la liste des hôtes de `test_assets_json_schema_types_and_order` le contient et
+   le nombre d'actifs de `test_no_views_dir_writes_no_view` passe de 8 à 9 ; `recon.md` : `- nmap: 2` ⇒ `- nmap: 1` ;
+   `test_oos_drops_exact_per_phase_with_suffixes` et `test_cdn_ip_is_excluded_from_nmap_but_not_counted_oos` suivent via
+   `EXPECTED_DROPS["nmap"]` 2 ⇒ 1. Aucune autre assertion ne peut être affaiblie.
+3. **ERRATUM I182** : « actif DOMAIN `h` » est un label unique, classé HOSTNAME. Lire actif DOMAIN `h.example`, avec les URL de I182 sur
+   l'hôte `h.example`. Bizarrerie PRÉEXISTANTE, hors S6-3 et INCHANGÉE : l'actif URL `https://[2001:db8::1]/` est normalisé en
+   `https://2001:db8::1/` et ne couvre rien (fail closed). Suivi OUVERT (normalisation des actifs URL IPv6, incrément ultérieur).
+
+### S6-3.7 Livraison S6-3 (v1.35.2, 2026-12-10) (prévaut sur S6-3.5 pour ces points)
+> Revue : BLOCK au premier passage (trou de test : mutant X18 `strict=False` → `strict=True` dans `is_excluded` SURVIVANT, alors que
+> `_split_exclusions` conserve une exclusion à bits d'hôte `10.0.0.5/24` ⇒ le guard aurait échoué OUVERT), corrigé par tests seuls
+> (`f5747b4`) ; PASS au second passage. Gate : ruff OK, mypy OK, `12187 passed, 2 skipped`. Mutants : 25 lancés, 22 tués, 0 survivant.
+> Commits : `73fa0e9` PLAN v1.35, `803fa28` PLAN v1.35.1, `a0e1401` guard, `f5747b4` tests de revue.
+
+1. **Équivalents** : M4 (Python ≥ 3.11 : `ipaddress` impose déjà les règles d'octet ; fuzz de 402 220 entrées, 0 différence), M6 (crochets)
+   et X21 (contrôle `:`), tous deux déjà rejetés par `IPv6Address` (attendus, I180).
+2. **Preuve de disjonction (I179)** : 1 602 paires (actif non IP, hôte) identiques à 1470b0e. URL : 792 × 35, seuls changements = segment
+   point True ⇒ False et littéral IP sous IP/CIDR False ⇒ True. `is_excluded` n'exclut jamais moins qu'avant.
+3. **Suivis OUVERTS** (hors S6-3, décision utilisateur) :
+   (a) **HIGH**, guard, `scope_guard.py:407-410` `_url_excluded` : actif `h.example` + exclusion `/admin/*` ⇒ `/%61dmin/`, `//admin/` et
+       `/ADMIN/` admis (vérifié par le reviewer). Contournement PRÉEXISTANT des exclusions de chemin. **FERMÉ v1.36, §S6-4.**
+   (b) `..%00` et l'UTF-8 surlong `%c0%ae%c0%ae` ne sont pas traités comme segments point. **FERMÉ v1.36, §S6-4.**
+   (c) Un hôte IPv4 n'est pas exclu par une règle `::ffff:…/120` ; NAT64, 6to4 et IPv4-compatible non dépliés (n'importe que si un actif
+       IPv6 couvre ces plages).
+   (d) `check_host` retire les blancs avant comparaison ⇒ `"10.0.0.1\n"` admis au niveau du guard (hyp. 411 ne vaut qu'au niveau
+       `_ip_literal`). **FERMÉ v1.36, §S6-4.**
+   (e) Actif URL `https://[2001:db8::1]/` normalisé sans crochets, ne couvre rien (fail closed ; §S6-3.6(3)).
+
+## Incrément S6-4 — guard : normalisation canonique du chemin, exclusions durcies (FIGÉ v1.36, 2026-12-10 ; base 04ee258)
+> PLAN seul, aucun code. Sémantique DÉCIDÉE par l'utilisateur et le lead, figée telle quelle ; les « (précision) » de l'architecte n'en
+> changent pas le sens. Contrainte dure : RESSERREMENT SEUL (aucune requête refusée à 04ee258 n'est admise). Seuls
+> `src/bughunter/security/scope.py` et `scope_guard.py` changent (+ tests) ; `parse_http_url`, `config.py`, `recon_pipeline.py` INCHANGÉS.
+> Ferme §S6-3.7(3)(a)/(b)/(d). Invariants I184–I189, hyp. 414–420 (§13).
+
+### S6-4.1 Faits (F1–F6 vérifiés par le lead, F7–F9 par l'architecte ; lignes à 04ee258)
+(F1) `ScopeGuard._url_excluded` (scope_guard.py:407) teste `path.startswith(prefix)` sur le chemin BRUT. Actif DOMAIN `h.example` +
+exclusion `https://h.example/admin/*` (⇒ `url_exclusions` `/admin/*`, `config._split_exclusions`) : `/%61dmin/`, `//admin/`, `/ADMIN/` ⇒
+`check_url` ALLOW, `covers_url` True (suivi §S6-3.7(3)(a), HIGH).
+(F2) `/x/..%00/admin/`, `/%c0%ae%c0%ae/admin/`, `/%zz` ⇒ ALLOW (suivi (b) + échappements malformés).
+(F3) NOUVEAU (hors suivis) : contournement d'exclusion d'HÔTE par point final. Actif `*.w.example` + exclusion `admin.w.example` :
+`admin.w.example.`, `admin.w.example..`, `ADMIN.w.example.` ⇒ `check_url` et `check_host` ALLOW — la couverture normalise
+(`normalize_fqdn` : `lower` + `rstrip(".")`), `is_excluded` compare brut. Même classe que (a) ⇒ traité ici.
+(F4) `check_host` fait `host.strip()` : `"10.0.0.1\n"`, `" 10.0.0.1"`, `"10.0.0.1\t"` ⇒ ALLOW sous `10.0.0.0/24` (suivi (d)).
+(F5) Usages NÉGATIFS de `check_host` (refus = « hors scope ») : cli.py:3184 (`_runner_check_endpoints`), campaign/admission.py:112/117/269.
+Hôte e-mail déjà refusé s'il porte blanc/contrôle (runner/config.py:452 `_email_host`), hôte webhook issu de `urlsplit`, la CLI retire
+d'abord UN point final ⇒ aucun relâchement pratique ; l'admission ne fait que réétiqueter des rejets. Le reviewer revérifie.
+(F6) La couverture des actifs URL compare le chemin BRUT (`split.path.startswith(f"{path}/")`) ; comparer un chemin décodé ÉLARGIRAIT
+l'admission (`/%61pp/x` ou `//app/x` sous l'actif `https://h/app/`).
+(F7) `_runner_check_endpoints` lit AUSSI `covers_url` négativement (cli.py:3186) : un webhook `https://admin.w.example./` (cas F3) passe
+de « dans le scope » (config refusée) à « hors scope », exactement comme la forme sans point, déjà acceptée à 04ee258 (`check_host`
+EXCLUDED, `covers_url` False) ⇒ alignement, aucune admission guard. `check_webhook_url` (runner/channels.py:206) refuse blancs et
+contrôles ⇒ le point 5 n'y change rien.
+(F8) `unquote_to_bytes` laisse tel quel un `%` malformé, que l'étape (3) rejette ensuite : l'étape (1) est SUBSUMÉE (mutant « (1)
+retirée » équivalent). `unquote_to_bytes("/\ud800")` lève `UnicodeEncodeError` (substitut isolé brut).
+(F9) `str.lower()` applique le contexte du sigma final : `"/AΣ".lower() == "/aς"` mais `"/AΣB".lower() == "/aσb"`.
+
+### S6-4.2 Sémantique FIGÉE (core-engineer)
+Contrat : signatures existantes INCHANGÉES ; une seule fonction nouvelle, PUBLIQUE, dans `scope.py` :
+```python
+def canonical_path(path: str) -> str | None: ...   # LE point unique de normalisation de chemin ; ne lève JAMAIS
+```
+1. **`canonical_path`** — étapes DANS L'ORDRE, tout échec ⇒ None :
+   (1) un `%` non suivi de 2 chiffres hexadécimaux (échappement malformé ou tronqué) ⇒ None ;
+   (2) décodage UNIQUE en octets (`urllib.parse.unquote_to_bytes`) puis UTF-8 STRICT ; toute `UnicodeError` ⇒ None (surlong `%c0%ae`,
+       `%ff`, substitut `%ed%a0%80`, tronqué `%e2%82` ; (précision, F8) substitut isolé brut ⇒ `UnicodeEncodeError` ⇒ None) ;
+   (3) texte décodé contenant `%` (l'entrée portait `%25` : pas de second décodage), `\` ou un caractère de `[\x00-\x1f\x7f-\x9f]` (NUL,
+       contrôles C0, DEL, C1) ⇒ None ;
+   (4) nombre de `/` décodés ≠ nombre de `/` bruts (le décodage a introduit un `/`) ⇒ None ;
+   (5) `_has_dot_segment(path)` (fonction S6-3 réutilisée telle quelle ; après (1)–(4), son `unquote` par segment égale le décodage
+       strict) ⇒ None ;
+   (6) retour : texte décodé, chaque segment coupé à son premier `;` (paramètres de chemin retirés), PUIS suites de `/` fusionnées en une
+       seule ((précision) un segment vidé par la coupe fusionne : `/;x/admin` → `/admin`), CASSE CONSERVÉE.
+   `%2e`/`%2f`/`%5c`/`%25`, `\` et contrôles bruts sont déjà refusés en amont (`parse_http_url`, `_normalize_url`) : défense en
+   profondeur, `canonical_path` ne s'appuie pas sur eux.
+2. **Couverture** — dans `asset_allows_url`, `_has_dot_segment(split.path)` est REMPLACÉ par `canonical_path(split.path) is None ⇒
+   False` ; rien d'autre ne change. PORTE DE VALIDITÉ, JAMAIS base de la comparaison de préfixe (F6, hyp. 414). Refus ⊇ refus S6-3
+   (étape (5)) ⇒ `OUT_OF_SCOPE`.
+3. **Exclusion de chemin** (`ScopeGuard._url_excluded(path)`) — `canon = canonical_path(path)` ; None ⇒ True (fail closed). Pour chaque
+   règle, `prefix` dérivé COMME AUJOURD'HUI (`/admin/*` → `/admin` ; `/administrator` reste exclu). Exclu ssi : l'ancien test brut
+   (`path == prefix or path.startswith(prefix)`, conservé tel quel ⇒ monotone par construction) OU `canonical_path(prefix)` vaut None
+   (règle malformée ⇒ le refus gagne, tout est exclu) OU `canon.lower().startswith(canonical_path(prefix).lower())`. Correspondance
+   INSENSIBLE À LA CASSE figée (`str.lower()` des deux côtés) : `/admin/*` couvre `/ADMIN/`. Même fonction que la couverture, aucune
+   seconde normalisation.
+4. **Exclusion d'hôte** (F3) — `is_excluded(host, rules)` = ancien verdict sur `host` OU ancien verdict sur `host.lower().rstrip(".")`
+   (si non vide). Corps actuel (chaîne/wildcard puis IP/CIDR) inchangé. Principe : une exclusion normalise AU MOINS autant que la couverture.
+5. **`check_host`** (suivi (d)) — hôte contenant un blanc ou un contrôle (`[\s\x00-\x1f\x7f]`, `\s` Unicode compris) ⇒
+   `Decision(False, "BAD_URL", …)` AVANT tout autre contrôle ; plus de `.strip()` ; hôte vide toujours `BAD_URL` ; puis `lower()` et la
+   logique existante inchangés. Aucun nouveau `DecisionReason`.
+6. **Motifs** — chemins malformés / (b) ⇒ `OUT_OF_SCOPE` (dans `check_url` la couverture échoue avant l'exclusion) ; vecteurs F1/F3 ⇒
+   `EXCLUDED` ; hôte à blanc/contrôle ⇒ `BAD_URL`. `covers_url` ⇒ False dans tous ces cas.
+7. **Monotonie** — chaque changement AJOUTE une condition de refus (porte, disjonction, rejet préalable) sans en retirer ; sans blanc ni
+   contrôle, `host.strip().lower() == host.lower()`. Preuve empirique : I189.
+
+### S6-4.3 Suivis fermés, annotations, backlog écrit
+- §S6-3.7(3)(a), (b), (d) FERMÉS (annotés en place « FERMÉ v1.36, §S6-4 ») ; F3 fermé dès sa découverte. Hyp. 411 annotée (vaut aussi au
+  niveau `check_host`, point 5).
+- Restent OUVERTS : (c) exclusions IPv4 par règle `::ffff:…/120`, NAT64/6to4/IPv4-compatible ; (e) actif URL IPv6 à crochets. NOUVEAUX :
+  (f) `check_callback` fait encore `.strip()` sur un hôte nu (axe 2, même classe que (d)) ; (g) formes de compatibilité Unicode (pleine
+  chasse, NFKC) et segments point à blanc final (`..%20`) non repliés ; casse contextuelle du sigma final (F9 : `/aσb` n'est pas exclu
+  par `/AΣ/*`).
+
+### S6-4.4 Invariants (core-engineer, NOUVEAU `tests/test_scope_exclusion_hardening.py` ; vérifiés et mutation-testés par le reviewer)
+- **I184 Table `canonical_path`** — `/a//b`→`/a/b`, `/%61dmin/`→`/admin/`, `/ADMIN/`→`/ADMIN/`, `/a;x/b`→`/a/b`, `/;x/admin`→`/admin`,
+  `/%C3%A9` et `/é` brut →`/é`, `/`→`/` ; None pour `%zz`, `%4`, `%`, `%c0%ae%c0%ae`, `%ff`, `%ed%a0%80`, `%e2%82`, `..%00`, `%00`, `%0a`,
+  `%7f`, `%c2%85`, `%2f`, `%5c`, `%2561`, `..`, `.`, `..;`, `..%3b`, `"/\ud800"` ; ne lève jamais. Mutants : chaque étape (2)–(6) retirée
+  ou affaiblie (`errors="replace"`, C1 ou `\` omis, contrôle des `/` retiré, (5) retirée, coupe `;` ou fusion retirée, sortie brute,
+  `lower()` en sortie) ⇒ rouges ; (1) retirée = ÉQUIVALENT attendu (F8), à documenter.
+- **I185 Vecteurs d'exclusion** — `ScopeGuard` RÉEL issu de `config.build_policy(load_scope(...))`, une fois sous l'actif DOMAIN
+  `h.example`, une fois sous l'actif URL `https://h.example/` ; exclusions `https://h.example/admin/*`, `https://h.example/api/admin/*` et
+  (précision) `https://h.example/Private/*` : `/%61dmin/`, `//admin/`, `/ADMIN/`, `/%41DMIN/x`, `/api;v=1/admin/x`, `/private/x` ⇒
+  `check_url` `EXCLUDED`, `covers_url` False ; témoins `/adm/`, `/public/admin/` ⇒ ALLOW / True. (précision) Scope à exclusion malformée
+  `https://h.example/x/../admin/*` (acceptée par `config`, vérifié) ⇒ `/public/` `EXCLUDED` ; appel direct `guard._url_excluded("/%zz")`
+  ⇒ True. Mutants : `lower()` retiré de chaque côté, fusion, décodage, coupe `;`, fail closed de règle malformée, fail closed de chemin
+  None ⇒ rouges ; disjonct brut retiré = équivalent attendu SAUF sigma final (F9 : préfixe `/AΣ`, chemin `/AΣB`), documenté ou tué.
+- **I186 Chemins (b) et malformés** — sous les deux scopes de I185 : `/x/..%00/admin/`, `/%c0%ae%c0%ae/admin/`, `/x/..%3b/admin/`,
+  `/%zz`, `/%ff` ⇒ `check_url` `OUT_OF_SCOPE`, `covers_url` False, aucune exception. Mutant : porte ramenée à `_has_dot_segment` ⇒ rouge.
+- **I187 Exclusion d'hôte canonique (F3)** — actif `*.w.example`, exclusions `admin.w.example` et `*.x.w.example` : `admin.w.example.`,
+  `admin.w.example..`, `ADMIN.w.example.`, `a.x.w.example.` ⇒ `check_host` et `check_url` `EXCLUDED`, `covers_url` False ; (précision)
+  témoin `www.w.example.` ⇒ ALLOW / True, et `is_excluded("ADMIN.w.example.", ["admin.w.example"])` vrai en appel direct (le guard abaisse
+  déjà la casse : seul tueur du mutant `lower()` retiré). Mutants : `rstrip(".")` ou `lower()` retiré ⇒ rouges.
+- **I188 Hôte à blanc ou contrôle (d)** — actifs `10.0.0.0/24` et DOMAIN `h.example` : `"10.0.0.1\n"`, `" 10.0.0.1"`, `"10.0.0.1\t"`,
+  `"h.example "`, `"h.\x00example"`, `"h .example"`, (précision) `"h.example "` ⇒ `check_host` `BAD_URL` ; `"H.EXAMPLE"` et
+  `"10.0.0.1"` ⇒ ALLOW. Mutants : `.strip()` rétabli avant le contrôle, `\s` restreint à l'ASCII ⇒ rouges.
+- **I189 PREUVE DE RESSERREMENT** — corpus FIGÉ hôtes × actifs (`check_host`) et URL × actifs (`check_url` `mutating=True`, limiteur
+  permissif, sans fenêtre ni catégorie interdite ; `covers_url`), contenant au moins les vecteurs et témoins de I184–I188 ; actifs DOMAIN,
+  WILDCARD, HOSTNAME, URL `https://h.example/app/`, IP, CIDR, avec exclusions d'hôte et de chemin. Verdicts à 04ee258 calculés sur un
+  worktree jetable et figés en LITTÉRAUX ; le test affirme : aucun cas refusé → admis, et l'ensemble admis → refusé ÉGAL à une liste
+  littérale figée. Le reviewer lance en plus un différentiel généré plus large (non figé) et en rapporte les comptes.
+
+### S6-4.5 Tests existants, rôles, gate, unités
+1. Tests existants INCHANGÉS ; tout changement nécessaire est signalé au lead AVANT et ne peut être qu'un renforcement.
+2. Rôles (architect ‖ core-engineer ‖ reviewer). **architect** : ce PLAN. **core-engineer** : `scope.py` (`canonical_path`,
+   `asset_allows_url`, `is_excluded`) + `scope_guard.py` (`_url_excluded`, `check_host`) + `tests/test_scope_exclusion_hardening.py`
+   (I184–I189). **reviewer** (sans outil d'écriture) : gate `./scripts/check.sh` (make non installé) vert ; `git diff --stat 04ee258 --
+   src/` ne liste QUE `scope.py` et `scope_guard.py` ; mutants nommés en I184–I188 sur copie jetable (`PYTHONDONTWRITEBYTECODE=1`,
+   `__pycache__` purgé) ; différentiel I189 élargi ; revérifie F5/F7 (tout appelant négatif de `check_host`, `covers_url`, `is_excluded`,
+   `Scope.allows_host`/`allows_url`).
+3. Unités (commit SEULEMENT par le lead) : (1) `docs(plan): S6-4 frozen — canonical path, exclusion hardening (v1.36)` ;
+   (2) `feat(scope): canonical path normalisation, case-insensitive exclusions, host hardening (S6-4)`.
+
+### S6-4.6 Livraison S6-4 (v1.36.1, 2026-12-10) (prévaut sur S6-4.5 pour ces points)
+> Revue : BLOCK au premier passage (gate rouge : deux tests existants de `tests/test_request_journal.py` épinglaient l'ANCIEN
+> comportement, un chemin à C1 brut `\x9b` et un chemin à substitut isolé `/a\udcffb` remis au client ; sous S6-4, `canonical_path` les
+> refuse avant tout envoi, étapes (3) et (2)/F8). BLOCK au second passage (mutant survivant, point 1) ; PASS après correction, vérifiée
+> par le reviewer. Gate : ruff OK, mypy OK, `12370 passed, 2 skipped` (exécution finale du lead après le correctif de la raison). Commits : `bc45b89` PLAN v1.36, puis `feat(scope): canonical path normalisation,
+> case-insensitive exclusions, host hardening (S6-4)` et `docs(plan): S6-4 delivered — review PASS (v1.36.1)`.
+
+1. **Tests existants modifiés (décision lead, §S6-4.5(1), renforcements)** — `test_request_journal.py` : `\x9b` retiré de
+   `test_non_ascii_urls_are_journaled_ascii_and_sent` (`ü`, `中` : journalisation ASCII et envoi conservés) ;
+   `test_a_lone_surrogate_url_is_journaled_and_handed_to_the_client` REMPLACÉ par le paramétré
+   `test_a_c1_or_lone_surrogate_path_is_refused_with_an_ascii_record` (`ScopeViolation`, `sent_count` 0, refus journalisé en ASCII, motif
+   `OUT_OF_SCOPE`, la requête suivante part). L'assertion `reason == "OUT_OF_SCOPE"`, ajoutée au second passage, tue le mutant « porte de
+   couverture ramenée à `_has_dot_segment` » qui y survivait (`_url_excluded` refusait encore, en `EXCLUDED`) ; vérifié sur copie.
+   `test_scope_ip_cidr.py` (acceptés) : `test_i180_garbage_never_raises_in_the_guard`, littéraux IP à blancs désormais refusés par
+   `check_host` (admis avant = défaut (d)) ; `OLD_EXCLUDED_BY_RULE["example.com"]` gagne `"EXAMPLE.COM"` (l'ensemble ne fait que
+   croître, §S6-4.2(4)).
+2. **Preuve de resserrement** — I189 figé : 5 scopes × 28 hôtes × 52 URL = 660 verdicts (`check_host`, `check_url`, `covers_url`) ;
+   0 refusé → admis ; 13 bascules hôte et 61 URL admis → refusé figées en littéraux ; anciens littéraux re-dérivés indépendamment sur
+   04ee258 par le reviewer (5 scopes). Différentiel généré du reviewer, 12 scopes (admis → refusé / refusé → admis) : `check_host` 5 988
+   cas (380 / 0) ; `is_excluded` 5 988 (59 / 0) ; `check_url`/`covers_url` 124 776 (30 514 / 0) ; `Scope.allows_url` 124 776
+   (23 349 / 0) ; `covers_url == check_url().allow` partout ; 4 598 refus réétiquetés `EXCLUDED` → `OUT_OF_SCOPE` (§S6-4.2(6)).
+3. **Mutants** — 45 lancés par le reviewer, 42 tués, 3 équivalents, 0 survivant : M01 (étape (1) retirée, F8), M45 (étape (1) réduite à
+   un chiffre hexadécimal, même raison), M43 (`.strip()` après le refus des blancs, sans effet) ; plus le mutant de journal du point 1,
+   tué après correction. Passe du core-engineer : 19 mutants nommés tués.
+4. **Usages négatifs (F5/F7) revérifiés** — hôtes e-mail (runner/config.py:452) et webhook (runner/channels.py:198) refusent déjà blancs
+   et contrôles ; `covers_url` en cli.py:3186 ne peut changer `inside` à lui seul ; l'admission ne fait que réétiqueter. ERRATUM F7
+   (architecte) : un webhook `https://admin.w.example./` est refusé en amont par `check_host_form` (runner/channels.py:183, point final
+   interdit) ⇒ la bascule décrite en F7 est inatteignable.
+5. **Périmètre** — diff `src/` = `scope.py` + `scope_guard.py` seuls ; tests : nouveau `tests/test_scope_exclusion_hardening.py`
+   (183 cas) + `test_scope_ip_cidr.py` + `test_request_journal.py` (point 1) ; pipeline recon, `parse_http_url`, `config.py` INCHANGÉS.
+6. **Suivis OUVERTS** inchangés : (c), (e), (f), (g) (§S6-4.3).
