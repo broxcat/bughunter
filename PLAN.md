@@ -5,6 +5,8 @@
 > `hunt.md` à blocs générés balisés (empreinte ; édition humaine RÉCUPÉRÉE, jamais écrasée) + `findings/<fd_id>.md` (finding confirmable à preuve
 > brute présente) ; score entier ; sélection par `risk_rules` (`mutating` en opt-in séparé, règle sous chaque checklist) ; zéro jeton, zéro egress.
 > Ferme §S8-A.10 Livraison (1)–(3). I203–I212, hyp. 444–455.
+> **v1.38.1** : S8-B LIVRÉ — revue PASS au second passage (§S8-B.11 : I204 « `\r` toléré » réellement testé), gate vert `12573 passed, 2 skipped`,
+> mutants 38/38 tués ; 0 socket, sortie == `expected/` ; report.py, campaign/, goldens, skills/ intacts ; suivis (a)–(d) ouverts.
 >
 > **Historique — v1.37 — S8-A FIGÉ : checklists de hunt statiques, méthodologie externe distillée (2026-12-10, branche `feat/s8-hunt-methodology`, base 61a75e0)** :
 > PLAN seul (« Incrément S8-A », fin du fichier), décisions utilisateur + lead. DONNÉES seules : 18 checklists `src/bughunter/skills/hunt/<id>.md`
@@ -424,6 +426,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.38.1 (2026-12-11, S8-B — livraison)** — PLAN seul. §S8-B.11 : BLOCK (mutant `fullmatch(body)` survivant, I204 CRLF) puis PASS ;
+  commits `5e91090` + `e7f6e9b` ; gate vert `12573 passed, 2 skipped` ; mutants 38/38 ; lectures du contrat consignées ; suivis (a)–(d) ouverts.
 - **v1.38 (2026-12-11, S8-B — workspace de hunt)** — PLAN seul. « Incrément S8-B » : `notebook`, marqueurs + empreinte + récupération, score à 7
   signaux plafonnés, tech → pile / endpoint → surface, plancher `mutating`, `findings/` vs `reports/`, `notebook/templates/`. Faits : `has_id` et
   nuclei absents du ledger (`params`, `notes`), aucune limite de débit dans `scope.json`. I203–I212, hyp. 444–455.
@@ -15697,7 +15701,7 @@ dropped, no payload copied, reformulated into bughunter's binary, evidence-first
    en sections régies, 21 en zones exemptées ; denylist §S8-A.5 : 0 ; plus long n-gramme commun avec les sources : 3 mots génériques.
 3. **Mutants** — 31/31 tués ; les 29 de §S8-A.9 rejoués (recalés sur `schema` 2), tués ; les 5 variantes devant rester VERTES le sont.
    sha256 du manifeste principal inchangé (F7) ; goldens intacts ; diff `src/` = données `hunt/` seules.
-4. **Suivis OUVERTS (S8B, non bloquants)** — (1) xss 1, fw-django 3, fw-laravel 3, recon 3 et xxe ne redisent pas que la requête
+4. **Suivis (S8B) — TOUS FERMÉS v1.38.1** ((1), (3) par §S8-B.5(5) et §S8-B.11, livrés `e7f6e9b` ; (2) par `b1f2b10`) — (1) xss 1, fw-django 3, fw-laravel 3, recon 3 et xxe ne redisent pas que la requête
    porteuse est en lecture seule (seule la `rule` de `active` le dit) ⇒ S8B injecte TOUJOURS `risk_rules[risk].rule` avec toute
    checklist sélectionnée. (2) `spa-react` check 3 (`passive`) peut chercher une source map non référencée par la page, hors règle
    `passive` ⇒ restreindre aux maps référencées par le bundle, ou requalifier en `active`. (3) **Entrée S8B** = partie A de l'addendum :
@@ -15861,3 +15865,26 @@ def write_notebook(target_dir: Path, *, hunt_root: Path, show_mutating: bool = F
    `raw/` retiré, `diff` au brouillon, `auth` 3 → 2, plafond `id` retiré, départage inversé, horloge en sortie, `skills_root` → CWD, `scope.md` écrit.
 4. Commits (lead) : `docs(plan): S8-B frozen — hunt workspace notebook (v1.38)` ; `feat(notebook): templates and wording (S8-B)` ;
    `feat(notebook): living hunt.md and findings drafts (S8-B)`.
+
+### S8-B.11 Livraison S8-B (v1.38.1, 2026-12-11) (prévaut sur S8-B.10 pour ces points)
+> Revue : BLOCK au premier passage (point 1), PASS au second. Gate : `./scripts/check.sh` vert, `12573 passed, 2 skipped`, ✓ all checks passed.
+> Commits : `5e91090` PLAN v1.38, `e7f6e9b` `feat(notebook): living hunt.md + YWH/H1 finding drafts, offline and deterministic (S8-B)`.
+
+1. **BLOCK, I204** — « `\r` final toléré » non réellement testé : le mutant `fullmatch(body)` (markers.py:82) survivait ; il aurait ignoré EN
+   SILENCE tout bloc à marqueurs CRLF. Test renforcé : une entrée change avant le passage CRLF ⇒ blocs régénérés, AUCUNE note de récupération.
+   Durcissement (non bloquant) : gabarits plantés dans le CWD ignorés (`test_i207_cwd_homonym_skills_and_templates_are_ignored`).
+2. **Livré** — `src/bughunter/notebook/{__init__,markers,scoring,checklists,writer}.py` ; `notebook/templates/{hunt.md, finding.md, wording.json}`
+   (skill-author) ; `cmd_notebook` (cli.py) ; `tests/test_notebook.py`, `tests/test_notebook_templates.py` (I212), +1 test `test_s5b_wheel.py` (wheel :
+   `notebook/` + gabarits) ; fixture `tests/fixtures/notebook_ws/demo.example/` + `expected/{hunt.md, fd_1a2b3c4d5e6f708192a3b4c5.md}` (`BUGHUNTER_REGEN_GOLDEN=1`).
+3. **Preuves** — mutants 38/38 tués (un équivalent remplacé par une variante plus forte) + jeu rouge du core-engineer tué. CLI réelle : 0
+   socket ; octets == `expected/` ; relance `unchanged` ; texte humain préservé ; édition dans un bloc récupérée verbatim sous le bloc ;
+   marqueurs malformés ⇒ exit 2, fichier inchangé. Intégrité : report.py et campaign/ inchangés ; `git diff --stat b1f2b10 -- src` = cli.py +
+   `notebook/` ; goldens, skills/, manifeste principal inchangés.
+4. **Lectures du contrat (fidèles, CONFIRMÉES)** — ligne clone : priorité `clone`, aucune checklist ; actif sans endpoint : aucune surface ;
+   `risk` inconnu rendu `(mutating)` avec la règle `mutating` ; `optin` ne liste que les `mutating` retenues pour ≥ 1 actif ; index invalide ⇒
+   `no_checklists` + « Reason: … » dans les deux blocs ; garde I211 interdit aussi `os`/`shutil` (plus strict). Arbitrage skill-author CONFIRMÉ :
+   la denylist I212 des gabarits n'exempte QUE les lignes en fullmatch de la grammaire des marqueurs (seule lecture cohérente, reviewer d'accord).
+5. **Suivis OUVERTS (non bloquants)** — (a) un blog wordpress/php reçoit aussi `fw-laravel` par le tag partagé `php` : exiger le tag du
+   framework ? (b) `risk` inconnu étiqueté « (mutating) » masque la chaîne d'origine. (c) Un fichier entier passé en CRLF voit ses 5 blocs
+   récupérés UNE fois comme éditions humaines. (d) Importer `notebook` charge indirectement httpx et scope_guard (`campaign.transitions`,
+   `tools.safety`) : accepté (F9, hyp. 451), jamais appelés. §S8-A.10 Livraison (1) et (3) FERMÉS (partie A de l'addendum livrée par S8-B).
