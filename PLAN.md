@@ -1,6 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.41 — S9-C FIGÉ : correctifs post-S9-B — détection d'outils ELF-aware, `burp doctor [target]`, packaging (2026-12-11, branche `feat/s9-fixes`, base 180c217)** :
+> **Statut : v1.42 — S9-D FIGÉ : plugin Claude Code (pipeline réel), `bughunter setup` configurateur de provider, README Get Started (2026-12-11, branche `feat/s9-plugin-setup`, base 49391d9)** :
+> PLAN seul (« Incrément S9-D », fin du fichier), décisions lead + architecte. Plugin v0.3.0 : 7 façades `{scope,recon,notebook,hunt,validate,report,campaign}`
+> sur `bughunter_<target>/` (`surface.md` retiré ; `notebook.md` hors ligne, seul `allowed-tools`), IDOR seule verticale MCP, deux `.mcp.json` intacts ;
+> `setup` : `--provider anthropic|openai-compatible` ou assistant TTY (mode S5 inchangé sinon), carte custom `~/.config/bughunter/models/<nom>.yaml`, clé par
+> `getpass`/`--key-stdin` seulement ⇒ `credentials.env` 0600 (shell > `./.env` > credentials), édition atomique de la SEULE ligne `model` (amende §S5.10.4),
+> zéro réseau ; Get Started réécrit (section d'ouverture seule). scope_guard, `mcp/**`, skills, goldens intacts. I236–I243, hyp. 487–500.
+>
+> **Historique — v1.41 — S9-C FIGÉ : correctifs post-S9-B — détection d'outils ELF-aware, `burp doctor [target]`, packaging (2026-12-11, branche `feat/s9-fixes`, base 180c217)** :
 > PLAN seul (« Incrément S9-C », fin du fichier), décisions lead. `SubprocessRunner.available` : un ELF n'est JAMAIS exclu, seul un non-ELF sous un
 > dossier de scripts Python l'est (ferme suivi S9B (5), contournement du test nmap réel retiré) ; `burp doctor [target]` : UA du `scope.json`
 > EXISTANT, lecture seule, absent ⇒ exit 2 avant connexion (ferme (4)) ; connecteur ChatGPT `models/claude-opus.yaml`, docs `bughunter_<target>/`
@@ -452,6 +459,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.42 (2026-12-11, S9-D — plugin pipeline réel, setup provider, Get Started)** — PLAN seul. « Incrément S9-D » : commandes du plugin =
+  {scope, recon, notebook, hunt, validate, report, campaign} (`surface.md` supprimé, `notebook.md` nouveau) pointant `bughunter_<target>/`, interdits
+  textuels, `plugin.json` 0.3.0 ; `provider_setup.py` (nouveau) + gabarit de carte DONNÉE ; `setup` modes options/assistant/S5 ; `credentials.env`
+  chargé par `load_dotenv` après `./.env` (tout ou rien, noms `…_KEY|…_TOKEN`) ; amende §S5.10.3/§S5.10.4 ; Get Started. I236–I243, hyp. 487–500.
 - **v1.41.1 (2026-12-11, S9-C — livraison)** — §S9-C.9 : PASS au premier passage, `12797 passed, 2 skipped` ; mutants 23/24 (M09 équivalent) ;
   écart lead : les 9 lignes `state/<target>/` de `packaging/claude/**` passent à `bughunter_<target>/` (commit 203e410), exemption du test retirée.
 - **v1.41 (2026-12-11, S9-C — correctifs post-S9-B)** — PLAN seul. « Incrément S9-C » : `available` ELF-aware (règle A : un ELF n'est jamais exclu ;
@@ -16396,3 +16407,282 @@ def _burp_client_factory(cfg: BurpMcpConfig, *, user_agent: str) -> BurpMcpClien
    liens, même fichier lu) ; durcissement optionnel : PATH via un dossier symlinké dans le test espion.
 5. Suivis : S9B (3) UA des sorties non cible OUVERT ; S9B (4), (5), (6) FERMÉS ; validation `pi/opencode/qwen mcp list` (§S9-B.11(4)) et Get Started
    restent ouverts ; `burp doctor <target>` non essayé contre un Burp réel (`httpx.MockTransport` seulement).
+
+## Incrément S9-D — plugin Claude Code (pipeline réel), `bughunter setup` configurateur de provider, README Get Started (FIGÉ v1.42, 2026-12-11 ; base 49391d9)
+> PLAN seul. Décisions lead figées ; « (précision) » = architecte. Trois chantiers disjoints : (A) façades du plugin alignées sur le pipeline réel et le
+> workspace `bughunter_<target>/` ; (B) `setup` configure un provider (cartes Anthropic livrées OU endpoint OpenAI-compatible GÉNÉRIQUE via carte
+> utilisateur) ; (C) Get Started. Amende §S5.10.3/§S5.10.4 (§S9-D.4). Ferme le suivi « Get Started » (§S9-C.9(5)). I236–I243, hyp. 487–500.
+
+### S9-D.1 Faits (code à 49391d9)
+(F1) Plugin `packaging/claude/bughunter-plugin/` : `plugin.json` 0.2.0 (`userConfig.target`), `.mcp.json` (stdio `mcp serve ${user_config.target}` ; env
+`BUGHUNTER_USER_AGENT` littéral = simple repli, l'UA du workspace prime, §S9), commandes `{scope,recon,surface,hunt,validate,report,campaign}`. Aveugles au
+workspace : ni `assets.json`, `recon.md`, `hunt.md`, `findings/`, ni `bughunter notebook`/`user-agent` ; `/hunt` = `idor_probe` seul ; `/surface` double le
+classement déterministe de `hunt.md` (§S8-B).
+(F2) MCP model-free : `status` (ligne `target: <t>`), `recon` (`run_recon_pipeline`, `views_dir=target_dir` ⇒ `endpoints.jsonl`, `assets.json`, `recon.md`),
+`http_probe`, `idor_probe` ; `surface/hunt/validate` exigent une carte ; `auth_login` sous `--enable-mutation` seulement. `bughunter notebook <t>`,
+`bughunter report <t>`, `bughunter user-agent <t>` (sans `--set/--unset`) : hors ligne.
+(F3) `cmd_setup` (cli.py:795) : `user_config_dir()` 0o700 + `config.toml` = octets du gabarit via `_create_exclusive`, jamais réécrit ; ni carte, ni réseau,
+ni `.env`. I135 (`tests/test_s5b_assets.py:728-815`) fige la sortie EXACTE (stdin/stdout non-TTY sous pytest : `DontReadFromInput.isatty()` ⇒ False).
+(F4) `resolve_card_ref` : `--models-dir` > `user_config_dir()/models/` > checkout > embarqué ⇒ une carte utilisateur homonyme MASQUE une carte livrée.
+`models/` == {claude-opus, claude-sonnet, claude-haiku}, `src/bughunter/models/` copie octet pour octet ⇒ aucune carte custom dans le dépôt.
+`OpenAICompatibleProvider` POSTe `{endpoint.rstrip("/")}/chat/completions` (l'endpoint INCLUT donc `/v1`) ; `Authorization: Bearer` seulement si
+`api_key_env` posé ET variable présente ; `make_provider` : `provider == "anthropic"` ou hôte `api.anthropic.com` ⇒ natif.
+(F5) `config.load_dotenv()` (`./.env`, setdefault, non borné) : ~25 call sites (dont `mcp serve`, `doctor`, `notebook`) ; `try_load_dotenv` = `runner
+kill|unkill` seuls. Outils recon sous env en liste blanche (`tool_env`) ⇒ une clé chargée n'atteint aucun sous-processus.
+(F6) Tests contraignants : `_EXPECTED_COMMANDS` (⊇) + frontmatter (`description` ; corps contient « skill » sauf scope/recon/campaign) ; configs Claude
+model-free (ni `qwen`, `.yaml`, `--model`, `model_card`) ; résidu `openrouter|BUGHUNTER_OR_` (insensible à la casse) sous src/tests/models/scripts/configs/
+packaging ; I234 : tout `models/[A-Za-z0-9_./-]+\.yaml` cité sous `packaging/` ou dans `README.md` existe dans le dépôt ; `state/<target>` interdit sous
+packaging (§S9-C.9(3)) ; phrases du README épinglées HORS Get Started (`test_fixed_errors.py`, `test_runner_email.py`).
+
+### S9-D.2 Plugin Claude Code (FIGÉ ; tooling)
+1. Jeu EXACT `commands/*.md` = {`scope`, `recon`, `notebook`, `hunt`, `validate`, `report`, `campaign`} : six MIS À JOUR en place, `notebook.md` NOUVEAU,
+   `surface.md` SUPPRIMÉ (classement = `hunt.md` + mode sans argument de `/hunt`). Pipeline affiché : `/scope` → `/recon` → `/notebook` → `/hunt` →
+   `/validate` → `/report` ; `/campaign` = relais du flux CLI à carte. L'outil MCP `surface` reste (catalogué, carte requise).
+2. Préambule commun (prose libre, chaque commande) : cible active = ligne `target:` de l'outil MCP `status` ; workspace = `bughunter_<target>/` du dossier où
+   tourne Claude Code (`$BUGHUNTER_STATE_DIR` sinon CWD) ; `$ARGUMENTS` nommant une AUTRE cible ⇒ stop (le serveur ne sert que la sienne : changer
+   `userConfig.target`). UA : celui du workspace s'applique, `bughunter user-agent <target>` l'AFFICHE ; jamais changé depuis le chat. Faits bornés seulement
+   (comptes, chemins, refs) ; `raw/` cité par ref, jamais collé ; scope en code, mutation OFF, rien n'est jamais soumis.
+3. Obligations par commande (méthodologie = skills, jamais recopiée) :
+   - `scope` : `status` ; appartenance de l'actif ; hors scope ⇒ refus net, `bughunter_<target>/scope.json` édité par l'humain seul ; `scope.md` = vue générée.
+   - `recon` : outil MCP `recon` ; résume `endpoints.jsonl`, `assets.json`, `recon.md` (comptes, authentifiés, paramètres d'objet, technos) ; suite `/notebook`.
+   - `notebook` : Bash `bughunter notebook <target>` (`--show-mutating` sur demande explicite seulement, n'active rien) ; résume `hunt.md` (items les mieux
+     notés) et les brouillons `findings/` ; checklists `src/bughunter/skills/hunt/` ; hors ligne : zéro trafic, zéro jeton.
+   - `hunt` : lit `hunt.md` (absent ⇒ `/notebook` d'abord) et `recon.md` ; argument vide ou = cible ⇒ shortlist IDOR depuis `endpoints.jsonl` selon
+     `src/bughunter/skills/surface/SKILL.md` + `src/bughunter/skills/vuln/idor/SKILL.md` ; endpoint ⇒ `idor_probe` (libellés d'identité, jamais de jeton) ;
+     item non IDOR ⇒ checklist `src/bughunter/skills/hunt/<id>.md` présentée à l'humain, aucun trafic de Claude hors `http_probe` lecture seule en scope ;
+     les verticales CLI (`bughunter hunt <target>`) exigent une carte et sont lancées par l'humain.
+   - `validate` : `src/bughunter/skills/validate/SKILL.md` + skill IDOR ; preuve sur disque par refs ; re-`idor_probe` seulement contrôlé et en scope ;
+     confirmé/rejeté motivé ; un brouillon `findings/` n'est jamais promu sans preuve capturée.
+   - `report` : `bughunter report <target>` + `findings/*.md` ; seulement `evidence.captured` vrai ; brouillon pour l'humain, jamais soumis (YWH/H1 = format).
+   - `campaign` : flux inchangé (`bughunter campaign status|review|approve|reject|resume`) + `bughunter_<target>/campaign.json` ; `run/resume` exigent la carte
+     configurée par `bughunter setup`.
+4. Interdits dans tout `commands/*.md` (sous-chaînes, casse exacte) : `/surface`, `state/<target>`, `--enable-mutation`, `--set`, `--unset`, `auth_login`,
+   `models/`. Frontmatter `allowed-tools` : `notebook.md` SEUL, valeur exacte `Bash(bughunter notebook:*)` ; aucune autre commande ne pré-approuve un outil.
+5. `argument-hint` : scope `<asset>` ; recon `"[base-url, optional]"` ; notebook `"[--show-mutating]"` ; hunt `"[endpoint | hunt.md item, optional]"` ;
+   validate `<finding id or endpoint>` ; report `"[finding id, optional]"` ; campaign inchangé.
+6. `plugin.json` : `version` `"0.3.0"` ; `description` EXACTE : `Authorized web bug-bounty research from Claude Code: scope → recon → notebook → hunt →
+   validate → report over the workspace bughunter_<target>/ of the current folder. Claude Code is the brain (OAuth); the bughunter MCP server is model-free
+   and read-only (status, recon, http_probe, idor_probe). IDOR is the only vertical exposed; mutation is OFF; scope and the workspace User-Agent are enforced
+   in code; nothing is ever submitted.` ; `name`, `author`, `keywords`, `userConfig` inchangés. `packaging/claude/.mcp.json` et
+   `bughunter-plugin/.mcp.json` : OCTET POUR OCTET inchangés.
+7. `bughunter-plugin/README.md`, `packaging/claude/README.md` : les 7 commandes, le pipeline, l'arbre du workspace, « no API key or card needed for this
+   flow » ; aucun `/surface`. Chargement du plugin : une commande `claude …` n'est documentée qu'après vérification sur ce poste (`claude --help`), sinon
+   renvoi à l'Option 3 existante (hyp. 497).
+
+### S9-D.3 `bughunter setup` (FIGÉ ; core)
+1. Surface : `sub.add_parser("setup", help="configure the LLM provider (or create the config file if absent)")`
+   `bughunter setup [--provider {anthropic,openai-compatible}] [--card-name NAME] [--endpoint URL] [--model-id ID] [--api-key-env NAME]`
+   `[--context-window N] [--key-stdin] [--force]`. AUCUNE option ne porte une clé (ni `--key` ni `--api-key`) : clé = `getpass` (assistant) ou `--key-stdin`.
+2. Mode, décidé dans cet ordre : (a) `--provider` présent ⇒ options, aucune invite ; (b) absent et une autre option de setup présente ⇒ exit 2
+   `error: setup: <flag> requires --provider` ; (c) absent et `_interactive()` (`sys.stdout.isatty() and sys.stdin.isatty()`, toute exception ⇒ False ;
+   espionnable) ⇒ assistant ; (d) sinon ⇒ comportement S5 INCHANGÉ, sortie octet pour octet (I135 vert sans retouche).
+3. Matrice (violation ⇒ exit 2, rien écrit) : `anthropic` refuse `--endpoint/--model-id/--api-key-env/--context-window/--force` ; `--card-name` (défaut
+   `default_card_name()`) ∈ `anthropic_card_names()`. `openai-compatible` exige `--endpoint` et `--model-id` ; `--card-name` défaut `local` ;
+   `--context-window` défaut 32768, ∈ [4096, 1048576]. `--key-stdin` exige un nom de variable (anthropic : `api_key_env` de la carte livrée ; sinon
+   `--api-key-env`) ET un stdin NON-TTY (sinon exit 2 : la clé s'afficherait en écho).
+4. Validations pures, TOUTES avant la première écriture (`SetupError` ⇒ `error: setup: <message>`, exit 2 ; jamais de clé, longueur ni préfixe) :
+   - nom : `CARD_NAME_RE.fullmatch` ; openai-compatible : ∉ `shipped_card_names()` (aucun masquage d'une carte livrée).
+   - `--endpoint` : `urlsplit` ; schéma `http|https` ; hôte non vide ; `.port` valide ; ni userinfo, query, fragment, blanc ou contrôle ; ≤ 2048 ; chemin
+     ne finissant pas par `/chat/completions` ; hôte ≠ `api.anthropic.com` (« use --provider anthropic ») ; `http` + nom de clé ⇒ hôte loopback
+     OBLIGATOIRE (`localhost` ou `ipaddress.ip_address(h).is_loopback`) ; normalisé `rstrip("/")`.
+   - `--model-id` : `MODEL_ID_RE` ; `--api-key-env` : `API_KEY_ENV_RE` ; clé : `SECRET_RE` (stdin : ≤ 1026 octets lus de `sys.stdin.buffer`, ASCII strict,
+     UN `\n` final et un `\r` avant lui retirés).
+   - carte rendue : écrite dans un `tempfile.mkdtemp()` privé, `load_model_card` doit réussir avec `id == name`, `endpoint`, `model == model_id`,
+     `api_key_env`, `provider is None` (hôte ≠ `api.anthropic.com` ⇒ provider générique, F4) ; dossier temporaire supprimé.
+   - `preflight()` (`config.toml` seul) : absent, ou RÉGULIER (`lstat` ; lien ⇒ exit 2 « edit it by hand ») et valide pour `load_user_config` (sinon
+     exit 2, raison sans valeur). Puis, dans `apply_setup` avant toute écriture : carte existante : régulière, mêmes octets ⇒ `unchanged`, différente ⇒ exit 2 sauf `--force` (lien ⇒ exit 2 même avec `--force`) ;
+     `credentials.env` existant : régulier ; clé à stocker ⇒ `user_config_dir()` existant sans écriture groupe/autres (`mode & 0o022 == 0`, sinon exit 2 +
+     `chmod 700 <dir>`).
+5. Fichiers écrits — SEULS ceux-ci, dans cet ordre (`config.toml` en DERNIER : jamais de `model` vers une carte absente) :
+   (i) `user_config_dir()/` si absent, 0o700 (`create_config_dir` ; existant : mode intact) ; (ii) `…/models/` [openai-compatible] idem ;
+   (iii) `…/models/<card>.yaml` [openai-compatible] 0o600 : absent ⇒ `create_exclusive` ; `--force` ⇒ tmp 0o600 du même dossier + fsync + `os.replace` ;
+   (iv) `…/credentials.env` [clé fournie] 0o600 : tmp + fsync + `os.replace` ; (v) `…/config.toml` 0o600 : absent ⇒ gabarit passé par `set_model_line`,
+   `create_exclusive` ; présent ⇒ `set_model_line`, tmp + fsync + `os.replace` après re-`lstat` identique (`st_ino`, `st_mtime_ns`, `st_size`), sinon exit 1
+   `error: setup: <path> changed during setup; nothing written to it`.
+   Idempotence : octets calculés == octets présents ⇒ AUCUNE écriture (inode, mtime intacts), action `unchanged`. `OSError` ⇒ `error: cannot write <path>:
+   <strerror>`, exit 1 (fichiers précédents complets, chacun atomique).
+6. `set_model_line(text, name)` : clé top-level seule. Cible = lignes `^[ \t]*(model|"model"|'model')[ \t]*=` (multiligne) ; une ⇒ remplacée par
+   `model = "<name>"`, terminaison d'origine conservée, AUCUN autre octet modifié ; zéro ⇒ `model = "<name>"\n` ajouté en fin (précédé de `\n` si besoin) ;
+   > 1 ⇒ `SetupError`. Contrôle : `_parse_user_config` du résultat ⇒ `model == name` et `user_agent`, `rps`, `routing` identiques, sinon `SetupError`.
+   `routing` présent : intact + `note:`.
+7. `credentials.env` : dotenv `NAME=value` ; créé avec l'en-tête `# bughunter API keys (mode 0600). Loaded after ./.env; the shell environment wins.` ;
+   mise à jour = lignes de même nom retirées, `NAME=value` en fin, autres lignes intactes ; paire déjà unique et identique ⇒ `unchanged`.
+8. stdout (anglais, ordre fixe, lignes absentes si sans objet) : `config: <path> (created|updated|unchanged; model = "<name>")` ;
+   `card: <path> (created|replaced|unchanged)` ; `endpoint: <endpoint>/chat/completions` ; `credentials: <path> (<NAME> stored|<NAME> unchanged)` ;
+   `key: <NAME> not stored; read from the environment at run time` ; `note: …` (routing présent ; carte utilisateur masquant la carte livrée choisie ;
+   `<NAME>` déjà dans `os.environ`, il prime) ; `next steps:` / `  1. bughunter doctor` / `  2. bughunter recon <target>   (workspace: ./bughunter_<target>/)` /
+   `  3. bughunter hunt <target>   (or /hunt <target> in Claude Code)`. Exit 0.
+9. Assistant (cli.py ; `input` + `getpass.getpass`) : `preflight()` AVANT toute invite ; provider [1] Anthropic API (shipped Claude cards) /
+   [2] OpenAI-compatible endpoint (local or hosted), défaut 1 ; anthropic : carte parmi `anthropic_card_names()` (défaut `default_card_name()`), clé
+   `getpass` (vide ⇒ non stockée) ; oai : endpoint (aucun défaut ; exemples `http://127.0.0.1:11434/v1`, `http://127.0.0.1:8080/v1`), model id (requis),
+   nom (défaut `local`), contexte (défaut 32768), nom de variable (vide ⇒ endpoint sans clé), clé `getpass` si nom ; carte différente ⇒ `Replace? [y/N]`
+   (= `--force`) ; récapitulatif sans clé + `Write? [Y/n]` (non ⇒ exit 0, rien écrit). Toutes les réponses AVANT toute écriture ; même `SetupRequest`, même
+   `apply_setup` que le mode options. Réponse invalide ⇒ re-question (3 au plus, puis exit 2). `EOFError`/`KeyboardInterrupt` ⇒ stderr
+   `setup: aborted, nothing written`, exit 130.
+10. Aucun réseau (pas de `--check`, hyp. 492) ; `setup` ne lit toujours aucun `.env` ; `mcp serve` non touché (aucune ligne de `cmd_mcp_serve`).
+
+### S9-D.4 Clés : `credentials.env` (FIGÉ ; core) — amende §S5.10.3 et §S5.10.4
+1. `config.load_dotenv(path=".env")` : signature inchangée ; charge `path` comme avant PUIS `load_user_credentials()`. Précédence : shell > `./.env` >
+   `credentials.env` (setdefault des deux). Toutes ses call sites en héritent ; `try_load_dotenv` (runner kill|unkill) N'Y TOUCHE PAS.
+2. `load_user_credentials() -> bool` : ne lève jamais, tout ou rien. Absent (`lstat` ENOENT/ENOTDIR) ⇒ True, sans effet. Refus ⇒ False, `os.environ`
+   identique, UNE ligne stderr `warning: ignoring <path>: <reason>` : lien ou non régulier ; `mode & 0o077` (`permissions too open (chmod 600)`) ;
+   > `DOTENV_MAX_BYTES` ; non UTF-8 ; > `DOTENV_MAX_PAIRS` ; nom hors `API_KEY_ENV_RE` ou valeur hors `SECRET_RE` (`invalid entry on line <n>`) ;
+   `reason` ∈ ensemble fixe, jamais une valeur. Lecture : motif `_read_dotenv` (O_NONBLOCK, fstat, borné).
+3. `config.toml` ne contient JAMAIS de clé. Gabarit : UNE ligne ajoutée après la ligne `export` : `` #   or let `bughunter setup` store it in credentials.env
+   next to this file (mode 0600). `` (ASCII, ≤ 2 KiB ; « API key: environment only, never in this file » et `model = "claude-sonnet"` actif conservés).
+4. Amende §S5.10.4 : (1) `setup` reste SEUL créateur de `user_config_dir()` et devient seul créateur de `models/` utilisateur et de `credentials.env` ;
+   (2)–(3) « jamais réécrit » vaut pour le mode (d) ; en modes (a)/(c) seule la ligne `model` top-level change (§S9-D.3(6)) ; (4) inchangé hormis §4(3).
+   `.gitignore` gagne `credentials.env`.
+
+### S9-D.5 README « Get Started » (FIGÉ ; tooling)
+1. Périmètre : de `## Get Started` jusqu'à la ligne précédant `### Development checkout` ; le reste de `README.md` octet pour octet inchangé.
+2. Plan, sous-titres `###` dans cet ordre : **1. Install** (`./scripts/install.sh`, uv tool editable sinon pipx, `--link`) · **2. Configure a provider**
+   (`bughunter setup` assistant ; `bughunter setup --provider anthropic` + clé par `--key-stdin` depuis un fichier/pipe OU `export ANTHROPIC_API_KEY=…` ;
+   endpoint local gratuit `bughunter setup --provider openai-compatible --endpoint http://127.0.0.1:11434/v1 --model-id <model-tag> --card-name local`,
+   endpoint = base avant `/chat/completions` ; endpoint hébergé à clé : `--api-key-env <NAME> --key-stdin` ; fichiers écrits `~/.config/bughunter/`
+   {`config.toml`, `credentials.env`, `models/<card-name>.yaml`} et modes ; précédence des clés ; ré-exécution idempotente) · **3. Check**
+   (`bughunter doctor`, `bughunter status`) · **4. Hunt from the CLI** (dossier de travail ; `bughunter recon target.com`, `bughunter notebook target.com`,
+   `bughunter hunt target.com`, `bughunter validate target.com`, `bughunter report target.com`, `bughunter user-agent target.com`) · **5. Drive it from
+   Claude Code** (plugin, `userConfig.target`, `claude` lancé dans le dossier de travail, `/scope` → `/recon` → `/notebook` → `/hunt` → `/validate` →
+   `/report` ; ni clé ni carte) · **6. The workspace** (arbre `bughunter_target.com/` : `scope.json`, `scope.md`, `endpoints.jsonl`, `assets.json`,
+   `recon.md`, `hunt.md`, `findings/`, `findings.jsonl`, `raw/`, `trajectories.jsonl`). Puis les puces existantes (Editable install, Cards by name,
+   Precedence, Campaigns) ; Precedence complétée : clés shell > `./.env` > `credentials.env`.
+3. Règles : toute ligne commençant par `bughunter ` dans les blocs de code de la section parse avec `build_parser()` ; carte utilisateur citée
+   UNIQUEMENT `~/.config/bughunter/models/<card-name>.yaml` (un nom concret casse I234) ; « OpenAI-compatible endpoint » générique, aucune passerelle
+   nommée ni préréglage (motif résidu absent du README aussi) ; aucun nom de modèle concret (placeholder `<model-tag>`).
+
+### S9-D.6 Contrat (signatures figées, corps libres)
+```python
+# config.py (core)
+CREDENTIALS_FILE_NAME: Final = "credentials.env"
+API_KEY_ENV_RE: Final = re.compile(r"[A-Z][A-Z0-9_]{0,62}_(?:KEY|TOKEN)")   # fullmatch
+SECRET_RE: Final = re.compile(r"[\x21-\x7e]{1,1024}")                          # fullmatch
+def user_credentials_path() -> Path                 # user_config_dir() / CREDENTIALS_FILE_NAME, à chaque appel
+def load_user_credentials() -> bool                 # §S9-D.4(2)
+def load_dotenv(path: str | Path = ".env") -> None  # §S9-D.4(1)
+# provider_setup.py (core, NOUVEAU ; aucune E/S terminal ; importe config, assets, llm — jamais cli)
+ProviderKind = Literal["anthropic", "openai-compatible"]
+FileAction = Literal["created", "updated", "replaced", "unchanged"]
+CONFIG_TEMPLATE: Final = "config.example.toml"             # déplacé de cli.py
+CARD_TEMPLATE: Final = "card.openai-compatible.yaml.in"    # src/bughunter/, importlib.resources
+DEFAULT_CUSTOM_CARD: Final = "local"
+DEFAULT_CONTEXT_WINDOW: Final = 32768
+CONTEXT_WINDOW_RANGE: Final = (4096, 1_048_576)
+MODEL_ID_RE: Final = re.compile(r"[\x21-\x7e]{1,128}")    # fullmatch
+class SetupError(ValueError): ...                          # message complet, sans secret ; CLI exit 2
+@dataclass(frozen=True)
+class SetupRequest:
+    provider: ProviderKind
+    card_name: str
+    endpoint: str | None = None
+    model_id: str | None = None
+    api_key_env: str | None = None
+    context_window: int = DEFAULT_CONTEXT_WINDOW
+    force: bool = False
+    key: str | None = field(default=None, repr=False, compare=False)
+@dataclass(frozen=True)
+class SetupResult:
+    config_path: Path
+    config_action: FileAction
+    model: str
+    card_path: Path | None
+    card_action: FileAction | None
+    endpoint: str | None
+    key_env: str | None
+    credentials_path: Path | None
+    credentials_action: Literal["stored", "unchanged"] | None
+    notes: tuple[str, ...]
+def config_template() -> bytes                                # déplacée de cli.py (_config_template)
+def create_config_dir(folder: Path) -> None                   # déplacée de cli.py (_create_config_dir), corps inchangé
+def create_exclusive(path: Path, data: bytes) -> bool         # déplacée de cli.py (_create_exclusive), corps inchangé
+def shipped_card_names() -> list[str]        # stems triés de config.models_dir()/*.yaml
+def anthropic_card_names() -> list[str]      # sous-ensemble chargeable à provider natif ; une carte illisible est omise
+def default_card_name() -> str               # `model` du gabarit embarqué (tomllib) : aucun nom de carte en dur
+def validate_endpoint(url: str, *, with_key: bool) -> str
+def render_card(req: SetupRequest) -> bytes  # string.Template.substitute ; chaînes via json.dumps (scalaire YAML double-quoté)
+def set_model_line(text: str, name: str) -> str
+def set_credential(text: str, name: str, value: str) -> str
+def preflight() -> None
+def apply_setup(req: SetupRequest) -> SetupResult   # valide TOUT puis écrit (§S9-D.3(5)) ; SetupError | OSError
+# cli.py (core)
+def _interactive() -> bool
+def _read_key_stdin() -> str                 # SetupError si stdin TTY ou clé invalide
+def _setup_wizard() -> SetupRequest | None   # None = « Write? » refusé
+def cmd_setup(args: argparse.Namespace) -> int
+```
+Gabarit `src/bughunter/card.openai-compatible.yaml.in` (DONNÉE, ASCII, commentaires anglais) : clés `id`, `endpoint`, `model`, `context_window`,
+`max_output_tokens`, `kv_cache_budget_tokens`, `tool_output_max_tokens` substituées ; `${api_key_env_line}` = `api_key_env: "<NAME>"` ou un commentaire
+« keyless endpoint » ; fixes : `tokenizer: approx`, `chat_template: generic`, `tool_calling: prompted`, `reasoning: never`, `temperature: 0.2`,
+`top_p: 0.95`, `stop: []`, `request_timeout_s: 600` ; ni `provider`, ni `tariff`. Dérivés (code) : `max_output_tokens = min(8192, cw // 8)`,
+`kv_cache_budget_tokens = cw - max_output_tokens`, `tool_output_max_tokens = min(4000, cw // 16)`.
+
+### S9-D.7 Invariants (tests NOUVEAUX ; le reviewer les vérifie et les mutation-teste)
+- **I236 Plugin** — `tests/test_s9d_plugin_commands.py` : jeu EXACT §S9-D.2(1) (`surface.md` absent) ; chaque commande contient `bughunter_<target>/` ;
+  recon ⊇ {`assets.json`, `recon.md`, `endpoints.jsonl`} ; notebook ⊇ {`bughunter notebook`, `hunt.md`, `findings/`, `src/bughunter/skills/hunt/`} ;
+  hunt ⊇ {`hunt.md`, `idor_probe`, `src/bughunter/skills/vuln/idor/SKILL.md`, `bughunter user-agent`} ; validate ⊇ {`src/bughunter/skills/validate/SKILL.md`,
+  `findings/`} ; report ⊇ {`bughunter report`, `findings/`} ; scope ⊇ {`scope.json`, `scope.md`} ; hunt/validate/report contiennent « redact » ; interdits
+  §S9-D.2(4) ; `allowed-tools` seulement dans notebook, valeur exacte ; `argument-hint` §S9-D.2(5) ; `plugin.json` version + description exactes ; READMEs
+  du plugin sans `/surface` et citant les 7 commandes. `tests/test_packaging.py` : `_EXPECTED_COMMANDS` = jeu §S9-D.2(1), `found == _EXPECTED_COMMANDS` ;
+  exemption « skill » inchangée {scope, recon, campaign} (notebook la satisfait) ; tests model-free inchangés et verts.
+- **I237 Credentials** — `tests/test_s9d_credentials.py` : précédence shell > `./.env` > `credentials.env` ; absent ⇒ True sans effet ; lien, 0o644,
+  surdimensionné, non UTF-8, `PATH=…`, `BUGHUNTER_STATE_DIR=…`, valeur avec espace ⇒ False, env identique, une ligne `warning:` sans valeur ;
+  `try_load_dotenv` ne le lit pas (espion) ; une commande réelle (`main(["doctor"])` ou `notebook`) voit la variable via `load_dotenv`.
+- **I238 Setup anthropic** — `tests/test_s9d_setup.py` : `--provider anthropic --card-name claude-opus --key-stdin` (stdin pipe) à vide ⇒ dossier 0o700,
+  `config.toml` 0o600 == gabarit avec la seule ligne `model` changée, `credentials.env` 0o600 = en-tête + `<api_key_env>=<clé>` ; la clé n'apparaît ni sur
+  stdout ni sur stderr ; 2e exécution identique ⇒ `unchanged` partout, `st_ino`/`st_mtime_ns` égaux ; `--key x`/`--api-key x` ⇒ exit 2 (argparse) ;
+  `--key-stdin` + stdin TTY ⇒ exit 2 ; matrice §S9-D.3(3) ⇒ exit 2, arborescence identique ; mode (d) : I135 inchangé et vert.
+- **I239 Setup openai-compatible** — carte écrite chargeable, `provider is None`, `make_provider` ⇒ `OpenAICompatibleProvider` ; endpoint/model/
+  `api_key_env` en aller-retour ; sans `--api-key-env` ⇒ aucune clé `api_key_env` ; `resolve_card_ref("<card>")` ⇒ `user_config_dir()/models/<card>.yaml` ;
+  `_apply_card_refs` d'un `hunt` sans option prend la carte du `config.toml` ; noms : invalide et `claude-sonnet` refusés ; endpoints refusés (`ftp:`, sans hôte,
+  userinfo, query, fragment, suffixe `/chat/completions`, `api.anthropic.com`, `http` distant + clé) et acceptés (`https` + clé, `http` LAN sans clé,
+  `http://127.0.0.1` + clé) ; carte différente ⇒ exit 2, `--force` ⇒ `replaced` ; carte lien ⇒ exit 2 même avec `--force` ; `tests/test_s5b_wheel.py` gagne
+  `bughunter/card.openai-compatible.yaml.in` ∈ namelist.
+- **I240 Édition `model`** — `set_model_line` : seule la ligne cible change (octets avant/après identiques), CRLF conservé, clé citée `"model" =`, clé absente
+  ou commentée ⇒ ajout en fin, deux lignes ⇒ `SetupError` ; `config.toml` invalide ou lien ⇒ exit 2 intact ; `routing` présent ⇒ intact + `note:` ;
+  `lstat` changé entre lecture et remplacement ⇒ exit 1, fichier tiers intact ; config écrite APRÈS la carte (espion d'ordre).
+- **I241 Assistant** — `_interactive` forcé, `input`/`getpass` scriptés ⇒ mêmes fichiers octet pour octet que le mode options équivalent ; la clé passe par
+  `getpass` seulement (jamais `input`) ; `Write? n` ⇒ exit 0 rien écrit ; `EOFError` à chaque étape ⇒ exit 130 rien écrit ; `config.toml` invalide ⇒ exit 2
+  AVANT la première invite.
+- **I242 README** — `tests/test_s9d_readme.py` : section §S9-D.5(1) ; six sous-titres dans l'ordre ; contient `./scripts/install.sh`, `bughunter setup`,
+  `--provider anthropic`, `--provider openai-compatible`, `--endpoint`, `--model-id`, `--key-stdin`, `/hunt`, `bughunter notebook target.com` et les 10 entrées
+  de l'arbre ; chaque ligne `bughunter …` des blocs parse (`build_parser().parse_args`, sans exécution) ; résidu absent (motif construit par
+  concaténation, jamais littéral : l'anti-résidu scanne `tests/`) ; I234 vert.
+- **I243 Périmètre** — octet pour octet inchangés (`git diff 49391d9`) : `src/bughunter/{security,mcp,skills,llm,tools,notebook,models}/**`,
+  `src/bughunter/AGENTS.md`, `src/bughunter/doctor.py`, `models/**`, `tests/golden/**`, `packaging/claude/.mcp.json`, `bughunter-plugin/.mcp.json`,
+  `packaging/{chatgpt,pi,opencode,qwencode,systemd}/**`, `packaging/README.md`, `scripts/**` ; cli.py : seuls `CONFIG_TEMPLATE`/helpers déplacés, parseur
+  `setup`, `cmd_setup`, `_interactive`, `_read_key_stdin`, `_setup_wizard` changent ; AUCUNE régénération de golden.
+
+### S9-D.8 Rôles, gate, commits
+1. **architect** (ce PLAN) ; **core-engineer** : `config.py`, `provider_setup.py`, `card.openai-compatible.yaml.in`, `config.example.toml`, `cli.py` (setup),
+   `.gitignore`, tests I237–I241 + `tests/test_s5b_wheel.py` ; **tooling-engineer** : `packaging/claude/bughunter-plugin/{.claude-plugin/plugin.json,
+   README.md,commands/*.md}`, `packaging/claude/README.md`, `README.md` (Get Started), `tests/test_packaging.py`, tests I236, I242 ; **reviewer** (sans
+   écriture : gate + mutants). Fichiers disjoints ⇒ parallélisables ; I242 (parse des lignes `setup …`) exige le parseur core : tooling rebase sur le
+   commit core avant de livrer.
+2. Gate : `./scripts/check.sh` vert ; `git diff --stat 49391d9` ⊂ {`PLAN.md`, `.gitignore`, `src/bughunter/{config.py,cli.py,provider_setup.py,
+   config.example.toml,card.openai-compatible.yaml.in}`, `packaging/claude/README.md`, `packaging/claude/bughunter-plugin/{.claude-plugin/plugin.json,
+   README.md,commands/*.md}`, `README.md`, `tests/test_packaging.py`, `tests/test_s5b_wheel.py`, `tests/test_s9d_*.py`} et I243, sinon BLOCK.
+   Mutants ROUGES : option `--key` acceptée ; clé sur stdout/stderr ; `credentials.env` 0o644 ; précédence inversée ; `PATH=` chargé ; chargement partiel ;
+   `set_model_line` touchant une autre ligne ou dupliquant ; config écrite avant la carte ; ré-exécution réécrivant (mtime) ; nom livré accepté ; `http`
+   distant + clé accepté ; suffixe `/chat/completions` accepté ; assistant écrivant avant `Write?` ; sortie du mode (d) modifiée ; `surface.md` restauré ;
+   `allowed-tools` sur une autre commande ; `.mcp.json` modifié ; `try_load_dotenv` lisant `credentials.env`.
+3. Commits : `docs(plan): S9-D frozen — real-pipeline Claude plugin, provider-configuring setup, README Get Started (v1.42)` (architect) ;
+   `feat(setup): provider configurator — anthropic or openai-compatible card, credentials.env (S9-D)` (core) ;
+   `feat(packaging): Claude plugin follows recon→notebook→hunt→validate→report; README Get Started (S9-D)` (tooling) ; livraison (lead, PLAN).
+
+### S9-D.9 Hypothèses prises
+- **hyp. 487** `surface.md` supprimé : doublon du classement déterministe de `hunt.md` ; une commande = un pas du pipeline ; l'outil MCP `surface` reste.
+- **hyp. 488** `notebook.md` seul pré-approuvé (`Bash(bughunter notebook:*)`) : hors ligne, zéro egress ; tout ce qui émet du trafic reste soumis aux permissions.
+- **hyp. 489** `.mcp.json` Claude intacts : l'UA env n'est qu'un repli (§S9), l'UA du workspace prime déjà ; les commandes l'affichent, ne le changent pas.
+- **hyp. 490** Clé stockable dans `credentials.env` (0o600, `user_config_dir()`) : un configurateur qui demande une clé sans la garder serait inutile ;
+  jamais dans `config.toml`, jamais en argv, jamais hors du dossier de config.
+- **hyp. 491** Précédence shell > `./.env` > `credentials.env` : le plus local gagne ; cohérent avec « existing env vars win » de `load_dotenv`.
+- **hyp. 492** Pas de `--check` réseau : `setup` reste hors ligne, déterministe, testable ; une sonde serait un egress hors guard ; le premier `hunt` vérifie.
+- **hyp. 493** Carte custom approx/generic/prompted/never, sans tariff : marche avec tout serveur OpenAI-compatible sans téléchargement ; affinage à la main
+  (jamais réécrite sans `--force`) ; sans tariff ⇒ pas de plafond de coût, voulu pour un endpoint local gratuit.
+- **hyp. 494** Gabarit de carte en DONNÉE : aucune valeur de template/tool-call/modèle dans le code (règle 2) ; seules des dérivations numériques du contexte.
+- **hyp. 495** `http` + clé ⇒ loopback obligatoire : un Bearer ne part jamais en clair sur le réseau ; `http` sans clé (endpoint LAN) reste permis.
+- **hyp. 496** Édition de la seule ligne `model` plutôt que « jamais réécrit » : configurer un provider DOIT changer le défaut ; minimal, re-parsé, atomique.
+- **hyp. 497** Commande de chargement du plugin vérifiée sur le poste avant d'être écrite ; sinon renvoi à l'Option 3 : aucune syntaxe inventée.
+- **hyp. 498** Mode S5 gardé (non-TTY sans `--provider`) : scripts et I135 inchangés ; le configurateur est opt-in (option ou terminal).
+- **hyp. 499** Noms de variable `…_KEY|…_TOKEN` seulement : `credentials.env` ne peut jamais poser `PATH`, `LD_*`, `BUGHUNTER_*`, `XDG_*`.
+- **hyp. 500** Nom par défaut `local`, noms livrés refusés : aucun masquage silencieux d'une carte Claude ; `--card-name` permet plusieurs endpoints.
