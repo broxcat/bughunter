@@ -240,6 +240,7 @@ from bughunter.security import (
 )
 from bughunter.security.cost import MICRO_PER_UNIT, PICO_PER_MICRO, micro_ceil
 from bughunter.security.halt import flag_label
+from bughunter.security.policy import is_valid_user_agent
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
@@ -1140,6 +1141,53 @@ def cmd_notebook(args: argparse.Namespace) -> int:
     for note in result.notes:
         print(f"note: {note}", file=sys.stderr)
     return EXIT_USAGE if result.refused else 0
+
+
+_UA_CMD = "bughunter user-agent"
+
+
+def cmd_user_agent(args: argparse.Namespace) -> int:
+    """OFFLINE (§S9.4): show, set (``--set UA``) or remove (``--unset``) the workspace's
+    User-Agent — the ``user_agent`` key of an EXISTING ``scope.json``, the ONE authority (no
+    card, no ScopeGuard, no HTTP; nothing derived nor created). A refused value is never
+    echoed; an invalid ``scope.json`` / candidate or config file => exit 2, nothing written."""
+    config.load_dotenv()
+    path = config.scope_path(args.target)
+    try:
+        regular = stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        print(f"{_UA_CMD}: scope.json not found; create it first "
+              f"(e.g. bughunter recon {args.target})", file=sys.stderr)
+        return EXIT_USAGE
+    if args.set_ua is not None and not is_valid_user_agent(args.set_ua):
+        print(f"{_UA_CMD}: invalid User-Agent (1 to 256 printable ASCII characters)",
+              file=sys.stderr)
+        return EXIT_USAGE
+    status: str | None = None
+    try:
+        scope = load_scope(path)
+        if args.set_ua is None and not args.unset:
+            shown = config.resolve_user_agent(scope)  # ConfigFileError => main: exit 2
+        else:
+            # Resolved on the CANDIDATE before any write: an invalid config file refuses here.
+            config.resolve_user_agent(replace(scope, user_agent=args.set_ua))
+            written = config.set_scope_user_agent(args.target, args.set_ua)
+            status = "updated" if written else "unchanged"
+            scope = config.resolve_scope(args.target, create=False)  # refreshes the view
+            shown = config.resolve_user_agent(scope)
+    except (ValueError, OSError) as exc:  # ScopeError included: never the refused UA
+        print(f"{_UA_CMD}: invalid scope.json: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if status is not None:
+        print(f"scope.json: {status}")
+    print(f"user_agent: {json.dumps(shown[0])}")
+    print(f"source: {shown[1]}")
+    if status == "updated":
+        print("note: running sessions (mcp serve, hunt) keep their User-Agent until restarted",
+              file=sys.stderr)
+    return 0
 
 
 def _mcp_runtime(target: str, scope: Scope, guard: ScopeGuard, card: ModelCard | None, *,
@@ -3817,6 +3865,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--show-mutating", action="store_true", dest="show_mutating",
         help="also list the checks of the human opt-in (mutating) checklists; enables nothing")
     p_notebook.set_defaults(func=cmd_notebook)
+
+    p_ua = sub.add_parser(
+        "user-agent", help="offline: show or set the workspace's User-Agent (scope.json)")
+    add_target(p_ua)
+    ua_change = p_ua.add_mutually_exclusive_group()
+    ua_change.add_argument(
+        "--set", default=None, dest="set_ua", metavar="UA",
+        help="store UA in scope.json (1 to 256 printable ASCII characters); it beats "
+             "config.toml and the environment for this workspace")
+    ua_change.add_argument(
+        "--unset", action="store_true",
+        help="remove the workspace's User-Agent (config.toml, then the environment, apply)")
+    p_ua.set_defaults(func=cmd_user_agent)
 
     p_mcp = sub.add_parser("mcp", help="MCP server: expose the engine to Claude/ChatGPT")
     mcp_sub = p_mcp.add_subparsers(dest="mcp_command", required=True)

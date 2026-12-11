@@ -22,7 +22,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 from urllib.parse import urlsplit
 
 from bughunter.security import (
@@ -48,7 +48,9 @@ from bughunter.security import (
 from bughunter.security.policy import (
     DEFAULT_REQUESTS_PER_SECOND,
     FALLBACK_USER_AGENT,
+    USER_AGENT_MAX,
     ExecutionPolicy,
+    is_valid_user_agent,
 )
 
 # A target name becomes a directory ``bughunter_<name>/``; keep it to a safe charset so a scope
@@ -206,7 +208,7 @@ def user_config_dir() -> Path:
 CONFIG_FILE_NAME: Final = "config.toml"
 CONFIG_MAX_BYTES: Final = 64 * 1024
 CONFIG_KEYS: Final = frozenset({"user_agent", "rps", "model", "routing"})
-_USER_AGENT_MAX: Final = 256
+_USER_AGENT_MAX: Final = USER_AGENT_MAX  # alias: the ONE rule is security.policy's
 _TOML_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)")
 
 
@@ -303,9 +305,7 @@ def _parse_user_config(path: Path, data: bytes) -> UserConfig:
         raise ConfigFileError(
             path, f"unknown key (allowed: {', '.join(sorted(CONFIG_KEYS))})")
     user_agent = table.get("user_agent")
-    if user_agent is not None and not (
-            isinstance(user_agent, str) and 1 <= len(user_agent) <= _USER_AGENT_MAX
-            and all(0x20 <= ord(c) <= 0x7E for c in user_agent)):
+    if user_agent is not None and not is_valid_user_agent(user_agent):
         raise ConfigFileError(path, f"user_agent: expected a string of 1 to {_USER_AGENT_MAX} "
                                     "printable ASCII characters")
     rps = table.get("rps")
@@ -376,15 +376,19 @@ def scope_view_path(target: str) -> Path:
     return target_dir(target) / SCOPE_VIEW_NAME
 
 
+# Where the workspace's resolved User-Agent comes from (S9.3).
+UaSource = Literal["scope", "config", "env", "fallback"]
+
 _SCOPE_VIEW_HEADER = ("<!-- Generated from scope.json by bughunter. "
                       "Do not edit: scope.json is authoritative. -->")
 
 
-def render_scope_md(scope: Scope) -> str:
+def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
     """The Markdown view of ``scope`` — PURE: no date, time, path, target or local host name.
 
     Values go through ``json.dumps`` (ASCII-escaped) so none can start a ``~~~`` line or carry
-    a control / bidi character; the file's order is kept."""
+    a control / bidi character; the file's order is kept. ``user_agent`` is the RESOLVED
+    ``(value, source)`` (the caller resolves, S9.5(1)): shown last, read-only."""
     lines = [_SCOPE_VIEW_HEADER, "# Scope", "", f"## Assets ({len(scope.assets)})", "~~~text"]
     lines += [f"{a.fmt} {json.dumps(a.normalized)}" for a in scope.assets]
     lines += ["~~~", "", f"## Exclusions ({len(scope.exclusions)})"]
@@ -396,17 +400,27 @@ def render_scope_md(scope: Scope) -> str:
         lines += ["", f"## Time windows ({len(scope.time_windows)})", "~~~text"]
         lines += [f"{w.start_hhmm}-{w.end_hhmm} {w.tz}" for w in scope.time_windows]
         lines.append("~~~")
+    value, source = user_agent
+    lines += ["", "## User-Agent (read-only)", "~~~text", json.dumps(value), "~~~",
+              f"source: {source}",
+              "set with `bughunter user-agent <target> --set …` (stored in scope.json; "
+              "editing this file has no effect)"]
     return "\n".join(lines) + "\n"
 
 
 def write_scope_view(target: str, scope: Scope) -> bool:
     """Write :func:`render_scope_md` to :func:`scope_view_path` (atomically) ONLY when the
     existing regular file differs; ``True`` if written. ``OSError`` / ``UnicodeDecodeError``
-    are swallowed (``False``, no message): the view is always regenerable."""
+    are swallowed (``False``, no message): the view is always regenerable. The User-Agent
+    shown is :func:`resolve_user_agent` of ``scope``; a :class:`ConfigFileError` is swallowed
+    too (view NOT rewritten, ``False``) — :func:`build_policy` raises it (S9.5(2))."""
     from bughunter.memory.durable import atomic_write_text
 
     path = scope_view_path(target)
-    text = render_scope_md(scope)
+    try:
+        text = render_scope_md(scope, resolve_user_agent(scope))
+    except ConfigFileError:
+        return False
     try:
         try:
             st = path.lstat()
@@ -421,13 +435,66 @@ def write_scope_view(target: str, scope: Scope) -> bool:
     return True
 
 
-def required_user_agent() -> str:
-    """``$BUGHUNTER_USER_AGENT`` when non-empty (the file is then NOT read), else the config
-    file's ``user_agent``, else the fallback. A :class:`ConfigFileError` propagates."""
+def resolve_user_agent(scope: Scope | None) -> tuple[str, UaSource]:
+    """The workspace's User-Agent and where it comes from (S9.3, strongest first):
+    ``scope.json`` ``user_agent`` > ``config.toml`` ``user_agent`` > ``$BUGHUNTER_USER_AGENT``
+    (non-empty, NOT validated) > :data:`FALLBACK_USER_AGENT`. Without a scope UA the config
+    file is ALWAYS read: a :class:`ConfigFileError` propagates even with the env set; with
+    one, the file is not read."""
+    if scope is not None and scope.user_agent is not None:
+        return scope.user_agent, "scope"
+    from_file = load_user_config().user_agent
+    if from_file is not None:
+        return from_file, "config"
     value = os.environ.get("BUGHUNTER_USER_AGENT")
     if value:
-        return value
-    return load_user_config().user_agent or FALLBACK_USER_AGENT
+        return value, "env"
+    return FALLBACK_USER_AGENT, "fallback"
+
+
+def set_scope_user_agent(target: str, user_agent: str | None) -> bool:
+    """Set (``str``) or remove (``None``) the ``user_agent`` key of the target's EXISTING
+    ``scope.json``; ``True`` if the file was written (S9.4(3)).
+
+    Absent or not a regular file => ``FileNotFoundError`` (nothing derived, nothing created).
+    The key is replaced IN PLACE or appended LAST (the other keys keep their order and
+    values); the candidate ``json.dumps(data, indent=2) + "\n"`` passes the full
+    :func:`load_scope` validation (else ``ScopeError``, file intact) and is written atomically
+    ONLY when its bytes differ. Removing an absent key writes nothing."""
+    from bughunter.memory.durable import atomic_write_text
+    from bughunter.security.scope import parse_scope
+
+    path = scope_path(target)
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        raise FileNotFoundError(errno.ENOENT, "scope.json not found") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise FileNotFoundError(errno.ENOENT, "scope.json is not a regular file")
+    current = path.read_bytes()
+    try:
+        data = json.loads(current.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError / JSONDecodeError: the value is never echoed
+        raise ScopeError("scope.json is not valid UTF-8 JSON") from None
+    if not isinstance(data, dict):
+        raise ScopeError("scope.json must be a JSON object")
+    absent = "user_agent" not in data
+    if user_agent is None:
+        data.pop("user_agent", None)
+    else:
+        data["user_agent"] = user_agent  # dict order: in place if present, else last
+    candidate = json.dumps(data, indent=2) + "\n"
+    parse_scope(candidate)  # ScopeError (or ValueError) before ANY write
+    if (user_agent is None and absent) or candidate.encode("utf-8") == current:
+        return False
+    atomic_write_text(path, candidate)
+    return True
+
+
+def required_user_agent() -> str:
+    """The User-Agent without a workspace: ``resolve_user_agent(None)[0]`` (a
+    :class:`ConfigFileError` propagates)."""
+    return resolve_user_agent(None)[0]
 
 
 def requests_per_second() -> float:
@@ -468,7 +535,8 @@ def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
 
 
 def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
-    """ExecutionPolicy from env identity + scope exclusions (inherited rate defaults) + the
+    """ExecutionPolicy from the workspace's resolved User-Agent (:func:`resolve_user_agent`,
+    resolved ONCE here) + env identity + scope exclusions (inherited rate defaults) + the
     scope's optional authorised hours (``time_windows``, S4-2; none => any hour)."""
     host_rules: list[str] = []
     url_prefixes: list[str] = []
@@ -479,7 +547,7 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     if username:
         headers.append(("X-Bughunter-Researcher", username))
     return ExecutionPolicy(
-        required_user_agent=required_user_agent(),
+        required_user_agent=resolve_user_agent(scope)[0],
         required_headers=headers,
         requests_per_second=requests_per_second(),
         host_exclusions=host_rules,
