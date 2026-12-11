@@ -1,0 +1,316 @@
+{
+  "schema": 1,
+  "vocab": {
+    "vuln_class": [
+      "cors",
+      "jwt",
+      "nosqli",
+      "open-redirect",
+      "path-traversal",
+      "ssrf",
+      "ssti",
+      "subdomain-takeover",
+      "xxe"
+    ],
+    "surface": [
+      "api",
+      "auth-flow",
+      "cookie",
+      "dom",
+      "form-body",
+      "header",
+      "json-body",
+      "query-param",
+      "raw-request",
+      "redirect-param",
+      "state-change",
+      "static-file",
+      "url-path",
+      "xml-body",
+      "dns-record"
+    ],
+    "risk": [
+      "passive",
+      "active",
+      "mutating"
+    ],
+    "testability": [
+      "deterministic",
+      "oob",
+      "hitl"
+    ]
+  },
+  "risk_rules": {
+    "passive": {
+      "selection": "always",
+      "rule": "Observe only what the target already serves: requests a normal visitor's browser sends, and GETs of resources the served content references; no forged input."
+    },
+    "active": {
+      "selection": "default",
+      "rule": "Read-only: benign probes (inert marker, header variant, discovery) carried only by requests whose normal effect changes no server state; method probing limited to OPTIONS and HEAD; nothing written, uploaded, created, sent, reset or locked."
+    },
+    "mutating": {
+      "selection": "human-opt-in",
+      "rule": "May change server state (write, upload or deposit a file, create an account or record, send an email or SMS, reset or lock, touch a shared cache, connection or another user): tester-owned, reversible, explicit human opt-in only, never auto-selected."
+    }
+  },
+  "legacy": [
+    "cmdi",
+    "csrf",
+    "idor",
+    "sqli",
+    "xss"
+  ],
+  "skills": [
+    {
+      "name": "cors",
+      "path": "cors/SKILL.md",
+      "vuln_class": "cors",
+      "wstg": [
+        "WSTG-CLNT-07"
+      ],
+      "surface": [
+        "header",
+        "api"
+      ],
+      "param_hints": [],
+      "endpoint_hints": [
+        "/api"
+      ],
+      "risk": "active",
+      "testability": "deterministic",
+      "hunt": [
+        "cors"
+      ],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://portswigger.net/web-security/cors",
+        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/07-Testing_Cross_Origin_Resource_Sharing"
+      ]
+    },
+    {
+      "name": "jwt",
+      "path": "jwt/SKILL.md",
+      "vuln_class": "jwt",
+      "wstg": [
+        "WSTG-SESS-10"
+      ],
+      "surface": [
+        "header",
+        "cookie",
+        "auth-flow"
+      ],
+      "param_hints": [
+        "id_token"
+      ],
+      "endpoint_hints": [
+        "/.well-known/jwks.json"
+      ],
+      "risk": "active",
+      "testability": "deterministic",
+      "hunt": [],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://portswigger.net/web-security/jwt",
+        "https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html",
+        "https://book.hacktricks.wiki/en/pentesting-web/hacking-jwt-json-web-tokens.html",
+        "https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/JSON%20Web%20Token"
+      ]
+    },
+    {
+      "name": "nosqli",
+      "path": "nosqli/SKILL.md",
+      "vuln_class": "nosqli",
+      "wstg": [
+        "WSTG-INPV-05"
+      ],
+      "surface": [
+        "query-param",
+        "json-body",
+        "form-body"
+      ],
+      "param_hints": [
+        "filter",
+        "search"
+      ],
+      "endpoint_hints": [],
+      "risk": "active",
+      "testability": "deterministic",
+      "hunt": [],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://portswigger.net/web-security/nosql-injection",
+        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.6-Testing_for_NoSQL_Injection"
+      ]
+    },
+    {
+      "name": "open-redirect",
+      "path": "open-redirect/SKILL.md",
+      "vuln_class": "open-redirect",
+      "wstg": [
+        "WSTG-CLNT-04"
+      ],
+      "surface": [
+        "redirect-param",
+        "query-param",
+        "auth-flow"
+      ],
+      "param_hints": [
+        "redirect",
+        "next"
+      ],
+      "endpoint_hints": [],
+      "risk": "active",
+      "testability": "deterministic",
+      "hunt": [
+        "open-redirect"
+      ],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/04-Testing_for_Client-side_URL_Redirect",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",
+        "https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Open%20Redirect"
+      ]
+    },
+    {
+      "name": "path-traversal",
+      "path": "path-traversal/SKILL.md",
+      "vuln_class": "path-traversal",
+      "wstg": [
+        "WSTG-ATHZ-01"
+      ],
+      "surface": [
+        "query-param",
+        "url-path"
+      ],
+      "param_hints": [
+        "file",
+        "path"
+      ],
+      "endpoint_hints": [],
+      "risk": "active",
+      "testability": "deterministic",
+      "hunt": [
+        "path-traversal"
+      ],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://portswigger.net/web-security/file-path-traversal",
+        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/01-Testing_Directory_Traversal_File_Include"
+      ]
+    },
+    {
+      "name": "ssrf",
+      "path": "ssrf/SKILL.md",
+      "vuln_class": "ssrf",
+      "wstg": [
+        "WSTG-INPV-19"
+      ],
+      "surface": [
+        "query-param",
+        "json-body",
+        "header"
+      ],
+      "param_hints": [
+        "url",
+        "uri"
+      ],
+      "endpoint_hints": [],
+      "risk": "active",
+      "testability": "oob",
+      "hunt": [
+        "ssrf"
+      ],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://portswigger.net/web-security/ssrf",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html"
+      ]
+    },
+    {
+      "name": "ssti",
+      "path": "ssti/SKILL.md",
+      "vuln_class": "ssti",
+      "wstg": [
+        "WSTG-INPV-18"
+      ],
+      "surface": [
+        "query-param",
+        "form-body",
+        "json-body"
+      ],
+      "param_hints": [
+        "template"
+      ],
+      "endpoint_hints": [],
+      "risk": "active",
+      "testability": "deterministic",
+      "hunt": [
+        "ssti"
+      ],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://portswigger.net/web-security/server-side-template-injection",
+        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/18-Testing_for_Server-side_Template_Injection",
+        "https://book.hacktricks.wiki/en/pentesting-web/ssti-server-side-template-injection/index.html",
+        "https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Server%20Side%20Template%20Injection"
+      ]
+    },
+    {
+      "name": "subdomain-takeover",
+      "path": "subdomain-takeover/SKILL.md",
+      "vuln_class": "subdomain-takeover",
+      "wstg": [
+        "WSTG-CONF-10"
+      ],
+      "surface": [
+        "dns-record"
+      ],
+      "param_hints": [],
+      "endpoint_hints": [],
+      "risk": "passive",
+      "testability": "hitl",
+      "hunt": [],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover",
+        "https://book.hacktricks.wiki/en/pentesting-web/domain-subdomain-takeover.html"
+      ]
+    },
+    {
+      "name": "xxe",
+      "path": "xxe/SKILL.md",
+      "vuln_class": "xxe",
+      "wstg": [
+        "WSTG-INPV-07"
+      ],
+      "surface": [
+        "xml-body"
+      ],
+      "param_hints": [],
+      "endpoint_hints": [
+        "/soap",
+        "/xmlrpc"
+      ],
+      "risk": "active",
+      "testability": "oob",
+      "hunt": [
+        "xxe"
+      ],
+      "budget_tokens": 1200,
+      "version": 1,
+      "source": [
+        "https://portswigger.net/web-security/xxe",
+        "https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html"
+      ]
+    }
+  ]
+}

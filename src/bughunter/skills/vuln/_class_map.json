@@ -1,0 +1,174 @@
+{
+  "schema": 1,
+  "semantics": "Rules are evaluated in file order. A rule fires when re.search(pattern, value, re.IGNORECASE) matches at least one value of its signal kind for the subject (for response_header: the value of the named header, when present). The result is the union of the classes of the fired rules, in order of first appearance, plus the ids of the fired rules. No score, no weight, no threshold.",
+  "signal_kinds": {
+    "param_name": {
+      "produced": true,
+      "from": "endpoints.jsonl: names in the query string of url, plus params[].name"
+    },
+    "path": {
+      "produced": true,
+      "from": "endpoints.jsonl: path"
+    },
+    "request_content_type": {
+      "produced": false,
+      "from": "none: no ledger field records a request media type"
+    },
+    "response_content_type": {
+      "produced": false,
+      "from": "endpoints.jsonl: content_type (recon leaves it empty)"
+    },
+    "response_header": {
+      "produced": false,
+      "from": "none: recon persists no response header value"
+    },
+    "tech": {
+      "produced": true,
+      "from": "assets.json: assets[].tech of the endpoint host"
+    },
+    "dns_cname": {
+      "produced": false,
+      "from": "none: recon resolves no CNAME (httpx runs without -cname)"
+    }
+  },
+  "rules": [
+    {
+      "id": "or-param",
+      "kind": "param_name",
+      "pattern": "^(?:redirect|redir|redirect-url|redirect-uri|return|returnurl|returnto|next|dest|destination|continue|goto|forward|rurl|back-url)$",
+      "classes": [
+        "open-redirect"
+      ]
+    },
+    {
+      "id": "ssrf-param",
+      "kind": "param_name",
+      "pattern": "^(?:url|uri|link|src|source|host|target|domain|site|feed|fetch|proxy|resource|webhook|callback|remote|u)$",
+      "classes": [
+        "ssrf"
+      ]
+    },
+    {
+      "id": "pt-param",
+      "kind": "param_name",
+      "pattern": "^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|view|page|include|inc|item|name)$",
+      "classes": [
+        "path-traversal"
+      ]
+    },
+    {
+      "id": "ssti-param",
+      "kind": "param_name",
+      "pattern": "^(?:template|tpl|tmpl|preview|theme|layout|render|format|subject|body|content)$",
+      "classes": [
+        "ssti"
+      ]
+    },
+    {
+      "id": "jwt-param",
+      "kind": "param_name",
+      "pattern": "^(?:id_token|access_token|refresh_token|jwt|token|bearer|assertion|auth_token|session_token)$",
+      "classes": [
+        "jwt"
+      ]
+    },
+    {
+      "id": "nosqli-param",
+      "kind": "param_name",
+      "pattern": "^(?:filter|search|q|query|where|find|sort|order|conditions|criteria|lookup)$",
+      "classes": [
+        "nosqli"
+      ]
+    },
+    {
+      "id": "cors-path",
+      "kind": "path",
+      "pattern": "^/api(?:/|$)",
+      "classes": [
+        "cors"
+      ]
+    },
+    {
+      "id": "jwt-path",
+      "kind": "path",
+      "pattern": "^/\\.well-known/(?:jwks\\.json|openid-configuration)",
+      "classes": [
+        "jwt"
+      ]
+    },
+    {
+      "id": "xxe-path",
+      "kind": "path",
+      "pattern": "^/(?:soap|xmlrpc|xml-rpc|wsdl|services)",
+      "classes": [
+        "xxe"
+      ]
+    },
+    {
+      "id": "xxe-xml-request",
+      "kind": "request_content_type",
+      "pattern": "^(?:application|text)/(?:[a-z0-9.+-]*\\+)?xml$",
+      "classes": [
+        "xxe"
+      ]
+    },
+    {
+      "id": "nosqli-json-request",
+      "kind": "request_content_type",
+      "pattern": "^application/(?:[a-z0-9.+-]*\\+)?json$",
+      "classes": [
+        "nosqli"
+      ]
+    },
+    {
+      "id": "xxe-soap-response",
+      "kind": "response_content_type",
+      "pattern": "soap\\+xml",
+      "classes": [
+        "xxe"
+      ]
+    },
+    {
+      "id": "nosqli-tech",
+      "kind": "tech",
+      "pattern": "^(?:mongodb|couchdb|elasticsearch|opensearch|redis|cassandra|ravendb|dynamodb)",
+      "classes": [
+        "nosqli"
+      ]
+    },
+    {
+      "id": "sto-tech",
+      "kind": "tech",
+      "pattern": "^(?:amazon s3|github pages|heroku|netlify|fastly|shopify|zendesk|unbounce|tumblr|surge)",
+      "classes": [
+        "subdomain-takeover"
+      ]
+    },
+    {
+      "id": "sto-cname",
+      "kind": "dns_cname",
+      "pattern": "\\.(?:github\\.io|herokuapp\\.com|s3\\.amazonaws\\.com|amazonaws\\.com|netlify\\.app|fastly\\.net|azurewebsites\\.net|cloudapp\\.net|zendesk\\.com|surge\\.sh)$",
+      "classes": [
+        "subdomain-takeover"
+      ]
+    },
+    {
+      "id": "cors-acao",
+      "kind": "response_header",
+      "header": "access-control-allow-origin",
+      "pattern": "^\\*$|^https?://|^null$",
+      "classes": [
+        "cors"
+      ]
+    },
+    {
+      "id": "cors-acac",
+      "kind": "response_header",
+      "header": "access-control-allow-credentials",
+      "pattern": "^true$",
+      "classes": [
+        "cors"
+      ]
+    }
+  ]
+}

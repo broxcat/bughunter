@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.43 — REL-1 : intégration des 4 chantiers (S5, S6, S8, S9) dans `main`, `/surface` tranché (FINAL), docs alignées (2026-12-11, `feat/s9-plugin-setup` → `main`)** :
+> **Statut : v1.44 — S10-A FIGÉ : skills de détection par classe de vulnérabilité + table surface→classe (2026-12-11, branche `feat/s10-vuln-skills`, base 50d8711)** :
+> PLAN + contrat exécutable (« Incrément S10-A », fin du fichier ; `tests/test_vuln_class_skills.py`). DONNÉES seules : 9 `skills/vuln/<classe>/SKILL.md`
+> (cors, jwt, nosqli, open-redirect, path-traversal, ssrf, ssti, subdomain-takeover, xxe), index dédié `skills/vuln/_manifest.json`, table de règles
+> `skills/vuln/_class_map.json` (signal recon → classes candidates, union ordonnée). `src/**.py`, manifeste principal, 5 skills hérités, `hunt/**`,
+> goldens intacts ; consommateur (« Bloc C »), verticales et OOB hors périmètre. I244–I257, hyp. 503–521.
+>
+> **Historique — v1.43 — REL-1 : intégration des 4 chantiers (S5, S6, S8, S9) dans `main`, `/surface` tranché (FINAL), docs alignées (2026-12-11, `feat/s9-plugin-setup` → `main`)** :
 > PLAN + docs seuls (« §REL-1 », fin du fichier) ; aucune feature, aucun contrat de code, test ni golden modifié. `/surface` retiré du plugin = DÉFINITIF
 > (moteur conservé : `bughunter surface`, outil MCP `surface`) ; README racine à l'état livré, `SHAKEDOWN.md` sans `state/<t>/` ; S9→S9-D entrent dans
 > `main` par UN merge de `feat/s9-plugin-setup`, sans force-push ; backlog reporté consigné (§REL-1(4)). Hyp. 501–502.
@@ -466,6 +472,12 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.44 (2026-12-11, S10-A — skills de détection par classe + table surface→classe)** — PLAN + contrat exécutable. « Incrément S10-A » (fin du
+  fichier) : 9 `skills/vuln/<classe>/SKILL.md` (cors, jwt, nosqli, open-redirect, path-traversal, ssrf, ssti, subdomain-takeover, xxe), frontmatter
+  flow-style 12 clés, corps à 4 titres, checks binaires tagués `[passive|active|mutating]` ; index dédié `skills/vuln/_manifest.json` (`legacy` = 5
+  hérités, vocab/`risk_rules` hérités de hunt + `dns-record`) ; table `skills/vuln/_class_map.json` (7 signal kinds dont 4 non produits par la recon,
+  union ordonnée, pas de score) ; denylist + allowlist arithmétique de gabarit ; lexique d'effets de bord ; crédits README. Données seules : `src/**.py`,
+  manifeste principal, hérités, hunt/, goldens intacts ; inertie prouvée par AST. `tests/test_vuln_class_skills.py`. I244–I257, hyp. 503–521.
 - **v1.43 (2026-12-11, REL-1 — intégration dans `main`, `/surface` FINAL)** — PLAN + docs. « §REL-1 » (fin du fichier) : décision `/surface` figée
   (retrait du plugin définitif, hyp. 487 confirmée ; moteur CLI/MCP conservé) ; README racine à l'état livré, `SHAKEDOWN.md` `state/<t>/` corrigés
   (core-engineer) ; stratégie : un merge de `feat/s9-plugin-setup` dans `main`, sans force-push ; backlog reporté consigné. Aucun contrat de code,
@@ -16749,3 +16761,283 @@ Gabarit `src/bughunter/card.openai-compatible.yaml.in` (DONNÉE, ASCII, commenta
   le classement LLM par endpoint reste accessible (CLI/MCP, carte requise) ; le rouvrir = nouvel incrément, pas une question pendante.
 - **hyp. 502** Merge sans rebase ni squash : le PLAN cite les commits de la pile (livraisons S5→S9-D) ; les réécrire les rendrait orphelins sur `main`.
 6. **Amendement** — §S8-A.6 : chemins des Remerciements préfixés `src/bughunter/` (pas de `skills/` racine) — amende le texte figé, fond inchangé.
+
+## Incrément S10-A — skills de détection par classe de vulnérabilité + table surface→classe (FIGÉ v1.44, 2026-12-11 ; base 50d8711)
+> PLAN + contrat exécutable (`tests/test_vuln_class_skills.py`) ; DONNÉES seules : aucun `src/**.py` modifié, aucun nouvel `AssetKind`, aucun code de
+> sonde, aucun payload armé, aucun fetch au runtime. 9 classes : cors, jwt, nosqli, open-redirect, path-traversal, ssrf, ssti, subdomain-takeover, xxe.
+> Couche DÉTECTION binaire (evidence-first, confirmation bénigne seule) + table de RÈGLES déterministes `signal recon → classe(s) candidate(s)`.
+> Manifeste principal `skills/_manifest.json`, `skills/vuln/{cmdi,csrf,idor,sqli,xss}/**`, `skills/hunt/**`, goldens : OCTET POUR OCTET inchangés.
+> Verticales, OOB, consommateur de la table (« Bloc C ») = HORS S10-A. I244–I257, hyp. 503–521 (§S10-A.12).
+
+### S10-A.1 Faits (lignes à 50d8711 ; vérifiés par l'architecte)
+(F1) `assets.skills_root()` (assets.py:146-153) = `user_config_dir()/skills` si son `_manifest.json` existe (arbre ENTIER, jamais fusionné), sinon
+`embedded_dir("skills")` (assets.py:44, `importlib.resources`) ; jamais le CWD. `AssetKind` FERMÉ `models|skills|wordlists` (assets.py:24).
+`ROUTING_SUBDIR = "routing"` (assets.py:28) = routage des MODÈLES LLM (`models/routing/`) : nom réservé.
+(F2) `load_manifest` (context.py:49-61) exige un TABLEAU, sinon `[]` ; `load_skill_md` (context.py:102-110) lit `<root>/<n>/SKILL.md` puis
+`<root>/vuln/<n>/SKILL.md`. (F3) Noms de skill = ensemble FERMÉ en dur : `RuntimeAgent` (agents/base.py:49-53 : recon, surface, idor, validate,
+report) → `Task(skill=self.skill)` (base.py:40-42) ; `_subtask(deps, agent, skill, …)` (pipeline.py:343-364) appelé avec des littéraux
+(pipeline.py:382, 422, 461, 537, 628, 709, 800, 878, 971, 1062, 1191, 1317) ; `Task(skill="idor")` + `load_skill_md(skills, "idor")`
+(eval/xbow_solver.py:239-240, 261) ; `load_skill_md(skills, task.skill)` (cli.py:1192, mcp/runtime.py:256). Scan AST à 50d8711 : littéraux =
+{recon, surface, idor, validate, report, cmdi, xss, csrf, sqli}, expressions dynamiques = {`self.skill`, `task.skill`, `skill`} ⇒ un fichier
+`skills/vuln/<nouvelle-classe>/SKILL.md` est RÉSOLUBLE par `load_skill_md` mais JAMAIS NOMMÉ : inerte. (F4) Manifeste principal : sha256
+`4fe78286…096d` épinglé (tests/test_hunt_checklists.py:38, I198), injecté dans chaque contexte hunter/surface, goldens
+(`tests/golden/routing_single_card.json`). (F5) `skills/vuln/` = 5 dossiers {`SKILL.md`, `payloads.md`} (sha256 épinglés par I244).
+(F6) `skills/hunt/_manifest.json` schema 2 : `vocab` {vuln_class(15), stack, surface(14), risk}, `risk_rules` passive/active/mutating (I191, I200) ;
+checklists existantes pour cors, open-redirect, path-traversal, ssrf, ssti, xxe ; aucune pour jwt, nosqli, subdomain-takeover.
+(F7) Ce que la recon PRODUIT réellement :
+- `endpoints.jsonl` : `Endpoint` (memory/ledger.py:47-61) = `method url host path params auth source status content_type tested_for notes`. La recon
+  (orchestrator/recon_pipeline.py:258-273 `_endpoint_record`, :940-952 persistance ; idem pipeline.py:386-397) écrit `method="GET"`, `url` (chaîne de
+  requête CONSERVÉE pour katana/gau), `path = urlsplit(url).path` (sans requête), `params = [{"name":"id","in":"path"}]` ssi `has_id` sinon `[]`,
+  `notes` (signaux nuclei) ; `content_type` JAMAIS posé (défaut `""`).
+- `assets.json` (§S6-2.6 ; recon_pipeline.py:681) : `assets[].tech` = union par hôte du `tech` httpx `-td` (wappalyzergo, tools/recon/external.py:704-713) ;
+  aussi `status title cdn cdn_name ips ports urls` ; AUCUN en-tête, aucun `server`.
+- httpx `HTTPX_FINGERPRINT_FLAGS = ("-cdn", "-title", "-cl", "-td")` (tools/recon/external.py:660) : pas de `-cname` ⇒ AUCUN CNAME ; subfinder = noms d'hôtes seuls.
+- `http_probe` (tools/parsers/http_response.py:34-56) : faits d'OBSERVATION `content_type` (réponse), `server`, `x_powered_by`, `has_set_cookie`,
+  `location` — non persistés par endpoint ; aucun ACAO/ACAC. Aucun champ ne porte le Content-Type de REQUÊTE.
+(F8) `ApproxTokenCounter.count` = `ceil(len/3)` (llm/budget.py:91-105). (F9) `packages = ["src/bughunter"]` + `rglob` de `skills/` comparé à la wheel
+(tests/test_s5b_wheel.py:81-90) ⇒ nouveaux fichiers livrés ET vérifiés sans configuration. (F10) README « Acknowledgements / Crédits »
+(README.md:1035-1057) : le 1er paragraphe attribue `src/bughunter/skills/vuln/**/SKILL.md` à Claude-Red/Claude-BugHunter — le glob couvrirait les 9
+nouveaux skills sous une mauvaise attribution.
+
+### S10-A.2 Emplacement, résolution, inertie (FIGÉS)
+1. `src/bughunter/skills/vuln/<name>/SKILL.md` pour les 9 noms ; chaque nouveau dossier contient EXACTEMENT `SKILL.md` (ni `payloads.md`, ni
+   `__init__.py`, ni sous-dossier). `skills/vuln/` = 5 dossiers hérités + 9 nouveaux + `_manifest.json` + `_class_map.json`, RIEN d'autre.
+2. Index dédié : `src/bughunter/skills/vuln/_manifest.json` (§S10-A.4). Table : `src/bughunter/skills/vuln/_class_map.json` (§S10-A.6). Nom
+   « class map » choisi pour éviter trois homonymies : `routing` (routage LLM, F1), `surface` (skill de classement LLM), `signal(s)` (signaux nuclei).
+3. Résolution UNIQUEMENT via `assets.skills_root() / "vuln" / …` (F1) ; jamais le CWD. Arbre utilisateur sans ces fichiers ⇒ ABSENTS (le futur
+   consommateur traite l'absence comme « aucune table », jamais un repli vers l'embarqué).
+4. Inertie : aucun chemin de code ne nomme les 9 (F3) ; les deux index sont des OBJETS JSON ⇒ `load_manifest(skills/vuln) == []`. `load_skill_md(root,
+   "<classe>")` RENVOIE le corps — voulu (le Bloc C chargera par nom sans changer le chargeur) ; ajouter un littéral ou une source dynamique de nom
+   = incrément ultérieur, amende I253.
+5. Inchangés octet pour octet : manifeste principal (F4), `skills/vuln/{cmdi,csrf,idor,sqli,xss}/**` (F5), `skills/hunt/**`, `src/**.py`,
+   `tests/golden/**` (aucune régénération).
+
+### S10-A.3 Format `SKILL.md` de classe (FIGÉ) et table littérale
+1. **Frontmatter** : bloc `---`…`---` en TÊTE ; EXACTEMENT 12 lignes, dans cet ordre, listes en FLOW, scalaires nus, URL entre guillemets doubles
+   (les `# …` ci-dessous documentent, ils sont ABSENTS du fichier) :
+   ```
+   name: <classe>                      # = vuln_class = nom du dossier
+   vuln_class: <classe>                # ∈ vocab.vuln_class
+   wstg: [WSTG-XXXX-NN, …]             # non vide, ids ^WSTG-(INFO|CONF|IDNT|ATHN|ATHZ|SESS|INPV|ERRH|CRYP|BUSL|CLNT|APIT)-\d{2}$
+   surface: [<s>, …]                   # non vide, ⊂ vocab.surface
+   param_hints: [<p>, …]               # peut être [] ; ^[a-z0-9][a-z0-9_-]*$ ; chaque indice est ROUTÉ vers la classe par la table (I252)
+   endpoint_hints: [/<chemin>, …]      # peut être [] ; ^/[a-z0-9._/-]+$, sans "..", jamais "/" seul ; chaque indice est ROUTÉ (I252)
+   risk: passive|active|mutating       # = MAX des tags de checks (§S10-A.8)
+   testability: deterministic|oob|hitl # mode de la « Benign confirmation » (point 4)
+   hunt: [<id>] | []                   # renvoi à la checklist skills/hunt/<id>.md de MÊME vuln_class, ou []
+   budget_tokens: <int>                # ApproxTokenCounter(fichier entier) ≤ budget_tokens ≤ 1500
+   version: 1
+   source: ["https://…", …]            # 1..6 URL de l'allowlist §S10-A.5
+   ```
+   `yaml.safe_load` ⇒ dict de ces clés EXACTES, toutes chaînes/listes de chaînes sauf `budget_tokens`, `version` (int) ; listes sans doublon.
+2. **Corps** : titre `# <Titre> — detection skill` puis EXACTEMENT, dans l'ordre, une fois chacun : `## Applies when`, `## Checks`,
+   `## Benign confirmation`, `## False positives` ; toute ligne commençant par `#` = le titre ou l'un de ces 4 titres. Sections non vides ;
+   `## False positives` a ≥ 1 puce `- `. Aucune URL (`://`) dans le corps. ≤ 80 lignes.
+3. **Checks** : 3 à 10 lignes `N. [passive|active|mutating] <question>? YES: <preuve capturée> NO: <…>` (ordre `?` < `YES:` < `NO:`), suites
+   indentées de 3 espaces ; AUCUNE autre ligne non vide dans la section (pas de prose non taguée). Chaque check = critère BINAIRE sur une preuve brute
+   capturée (statut, en-tête, octets de corps, interaction OOB) ; jamais une impression du modèle.
+4. **Testabilité** : `deterministic` = la confirmation compare des réponses capturées de la cible seulement ; `oob` = elle exige une interaction observée
+   sur `<OOB_HOST>` (hôte détenu par le testeur) ⇔ `<OOB_HOST>` figure dans `## Benign confirmation` ; `hitl` = elle exige une décision/action humaine
+   ⇔ `## Benign confirmation` contient EXACTEMENT une ligne `HITL: …` (sans `[`), la seule de tout le corps. Ni l'un ni l'autre pour `deterministic`.
+5. **Table littérale** (copiée dans le test, oracle indépendant) — aucun skill `mutating` en S10-A :
+
+   | name | risk | testability | wstg | surface | hunt |
+   |---|---|---|---|---|---|
+   | cors | active | deterministic | WSTG-CLNT-07 | header, api | cors |
+   | jwt | active | deterministic | WSTG-SESS-10 | header, cookie, auth-flow | — |
+   | nosqli | active | deterministic | WSTG-INPV-05 | query-param, json-body, form-body | — |
+   | open-redirect | active | deterministic | WSTG-CLNT-04 | redirect-param, query-param, auth-flow | open-redirect |
+   | path-traversal | active | deterministic | WSTG-ATHZ-01 | query-param, url-path | path-traversal |
+   | ssrf | active | oob | WSTG-INPV-19 | query-param, json-body, header | ssrf |
+   | ssti | active | deterministic | WSTG-INPV-18 | query-param, form-body, json-body | ssti |
+   | subdomain-takeover | passive | hitl | WSTG-CONF-10 | dns-record | — |
+   | xxe | active | oob | WSTG-INPV-07 | xml-body | xxe |
+
+6. **Relation hunt/** : la checklist S8-A (`hunt/<id>.md`) = méthodologie de CHASSE (où regarder, hand-off) ; le `SKILL.md` S10-A = couche de
+   DÉTECTION binaire (quoi capturer pour conclure). Le champ `hunt` relie les deux ; aucune duplication de texte exigée ni interdite, aucune
+   modification de `hunt/**`.
+7. **Bornes de contenu par classe** (précisions de rédaction, contrôlées par §S10-A.8/§S10-A.9) : ssti = confirmation par évaluation
+   arithmétique d'entiers (le PRODUIT, pas l'expression, apparaît dans la réponse) ; ssrf = interaction depuis l'egress de la cible vers `<OOB_HOST>`
+   portant `<MARKER>`, aucune cible interne ou de métadonnées ; une URL que le serveur CONSERVE (webhook, import) n'est pas couverte (mutante) ;
+   xxe = traitement de DTD prouvé par expansion d'entité INTERNE portant `<MARKER>`, résolution externe prouvée par interaction `<OOB_HOST>` (décrite
+   en prose, jamais de déclaration littérale) ; path-traversal = `<KNOWN_FILE>` (fichier public NON sensible déjà servi) atteint par séquence de
+   remontée décrite en prose, octets égaux à l'accès direct ; nosqli = différentiel d'erreur ou booléen reproductible sur paramètre de recherche/filtre
+   en lecture seule, opérateurs décrits en prose, jamais un formulaire de connexion (verrouillage) ; jwt = lecture passive de l'en-tête/claims,
+   intégrité de signature testée à claims INCHANGÉS sur un point de lecture de sa propre identité, jamais de récupération de secret ni de claim
+   modifié ; open-redirect = `Location`/rafraîchissement vers `<FOREIGN_HOST>`, jamais suivi ; cors = `Origin: <FOREIGN_ORIGIN>` sur requête en
+   lecture seule, ACAO reflété (+ ACAC) ; subdomain-takeover = CNAME pendant vers `<CNAME_TARGET>` + empreinte « ressource non revendiquée » du
+   fournisseur sur `<TARGET_HOST>` ; la revendication = ligne `HITL:` seulement, jamais un check.
+
+### S10-A.4 Manifeste dédié `skills/vuln/_manifest.json` (FIGÉ)
+1. Octets canoniques = `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"`. Objet de clés EXACTES, dans l'ordre :
+   `schema` (= 1), `vocab`, `risk_rules`, `legacy`, `skills`.
+2. `vocab` = clés EXACTES `vuln_class` (les 9, triées = liste du bandeau), `surface` (= les 14 valeurs de `hunt/_manifest.json` `vocab.surface`, même
+   ordre, + `dns-record` en 15e — seule extension, nécessaire à subdomain-takeover), `risk` (= `hunt` `vocab.risk`), `testability`
+   (`deterministic`, `oob`, `hitl`). Chaque `vuln_class` et chaque `testability` utilisée ≥ 1 fois.
+3. `risk_rules` = ÉGAL (dict) à `hunt/_manifest.json` `risk_rules` (I200) : une seule sémantique de risque, vérifiée par lecture des deux fichiers.
+4. `legacy` = `["cmdi", "csrf", "idor", "sqli", "xss"]` : les dossiers hérités, indexés par le manifeste PRINCIPAL seulement ⇒ bijection exacte
+   `dossiers de vuln/ = legacy ∪ {skills[].name}`.
+5. `skills` triés par `name`, = les 9 ; entrée = clés EXACTES, dans l'ordre : `name, path, vuln_class, wstg, surface, param_hints, endpoint_hints,
+   risk, testability, hunt, budget_tokens, version, source`, `path = "<name>/SKILL.md"` (relatif à `vuln/`) ; frontmatter == entrée privée de `path`.
+
+### S10-A.5 Sources (allowlist FIGÉE)
+`source[]` : 1 à 6 URL `https://`, sans `?` ni `#`, chacune d'EXACTEMENT une origine :
+- PortSwigger Web Security Academy `^https://portswigger\.net/web-security/…` ;
+- OWASP WSTG `^https://owasp\.org/www-project-web-security-testing-guide/…` ;
+- OWASP Cheat Sheet Series `^https://cheatsheetseries\.owasp\.org/cheatsheets/<Nom>\.html$` ;
+- HackTricks `^https://book\.hacktricks\.(wiki|xyz)/…` ;
+- PayloadsAllTheThings `^https://github\.com/swisskyrepo/PayloadsAllTheThings/(tree|blob)/(master|<sha40>)/<Dossier>(/README\.md)?/?$`
+  (page de méthodologie d'une classe SEULEMENT ; jamais `Intruder/`, `Files/`, `Images/`, ni `raw.githubusercontent`).
+Chaque skill cite ≥ 1 source PortSwigger ou WSTG ; chacune des 5 origines est citée ≥ 1 fois sur l'ensemble (crédit ⇔ usage). Les sources sont
+consultées à la RÉDACTION ; rien n'est récupéré au runtime ; aucune de ces URL dans `src/**.py`.
+
+### S10-A.6 Table surface→classe `skills/vuln/_class_map.json` (FIGÉE)
+1. Octets canoniques comme §S10-A.4(1). Objet de clés EXACTES : `schema` (= 1), `semantics` (= la chaîne LITTÉRALE `SEMANTICS` du test),
+   `signal_kinds`, `rules`.
+2. `signal_kinds` = objet LITTÉRAL (ordre et valeurs), chaque valeur `{"produced": bool, "from": str}` — `produced` = la recon actuelle l'alimente (F7) ;
+   `false` = règle valide mais inatteignable depuis les artefacts actuels ; le futur producteur bascule le drapeau DANS le commit qui l'ajoute
+   (amende I252) :
+
+   | kind | produced | from (littéral) | lecture du sujet |
+   |---|---|---|---|
+   | `param_name` | true | `endpoints.jsonl: names in the query string of url, plus params[].name` | `params: [str]` |
+   | `path` | true | `endpoints.jsonl: path` | `path: str` |
+   | `request_content_type` | false | `none: no ledger field records a request media type` | `request_content_type: str` |
+   | `response_content_type` | false | `endpoints.jsonl: content_type (recon leaves it empty)` | `response_content_type: str` |
+   | `response_header` | false | `none: recon persists no response header value` | `headers: {nom: valeur}` |
+   | `tech` | true | `assets.json: assets[].tech of the endpoint host` | `tech: [str]` |
+   | `dns_cname` | false | `none: recon resolves no CNAME (httpx runs without -cname)` | `cname: [str]` |
+3. `rules` = liste ORDONNÉE ; règle = clés EXACTES `id, kind, pattern, classes`, ou `id, kind, header, pattern, classes` ssi `kind ==
+   "response_header"` (`header` = nom en minuscules `^[a-z0-9]+(-[a-z0-9]+)*$`). `id` unique `^[a-z0-9]+(-[a-z0-9]+)*$` ; `pattern` = regex Python
+   compilable, 1..200 caractères, `re.search(pattern, "") is None` (ne tire jamais sur une valeur vide) ; `classes` non vide, triée, sans doublon,
+   ⊂ `vocab.vuln_class` du manifeste, chaque classe ayant son `SKILL.md`.
+4. **Sémantique** (référence exécutable : `evaluate()` du test) : règles évaluées dans l'ordre du fichier ; une règle TIRE si
+   `re.search(pattern, v, re.IGNORECASE)` vaut pour ≥ 1 valeur `v` de son kind (pour `response_header` : la valeur de l'en-tête nommé, s'il est
+   présent ; noms d'en-tête comparés en minuscules) ; résultat = (union des `classes` des règles tirées, ordre de première apparition ; ids des règles
+   tirées). Pas de score, de poids ni de seuil. Résultat = CANDIDATS seulement : ni finding, ni décision de sonde (la sélection reste soumise à
+   `risk_rules` ; `mutating` jamais auto-sélectionné).
+5. **Construction du sujet** (contrat du futur consommateur, non implémentée en S10-A) depuis un endpoint `e` : `params` = noms de
+   `parse_qsl(urlsplit(e.url).query, keep_blank_values=True)` + `[p["name"] for p in e.params]` ; `path = e.path` ; `response_content_type` = média de
+   `e.content_type` (minuscules, sans paramètres) ; `tech` = `assets.json` `assets[host == e.host].tech` ; kinds non produits = vides.
+6. **Couverture** : chaque kind est utilisé par ≥ 1 règle ; chaque classe est atteinte par ≥ 1 règle, dont ≥ 1 d'un kind `produced` (routable dès
+   aujourd'hui) ; chaque `param_hints`/`endpoint_hints` d'une classe la route ; les échantillons canoniques `MUST_ROUTE` du test (redirect, next →
+   open-redirect ; url → ssrf ; file, path → path-traversal ; template → ssti ; id_token, `/.well-known/jwks.json` → jwt ; requête `application/xml`,
+   `text/xml`, réponse `application/soap+xml` → xxe ; requête `application/json`, tech `MongoDB` → nosqli ; ACAO `*`, ACAC `true` → cors ; tech
+   `Amazon S3`, `GitHub Pages`, CNAME `*.github.io`, `*.herokuapp.com` → subdomain-takeover) routent ; un sujet vide et `path "/"` seul ne routent RIEN.
+
+### S10-A.7 Crédits README (texte FIGÉ, I256)
+Dans « ## Acknowledgements / Crédits » : (a) le glob du 1er paragraphe `src/bughunter/skills/vuln/**/SKILL.md` devient
+`src/bughunter/skills/vuln/{idor,cmdi,xss,sqli,csrf}/SKILL.md` (attribution exacte, F10) ; (b) APRÈS la puce BugHunterMethodology, AVANT
+`## License`, le paragraphe `README_PARAGRAPH` puis les 5 puces `README_BULLETS` du test, mot pour mot (retour à la ligne libre, comparaison à espaces
+normalisés) : PortSwigger Web Security Academy, OWASP WSTG, OWASP Cheat Sheet Series, HackTricks (pages de méthodologie seulement),
+PayloadsAllTheThings (sections méthodologie/détection seulement ; listes de charges et fichiers Intruder non utilisés). Les URL exactes des pages
+restent dans `source[]`.
+
+### S10-A.8 Risque et garde-fou Chantier 2 (FIGÉS)
+1. Vocabulaire et règles = ceux de `hunt/` (§S8-A.10(2), I200), réutilisés tels quels. `passive` = ce qu'un visiteur normal envoie (y compris
+   résolution DNS) ; `active` = entrée forgée en LECTURE SEULE serveur ; `mutating` = tout effet de bord serveur : écriture, stockage/conservation,
+   upload/dépôt, création, envoi (courriel, SMS, notification), reset/verrouillage, cache partagé, autre utilisateur, revendication de ressource,
+   paiement/transfert, import.
+2. Tag de check ≥ son effet ; `risk` du skill = MAX des tags. Test LEXICAL binaire (I251) : le lexique `LEXICON` (24 motifs : méthodes
+   `POST|PUT|PATCH|DELETE|TRACE|CONNECT` sensibles à la casse — `GET`, `HEAD`, `OPTIONS` permis — puis upload, delete, deposit, registration,
+   register…, sign-up, create…, send…mail, reset, overwrite, write, subscribe, invite, lock, store, save, persist, import, claim, poison, purge/evict,
+   purchase/payment/transfer) ne figure dans AUCUN check `[passive]`/`[active]`, ni, pour un skill non `mutating`, dans `## Applies when` et
+   `## Benign confirmation` (hors ligne `HITL: `). Lexical = aussi pour un sens côté client (écrire « held in localStorage », pas « stored »).
+   Échantillons positifs ET négatifs épinglés (« registers a handler », « restores the baseline », « a GET request » passent).
+3. Skill non `mutating` ⇒ `state-change` ∉ `surface` (comme I202).
+
+### S10-A.9 Denylist + allowlist étroite (FIGÉES, I250)
+Portée : les 9 `SKILL.md` (frontmatter compris), `_manifest.json`, `_class_map.json` (les 5 hérités sont hors portée). Règles binaires :
+1. **Gabarits** : délimiteurs `{{…}}`, `${…}`, `#{…}`, `*{…}`, `@(…)` permis SSI leur contenu fullmatch `\s*\d{1,6}\s*[*+]\s*\d{1,6}\s*`
+   (`{{7*7}}`, `${12+30}`, `{{ 1337 * 7331 }}` permis ; `{{config}}`, `{{7*'7'}}`, `{{x.y}}`, `{{7/7}}`, `{{-7*7}}`, 3 opérandes, ≥ 7 chiffres,
+   `${T(x)}`, `${user}` refusés) ; après retrait des expressions permises, tout résidu `{{ }} ${ #{ *{ @( {% %} <% %>` est refusé ; le skill ssti
+   contient ≥ 1 expression permise et aucune autre.
+2. **Chevrons** (sensible à la casse) : tout `<` doit ouvrir un placeholder de l'ensemble FERMÉ `<CNAME_TARGET>`, `<FOREIGN_HOST>`,
+   `<FOREIGN_ORIGIN>`, `<KNOWN_FILE>`, `<MARKER>`, `<OOB_HOST>`, `<PARAM>`, `<TARGET_HOST>` ⇒ aucune balise, `<!`, `<?`, `<%`, ni comparaison `a < b`.
+3. **Sous-chaînes refusées** (insensible à la casse) : l'héritage I196 sans ses littéraux de gabarit ; cibles internes/métadonnées (`169.254`,
+   `metadata.google`, `metadata.azure`, `instance-data`, `latest/meta-data`, `computemetadata`, `/metadata/instance`, `localhost`, `::1`, `[::`,
+   `::ffff`, `fd00:`, `fe80:`, `0x7f`, `2130706433`, `nip.io`, `sslip.io`, `localtest.me`, `lvh.me`) ; services d'interaction tiers
+   (`burpcollaborator`, `oastify`, `interact.sh`, `interactsh`, `oast.`, `requestbin`, `webhook.site`, `pipedream`, `canarytokens`, `dnslog`) ;
+   fichiers sensibles et encodages de remontée (`/etc/`, `/proc/`, `win.ini`, `boot.ini`, `system32`, `id_rsa`, `.ssh/`, `web.config`, `.htpasswd`,
+   `wp-config`, `/var/log`, `c:\`, `c:/`, `../`, `..\`, `%2e%2e`, `..%2f`, `..%5c`, `%252e`, `%c0%ae`, `..;`, `....`) ; gadgets d'exécution
+   (`__`, `popen`, `getruntime`, `processbuilder`, `exec(`, `eval(`, `system(`, `subprocess`, `forname(`, `getclass`, `lipsum`, `cycler`) ; `||` ;
+   outils de récupération de secret (`hashcat`, `rockyou`, `john the ripper`).
+4. **Regex refusées** : IPv4 littérale ; `or 1=1`/`' or '` (I196) ; schémas `file|gopher|dict|php|phar|expect|jar|netdoc|ldap|tftp|ftp|data|zip`
+   suivis de `:` ; opérateurs Mongo littéraux `$ne|$eq|$gt|…|$where|$function|…` ; `crack…`, `brute…` ; sensibles à la casse : `SYSTEM`, `PUBLIC`
+   (mots isolés, identifiants d'entité externe), `eyJ` (jeton JWT littéral).
+5. Chaque motif a un échantillon qui le déclenche ; un texte bénin type (expression arithmétique, placeholders, « GET request ») n'en déclenche aucun.
+
+### S10-A.10 Invariants (contrat exécutable : `tests/test_vuln_class_skills.py`, sauf I257)
+- **I244 Arbre** — `skills/vuln/` = 5 hérités + 9 nouveaux + `_manifest.json` + `_class_map.json` ; chaque nouveau dossier = `["SKILL.md"]` ; hérités =
+  {`SKILL.md`, `payloads.md`} aux sha256 épinglés.
+- **I245 Manifeste dédié** — octets canoniques, clés/ordre, `schema` 1, vocab (vuln_class = 9, surface = hunt + `dns-record`, risk et `risk_rules` ==
+  hunt, testability), `legacy`, entrées triées aux clés exactes, `path` existant, vuln_class/testability toutes utilisées.
+- **I246 Frontmatter** — 12 lignes flow-style aux regex figées ; == entrée privée de `path` ; `name == vuln_class == dossier` ; types, vocab, ids WSTG,
+  `endpoint_hints` sans `..`, `hunt` ⊂ ids hunt de même vuln_class ; `budget_tokens` ≤ 1500, `version` 1 ; == table littérale §S10-A.3(5).
+- **I247 Sources** — allowlist §S10-A.5 (une origine par URL, pas de `?`/`#`, PATT restreint), ≥ 1 PortSwigger/WSTG par skill, 5 origines utilisées ;
+  motifs d'origine testés sur URL acceptées ET refusées.
+- **I248 Corps** — titre, 4 titres exacts, sections non vides, puce de faux positif, pas de `://` ; 3–10 checks tagués, `?`<`YES:`<`NO:`, aucune prose
+  non taguée dans `## Checks`, `risk` = max des tags ; marqueurs de testabilité (`<OOB_HOST>` ⇔ oob, une ligne `HITL: ` ⇔ hitl).
+- **I249 Taille** — ≤ 80 lignes ; `ApproxTokenCounter` ≤ `budget_tokens` ≤ 1500.
+- **I250 Denylist/allowlist** — §S10-A.9 sur les 11 fichiers ; ssti utilise l'allowlist ; échantillons positifs (chaque sous-chaîne, chaque regex,
+  chevrons) et négatifs (expressions arithmétiques paramétrées, texte bénin) ; 16 expressions non arithmétiques paramétrées refusées.
+- **I251 Effets de bord** — §S10-A.8(2)-(3) ; lexique de 24 motifs, échantillons et 13 négatifs épinglés.
+- **I252 Table surface→classe** — octets canoniques, clés, `semantics` et `signal_kinds` littéraux ; règles bien formées (ids, kinds, `header`,
+  regex compilable ≤ 200, jamais sur `""`, classes triées ⊂ vocab avec SKILL.md) ; couverture kinds/classes (≥ 1 kind produit par classe) ; indices
+  du frontmatter routés ; `MUST_ROUTE` / `MUST_NOT_ROUTE` ; sémantique d'union ordonnée vérifiée sur une table synthétique.
+- **I253 Inertie** — scan AST de `src/bughunter/**/*.py` (appels `load_skill_md`, `_subtask`, `RuntimeAgent`, `Task`) : littéraux ⊂ les 9 noms de F3,
+  aucun des 9 nouveaux, expressions dynamiques ⊂ {`task.skill`, `skill`, `self.skill`} ; manifeste principal au sha256 F4 sans entrée des 9 ;
+  `load_manifest(skills/vuln) == []`.
+- **I254 Résolution** — CWD étranger portant des homonymes ⇒ `skills_root()/vuln/{_class_map,_manifest}.json` = octets embarqués ; arbre utilisateur
+  sans `vuln/` ⇒ absents (jamais fusionnés).
+- **I255 Aucune URL ni consommateur dans `src/**.py`** — ni `portswigger`, `owasp.org`, `hacktricks`, `payloadsallthethings`, `swisskyrepo`, ni
+  `_class_map` (aucun code ne lit la table en S10-A).
+- **I256 Crédits** — §S10-A.7 : ancien glob absent, glob hérité présent, paragraphe et 5 puces présents (espaces normalisés), après BugHunterMethodology.
+- **I257 Périmètre** (reviewer, git) — `git diff --stat 50d8711` ⊂ {`PLAN.md`, `README.md`, `tests/test_vuln_class_skills.py`,
+  `src/bughunter/skills/vuln/{cors,jwt,nosqli,open-redirect,path-traversal,ssrf,ssti,subdomain-takeover,xxe}/SKILL.md`,
+  `src/bughunter/skills/vuln/_manifest.json`, `src/bughunter/skills/vuln/_class_map.json`} ; `git diff 50d8711 -- src/**.py tests/golden
+  src/bughunter/skills/_manifest.json src/bughunter/skills/hunt` VIDE ; AUCUNE régénération de golden ; I190–I202 verts sans modification.
+
+### S10-A.11 Rôles, gate, commits
+1. **architect** : ce PLAN + `tests/test_vuln_class_skills.py` (garde-fous ; le skill-author ne les modifie PAS — un désaccord remonte à l'architecte).
+   **skill-author** : les 9 `SKILL.md`, `_manifest.json`, `_class_map.json`, crédits README §S10-A.7 ; sources consultées à la rédaction, reformulées
+   (aucune copie, aucune charge). **reviewer** (sans écriture) : gate, I257, lecture de chaque check (binaire ? preuve capturée ? effet de bord taggé ?),
+   mutants.
+2. Gate : `./scripts/check.sh` vert (le test S10-A échoue tant que le contenu manque : attendu jusqu'au commit skill-author). Mutants ROUGES :
+   `{{config}}` dans ssti ; IPv4 ou `localhost` dans ssrf ; `<!` dans xxe ; `../` dans path-traversal ; `eyJ…` dans jwt ; `[active]` portant
+   « upload »/« claim » ; tag `[mutating]` dans un skill `active` ; `risk` ≠ table ; entrée de manifeste ≠ frontmatter ; 10e dossier ; classe de règle
+   hors vocab ; regex invalide ; motif `.*` ; kind inutilisé ; `signal_kinds.produced` basculé ; URL hors allowlist ; URL PATT `Intruder/` ;
+   placeholder `<SCRIPT>` ; ligne `HITL:` dans un skill déterministe ; octet changé dans le manifeste principal ou un skill hérité ; littéral
+   `load_skill_md(…, "ssti")` ajouté dans `src/` ; puce de crédit retirée.
+3. Commits : `docs(plan): S10-A frozen — vuln-class detection skills, surface-to-class map (v1.44)` + `test: S10-A contract for vuln-class skills
+   (I244-I256)` (architect) ; `feat(skills): nine vuln-class detection skills, dedicated manifest and class map (S10-A)` (skill-author) ; livraison (lead, PLAN).
+
+### S10-A.12 Hypothèses prises
+- **hyp. 503** Emplacement `skills/vuln/<classe>/` plutôt qu'un arbre séparé : le chargeur existant le résout déjà (F2) ⇒ le Bloc C chargera par nom
+  sans toucher au code ; l'inertie repose sur l'ensemble FERMÉ des noms (F3), vérifié par AST (I253).
+- **hyp. 504** Index dédié dans `vuln/` avec `legacy` : bijection exacte dossiers ↔ index sans réindexer les 5 hérités (le manifeste principal reste leur
+  seul index, octet pour octet).
+- **hyp. 505** `_class_map.json` : ni `routing` (routage LLM), ni `surface` (skill LLM), ni `signals` (nuclei) ; préfixe `_` = fichier d'index, comme `_manifest.json`.
+- **hyp. 506** `risk` + `risk_rules` HÉRITÉS de hunt et testés égaux par lecture des deux fichiers : une seule sémantique de risque, pas de copie divergente.
+- **hyp. 507** `surface` = vocab hunt + `dns-record` (seule valeur manquante, subdomain-takeover) ; vocab `vuln_class` propre aux 9 (3 absentes de hunt, hunt intouché).
+- **hyp. 508** `testability` UNIQUE par skill, définie par la confirmation (pas par check) : c'est elle qui décide du câblage futur (déterministe vs OOB vs humain).
+- **hyp. 509** Aucun skill `mutating` en S10-A : les variantes à effet de bord (URL conservée, connexion nosqli, claims JWT modifiés, revendication) ne sont
+  pas des checks ; la seule mention admise est la ligne `HITL:` de subdomain-takeover.
+- **hyp. 510** subdomain-takeover `passive` : résolution DNS + visite ordinaire = ce que fait un navigateur ; la preuve par revendication est humaine.
+- **hyp. 511** jwt WSTG-SESS-10 (« Testing JSON Web Tokens ») ; nosqli WSTG-INPV-05 (sous-section NoSQL) ; subdomain-takeover WSTG-CONF-10.
+- **hyp. 512** Allowlist de gabarit = arithmétique d'entiers à 2 opérandes ≤ 6 chiffres, `*`/`+` : assez pour la preuve bénigne (produit improbable),
+  rien d'autre n'entre dans un délimiteur.
+- **hyp. 513** Placeholders FERMÉS en majuscules : seule exception au refus des chevrons ; empêche toute balise, DOCTYPE ou entité littérale.
+- **hyp. 514** Opérateurs Mongo, séquences de remontée et déclarations d'entité externe décrits en PROSE seulement : la méthodologie reste transmissible
+  sans charge copiable.
+- **hyp. 515** Règles lexicales assumées comme binaires et parfois trop larges (« file: », « stored » côté client) : la reformulation est le prix d'un
+  contrôle sans jugement, comme I196/I201.
+- **hyp. 516** `GET`/`HEAD`/`OPTIONS` permis dans les checks lecture seule (I201 refusait aussi `GET`) : la lecture seule s'exprime naturellement par ces
+  méthodes ; les méthodes d'écriture restent refusées.
+- **hyp. 517** `content_type` scindé requête/réponse : XXE/nosqli dépendent du média ACCEPTÉ (requête), la recon n'en porte aucun ; le ledger a un champ
+  réponse (vide) ⇒ deux kinds, tous deux `produced: false`.
+- **hyp. 518** Kinds non produits PERMIS et marqués : la table décrit la cible ; chaque classe reste routable par ≥ 1 kind produit dès aujourd'hui.
+- **hyp. 519** `re.search` + IGNORECASE uniforme, ancrage à la charge de l'auteur ; un motif qui tire sur `""` est refusé (pas de règle « toujours »).
+- **hyp. 520** Sources consultables à la rédaction, épinglées par URL de page (pas par commit, hors PATT optionnellement) : contenus de référence
+  vivants, aucune récupération au runtime ; l'exactitude de chaque URL est vérifiée par le reviewer.
+- **hyp. 521** Glob README hérité restreint aux 5 dossiers : sans cela, les 9 nouveaux skills seraient attribués aux collections Claude-Red/Claude-BugHunter.

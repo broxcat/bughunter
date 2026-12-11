@@ -1034,7 +1034,7 @@ contract. The codebase is built by the Agent Team in `.claude/agents/`.
 
 ## Acknowledgements / Crédits
 
-The vulnerability-class skills (`src/bughunter/skills/vuln/**/SKILL.md`) — IDOR, command
+The vulnerability-class skills (`src/bughunter/skills/vuln/{idor,cmdi,xss,sqli,csrf}/SKILL.md`) — IDOR, command
 injection, reflected XSS, **SQL injection**, and CSRF — adapt the detection *methodology*
 (what each class is, where it appears, separators/contexts, and filter-bypass techniques) from two
 open-source Claude security skill collections. Only the **detection** layer was taken; their
@@ -1055,6 +1055,19 @@ evidence-first criteria.
 - **BugHunterMethodology** — https://github.com/alihussainzada/BugHunterMethodology —
   `Methodology/` (the README flow and its linked pages, commit `d192319`); its XSS "WAF
   Bypass" and "Payloads" pages were deliberately not used. No license file at that commit.
+
+The vulnerability-class detection skills (`src/bughunter/skills/vuln/{cors,jwt,nosqli,open-redirect,path-traversal,ssrf,ssti,subdomain-takeover,xxe}/SKILL.md`)
+and their surface-to-class map (`src/bughunter/skills/vuln/_class_map.json`) distil public
+detection methodology under the same rules: detection layer only, exploitation layers
+dropped, no payload copied, reformulated into bughunter's binary, evidence-first criteria
+with benign confirmation only. The exact pages used are listed in the `source` field of
+each skill's frontmatter.
+
+- **PortSwigger Web Security Academy** — https://portswigger.net/web-security
+- **OWASP Web Security Testing Guide (WSTG)** — https://owasp.org/www-project-web-security-testing-guide/
+- **OWASP Cheat Sheet Series** — https://cheatsheetseries.owasp.org/
+- **HackTricks** — https://book.hacktricks.wiki/ — methodology pages only.
+- **PayloadsAllTheThings** — https://github.com/swisskyrepo/PayloadsAllTheThings — methodology and detection sections only; its payload lists and Intruder files were deliberately not used.
 
 ## License
 

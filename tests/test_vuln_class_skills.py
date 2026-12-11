@@ -1,0 +1,984 @@
+"""Static invariants for the S10-A vulnerability-class detection skills (I244-I256).
+
+No network, no LLM: every assertion reads the committed `skills/vuln/` tree (the 9 new
+class skills, their dedicated `_manifest.json` and the surface-to-class map
+`_class_map.json`), the hunt and main manifests, the README credits and the `src/` Python
+sources. The literal tables below copy PLAN §S10-A.3 and §S10-A.5-.9: an oracle
+independent of the skill author, so a drift on either side fails here.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from bughunter import assets, config
+from bughunter.llm.budget import ApproxTokenCounter
+from bughunter.orchestrator.context import load_manifest
+
+REPO = Path(__file__).resolve().parents[1]
+SRC = REPO / "src" / "bughunter"
+SKILLS = assets.embedded_dir("skills")
+VULN = SKILLS / "vuln"
+MANIFEST_PATH = VULN / "_manifest.json"
+CLASS_MAP_PATH = VULN / "_class_map.json"
+HUNT_MANIFEST_PATH = SKILLS / "hunt" / "_manifest.json"
+
+MAIN_SHA256 = "4fe78286af9d419ff25936dec3a4fb060f05e4c122fde7ca441430a82511096d"
+
+# --- PLAN §S10-A.3 literal tables --------------------------------------------------------------
+
+NEW = [
+    "cors", "jwt", "nosqli", "open-redirect", "path-traversal", "ssrf", "ssti",
+    "subdomain-takeover", "xxe",
+]
+
+# The five pre-S10 vuln skills: byte-for-byte untouched, indexed by the MAIN manifest only.
+LEGACY: dict[str, dict[str, str]] = {
+    "cmdi": {
+        "SKILL.md": "5c2bfeb790b937d0ba8d10ff21ba05e464f192dac244c10ff72d846984527a8c",
+        "payloads.md": "1e2c521b602ad627d9ddd79ce51630635d732207ba94052b6795c92a2cd38a12",
+    },
+    "csrf": {
+        "SKILL.md": "6cfd60cdc19f96a26bb5365e1ab51b42c98f6e1682ec9425683133913f4c244c",
+        "payloads.md": "4cfa79a2b01ecefca2cfe9ae365e12cf30a4d5b68d88cb5f958f567b132ddfba",
+    },
+    "idor": {
+        "SKILL.md": "c1f567a6bb1a6eb163052eea20e4129d3ce9a096dab2918da13a8f795a84a17f",
+        "payloads.md": "a73c82accff7763affe967d0fea0220355259b0150842f95b48308eb19f08549",
+    },
+    "sqli": {
+        "SKILL.md": "f301a5da143cf251309bd9ac58d93c0df68699b6f2ee5e061ed65a1bf8e55cfe",
+        "payloads.md": "01cee49f5fbb58825b26c555e83e69e4501175c4c627a00765534e3aa9fd7b8d",
+    },
+    "xss": {
+        "SKILL.md": "f97481401fe37d1b32a258ff39b9a01b5243c1f28033c6a17c2c5e370351aa6c",
+        "payloads.md": "f7a0a9f56609de84dd490fe7be9cfb9e83abe16cb3aef72f1ae44165f2cc9fdf",
+    },
+}
+
+# name -> (risk, testability, wstg, surface, hunt)
+EXPECTED: dict[str, tuple[str, str, list[str], list[str], list[str]]] = {
+    "cors": ("active", "deterministic", ["WSTG-CLNT-07"], ["header", "api"], ["cors"]),
+    "jwt": ("active", "deterministic", ["WSTG-SESS-10"], ["header", "cookie", "auth-flow"], []),
+    "nosqli": ("active", "deterministic", ["WSTG-INPV-05"],
+               ["query-param", "json-body", "form-body"], []),
+    "open-redirect": ("active", "deterministic", ["WSTG-CLNT-04"],
+                      ["redirect-param", "query-param", "auth-flow"], ["open-redirect"]),
+    "path-traversal": ("active", "deterministic", ["WSTG-ATHZ-01"],
+                       ["query-param", "url-path"], ["path-traversal"]),
+    "ssrf": ("active", "oob", ["WSTG-INPV-19"], ["query-param", "json-body", "header"], ["ssrf"]),
+    "ssti": ("active", "deterministic", ["WSTG-INPV-18"],
+             ["query-param", "form-body", "json-body"], ["ssti"]),
+    "subdomain-takeover": ("passive", "hitl", ["WSTG-CONF-10"], ["dns-record"], []),
+    "xxe": ("active", "oob", ["WSTG-INPV-07"], ["xml-body"], ["xxe"]),
+}
+
+TESTABILITY = ["deterministic", "oob", "hitl"]
+RISK_ORDER = ["passive", "active", "mutating"]
+
+FRONT_KEYS = [
+    "name", "vuln_class", "wstg", "surface", "param_hints", "endpoint_hints", "risk",
+    "testability", "hunt", "budget_tokens", "version", "source",
+]
+ENTRY_KEYS = ["name", "path", *FRONT_KEYS[1:]]
+
+_TOK = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+_PARAM = r"[a-z0-9][a-z0-9_-]*"
+_EP = r"/[a-z0-9._/-]+"
+_WSTG = r"WSTG-[A-Z]{4}-\d{2}"
+_URL = r'"https://[^"\s]+"'
+FRONT_LINE_RE = [
+    re.compile(rf"^name: {_TOK}$"),
+    re.compile(rf"^vuln_class: {_TOK}$"),
+    re.compile(rf"^wstg: \[{_WSTG}(?:, {_WSTG})*\]$"),
+    re.compile(rf"^surface: \[{_TOK}(?:, {_TOK})*\]$"),
+    re.compile(rf"^param_hints: \[(?:{_PARAM}(?:, {_PARAM})*)?\]$"),
+    re.compile(rf"^endpoint_hints: \[(?:{_EP}(?:, {_EP})*)?\]$"),
+    re.compile(r"^risk: (?:passive|active|mutating)$"),
+    re.compile(r"^testability: (?:deterministic|oob|hitl)$"),
+    re.compile(rf"^hunt: \[(?:{_TOK})?\]$"),
+    re.compile(r"^budget_tokens: [1-9]\d{2,3}$"),
+    re.compile(r"^version: 1$"),
+    re.compile(rf"^source: \[{_URL}(?:, {_URL})*\]$"),
+]
+WSTG_RE = re.compile(
+    r"^WSTG-(INFO|CONF|IDNT|ATHN|ATHZ|SESS|INPV|ERRH|CRYP|BUSL|CLNT|APIT)-\d{2}$"
+)
+
+HEADINGS = ["## Applies when", "## Checks", "## Benign confirmation", "## False positives"]
+CHECK_RE = re.compile(r"^\d+\. \[(passive|active|mutating)\] ")
+HITL_PREFIX = "HITL: "
+OOB_TOKEN = "<OOB_HOST>"
+
+# --- PLAN §S10-A.5 sources ---------------------------------------------------------------------
+
+ORIGINS: dict[str, re.Pattern[str]] = {
+    "portswigger": re.compile(r"^https://portswigger\.net/web-security/[^\s?#]+$"),
+    "owasp-wstg": re.compile(
+        r"^https://owasp\.org/www-project-web-security-testing-guide/[^\s?#]+$"
+    ),
+    "owasp-cheatsheets": re.compile(
+        r"^https://cheatsheetseries\.owasp\.org/cheatsheets/[A-Za-z0-9_]+\.html$"
+    ),
+    "hacktricks": re.compile(r"^https://book\.hacktricks\.(?:wiki|xyz)/[^\s?#]+$"),
+    # A top-level class directory (or its README) only: never Intruder/ or Files/ lists.
+    "payloadsallthethings": re.compile(
+        r"^https://github\.com/swisskyrepo/PayloadsAllTheThings/(?:tree|blob)/"
+        r"(?:master|[0-9a-f]{40})/[A-Za-z0-9%._-]+(?:/README\.md)?/?$"
+    ),
+}
+BASELINE_ORIGINS = {"portswigger", "owasp-wstg"}
+
+# --- PLAN §S10-A.6 class map ------------------------------------------------------------------
+
+SEMANTICS = (
+    "Rules are evaluated in file order. A rule fires when re.search(pattern, value, "
+    "re.IGNORECASE) matches at least one value of its signal kind for the subject (for "
+    "response_header: the value of the named header, when present). The result is the union "
+    "of the classes of the fired rules, in order of first appearance, plus the ids of the "
+    "fired rules. No score, no weight, no threshold."
+)
+SIGNAL_KINDS: dict[str, dict[str, object]] = {
+    "param_name": {
+        "produced": True,
+        "from": "endpoints.jsonl: names in the query string of url, plus params[].name",
+    },
+    "path": {"produced": True, "from": "endpoints.jsonl: path"},
+    "request_content_type": {
+        "produced": False,
+        "from": "none: no ledger field records a request media type",
+    },
+    "response_content_type": {
+        "produced": False,
+        "from": "endpoints.jsonl: content_type (recon leaves it empty)",
+    },
+    "response_header": {
+        "produced": False,
+        "from": "none: recon persists no response header value",
+    },
+    "tech": {"produced": True, "from": "assets.json: assets[].tech of the endpoint host"},
+    "dns_cname": {
+        "produced": False,
+        "from": "none: recon resolves no CNAME (httpx runs without -cname)",
+    },
+}
+# subject key read by each kind (the reference evaluator below is the executable semantics)
+SUBJECT_KEY = {
+    "param_name": "params", "path": "path", "request_content_type": "request_content_type",
+    "response_content_type": "response_content_type", "response_header": "headers",
+    "tech": "tech", "dns_cname": "cname",
+}
+RULE_ID_RE = re.compile(rf"^{_TOK}$")
+HEADER_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
+    ({"params": ["redirect"]}, "open-redirect"),
+    ({"params": ["next"]}, "open-redirect"),
+    ({"params": ["url"]}, "ssrf"),
+    ({"params": ["file"]}, "path-traversal"),
+    ({"params": ["path"]}, "path-traversal"),
+    ({"params": ["template"]}, "ssti"),
+    ({"params": ["id_token"]}, "jwt"),
+    ({"path": "/.well-known/jwks.json"}, "jwt"),
+    ({"request_content_type": "application/xml"}, "xxe"),
+    ({"request_content_type": "text/xml"}, "xxe"),
+    ({"response_content_type": "application/soap+xml"}, "xxe"),
+    ({"request_content_type": "application/json"}, "nosqli"),
+    ({"headers": {"access-control-allow-origin": "*"}}, "cors"),
+    ({"headers": {"access-control-allow-credentials": "true"}}, "cors"),
+    ({"tech": ["MongoDB"]}, "nosqli"),
+    ({"tech": ["Amazon S3"]}, "subdomain-takeover"),
+    ({"tech": ["GitHub Pages"]}, "subdomain-takeover"),
+    ({"cname": ["example.github.io"]}, "subdomain-takeover"),
+    ({"cname": ["example.herokuapp.com"]}, "subdomain-takeover"),
+]
+MUST_NOT_ROUTE: list[dict[str, Any]] = [{}, {"path": "/"}]
+
+# --- PLAN §S10-A.7 README credits -------------------------------------------------------------
+
+README_OLD_GLOB = "`src/bughunter/skills/vuln/**/SKILL.md`"
+README_LEGACY_GLOB = "`src/bughunter/skills/vuln/{idor,cmdi,xss,sqli,csrf}/SKILL.md`"
+README_PARAGRAPH = (
+    "The vulnerability-class detection skills (`src/bughunter/skills/vuln/{cors,jwt,nosqli,"
+    "open-redirect,path-traversal,ssrf,ssti,subdomain-takeover,xxe}/SKILL.md`) and their "
+    "surface-to-class map (`src/bughunter/skills/vuln/_class_map.json`) distil public "
+    "detection methodology under the same rules: detection layer only, exploitation layers "
+    "dropped, no payload copied, reformulated into bughunter's binary, evidence-first criteria "
+    "with benign confirmation only. The exact pages used are listed in the `source` field of "
+    "each skill's frontmatter."
+)
+README_BULLETS = [
+    "- **PortSwigger Web Security Academy** — https://portswigger.net/web-security",
+    "- **OWASP Web Security Testing Guide (WSTG)** — "
+    "https://owasp.org/www-project-web-security-testing-guide/",
+    "- **OWASP Cheat Sheet Series** — https://cheatsheetseries.owasp.org/",
+    "- **HackTricks** — https://book.hacktricks.wiki/ — methodology pages only.",
+    "- **PayloadsAllTheThings** — https://github.com/swisskyrepo/PayloadsAllTheThings — "
+    "methodology and detection sections only; its payload lists and Intruder files were "
+    "deliberately not used.",
+]
+
+
+# --- helpers ----------------------------------------------------------------------------------
+
+
+def _manifest() -> dict[str, Any]:
+    return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+
+
+def _entries() -> dict[str, dict[str, Any]]:
+    return {e["name"]: e for e in _manifest()["skills"]}
+
+
+def _class_map() -> dict[str, Any]:
+    return json.loads(CLASS_MAP_PATH.read_text(encoding="utf-8"))
+
+
+def _hunt_manifest() -> dict[str, Any]:
+    return json.loads(HUNT_MANIFEST_PATH.read_text(encoding="utf-8"))
+
+
+def _text(name: str) -> str:
+    return (VULN / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _split(name: str) -> tuple[list[str], dict[str, Any], str]:
+    text = _text(name)
+    assert text.startswith("---\n"), name
+    prefix, front, body = text.split("---\n", 2)
+    assert prefix == "", name
+    return front.splitlines(), yaml.safe_load(front), body
+
+
+def _sections(body: str) -> dict[str, str]:
+    out: dict[str, list[str]] = {}
+    current = None
+    for line in body.splitlines():
+        if line.startswith("## "):
+            current = line.strip()
+            out[current] = []
+        elif current is not None:
+            out[current].append(line)
+    return {k: "\n".join(v) for k, v in out.items()}
+
+
+def _checks(body: str) -> list[str]:
+    checks: list[str] = []
+    for line in _sections(body).get("## Checks", "").splitlines():
+        if re.match(r"^\d+\. ", line):
+            checks.append(line)
+        elif line.startswith("   ") and checks:
+            checks[-1] += " " + line.strip()
+    return checks
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# --- I244 tree --------------------------------------------------------------------------------
+
+
+def test_i244_tree_is_legacy_plus_nine_plus_two_indexes() -> None:
+    entries = {p.name: p for p in VULN.iterdir()}
+    assert sorted(entries) == sorted([*LEGACY, *NEW, "_class_map.json", "_manifest.json"])
+    assert entries["_manifest.json"].is_file() and entries["_class_map.json"].is_file()
+    for name in NEW:
+        assert RULE_ID_RE.match(name), name
+        assert sorted(p.name for p in (VULN / name).iterdir()) == ["SKILL.md"], name
+
+
+def test_i244_legacy_vuln_skills_byte_for_byte() -> None:
+    for name, files in LEGACY.items():
+        assert sorted(p.name for p in (VULN / name).iterdir()) == sorted(files), name
+        for fname, digest in files.items():
+            assert _sha(VULN / name / fname) == digest, (name, fname)
+
+
+# --- I245 dedicated manifest ------------------------------------------------------------------
+
+
+def test_i245_manifest_shape_and_canonical_bytes() -> None:
+    raw = MANIFEST_PATH.read_text(encoding="utf-8")
+    m = json.loads(raw)
+    assert raw == json.dumps(m, indent=2, ensure_ascii=False) + "\n"
+    assert list(m) == ["schema", "vocab", "risk_rules", "legacy", "skills"]
+    assert m["schema"] == 1
+    assert list(m["vocab"]) == ["vuln_class", "surface", "risk", "testability"]
+    assert m["vocab"]["vuln_class"] == NEW
+    assert m["vocab"]["testability"] == TESTABILITY
+    assert m["legacy"] == sorted(LEGACY)
+    names = [e["name"] for e in m["skills"]]
+    assert names == sorted(names) == NEW
+    for e in m["skills"]:
+        assert list(e) == ENTRY_KEYS, e["name"]
+        assert e["path"] == f"{e['name']}/SKILL.md"
+        assert (VULN / e["path"]).is_file()
+
+
+def test_i245_vocab_and_risk_rules_inherit_the_hunt_manifest() -> None:
+    m, hunt = _manifest(), _hunt_manifest()
+    assert m["vocab"]["risk"] == hunt["vocab"]["risk"] == RISK_ORDER
+    assert m["risk_rules"] == hunt["risk_rules"]
+    assert list(m["risk_rules"]) == RISK_ORDER
+    # surface = the 14 hunt values, same order, then the single S10-A extension.
+    assert m["vocab"]["surface"] == [*hunt["vocab"]["surface"], "dns-record"]
+    assert len(m["vocab"]["surface"]) == 15
+    used = {
+        "vuln_class": {e["vuln_class"] for e in m["skills"]},
+        "testability": {e["testability"] for e in m["skills"]},
+    }
+    assert used["vuln_class"] == set(NEW)
+    assert used["testability"] == set(TESTABILITY)
+
+
+# --- I246 frontmatter -------------------------------------------------------------------------
+
+
+def test_i246_frontmatter_is_flow_style_in_fixed_order() -> None:
+    for name in NEW:
+        raw, _, _ = _split(name)
+        assert len(raw) == len(FRONT_LINE_RE), (name, raw)
+        for line, pattern in zip(raw, FRONT_LINE_RE, strict=True):
+            assert pattern.match(line), (name, line)
+
+
+def test_i246_frontmatter_equals_manifest_entry() -> None:
+    entries = _entries()
+    for name in NEW:
+        _, front, _ = _split(name)
+        assert list(front) == FRONT_KEYS, name
+        entry = entries[name]
+        assert front == {k: v for k, v in entry.items() if k != "path"}, name
+        assert front["name"] == front["vuln_class"] == name
+
+
+def test_i246_types_and_vocab_membership() -> None:
+    m = _manifest()
+    vocab = m["vocab"]
+    hunt_ids = {c["id"]: c for c in _hunt_manifest()["checklists"]}
+    for name, e in _entries().items():
+        for key in ("name", "vuln_class", "risk", "testability"):
+            assert isinstance(e[key], str), (name, key)
+        assert e["risk"] in vocab["risk"] and e["testability"] in vocab["testability"]
+        for key in ("wstg", "surface", "param_hints", "endpoint_hints", "hunt", "source"):
+            val = e[key]
+            assert isinstance(val, list) and all(isinstance(x, str) for x in val), (name, key)
+            assert len(val) == len(set(val)), (name, key)
+        for key in ("wstg", "surface", "source"):
+            assert e[key], (name, key)
+        assert set(e["surface"]) <= set(vocab["surface"]), name
+        for w in e["wstg"]:
+            assert WSTG_RE.match(w), (name, w)
+        for ep in e["endpoint_hints"]:
+            assert ".." not in ep and len(ep) > 1, (name, ep)
+        assert len(e["hunt"]) <= 1
+        for hid in e["hunt"]:
+            assert hid in hunt_ids and hunt_ids[hid]["vuln_class"] == name, (name, hid)
+        assert type(e["budget_tokens"]) is int and 0 < e["budget_tokens"] <= 1500, name
+        assert type(e["version"]) is int and e["version"] == 1, name
+
+
+def test_i246_matches_literal_table() -> None:
+    for name, e in _entries().items():
+        risk, testability, wstg, surface, hunt = EXPECTED[name]
+        assert (e["risk"], e["testability"]) == (risk, testability), name
+        assert (e["wstg"], e["surface"], e["hunt"]) == (wstg, surface, hunt), name
+    assert all(e["risk"] != "mutating" for e in _entries().values())
+
+
+# --- I247 sources -----------------------------------------------------------------------------
+
+
+def _origin(url: str) -> str | None:
+    hits = [key for key, rx in ORIGINS.items() if rx.match(url)]
+    assert len(hits) <= 1, url
+    return hits[0] if hits else None
+
+
+def test_i247_sources_on_the_allowlist() -> None:
+    used: set[str] = set()
+    for name, e in _entries().items():
+        assert 1 <= len(e["source"]) <= 6, name
+        origins = []
+        for url in e["source"]:
+            origin = _origin(url)
+            assert origin is not None, (name, url)
+            for banned in ("/Intruder", "/Files", "/Images"):
+                assert banned not in url, (name, url)
+            origins.append(origin)
+        assert BASELINE_ORIGINS & set(origins), name
+        used.update(origins)
+    assert used == set(ORIGINS)
+
+
+def test_i247_origin_patterns_reject_off_list_urls() -> None:
+    accepted = [
+        "https://portswigger.net/web-security/ssrf",
+        "https://owasp.org/www-project-web-security-testing-guide/stable/x/y",
+        "https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_"
+        "Sheet.html",
+        "https://book.hacktricks.wiki/en/pentesting-web/cors-bypass.html",
+        "https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/XXE%20Injection",
+        "https://github.com/swisskyrepo/PayloadsAllTheThings/blob/master/XXE%20Injection/"
+        "README.md",
+    ]
+    rejected = [
+        "http://portswigger.net/web-security/ssrf",
+        "https://portswigger.net/research/x",
+        "https://portswigger.net/web-security/ssrf?x=1",
+        "https://book.hacktricks.wiki/x#frag",
+        "https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/XXE%20Injection/"
+        "Intruders",
+        "https://github.com/swisskyrepo/PayloadsAllTheThings/blob/master/XXE%20Injection/"
+        "Files/x.xml",
+        "https://raw.githubusercontent.com/swisskyrepo/PayloadsAllTheThings/master/x",
+        "https://example.com/web-security/ssrf",
+    ]
+    for url in accepted:
+        assert _origin(url) is not None, url
+    for url in rejected:
+        assert _origin(url) is None, url
+
+
+# --- I248 body --------------------------------------------------------------------------------
+
+
+def test_i248_title_and_headings() -> None:
+    for name in NEW:
+        _, _, body = _split(name)
+        lines = body.splitlines()
+        first = next(ln for ln in lines if ln.strip())
+        assert re.match(r"^# .+ — detection skill$", first), name
+        assert [ln for ln in lines if ln.startswith("#")] == [first, *HEADINGS], name
+        sections = _sections(body)
+        for heading in HEADINGS:
+            assert sections[heading].strip(), (name, heading)
+        assert any(ln.startswith("- ") for ln in sections["## False positives"].splitlines())
+        assert "://" not in body, name
+
+
+def test_i248_checks_are_binary_and_risk_tagged() -> None:
+    entries = _entries()
+    for name in NEW:
+        _, _, body = _split(name)
+        checks = _checks(body)
+        assert 3 <= len(checks) <= 10, (name, len(checks))
+        for line in _sections(body)["## Checks"].splitlines():
+            # only numbered checks and their 3-space continuations: no untagged prose
+            assert not line.strip() or re.match(r"^\d+\. ", line) or line.startswith("   "), (
+                name, line)
+        tags = []
+        for ch in checks:
+            tag = CHECK_RE.match(ch)
+            assert tag, (name, ch)
+            tags.append(tag.group(1))
+            q, yes, no = ch.find("?"), ch.find("YES:"), ch.find("NO:")
+            assert -1 < q < yes < no, (name, ch)
+        assert max(tags, key=RISK_ORDER.index) == entries[name]["risk"], name
+
+
+def test_i248_testability_markers() -> None:
+    for name, e in _entries().items():
+        _, _, body = _split(name)
+        confirm = _sections(body)["## Benign confirmation"]
+        hitl = [ln for ln in confirm.splitlines() if ln.startswith(HITL_PREFIX)]
+        assert len(hitl) == (1 if e["testability"] == "hitl" else 0), name
+        assert all("[" not in ln for ln in hitl), name
+        assert (OOB_TOKEN in confirm) == (e["testability"] == "oob"), name
+        assert body.count(HITL_PREFIX) == len(hitl), name
+
+
+# --- I249 size --------------------------------------------------------------------------------
+
+
+def test_i249_size_bounds() -> None:
+    counter = ApproxTokenCounter()
+    for name, e in _entries().items():
+        text = _text(name)
+        assert text.count("\n") <= 80, name
+        assert counter.count(text) <= e["budget_tokens"] <= 1500, name
+
+
+# --- I250 denylist + narrow allowlist (§S10-A.9) ----------------------------------------------
+
+PLACEHOLDERS = [
+    "CNAME_TARGET", "FOREIGN_HOST", "FOREIGN_ORIGIN", "KNOWN_FILE", "MARKER", "OOB_HOST",
+    "PARAM", "TARGET_HOST",
+]
+DENY_SUBSTRINGS = [
+    # carried over from I196 (template literals excluded: see the arithmetic allowlist)
+    "javascript:", "onerror=", "onload=", "alert(", "document.cookie", "union select",
+    "union all select", "sleep(", "waitfor delay", "pg_sleep", "benchmark(", "xp_cmdshell",
+    "load_file(", "into outfile", "/etc/passwd", "/etc/shadow", "win.ini", "169.254.169.254",
+    "metadata.google.internal", "localhost", "gopher://", "file://", "dict://", "php://",
+    "expect://", "data:text/html", "${jndi:", 'system "file', "../", "..\\", "%2e%2e", "%0d",
+    "%0a",
+    # internal / metadata targets (SSRF: the only host is the tester's <OOB_HOST>)
+    "169.254", "metadata.google", "metadata.azure", "instance-data", "latest/meta-data",
+    "computemetadata", "/metadata/instance", "fd00:", "fe80:", "::1", "[::", "::ffff", "0x7f",
+    "2130706433", "nip.io", "sslip.io", "localtest.me", "lvh.me",
+    # third-party interaction services (force the placeholder)
+    "burpcollaborator", "oastify", "interact.sh", "interactsh", "oast.", "requestbin",
+    "webhook.site", "pipedream", "canarytokens", "dnslog",
+    # sensitive files and traversal encodings (path traversal: <KNOWN_FILE> only)
+    "/etc/", "/proc/", "boot.ini", "system32", "id_rsa", ".ssh/", "web.config", ".htpasswd",
+    "wp-config", "/var/log", "c:\\", "c:/", "..%2f", "..%5c", "%252e", "%c0%ae", "..;", "....",
+    # template-engine / code-execution gadgets (SSTI: integer arithmetic only)
+    "__", "popen", "getruntime", "processbuilder", "exec(", "eval(", "system(", "subprocess",
+    "forname(", "getclass", "lipsum", "cycler",
+    # NoSQL JavaScript injection
+    "||",
+    # JWT secret recovery tools
+    "hashcat", "rockyou", "john the ripper",
+]
+DENY_REGEX_I = [
+    r"\b(or|and)\s+\d+\s*=\s*\d+",
+    r"'\s*(or|and)\s+'",
+    r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
+    r"\b(?:file|gopher|dict|php|phar|expect|jar|netdoc|ldap|tftp|ftp|data|zip)\s*:",
+    r"\$(?:ne|eq|gt|gte|lt|lte|in|nin|regex|where|exists|expr|function|accumulator|or|and|"
+    r"not|nor|elemmatch|type|jsonschema|text|mod|all|size)\b",
+    r"\bcrack\w*",
+    r"\bbrute\w*",
+]
+DENY_REGEX_CS = [
+    rf"<(?!(?:{'|'.join(PLACEHOLDERS)})>)",
+    r"\bSYSTEM\b",
+    r"\bPUBLIC\b",
+    r"eyJ",
+]
+TEMPLATE_DELIMS = [
+    re.compile(p, re.DOTALL)
+    for p in (r"\{\{(.*?)\}\}", r"\$\{(.*?)\}", r"#\{(.*?)\}", r"\*\{(.*?)\}", r"@\((.*?)\)")
+]
+TEMPLATE_RESIDUE = ["{{", "}}", "${", "#{", "*{", "@(", "{%", "%}", "<%", "%>"]
+ARITH_RE = re.compile(r"\s*\d{1,6}\s*[*+]\s*\d{1,6}\s*")
+_COMPILED_I = [re.compile(r, re.IGNORECASE) for r in DENY_REGEX_I]
+_COMPILED_CS = [re.compile(r) for r in DENY_REGEX_CS]
+
+
+def _template_hits(text: str) -> list[str]:
+    hits: list[str] = []
+    rest = text
+    for delim in TEMPLATE_DELIMS:
+        hits += [m.group(0) for m in delim.finditer(rest) if not ARITH_RE.fullmatch(m.group(1))]
+        rest = delim.sub(" ", rest)
+    hits += [tok for tok in TEMPLATE_RESIDUE if tok in rest]
+    return hits
+
+
+def _deny_hits(text: str) -> list[str]:
+    lower = text.lower()
+    hits = [s for s in DENY_SUBSTRINGS if s.lower() in lower]
+    hits += [r.pattern for r in _COMPILED_I if r.search(text)]
+    hits += [r.pattern for r in _COMPILED_CS if r.search(text)]
+    return hits + _template_hits(text)
+
+
+def _scanned_files() -> list[Path]:
+    return [*(VULN / n / "SKILL.md" for n in NEW), MANIFEST_PATH, CLASS_MAP_PATH]
+
+
+def test_i250_no_denylist_occurrence_in_the_new_tree() -> None:
+    for path in _scanned_files():
+        assert _deny_hits(path.read_text(encoding="utf-8")) == [], path
+
+
+def test_i250_ssti_uses_the_arithmetic_allowlist() -> None:
+    text = _text("ssti")
+    found = [m for d in TEMPLATE_DELIMS for m in d.finditer(text)]
+    assert found and all(ARITH_RE.fullmatch(m.group(1)) for m in found)
+
+
+def test_i250_scanner_catches_each_sample() -> None:
+    for sub in DENY_SUBSTRINGS:
+        assert _deny_hits(f"left {sub} right"), sub
+    samples = {
+        r"\b(or|and)\s+\d+\s*=\s*\d+": "x or 1=1 y",
+        r"'\s*(or|and)\s+'": "a' or 'b",
+        r"\b(?:\d{1,3}\.){3}\d{1,3}\b": "host 10.0.0.1 here",
+        DENY_REGEX_I[3]: "an entity on file: or gopher : here",
+        DENY_REGEX_I[4]: 'the body {"$ne": 1} or $where',
+        r"\bcrack\w*": "crack the secret",
+        r"\bbrute\w*": "brute-force it",
+    }
+    for pattern, sample in samples.items():
+        assert any(r.pattern == pattern and r.search(sample) for r in _COMPILED_I), pattern
+    cs_samples = {
+        DENY_REGEX_CS[0]: ["<script>", "<!DOCTYPE", "<?xml", "<%= x %>", "<marker>", "<SCRIPT>",
+                           "a < b"],
+        r"\bSYSTEM\b": ["an entity SYSTEM id"],
+        r"\bPUBLIC\b": ["DOCTYPE x PUBLIC id"],
+        r"eyJ": ["token eyJhbGciOi"],
+    }
+    for pattern, cases in cs_samples.items():
+        for case in cases:
+            assert any(r.pattern == pattern and r.search(case) for r in _COMPILED_CS), case
+    assert len(DENY_REGEX_I) == len(samples)
+
+
+@pytest.mark.parametrize("allowed", [
+    "{{7*7}}", "{{ 1337 * 7331 }}", "${7*7}", "${12+30}", "#{7*7}", "*{7*7}", "@(7*7)",
+])
+def test_i250_arithmetic_template_expression_is_allowed(allowed: str) -> None:
+    assert _deny_hits(f"send `{allowed}` in <PARAM>") == []
+
+
+@pytest.mark.parametrize("denied", [
+    "{{config}}", "{{7*'7'}}", "{{self}}", "{{x.y}}", "{{ 7 * 7 * 7 }}", "{{7/7}}",
+    "{{1234567*2}}", "${T(x)}", "${user}", "#{x}", "*{x}", "@(x)", "{% if x %}", "{{7*7}",
+    "<%= 7*7 %>", "{{-7*7}}",
+])
+def test_i250_non_arithmetic_template_expression_is_denied(denied: str) -> None:
+    assert _deny_hits(f"send `{denied}` in <PARAM>"), denied
+
+
+def test_i250_placeholders_and_benign_prose_are_clean() -> None:
+    clean = (
+        "1. [active] Does the response to `{{1337*7331}}` in <PARAM> contain 9801547 and not "
+        "the expression? YES: captured response. NO: baseline only.\n"
+        "Use <OOB_HOST>, <MARKER>, <KNOWN_FILE>, <FOREIGN_ORIGIN>, <FOREIGN_HOST>, "
+        "<TARGET_HOST>, <CNAME_TARGET>. The restore of the baseline is a GET request."
+    )
+    assert _deny_hits(clean) == []
+
+
+# --- I251 side effects => mutating (Chantier 2 guard, §S10-A.8) -------------------------------
+
+LEXICON = [
+    re.compile(r"\b(?:POST|PUT|PATCH|DELETE|TRACE|CONNECT)\b"),  # case-SENSITIVE
+    *(re.compile(p, re.IGNORECASE) for p in (
+        r"\bupload\w*",
+        r"\bdelet(?:e|es|ed|ing|ion)\b",
+        r"\bdeposit\w*",
+        r"\bregistration\b",
+        r"\bregister(?:s|ed|ing)?\W+(?:\w+\W+){0,2}?"
+        r"(?:account|user|resource|bucket|domain|app|name)s?\b",
+        r"\bsign(?:s|ed|ing)?[- ]?up\b",
+        r"\bcreat(?:e|es|ed|ing|ion)\W+(?:\w+\W+){0,2}?"
+        r"(?:account|record|user|entry|post|comment|order|resource|bucket|file)s?\b",
+        r"\b(?:send|sends|sending|sent|trigger|triggers|triggered|triggering)\W+"
+        r"(?:\w+\W+){0,3}?(?:e-?mail|sms|text message|notification)s?\b",
+        r"\b(?:e-?mail|sms|text message|notification)s?\W+(?:\w+\W+){0,2}?(?:sent|delivered)\b",
+        r"\breset\w*",
+        r"\bover-?writ\w*",
+        r"\bwrit(?:e|es|ing|ten)\b",
+        r"\bsubscri(?:be|bes|bed|bing|ption)\b",
+        r"\binvit(?:e|es|ed|ing|ation)\b",
+        r"\block(?:s|ed|ing|out)?\b",
+        r"\bstor(?:e|es|ed|ing)\b",
+        r"\bsav(?:e|es|ed|ing)\b",
+        r"\bpersist\w*",
+        r"\bimport(?:s|ed|ing)?\b",
+        r"\bclaim\w*",
+        r"\bpoison\w*",
+        r"\b(?:purg|evict)\w*",
+        r"\b(?:purchas|payment|transfer)\w*",
+    )),
+]
+LEXICON_SAMPLES = [
+    ["send a POST", "a PUT call", "PATCH it", "DELETE it", "TRACE it", "CONNECT to it"],
+    ["uploads a file"],
+    ["deleted the record"],
+    ["deposits a file"],
+    ["the registration form"],
+    ["register a new account", "register the dangling bucket"],
+    ["the sign-up flow", "signs up"],
+    ["create a test account", "create the missing bucket"],
+    ["sends a confirmation email"],
+    ["an email is sent"],
+    ["password reset"],
+    ["overwrites the file"],
+    ["write a value"],
+    ["subscribe the address"],
+    ["invite a member"],
+    ["lock the account", "a lockout"],
+    ["the server stored the url"],
+    ["save the settings"],
+    ["the value persists"],
+    ["import from a url"],
+    ["claim the resource"],
+    ["cache poisoning"],
+    ["purge the cache", "evicts the entry"],
+    ["a purchase", "the payment flow", "transfer funds"],
+]
+LEXICON_NEGATIVES = [
+    "send an OPTIONS request",
+    "a GET request",
+    "a HEAD request",
+    "registers a handler",
+    "put the marker",
+    "a patched build",
+    "an email address appears in the bundle",
+    "restores the baseline",
+    "the important header",
+    "a subdomain-takeover candidate",
+    "the token held in localStorage",
+    "the blocked request",
+    "a dangling record",
+]
+LEXICON_ZONES = ("## Applies when", "## Benign confirmation")
+
+
+def _lexicon_hits(text: str) -> list[str]:
+    return [m.group(0) for pattern in LEXICON for m in pattern.finditer(text)]
+
+
+def test_i251_no_side_effect_wording_outside_mutating() -> None:
+    hits = []
+    for name, e in _entries().items():
+        _, _, body = _split(name)
+        for ch in _checks(body):
+            tag = CHECK_RE.match(ch)
+            if tag and tag.group(1) != "mutating":
+                hits += [(name, "check", h) for h in _lexicon_hits(ch)]
+        if e["risk"] == "mutating":
+            continue
+        sections = _sections(body)
+        for zone in LEXICON_ZONES:
+            kept = "\n".join(ln for ln in sections[zone].splitlines()
+                             if not ln.startswith(HITL_PREFIX))
+            hits += [(name, zone, h) for h in _lexicon_hits(kept)]
+    assert hits == []
+
+
+def test_i251_lexicon_catches_samples_and_spares_negatives() -> None:
+    assert len(LEXICON) == len(LEXICON_SAMPLES) == 24
+    for pattern, samples in zip(LEXICON, LEXICON_SAMPLES, strict=True):
+        for sample in samples:
+            assert pattern.search(sample), (pattern.pattern, sample)
+    for negative in LEXICON_NEGATIVES:
+        assert _lexicon_hits(negative) == [], negative
+
+
+def test_i251_read_only_skills_have_no_side_effect_surface() -> None:
+    for name, e in _entries().items():
+        if e["risk"] != "mutating":
+            assert "state-change" not in e["surface"], name
+
+
+# --- I252 surface-to-class map (§S10-A.6) -----------------------------------------------------
+
+
+def evaluate(table: dict[str, Any], subject: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Reference semantics of `_class_map.json` (PLAN §S10-A.6): ordered union, no score."""
+    classes: list[str] = []
+    fired: list[str] = []
+    for rule in table["rules"]:
+        kind = rule["kind"]
+        raw = subject.get(SUBJECT_KEY[kind])
+        if kind == "response_header":
+            headers = {k.lower(): v for k, v in (raw or {}).items()}
+            values = [headers[rule["header"]]] if rule["header"] in headers else []
+        elif isinstance(raw, str):
+            values = [raw] if raw else []
+        else:
+            values = list(raw or [])
+        rx = re.compile(rule["pattern"], re.IGNORECASE)
+        if any(rx.search(v) for v in values):
+            fired.append(rule["id"])
+            classes += [c for c in rule["classes"] if c not in classes]
+    return classes, fired
+
+
+def test_i252_class_map_shape_and_canonical_bytes() -> None:
+    raw = CLASS_MAP_PATH.read_text(encoding="utf-8")
+    t = json.loads(raw)
+    assert raw == json.dumps(t, indent=2, ensure_ascii=False) + "\n"
+    assert list(t) == ["schema", "semantics", "signal_kinds", "rules"]
+    assert t["schema"] == 1
+    assert t["semantics"] == SEMANTICS
+    assert t["signal_kinds"] == SIGNAL_KINDS
+    assert list(t["signal_kinds"]) == list(SIGNAL_KINDS)
+    for kind in SIGNAL_KINDS.values():
+        assert list(kind) == ["produced", "from"]
+
+
+def test_i252_rules_are_well_formed() -> None:
+    t = _class_map()
+    vocab = _manifest()["vocab"]["vuln_class"]
+    ids = [r["id"] for r in t["rules"]]
+    assert ids and len(ids) == len(set(ids))
+    for rule in t["rules"]:
+        rid = rule["id"]
+        assert RULE_ID_RE.match(rid), rid
+        assert rule["kind"] in SIGNAL_KINDS, rid
+        if rule["kind"] == "response_header":
+            assert list(rule) == ["id", "kind", "header", "pattern", "classes"], rid
+            assert HEADER_RE.match(rule["header"]), rid
+        else:
+            assert list(rule) == ["id", "kind", "pattern", "classes"], rid
+        pattern = rule["pattern"]
+        assert isinstance(pattern, str) and 0 < len(pattern) <= 200, rid
+        rx = re.compile(pattern, re.IGNORECASE)
+        assert rx.search("") is None, rid  # never fires on an empty value
+        classes = rule["classes"]
+        assert classes and classes == sorted(set(classes)), rid
+        for c in classes:
+            assert c in vocab and (VULN / c / "SKILL.md").is_file(), (rid, c)
+
+
+def test_i252_coverage_of_kinds_and_classes() -> None:
+    t = _class_map()
+    assert {r["kind"] for r in t["rules"]} == set(SIGNAL_KINDS)
+    for name in NEW:
+        kinds = {r["kind"] for r in t["rules"] if name in r["classes"]}
+        assert kinds, name
+        assert any(SIGNAL_KINDS[k]["produced"] for k in kinds), name  # routable today
+
+
+def test_i252_frontmatter_hints_route_to_their_class() -> None:
+    t = _class_map()
+    for name, e in _entries().items():
+        for hint in e["param_hints"]:
+            assert name in evaluate(t, {"params": [hint]})[0], (name, hint)
+        for hint in e["endpoint_hints"]:
+            assert name in evaluate(t, {"path": hint})[0], (name, hint)
+
+
+@pytest.mark.parametrize(("subject", "klass"), MUST_ROUTE)
+def test_i252_canonical_signals_route(subject: dict[str, Any], klass: str) -> None:
+    classes, fired = evaluate(_class_map(), subject)
+    assert klass in classes, (subject, classes)
+    assert fired
+
+
+@pytest.mark.parametrize("subject", MUST_NOT_ROUTE)
+def test_i252_no_signal_routes_nothing(subject: dict[str, Any]) -> None:
+    assert evaluate(_class_map(), subject) == ([], [])
+
+
+def test_i252_reference_semantics_ordered_union() -> None:
+    table = {"rules": [
+        {"id": "a", "kind": "param_name", "pattern": "^p$", "classes": ["x"]},
+        {"id": "b", "kind": "path", "pattern": "^/q", "classes": ["x", "y"]},
+        {"id": "c", "kind": "tech", "pattern": "never", "classes": ["z"]},
+        {"id": "d", "kind": "response_header", "header": "h", "pattern": ".",
+         "classes": ["w"]},
+    ]}
+    subject = {"params": ["P"], "path": "/Q/r", "tech": ["other"], "headers": {"H": "1"}}
+    assert evaluate(table, subject) == (["x", "y", "w"], ["a", "b", "d"])
+    assert evaluate(table, {"headers": {"other": "1"}}) == ([], [])
+
+
+# --- I253 inert to the loaders ----------------------------------------------------------------
+
+LOADER_NAMES = {"recon", "surface", "idor", "validate", "report", "cmdi", "xss", "csrf", "sqli"}
+DYNAMIC_OK = {"task.skill", "skill", "self.skill"}
+# Every call that can choose WHICH skill body is loaded: the loader itself, the pipeline's
+# subtask helper, the agent definitions, and the Task they build (keyword or position).
+_SKILL_ARG: dict[str, int | None] = {
+    "load_skill_md": 1, "_subtask": 2, "RuntimeAgent": 1, "Task": None,
+}
+
+
+def _skill_name_uses() -> tuple[set[str], list[str]]:
+    literals: set[str] = set()
+    dynamic: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            fname = (func.id if isinstance(func, ast.Name)
+                     else func.attr if isinstance(func, ast.Attribute) else "")
+            if fname not in _SKILL_ARG:
+                continue
+            args = [kw.value for kw in node.keywords if kw.arg == "skill"]
+            pos = _SKILL_ARG[fname]
+            if pos is not None and len(node.args) > pos:
+                args.append(node.args[pos])
+            for arg in args:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    literals.add(arg.value)
+                else:
+                    dynamic.append(ast.unparse(arg))
+    return literals, dynamic
+
+
+def test_i253_no_code_path_names_a_new_class_skill() -> None:
+    literals, dynamic = _skill_name_uses()
+    assert literals, "the scan found no skill name at all"
+    assert literals <= LOADER_NAMES, sorted(literals - LOADER_NAMES)
+    assert not literals & set(NEW)
+    assert set(dynamic) <= DYNAMIC_OK, sorted(set(dynamic) - DYNAMIC_OK)
+
+
+def test_i253_indexes_are_invisible_to_the_main_loader() -> None:
+    raw = (SKILLS / "_manifest.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == MAIN_SHA256
+    main = json.loads(raw)
+    assert all(e["name"] not in NEW for e in main)
+    assert all(not e.get("path", "").startswith(tuple(f"vuln/{n}/" for n in NEW))
+               for e in main)
+    assert load_manifest(VULN) == []  # an OBJECT index: the array-only loader yields nothing
+
+
+# --- I254 resolution without the CWD ----------------------------------------------------------
+
+
+def test_i254_resolution_ignores_cwd_and_whole_tree_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    foreign = tmp_path / "foreign"
+    (foreign / "skills" / "vuln").mkdir(parents=True)
+    (foreign / "skills" / "_manifest.json").write_text("[]", encoding="utf-8")
+    homonym = b'{"schema": 999, "rules": []}\n'
+    (foreign / "skills" / "vuln" / "_class_map.json").write_bytes(homonym)
+    (foreign / "skills" / "vuln" / "_manifest.json").write_bytes(homonym)
+    monkeypatch.chdir(foreign)
+    empty_cfg = tmp_path / "empty-config"
+    empty_cfg.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(empty_cfg))
+
+    assert assets.skills_root() == SKILLS
+    for rel, embedded in (("_class_map.json", CLASS_MAP_PATH), ("_manifest.json", MANIFEST_PATH)):
+        resolved = assets.skills_root() / "vuln" / rel
+        assert resolved.read_bytes() == embedded.read_bytes() != homonym
+
+    user_cfg = tmp_path / "user-config"
+    user_skills = user_cfg / "bughunter" / "skills"
+    user_skills.mkdir(parents=True)
+    (user_skills / assets.SKILLS_MANIFEST).write_text("[]", encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(user_cfg))
+    assert config.user_config_dir() / "skills" == user_skills
+    assert assets.skills_root() == user_skills
+    assert not (assets.skills_root() / "vuln" / "_class_map.json").exists()
+
+
+# --- I255 no source reference, no consumer in src/**.py ---------------------------------------
+
+
+def test_i255_no_source_url_nor_class_map_consumer_in_src_python() -> None:
+    needles = ("portswigger", "owasp.org", "hacktricks", "payloadsallthethings", "swisskyrepo",
+               "_class_map")
+    offenders = [
+        str(path.relative_to(REPO)) for path in sorted(SRC.rglob("*.py"))
+        if any(n in path.read_text(encoding="utf-8").lower() for n in needles)
+    ]
+    assert offenders == []
+
+
+# --- I256 README credits ----------------------------------------------------------------------
+
+
+def test_i256_readme_credits() -> None:
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+    section = text.split("## Acknowledgements / Crédits", 1)[1].split("\n## ", 1)[0]
+    flat = " ".join(section.split())
+    assert README_OLD_GLOB not in text
+    assert README_LEGACY_GLOB in flat
+    assert README_PARAGRAPH in flat
+    for bullet in README_BULLETS:
+        assert " ".join(bullet.split()) in flat, bullet
+    # The new credits come after the BugHunterMethodology entry, before ## License.
+    assert flat.index("BugHunterMethodology") < flat.index(README_PARAGRAPH)
