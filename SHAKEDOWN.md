@@ -9,6 +9,10 @@ changes between the two runs.**
 Target throughout: **`http://localhost:3000`** (Juice Shop). A single-label URL host like
 `localhost` is a valid scope URL (origin-locked to `http://localhost:3000`).
 
+Install `bughunter` once from the repo (`./scripts/install.sh`, see the README "Get Started"),
+then run every command below from ONE working folder: the target's workspace is
+`./bughunter_http_localhost_3000/` in that folder (scope, ledgers, raw evidence).
+
 ---
 
 ## 1. Prerequisites
@@ -18,13 +22,20 @@ Target throughout: **`http://localhost:3000`** (Juice Shop). A single-label URL 
 Every shipped card (`models/claude-*.yaml`) calls the native Anthropic API
 (`https://api.anthropic.com/v1/messages`) with `tokenizer: anthropic` (exact counts via
 `/v1/messages/count_tokens`, nothing to install).
-Run A uses `models/claude-opus.yaml`, run B `models/claude-haiku.yaml`.
+Run A uses the card `claude-opus` (`models/claude-opus.yaml`), run B `claude-haiku`
+(`models/claude-haiku.yaml`); `bughunter status` lists the names.
 
 ```bash
 export ANTHROPIC_API_KEY=...   # the card names the env var (api_key_env), never the key
+# ...or store it once (0600, ~/.config/bughunter/credentials.env); never on the command line:
+bughunter setup --provider anthropic --key-stdin < ./anthropic.key
 ```
 
-Set an identifying UA: `export BUGHUNTER_USER_AGENT="…"`.
+Set an identifying UA: `export BUGHUNTER_USER_AGENT="…"`. It applies only when neither the
+workspace (`scope.json`) nor `~/.config/bughunter/config.toml` sets one (precedence
+`scope.json` > `config.toml` > environment > built-in). After the recon of §2,
+`bughunter user-agent http://localhost:3000` prints the value in use and its source;
+`--set "…"` pins it to the workspace.
 
 ### 1.2 Juice Shop up (the authorized local target)
 
@@ -36,7 +47,8 @@ docker run -d -p 127.0.0.1:3000:3000 --name juiceshop bkimminich/juice-shop:v17.
 ### 1.3 Test accounts for `validate` (gitignored — never committed)
 
 Create two users in Juice Shop, give the victim a distinguishing basket item, then write
-`state/http_localhost_3000/accounts.json`:
+`bughunter_http_localhost_3000/accounts.json` in your working folder (the recon of §2 creates
+the folder; `mkdir -p` it if you write this file first):
 ```json
 {
   "attacker": "A", "victim": "B",
@@ -47,79 +59,98 @@ Create two users in Juice Shop, give the victim a distinguishing basket item, th
   "id_map": { "/rest/basket/{id}": [<A's basket id>, <B's basket id>] }
 }
 ```
-(`state/` is gitignored; tokens never leave your disk.)
+(The workspace is local and `bughunter_*/` is gitignored in the repo; tokens never leave
+your disk.)
 
 ---
 
 ## 2. Commands — run the SAME chain per model, changing only `--model`
 
-`recon` is deterministic and burns no model tokens; it derives `scope.json` from the
-target on first run. `hunt` / `surface` / `validate` drive the model.
+`recon` and `notebook` are deterministic and burn no model tokens; `recon` derives
+`scope.json` from the target on first run. `hunt` / `surface` / `validate` drive the model;
+`surface` is optional (prioritisation comes from the deterministic `hunt.md`).
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"   # where uv tool / pipx put `bughunter`, if not on PATH
 T=http://localhost:3000
 
 # --- deterministic recon (once; reused by both models) ---
-uv run bughunter recon "$T"                 # -> state/http_localhost_3000/endpoints.jsonl
+bughunter recon "$T"      # -> bughunter_http_localhost_3000/: scope.json, endpoints.jsonl,
+                          #    assets.json, recon.md
+bughunter notebook "$T"   # offline: ranked hunt.md (no model, no request)
 
 # ===== Run A — Claude Opus (frontier) =====
-uv run bughunter --model models/claude-opus.yaml surface  "$T"
-uv run bughunter --model models/claude-opus.yaml hunt     "$T"
-uv run bughunter --model models/claude-opus.yaml validate "$T"
-uv run bughunter report "$T"
+bughunter --model claude-opus surface  "$T"    # optional: LLM ranking -> surface.json
+bughunter --model claude-opus hunt     "$T"
+bughunter --model claude-opus validate "$T"
+bughunter report "$T"
 
 # ===== Run B — Claude Haiku (volume tier) — SAME commands, only --model differs =====
-uv run bughunter --model models/claude-haiku.yaml    surface  "$T"
-uv run bughunter --model models/claude-haiku.yaml    hunt     "$T"
-uv run bughunter --model models/claude-haiku.yaml    validate "$T"
-uv run bughunter report "$T"
+bughunter --model claude-haiku surface  "$T"   # optional
+bughunter --model claude-haiku hunt     "$T"
+bughunter --model claude-haiku validate "$T"
+bughunter report "$T"
 ```
 
-Tip: to keep the two runs' trajectories separate, archive the target dir between runs
-(`mv state/http_localhost_3000 state/run-opus`) — both are tagged by `model_id` regardless.
+Tip: to keep the two runs' trajectories separate, archive the workspace between runs
+(`mv bughunter_http_localhost_3000 bughunter_run-opus`; the `bughunter_` prefix keeps it
+gitignored), then re-run `recon` and copy `accounts.json` back before run B — both runs are
+tagged by `model_id` regardless.
 
 ### Optional — campaign mode (semi-autonomous, human checkpoints)
 
 Same target, same `accounts.json`. `campaign run` refuses to start without an explicit
-`state/<t>/scope.json` (exit 2), so if you archived the target dir (tip above), derive the
+`bughunter_<t>/scope.json` (exit 2), so if you archived the workspace (tip above), derive the
 scope again with `recon` and put `accounts.json` (§1.3) back before running. The campaign
 pauses (exit 10) at each default gate (`after_recon` only if recon discovered a new asset,
 `before_hunt`, `before_report`); nothing is ever submitted and the report is a local file.
 ```bash
-uv run bughunter recon "$T"                                  # derives state/http_localhost_3000/scope.json
-cp state/run-haiku/accounts.json state/http_localhost_3000/  # wherever you archived it (§1.3)
-uv run bughunter --model models/claude-opus.yaml campaign run    "$T"   # -> exit 10
-uv run bughunter campaign review  "$T"                                # read the checkpoint
-uv run bughunter campaign approve "$T" <ck_id> --all                  # or --only #1,#2
-uv run bughunter --model models/claude-opus.yaml campaign resume "$T"   # repeat until exit 0
-uv run bughunter campaign status  "$T"            # state=done, report under state/<t>/reports/
+bughunter recon "$T"                     # derives bughunter_http_localhost_3000/scope.json
+cp bughunter_run-haiku/accounts.json bughunter_http_localhost_3000/   # archived copy (§1.3)
+bughunter --model claude-opus campaign run    "$T"   # -> exit 10
+bughunter campaign review  "$T"                      # read the checkpoint
+bughunter campaign approve "$T" <ck_id> --all        # or --only '#1,#2'
+bughunter --model claude-opus campaign resume "$T"   # repeat until exit 0
+bughunter campaign status  "$T"       # state=done, report under bughunter_<t>/reports/
 ```
 Check: no hunt request before the `before_hunt` approval (trajectories), the report lists
 only the findings approved at `before_report`, and it is marked NOT SUBMITTED.
 
-Per-phase cards (optional): the same chain with `--routing models/routing/example.yaml`
-(surface on Claude Haiku, hunt/validate on Claude Opus) instead of `--model` on `campaign run`
-AND every `campaign resume` (another routing is refused, exit 2, unless `--reroute`). Check:
-`campaign status "$T"` shows `routing=surface:…,hunt:…,validate:…`; each line of
-`state/<t>/campaign_cards.jsonl` maps every card to its trajectory `run_id`; in
+Per-phase cards (optional): the same chain with `--routing example` (the shipped
+`models/routing/example.yaml`: surface on Claude Haiku, hunt/validate on Claude Opus) instead
+of `--model` on `campaign run` AND every `campaign resume` (another routing is refused, exit 2,
+unless `--reroute`). Check: `campaign status "$T"` shows
+`routing=surface:…,hunt:…,validate:…`; each line of `bughunter_<t>/campaign_cards.jsonl` maps
+every card to its trajectory `run_id`; in
 `trajectories.jsonl` the `surface` agent steps carry the Claude Haiku `model_id`, the `hunter`/
 `validator` ones Claude Opus's.
 
-### Optional — drive the same engine from Claude/ChatGPT (MCP)
+### Optional — drive the same engine from an MCP client
 
 ```bash
-uv run bughunter --model models/claude-opus.yaml mcp doctor "$T"          # preflight
-uv run bughunter --model models/claude-opus.yaml mcp serve  "$T"          # stdio server
+bughunter mcp doctor "$T"                         # preflight, model-free tools only
+bughunter --model claude-opus mcp doctor "$T"     # + surface / hunt / validate on the card
+bughunter --model claude-opus mcp serve  "$T"     # stdio server
 ```
-See `packaging/` for the Claude and ChatGPT client bundles.
+See `packaging/` for the client bundles: Claude Code (the plugin pipeline `/scope` → `/recon` →
+`/notebook` → `/hunt` → `/validate` → `/report`, no API key, no card), ChatGPT, Pi, OpenCode
+and Qwen Code. Launch the client from the working folder that holds
+`bughunter_http_localhost_3000/`: the server refuses to start without its `scope.json`.
 
 ### Annex — unattended runner on the VPS (S4, optional)
 
 The real launch of `runner run` under systemd is covered here, not by the test suite (which
-never touches systemd). Install per [`packaging/systemd/README.md`](packaging/systemd/README.md)
-(§2–§3, `bh` = the service-user helper), start one campaign by hand (`bh … campaign run`,
-exit 10), then check, ticking each line:
+never touches systemd). Where the state lives: the unit (and `bh`) set
+`BUGHUNTER_STATE_DIR=/var/lib/bughunter/state`, which is both the workspace parent (each target
+in `/var/lib/bughunter/state/bughunter_<t>/`) and the runner root (the global flags `KILL`,
+`KILL_LLM`, `HALT`, `STOP`, the meters and `cost.json` in
+`/var/lib/bughunter/state/.runner/`). Below, `$BUGHUNTER_STATE_DIR` is that directory. Off the
+VPS, without the variable, the runner root is `$XDG_STATE_HOME/bughunter/.runner/` (default
+`~/.local/state/bughunter/.runner/`) and the workspaces sit in the current folder.
+
+Install per [`packaging/systemd/README.md`](packaging/systemd/README.md) (§2–§3, `bh` = the
+service-user helper), start one campaign by hand (`bh … campaign run`, exit 10), then check,
+ticking each line:
 
 ```bash
 systemd-analyze verify /etc/systemd/system/bughunter-runner.service   # no error
@@ -181,12 +212,16 @@ do not improvise; this list is only what must be ticked. Prerequisite: the recon
       pending checkpoint per gate in `bh runner review`, each decided by its own id (runbook §6).
 
 - [ ] Optional (S4-9a, cost cap; service stopped, on a COPY of the state dir and of
-      `runner.yaml`, a campaign with approved hunt work; runbook §7), in this order:
+      `runner.yaml`, a campaign with approved hunt work; runbook §7). `bh` exports the real
+      `BUGHUNTER_STATE_DIR=/var/lib/bughunter/state`: for this test, point
+      `BUGHUNTER_STATE_DIR` at the copy (a copy of `bh` with that line changed) and pass
+      `--config <copy of runner.yaml>`; `$BUGHUNTER_STATE_DIR` below is then the copy. In this
+      order:
       - `budget.cost_per_24h` set, card WITHOUT a `tariff`: `bh runner run --once` suspends the
-        target (`suspended=usage last_exit=2`), `state/.runner/cost.json` does not exist, the
-        endpoint logged no request;
+        target (`suspended=usage last_exit=2`), `$BUGHUNTER_STATE_DIR/.runner/cost.json` does not
+        exist, the endpoint logged no request;
       - tariff added to the card, `cost_per_24h: "0.000001"`, `bh runner release --target <t>`:
-        `run --once` ends with `last_exit=20`, `state/.runner/HALT` has `"kind":
+        `run --once` ends with `last_exit=20`, `$BUGHUNTER_STATE_DIR/.runner/HALT` has `"kind":
         "COST_BUDGET"`, the endpoint logged no request, a second `run --once` launches nothing;
       - a sufficient cap, `bh runner release --budget`: `run --once` moves the `cost (24 h)` line
         of `bh runner status`; with `estimated 0`, `reserved 0.000000` and a provider whose
@@ -212,20 +247,20 @@ do not improvise; this list is only what must be ticked. Prerequisite: the recon
         `kill-switch engaged: …/st/.runner/KILL`, the `.env` warning last, no "every bughunter
         process stops" line; the same with `--llm` (`KILL_LLM`) and with `--target x`;
       - the same `… runner unkill`: exit 2, `nothing was lifted`, the three flags still there
-        (`st/.runner/KILL`, `st/.runner/KILL_LLM`, `st/x/KILL`);
+        (`st/.runner/KILL`, `st/.runner/KILL_LLM`, `st/bughunter_x/KILL`);
       - `rm .env; mkfifo .env`, `rm st/.runner/KILL`, the same `runner kill`: exit 1 at once (it
         does not wait), the flag is there; the same with `rm .env; seq -f 'V%g=x' 4097 > .env` (more
         than 4096 variables) and with `rm .env; truncate -s 1048577 .env` (more than 1 MiB): exit 1
         at once;
       - `rm .env`, then the same `runner unkill` and `runner unkill --llm`: exit 0, both
-        global flags gone; `st/x/KILL` stays until `runner unkill --target x`: exit 0, gone; remove
-        the test directory.
+        global flags gone; `st/bughunter_x/KILL` stays until `runner unkill --target x`: exit 0,
+        gone; remove the test directory.
 
 - [ ] Optional (S4-9c, LLM stop; a campaign with approved hunt work; runbook §5), in this order:
       - `bh runner kill --llm`: `systemctl status` shows the runner still active (NOT exit 14),
         `bh runner status` prints `LLM stop:`, no child is launched at the next ticks (or, if one
         was in flight, it exits 19: `last_exit=19`, event `llm_stopped`), the endpoint logs no new
-        request, no `state/.runner/HALT` appears;
+        request, no `$BUGHUNTER_STATE_DIR/.runner/HALT` appears;
       - `bh --model <card> campaign resume <t>` by hand exits 19 with the same iteration count and the same
         `pending checkpoint` as before (`bh campaign status <t>` before/after);
       - `bh recon <t>` runs to its end (exit 0); in `mcp serve`, `http_probe` answers and `hunt`
@@ -281,9 +316,11 @@ What it pins (single source: the variables at the top of the script):
 - **Go 1.27.4** from `https://go.dev/dl/`, SHA256-checked (`sha256sum -c`) before extraction
   into `/usr/local/go` — skipped when a Go ≥ 1.26 is already present (the tools' `go.mod`
   need 1.26). `GOTOOLCHAIN=local`: no other toolchain is ever downloaded.
-- **subfinder / httpx / katana / gau / nuclei** at the exact tags of the Dockerfile and
+- **subfinder / httpx / katana / gau / nuclei / ffuf** at the exact tags of the Dockerfile and
   README (`go install <pkg>@<tag>`, modules verified by `sum.golang.org`), installed to
   `/usr/local/bin` (mode 0755) — the system PATH the service sees.
+- **nmap** from the distribution with `apt-get`, only when none is found. It is NOT pinned (it
+  follows the distribution's security updates; bughunter only depends on its `-oX` XML).
 - **nuclei-templates `v10.5.3`**, commit `06e2a782a9a17331248f1d5b970e155b825213df` (the
   script aborts on any other), root-owned and read-only to the service. nuclei's own updater
   (`-update-templates`) is never used.
@@ -294,6 +331,8 @@ Verify (the script prints the same summary at the end; none of this runs a recon
 ```bash
 /usr/local/go/bin/go version
 /usr/local/go/bin/go version -m /usr/local/bin/nuclei | head -3   # path + mod … v3.11.1
+/usr/local/go/bin/go version -m /usr/local/bin/ffuf | head -3     # path + mod … v2.3.0
+command -v nmap                                                   # the distribution's nmap
 git -C /opt/nuclei-templates rev-parse HEAD                       # 06e2a782a9a1…
 ```
 
@@ -324,8 +363,8 @@ flags checked against the nuclei v3.11.1 source). The templates dir is
   skipped unless a checkout is mounted at `/opt/nuclei-templates` (or at the path in
   `NUCLEI_TEMPLATES_DIR`).
 
-The other four tools are isolated the same way (`launch_isolated`, the only launch path of
-every wrapper). For each launch of subfinder, httpx, katana, gau and nuclei:
+The other tools are isolated the same way (`launch_isolated`, the only launch path of
+every wrapper). For each launch of subfinder, httpx, katana, gau, nuclei, nmap and ffuf:
 
 - Allowlisted environment: the tool inherits ONLY `PATH`, `LANG`, `LC_*`, `TZ`,
   `SSL_CERT_FILE`, `SSL_CERT_DIR`. No proxy variable (`HTTP(S)_PROXY`, `ALL_PROXY`,
@@ -339,9 +378,9 @@ every wrapper). For each launch of subfinder, httpx, katana, gau and nuclei:
   `openssl.cnf`) therefore live and die in that dir; nothing new appears directly under `/tmp`
   and hmap's sweep of old leftovers never touches the shared `/tmp`. So the service user's
   `~/.config/<tool>/config.yaml` (merged by subfinder / httpx / katana / nuclei into every
-  flag left off argv: extra targets, proxy, output files, dashboard upload…), `~/.gau.toml`
-  and `~/.pdcp` are never read, and nothing is written in `/var/lib/bughunter` or in the
-  cwd. If that dir cannot be created the step is skipped
+  flag left off argv: extra targets, proxy, output files, dashboard upload…), `~/.gau.toml`,
+  `~/.ffufrc`, `~/.nmap` and `~/.pdcp` are never read, and nothing is written in
+  `/var/lib/bughunter` or in the cwd. If that dir cannot be created the step is skipped
   (`[skip] <tool>: skipped: <tool> private home unavailable`), never run with the inherited
   environment.
 - No stdin: a tool launched without input reads `/dev/null`, never bughunter's own stdin
@@ -350,7 +389,8 @@ every wrapper). For each launch of subfinder, httpx, katana, gau and nuclei:
 - No version check: `-duc` right after the binary for subfinder, httpx and katana (nuclei
   already has it): no request to `api.pdtm.sh`. gau has no version check.
 - Targets set by bughunter only: subfinder `-d <apex>`, katana `-u <url>`, gau one
-  positional apex, httpx the in-scope hosts on stdin (no `-u` / `-l`); a flag on argv cannot
+  positional apex, httpx the in-scope hosts on stdin (no `-u` / `-l`), nmap the in-scope IPv4
+  literals on argv, ffuf `-u <url>/FUZZ` with the checked words; a flag on argv cannot
   be overridden by any config, and there is no config.
 - Network per tool: subfinder queries its third-party passive sources with the in-scope
   apex (by design) and resolves nothing itself; httpx probes the in-scope hosts; katana
@@ -358,7 +398,9 @@ every wrapper). For each launch of subfinder, httpx, katana, gau and nuclei:
   redirects are NOT followed (a root URL that only redirects — e.g. `/` → `/login` — yields
   no crawled URLs; coverage loss accepted, follow-up D.24(f)); gau queries wayback,
   commoncrawl (plain `http://index.commoncrawl.org`), otx and urlscan with its built-in
-  defaults. httpx, katana and nuclei resolve the in-scope names through their default PUBLIC
+  defaults; nmap only opens TCP connections to the in-scope IPv4 addresses (`-n`: no DNS);
+  ffuf requests `<url>/<word>` for the checked words plus its two fixed calibration strings
+  (`-acc`). httpx, katana and nuclei resolve the in-scope names through their default PUBLIC
   DNS resolvers (1.1.1.1, 8.8.8.8…) besides `/etc/resolv.conf`; gau uses the system
   resolver. Results are always re-filtered through the scope guard.
 - subfinder provider keys (optional): `/etc/bughunter/subfinder-providers.yaml`, or the
@@ -418,32 +460,38 @@ bump a tool, change its tag in the script, the Dockerfile and README.md together
 
 `bench` runs a suite against a card and prints metrics (solve-rate, steps, FP-rate, cost,
 overflow). With no Docker/challenges in scope, each available challenge is reported SKIP.
+Its files go to `./bughunter_bench/`.
 ```bash
 export BUGHUNTER_XBOW_ROOT=/path/to/xbow          # local challenges (gitignored)
-uv run bughunter --model models/claude-opus.yaml bench --json
-uv run bughunter --model models/claude-haiku.yaml    bench --json
+bughunter --model claude-opus  bench --json
+bughunter --model claude-haiku bench --json
 ```
 
 ---
 
 ## 3. Where to read the results
 
-All under `state/<target>/` (here `state/http_localhost_3000/`):
+All under `bughunter_<target>/` in the folder you ran the commands from (here
+`bughunter_http_localhost_3000/`):
 
 | File | What it holds |
 |------|---------------|
+| `scope.json` / `scope.md` | the scope (authoritative) and its generated read-only view |
 | `endpoints.jsonl` | recon's attack surface (method/url/path/auth/params/tested_for) |
-| `surface.json` | the model's priority ranking of untested endpoints |
+| `assets.json` / `recon.md` | recon's asset inventory (tech, CDN, clusters, ports) and its human view |
+| `hunt.md` | `notebook`'s ranked hunt checklist (P1/P2/P3 assets, matching checklists) |
+| `surface.json` | the model's priority ranking of untested endpoints (optional `surface`) |
 | `hypotheses.jsonl` | confirmed/rejected IDOR hypotheses + rationale |
 | `findings.jsonl` | findings; a `validated` finding has a `validator` verdict + evidence refs |
 | `trajectories.jsonl` | one JSON line per ReAct step, tagged by `model_id` (step/action/tokens/outcome) |
+| `findings/` | `notebook`'s submission drafts, one per confirmed finding with raw evidence |
 | `raw/` | captured request/response bytes — the evidence behind every finding |
 
 Quick reads:
 ```bash
-jq -r 'select(.outcome=="budget_exceeded") | .step' state/http_localhost_3000/trajectories.jsonl
-jq -r '[.tokens.prompt, .tokens.completion] | @tsv'   state/http_localhost_3000/trajectories.jsonl
-jq -r '.title + " -> " + (.validator.verdict // "unvalidated")' state/http_localhost_3000/findings.jsonl
+jq -r 'select(.outcome=="budget_exceeded") | .step' bughunter_http_localhost_3000/trajectories.jsonl
+jq -r '[.tokens.prompt, .tokens.completion] | @tsv'   bughunter_http_localhost_3000/trajectories.jsonl
+jq -r '.title + " -> " + (.validator.verdict // "unvalidated")' bughunter_http_localhost_3000/findings.jsonl
 ```
 
 ---
@@ -471,7 +519,7 @@ one model fails — the comparison is the deliverable.
 
 ### If something looks off
 - No endpoints → external recon tools absent (fine) but confirm the URL seed is present:
-  `grep rest/basket state/http_localhost_3000/endpoints.jsonl` (recon seeds the in-scope
+  `grep rest/basket bughunter_http_localhost_3000/endpoints.jsonl` (recon seeds the in-scope
   URL even with no Go tools; the auth basket endpoint needs the crawl or the agent to probe).
 - `validate` complains about accounts → see §1.3 (needs `attacker`/`victim`/`id_map`).
 - A finding without `raw/` evidence refs should be impossible (code enforces

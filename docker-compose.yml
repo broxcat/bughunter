@@ -2,7 +2,8 @@
 #
 #   docker compose build
 #   docker compose run --rm bughunter status
-#   docker compose run --rm bughunter --model models/or-deepseek.yaml recon example.com
+#   docker compose run --rm bughunter recon example.com
+#   docker compose run --rm bughunter --model claude-sonnet hunt example.com
 #
 # `docker compose up` runs the default command (status) and exits 0 — bughunter is a
 # CLI, not a daemon, so use `docker compose run --rm` for real commands.

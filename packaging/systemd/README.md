@@ -427,13 +427,16 @@ systemctl start bughunter-runner            # after a global unkill (exit 14 is 
 - **A `.env` that cannot be used** (in the directory the command runs from: not UTF-8, unreadable,
   a directory, a FIFO, a device, more than 1 MiB or 4096 variables, a NUL or an empty name; nothing
   belongs in a `.env` of `/opt/bughunter`): `kill` — with or without `--llm` — ignores it **as a whole** and
-  still engages every flag of its process environment (else the defaults, under `./state`), then
+  still engages every flag of its process environment (else the defaults: the per-target flag in
+  `bughunter_<t>/` of the current directory, the global flags under `<runner root>/.runner/`,
+  i.e. `$XDG_STATE_HOME/bughunter/.runner/` without `BUGHUNTER_STATE_DIR`), then
   warns last on stderr and exits **1**. Nothing proves that the runner reads those flags: run it
   again from another directory with the runner's `BUGHUNTER_STATE_DIR` (absolute) and kill
   variables set in the environment, or `systemctl stop bughunter-runner`. `bh` always runs in
   `/opt/bughunter` but sets that state dir and `runner.env` itself: its flags are then the right
   ones despite the exit 1 — check with `rm /opt/bughunter/.env` (root), then `bh runner status`. A
-  flag left in a wrong `./state` is removed by hand. `unkill` **refuses**: exit 2, nothing lifted
+  flag left in a wrong place (`~/.local/state/bughunter/.runner/` or a `./bughunter_<t>/` of
+  that directory) is removed by hand. `unkill` **refuses**: exit 2, nothing lifted
   — fix or remove `.env`, change directory, or `rm` the flag. Without
   any command: `touch <state>/.runner/KILL` (`KILL_LLM` for the LLM stop) engages, `rm` lifts.
 - **`kill` attempts every path before it prints anything**: a full or closed output, a path that
