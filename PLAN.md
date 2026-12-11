@@ -6,6 +6,8 @@
 > scope > `config.toml` > env > fallback (INVERSION env/fichier) ; toute requête sortante vers une cible (HttpClient, httpx/katana/nuclei/ffuf, nmap `--script-args`,
 > outils MCP via `build_guard`) porte l'UA résolu ; Burp lecture seule épinglé, transport loopback à l'UA résolu. Goldens régénérés délibérément.
 > I213–I222, hyp. 456–466.
+> **v1.39.1** : S9 LIVRÉ — revue PASS au premier passage (§S9.11), gate vert `12670 passed, 2 skipped`, mutants 31/31 tués ; UA résolu prouvé
+> sur HttpClient, httpx/katana/nuclei/ffuf/nmap, `mcp serve` réel, transport Burp + sonde doctor ; goldens : section `scope.md` seule ; suivis S9B ouverts.
 >
 > **Historique — v1.38 — S8-B FIGÉ : workspace de hunt — `hunt.md` vivant + `findings/` (brouillons YWH/H1) (2026-12-11, branche `feat/s8-hunt-workspace`, base b1f2b10)** :
 > PLAN seul (« Incrément S8-B », fin du fichier), décisions utilisateur + lead. `bughunter notebook <t>` HORS LIGNE et explicite (goldens intacts) :
@@ -433,6 +435,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.39.1 (2026-12-11, S9 — livraison)** — §S9.11 : PASS au premier passage ; écarts (a)–(h) acceptés ; indice `scope.md` `--set <UA>` (ASCII) ;
+  amendement : `src/bughunter/config.example.toml` (commentaire de précédence) ajouté à l'ensemble autorisé du §S9.10(2) ; README aligné.
 - **v1.39 (2026-12-11, S9 — User-Agent par workspace)** — PLAN seul. « Incrément S9 » : `Scope.user_agent` (dernier champ, fail closed),
   `is_valid_user_agent` partagé, `resolve_user_agent(scope) -> (ua, UaSource)`, précédence scope > config > env > fallback (CHANGEMENT : fichier lu
   même env posé), `bughunter user-agent <t>` (écriture atomique, ordre conservé), section `scope.md` en lecture seule, nmap `http.useragent`
@@ -16052,3 +16056,17 @@ class StreamableHttpTransport:
 3. Commits : `docs(plan): S9 frozen — per-workspace User-Agent, precedence, injection invariant (v1.39)` (architect) ;
    `feat(scope): per-workspace User-Agent in scope.json, precedence and user-agent command (S9)` (core) ;
    `feat(tooling): nmap http.useragent, Burp transport and doctor carry the resolved User-Agent (S9)` (tooling) ; `test(golden): regenerate for S9` (lead).
+
+### S9.11 Livraison S9 (v1.39.1, 2026-12-11) (prévaut sur S9.8–S9.10 pour ces points)
+1. Commits : `ce9591a` (plan), `be253be` (tooling), `f37685c` (core, préfixe `feat(ua)` au lieu de `feat(scope)`), `d4030e7` (goldens + indice
+   ASCII, touche aussi `config.py`), puis docs (README, `config.example.toml`) et ce §. Revue : PASS au premier passage, 31/31 mutants tués,
+   `./scripts/check.sh` vert (`12670 passed, 2 skipped`). Diff golden I221 = section `scope.md` SEULE (`burp_off.json` ne lance pas nmap).
+2. Écarts acceptés : (a) `security.scope.parse_scope(raw) -> Scope` public (ajouté au contrat §S9.8 ; `load_scope` lui délègue, valide le
+   candidat avant écriture) ; (b) `cmd_user_agent` rafraîchit la vue via `config.resolve_scope(create=False)` (I123) ; (c) indice
+   ``set with `bughunter user-agent <target> --set <UA>` …`` : `scope.md` reste 100 % ASCII ; (d) `scope.json` symlink ⇒ exit 2 ;
+   (e) cf. (1) ; (f) nmap réel absent : `--script-args` sans NSE non vérifié sur binaire (échec sûr : XML illisible, aucun trafic en plus) ;
+   (g) `Supervisor._window` attrape `Exception` ⇒ fermé sur `ConfigFileError` ; (h) env non validé (comportement antérieur).
+3. Amendement §S9.10(2) : `src/bughunter/config.example.toml` (commentaire de précédence, ASCII, ≤ 2048 octets, I135 vert) rejoint l'ensemble autorisé.
+4. Suivis S9B (OUVERTS) : (1) vérifier `--script-args` sans script sur un vrai nmap (dont build NOLUA) ; (2) valider la valeur de
+   `BUGHUNTER_USER_AGENT` (même règle, CR/LF hors `-H`) ; (3) UA des sorties non cible (fournisseurs LLM, webhooks runner, banc xbow — F9) ;
+   (4) sonde de `burp doctor` à cible optionnelle (UA du workspace au lieu du global).

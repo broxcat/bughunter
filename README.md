@@ -47,7 +47,9 @@ In Claude Code, open your working folder and drive the same engine with `/hunt t
   their own folder: a routing in `~/.config/bughunter/models/routing/` targets the cards of
   `~/.config/bughunter/models/`. `bughunter status` lists every name and its origin.
 - **Precedence.** flag > environment (`./.env` included) > `config.toml` (`model`, `routing`,
-  `user_agent`, `rps`) > built-in default. Any card flag ignores BOTH `model` and `routing` of
+  `rps`) > built-in default. The User-Agent is the exception, resolved per workspace:
+  `scope.json` `user_agent` > `config.toml` `user_agent` > `BUGHUNTER_USER_AGENT` > built-in
+  default (see *Rules of engagement*). Any card flag ignores BOTH `model` and `routing` of
   the file; `mcp serve`, `bench`, `export-dataset` never read them. The config folder is
   `$XDG_CONFIG_HOME/bughunter/` (default `~/.config/bughunter/`); a `skills/` there with its
   own `_manifest.json` replaces the embedded skills as a whole.
@@ -604,8 +606,15 @@ discovers is re-checked against the scope before it is probed.
 
 - Every outbound request passes the mandatory `scope_guard` (host + path + category +
   rate limit + no-follow redirects). Out of scope ⇒ the request is never sent.
-- Identity headers are forced on every request: set a mandatory User-Agent with
-  `BUGHUNTER_USER_AGENT`, and an optional researcher tag with `BUGHUNTER_HUNTER_USERNAME`.
+- Identity headers are forced on every request (internal HTTP client, httpx / katana / nuclei /
+  ffuf `-H`, nmap `--script-args http.useragent`, the MCP server's tools, the Burp MCP
+  transport). The User-Agent is per workspace: `bughunter user-agent <target> --set "<UA>"`
+  stores it in `bughunter_<target>/scope.json` (`--unset` removes it; no option prints the
+  resolved value and its source). `scope.md` shows it read-only: editing it has no effect.
+  Precedence: `scope.json` > `config.toml` `user_agent` > `BUGHUNTER_USER_AGENT` > built-in
+  default. A running `mcp serve` keeps the User-Agent it resolved at start. subfinder and gau
+  only query third-party sources, never the target. An optional researcher tag:
+  `BUGHUNTER_HUNTER_USERNAME`.
 - Rate limit defaults are conservative; recon tools inherit the same rate + headers.
 - **No captured raw evidence ⇒ no finding.** A finding requires on-disk request/response
   bytes and is re-tested by an independent validator.

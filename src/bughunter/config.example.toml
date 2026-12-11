@@ -13,7 +13,8 @@ model = "claude-sonnet"
 # Default routing file (one card per phase): a NAME from models/routing/ or a path.
 # routing = "example"
 
-# User-Agent sent with every request (env: BUGHUNTER_USER_AGENT).
+# Default User-Agent sent with every request. A workspace's scope.json user_agent
+# wins over it; it wins over the env BUGHUNTER_USER_AGENT.
 # 1 to 256 printable ASCII characters.
 # user_agent = "bughunter-research scanner"
 
