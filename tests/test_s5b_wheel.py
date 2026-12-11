@@ -106,6 +106,14 @@ def test_wheel_ships_the_config_template(wheel: Path) -> None:
     assert "bughunter/config.example.toml" in zipfile.ZipFile(wheel).namelist()
 
 
+def test_wheel_ships_the_card_template(wheel: Path) -> None:
+    # S9-D (§S9-D.6, I239): `bughunter setup --provider openai-compatible` renders it.
+    zf = zipfile.ZipFile(wheel)
+    assert "bughunter/card.openai-compatible.yaml.in" in zf.namelist()
+    assert zf.read("bughunter/card.openai-compatible.yaml.in") == (
+        _PKG / "card.openai-compatible.yaml.in").read_bytes()
+
+
 def test_wheel_ships_the_notebook_package_and_templates(wheel: Path) -> None:
     # S8-B (§S8-B.7, hyp. 453): the notebook and its templates are package data.
     names = set(zipfile.ZipFile(wheel).namelist())

@@ -16,6 +16,7 @@ import math
 import os
 import re
 import stat
+import sys
 import time
 import tomllib
 from collections.abc import Callable
@@ -76,12 +77,14 @@ def _dotenv_pairs(text: str) -> list[tuple[str, str]]:
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
-    """Minimal .env loader (no dependency). Existing env vars win."""
+    """Minimal .env loader (no dependency). Existing env vars win. Then the user's
+    ``credentials.env`` (:func:`load_user_credentials`, S9-D.4): shell > ``./.env`` >
+    ``credentials.env``. :func:`try_load_dotenv` never reads the latter."""
     p = Path(path)
-    if not p.exists():
-        return
-    for key, value in _dotenv_pairs(p.read_text(encoding="utf-8")):
-        os.environ.setdefault(key, value)
+    if p.exists():
+        for key, value in _dotenv_pairs(p.read_text(encoding="utf-8")):
+            os.environ.setdefault(key, value)
+    load_user_credentials()
 
 
 # S4-10d: past either bound a .env is unusable for kill/unkill (a kill never stalls on it: setting
@@ -144,6 +147,119 @@ def try_load_dotenv(path: str | Path = ".env") -> bool:
             os.environ.pop(key, None)
         return False
     return True
+
+
+# --- the user's API keys: credentials.env next to config.toml (S9-D.4) -------------------------
+
+CREDENTIALS_FILE_NAME: Final = "credentials.env"
+# A stored name can only be an API key / token variable: never PATH, LD_*, BUGHUNTER_*, XDG_*.
+API_KEY_ENV_RE: Final = re.compile(r"[A-Z][A-Z0-9_]{0,62}_(?:KEY|TOKEN)")  # fullmatch
+SECRET_RE: Final = re.compile(r"[\x21-\x7e]{1,1024}")  # fullmatch
+
+
+class _CredentialsRefused(Exception):
+    """A fixed reason (never a value) why ``credentials.env`` is ignored as a whole."""
+
+
+def user_credentials_path() -> Path:
+    """``user_config_dir() / credentials.env`` (evaluated on every call)."""
+    return user_config_dir() / CREDENTIALS_FILE_NAME
+
+
+def _credential_line(raw: str) -> tuple[str, str] | None:
+    """``(name, value)`` of one ``credentials.env`` line as written (blanks around both
+    removed); ``None`` for a blank or comment line; ``("", "")`` for a line without ``=``."""
+    line = raw.removesuffix("\r").strip(" \t")
+    if not line or line.startswith("#"):
+        return None
+    name, sep, value = line.partition("=")
+    return (name.strip(" \t"), value.strip(" \t")) if sep else ("", "")
+
+
+def _credential_entries(text: str) -> list[tuple[str, str]]:
+    """The ``NAME=value`` entries of a ``credentials.env`` text, in order, ALL valid (name
+    :data:`API_KEY_ENV_RE`, value :data:`SECRET_RE`) or :class:`_CredentialsRefused`."""
+    found = [(n, entry) for n, raw in enumerate(text.split("\n"), 1)
+             if (entry := _credential_line(raw)) is not None]
+    if len(found) > DOTENV_MAX_PAIRS:
+        raise _CredentialsRefused(f"more than {DOTENV_MAX_PAIRS} entries")
+    for n, (name, value) in found:
+        if API_KEY_ENV_RE.fullmatch(name) is None or SECRET_RE.fullmatch(value) is None:
+            raise _CredentialsRefused(f"invalid entry on line {n}")
+    return [entry for _, entry in found]
+
+
+def _read_credentials(path: Path) -> bytes | None:
+    """``None``: absent (``lstat`` ENOENT/ENOTDIR). Else the bytes of a REGULAR file (never a
+    link) of mode ``0o600`` or stricter and at most :data:`DOTENV_MAX_BYTES`, else
+    :class:`_CredentialsRefused`. The open never follows a link nor blocks; the kind, mode
+    and size are checked again on the descriptor and the read is bounded."""
+    try:
+        found = os.lstat(path)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return None
+        raise _CredentialsRefused("unreadable") from None
+    if not stat.S_ISREG(found.st_mode):
+        raise _CredentialsRefused("not a regular file")
+    if found.st_mode & 0o077:
+        raise _CredentialsRefused("permissions too open (chmod 600)")
+    if found.st_size > DOTENV_MAX_BYTES:
+        raise _CredentialsRefused(f"larger than {DOTENV_MAX_BYTES} bytes")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except OSError as exc:
+        reason = "not a regular file" if exc.errno == errno.ELOOP else "unreadable"
+        raise _CredentialsRefused(reason) from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise _CredentialsRefused("not a regular file")
+        if st.st_mode & 0o077:
+            raise _CredentialsRefused("permissions too open (chmod 600)")
+        data = bytearray()
+        while len(data) <= DOTENV_MAX_BYTES:
+            chunk = os.read(fd, min(1 << 16, DOTENV_MAX_BYTES + 1 - len(data)))
+            if not chunk:
+                return bytes(data)
+            data += chunk
+        raise _CredentialsRefused(f"larger than {DOTENV_MAX_BYTES} bytes")
+    except OSError:
+        raise _CredentialsRefused("unreadable") from None
+    finally:
+        os.close(fd)
+
+
+def load_user_credentials() -> bool:
+    """Load :func:`user_credentials_path` ALL or NOTHING with ``setdefault`` (the process and
+    ``./.env`` win); never raises. ``True``: absent (no effect) or loaded. ``False``: refused —
+    ``os.environ`` exactly as it was and ONE stderr line ``warning: ignoring <path>:
+    <reason>``, the reason a fixed text (never a value): a link or not a regular file, mode
+    beyond ``0o600``, oversized, not UTF-8, too many entries, an invalid name or value."""
+    added: list[str] = []
+    path: Path | None = None
+    try:
+        path = user_credentials_path()
+        data = _read_credentials(path)
+        if data is None:
+            return True
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise _CredentialsRefused("not UTF-8") from None
+        for name, value in _credential_entries(text):
+            if name not in os.environ:
+                added.append(name)
+                os.environ[name] = value
+        return True
+    except Exception as exc:  # noqa: BLE001 - never raises: refused as a whole
+        for name in added:
+            os.environ.pop(name, None)
+        reason = str(exc) if isinstance(exc, _CredentialsRefused) else "unreadable"
+        with suppress(Exception):
+            print(f"warning: ignoring {path or CREDENTIALS_FILE_NAME}: {reason}",
+                  file=sys.stderr)
+        return False
 
 
 STATE_DIR_ENV: Final = "BUGHUNTER_STATE_DIR"

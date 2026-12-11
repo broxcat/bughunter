@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# API keys stored by `bughunter setup` (S9-D): never committed, wherever copied.
+credentials.env
 # Per-target state holds RAW HTTP evidence: session tokens, test-account PII, scans.
 state/
 # Per-target workspaces (S5): bughunter_<target>/ and bughunter_bench/ hold the same evidence.

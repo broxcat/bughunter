@@ -4,6 +4,7 @@
 #
 # API key: environment only, never in this file.
 #   export ANTHROPIC_API_KEY=...   (in your shell, or in a .env file of the working folder)
+#   or let `bughunter setup` store it in credentials.env next to this file (mode 0600).
 
 # Default model card for surface, hunt, validate and campaign run|resume.
 # A NAME (see `bughunter status`) or a path to a card YAML (relative to this folder).
