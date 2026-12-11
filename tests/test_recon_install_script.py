@@ -6,9 +6,14 @@ functions are extracted and run alone by ``bash`` in a temp dir (``git`` only in
 throwaway repositories). Nothing is installed and nothing touches the network; those tests are
 skipped when ``bash`` / ``git`` is absent.
 
-* The five ``<package>@<version>`` pins of the script's ``RECON_TOOLS`` are EXACTLY the five
+* The six ``<package>@<version>`` pins of the script's ``RECON_TOOLS`` are EXACTLY the six
   ``go install`` pins of the Dockerfile (and of README.md's install lines); a pin that moves in
   one file alone fails here. The runbook's ``go install`` example must use a pinned version.
+  The binary a package builds is named like ``go install`` names it (``_binary_name`` here,
+  ``bin_name`` in the script): ``github.com/ffuf/ffuf/v2`` builds ``ffuf``, not ``v2``.
+* nmap is NOT a Go tool: the distribution package (``APT_PACKAGES=(nmap)``, not pinned — the
+  acted exception, PLAN hyp. 371), installed by apt in the script and the Dockerfile runtime
+  stage, never by ``go install``.
 * Pinned Go: version + both SHA256 (64 hex), verified with ``sha256sum -c`` before extraction;
   ``GOTOOLCHAIN=local`` (no toolchain download); the minimum accepted Go is 1.26 — the pinned
   tools declare ``go 1.26`` in their go.mod.
@@ -40,7 +45,7 @@ README_PATH = _REPO / "README.md"
 RUNBOOK_PATH = _REPO / "packaging" / "systemd" / "README.md"
 SHAKEDOWN_PATH = _REPO / "SHAKEDOWN.md"
 
-TOOLS = ("subfinder", "httpx", "katana", "gau", "nuclei")
+TOOLS = ("subfinder", "httpx", "katana", "gau", "nuclei", "ffuf")  # the Go tools ONLY (not nmap)
 
 # `go install <package>@<version>` — the package path is a domain-led Go import path.
 _GO_INSTALL = re.compile(r"\bgo install\s+([a-z0-9.-]+\.[a-z]+/[^\s@]+)@(\S+)")
@@ -65,6 +70,13 @@ def _assignment(text: str, name: str) -> str:
     found = [m.group(1) for m in re.finditer(rf'(?m)^{re.escape(name)}="([^"\n]*)"$', text)]
     assert len(found) == 1, f"{name} must be assigned exactly once at top level"
     return found[0]
+
+
+def _binary_name(package: str) -> str:
+    """The binary ``go install <package>`` builds: the last path element, or the one before it
+    when the last fullmatches ``v[0-9]+`` (a major-version suffix)."""
+    parts = package.split("/")
+    return parts[-2] if re.fullmatch(r"v[0-9]+", parts[-1]) else parts[-1]
 
 
 def _pin_map(pairs: list[tuple[str, str]], where: str) -> dict[str, str]:
@@ -99,9 +111,9 @@ def script_pins(text: str) -> dict[str, str]:
 # --- anti-drift ----------------------------------------------------------------------------
 
 
-def test_dockerfile_carries_the_five_pinned_tools() -> None:
+def test_dockerfile_carries_the_pinned_go_tools() -> None:
     pins = dockerfile_pins(DOCKERFILE_PATH.read_text(encoding="utf-8"))
-    assert sorted(package.rsplit("/", 1)[1] for package in pins) == sorted(TOOLS)
+    assert sorted(_binary_name(package) for package in pins) == sorted(TOOLS)
     for package, version in pins.items():
         assert _SEMVER_TAG.fullmatch(version), f"{package} is not pinned to a vX.Y.Z tag"
 
@@ -424,7 +436,7 @@ def test_parsers_detect_a_moved_pin(tool: str) -> None:
     """Moving one pin in ONE file (whatever the current tags) breaks the equality."""
     dockerfile = DOCKERFILE_PATH.read_text(encoding="utf-8")
     script = _script()
-    (package,) = [p for p in dockerfile_pins(dockerfile) if p.rsplit("/", 1)[1] == tool]
+    (package,) = [p for p in dockerfile_pins(dockerfile) if _binary_name(p) == tool]
     old = f"{package}@{dockerfile_pins(dockerfile)[package]}"
     new = f"{package}@{_bump_patch(dockerfile_pins(dockerfile)[package])}"
     moved_script = script.replace(old, new)
@@ -500,3 +512,113 @@ def test_a_go_base_below_the_minimum_is_rejected_even_if_both_files_agree() -> N
         DOCKERFILE_PATH.read_text(encoding="utf-8")))
     assert docker_go == "1.25.9"
     assert _major_minor(docker_go) < _major_minor(_assignment(_script(), "GO_MIN"))
+
+
+# --- ffuf: pinned Go tool, binary named like `go install` names it (I150) --------------------
+
+FFUF_PACKAGE = "github.com/ffuf/ffuf/v2"
+
+
+def test_ffuf_is_pinned_identically_in_the_three_files() -> None:
+    script = script_pins(_script())
+    dockerfile = dockerfile_pins(DOCKERFILE_PATH.read_text(encoding="utf-8"))
+    readme = readme_pins(README_PATH.read_text(encoding="utf-8"))
+    assert script[FFUF_PACKAGE] == dockerfile[FFUF_PACKAGE] == readme[FFUF_PACKAGE] == "v2.3.0"
+    assert script == dockerfile == readme
+    assert list(script)[-1] == FFUF_PACKAGE  # the last line of RECON_TOOLS
+
+
+@pytest.mark.parametrize(("package", "name"), [
+    ("github.com/projectdiscovery/subfinder/v2/cmd/subfinder", "subfinder"),
+    ("github.com/lc/gau/v2/cmd/gau", "gau"),
+    ("github.com/ffuf/ffuf/v2", "ffuf"),
+    ("github.com/projectdiscovery/nuclei/v3/cmd/nuclei", "nuclei"),
+    ("x.io/a/b", "b"),
+    ("x.io/a/v10", "a"),
+    ("x.io/a/v2x", "v2x"),
+    ("x.io/a/version", "version"),
+])
+def test_binary_name(package: str, name: str) -> None:
+    assert _binary_name(package) == name
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
+def test_bash_bin_name_matches_binary_name(tmp_path: Path) -> None:
+    packages = [*script_pins(_script()), "x.io/a/b", "x.io/a/v10", "x.io/a/v2x"]
+    body = "\n".join([
+        "set -euo pipefail",
+        _function("bin_name"),
+        *(f"bin_name {shlex.quote(p)}" for p in packages),
+    ])
+    proc = _run_bash(body, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split("\n")[:-1] == [_binary_name(p) for p in packages]
+    assert sorted(proc.stdout.split()[:len(TOOLS)]) == sorted(TOOLS)
+
+
+def test_both_loops_name_binaries_with_bin_name() -> None:
+    code = _code()
+    assert 'name="${pkg##*/}"' not in _script()
+    assert code.count('name="$(bin_name "$pkg")"') == 2
+    assert code.count('for spec in "${RECON_TOOLS[@]}"; do') == 2
+
+
+def test_dockerfile_copies_every_go_binary() -> None:
+    lines = _logical_lines(DOCKERFILE_PATH.read_text(encoding="utf-8"))
+    copy = _one(lines, "COPY --from=gotools")
+    assert copy.split()[2:-1] == [f"/out/{tool}" for tool in TOOLS]
+    assert copy.split()[-1] == "/usr/local/bin/"
+
+
+# --- nmap: distribution package, installed by apt (I151) -------------------------------------
+
+
+def _last_stage(dockerfile: str) -> str:
+    return re.split(r"(?m)^FROM\s", dockerfile)[-1]
+
+
+def test_script_installs_nmap_with_apt_after_the_go_tools() -> None:
+    text = _script()
+    code = _code()
+    assert re.findall(r"(?m)^APT_PACKAGES=.*$", text) == ["APT_PACKAGES=(nmap)"]
+    pins = text.index("RECON_TOOLS=(")
+    assert pins < text.index("APT_PACKAGES=(nmap)") < text.index('BIN_DIR="/usr/local/bin"')
+    step = re.search(
+        r'if ! command -v nmap >/dev/null 2>&1; then\n'
+        r'(?:\s*log "[^"\n]*"\n)?'
+        r'\s*apt-get update\n'
+        r'\s*DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '
+        r'"\$\{APT_PACKAGES\[@\]\}"\n'
+        r'else\n\s*log "nmap: already installed"\nfi\n', code)
+    assert step is not None, "nmap: apt step guarded by `command -v nmap`"
+    go_loop_end = code.index('install -o root -g root -m 0755 "$GOBIN/$name" "$BIN_DIR/$name"')
+    templates = code.index('if templates_ok "$TEMPLATES_DIR"; then')
+    assert go_loop_end < step.start() < templates
+    assert code.count('"${APT_PACKAGES[@]}"') == 1
+    assert len(re.findall(r"(?m)^\s*(?:DEBIAN_FRONTEND=\S+ )?apt-get install", code)) == 1
+    summary = code.index('echo "Installed versions:"')
+    assert re.search(r'printf [^\n]*"nmap" "\$\(command -v nmap\)"', code[summary:])
+
+
+def test_nmap_is_never_version_pinned_nor_go_installed() -> None:
+    for path in (SCRIPT_PATH, DOCKERFILE_PATH, README_PATH):
+        text = path.read_text(encoding="utf-8")
+        assert "nmap=" not in text, path
+        for line in text.splitlines():
+            assert not ("go install" in line and "nmap" in line), (path, line)
+
+
+def test_dockerfile_runtime_stage_installs_nmap_by_apt() -> None:
+    stage = _last_stage(DOCKERFILE_PATH.read_text(encoding="utf-8"))
+    install = _one(_logical_lines(stage), "apt-get install")
+    tokens = install.split()
+    assert "--no-install-recommends" in tokens and "-y" in tokens
+    assert {"ca-certificates", "nmap"} <= set(tokens)
+    assert "nmap" not in _logical_lines(DOCKERFILE_PATH.read_text(encoding="utf-8"))[0]
+
+
+def test_readme_documents_nmap_by_apt_and_ffuf_by_go_install() -> None:
+    text = README_PATH.read_text(encoding="utf-8")
+    assert "apt-get install nmap" in text and "apt" in text
+    assert re.search(r"(?m)^sudo apt-get install -y --no-install-recommends nmap\b", text)
+    assert f"go install {FFUF_PACKAGE}@v2.3.0" in text

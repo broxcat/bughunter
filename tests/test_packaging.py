@@ -7,7 +7,11 @@ runs `mcp serve`. If the CLI entrypoint or subcommand is renamed, these fall.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -235,3 +239,218 @@ def test_no_openrouter_residue_in_code_or_config() -> None:
         if _RESIDUE.search(text):
             offenders.append(str(p.relative_to(_REPO)))
     assert offenders == [], f"OpenRouter residue in: {offenders}"
+
+
+# --- S5-B (§S5.10.7): embedded model cards + pyproject (I129) -------------------------------
+
+_EMBEDDED_MODELS = _REPO / "src" / "bughunter" / "models"
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(root).as_posix(): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+
+
+def test_embedded_models_are_a_byte_copy_of_the_root_models() -> None:
+    """I129: same relative paths AND same bytes; a card edit touches BOTH trees."""
+    root, embedded = _tree(_MODELS), _tree(_EMBEDDED_MODELS)
+    assert sorted(embedded) == sorted(root)
+    assert len(root) == 5
+    differing = sorted(rel for rel in root if root[rel] != embedded[rel])
+    assert differing == [], f"models/ and src/bughunter/models/ differ: {differing}"
+
+
+def test_pyproject_has_no_force_include_overlapping_packages() -> None:
+    """I129: a force-include source under a `packages` entry adds the same file twice and
+    breaks `uv build --wheel` (fact §S5.10(1)); `packages` already ships every asset."""
+    import tomllib
+
+    data = tomllib.loads((_REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    build = data["tool"]["hatch"]["build"]
+    wheel = build["targets"]["wheel"]
+    packages = [Path(p) for p in wheel["packages"]]
+    assert Path("src/bughunter") in packages
+    sources = [Path(s) for s in build.get("force-include", {})]
+    sources += [Path(s) for s in wheel.get("force-include", {})]
+    overlapping = [
+        str(s) for s in sources for p in packages if s == p or s.is_relative_to(p)
+    ]
+    assert overlapping == []
+
+
+# --- S5-B (§S5.10.7(3)): scripts/install.sh (I137) ------------------------------------------
+
+_INSTALL = _REPO / "scripts" / "install.sh"
+
+# A fake installer: logs {"tool", "argv", "cwd"} as one JSON line, "installs" an executable
+# bughunter into $FAKE_TOOL_BIN, answers `uv tool dir --bin`. Nothing real is installed.
+_FAKE = """#!{python} -I
+import json, os, sys
+tool = os.path.basename(sys.argv[0])
+argv = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"tool": tool, "argv": argv, "cwd": os.getcwd()}}) + "\\n")
+bin_dir = os.environ["FAKE_TOOL_BIN"]
+if argv[:2] == ["tool", "dir"]:
+    print(bin_dir)
+elif argv[:1] == ["install"] or argv[:2] == ["tool", "install"]:
+    os.makedirs(bin_dir, exist_ok=True)
+    exe = os.path.join(bin_dir, "bughunter")
+    with open(exe, "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\\nexit 0\\n")
+    os.chmod(exe, 0o755)
+"""
+
+# The only external utilities install.sh needs besides the installer (the rest is builtins).
+_UTILS = ("dirname", "ln")
+
+
+class _Rig:
+    def __init__(self, tmp: Path, installers: tuple[str, ...]) -> None:
+        self.tmp = tmp
+        self.log = tmp / "argv.jsonl"
+        self.tool_bin = tmp / "tool-bin"            # where the fake installer puts bughunter
+        self.prefix = tmp / "prefix"
+        self.home = tmp / "home"
+        self.home.mkdir()
+        self.sandbox = tmp / "sandbox-bin"           # PATH: fakes + needed utils ONLY
+        self.sandbox.mkdir()
+        for util in _UTILS:
+            found = shutil.which(util)
+            assert found is not None, util
+            (self.sandbox / util).symlink_to(found)
+        for name in installers:
+            fake = self.sandbox / name
+            fake.write_text(_FAKE.format(python=sys.executable), encoding="utf-8")
+            fake.chmod(0o755)
+
+    def run(
+        self, *args: str, extra_path: tuple[Path, ...] = ()
+    ) -> subprocess.CompletedProcess[str]:
+        path = os.pathsep.join([str(self.sandbox), *(str(p) for p in extra_path)])
+        env = {
+            "PATH": path,
+            "HOME": str(self.home),
+            "PREFIX": str(self.prefix),
+            "FAKE_LOG": str(self.log),
+            "FAKE_TOOL_BIN": str(self.tool_bin),
+        }
+        bash = shutil.which("bash")
+        assert bash is not None
+        return subprocess.run(
+            [bash, str(_INSTALL), *args], cwd=self.tmp, env=env,
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+
+    def calls(self) -> list[dict[str, object]]:
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def installs(self) -> list[tuple[object, object, object]]:
+        return [
+            (c["tool"], c["argv"], c["cwd"]) for c in self.calls()
+            if "install" in c["argv"]  # type: ignore[operator]
+        ]
+
+
+def test_install_script_parses_and_keeps_its_pins() -> None:
+    bash = shutil.which("bash")
+    assert bash is not None
+    subprocess.run([bash, "-n", str(_INSTALL)], check=True, timeout=30)
+    text = _INSTALL.read_text(encoding="utf-8")
+    assert "set -euo pipefail" in text
+    assert "uv tool install --editable ." in text
+    assert "pipx install ." in text
+    assert "--model" not in text  # hence no --models-dir either
+    assert "sudo" not in text
+    for net in ("curl", "wget", "http://", "https://"):
+        assert net not in text, net
+    assert "next: bughunter setup" in text
+    assert os.access(_INSTALL, os.X_OK)
+
+
+def test_install_uses_uv_tool_editable_and_reruns_identically(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, ("uv", "pipx"))
+    first = rig.run(extra_path=(rig.tool_bin,))
+    assert first.returncode == 0, first.stderr
+    assert first.stdout.rstrip().endswith("next: bughunter setup")
+    second = rig.run(extra_path=(rig.tool_bin,))
+    assert second.returncode == 0, second.stderr
+    assert "already installed" in second.stdout
+    one = ("uv", ["tool", "install", "--editable", "."], str(_REPO))
+    assert rig.installs() == [one, one]  # uv preferred; cwd = repo root; same command twice
+    assert all(c["tool"] == "uv" for c in rig.calls())
+    assert not rig.prefix.exists()  # no link without --link
+
+
+def test_install_falls_back_to_pipx(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, ("pipx",))
+    rig.tool_bin.mkdir()
+    proc = rig.run(extra_path=(rig.tool_bin,))
+    assert proc.returncode == 0, proc.stderr
+    assert rig.installs() == [("pipx", ["install", "."], str(_REPO))]
+
+
+def test_install_without_any_installer_exits_127(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, ())
+    proc = rig.run()
+    assert proc.returncode == 127
+    assert "uv" in proc.stderr and "pipx" in proc.stderr
+    assert rig.calls() == []
+
+
+def test_install_reports_a_missing_path_entry(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, ("uv",))
+    proc = rig.run()  # tool-bin NOT on PATH
+    assert proc.returncode == 1
+    assert str(rig.tool_bin) in proc.stderr and "PATH" in proc.stderr
+    assert "next: bughunter setup" not in proc.stdout
+    (tmp_path / "p").mkdir()
+    pipx_rig = _Rig(tmp_path / "p", ("pipx",))
+    proc = pipx_rig.run()
+    assert proc.returncode == 1
+    assert "pipx ensurepath" in proc.stderr
+    assert str(pipx_rig.home / ".local" / "bin") in proc.stderr
+
+
+def test_install_link_creates_a_symlink_under_prefix(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, ("uv",))
+    link_dir = rig.prefix / "bin"
+    link_dir.mkdir(parents=True)
+    link = link_dir / "bughunter"
+    for _ in range(2):  # idempotent
+        proc = rig.run("--link", extra_path=(link_dir,))  # only the LINK makes it found
+        assert proc.returncode == 0, proc.stderr
+        assert link.is_symlink()
+        assert Path(os.readlink(link)) == rig.tool_bin / "bughunter"
+    # A stale symlink is replaced.
+    link.unlink()
+    link.symlink_to(tmp_path / "old-bughunter")
+    assert rig.run("--link", extra_path=(link_dir,)).returncode == 0
+    assert Path(os.readlink(link)) == rig.tool_bin / "bughunter"
+
+
+def test_install_link_refuses_a_regular_file_and_a_missing_folder(tmp_path: Path) -> None:
+    rig = _Rig(tmp_path, ("uv",))
+    proc = rig.run("--link", extra_path=(rig.tool_bin,))  # <prefix>/bin does not exist
+    assert proc.returncode == 1
+    assert "ln -sfn" in proc.stderr and not rig.prefix.exists()
+    link_dir = rig.prefix / "bin"
+    link_dir.mkdir(parents=True)
+    (link_dir / "bughunter").write_text("mine\n", encoding="utf-8")
+    proc = rig.run("--link", extra_path=(rig.tool_bin,))
+    assert proc.returncode == 1
+    assert not (link_dir / "bughunter").is_symlink()
+    assert (link_dir / "bughunter").read_text(encoding="utf-8") == "mine\n"
+
+
+@pytest.mark.parametrize("args", [("--bogus",), ("--link", "--link"), ("--link", "x")])
+def test_install_rejects_other_arguments(tmp_path: Path, args: tuple[str, ...]) -> None:
+    rig = _Rig(tmp_path, ("uv",))
+    proc = rig.run(*args)
+    assert proc.returncode == 2
+    assert rig.calls() == []

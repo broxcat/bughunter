@@ -14,11 +14,16 @@ Full text: [`bughunter-plugin/README.md`](bughunter-plugin/README.md).
 
 ## Prerequisites
 
-- `bughunter` on `PATH` (`uv pip install -e .` or `pipx install .` from the repo root).
-- A loaded scope for your target: `state/<target>/scope.json` **must exist** — the server
-  refuses to start without it. Run `bughunter recon <target>` once (it derives the file) or
-  write it by hand.
-- No API key and no model card are needed for this flow — Claude Code is the model.
+- `bughunter` on `PATH`, installed for your user from the repo root with
+  `./scripts/install.sh` (`uv tool install --editable .`, else `pipx install .`; `--link` adds
+  `/usr/local/bin/bughunter`). The `.mcp.json` launches `bughunter` from `PATH`, so it works
+  in any project folder, whatever the current directory, without a checkout there.
+- A loaded scope for your target: `./bughunter_<target>/scope.json` (in the folder where
+  Claude Code runs) **must exist** — the server refuses to start without it. Run
+  `bughunter recon <target>` once there (it derives the file) or write it by hand.
+- No API key and no model card are needed for this flow — Claude Code is the model. The
+  `.mcp.json` names no model, and `mcp serve` ignores the `model` / `routing` of
+  `~/.config/bughunter/config.toml`.
 
 ## What Claude Code sees
 

@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
+from bughunter.assets import AssetDir
 from bughunter.llm.model_card import ModelCardError, load_model_card
 from bughunter.tools.recon.external import KNOWN_TOOLS, CommandRunner, SubprocessRunner
 
@@ -33,6 +35,7 @@ class CardInfo:
     tool_calling: str = ""
     context_window: int = 0
     error: str = ""
+    origin: str | None = None  # S5-B: the search folder it came from (None: a single folder)
 
 
 @dataclass(frozen=True)
@@ -45,19 +48,24 @@ class ToolInfo:
 class DoctorReport:
     cards: list[CardInfo] = field(default_factory=list)
     tools: list[ToolInfo] = field(default_factory=list)
+    config_line: str | None = None  # S5-B: rendered as is, before the recon tools
+    _NONE_FOUND: ClassVar[str] = "  (none found — pass --model <card.yaml>)"
 
     def render(self) -> str:
         lines = ["model cards:"]
         if not self.cards:
-            lines.append("  (none found — pass --model <card.yaml>)")
+            lines.append(self._NONE_FOUND)
         for card in self.cards:
+            suffix = f" [{card.origin}]" if card.origin else ""
             if card.ok:
                 lines.append(
                     f"  - {card.path}: id={card.id} endpoint={card.endpoint} "
-                    f"tool_calling={card.tool_calling} ctx={card.context_window}"
+                    f"tool_calling={card.tool_calling} ctx={card.context_window}{suffix}"
                 )
             else:
-                lines.append(f"  - {card.path}: INVALID ({card.error})")
+                lines.append(f"  - {card.path}: INVALID ({card.error}){suffix}")
+        if self.config_line:
+            lines.append(self.config_line)
         lines.append("external recon tools:")
         for tool in self.tools:
             mark = "present" if tool.present else "absent (step will be skipped)"
@@ -65,29 +73,69 @@ class DoctorReport:
         return "\n".join(lines)
 
 
+@dataclass
+class _NamedReport(DoctorReport):
+    """The report of the search folders (``bughunter status|doctor``): cards are NAMES."""
+
+    _NONE_FOUND: ClassVar[str] = "  (none found — pass --model <name|card.yaml>)"
+
+
+def _card_info(path: Path) -> CardInfo:
+    try:
+        card = load_model_card(path)
+    except (ModelCardError, ValueError, OSError) as exc:
+        return CardInfo(path=str(path), ok=False, error=f"{type(exc).__name__}: {exc}")
+    return CardInfo(
+        path=str(path), ok=True, id=card.id, endpoint=card.endpoint,
+        tool_calling=card.tool_calling, context_window=card.context_window,
+    )
+
+
 def scan_model_cards(models_dir: Path) -> list[CardInfo]:
-    infos: list[CardInfo] = []
     if not models_dir.exists():
-        return infos
-    for path in sorted(models_dir.glob("*.yaml")):
+        return []
+    return [_card_info(path) for path in sorted(models_dir.glob("*.yaml"))]
+
+
+def _searched_card_info(path: Path, origin: str) -> CardInfo:
+    """A card of a search folder (any of them may be the user's): pure inspection, NEVER
+    fails — any error (broken YAML, ModelCardError, OSError, …) is an INVALID line naming its
+    type only, never a text that could quote the file."""
+    try:
+        card = load_model_card(path)
+    except Exception as exc:  # noqa: BLE001 - doctor/status always exit 0
+        return CardInfo(path=str(path), ok=False, error=type(exc).__name__, origin=origin)
+    return CardInfo(
+        path=str(path), ok=True, id=card.id, endpoint=card.endpoint,
+        tool_calling=card.tool_calling, context_window=card.context_window, origin=origin,
+    )
+
+
+def scan_asset_dirs(dirs: Sequence[AssetDir]) -> list[CardInfo]:
+    """``*.yaml`` of every folder (not recursive), the FIRST folder holding a stem wins (a
+    later namesake is masked, never repeated); sorted by stem, each tagged with its origin.
+    An unusable card is listed INVALID (its error type only), never raised."""
+    won: dict[str, tuple[Path, str]] = {}
+    for d in dirs:
         try:
-            card = load_model_card(path)
-        except (ModelCardError, ValueError, OSError) as exc:
-            infos.append(CardInfo(path=str(path), ok=False, error=f"{type(exc).__name__}: {exc}"))
+            entries = sorted(d.path.glob("*.yaml"))
+        except OSError:
             continue
-        infos.append(
-            CardInfo(
-                path=str(path), ok=True, id=card.id, endpoint=card.endpoint,
-                tool_calling=card.tool_calling, context_window=card.context_window,
-            )
-        )
-    return infos
+        for path in entries:
+            won.setdefault(path.stem, (path, d.origin))
+    return [_searched_card_info(path, origin) for _, (path, origin) in sorted(won.items())]
 
 
-def build_report(models_dir: Path, runner: CommandRunner | None = None) -> DoctorReport:
+def build_report(models: Path | Sequence[AssetDir], runner: CommandRunner | None = None, *,
+                 config_line: str | None = None) -> DoctorReport:
+    """``models`` a ``Path``: one folder, today's report byte for byte (MCP, tests); a
+    sequence of :class:`AssetDir`: the search folders, names with their origin (S5-B)."""
     runner = runner or SubprocessRunner()
     tools = [ToolInfo(name=t, present=runner.available(t)) for t in KNOWN_TOOLS]
-    return DoctorReport(cards=scan_model_cards(models_dir), tools=tools)
+    if isinstance(models, Path):
+        return DoctorReport(cards=scan_model_cards(models), tools=tools,
+                            config_line=config_line)
+    return _NamedReport(cards=scan_asset_dirs(models), tools=tools, config_line=config_line)
 
 
 # --- Claude Code bootstrap checks (``bughunter doctor``) ------------------------------------

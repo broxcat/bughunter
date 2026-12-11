@@ -559,9 +559,10 @@ def test_unattended_recon_charges_each_tool_and_runs_them_all(
     rig.ready_to_recon()
     cfg = rig.config(dispatch_reserve=5, recon_reserve=10, target={"requests_per_hour": 20})
     assert rig.unattended(cfg=cfg) == 10                   # recon done, then before_hunt
-    assert [r[0] for r in rig.recon.runs] == ["subfinder", "httpx", "katana", "gau"]
-    # 4 tools × ceil(5 rps × 3 s) = 60 > 20: the overshoot is bounded by ONE asset's recon
-    assert len(events(rig.state / ".runner" / "reqcap" / f"{HOST}.json")) == 60
+    # S6-2 (hyp. 395): a DOMAIN asset feeds httpx only (no subfinder / gau)
+    assert [r[0] for r in rig.recon.runs] == ["httpx", "katana"]
+    # 2 tools × ceil(5 rps × 3 s) = 30 > 20: the overshoot is bounded by ONE asset's recon
+    assert len(events(rig.state / ".runner" / "reqcap" / f"{HOST}.json")) == 30
 
 
 def test_attended_campaign_creates_no_cap_file(

@@ -95,6 +95,7 @@ install -d -o root -g bughunter -m 0750 /etc/bughunter
 install -o root -g bughunter -m 0640 configs/runner.example.yaml /etc/bughunter/runner.yaml
 install -o root -g bughunter -m 0640 /dev/null /etc/bughunter/runner.env
 ${EDITOR:-vi} /etc/bughunter/runner.yaml /etc/bughunter/runner.env
+# no ~/.config/bughunter/config.toml for the service: never run `bughunter setup` as `bughunter`
 
 # 2.6 state directory, inside the service home created in 2.1 (the service never needs
 #     anything else writable)

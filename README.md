@@ -11,7 +11,52 @@ server, no server database — CLI + JSONL/MD/YAML files only.
 > enforced **in code** by a mandatory `scope_guard`; the LLM cannot structurally leave
 > scope. You are responsible for staying within your authorization and rate limits.
 
-## Install
+## Get Started
+
+```bash
+# 1. Install the `bughunter` command for your user, from this checkout:
+#    `uv tool install --editable .` (else `pipx install .`). Re-running is harmless.
+./scripts/install.sh          # --link: also ${PREFIX:-/usr/local}/bin/bughunter (never sudo)
+
+# 2. Once: create ~/.config/bughunter/config.toml (default card: claude-sonnet)
+bughunter setup
+
+# 3. The API key lives in the environment (or ./.env), never in config.toml
+export ANTHROPIC_API_KEY=...
+
+# 4. Cards, config file, recon tools
+bughunter doctor
+
+# 5. From ANY folder: each target gets ./bughunter_<target>/ in the current folder
+bughunter recon target.com
+bughunter hunt target.com
+```
+
+In Claude Code, open your working folder and drive the same engine with `/hunt target.com`
+(see [`packaging/claude/README.md`](packaging/claude/README.md)).
+
+- **Editable install.** The uv install runs THIS checkout: `git pull` updates it, moving or
+  deleting the folder breaks it. A pipx install is a copy (`pipx install --force .` to update).
+  If `bughunter` is not found afterwards, add `$(uv tool dir --bin)` (usually `~/.local/bin`)
+  to `PATH`, or run `pipx ensurepath`.
+- **Cards by name.** `--model claude-opus`, `--routing example`, `--model-hunt claude-haiku`
+  are names; a value with a `/` or ending in `.yaml` is a path, taken as typed. A name is
+  looked up in, first match wins: `--models-dir DIR` > `~/.config/bughunter/models/` > the
+  checkout's `models/` (editable install) > the cards embedded in the package. The current
+  folder is never searched (write `./card.yaml`). Aliases and routing tiers stay relative to
+  their own folder: a routing in `~/.config/bughunter/models/routing/` targets the cards of
+  `~/.config/bughunter/models/`. `bughunter status` lists every name and its origin.
+- **Precedence.** flag > environment (`./.env` included) > `config.toml` (`model`, `routing`,
+  `user_agent`, `rps`) > built-in default. Any card flag ignores BOTH `model` and `routing` of
+  the file; `mcp serve`, `bench`, `export-dataset` never read them. The config folder is
+  `$XDG_CONFIG_HOME/bughunter/` (default `~/.config/bughunter/`); a `skills/` there with its
+  own `_manifest.json` replaces the embedded skills as a whole.
+- **Campaigns** freeze card `id`s, not paths: `campaign resume --model <name>` re-resolves the
+  name and is accepted while the `id` is unchanged (a package update that changes it needs
+  `--reroute`). `campaign_cards.jsonl` keeps the resolved absolute path, which a wheel install
+  may move on a Python upgrade.
+
+### Development checkout
 
 `uv` manages Python 3.12 + dependencies.
 
@@ -38,8 +83,21 @@ go install github.com/projectdiscovery/httpx/cmd/httpx@v1.12.0             # liv
 go install github.com/projectdiscovery/katana/cmd/katana@v1.8.0            # crawl
 go install github.com/lc/gau/v2/cmd/gau@v2.2.4                             # historical URLs
 go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1        # light signals
+go install github.com/ffuf/ffuf/v2@v2.3.0                                  # path fuzzing
 export PATH="$PATH:$(go env GOPATH)/bin"
+sudo apt-get install -y --no-install-recommends nmap                       # TCP port scan
 ```
+
+The seven tools `bughunter status` / `doctor` list: subfinder, httpx, katana, gau, nuclei,
+nmap, ffuf. nmap = `apt-get install nmap` — the distribution package, NOT pinned (it follows
+the distribution's security updates; bughunter only depends on its `-oX` XML format).
+ffuf = `go install`, pinned like the five others.
+bughunter drives nmap as a TCP connect scan
+(`-n -Pn -sT --noninteractive`, never `-sV` nor NSE scripts, so no application request leaves
+without our User-Agent) over in-scope IPv4 literals only, and ffuf as a path fuzz under ONE
+in-scope URL (`-u <url>/FUZZ`, our User-Agent and identification headers on every request),
+each `<url>/<word>` checked by the scope guard BEFORE launch and every hit re-filtered after.
+The nmap and ffuf wrappers are not yet called by the `bughunter recon` pipeline.
 
 nuclei never fetches anything for itself: bughunter passes `-duc -ni -ept whois` (no update
 check, no template download, no OAST/interactsh, no third-party RDAP) and the pinned templates
@@ -50,19 +108,24 @@ holding a copy of the checkout's `.nuclei-ignore`. It still resolves the in-scop
 its default public DNS resolvers. If the dir or its `.nuclei-ignore` is missing, the nuclei
 step is skipped, never launched.
 
-Every tool (subfinder, httpx, katana, gau, nuclei) is isolated the same way: its whole
+Every tool (subfinder, httpx, katana, gau, nuclei, nmap, ffuf) is isolated the same way: its whole
 environment is an allowlist (`PATH`, `LANG`, `LC_*`, `TZ`, `SSL_CERT_FILE`, `SSL_CERT_DIR`)
 plus `HOME` / `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` / `TMPDIR` in a fresh private temp dir that
 is also its working directory and is removed after the run (with the tools' own temp files);
 stdin is `/dev/null` unless bughunter
 feeds the target list. So no `~/.config/<tool>/config.yaml`, `~/.gau.toml`, `~/.pdcp`,
+`~/.ffufrc`, `~/.nmap`, `NMAPDIR`,
 proxy variable or `<SOURCE>_API_KEY` from your shell ever reaches a tool, and the targets
 are only the ones bughunter puts on argv/stdin. subfinder, httpx and katana always get
 `-duc` (no version check to `api.pdtm.sh`); katana also `-fs fqdn -dr` (crawl the exact
 in-scope host, never follow a redirect — a root that only redirects yields no crawled URLs).
 Network per tool: subfinder sends the in-scope apex to its passive third-party sources; httpx
 probes the in-scope hosts; katana crawls the in-scope URL; gau queries wayback, commoncrawl,
-otx and urlscan (no config, no API key); httpx, katana and nuclei resolve names through
+otx and urlscan (no config, no API key); nmap only opens TCP connections to the in-scope
+IPv4 addresses (`-n`: no DNS at all); ffuf requests `<url>/<word>` for the checked words, plus
+its calibration: 2 fixed bughunter strings (`-acc`), checked by the guard like every word —
+never ffuf's built-in strategies (`-ac`); a base URL with a `.`/`..` segment or an escape
+(`%2e`, `%2f`, `%5c`, `\`) is refused; httpx, katana and nuclei resolve names through
 public DNS resolvers (1.1.1.1, 8.8.8.8…) as well as the system's. Every result is
 re-filtered through the scope guard.
 
@@ -171,7 +234,7 @@ uv run bughunter --routing models/routing/example.yaml campaign run acme.com
 The model is a **single global lever placed BEFORE the command**:
 
 ```bash
-bughunter --model <card.yaml> <command> <target>
+bughunter --model <name|card.yaml> <command> <target>
 ```
 
 `recon` is deterministic and **burns no model tokens**; `surface` / `hunt` / `validate`
@@ -511,9 +574,11 @@ bughunter can be started from any folder (a Claude Code project, a terminal, a V
   current folder: one runner per user, and a global `runner kill` stops every workspace.
 - **`BUGHUNTER_STATE_DIR`** (VPS, Docker) — when set, it is BOTH the workspace parent and
   the runner root (`$BUGHUNTER_STATE_DIR/bughunter_<t>/`, `$BUGHUNTER_STATE_DIR/.runner/`).
-- **Model cards** — `status` / `doctor` / MCP list the cards shipped in the repository's
-  `models/`; a `./models` of the current folder is no longer consulted (`--model` /
-  `--routing` still take any path). `~/.config/bughunter/` is reserved, not used yet.
+- **Model cards** — looked up by NAME (see [Get Started](#get-started)); `status` / `doctor`
+  list the cards of every folder with their origin, MCP the shipped ones. A `./models` of the
+  current folder is never consulted (`--model` / `--routing` still take any path).
+- **User config** — `~/.config/bughunter/` (`config.toml`, optional `models/`, `skills/`) is
+  read, never written, except by `bughunter setup`, which creates `config.toml` when absent.
 - `.env` is still read from the current folder.
 
 **Migration from `state/` (nothing is moved automatically).** Stop the runner first. Outside
@@ -661,6 +726,14 @@ no payloads were copied, and no armed payloads are shipped.
   `Skills/web/offensive-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `Skills/web/offensive-*`).
 - **Claude-BugHunter** — https://github.com/elementalsouls/Claude-BugHunter — SQLi from
   `skills/hunt-sqli/SKILL.md` (cmdi/xss/csrf from the sibling `skills/hunt-*`).
+
+The static hunt checklists (`skills/hunt/*.md`) distil the hunting *methodology* of a third
+open-source collection under the same rules: detection layer only, exploitation layers
+dropped, no payload copied, reformulated into bughunter's binary, evidence-first criteria.
+
+- **BugHunterMethodology** — https://github.com/alihussainzada/BugHunterMethodology —
+  `Methodology/` (the README flow and its linked pages, commit `d192319`); its XSS "WAF
+  Bypass" and "Payloads" pages were deliberately not used. No license file at that commit.
 
 ## License
 

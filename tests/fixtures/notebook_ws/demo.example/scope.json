@@ -1,0 +1,1 @@
+{"assets": ["demo.example", "*.demo.example"], "exclusions": ["legacy.demo.example"]}

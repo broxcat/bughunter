@@ -1,0 +1,19 @@
+# bughunter embedded ffuf wordlist (S6-2): generic discovery path names only, never a payload.
+# stack: wordpress
+wp-login.php
+wp-admin/
+wp-admin/admin-ajax.php
+wp-admin/install.php
+wp-json/
+wp-json/wp/v2/users
+wp-content/
+wp-content/uploads/
+wp-content/plugins/
+wp-content/themes/
+wp-content/debug.log
+wp-includes/
+wp-config.php.bak
+wp-config.php.old
+xmlrpc.php
+readme.html
+license.txt

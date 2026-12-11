@@ -4,15 +4,20 @@
 #
 #     sudo bash scripts/install-recon-tools.sh [--templates-dir DIR]
 #
-# What it installs — ONLY pinned artefacts, nothing resolved at run time:
+# What it installs — ONLY pinned artefacts, nothing resolved at run time (one ACTED exception:
+# nmap, step 3):
 #   1. Go GO_VERSION (below) from https://go.dev/dl/ into /usr/local/go, verified against
 #      the SHA256 below BEFORE extraction (skipped when a suitable Go is already present);
-#   2. subfinder / httpx / katana / gau / nuclei, each built with `go install <pkg>@<tag>` at
-#      the exact tags of RECON_TOOLS (the same tags as the Dockerfile and README.md — the test
-#      tests/test_recon_install_script.py fails if they drift apart), then copied to
+#   2. subfinder / httpx / katana / gau / nuclei / ffuf, each built with `go install <pkg>@<tag>`
+#      at the exact tags of RECON_TOOLS (the same tags as the Dockerfile and README.md — the
+#      test tests/test_recon_install_script.py fails if they drift apart), then copied to
 #      /usr/local/bin with `install -m 0755` (the system PATH: the systemd unit's
 #      ProtectHome=yes hides ~/go/bin from the service);
-#   3. the nuclei templates, cloned at tag TEMPLATES_TAG and checked against the commit
+#   3. nmap, from the distribution with apt-get (APT_PACKAGES) when `command -v nmap` finds
+#      none. EXCEPTION ACTED to "only pinned artefacts": the distribution package is NOT
+#      pinned, so it follows the distribution's security updates; nmap is not a Go module, and
+#      bughunter only depends on its `-oX` XML format, which is stable;
+#   4. the nuclei templates, cloned at tag TEMPLATES_TAG and checked against the commit
 #      TEMPLATES_COMMIT (abort on mismatch), root-owned and world-readable, into
 #      /opt/nuclei-templates (or --templates-dir).
 #
@@ -34,7 +39,8 @@
 #     empty directory or a git checkout whose origin is TEMPLATES_REPO — anything else
 #     aborts, so a mistyped --templates-dir can never delete an unrelated tree.
 #
-# Prerequisites (not installed by this script, it installs only pinned things):
+# Prerequisites (not installed by this script, it installs only pinned things — except nmap,
+# the acted exception of step 3, which it installs from the distribution with apt-get):
 #   apt-get install -y ca-certificates curl git tar coreutils
 # No secret is read or written. Nothing here contacts a target.
 
@@ -63,7 +69,10 @@ RECON_TOOLS=(
   "github.com/projectdiscovery/katana/cmd/katana@v1.8.0"
   "github.com/lc/gau/v2/cmd/gau@v2.2.4"
   "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.11.1"
+  "github.com/ffuf/ffuf/v2@v2.3.0"
 )
+# Distribution packages (NOT pinned: they follow the distribution's security updates).
+APT_PACKAGES=(nmap)
 # -------------------------------------------------------------------------------------------
 
 BIN_DIR="/usr/local/bin"
@@ -80,8 +89,9 @@ usage() {
   cat <<'EOF'
 usage: sudo bash scripts/install-recon-tools.sh [--templates-dir DIR]
 
-Installs the pinned Go toolchain (if needed), subfinder/httpx/katana/gau/nuclei into
-/usr/local/bin and the pinned nuclei templates (default /opt/nuclei-templates).
+Installs the pinned Go toolchain (if needed), subfinder/httpx/katana/gau/nuclei/ffuf into
+/usr/local/bin, nmap from the distribution (apt-get, if absent) and the pinned nuclei
+templates (default /opt/nuclei-templates).
 Re-running is a no-op when everything is already at the pinned versions.
 EOF
 }
@@ -220,11 +230,22 @@ installed_at_pin() {
     END { exit !(path_ok && mod_ok) }'
 }
 
+# bin_name <pkg> : the binary `go install` builds — the last path element, or the one
+# before it when the last is a major-version suffix (github.com/ffuf/ffuf/v2 -> ffuf).
+bin_name() {
+  local n="${1##*/}"
+  if [[ "$n" =~ ^v[0-9]+$ ]]; then
+    n="${1%/*}"
+    n="${n##*/}"
+  fi
+  printf '%s\n' "$n"
+}
+
 mkdir -p "$GOBIN"
 for spec in "${RECON_TOOLS[@]}"; do
   pkg="${spec%@*}"
   ver="${spec##*@}"
-  name="${pkg##*/}"
+  name="$(bin_name "$pkg")"
   if installed_at_pin "$BIN_DIR/$name" "$pkg" "$ver"; then
     log "$name: $ver already installed"
     continue
@@ -235,7 +256,18 @@ for spec in "${RECON_TOOLS[@]}"; do
   install -o root -g root -m 0755 "$GOBIN/$name" "$BIN_DIR/$name"
 done
 
-# ---- 3. the nuclei templates --------------------------------------------------------------
+# ---- 3. nmap (distribution package, not pinned) -------------------------------------------
+# bughunter runs `nmap -n -Pn -sT --noninteractive … -oX -` (TCP connect, never -sV / NSE) as
+# the non-root service user, with the same allowlisted env and private HOME as every tool.
+if ! command -v nmap >/dev/null 2>&1; then
+  log "nmap: installing the distribution package"
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${APT_PACKAGES[@]}"
+else
+  log "nmap: already installed"
+fi
+
+# ---- 4. the nuclei templates --------------------------------------------------------------
 # Nothing to configure for nuclei — this script does NOT configure any user. bughunter
 # always runs `nuclei -duc -ni -ept whois -ud <dir>` (src/bughunter/tools/recon/external.py),
 # <dir> = $NUCLEI_TEMPLATES_DIR or /opt/nuclei-templates (this script's default): no update
@@ -244,8 +276,9 @@ done
 # throwaway HOME holding a copy of <dir>/.nuclei-ignore. If <dir> or its .nuclei-ignore is
 # absent the nuclei step is skipped (nuclei is not launched).
 # Still no configuration for the other tools either: bughunter launches subfinder, httpx,
-# katana and gau with an allowlisted env and a private throwaway HOME/cwd (no config.yaml,
-# no .gau.toml, no proxy/API-key variables) and -duc. subfinder API keys, if wanted, are the
+# katana, gau, nmap and ffuf with an allowlisted env and a private throwaway HOME/cwd (no
+# config.yaml, no .gau.toml, no ffufrc, no ~/.nmap, no proxy/API-key variables) and -duc on
+# the ProjectDiscovery tools. subfinder API keys, if wanted, are the
 # operator's optional /etc/bughunter/subfinder-providers.yaml (root:bughunter 0640) — this
 # script never writes it.
 templates_head() { git -C "$1" rev-parse HEAD 2>/dev/null; }
@@ -303,11 +336,12 @@ echo "Installed versions:"
 printf '  %-10s %s (%s)\n' "go" "$("$GO" env GOVERSION)" "$GO"
 for spec in "${RECON_TOOLS[@]}"; do
   pkg="${spec%@*}"
-  name="${pkg##*/}"
+  name="$(bin_name "$pkg")"
   # Capture first, and let awk read to the end: no early exit, no SIGPIPE under pipefail.
   info="$("$GO" version -m "$BIN_DIR/$name")"
   mod_line="$(printf '%s\n' "$info" | awk '$1 == "mod" && !seen { print $2 " " $3; seen = 1 }')"
   printf '  %-10s %s (%s)\n' "$name" "$mod_line" "$BIN_DIR/$name"
 done
+printf '  %-10s %s\n' "nmap" "$(command -v nmap)"
 printf '  %-10s %s @ %s (%s)\n' "templates" "$TEMPLATES_TAG" "$(templates_head "$TEMPLATES_DIR")" \
   "$TEMPLATES_DIR"

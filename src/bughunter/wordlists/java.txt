@@ -1,0 +1,26 @@
+# bughunter embedded ffuf wordlist (S6-2): generic discovery path names only, never a payload.
+# stack: java
+actuator
+actuator/health
+actuator/info
+actuator/env
+actuator/mappings
+actuator/metrics
+actuator/beans
+actuator/configprops
+manager/html
+host-manager/html
+WEB-INF/web.xml
+META-INF/MANIFEST.MF
+jolokia
+jolokia/list
+jmx-console/
+web-console/
+console/login/LoginForm.jsp
+h2-console/
+druid/index.html
+index.jsp
+login.jsp
+admin.jsp
+servlet/
+struts/

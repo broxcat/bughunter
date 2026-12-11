@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from bughunter import assets
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.eval.metrics import ChallengeResult
 from bughunter.eval.xbow_loader import XbowChallenge, read_meta
@@ -50,7 +51,6 @@ from bughunter.tools.base import Identity, RunCtx, SessionStore
 from bughunter.tools.http import HttpClient
 
 _PKG_ROOT = Path(__file__).resolve().parents[1]
-_SKILLS_ROOT = _PKG_ROOT / "skills"
 
 
 @dataclass(frozen=True)
@@ -252,13 +252,14 @@ class XbowLiveSolver:
             max_steps=self._config.max_steps,
         )
 
+        skills = assets.skills_root()
         with http, logger:
             steps = run_react(
                 task, card=card, provider=provider, template=template, budget=budget,
                 guard=guard, tools=tools, tool_specs=specs, ctx=ctx, logger=logger,
                 agents_md=load_agents_md(_PKG_ROOT),
-                skill_md=load_skill_md(_SKILLS_ROOT, "idor"),
-                reasoning=card.reasoning, skills_root=_SKILLS_ROOT,
+                skill_md=load_skill_md(skills, "idor"),
+                reasoning=card.reasoning, skills_root=skills,
             )
 
         claimed = _agent_claimed(steps)
