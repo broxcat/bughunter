@@ -511,8 +511,10 @@ bughunter setup --provider openai-compatible --endpoint http://127.0.0.1:11434/v
   `setup` writes the card `~/.config/bughunter/models/<card-name>.yaml`.
 - **No option ever carries a key.** It is typed at a hidden prompt (getpass), or read from a
   pipe or a file with `--key-stdin`, then stored in `~/.config/bughunter/credentials.env`
-  (`0600`). Key precedence: shell environment > `./.env` > `credentials.env`. Only `*_KEY` /
-  `*_TOKEN` names are loaded from that file.
+  (`0600`). Key precedence: shell environment > `./.env` > `credentials.env`. Every entry in
+  that file must be a `*_KEY` / `*_TOKEN` name with a valid value, and the file must stay a
+  regular file (not a link) of mode `0600` or stricter; otherwise the whole file is ignored,
+  with one warning on stderr.
 - In an existing `config.toml`, only the top-level `model` line is ever edited. Re-running
   with the same answers writes nothing. `setup` sends no request.
 
