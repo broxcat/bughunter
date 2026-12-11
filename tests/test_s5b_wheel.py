@@ -106,6 +106,21 @@ def test_wheel_ships_the_config_template(wheel: Path) -> None:
     assert "bughunter/config.example.toml" in zipfile.ZipFile(wheel).namelist()
 
 
+def test_wheel_ships_the_notebook_package_and_templates(wheel: Path) -> None:
+    # S8-B (§S8-B.7, hyp. 453): the notebook and its templates are package data.
+    names = set(zipfile.ZipFile(wheel).namelist())
+    root = _PKG / "notebook"
+    expected = {
+        "bughunter/notebook/" + p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+    pinned = {f"bughunter/notebook/templates/{n}" for n in ("hunt.md", "finding.md",
+                                                             "wording.json")}
+    assert pinned | {"bughunter/notebook/__init__.py"} <= expected
+    assert expected <= names, sorted(expected - names)
+
+
 # --- I128 -------------------------------------------------------------------------------------
 
 # Runs under `python -I` (no PYTHONPATH, no user site, no script dir on sys.path); the venv's

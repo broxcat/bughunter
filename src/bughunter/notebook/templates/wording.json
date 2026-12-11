@@ -1,0 +1,8 @@
+{
+  "oos_reminder": "Out of scope: send nothing to the exclusions above, to hosts outside the listed assets, or outside the time windows; the program-specific exclusions under Program rules apply too.",
+  "rate_reminder": "Rate limit: scope.json sets none; bughunter paces itself with BUGHUNTER_RPS, else the config rps, else 5 requests per second. Record the program's own limit under Program rules and stay below the lower of the two.",
+  "checklists_intro": "Read-only checklists (passive, active) matched to the assets above by stack and surface; a YES is a candidate lead to hand off, never a finding by itself.",
+  "optin_intro": "These checklists can change server state: listed for awareness only, to be run solely on explicit human opt-in with tester-owned accounts.",
+  "optin_how": "Checks hidden; rerun with --show-mutating to list them (listing enables nothing).",
+  "no_checklists": "No hunt checklist is listed: the checklist index could not be used."
+}
