@@ -200,8 +200,10 @@ def test_i228_a_second_refusal_is_never_retried_again(tmp_path: Path) -> None:
     _res(0, "", NOLUA_STDERR),
     _res(0, _xml(8080), NOLUA_STDERR),
     CommandResult(present=False, returncode=127, stdout="", stderr=""),
+    _res(255, "", "Starting Nmap\n" + NOLUA_STDERR),         # fullmatch, never search
+    _res(255, "", NOLUA_STDERR + "extra\n"),
 ], ids=["other-option", "other-error", "empty-stderr", "nmaprun-on-stdout", "exit-0",
-        "exit-0-xml", "absent"])
+        "exit-0-xml", "absent", "refusal-after-a-line", "refusal-before-a-line"])
 def test_i228_any_other_outcome_is_not_retried(tmp_path: Path, result: CommandResult) -> None:
     runner = _Replay(result)
     step = _scan(tmp_path, runner)

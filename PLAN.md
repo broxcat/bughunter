@@ -5,6 +5,9 @@
 > littéral), model-free, mutation off, UA littéral Claude ; `mcp serve` : cible positionnelle optionnelle, sinon `$BUGHUNTER_TARGET` (Pi) ; env UA
 > validée (`UserAgentEnvError` ⊂ `ConfigFileError`, message sans valeur) ; nmap vérifié sur vrai binaire (relance sans `--script-args` seulement
 > si un build NOLUA la refuse) ; smoke E2E par harness. `src/bughunter/mcp/**`, packaging Claude/ChatGPT, README racine intacts. I223–I230, hyp. 467–480.
+> **v1.40.1** : S9-B LIVRÉ — revue PASS au premier passage (§S9-B.11), gate vert `12763 passed, 2 skipped`, mutants 42/42 tués (1 survivant
+> `fullmatch`→`search` fermé par le lead) ; smoke E2E réel pi/opencode/qwencode ; nmap : Lua accepte `--script-args`, NOLUA refuse ⇒ branche B ;
+> suivis S9B (1)(2) FERMÉS, (3)(4) ouverts, (5) nouveau (`_python_script_dirs` masque `/usr/bin`).
 >
 > **Historique — v1.39 — S9 FIGÉ : User-Agent propre à chaque workspace (2026-12-11, branche `feat/s9-user-agent-workspace`, base 8996d01)** :
 > PLAN seul (« Incrément S9 », fin du fichier), décisions utilisateur + lead. `scope.json` `user_agent` optionnel = AUTORITAIRE par workspace,
@@ -441,6 +444,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.40.1 (2026-12-11, S9-B — livraison)** — §S9-B.11 : PASS au premier passage ; branche B nmap appliquée (NOLUA refuse) ; commit `fix(nmap)`
+  séparé accepté ; 2 cas I228 ajoutés par le lead (survivant `fullmatch`→`search`) ; suivis S9B (1)(2) fermés, (5) ouvert.
 - **v1.40 (2026-12-11, S9-B — packaging harness externes + durcissements UA)** — PLAN seul. « Incrément S9-B » : faits Pi/OpenCode/Qwen Code
   (docs officielles), manifestes figés `packaging/{pi,opencode,qwencode}/` (objet JSON exact, clés exactes, Burp littéral), glue `mcp serve` :
   `target` optionnelle ⇒ `$BUGHUNTER_TARGET` (lue avant `load_dotenv`, positionnelle prime), `UserAgentEnvError` (remplace §S9.2(4), hyp. 460),
@@ -16251,3 +16256,24 @@ NMAP_NO_NSE_NOTE: Final = "nmap without NSE: --script-args dropped"
 3. Commits : `docs(plan): S9-B frozen — Pi/OpenCode/Qwen Code packaging, env UA validation, nmap check (v1.40)` (architect) ;
    `feat(packaging): Pi, OpenCode and Qwen Code harness manifests; validate env User-Agent (S9-B)` (tooling) ;
    `feat(mcp): mcp serve takes its target from BUGHUNTER_TARGET; harness E2E smoke (S9-B)` (core) ; docs de livraison (lead, PLAN).
+
+### S9-B.11 Livraison S9-B (v1.40.1, 2026-12-11) (prévaut sur S9-B.6/S9-B.10 pour ces points)
+1. Commits : `3d6d91f` (plan), `d443f9b` (tooling : manifestes + `UserAgentEnvError`), `44d8f52` (tooling : `fix(nmap)` branche B, commit séparé
+   accepté), `58eef7d` (core : glue `BUGHUNTER_TARGET` + smoke), puis ce § (lead, avec 2 cas I228). Revue : PASS au premier passage, `./scripts/check.sh`
+   vert (`12763 passed, 2 skipped`, 244 s) ; mutants 41/42 tués par la revue, survivant `NMAP_NOLUA_REFUSAL.fullmatch`→`.search` fermé par le lead
+   (cas « signature précédée / suivie d'une ligne » dans `test_i228_any_other_outcome_is_not_retried`, mutant vérifié rouge) ⇒ 42/42.
+2. nmap (§S9-B.6) : build Lua (apt `7.94SVN`, liblua-5.4.6) : argv exact de `run_nmap` contre 127.0.0.1 ⇒ exit 0, XML, un seul lancement.
+   Build NOLUA (tarball officiel nmap-7.94, SHA256 conforme au digest nmap.org, `--without-liblua`) : exit 255, stdout vide, stderr exact
+   `nmap: unrecognized option '--script-args'` + `See the output of nmap -h for a summary of options.` ⇒ BRANCHE B appliquée (relance unique sans la
+   paire, note `nmap without NSE: --script-args dropped`), vérifiée de bout en bout sur le binaire NOLUA. Vérification manuelle : compiler nmap `--without-liblua`
+   puis `PATH=<dossier du binaire NOLUA>:$PATH uv run pytest tests/test_s9b_nmap_real.py` (vert avec les deux builds). Test réel : skip propre sans nmap.
+3. Écarts acceptés : (a) commit `fix(nmap)` hors liste §S9-B.10(3) ; (b) le test nmap réel neutralise `_python_script_dirs` (cf. (5)) ; (c) les
+   README harness citent `--enable-mutation` (opt-in expliqué) : le contrôle statique porte sur les JSON seuls ; (d) aide de `mcp serve` construite
+   depuis `MCP_TARGET_ENV` (le littéral n'apparaît que dans les deux constantes, test AST).
+4. Hypothèses restantes : aucun binaire Pi/OpenCode/Qwen Code installé ici — le smoke prouve le serveur RÉEL lancé avec l'argv/env que produit
+   chaque manifeste selon les règles documentées (hyp. 467–469) ; à valider par `pi mcp list` / `opencode mcp list` / `qwen mcp list` (S9C).
+5. Suivis S9B : (1) nmap réel FERMÉ ; (2) env UA FERMÉ ; (3) UA des sorties non cible OUVERT ; (4) `burp doctor` à cible OUVERT ; (5) NOUVEAU :
+   `_python_script_dirs()` (tools/recon/external.py:105) inclut `realpath(sys.executable)` ; un venv uv dont python pointe vers `/usr/bin/python3.12`
+   exclut donc `/usr/bin` ⇒ `SubprocessRunner.available("nmap")` faux pour tout outil apt (nmap « not installed » en production sur ce poste) ;
+   (6) hors périmètre, constaté : `packaging/README.md` cite encore `state/<target>/scope.json`, `packaging/chatgpt/connector.json` passe
+   `--model models/or-claude-opus.yaml` (carte absente de `models/`) — à traiter en S9C avec le Get Started.
