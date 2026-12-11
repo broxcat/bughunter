@@ -236,10 +236,15 @@ def test_i214_the_file_is_always_read_without_a_scope_ua(
     assert config.resolve_user_agent(a_scope(SCOPE_UA)) == (SCOPE_UA, "scope")
 
 
-def test_i214_the_env_is_not_validated(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S9.2(4): the env stays unvalidated (hyp. 460) — taken as is when it applies."""
+def test_i214_the_env_is_validated_only_when_consulted(
+        ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S9-B.5 replaces S9.2(4) / hyp. 460 (deliberate update): a consulted env failing the ONE
+    rule => ``UserAgentEnvError``; a stronger layer => not consulted, not validated (hyp. 478).
+    Full coverage: tests/test_s9b_ua_env.py (I226-I227)."""
     monkeypatch.setenv(UA_ENV, "x" * 300)
-    assert config.resolve_user_agent(None) == ("x" * 300, "env")
+    with pytest.raises(config.UserAgentEnvError):
+        config.resolve_user_agent(None)
+    assert config.resolve_user_agent(a_scope(SCOPE_UA)) == (SCOPE_UA, "scope")
 
 
 # --- I215 HttpClient and the CLI paths -----------------------------------------------------

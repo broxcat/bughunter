@@ -1,0 +1,17 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "bughunter": {
+      "command": "bughunter",
+      "args": ["mcp", "serve"],
+      "env": {
+        "BUGHUNTER_TARGET": "${BUGHUNTER_TARGET}",
+        "BUGHUNTER_USER_AGENT": "bughunter-research/1.0 (authorized testing)"
+      }
+    },
+    "burp": {
+      "type": "http",
+      "url": "http://127.0.0.1:9876/mcp"
+    }
+  }
+}

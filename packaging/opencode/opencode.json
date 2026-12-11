@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "bughunter": {
+        "type": "local",
+        "command": ["bughunter", "mcp", "serve", "{env:BUGHUNTER_TARGET}"],
+        "environment": {
+          "BUGHUNTER_USER_AGENT": "bughunter-research/1.0 (authorized testing)"
+        }
+      },
+      "burp": {
+        "type": "remote",
+        "url": "http://127.0.0.1:9876/mcp",
+        "oauth": false
+      }
+    }
+  }
+}

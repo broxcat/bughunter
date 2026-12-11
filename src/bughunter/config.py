@@ -223,6 +223,19 @@ class ConfigFileError(Exception):
         self.reason = reason
 
 
+UA_ENV_PATH: Final = Path("$BUGHUNTER_USER_AGENT")  # pseudo-path: NEVER opened
+UA_ENV_REASON: Final = "environment variable must be 1 to 256 printable ASCII characters"
+
+
+class UserAgentEnvError(ConfigFileError):
+    """``$BUGHUNTER_USER_AGENT`` was CONSULTED (no scope / config UA), is non-empty and fails
+    :func:`is_valid_user_agent` (S9-B.5). A :class:`ConfigFileError` so every existing handler
+    applies unchanged; takes NO argument: the value never reaches an attribute nor a message."""
+
+    def __init__(self) -> None:
+        super().__init__(UA_ENV_PATH, UA_ENV_REASON)
+
+
 @dataclass(frozen=True)
 class UserConfig:
     """The user config file as read. ``model``/``routing``: a card NAME as written, or an
@@ -438,9 +451,10 @@ def write_scope_view(target: str, scope: Scope) -> bool:
 def resolve_user_agent(scope: Scope | None) -> tuple[str, UaSource]:
     """The workspace's User-Agent and where it comes from (S9.3, strongest first):
     ``scope.json`` ``user_agent`` > ``config.toml`` ``user_agent`` > ``$BUGHUNTER_USER_AGENT``
-    (non-empty, NOT validated) > :data:`FALLBACK_USER_AGENT`. Without a scope UA the config
+    (empty/unset: ignored) > :data:`FALLBACK_USER_AGENT`. Without a scope UA the config
     file is ALWAYS read: a :class:`ConfigFileError` propagates even with the env set; with
-    one, the file is not read."""
+    one, the file is not read. The env is validated ONLY when consulted (S9-B.5, hyp. 478):
+    non-empty and not :func:`is_valid_user_agent` => :class:`UserAgentEnvError`."""
     if scope is not None and scope.user_agent is not None:
         return scope.user_agent, "scope"
     from_file = load_user_config().user_agent
@@ -448,6 +462,8 @@ def resolve_user_agent(scope: Scope | None) -> tuple[str, UaSource]:
         return from_file, "config"
     value = os.environ.get("BUGHUNTER_USER_AGENT")
     if value:
+        if not is_valid_user_agent(value):
+            raise UserAgentEnvError()
         return value, "env"
     return FALLBACK_USER_AGENT, "fallback"
 

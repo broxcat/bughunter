@@ -24,6 +24,11 @@ MCP to the one server.
   Claude at the existing methodology (`AGENTS.md` + `skills/**/SKILL.md`).
 - **Livrable C — ChatGPT**: [`chatgpt/`](chatgpt/) — connector config + instruction
   preamble for the **same** server. Not a second integration.
+- **Other MCP harnesses** (same server, same guarantees, model-free manifests):
+  [`pi/`](pi/) (Pi, `mcp.json`), [`opencode/`](opencode/) (OpenCode, `opencode.json`),
+  [`qwencode/`](qwencode/) (Qwen Code, `settings.json`). Each folder: the manifest, a
+  README (copy, `BUGHUNTER_TARGET`, User-Agent precedence, Burp port, validation) and an
+  instruction preamble.
 
 ## The guarantees that hold for every front-end
 
