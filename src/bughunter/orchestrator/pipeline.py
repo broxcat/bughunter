@@ -114,6 +114,54 @@ class CorsPoint:
 
 
 @dataclass(frozen=True)
+class PathTraversalPoint:
+    """One configured path-traversal point: a parameter on an endpoint + method.
+
+    ``known_file`` is a PUBLIC, non-sensitive file that already lives on the same host (e.g.
+    ``/robots.txt``) — the marker whose bytes a ``../`` sequence must reproduce. Read-only,
+    benign: the probe NEVER reads a sensitive/system/config path and never extracts anything.
+    ``extra_params`` are co-required fields sent alongside the traversal value.
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/download"
+    param: str
+    known_file: str
+    method: str = "GET"
+    extra_params: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class NosqliPoint:
+    """One configured NoSQL-injection point: a filter/search parameter on an endpoint + method.
+
+    ``body`` (optional) is a JSON-object template that turns the probe into body injection on a
+    POST (the parser sets ``param`` to ``{"$ne":marker}`` / ``{"$eq":marker}``); without it the
+    probe uses query bracket notation. Read-only, benign: a boolean operator differential only,
+    never any extraction. ``extra_params`` are co-required fields sent alongside the operator.
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/search"
+    param: str
+    method: str = "GET"
+    body: str | None = None
+    extra_params: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class JwtPoint:
+    """One configured JWT point: an endpoint + the identity whose token is manipulated.
+
+    ``identity`` is PER POINT (the probe manipulates the token of THIS identity) and is
+    required. Header analysis, so NO parameter. Read-only, benign: the payload is left
+    unchanged, no secret is cracked, nothing is extracted.
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/api/me"
+    identity: str
+    method: str = "GET"
+
+
+@dataclass(frozen=True)
 class CsrfPoint:
     """One configured CSRF point: a state-changing endpoint + how to prove/reverse it.
 
@@ -163,7 +211,10 @@ class SqliPoint:
     setter: SqliSetter | None = None
 
 
-Family = Literal["idor", "cmdi", "xss", "sqli", "ssti", "open_redirect", "cors", "csrf"]
+Family = Literal[
+    "idor", "cmdi", "xss", "sqli", "ssti", "open_redirect", "cors",
+    "path_traversal", "nosqli", "jwt", "csrf",
+]
 
 # Per-family whitelist for ``digest_facts`` (PLAN §S1.2): short, safe scalars only. The FIRST
 # entry of each tuple is the family SIGNAL (``FactsDigest.signal``). NEVER diff/refs/body/headers.
@@ -176,6 +227,9 @@ _DIGEST_FIELDS: dict[Family, tuple[str, ...]] = {
     "ssti": ("evaluated", "variant_used"),
     "open_redirect": ("redirected_offsite", "vector"),
     "cors": ("reflected_with_credentials", "acao_reflected", "acac_true"),
+    "path_traversal": ("traversed", "variant_used"),
+    "nosqli": ("confirmed", "operator_used", "location"),
+    "jwt": ("accepted", "variant_used"),
     "csrf": ("confirmed", "bypass_used", "restore_attempted"),
 }
 _DIGEST_VALUE_RE = re.compile(r"[A-Za-z0-9_.:-]{1,32}")  # always .fullmatch (no "$" newline gap)
@@ -1500,6 +1554,528 @@ def run_validate_cors(
         if point is None:
             continue
         outcome = validate_cors_one(deps, finding, ep, point, identity=identity)
+        if outcome.finding is not None:
+            out.append(outcome.finding)
+    return out
+
+
+# --- path traversal (path_traversal) vertical --------------------------------
+# Mirrors the ssti vertical: the MODEL drives path_traversal_probe; the CODE (here) decides the
+# finding from the captured facts. Read-only, benign confirmation only (a ``../`` sequence that
+# reproduces a caller-declared PUBLIC file's bytes octet-for-octet, while a non-traversing
+# baseline differs). No sensitive path is read; nothing is extracted. The skill DIR is
+# hyphenated ("path-traversal").
+
+
+def hunt_path_traversal_one(
+    deps: RuntimeDeps, ep: Endpoint, point: PathTraversalPoint, *, identity: str | None,
+    feedback: Sequence[str] = (), max_steps: int | None = None,
+) -> HuntOutcome:
+    """Hunt path traversal on ONE configured point (PLAN §S1.2). WSTG-ATHZ-01 / CWE-22."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    state = {
+        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+        "url": ep.url, "param": point.param, "method": point.method,
+        "identity": identity, "known_file": point.known_file,
+        "extra_params": dict(point.extra_params), "family": "path_traversal",
+    }
+    steps = _subtask(
+        deps, "hunter", "path-traversal",
+        f"Test {ep.path} parameter '{point.param}' for path traversal (WSTG-ATHZ-01) with "
+        f"path_traversal_probe (benign: the ONLY target is the PUBLIC marker file "
+        f"'{point.known_file}'; no sensitive path is read). Make one test, then finish.",
+        _feedback_slice(state, feedback),
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "path_traversal_probe")
+    digest = digest_facts("path_traversal", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "path_traversal", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "path_traversal"}))
+    )
+    traversed = bool(facts.get("traversed"))
+    hyp = deps.memory.add_hypothesis(
+        Hypothesis(
+            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="path_traversal",
+            wstg=["WSTG-ATHZ-01"], state="confirmed" if traversed else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if traversed else "no input-controlled directory traversal proven",
+            skill="path-traversal", agent="hunter", model_id=deps.card.id,
+        )
+    )
+    if not (traversed and facts.get("captured")):
+        return HuntOutcome(ep.id, "path_traversal", probed=True, positive=traversed,
+                           hypothesis=hyp, finding=None, digest=digest)
+    variant = facts.get("variant_used")
+    finding = Finding(
+        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Path traversal on {ep.path} [{point.param}]",
+        severity="HIGH", cwe=["CWE-22"], wstg=["WSTG-ATHZ-01"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a depth-escalating '../' sequence prefixed to the basename "
+            f"of the PUBLIC marker file '{point.known_file}' (variant '{variant}').",
+            f"Observe that the response body equals a direct fetch of the public file "
+            f"'{point.known_file}' OCTET FOR OCTET, while a benign non-traversing baseline "
+            f"differed — so the '../' sequence (not a sink that always serves that file) "
+            f"controls which file is returned.",
+            "Note: the ONLY file targeted was the caller-declared PUBLIC marker; no sensitive "
+            "path was read and nothing was extracted (read-only confirmation). Escalation to a "
+            "sensitive file is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = deps.memory.add_finding(finding)
+    return HuntOutcome(ep.id, "path_traversal", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
+def validate_path_traversal_one(
+    deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: PathTraversalPoint, *,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
+) -> ValidateOutcome:
+    """Independently re-test ONE draft path-traversal finding (fresh probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    claim = {
+        "family": "path_traversal", "wstg": ["WSTG-ATHZ-01"], "url": ep.url,
+        "param": point.param, "method": point.method, "identity": identity,
+        "known_file": point.known_file, "extra_params": dict(point.extra_params),
+        "expected_signal": "a depth-escalating '../' sequence in the parameter reproduces a "
+        "caller-declared PUBLIC file's bytes OCTET FOR OCTET while a benign non-traversing "
+        "baseline differs (input-controlled traversal; no sensitive path read, no extraction)",
+    }
+    vctx = build_validator_context(
+        claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
+        deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
+    )
+    steps = _subtask(
+        deps, "validator", "validate",
+        "Re-test this claim independently and emit a verdict.", {},
+        base_messages=vctx,
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "path_traversal_probe")
+    digest = digest_facts("path_traversal", facts)
+    confirmed = bool(facts and facts.get("traversed") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "path_traversal", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
+                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    )
+    saved = deps.memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
+    )
+    return ValidateOutcome(finding.id, "path_traversal", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+
+
+def run_hunt_path_traversal(
+    deps: RuntimeDeps, *, identity: str | None, points: list[PathTraversalPoint]
+) -> list[Finding]:
+    """Hunt path traversal on each untested configured injection point.
+
+    Persists a hypothesis per point and a draft finding ONLY when the probe captured proof that
+    a ``../`` sequence reproduced a caller-declared PUBLIC file's bytes octet-for-octet while a
+    non-traversing baseline differed (``facts.traversed``). An endpoint that always serves that
+    file (baseline already matches) yields a rejected hypothesis and NO finding (true negative).
+    WSTG-ATHZ-01 / CWE-22.
+    """
+    by_key = {(p.endpoint, p.param): p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "path_traversal"):
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = hunt_path_traversal_one(deps, ep, point, identity=identity)
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return findings
+
+
+def run_validate_path_traversal(
+    deps: RuntimeDeps, *, identity: str | None, points: list[PathTraversalPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft path-traversal finding (fresh probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_key = {(p.endpoint, p.param): p for p in points}
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "path_traversal" or ep is None:
+            continue
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = validate_path_traversal_one(deps, finding, ep, point, identity=identity)
+        if outcome.finding is not None:
+            out.append(outcome.finding)
+    return out
+
+
+# --- NoSQL injection (nosqli) vertical ---------------------------------------
+# Mirrors the ssti vertical: the MODEL drives nosqli_probe; the CODE (here) decides the finding
+# from the captured facts. Read-only, benign confirmation only (a reproducible boolean $ne/$eq
+# operator differential over captured bytes). No data is ever extracted.
+
+
+def hunt_nosqli_one(
+    deps: RuntimeDeps, ep: Endpoint, point: NosqliPoint, *, identity: str | None,
+    feedback: Sequence[str] = (), max_steps: int | None = None,
+) -> HuntOutcome:
+    """Hunt NoSQL injection on ONE configured point (PLAN §S1.2). WSTG-INPV-05 / CWE-943."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    state = {
+        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+        "url": ep.url, "param": point.param, "method": point.method,
+        "identity": identity, "body": point.body,
+        "extra_params": dict(point.extra_params), "family": "nosqli",
+    }
+    steps = _subtask(
+        deps, "hunter", "nosqli",
+        f"Test {ep.path} parameter '{point.param}' for NoSQL injection (WSTG-INPV-05) with "
+        f"nosqli_probe (benign boolean operator differential; no data is extracted). "
+        f"Make one test, then finish.",
+        _feedback_slice(state, feedback),
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "nosqli_probe")
+    digest = digest_facts("nosqli", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "nosqli", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "nosqli"}))
+    )
+    confirmed_signal = bool(facts.get("confirmed"))
+    hyp = deps.memory.add_hypothesis(
+        Hypothesis(
+            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="nosqli",
+            wstg=["WSTG-INPV-05"], state="confirmed" if confirmed_signal else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=(
+                None if confirmed_signal else "no reproducible NoSQL operator differential"
+            ),
+            skill="nosqli", agent="hunter", model_id=deps.card.id,
+        )
+    )
+    if not (confirmed_signal and facts.get("captured")):
+        return HuntOutcome(ep.id, "nosqli", probed=True, positive=confirmed_signal,
+                           hypothesis=hyp, finding=None, digest=digest)
+    location = facts.get("location")
+    finding = Finding(
+        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"NoSQL injection on {ep.path} [{point.param}]",
+        severity="HIGH", cwe=["CWE-943"], wstg=["WSTG-INPV-05"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' carrying a benign not-equal comparison operator wrapping a "
+            f"reserved non-matching marker (TRUE, {location} injection) and, separately, an "
+            f"equal operator on the same marker (FALSE).",
+            "Observe a reproducible boolean differential across independent trials: the TRUE "
+            "(not-equal) response differs from and is longer than the FALSE (equal) response — "
+            "the parameter changes the query's comparison semantics (operator injection).",
+            "Note: only a comparison operator was varied on a read-only search/filter field; "
+            "no data was extracted (no projection, $where, regex dump or auth bypass). "
+            "Escalation is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = deps.memory.add_finding(finding)
+    return HuntOutcome(ep.id, "nosqli", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
+def validate_nosqli_one(
+    deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: NosqliPoint, *,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
+) -> ValidateOutcome:
+    """Independently re-test ONE draft nosqli finding (fresh nosqli_probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    claim = {
+        "family": "nosqli", "wstg": ["WSTG-INPV-05"], "url": ep.url,
+        "param": point.param, "method": point.method, "identity": identity,
+        "body": point.body, "extra_params": dict(point.extra_params),
+        "expected_signal": "a reproducible boolean differential where a benign not-equal "
+        "operator widens the result set versus an equal operator on the same reserved marker "
+        "(TRUE body differs from and is longer than FALSE across trials); no data is extracted",
+    }
+    vctx = build_validator_context(
+        claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
+        deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
+    )
+    steps = _subtask(
+        deps, "validator", "validate",
+        "Re-test this claim independently and emit a verdict.", {},
+        base_messages=vctx,
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "nosqli_probe")
+    digest = digest_facts("nosqli", facts)
+    confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "nosqli", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
+                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    )
+    saved = deps.memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
+    )
+    return ValidateOutcome(finding.id, "nosqli", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+
+
+def run_hunt_nosqli(
+    deps: RuntimeDeps, *, identity: str | None, points: list[NosqliPoint]
+) -> list[Finding]:
+    """Hunt NoSQL injection on each untested configured injection point.
+
+    Persists a hypothesis per point and a draft finding ONLY when the probe captured proof of a
+    reproducible boolean ``$ne``/``$eq`` operator differential (``facts.confirmed``). A field
+    that ignores the operator yields a rejected hypothesis and NO finding (true negative).
+    WSTG-INPV-05 / CWE-943.
+    """
+    by_key = {(p.endpoint, p.param): p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "nosqli"):
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = hunt_nosqli_one(deps, ep, point, identity=identity)
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return findings
+
+
+def run_validate_nosqli(
+    deps: RuntimeDeps, *, identity: str | None, points: list[NosqliPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft nosqli finding (fresh nosqli_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_key = {(p.endpoint, p.param): p for p in points}
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "nosqli" or ep is None:
+            continue
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = validate_nosqli_one(deps, finding, ep, point, identity=identity)
+        if outcome.finding is not None:
+            out.append(outcome.finding)
+    return out
+
+
+# --- JWT signature verification (jwt) vertical -------------------------------
+# Mirrors the cors vertical's SHAPE (point keyed by path, no param) but manipulates the token of
+# the point's OWN identity: the MODEL drives jwt_probe; the CODE (here) decides the finding from
+# the captured facts. Confirmed only when the original token is accepted, a no-token request is
+# rejected, AND a signature-broken variant (payload UNCHANGED) is still accepted. No secret is
+# cracked and nothing is extracted. The ``identity`` keyword is kept for the uniform call
+# signature (callers pass ``identity=point.identity``).
+
+
+def hunt_jwt_one(
+    deps: RuntimeDeps, ep: Endpoint, point: JwtPoint, *, identity: str | None,
+    feedback: Sequence[str] = (), max_steps: int | None = None,
+) -> HuntOutcome:
+    """Hunt JWT signature non-verification on ONE configured point. WSTG-SESS-10 / CWE-347."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    state = {
+        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+        "url": ep.url, "method": point.method, "identity": identity,
+        "family": "jwt",
+    }
+    steps = _subtask(
+        deps, "hunter", "jwt",
+        f"Test {ep.path} for JWT signature verification (WSTG-SESS-10) with jwt_probe: replay "
+        f"signature-broken variants of identity '{identity}'s token (PAYLOAD UNCHANGED; no "
+        f"secret is cracked). Make one test, then finish.",
+        _feedback_slice(state, feedback),
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "jwt_probe")
+    digest = digest_facts("jwt", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint.
+        return HuntOutcome(ep.id, "jwt", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "jwt"}))
+    )
+    accepted = bool(facts.get("accepted"))
+    hyp = deps.memory.add_hypothesis(
+        Hypothesis(
+            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="jwt",
+            wstg=["WSTG-SESS-10"], state="confirmed" if accepted else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if accepted else "JWT signature appears verified",
+            skill="jwt", agent="hunter", model_id=deps.card.id,
+        )
+    )
+    if not (accepted and facts.get("captured")):
+        return HuntOutcome(ep.id, "jwt", probed=True, positive=accepted,
+                           hypothesis=hyp, finding=None, digest=digest)
+    variant = facts.get("variant_used")
+    finding = Finding(
+        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"JWT signature not verified on {ep.path}",
+        severity="HIGH", cwe=["CWE-347"], wstg=["WSTG-SESS-10"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with the ORIGINAL JWT of identity "
+            f"'{identity}' (observe 2xx), then with NO token (observe non-2xx — the endpoint "
+            f"requires and keys off the token, not a session cookie).",
+            f"Re-send the request with a signature-broken variant of the SAME token (variant "
+            f"'{variant}': alg:none / stripped / altered signature) with the PAYLOAD UNCHANGED, "
+            f"and observe it is still accepted (2xx) — the endpoint does not verify the "
+            f"signature.",
+            "Note: the payload was never modified and no secret was cracked (read-only "
+            "confirmation). Escalation (forging a privileged claim) is left to a human, in "
+            "scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = deps.memory.add_finding(finding)
+    return HuntOutcome(ep.id, "jwt", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
+def validate_jwt_one(
+    deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: JwtPoint, *,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
+) -> ValidateOutcome:
+    """Independently re-test ONE draft jwt finding (fresh jwt_probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    claim = {
+        "family": "jwt", "wstg": ["WSTG-SESS-10"], "url": ep.url,
+        "method": point.method, "identity": identity,
+        "expected_signal": "the original token is accepted (2xx), a no-token request is "
+        "rejected (non-2xx), AND a signature-broken variant of the same token (payload "
+        "unchanged) is still accepted — the endpoint does not verify the JWT signature",
+    }
+    vctx = build_validator_context(
+        claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
+        deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
+    )
+    steps = _subtask(
+        deps, "validator", "validate",
+        "Re-test this claim independently and emit a verdict.", {},
+        base_messages=vctx,
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "jwt_probe")
+    digest = digest_facts("jwt", facts)
+    confirmed = bool(facts and facts.get("accepted") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "jwt", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
+                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    )
+    saved = deps.memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
+    )
+    return ValidateOutcome(finding.id, "jwt", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+
+
+def run_hunt_jwt(
+    deps: RuntimeDeps, *, points: list[JwtPoint]
+) -> list[Finding]:
+    """Hunt JWT signature non-verification on each untested configured point.
+
+    The identity is taken PER POINT (``point.identity``) — jwt manipulates the token of THAT
+    identity. A draft finding is created ONLY when the probe captured proof that the original
+    token is accepted, a no-token request is rejected, AND a signature-broken variant (payload
+    unchanged) is still accepted (``facts.accepted``). An endpoint that rejects the broken
+    variant yields a rejected hypothesis and NO finding (true negative). WSTG-SESS-10 / CWE-347.
+    """
+    by_path = {p.endpoint: p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "jwt"):
+        point = by_path.get(ep.path)
+        if point is None:
+            continue
+        outcome = hunt_jwt_one(deps, ep, point, identity=point.identity)
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return findings
+
+
+def run_validate_jwt(
+    deps: RuntimeDeps, *, points: list[JwtPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft jwt finding (fresh jwt_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_path = {p.endpoint: p for p in points}
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "jwt" or ep is None:
+            continue
+        point = by_path.get(ep.path)
+        if point is None:
+            continue
+        outcome = validate_jwt_one(deps, finding, ep, point, identity=point.identity)
         if outcome.finding is not None:
             out.append(outcome.finding)
     return out

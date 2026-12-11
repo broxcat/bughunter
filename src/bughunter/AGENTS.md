@@ -86,6 +86,32 @@ Thin router injected into every context. Methodology lives in the skills, not he
   in the SAME response — a bare `*` without credentials is NOT a finding) + `facts.acao_reflected`
   + `facts.acac_true`; writes raw evidence to disk. Read-only: no credentialed cross-origin
   request is ever issued; only offered when the cors skill is active; **OFF the MCP surface**.
+- `path_traversal_probe{url,param,method,identity,known_file,extra_params}` — path-traversal
+  test (CWE-22, WSTG-ATHZ-01) on one parameter. Prefixes a depth-escalating `../` sequence to
+  the basename of a caller-declared PUBLIC marker file (`known_file`, e.g. `/robots.txt`);
+  `extra_params` are co-required fields sent on every request. Returns `facts.traversed` (true
+  only when a variant's captured response equals a direct fetch of that public file OCTET FOR
+  OCTET while a benign non-traversing baseline differs) + `variant_used`; writes raw evidence
+  to disk. Benign & read-only: the ONLY file targeted is the caller-declared PUBLIC marker —
+  never `/etc/passwd` or any sensitive path — and nothing is extracted; only offered when the
+  path-traversal skill is active; **OFF the MCP surface**.
+- `nosqli_probe{url,param,method,identity,body,extra_params}` — NoSQL operator-injection test
+  (CWE-943, WSTG-INPV-05) on one filter/search parameter. Wraps a reserved non-matching marker
+  in a not-equal operator (TRUE, should widen the set) vs an equal operator (FALSE, should
+  empty it) over independent trials; `body` (optional JSON template on POST) switches to body
+  injection. Returns `facts.confirmed` (true only when the boolean differential is REPRODUCIBLE
+  on every trial — TRUE body differs from and is longer than FALSE) + `facts.operator_used` +
+  `facts.location` (query/body); writes raw evidence to disk. Benign & read-only: only a
+  comparison operator is varied, no data is extracted (no projection, `$where`, regex dump or
+  auth bypass); only offered when the nosqli skill is active; **OFF the MCP surface**.
+- `jwt_probe{url,method,identity}` — JWT signature-verification test (CWE-347, WSTG-SESS-10) on
+  one endpoint (no parameter). Replays signature-broken variants of the identity's token
+  (alg:none, stripped, altered) with the PAYLOAD UNCHANGED. Returns `facts.accepted` (true only
+  when the original token is accepted (2xx), a no-token request is rejected (non-2xx — rules out
+  an endpoint that keys off a session cookie), AND a broken variant is still accepted) +
+  `variant_used`; writes raw evidence to disk. Benign & read-only: the payload is never
+  modified, no secret is cracked, nothing is extracted; only offered when the jwt skill is
+  active; **OFF the MCP surface**.
 - `csrf_probe{url,method,fields,success,restore,identity}` — MUTATING Cross-Site Request
   Forgery test (CWE-352, WSTG-SESS-05). Fetches the form, DETECTS and STRIPS the anti-CSRF
   token, replays the BENIGN state change without it (and with a forged Referer to defeat a
@@ -101,8 +127,8 @@ evidence):
 ```
 title        : string
 severity     : CRITICAL|HIGH|MEDIUM|LOW|INFO
-cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (cmdi), ["CWE-79"] (reflected XSS), ["CWE-89"] (SQLi), ["CWE-1336","CWE-94"] (SSTI), ["CWE-601"] (open redirect), ["CWE-942","CWE-346"] (CORS), ["CWE-352"] (CSRF)
-wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (cmdi), ["WSTG-INPV-01"] (XSS), ["WSTG-INPV-05"] (SQLi), ["WSTG-INPV-18"] (SSTI), ["WSTG-CLNT-04"] (open redirect), ["WSTG-CLNT-07"] (CORS), ["WSTG-SESS-05"] (CSRF)
+cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (cmdi), ["CWE-79"] (reflected XSS), ["CWE-89"] (SQLi), ["CWE-1336","CWE-94"] (SSTI), ["CWE-601"] (open redirect), ["CWE-942","CWE-346"] (CORS), ["CWE-22"] (path traversal), ["CWE-943"] (NoSQLi), ["CWE-347"] (JWT), ["CWE-352"] (CSRF)
+wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (cmdi), ["WSTG-INPV-01"] (XSS), ["WSTG-INPV-05"] (SQLi), ["WSTG-INPV-18"] (SSTI), ["WSTG-CLNT-04"] (open redirect), ["WSTG-CLNT-07"] (CORS), ["WSTG-ATHZ-01"] (path traversal), ["WSTG-INPV-05"] (NoSQLi), ["WSTG-SESS-10"] (JWT), ["WSTG-SESS-05"] (CSRF)
 repro_steps[]: ordered, tool-level, re-runnable by someone who sees ONLY these steps
 evidence     : {request_ref, response_ref, diff, captured:true}
 status       : draft|validated|retracted

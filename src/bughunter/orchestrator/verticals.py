@@ -29,7 +29,10 @@ from .pipeline import (
     CsrfPoint,
     Family,
     HuntOutcome,
+    JwtPoint,
+    NosqliPoint,
     OpenRedirectPoint,
+    PathTraversalPoint,
     RuntimeDeps,
     SqliPoint,
     SqliSetter,
@@ -42,7 +45,10 @@ from .pipeline import (
     hunt_cors_one,
     hunt_csrf_one,
     hunt_idor_one,
+    hunt_jwt_one,
+    hunt_nosqli_one,
     hunt_open_redirect_one,
+    hunt_path_traversal_one,
     hunt_sqli_one,
     hunt_ssti_one,
     hunt_xss_one,
@@ -50,7 +56,10 @@ from .pipeline import (
     validate_cors_one,
     validate_csrf_one,
     validate_idor_one,
+    validate_jwt_one,
+    validate_nosqli_one,
     validate_open_redirect_one,
+    validate_path_traversal_one,
     validate_sqli_one,
     validate_ssti_one,
     validate_xss_one,
@@ -772,6 +781,263 @@ def _seed_cors_endpoints(
     return seeded
 
 
+def _path_traversal_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[PathTraversalPoint]] | None:
+    """Extract (identity, points) from accounts.json for the path-traversal vertical.
+
+    Shape::
+
+        "path_traversal": {"identity": "A",
+                           "points": [{"endpoint": "/download", "param": "file",
+                                       "known_file": "/robots.txt", "method": "GET",
+                                       "extra_params": {}}]}
+
+    Returns None when absent/malformed (the caller then skips the path-traversal vertical). A
+    valid point has non-empty ``endpoint``, ``param`` AND ``known_file`` (the PUBLIC marker
+    file); ``method`` defaults to GET. ``identity`` is optional (traversal is often
+    unauthenticated).
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("path_traversal")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[PathTraversalPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        param = entry.get("param")
+        known_file = entry.get("known_file")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(param, str) or not param:
+            return None
+        if not isinstance(known_file, str) or not known_file:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        raw_extra = entry.get("extra_params", {})
+        if not isinstance(raw_extra, dict):
+            return None
+        extra = {str(k): str(v) for k, v in raw_extra.items()}
+        points.append(
+            PathTraversalPoint(endpoint=endpoint, param=param, known_file=known_file,
+                               method=method, extra_params=extra)
+        )
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_path_traversal_endpoints(
+    memory: Memory, scope: Scope, points: list[PathTraversalPoint]
+) -> int:
+    """Seed each path-traversal point's endpoint path as an untested template.
+
+    ``run_hunt_path_traversal`` only tests endpoints recorded in the ledger whose ``path``
+    matches a configured point. Recon records concrete observed URLs, not these injection
+    points, so without seeding the vertical would have nothing to hunt. Idempotent; keyed by
+    (path, param) like ssti.
+    """
+    existing = {
+        (ep.path, str(p.get("name", "")))
+        for ep in memory.endpoints()
+        for p in (ep.params or [{}])
+    }
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if (path, point.param) in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": point.param, "in": "query" if point.method == "GET" else "body"}],
+                auth=True, source="path_traversal_config", tested_for=[],
+            )
+        )
+        existing.add((path, point.param))
+        seeded += 1
+    return seeded
+
+
+def _nosqli_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[NosqliPoint]] | None:
+    """Extract (identity, points) from accounts.json for the NoSQL-injection vertical.
+
+    Shape::
+
+        "nosqli": {"identity": "A",
+                   "points": [{"endpoint": "/search", "param": "q", "method": "GET",
+                               "body": "{\\"q\\":\\"x\\"}", "extra_params": {}}]}
+
+    Returns None when absent/malformed (the caller then skips the nosqli vertical). A valid
+    point has non-empty ``endpoint`` and ``param``; ``method`` defaults to GET; ``body`` is an
+    optional JSON-object template string (body injection on a POST). ``identity`` is optional.
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("nosqli")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[NosqliPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        param = entry.get("param")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(param, str) or not param:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        body_raw = entry.get("body")
+        body = body_raw if isinstance(body_raw, str) and body_raw else None
+        raw_extra = entry.get("extra_params", {})
+        if not isinstance(raw_extra, dict):
+            return None
+        extra = {str(k): str(v) for k, v in raw_extra.items()}
+        points.append(
+            NosqliPoint(endpoint=endpoint, param=param, method=method, body=body,
+                        extra_params=extra)
+        )
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_nosqli_endpoints(
+    memory: Memory, scope: Scope, points: list[NosqliPoint]
+) -> int:
+    """Seed each nosqli point's endpoint path as an untested-for-nosqli endpoint template.
+
+    ``run_hunt_nosqli`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these injection points, so
+    without seeding the vertical would have nothing to hunt. Idempotent; keyed by (path, param)
+    like ssti.
+    """
+    existing = {
+        (ep.path, str(p.get("name", "")))
+        for ep in memory.endpoints()
+        for p in (ep.params or [{}])
+    }
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if (path, point.param) in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": point.param, "in": "query" if point.method == "GET" else "body"}],
+                auth=True, source="nosqli_config", tested_for=[],
+            )
+        )
+        existing.add((path, point.param))
+        seeded += 1
+    return seeded
+
+
+def _jwt_config(
+    accounts: dict[str, object] | None,
+) -> tuple[None, list[JwtPoint]] | None:
+    """Extract (None, points) from accounts.json for the JWT vertical.
+
+    Shape (identity is PER POINT — jwt manipulates the token of that identity)::
+
+        "jwt": {"points": [{"endpoint": "/api/me", "identity": "A", "method": "GET"}]}
+
+    Returns None when absent/malformed (the caller then skips the jwt vertical). A valid point
+    has non-empty ``endpoint`` AND ``identity``; ``method`` defaults to GET. The family-level
+    identity is unused for jwt (always ``None``).
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("jwt")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[JwtPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        identity = entry.get("identity")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(identity, str) or not identity:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        points.append(JwtPoint(endpoint=endpoint, identity=identity, method=method))
+    return None, points
+
+
+def _seed_jwt_endpoints(
+    memory: Memory, scope: Scope, points: list[JwtPoint]
+) -> int:
+    """Seed each jwt point's endpoint path as an untested-for-jwt endpoint template.
+
+    ``run_hunt_jwt`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these endpoints, so without
+    seeding the jwt vertical would have nothing to hunt. Idempotent: a path already in the
+    ledger is left alone (folds last-wins). Keyed by path only (jwt has no param); the seeded
+    ``params`` carry a placeholder header marker.
+    """
+    existing = {ep.path for ep in memory.endpoints()}
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if path in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": "jwt", "in": "header"}], auth=True, source="jwt_config",
+                tested_for=[],
+            )
+        )
+        existing.add(path)
+        seeded += 1
+    return seeded
+
+
 # --- Lead + Vertical contract (PLAN §S1.3) -----------------------------------
 
 
@@ -1221,6 +1487,140 @@ class _CorsVertical:
         )
 
 
+@dataclass
+class _PathTraversalVertical:
+    identity: str | None
+    points: list[PathTraversalPoint]
+    family: Family = field(default="path_traversal", init=False)
+    mutating: bool = field(default=False, init=False)
+
+    def _point(self, ep: Endpoint) -> PathTraversalPoint | None:
+        # Last-wins, exactly like the run_hunt_* lookup ``{(p.endpoint, p.param): p}``.
+        return {(p.endpoint, p.param): p for p in self.points}.get(
+            (ep.path, _endpoint_param(ep))
+        )
+
+    def seed(self, memory: Memory, scope: Scope) -> int:
+        return _seed_path_traversal_endpoints(memory, scope, self.points)
+
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
+        out: list[Lead] = []
+        for ep in sorted(memory.endpoints(), key=lambda e: e.id):
+            point = self._point(ep)
+            if point is None:
+                continue
+            key = lead_key("path_traversal", ep, point.param, version=key_version)
+            out.append(Lead("path_traversal", ep, key, (ep.url,)))
+        return out
+
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return hunt_path_traversal_one(deps, lead.endpoint, point, identity=self.identity,
+                                       feedback=feedback, max_steps=max_steps)
+
+    def validate(
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
+    ) -> ValidateOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return validate_path_traversal_one(
+            deps, finding, lead.endpoint, point, identity=self.identity,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
+        )
+
+
+@dataclass
+class _NosqliVertical:
+    identity: str | None
+    points: list[NosqliPoint]
+    family: Family = field(default="nosqli", init=False)
+    mutating: bool = field(default=False, init=False)
+
+    def _point(self, ep: Endpoint) -> NosqliPoint | None:
+        # Last-wins, exactly like the run_hunt_* lookup ``{(p.endpoint, p.param): p}``.
+        return {(p.endpoint, p.param): p for p in self.points}.get(
+            (ep.path, _endpoint_param(ep))
+        )
+
+    def seed(self, memory: Memory, scope: Scope) -> int:
+        return _seed_nosqli_endpoints(memory, scope, self.points)
+
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
+        out: list[Lead] = []
+        for ep in sorted(memory.endpoints(), key=lambda e: e.id):
+            point = self._point(ep)
+            if point is None:
+                continue
+            key = lead_key("nosqli", ep, point.param, version=key_version)
+            out.append(Lead("nosqli", ep, key, (ep.url,)))
+        return out
+
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return hunt_nosqli_one(deps, lead.endpoint, point, identity=self.identity,
+                               feedback=feedback, max_steps=max_steps)
+
+    def validate(
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
+    ) -> ValidateOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return validate_nosqli_one(
+            deps, finding, lead.endpoint, point, identity=self.identity,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
+        )
+
+
+@dataclass
+class _JwtVertical:
+    identity: str | None
+    points: list[JwtPoint]
+    family: Family = field(default="jwt", init=False)
+    mutating: bool = field(default=False, init=False)
+
+    def _point(self, ep: Endpoint) -> JwtPoint | None:
+        # Last-wins, exactly like run_hunt_jwt's ``{p.endpoint: p}``.
+        return {p.endpoint: p for p in self.points}.get(ep.path)
+
+    def seed(self, memory: Memory, scope: Scope) -> int:
+        return _seed_jwt_endpoints(memory, scope, self.points)
+
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
+        out: list[Lead] = []
+        for ep in sorted(memory.endpoints(), key=lambda e: e.id):
+            point = self._point(ep)
+            if point is None:
+                continue
+            key = lead_key("jwt", ep, "", version=key_version)
+            out.append(Lead("jwt", ep, key, (ep.url,)))
+        return out
+
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        # jwt manipulates the token of the POINT's own identity (not a family-level identity).
+        return hunt_jwt_one(deps, lead.endpoint, point, identity=point.identity,
+                            feedback=feedback, max_steps=max_steps)
+
+    def validate(
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
+    ) -> ValidateOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return validate_jwt_one(
+            deps, finding, lead.endpoint, point, identity=point.identity,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
+        )
+
+
 def build_verticals(
     accounts: Mapping[str, object] | None, *, enable_mutation: bool,
     enable_timing: bool, enable_second_order: bool,
@@ -1232,7 +1632,8 @@ def build_verticals(
     point carrying a ``setter`` (second-order, writes server state) is dropped unless
     ``enable_second_order`` (and the sqli vertical is omitted when no live point remains).
     ``families`` optionally restricts which families are built; order
-    is canonical (idor, cmdi, xss, sqli, ssti, open_redirect, cors, csrf).
+    is canonical (idor, cmdi, xss, sqli, ssti, open_redirect, cors, path_traversal, nosqli,
+    jwt, csrf).
     """
     acc: dict[str, object] | None = dict(accounts) if isinstance(accounts, Mapping) else None
     selected = set(families) if families is not None else None
@@ -1284,6 +1685,23 @@ def build_verticals(
         if cors is not None:
             cors_identity, cors_points = cors
             verticals.append(_CorsVertical(cors_identity, cors_points))
+    if want("path_traversal"):
+        path_traversal = _path_traversal_config(acc)
+        if path_traversal is not None:
+            path_traversal_identity, path_traversal_points = path_traversal
+            verticals.append(
+                _PathTraversalVertical(path_traversal_identity, path_traversal_points)
+            )
+    if want("nosqli"):
+        nosqli = _nosqli_config(acc)
+        if nosqli is not None:
+            nosqli_identity, nosqli_points = nosqli
+            verticals.append(_NosqliVertical(nosqli_identity, nosqli_points))
+    if want("jwt"):
+        jwt = _jwt_config(acc)
+        if jwt is not None:
+            jwt_identity, jwt_points = jwt
+            verticals.append(_JwtVertical(jwt_identity, jwt_points))
     if want("csrf") and enable_mutation:
         csrf = _csrf_config(acc)
         if csrf is not None:

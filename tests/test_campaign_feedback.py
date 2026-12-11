@@ -280,7 +280,8 @@ def test_hints_are_the_fixed_phrases() -> None:
 def test_no_validate_signature_accepts_feedback() -> None:
     validators = [getattr(pipeline, n) for n in dir(pipeline)
                   if n.startswith("validate_") and n.endswith("_one")]
-    assert len(validators) == 8  # idor, cmdi, xss, sqli, ssti, open_redirect, cors, csrf
+    assert len(validators) == 11  # idor, cmdi, xss, sqli, ssti, open_redirect, cors,
+    # path_traversal, nosqli, jwt, csrf
     for fn in [*validators, verticals.Vertical.validate]:
         assert "feedback" not in inspect.signature(fn).parameters, fn.__name__
 

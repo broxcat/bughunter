@@ -39,7 +39,10 @@ from bughunter.orchestrator.pipeline import (
     CsrfPoint,
     Family,
     HuntOutcome,
+    JwtPoint,
+    NosqliPoint,
     OpenRedirectPoint,
+    PathTraversalPoint,
     RuntimeDeps,
     SqliPoint,
     SstiPoint,
@@ -53,7 +56,10 @@ from bughunter.orchestrator.tools_registry import (
     _CORS_PROBE,
     _CSRF_PROBE,
     _IDOR_PROBE,
+    _JWT_PROBE,
+    _NOSQLI_PROBE,
     _OPEN_REDIRECT_PROBE,
+    _PATH_TRAVERSAL_PROBE,
     _SQLI_PROBE,
     _SSTI_PROBE,
     _XSS_PROBE,
@@ -68,11 +74,14 @@ _CARD = Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml"
 _PKG = Path(__file__).resolve().parents[1] / "src" / "bughunter"
 _SPECS = {"idor": _IDOR_PROBE, "cmdi": _CMDI_PROBE, "xss": _XSS_PROBE, "sqli": _SQLI_PROBE,
           "ssti": _SSTI_PROBE, "open_redirect": _OPEN_REDIRECT_PROBE, "cors": _CORS_PROBE,
+          "path_traversal": _PATH_TRAVERSAL_PROBE, "nosqli": _NOSQLI_PROBE, "jwt": _JWT_PROBE,
           "csrf": _CSRF_PROBE}
 _POINTS: dict[str, Any] = {
     "cmdi": CmdiPoint("/c", "p"), "xss": XssPoint("/c", "p"), "sqli": SqliPoint("/c", "p"),
     "ssti": SstiPoint("/c", "p"), "open_redirect": OpenRedirectPoint("/c", "p"),
     "cors": CorsPoint("/c"),
+    "path_traversal": PathTraversalPoint("/c", "p", "/x"), "nosqli": NosqliPoint("/c", "p"),
+    "jwt": JwtPoint("/c", "A"),
     "csrf": CsrfPoint("/c", fields={"name": "a"}, success="Saved", restore={"name": "b"}),
 }
 
@@ -382,6 +391,10 @@ _ACCOUNTS: dict[str, Any] = {
     "ssti": {"ssti": {"points": [{"endpoint": "/c", "param": "p"}]}},
     "open_redirect": {"open_redirect": {"points": [{"endpoint": "/c", "param": "p"}]}},
     "cors": {"cors": {"points": [{"endpoint": "/c"}]}},
+    "path_traversal": {"path_traversal": {"points": [{"endpoint": "/c", "param": "p",
+                                                      "known_file": "/robots.txt"}]}},
+    "nosqli": {"nosqli": {"points": [{"endpoint": "/c", "param": "p"}]}},
+    "jwt": {"jwt": {"points": [{"endpoint": "/c", "identity": "A"}]}},
     "csrf": {"csrf": {"points": [{"endpoint": "/c", "fields": {"name": "a"},
                                   "success": "Saved", "restore": {"name": "b"}}]}},
 }

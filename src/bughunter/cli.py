@@ -148,7 +148,10 @@ from bughunter.orchestrator.pipeline import (
     run_hunt_cmdi,
     run_hunt_cors,
     run_hunt_csrf,
+    run_hunt_jwt,
+    run_hunt_nosqli,
     run_hunt_open_redirect,
+    run_hunt_path_traversal,
     run_hunt_sqli,
     run_hunt_ssti,
     run_hunt_xss,
@@ -157,7 +160,10 @@ from bughunter.orchestrator.pipeline import (
     run_validate_cmdi,
     run_validate_cors,
     run_validate_csrf,
+    run_validate_jwt,
+    run_validate_nosqli,
     run_validate_open_redirect,
+    run_validate_path_traversal,
     run_validate_sqli,
     run_validate_ssti,
     run_validate_xss,
@@ -171,12 +177,18 @@ from bughunter.orchestrator.verticals import (
     _cors_config,
     _csrf_config,
     _idor_inputs,
+    _jwt_config,
+    _nosqli_config,
     _open_redirect_config,
+    _path_traversal_config,
     _seed_cmdi_endpoints,
     _seed_cors_endpoints,
     _seed_csrf_endpoints,
     _seed_id_map_endpoints,
+    _seed_jwt_endpoints,
+    _seed_nosqli_endpoints,
     _seed_open_redirect_endpoints,
+    _seed_path_traversal_endpoints,
     _seed_sqli_endpoints,
     _seed_ssti_endpoints,
     _seed_xss_endpoints,
@@ -394,13 +406,14 @@ def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime:
     # CSRF is a MUTATING family: only wire it when --enable-mutation was explicitly passed
     # (and it never reaches the MCP surface, which calls build_runtime_tools positionally).
     include_csrf = bool(getattr(args, "enable_mutation", False))
-    # cmdi, xss, sqli, ssti, open_redirect and cors are read-only (active but no state change):
-    # always wired in the CLI. csrf is MUTATING and gated behind --enable-mutation. The MCP
-    # runtime calls build_runtime_tools positionally, so none of these ever reaches the MCP
-    # surface.
+    # cmdi, xss, sqli, ssti, open_redirect, cors, path_traversal, nosqli and jwt are read-only
+    # (active but no state change): always wired in the CLI. csrf is MUTATING and gated behind
+    # --enable-mutation. The MCP runtime calls build_runtime_tools positionally, so none of
+    # these ever reaches the MCP surface.
     tools, specs = build_runtime_tools(
         http, sessions, include_cmdi=True, include_xss=True, include_sqli=True,
         include_ssti=True, include_open_redirect=True, include_cors=True,
+        include_path_traversal=True, include_nosqli=True, include_jwt=True,
         include_csrf=include_csrf,
     )
     return _SharedRuntime(guard=guard, http=http, sessions=sessions, tools=tools,
@@ -1099,6 +1112,9 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     ssti = _ssti_config(accounts) if accounts is not None else None
     open_redirect = _open_redirect_config(accounts) if accounts is not None else None
     cors = _cors_config(accounts) if accounts is not None else None
+    path_traversal = _path_traversal_config(accounts) if accounts is not None else None
+    nosqli = _nosqli_config(accounts) if accounts is not None else None
+    jwt = _jwt_config(accounts) if accounts is not None else None
     enable_timing = bool(getattr(args, "enable_timing", False))
     enable_second_order = bool(getattr(args, "enable_second_order", False))
     if (
@@ -1122,7 +1138,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     if (
         idor is not None or cmdi is not None or xss is not None
         or sqli is not None or ssti is not None or open_redirect is not None
-        or cors is not None or csrf is not None
+        or cors is not None or path_traversal is not None or nosqli is not None
+        or jwt is not None or csrf is not None
     ):
         findings = []
         try:
@@ -1193,6 +1210,38 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                         f"points={len(cors_points)} identity={cors_identity or '(anonymous)'}"
                     )
                     findings += run_hunt_cors(deps, identity=cors_identity, points=cors_points)
+                if path_traversal is not None:
+                    path_traversal_identity, path_traversal_points = path_traversal
+                    _seed_path_traversal_endpoints(deps.memory, scope, path_traversal_points)
+                    print(
+                        f"target={args.target} model={card.id} {thinking_label(card)} "
+                        f"mode=path_traversal "
+                        f"points={len(path_traversal_points)} "
+                        f"identity={path_traversal_identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_path_traversal(
+                        deps, identity=path_traversal_identity, points=path_traversal_points
+                    )
+                if nosqli is not None:
+                    nosqli_identity, nosqli_points = nosqli
+                    _seed_nosqli_endpoints(deps.memory, scope, nosqli_points)
+                    print(
+                        f"target={args.target} model={card.id} {thinking_label(card)} "
+                        f"mode=nosqli "
+                        f"points={len(nosqli_points)} "
+                        f"identity={nosqli_identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_nosqli(
+                        deps, identity=nosqli_identity, points=nosqli_points
+                    )
+                if jwt is not None:
+                    _jwt_identity, jwt_points = jwt
+                    _seed_jwt_endpoints(deps.memory, scope, jwt_points)
+                    print(
+                        f"target={args.target} model={card.id} {thinking_label(card)} mode=jwt "
+                        f"points={len(jwt_points)} identity=(per-point)"
+                    )
+                    findings += run_hunt_jwt(deps, points=jwt_points)
                 if csrf is not None:
                     csrf_identity, csrf_points = csrf
                     _seed_csrf_endpoints(deps.memory, scope, csrf_points)
@@ -1250,8 +1299,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    """Independent re-test of draft findings (IDOR, cmdi, xss, sqli, ssti, open_redirect, cors
-    and/or csrf, per accounts.json)."""
+    """Independent re-test of draft findings (IDOR, cmdi, xss, sqli, ssti, open_redirect, cors,
+    path_traversal, nosqli, jwt and/or csrf, per accounts.json)."""
     config.load_dotenv()
     chosen = _command_card(args, "validate")
     if chosen is None:
@@ -1268,6 +1317,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
     ssti = _ssti_config(accounts)
     open_redirect = _open_redirect_config(accounts)
     cors = _cors_config(accounts)
+    path_traversal = _path_traversal_config(accounts)
+    nosqli = _nosqli_config(accounts)
+    jwt = _jwt_config(accounts)
     enable_timing = bool(getattr(args, "enable_timing", False))
     enable_second_order = bool(getattr(args, "enable_second_order", False))
     mutation = bool(getattr(args, "enable_mutation", False))
@@ -1280,12 +1332,14 @@ def cmd_validate(args: argparse.Namespace) -> int:
         )
     if (
         idor is None and cmdi is None and xss is None and sqli is None
-        and ssti is None and open_redirect is None and cors is None and csrf is None
+        and ssti is None and open_redirect is None and cors is None
+        and path_traversal is None and nosqli is None and jwt is None and csrf is None
     ):
         print(
             "validate needs a test-account config. Create "
             f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi, xss, "
-            "sqli, ssti, open_redirect, cors and/or csrf vertical:\n"
+            "sqli, ssti, open_redirect, cors, path_traversal, nosqli, jwt and/or csrf "
+            "vertical:\n"
             '  IDOR: {"attacker":"A","victim":"B","identities":{"A":{"Authorization":'
             '"Bearer .."},"B":{...}},"id_map":{"/rest/basket/{id}":[6,7]}}\n'
             '  cmdi: {"identities":{"A":{"Cookie":"session=.."}},"cmdi":{"identity":"A",'
@@ -1301,6 +1355,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
             '"/redirect","param":"url","method":"GET"}]}}\n'
             '  cors: {"cors":{"identity":"A","points":[{"endpoint":"/api/data",'
             '"method":"GET"}]}}\n'
+            '  path_traversal: {"path_traversal":{"identity":"A","points":[{"endpoint":'
+            '"/download","param":"file","known_file":"/robots.txt","method":"GET"}]}}\n'
+            '  nosqli: {"nosqli":{"identity":"A","points":[{"endpoint":"/search","param":"q",'
+            '"method":"GET"}]}}\n'
+            '  jwt: {"jwt":{"points":[{"endpoint":"/api/me","identity":"A","method":"GET"}]}}\n'
             '  csrf (needs --enable-mutation): {"identities":{"A":{"Cookie":"session=.."}},'
             '"csrf":{"identity":"A","points":[{"endpoint":"/account/password","method":'
             '"GET","fields":{"password_new":"bhx1","password_conf":"bhx1","Change":"Change"},'
@@ -1349,6 +1408,19 @@ def cmd_validate(args: argparse.Namespace) -> int:
                 validated += run_validate_cors(
                     deps, identity=cors_identity, points=cors_points
                 )
+            if path_traversal is not None:
+                path_traversal_identity, path_traversal_points = path_traversal
+                validated += run_validate_path_traversal(
+                    deps, identity=path_traversal_identity, points=path_traversal_points
+                )
+            if nosqli is not None:
+                nosqli_identity, nosqli_points = nosqli
+                validated += run_validate_nosqli(
+                    deps, identity=nosqli_identity, points=nosqli_points
+                )
+            if jwt is not None:
+                _jwt_identity, jwt_points = jwt
+                validated += run_validate_jwt(deps, points=jwt_points)
             if csrf is not None:
                 csrf_identity, csrf_points = csrf
                 validated += run_validate_csrf(
@@ -3210,8 +3282,8 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
         p.add_argument("--max-items", type=int, default=None, dest="max_items",
                        help=h("work items admitted at most (default 500)"))
         p.add_argument("--families", default=None,
-                       help=h("comma list (idor,cmdi,xss,sqli,ssti,open_redirect,cors,csrf); "
-                              "default: all configured"))
+                       help=h("comma list (idor,cmdi,xss,sqli,ssti,open_redirect,cors,"
+                              "path_traversal,nosqli,jwt,csrf); default: all configured"))
         p.add_argument("--no-surface", action="store_const", const=False, default=None,
                        dest="surface", help=h("skip the LLM surface ranking"))
         p.add_argument("--skip-recon", action="store_const", const=True, default=None,

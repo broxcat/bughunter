@@ -353,7 +353,8 @@ def _static_parts() -> list[tuple[str, str]]:
     _, cli_specs = build_runtime_tools(dummy, SessionStore(), include_cmdi=True,
                                        include_xss=True, include_sqli=True,
                                        include_ssti=True, include_open_redirect=True,
-                                       include_cors=True)
+                                       include_cors=True, include_path_traversal=True,
+                                       include_nosqli=True, include_jwt=True)
     parts = [
         ("<AGENTS_MD>", load_agents_md(_PKG)),
         ("<SKILL_MANIFEST>", render_manifest(load_manifest(_SKILLS))),

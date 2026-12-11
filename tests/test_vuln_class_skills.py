@@ -874,7 +874,7 @@ def test_i252_reference_semantics_ordered_union() -> None:
 
 # S10-B1: ssti/open-redirect/cors are now WIRED into the hunt loop (their SKILL dirs are
 # hyphenated), so a code path IS allowed to name them. The rest of NEW stays INERT.
-WIRED = {"ssti", "open-redirect", "cors"}
+WIRED = {"ssti", "open-redirect", "cors", "path-traversal", "nosqli", "jwt"}
 LOADER_NAMES = {"recon", "surface", "idor", "validate", "report", "cmdi", "xss", "csrf", "sqli",
                 *WIRED}
 DYNAMIC_OK = {"task.skill", "skill", "self.skill"}

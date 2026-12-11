@@ -23,6 +23,10 @@ def test_canonical_order() -> None:
     accounts: dict[str, object] = {
         "csrf": {"points": [{"endpoint": "/e", "fields": {"f": "1"}, "success": "ok",
                              "restore": {"f": "0"}}]},
+        "jwt": {"points": [{"endpoint": "/j", "identity": "A"}]},
+        "nosqli": _point("/n"),
+        "path_traversal": {"points": [{"endpoint": "/pt", "param": "p",
+                                       "known_file": "/robots.txt"}]},
         "cors": {"points": [{"endpoint": "/g"}]},
         "open_redirect": _point("/f"),
         "ssti": _point("/s"),
@@ -35,7 +39,8 @@ def test_canonical_order() -> None:
         accounts, enable_mutation=True, enable_timing=False, enable_second_order=False,
     )
     assert [v.family for v in verts] == [
-        "idor", "cmdi", "xss", "sqli", "ssti", "open_redirect", "cors", "csrf",
+        "idor", "cmdi", "xss", "sqli", "ssti", "open_redirect", "cors",
+        "path_traversal", "nosqli", "jwt", "csrf",
     ]
 
 
@@ -64,6 +69,8 @@ def test_cli_aliases_point_at_moved_helpers() -> None:
         "_seed_sqli_endpoints", "_csrf_config", "_seed_csrf_endpoints",
         "_ssti_config", "_seed_ssti_endpoints", "_open_redirect_config",
         "_seed_open_redirect_endpoints", "_cors_config", "_seed_cors_endpoints",
+        "_path_traversal_config", "_seed_path_traversal_endpoints",
+        "_nosqli_config", "_seed_nosqli_endpoints", "_jwt_config", "_seed_jwt_endpoints",
     )
     for name in names:
         assert getattr(cli, name) is getattr(verticals, name), name

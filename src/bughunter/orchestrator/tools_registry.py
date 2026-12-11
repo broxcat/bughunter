@@ -12,7 +12,10 @@ from bughunter.tools.vuln.cmdi_probe import CmdiProbe
 from bughunter.tools.vuln.cors_probe import CorsProbe
 from bughunter.tools.vuln.csrf_probe import CsrfProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
+from bughunter.tools.vuln.jwt_probe import JwtProbe
+from bughunter.tools.vuln.nosqli_probe import NosqliProbe
 from bughunter.tools.vuln.open_redirect_probe import OpenRedirectProbe
+from bughunter.tools.vuln.path_traversal_probe import PathTraversalProbe
 from bughunter.tools.vuln.sqli_probe import SqliProbe
 from bughunter.tools.vuln.ssti_probe import SstiProbe
 from bughunter.tools.vuln.xss_probe import XssProbe
@@ -178,6 +181,77 @@ _CORS_PROBE = ToolSpec(
         "identity": "optional label of an authenticated identity (session)",
     },
 )
+_PATH_TRAVERSAL_PROBE = ToolSpec(
+    name="path_traversal_probe",
+    description=(
+        "Path-traversal test (WSTG-ATHZ-01, CWE-22) on one parameter. Prefixes a "
+        "depth-escalating '../' sequence to the basename of a caller-declared PUBLIC marker "
+        "file (known_file, e.g. /robots.txt) and returns facts.traversed: true only when a "
+        "variant's captured response equals a direct fetch of that public file OCTET FOR OCTET "
+        "while a benign non-traversing baseline differs (input-controlled traversal). Reports "
+        "facts.variant_used; writes raw evidence; identities are LABELS. Benign & read-only: "
+        "the ONLY target is the caller-declared PUBLIC file — never /etc/passwd or any "
+        "sensitive path — and nothing is extracted."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL carrying the traversable parameter",
+        "param": "name of the parameter that selects a file/path",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+        "known_file": (
+            "REQUIRED path of a PUBLIC, non-sensitive file on the same host (the marker, "
+            "e.g. /robots.txt) — never a system/config/secret path"
+        ),
+        "extra_params": (
+            "optional object of co-required fields sent alongside the traversal value on "
+            'every request (e.g. {"Submit":"Submit"} for a form that needs them)'
+        ),
+    },
+)
+_NOSQLI_PROBE = ToolSpec(
+    name="nosqli_probe",
+    description=(
+        "NoSQL operator-injection test (WSTG-INPV-05, CWE-943) on one filter/search parameter. "
+        "Wraps a reserved non-matching marker in a not-equal operator (TRUE, should widen the "
+        "result set) versus an equal operator (FALSE, should empty it) over independent trials "
+        "and returns facts.confirmed: true only when the boolean differential is REPRODUCIBLE "
+        "on every trial (TRUE body differs from and is longer than FALSE). Reports "
+        "facts.operator_used and facts.location (query/body); writes raw evidence; identities "
+        "are LABELS. Benign & read-only: only a comparison operator is varied — no extraction "
+        "(no projection, $where, regex dump or auth bypass)."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL carrying the filter/search parameter",
+        "param": "name of the read-only search/filter parameter to inject the operator into",
+        "method": "HTTP method: GET (query bracket notation) or POST (JSON body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+        "body": (
+            "optional JSON-object template string; when given with POST, the operator is "
+            "injected into the body on this field instead of the query"
+        ),
+        "extra_params": (
+            "optional object of co-required fields sent alongside the injected param on "
+            'every request (e.g. {"Submit":"Submit"} for a form that needs them)'
+        ),
+    },
+)
+_JWT_PROBE = ToolSpec(
+    name="jwt_probe",
+    description=(
+        "JWT signature-verification test (WSTG-SESS-10, CWE-347) on one endpoint. Replays "
+        "signature-broken variants of the identity's token (alg:none, stripped, altered) with "
+        "the PAYLOAD UNCHANGED and returns facts.accepted: true only when the original token is "
+        "accepted (2xx), a no-token request is rejected (non-2xx — rules out an endpoint that "
+        "keys off a session cookie), AND a broken variant is still accepted. Reports "
+        "facts.variant_used; writes raw evidence; identities are LABELS. Benign & read-only: "
+        "the payload is never modified, no secret is cracked, nothing is extracted."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL that requires the JWT",
+        "method": "HTTP method: GET or POST; default GET",
+        "identity": "REQUIRED label of the authenticated identity whose JWT is manipulated",
+    },
+)
 _CSRF_PROBE = ToolSpec(
     name="csrf_probe",
     description=(
@@ -219,7 +293,8 @@ def all_tool_specs() -> list[ToolSpec]:
     """
     return [
         _HTTP_PROBE, _RECON_PROBE, _IDOR_PROBE, _CMDI_PROBE, _XSS_PROBE, _SQLI_PROBE,
-        _SSTI_PROBE, _OPEN_REDIRECT_PROBE, _CORS_PROBE, _CSRF_PROBE,
+        _SSTI_PROBE, _OPEN_REDIRECT_PROBE, _CORS_PROBE, _PATH_TRAVERSAL_PROBE, _NOSQLI_PROBE,
+        _JWT_PROBE, _CSRF_PROBE,
     ]
 
 
@@ -234,17 +309,22 @@ def build_runtime_tools(
     include_ssti: bool = False,
     include_open_redirect: bool = False,
     include_cors: bool = False,
+    include_path_traversal: bool = False,
+    include_nosqli: bool = False,
+    include_jwt: bool = False,
 ) -> tuple[dict[str, Tool], list[ToolSpec]]:
     """Full P1 tool set (recon + idor + http_probe) and its catalog.
 
     ``include_cmdi`` adds the command-injection probe; ``include_xss`` adds the reflected-XSS
     probe; ``include_sqli`` adds the SQL-injection probe; ``include_ssti`` adds the server-side
     template-injection probe; ``include_open_redirect`` adds the open-redirect probe;
-    ``include_cors`` adds the CORS probe (all six read-only but active); ``include_csrf`` adds
-    the MUTATING CSRF probe. All are OFF by default so the MCP runtime (the Claude/ChatGPT
-    brain) keeps IDOR as its only vulnerability family — the CLI verticals opt in explicitly,
-    and the MCP runtime calls this positionally so none ever reaches the MCP surface. ``csrf``
-    is mutating and is only enabled by the CLI behind ``--enable-mutation``.
+    ``include_cors`` adds the CORS probe; ``include_path_traversal`` adds the path-traversal
+    probe; ``include_nosqli`` adds the NoSQL-injection probe; ``include_jwt`` adds the JWT
+    signature probe (all nine read-only but active); ``include_csrf`` adds the MUTATING CSRF
+    probe. All are OFF by default so the MCP runtime (the Claude/ChatGPT brain) keeps IDOR as
+    its only vulnerability family — the CLI verticals opt in explicitly, and the MCP runtime
+    calls this positionally so none ever reaches the MCP surface. ``csrf`` is mutating and is
+    only enabled by the CLI behind ``--enable-mutation``.
     """
     tools: dict[str, Tool] = {
         "http_probe": HttpProbe(http),
@@ -270,6 +350,15 @@ def build_runtime_tools(
     if include_cors:
         tools["cors_probe"] = CorsProbe(http, sessions)
         specs.append(_CORS_PROBE)
+    if include_path_traversal:
+        tools["path_traversal_probe"] = PathTraversalProbe(http, sessions)
+        specs.append(_PATH_TRAVERSAL_PROBE)
+    if include_nosqli:
+        tools["nosqli_probe"] = NosqliProbe(http, sessions)
+        specs.append(_NOSQLI_PROBE)
+    if include_jwt:
+        tools["jwt_probe"] = JwtProbe(http, sessions)
+        specs.append(_JWT_PROBE)
     if include_csrf:
         tools["csrf_probe"] = CsrfProbe(http, sessions)
         specs.append(_CSRF_PROBE)

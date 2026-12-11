@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.45 — S10-B1 FIGÉ : 3 verticales bénignes déterministes (ssti, open_redirect, cors) câblées dans la boucle hunt (2026-12-11, branche `feat/s10-b1-verticals`, base 989516c)** :
+> **Statut : v1.46 — S10-B2 FIGÉ : 3 verticales bénignes déterministes (path_traversal, nosqli, jwt) câblées dans la boucle hunt (2026-12-11, branche `feat/s10-b2-verticals`, base 082684a)** :
+> PLAN + contrat exécutable (« Incrément S10-B2 », fin du fichier). 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli et sur B1 :
+> sondes `tools/vuln/{path_traversal,nosqli,jwt}_probe.py`, décision par CODE sur bytes capturés, ordre canonique `idor,cmdi,xss,sqli,ssti,open_redirect,cors,path_traversal,nosqli,jwt,csrf`
+> (3 nouvelles actives read-only APRÈS cors et AVANT csrf mutante). Lève l'inertie S10-A pour ces 3 skills (nommés par la verticale ; `test_i253` amendé,
+> ordre `test_verticals` amendé). Bénin : path_traversal ne lit qu'un `known_file` PUBLIC fourni par l'appelant (jamais `/etc/passwd`), nosqli = différentiel
+> booléen SANS extraction, jwt = alg-none/manipulation de signature payload INCHANGÉE, aucun secret cassé. Manifeste `_manifest.json` + frontmatters `hunt:`
+> INCHANGÉS (déjà anticipés en S10-A). Verticales héritées (idor/cmdi/xss/sqli/csrf + ssti/open_redirect/cors) octet pour octet inchangées. I261–I263, hyp. 526–529.
+>
+> **Historique — v1.45 — S10-B1 FIGÉ : 3 verticales bénignes déterministes (ssti, open_redirect, cors) câblées dans la boucle hunt (2026-12-11, branche `feat/s10-b1-verticals`, base 989516c)** :
 > PLAN + contrat exécutable (« Incrément S10-B1 », fin du fichier). 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli : sondes
 > `tools/vuln/{ssti,open_redirect,cors}_probe.py`, décision par CODE sur bytes capturés, ordre canonique `idor,cmdi,xss,sqli,ssti,open_redirect,cors,csrf`
 > (3 actives read-only AVANT csrf mutante). Lève l'inertie S10-A pour ces 3 skills (nommés par la verticale ; `test_i253` amendé, ordre `test_verticals`
@@ -479,6 +487,19 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.46 (2026-12-11, S10-B2 — 3 verticales bénignes path_traversal/nosqli/jwt câblées dans la boucle hunt)** — PLAN + contrat exécutable. « Incrément
+  S10-B2 » (fin du fichier) : 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli et sur B1. Sondes `tools/vuln/{path_traversal,nosqli,jwt}_probe.py`
+  (mirror `ssti_probe`/`cors_probe`) ; décision par CODE sur bytes capturés. path_traversal : `known_file` PUBLIC REQUIS (jamais `/etc/passwd`), `facts.traversed`
+  ssi une variante d'escalade rend les octets de référence OCTET POUR OCTET ET baseline ≠ référence, `variant_used`, CWE-22, WSTG-ATHZ-01, sévérité HIGH.
+  nosqli : injection d'OPÉRATEUR `$ne`/`$eq` (`location` query|body), différentiel BOOLÉEN reproductible (≥2 essais) SANS extraction, `operator_used="ne"`
+  ($-free), CWE-943, WSTG-INPV-05, sévérité HIGH. jwt : manipulation du token de l'identité (alg-none / sig-stripped / sig-altered), PAYLOAD INCHANGÉ, aucun
+  secret cassé, `facts.accepted` ssi r_valid 2xx ET r_notoken non-2xx (contrôle anti-FP) ET variante manipulée 2xx, `variant_used`, CWE-347, WSTG-SESS-10,
+  sévérité HIGH. Schéma accounts.json : path_traversal `points[{endpoint,param,known_file,method,extra_params}]` (known_file REQUIS), nosqli
+  `points[{endpoint,param,method,body?,extra_params}]`, jwt `points[{endpoint,identity,method}]` (identity REQUISE par point). Ordre canonique
+  `idor,cmdi,xss,sqli,ssti,open_redirect,cors,path_traversal,nosqli,jwt,csrf` (3 nouvelles actives read-only APRÈS cors et AVANT csrf) ; règle famille
+  (underscore) ↔ skill-dir (`path-traversal` tiret). Inertie S10-A LEVÉE pour ces 3 (`test_i253` : `WIRED={…,path-traversal,nosqli,jwt}`) ; ordre `test_verticals`
+  amendé (11 familles). Manifeste `_manifest.json` + frontmatters `hunt:` INCHANGÉS (déjà anticipés en S10-A, confirmé : path-traversal `hunt:[path-traversal]`,
+  nosqli/jwt `hunt:[]`). Verticales héritées octet pour octet inchangées ; `./scripts/check.sh` vert. I261–I263, hyp. 526–529.
 - **v1.45 (2026-12-11, S10-B1 — 3 verticales bénignes ssti/open_redirect/cors câblées dans la boucle hunt)** — PLAN + contrat exécutable. « Incrément
   S10-B1 » (fin du fichier) : 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli. Sondes `tools/vuln/{ssti,open_redirect,cors}_probe.py`
   (mirror `cmdi_probe.py`) ; décision par CODE sur bytes capturés. SSTI : payload fixe `{{1337*7331}}` + variantes de délimiteur bénignes, marqueur
@@ -17214,3 +17235,161 @@ les nouveaux blocs) ; le moteur de campagne ramasse les 3 via `build_verticals` 
   souligné `open_redirect` : aligne la résolution `load_skill_md` sur les verticales existantes sans ambiguïté de clé.
 - **hyp. 525** Les 3 verticales inconditionnelles (aucun flag) car actives read-only : la distinction `--enable-mutation` ne concerne que csrf ;
   mettre un flag par verticale read-only alourdirait le CLI sans gain de sûreté (le guard reste l'autorité).
+
+## Incrément S10-B2 — 3 verticales bénignes déterministes (path_traversal, nosqli, jwt) câblées dans la boucle hunt (FIGÉ v1.46, 2026-12-11 ; base 082684a)
+> Contrat exécutable calqué EXACTEMENT sur les verticales cmdi/xss/sqli existantes et sur B1 (ssti/open_redirect/cors). Décision par CODE sur bytes
+> capturés, config-driven, bénin, read-only. Les 3 skills nommés désormais par la verticale ⇒ lève l'inertie S10-A pour eux SEULS (path-traversal, nosqli,
+> jwt). Aucun `SKILL.md` ni `_manifest.json` modifié (déjà anticipés en S10-A). Verticales héritées idor/cmdi/xss/sqli/csrf + ssti/open_redirect/cors OCTET
+> POUR OCTET inchangées. Gate `./scripts/check.sh` (ruff → mypy → pytest), aucun réseau. I261–I263, hyp. 526–529 (§S10-B2.14).
+
+### S10-B2.1 Famille littérale + ordre canonique (FIGÉS)
+- `Family = Literal["idor","cmdi","xss","sqli","ssti","open_redirect","cors","path_traversal","nosqli","jwt","csrf"]` (pipeline.py).
+- `build_verticals` ordre canonique : `idor, cmdi, xss, sqli, ssti, open_redirect, cors, path_traversal, nosqli, jwt, csrf` — les 3 NOUVELLES verticales
+  actives read-only insérées APRÈS `cors` et AVANT la `csrf` mutante. Les 3 ont `mutating=False`. Insertion inconditionnelle (aucun flag `--enable-*`), car
+  actives read-only (pas de `--enable-mutation`).
+
+### S10-B2.2 Règle de nommage famille (underscore) ↔ skill-dir (tiret) — CRITIQUE
+- `load_skill_md(root, name)` résout `root/name/SKILL.md` puis `root/vuln/name/SKILL.md`. La CHAÎNE skill passée à `_subtask` est le nom de dossier
+  (tiret) ; le littéral Family / le bloc accounts.json / `mode=` sont la forme soulignée.
+- path_traversal : famille `path_traversal` , dir `vuln/path-traversal` , `_subtask(… "path-traversal" …)`  ← TIRET dans `load_skill_md` ; `hypothesis.skill="path-traversal"`.
+- nosqli         : famille `nosqli`         , dir `vuln/nosqli`         , `_subtask(… "nosqli" …)`.
+- jwt            : famille `jwt`            , dir `vuln/jwt`            , `_subtask(… "jwt" …)`.
+- `hypothesis.skill` : comme les verticales existantes passent le nom de skill, on passe ICI aussi la chaîne SKILL-DIR (« path-traversal »).
+
+### S10-B2.3 Clés de faits (signal = `keys[0]` ; valeurs string ⊆ `[A-Za-z0-9_.:-]{1,32}`)
+`_DIGEST_FIELDS` (pipeline.py) ajouts :
+- `"path_traversal": ("traversed", "variant_used")`
+- `"nosqli":         ("confirmed", "operator_used", "location")`  — valeurs `operator_used`/`location` SANS `$` (p.ex. « ne »/« eq », « query »/« body »).
+- `"jwt":            ("accepted", "variant_used")`
+Chaque dict `facts` de sonde porte aussi (comme cmdi) : `captured:true, status, diff, request_ref, response_ref`. JAMAIS de payload/token/secret dans
+`facts`/`summary`.
+
+### S10-B2.4 Sondes — `tools/vuln/{path_traversal,nosqli,jwt}_probe.py` (mirror `ssti_probe`/`cors_probe` EXACTEMENT)
+Commun : classe `<X>Probe` ; `name` = `"path_traversal_probe"`/`"nosqli_probe"`/`"jwt_probe"` ; `category: TestCategory = "ACTIVE_SCANNING"` ;
+`__init__(http, sessions)` ; `run(args, guard, ctx) -> ToolResult` avec `del guard` ; `_headers(identity)` depuis `SessionStore` ; `write_raw` baseline +
+tentatives comme preuve ; `cap_summary(redact_observation_text(…), ctx)` ; dumps via helper `_dump(…)` incluant les en-têtes de réponse. JAMAIS de
+payload/token dans facts/summary. (Les `tools/vuln/*.py` NE sont PAS scannés par le test deny-list ⇒ les vraies chaînes de remontée/opérateur sont permises
+dans le code de sonde.)
+
+**path_traversal_probe** — args `{url, param, method="GET", identity, known_file, extra_params}`. CWE-22, WSTG-ATHZ-01, sévérité HIGH, titre
+`Path traversal on <path> [<param>]`.
+- `known_file` = REQUIS, un chemin de fichier PUBLIC NON sensible sur la cible (le marqueur ; p.ex. `/robots.txt`). JAMAIS `/etc/passwd` ni aucun chemin
+  sensible/système/config.
+- Fetch de référence : un GET direct de `scheme://host<known_file>` sur le MÊME hôte → octets de référence.
+- Baseline : `param` fixé à une valeur bénigne non-remontante → corps baseline.
+- Variantes (`build_variants`) : séquences de remontée en escalade de profondeur préfixées au basename du `known_file` (p.ex. `../`, `../../`, …) ; la 1re
+  qui confirme gagne → `variant_used`.
+- `facts.traversed = True` ssi le corps d'une variante == les octets de référence OCTET POUR OCTET ET le corps baseline != les octets de référence
+  (attribuable à la séquence). Comparer les réponses capturées de la cible seule. Aucune lecture de fichier sensible, aucune extraction.
+
+**nosqli_probe** — args `{url, param, method="GET", identity, body, extra_params}`. CWE-943, WSTG-INPV-05, sévérité HIGH, titre
+`NoSQL injection on <path> [<param>]`.
+- Injection d'OPÉRATEUR (famille `$ne`/`$eq`). `location="query"` quand GET/sans body : injection via notation objet entre crochets dans la query
+  (`param[$ne]=<marker>` VRAI vs `param[$eq]=<marker>` FAUX). `location="body"` quand `method=POST` ET `body` fourni (un gabarit JSON string) : le parser,
+  mettre `param` à `{"$ne":<marker>}` (VRAI) / `{"$eq":<marker>}` (FAUX), envoyer `application/json`.
+- Baseline : `param` = littéral bénin.
+- Confirmé par un DIFFÉRENTIEL BOOLÉEN reproductible sur réponses capturées : VRAI élargit l'ensemble vs FAUX le vide/réduit (mesure déterministe :
+  corps VRAI != corps FAUX ET `len(VRAI) > len(FAUX)`), reproductible sur ≥ 2 essais indépendants. AUCUNE extraction. `operator_used="ne"`.
+- Seulement un champ de recherche/filtre read-only (jamais un login ni un formulaire mutant).
+
+**jwt_probe** — args `{url, method="GET", identity}` (`identity` REQUISE ; pas de `param`). CWE-347, WSTG-SESS-10, sévérité HIGH, titre
+`JWT signature not verified on <path>`.
+- Manipuler le JWT de `identity` (lu depuis ses en-têtes `SessionStore` : Authorization Bearer d'abord, sinon une valeur de cookie qui est un JWT à
+  3 segments). PAYLOAD INCHANGÉ de bout en bout. JAMAIS de brute-force/crack du secret, JAMAIS d'extraction.
+- Variantes (`build_variants`) : « alg-none » (header alg→none, signature vide), « sig-stripped » (`header.payload.`), « sig-altered » (signature remplacée
+  par un base64url poubelle). La 1re acceptée gagne → `variant_used`.
+- Les requêtes n'envoient QUE le bearer Authorization (manipulé), PAS les autres cookies de l'identité (isole la vérification du token) : r_valid (token
+  original → attendu 2xx), r_notoken (sans Authorization → attendu non-2xx), r_manip par variante.
+- `facts.accepted = True` ssi r_valid est 2xx ET r_notoken est non-2xx (prouve que l'endpoint EXIGE+vérifie le token — élimine le FP « se cale sur le cookie
+  de session / ignore le token ») ET une variante manipulée est 2xx. Vrai négatif = variante manipulée rejetée (signature appliquée). Bénin : payload
+  inchangé, aucun secret cassé.
+
+### S10-B2.5 Dataclasses Point (pipeline.py) — frozen
+- `PathTraversalPoint(endpoint:str, param:str, known_file:str, method:str="GET", extra_params:dict[str,str]={})`
+- `NosqliPoint(endpoint:str, param:str, method:str="GET", body:str|None=None, extra_params:dict[str,str]={})`
+- `JwtPoint(endpoint:str, identity:str, method:str="GET")`  # identity PAR POINT (jwt manipule le token de CETTE identité)
+
+### S10-B2.6 Fonctions pipeline.py (mirror hunt_ssti_one/validate_ssti_one & hunt_cors_one familles)
+- path_traversal : `hunt_path_traversal_one, validate_path_traversal_one, run_hunt_path_traversal, run_validate_path_traversal` (point keyé `(path,param)`
+  comme ssti ; chaîne skill « path-traversal »).
+- nosqli         : `hunt_nosqli_one, validate_nosqli_one, run_hunt_nosqli, run_validate_nosqli` (keyé `(path,param)` ; chaîne skill « nosqli »).
+- jwt            : `hunt_jwt_one, validate_jwt_one, run_hunt_jwt, run_validate_jwt` (keyé `path` seul comme cors — jwt n'a pas de param ; lead_key param
+  `""` ; identity prise DU POINT, c.-à-d. `hunt_jwt_one` appelé avec `identity=point.identity`).
+- `hunt_*_one` : tag famille = famille soulignée ; `_subtask(deps,"hunter",<CHAÎNE-SKILL-DIR>, goal, …)` ; `facts = _last_facts(steps, "<probe>_name")` ;
+  `add_endpoint tested_for` ; `add_hypothesis` (state confirmed/rejected, wstg, `skill=<CHAÎNE-SKILL-DIR>`). Draft finding SEULEMENT quand
+  `signal AND facts.captured`. Gestion scope/budget/partial-refused IDENTIQUE à ssti.
+- `validate_*_one` : `skill="validate"` (générique) ; `confirmed = facts.get(<signal>) and facts.get("captured")`.
+- `run_hunt_*` / `run_validate_*` : boucle sur `untested_endpoints(deps.memory, <famille>)` et `draft_findings` filtrés par `hyp.family == <famille>`.
+
+### S10-B2.7 verticals.py (mirror _SstiVertical / _CorsVertical)
+- Parsers : `_path_traversal_config` (comme `_ssti_config`, plus exiger un `known_file` non vide par point), `_nosqli_config` (comme `_ssti_config` plus
+  `body:str` optionnel) ; `_jwt_config` (points portant chacun une `identity` REQUISE ; identity au niveau famille inutilisée/None).
+- Seeders : `_seed_path_traversal_endpoints`, `_seed_nosqli_endpoints` (keyé `(path,param)`) ; `_seed_jwt_endpoints` (keyé `path` seul comme cors ; params
+  placeholder).
+- Dataclasses `_PathTraversalVertical`, `_NosqliVertical` (mirror `_SstiVertical`, point par `(path,param)`) ; `_JwtVertical` (mirror `_CorsVertical` mais
+  passe `point.identity`). Les 3 famille posée, `mutating=False`.
+- `build_verticals` : insérer `if want("path_traversal")…`, `if want("nosqli")…`, `if want("jwt")…` APRÈS cors et AVANT csrf. Les 3 inconditionnels.
+
+### S10-B2.8 tools_registry.py, cli.py, AGENTS.md
+- **tools_registry.py** : importer `PathTraversalProbe/NosqliProbe/JwtProbe` ; ajouter `_PATH_TRAVERSAL_PROBE/_NOSQLI_PROBE/_JWT_PROBE` ToolSpecs ;
+  `all_tool_specs()` les append (3) ; `build_runtime_tools(…)` ajoute kwargs `include_path_traversal=False, include_nosqli=False, include_jwt=False`,
+  chacun gatant un tool + spec. Surface MCP reste recon/idor seule (off par défaut ; le CLI opt-in).
+- **cli.py** : importer `run_hunt_path_traversal/validate`, `run_hunt_nosqli/validate`, `run_hunt_jwt/validate` (pipeline) et
+  `_path_traversal_config/_seed_path_traversal_endpoints`, `_nosqli_config/_seed_nosqli_endpoints`, `_jwt_config/_seed_jwt_endpoints` (verticals).
+  `_build_deps` : `build_runtime_tools(…, include_path_traversal=True, include_nosqli=True, include_jwt=True)`. `cmd_hunt` : parser les 3 configs ; seed +
+  ligne `mode=path_traversal|nosqli|jwt` (mirror la ligne ssti, même forme) + `run_hunt_*` ; ajouter au garde « rien de configuré » `if idor or … or`.
+  `cmd_validate` : parser + `run_validate_*` ; ajouter au garde `if … is None` ; étendre les exemples d'aide. Étendre la liste d'aide `--families`
+  (cli.py ~l.3213) pour inclure `path_traversal,nosqli,jwt`. Les 3 INCONDITIONNELS (aucun nouveau flag).
+- **AGENTS.md** (src/bughunter/AGENTS.md) : ajouter bullets `path_traversal_probe{…}` / `nosqli_probe{…}` / `jwt_probe{…}` sous « Available tools »
+  (mirror le bullet ssti_probe) ; déclarer les 3 read-only/bénins et HORS surface MCP ; ajouter CWE/WSTG aux exemples cwe[]/wstg[] du schéma Finding :
+  CWE-22 + WSTG-ATHZ-01 (path traversal), CWE-943 + WSTG-INPV-05 (nosqli), CWE-347 + WSTG-SESS-10 (jwt).
+
+### S10-B2.9 Schéma accounts.json par classe (FIGÉ)
+- `path_traversal` : `{ "identity": str?, "points": [ {"endpoint": str, "param": str, "known_file": str, "method": str="GET", "extra_params": {str:str}} ] }`  — known_file REQUIS.
+- `nosqli`         : `{ "identity": str?, "points": [ {"endpoint": str, "param": str, "method": str="GET", "body": str?, "extra_params": {str:str}} ] }`.
+- `jwt`            : `{ "points": [ {"endpoint": str, "identity": str, "method": str="GET"} ] }`  — identity REQUISE par point.
+Aucun accounts.json golden existant ne porte ces blocs ⇒ sorties CLI golden existantes inchangées par la config.
+
+### S10-B2.10 INVARIANTS (non négociables)
+1. **Bénin** : aucun code exec, aucune donnée extraite, aucune lecture de fichier sensible (path_traversal n'utilise qu'un `known_file` PUBLIC fourni par
+   l'appelant), aucun secret cassé (jwt : alg-none / manipulation de signature seule, payload inchangé), aucune extraction NoSQL (différentiel booléen seul).
+2. **Actif = read-only** : les 3 verticales `mutating=False` ; aucun `--enable-mutation`.
+3. **Evidence-first** : AUCUN finding sans bytes capturés (`facts.captured` requis en plus du signal). Pas de capture ⇒ pas de finding.
+4. **Validator indépendant** : `validate_*_one` re-teste via la sonde.
+5. **Budget RPS respecté** : sondes bornées (escalade, 1re qui confirme gagne ; nosqli ≥ 2 essais de reproductibilité gardés petits). Le correctif de pacing
+   global S-RATE-1 reste au BACKLOG (non introduit ici).
+6. **HORS surface MCP** : CLI opt-in ; MCP/xbow appellent `build_runtime_tools` positionnellement (nouvelles sondes off par défaut).
+
+### S10-B2.11 Levée d'inertie (test_i253) — EXACTE
+- `tests/test_vuln_class_skills.py::test_i253…` amendé : `WIRED = {"ssti","open-redirect","cors","path-traversal","nosqli","jwt"}` (noms de DOSSIER skill,
+  tiret). `LOADER_NAMES` fait déjà `*WIRED`. Toutes les autres assertions I244–I256 INCHANGÉES. NE PAS toucher un `SKILL.md` ni un `_manifest.json` :
+  nosqli/jwt gardent `hunt: []` et path-traversal garde `hunt: ["path-traversal"]` — le champ frontmatter `hunt` mappe à une CHECKLIST hunt (sous-système
+  distinct, hors périmètre ici), PAS à l'inertie WIRED. La table EXPECTED reste octet pour octet identique.
+
+### S10-B2.12 Tests qui changent / s'ajoutent (goldens/oracles justifiés)
+1. `tests/test_verticals.py` ordre canonique → la liste 11 familles ci-dessus ; le test d'import d'alias gagne les 6 noms `_path_traversal_config,
+   _seed_path_traversal_endpoints, _nosqli_config, _seed_nosqli_endpoints, _jwt_config, _seed_jwt_endpoints`.
+2. `tests/test_vuln_class_skills.py::test_i253` : voir §S10-B2.11.
+3. `tests/test_step_budget.py` : importer les 3 classes Point + 3 specs `_*_PROBE` ; les ajouter à `_SPECS`, `_POINTS`, `_ACCOUNTS`.
+4. `tests/test_campaign_step_budget.py::test_every_cause_couple_fits_with_the_frozen_margin` : la longueur pire-cas du feedback croît car le nom de famille
+   le plus long est désormais **« path_traversal » (14 car.)**, 1 de plus que « open_redirect » (13). Pire attendu `146→147`, marge `240-147=93`. (Valeur
+   exacte à confirmer en exécutant le test ; le reviewer vérifie.)
+5. `tests/test_routing_single_card_golden.py` `_static_parts` : ajouter `include_path_traversal=True, include_nosqli=True, include_jwt=True` à son appel
+   `build_runtime_tools` ; régénérer les deux snapshots de prompt (`routing_single_card.json`, `burp_off.json`) avec `BUGHUNTER_REGEN_GOLDEN=1` (catalogue
+   MCP inchangé — nouvelles sondes hors surface).
+6. NOUVEAUX tests (convention per-vertical/per-cli/per-probe) : `tests/test_{path_traversal,nosqli,jwt}_probe.py` (MockTransport, positif confirme /
+   healthy = vrai négatif 0 FP / aucun token dans facts|summary / scope-gated / preuve capturée) ; `tests/test_verticals_{path_traversal,nosqli,jwt}.py`
+   (hermétique) ; `tests/test_cli_{path_traversal,nosqli,jwt}.py`.
+
+### S10-B2.13 Régression (reviewer)
+idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées en comportement ; sorties CLI golden existantes inchangées par la config ;
+`./scripts/check.sh` VERT.
+
+### S10-B2.14 Hypothèses prises (S10-B2)
+- **hyp. 526** path_traversal confirmé = égalité OCTET POUR OCTET d'une réponse de remontée à un fetch direct d'un `known_file` PUBLIC fourni par
+  l'appelant, différant d'un baseline bénin ⇒ entrée tracée, bénin, zéro lecture de fichier sensible.
+- **hyp. 527** l'identity jwt est PAR POINT (le schéma est `{endpoint,identity,method}`) car la manipulation vise le token d'une identité précise ;
+  l'identity au niveau famille est inutilisée pour jwt.
+- **hyp. 528** jwt « accepté/rejeté » décidé par 2xx vs non-2xx avec un contrôle OBLIGATOIRE de rejet sans token, qui élimine le faux positif documenté
+  « l'endpoint se cale sur un cookie de session ».
+- **hyp. 529** reproductibilité nosqli : ≥ 2 essais du couple VRAI/FAUX, gardés petits pour respecter le budget RPS.
