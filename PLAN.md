@@ -1,6 +1,12 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.40 — S9-B FIGÉ : packaging harness externes (Pi, OpenCode, Qwen Code) + durcissements UA (2026-12-11, branche `feat/s9-harness-packaging`, base 343e548)** :
+> **Statut : v1.41 — S9-C FIGÉ : correctifs post-S9-B — détection d'outils ELF-aware, `burp doctor [target]`, packaging (2026-12-11, branche `feat/s9-fixes`, base 180c217)** :
+> PLAN seul (« Incrément S9-C », fin du fichier), décisions lead. `SubprocessRunner.available` : un ELF n'est JAMAIS exclu, seul un non-ELF sous un
+> dossier de scripts Python l'est (ferme suivi S9B (5), contournement du test nmap réel retiré) ; `burp doctor [target]` : UA du `scope.json`
+> EXISTANT, lecture seule, absent ⇒ exit 2 avant connexion (ferme (4)) ; connecteur ChatGPT `models/claude-opus.yaml`, docs `bughunter_<target>/`
+> (ferme (6)). Goldens, scope_guard, parseurs recon intacts ; (3) UA des sorties non cible ouvert. I231–I235, hyp. 481–486.
+>
+> **Historique — v1.40 — S9-B FIGÉ : packaging harness externes (Pi, OpenCode, Qwen Code) + durcissements UA (2026-12-11, branche `feat/s9-harness-packaging`, base 343e548)** :
 > PLAN seul (« Incrément S9-B », fin du fichier), décisions lead. Trois manifestes pour le MÊME `bughunter mcp serve` stdio (+ Burp HTTP loopback
 > littéral), model-free, mutation off, UA littéral Claude ; `mcp serve` : cible positionnelle optionnelle, sinon `$BUGHUNTER_TARGET` (Pi) ; env UA
 > validée (`UserAgentEnvError` ⊂ `ConfigFileError`, message sans valeur) ; nmap vérifié sur vrai binaire (relance sans `--script-args` seulement
@@ -444,6 +450,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.41 (2026-12-11, S9-C — correctifs post-S9-B)** — PLAN seul. « Incrément S9-C » : `available` ELF-aware (règle A : un ELF n'est jamais exclu ;
+  non-ELF ou illisible sous un dossier Python exclu ; hors de ces dossiers rien n'est lu), `_is_elf`/`ELF_MAGIC` ; `burp doctor [target]` (UA du
+  `scope.json` existant, lecture seule ; absent/invalide ⇒ exit 2 avant connexion, `BURP_DOCTOR_NO_SCOPE`) ; connecteur ChatGPT `models/claude-opus.yaml`,
+  `bughunter_<target>/` ; contournement du test nmap réel retiré. Ferme S9B (4)(5)(6) ; (3) ouvert. I231–I235, hyp. 481–486.
 - **v1.40.1 (2026-12-11, S9-B — livraison)** — §S9-B.11 : PASS au premier passage ; branche B nmap appliquée (NOLUA refuse) ; commit `fix(nmap)`
   séparé accepté ; 2 cas I228 ajoutés par le lead (survivant `fullmatch`→`search`) ; suivis S9B (1)(2) fermés, (5) ouvert.
 - **v1.40 (2026-12-11, S9-B — packaging harness externes + durcissements UA)** — PLAN seul. « Incrément S9-B » : faits Pi/OpenCode/Qwen Code
@@ -16277,3 +16287,92 @@ NMAP_NO_NSE_NOTE: Final = "nmap without NSE: --script-args dropped"
    exclut donc `/usr/bin` ⇒ `SubprocessRunner.available("nmap")` faux pour tout outil apt (nmap « not installed » en production sur ce poste) ;
    (6) hors périmètre, constaté : `packaging/README.md` cite encore `state/<target>/scope.json`, `packaging/chatgpt/connector.json` passe
    `--model models/or-claude-opus.yaml` (carte absente de `models/`) — à traiter en S9C avec le Get Started.
+
+## Incrément S9-C — correctifs post-S9-B (FIGÉ v1.41, 2026-12-11 ; base 180c217)
+> PLAN seul. Décisions lead figées ; « (précision) » = architecte. Ferme les suivis S9B (4) `burp doctor` à cible, (5) `_python_script_dirs` masque
+> `/usr/bin`, (6) restes de packaging (§S9-B.11(5)). (3) UA des sorties non cible reste OUVERT ; Get Started du README hors périmètre. I231–I235, hyp. 481–486.
+
+### S9-C.1 Faits (code à 180c217)
+(F1) `_python_script_dirs()` (tools/recon/external.py:105) = `dirname(realpath(sys.executable))` ∪ sysconfig `scripts`/`purelib` ; `available` (l.124) :
+`which` → `realpath` → exclu si sous l'un d'eux. Seule raison d'être : le script console du paquet Python `httpx` (fichier TEXTE, shebang Python) ne doit
+pas passer pour le binaire Go de ProjectDiscovery. Venv uv dont python → `/usr/bin/python3.12` ⇒ `/usr/bin` exclu ⇒ nmap apt « not installed ».
+Contournement : `tests/test_s9b_nmap_real.py:97-100` (commentaire + `monkeypatch.setattr(external, "_python_script_dirs", lambda: set())`).
+(F2) `cmd_burp_doctor` (cli.py:1365) : `load_dotenv` → `load_burp_config` → `required_user_agent()` (§S9.7(2)) → `_burp_client_factory(cfg, user_agent=…)`
+(cli.py:1326) ; parseur cli.py:3924 sans cible. Aucun « nom de cible invalide » : `safe_target_name` (config.py:61) normalise toujours ; `cmd_user_agent`
+(cli.py:1149) teste `S_ISREG(scope_path(t).lstat().st_mode)` puis `load_scope` (lecture seule, sans vue).
+(F3) `packaging/chatgpt/connector.json` : `--model models/or-claude-opus.yaml` (absente ; `models/` = `claude-{opus,sonnet,haiku}.yaml`, `routing/example.yaml`),
+`$comment` `state/<target>/scope.json` ; idem `packaging/README.md:39`, `packaging/chatgpt/instructions.md:27`. Seule mention légitime :
+`packaging/systemd/README.md:32` (« Migration from the `state/<target>/` layout ») ; `state/bughunter_<target>` (systemd) est correct.
+
+### S9-C.2 Détection d'outils (FIGÉE, règle A ; tooling)
+1. `available(tool)` : `which` `None` ⇒ False ; `real = realpath(p)` hors de tout dossier `_python_script_dirs()` ⇒ True SANS lire le fichier ; sous l'un
+   d'eux ⇒ `_is_elf(real)`. Un ELF (nmap, tout binaire Go) n'est JAMAIS exclu, même voisin de python dans `/usr/bin`.
+2. `_is_elf(path)` : lit au plus 4 octets en binaire ; True ssi == `ELF_MAGIC` ; fichier court ou `OSError` (illisible, répertoire, disparu) ⇒ False, ne lève
+   jamais ⇒ un fichier illisible sous un dossier Python reste exclu (comportement antérieur).
+3. Le conflit d'origine reste fermé : pip/uv installent le `httpx` Python comme script TEXTE à shebang, jamais ELF ⇒ toujours exclu dans le venv ; le
+   `httpx` Go hors venv passe comme avant. `_python_script_dirs()` : signature et corps inchangés (docstring seule mise à jour).
+
+### S9-C.3 `burp doctor [target]` (FIGÉ ; tooling)
+1. Parseur : positionnelle `target`, `nargs="?"`, `default=None`. Absente ⇒ comportement INCHANGÉ (`required_user_agent()`, §S9.7(2)).
+2. Présente — ordre figé, tout AVANT `_burp_client_factory` : config Burp (inchangé) → `path = config.scope_path(target)` ; `S_ISREG(path.lstat().st_mode)`
+   faux ou `OSError` ⇒ `_fail(BURP_DOCTOR_NO_SCOPE.format(target=target))` (exit 2, JAMAIS de repli global) → `load_scope(path)` ; `ValueError`/`OSError`
+   (`ScopeError` incluse) ⇒ `_fail(f"burp doctor: invalid scope.json: {exc}")` → `ua = config.resolve_user_agent(scope)[0]` ; `ConfigFileError` (dont
+   `UserAgentEnvError`) ⇒ exit 2, message actuel (chemin + raison, sans valeur) → `_burp_client_factory(cfg, user_agent=ua)`, appelée UNE fois.
+3. Lecture seule stricte : ni `config.resolve_scope` ni `_resolve_scope` (ni dérivation ni vue `scope.md`), aucun workspace créé, aucun `ScopeGuard` ;
+   le scope ne sert QU'À l'UA. Lignes stdout (`_burp_doctor_lines`) inchangées.
+
+### S9-C.4 Packaging (FIGÉ ; tooling)
+1. `connector.json` `args` == `["--model", "models/claude-opus.yaml", "mcp", "serve", "<TARGET>"]` ; `$comment`, `packaging/README.md:39`,
+   `packaging/chatgpt/instructions.md:27` : `bughunter_<target>/scope.json` (racine `$BUGHUNTER_STATE_DIR` sinon CWD, cf. `packaging/systemd/README.md:29`).
+   `packaging/claude/**` (model-free), `scripts/setup.sh`, `README.md` NON touchés.
+2. Statique : sous `packaging/`, la sous-chaîne `state/<target>` (casse exacte) n'apparaît que dans `packaging/systemd/README.md` sur une ligne contenant
+   `Migration from the` ; tout chemin `models/[A-Za-z0-9_./-]+\.yaml` cité sous `packaging/` ou dans `README.md` existe (relatif à la racine du dépôt).
+
+### S9-C.5 Contrat (signatures figées, corps libres)
+```python
+# tools/recon/external.py (tooling)
+ELF_MAGIC: Final = b"\x7fELF"
+def _is_elf(path: str) -> bool                      # ≤ 4 octets lus ; court/OSError ⇒ False ; ne lève jamais
+def _python_script_dirs() -> set[str]                # inchangée
+class SubprocessRunner:
+    def available(self, tool: str) -> bool           # §S9-C.2(1) ; `_is_elf` résolu au moment de l'appel (espionnable)
+# cli.py (tooling)
+BURP_DOCTOR_NO_SCOPE: Final = ("burp doctor: no scope.json for '{target}'; create it first "
+                               "(e.g. bughunter recon {target})")
+def cmd_burp_doctor(args: argparse.Namespace) -> int    # args.target: str | None
+def _burp_client_factory(cfg: BurpMcpConfig, *, user_agent: str) -> BurpMcpClient   # inchangée
+```
+
+### S9-C.6 Invariants (tests NOUVEAUX ; le reviewer les vérifie et les mutation-teste)
+- **I231 Détection** — `tests/test_s9c_tool_detection.py` : (a) tmp avec `python3.12` factice (`sys.executable` monkeypatché), `nmap` = `ELF_MAGIC` +
+  bourrage (+x), `httpx` texte `#!/usr/bin/python3` (+x), `PATH` = ce dossier ⇒ nmap True, httpx False ; fichier de 3 octets ⇒ False ; `_is_elf` sur
+  un répertoire et sur un chemin absent ⇒ False (chmod 000 inopérant sous root) ; outil hors dossiers Python ⇒ True, espion `_is_elf` jamais appelé ;
+  (b) `/usr/bin/nmap` présent ⇒ `PATH="/usr/bin"`, `sys.executable="/usr/bin/python3.12"` ⇒ True ; sinon skip.
+- **I232 nmap réel** — l.97-100 de `tests/test_s9b_nmap_real.py` supprimées, test vert ; garde : aucun `setattr(…, "_python_script_dirs", …)` sous `tests/`.
+- **I233 burp doctor** — `tests/test_s9c_burp_doctor_target.py` : `user_agent` du `scope.json` ≠ UA global ⇒ c'est lui qui atteint la fabrique espion ;
+  workspace absent, `scope.json` absent ou invalide ⇒ exit 2, stderr exacte, fabrique jamais appelée ; sans cible ⇒ UA global inchangé ; arborescence
+  octet pour octet identique après chaque cas (aucun `scope.md`) ; env UA invalide + UA de scope ⇒ connexion avec l'UA de scope (I226).
+- **I234 Packaging** — `tests/test_s9c_packaging_paths.py` : §S9-C.4(1) args exacts, §S9-C.4(2) ; `tests/test_packaging.py` vert.
+- **I235 Périmètre** — `security/**` (scope_guard), `src/bughunter/mcp/**`, `packaging/{claude,pi,opencode,qwencode,systemd}/**`, `scripts/setup.sh`,
+  `README.md`, `tests/golden/**` octet pour octet inchangés (`git diff 180c217`) ; external.py : seuls `available`, `_is_elf`, `ELF_MAGIC`, docstring de
+  `_python_script_dirs` changent (`_parse_*`, `run_*` intacts) ; AUCUNE régénération de golden (les goldens ne bougent pas).
+
+### S9-C.7 Rôles, gate, commits
+1. Exactement **architect** (ce PLAN), **tooling-engineer** (external.py, cli.py `burp doctor`, `packaging/{chatgpt/**,README.md}`, tests I231–I234,
+   retrait du contournement), **reviewer** (sans écriture : gate + mutants).
+2. Gate : `./scripts/check.sh` vert (make absent : script direct) ; `git diff --stat 180c217` ⊂ {`PLAN.md`, `src/bughunter/tools/recon/external.py`,
+   `src/bughunter/cli.py`, `packaging/chatgpt/{connector.json,instructions.md}`, `packaging/README.md`, `tests/test_s9c_*.py`, `tests/test_s9b_nmap_real.py`}
+   et I235, sinon BLOCK. Mutants ROUGES : test ELF retiré (nmap exclu), exclusion retirée (httpx passe), `_is_elf` appelé hors dossiers Python, magie
+   tronquée, `OSError` propagée ou ⇒ True, repli global si scope absent, `resolve_scope` (vue écrite), fabrique appelée avant l'erreur de scope, cible
+   ignorée, `or-claude-opus` restauré, `state/<target>` réintroduit.
+3. Commits : `docs(plan): S9-C frozen — ELF-aware recon tool detection, burp doctor target, packaging fixes (v1.41)` (architect) ;
+   `fix(recon): ELF-aware tool detection; burp doctor optional target; packaging fixes (S9-C)` (tooling) ; livraison (lead, PLAN).
+
+### S9-C.8 Hypothèses prises
+- **hyp. 481** Règle A plutôt que B (nom `httpx`) : prouvable hermétiquement, sans liste de noms ; tout futur homonyme script Python reste couvert.
+- **hyp. 482** Magie ELF seule : `which` vérifie déjà `X_OK` ; Linux est la cible ; un lanceur Windows (PE, `MZ`) resterait exclu, comme voulu.
+- **hyp. 483** Illisible sous un dossier Python ⇒ exclu (fail closed, antérieur) ; hors de ces dossiers rien n'est lu (aucun effet de bord nouveau).
+- **hyp. 484** Pas de « nom de cible invalide » distinct (`safe_target_name` normalise, comme `user-agent`/`notebook`) : un nom sans workspace tombe dans
+  « scope.json absent » ⇒ exit 2 ; aucun nouveau validateur de nom.
+- **hyp. 485** Scope absent ⇒ erreur, pas de repli global : nommer une cible = vouloir l'UA de CETTE cible ; un repli masquerait une faute de frappe.
+- **hyp. 486** `README.md` racine seulement LU par I234 (déjà conforme) ; le Get Started reste un sujet S9C distinct.
