@@ -9,6 +9,9 @@
 > **v1.37.1** : S8-A LIVRÉ — revue PASS au second passage (§S8-A.9 : 2 checks `active` à méthode mutante restreints, I194 resserré sur
 > tout titre `#`), gate vert `12390 passed, 2 skipped`, mutants 29/29 tués ; 0 copie verbatim, denylist 0 ; manifeste principal et goldens
 > intacts ; suivi S8B ouvert (`ssrf.md` check 4, téléversement).
+> **v1.37.2** : S8-A AMENDÉ (§S8-A.10, addendum partie B, 2026-12-11) — effet de bord ⇒ `mutating` ; `active` = lecture seule (sonde de
+> méthode ≤ OPTIONS/HEAD) ; `risk_rules` dans l'index (`schema` 2) = contrat d'entrée S8B ; `surface` à 14 (`file-upload` retiré) ;
+> 7 checklists à corriger (ssrf, xxe, csrf, ssti, sqli, fw-django, cms-wordpress) ; lexique d'effet de bord. I200–I202, hyp. 437–443.
 >
 > **Historique — v1.36 — S6-4 FIGÉ : guard — chemin canonique, exclusions durcies (2026-12-10, branche `feat/s6-guard-exclusion-hardening`, base 04ee258)** :
 > PLAN seul (« Incrément S6-4 », fin du fichier), décisions utilisateur + lead. `scope.py` : `canonical_path` (public, point UNIQUE de
@@ -413,6 +416,11 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.37.2 (2026-12-11, S8-A — amendement risk/effet de bord)** — PLAN seul. §S8-A.10 (addendum utilisateur, partie B) : invariant
+  durci (tout effet de bord ⇒ fichier `mutating` ; `active` = lecture seule, sonde de méthode ≤ OPTIONS/HEAD ; un fichier = un `risk`) ;
+  `hunt/_manifest.json` : clé `risk_rules` (`always`/`default`/`human-opt-in`), `schema` 2 ; `surface` 14 (`file-upload` retiré) ;
+  `ssrf.md` check 4 = canari `callback_allowlist` ou différentiel ; balayage : xxe, csrf, ssti, sqli, fw-django, cms-wordpress ;
+  lexique figé. I200–I202 (I191, I192 amendés), hyp. 437–443. Partie A (sélection/score par risque) = S8B, non figée.
 - **v1.37.1 (2026-12-10, S8-A — livraison)** — PLAN seul. §S8-A.9 : revue BLOCK (méthodes mutantes dans `recon.md` check 5 et
   `fw-django.md` check 4 ; I194 aveugle à `###`) puis PASS ; gate vert `12390 passed, 2 skipped` ; mutants 29/29 tués ; commits `c0cc333`
   + `c468ec7` + commit du lead ; suivi S8B ouvert (`ssrf.md` check 4).
@@ -3603,6 +3611,21 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      traite l'absence.
 436. **(S8-A) Une checklist ne produit jamais de finding** — YES = piste transmise (skill existant ou « candidate lead ») ; un finding exige
      toujours la preuve brute capturée d'une verticale et le Validator (règle 5).
+437. **(S8-A.10) `active` = lecture seule, marqueur permis dans un paramètre GET/POST** — xss, sqli, ssti, recon portent leurs sondes
+     dans des paramètres ; l'interdit est l'effet, pas le verbe d'une requête de lecture ; seule la SONDE de méthode est bornée à OPTIONS/HEAD.
+438. **(S8-A.10) Requête porteuse non mutante ; session propre ≠ effet de bord** — un marqueur dans une requête qui persiste ou envoie
+     (commentaire, profil, inscription, webhook enregistré, import) écrit ⇒ `mutating` ; connexion/déconnexion d'un compte de test
+     pré-provisionné = visiteur normal ; essais échoués répétés (compteur, verrouillage) = effet de bord.
+439. **(S8-A.10) `risk_rules` en donnée, `schema` 2** — l'ensemble exact de clés change ; aucun lecteur de 1 (F6) ; S8B peut refuser un
+     index ≠ 2 (surcharge sans règle ⇒ fail closed) ; le plancher `mutating` reste aussi en code (règle 4).
+440. **(S8-A.10) `file-upload` retiré (14 surfaces) plutôt qu'assouplir 429** — préférence utilisateur ; aucune valeur morte ;
+     réintroduction = delta PLAN + checklist `mutating` de téléversement.
+441. **(S8-A.10) `state-change` retiré de `csrf`** — `file-upload`/`state-change` = surfaces dont l'exercice EST l'effet de bord, réservées
+     à `mutating` ; csrf ne fait que lire, sa précondition reste dans « Applies when » ; `state-change` garde un usage (mass-assignment).
+442. **(S8-A.10) Lexique étendu à « Applies when »** — les violations ssrf, xxe, ssti y vivaient ; « Hand-off » exempté (il nomme le skill
+     mutant `csrf`).
+443. **(S8-A.10) Jetons de méthode en casse SENSIBLE, verbes à complément** — évite l'anglais « put »/« patch », `send an OPTIONS
+     request`, `registers a handler`, `an email address` ; mesuré : 0 après corrections, 17 en zones exemptées (lexique non vide de sens).
 
 ---
 
@@ -15433,9 +15456,10 @@ noms, dans l'ordre : recon, surface, idor, cmdi, xss, sqli, csrf, validate. (F8)
 1. `src/bughunter/skills/hunt/` PLAT = `_manifest.json` + un `<id>.md` par checklist, RIEN d'autre (ni sous-dossier, ni `SKILL.md`, ni
    `__init__.py`). `id` = nom de fichier sans `.md`, `^[a-z0-9]+(-[a-z0-9]+)*$`. Résolution = `assets.skills_root() / "hunt"` (F1).
 2. Manifeste principal INCHANGÉ (F4, F5, F7) : aucune entrée `hunt/`.
-3. `hunt/_manifest.json` = OBJET, clés EXACTES `schema` (= 1), `vocab` (clés EXACTES `vuln_class`, `stack`, `surface`, `risk` = les
-   littéraux §S8-A.3), `checklists` (triées par `id`, ids uniques). Entrée = clés EXACTES `id`, `path` (= `"<id>.md"`, relatif à `hunt/`),
-   `vuln_class`, `stack`, `surface`, `wstg`, `risk`, `source`, `budget_tokens` (int, ≤ 1500).
+3. `hunt/_manifest.json` = OBJET, clés EXACTES `schema` (= 1 ; v1.37.2 : = 2 + clé `risk_rules`, §S8-A.10(2)), `vocab` (clés EXACTES
+   `vuln_class`, `stack`, `surface`, `risk` = les littéraux §S8-A.3), `checklists` (triées par `id`, ids uniques). Entrée = clés
+   EXACTES `id`, `path` (= `"<id>.md"`, relatif à `hunt/`), `vuln_class`, `stack`, `surface`, `wstg`, `risk`, `source`, `budget_tokens`
+   (int, ≤ 1500).
 4. Frontmatter : bloc `---`…`---` en tête de fichier ; `yaml.safe_load` ⇒ dict de clés EXACTES `vuln_class, stack, surface, wstg, risk,
    source` (écrites dans cet ordre, listes en FLOW, entrées `source` entre guillemets doubles), ÉGAL à l'entrée d'index privée de `id`,
    `path`, `budget_tokens`. `vuln_class`, `risk` : chaînes ; autres : listes non vides, sans doublon, ordre de la table §S8-A.3 ; `any`
@@ -15443,16 +15467,16 @@ noms, dans l'ordre : recon, surface, idor, cmdi, xss, sqli, csrf, validate. (F8)
 5. `risk` (hyp. 424) : `passive` = requêtes d'un visiteur normal seulement ; `active` = requêtes forgées NON mutantes (marqueur inerte,
    variante d'en-tête, découverte) ; `mutating` = peut changer l'état serveur, envoyer courriel/notification, toucher un canal partagé
    (cache, connexion) ou un autre utilisateur, verrouiller un compte. `risk` = MAX des checks ; checklist `passive`/`active` ⇒ AUCUN check
-   mutant (variante mutante citée en « Out of bounds »). S8B ne sélectionne JAMAIS `mutating` par défaut.
+   mutant (variante mutante citée en « Out of bounds »). S8B ne sélectionne JAMAIS `mutating` par défaut. Durci v1.37.2 : §S8-A.10(1).
 6. `source` (hyp. 425) = liste d'URL `https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c328bad446f339eb05ef11eec53072e40/`
    + `urllib.parse.quote(page, safe="/")`, `page` = `Methodology/Methodology Flow/<page de la table>`, dans l'ordre de la table.
 
-### S8-A.3 Vocabulaires FERMÉS et table (FIGÉS ; chaque valeur utilisée ≥ 1 fois, hyp. 429)
+### S8-A.3 Vocabulaires FERMÉS et table (FIGÉS ; chaque valeur utilisée ≥ 1 fois, hyp. 429 ; `surface`, csrf, ssrf, xxe amendés v1.37.2, §S8-A.10)
 - `vuln_class` (15) : auth, cors, csrf, idor, mass-assignment, misconfig, open-redirect, path-traversal, recon, request-smuggling, sqli,
   ssrf, ssti, xss, xxe.
 - `stack` (9) : any, django, laravel, php, proxy-cdn, python, react, spa, wordpress.
-- `surface` (15) : api, auth-flow, cookie, dom, file-upload, form-body, header, json-body, query-param, raw-request, redirect-param,
-  state-change, static-file, url-path, xml-body.
+- `surface` (14 depuis v1.37.2, `file-upload` retiré, §S8-A.10(5)) : api, auth-flow, cookie, dom, form-body, header, json-body,
+  query-param, raw-request, redirect-param, state-change, static-file, url-path, xml-body.
 - `risk` (3, par sévérité) : passive, active, mutating.
 
 Pages relatives à `Methodology/Methodology Flow/` ; `TaC` = `Technologies and CMS` ; `XS` = `Cross Site Scripting (XSS)` ; wstg sans le
@@ -15463,7 +15487,7 @@ préfixe `WSTG-` (le fichier le porte) ; « lead » = la phrase `candidate lead`
 | auth | auth | mutating | any | auth-flow, header, cookie | ATHN-04, ATHN-09, IDNT-04, INPV-17 | `Authentication Class.md` | lead |
 | cms-wordpress | misconfig | active | wordpress, php | url-path, api, static-file | INFO-08, IDNT-04, CONF-04 | `TaC.md`, `TaC/WordPress.md` | `recon`, lead |
 | cors | cors | active | any | header, api | CLNT-07 | `CORS Misconfigure.md` | lead |
-| csrf | csrf | active | any | state-change, form-body, json-body, cookie | SESS-05, SESS-02 | `Cross Site Request Forgery.md` | `csrf` (mutant, opt-in) |
+| csrf | csrf | active | any | form-body, json-body, cookie | SESS-05, SESS-02 | `Cross Site Request Forgery.md` | `csrf` (mutant, opt-in) |
 | fw-django | misconfig | active | django, python | url-path, header, form-body | INFO-08, ERRH-01 | `TaC.md`, `TaC/Django.md` | `xss`, lead |
 | fw-laravel | misconfig | active | laravel, php | url-path, header, static-file | INFO-08, ERRH-01 | `TaC.md`, `TaC/Laravel.md` | lead |
 | idor | idor | active | any | url-path, query-param, json-body, api | ATHZ-04, ATHZ-02 | `Insecure direct Object Reference (IDOR).md` | `idor` |
@@ -15474,10 +15498,10 @@ préfixe `WSTG-` (le fichier le porte) ; « lead » = la phrase `candidate lead`
 | request-smuggling | request-smuggling | mutating | proxy-cdn | raw-request, header | INPV-15 | `HTTP Request Smuggling.md` | lead |
 | spa-react | misconfig | passive | react, spa | dom, static-file, api | INFO-05, CLNT-12 | `TaC.md`, `TaC/React.md` | `recon`, lead |
 | sqli | sqli | active | any | query-param, form-body, json-body, url-path, header, cookie | INPV-05 | `SQL Injection.md` (s) | `sqli` |
-| ssrf | ssrf | active | any | query-param, json-body, file-upload, header | INPV-19 | `Server Site Request Forgery (SSRF).md` | lead |
+| ssrf | ssrf | active | any | query-param, json-body, header | INPV-19 | `Server Site Request Forgery (SSRF).md` | lead |
 | ssti | ssti | active | any | query-param, form-body, json-body | INPV-18 | `Sever Site Template Injection (SSTI).md` (s) | lead |
 | xss | xss | active | any | query-param, url-path, form-body, json-body, header, dom | INPV-01, CLNT-01, CLNT-11 | `XS.md`, `XS/XSS Discovery.md`, `XS/Dom Based XSS.md`, `XS/Methodology.md` | `xss` |
-| xxe | xxe | active | any | xml-body, file-upload | INPV-07 | `XXE.md` (s) | lead |
+| xxe | xxe | active | any | xml-body | INPV-07 | `XXE.md` (s) | lead |
 
 Union des pages = exactement 23 (16 + 7) ; `README.md`, `XS/Payloads.md`, `XS/WAF Bypass.md` JAMAIS cités. Fautes d'orthographe des noms de
 page (`properities`, `Sever Site`) conservées : ce sont les chemins réels (F10).
@@ -15523,8 +15547,8 @@ dropped, no payload copied, reformulated into bughunter's binary, evidence-first
 ### S8-A.7 Invariants (skill-author, NOUVEAU `tests/test_hunt_checklists.py`, statique ; vérifiés et mutation-testés par le reviewer)
 - **I190 Arbre** — `hunt/` = `_manifest.json` + `{id}.md` pour les 18 ids LITTÉRAUX de §S8-A.3, rien d'autre (aucun dossier, `SKILL.md`,
   `__init__.py`, autre suffixe) ; regex d'id ; bijection fichiers ↔ entrées.
-- **I191 Index** — objet, clés exactes (§S8-A.2(3)), `schema == 1`, `vocab` == littéraux §S8-A.3, entrées triées, ids uniques, clés
-  exactes, `path == f"{id}.md"`, `budget_tokens` int ≤ 1500 ; chaque valeur de `vocab` utilisée ≥ 1 fois.
+- **I191 Index** — objet, clés exactes (§S8-A.2(3)), `schema == 1` (v1.37.2 : 2, §S8-A.10(7)), `vocab` == littéraux §S8-A.3, entrées
+  triées, ids uniques, clés exactes, `path == f"{id}.md"`, `budget_tokens` int ≤ 1500 ; chaque valeur de `vocab` utilisée ≥ 1 fois.
 - **I192 Frontmatter** — `safe_load` == entrée privée de `id`/`path`/`budget_tokens` ; types, non-vide, sans doublon ; tags ∈ `vocab` ;
   `any` exclusif ; regex wstg ; `vuln_class` et `risk` par id == table LITTÉRALE (sécurité : `request-smuggling`, `mass-assignment`,
   `auth` = `mutating`, `spa-react` = `passive`).
@@ -15577,6 +15601,66 @@ dropped, no payload copied, reformulated into bughunter's binary, evidence-first
 5. **Totaux** — 18 checklists ; `vuln_class` misconfig ×4, les 14 autres ×1 ; `stack` any ×13 ; `risk` mutating ×3 (auth,
    mass-assignment, request-smuggling), passive ×1 (spa-react), active ×14. Sources : 23 pages récupérées une fois, 0 injoignable ;
    sous-pages XSS « WAF Bypass » et « Payloads » volontairement non récupérées.
-6. **Suivi OUVERT (S8B, non bloquant, décision architecte)** — `ssrf.md` check 4 téléverse un document : peut laisser un fichier sur le
+6. **Suivi FERMÉ v1.37.2 par §S8-A.10(3)–(4) (ex-OUVERT S8B, non bloquant)** — `ssrf.md` check 4 téléverse un document : peut laisser un fichier sur le
    serveur, ce que la table figée autorise (`ssrf` `active` + `file-upload`). Options : requalifier ce check (variante en « Out of
    bounds » ou `risk` relevé), ou le filtrer à la sélection S8B. À trancher au gel de S8B.
+
+### S8-A.10 Amendement — invariant risk/effet de bord (FIGÉ v1.37.2, 2026-12-11 ; prévaut sur S8-A.2–.7 pour ces points)
+> PLAN seul, base b9f059b. Addendum utilisateur (partie B) + décisions lead, figés tels quels ; « (précision) » = architecte. Partie A
+> (`hunt.md`, sélection et score par risque, core-engineer) = S8B, NON figée ici. Ferme §S8-A.9(6). I200–I202, hyp. 437–443 (§13).
+
+1. **Invariant durci** — tout check à effet de bord FORCE `risk: mutating` du fichier. Effet de bord = changement d'état serveur, écriture,
+   création de compte ou d'enregistrement, envoi de courriel/SMS/notification, dépôt ou téléversement de fichier, réinitialisation,
+   verrouillage (compteur d'échecs compris), canal partagé ou autre utilisateur touché. Définitions (remplacent §S8-A.2(5)) : `passive` =
+   observe seulement ce qui est déjà servi (requêtes d'un navigateur de visiteur normal + GET des ressources que le contenu servi
+   référence), aucune entrée forgée ; `active` = LECTURE SEULE : sondes bénignes (marqueur inerte, variante d'en-tête, découverte,
+   différentiel) portées SEULEMENT par une requête dont l'effet normal ne change aucun état (lecture, recherche, filtre, aperçu), même
+   dans un paramètre GET/POST (hyp. 437–438) ; sonde de méthode = au plus OPTIONS/HEAD, aucun verbe d'écriture envoyé pour tester son
+   acceptation. Un fichier = UN `risk` : démonstration à effet de bord ⇒ « Out of bounds » OU fichier `mutating` SÉPARÉ, jamais un check.
+2. **`risk_rules`** — nouvelle clé de premier niveau de `hunt/_manifest.json` (ordre `schema`, `vocab`, `risk_rules`, `checklists`) ;
+   `schema` passe à **2** (hyp. 439). Valeur FIGÉE, clés dans l'ordre de `vocab.risk`, entrée = clés exactes `selection`, `rule` :
+   ```json
+   {"passive": {"selection": "always", "rule": "Observe only what the target already serves: requests a normal visitor's browser sends, and GETs of resources the served content references; no forged input."},
+    "active": {"selection": "default", "rule": "Read-only: benign probes (inert marker, header variant, discovery) carried only by requests whose normal effect changes no server state; method probing limited to OPTIONS and HEAD; nothing written, uploaded, created, sent, reset or locked."},
+    "mutating": {"selection": "human-opt-in", "rule": "May change server state (write, upload or deposit a file, create an account or record, send an email or SMS, reset or lock, touch a shared cache, connection or another user): tester-owned, reversible, explicit human opt-in only, never auto-selected."}}
+   ```
+   `always` = toujours proposée ; `default` = proposée par défaut ; `human-opt-in` = JAMAIS auto-sélectionnée, opt-in HUMAIN explicite
+   seulement (esprit de `--enable-mutation`, cli.py:380-384, 912-917). **Contrat d'entrée de S8B** ; S8B garde en outre le plancher
+   `mutating` EN CODE (une surcharge `XDG` de l'index ne le relâche pas). Denylist §S8-A.5 sur ces textes : 0.
+3. **`ssrf.md`** — check 4 reformulé en détection BÉNIGNE sans écriture sur la cible : paramètre acceptant une URL d'une étape qui ne
+   persiste rien (aperçu, validation d'URL, test de webhook, aperçu d'import) pointé vers un canari hors bande de la `callback_allowlist`
+   du guard (sinon `CALLBACK_NOT_ALLOWED`, l. 2124/2150), ou différentiel de réponse/temps ; « Applies when » sans renderer ni
+   téléversement ; « Out of bounds » + rendu déclenché par téléversement + (précision) webhook enregistré, import qui persiste ;
+   `surface` = `query-param, json-body, header`. AUCUNE checklist ssrf `mutating` (lead : démonstration non indispensable).
+4. **Balayage des 15 `passive`/`active`** (architecte, corps à b9f059b ; le skill-author corrige) :
+   - `xxe.md` : requêtes à corps XML SEULES ; « Applies when » = un endpoint analyse un corps de requête XML (XML, SOAP, SAML) ; image
+     vectorielle, document bureautique, flux, toute livraison par téléversement ⇒ « Out of bounds » ; `surface` = `xml-body`.
+   - `csrf.md` : `state-change` retiré (I202, hyp. 441) ⇒ `surface` = `form-body, json-body, cookie` ; checks déjà en lecture seule.
+   - `ssti.md` : « Applies when » limité au résultat visible dans la réponse à la MÊME requête non mutante ; rendu dans un courriel, une
+     notification ou un champ stocké ⇒ « Out of bounds » (l'observer impose écriture ou envoi).
+   - `sqli.md` : `login` retiré de « Applies when » ; sonder un formulaire d'authentification (compteur d'échecs) ⇒ « Out of bounds ».
+   - `fw-django.md` check 4 : OPTIONS ou HEAD seuls, GET retiré (sonde de méthode vers une route POST ; prévaut sur §S8-A.9(1)).
+   - `cms-wordpress.md` check 4 : `uploads or content directory` ⇒ `media or content directory` (lexical seul, lecture inchangée).
+   - Conformes : cors, fw-laravel, idor, open-redirect, path-traversal, recon, spa-react, xss.
+5. **Vocabulaire** — `surface` (14) : `file-upload` RETIRÉ (hyp. 440, hyp. 429 inchangée), réintroduit par un delta PLAN avec une
+   checklist `mutating` de téléversement ; `state-change` reste (mass-assignment seul). Table §S8-A.3 mise à jour (csrf, ssrf, xxe).
+6. **Lexique d'effet de bord (FIGÉ)** — sur « Applies when » (précision, hyp. 442), « Checks », « Benign confirmation » de chaque fichier
+   `passive`/`active` ; « Out of bounds », « Hand-off », titres et fichiers `mutating` exemptés. Casse SENSIBLE (hyp. 443) :
+   `\b(?:GET|POST|PUT|PATCH|DELETE|TRACE|CONNECT)\b` (seuls OPTIONS/HEAD nommables). `re.I` : `\bupload\w*`, `\bdelet(?:e|es|ed|ing|ion)\b`,
+   `\bdeposit\w*`, `\bregistration\b`, `\bregister(?:s|ed|ing)?\W+(?:\w+\W+){0,2}?(?:account|user)s?\b`, `\bsign(?:s|ed|ing)?[- ]?up\b`,
+   `\bcreat(?:e|es|ed|ing|ion)\W+(?:\w+\W+){0,2}?(?:account|record|user|entry|post|comment|order)s?\b`,
+   `\b(?:send|sends|sending|sent|trigger|triggers|triggered|triggering)\W+(?:\w+\W+){0,3}?(?:e-?mail|sms|text message|notification)s?\b`,
+   `\b(?:e-?mail|sms|text message|notification)s?\W+(?:\w+\W+){0,2}?(?:sent|delivered)\b`, `\breset\w*`, `\bover-?writ\w*`,
+   `\bwrit(?:e|es|ing|ten)\b`, `\bsubscri(?:be|bes|bed|bing|ption)\b`, `\binvit(?:e|es|ed|ing|ation)\b`, `\block(?:s|ed|ing|out)?\b`.
+   Mesuré (copie corrigée selon (3)–(4)) : 0 occurrence ; arbre b9f059b : 5 (ssrf ×3, cms-wordpress, fw-django) ; zones exemptées : 17.
+7. **Invariants** (skill-author, `tests/test_hunt_checklists.py`) — **I191** : clés `{schema, vocab, risk_rules, checklists}`, `schema
+   == 2`, `vocab.surface` à 14 ; **I192** : table littérale mise à jour ; **I200** : `risk_rules` == littéral (2), ordre des clés ==
+   `vocab.risk` ; **I201** : lexique (6) = 0 occurrence, chaque motif attrape un échantillon EN MÉMOIRE, aucun n'attrape `send an OPTIONS
+   request`, `registers a handler`, `put the marker`, `a patched build`, `an email address appears in the bundle` ; **I202** : fichier
+   `passive`/`active` ⇒ ni `file-upload` ni `state-change` dans `surface`.
+8. **Rôles, gate, unités** — skill-author : 7 corps (3)–(4), index (`schema`, `risk_rules`, vocab, 3 entrées, `budget_tokens` si besoin),
+   tests ; reviewer : `./scripts/check.sh` vert, `git diff --stat b9f059b` = `hunt/**` + ce test + `PLAN.md` (manifeste principal,
+   goldens, `.py` sous `src/` ⇒ BLOCK) ; mutants ROUGES : `selection` mutating → `default`, `schema` 1, `file-upload` rendu à ssrf,
+   `state-change` à csrf, `GET` à fw-django check 4, un échantillon par motif dans « Checks » d'un fichier `active` ; VERTS : même mot en
+   « Out of bounds » ou fichier `mutating`. Commits (lead) : `docs(plan): S8-A amended — risk invariant (v1.37.2)` ;
+   `fix(skills): read-only active hunt checklists and risk_rules (S8-A.10)`.
