@@ -13,27 +13,101 @@ server, no server database — CLI + JSONL/MD/YAML files only.
 
 ## Get Started
 
+### 1. Install
+
 ```bash
-# 1. Install the `bughunter` command for your user, from this checkout:
-#    `uv tool install --editable .` (else `pipx install .`). Re-running is harmless.
+# Install the `bughunter` command for your user, from this checkout:
+# `uv tool install --editable .` (else `pipx install .`). Re-running is harmless.
 ./scripts/install.sh          # --link: also ${PREFIX:-/usr/local}/bin/bughunter (never sudo)
-
-# 2. Once: create ~/.config/bughunter/config.toml (default card: claude-sonnet)
-bughunter setup
-
-# 3. The API key lives in the environment (or ./.env), never in config.toml
-export ANTHROPIC_API_KEY=...
-
-# 4. Cards, config file, recon tools
-bughunter doctor
-
-# 5. From ANY folder: each target gets ./bughunter_<target>/ in the current folder
-bughunter recon target.com
-bughunter hunt target.com
 ```
 
-In Claude Code, open your working folder and drive the same engine with `/hunt target.com`
-(see [`packaging/claude/README.md`](packaging/claude/README.md)).
+### 2. Configure a provider
+
+`bughunter setup` configures the LLM the CLI uses. Run with no option in a terminal, it asks
+the questions (provider, card, endpoint, key) and writes nothing before your final `Write?`.
+Without a terminal and without `--provider` (scripts), it only creates `config.toml` when
+absent, as before. The options below do the same without prompts; no option ever carries a
+key — a key is typed at a hidden prompt or read from stdin with `--key-stdin`.
+
+```bash
+# In a terminal: the interactive configurator.
+bughunter setup
+
+# Anthropic API (shipped Claude cards; --card-name picks one, default: claude-sonnet).
+# Key read from a file or a pipe, never from argv:
+bughunter setup --provider anthropic --key-stdin < ./anthropic.key
+# ...or keep the key in the environment only (nothing stored):
+bughunter setup --provider anthropic
+export ANTHROPIC_API_KEY=...
+
+# A free local OpenAI-compatible endpoint (no key). --endpoint is the base URL, the part
+# before /chat/completions; <model-tag> is the model id your server expects:
+bughunter setup --provider openai-compatible --endpoint http://127.0.0.1:11434/v1 --model-id <model-tag> --card-name local
+
+# A hosted OpenAI-compatible endpoint that needs a key (https; plain http only to loopback):
+bughunter setup --provider openai-compatible --endpoint https://llm.example.com/v1 --model-id <model-tag> --card-name hosted --api-key-env LLM_API_KEY --key-stdin < ./llm.key
+```
+
+It writes only under `~/.config/bughunter/` (folder `0700`): `config.toml` (`0600`; its
+top-level `model` line selects the card, nothing else in it changes),
+`credentials.env` (`0600`; only when a key is given) and, for an OpenAI-compatible endpoint,
+`~/.config/bughunter/models/<card-name>.yaml` (`0600`). Keys: the shell environment wins
+over `./.env`, which wins over `credentials.env`; `config.toml` never holds a key. Re-running
+with the same answers writes nothing (`unchanged`); a different card under the same name
+needs `--force`. `setup` sends no request.
+
+### 3. Check
+
+```bash
+bughunter doctor    # cards, config file, recon tools
+bughunter status    # what will run: every card name and its origin, recon tools present
+```
+
+### 4. Hunt from the CLI
+
+Work from any folder: each target gets `./bughunter_<target>/` in the current folder.
+
+```bash
+bughunter recon target.com        # deterministic, no LLM; derives scope.json if absent
+bughunter notebook target.com     # offline: ranked hunt.md + findings/ drafts
+bughunter hunt target.com         # the ReAct loop, on the configured card
+bughunter validate target.com     # independent re-test of draft findings (test accounts)
+bughunter report target.com       # findings sorted by severity
+bughunter user-agent target.com   # the User-Agent this workspace sends
+```
+
+### 5. Drive it from Claude Code
+
+The Claude Code plugin ([`packaging/claude/bughunter-plugin/`](packaging/claude/bughunter-plugin/))
+drives the same engine with no API key and no card: Claude Code is the brain (OAuth), the
+bughunter MCP server is model-free. Set the plugin's `target` option (`userConfig.target`)
+to `target.com`, then launch `claude` in the working folder that holds
+`bughunter_target.com/` (run `bughunter recon target.com` there once: the server needs its
+`scope.json`):
+
+```bash
+claude --plugin-dir /path/to/bughunter/packaging/claude/bughunter-plugin   # this session only
+```
+
+Then follow the pipeline: `/scope target.com` → `/recon` → `/notebook` → `/hunt` →
+`/validate` → `/report`. IDOR is the only vertical exposed, mutation is OFF, nothing is ever
+submitted. Other install options: [`packaging/claude/README.md`](packaging/claude/README.md).
+
+### 6. The workspace
+
+```
+bughunter_target.com/
+├── scope.json           # the authorized scope: derived by recon if absent, edited by you
+├── scope.md             # generated read-only view of scope.json
+├── endpoints.jsonl      # endpoint ledger (recon)
+├── assets.json          # assets and technologies (recon)
+├── recon.md             # recon view (recon)
+├── hunt.md              # ranked hunt checklist (notebook, offline)
+├── findings/            # one draft per finding (notebook)
+├── findings.jsonl       # findings ledger (hunt, validate; read by report)
+├── raw/                 # raw evidence, cited by ref
+└── trajectories.jsonl   # agent trajectories (hunt, validate)
+```
 
 - **Editable install.** The uv install runs THIS checkout: `git pull` updates it, moving or
   deleting the folder breaks it. A pipx install is a copy (`pipx install --force .` to update).
@@ -47,10 +121,12 @@ In Claude Code, open your working folder and drive the same engine with `/hunt t
   their own folder: a routing in `~/.config/bughunter/models/routing/` targets the cards of
   `~/.config/bughunter/models/`. `bughunter status` lists every name and its origin.
 - **Precedence.** flag > environment (`./.env` included) > `config.toml` (`model`, `routing`,
-  `rps`) > built-in default. The User-Agent is the exception, resolved per workspace:
-  `scope.json` `user_agent` > `config.toml` `user_agent` > `BUGHUNTER_USER_AGENT` > built-in
-  default (see *Rules of engagement*). Any card flag ignores BOTH `model` and `routing` of
-  the file; `mcp serve`, `bench`, `export-dataset` never read them. The config folder is
+  `rps`) > built-in default. API keys: the shell environment > `./.env` > `credentials.env`
+  (both files only fill variables that are unset). The User-Agent is the exception, resolved
+  per workspace: `scope.json` `user_agent` > `config.toml` `user_agent` >
+  `BUGHUNTER_USER_AGENT` > built-in default (see *Rules of engagement*). Any card flag
+  ignores BOTH `model` and `routing` of the file; `mcp serve`, `bench`, `export-dataset`
+  never read them. The config folder is
   `$XDG_CONFIG_HOME/bughunter/` (default `~/.config/bughunter/`); a `skills/` there with its
   own `_manifest.json` replaces the embedded skills as a whole.
 - **Campaigns** freeze card `id`s, not paths: `campaign resume --model <name>` re-resolves the

@@ -31,15 +31,16 @@ _CONFIGS = [
 
 # The Claude Code flow is model-free (Claude Code is the brain): these configs must carry
 # no model card. The ChatGPT connector and the systemd runner keep their cards (the
-# separate OpenRouter / API flow), so they are deliberately NOT in this list.
+# separate API flow), so they are deliberately NOT in this list.
 _MODEL_FREE_CONFIGS = [
     _CLAUDE / ".mcp.json",
     _PLUGIN / ".mcp.json",
     _PLUGIN / ".claude-plugin" / "plugin.json",
 ]
 
-# Slash commands shipped by the plugin (thin façades).
-_EXPECTED_COMMANDS = {"scope", "recon", "surface", "hunt", "validate", "report", "campaign"}
+# Slash commands shipped by the plugin (thin façades), one per pipeline step (§S9-D.2(1)):
+# /scope → /recon → /notebook → /hunt → /validate → /report, plus the /campaign relay.
+_EXPECTED_COMMANDS = {"scope", "recon", "notebook", "hunt", "validate", "report", "campaign"}
 
 
 @pytest.mark.parametrize("path", _CONFIGS, ids=lambda p: str(p.relative_to(_ROOT)))
@@ -117,7 +118,7 @@ def test_burp_mcp_entry_is_present_and_well_formed(path: Path) -> None:
 def test_plugin_ships_the_expected_slash_commands() -> None:
     commands_dir = _PLUGIN / "commands"
     found = {p.stem for p in commands_dir.glob("*.md")}
-    assert found >= _EXPECTED_COMMANDS
+    assert found == _EXPECTED_COMMANDS
 
 
 @pytest.mark.parametrize("name", sorted(_EXPECTED_COMMANDS))

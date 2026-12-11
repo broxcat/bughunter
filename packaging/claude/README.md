@@ -21,9 +21,11 @@ Full text: [`bughunter-plugin/README.md`](bughunter-plugin/README.md).
 - A loaded scope for your target: `./bughunter_<target>/scope.json` (in the folder where
   Claude Code runs) **must exist** — the server refuses to start without it. Run
   `bughunter recon <target>` once there (it derives the file) or write it by hand.
-- No API key and no model card are needed for this flow — Claude Code is the model. The
+- There is no API key or card needed for this flow — Claude Code is the model. The
   `.mcp.json` names no model, and `mcp serve` ignores the `model` / `routing` of
   `~/.config/bughunter/config.toml`.
+- The workspace User-Agent applies to every request (`bughunter user-agent <target>` shows
+  it); the `BUGHUNTER_USER_AGENT` of the `.mcp.json` is only a fallback.
 
 ## What Claude Code sees
 
@@ -42,8 +44,29 @@ Only **IDOR** is exposed as an offensive probe. XSS/SQLi/CMDi/CSRF stay CLI-only
 **not** exposed to Claude Code. Mutation is OFF by default.
 
 **Slash commands** (thin façades — no hunting logic or payloads in the markdown; they drive
-the tools/CLI and reference the skills):
-`/scope` `/recon` `/surface` `/hunt` `/validate` `/report` `/campaign`.
+the tools/CLI and reference the skills), one per pipeline step:
+
+`/scope` → `/recon` → `/notebook` → `/hunt` → `/validate` → `/report`, plus `/campaign`.
+
+| Command | Drives | Reads / writes in `bughunter_<target>/` |
+|---------|--------|------------------------------------------|
+| `/scope <asset>` | MCP `status` | `scope.json` (human-edited), `scope.md` (generated view) |
+| `/recon` | MCP `recon` | writes `endpoints.jsonl`, `assets.json`, `recon.md` |
+| `/notebook` | `bughunter notebook <target>` (offline; the only pre-approved command) | writes `hunt.md`, `findings/` drafts |
+| `/hunt` | `idor_probe`, read-only `http_probe` | reads `hunt.md`, `recon.md`, `endpoints.jsonl` |
+| `/validate` | the validate + IDOR skills, controlled `idor_probe` | `findings/`, evidence refs under `raw/` |
+| `/report` | `bughunter report <target>` | confirmed `findings/*.md` ⇒ redacted draft, never submitted |
+| `/campaign` | `bughunter campaign status\|review\|approve\|reject\|resume` | `campaign.json`; the human decides |
+
+The workspace is `bughunter_<target>/` in the folder where Claude Code runs:
+
+```
+bughunter_<target>/
+├── scope.json  scope.md                     # scope (human) + generated view
+├── endpoints.jsonl  assets.json  recon.md   # /recon
+├── hunt.md  findings/                       # /notebook (offline)
+└── raw/                                     # evidence, cited by ref only
+```
 
 ## Install
 
@@ -74,8 +97,15 @@ the auth/login tools (off by default).
 Install the plugin under `~/.claude` (or point a project `.mcp.json` at it). It registers
 the server via a plugin-root `.mcp.json` and declares a `userConfig` so the target is a
 per-install value (`${user_config.target}`), not hardcoded. It also ships the slash
-commands. Validate with `claude plugin validate ./bughunter-plugin` (MCP checks need Claude
-Code v2.1.281+).
+commands. To load it for one session only, start Claude Code in your working folder with:
+
+```bash
+claude --plugin-dir /path/to/bughunter/packaging/claude/bughunter-plugin
+```
+
+`claude plugin configure bughunter` shows its options (`target`) and which are unset.
+Validate with `claude plugin validate ./bughunter-plugin` (MCP checks need Claude Code
+v2.1.281+).
 
 ## Burp Suite MCP (optional, alongside bughunter)
 
@@ -114,6 +144,7 @@ bughunter mcp doctor example.com --enable-mutation
   itself — **no API key, no model card** for this path. The server is model-free; Claude
   Code is the brain.
 - **The API-key flow is separate, ordinary API usage.** `bughunter --model <card> …`
-  (recon/surface/hunt/validate/campaign and the systemd runner) calls Claude through the
-  native Anthropic API with an `ANTHROPIC_API_KEY`. That is a distinct billing path and is
-  not part of this Claude Code bundle.
+  (`hunt`, `validate`, `campaign`, the card-driven `surface` ranking and the systemd runner)
+  calls the LLM of the card configured by `bughunter setup` (the Anthropic API, or an
+  OpenAI-compatible endpoint), with its own key if any. That is a distinct path and is not
+  part of this Claude Code bundle.

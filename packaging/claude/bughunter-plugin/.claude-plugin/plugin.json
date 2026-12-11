@@ -1,7 +1,7 @@
 {
   "name": "bughunter",
-  "version": "0.2.0",
-  "description": "Authorized IDOR recon & research driven from Claude Code. Claude Code is the brain (OAuth); the bughunter MCP server runs model-free and exposes read-only tools only (status/recon/http_probe/idor_probe; surface/hunt/validate are catalogued but need a card). Mutation is OFF by default; scope is enforced in code.",
+  "version": "0.3.0",
+  "description": "Authorized web bug-bounty research from Claude Code: scope → recon → notebook → hunt → validate → report over the workspace bughunter_<target>/ of the current folder. Claude Code is the brain (OAuth); the bughunter MCP server is model-free and read-only (status, recon, http_probe, idor_probe). IDOR is the only vertical exposed; mutation is OFF; scope and the workspace User-Agent are enforced in code; nothing is ever submitted.",
   "author": { "name": "bughunter" },
   "keywords": ["security", "bug-bounty", "idor", "mcp", "authorized-testing", "claude-code"],
   "userConfig": {

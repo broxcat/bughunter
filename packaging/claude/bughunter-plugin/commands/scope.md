@@ -1,22 +1,31 @@
 ---
-description: Check whether an asset is in scope for the current target, and help confirm/build bughunter_<target>/scope.json.
+description: Check whether an asset is in scope for the active target (bughunter_<target>/scope.json) before anything is probed; refuse cleanly when it is not.
 argument-hint: <asset>
 ---
 
-Verify that `$ARGUMENTS` belongs to the authorized scope **before** any probing. The scope
-is authoritative and lives in code + `bughunter_<target>/scope.json` — never widen it from this
-chat.
+Verify that `$ARGUMENTS` belongs to the authorized scope **before** any probing. This is the
+first step of the pipeline: `/scope` → `/recon` → `/notebook` → `/hunt` → `/validate` →
+`/report`.
 
-1. Call the bughunter MCP `status` tool to read the loaded scope for the active target
-   (confirms the server started with a valid `scope.json`).
-2. Decide whether `$ARGUMENTS` is in scope:
-   - If it clearly matches the loaded scope, say so and stop — it is safe to `/recon`.
-   - If it is **out of scope**, refuse cleanly: do not probe it, do not call any other tool
-     against it, and tell the user it must be added to `bughunter_<target>/scope.json` by hand
-     first. Do not edit the scope on their behalf without an explicit request.
-   - If the target has **no** `bughunter_<target>/scope.json` yet, explain that the server
-     refuses to start without one, and help the user draft the file (host/path allowlist)
-     from the asset they named — but the user confirms the final scope.
+**Ground rules.** The active target is the `target:` line of the bughunter MCP `status`
+tool; its workspace is `bughunter_<target>/` in the folder where Claude Code runs (under
+`$BUGHUNTER_STATE_DIR` when that variable is set). The server serves that one target only:
+if `$ARGUMENTS` belongs to another target, stop and tell the user to change the plugin's
+`userConfig.target`. The workspace User-Agent applies to every request;
+`bughunter user-agent <target>` shows it, and it is never changed from this chat. Report
+bounded facts only (counts, paths, refs); scope is enforced in code, mutation is OFF, and
+nothing is ever submitted.
+
+1. Call the MCP `status` tool. Its `target:` line names the active target, and a running
+   server proves `bughunter_<target>/scope.json` loaded (the server refuses to start
+   without it).
+2. Decide whether `$ARGUMENTS` belongs to that scope:
+   - **In scope** — say so, quote the matching scope entry, and stop: `/recon` is next.
+   - **Out of scope** — refuse cleanly. Do not probe it and call no other tool against it.
+     Only the human edits `bughunter_<target>/scope.json`, by hand; never widen it from this
+     chat, never write it on the user's behalf.
+3. To explain the scope, read `bughunter_<target>/scope.md`: a generated, read-only view of
+   `scope.json`. Do not edit it — bughunter regenerates it.
 
 The `scope_guard` in code is the real gate: every outbound request is checked there. This
 command only helps the human reason about membership; it never bypasses the guard.
