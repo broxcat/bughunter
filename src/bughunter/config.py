@@ -403,7 +403,7 @@ def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
     value, source = user_agent
     lines += ["", "## User-Agent (read-only)", "~~~text", json.dumps(value), "~~~",
               f"source: {source}",
-              "set with `bughunter user-agent <target> --set …` (stored in scope.json; "
+              "set with `bughunter user-agent <target> --set <UA>` (stored in scope.json; "
               "editing this file has no effect)"]
     return "\n".join(lines) + "\n"
 

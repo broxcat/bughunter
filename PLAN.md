@@ -15965,7 +15965,7 @@ banc xbow ; `requests_per_second` garde env > fichier. (F10) Rigs : env `BUGHUNT
 ### S9.5 `scope.md` : affichage en lecture seule (FIGÉ)
 1. `render_scope_md(scope, user_agent)` reste PUR (l'appelant résout) ; section ajoutée EN FIN, exactement :
    `""`, `## User-Agent (read-only)`, `~~~text`, `<json.dumps(ua)>`, `~~~`, `source: <source>`,
-   ``set with `bughunter user-agent <target> --set …` (stored in scope.json; editing this file has no effect)`` — sans nom de cible.
+   ``set with `bughunter user-agent <target> --set <UA>` (stored in scope.json; editing this file has no effect)`` — sans nom de cible.
 2. `write_scope_view(target, scope)` résout `resolve_user_agent(scope)` ; `ConfigFileError` AVALÉE (vue non réécrite, `False`) — `build_policy` la relève.
 3. Goldens `burp_off.json`, `routing_single_card.json` : régénération DÉLIBÉRÉE par le lead (`BUGHUNTER_REGEN_GOLDEN=1`) ; diff normalisé attendu =
    contenu de `scope.md` (section ci-dessus, `"t/1.0"`, `source: env`) + argv nmap (§S9.6(2)) SEULEMENT.

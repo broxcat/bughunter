@@ -44,7 +44,7 @@ FILE_UA = "file-ua/2.0"
 ENV_UA = "pkg-env/1.0"            # what the packaging's .mcp.json / setup.sh exports
 UA_ENV = "BUGHUNTER_" + "USER_AGENT"   # spelled apart: the I217 grep guard scans src/ only
 CONFIG_UA_REASON = "user_agent: expected a string of 1 to 256 printable ASCII characters"
-HINT = ("set with `bughunter user-agent <target> --set …` (stored in scope.json; "
+HINT = ("set with `bughunter user-agent <target> --set <UA>` (stored in scope.json; "
         "editing this file has no effect)")
 NOTE = "note: running sessions (mcp serve, hunt) keep their User-Agent until restarted\n"
 ABSENT = ("bughunter user-agent: scope.json not found; create it first "

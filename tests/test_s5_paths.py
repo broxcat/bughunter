@@ -317,7 +317,7 @@ def test_i122_user_config_dir_is_never_created(ws: Path, tmp_path: Path,
 # --- I123 the scope.md view -------------------------------------------------------------------
 
 # S9.5(1): the fixed last line of the User-Agent section (no target name).
-UA_HINT = ("set with `bughunter user-agent <target> --set …` (stored in scope.json; "
+UA_HINT = ("set with `bughunter user-agent <target> --set <UA>` (stored in scope.json; "
            "editing this file has no effect)\n")
 
 GOLDEN_FULL = """\
@@ -405,8 +405,7 @@ def test_i123_values_are_escaped(value: str) -> None:
     scope = Scope(assets=[detect_scope_asset("example.com")], exclusions=[value])
     text = config.render_scope_md(scope, UA_SHOWN)
     lines = text.split("\n")
-    # every line is ASCII but the FIXED hint of the User-Agent section (S9.5(1), its "…")
-    assert all(line.isascii() for line in lines if not line.startswith("set with `"))
+    assert all(line.isascii() for line in lines)
     assert lines.count("~~~text") == 3 and lines.count("~~~") == 3
     body = lines[lines.index("## Exclusions (1)") + 2]
     assert body == json.dumps(value) and json.loads(body) == value
