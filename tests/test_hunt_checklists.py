@@ -48,9 +48,8 @@ VOCAB = {
         "any", "django", "laravel", "php", "proxy-cdn", "python", "react", "spa", "wordpress",
     ],
     "surface": [
-        "api", "auth-flow", "cookie", "dom", "file-upload", "form-body", "header", "json-body",
-        "query-param", "raw-request", "redirect-param", "state-change", "static-file",
-        "url-path", "xml-body",
+        "api", "auth-flow", "cookie", "dom", "form-body", "header", "json-body", "query-param",
+        "raw-request", "redirect-param", "state-change", "static-file", "url-path", "xml-body",
     ],
     "risk": ["passive", "active", "mutating"],
 }
@@ -79,7 +78,7 @@ EXPECTED: dict[str, tuple[str, str, list[str], list[str], list[str], list[str]]]
                       ["Technologies and CMS.md", "Technologies and CMS/WordPress.md"]),
     "cors": ("cors", "active", ["any"], ["header", "api"], ["WSTG-CLNT-07"],
              ["CORS Misconfigure.md"]),
-    "csrf": ("csrf", "active", ["any"], ["state-change", "form-body", "json-body", "cookie"],
+    "csrf": ("csrf", "active", ["any"], ["form-body", "json-body", "cookie"],
              ["WSTG-SESS-05", "WSTG-SESS-02"], ["Cross Site Request Forgery.md"]),
     "fw-django": ("misconfig", "active", ["django", "python"],
                   ["url-path", "header", "form-body"], ["WSTG-INFO-08", "WSTG-ERRH-01"],
@@ -113,7 +112,7 @@ EXPECTED: dict[str, tuple[str, str, list[str], list[str], list[str], list[str]]]
              ["query-param", "form-body", "json-body", "url-path", "header", "cookie"],
              ["WSTG-INPV-05"], ["SQL Injection.md"]),
     "ssrf": ("ssrf", "active", ["any"],
-             ["query-param", "json-body", "file-upload", "header"], ["WSTG-INPV-19"],
+             ["query-param", "json-body", "header"], ["WSTG-INPV-19"],
              ["Server Site Request Forgery (SSRF).md"]),
     "ssti": ("ssti", "active", ["any"], ["query-param", "form-body", "json-body"],
              ["WSTG-INPV-18"], ["Sever Site Template Injection (SSTI).md"]),
@@ -123,7 +122,7 @@ EXPECTED: dict[str, tuple[str, str, list[str], list[str], list[str], list[str]]]
             ["Cross Site Scripting (XSS).md", "Cross Site Scripting (XSS)/XSS Discovery.md",
              "Cross Site Scripting (XSS)/Dom Based XSS.md",
              "Cross Site Scripting (XSS)/Methodology.md"]),
-    "xxe": ("xxe", "active", ["any"], ["xml-body", "file-upload"], ["WSTG-INPV-07"],
+    "xxe": ("xxe", "active", ["any"], ["xml-body"], ["WSTG-INPV-07"],
             ["XXE.md"]),
 }
 
@@ -183,8 +182,9 @@ def test_i190_bijection_files_entries() -> None:
 
 def test_i191_index_shape() -> None:
     m = _manifest()
-    assert set(m) == {"schema", "vocab", "checklists"}
-    assert m["schema"] == 1
+    assert list(m) == ["schema", "vocab", "risk_rules", "checklists"]
+    assert m["schema"] == 2
+    assert len(m["vocab"]["surface"]) == 14
     assert set(m["vocab"]) == {"vuln_class", "stack", "surface", "risk"}
     assert m["vocab"] == VOCAB
     ids = [e["id"] for e in m["checklists"]]
@@ -454,3 +454,139 @@ def test_i199_no_source_reference_in_src_python() -> None:
         if any(n in text for n in needles):
             offenders.append(str(path))
     assert offenders == []
+
+
+# --- I200 risk_rules (§S8-A.10(2), frozen literal) --------------------------------------------
+
+RISK_RULES = {
+    "passive": {
+        "selection": "always",
+        "rule": (
+            "Observe only what the target already serves: requests a normal visitor's browser "
+            "sends, and GETs of resources the served content references; no forged input."
+        ),
+    },
+    "active": {
+        "selection": "default",
+        "rule": (
+            "Read-only: benign probes (inert marker, header variant, discovery) carried only by "
+            "requests whose normal effect changes no server state; method probing limited to "
+            "OPTIONS and HEAD; nothing written, uploaded, created, sent, reset or locked."
+        ),
+    },
+    "mutating": {
+        "selection": "human-opt-in",
+        "rule": (
+            "May change server state (write, upload or deposit a file, create an account or "
+            "record, send an email or SMS, reset or lock, touch a shared cache, connection or "
+            "another user): tester-owned, reversible, explicit human opt-in only, never "
+            "auto-selected."
+        ),
+    },
+}
+
+
+def test_i200_risk_rules_frozen() -> None:
+    rules = _manifest()["risk_rules"]
+    assert rules == RISK_RULES
+    assert list(rules) == VOCAB["risk"] == _manifest()["vocab"]["risk"]
+    for entry in rules.values():
+        assert list(entry) == ["selection", "rule"]
+    assert rules["mutating"]["selection"] == "human-opt-in"
+
+
+# --- I201 side-effect lexicon (§S8-A.10(6)) ---------------------------------------------------
+
+LEXICON = [
+    re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE|TRACE|CONNECT)\b"),  # case-SENSITIVE
+    *(re.compile(p, re.IGNORECASE) for p in (
+        r"\bupload\w*",
+        r"\bdelet(?:e|es|ed|ing|ion)\b",
+        r"\bdeposit\w*",
+        r"\bregistration\b",
+        r"\bregister(?:s|ed|ing)?\W+(?:\w+\W+){0,2}?(?:account|user)s?\b",
+        r"\bsign(?:s|ed|ing)?[- ]?up\b",
+        r"\bcreat(?:e|es|ed|ing|ion)\W+(?:\w+\W+){0,2}?"
+        r"(?:account|record|user|entry|post|comment|order)s?\b",
+        r"\b(?:send|sends|sending|sent|trigger|triggers|triggered|triggering)\W+"
+        r"(?:\w+\W+){0,3}?(?:e-?mail|sms|text message|notification)s?\b",
+        r"\b(?:e-?mail|sms|text message|notification)s?\W+(?:\w+\W+){0,2}?(?:sent|delivered)\b",
+        r"\breset\w*",
+        r"\bover-?writ\w*",
+        r"\bwrit(?:e|es|ing|ten)\b",
+        r"\bsubscri(?:be|bes|bed|bing|ption)\b",
+        r"\binvit(?:e|es|ed|ing|ation)\b",
+        r"\block(?:s|ed|ing|out)?\b",
+    )),
+]
+LEXICON_SAMPLES = [
+    ["send a POST", "a PUT call", "PATCH it", "DELETE it", "GET the page", "TRACE it",
+     "CONNECT to it"],
+    ["uploads a file"],
+    ["deleted the record"],
+    ["deposits a file"],
+    ["the registration form"],
+    ["register a new account"],
+    ["the sign-up flow", "signs up"],
+    ["create a test account"],
+    ["sends a confirmation email"],
+    ["an email is sent"],
+    ["password reset"],
+    ["overwrites the file"],
+    ["write a value"],
+    ["subscribe the address"],
+    ["invite a member"],
+    ["lock the account"],
+]
+LEXICON_NEGATIVES = [
+    "send an OPTIONS request",
+    "registers a handler",
+    "put the marker",
+    "a patched build",
+    "an email address appears in the bundle",
+]
+LEXICON_ZONES = ("## Applies when", "## Checks", "## Benign confirmation")
+
+
+def _sections(body: str) -> dict[str, str]:
+    out: dict[str, list[str]] = {}
+    current = None
+    for line in body.splitlines():
+        if line.startswith("## "):
+            current = line.strip()
+            out[current] = []
+        elif current is not None:
+            out[current].append(line)
+    return {k: "\n".join(v) for k, v in out.items()}
+
+
+def test_i201_no_side_effect_wording_in_read_only_checklists() -> None:
+    hits = []
+    for cid, entry in _entries().items():
+        if entry["risk"] == "mutating":
+            continue
+        body = (HUNT / f"{cid}.md").read_text(encoding="utf-8").split("---\n", 2)[2]
+        sections = _sections(body)
+        for zone in LEXICON_ZONES:
+            for pattern in LEXICON:
+                hits += [(cid, zone, m.group(0)) for m in pattern.finditer(sections[zone])]
+    assert hits == []
+
+
+def test_i201_lexicon_catches_samples_and_spares_negatives() -> None:
+    assert len(LEXICON) == len(LEXICON_SAMPLES) == 16
+    for pattern, samples in zip(LEXICON, LEXICON_SAMPLES, strict=True):
+        for sample in samples:
+            assert pattern.search(sample), (pattern.pattern, sample)
+    for negative in LEXICON_NEGATIVES:
+        assert not any(p.search(negative) for p in LEXICON), negative
+
+
+# --- I202 no side-effect surface on read-only checklists --------------------------------------
+
+
+def test_i202_read_only_checklists_have_no_side_effect_surface() -> None:
+    for cid, entry in _entries().items():
+        if entry["risk"] in ("passive", "active"):
+            assert "file-upload" not in entry["surface"], cid
+            assert "state-change" not in entry["surface"], cid

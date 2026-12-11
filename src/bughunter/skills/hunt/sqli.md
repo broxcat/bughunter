@@ -11,7 +11,7 @@ source: ["https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c32
 > Source page is a stub: this checklist is bughunter's own generic detection reformulation.
 
 ## Applies when
-- A parameter value reaches a database query (search, filter, sort, id, login, or pagination).
+- A parameter value reaches a database query (search, filter, sort, id, or pagination).
 
 ## Checks
 1. Does a single syntax-breaking character change the response? YES: one quote character yields a captured database error or a response that differs from the clean request, and a balancing input restores it, reproducibly. NO: there is no change.
@@ -24,7 +24,8 @@ short and gated; never read columns, dump tables, or bypass authentication.
 
 ## Out of bounds
 Union-based column reads, schema or data dumping, stacked statements, destructive
-writes, and authentication bypass.
+writes, authentication bypass, and probing a login form (failed attempts feed lockout
+counters).
 
 ## Hand-off
 Hand a confirmed injectability signal to the `sqli` skill.

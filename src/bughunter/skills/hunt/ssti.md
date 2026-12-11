@@ -11,7 +11,7 @@ source: ["https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c32
 > Source page is a stub: this checklist is bughunter's own generic detection reformulation.
 
 ## Applies when
-- A reflected input is rendered through a server-side template engine (a page field, an email, or a generated document).
+- A reflected input is rendered by a server-side template engine and the result is visible in the response to the same non-mutating request.
 
 ## Checks
 1. Is an arithmetic expression in the engine's template delimiters evaluated? YES: a benign arithmetic expression returns a captured response containing its computed result, a value never present in the request. NO: the input comes back literally.
@@ -23,7 +23,9 @@ Use only benign arithmetic or string operations whose result is absent from the 
 capture the computed value as proof; attempt no object traversal.
 
 ## Out of bounds
-Object or gadget traversal, reading server state, and any code-execution chain.
+Object or gadget traversal, reading server state, any code-execution chain, and
+observing rendering in an email, a notification, or a stored field (seeing it needs a
+write or a send).
 
 ## Hand-off
 Record a candidate lead with the captured evaluated result.

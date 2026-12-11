@@ -1,7 +1,7 @@
 ---
 vuln_class: csrf
 stack: [any]
-surface: [state-change, form-body, json-body, cookie]
+surface: [form-body, json-body, cookie]
 wstg: [WSTG-SESS-05, WSTG-SESS-02]
 risk: active
 source: ["https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c328bad446f339eb05ef11eec53072e40/Methodology/Methodology%20Flow/Cross%20Site%20Request%20Forgery.md"]

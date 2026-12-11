@@ -16,7 +16,7 @@ source: ["https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c32
 1. Is debug mode exposed? YES: a captured error page shows a Django traceback, settings, or the technical error layout instead of a generic page. NO: debug is off.
 2. Does an error or not-found path leak framework internals? YES: a captured response reveals template paths, installed apps, or a version. NO: errors are generic.
 3. Is a reflected input echoed into an anchor, form, or frame context un-escaped? YES: the captured response renders a unique inert marker into markup without escaping. NO: it is escaped or encoded.
-4. Does a non-state-changing method (OPTIONS, HEAD, or GET) on a route alter the error surface? YES: a captured status or body differs from the route's usual method, revealing an unhandled path. NO: handling is uniform.
+4. Does an OPTIONS or HEAD request on a route alter the error surface? YES: a captured status, Allow header, or body differs from the route's usual response, revealing an unhandled path. NO: handling is uniform.
 
 ## Benign confirmation
 Trigger errors with malformed-but-benign requests and read the captured response; use

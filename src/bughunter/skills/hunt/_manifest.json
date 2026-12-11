@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "vocab": {
     "vuln_class": [
       "auth",
@@ -34,7 +34,6 @@
       "auth-flow",
       "cookie",
       "dom",
-      "file-upload",
       "form-body",
       "header",
       "json-body",
@@ -51,6 +50,20 @@
       "active",
       "mutating"
     ]
+  },
+  "risk_rules": {
+    "passive": {
+      "selection": "always",
+      "rule": "Observe only what the target already serves: requests a normal visitor's browser sends, and GETs of resources the served content references; no forged input."
+    },
+    "active": {
+      "selection": "default",
+      "rule": "Read-only: benign probes (inert marker, header variant, discovery) carried only by requests whose normal effect changes no server state; method probing limited to OPTIONS and HEAD; nothing written, uploaded, created, sent, reset or locked."
+    },
+    "mutating": {
+      "selection": "human-opt-in",
+      "rule": "May change server state (write, upload or deposit a file, create an account or record, send an email or SMS, reset or lock, touch a shared cache, connection or another user): tester-owned, reversible, explicit human opt-in only, never auto-selected."
+    }
   },
   "checklists": [
     {
@@ -130,7 +143,6 @@
         "any"
       ],
       "surface": [
-        "state-change",
         "form-body",
         "json-body",
         "cookie"
@@ -387,7 +399,6 @@
       "surface": [
         "query-param",
         "json-body",
-        "file-upload",
         "header"
       ],
       "wstg": [
@@ -397,7 +408,7 @@
       "source": [
         "https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c328bad446f339eb05ef11eec53072e40/Methodology/Methodology%20Flow/Server%20Site%20Request%20Forgery%20%28SSRF%29.md"
       ],
-      "budget_tokens": 600
+      "budget_tokens": 750
     },
     {
       "id": "ssti",
@@ -418,7 +429,7 @@
       "source": [
         "https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c328bad446f339eb05ef11eec53072e40/Methodology/Methodology%20Flow/Sever%20Site%20Template%20Injection%20%28SSTI%29.md"
       ],
-      "budget_tokens": 550
+      "budget_tokens": 600
     },
     {
       "id": "xss",
@@ -457,8 +468,7 @@
         "any"
       ],
       "surface": [
-        "xml-body",
-        "file-upload"
+        "xml-body"
       ],
       "wstg": [
         "WSTG-INPV-07"
@@ -467,7 +477,7 @@
       "source": [
         "https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c328bad446f339eb05ef11eec53072e40/Methodology/Methodology%20Flow/XXE.md"
       ],
-      "budget_tokens": 500
+      "budget_tokens": 550
     }
   ]
 }

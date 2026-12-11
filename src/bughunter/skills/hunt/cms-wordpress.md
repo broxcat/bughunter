@@ -17,7 +17,7 @@ source: ["https://github.com/alihussainzada/BugHunterMethodology/blob/d192319c32
 1. Does the installation leak its version? YES: a captured generator marker, a readme or licence file, or an asset query-string pins the version. NO: the version is hidden.
 2. Is the users route or author query enumerable? YES: a captured JSON list or redirect reveals valid usernames absent from anonymous pages. NO: enumeration is blocked.
 3. Is the remote-procedure endpoint reachable? YES: a captured response to a request shows it answering rather than returning a not-found or forbidden status. NO: it is disabled.
-4. Is an uploads or content directory listable? YES: a captured directory index lists files. NO: listing is off.
+4. Is a media or content directory listable? YES: a captured directory index lists files. NO: listing is off.
 5. Does a component path confirm an installed plugin or theme with a known advisory? YES: a captured success for the component's own asset path plus its version marker. NO: the component is absent.
 
 ## Benign confirmation
