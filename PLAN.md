@@ -1,6 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.38 — S8-B FIGÉ : workspace de hunt — `hunt.md` vivant + `findings/` (brouillons YWH/H1) (2026-12-11, branche `feat/s8-hunt-workspace`, base b1f2b10)** :
+> **Statut : v1.39 — S9 FIGÉ : User-Agent propre à chaque workspace (2026-12-11, branche `feat/s9-user-agent-workspace`, base 8996d01)** :
+> PLAN seul (« Incrément S9 », fin du fichier), décisions utilisateur + lead. `scope.json` `user_agent` optionnel = AUTORITAIRE par workspace,
+> réglé par `bughunter user-agent <t> [--set UA | --unset]` (`scope.md` : lecture seule, UA résolu + source) ; précédence
+> scope > `config.toml` > env > fallback (INVERSION env/fichier) ; toute requête sortante vers une cible (HttpClient, httpx/katana/nuclei/ffuf, nmap `--script-args`,
+> outils MCP via `build_guard`) porte l'UA résolu ; Burp lecture seule épinglé, transport loopback à l'UA résolu. Goldens régénérés délibérément.
+> I213–I222, hyp. 456–466.
+>
+> **Historique — v1.38 — S8-B FIGÉ : workspace de hunt — `hunt.md` vivant + `findings/` (brouillons YWH/H1) (2026-12-11, branche `feat/s8-hunt-workspace`, base b1f2b10)** :
 > PLAN seul (« Incrément S8-B », fin du fichier), décisions utilisateur + lead. `bughunter notebook <t>` HORS LIGNE et explicite (goldens intacts) :
 > `hunt.md` à blocs générés balisés (empreinte ; édition humaine RÉCUPÉRÉE, jamais écrasée) + `findings/<fd_id>.md` (finding confirmable à preuve
 > brute présente) ; score entier ; sélection par `risk_rules` (`mutating` en opt-in séparé, règle sous chaque checklist) ; zéro jeton, zéro egress.
@@ -426,6 +433,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.39 (2026-12-11, S9 — User-Agent par workspace)** — PLAN seul. « Incrément S9 » : `Scope.user_agent` (dernier champ, fail closed),
+  `is_valid_user_agent` partagé, `resolve_user_agent(scope) -> (ua, UaSource)`, précédence scope > config > env > fallback (CHANGEMENT : fichier lu
+  même env posé), `bughunter user-agent <t>` (écriture atomique, ordre conservé), section `scope.md` en lecture seule, nmap `http.useragent`
+  inerte, Burp `open_burp_client(…, *, user_agent)`. Goldens `burp_off`/`routing_single_card` régénérés délibérément. I213–I222, hyp. 456–466.
 - **v1.38.1 (2026-12-11, S8-B — livraison)** — PLAN seul. §S8-B.11 : BLOCK (mutant `fullmatch(body)` survivant, I204 CRLF) puis PASS ;
   commits `5e91090` + `e7f6e9b` ; gate vert `12573 passed, 2 skipped` ; mutants 38/38 ; lectures du contrat consignées ; suivis (a)–(d) ouverts.
 - **v1.38 (2026-12-11, S8-B — workspace de hunt)** — PLAN seul. « Incrément S8-B » : `notebook`, marqueurs + empreinte + récupération, score à 7
@@ -3655,6 +3666,17 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 453. **(S8-B) Gabarits sous `notebook/templates/`, embarqués seuls** — I190 (hunt/ plat), `AssetKind` épinglé ; une surcharge skills les cacherait.
 454. **(S8-B) Fixture hors `bughunter_*`** — motif ignoré par git partout (F10) ; le test la copie en `tmp/bughunter_demo.example/`.
 455. **(S8-B) CVSS jamais calculé** — `Finding` n'en porte aucune donnée (F3) ; vecteur en section humaine, sévérité bughunter affichée.
+456. **(S9) `scope.json` `user_agent` autoritaire, `scope.md` en lecture seule** — une seule source éditable par workspace ; la vue est réécrite en entier (F6).
+457. **(S9) Inversion env/fichier (utilisateur)** — un réglage persistant doit battre l'env posé par le packaging (F7), sinon `config.toml` est inopérant sous plugin/connecteur.
+458. **(S9) Prédicat partagé `is_valid_user_agent`, chaque appelant lève son type à message fixe sans valeur** — une règle ; aucun écho d'une entrée possiblement hostile.
+459. **(S9) UA de scope présent ⇒ `config.toml` non lu pour l'UA** — le plus fort gagne ; `build_policy` peut encore le lire pour `rps` (inchangé).
+460. **(S9) Env non validé (F1 conservé)** — hors décision utilisateur ; valider l'env par le même prédicat = suivi S9B.
+461. **(S9) UA résolu une fois par garde, aucun rechargement à chaud** — une session (`mcp serve`, run) garde son identité ; note stderr après `--set`.
+462. **(S9) Candidat validé par `load_scope` AVANT écriture ; `--set`/`--unset` peuvent réparer un `user_agent` invalide** — un `scope.json` invalide n'est jamais écrit.
+463. **(S9) Clé ajoutée en fin, remplacée en place, `json.dumps(indent=2)` ASCII comme `ensure_scope_file`** — diff minimal, format identique à la dérivation.
+464. **(S9) nmap `--script-args http.useragent` posé dès maintenant, inerte** — un futur script HTTP hérite de l'UA sans dépendre de la mémoire de l'auteur.
+465. **(S9) `burp doctor`/sonde doctor sans cible ⇒ `resolve_user_agent(None)` ; sonde : `ConfigFileError` ⇒ échec consultatif sans requête** — bootstrap jamais bloquant.
+466. **(S9) subfinder, gau sans objet** — ils ne contactent jamais la cible (F4) ; leur imposer un UA travestirait l'invariant.
 
 ---
 
@@ -15888,3 +15910,145 @@ def write_notebook(target_dir: Path, *, hunt_root: Path, show_mutating: bool = F
    framework ? (b) `risk` inconnu étiqueté « (mutating) » masque la chaîne d'origine. (c) Un fichier entier passé en CRLF voit ses 5 blocs
    récupérés UNE fois comme éditions humaines. (d) Importer `notebook` charge indirectement httpx et scope_guard (`campaign.transitions`,
    `tools.safety`) : accepté (F9, hyp. 451), jamais appelés. §S8-A.10 Livraison (1) et (3) FERMÉS (partie A de l'addendum livrée par S8-B).
+
+## Incrément S9 — User-Agent par workspace (FIGÉ v1.39, 2026-12-11 ; base 8996d01)
+> PLAN seul. Décisions utilisateur + lead figées ; « (précision) » = architecte. Un workspace = UNE identité HTTP : l'UA résolu du workspace est
+> porté par TOUTE requête sortante vers une cible, quel que soit le chemin (CLI, runner, `mcp serve` donc plugin Claude / connecteur ChatGPT /
+> setup.sh). scope_guard reste le seul point d'application HTTP ; aucune pile web ; Burp reste lecture seule. I213–I222, hyp. 456–466.
+
+### S9.1 Faits (constat du lead à 8996d01)
+(F1) `config.required_user_agent()` (config.py:424) : env `BUGHUNTER_USER_AGENT` non vide > `config.toml` `user_agent` > fallback ; env posé ⇒
+fichier NON lu. `build_policy(scope)` (:470) pose `required_user_agent=required_user_agent()` ; appelants (`build_guard` = toutes les commandes +
+`mcp serve`, cli.py:1987, :3197, runner/supervisor.py:399) passent TOUS le scope. (F2) `FALLBACK_USER_AGENT = "bughunter-research scanner"`
+(security/policy.py:34) ; `ExecutionPolicy.required_user_agent: str` requis. (F3) scope_guard.py:395-400 remplace `User-Agent` (insensible à la
+casse) par la politique ; `HttpClient` l'applique à chaque requête. (F4) `ReconIdentity.from_guard` (tools/recon/external.py:159) lit la politique ;
+`header_args("-H")` : httpx (:771), katana (:833), nuclei (:973), ffuf (:1355). gau (:842) : aucun flag d'en-tête, archives TIERCES seulement ;
+subfinder (:587) : sources passives tierces ; nmap (:1133) : `NMAP_PINS = ("-n","-Pn","-sT","--noninteractive")`, ni NSE ni `-sV` ⇒ ZÉRO octet
+HTTP, aucun UA. (F5) `load_user_config` : `user_agent` validé 1..256, ASCII 0x20–0x7E (`_USER_AGENT_MAX`) ; `bughunter setup` crée `config.toml`
+une fois. (F6) `Scope(assets, exclusions, time_windows=())` (security/scope.py:422) ; `load_scope` IGNORE aujourd'hui une clé `user_agent` ;
+`scope.json` écrit seulement par `ensure_scope_file` ; `render_scope_md(scope)` PUR ; `write_scope_view` avale `OSError`/`UnicodeDecodeError` ;
+goldens `burp_off.json`, `routing_single_card.json` enregistrent le contenu de `scope.md` (et `burp_off.json` l'argv recon, `-H`, `User-Agent: t/1.0`).
+(F7) MCP : `cmd_mcp_serve` (cli.py:1190) → `_resolve_scope` → `build_guard` → `McpRuntime(guard)` ; packaging (`packaging/claude/.mcp.json`,
+`…/bughunter-plugin/.mcp.json`, `packaging/chatgpt/connector.json`, `scripts/setup.sh`) pose l'env `BUGHUNTER_USER_AGENT`. (F8) Burp MCP : lecture
+seule par construction (allowlist `ENABLED_OPS={proxy_history}`, denylist send/repeater/intruder/scan revérifiée avant tout `tools/call`) ; seul
+consommateur `burp doctor` (sans cible, n'écrit rien) ; transport HTTP loopback à UA CONSTANT `_USER_AGENT` (transport_http.py:35, :103) ; stdio sans
+HTTP ; `doctor._default_burp_probe` (:159) : `httpx.get` sans UA. (F9) Sorties NON cible : fournisseurs LLM, webhooks runner (`NOTIFY_USER_AGENT`),
+banc xbow ; `requests_per_second` garde env > fichier. (F10) Rigs : env `BUGHUNTER_USER_AGENT=t/1.0`, `XDG_CONFIG_HOME` isolé (tests/conftest.py:32)
+⇒ l'inversion ne casse pas les rigs ; les tests épinglant « env posé ⇒ fichier non lu » sont mis à jour DÉLIBÉRÉMENT.
+
+### S9.2 Stockage et validation (FIGÉS)
+1. `scope.json` gagne une clé OPTIONNELLE `user_agent`, AUTORITAIRE pour le workspace ; `Scope.user_agent: str | None = None` (DERNIER champ).
+2. UNE règle : `security/policy.is_valid_user_agent` (str, 1..256, chaque caractère 0x20–0x7E ; `bool`/non-str ⇒ faux) ; `config.load_user_config`
+   la réutilise (message `ConfigFileError` inchangé ; `_USER_AGENT_MAX` = alias de `USER_AGENT_MAX`).
+3. `load_scope` : absente ou `null` ⇒ None ; valide ⇒ valeur ; sinon `ScopeError(SCOPE_UA_ERROR)` (FAIL CLOSED, message fixe SANS la valeur).
+4. (précision) L'env reste non validé (F1 conservé, hyp. 460) ; `requests_per_second` inchangé.
+
+### S9.3 Précédence et résolution (FIGÉES ; changement de comportement)
+1. Fort → défaut : `scope.json` `user_agent` > `config.toml` `user_agent` > env `BUGHUNTER_USER_AGENT` (non vide) > `FALLBACK_USER_AGENT`.
+2. **INVERSION env/fichier** par rapport à F1 : sans UA de scope, `config.toml` est TOUJOURS lu ; `ConfigFileError` se propage même env posé.
+   Conséquence voulue : un `config.toml` réglé bat l'env du packaging (F7). Scope à UA ⇒ fichier NON lu pour l'UA (hyp. 459).
+3. `build_policy(scope)` ⇒ `required_user_agent=resolve_user_agent(scope)[0]` ; `required_user_agent()` conservé = `resolve_user_agent(None)[0]`.
+   Appelants F1 inchangés (ils passent déjà le scope). UA résolu UNE fois à la construction de la garde, aucun rechargement à chaud (hyp. 461).
+
+### S9.4 Réglage : `bughunter user-agent <target> [--set UA | --unset]` (FIGÉ)
+1. Parseur : `--set` et `--unset` mutuellement exclusifs ; cible validée comme les autres commandes. `scope.json` absent (ou non régulier) ⇒
+   exit 2 `bughunter user-agent: scope.json not found; create it first (e.g. bughunter recon <target>)`, RIEN créé (aucune dérivation).
+2. Sans option : `load_scope` puis stdout `user_agent: <json.dumps(ua)>` et `source: <scope|config|env|fallback>`, exit 0.
+3. `--set UA` : `is_valid_user_agent` faux ⇒ exit 2 `bughunter user-agent: invalid User-Agent (1 to 256 printable ASCII characters)`, valeur JAMAIS
+   écrite sur stdout/stderr, fichier intact. Sinon `json.loads` (ordre conservé) → clé remplacée EN PLACE ou ajoutée EN FIN → candidat
+   `json.dumps(data, indent=2) + "\n"` → validé par la validation complète de `load_scope` → `atomic_write_text` SEULEMENT si octets différents
+   (hyp. 462–463). `--unset` : clé retirée ; absente ⇒ `unchanged`. Puis `write_scope_view` (rafraîchit `scope.md`).
+4. Sortie : `scope.json: updated|unchanged` puis les deux lignes de (2) ; si `updated`, stderr `note: running sessions (mcp serve, hunt) keep their
+   User-Agent until restarted`. `scope.json`/candidat invalide, `ConfigFileError` à l'affichage ⇒ exit 2, rien écrit.
+5. Aucun flag éphémère sur `recon`/`hunt`/`mcp serve` (une seule autorité) ; `bughunter setup` inchangé (défaut GLOBAL, `config.toml`).
+
+### S9.5 `scope.md` : affichage en lecture seule (FIGÉ)
+1. `render_scope_md(scope, user_agent)` reste PUR (l'appelant résout) ; section ajoutée EN FIN, exactement :
+   `""`, `## User-Agent (read-only)`, `~~~text`, `<json.dumps(ua)>`, `~~~`, `source: <source>`,
+   ``set with `bughunter user-agent <target> --set …` (stored in scope.json; editing this file has no effect)`` — sans nom de cible.
+2. `write_scope_view(target, scope)` résout `resolve_user_agent(scope)` ; `ConfigFileError` AVALÉE (vue non réécrite, `False`) — `build_policy` la relève.
+3. Goldens `burp_off.json`, `routing_single_card.json` : régénération DÉLIBÉRÉE par le lead (`BUGHUNTER_REGEN_GOLDEN=1`) ; diff normalisé attendu =
+   contenu de `scope.md` (section ci-dessus, `"t/1.0"`, `source: env`) + argv nmap (§S9.6(2)) SEULEMENT.
+
+### S9.6 Invariant d'injection (FIGÉ ; cœur de l'incrément)
+1. Toute requête SORTANTE vers une cible porte l'UA RÉSOLU du workspace : `HttpClient` via scope_guard (F3) ; httpx, katana, nuclei, ffuf via
+   `header_args` (F4) ; nmap (2) ; outils MCP : `mcp serve <t>` résout l'UA du workspace de `<t>` par `build_guard`, AUCUN chemin parallèle
+   (`FALLBACK_USER_AGENT`, `BUGHUNTER_USER_AGENT` référencés SEULEMENT dans security/policy.py et config.py).
+2. nmap : argv = `[NMAP, *NMAP_PINS, "--script-args", nmap_useragent_arg(identity.user_agent), "--max-rate", …]` ; valeur
+   `http.useragent="<UA>"` (`\` et `"` échappés par `\`, grammaire NSE). INERTE aujourd'hui (`-sT` sans NSE) mais garantit l'UA si un script HTTP
+   est ajouté (hyp. 464) ; `NMAP_PINS` sans `-sV`/`-sC`/`-A`/`--script`. Binaire réel refusant `--script-args` sans NSE ⇒ remonter à l'architecte.
+3. Sans objet, documenté : subfinder, gau (tiers passifs, jamais la cible ; hyp. 466). Hors S9 (S9B) : LLM, webhooks runner, banc xbow (F9), env non validé.
+
+### S9.7 Burp (FIGÉ)
+1. bughunter ne fait émettre AUCUNE requête cible via Burp (F8). Invariant testé : `ENABLED_OPS` ⊆ ops de lecture, aucune op active atteignable.
+   RÈGLE PLAN : tout incrément activant une op émettrice DOIT injecter l'UA du workspace.
+2. Transport HTTP loopback : UA résolu au lieu de la constante (supprimée), posé sur CHAQUE requête (client injecté compris). `burp doctor` (sans
+   cible) ⇒ `resolve_user_agent(None)` ; `ConfigFileError` ⇒ exit 2 avant toute connexion. `_default_burp_probe` pose `required_user_agent()` ;
+   `ConfigFileError` ⇒ `(False, "config.toml invalid — fix it before probing Burp")` sans requête (hyp. 465). stdio : aucun HTTP, sans objet.
+
+### S9.8 Contrat (signatures figées, corps libres)
+```python
+# security/policy.py (core)
+USER_AGENT_MAX: Final = 256
+def is_valid_user_agent(value: object) -> TypeGuard[str]
+# security/scope.py (core)
+SCOPE_UA_ERROR: Final = "scope.json 'user_agent' must be a string of 1 to 256 printable ASCII characters"
+@dataclass(frozen=True)
+class Scope: assets: list[ScopeAsset]; exclusions: list[str]; time_windows: tuple[TimeWindow, ...] = (); user_agent: str | None = None
+# config.py (core)
+UaSource = Literal["scope", "config", "env", "fallback"]
+def resolve_user_agent(scope: Scope | None) -> tuple[str, UaSource]        # ConfigFileError se propage (sauf UA de scope)
+def required_user_agent() -> str                                            # == resolve_user_agent(None)[0]
+def build_policy(scope: Scope | None = None) -> ExecutionPolicy             # signature inchangée
+def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str  # PURE
+def write_scope_view(target: str, scope: Scope) -> bool                     # signature inchangée ; avale aussi ConfigFileError
+def set_scope_user_agent(target: str, user_agent: str | None) -> bool       # True si écrit ; FileNotFoundError | ScopeError
+# cli.py
+def cmd_user_agent(args: argparse.Namespace) -> int                                    # core
+def _burp_client_factory(cfg: BurpMcpConfig, *, user_agent: str) -> BurpMcpClient      # tooling (I46 : seul appelant cmd_burp_doctor)
+# tools/recon/external.py (tooling)
+def nmap_useragent_arg(user_agent: str) -> str                              # 'http.useragent="…"', PURE
+# integrations/burp_mcp/ (tooling)
+def open_burp_client(config: BurpMcpConfig, *, user_agent: str) -> BurpMcpClient       # kw OBLIGATOIRE ; ignoré en stdio
+class StreamableHttpTransport:
+    def __init__(self, url: str, *, limits: BurpLimits, user_agent: str, client: httpx.Client | None = None) -> None
+# doctor.py (tooling) : _default_burp_probe(url: str) -> tuple[bool, str] — signature et BurpProbe inchangés
+```
+
+### S9.9 Invariants (tests NOUVEAUX ; le reviewer les vérifie et les mutation-teste)
+- **I213 Règle unique** — mêmes cas limites pour `config.toml` et `scope.json` (longueur 0/1/256/257, 0x1F, 0x7F, non-ASCII, `true`, nombre) ;
+  scope invalide ⇒ `ScopeError` dont le message ne contient pas la valeur ; absent/`null` ⇒ None ; autres clés et `time_windows` inchangés.
+- **I214 Précédence** — table de vérité 2³ (scope, config, env présents/absents) ⇒ (valeur, source) exacts ; env posé + `config.toml` invalide +
+  scope sans UA ⇒ `ConfigFileError` ; scope à UA + `config.toml` invalide ⇒ UA de scope ; `required_user_agent() == resolve_user_agent(None)[0]`.
+- **I215 HttpClient** — garde issue de `build_guard(scope à UA X)` ⇒ CHAQUE requête capturée (y compris en-tête `user-agent` fourni par
+  l'appelant) porte X ; idem via cli.py:1987, :3197 et runner/supervisor.py:399.
+- **I216 Recon** — argv httpx, katana, nuclei, ffuf contiennent `-H`, `User-Agent: X` ; argv nmap : `--script-args` suivi de
+  `nmap_useragent_arg(X)` juste après `NMAP_PINS` ; échappement (`"`, `\`, `,`, `=`) ; `NMAP_PINS` ∩ {`-sV`, `-sC`, `-A`} = ∅ et aucun élément
+  d'argv nmap ne commence par `--script` sauf `--script-args` ; argv subfinder et gau sans UA (sans objet, épinglé).
+- **I217 MCP** — `cmd_mcp_serve <t>` avec env du packaging posé et scope à UA X ⇒ politique du runtime == X, appel d'outil HTTP capturé avec X ;
+  sans UA de scope ⇒ config puis env ; garde : `FALLBACK_USER_AGENT`/`BUGHUNTER_USER_AGENT` hors policy.py/config.py ⇒ rouge.
+- **I218 Commande** — affichage ; `--set` sur un `scope.json` à clés inconnues + `time_windows` ⇒ octets == `json.dumps(attendu, indent=2) + "\n"`,
+  ordre conservé, clé en fin ; remplacement en place ; `--unset` ; relance `unchanged`, aucune écriture ; absent ⇒ exit 2, aucun `bughunter_<t>/`
+  créé ; UA invalide ⇒ exit 2, valeur absente de stdout/stderr, fichier intact ; `--set`+`--unset` ⇒ erreur parseur ; `scope.md` rafraîchi.
+- **I219 scope.md** — rendu pur (mêmes octets sous `TZ`/CWD/env variés à argument égal) ; section EN FIN, lignes exactes §S9.5(1) ; UA à `"`/`\`
+  échappé par `json.dumps` ; éditer `scope.md` n'a aucun effet sur l'UA résolu ; `config.toml` invalide ⇒ `write_scope_view` False, vue intacte.
+- **I220 Burp** — `ENABLED_OPS` ⊆ ops de lecture, aucune op active atteignable ; transport (MockTransport) : chaque requête porte l'UA passé ;
+  `_USER_AGENT` absent ; `open_burp_client` sans `user_agent` ⇒ TypeError ; `burp doctor` envoie `resolve_user_agent(None)[0]` ; sonde doctor idem,
+  `ConfigFileError` ⇒ aucune requête ; stdio inchangé.
+- **I221 Goldens** — diff normalisé avant/après régénération ⊂ {contenu `scope.md`, argv nmap} ; aucune autre clé déplacée.
+- **I222 Packaging** — `packaging/**`, `scripts/setup.sh` octet pour octet inchangés (littéraux env conservés, configs Claude sans `model`).
+
+### S9.10 Rôles, gate, commits
+1. **architect** : ce PLAN. **core-engineer** : security/{policy,scope}.py, config.py, cli.py (`user-agent` + parseur), tests I213–I219 (précédence,
+   scope, MCP, scope.md, commande) + mise à jour DÉLIBÉRÉE des tests « env ⇒ fichier non lu » (F10). **tooling-engineer** : tools/recon/external.py
+   (nmap), integrations/burp_mcp/{client,transport_http}.py, doctor.py, cli.py RÉGION burp SEULE (`_burp_client_factory`, `cmd_burp_doctor`),
+   tests I216 (nmap) et I220. **lead** : régénération des goldens APRÈS les deux (I221). **reviewer** (sans écriture) : gate.
+2. Gate : test prouvant l'UA résolu sur CHAQUE chemin (HttpClient, argv de chaque outil recon, outils MCP via `cmd_mcp_serve`/`build_guard`,
+   transport Burp) ; précédence 4 niveaux ; `./scripts/check.sh` vert ; I222 ; `git diff --stat 8996d01` ⊂ {fichiers du (1), `tests/**`,
+   `tests/golden/{burp_off,routing_single_card}.json`, `README.md` (usage), `PLAN.md`}, sinon BLOCK. Mutants ROUGES : env > config, scope ignoré
+   par `build_policy`, 256 → 255/257, 0x7E → 0x7F, valeur dans le message d'erreur, `sort_keys=True`, clé ajoutée en tête, écriture sans
+   validation du candidat, dérivation si absent, section scope.md sans source, `ConfigFileError` non avalée, échappement NSE retiré,
+   `--script-args` retiré, constante Burp restaurée, sonde doctor sans UA, `mcp serve` sans scope.
+3. Commits : `docs(plan): S9 frozen — per-workspace User-Agent, precedence, injection invariant (v1.39)` (architect) ;
+   `feat(scope): per-workspace User-Agent in scope.json, precedence and user-agent command (S9)` (core) ;
+   `feat(tooling): nmap http.useragent, Burp transport and doctor carry the resolved User-Agent (S9)` (tooling) ; `test(golden): regenerate for S9` (lead).
