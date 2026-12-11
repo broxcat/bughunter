@@ -27,6 +27,7 @@ generated ids only (S4-10b): never a config value, a target, a host or a path of
 from __future__ import annotations
 
 import argparse
+import importlib.resources
 import io
 import ipaddress
 import json
@@ -39,16 +40,16 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, redirect_stderr
+from contextlib import ExitStack, contextmanager, redirect_stderr, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import urlsplit
 
 import yaml
 
-from bughunter import config, doctor
+from bughunter import assets, config, doctor
 from bughunter.agents.base import HUNTER, MAX_STEPS_CAP
 from bughunter.campaign import (
     DEFAULT_GATES,
@@ -257,7 +258,6 @@ if TYPE_CHECKING:  # Burp MCP client: typing only, imported LAZILY at run time (
     from bughunter.integrations.burp_mcp.config import BurpMcpConfig
 
 _PKG_ROOT = Path(__file__).resolve().parent
-_SKILLS_ROOT = _PKG_ROOT / "skills"
 # Ledger rotation: compact a ledger once it passes this size (correctness-preserving).
 _LEDGER_MAX_BYTES = 2_000_000
 
@@ -290,10 +290,12 @@ def _resolve_scope(target: str, *, create: bool, view: bool = True) -> Scope | N
 
 def _require_model(args: argparse.Namespace) -> ModelCard | None:
     if not getattr(args, "model", None):
+        setup = ("\n       or run `bughunter setup` once: its config file sets a default card"
+                 if _command_name(args) in CARD_DEFAULT_COMMANDS else "")
         print(
             "error: this command needs a model card. Put --model BEFORE the command:\n"
-            "       bughunter --model models/<card>.yaml "
-            f"{args.command} <target>",
+            f"       bughunter --model <name> {args.command} <target>   "
+            f"(names: `bughunter status`){setup}",
             file=sys.stderr,
         )
         return None
@@ -434,7 +436,7 @@ def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeD
     return RuntimeDeps(
         card=card, provider=halting, template=template, budget=budget, guard=shared.guard,
         ctx=ctx, memory=shared.memory, logger=logger, tools=shared.tools,
-        tool_specs=shared.tool_specs, pkg_root=_PKG_ROOT, skills_root=_SKILLS_ROOT,
+        tool_specs=shared.tool_specs, pkg_root=_PKG_ROOT, skills_root=assets.skills_root(),
         sent_count=lambda: shared.http.sent_count,
     )
 
@@ -487,6 +489,74 @@ _PHASE_FLAG: dict[RoutablePhase, tuple[str, str]] = {
 _ROUTING_FLAGS: tuple[tuple[str, str], ...] = (
     ("routing", "--routing"), *(_PHASE_FLAG[p] for p in ROUTABLE_PHASES),
 )
+
+
+# --- card references: NAMES and the user config file (PLAN §S5.10.2) --------------------------
+
+# The commands whose cards may come from the user config file when NO card flag is given
+# (hyp. 354): ``mcp serve`` stays card-less, ``bench`` reproducible, ``export-dataset``
+# deterministic.
+CARD_DEFAULT_COMMANDS: Final = frozenset(
+    {"surface", "hunt", "validate", "campaign run", "campaign resume"})
+_COMMAND_ALIASES: Final = {"h": "hunt", "v": "validate", "r": "recon"}
+_SUBCOMMAND_DEST: Final = {"campaign": "campaign_command", "runner": "runner_command",
+                           "mcp": "mcp_command", "burp": "burp_command"}
+# Never a card, never the config file: a kill / unkill must not fail on either (§S5.10.3(4)).
+_CARDLESS_COMMANDS: Final = frozenset({"runner kill", "runner unkill"})
+
+
+def _command_name(args: argparse.Namespace) -> str:
+    """The canonical command (``hunt`` for ``h``, ``campaign run``, ``runner kill``, …)."""
+    name = _COMMAND_ALIASES.get(getattr(args, "command", ""), getattr(args, "command", ""))
+    dest = _SUBCOMMAND_DEST.get(name)
+    return f"{name} {getattr(args, dest, '')}" if dest else name
+
+
+def _explicit_models_dir(args: argparse.Namespace) -> Path | None:
+    """``--models-dir`` as typed (an empty value is no folder: never the CWD)."""
+    value = getattr(args, "models_dir", None)
+    return Path(value) if value else None
+
+
+def _apply_card_refs(args: argparse.Namespace) -> int | None:
+    """ONCE, right after parsing, before the command runs: ``None`` = go on; else ONE message
+    and 2. No provider, guard, HTTP client or write exists yet.
+
+    No card flag given (``None``; an empty value counts as given) and a
+    :data:`CARD_DEFAULT_COMMANDS` command => the config file's ``model``/``routing`` enter
+    ``args`` as written (any card flag => both ignored, the file not read here). Then every
+    non-empty NAME (flag or file) becomes the ABSOLUTE path it resolves to; a path is left
+    intact (an empty value too: refused later as today). A :class:`config.ConfigFileError`
+    propagates to ``main``."""
+    command = _command_name(args)
+    if command in _CARDLESS_COMMANDS:
+        return None
+    attrs = (("model", "--model"), *_ROUTING_FLAGS)
+    sources = dict(attrs)
+    if command in CARD_DEFAULT_COMMANDS and all(getattr(args, a, None) is None for a, _ in attrs):
+        user = config.load_user_config()
+        for attr, value in (("model", user.model), ("routing", user.routing)):
+            if value is not None:
+                setattr(args, attr, value)
+                sources[attr] = f"{attr} in {user.path}"
+    explicit_dir: Path | None = None
+    for attr, _flag in attrs:
+        value = getattr(args, attr, None)
+        if not value or not assets.is_bare_name(value):
+            continue
+        raw = getattr(args, "models_dir", None)
+        if raw is not None and explicit_dir is None:
+            explicit_dir = _explicit_models_dir(args)
+            if explicit_dir is None or not explicit_dir.is_dir():
+                return _fail(f"--models-dir {shlex.quote(raw)}: not a directory (it is "
+                             "searched first for card and routing names)", EXIT_USAGE)
+        resolve = assets.resolve_routing_ref if attr == "routing" else assets.resolve_card_ref
+        try:
+            path = resolve(value, explicit_dir=explicit_dir, what=sources[attr])
+        except assets.CardRefError as exc:
+            return _fail(str(exc), EXIT_USAGE)
+        setattr(args, attr, str(path))
+    return None
 
 
 def _given_routing_flags(args: argparse.Namespace) -> list[str]:
@@ -644,11 +714,19 @@ def _card_flags_for(args: argparse.Namespace, phase: RoutablePhase,
 # --- commands ----------------------------------------------------------------
 
 
+def _status_report(args: argparse.Namespace) -> doctor.DoctorReport:
+    """The cards of EVERY search folder (names, first wins, with their origin) + the state of
+    the user config file (an invalid one is a line, never a failure)."""
+    return doctor.build_report(
+        assets.asset_dirs("models", _explicit_models_dir(args)),
+        config_line=f"config file: {config.user_config_path()}: {config.user_config_state()}")
+
+
 def cmd_status(args: argparse.Namespace) -> int:
-    """Doctor: list model cards + which external recon tools are present."""
+    """Doctor: list model cards (every search folder) + which external recon tools are
+    present + the state of the user config file. Always exit 0."""
     config.load_dotenv()
-    report = doctor.build_report(config.models_dir())
-    print(report.render())
+    print(_status_report(args).render())
     return 0
 
 
@@ -656,11 +734,84 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     """Environment + Claude Code bootstrap checks (cards, recon tools, claude CLI,
     project .mcp.json, Burp Suite MCP reachability). Pure inspection, always exit 0."""
     config.load_dotenv()
-    report = doctor.build_report(config.models_dir())
-    print(report.render())
+    print(_status_report(args).render())
     burp_url = os.environ.get("BURP_MCP_URL") or doctor.DEFAULT_BURP_MCP_URL
     checks = doctor.bootstrap_checks(Path.cwd(), burp_url)
     print(doctor.render_bootstrap(checks))
+    return 0
+
+
+# --- setup (PLAN §S5.10.4): the user config file, created once, never rewritten --------------
+
+CONFIG_TEMPLATE: Final = "config.example.toml"
+
+
+def _config_template() -> bytes:
+    return importlib.resources.files("bughunter").joinpath(CONFIG_TEMPLATE).read_bytes()
+
+
+def _create_config_dir(folder: Path) -> None:
+    """``folder`` and its parents; the leaf 0o700 when created HERE, an existing one left as
+    it is (mode included)."""
+    try:
+        folder.mkdir(parents=True, mode=0o700)
+    except FileExistsError:
+        return
+    os.chmod(folder, 0o700)
+
+
+def _create_exclusive(path: Path, data: bytes) -> bool:
+    """``data`` as ``path`` iff absent (``lstat`` ENOENT): a 0o600 temporary of the same folder,
+    then ``os.link`` (atomic, exclusive). ``False``: ``path`` exists, whatever it is (an invalid
+    file, a link), and is left untouched."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        return False
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        with suppress(OSError):
+            tmp.unlink()
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    """Create the user config file from the template if absent (never rewritten), then say
+    what to do next. No card, no network, no ``.env``; nothing else is created."""
+    folder, path = config.user_config_dir(), config.user_config_path()
+    try:
+        template = _config_template()
+        _create_config_dir(folder)
+    except OSError as exc:
+        return _fail(f"cannot create {folder}: {exc.strerror or type(exc).__name__}", 1)
+    try:
+        created = _create_exclusive(path, template)
+    except OSError as exc:
+        return _fail(f"cannot create {path}: {exc.strerror or type(exc).__name__}", 1)
+    print(f"config: {path} ({'created' if created else 'already present, left unchanged'})")
+    print(f"config state: {config.user_config_state()}")
+    print("next steps:")
+    print("  1. export ANTHROPIC_API_KEY=...   (in your shell or a .env file; never in "
+          "config.toml)")
+    print("  2. bughunter doctor")
+    print("  3. bughunter recon <target>   (workspace: ./bughunter_<target>/)")
+    print("  4. bughunter hunt <target>   (or /hunt <target> in Claude Code)")
     return 0
 
 
@@ -840,14 +991,15 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         f"target={args.target} model={card.id} {thinking_label(card)} endpoint={card.endpoint} "
         f"tool_calling={card.tool_calling}"
     )
+    skills = assets.skills_root()
     try:
         with http, deps.logger:
             steps = run_react(
                 task, card=card, provider=deps.provider, template=deps.template,
                 budget=deps.budget, guard=deps.guard, tools=deps.tools, tool_specs=tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
-                skill_md=load_skill_md(_SKILLS_ROOT, task.skill), reasoning=card.reasoning,
-                skills_root=_SKILLS_ROOT, sent_count=deps.sent_count,
+                skill_md=load_skill_md(skills, task.skill), reasoning=card.reasoning,
+                skills_root=skills, sent_count=deps.sent_count,
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -1309,8 +1461,9 @@ def _campaign_card(args: argparse.Namespace) -> ModelCard | None:
     if not getattr(args, "model", None):
         print(
             "error: campaign run/resume need a model card. Put --model BEFORE the command:\n"
-            f"       bughunter --model models/<card>.yaml campaign {args.campaign_command} "
-            "<target>",
+            f"       bughunter --model <name> campaign {args.campaign_command} <target>   "
+            "(names: `bughunter status`)\n"
+            "       or run `bughunter setup` once: its config file sets a default card",
             file=sys.stderr,
         )
         return None
@@ -3543,15 +3696,22 @@ def _add_runner_parser(sub: Any) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bughunter", description=__doc__)
     # The ONLY model lever, placed before the command.
-    parser.add_argument("--model", default=None, help="path to a model card YAML (global)")
+    parser.add_argument("--model", default=None,
+                        help="model card: a NAME (see `bughunter status`) or a path to a card "
+                             "YAML (global)")
     # Phase -> card routing (PLAN §S2.3), global like --model. Per phase, the first present
     # source wins: --model-<phase> > --routing phases > --routing default > --model.
     parser.add_argument("--routing", default=None,
-                        help="routing file (models/routing/*.yaml): one model card per phase")
+                        help="routing file, one model card per phase: a NAME (a file of "
+                             "models/routing/) or a path to a routing YAML")
     for phase in ROUTABLE_PHASES:
         attr, flag = _PHASE_FLAG[phase]
         parser.add_argument(flag, default=None, dest=attr,
-                            help=f"model card YAML for the {phase} phase (beats --routing)")
+                            help=f"model card for the {phase} phase: a NAME or a path to a "
+                                 "card YAML (beats --routing)")
+    parser.add_argument("--models-dir", default=None, metavar="DIR",
+                        help="extra model-card folder, searched FIRST for card and routing "
+                             "NAMES")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_target(p: argparse.ArgumentParser) -> None:
@@ -3559,6 +3719,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", help="list model cards + external recon tools")
     p_status.set_defaults(func=cmd_status)
+
+    p_setup = sub.add_parser("setup", help="create the user config file if absent")
+    p_setup.set_defaults(func=cmd_setup)
 
     p_doctor = sub.add_parser(
         "doctor",
@@ -3738,10 +3901,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        refused = _apply_card_refs(args)
+        if refused is not None:
+            return refused
         return int(args.func(args))
     except Halt as halt:  # a non-campaign command stopped before an outbound action
         print(_halt_message(halt, fixed=_fixed_errors(args)), file=sys.stderr)
         return HALT_EXIT[halt.kind]
+    except config.ConfigFileError as exc:  # fixed reason: never a value nor a key of the file
+        print(f"error: invalid config file {exc.path}: {exc.reason}", file=sys.stderr)
+        return EXIT_USAGE
     except Exception as exc:
         if not _fixed_errors(args):
             raise

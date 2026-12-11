@@ -1,6 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.31 — Incrément S5 FIGÉ : chemins indépendants du CWD, workspace `bughunter_<target>/` (2026-12-09, branche `feat/s5-paths-cwd`)** :
+> **Statut : v1.32 — S5-B FIGÉ : assets embarqués, config globale, install system-wide (2026-12-10, branche `feat/s5-assets-install`)** :
+> PLAN seul (§S5.10, prévaut sur S5.4(3)). `assets.py` : cartes et routings par NOM (`--models-dir` > `~/.config/bughunter/models` >
+> checkout > embarqué ; jamais le CWD), skills utilisateur en remplacement d'arbre ; `models/` copié dans le package, force-include
+> RETIRÉ (le wheel ne se construisait pas) ; `~/.config/bughunter/config.toml` (clés fermées, flag > env > fichier > défaut, invalide ⇒
+> exit 2, jamais lu par `runner kill|unkill`) ; `bughunter setup` minimal ; `scripts/install.sh`. Invariants I127–I137, hyp. 349–360.
+> **v1.32.1** : dérive acceptée (§S5.11, prévaut) : VPS (HOME non masqué) ⇒ `config.toml` possible pour UA/rps, `checkout_models_dir()`, kill/unkill sans résolution, superviseur fail closed.
+>
+> **Historique — v1.31 — Incrément S5 FIGÉ : chemins indépendants du CWD, workspace `bughunter_<target>/` (2026-12-09, branche `feat/s5-paths-cwd`)** :
 > PLAN seul, aucun code. Quatre racines DISTINCTES dans `config.py` : workspace (`$BUGHUNTER_STATE_DIR` sinon le CWD) → `bughunter_<t>/`
 > (+ `scope.md`, vue GÉNÉRÉE jamais lue, `scope.json` fait foi) ; racine runner `.runner/` (`$BUGHUNTER_STATE_DIR` sinon
 > `$XDG_STATE_HOME/bughunter`) ; `user_config_dir()` (placeholder S4B) ; `models_dir()` depuis le dépôt/package, plus jamais `./models`.
@@ -360,6 +367,14 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.32.1 (2026-12-10, S5-B — dérive d'implémentation acceptée)** — PLAN seul. §S5.11 (prévaut sur S5.10) : fait VPS corrigé (HOME `/var/lib/bughunter` non masqué par ProtectHome), `config.checkout_models_dir()`, doctor `INVALID [<origine>]`, kill/unkill sans résolution de carte, `ConfigFileError` isolée par cible au superviseur, `install.sh --link`, `test_s5_paths.py` modifié, 2 suivis LOW ; §1 : cartes `or-*` → `claude-*`.
+- **v1.32 (2026-12-10, S5-B — assets embarqués, config globale, install system-wide, chantier 4B)** — PLAN seul. §S5.10 (fin du fichier) :
+  `src/bughunter/assets.py` (`embedded_dir`, `asset_dirs`/`search_dirs` (a) `--models-dir` > (b) `user_config_dir()/kind` > (c) checkout >
+  (d) embarqué, `resolve_card_ref`/`resolve_routing_ref` (valeur nue = nom, jamais le CWD), `list_cards`, `skills_root`) ; flag global
+  `--models-dir` ; `_apply_card_refs` une fois dans `main` ; `config.toml` (`user_agent`, `rps`, `model`, `routing` ; `ConfigFileError` ⇒
+  exit 2) ; `bughunter setup` (gabarit `config.example.toml`, amende I122) ; doctor/status par nom avec origine + état de config ; copie
+  `src/bughunter/models/`, force-include RETIRÉ, `scripts/install.sh` ; tranche §S2.5 (ids figés, `sources` documenté). I127–I137,
+  hyp. 349–360. Rôles : core-engineer (code, setup, doctor) ‖ tooling-engineer (copie, pyproject, install.sh, docs, tests de wheel).
 - **v1.31.1 (2026-12-09, S5 — dérive d'implémentation acceptée)** — PLAN seul. §S5.9 (prévaut sur S5.0–S5.8) : goldens `routing_single_card`/`burp_off` régénérés, `view=False` unattended, textes d'aide/MCP `bughunter_<t>`, alias kill/unkill par workspace (I126), I122 en sous-processus, écarts de tests acceptés, 2 constats LOW ouverts.
 - **v1.31 (2026-12-09, Incrément S5 — chemins indépendants du CWD, chantier 4A)** — PLAN seul. Nouvelle section « Incrément S5 »
   (fin du fichier) : résolveurs `workspace_root` / `target_dir` (`bughunter_<t>/`) / `bench_dir` / `runner_state_root` (ex-`state_root`,
@@ -1517,6 +1532,10 @@ bughunter-cli/
     __init__.py
     cli.py                    # entrée: recon | hunt | validate | report | bench
     config.py                 # chargement env + (S5, v1.31) résolveurs workspace_root / target_dir / runner_state_root / user_config_dir / models_dir
+                              # (S5-B, v1.32) + load_user_config (config.toml utilisateur, clés fermées, ConfigFileError ⇒ exit 2)
+    assets.py                 # (S5-B, FIGÉ v1.32) cartes/routings par NOM (--models-dir > user > checkout > embarqué, jamais le CWD), skills_root()
+    config.example.toml       # (S5-B, FIGÉ v1.32) gabarit embarqué écrit par `bughunter setup` (jamais de clé API)
+    models/                   # (S5-B, FIGÉ v1.32) COPIE octet pour octet de models/ (racine) — embarquée dans le wheel, test de synchro
     orchestrator/
       __init__.py
       planner.py              # map-reduce sur la surface d'attaque
@@ -1572,7 +1591,7 @@ bughunter-cli/
       durable.py              # (S1.5-1, FIGÉ v1.13) queue déchirée, append fsyncé sous .ledger.lock, écritures atomiques
       views.py                # vues filtrées déterministes (script, pas LLM)
       compaction.py           # journal.md -> état compact
-    skills/
+    skills/                   # (S5-B, v1.32) remplaçable EN BLOC par ~/.config/bughunter/skills/ (si _manifest.json), jamais fusionné
       _manifest.json
       recon/SKILL.md
       vuln/{idor,ssrf,xss,auth-bypass,business-logic}/SKILL.md
@@ -1588,15 +1607,14 @@ bughunter-cli/
     training/
       export.py               # export SFT/KTO (TRL) depuis les trajectoires — AUCUN entraînement
       README.md               # format des jeux, règles de labels, split anti-fuite
-  models/                     # (v1.29) cartes CLOUD via OpenRouter ; seules sources de spécifique-modèle
-    or-claude-opus.yaml       # anthropic/claude-opus-4.8 — tier frontier (hunt/validate)
-    or-claude-sonnet.yaml     # anthropic/claude-sonnet-4.6
-    or-deepseek.yaml          # deepseek/deepseek-chat — tier cheap (surface)
-    or-qwen.yaml              # qwen/qwen-2.5-72b-instruct (Qwen HÉBERGÉ cloud)
-    or-gpt.yaml               # openai/gpt-5
-    routing/example.yaml      # (S2) cheap -> or-deepseek, frontier -> or-claude-opus
+  models/                     # (v1.30) cartes Claude via l'API NATIVE Anthropic ; seules sources de spécifique-modèle
+    claude-opus.yaml          # claude-opus-5-5 — tier frontier (hunt/validate)
+    claude-sonnet.yaml        # claude-sonnet-5-5
+    claude-haiku.yaml         # claude-haiku-5-5 — tier cheap (surface)
+    routing/example.yaml      # (S2) cheap -> claude-haiku, frontier -> claude-opus
     aliases/model-aliases.yaml  # (v1.29) slug retiré -> successeur (DONNÉE ; jamais scanné comme carte)
                               # (S5, v1.31) listé via config.models_dir() (dépôt, sinon package) — un ./models du CWD n'est JAMAIS lu
+                              # (S5-B, v1.32) copié dans src/bughunter/models/ (les deux changent ensemble) ; cartes appelables par nom
   configs/burp_mcp.example.yaml  # (S3-1, FIGÉ v1.17 (2026-11-30)) exemple de config client Burp MCP (aucun secret possible)
   <workspace>/                # (S5, v1.31) workspace_root() = $BUGHUNTER_STATE_DIR si posé et non vide, sinon le CWD — HORS dépôt en général
   bughunter_<target>/         # (S5, ex-state/<target>/ ; gitignored bughunter_*/) sous <workspace>/ : scope.json (fait foi), *.jsonl, journal.md, raw/
@@ -1611,7 +1629,11 @@ bughunter-cli/
                               # (S4, FIGÉ v1.20, gitignoré ; créé SEULEMENT par `runner …` et `campaign resume --unattended`) runner.lock, runner.json, events.jsonl[.N], KILL, STOP, HALT,
                               #   meter.json/.lock, reqcap/<t>.json/.lock — jamais créé par les commandes attended
                               #   (v1.20.3) + state.lock (verrou voisin : runner.json + events.jsonl, runner ET `runner release`)
-  ~/.config/bughunter/        # (S5, PLACEHOLDER) user_config_dir() = $XDG_CONFIG_HOME/bughunter sinon ~/.config/bughunter ; jamais créé ni lu avant S4B
+  ~/.config/bughunter/        # (S5-B, v1.32) user_config_dir() = $XDG_CONFIG_HOME/bughunter sinon ~/.config/bughunter ; créé (0700) SEULEMENT par `bughunter setup`
+    config.toml               # (S5-B) optionnel : user_agent, rps, model, routing (env et flags priment) ; écrit par `setup` si absent
+    models/                   # (S5-B) optionnel : cartes personnelles (+ routing/, aliases/) cherchées par nom avant les cartes livrées
+    skills/                   # (S5-B) optionnel : arbre complet avec _manifest.json, REMPLACE les skills embarquées
+  scripts/install.sh          # (S5-B, FIGÉ v1.32) install system-wide : uv tool install --editable . (sinon pipx install .), --link opt-in, jamais sudo
   configs/runner.example.yaml # (S4, FIGÉ v1.20 (2026-12-01)) exemple de config runner (aucun secret possible)
   packaging/systemd/          # (S4, FIGÉ v1.20 (2026-12-01), LIVRÉ S4-4 1160842) bughunter-runner.service + README (runbook) — jamais installé par les tests
   tests/                      # pytest (unit + golden-file parsers)
@@ -3299,6 +3321,31 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
 347. **(S5) Aucune migration automatique ni avertissement** — déplacer des preuves brutes est irréversible ; un message nommerait la
      cible sur stderr (S4-10b) ; la note de migration est documentaire.
 348. **(S5) `user_config_dir()` défini sans lecteur** — fige le lieu avant S4B pour que les tests et la doc le pinent dès maintenant.
+349. **(S5-B) Aucun force-include** — hatch embarque déjà toute donnée non ignorée de `packages` ; un force-include qui la recouvre
+     ajoute un doublon ⇒ build en échec (déviation assumée de « force-include comme pour skills »).
+350. **(S5-B) `models/` racine gardé + copie embarquée testée** — tests et docs citent `models/…` ; un lien symbolique ne survit pas au
+     wheel ; une copie oubliée = test de synchro rouge.
+351. **(S5-B) Valeur nue = nom cherché, jamais dans le CWD ; grammaire `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`** — une commande lancée dans un
+     projet ne charge pas une carte inconnue du dossier courant (`./x.yaml` reste possible) ; messages en FORME nom (règle 2). Les
+     campagnes figent des `id` : rien d'autre à figer, l'indice `sources` périmé après mise à jour est documenté (§S5.10.6).
+352. **(S5-B) `install.sh` : `uv tool install --editable .` puis `pipx install .`, jamais `sudo`** — un outil isolé dans le PATH
+     utilisateur ; une escalade de privilèges ne se décide pas dans un script ; le lien système est opt-in (`--link`, `$PREFIX`).
+353. **(S5-B) Cartes du fichier ignorées EN BLOC dès qu'un flag de carte est donné** — aucun mélange implicite : la ligne de commande
+     dit seule quelles cartes tournent.
+354. **(S5-B) Cartes du fichier limitées à surface/hunt/validate/campaign run|resume** — `mcp serve` reste sans modèle (Claude Code est
+     le cerveau ; une carte y activerait des appels API facturés), `bench` reste reproductible, `export-dataset` déterministe.
+355. **(S5-B) Fichier invalide ⇒ exit 2 ; échec de `stat` ⇒ absent ; `ConfigFileError` hors ValueError/OSError** — une config ignorée en
+     silence changerait UA ou débit ; un HOME illisible ne casse rien (VPS : §S5.11(1)) ; aucun `except` existant ne l'avale.
+356. **(S5-B) Raisons d'erreur fermées, sans valeur ni nom de clé** — le fichier peut contenir par erreur une clé API : stderr ne la
+     reproduit jamais (S4-10b).
+357. **(S5-B) `BUGHUNTER_RPS` invalide ⇒ 5 sans consulter le fichier** — comportement d'avant octet pour octet ; une faute de frappe
+     ne réactive pas un débit plus élevé venu du fichier.
+358. **(S5-B) Skills utilisateur : remplacement de l'arbre ENTIER** — le manifeste doit décrire exactement les dossiers chargés par nom ;
+     une fusion rendrait le contexte imprévisible.
+359. **(S5-B) `setup` n'écrase jamais et ne crée que `config.toml`** — idempotent ; une config éditée par l'utilisateur est intouchable ;
+     connexion fournisseur reportée au Chantier 3.
+360. **(S5-B) Listing MCP inchangé (`config.models_dir()`)** — I120 épingle ce défaut ; l'inspection des cartes utilisateur passe par
+     `bughunter doctor`/`status`.
 
 ---
 
@@ -13931,3 +13978,235 @@ asset / exclusion / fenêtre. M = 0 ⇒ la ligne `(none)` remplace le bloc `~~~`
 8. **Constats LOW OUVERTS** :
    - `xdg_state_home()` lève `RuntimeError` si `HOME` est absent et qu'il n'y a pas d'entrée passwd (hors VPS seulement).
    - Le runbook systemd montre `state/.runner/KILL` : cela reste EXACT sur le VPS (variable posée).
+
+### S5.10 S5-B — assets embarqués, config globale, install system-wide (chantier 4B) (FIGÉ v1.32, 2026-12-10 ; base `a07f2af`)
+> PLAN seul. PRÉVAUT sur S5.4(3) (cible « S4B » non figée), sur la docstring S5.1 de `user_config_dir()` (« jamais créé ni lu »), sur I122
+> pour `setup` et sur S5.1(5) pour la liste FERMÉE de textes S5.10.2(4). But : après `uv tool install`/`pipx`, `bughunter` lancé de n'importe
+> où trouve cartes (par NOM) et skills sans checkout, lit une config globale ; `bughunter setup` amorce l'utilisateur. Formats JSON/JSONL
+> (dont `campaign.json`, `campaign_cards.jsonl`), scope_guard, budget, recon : INCHANGÉS. Hyp. 349–360.
+
+**Faits (a07f2af).** (1) `uv build --wheel` ÉCHOUE (`second file … _manifest.json`) : le force-include de skills double `packages` ; sans lui,
+`models/` copié dans le package, `uv build --wheel --offline` réussit. (2) Cartes chargées par CHEMIN seulement (aucune variable d'env) ; alias
+dans `<dossier de la carte>/aliases/`, tiers relatifs au routing ; le runner passe des chemins ABSOLUS. (3) `_SKILLS_ROOT` dans `cli.py`,
+`mcp/runtime.py`, `eval/xbow_solver.py`. (4) `required_user_agent`/`requests_per_second` : seul appelant `build_policy`. (5) Aucune wordlist.
+
+#### S5.10.1 Résolveur d'assets — `src/bughunter/assets.py` (NOUVEAU, core-engineer)
+```python
+AssetKind = Literal["models", "skills"]                 # FERMÉ : un nouveau kind = delta PLAN
+AssetOrigin = Literal["explicit", "user", "checkout", "embedded"]
+CARD_NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")   # fullmatch
+SKILLS_MANIFEST: Final = "_manifest.json"
+@dataclass(frozen=True)
+class AssetDir: origin: AssetOrigin; path: Path
+class CardRefError(ValueError): ...      # message complet ; la CLI préfixe "error: " et sort en 2
+def embedded_dir(kind: AssetKind) -> Path:
+    """Path(str(importlib.resources.files("bughunter") / kind)). Système de fichiers SEULEMENT (wheel installé ou éditable) ;
+    import zip NON supporté (chemin inexistant ⇒ ignoré). Jamais créé."""
+def asset_dirs(kind: AssetKind, explicit: Path | None = None) -> list[AssetDir]:
+    """Dossiers EXISTANTS (is_dir), dans CET ordre : (a) explicit ("explicit", models seulement, tel que tapé) ; (b) user_config_dir()/kind
+    ("user") ; (c) config.models_dir() ("checkout", models seulement) ; (d) embedded_dir(kind) ("embedded"). Doublons (même resolve())
+    retirés, premier gardé (wheel : (c) == (d)). Le CWD n'est JAMAIS consulté. Aucun cache, aucune création."""
+def search_dirs(kind: AssetKind, explicit: Path | None = None) -> list[Path]:   # [d.path for d in asset_dirs(kind, explicit)]
+def is_bare_name(value: str) -> bool:    # ni "/" ni "\\", pas de suffixe ".yaml"/".yml" (casse comme routing._is_card_path)
+def resolve_card_ref(value: str, *, explicit_dir: Path | None = None, what: str = "--model") -> Path:
+    """Nu : fullmatch CARD_NAME_RE sinon CardRefError ; premier <d>/<value>.yaml (is_file) des search_dirs("models", explicit_dir) ⇒
+    chemin ABSOLU (Path.absolute()) ; aucun ⇒ CardRefError nommant `what`, les dossiers cherchés et les noms de list_cards().
+    Un homonyme du CWD ne compte JAMAIS. Non nu : Path(value) TEL QUEL (aucun I/O)."""
+def resolve_routing_ref(value: str, *, explicit_dir: Path | None = None, what: str = "--routing") -> Path:  # <d>/routing/<v>.yaml
+def list_cards(explicit: Path | None = None) -> list[tuple[str, AssetDir]]:     # (stem, gagnant) de <d>/*.yaml, NON récursif, trié
+def list_routings(explicit: Path | None = None) -> list[tuple[str, AssetDir]]:  # idem sous <d>/routing/
+def skills_root() -> Path:
+    """user_config_dir()/"skills" si son _manifest.json est un fichier : l'ARBRE ENTIER remplace l'embarqué (jamais de fusion ni
+    de repli skill par skill) ; sinon embedded_dir("skills"). Résolu à chaque appel."""
+```
+1. `config.models_dir()` GARDE son contrat S5 (I120) et reste la source de `McpRuntime.models_dir`/`build_mcp_report` (hyp. 360).
+   Checkout (install éditable) : (c) `<dépôt>/models` précède (d) `src/bughunter/models` (copie identique, S5.10.7(1)).
+2. Alias et tiers gardent leur règle (relatifs au dossier de la carte / du routing) : une carte de `user/models/` sans `aliases/` n'a pas
+   d'alias ; un routing utilisateur `../claude-haiku.yaml` vise `user/models/`, PAS l'embarqué (documenté).
+3. `_SKILLS_ROOT` SUPPRIMÉ des trois modules (fait 3) ; chaque usage appelle `assets.skills_root()` à l'appel. `pkg_root` (AGENTS.md)
+   inchangé, non surchargeable. Sans `user/skills/_manifest.json` ⇒ même chemin qu'avant ⇒ goldens intacts.
+
+#### S5.10.2 CLI — références de carte, `--models-dir`, cartes du fichier (core-engineer, `cli.py`)
+```python
+parser.add_argument("--models-dir", default=None, metavar="DIR",   # global, avant la commande, comme --model
+                    help="extra model-card folder, searched FIRST for card and routing NAMES")
+CARD_DEFAULT_COMMANDS: Final = frozenset({"surface", "hunt", "validate", "campaign run", "campaign resume"})
+def _apply_card_refs(args: argparse.Namespace) -> int | None:
+    """UNE fois, dans main() juste après parse_args (dans son `try`), AVANT args.func : None = continuer ; sinon UN message et 2.
+    Aucun provider, garde, client HTTP ni écriture n'existe encore."""
+```
+1. Attributs de carte : `model`, `routing`, `model_surface|hunt|validate` ; « donné » = `is not None` (valeur vide incluse). AUCUN donné
+   et commande ∈ `CARD_DEFAULT_COMMANDS` ⇒ `config.load_user_config()` ; ses `model`/`routing` entrent dans `args` comme tapés. AU MOINS UN
+   donné ⇒ `model` ET `routing` du fichier IGNORÉS EN BLOC (fichier non lu ici). Toute autre commande (`mcp serve|doctor`, `bench`,
+   `export-dataset`, `runner …`, `setup`, `status`, `doctor`) ne le lit JAMAIS ici (hyp. 354) : `mcp serve t` reste SANS carte.
+2. Valeur non vide : nue ⇒ `resolve_card_ref`/`resolve_routing_ref(explicit_dir=args.models_dir)` ⇒ `str(chemin absolu)` dans `args` ;
+   non nue ⇒ chaîne INTACTE (flag : sémantique shell) ou déjà jointe au dossier du fichier (S5.10.3(2)) ; `""` intacte ⇒ refus existant
+   de `_empty_card_flags`. `CardRefError` ⇒ `error: <message>`, exit 2, source nommée (`--model`, `--model-hunt`, `model in <fichier>`) ;
+   `--models-dir` qui n'est pas un dossier ⇒ erreur SEULEMENT si un nom est résolu.
+3. Le reste du code ne voit que des chemins (INCHANGÉ : `_load_card_flag`, `load_phase_routing`, `_card_sources`, indices). `runner.yaml` :
+   chemins seulement (inchangé) ; ses enfants reçoivent des chemins ABSOLUS ⇒ jamais nus ⇒ cartes du fichier ignorées.
+4. Textes modifiés — LISTE FERMÉE (amende S5.1(5)) : (i) `_require_model` : ligne 1 INCHANGÉE ; ligne 2 ``       bughunter --model <name>
+   <cmd> <target>   (names: `bughunter status`)`` (FORME nom, aucun nom de carte en dur dans le code, règle 2) ; ligne 3, pour
+   `CARD_DEFAULT_COMMANDS` seulement, ``       or run `bughunter setup` once: its config file sets a default card`` ; (ii) aides de
+   `--model`, `--routing`, `--model-<phase>` (« a NAME … or a path ») ; (iii) doctor sans carte ``(none found — pass --model <name|card.yaml>)`` ;
+   (iv) NOUVEAUX : erreurs de référence et de config, sortie de `setup`, ligne d'état, suffixe d'origine. Rien d'autre.
+
+#### S5.10.3 Config globale — `config.py` (core-engineer ; `tomllib` stdlib, aucune dépendance)
+```python
+CONFIG_FILE_NAME: Final = "config.toml"
+CONFIG_MAX_BYTES: Final = 64 * 1024
+CONFIG_KEYS: Final = frozenset({"user_agent", "rps", "model", "routing"})        # FERMÉ
+class ConfigFileError(Exception):     # PAS ValueError/OSError : aucun `except (OSError, ValueError)` existant ne l'avale
+    path: Path; reason: str           # str(exc) == f"invalid config file {path}: {reason}"
+@dataclass(frozen=True)
+class UserConfig:                     # model/routing : nom TEL QUEL, ou chemin ABSOLU (relatif ⇒ path.parent / valeur)
+    path: Path; present: bool
+    user_agent: str | None = None; rps: float | None = None; model: str | None = None; routing: str | None = None
+def user_config_path() -> Path:       # user_config_dir() / CONFIG_FILE_NAME
+def load_user_config() -> UserConfig: # absent ⇒ UserConfig(path, False) ; invalide ⇒ ConfigFileError ; JAMAIS de cache
+def user_config_state() -> str:       # "absent" | "ok" | "invalid: <reason>" — ne lève jamais (doctor, status, setup)
+def required_user_agent() -> str:     # env non vide > fichier > FALLBACK_USER_AGENT
+def requests_per_second() -> float:   # env non vide ⇒ parse d'aujourd'hui (invalide/≤ 0 ⇒ 5, fichier NON consulté) ; sinon fichier > 5
+```
+1. Lecture : `os.stat` (suit les liens) ; TOUTE `OSError` ⇒ absent (défauts, aucun message ; VPS : voir §S5.11(1)). Non `S_ISREG`
+   ou `st_size > CONFIG_MAX_BYTES` ⇒ erreur SANS ouvrir. Sinon lecture bornée non bloquante (motif `_read_dotenv` : `O_RDONLY|O_NONBLOCK|
+   O_CLOEXEC`, `fstat` re-vérifié, ≤ 64 KiB + 1) ; UTF-8 strict ; `tomllib.loads`.
+2. Validation : clés de 1er niveau ⊆ `CONFIG_KEYS` (une table compte comme clé) ; `user_agent` : str de 1 à 256 caractères dans
+   U+0020–U+007E (aucun CR/LF d'en-tête) ; `rps` : int ou float, pas bool, fini, > 0 ; `model`/`routing` : str non vide sans caractère
+   < U+0020 ; nu (`assets.is_bare_name`, import local : `assets` importe `config`) ⇒ tel quel, sinon relatif ⇒ `path.parent / valeur`
+   (JAMAIS le CWD), absolu ⇒ tel quel ; ni `~` ni `$VAR` développés (comme les fichiers de routing).
+3. Raisons — ensemble FERMÉ, sans valeur ni nom de clé venant du fichier : `not a regular file`, `larger than 65536 bytes`, `unreadable`,
+   `not UTF-8`, `invalid TOML` (+ ` (line L, column C)` si extrait de l'exception), `unknown key (allowed: model, routing, rps,
+   user_agent)`, `<clé connue>: expected <description fixe>`. `main()` attrape `ConfigFileError` AVANT `except Exception` ⇒
+   `error: invalid config file <chemin>: <raison>`, exit 2 ; aucun `except` large entre un lecteur et `main` ne l'avale (il la re-lève).
+4. Lecteurs — LISTE FERMÉE : `_apply_card_refs` (S5.10.2(1)) ; `required_user_agent`/`requests_per_second` (via `build_policy`, donc avant
+   toute action sortante) ; `user_config_state` ; `cmd_setup`. JAMAIS `runner kill|unkill` (ni carte ni policy). Paresseux : env posées
+   pour les deux clés et aucune carte lue du fichier ⇒ fichier non lu.
+5. Précédence : flag > env > fichier > défaut embarqué ; `.env` du CWD = env (chargé par `load_dotenv`) ; cartes : aucun défaut embarqué.
+   Runner : enfants avec flags ⇒ cartes du fichier ignorées ; `user_agent`/`rps` du fichier s'appliquent comme en attended (HOME/XDG
+   hérités) ; une `ConfigFileError` y remonte (fail closed, jamais une boucle de reprise).
+
+#### S5.10.4 `bughunter setup` MINIMAL (core-engineer ; connexion fournisseur = Chantier 3)
+```python
+CONFIG_TEMPLATE: Final = "config.example.toml"   # src/bughunter/config.example.toml, lu via importlib.resources.files("bughunter")
+def cmd_setup(args: argparse.Namespace) -> int:  # sub.add_parser("setup", help="create the user config file if absent")
+```
+1. `user_config_dir()` créé si absent (`parents=True`, feuille 0o700 ; existant : mode intact). SEUL créateur (amende I122).
+2. Fichier absent (`lstat` ENOENT) ⇒ octets EXACTS du gabarit : temporaire 0o600 du même dossier, `os.link(tmp, final)` (EEXIST ⇒
+   présent), `unlink(tmp)` — atomique et exclusif. Présent (quel qu'il soit, invalide ou lien compris) ⇒ INTACT.
+3. stdout (anglais) : `config: <chemin> (created)` ou `(already present, left unchanged)` ; `config state: <user_config_state()>` ; étapes :
+   `export ANTHROPIC_API_KEY=…` (shell ou `.env`, JAMAIS `config.toml`), `bughunter doctor`, `bughunter recon <target>` (workspace
+   `./bughunter_<target>/`), `bughunter hunt <target>` ou `/hunt <target>` dans Claude Code. Exit 0 ; `OSError` à la création ⇒
+   `error: cannot create <chemin>: <strerror>`, exit 1. Aucune carte chargée, aucun réseau, aucun `.env` lu, rien d'autre créé.
+4. Gabarit : ASCII, ≤ 2 KiB, chaque clé commentée en anglais ; `model = "claude-sonnet"` ACTIF ; `routing`, `user_agent`, `rps = 5` en
+   commentaire ; « API key: environment only, never in this file ». Valide pour `load_user_config` ; `model` résolu dans l'embarqué.
+
+#### S5.10.5 doctor / status (core-engineer, `doctor.py`, `cli.py`)
+```python
+class CardInfo: ...                       # + origin: str | None = None (DERNIER champ)
+class DoctorReport: ...                   # + config_line: str | None = None
+def build_report(models: Path | Sequence[AssetDir], runner: CommandRunner | None = None, *,
+                 config_line: str | None = None) -> DoctorReport: ...
+    # Path ⇒ comportement d'aujourd'hui OCTET POUR OCTET (MCP, tests) ; Sequence ⇒ *.yaml de chaque dossier, premier stem gagne. render :
+    # suffixe " [<origin>]" si origin ; si config_line, "config file: <chemin>: <état>" juste avant "external recon tools:".
+```
+`cmd_status`/`cmd_doctor` : `build_report(assets.asset_dirs("models", args.models_dir), config_line=…)`, exit 0 toujours (fichier invalide
+compris). Préfixe `  - <chemin>: ` inchangé ⇒ I120 tient (dans la checkout, `<dépôt>/models` masque la copie embarquée).
+
+#### S5.10.6 Gel par campagne (§S2.5) — effet et TRANCHE
+Une campagne fige des `id` (champ `id` du YAML), jamais un chemin : un nom résolu ne change NI `campaign.json` NI la règle de reprise.
+`sources` (`campaign_cards.jsonl`) reçoit le chemin absolu résolu, comme tout `--model` aujourd'hui : stable en install éditable (checkout) ;
+en wheel, `…/site-packages/bughunter/models/<nom>.yaml` change avec la version de Python ⇒ l'indice `_flags_from_sources` peut citer un
+chemin disparu. `campaign resume --model <nom>` re-résout et réussit si l'`id` est inchangé ; un paquet qui change l'`id` ⇒ exit 2 sauf
+`--reroute` (VOULU : aucun changement de modèle silencieux). TRANCHE : DOCUMENTER ; formats et sémantique de `sources` INCHANGÉS.
+
+#### S5.10.7 Packaging (tooling-engineer)
+1. `models/` → `src/bughunter/models/` : copie OCTET POUR OCTET de l'arbre (3 cartes, `aliases/model-aliases.yaml`, `routing/example.yaml`) ;
+   la racine RESTE (épinglée) ; toute modification de carte touche les DEUX dans le même commit.
+2. `pyproject.toml` : table `[tool.hatch.build.targets.wheel.force-include]` RETIRÉE (seule entrée : skills) ; RIEN d'ajouté ; `packages`
+   embarque skills, models, `config.example.toml`. *Déviation assumée* de « force-include comme pour skills » : même motif ⇒ même échec.
+3. `scripts/install.sh` (NOUVEAU, `set -euo pipefail`, `cd` racine du dépôt) : `uv` ⇒ `uv tool install --editable .` ; sinon `pipx` ⇒
+   `pipx install .` ; sinon exit 127. Relance idempotente (déjà installé ⇒ message, exit 0). `command -v bughunter` absent ⇒ message
+   (`$(uv tool dir --bin)` ou `~/.local/bin` dans PATH, `pipx ensurepath`), exit 1. `--link` SEUL ⇒ `${PREFIX:-/usr/local}/bin/bughunter`
+   → binaire installé (`ln -sfn` si absent ou déjà lien ; non-lien ⇒ refus exit 1) ; JAMAIS `sudo` (non inscriptible ⇒ commande à lancer
+   soi-même, exit 1). Aucun réseau hors registres ; aucune sous-chaîne `--model` (donc pas `--models-dir`) ; fin : `next: bughunter setup`.
+4. Docs : `README.md` « Get Started » (install, `setup`, `doctor`, `recon`/`hunt`, `/hunt`, `./bughunter_<target>/`, cartes par nom,
+   `--models-dir`, `~/.config/bughunter/{config.toml,models/,skills/}`, précédence, éditable liée à la checkout, note S5.10.6) ;
+   `packaging/claude/README.md` (install système ; `.mcp.json` sans modèle ; `model` du fichier ignoré par `mcp serve`) ;
+   `packaging/systemd/README.md` : une ligne (pas de `setup` sous le service, §S5.11(1)). INCHANGÉS : `scripts/setup.sh`, `Makefile`, `.mcp.json`.
+
+#### S5.10.8 Invariants (tests écrits par le rôle du fichier, vérifiés et mutation-testés par le reviewer)
+- **I127 Wheel hors ligne** (tooling) — `uv build --wheel --offline --out-dir <tmp>` ; SKIP seulement si `uv` est absent ou si son message
+  dit le backend introuvable hors ligne (jamais sur un autre échec) ; contient `bughunter/skills/**` (dont `_manifest.json`), les 5
+  fichiers de `bughunter/models/`, `bughunter/config.example.toml`, aucune entrée en double ; rien d'écrit dans le dépôt.
+- **I128 Wheel extrait** (tooling) — sous `<tmp>/x/ext` (aucun `pyproject.toml` à `parents[2]`), `python -I`, CWD vierge, extrait EN TÊTE de
+  `sys.path` : `bughunter.__file__` sous l'extrait ; `config.models_dir()` = `ext/bughunter/models` ; carte `claude-sonnet` et routing
+  `example` résolus sous l'extrait (routing chargé) ; `skills_root()` = `ext/bughunter/skills`, une skill se charge ; CWD inchangé.
+- **I129 Copie et pyproject** (tooling) — mêmes chemins relatifs et octets entre `models/` et `src/bughunter/models/` ; aucune source de
+  force-include sous une entrée de `packages` ; `models/*.yaml` racine = les 3 cartes. Mutant : un octet modifié (rouge).
+- **I130 Ordre** (core) — même nom dans (a), (b), (c), (d) avec `id` distincts ⇒ (a) ; retirer le gagnant expose le suivant ; absent
+  sauté ; doublon retiré ; idem `routing/`. Mutants : ordre permuté, doublon (c)/(d) conservé (rouges).
+- **I131 Nom vs chemin** (core) — leurres `claude-sonnet.yaml` et `routing/example.yaml` dans le CWD : `--model claude-sonnet`,
+  `--routing example`, `--model-hunt claude-sonnet` ne les lisent JAMAIS ; `./claude-sonnet.yaml`, `x.yaml` = chemins tapés ; nom inconnu
+  ou invalide ⇒ exit 2, dossiers et noms listés, aucun provider ni écriture ; `""` ⇒ refus d'aujourd'hui. Campagne : `run --model <nom>`
+  fige l'`id` ; `resume` du même nom via un autre `--models-dir` (même `id`) ⇒ accepté, `id` différent ⇒ exit 2 sans `--reroute`.
+- **I132 Précédence** (core) — chaque clé : flag > env > fichier > défaut ; `.env` = env ; chemin relatif du fichier ⇒ son dossier (deux
+  `chdir` ⇒ même carte) ; un seul flag de carte ⇒ `model` ET `routing` du fichier ignorés ; `mcp serve`, `bench`, `export-dataset` les
+  ignorent ; `BUGHUNTER_RPS` invalide ⇒ 5 malgré `rps` du fichier. Mutant « fusion flag/fichier » (rouge).
+- **I133 Fichier invalide** (core) — FIFO (sans blocage, borne de temps), dossier, > 64 KiB, illisible (non-root), non UTF-8, TOML invalide,
+  clé inconnue, `rps = true`/`inf`/`0`, `user_agent` avec CR/LF ⇒ exit 2, `error: invalid config file <chemin>: <raison>`, canari (valeur
+  ET nom de clé) absent de stdout/stderr ; `stat` en échec ⇒ défauts muets ; `runner kill|unkill` : sorties identiques à sans fichier,
+  même avec un `load_user_config` qui lève toujours ; doctor/status ⇒ `invalid: …`, exit 0.
+- **I134 Skills** (core) — `user/skills/_manifest.json` ⇒ CLI, MCP et xbow lisent l'arbre utilisateur ; skill absente de cet arbre ⇒
+  erreur, JAMAIS de repli embarqué ; manifeste absent ⇒ embarqué. Mutant « fusion » (rouge).
+- **I135 `setup`** (core) — dossier 0o700, fichier 0o600 aux octets du gabarit ; 2ᵉ run : octets, inode, `st_mtime_ns` inchangés, exit 0 ;
+  fichier existant (invalide, modifié) intact ; gabarit valide ; aucune autre commande ne crée `user_config_dir()` (I122 étendu).
+- **I136 doctor/status** (core) — noms sur tous les dossiers, premier gagne, origine affichée, sans répétition, état absent/ok/invalide ;
+  identique depuis deux CWD ; `build_report(Path)` octet pour octet comme avant ; I120 vert.
+- **I137 `install.sh`** (tooling) — `bash -n` ; épingles (`uv tool install --editable .`, `pipx install .`, ni `sudo` ni `--model`) ;
+  exécution hermétique avec faux `uv`/`pipx` sur PATH (argv journalisé) : bonne commande, relance identique, aucun lien sans `--link`,
+  message PATH et exit 1 si `bughunter` introuvable, `--link` avec `PREFIX=<tmp>`.
+
+#### S5.10.9 Attribution (un fichier = UN rôle), tests, gate, unités
+- **core-engineer** : `src/bughunter/{assets.py, config.py, config.example.toml, cli.py, doctor.py, mcp/runtime.py, eval/xbow_solver.py}`,
+  `tests/test_s5b_assets.py` (I130–I136), retouches éventuelles de `tests/test_doctor.py` / `tests/test_cli.py`.
+- **tooling-engineer** : `src/bughunter/models/**`, `pyproject.toml`, `scripts/install.sh`, `README.md`, `packaging/{claude,systemd}/README.md`,
+  `tests/test_packaging.py` (I129, I137), `tests/test_s5b_wheel.py` (I127, I128 : écrit contre le contrat figé, vert après l'unité core).
+1. Tests EXISTANTS : aucune modification attendue (« needs a model card », « --model BEFORE the command », « none found » gardés) ; toute
+   modification est listée et justifiée dans le commit. Le conftest S5 (XDG → tmp) suffit : aucun test ne lit le vrai `~/.config`.
+2. AUCUN golden ne change (`routing_single_card`, `burp_off`, `s4_state_files`, équivalence pipeline) : un diff = DÉFAUT à signaler.
+3. Gate `./scripts/check.sh` vert ; sonde S5.7(5) (`ls -A` du dépôt, `~/.config`, `~/.local/state` inchangés ; aucun `dist/` laissé).
+4. Unités (commit SEULEMENT sur ordre du coordinateur) : S5-B1 `feat(assets): card names, user config, setup (S5-B)` (core) ; S5-B2
+   `build: embed model cards, drop duplicate force-include, install.sh (S5-B)` (tooling) ; S5-B3 `docs: get started (S5-B)` (tooling).
+5. Hors S5-B : fournisseur dans `setup` (Chantier 3), wordlists, noms dans `runner.yaml`, `--skills-dir`, listing MCP, zip, `AGENTS.md`.
+
+### S5.11 Dérive d'implémentation S5-B acceptée (v1.32.1, prévaut sur S5.10)
+> Revue : PASS. Gate vert (11 449 passed, 2 skipped) ; 15 mutants tués sur 17 (les 2 survivants sont les suivis (11)) ; wheel de 138
+> entrées sans doublon.
+
+1. **FAIT CORRIGÉ (VPS)** : le HOME du service vaut `/var/lib/bughunter`, et `ProtectHome=yes` ne le masque PAS. Un `config.toml` posé
+   sous `/var/lib/bughunter/.config/bughunter/` serait donc lu par les enfants du runner, pour `user_agent`/`rps` seulement, et seulement
+   si la variable d'env correspondante est absente. Les cartes du fichier restent ignorées (les enfants reçoivent `--model`/`--routing`).
+   La non-régression tient tant qu'aucun fichier n'existe : `packaging/systemd/README.md` interdit `bughunter setup` sous l'utilisateur
+   du service. S5.10.3(1), S5.10.7(4) et hyp. 355 sont corrigés.
+2. **`config.checkout_models_dir() -> Path | None`** (publique) : `<dépôt>/models` si une checkout est détectée (règle de `models_dir()`),
+   sinon `None`. L'entrée (c) « checkout » n'existe que dans ce cas ; dans un wheel, les cartes sont étiquetées `[embedded]`.
+   `models_dir()` garde son contrat. *Justification* : le dédoublonnage de S5.10.1 aurait gardé (c) et étiqueté « checkout » l'embarqué.
+3. **doctor/status** : une carte illisible ou invalide, dans n'importe quel dossier de recherche, s'affiche `INVALID (<type d'erreur>)
+   [<origine>]`. Rien du contenu du fichier n'est affiché, et l'exit reste 0. *Justification* : un dossier utilisateur n'est pas de confiance (S4-10b).
+4. **`_campaign_card`** affiche le même texte que « needs a model card » (`--model <name>`). Cela complète la liste fermée S5.10.2(4)(i).
+5. **`runner kill|unkill`** ne résolvent aucun nom de carte et ne lisent jamais `config.toml` : `--model inconnu runner kill` engage quand
+   même le kill-switch. *Justification* : S4-10d (un kill ne bloque ni n'échoue jamais) prime sur S5.10.2.
+6. **`main`** affiche `ConfigFileError` depuis `exc.path`/`exc.reason`, jamais par `str(exc)` (imposé par `test_fixed_errors`). Sortie identique.
+7. **Superviseur** : `_window` avale `ConfigFileError` comme une isolation par cible. La cible n'est pas lancée (fail closed) et l'erreur
+   n'atteint pas `main`. Remplace « y remonte » de S5.10.3(5).
+8. **Skills** : une skill absente d'un arbre utilisateur donne un corps vide (comportement existant du loader), JAMAIS un repli vers
+   l'embarqué. Remplace « erreur » dans I134.
+9. **`install.sh`** : si `bughunter` est déjà sur le PATH, le script affiche un message puis relance la même commande (no-op chez uv/pipx).
+   `--link` vise le binaire annoncé par l'installeur (`uv tool dir --bin`, sinon `${PIPX_BIN_DIR:-~/.local/bin}`) et est posé AVANT le
+   contrôle du PATH. `<prefix>/bin` absent ⇒ exit 1 avec la commande `ln` à lancer, sans `mkdir`.
+10. **Test existant modifié** (écart à S5.10.9(1)) : `tests/test_s5_paths.py`, où `_fake_install` déplace aussi `embedded_dir`.
+    *Justification* : la fausse installation doit couvrir les deux résolveurs de cartes.
+11. **Suivis LOW OUVERTS** : le refus « sans ouvrir » d'un fichier de plus de 64 KiB n'est pas testé (`config.py:252`, le mutant survit) ;
+    le suivi d'un lien symbolique par `os.stat` n'est pas testé (`config.py:247`). Corrigé dans cette passe : §1 listait encore les
+    cartes `or-*.yaml` (dérive v1.29).

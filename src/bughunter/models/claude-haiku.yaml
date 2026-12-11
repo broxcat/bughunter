@@ -1,0 +1,31 @@
+# Claude Haiku 5.5 — volume tier: recon / surface.
+# Native Anthropic API (POST https://api.anthropic.com/v1/messages). Claude-only build:
+# one ANTHROPIC_API_KEY, prompt caching + exact token counting via count_tokens.
+id: claude-haiku
+endpoint: https://api.anthropic.com   # provider appends /v1/messages (+ /count_tokens)
+api_key_env: ANTHROPIC_API_KEY        # NAME of the env var, never the key itself (x-api-key)
+provider: anthropic                   # selects the native Anthropic provider
+model: claude-haiku-5-5              # exact model id (docs.anthropic.com); no date suffix
+context_window: 1000000
+max_output_tokens: 8192
+kv_cache_budget_tokens: 64000         # HARD cap enforced before emission
+tool_output_max_tokens: 4000          # cap on a tool summary injected into context
+tokenizer: anthropic                  # exact count via POST /v1/messages/count_tokens
+                                      # (one network call per count; approx is the zero-latency alternative)
+chat_template: generic                # native messages API applies the model's own template
+tool_calling: native                  # Anthropic tools with input_schema
+reasoning: never                      # no template-level thinking toggle
+prompt_caching: true                  # cache_control on the stable prefix (system + tools)
+# temperature/top_p are required card fields but the NATIVE Anthropic provider does NOT
+# forward them: current Claude models (5.x) reject sampling params. Kept at the API default.
+temperature: 1.0
+top_p: 1.0
+stop: []
+request_timeout_s: 600
+# Cost-cap tariff (USD per 1 000 000 tokens). Live Anthropic list price for claude-haiku-5-5
+# (prompts up to 100K tokens) on 2026-12-09: input 0.10 / output 0.50. Verify at
+# https://platform.claude.com/docs/en/about-claude/pricing before relying on budget.cost_per_24h.
+tariff:
+  currency: USD
+  input_per_mtok: "0.10"
+  output_per_mtok: "0.50"

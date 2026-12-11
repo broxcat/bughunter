@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from bughunter import config, doctor
+from bughunter import assets, config, doctor
 from bughunter.agents.base import HUNTER
 from bughunter.eval.logger import TrajectoryLogger
 from bughunter.llm import (
@@ -42,7 +42,6 @@ from bughunter.tools.recon.http_probe import HttpProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
 
 _PKG_ROOT = Path(__file__).resolve().parents[1]
-_SKILLS_ROOT = _PKG_ROOT / "skills"
 # Probe output cap when no model card is loaded (no model tokenizer to bind to).
 _PROBE_CAP_NO_MODEL = 4000
 
@@ -181,7 +180,7 @@ class McpRuntime:
         deps = RuntimeDeps(
             card=card, provider=provider, template=template, budget=budget, guard=self.guard,
             ctx=ctx, memory=self.memory, logger=logger, tools=tools, tool_specs=specs,
-            pkg_root=_PKG_ROOT, skills_root=_SKILLS_ROOT,
+            pkg_root=_PKG_ROOT, skills_root=assets.skills_root(),
         )
         return deps, provider
 
@@ -247,13 +246,14 @@ class McpRuntime:
         max_steps = args.get("max_steps", 6)
         task = HUNTER.make_task(goal, state_slice={"seeds": list(seeds)}, max_steps=max_steps)
         deps, _ = self._deps(card)
+        skills = assets.skills_root()
         with deps.logger:
             steps = run_react(
                 task, card=card, provider=deps.provider, template=deps.template,
                 budget=deps.budget, guard=deps.guard, tools=deps.tools, tool_specs=tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
-                skill_md=load_skill_md(_SKILLS_ROOT, task.skill), reasoning=card.reasoning,
-                skills_root=_SKILLS_ROOT,
+                skill_md=load_skill_md(skills, task.skill), reasoning=card.reasoning,
+                skills_root=skills,
             )
         lines = [
             f"step {s.step}: {'final' if s.done and s.action.tool == 'final' else s.action.tool}"

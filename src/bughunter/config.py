@@ -4,19 +4,23 @@ CLI + files only — no server, no DB (S5). A target's data lives in ``bughunter
 under :func:`workspace_root` (the CWD unless ``$BUGHUNTER_STATE_DIR`` is set); the GLOBAL
 runner state (``.runner/``) lives under :func:`runner_state_root` (``$BUGHUNTER_STATE_DIR``,
 else ``$XDG_STATE_HOME/bughunter``); shipped model cards are found by :func:`models_dir`,
-never in the CWD.
+never in the CWD. The user config file (S5-B) is :func:`user_config_path`, read by
+:func:`load_user_config` (bounded, never blocking, never cached).
 """
 
 from __future__ import annotations
 
 import errno
 import json
+import math
 import os
 import re
 import stat
 import time
+import tomllib
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
@@ -189,23 +193,170 @@ def runner_state_root() -> Path:
 
 
 def user_config_dir() -> Path:
-    """PLACEHOLDER (S4B): ``$XDG_CONFIG_HOME/bughunter`` when absolute, else
-    ``~/.config/bughunter``. Never created nor read yet."""
+    """``$XDG_CONFIG_HOME/bughunter`` when absolute, else ``~/.config/bughunter`` (S5-B):
+    holds ``config.toml`` and the optional user ``models/`` and ``skills/``. Never created
+    here: ``bughunter setup`` is its ONLY creator."""
     value = os.environ.get("XDG_CONFIG_HOME", "")
     base = Path(value) if value and Path(value).is_absolute() else Path.home() / ".config"
     return base / "bughunter"
 
 
-def models_dir() -> Path:
-    """The SHIPPED model cards (read only): ``<repo>/models`` when this module runs from a
-    source checkout (``<repo>/pyproject.toml`` is a file and ``<repo>/models`` a folder),
-    else ``<package>/models`` (may not exist => zero card listed). No environment variable;
-    the CWD is NEVER consulted."""
-    here = Path(__file__).resolve()
-    repo = here.parents[2]
+# --- the user config file (S5-B, PLAN §S5.10.3) ------------------------------------------------
+
+CONFIG_FILE_NAME: Final = "config.toml"
+CONFIG_MAX_BYTES: Final = 64 * 1024
+CONFIG_KEYS: Final = frozenset({"user_agent", "rps", "model", "routing"})
+_USER_AGENT_MAX: Final = 256
+_TOML_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)")
+
+
+class ConfigFileError(Exception):
+    """The user config file exists but cannot be used. NOT a ``ValueError``/``OSError``: no
+    existing ``except (OSError, ValueError)`` swallows it; ``main`` reports it (exit 2). The
+    reason is one of a CLOSED set of fixed texts: never a value nor a key from the file."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(f"invalid config file {path}: {reason}")
+        self.path = path
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class UserConfig:
+    """The user config file as read. ``model``/``routing``: a card NAME as written, or an
+    ABSOLUTE path (a relative one is joined to the file's folder, never the CWD)."""
+
+    path: Path
+    present: bool
+    user_agent: str | None = None
+    rps: float | None = None
+    model: str | None = None
+    routing: str | None = None
+
+
+def user_config_path() -> Path:
+    """``user_config_dir() / config.toml`` (evaluated on every call)."""
+    return user_config_dir() / CONFIG_FILE_NAME
+
+
+def _read_config_bytes(path: Path) -> bytes | None:
+    """The file's bytes; ``None`` when ``stat`` fails (any ``OSError``: absent). A non-regular
+    or oversized file is refused WITHOUT being opened; the open never blocks, the kind is
+    checked again on the descriptor and the read is bounded (the ``_read_dotenv`` pattern)."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(found.st_mode):
+        raise ConfigFileError(path, "not a regular file")
+    if found.st_size > CONFIG_MAX_BYTES:
+        raise ConfigFileError(path, f"larger than {CONFIG_MAX_BYTES} bytes")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise ConfigFileError(path, "unreadable") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ConfigFileError(path, "not a regular file")
+        data = bytearray()
+        while len(data) <= CONFIG_MAX_BYTES:
+            chunk = os.read(fd, CONFIG_MAX_BYTES + 1 - len(data))
+            if not chunk:
+                return bytes(data)
+            data += chunk
+        raise ConfigFileError(path, f"larger than {CONFIG_MAX_BYTES} bytes")
+    except OSError:
+        raise ConfigFileError(path, "unreadable") from None
+    finally:
+        os.close(fd)
+
+
+def _toml_reason(exc: Exception) -> str:
+    """``invalid TOML`` plus the position when the parser gives one (never its text)."""
+    match = _TOML_POSITION.search(str(exc)) if isinstance(exc, ValueError) else None
+    return "invalid TOML" + (f" (line {match[1]}, column {match[2]})" if match else "")
+
+
+def _card_value(path: Path, key: str, value: object) -> str:
+    """A ``model``/``routing`` value: a NAME as is; a path absolute as is, relative joined to
+    the file's folder (never the CWD); neither ``~`` nor ``$VAR`` expanded."""
+    if not isinstance(value, str) or not value or any(ord(c) < 0x20 for c in value):
+        raise ConfigFileError(path, f"{key}: expected a non-empty string without control "
+                                    "characters")
+    from bughunter.assets import is_bare_name  # local: assets imports config
+
+    if is_bare_name(value) or Path(value).is_absolute():
+        return value
+    return str(path.parent / value)
+
+
+def _parse_user_config(path: Path, data: bytes) -> UserConfig:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ConfigFileError(path, "not UTF-8") from None
+    try:
+        table = tomllib.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise ConfigFileError(path, _toml_reason(exc)) from None
+    if not set(table) <= CONFIG_KEYS:
+        raise ConfigFileError(
+            path, f"unknown key (allowed: {', '.join(sorted(CONFIG_KEYS))})")
+    user_agent = table.get("user_agent")
+    if user_agent is not None and not (
+            isinstance(user_agent, str) and 1 <= len(user_agent) <= _USER_AGENT_MAX
+            and all(0x20 <= ord(c) <= 0x7E for c in user_agent)):
+        raise ConfigFileError(path, f"user_agent: expected a string of 1 to {_USER_AGENT_MAX} "
+                                    "printable ASCII characters")
+    rps = table.get("rps")
+    if rps is not None and not (
+            isinstance(rps, int | float) and not isinstance(rps, bool)
+            and math.isfinite(rps) and rps > 0):
+        raise ConfigFileError(path, "rps: expected a finite number greater than 0")
+    model, routing = table.get("model"), table.get("routing")
+    return UserConfig(
+        path=path, present=True, user_agent=user_agent,
+        rps=None if rps is None else float(rps),
+        model=None if model is None else _card_value(path, "model", model),
+        routing=None if routing is None else _card_value(path, "routing", routing))
+
+
+def load_user_config() -> UserConfig:
+    """The user config file NOW (never cached): absent (``stat`` fails) => ``UserConfig(path,
+    False)``; present but unusable => :class:`ConfigFileError`."""
+    path = user_config_path()
+    data = _read_config_bytes(path)
+    if data is None:
+        return UserConfig(path, False)
+    return _parse_user_config(path, data)
+
+
+def user_config_state() -> str:
+    """``absent`` | ``ok`` | ``invalid: <reason>`` (doctor, status, setup). Never raises."""
+    try:
+        return "ok" if load_user_config().present else "absent"
+    except ConfigFileError as exc:
+        return f"invalid: {exc.reason}"
+    except Exception:  # noqa: BLE001 - a display line never fails the command
+        return "invalid: unreadable"
+
+
+def checkout_models_dir() -> Path | None:
+    """``<repo>/models`` when this module runs from a source checkout (``<repo>/pyproject.toml``
+    is a file and ``<repo>/models`` a folder, ``<repo>`` = ``parents[2]``), else ``None`` (an
+    installed wheel). The CWD is NEVER consulted."""
+    repo = Path(__file__).resolve().parents[2]
     if (repo / "pyproject.toml").is_file() and (repo / "models").is_dir():
         return repo / "models"
-    return here.parent / "models"
+    return None
+
+
+def models_dir() -> Path:
+    """The SHIPPED model cards (read only): :func:`checkout_models_dir` in a source checkout,
+    else ``<package>/models`` (may not exist => zero card listed). No environment variable;
+    the CWD is NEVER consulted."""
+    checkout = checkout_models_dir()
+    return checkout if checkout is not None else Path(__file__).resolve().parent / "models"
 
 
 def raw_dir(target: str) -> Path:
@@ -271,20 +422,27 @@ def write_scope_view(target: str, scope: Scope) -> bool:
 
 
 def required_user_agent() -> str:
-    return os.environ.get("BUGHUNTER_USER_AGENT") or FALLBACK_USER_AGENT
+    """``$BUGHUNTER_USER_AGENT`` when non-empty (the file is then NOT read), else the config
+    file's ``user_agent``, else the fallback. A :class:`ConfigFileError` propagates."""
+    value = os.environ.get("BUGHUNTER_USER_AGENT")
+    if value:
+        return value
+    return load_user_config().user_agent or FALLBACK_USER_AGENT
 
 
 def requests_per_second() -> float:
-    """Outbound request budget from ``BUGHUNTER_RPS`` (default 5/s).
+    """Outbound request budget: ``BUGHUNTER_RPS`` > the config file's ``rps`` > 5/s.
 
     A vulnerability probe can fire several requests per endpoint (cmdi escalates to ~11
     benign payloads), so the default 5/s throttles it against an authorised test target.
-    Raise it only with the program's permission. A non-positive / unparseable value falls
-    back to the default.
+    Raise it only with the program's permission. A set ``BUGHUNTER_RPS`` that is
+    non-positive / unparseable falls back to the default WITHOUT reading the file (a typo
+    never re-enables a higher rate from it). A :class:`ConfigFileError` propagates.
     """
     raw = os.environ.get("BUGHUNTER_RPS")
     if not raw:
-        return DEFAULT_REQUESTS_PER_SECOND
+        rps = load_user_config().rps
+        return DEFAULT_REQUESTS_PER_SECOND if rps is None else rps
     try:
         value = float(raw)
     except ValueError:

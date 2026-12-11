@@ -1,0 +1,22 @@
+# bughunter user config: ~/.config/bughunter/config.toml (or $XDG_CONFIG_HOME/bughunter/).
+# Created by `bughunter setup`, which never overwrites it. Edit freely.
+# Precedence for every key: command-line flag > environment variable > this file > default.
+#
+# API key: environment only, never in this file.
+#   export ANTHROPIC_API_KEY=...   (in your shell, or in a .env file of the working folder)
+
+# Default model card for surface, hunt, validate and campaign run|resume.
+# A NAME (see `bughunter status`) or a path to a card YAML (relative to this folder).
+# Ignored as soon as any card flag (--model, --routing, --model-<phase>) is given.
+model = "claude-sonnet"
+
+# Default routing file (one card per phase): a NAME from models/routing/ or a path.
+# routing = "example"
+
+# User-Agent sent with every request (env: BUGHUNTER_USER_AGENT).
+# 1 to 256 printable ASCII characters.
+# user_agent = "bughunter-research scanner"
+
+# Outbound requests per second, greater than 0 (env: BUGHUNTER_RPS).
+# Raise it only with the program's permission.
+# rps = 5

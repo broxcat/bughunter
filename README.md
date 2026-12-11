@@ -11,7 +11,52 @@ server, no server database — CLI + JSONL/MD/YAML files only.
 > enforced **in code** by a mandatory `scope_guard`; the LLM cannot structurally leave
 > scope. You are responsible for staying within your authorization and rate limits.
 
-## Install
+## Get Started
+
+```bash
+# 1. Install the `bughunter` command for your user, from this checkout:
+#    `uv tool install --editable .` (else `pipx install .`). Re-running is harmless.
+./scripts/install.sh          # --link: also ${PREFIX:-/usr/local}/bin/bughunter (never sudo)
+
+# 2. Once: create ~/.config/bughunter/config.toml (default card: claude-sonnet)
+bughunter setup
+
+# 3. The API key lives in the environment (or ./.env), never in config.toml
+export ANTHROPIC_API_KEY=...
+
+# 4. Cards, config file, recon tools
+bughunter doctor
+
+# 5. From ANY folder: each target gets ./bughunter_<target>/ in the current folder
+bughunter recon target.com
+bughunter hunt target.com
+```
+
+In Claude Code, open your working folder and drive the same engine with `/hunt target.com`
+(see [`packaging/claude/README.md`](packaging/claude/README.md)).
+
+- **Editable install.** The uv install runs THIS checkout: `git pull` updates it, moving or
+  deleting the folder breaks it. A pipx install is a copy (`pipx install --force .` to update).
+  If `bughunter` is not found afterwards, add `$(uv tool dir --bin)` (usually `~/.local/bin`)
+  to `PATH`, or run `pipx ensurepath`.
+- **Cards by name.** `--model claude-opus`, `--routing example`, `--model-hunt claude-haiku`
+  are names; a value with a `/` or ending in `.yaml` is a path, taken as typed. A name is
+  looked up in, first match wins: `--models-dir DIR` > `~/.config/bughunter/models/` > the
+  checkout's `models/` (editable install) > the cards embedded in the package. The current
+  folder is never searched (write `./card.yaml`). Aliases and routing tiers stay relative to
+  their own folder: a routing in `~/.config/bughunter/models/routing/` targets the cards of
+  `~/.config/bughunter/models/`. `bughunter status` lists every name and its origin.
+- **Precedence.** flag > environment (`./.env` included) > `config.toml` (`model`, `routing`,
+  `user_agent`, `rps`) > built-in default. Any card flag ignores BOTH `model` and `routing` of
+  the file; `mcp serve`, `bench`, `export-dataset` never read them. The config folder is
+  `$XDG_CONFIG_HOME/bughunter/` (default `~/.config/bughunter/`); a `skills/` there with its
+  own `_manifest.json` replaces the embedded skills as a whole.
+- **Campaigns** freeze card `id`s, not paths: `campaign resume --model <name>` re-resolves the
+  name and is accepted while the `id` is unchanged (a package update that changes it needs
+  `--reroute`). `campaign_cards.jsonl` keeps the resolved absolute path, which a wheel install
+  may move on a Python upgrade.
+
+### Development checkout
 
 `uv` manages Python 3.12 + dependencies.
 
@@ -171,7 +216,7 @@ uv run bughunter --routing models/routing/example.yaml campaign run acme.com
 The model is a **single global lever placed BEFORE the command**:
 
 ```bash
-bughunter --model <card.yaml> <command> <target>
+bughunter --model <name|card.yaml> <command> <target>
 ```
 
 `recon` is deterministic and **burns no model tokens**; `surface` / `hunt` / `validate`
@@ -511,9 +556,11 @@ bughunter can be started from any folder (a Claude Code project, a terminal, a V
   current folder: one runner per user, and a global `runner kill` stops every workspace.
 - **`BUGHUNTER_STATE_DIR`** (VPS, Docker) — when set, it is BOTH the workspace parent and
   the runner root (`$BUGHUNTER_STATE_DIR/bughunter_<t>/`, `$BUGHUNTER_STATE_DIR/.runner/`).
-- **Model cards** — `status` / `doctor` / MCP list the cards shipped in the repository's
-  `models/`; a `./models` of the current folder is no longer consulted (`--model` /
-  `--routing` still take any path). `~/.config/bughunter/` is reserved, not used yet.
+- **Model cards** — looked up by NAME (see [Get Started](#get-started)); `status` / `doctor`
+  list the cards of every folder with their origin, MCP the shipped ones. A `./models` of the
+  current folder is never consulted (`--model` / `--routing` still take any path).
+- **User config** — `~/.config/bughunter/` (`config.toml`, optional `models/`, `skills/`) is
+  read, never written, except by `bughunter setup`, which creates `config.toml` when absent.
 - `.env` is still read from the current folder.
 
 **Migration from `state/` (nothing is moved automatically).** Stop the runner first. Outside
