@@ -1,6 +1,10 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.42 — S9-D FIGÉ : plugin Claude Code (pipeline réel), `bughunter setup` configurateur de provider, README Get Started (2026-12-11, branche `feat/s9-plugin-setup`, base 49391d9)** :
+> **Statut : v1.42.1 — S9-D LIVRÉ : revue PASS au second passage (§S9-D.10), gate vert `13225 passed, 2 skipped`, branche `feat/s9-plugin-setup`** :
+> commits `13ba02c` (plan) `138f879` `ecd6e9f` `3dc9304` (tooling) `1bc0691` `ccce625` `98ebc87` (core). Amendements lead (A) interdit `/surface` = commande
+> seule, (B) `--key`/`--api-key` refusées sans écho, (C) `credentials.env` rechmodé 0600, (D) `/recon` sans URL de base (amende §S9-D.2(5)).
+>
+> **Historique — v1.42 — S9-D FIGÉ : plugin Claude Code (pipeline réel), `bughunter setup` configurateur de provider, README Get Started (2026-12-11, branche `feat/s9-plugin-setup`, base 49391d9)** :
 > PLAN seul (« Incrément S9-D », fin du fichier), décisions lead + architecte. Plugin v0.3.0 : 7 façades `{scope,recon,notebook,hunt,validate,report,campaign}`
 > sur `bughunter_<target>/` (`surface.md` retiré ; `notebook.md` hors ligne, seul `allowed-tools`), IDOR seule verticale MCP, deux `.mcp.json` intacts ;
 > `setup` : `--provider anthropic|openai-compatible` ou assistant TTY (mode S5 inchangé sinon), carte custom `~/.config/bughunter/models/<nom>.yaml`, clé par
@@ -459,6 +463,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.42.1 (2026-12-11, S9-D — livraison)** — §S9-D.10 : BLOCK-1 au premier passage (`/recon` annonçait une URL de base que l'outil MCP
+  `recon` ignore), PASS au second ; `13225 passed, 2 skipped` ; mutants §S9-D.8(2) tués (3 survivants équivalents/inatteignables) ; amendements (A)–(D).
 - **v1.42 (2026-12-11, S9-D — plugin pipeline réel, setup provider, Get Started)** — PLAN seul. « Incrément S9-D » : commandes du plugin =
   {scope, recon, notebook, hunt, validate, report, campaign} (`surface.md` supprimé, `notebook.md` nouveau) pointant `bughunter_<target>/`, interdits
   textuels, `plugin.json` 0.3.0 ; `provider_setup.py` (nouveau) + gabarit de carte DONNÉE ; `setup` modes options/assistant/S5 ; `credentials.env`
@@ -16686,3 +16692,23 @@ Gabarit `src/bughunter/card.openai-compatible.yaml.in` (DONNÉE, ASCII, commenta
 - **hyp. 498** Mode S5 gardé (non-TTY sans `--provider`) : scripts et I135 inchangés ; le configurateur est opt-in (option ou terminal).
 - **hyp. 499** Noms de variable `…_KEY|…_TOKEN` seulement : `credentials.env` ne peut jamais poser `PATH`, `LD_*`, `BUGHUNTER_*`, `XDG_*`.
 - **hyp. 500** Nom par défaut `local`, noms livrés refusés : aucun masquage silencieux d'une carte Claude ; `--card-name` permet plusieurs endpoints.
+
+### S9-D.10 Livraison S9-D (v1.42.1, 2026-12-11) (prévaut sur §S9-D.2(4), §S9-D.2(5) et §S9-D.3 pour ces points)
+1. Commits : `13ba02c` (plan), `138f879` (tooling : 7 façades, `plugin.json` 0.3.0, READMEs, Get Started, I236/I242), `1bc0691` (core : `setup`
+   configurateur, `provider_setup.py`, gabarit de carte, `credentials.env`, I237–I241, contrôle wheel), `ecd6e9f` (A), `ccce625` (B)+(C), `3dc9304` (D),
+   `98ebc87` (tests d'endpoint), puis ce § (lead). Revue : BLOCK-1 au premier passage, PASS au second ; `./scripts/check.sh` vert (`13225 passed,
+   2 skipped`, 262 s) ; `git diff --stat 49391d9` = 28 fichiers dans la liste §S9-D.8(2) ; goldens, `mcp/**`, `security/**`, skills, `models/` intacts.
+2. Amendements lead : (A) l'interdit `/surface` vise la commande slash seule (`(?<![\w/])/surface\b`) ; `hunt.md` cite littéralement
+   `src/bughunter/skills/surface/SKILL.md` (§S9-D.2(3) et (4) se contredisaient). (B) options cachées `--key`/`--api-key` : exit 2, message fixe, valeur
+   jamais affichée ; sous-parseur `setup` en `allow_abbrev=False` (sinon `--api-key x` était pris pour `--api-key-env x`). (C) `credentials.env` aux
+   octets inchangés mais mode trop ouvert : `fchmod` 0600 en place (fichier régulier à soi, `O_NOFOLLOW`, même inode), sortie `permissions fixed (0600)`.
+   (D) BLOCK-1 : l'outil MCP `recon` n'accepte que `nuclei`/`crawl` (`mcp/tools.py`) ; `/recon` : `argument-hint: "[nuclei, optional]"`, « aucune URL :
+   couvre le scope chargé » ; amende §S9-D.2(5).
+3. Écarts core jugés conformes par la revue : `SetupError.exit_code` (1 seulement pour « changed during setup », §S9-D.3(5)) ; `validate_endpoint` refuse
+   aussi `\`, le non-ASCII et le port 0 ; un `credentials.env` existant que le chargeur refuserait ⇒ exit 2 (jamais édité) ; assistant « Replace? N » ⇒ exit 2.
+   Écart tooling : seules `claude --plugin-dir` et `claude plugin configure|validate` sont documentées (vérifiées sur ce poste, hyp. 497).
+4. Mutants : tous ceux de §S9-D.8(2) testés tués, plus (A)–(D). Survivants : rollback seul retiré (ÉQUIVALENT : validation complète avant toute pose),
+   aller-retour `_check_card` sauté (INATTEIGNABLE après validation des entrées) ; refus du `\` : tué depuis `98ebc87`.
+5. Suivis ouverts : une option mal tapée (`setup --api-k VALEUR`) reçoit le message générique d'argparse qui affiche la valeur sur stderr (conseil revue :
+   `error()` dédié) ; S9B (3) UA des sorties non cible ; validation `pi/opencode/qwen mcp list` ; `setup` jamais essayé contre un endpoint réel (zéro réseau
+   par conception, hyp. 492). Get Started : FERMÉ.
