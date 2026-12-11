@@ -12,6 +12,8 @@
 > **v1.37.2** : S8-A AMENDÉ (§S8-A.10, addendum partie B, 2026-12-11) — effet de bord ⇒ `mutating` ; `active` = lecture seule (sonde de
 > méthode ≤ OPTIONS/HEAD) ; `risk_rules` dans l'index (`schema` 2) = contrat d'entrée S8B ; `surface` à 14 (`file-upload` retiré) ;
 > 7 checklists à corriger (ssrf, xxe, csrf, ssti, sqli, fw-django, cms-wordpress) ; lexique d'effet de bord. I200–I202, hyp. 437–443.
+> **v1.37.3** : §S8-A.10 LIVRÉ — revue PASS au premier passage, gate vert `12394 passed, 2 skipped`, mutants 31/31 (+ 29/29 rejoués) ;
+> lexique 0, denylist 0 ; manifeste principal et goldens intacts ; suivis S8B ouverts (injection de `risk_rules`, `spa-react` check 3, partie A).
 >
 > **Historique — v1.36 — S6-4 FIGÉ : guard — chemin canonique, exclusions durcies (2026-12-10, branche `feat/s6-guard-exclusion-hardening`, base 04ee258)** :
 > PLAN seul (« Incrément S6-4 », fin du fichier), décisions utilisateur + lead. `scope.py` : `canonical_path` (public, point UNIQUE de
@@ -416,6 +418,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.37.3 (2026-12-11, S8-A.10 — livraison)** — PLAN seul. « S8-A.10 Livraison » : revue PASS au premier passage ; commits `31b20bd`
+  + `4c79894` ; gate vert `12394 passed, 2 skipped` ; mutants 31/31 tués + 29/29 rejoués (schema 2) ; suivis S8B (1)–(3) ouverts.
 - **v1.37.2 (2026-12-11, S8-A — amendement risk/effet de bord)** — PLAN seul. §S8-A.10 (addendum utilisateur, partie B) : invariant
   durci (tout effet de bord ⇒ fichier `mutating` ; `active` = lecture seule, sonde de méthode ≤ OPTIONS/HEAD ; un fichier = un `risk`) ;
   `hunt/_manifest.json` : clé `risk_rules` (`always`/`default`/`human-opt-in`), `schema` 2 ; `surface` 14 (`file-upload` retiré) ;
@@ -15664,3 +15668,17 @@ dropped, no payload copied, reformulated into bughunter's binary, evidence-first
    `state-change` à csrf, `GET` à fw-django check 4, un échantillon par motif dans « Checks » d'un fichier `active` ; VERTS : même mot en
    « Out of bounds » ou fichier `mutating`. Commits (lead) : `docs(plan): S8-A amended — risk invariant (v1.37.2)` ;
    `fix(skills): read-only active hunt checklists and risk_rules (S8-A.10)`.
+
+#### S8-A.10 Livraison (v1.37.3, 2026-12-11) (prévaut sur S8-A.10(8) pour ces points)
+1. **Revue** PASS au premier passage. Commits : `31b20bd` PLAN v1.37.2, `4c79894` `fix(skills): side effect forces risk: mutating;
+   ssrf/xxe read-only detection (S8-A.10)` (libellés réels, ≠ (8)). Gate `./scripts/check.sh` : `12394 passed, 2 skipped`, ✓ all checks passed.
+2. **Livré tel que figé** — 7 checklists (3)–(4) ; index `schema` 2 + `risk_rules` == littéral ; `surface` à 14. Lexique (6) : 0 occurrence
+   en sections régies, 21 en zones exemptées ; denylist §S8-A.5 : 0 ; plus long n-gramme commun avec les sources : 3 mots génériques.
+3. **Mutants** — 31/31 tués ; les 29 de §S8-A.9 rejoués (recalés sur `schema` 2), tués ; les 5 variantes devant rester VERTES le sont.
+   sha256 du manifeste principal inchangé (F7) ; goldens intacts ; diff `src/` = données `hunt/` seules.
+4. **Suivis OUVERTS (S8B, non bloquants)** — (1) xss 1, fw-django 3, fw-laravel 3, recon 3 et xxe ne redisent pas que la requête
+   porteuse est en lecture seule (seule la `rule` de `active` le dit) ⇒ S8B injecte TOUJOURS `risk_rules[risk].rule` avec toute
+   checklist sélectionnée. (2) `spa-react` check 3 (`passive`) peut chercher une source map non référencée par la page, hors règle
+   `passive` ⇒ restreindre aux maps référencées par le bundle, ou requalifier en `active`. (3) **Entrée S8B** = partie A de l'addendum :
+   `hunt.md` à sélection par risque (`passive` toujours, `active` par défaut, `mutating` jamais auto-sélectionnée, opt-in dans une
+   section séparée) + test reviewer « aucune checklist `mutating` dans l'ensemble par défaut » ; attend le brief S8B principal.
