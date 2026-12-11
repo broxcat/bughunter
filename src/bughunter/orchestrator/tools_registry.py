@@ -9,9 +9,12 @@ from bughunter.tools.http import HttpClient
 from bughunter.tools.recon.enumerate import ReconProbe
 from bughunter.tools.recon.http_probe import HttpProbe
 from bughunter.tools.vuln.cmdi_probe import CmdiProbe
+from bughunter.tools.vuln.cors_probe import CorsProbe
 from bughunter.tools.vuln.csrf_probe import CsrfProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
+from bughunter.tools.vuln.open_redirect_probe import OpenRedirectProbe
 from bughunter.tools.vuln.sqli_probe import SqliProbe
+from bughunter.tools.vuln.ssti_probe import SstiProbe
 from bughunter.tools.vuln.xss_probe import XssProbe
 
 _HTTP_PROBE = ToolSpec(
@@ -114,6 +117,67 @@ _SQLI_PROBE = ToolSpec(
         ),
     },
 )
+_SSTI_PROBE = ToolSpec(
+    name="ssti_probe",
+    description=(
+        "Server-side template injection test (WSTG-INPV-18, CWE-1336 + CWE-94) on one "
+        "parameter. Injects a BENIGN template expression that asks the engine to COMPUTE "
+        "integer arithmetic (the product 1337*7331) through several engine-delimiter variants "
+        "(jinja/twig, freemarker/EL, ruby/thymeleaf, razor) and returns facts.evaluated: true "
+        "only when the COMPUTED product (9801547) appears in the response, was never in the "
+        "payload, and was absent from the baseline (template EVALUATION, not reflection and not "
+        "RCE). Reports facts.variant_used; writes raw evidence; identities are LABELS. Integer "
+        "arithmetic ONLY — no code-execution gadget is ever sent. Read-only (no state change)."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL carrying the rendered parameter",
+        "param": "name of the parameter to inject the expression into",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+        "extra_params": (
+            "optional object of co-required fields sent alongside the injected param on "
+            'every request (e.g. {"Submit":"Submit"} for a form that needs them)'
+        ),
+    },
+)
+_OPEN_REDIRECT_PROBE = ToolSpec(
+    name="open_redirect_probe",
+    description=(
+        "Open-redirect test (WSTG-CLNT-04, CWE-601) on one parameter. Sets the parameter to a "
+        "BENIGN, reserved off-domain host (a .example host that is NEVER contacted) and returns "
+        "facts.redirected_offsite: true only when a captured redirect target names that "
+        "off-domain host (via a 3xx Location, a meta-refresh, or a JS location sink) and a "
+        "same-site baseline did NOT. Reports facts.vector (location/meta/js); writes raw "
+        "evidence; identities are LABELS. Read-only: the redirect is NEVER followed."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL carrying the redirect parameter",
+        "param": "name of the parameter that holds the redirect target",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+        "extra_params": (
+            "optional object of co-required fields sent alongside the redirect param on "
+            'every request (e.g. {"Submit":"Submit"} for a form that needs them)'
+        ),
+    },
+)
+_CORS_PROBE = ToolSpec(
+    name="cors_probe",
+    description=(
+        "Insecure-CORS test (WSTG-CLNT-07, CWE-942 + CWE-346) on one endpoint (header "
+        "analysis, no parameter). Sends a read-only GET with an arbitrary, reserved Origin and "
+        "returns facts.reflected_with_credentials: true only when that arbitrary Origin is "
+        "reflected in Access-Control-Allow-Origin AND Access-Control-Allow-Credentials is true "
+        "in the SAME response (a bare '*' without credentials is NOT a finding). Reports "
+        "facts.acao_reflected and facts.acac_true; writes raw evidence; identities are LABELS. "
+        "Read-only: no credentialed cross-origin request is ever issued."
+    ),
+    parameters={
+        "url": "absolute in-scope endpoint URL to inspect for CORS response headers",
+        "method": "HTTP method: GET (query) or POST (form body); default GET",
+        "identity": "optional label of an authenticated identity (session)",
+    },
+)
 _CSRF_PROBE = ToolSpec(
     name="csrf_probe",
     description=(
@@ -155,7 +219,7 @@ def all_tool_specs() -> list[ToolSpec]:
     """
     return [
         _HTTP_PROBE, _RECON_PROBE, _IDOR_PROBE, _CMDI_PROBE, _XSS_PROBE, _SQLI_PROBE,
-        _CSRF_PROBE,
+        _SSTI_PROBE, _OPEN_REDIRECT_PROBE, _CORS_PROBE, _CSRF_PROBE,
     ]
 
 
@@ -167,15 +231,20 @@ def build_runtime_tools(
     include_csrf: bool = False,
     include_xss: bool = False,
     include_sqli: bool = False,
+    include_ssti: bool = False,
+    include_open_redirect: bool = False,
+    include_cors: bool = False,
 ) -> tuple[dict[str, Tool], list[ToolSpec]]:
     """Full P1 tool set (recon + idor + http_probe) and its catalog.
 
     ``include_cmdi`` adds the command-injection probe; ``include_xss`` adds the reflected-XSS
-    probe; ``include_sqli`` adds the SQL-injection probe (all three read-only but active);
-    ``include_csrf`` adds the MUTATING CSRF probe. All are OFF by default so the MCP runtime
-    (the Claude/ChatGPT brain) keeps IDOR as its only vulnerability family — the CLI verticals
-    opt in explicitly, and the MCP runtime calls this positionally so none ever reaches the MCP
-    surface. ``csrf`` is mutating and is only enabled by the CLI behind ``--enable-mutation``.
+    probe; ``include_sqli`` adds the SQL-injection probe; ``include_ssti`` adds the server-side
+    template-injection probe; ``include_open_redirect`` adds the open-redirect probe;
+    ``include_cors`` adds the CORS probe (all six read-only but active); ``include_csrf`` adds
+    the MUTATING CSRF probe. All are OFF by default so the MCP runtime (the Claude/ChatGPT
+    brain) keeps IDOR as its only vulnerability family — the CLI verticals opt in explicitly,
+    and the MCP runtime calls this positionally so none ever reaches the MCP surface. ``csrf``
+    is mutating and is only enabled by the CLI behind ``--enable-mutation``.
     """
     tools: dict[str, Tool] = {
         "http_probe": HttpProbe(http),
@@ -192,6 +261,15 @@ def build_runtime_tools(
     if include_sqli:
         tools["sqli_probe"] = SqliProbe(http, sessions)
         specs.append(_SQLI_PROBE)
+    if include_ssti:
+        tools["ssti_probe"] = SstiProbe(http, sessions)
+        specs.append(_SSTI_PROBE)
+    if include_open_redirect:
+        tools["open_redirect_probe"] = OpenRedirectProbe(http, sessions)
+        specs.append(_OPEN_REDIRECT_PROBE)
+    if include_cors:
+        tools["cors_probe"] = CorsProbe(http, sessions)
+        specs.append(_CORS_PROBE)
     if include_csrf:
         tools["csrf_probe"] = CsrfProbe(http, sessions)
         specs.append(_CSRF_PROBE)

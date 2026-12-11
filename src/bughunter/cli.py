@@ -146,14 +146,20 @@ from bughunter.orchestrator.pipeline import (
     RuntimeDeps,
     run_hunt,
     run_hunt_cmdi,
+    run_hunt_cors,
     run_hunt_csrf,
+    run_hunt_open_redirect,
     run_hunt_sqli,
+    run_hunt_ssti,
     run_hunt_xss,
     run_surface,
     run_validate,
     run_validate_cmdi,
+    run_validate_cors,
     run_validate_csrf,
+    run_validate_open_redirect,
     run_validate_sqli,
+    run_validate_ssti,
     run_validate_xss,
 )
 from bughunter.orchestrator.react import run_react
@@ -162,15 +168,21 @@ from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_spec
 from bughunter.orchestrator.verticals import (
     Vertical,
     _cmdi_config,
+    _cors_config,
     _csrf_config,
     _idor_inputs,
+    _open_redirect_config,
     _seed_cmdi_endpoints,
+    _seed_cors_endpoints,
     _seed_csrf_endpoints,
     _seed_id_map_endpoints,
+    _seed_open_redirect_endpoints,
     _seed_sqli_endpoints,
+    _seed_ssti_endpoints,
     _seed_xss_endpoints,
     _sqli_config,
     _sqli_setter,  # noqa: F401  # re-exported for back-compat (tests import cli._sqli_setter)
+    _ssti_config,
     _xss_config,
     build_verticals,
 )
@@ -382,11 +394,13 @@ def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime:
     # CSRF is a MUTATING family: only wire it when --enable-mutation was explicitly passed
     # (and it never reaches the MCP surface, which calls build_runtime_tools positionally).
     include_csrf = bool(getattr(args, "enable_mutation", False))
-    # cmdi, xss and sqli are read-only (active but no state change): always wired in the CLI.
-    # csrf is MUTATING and gated behind --enable-mutation. The MCP runtime calls
-    # build_runtime_tools positionally, so none of these ever reaches the MCP surface.
+    # cmdi, xss, sqli, ssti, open_redirect and cors are read-only (active but no state change):
+    # always wired in the CLI. csrf is MUTATING and gated behind --enable-mutation. The MCP
+    # runtime calls build_runtime_tools positionally, so none of these ever reaches the MCP
+    # surface.
     tools, specs = build_runtime_tools(
         http, sessions, include_cmdi=True, include_xss=True, include_sqli=True,
+        include_ssti=True, include_open_redirect=True, include_cors=True,
         include_csrf=include_csrf,
     )
     return _SharedRuntime(guard=guard, http=http, sessions=sessions, tools=tools,
@@ -1082,6 +1096,9 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     cmdi = _cmdi_config(accounts) if accounts is not None else None
     xss = _xss_config(accounts) if accounts is not None else None
     sqli = _sqli_config(accounts) if accounts is not None else None
+    ssti = _ssti_config(accounts) if accounts is not None else None
+    open_redirect = _open_redirect_config(accounts) if accounts is not None else None
+    cors = _cors_config(accounts) if accounts is not None else None
     enable_timing = bool(getattr(args, "enable_timing", False))
     enable_second_order = bool(getattr(args, "enable_second_order", False))
     if (
@@ -1104,7 +1121,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         )
     if (
         idor is not None or cmdi is not None or xss is not None
-        or sqli is not None or csrf is not None
+        or sqli is not None or ssti is not None or open_redirect is not None
+        or cors is not None or csrf is not None
     ):
         findings = []
         try:
@@ -1147,6 +1165,34 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                         enable_timing=enable_timing,
                         enable_second_order=enable_second_order,
                     )
+                if ssti is not None:
+                    ssti_identity, ssti_points = ssti
+                    _seed_ssti_endpoints(deps.memory, scope, ssti_points)
+                    print(
+                        f"target={args.target} model={card.id} {thinking_label(card)} mode=ssti "
+                        f"points={len(ssti_points)} identity={ssti_identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_ssti(deps, identity=ssti_identity, points=ssti_points)
+                if open_redirect is not None:
+                    open_redirect_identity, open_redirect_points = open_redirect
+                    _seed_open_redirect_endpoints(deps.memory, scope, open_redirect_points)
+                    print(
+                        f"target={args.target} model={card.id} {thinking_label(card)} "
+                        f"mode=open_redirect "
+                        f"points={len(open_redirect_points)} "
+                        f"identity={open_redirect_identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_open_redirect(
+                        deps, identity=open_redirect_identity, points=open_redirect_points
+                    )
+                if cors is not None:
+                    cors_identity, cors_points = cors
+                    _seed_cors_endpoints(deps.memory, scope, cors_points)
+                    print(
+                        f"target={args.target} model={card.id} {thinking_label(card)} mode=cors "
+                        f"points={len(cors_points)} identity={cors_identity or '(anonymous)'}"
+                    )
+                    findings += run_hunt_cors(deps, identity=cors_identity, points=cors_points)
                 if csrf is not None:
                     csrf_identity, csrf_points = csrf
                     _seed_csrf_endpoints(deps.memory, scope, csrf_points)
@@ -1204,7 +1250,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    """Independent re-test of draft findings (IDOR, cmdi, xss and/or csrf, per accounts.json)."""
+    """Independent re-test of draft findings (IDOR, cmdi, xss, sqli, ssti, open_redirect, cors
+    and/or csrf, per accounts.json)."""
     config.load_dotenv()
     chosen = _command_card(args, "validate")
     if chosen is None:
@@ -1218,6 +1265,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
     cmdi = _cmdi_config(accounts)
     xss = _xss_config(accounts)
     sqli = _sqli_config(accounts)
+    ssti = _ssti_config(accounts)
+    open_redirect = _open_redirect_config(accounts)
+    cors = _cors_config(accounts)
     enable_timing = bool(getattr(args, "enable_timing", False))
     enable_second_order = bool(getattr(args, "enable_second_order", False))
     mutation = bool(getattr(args, "enable_mutation", False))
@@ -1228,11 +1278,14 @@ def cmd_validate(args: argparse.Namespace) -> int:
             "default; re-run validate with --enable-mutation to re-test it.",
             file=sys.stderr,
         )
-    if idor is None and cmdi is None and xss is None and sqli is None and csrf is None:
+    if (
+        idor is None and cmdi is None and xss is None and sqli is None
+        and ssti is None and open_redirect is None and cors is None and csrf is None
+    ):
         print(
             "validate needs a test-account config. Create "
             f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi, xss, "
-            "sqli and/or csrf vertical:\n"
+            "sqli, ssti, open_redirect, cors and/or csrf vertical:\n"
             '  IDOR: {"attacker":"A","victim":"B","identities":{"A":{"Authorization":'
             '"Bearer .."},"B":{...}},"id_map":{"/rest/basket/{id}":[6,7]}}\n'
             '  cmdi: {"identities":{"A":{"Cookie":"session=.."}},"cmdi":{"identity":"A",'
@@ -1242,6 +1295,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
             '  sqli: {"sqli":{"identity":"A","points":[{"endpoint":"/vulnerabilities/sqli/",'
             '"param":"id","method":"GET","extra_params":{"Submit":"Submit"}}]}}'
             " (time-based signal needs --enable-timing)\n"
+            '  ssti: {"ssti":{"identity":"A","points":[{"endpoint":"/page","param":"name",'
+            '"method":"GET"}]}}\n'
+            '  open_redirect: {"open_redirect":{"identity":"A","points":[{"endpoint":'
+            '"/redirect","param":"url","method":"GET"}]}}\n'
+            '  cors: {"cors":{"identity":"A","points":[{"endpoint":"/api/data",'
+            '"method":"GET"}]}}\n'
             '  csrf (needs --enable-mutation): {"identities":{"A":{"Cookie":"session=.."}},'
             '"csrf":{"identity":"A","points":[{"endpoint":"/account/password","method":'
             '"GET","fields":{"password_new":"bhx1","password_conf":"bhx1","Change":"Change"},'
@@ -1274,6 +1333,21 @@ def cmd_validate(args: argparse.Namespace) -> int:
                     deps, identity=sqli_identity, points=sqli_points,
                     enable_timing=enable_timing,
                     enable_second_order=enable_second_order,
+                )
+            if ssti is not None:
+                ssti_identity, ssti_points = ssti
+                validated += run_validate_ssti(
+                    deps, identity=ssti_identity, points=ssti_points
+                )
+            if open_redirect is not None:
+                open_redirect_identity, open_redirect_points = open_redirect
+                validated += run_validate_open_redirect(
+                    deps, identity=open_redirect_identity, points=open_redirect_points
+                )
+            if cors is not None:
+                cors_identity, cors_points = cors
+                validated += run_validate_cors(
+                    deps, identity=cors_identity, points=cors_points
                 )
             if csrf is not None:
                 csrf_identity, csrf_points = csrf
@@ -3136,7 +3210,8 @@ def _add_campaign_parser(sub: Any, add_target: Callable[[argparse.ArgumentParser
         p.add_argument("--max-items", type=int, default=None, dest="max_items",
                        help=h("work items admitted at most (default 500)"))
         p.add_argument("--families", default=None,
-                       help=h("comma list (idor,cmdi,xss,sqli,csrf); default: all configured"))
+                       help=h("comma list (idor,cmdi,xss,sqli,ssti,open_redirect,cors,csrf); "
+                              "default: all configured"))
         p.add_argument("--no-surface", action="store_const", const=False, default=None,
                        dest="surface", help=h("skip the LLM surface ranking"))
         p.add_argument("--skip-recon", action="store_const", const=True, default=None,

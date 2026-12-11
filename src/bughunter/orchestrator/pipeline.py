@@ -72,6 +72,48 @@ class XssPoint:
 
 
 @dataclass(frozen=True)
+class SstiPoint:
+    """One configured server-side template-injection point: a parameter on an endpoint + method.
+
+    ``extra_params`` are co-required fields (e.g. ``{"Submit": "Submit"}``) sent alongside the
+    injected expression so the rendering handler actually runs. Read-only, benign: the probe
+    only proves TEMPLATE EVALUATION of integer arithmetic (never RCE).
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/page"
+    param: str
+    method: str = "GET"
+    extra_params: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class OpenRedirectPoint:
+    """One configured open-redirect point: a parameter on an endpoint + method.
+
+    ``extra_params`` are co-required fields sent alongside the redirect parameter. Read-only:
+    the probe NEVER follows the redirect; it only observes that an off-domain target it supplied
+    is named in a Location header / meta-refresh / JS sink.
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/redirect"
+    param: str
+    method: str = "GET"
+    extra_params: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CorsPoint:
+    """One configured CORS point: an endpoint + method (header analysis, so NO parameter).
+
+    The probe sends a read-only GET with an arbitrary ``Origin`` and inspects the CORS response
+    headers; no credentialed request is issued.
+    """
+
+    endpoint: str  # the endpoint PATH (ledger key), e.g. "/api/data"
+    method: str = "GET"
+
+
+@dataclass(frozen=True)
 class CsrfPoint:
     """One configured CSRF point: a state-changing endpoint + how to prove/reverse it.
 
@@ -121,7 +163,7 @@ class SqliPoint:
     setter: SqliSetter | None = None
 
 
-Family = Literal["idor", "cmdi", "xss", "sqli", "csrf"]
+Family = Literal["idor", "cmdi", "xss", "sqli", "ssti", "open_redirect", "cors", "csrf"]
 
 # Per-family whitelist for ``digest_facts`` (PLAN §S1.2): short, safe scalars only. The FIRST
 # entry of each tuple is the family SIGNAL (``FactsDigest.signal``). NEVER diff/refs/body/headers.
@@ -131,6 +173,9 @@ _DIGEST_FIELDS: dict[Family, tuple[str, ...]] = {
     "cmdi": ("executed", "separator_used"),
     "xss": ("reflected_unescaped", "variant_used"),
     "sqli": ("confirmed", "signal_type", "variant_used", "engine", "second_order"),
+    "ssti": ("evaluated", "variant_used"),
+    "open_redirect": ("redirected_offsite", "vector"),
+    "cors": ("reflected_with_credentials", "acao_reflected", "acac_true"),
     "csrf": ("confirmed", "bypass_used", "restore_attempted"),
 }
 _DIGEST_VALUE_RE = re.compile(r"[A-Za-z0-9_.:-]{1,32}")  # always .fullmatch (no "$" newline gap)
@@ -943,6 +988,518 @@ def run_validate_xss(
         if point is None:
             continue
         outcome = validate_xss_one(deps, finding, ep, point, identity=identity)
+        if outcome.finding is not None:
+            out.append(outcome.finding)
+    return out
+
+
+# --- server-side template injection (ssti) vertical -------------------------
+# Mirrors the xss vertical: the MODEL drives ssti_probe; the CODE (here) decides the finding
+# from the captured facts. Read-only, benign confirmation only (a fixed integer-arithmetic
+# expression whose COMPUTED product appears in the response, absent from the payload and the
+# baseline). A positive proves TEMPLATE EVALUATION, not RCE — the finding says so.
+
+
+def hunt_ssti_one(
+    deps: RuntimeDeps, ep: Endpoint, point: SstiPoint, *, identity: str | None,
+    feedback: Sequence[str] = (), max_steps: int | None = None,
+) -> HuntOutcome:
+    """Hunt server-side template injection on ONE configured point (PLAN §S1.2).
+
+    WSTG-INPV-18 / CWE-1336 + CWE-94.
+    """
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    state = {
+        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+        "url": ep.url, "param": point.param, "method": point.method,
+        "identity": identity, "extra_params": dict(point.extra_params),
+        "family": "ssti",
+    }
+    steps = _subtask(
+        deps, "hunter", "ssti",
+        f"Test {ep.path} parameter '{point.param}' for server-side template injection "
+        f"(WSTG-INPV-18) with ssti_probe (benign integer-arithmetic confirmation). "
+        f"Make one test, then finish.",
+        _feedback_slice(state, feedback),
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "ssti_probe")
+    digest = digest_facts("ssti", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "ssti", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "ssti"}))
+    )
+    evaluated = bool(facts.get("evaluated"))
+    hyp = deps.memory.add_hypothesis(
+        Hypothesis(
+            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="ssti",
+            wstg=["WSTG-INPV-18"], state="confirmed" if evaluated else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if evaluated else "no server-side template evaluation proven",
+            skill="ssti", agent="hunter", model_id=deps.card.id,
+        )
+    )
+    if not (evaluated and facts.get("captured")):
+        return HuntOutcome(ep.id, "ssti", probed=True, positive=evaluated,
+                           hypothesis=hyp, finding=None, digest=digest)
+    variant = facts.get("variant_used")
+    finding = Finding(
+        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Server-side template injection on {ep.path} [{point.param}]",
+        severity="HIGH", cwe=["CWE-1336", "CWE-94"], wstg=["WSTG-INPV-18"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a benign template expression that asks the engine to "
+            f"COMPUTE integer arithmetic (variant '{variant}', e.g. the product 1337*7331).",
+            "Observe that the response contains the COMPUTED product 9801547, which was "
+            "never present in the payload text and was absent from the baseline — the server "
+            "EVALUATED the expression as a template (proven evaluation, not reflection).",
+            "Note: this proves TEMPLATE EVALUATION with benign integer arithmetic only (no "
+            "code-execution gadget was sent). Escalation to RCE is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = deps.memory.add_finding(finding)
+    return HuntOutcome(ep.id, "ssti", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
+def validate_ssti_one(
+    deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: SstiPoint, *,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
+) -> ValidateOutcome:
+    """Independently re-test ONE draft ssti finding (fresh ssti_probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    claim = {
+        "family": "ssti", "wstg": ["WSTG-INPV-18"], "url": ep.url,
+        "param": point.param, "method": point.method, "identity": identity,
+        "extra_params": dict(point.extra_params),
+        "expected_signal": "a benign template expression's COMPUTED integer product (9801547) "
+        "appears in the response and was never present in the payload nor the baseline "
+        "(proven template evaluation, not reflection)",
+    }
+    vctx = build_validator_context(
+        claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
+        deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
+    )
+    steps = _subtask(
+        deps, "validator", "validate",
+        "Re-test this claim independently and emit a verdict.", {},
+        base_messages=vctx,
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "ssti_probe")
+    digest = digest_facts("ssti", facts)
+    confirmed = bool(facts and facts.get("evaluated") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "ssti", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
+                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    )
+    saved = deps.memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
+    )
+    return ValidateOutcome(finding.id, "ssti", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+
+
+def run_hunt_ssti(
+    deps: RuntimeDeps, *, identity: str | None, points: list[SstiPoint]
+) -> list[Finding]:
+    """Hunt server-side template injection on each untested configured injection point.
+
+    Persists a hypothesis per point and a draft finding ONLY when the probe captured proof
+    that the benign integer-arithmetic expression was EVALUATED (``facts.evaluated`` — the
+    computed product in the response, absent from the payload and baseline). An input that is
+    escaped or merely reflected yields a rejected hypothesis and NO finding (true negative).
+    WSTG-INPV-18 / CWE-1336 + CWE-94.
+    """
+    by_key = {(p.endpoint, p.param): p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "ssti"):
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = hunt_ssti_one(deps, ep, point, identity=identity)
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return findings
+
+
+def run_validate_ssti(
+    deps: RuntimeDeps, *, identity: str | None, points: list[SstiPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft ssti finding (fresh ssti_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_key = {(p.endpoint, p.param): p for p in points}
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "ssti" or ep is None:
+            continue
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = validate_ssti_one(deps, finding, ep, point, identity=identity)
+        if outcome.finding is not None:
+            out.append(outcome.finding)
+    return out
+
+
+# --- open redirect (open_redirect) vertical ----------------------------------
+# Mirrors the xss vertical: the MODEL drives open_redirect_probe; the CODE (here) decides the
+# finding from the captured facts. Read-only, benign confirmation only (a reserved off-domain
+# host supplied in the parameter is named as the redirect target, absent from a same-site
+# baseline). The redirect is NEVER followed. The skill DIR is hyphenated ("open-redirect").
+
+
+def hunt_open_redirect_one(
+    deps: RuntimeDeps, ep: Endpoint, point: OpenRedirectPoint, *, identity: str | None,
+    feedback: Sequence[str] = (), max_steps: int | None = None,
+) -> HuntOutcome:
+    """Hunt open redirect on ONE configured point (PLAN §S1.2). WSTG-CLNT-04 / CWE-601."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    state = {
+        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+        "url": ep.url, "param": point.param, "method": point.method,
+        "identity": identity, "extra_params": dict(point.extra_params),
+        "family": "open_redirect",
+    }
+    steps = _subtask(
+        deps, "hunter", "open-redirect",
+        f"Test {ep.path} parameter '{point.param}' for open redirect (WSTG-CLNT-04) "
+        f"with open_redirect_probe (benign off-domain target; the redirect is NOT followed). "
+        f"Make one test, then finish.",
+        _feedback_slice(state, feedback),
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "open_redirect_probe")
+    digest = digest_facts("open_redirect", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "open_redirect", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "open_redirect"}))
+    )
+    redirected = bool(facts.get("redirected_offsite"))
+    hyp = deps.memory.add_hypothesis(
+        Hypothesis(
+            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="open_redirect",
+            wstg=["WSTG-CLNT-04"], state="confirmed" if redirected else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if redirected else "no off-domain redirect controlled by input",
+            skill="open-redirect", agent="hunter", model_id=deps.card.id,
+        )
+    )
+    if not (redirected and facts.get("captured")):
+        return HuntOutcome(ep.id, "open_redirect", probed=True, positive=redirected,
+                           hypothesis=hyp, finding=None, digest=digest)
+    vector = facts.get("vector")
+    finding = Finding(
+        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Open redirect on {ep.path} [{point.param}]",
+        severity="MEDIUM", cwe=["CWE-601"], wstg=["WSTG-CLNT-04"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a benign off-domain host (a reserved .example host that "
+            f"is never contacted).",
+            f"Observe that the off-domain host is named as the redirect target in the "
+            f"response's {vector} (Location header / meta-refresh / JS sink) and was absent "
+            f"from a same-site baseline — the parameter controls the redirect destination.",
+            "Note: the redirect was NOT followed (read-only confirmation). Escalation "
+            "(phishing / OAuth token theft) is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = deps.memory.add_finding(finding)
+    return HuntOutcome(ep.id, "open_redirect", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
+def validate_open_redirect_one(
+    deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: OpenRedirectPoint, *,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
+) -> ValidateOutcome:
+    """Independently re-test ONE draft open-redirect finding (fresh probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    claim = {
+        "family": "open_redirect", "wstg": ["WSTG-CLNT-04"], "url": ep.url,
+        "param": point.param, "method": point.method, "identity": identity,
+        "extra_params": dict(point.extra_params),
+        "expected_signal": "a benign off-domain host supplied in the parameter is named as "
+        "the redirect target (Location / meta-refresh / JS) and was absent from a same-site "
+        "baseline; the redirect is NOT followed",
+    }
+    vctx = build_validator_context(
+        claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
+        deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
+    )
+    steps = _subtask(
+        deps, "validator", "validate",
+        "Re-test this claim independently and emit a verdict.", {},
+        base_messages=vctx,
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "open_redirect_probe")
+    digest = digest_facts("open_redirect", facts)
+    confirmed = bool(facts and facts.get("redirected_offsite") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "open_redirect", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
+                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    )
+    saved = deps.memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
+    )
+    return ValidateOutcome(finding.id, "open_redirect", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+
+
+def run_hunt_open_redirect(
+    deps: RuntimeDeps, *, identity: str | None, points: list[OpenRedirectPoint]
+) -> list[Finding]:
+    """Hunt open redirect on each untested configured injection point.
+
+    Persists a hypothesis per point and a draft finding ONLY when the probe captured proof
+    that a benign off-domain host it supplied was named as the redirect target and was absent
+    from a same-site baseline (``facts.redirected_offsite``). A same-site-only redirect yields
+    a rejected hypothesis and NO finding (true negative). WSTG-CLNT-04 / CWE-601.
+    """
+    by_key = {(p.endpoint, p.param): p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "open_redirect"):
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = hunt_open_redirect_one(deps, ep, point, identity=identity)
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return findings
+
+
+def run_validate_open_redirect(
+    deps: RuntimeDeps, *, identity: str | None, points: list[OpenRedirectPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft open-redirect finding (fresh probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_key = {(p.endpoint, p.param): p for p in points}
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "open_redirect" or ep is None:
+            continue
+        point = by_key.get((ep.path, _endpoint_param(ep)))
+        if point is None:
+            continue
+        outcome = validate_open_redirect_one(deps, finding, ep, point, identity=identity)
+        if outcome.finding is not None:
+            out.append(outcome.finding)
+    return out
+
+
+# --- cross-origin resource sharing (cors) vertical ---------------------------
+# Mirrors the csrf vertical's SHAPE (point keyed by path, no param) but is READ-ONLY: the MODEL
+# drives cors_probe; the CODE (here) decides the finding from the captured facts. Confirmed only
+# when an arbitrary Origin is reflected in Access-Control-Allow-Origin AND
+# Access-Control-Allow-Credentials is true. No credentialed request is ever issued.
+
+
+def hunt_cors_one(
+    deps: RuntimeDeps, ep: Endpoint, point: CorsPoint, *, identity: str | None,
+    feedback: Sequence[str] = (), max_steps: int | None = None,
+) -> HuntOutcome:
+    """Hunt insecure CORS on ONE configured point (PLAN §S1.2). WSTG-CLNT-07 / CWE-942+CWE-346."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    state = {
+        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+        "url": ep.url, "method": point.method, "identity": identity,
+        "family": "cors",
+    }
+    steps = _subtask(
+        deps, "hunter", "cors",
+        f"Test {ep.path} for insecure CORS configuration (WSTG-CLNT-07) with cors_probe: "
+        f"send a read-only GET with an arbitrary Origin and inspect the CORS response headers. "
+        f"Make one test, then finish.",
+        _feedback_slice(state, feedback),
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "cors_probe")
+    digest = digest_facts("cors", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint.
+        return HuntOutcome(ep.id, "cors", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cors"}))
+    )
+    reflected = bool(facts.get("reflected_with_credentials"))
+    hyp = deps.memory.add_hypothesis(
+        Hypothesis(
+            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="cors",
+            wstg=["WSTG-CLNT-07"], state="confirmed" if reflected else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if reflected else "no arbitrary Origin reflected with credentials",
+            skill="cors", agent="hunter", model_id=deps.card.id,
+        )
+    )
+    if not (reflected and facts.get("captured")):
+        return HuntOutcome(ep.id, "cors", probed=True, positive=reflected,
+                           hypothesis=hyp, finding=None, digest=digest)
+    finding = Finding(
+        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Insecure CORS configuration on {ep.path}",
+        severity="MEDIUM", cwe=["CWE-942", "CWE-346"], wstg=["WSTG-CLNT-07"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with an arbitrary Origin header (a "
+            f"reserved .example host).",
+            "Observe that the response reflects that arbitrary Origin in "
+            "Access-Control-Allow-Origin AND sets Access-Control-Allow-Credentials: true — "
+            "any origin can read authenticated responses.",
+            "Note: no credentialed cross-origin request was issued (read-only). A bare '*' "
+            "without credentials would NOT be a finding.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = deps.memory.add_finding(finding)
+    return HuntOutcome(ep.id, "cors", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
+def validate_cors_one(
+    deps: RuntimeDeps, finding: Finding, ep: Endpoint, point: CorsPoint, *,
+    identity: str | None, persist_unprobed: bool = True, max_steps: int | None = None,
+) -> ValidateOutcome:
+    """Independently re-test ONE draft cors finding (fresh cors_probe run; PLAN §S1.2)."""
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    claim = {
+        "family": "cors", "wstg": ["WSTG-CLNT-07"], "url": ep.url,
+        "method": point.method, "identity": identity,
+        "expected_signal": "an arbitrary request Origin is reflected in "
+        "Access-Control-Allow-Origin AND Access-Control-Allow-Credentials is true in the same "
+        "response (a bare '*' without credentials is NOT a finding)",
+    }
+    vctx = build_validator_context(
+        claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
+        deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
+    )
+    steps = _subtask(
+        deps, "validator", "validate",
+        "Re-test this claim independently and emit a verdict.", {},
+        base_messages=vctx,
+        max_steps=max_steps,
+    )
+    facts = _last_facts(steps, "cors_probe")
+    digest = digest_facts("cors", facts)
+    confirmed = bool(facts and facts.get("reflected_with_credentials") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "cors", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=_scope_refused(steps, facts),
+                               partial_refused=_partial_refused(steps, facts),
+                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    )
+    saved = deps.memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
+    )
+    return ValidateOutcome(finding.id, "cors", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=_scope_refused(steps, facts),
+                           partial_refused=_partial_refused(steps, facts),
+                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
+
+
+def run_hunt_cors(
+    deps: RuntimeDeps, *, identity: str | None, points: list[CorsPoint]
+) -> list[Finding]:
+    """Hunt insecure CORS on each untested configured point; persist hypotheses/findings.
+
+    A draft finding is created ONLY when the probe captured proof that an arbitrary Origin is
+    reflected in ``Access-Control-Allow-Origin`` AND ``Access-Control-Allow-Credentials`` is
+    true (``facts.reflected_with_credentials``). A fixed allow-list, or a bare ``*`` without
+    credentials, yields a rejected hypothesis and NO finding (true negative). WSTG-CLNT-07.
+    """
+    by_path = {p.endpoint: p for p in points}
+    findings: list[Finding] = []
+    for ep in untested_endpoints(deps.memory, "cors"):
+        point = by_path.get(ep.path)
+        if point is None:
+            continue
+        outcome = hunt_cors_one(deps, ep, point, identity=identity)
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return findings
+
+
+def run_validate_cors(
+    deps: RuntimeDeps, *, identity: str | None, points: list[CorsPoint]
+) -> list[Finding]:
+    """Independent validator re-tests each draft cors finding (fresh cors_probe run)."""
+    endpoints = {e.id: e for e in deps.memory.endpoints()}
+    hypotheses = {h.id: h for h in deps.memory.hypotheses()}
+    by_path = {p.endpoint: p for p in points}
+    out: list[Finding] = []
+    for finding in draft_findings(deps.memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        ep = endpoints.get(hyp.endpoint_id) if hyp else None
+        if hyp is None or hyp.family != "cors" or ep is None:
+            continue
+        point = by_path.get(ep.path)
+        if point is None:
+            continue
+        outcome = validate_cors_one(deps, finding, ep, point, identity=identity)
         if outcome.finding is not None:
             out.append(outcome.finding)
     return out

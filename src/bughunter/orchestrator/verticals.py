@@ -25,25 +25,34 @@ from bughunter.security import Scope
 
 from .pipeline import (
     CmdiPoint,
+    CorsPoint,
     CsrfPoint,
     Family,
     HuntOutcome,
+    OpenRedirectPoint,
     RuntimeDeps,
     SqliPoint,
     SqliSetter,
+    SstiPoint,
     ValidateOutcome,
     XssPoint,
     _endpoint_param,
     _sqli_setter_state,
     hunt_cmdi_one,
+    hunt_cors_one,
     hunt_csrf_one,
     hunt_idor_one,
+    hunt_open_redirect_one,
     hunt_sqli_one,
+    hunt_ssti_one,
     hunt_xss_one,
     validate_cmdi_one,
+    validate_cors_one,
     validate_csrf_one,
     validate_idor_one,
+    validate_open_redirect_one,
     validate_sqli_one,
+    validate_ssti_one,
     validate_xss_one,
 )
 
@@ -287,6 +296,181 @@ def _seed_xss_endpoints(
     return seeded
 
 
+def _ssti_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[SstiPoint]] | None:
+    """Extract (identity, points) from accounts.json for the server-side template-injection
+    vertical.
+
+    Shape::
+
+        "ssti": {"identity": "A",
+                 "points": [{"endpoint": "/page", "param": "name", "method": "GET",
+                             "extra_params": {"Submit": "Submit"}}]}
+
+    Returns None when absent/malformed (the caller then skips the ssti vertical). A valid config
+    has at least one point with an ``endpoint`` and a ``param``; ``method`` defaults to GET.
+    ``identity`` is optional (template injection is often unauthenticated).
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("ssti")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[SstiPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        param = entry.get("param")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(param, str) or not param:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        raw_extra = entry.get("extra_params", {})
+        if not isinstance(raw_extra, dict):
+            return None
+        extra = {str(k): str(v) for k, v in raw_extra.items()}
+        points.append(
+            SstiPoint(endpoint=endpoint, param=param, method=method, extra_params=extra)
+        )
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_ssti_endpoints(
+    memory: Memory, scope: Scope, points: list[SstiPoint]
+) -> int:
+    """Seed each ssti point's endpoint path as an untested-for-ssti endpoint template.
+
+    ``run_hunt_ssti`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these injection points, so
+    without seeding the ssti vertical would have nothing to hunt. Idempotent: a path already in
+    the ledger is left alone (folds last-wins). Keyed by (path, param) like xss.
+    """
+    existing = {
+        (ep.path, str(p.get("name", "")))
+        for ep in memory.endpoints()
+        for p in (ep.params or [{}])
+    }
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if (path, point.param) in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": point.param, "in": "query" if point.method == "GET" else "body"}],
+                auth=True, source="ssti_config", tested_for=[],
+            )
+        )
+        existing.add((path, point.param))
+        seeded += 1
+    return seeded
+
+
+def _open_redirect_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[OpenRedirectPoint]] | None:
+    """Extract (identity, points) from accounts.json for the open-redirect vertical.
+
+    Shape::
+
+        "open_redirect": {"identity": "A",
+                          "points": [{"endpoint": "/redirect", "param": "url",
+                                      "method": "GET"}]}
+
+    Returns None when absent/malformed (the caller then skips the open-redirect vertical). A
+    valid config has at least one point with an ``endpoint`` and a ``param``; ``method`` defaults
+    to GET. ``identity`` is optional (open redirects are often unauthenticated).
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("open_redirect")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[OpenRedirectPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        param = entry.get("param")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        if not isinstance(param, str) or not param:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        raw_extra = entry.get("extra_params", {})
+        if not isinstance(raw_extra, dict):
+            return None
+        extra = {str(k): str(v) for k, v in raw_extra.items()}
+        points.append(
+            OpenRedirectPoint(endpoint=endpoint, param=param, method=method, extra_params=extra)
+        )
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_open_redirect_endpoints(
+    memory: Memory, scope: Scope, points: list[OpenRedirectPoint]
+) -> int:
+    """Seed each open-redirect point's endpoint path as an untested-for-open_redirect template.
+
+    ``run_hunt_open_redirect`` only tests endpoints recorded in the ledger whose ``path``
+    matches a configured point. Recon records concrete observed URLs, not these injection
+    points, so without seeding the vertical would have nothing to hunt. Idempotent; keyed by
+    (path, param) like xss.
+    """
+    existing = {
+        (ep.path, str(p.get("name", "")))
+        for ep in memory.endpoints()
+        for p in (ep.params or [{}])
+    }
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if (path, point.param) in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": point.param, "in": "query" if point.method == "GET" else "body"}],
+                auth=True, source="open_redirect_config", tested_for=[],
+            )
+        )
+        existing.add((path, point.param))
+        seeded += 1
+    return seeded
+
+
 def _sqli_config(
     accounts: dict[str, object] | None,
 ) -> tuple[str | None, list[SqliPoint]] | None:
@@ -513,6 +697,81 @@ def _seed_csrf_endpoints(
     return seeded
 
 
+def _cors_config(
+    accounts: dict[str, object] | None,
+) -> tuple[str | None, list[CorsPoint]] | None:
+    """Extract (identity, points) from accounts.json for the CORS vertical.
+
+    Shape (like csrf but header-only — no fields/success/restore)::
+
+        "cors": {"identity": "A",
+                 "points": [{"endpoint": "/api/data", "method": "GET"}]}
+
+    Returns None when absent/malformed (the caller then skips the cors vertical). A valid point
+    has a non-empty ``endpoint``; ``method`` defaults to GET. ``identity`` is optional (an
+    insecure CORS policy is interesting precisely when it exposes authenticated responses, but
+    the probe never issues a credentialed cross-origin request).
+    """
+    if not isinstance(accounts, dict):
+        return None
+    raw = accounts.get("cors")
+    if not isinstance(raw, dict):
+        return None
+    raw_points = raw.get("points")
+    if not isinstance(raw_points, list) or not raw_points:
+        return None
+    points: list[CorsPoint] = []
+    for entry in raw_points:
+        if not isinstance(entry, dict):
+            return None
+        endpoint = entry.get("endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            return None
+        method = str(entry.get("method", "GET")).upper()
+        if method not in ("GET", "POST"):
+            return None
+        points.append(CorsPoint(endpoint=endpoint, method=method))
+    identity_raw = raw.get("identity")
+    identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
+    return identity, points
+
+
+def _seed_cors_endpoints(
+    memory: Memory, scope: Scope, points: list[CorsPoint]
+) -> int:
+    """Seed each cors point's endpoint path as an untested-for-cors endpoint template.
+
+    ``run_hunt_cors`` only tests endpoints recorded in the ledger whose ``path`` matches a
+    configured point. Recon records concrete observed URLs, not these endpoints, so without
+    seeding the cors vertical would have nothing to hunt. Idempotent: a path already in the
+    ledger is left alone (folds last-wins). Keyed by path only (CORS has no param); the seeded
+    ``params`` carry a placeholder header marker.
+    """
+    existing = {ep.path for ep in memory.endpoints()}
+    seeds = config.seed_urls(scope)
+    origin = ""
+    if seeds:
+        parts = urlsplit(seeds[0])
+        origin = f"{parts.scheme}://{parts.netloc}"
+    seeded = 0
+    for point in points:
+        path = point.endpoint
+        if path in existing:
+            continue
+        url = path if path.lower().startswith(("http://", "https://")) else f"{origin}{path}"
+        memory.add_endpoint(
+            Endpoint(
+                id=memory.new_id("ep"), ts="", method=point.method, url=url,
+                host=urlsplit(url).hostname or "", path=path,
+                params=[{"name": "cors", "in": "header"}], auth=True, source="cors_config",
+                tested_for=[],
+            )
+        )
+        existing.add(path)
+        seeded += 1
+    return seeded
+
+
 # --- Lead + Vertical contract (PLAN §S1.3) -----------------------------------
 
 
@@ -729,6 +988,96 @@ class _XssVertical:
 
 
 @dataclass
+class _SstiVertical:
+    identity: str | None
+    points: list[SstiPoint]
+    family: Family = field(default="ssti", init=False)
+    mutating: bool = field(default=False, init=False)
+
+    def _point(self, ep: Endpoint) -> SstiPoint | None:
+        # Last-wins, exactly like the run_hunt_* lookup ``{(p.endpoint, p.param): p}``.
+        return {(p.endpoint, p.param): p for p in self.points}.get(
+            (ep.path, _endpoint_param(ep))
+        )
+
+    def seed(self, memory: Memory, scope: Scope) -> int:
+        return _seed_ssti_endpoints(memory, scope, self.points)
+
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
+        out: list[Lead] = []
+        for ep in sorted(memory.endpoints(), key=lambda e: e.id):
+            point = self._point(ep)
+            if point is None:
+                continue
+            key = lead_key("ssti", ep, point.param, version=key_version)
+            out.append(Lead("ssti", ep, key, (ep.url,)))
+        return out
+
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return hunt_ssti_one(deps, lead.endpoint, point, identity=self.identity,
+                             feedback=feedback, max_steps=max_steps)
+
+    def validate(
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
+    ) -> ValidateOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return validate_ssti_one(
+            deps, finding, lead.endpoint, point, identity=self.identity,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
+        )
+
+
+@dataclass
+class _OpenRedirectVertical:
+    identity: str | None
+    points: list[OpenRedirectPoint]
+    family: Family = field(default="open_redirect", init=False)
+    mutating: bool = field(default=False, init=False)
+
+    def _point(self, ep: Endpoint) -> OpenRedirectPoint | None:
+        # Last-wins, exactly like the run_hunt_* lookup ``{(p.endpoint, p.param): p}``.
+        return {(p.endpoint, p.param): p for p in self.points}.get(
+            (ep.path, _endpoint_param(ep))
+        )
+
+    def seed(self, memory: Memory, scope: Scope) -> int:
+        return _seed_open_redirect_endpoints(memory, scope, self.points)
+
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
+        out: list[Lead] = []
+        for ep in sorted(memory.endpoints(), key=lambda e: e.id):
+            point = self._point(ep)
+            if point is None:
+                continue
+            key = lead_key("open_redirect", ep, point.param, version=key_version)
+            out.append(Lead("open_redirect", ep, key, (ep.url,)))
+        return out
+
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return hunt_open_redirect_one(deps, lead.endpoint, point, identity=self.identity,
+                                      feedback=feedback, max_steps=max_steps)
+
+    def validate(
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
+    ) -> ValidateOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return validate_open_redirect_one(
+            deps, finding, lead.endpoint, point, identity=self.identity,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
+        )
+
+
+@dataclass
 class _SqliVertical:
     identity: str | None
     points: list[SqliPoint]          # second-order points are filtered out when the flag is off
@@ -829,6 +1178,49 @@ class _CsrfVertical:
         )
 
 
+@dataclass
+class _CorsVertical:
+    identity: str | None
+    points: list[CorsPoint]
+    family: Family = field(default="cors", init=False)
+    mutating: bool = field(default=False, init=False)
+
+    def _point(self, ep: Endpoint) -> CorsPoint | None:
+        # Last-wins, exactly like run_hunt_cors's ``{p.endpoint: p}``.
+        return {p.endpoint: p for p in self.points}.get(ep.path)
+
+    def seed(self, memory: Memory, scope: Scope) -> int:
+        return _seed_cors_endpoints(memory, scope, self.points)
+
+    def leads(self, memory: Memory, *, key_version: LeadKeyVersion = 1) -> list[Lead]:
+        out: list[Lead] = []
+        for ep in sorted(memory.endpoints(), key=lambda e: e.id):
+            point = self._point(ep)
+            if point is None:
+                continue
+            key = lead_key("cors", ep, "", version=key_version)
+            out.append(Lead("cors", ep, key, (ep.url,)))
+        return out
+
+    def hunt(self, deps: RuntimeDeps, lead: Lead, feedback: Sequence[str], *,
+             max_steps: int | None = None) -> HuntOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return hunt_cors_one(deps, lead.endpoint, point, identity=self.identity,
+                             feedback=feedback, max_steps=max_steps)
+
+    def validate(
+        self, deps: RuntimeDeps, lead: Lead, finding: Finding, *, persist_unprobed: bool,
+        max_steps: int | None = None,
+    ) -> ValidateOutcome:
+        point = self._point(lead.endpoint)
+        assert point is not None
+        return validate_cors_one(
+            deps, finding, lead.endpoint, point, identity=self.identity,
+            persist_unprobed=persist_unprobed, max_steps=max_steps,
+        )
+
+
 def build_verticals(
     accounts: Mapping[str, object] | None, *, enable_mutation: bool,
     enable_timing: bool, enable_second_order: bool,
@@ -840,7 +1232,7 @@ def build_verticals(
     point carrying a ``setter`` (second-order, writes server state) is dropped unless
     ``enable_second_order`` (and the sqli vertical is omitted when no live point remains).
     ``families`` optionally restricts which families are built; order
-    is canonical (idor, cmdi, xss, sqli, csrf).
+    is canonical (idor, cmdi, xss, sqli, ssti, open_redirect, cors, csrf).
     """
     acc: dict[str, object] | None = dict(accounts) if isinstance(accounts, Mapping) else None
     selected = set(families) if families is not None else None
@@ -875,6 +1267,23 @@ def build_verticals(
                 verticals.append(
                     _SqliVertical(sqli_identity, live_points, enable_timing, enable_second_order)
                 )
+    if want("ssti"):
+        ssti = _ssti_config(acc)
+        if ssti is not None:
+            ssti_identity, ssti_points = ssti
+            verticals.append(_SstiVertical(ssti_identity, ssti_points))
+    if want("open_redirect"):
+        open_redirect = _open_redirect_config(acc)
+        if open_redirect is not None:
+            open_redirect_identity, open_redirect_points = open_redirect
+            verticals.append(
+                _OpenRedirectVertical(open_redirect_identity, open_redirect_points)
+            )
+    if want("cors"):
+        cors = _cors_config(acc)
+        if cors is not None:
+            cors_identity, cors_points = cors
+            verticals.append(_CorsVertical(cors_identity, cors_points))
     if want("csrf") and enable_mutation:
         csrf = _csrf_config(acc)
         if csrf is not None:

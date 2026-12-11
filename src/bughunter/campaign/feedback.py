@@ -61,8 +61,9 @@ CAUSE_HINTS: dict[str, str] = {
 Cause = Literal["STEP_BUDGET", "PARTIAL_REFUSED"]
 
 
-# The fixed head of a derived entry: attempt int + event literal + family literal.
-_DERIVED_HEAD_RE = re.compile(r"a([1-9][0-9]{0,8}) ([A-Z_]{1,32}) ([a-z]{1,16}): ")
+# The fixed head of a derived entry: attempt int + event literal + family literal. The family
+# group allows ``_`` (e.g. ``open_redirect``); it is still re-validated against _DIGEST_FIELDS.
+_DERIVED_HEAD_RE = re.compile(r"a([1-9][0-9]{0,8}) ([A-Z_]{1,32}) ([a-z_]{1,16}): ")
 
 
 def _hints_for(event: str) -> tuple[str, ...]:

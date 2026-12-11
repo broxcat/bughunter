@@ -872,7 +872,11 @@ def test_i252_reference_semantics_ordered_union() -> None:
 
 # --- I253 inert to the loaders ----------------------------------------------------------------
 
-LOADER_NAMES = {"recon", "surface", "idor", "validate", "report", "cmdi", "xss", "csrf", "sqli"}
+# S10-B1: ssti/open-redirect/cors are now WIRED into the hunt loop (their SKILL dirs are
+# hyphenated), so a code path IS allowed to name them. The rest of NEW stays INERT.
+WIRED = {"ssti", "open-redirect", "cors"}
+LOADER_NAMES = {"recon", "surface", "idor", "validate", "report", "cmdi", "xss", "csrf", "sqli",
+                *WIRED}
 DYNAMIC_OK = {"task.skill", "skill", "self.skill"}
 # Every call that can choose WHICH skill body is loaded: the loader itself, the pipeline's
 # subtask helper, the agent definitions, and the Task they build (keyword or position).
@@ -909,7 +913,7 @@ def test_i253_no_code_path_names_a_new_class_skill() -> None:
     literals, dynamic = _skill_name_uses()
     assert literals, "the scan found no skill name at all"
     assert literals <= LOADER_NAMES, sorted(literals - LOADER_NAMES)
-    assert not literals & set(NEW)
+    assert not literals & (set(NEW) - WIRED)      # no code path names a STILL-INERT class skill
     assert set(dynamic) <= DYNAMIC_OK, sorted(set(dynamic) - DYNAMIC_OK)
 
 

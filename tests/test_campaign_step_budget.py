@@ -272,8 +272,12 @@ def test_derive_feedback_with_cause_swaps_in_the_fixed_cause_hint(
 
 
 def test_every_cause_couple_fits_with_the_frozen_margin() -> None:
-    """Worst ``prefix + "…" + hint`` over every (cause, unprobed event, family) = 137 chars
-    (hint of 100) — a margin of >= 103 under the 240 cap (PLAN §S1.5.3)."""
+    """Worst ``prefix + "…" + hint`` over every (cause, unprobed event, family) = 146 chars
+    (hint of 100) — a margin of >= 94 under the 240 cap (PLAN §S1.5.3).
+
+    S10-B1: the worst case moved from 137 (``idor``, 4 chars) to 146 because the new
+    ``open_redirect`` family name is 9 chars longer; the entry still fits the 240 cap with
+    94 chars to spare (hints are never truncated)."""
     worst = 0
     for cause, hint in CAUSE_HINTS.items():
         assert len(hint) <= 100
@@ -283,7 +287,7 @@ def test_every_cause_couple_fits_with_the_frozen_margin() -> None:
                 entry = derive_feedback(event, d, attempt=MAX_ATTEMPTS_CAP,  # type: ignore[arg-type]
                                         cause=cause)  # type: ignore[arg-type]
                 worst = max(worst, len(entry) + len("…"))
-    assert worst == 137 and FEEDBACK_MAX_CHARS - worst >= 103
+    assert worst == 146 and FEEDBACK_MAX_CHARS - worst >= 94
 
 
 @pytest.mark.parametrize("event", ["HUNT_NEGATIVE", "VALIDATE_REJECTED", "HUNT_POSITIVE",

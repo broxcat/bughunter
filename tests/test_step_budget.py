@@ -35,11 +35,14 @@ from bughunter.orchestrator import pipeline
 from bughunter.orchestrator.context import Task
 from bughunter.orchestrator.pipeline import (
     CmdiPoint,
+    CorsPoint,
     CsrfPoint,
     Family,
     HuntOutcome,
+    OpenRedirectPoint,
     RuntimeDeps,
     SqliPoint,
+    SstiPoint,
     ValidateOutcome,
     XssPoint,
     _budget_exhausted,
@@ -47,9 +50,12 @@ from bughunter.orchestrator.pipeline import (
 from bughunter.orchestrator.react import StepResult
 from bughunter.orchestrator.tools_registry import (
     _CMDI_PROBE,
+    _CORS_PROBE,
     _CSRF_PROBE,
     _IDOR_PROBE,
+    _OPEN_REDIRECT_PROBE,
     _SQLI_PROBE,
+    _SSTI_PROBE,
     _XSS_PROBE,
 )
 from bughunter.orchestrator.verticals import Lead
@@ -61,9 +67,12 @@ KINDS = ("hunt", "validate")
 _CARD = Path(__file__).resolve().parent / "fixtures" / "offline-card.yaml"
 _PKG = Path(__file__).resolve().parents[1] / "src" / "bughunter"
 _SPECS = {"idor": _IDOR_PROBE, "cmdi": _CMDI_PROBE, "xss": _XSS_PROBE, "sqli": _SQLI_PROBE,
+          "ssti": _SSTI_PROBE, "open_redirect": _OPEN_REDIRECT_PROBE, "cors": _CORS_PROBE,
           "csrf": _CSRF_PROBE}
 _POINTS: dict[str, Any] = {
     "cmdi": CmdiPoint("/c", "p"), "xss": XssPoint("/c", "p"), "sqli": SqliPoint("/c", "p"),
+    "ssti": SstiPoint("/c", "p"), "open_redirect": OpenRedirectPoint("/c", "p"),
+    "cors": CorsPoint("/c"),
     "csrf": CsrfPoint("/c", fields={"name": "a"}, success="Saved", restore={"name": "b"}),
 }
 
@@ -370,6 +379,9 @@ _ACCOUNTS: dict[str, Any] = {
     "cmdi": {"cmdi": {"points": [{"endpoint": "/c", "param": "p"}]}},
     "xss": {"xss": {"points": [{"endpoint": "/c", "param": "p"}]}},
     "sqli": {"sqli": {"points": [{"endpoint": "/c", "param": "p"}]}},
+    "ssti": {"ssti": {"points": [{"endpoint": "/c", "param": "p"}]}},
+    "open_redirect": {"open_redirect": {"points": [{"endpoint": "/c", "param": "p"}]}},
+    "cors": {"cors": {"points": [{"endpoint": "/c"}]}},
     "csrf": {"csrf": {"points": [{"endpoint": "/c", "fields": {"name": "a"},
                                   "success": "Saved", "restore": {"name": "b"}}]}},
 }

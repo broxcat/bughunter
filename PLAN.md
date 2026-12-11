@@ -1,6 +1,13 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.44 — S10-A FIGÉ : skills de détection par classe de vulnérabilité + table surface→classe (2026-12-11, branche `feat/s10-vuln-skills`, base 50d8711)** :
+> **Statut : v1.45 — S10-B1 FIGÉ : 3 verticales bénignes déterministes (ssti, open_redirect, cors) câblées dans la boucle hunt (2026-12-11, branche `feat/s10-b1-verticals`, base 989516c)** :
+> PLAN + contrat exécutable (« Incrément S10-B1 », fin du fichier). 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli : sondes
+> `tools/vuln/{ssti,open_redirect,cors}_probe.py`, décision par CODE sur bytes capturés, ordre canonique `idor,cmdi,xss,sqli,ssti,open_redirect,cors,csrf`
+> (3 actives read-only AVANT csrf mutante). Lève l'inertie S10-A pour ces 3 skills (nommés par la verticale ; `test_i253` amendé, ordre `test_verticals`
+> amendé). Bénin : SSTI = arithmétique entière seule, open_redirect ne suit JAMAIS le 3xx, cors n'émet aucune requête créditée. Manifeste `_manifest.json`
+> + frontmatters `hunt:` INCHANGÉS (déjà anticipés en S10-A). Verticales héritées (idor/cmdi/xss/sqli/csrf) octet pour octet inchangées. I258–I260, hyp. 522–525.
+>
+> **Historique — v1.44 — S10-A FIGÉ : skills de détection par classe de vulnérabilité + table surface→classe (2026-12-11, branche `feat/s10-vuln-skills`, base 50d8711)** :
 > PLAN + contrat exécutable (« Incrément S10-A », fin du fichier ; `tests/test_vuln_class_skills.py`). DONNÉES seules : 9 `skills/vuln/<classe>/SKILL.md`
 > (cors, jwt, nosqli, open-redirect, path-traversal, ssrf, ssti, subdomain-takeover, xxe), index dédié `skills/vuln/_manifest.json`, table de règles
 > `skills/vuln/_class_map.json` (signal recon → classes candidates, union ordonnée). `src/**.py`, manifeste principal, 5 skills hérités, `hunt/**`,
@@ -472,6 +479,18 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.45 (2026-12-11, S10-B1 — 3 verticales bénignes ssti/open_redirect/cors câblées dans la boucle hunt)** — PLAN + contrat exécutable. « Incrément
+  S10-B1 » (fin du fichier) : 3 verticales config-driven calquées EXACTEMENT sur cmdi/xss/sqli. Sondes `tools/vuln/{ssti,open_redirect,cors}_probe.py`
+  (mirror `cmdi_probe.py`) ; décision par CODE sur bytes capturés. SSTI : payload fixe `{{1337*7331}}` + variantes de délimiteur bénignes, marqueur
+  `9801547` (produit), `facts.evaluated` ssi marqueur dans réponse ET absent du baseline (arithmétique entière SEULE, aucun gadget), CWE-1336/CWE-94,
+  WSTG-INPV-18, sévérité HIGH. open_redirect : hôte étranger réservé `bhx.example` (RFC-2606, suivi JAMAIS, `follow_redirects=False`), `facts.redirected_offsite`
+  par comparaison d'HÔTES (Location/meta/js via `vector`), CWE-601, WSTG-CLNT-04, sévérité MEDIUM. cors : `Origin: https://bhx.example` (aucune requête
+  créditée), `facts.reflected_with_credentials = acao_reflected AND acac_true` (keys[0] ; `*` sans credentials ≠ finding), CWE-942/CWE-346, WSTG-CLNT-07,
+  sévérité MEDIUM. Schéma accounts.json : ssti/open_redirect `points[{endpoint,param,method,extra_params}]`, cors `points[{endpoint,method}]`. Ordre canonique
+  `idor,cmdi,xss,sqli,ssti,open_redirect,cors,csrf` (3 actives read-only AVANT csrf) ; règle famille (underscore) ↔ skill-dir (`open-redirect` tiret). Inertie
+  S10-A LEVÉE pour ces 3 (`test_i253` : `WIRED={ssti,open-redirect,cors}`, `assert not literals & (set(NEW)-WIRED)`) ; `test_verticals.py:34` ordre amendé.
+  Manifeste `_manifest.json` + frontmatters `hunt:` INCHANGÉS (déjà anticipés en S10-A, confirmé). Verticales héritées octet pour octet inchangées ;
+  `./scripts/check.sh` vert. I258–I260, hyp. 522–525.
 - **v1.44 (2026-12-11, S10-A — skills de détection par classe + table surface→classe)** — PLAN + contrat exécutable. « Incrément S10-A » (fin du
   fichier) : 9 `skills/vuln/<classe>/SKILL.md` (cors, jwt, nosqli, open-redirect, path-traversal, ssrf, ssti, subdomain-takeover, xxe), frontmatter
   flow-style 12 clés, corps à 4 titres, checks binaires tagués `[passive|active|mutating]` ; index dédié `skills/vuln/_manifest.json` (`legacy` = 5
@@ -17041,3 +17060,157 @@ Portée : les 9 `SKILL.md` (frontmatter compris), `_manifest.json`, `_class_map.
 - **hyp. 520** Sources consultables à la rédaction, épinglées par URL de page (pas par commit, hors PATT optionnellement) : contenus de référence
   vivants, aucune récupération au runtime ; l'exactitude de chaque URL est vérifiée par le reviewer.
 - **hyp. 521** Glob README hérité restreint aux 5 dossiers : sans cela, les 9 nouveaux skills seraient attribués aux collections Claude-Red/Claude-BugHunter.
+
+## Incrément S10-B1 — 3 verticales bénignes déterministes (ssti, open_redirect, cors) câblées dans la boucle hunt (FIGÉ v1.45, 2026-12-11 ; base 989516c)
+> Contrat exécutable calqué EXACTEMENT sur les verticales cmdi/xss/sqli existantes. Décision par CODE sur bytes capturés, config-driven, bénin,
+> read-only. Les 3 skills nommés désormais par la verticale ⇒ lève l'inertie S10-A pour eux SEULS (ssti, open-redirect, cors). Aucun `SKILL.md` ni
+> `_manifest.json` modifié (déjà anticipés en S10-A). Verticales héritées idor/cmdi/xss/sqli/csrf OCTET POUR OCTET inchangées. Gate `./scripts/check.sh`
+> (ruff → mypy → pytest), aucun réseau. I258–I260, hyp. 522–525 (§S10-B1.9). Source dérivée : `/tmp/.../S10-B1-CONTRACT.md` (gelé ici).
+
+### S10-B1.1 Famille littérale + ordre canonique (FIGÉS)
+- `Family = Literal["idor","cmdi","xss","sqli","ssti","open_redirect","cors","csrf"]` (pipeline.py).
+- `build_verticals` ordre canonique : `idor, cmdi, xss, sqli, ssti, open_redirect, cors, csrf` — les 3 NOUVELLES verticales actives read-only
+  insérées APRÈS `sqli` et AVANT la `csrf` mutante. Les 3 ont `mutating=False`. Insertion inconditionnelle (aucun flag `--enable-*`), car actives
+  read-only (pas de `--enable-mutation`).
+
+### S10-B1.2 Règle de nommage famille (underscore) ↔ skill-dir (tiret) — CRITIQUE
+- `load_skill_md(root, name)` résout `root/name/SKILL.md` puis `root/vuln/name/SKILL.md`. La CHAÎNE skill passée à `_subtask` est le nom de dossier
+  (tiret) ; le littéral Family / le bloc accounts.json / `mode=` sont la forme soulignée.
+- ssti          : famille `ssti`          , dir `vuln/ssti`          , `_subtask(… "ssti" …)`.
+- open_redirect : famille `open_redirect` , dir `vuln/open-redirect` , `_subtask(… "open-redirect" …)`  ← TIRET dans `load_skill_md`.
+- cors          : famille `cors`          , dir `vuln/cors`          , `_subtask(… "cors" …)`.
+- `hypothesis.skill` : comme les verticales existantes passent le nom de skill, on passe ICI aussi la chaîne SKILL-DIR (« open-redirect »).
+
+### S10-B1.3 Clés de faits (signal = `keys[0]` ; valeurs string ⊆ `[A-Za-z0-9_.:-]{1,32}`)
+`_DIGEST_FIELDS` (pipeline.py) ajouts :
+- `"ssti":          ("evaluated", "variant_used")`
+- `"open_redirect": ("redirected_offsite", "vector")`
+- `"cors":          ("reflected_with_credentials", "acao_reflected", "acac_true")`
+Chaque dict `facts` de sonde porte aussi (comme cmdi) : `captured:true, status, diff, request_ref, response_ref`. JAMAIS de payload/token dans
+`facts`/`summary`.
+
+### S10-B1.4 Sondes — `tools/vuln/{ssti,open_redirect,cors}_probe.py` (mirror `cmdi_probe.py` EXACTEMENT)
+Commun : classe `<X>Probe` ; `name` = `"ssti_probe"`/`"open_redirect_probe"`/`"cors_probe"` ;
+`category: TestCategory = "ACTIVE_SCANNING"` ; `__init__(http, sessions, *, rng=None)` (cors/open-redirect n'ont pas besoin de `rng`) ;
+`run(args, guard, ctx) -> ToolResult` avec `del guard` ; `_headers(identity)` depuis `SessionStore` ; GET via `mutating=True` (heuristique safe-read du
+guard seulement ; reste read-only) ; `write_raw` baseline + tentatives comme preuve (« http » + note request_ref « txt ») ; `cap_summary(redact_observation_text(…), ctx)` ;
+dumps via helper `_dump(…)` incluant les en-têtes de réponse. JAMAIS de payload/token dans facts/summary.
+
+**ssti_probe** — args `{url, param, method=GET, identity, extra_params}` ; injection sur `param`.
+- Payload = FIXE `{{1337*7331}}` + variantes de délimiteur bénignes calculant TOUTES le produit `9801547` : jinja/twig `{{1337*7331}}`,
+  freemarker/EL `${1337*7331}`, ruby/thymeleaf `#{1337*7331}`, thymeleaf `*{1337*7331}`, razor `@(1337*7331)`. Escalade dans l'ordre (la 1re qui
+  confirme gagne), gagnant enregistré dans `variant_used` (label court : « jinja », « freemarker », « razor »…).
+- MARKER = `"9801547"` (le produit). Bénin : ARITHMÉTIQUE ENTIÈRE SEULE — aucun `__`, pas de `config`/`self`/`lipsum`/`cycler`, pas de
+  `exec`/`eval`/`system`/`getClass`/`popen`, aucun gadget de code.
+- Baseline = même requête SANS l'expression (valeur inerte bénigne, p.ex. « bhx »).
+- `facts.evaluated = True` ssi : marqueur dans le corps de réponse ET marqueur ABSENT du payload envoyé (structurellement toujours vrai) ET marqueur
+  ABSENT du corps baseline (comme cmdi : la valeur CALCULÉE prouve l'évaluation, pas la réflexion).
+- WSTG-INPV-18, CWE-1336 + CWE-94. Sévérité HIGH. Titre `Server-side template injection on <path> [<param>]`.
+
+**open_redirect_probe** — args `{url, param, method=GET, identity, extra_params}` ; `param` mis à un hôte off-domain étranger.
+- Hôte étranger = hôte réservé bénin hors cible, JAMAIS contacté (client `follow_redirects=False`). `https://bhx.example/` (`.example` réservé RFC-2606) ;
+  tenter aussi `//bhx.example` et `https://bhx.example` si utile, mais rester à quelques requêtes.
+- READ-ONLY : ne suit JAMAIS le redirect. Utiliser `HttpResponse.location` (Location 3xx déjà parsé) d'abord ; scanner aussi le corps pour un
+  meta-refresh (`<meta http-equiv=refresh … url=…>`) et une cible JS `location=`/`location.href=`. `vector ∈ {"location","meta","js"}` enregistre lequel.
+- `facts.redirected_offsite = True` ssi l'HÔTE de la cible de redirect capturée == l'hôte étranger (hors de l'hôte propre de la cible) ET suit l'entrée
+  (l'hôte étranger n'apparaît que parce qu'on l'a fourni — comparer à un baseline avec valeur relative/same-site bénigne dont la réponse ne NOMME PAS
+  l'hôte étranger). Off-domain décidé par comparaison d'HÔTES, pas de substring.
+- WSTG-CLNT-04, CWE-601. Sévérité MEDIUM. Titre `Open redirect on <path> [<param>]`.
+
+**cors_probe** — args `{url, method=GET, identity}` ; PAS de `param` (analyse d'en-têtes).
+- GET read-only avec en-tête `Origin: https://bhx.example` (réservé, bénin, arbitraire). Optionnel : 2e origine distincte `https://bhx2.example` pour
+  prouver qu'il ne s'agit pas d'une allow-list fixe (renforce le check 3). Plus un baseline GET (sans Origin) comme preuve. ≤ 3 requêtes.
+- `facts.acao_reflected = True` ssi `Access-Control-Allow-Origin` de la réponse == l'Origin arbitraire envoyée.
+  `facts.acac_true = True` ssi `Access-Control-Allow-Credentials == "true"` (insensible à la casse) dans la MÊME réponse.
+  `facts.reflected_with_credentials = acao_reflected AND acac_true` (signal décisif, `keys[0]`). Un `*` nu SANS credentials N'EST PAS un finding
+  (les navigateurs le traitent comme non sensible).
+- WSTG-CLNT-07, CWE-942 + CWE-346. Sévérité MEDIUM. Titre `Insecure CORS configuration on <path>`.
+
+### S10-B1.5 Dataclasses Point (pipeline.py) — frozen, calquées sur XssPoint/CsrfPoint
+- `SstiPoint(endpoint:str, param:str, method:str="GET", extra_params:dict[str,str]={})`          # == XssPoint
+- `OpenRedirectPoint(endpoint:str, param:str, method:str="GET", extra_params:dict[str,str]={})`  # == XssPoint
+- `CorsPoint(endpoint:str, method:str="GET")`                                                     # PAS de param
+
+### S10-B1.6 Fonctions pipeline.py (mirror hunt_xss_one/validate_xss_one/run_hunt_xss/run_validate_xss)
+- ssti          : `hunt_ssti_one, validate_ssti_one, run_hunt_ssti, run_validate_ssti`.
+- open_redirect : `hunt_open_redirect_one, validate_open_redirect_one, run_hunt_open_redirect, run_validate_open_redirect`.
+- cors          : `hunt_cors_one, validate_cors_one, run_hunt_cors, run_validate_cors`.
+- `hunt_*_one` : tag famille = famille soulignée ; `_subtask(deps,"hunter",<CHAÎNE-SKILL-DIR>, goal, …)` ; `facts = _last_facts(steps, "<probe>_name")` ;
+  `add_endpoint tested_for` ; `add_hypothesis` (state confirmed/rejected, wstg, `skill=<CHAÎNE-SKILL-DIR>`). Draft finding SEULEMENT quand
+  `signal AND facts.captured`. Gestion scope/budget/partial-refused IDENTIQUE.
+- Lookup de point : ssti/open_redirect keyé `(path, param)` comme cmdi/xss ; cors keyé `path` seul comme csrf (sans param) — les leads cors utilisent
+  `_endpoint_param(ep)` pour la seule lead_key (passer `""`).
+- `validate_*_one` : `skill="validate"` (générique) ; `confirmed = facts.get(<signal>) and facts.get("captured")`.
+- `run_hunt_*` / `run_validate_*` : boucle sur `untested_endpoints(deps.memory, <famille>)` et `draft_findings` filtrés par `hyp.family == <famille>`.
+
+### S10-B1.7 verticals.py (mirror _XssVertical / _CmdiVertical / _CsrfVertical)
+- Parsers : `_ssti_config`, `_open_redirect_config` (== `_xss_config` lisant le bloc « ssti »/« open_redirect ») ; `_cors_config` (comme
+  `_csrf_config` sans fields/success/restore — juste endpoint + method + identity).
+- Seeders : `_seed_ssti_endpoints`, `_seed_open_redirect_endpoints` (keyé `(path,param)` comme xss) ; `_seed_cors_endpoints` (keyé `path` seul comme
+  csrf ; `params=[{"name":"cors","in":"header"}]` placeholder, source « cors_config »).
+- Dataclasses `_SstiVertical`, `_OpenRedirectVertical`, `_CorsVertical` (famille posée, `mutating=False`). `_SstiVertical`/`_OpenRedirectVertical`
+  calquent `_XssVertical` (point par `(path,param)`) ; `_CorsVertical` calque `_CsrfVertical` (point par path, leads `targets=(ep.url,)`, lead_key
+  param `""`).
+- `build_verticals` : insérer `if want("ssti")…`, `if want("open_redirect")…`, `if want("cors")…` APRÈS sqli et AVANT csrf. Les 3 inconditionnels.
+
+### S10-B1.8 tools_registry.py, cli.py, AGENTS.md
+- **tools_registry.py** : importer `SstiProbe/OpenRedirectProbe/CorsProbe` ; ajouter `_SSTI_PROBE/_OPEN_REDIRECT_PROBE/_CORS_PROBE` ToolSpecs ;
+  `all_tool_specs()` les append (3) ; `build_runtime_tools(…)` ajoute kwargs `include_ssti=False, include_open_redirect=False, include_cors=False`,
+  chacun gatant un tool + spec. Surface MCP reste recon/idor seule (off par défaut ; le CLI opt-in).
+- **cli.py** : importer `run_hunt_ssti/validate`, `run_hunt_open_redirect/validate`, `run_hunt_cors/validate` (pipeline) et
+  `_ssti_config/_seed_ssti_endpoints`, `_open_redirect_config/_seed_open_redirect_endpoints`, `_cors_config/_seed_cors_endpoints` (verticals).
+  `_build_deps` (~l.388) : `build_runtime_tools(…, include_ssti=True, include_open_redirect=True, include_cors=True)`. `cmd_hunt` : parser les 3 configs ;
+  seed + ligne `mode=ssti|open_redirect|cors` (mirror la ligne xss, même forme) + `run_hunt_*` ; ajouter au garde `if idor or … or`. `cmd_validate` :
+  parser + `run_validate_*` ; ajouter au garde `if … is None` ; étendre les exemples d'aide. Les 3 INCONDITIONNELS (aucun nouveau flag).
+- **AGENTS.md** (src/bughunter/AGENTS.md) : ajouter bullets `ssti_probe{…}` / `open_redirect_probe{…}` / `cors_probe{…}` sous « Available tools »
+  (mirror le bullet xss_probe) ; ajouter CWE/WSTG aux exemples cwe[]/wstg[] du schéma Finding : CWE-1336/CWE-94 + WSTG-INPV-18 (ssti),
+  CWE-601 + WSTG-CLNT-04 (open redirect), CWE-942/CWE-346 + WSTG-CLNT-07 (cors). Déclarer les 3 read-only/bénins et HORS surface MCP.
+
+### S10-B1.9 Schéma accounts.json par classe (FIGÉ)
+- `ssti`          : `{ "points": [ {"endpoint": str, "param": str, "method": str="GET", "extra_params": {str:str}} ] }`.
+- `open_redirect` : `{ "points": [ {"endpoint": str, "param": str, "method": str="GET", "extra_params": {str:str}} ] }`.
+- `cors`          : `{ "points": [ {"endpoint": str, "method": str="GET"} ] }`  (PAS de param — analyse d'en-têtes).
+Aucun accounts.json golden existant ne porte ces blocs ⇒ sorties CLI golden existantes inchangées.
+
+### S10-B1.10 INVARIANTS (non négociables)
+1. **Bénin** : aucun code exec, aucune donnée extraite. SSTI = arithmétique ENTIÈRE seule (le marqueur `9801547` est un produit calculé, pas une fuite).
+   open_redirect ne SUIT JAMAIS le redirect (`follow_redirects=False`). cors n'émet AUCUNE requête créditée (analyse d'en-têtes seule).
+2. **Actif = read-only** : GET/HEAD/OPTIONS ; les 3 verticales `mutating=False` ; aucun `--enable-mutation`.
+3. **Evidence-first** : AUCUN finding sans bytes capturés (`facts.captured` requis en plus du signal). Pas de capture ⇒ pas de finding.
+4. **Validator indépendant** : `validate_*_one` re-teste via la sonde (`confirmed = facts.get(<signal>) and facts.get("captured")`).
+5. **Budget RPS respecté** : sondes bornées (ssti : variantes en escalade, 1re qui confirme gagne ; open_redirect : quelques requêtes ; cors : ≤ 3).
+   Le correctif de pacing global S-RATE-1 reste au BACKLOG (non introduit ici).
+
+### S10-B1.11 Levée d'inertie (test_i253) — EXACTE
+- `tests/test_vuln_class_skills.py::test_i253_no_code_path_names_a_new_class_skill` amendé :
+  - `WIRED = {"ssti", "open-redirect", "cors"}`  (noms de DOSSIER skill, tiret).
+  - `LOADER_NAMES = {"recon","surface","idor","validate","report","cmdi","xss","csrf","sqli", *WIRED}`.
+  - `assert literals <= LOADER_NAMES` (inchangé en forme).
+  - remplacer `assert not literals & set(NEW)` par `assert not literals & (set(NEW) - WIRED)`  (aucun chemin de code ne nomme une classe ENCORE inerte).
+- Toutes les autres assertions I244–I256 INCHANGÉES. POURQUOI aucun changement manifeste/SKILL.md : le manifeste `_manifest.json` liste DÉJÀ
+  `hunt: ["ssti"]`/`["open-redirect"]`/`["cors"]` et la table EXPECTED de S10-A anticipait déjà ces champs ⇒ confirmé par lecture, NE PAS toucher
+  `_manifest.json` ni aucun `SKILL.md`.
+
+### S10-B1.12 Tests qui changent / s'ajoutent (goldens/oracles justifiés)
+1. `tests/test_verticals.py:34` ordre canonique → `["idor","cmdi","xss","sqli","ssti","open_redirect","cors","csrf"]` (POURQUOI : 3 verticales
+   insérées avant csrf). Le test d'import d'alias (~l.52) : ajouter les 6 noms `_ssti_config,_seed_ssti_endpoints,_open_redirect_config,
+   _seed_open_redirect_endpoints,_cors_config,_seed_cors_endpoints` SI ce test asserte un ensemble exact (les re-exporter depuis cli.py).
+2. `tests/test_vuln_class_skills.py::test_i253…` : voir §S10-B1.11.
+3. NOUVEAUX tests (convention per-vertical/per-cli/per-probe) : `tests/test_{ssti,open_redirect,cors}_probe.py` (MockTransport, positif confirme /
+   healthy = vrai négatif 0 FP / aucun token dans facts|summary / scope-gated / preuve capturée) ; `tests/test_verticals_{ssti,open_redirect,cors}.py`
+   (hermétique, comme test_verticals_cmdi.py) ; `tests/test_cli_{ssti,open_redirect,cors}.py` (comme test_cli_xss.py) ; couverture d'entrée per-item
+   si la suite l'exige (cf. test_pipeline_item_entry.py).
+
+### S10-B1.13 Régression (reviewer)
+idor/sqli/xss/cmdi/csrf OCTET POUR OCTET inchangées en comportement ; sorties CLI golden existantes inchangées (aucun accounts.json existant ne porte
+les nouveaux blocs) ; le moteur de campagne ramasse les 3 via `build_verticals` sans casser d'ensemble famille codé en dur ; `./scripts/check.sh` VERT.
+
+### S10-B1.14 Hypothèses prises (S10-B1)
+- **hyp. 522** Hôte étranger bénin `bhx.example` (RFC-2606 `.example`) réutilisé pour open_redirect ET l'Origin cors : réservé, jamais résolu,
+  jamais contacté ; un seul placeholder mémorisable, hors de toute cible réelle.
+- **hyp. 523** SSTI marqueur = produit `9801547` de `1337*7331` : deux facteurs à 4 chiffres ⇒ produit improbable comme littéral préexistant dans une
+  page, et la comparaison au baseline élimine la réflexion ; arithmétique entière seule, jamais un gadget.
+- **hyp. 524** `hypothesis.skill` et la chaîne `_subtask` portent le nom de DOSSIER (tiret `open-redirect`), la famille/accounts.json/mode le
+  souligné `open_redirect` : aligne la résolution `load_skill_md` sur les verticales existantes sans ambiguïté de clé.
+- **hyp. 525** Les 3 verticales inconditionnelles (aucun flag) car actives read-only : la distinction `--enable-mutation` ne concerne que csrf ;
+  mettre un flag par verticale read-only alourdirait le CLI sans gain de sûreté (le guard reste l'autorité).

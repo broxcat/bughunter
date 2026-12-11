@@ -201,12 +201,18 @@ def test_worst_case_digest_fits_with_the_hint_intact(event: str, family: str) ->
     out = derive_feedback(event, digest, attempt=MAX_ATTEMPTS_CAP)  # type: ignore[arg-type]
     assert len(out) <= FEEDBACK_MAX_CHARS
     assert out.endswith(f"; hint: {HINTS[event]}")
-    kv = out.split(": ", 1)[1].split("; hint: ")[0].split(" ")
-    full = [f"{k}={'v' * 32}" for k in keys]
-    if kv[-1] == TRUNCATION_MARKER:
-        assert kv[:-1] == full[: len(kv) - 1]
-    else:
-        assert kv == full
+    # The facts section is a WHOLE-pair prefix of ``full`` (optionally + the marker), scrubbed
+    # exactly as derive_feedback scrubs it. A family whose FIRST key is sensitive (e.g. cors'
+    # ``reflected_with_credentials``) has its value — and any pairs the scrubber swallows after
+    # it — collapsed to ``[REDACTED]``; that redacted candidate is still a valid outcome here.
+    from bughunter.tools.safety import redact_observation_text
+    pairs = [f"{k}={'v' * 32}" for k in keys]
+    facts = out.split(": ", 1)[1].split("; hint: ")[0]
+    candidates = []
+    for keep in range(len(pairs), -1, -1):
+        kept = pairs[:keep] + ([TRUNCATION_MARKER] if keep < len(pairs) else [])
+        candidates.append(redact_observation_text(" ".join(kept)) if kept else "")
+    assert facts in candidates
 
 
 def test_i14_push_feedback_caps_entries_and_length() -> None:
@@ -274,7 +280,7 @@ def test_hints_are_the_fixed_phrases() -> None:
 def test_no_validate_signature_accepts_feedback() -> None:
     validators = [getattr(pipeline, n) for n in dir(pipeline)
                   if n.startswith("validate_") and n.endswith("_one")]
-    assert len(validators) == 5
+    assert len(validators) == 8  # idor, cmdi, xss, sqli, ssti, open_redirect, cors, csrf
     for fn in [*validators, verticals.Vertical.validate]:
         assert "feedback" not in inspect.signature(fn).parameters, fn.__name__
 

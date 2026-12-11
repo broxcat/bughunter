@@ -62,6 +62,30 @@ Thin router injected into every context. Methodology lives in the skills, not he
   differential/error payloads. Read-only confirmation; **OFF the MCP surface** (MCP carries only
   recon/read tools, never a payload-sending or state-writing probe); only offered when the sqli
   skill is active; never sends an armed payload.
+- `ssti_probe{url,param,method,identity,extra_params}` — server-side template-injection test
+  (CWE-1336/CWE-94, WSTG-INPV-18) on one parameter. Injects a BENIGN template expression that
+  asks the engine to COMPUTE integer arithmetic (the product `1337*7331`) through several
+  engine-delimiter variants (jinja/twig, freemarker/EL, ruby/thymeleaf, razor); `extra_params`
+  are co-required fields sent on every request. Returns `facts.evaluated` (true only when the
+  COMPUTED product `9801547` is in the response, was never in the payload and was absent from
+  the baseline — template EVALUATION, not reflection and not RCE) + `variant_used`; writes raw
+  evidence to disk. Integer arithmetic ONLY (no code-execution gadget). Read-only (no state
+  change); only offered when the ssti skill is active; **OFF the MCP surface**.
+- `open_redirect_probe{url,param,method,identity,extra_params}` — open-redirect test (CWE-601,
+  WSTG-CLNT-04) on one parameter. Sets the parameter to a BENIGN, reserved off-domain host (a
+  `.example` host that is NEVER contacted); `extra_params` are co-required fields sent on every
+  request. Returns `facts.redirected_offsite` (true only when a captured redirect target names
+  that off-domain host — via a 3xx Location, a meta-refresh or a JS location sink — and a
+  same-site baseline did NOT) + `facts.vector` (location/meta/js); writes raw evidence to disk.
+  Read-only: the redirect is NEVER followed; only offered when the open-redirect skill is
+  active; **OFF the MCP surface**.
+- `cors_probe{url,method,identity}` — insecure-CORS test (CWE-942/CWE-346, WSTG-CLNT-07) on one
+  endpoint (header analysis, no parameter). Sends a read-only GET with an arbitrary, reserved
+  `Origin` and returns `facts.reflected_with_credentials` (true only when that arbitrary Origin
+  is reflected in `Access-Control-Allow-Origin` AND `Access-Control-Allow-Credentials` is true
+  in the SAME response — a bare `*` without credentials is NOT a finding) + `facts.acao_reflected`
+  + `facts.acac_true`; writes raw evidence to disk. Read-only: no credentialed cross-origin
+  request is ever issued; only offered when the cors skill is active; **OFF the MCP surface**.
 - `csrf_probe{url,method,fields,success,restore,identity}` — MUTATING Cross-Site Request
   Forgery test (CWE-352, WSTG-SESS-05). Fetches the form, DETECTS and STRIPS the anti-CSRF
   token, replays the BENIGN state change without it (and with a forged Referer to defeat a
@@ -77,8 +101,8 @@ evidence):
 ```
 title        : string
 severity     : CRITICAL|HIGH|MEDIUM|LOW|INFO
-cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (cmdi), ["CWE-79"] (reflected XSS), ["CWE-89"] (SQLi), ["CWE-352"] (CSRF)
-wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (cmdi), ["WSTG-INPV-01"] (XSS), ["WSTG-INPV-05"] (SQLi), ["WSTG-SESS-05"] (CSRF)
+cwe[]        : e.g. ["CWE-639"] (IDOR), ["CWE-78"] (cmdi), ["CWE-79"] (reflected XSS), ["CWE-89"] (SQLi), ["CWE-1336","CWE-94"] (SSTI), ["CWE-601"] (open redirect), ["CWE-942","CWE-346"] (CORS), ["CWE-352"] (CSRF)
+wstg[]       : e.g. ["WSTG-ATHZ-04"] (IDOR), ["WSTG-INPV-12"] (cmdi), ["WSTG-INPV-01"] (XSS), ["WSTG-INPV-05"] (SQLi), ["WSTG-INPV-18"] (SSTI), ["WSTG-CLNT-04"] (open redirect), ["WSTG-CLNT-07"] (CORS), ["WSTG-SESS-05"] (CSRF)
 repro_steps[]: ordered, tool-level, re-runnable by someone who sees ONLY these steps
 evidence     : {request_ref, response_ref, diff, captured:true}
 status       : draft|validated|retracted
