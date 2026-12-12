@@ -27,9 +27,10 @@ class DiscoveredEndpoint(TypedDict):
 
 PARAM_LOCATIONS: Final = ("body", "form", "path", "query")
 # PRIORITY ORDER: on a (name, in) collision the source with the LOWEST index wins.
-PARAM_SOURCES: Final = ("katana-js", "form", "url-query", "path-id", "openapi")
+# "burp" (S11, Burp proxy history) is LAST: every recon provenance wins a collision over it.
+PARAM_SOURCES: Final = ("katana-js", "form", "url-query", "path-id", "openapi", "burp")
 # Sources produced by discovery; everything else (no source, "path-id", …) is configuration.
-DISCOVERY_SOURCES: Final = frozenset({"katana-js", "form", "url-query", "openapi"})
+DISCOVERY_SOURCES: Final = frozenset({"katana-js", "form", "url-query", "openapi", "burp"})
 PARAM_NAME_RE: Final = re.compile(r"[A-Za-z0-9_.:$\[\]-]{1,64}")  # fullmatch only
 MAX_PARAMS_PER_ENDPOINT: Final = 50
 

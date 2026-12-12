@@ -34,6 +34,7 @@ import json
 import math
 import os
 import re
+import stat
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -111,6 +112,10 @@ RECON_MD_HEADER: Final = (
 )
 _MAX_MD_CANDIDATES = 50
 _MAX_MD_PARAM_ROWS: Final = 50
+# S11.6: a source listed in the ``- by source:`` line ONLY when its count is > 0, so a view
+# without it is byte-identical to the pre-S11 one (goldens unchanged, hyp. 605).
+_MD_OPTIONAL_SOURCES: Final = frozenset({"burp"})
+_MD_PARAMETERS_TITLE: Final = "## Parameters"
 _MAX_MD_TITLE = 80
 _MAX_MD_HEADER: Final = 120
 # A path segment that is all digits or a UUID is treated as an object id (IDOR candidate).
@@ -276,6 +281,12 @@ def _templated(path: str) -> tuple[str, bool]:
         else:
             segs.append(seg)
     return "/".join(segs), has_id
+
+
+def templated_path(path: str) -> tuple[str, bool]:
+    """PUBLIC alias of :func:`_templated` (S11.6): the recon's ``{id}`` rule, reused by the
+    Burp importer so both sides agree on ``has_id``."""
+    return _templated(path)
 
 
 def _endpoint_record(
@@ -867,7 +878,8 @@ def _md_parameters(parameters: Sequence[Endpoint]) -> list[str]:
     for params in merged.values():
         for param in params:
             counts[param["source"]] += 1
-    lines = ["- by source: " + ", ".join(f"{s} {counts[s]}" for s in PARAM_SOURCES)]
+    shown = [s for s in PARAM_SOURCES if s not in _MD_OPTIONAL_SOURCES or counts[s] > 0]
+    lines = ["- by source: " + ", ".join(f"{s} {counts[s]}" for s in shown)]
     rows = [(key, params) for key, params in sorted(merged.items(), key=lambda kv: kv[0])
             if params]
     for (host, path, method), params in rows[:_MAX_MD_PARAM_ROWS]:
@@ -882,8 +894,9 @@ def _md_parameters(parameters: Sequence[Endpoint]) -> list[str]:
 def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
                     parameters: Sequence[Endpoint] = ()) -> str:
     """The HUMAN view of ``assets.json`` (S6-2.7) and of the persisted endpoints' parameter
-    names (S10-PD.6): pure, byte-deterministic, never read back by any code (not
-    authoritative, like the scope view)."""
+    names (S10-PD.6): pure, byte-deterministic, never read back as data (not authoritative,
+    like the scope view) — :func:`refresh_parameters_view` only re-renders its ``## Parameters``
+    section in place (S11.6)."""
     phase = _md_map(assets.get("phase0"))
     entries = _md_maps(assets.get("assets"))
     table: list[str] = []
@@ -928,7 +941,7 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
         _md_section("## Open ports", ports),
         _md_section("## Response signals", signals),
         _md_section("## Candidates", [f"- {_md_clean(c)}" for c in candidates]),
-        _md_section("## Parameters", _md_parameters(parameters)),
+        _md_section(_MD_PARAMETERS_TITLE, _md_parameters(parameters)),
         _md_section("## Out-of-Scope", oos),
     ]
     return "\n\n".join(sections) + "\n"
@@ -955,6 +968,51 @@ def _write_views(views_dir: Path, obj: Mapping[str, object], candidates: Sequenc
     _write_atomic(views_dir / ASSETS_FILE, data.encode("ascii"))
     view = render_recon_md(obj, candidates, parameters)
     _write_atomic(views_dir / RECON_MD_FILE, view.encode("utf-8"))
+
+
+def splice_parameters_section(text: str, endpoints: Sequence[Endpoint]) -> str | None:
+    """``text`` with its ``## Parameters`` section re-rendered from ``endpoints`` (S11.6), or
+    None when no line is exactly that title. Pure. The section runs from its title up to the
+    blank line preceding the next ``## `` title (or the end of the text); everything else is
+    kept byte for byte, so ``splice(render_recon_md(a, c, P), Q) == render_recon_md(a, c, Q)``.
+    """
+    lines = text.split("\n")
+    try:
+        start = lines.index(_MD_PARAMETERS_TITLE)
+    except ValueError:
+        return None
+    end = next((i for i in range(start + 1, len(lines) - 1)
+                if lines[i] == "" and lines[i + 1].startswith("## ")), None)
+    if end is None:  # the last section: up to the end, its final newline kept
+        end = len(lines) - 1 if lines[-1] == "" else len(lines)
+    section = _md_section(_MD_PARAMETERS_TITLE, _md_parameters(endpoints)).split("\n")
+    return "\n".join([*lines[:start], *section, *lines[end:]])
+
+
+def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint]) -> bool:
+    """Splice the ``## Parameters`` section of the EXISTING human view in ``views_dir`` (S11.6,
+    hyp. 605): the rest of the view (candidates, assets…) is not re-rendered — what it was
+    rendered from is not persisted. Absent, not a regular file, not UTF-8 or without the
+    section => ``False`` and NOTHING is created nor written. Otherwise ``True``; the file is
+    replaced atomically only when its bytes change. Any other ``OSError`` propagates."""
+    path = views_dir / RECON_MD_FILE
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return False
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    current = path.read_bytes()
+    try:
+        text = current.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    spliced = splice_parameters_section(text, endpoints)
+    if spliced is None:
+        return False
+    data = spliced.encode("utf-8")
+    if data != current:
+        _write_atomic(path, data)
+    return True
 
 
 # --- the pipeline (S6-2.3) ------------------------------------------------------------------

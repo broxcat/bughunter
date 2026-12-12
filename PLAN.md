@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.54 — S10-PD FIGÉ : la recon déterministe remplit `params` d'`endpoints.jsonl` (NOMS seulement) depuis les query strings, le JS et les formulaires katana (`-jc -fx`) et les specs OpenAPI/Swagger JSON/YAML (2026-12-12, branche `feat/s10-pd-param-discovery`, base 80213df)** :
+> **Statut : v1.55 — S11-BURP-INGEST FIGÉ : `bughunter burp import <target>` ingère l'historique proxy Burp (client MCP LECTURE SEULE existant) dans `endpoints.jsonl` — méthode, URL canonique, NOMS de params `{name,in,source:"burp"}` (2026-12-12, branche `feat/s11-burp-ingest`, base 1c4bfc1)** :
+> PLAN + contrat exécutable (« Incrément S11-BURP-INGEST », fin du fichier). Reprend S3-2/S3-3 (§S3.5–§S3.7) amendés au schéma S10-PD. tooling :
+> NOUVEAU `integrations/burp_mcp/ingest.py` (découpage, pagination bornée tout-ou-rien, normalisation query/`form`/`body` JSON 1er niveau, schéma
+> origin-form résolu par le scope sinon `NO_SCHEME`, scope AVANT tout, scrub-égalité, agrégation), `"burp"` en DERNIER dans `PARAM_SOURCES` et dans
+> `DISCOVERY_SOURCES`. core : NOUVEAUX `importer.py` (fusion par `(méthode, URL canonique)` sur les records `recon`/`burp` : nouvelle version même id SSI
+> params changés, idempotent) + `report.py` (`<t>/burp/imports.jsonl`), CLI `burp import` (exit 0 si `ran`, 2 sinon), splice de la section
+> `## Parameters` de `recon.md` (`burp n` listé seulement si n > 0). Auto-hunt INCHANGÉ (suivi S11-B). AUCUN golden ne bouge. I346–I356, hyp. 599–612.
+>
+> **Historique — v1.54 — S10-PD FIGÉ : la recon déterministe remplit `params` d'`endpoints.jsonl` (NOMS seulement) depuis les query strings, le JS et les formulaires katana (`-jc -fx`) et les specs OpenAPI/Swagger JSON/YAML (2026-12-12, branche `feat/s10-pd-param-discovery`, base 80213df)** :
 > PLAN + contrat exécutable (« Incrément S10-PD », fin du fichier). NOUVEAUX modules purs `tools/recon/params.py` (item `{name,in,source}`, fusion dédoublonnée
 > par priorité `katana-js > form > url-query > path-id > openapi`, tri `(in,name)`, ≤ 50/endpoint) et `tools/recon/openapi.py` (sniff JSON puis YAML, pré-scan
 > SafeLoader refusant alias/ancre/tag/directive, plafonds octets/événements/imbrication, OpenAPI 2 et 3, `$ref` locaux ≤ 3, ops posées sur l'origine fetchée
@@ -572,6 +580,14 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.55 (2026-12-12, S11-BURP-INGEST — historique proxy Burp → `endpoints.jsonl`)** — PLAN + contrat exécutable. « Incrément S11-BURP-INGEST »
+  (fin du fichier) : `bughunter burp import <target> [--burp-config <f>]` (scope.json existant exigé, zéro modèle). tooling : `integrations/burp_mcp/ingest.py`
+  (`BurpEntry`, `FetchResult`, `IngestResult`, `DropKind` + `NO_SCHEME`, `canonical_url`, `fetch_history`, `normalize_item`, `scheme_resolver`, `scope_drop`,
+  `secret_free`, `ingest_items`), `params.py` (+`burp`), `safety.is_sensitive_key` (additif), fake `ingest_history()`/`INGEST_SCOPE`/`fail_on_call`,
+  `ALLOWED_FOR_BURP` + `tools.recon.params`. core : `importer.py` (`MERGE_SOURCES`, `merge_entries`, `run_import`), `report.py` (`BurpImportReport`,
+  `NOTE_*`, `imports.jsonl` + `updated`), `cli.cmd_burp_import`, `recon_pipeline.templated_path`/`splice_parameters_section`/`refresh_parameters_view`.
+  Supersède hyp. 94 (fusion par nouvelle version) et la regex/plafond de §S3.6. Aucun golden. I346–I356, hyp. 599–612.
+  - v1.55-A : tests amendés `test_no_src_code_reads_recon_md` (3 `RECON_MD_FILE`), `test_cli_burp_doctor.py` (rangée `burp import` retirée) ; + `test_recon_param_discovery.py`.
 - **v1.54 (2026-12-12, S10-PD — découverte de paramètres dans la recon déterministe)** — PLAN + contrat exécutable. « Incrément S10-PD » (fin du fichier) :
   `params` d'`endpoints.jsonl` = items `{name,in,source}` (NOMS seuls ; `source` ∈ katana-js/form/url-query/path-id/openapi ; legacy id ⇒ `source:"path-id"`).
   NOUVEAUX `tools/recon/params.py` (validation, `query_params`, `merge_params` priorité+tri+plafond, `config_params`, `has_template_markers`) et
@@ -18951,3 +18967,212 @@ def run_recon_pipeline(*, scope: Scope, guard: ScopeGuard, ctx: RunCtx, memory: 
   `too-large` réutilisée, `SPEC_REJECT_REASONS` inchangé.
 - **hyp. 598** (v1.54-A, SUIVI non bloquant, LOW) Un chemin de spec contenant un `}` isolé ou une quote (sans `{`) n'est pas `templated` et est persisté
   VERBATIM (le filtre `has_template_markers` ne vise que katana jsonl) ; à durcir dans un incrément ultérieur.
+
+## Incrément S11-BURP-INGEST — historique proxy Burp → `endpoints.jsonl` (méthode, URL, NOMS de params) (FIGÉ v1.55, 2026-12-12 ; base 1c4bfc1)
+> Cible locale/SPA : la recon statique voit peu, l'utilisateur navigue derrière Burp. S11 REPREND S3-2/S3-3 (§S3.5–§S3.7, en pause depuis Q8) amendés au
+> schéma S10-PD : `bughunter burp import <target>` lit l'historique via le client MCP LECTURE SEULE existant (seul `read_page`), re-filtre CHAQUE élément
+> par le scope, garde méthode + URL canonique + NOMS (`{name,in,source:"burp"}`) et fusionne dans `endpoints.jsonl` ⇒ `notebook` (leads) puis `hunt`
+> (auto-hunt). Déterministe, zéro modèle, Burp OFF par défaut ; S3-4 (`campaign --burp`) reste EN PAUSE. Gate `./scripts/check.sh` (ruff E,F,I,UP,B,SIM
+> l.100 ; mypy --strict ; pytest). I346–I356, hyp. 599–612.
+
+### S11.1 Périmètre, répartition (fichiers DISJOINTS)
+- **tooling** : NOUVEAU `integrations/burp_mcp/ingest.py` (§.3) ; `tools/recon/params.py` (§.2) ; `tools/safety.py` ADDITIF `is_sensitive_key(key: str) ->
+  bool` (= `_is_sensitive_key`, + `__all__`, prévu §S3.1) ; `tests/_fake_burp_mcp.py` (§.8) ; NOUVEAU `tests/test_burp_ingest.py` ; MODIFIÉS
+  `tests/test_recon_params.py` + `tests/test_recon_param_discovery.py` (constantes), `tests/test_burp_architecture.py` (`ALLOWED_FOR_BURP` + `"bughunter.tools.recon.params"`, rien d'autre).
+- **core** : NOUVEAUX `integrations/burp_mcp/report.py`, `integrations/burp_mcp/importer.py` (§.4–.5) ; `orchestrator/recon_pipeline.py` (§.6) ; `cli.py`
+  (§.5) ; `README.md` (≤ 3 lignes) ; NOUVEAUX `tests/test_burp_importer.py`, `tests/test_cli_burp_import.py` (fake via `cli._burp_client_factory`).
+- I49 interdit à `orchestrator/` d'importer `integrations` ⇒ l'orchestration vit DANS le package burp (hyp. 611) ; `burp_mcp/__init__.py` INCHANGÉ (rien
+  de neuf ré-exporté). HORS (diff VIDE) : `notebook/**`, `orchestrator/autohunt.py`, `memory/**` (aucun champ `Endpoint`), `security/**`, `mcp/**` (schéma
+  `recon` inchangé, aucune capacité Burp exposée), `campaign/**`, `models/**`, `packaging/**`, `skills/**`, `llm/**`, `agents/**`, `tools/http.py`, goldens.
+- Gate : aucun `.py` de `src/` hors `recon_pipeline.py` ne contient `recon.md`/`RECON_MD_FILE` (docstrings, commentaires, aide argparse COMPRIS), aucun hors
+  `notebook/leads.py` `_class_map`. Aucun `tools/call` autre que `read_page("proxy_history", …)` ; aucun texte Burp vers un LLM (hyp. 607).
+
+### S11.2 `tools/recon/params.py` (tooling)
+`PARAM_SOURCES = ("katana-js", "form", "url-query", "path-id", "openapi", "burp")` (EN DERNIER = priorité la plus basse) ; `DISCOVERY_SOURCES` + `"burp"`.
+Rien d'autre ne bouge. Toute source recon gagne une collision `(name,in)` sur `burp` (hyp. 600) ; `config_params` écarte burp (hyp. 601).
+
+### S11.3 `integrations/burp_mcp/ingest.py` (tooling ; API FIGÉE ; aucun I/O hors `reader.read_page`)
+Imports : stdlib, `.client`/`.config`/`.allowlist`/`.errors`, `bughunter.security`, `bughunter.tools.safety`, `bughunter.tools.recon.params`.
+```python
+DropKind = Literal["OUT_OF_SCOPE", "EXCLUDED", "BAD_URL", "BAD_METHOD", "NO_SCHEME", "SECRET_IN_URL", "OVERSIZE", "UNPARSEABLE"]
+DROP_KINDS: Final[tuple[DropKind, ...]]   # = les 8 littéraux, dans CET ordre
+HTTP_METHODS: Final = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+BURP_SOURCE: Final = "burp"; MAX_HEAD_BYTES: Final = 64 * 1024; MAX_BODY_BYTES: Final = 64 * 1024
+MAX_DROPPED_ORIGINS: Final = 50; ORIGIN_MAX_CHARS: Final = 200
+SchemeResolver = Callable[[str, str], str | None]   # (authority "host[:port]" minuscule, chemin) -> "https" | "http" | None
+class HistoryReader(Protocol):
+    def read_page(self, op: ReadOp, *, offset: int, count: int) -> ToolPage: ...
+@dataclass(frozen=True)
+class BurpEntry:              # mémoire seulement
+    method: str; url: str; host: str; path: str   # url = canonical_url ; host minuscule sans port ; path brut ("" ⇒ "/")
+    params: tuple[ParamItem, ...]                 # merge_params, source "burp" SEULE (path-id ajouté par core, §.4)
+    auth: bool; status: int | None; content_type: str   # content_type = MIME nu de la RÉPONSE ou "" (hyp. 604)
+@dataclass(frozen=True)
+class FetchResult:
+    items: tuple[Mapping[str, Any], ...]; drops: Mapping[str, int]   # drops : UNPARSEABLE/OVERSIZE du découpage
+    fetched: int; truncated: bool          # fetched = len(items) + somme(drops)
+    refused: bool                          # une page is_error ⇒ items=(), drops={}, fetched=0 (tout-ou-rien)
+@dataclass(frozen=True)
+class IngestResult:
+    entries: tuple[BurpEntry, ...]         # agrégées par (method, url), triées (url, method)
+    drops: Mapping[str, int]               # TOUTES les clés DROP_KINDS (0 compris), fetch inclus
+    dropped_origins: tuple[tuple[str, str], ...]   # (origine scrubée, "OUT_OF_SCOPE"|"EXCLUDED"), dédoublonnées, 1re vue, ≤ 50
+    fetched: int; truncated: bool
+def canonical_url(url: str) -> str | None: ...
+def split_items(page: ToolPage, *, max_item_bytes: int) -> tuple[list[Mapping[str, Any]], Counter[str]]: ...
+def fetch_history(reader: HistoryReader, limits: BurpLimits) -> FetchResult: ...   # BurpError propagée telle quelle
+def scheme_resolver(guard: ScopeGuard) -> SchemeResolver: ...
+def normalize_item(item: Mapping[str, Any], fields: ItemFields, *,
+                   resolve_scheme: SchemeResolver | None = None) -> BurpEntry | DropKind: ...
+def scope_drop(guard: ScopeGuard, url: str) -> Literal["OUT_OF_SCOPE", "EXCLUDED"] | None: ...
+def secret_free(entry: BurpEntry) -> bool: ...
+def ingest_items(fetch: FetchResult, fields: ItemFields, guard: ScopeGuard) -> IngestResult: ...
+```
+- `canonical_url` : `parse_http_url` ; `None` si non http(s), userinfo, IPv6 littéral, chemin (`""` ⇒ `/`) ≠ `^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,255}$` ;
+  sinon `scheme://host[:port]` (minuscules, port par défaut et point final retirés) + chemin BRUT. Utilisée des DEUX côtés (§.4).
+- `split_items`/`fetch_history` = §S3.5 (1)–(2) : `raw_decode` répété, liste ⇒ ses objets, reste/non-objet/`RecursionError` ⇒ `UNPARSEABLE`, sérialisation
+  > `max_item_bytes` ⇒ `OVERSIZE`. Offsets `0, page_size, …`, `count=page_size` ; arrêt sur page de < `page_size` éléments (objets + drops) ; cumul ≥
+  `max_items` ⇒ coupe, `truncated` ; `max_pages` atteint sur page pleine ⇒ `truncated`.
+- `normalize_item` (amende §S3.6 ; textes `str` parsés EN MÉMOIRE puis oubliés ; tête/corps séparés par `\r\n\r\n` ou `\n\n`) : (1) tête de requête >
+  `MAX_HEAD_BYTES` ⇒ `OVERSIZE`. (2) méthode = `item[fields.method]` si configurée, sinon 1er jeton de la ligne de requête, majuscules, ∉ `HTTP_METHODS` ⇒
+  `BAD_METHOD`. (3) URL : (a) `item[fields.url]` absolue http(s) ; (b) cible absolute-form ; (c) cible origin-form + `Host` ⇒ `resolve_scheme(authority,
+  chemin)`, `None`/pas de résolveur ⇒ `NO_SCHEME` (hyp. 602) ; rien ⇒ `BAD_URL` ; (a) et `Host` d'autorité canonique différente ⇒ `BAD_URL` ;
+  `canonical_url` `None` ⇒ `BAD_URL`. (4) params : `query_params(url_source, "burp")` ; corps ≤ `MAX_BODY_BYTES` (sinon aucun nom, entrée gardée) selon le
+  MIME nu du `Content-Type` de requête : `application/x-www-form-urlencoded` ⇒ noms `parse_qsl(keep_blank_values=True)` en `form` ; `application/json` ou
+  suffixe `+json` ⇒ clés de PREMIER niveau d'un `dict` en `body` (erreur/non-dict ⇒ aucun nom, hyp. 612) ; autres (multipart…) ⇒ aucun ; le tout par
+  `merge_params` (hyp. 608). (5) `auth` = en-tête `Authorization`/`Cookie` ou nom d'en-tête/param `is_sensitive_key` — booléen SEUL. (6) `status` = ligne
+  `HTTP/x NNN` de `item[fields.response]` ∈ 100..599 sinon `None` ; `content_type` = MIME nu minuscule de réponse matchant
+  `^[a-z0-9!#$&^_.+-]{1,50}/[a-z0-9!#$&^_.+-]{1,50}$` sinon `""` (tête de réponse > 64 KiB ⇒ `None`/`""`).
+- `scheme_resolver(guard)(a, p)` = l'UNIQUE `s ∈ ("https","http")` avec `guard.covers_url(f"{s}://{a}{p}")` ; 0 ou 2 ⇒ `None` (jamais par port ni `Host`).
+- `scope_drop` : `covers_url(url)` ⇒ `None` ; sinon `EXCLUDED` ssi `guard.check_host(host).reason == "EXCLUDED"`, sinon `OUT_OF_SCOPE`.
+- `secret_free` : `safe_observation_url(url) == url == redact_observation_text(url)` et `redact_observation_text(n) == n` pour chaque nom.
+- `ingest_items`, par élément dans l'ordre : `normalize_item(…, resolve_scheme=scheme_resolver(guard))` → `scope_drop` AVANT tout le reste (refus ⇒
+  compté + `safe_observation_url(f"{scheme}://{authority}")[:200]` dans `dropped_origins`, JAMAIS le chemin) → `secret_free` (sinon `SECRET_IN_URL`) →
+  agrégation `(method, url)` : params `merge_params` de l'union, `auth` OU, `status`/`content_type` du DERNIER élément qui en porte.
+- JAMAIS retenu : valeur de param/cookie/en-tête, nom de cookie/en-tête, corps, réponse, `notes`/annotations Burp ; aucun `write_raw`.
+
+### S11.4 Fusion ledger — `integrations/burp_mcp/importer.py` (core)
+Imports : `.ingest`, `.report`, `.config`, `.errors`, `bughunter.memory`, `bughunter.security`, `bughunter.tools.recon.params`, `bughunter.orchestrator.recon_pipeline`.
+```python
+MERGE_SOURCES: Final = frozenset({"recon", "burp"})
+@dataclass(frozen=True)
+class LedgerMerge:
+    imported: int; updated: int; duplicates: int   # nouveaux records / nouvelles versions même id / entrées déjà connues
+def burp_params(entry: BurpEntry) -> list[ParamItem]: ...   # merge_params(entry.params + [path_id_param()] si templated_path(entry.path)[1])
+def merge_entries(memory: Memory, entries: Sequence[BurpEntry]) -> LedgerMerge: ...
+def run_import(reader: HistoryReader, guard: ScopeGuard, memory: Memory, *, config: BurpMcpConfig) -> BurpImportReport: ...
+```
+- Clé `(ep.method.upper(), canonical_url(ep.url))` sur `memory.endpoints()` filtré `source ∈ MERGE_SOURCES` (URL recon à query comparée sous forme
+  canonique) ; plusieurs correspondances ⇒ la DERNIÈRE du fold ; autres sources (`id_map`, `*_config`, `*_autohunt`) ni candidates ni modifiées (hyp. 603).
+- Correspondance ⇒ `new = legacy + merge_params(mergeables ∪ burp_params(e))`, `legacy` = items existants que `make_param` refuse (VERBATIM, en tête ; un
+  item burp de même `(name,in)` qu'un legacy est ignoré). `new == cur.params` ⇒ `duplicates`, AUCUN append ; sinon `memory.add_endpoint(replace(cur,
+  params=new))` (MÊME id, MÊME ts, autres champs intacts ; fold last-wins) ⇒ `updated`. Sinon ⇒ `Endpoint(id=memory.new_id("ep"), ts="", method, url,
+  host, path, params=burp_params(e), auth, source="burp", status, content_type, tested_for=[], notes="")` ⇒ `imported`. Ordre `(url, method)`, index à jour.
+- `run_import` : `fetch_history` (BurpError propagée, RIEN persisté) ; `refused` ⇒ `ran=False`, `NOTE_REFUSED` ; sinon `ingest_items` + `merge_entries`
+  ⇒ `ran=True`, `note=""`. Re-import identique ⇒ 0 append.
+
+### S11.5 `report.py` + CLI `bughunter burp import <target> [--burp-config <f>]` (core)
+```python
+NOTE_CONFIG: Final = "burp config invalid or absent"; NOTE_UNAVAILABLE: Final = "burp unavailable"
+NOTE_NOT_RESOLVED: Final = "proxy_history not resolved on this server"
+NOTE_REFUSED: Final = "burp refused the read (approval pending or denied in Burp?)"
+IMPORTS_FILE: Final = "imports.jsonl"              # <target_dir>/burp/imports.jsonl
+@dataclass(frozen=True)
+class BurpImportReport:
+    ran: bool; note: str; fetched: int; imported: int; updated: int; duplicates: int
+    dropped: Mapping[str, int]; truncated: bool; dropped_origins: tuple[tuple[str, str], ...]
+    def to_record(self, ts: str) -> dict[str, Any]: ...
+    @classmethod
+    def not_run(cls, note: str) -> BurpImportReport: ...   # compteurs 0, dropped = 8 clés à 0
+def append_import_record(path: Path, report: BurpImportReport, *, ts: str) -> None: ...   # mkdir parents + durable.append_jsonl
+```
+Record : `{"type":"burp_import","ts","ran","note","op":"proxy_history","fetched","imported","updated","duplicates","dropped":{8 clés},"truncated",
+"dropped_origins":[{"origin","reason"}]}`. `cmd_burp_import` (import burp PARESSEUX, client via `_burp_client_factory` SEUL) : (1) `scope.json` régulier
+(lstat, comme `burp doctor`, aucune dérivation, hyp. 96) puis `load_scope` (pas de `scope.md` réécrit) ; absent/invalide ⇒ exit 2, RIEN écrit. (2)
+`load_burp_config(resolve_burp_config_path(…))` ; `BurpConfigError` ⇒ record `not_run(NOTE_CONFIG)`, exit 2. (3) UA `config.resolve_user_agent(scope)[0]`,
+`config.build_guard`, `_memory`. (4) `with _burp_client_factory(…) as client: client.connect(); run_import(…)` ; `BurpToolRefused` ⇒ `NOTE_NOT_RESOLVED`,
+autre `BurpError` ⇒ `NOTE_UNAVAILABLE`, `ran=False` ⇒ tel quel : record + exit 2 + message court stderr, JAMAIS de traceback. (5) `ran` ⇒ record, §.6 si
+`imported + updated > 0` (`OSError` ⇒ note stderr), exit 0 (même 0 importé). Stdout : `burp import: fetched=N imported=I updated=U duplicates=D
+truncated=yes|no` ; `dropped: K=n, …` (non nuls, ordre `DROP_KINDS`) ou `dropped: none` ; si `NO_SCHEME > 0` `hint: add a URL asset scheme://host[:port]
+to scope.json so origin-form items resolve` ; `next: bughunter notebook <target>`. JAMAIS d'URL, d'origine hors scope ni de texte Burp à l'écran.
+`recon`/`hunt` refusent toujours `--burp` (exit 2). `leads.json` non régénéré (hyp. 609).
+
+### S11.6 Vue humaine — `orchestrator/recon_pipeline.py` (core)
+```python
+def templated_path(path: str) -> tuple[str, bool]: ...       # alias PUBLIC additif de _templated
+def splice_parameters_section(text: str, endpoints: Sequence[Endpoint]) -> str | None: ...   # pur ; None sans ligne "## Parameters"
+def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint]) -> bool: ...     # False ⇒ rien écrit
+_MD_OPTIONAL_SOURCES: Final = frozenset({"burp"})
+```
+- Splice : les lignes de `## Parameters` jusqu'à la ligne vide précédant le titre `## ` suivant (ou la fin) ← `_md_section("## Parameters",
+  _md_parameters(endpoints))` ; propriété `splice(render_recon_md(a, c, P), Q) == render_recon_md(a, c, Q)` octet pour octet ; écriture `_write_atomic` ;
+  fichier absent/non régulier/sans section ⇒ `False`, AUCUN fichier créé (hyp. 605). Endpoints = `memory.endpoints()` filtré `MERGE_SOURCES`.
+- `- by source:` : une source de `_MD_OPTIONAL_SOURCES` n'est listée QUE si son compte > 0 ⇒ tout `recon.md` sans burp INCHANGÉ ⇒ goldens
+  `burp_off.json`/`routing_single_card.json` et tests `by source` existants NE BOUGENT PAS.
+
+### S11.7 Consommateurs — décision
+`leads.py` route sur `params[*].name` quel que soit `in` ; `autohunt.synth_point` sonde en GET query ⇒ un param burp `body`/`form` sera sondé en GET
+query (déjà assumé pour `form`/`openapi`, hyp. 591). AUCUN garde ajouté ; suivi « S11-B : points auto conscients de méthode/`in` » (hyp. 606).
+
+### S11.8 Fake Burp (tooling) — corpus FIGÉ, partagé
+`reference_history()`/`history_item()` INCHANGÉS. AJOUTS : `INGEST_SCOPE = {"assets": ["shop.example", "*.shop.example", "http://localhost:3000"],
+"exclusions": ["admin.shop.example"]}` ; `ingest_history()` (chaque item `"notes": INJECTION`), dans l'ordre : H0 GET `https://shop.example/api/items?id=7&
+sort=asc` + `Cookie: sid=<CANARY_COOKIE>`, 200 `application/json; charset=utf-8` ; H1 POST `https://shop.example/login` form + `Authorization: Bearer
+<CANARY_BEARER>`, corps `email=a%40b.example&password=<CANARY_PASSWORD>`, 302 `text/html` ; H2 POST `https://shop.example/api/search` `application/json`
+`{"q": "<CANARY_JWT>", "filters": {"deep": "<CANARY_AWS>"}}`, 200 `application/json` ; H3 `history_item(3, OUT_OF_SCOPE_HOST, "/statements/2026")` ; H4 SANS
+clé `url` : `GET /api/notes/3?lang=fr HTTP/1.1` + `Host: localhost:3000`, 200 `text/html` ; H5 GET `https://admin.shop.example/panel?token=<CANARY_BEARER>` ;
+H6 GET `https://shop.example/api/items?id=8&page=2`, 404 `application/json` ; H7 POST `https://shop.example/upload` `multipart/form-data; boundary=x`, 201
+`text/plain`. `FakeBurpServer(..., fail_on_call: int | None = None)` : le N-ième `tools/call` reçoit une erreur JSON-RPC.
+Attendu (ledger vide, ordre `(url, method)`) : GET `http://localhost:3000/api/notes/3` [id(path,path-id), lang(query,burp)] F 200 `text/html` ; GET
+`https://shop.example/api/items` [id, page, sort (query,burp)] T 404 `application/json` ; POST `…/api/search` [filters, q (body,burp)] F 200 ; POST
+`…/login` [email, password (form,burp)] T 302 ; POST `…/upload` [] F 201 `text/plain`. `fetched=8 imported=5`, `OUT_OF_SCOPE=1 EXCLUDED=1`,
+`dropped_origins` = `https://personal-banking.invalid` (OUT_OF_SCOPE) puis `https://admin.shop.example` (EXCLUDED) ; `recon.md` (pré-rendu vide) : `- by
+source: katana-js 0, form 0, url-query 0, path-id 1, openapi 0, burp 8`.
+
+### S11.9 Invariants
+- **I346 Source burp** — `PARAM_SOURCES[-1] == "burp"` ; burp ∈ `DISCOVERY_SOURCES` ; `(q,query)` url-query + burp ⇒ url-query ; `config_params` l'écarte.
+- **I347 Normalisation** — H0 ⇒ `query` ; H1 ⇒ `form`, POST ; H2 ⇒ `body`, `deep` absent ; H7 ⇒ `[]` ; corps > 64 KiB ⇒ aucun nom de corps ; tête > 64 KiB ⇒
+  `OVERSIZE` ; `CONNECT`/`TRACE` ⇒ `BAD_METHOD`.
+- **I348 Schéma** — H4 ⇒ `http://localhost:3000/…` ; origin-form vers `shop.example` (2 schémas couverts) ou sans résolveur ⇒ `NO_SCHEME` ; `url` ≠ `Host` ⇒ `BAD_URL`.
+- **I349 Scope d'abord** — H3/H5 comptés, absents d'`endpoints.jsonl`, `recon.md`, stdout ; `imports.jsonl` sans `/statements` ni `/panel`.
+- **I350 Scrub** — aucune valeur de `CANARIES`/`INJECTION` dans `endpoints.jsonl`, `recon.md`, stdout/stderr ; `imports.jsonl` : `OUT_OF_SCOPE_HOST` seul ;
+  aucun param `sid`/`Authorization`/`Cookie`/`token` ; chemin porteur de jeton ⇒ `SECRET_IN_URL`.
+- **I351 Fusion** — record recon `GET https://shop.example/api/items?id=1` [id(query,url-query)] ⇒ même id, version [id(url-query), page(burp), sort(burp)],
+  autres champs intacts, `updated=1 imported=4` ; record `*_autohunt` de même clé intact ; legacy `{"name":"id","in":"path"}` conservé en tête.
+- **I352 Idempotence** — 2e import ⇒ `endpoints.jsonl`/`recon.md` octet-identiques, `duplicates=5` ; 2 workspaces neufs ⇒ identiques hors `id`/`ts`.
+- **I353 Tout-ou-rien, codes** — `fail_on_call=2` (page_size 2) ⇒ `endpoints.jsonl` inchangé, `ran:false` `NOTE_UNAVAILABLE`, exit 2, sans traceback ;
+  `page_error` ⇒ `NOTE_REFUSED` ; config absente ⇒ `NOTE_CONFIG` ; scope absent ⇒ exit 2, AUCUN fichier ; `max_pages`/`max_items` ⇒ `truncated=yes`.
+- **I354 Vue** — propriété de splice ; `recon.md` absent ⇒ non créé ; `burp n` seulement si `n > 0`.
+- **I355 Lecture seule, zéro modèle** — `scope.json`/`scope.md` intacts ; aucune carte/provider/`HttpClient` construit (fabriques qui lèvent) ; méthodes du
+  fake ⊂ {`initialize`, `notifications/initialized`, `tools/list`, `tools/call`}, chaque `tools/call` = l'outil proxy_history.
+- **I356 Périmètre** (reviewer) — `test_burp_architecture.py` vert avec la SEULE extension `ALLOWED_FOR_BURP` ; `git diff --stat 1c4bfc1` ⊂ §.1 + PLAN.md ;
+  HORS §.1 : diff VIDE ; aucun golden régénéré.
+
+### S11.10 Tests, goldens
+tooling `test_burp_ingest.py` : I346–I350 unitaires + `fetch_history` sur `HistoryReader` factice (pagination, bornes, `refused`). core
+`test_burp_importer.py` (I351, I354) et `test_cli_burp_import.py` (I349–I355 via `cli.main(["burp","import",…])`, `chdir(tmp_path)`). Goldens : AUCUN move.
+
+- **v1.55-A (amendement)** — deux tests pré-S11 amendés DÉLIBÉRÉMENT (S11 change ce qu'ils épinglent) : (1)
+  `tests/test_recon_orchestration.py::test_no_src_code_reads_recon_md` attend 3 lignes `RECON_MD_FILE` dans `recon_pipeline.py` (3e =
+  `path = views_dir / RECON_MD_FILE` de `refresh_parameters_view`, hyp. 605) ; (2) `tests/test_cli_burp_doctor.py` retire la ligne « doit être
+  rejetée » `["burp","import","x"]` (la commande existe : S3-3 livré par S11). tooling touche aussi `tests/test_recon_param_discovery.py` (constantes).
+
+### S11.11 Hypothèses prises
+- **hyp. 599** Entrée = `burp import` dédié (S3.7) ; `recon`/`hunt` refusent `--burp` : Burp reste opt-in, la recon reste reproductible.
+- **hyp. 600** `burp` en DERNIER dans `PARAM_SOURCES` : aucune collision existante ne bouge ; Burp n'écrase jamais une provenance recon.
+- **hyp. 601** `burp` ∈ `DISCOVERY_SOURCES` : `config_params` l'ignore ⇒ clés des verticales configurées inchangées.
+- **hyp. 602** (Q8) L'élément PortSwigger réel porte vraisemblablement `request`/`response`/`notes` SANS URL : `item_fields` reste configurable, l'origin-form
+  est résolue par le SCOPE (schéma unique couvert) ; ambigu ⇒ `NO_SCHEME` + indice, jamais deviné (§S3.6 conservé).
+- **hyp. 603** Supersède hyp. 94 : record `recon`/`burp` correspondant ⇒ nouvelle version (même id) SSI params changés ; autres sources intouchables ;
+  dernière correspondance seule (leads clés par hôte/chemin).
+- **hyp. 604** `content_type` = MIME de RÉPONSE (sémantique recon) ; encodage de requête porté par `in` ; aucun champ `Endpoint` ajouté.
+- **hyp. 605** `recon.md` : splice de `## Parameters` seule (re-rendu complet = candidats non persistés) ; absent ⇒ rien ; `burp n` si `n > 0` ⇒ zéro golden.
+- **hyp. 606** Pas de garde auto-hunt : `autohunt.py` diff VIDE, zéro churn S10-C3 ; un garde changerait aussi `form`/`openapi` recon ; sonder un nom de
+  corps en GET est bénin, gardé, borné (`--max-leads`). Suivi S11-B.
+- **hyp. 607** Noms/chemins Burp peuvent atteindre `leads.json`/`hunt.md` (harness LLM) comme ceux de la recon : jetons bornés par regex + scrub-égalité ;
+  AUCUN texte Burp libre (valeur, en-tête, corps, note, réponse).
+- **hyp. 608** `PARAM_NAME_RE` et le plafond 50 (S10-PD) supersèdent regex et plafond 32 de §S3.6.
+- **hyp. 609** `burp import` ne régénère pas `leads.json` (`bughunter notebook` unique écrivain) ; stdout indique la commande suivante.
+- **hyp. 610** `ALLOWED_FOR_BURP` += `tools.recon.params` (module pur) : extension additive du test I49.
+- **hyp. 611** Orchestration dans `integrations/burp_mcp/importer.py`, pas `orchestrator/` (I49 : `orchestrator/` n'importe jamais le package burp).
+- **hyp. 612** Corps JSON = `application/json` ou suffixe `+json` ; clés de premier niveau seulement.

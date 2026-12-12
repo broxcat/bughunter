@@ -871,8 +871,9 @@ def test_no_src_code_reads_recon_md() -> None:
     assert users == ["orchestrator/recon_pipeline.py"]
     text = (SRC / "orchestrator" / "recon_pipeline.py").read_text(encoding="utf-8")
     uses = [ln.strip() for ln in text.splitlines() if "RECON_MD_FILE" in ln]
-    assert uses[0].startswith("RECON_MD_FILE: Final") and len(uses) == 2
+    assert uses[0].startswith("RECON_MD_FILE: Final") and len(uses) == 3
     assert "_write_atomic(views_dir / RECON_MD_FILE" in uses[1]
+    assert uses[2] == "path = views_dir / RECON_MD_FILE"
 
 
 # --- I162 endpoints.jsonl --------------------------------------------------------------------

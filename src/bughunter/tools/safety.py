@@ -14,7 +14,13 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 from bughunter.security import is_safe_read_url
 
-__all__ = ["is_safe_read_url", "redact_args", "redact_observation_text", "safe_observation_url"]
+__all__ = [
+    "is_safe_read_url",
+    "is_sensitive_key",
+    "redact_args",
+    "redact_observation_text",
+    "safe_observation_url",
+]
 
 _JWT_IN_PATH = re.compile(r"eyJ[A-Za-z0-9_-]+\.")
 _UUID = re.compile(r"^[0-9a-f-]{36}$", re.IGNORECASE)
@@ -82,6 +88,13 @@ def _sensitive_kind(key: str) -> str | None:
 
 def _is_sensitive_key(key: str) -> bool:
     return _sensitive_kind(key) is not None
+
+
+def is_sensitive_key(key: str) -> bool:
+    """True iff ``key`` (a header, parameter or field NAME) denotes a credential, judged
+    component-wise (``X-Api-Key``, ``access_token``, ``csrf``, ``PHPSESSID``…; ``author`` or
+    ``sort_key`` are benign). Public form of the scrubber's own key rule (PLAN §S3.1)."""
+    return _is_sensitive_key(key)
 
 
 _FLAG_CRED = re.compile(

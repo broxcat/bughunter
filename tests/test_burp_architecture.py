@@ -27,7 +27,7 @@ FORBIDDEN_FOR_BURP = ("bughunter.mcp", "bughunter.llm", "bughunter.agents",
                       "bughunter.orchestrator.react", "bughunter.orchestrator.pipeline",
                       "bughunter.tools.http")
 ALLOWED_FOR_BURP = (_BURP, "bughunter.security", "bughunter.tools.safety", "bughunter.memory",
-                    "bughunter.orchestrator.recon_pipeline")
+                    "bughunter.orchestrator.recon_pipeline", "bughunter.tools.recon.params")
 NEVER_IMPORT_BURP = ("mcp", "agents", "orchestrator", "tools", "llm", "security", "memory",
                      "eval", "training", "skills")
 WEB_MODULES = ("http.server", "socketserver", "wsgiref", "flask", "fastapi", "aiohttp",

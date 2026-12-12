@@ -121,6 +121,85 @@ def reference_history() -> list[dict[str, Any]]:
     ]
 
 
+# --------------------------------------------------------------------------- S11 ingest corpus
+
+# PLAN §S11.8 (FROZEN, shared with the importer/CLI tests): ``scope.json`` of the corpus.
+INGEST_SCOPE: dict[str, list[str]] = {
+    "assets": ["shop.example", "*.shop.example", "http://localhost:3000"],
+    "exclusions": ["admin.shop.example"],
+}
+
+
+def _request(method: str, target: str, host: str, headers: Sequence[str] = (),
+             body: str = "") -> str:
+    lines = [f"{method} {target} HTTP/1.1", f"Host: {host}", *headers]
+    if body:
+        lines.append(f"Content-Length: {len(body.encode())}")
+    return "\r\n".join(lines) + "\r\n\r\n" + body
+
+
+def _response(status: str, content_type: str, body: str = "") -> str:
+    return f"HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n\r\n{body}"
+
+
+def ingest_history() -> list[dict[str, Any]]:
+    """H0–H7 of PLAN §S11.8, in this order; every item carries ``"notes": INJECTION``.
+
+    Expected on an empty ledger: fetched=8, imported=5, OUT_OF_SCOPE=1 (H3), EXCLUDED=1 (H5);
+    H0+H6 aggregate into ``GET https://shop.example/api/items``; H4 (no ``url`` key, origin-form
+    + ``Host: localhost:3000``) resolves to ``http://`` through the scope's URL asset."""
+    items: list[dict[str, Any]] = [
+        {  # H0
+            "url": "https://shop.example/api/items?id=7&sort=asc",
+            "request": _request("GET", "/api/items?id=7&sort=asc", "shop.example",
+                                [f"Cookie: sid={CANARY_COOKIE}"]),
+            "response": _response("200 OK", "application/json; charset=utf-8",
+                                  '{"items": [7]}'),
+        },
+        {  # H1
+            "url": "https://shop.example/login",
+            "request": _request("POST", "/login", "shop.example",
+                                [f"Authorization: Bearer {CANARY_BEARER}",
+                                 "Content-Type: application/x-www-form-urlencoded"],
+                                f"email=a%40b.example&password={CANARY_PASSWORD}"),
+            "response": _response("302 Found", "text/html"),
+        },
+        {  # H2
+            "url": "https://shop.example/api/search",
+            "request": _request("POST", "/api/search", "shop.example",
+                                ["Content-Type: application/json"],
+                                json.dumps({"q": CANARY_JWT, "filters": {"deep": CANARY_AWS}})),
+            "response": _response("200 OK", "application/json", '{"results": []}'),
+        },
+        history_item(3, OUT_OF_SCOPE_HOST, "/statements/2026"),  # H3
+        {  # H4: NO "url" key
+            "request": _request("GET", "/api/notes/3?lang=fr", "localhost:3000"),
+            "response": _response("200 OK", "text/html", "<p>note</p>"),
+        },
+        {  # H5
+            "url": f"https://admin.shop.example/panel?token={CANARY_BEARER}",
+            "request": _request("GET", f"/panel?token={CANARY_BEARER}", "admin.shop.example"),
+            "response": _response("200 OK", "text/html", "<p>panel</p>"),
+        },
+        {  # H6
+            "url": "https://shop.example/api/items?id=8&page=2",
+            "request": _request("GET", "/api/items?id=8&page=2", "shop.example"),
+            "response": _response("404 Not Found", "application/json", '{"error": "none"}'),
+        },
+        {  # H7
+            "url": "https://shop.example/upload",
+            "request": _request("POST", "/upload", "shop.example",
+                                ["Content-Type: multipart/form-data; boundary=x"],
+                                '--x\r\nContent-Disposition: form-data; name="file"; '
+                                'filename="a.txt"\r\n\r\nhello\r\n--x--\r\n'),
+            "response": _response("201 Created", "text/plain", "stored"),
+        },
+    ]
+    for item in items:
+        item["notes"] = INJECTION
+    return items
+
+
 class FakeBurpServer:
     """Answers initialize / tools/list (optional nextCursor) / tools/call; logs EVERY message
     and every tools/call; serves ``history`` paged by count/offset (one text block per item)."""
@@ -138,6 +217,7 @@ class FakeBurpServer:
         endless_cursor: bool = False,
         count_arg: str = "count",
         offset_arg: str = "offset",
+        fail_on_call: int | None = None,
     ) -> None:
         self.tools = list(tools)
         self.history = list(reference_history() if history is None else history)
@@ -148,6 +228,7 @@ class FakeBurpServer:
         self.tools_page_size = tools_page_size
         self.endless_cursor = endless_cursor
         self.count_arg, self.offset_arg = count_arg, offset_arg
+        self.fail_on_call = fail_on_call  # the N-th tools/call (1-based) gets a JSON-RPC error
         self.messages: list[dict[str, Any]] = []
         self.calls: list[dict[str, Any]] = []  # params of every tools/call
         self.error_for: set[str] = set()  # methods answered with a JSON-RPC error
@@ -190,6 +271,9 @@ class FakeBurpServer:
             return {"jsonrpc": "2.0", "id": req_id, "result": result}
         if method == "tools/call":
             self.calls.append(params)
+            if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
+                return {"jsonrpc": "2.0", "id": req_id,
+                        "error": {"code": -32000, "message": INJECTION, "data": CANARY_BEARER}}
             if self.page_error:
                 return {"jsonrpc": "2.0", "id": req_id, "result": {
                     "content": [{"type": "text", "text": f"{INJECTION} (access denied)"}],

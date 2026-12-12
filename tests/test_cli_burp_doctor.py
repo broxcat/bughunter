@@ -278,7 +278,6 @@ def test_hostile_server_texts_never_printed(world: World,
 
 @pytest.mark.parametrize("argv", [
     ["burp"],
-    ["burp", "import", "x"],  # S3-3, not in this unit
     ["--burp-config", "f.yaml", "burp", "doctor"],  # never a global flag
     ["recon", "t.example", "--burp-config", "f.yaml"],
     ["hunt", "t.example", "--burp-config", "f.yaml"],

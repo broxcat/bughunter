@@ -221,6 +221,9 @@ Outputs, in `workspaces/bughunter_<target>/`:
 Next, `bughunter notebook <target>` turns these files into the ranked `hunt.md` (see
 [Hunt notebook](#hunt-notebook-huntmd-and-findings)). `campaign` runs the same pipeline but
 writes neither `assets.json` nor `recon.md` (open follow-up): run `bughunter recon` for them.
+Optional, read-only: `bughunter burp import <target> [--burp-config <f>]` adds the in-scope Burp
+proxy history (method, URL, parameter NAMES, `source: burp`, never a value) to `endpoints.jsonl`
+and refreshes the `## Parameters` of `recon.md`; then run `bughunter notebook <target>` again.
 
 ### External recon tools (optional — skipped if absent)
 

@@ -179,7 +179,11 @@ from bughunter.orchestrator.pipeline import (
     run_validate_xss,
 )
 from bughunter.orchestrator.react import run_react
-from bughunter.orchestrator.recon_pipeline import ReconReport, run_recon_pipeline
+from bughunter.orchestrator.recon_pipeline import (
+    ReconReport,
+    refresh_parameters_view,
+    run_recon_pipeline,
+)
 from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_specs
 from bughunter.orchestrator.verticals import (
     Vertical,
@@ -292,6 +296,7 @@ from bughunter.training import export_dataset, load_expectations
 if TYPE_CHECKING:  # Burp MCP client: typing only, imported LAZILY at run time (PLAN §S3.1)
     from bughunter.integrations.burp_mcp.client import BurpMcpClient
     from bughunter.integrations.burp_mcp.config import BurpMcpConfig
+    from bughunter.integrations.burp_mcp.report import BurpImportReport
 
 _PKG_ROOT = Path(__file__).resolve().parent
 # Ledger rotation: compact a ledger once it passes this size (correctness-preserving).
@@ -1885,6 +1890,117 @@ def cmd_burp_doctor(args: argparse.Namespace) -> int:
     print("\n".join(lines))
     if failure is not None:
         return _fail(failure)
+    return 0
+
+
+BURP_IMPORT_NO_SCOPE: Final = ("burp import: no scope.json for '{target}'; create it first "
+                               "(e.g. bughunter recon {target})")
+BURP_IMPORT_HINT_NO_SCHEME: Final = ("hint: add a URL asset scheme://host[:port] to scope.json "
+                                     "so origin-form items resolve")
+
+
+def _burp_import_record(path: Path, report: BurpImportReport, ts: str) -> None:
+    """Append the run's ``imports.jsonl`` record; a disk error is a stderr note (the
+    command's outcome, decided by ``report.ran``, does not change)."""
+    from bughunter.integrations.burp_mcp.report import append_import_record
+
+    try:
+        append_import_record(path, report, ts=ts)
+    except OSError as exc:
+        print(f"note: burp import record not written ({type(exc).__name__})", file=sys.stderr)
+
+
+def _burp_import_lines(report: BurpImportReport, target: str) -> list[str]:
+    """Counters only: never a URL, an out-of-scope origin nor any Burp text (§S11.5)."""
+    from bughunter.integrations.burp_mcp.ingest import DROP_KINDS
+
+    dropped = [f"{kind}={report.dropped[kind]}" for kind in DROP_KINDS
+               if report.dropped.get(kind, 0) > 0]
+    lines = [
+        f"burp import: fetched={report.fetched} imported={report.imported} "
+        f"updated={report.updated} duplicates={report.duplicates} "
+        f"truncated={'yes' if report.truncated else 'no'}",
+        f"dropped: {', '.join(dropped) if dropped else 'none'}",
+    ]
+    if report.dropped.get("NO_SCHEME", 0) > 0:
+        lines.append(BURP_IMPORT_HINT_NO_SCHEME)
+    lines.append(f"next: bughunter notebook {target}")
+    return lines
+
+
+def cmd_burp_import(args: argparse.Namespace) -> int:
+    """Import the in-scope Burp proxy history (method, URL, parameter NAMES) into
+    ``endpoints.jsonl`` (PLAN §S11.5): read-only, zero model, deterministic. Needs the
+    workspace's EXISTING ``scope.json`` (nothing derived; absent/invalid => exit 2, nothing
+    written). Every run appends one record to ``burp/imports.jsonl``; config invalid, Burp
+    unavailable / refusing => exit 2 with ``endpoints.jsonl`` untouched; a run => exit 0, even
+    with nothing imported. Does not regenerate ``leads.json`` (``bughunter notebook`` does)."""
+    from bughunter.integrations.burp_mcp import (
+        BurpConfigError,
+        BurpError,
+        BurpToolRefused,
+        load_burp_config,
+        resolve_burp_config_path,
+    )
+    from bughunter.integrations.burp_mcp.importer import MERGE_SOURCES, run_import
+    from bughunter.integrations.burp_mcp.report import (
+        IMPORTS_FILE,
+        NOTE_CONFIG,
+        NOTE_NOT_RESOLVED,
+        NOTE_UNAVAILABLE,
+        BurpImportReport,
+    )
+
+    config.load_dotenv()
+    # (1) the EXISTING scope.json, read only (as `burp doctor`): no derivation, no view.
+    path = config.scope_path(args.target)
+    try:
+        regular = stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        return _fail(BURP_IMPORT_NO_SCOPE.format(target=args.target))
+    try:
+        scope = load_scope(path)
+    except (ValueError, OSError) as exc:  # ScopeError included
+        return _fail(f"burp import: invalid scope.json: {exc}")
+    memory = _memory(args.target)  # the workspace exists (it holds scope.json): no write
+    record_path = config.target_dir(args.target) / "burp" / IMPORTS_FILE
+    # (2) the Burp MCP config: invalid or absent => a not-run record, exit 2.
+    try:
+        cfg = load_burp_config(resolve_burp_config_path(args.burp_config))
+    except BurpConfigError as exc:
+        _burp_import_record(record_path, BurpImportReport.not_run(NOTE_CONFIG), memory.now_iso())
+        return _fail(f"burp import: {NOTE_CONFIG}: {exc}")
+    # (3) the workspace User-Agent (resolved BEFORE connecting) and the scope guard.
+    try:
+        user_agent = config.resolve_user_agent(scope)[0]
+    except config.ConfigFileError as exc:  # fixed reason: never a value nor a key of the file
+        return _fail(f"invalid config file {exc.path}: {exc.reason}")
+    guard = config.build_guard(scope, args.target)
+    # (4) read all-or-nothing, filter by the scope, merge. Never a traceback for Burp.
+    failure = ""
+    try:
+        with _burp_client_factory(cfg, user_agent=user_agent) as client:
+            client.connect()
+            report = run_import(client, guard, memory, config=cfg)
+    except BurpToolRefused:
+        report = BurpImportReport.not_run(NOTE_NOT_RESOLVED)
+    except BurpError as exc:
+        report = BurpImportReport.not_run(NOTE_UNAVAILABLE)
+        failure = f" ({type(exc).__name__}: {exc})"
+    _burp_import_record(record_path, report, memory.now_iso())
+    if not report.ran:
+        return _fail(f"burp import: {report.note}{failure}; endpoints.jsonl unchanged")
+    # (5) the human view: its parameters section only, and only when the ledger changed.
+    if report.imported + report.updated > 0:
+        endpoints = [ep for ep in memory.endpoints() if ep.source in MERGE_SOURCES]
+        try:
+            refresh_parameters_view(config.target_dir(args.target), endpoints)
+        except OSError as exc:
+            print(f"note: parameters view not refreshed ({type(exc).__name__})",
+                  file=sys.stderr)
+    print("\n".join(_burp_import_lines(report, args.target)))
     return 0
 
 
@@ -4491,6 +4607,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--item-shape", action="store_true", dest="item_shape",
         help="read ONE proxy-history item and print its key names and JSON types only")
     p_burp_doctor.set_defaults(func=cmd_burp_doctor)
+    p_burp_import = burp_sub.add_parser(
+        "import", help="import the in-scope proxy history (method, URL, parameter names) "
+                       "into endpoints.jsonl (read only, no model)")
+    p_burp_import.add_argument(
+        "target", help="workspace whose EXISTING scope.json filters every history item")
+    p_burp_import.add_argument(
+        "--burp-config", default=None, dest="burp_config",
+        help="Burp MCP config YAML (else $BUGHUNTER_BURP_CONFIG; no implicit default)")
+    p_burp_import.set_defaults(func=cmd_burp_import)
 
     p_export = sub.add_parser(
         "export-dataset",

@@ -230,7 +230,7 @@ def test_spa_records_carry_params_from_every_source(tmp_path: Path,
     for op in plain:
         assert params[(op.method, ORIGIN + op.path)] == [dict(p) for p in op.params], op.path
     sources = {p["source"] for items in params.values() for p in items}
-    assert sources == set(PARAM_SOURCES)  # all five provenances present
+    assert sources == set(PARAM_SOURCES) - {"burp"}  # all five recon provenances present
     # never a template (braces, ${…}) as a record; the legacy item shape everywhere
     for rec in run.records():
         assert "{" not in rec["url"] and "$" not in rec["url"], rec["url"]
