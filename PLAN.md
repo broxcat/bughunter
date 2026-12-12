@@ -1,6 +1,16 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.48 — S10-C2 FIGÉ : routage déterministe surface→classe, leads candidats `leads.json` + bloc « Candidate leads » de `hunt.md` (2026-12-12, branche `feat/s10-c2-routing`, base 2579d38)** :
+> **Statut : v1.49 — S-RATE-1 FIGÉ : pacing du client interne sur le budget RPS (2026-12-12, branche `feat/s10-rate-pacing`, base 14919ee)** :
+> PLAN + contrat exécutable (« Incrément S-RATE-1 », fin du fichier). Le pacing vit dans le client interne `tools/http.py` (`HttpClient`), UNIQUE
+> point d'étranglement séquentiel : il couvre les 11 verticales actuelles + futures sans duplication par sonde, miroir du `-rl` de la recon. Pacer à
+> fenêtre glissante LOCALE, `max_events`/`window_s` lus de `RateLimiter.from_policy(guard.policy)` (dérivation EXACTE, aucune modification du limiter) ; si
+> la fenêtre locale est pleine, SLEEP jusqu'à expiration du plus vieil événement AVANT de présenter la requête au guard, sinon ZÉRO délai (burst ≤
+> `max_events`). Conséquence : IDOR (3 req, rps=5) non retardé, octets identiques ; SQLi (N>rps) burst puis pace au bord de fenêtre sur ~N/rps s et TERMINE
+> en observation normale au lieu de `partial_refused`. Guard, `RateLimiter`, DENY `RATE_LIMITED`, kill/halt, boucle ReAct INCHANGÉS (sécurité dure jamais
+> relâchée). Horloge/sleep injectables (`time.monotonic`/`time.sleep` par défaut) ; test déterministe = UNE horloge factice partagée guard+client. Fan-out
+> multi-process = Bloc C3 (hors périmètre). I290–I294, hyp. 555–557.
+>
+> **Historique — v1.48 — S10-C2 FIGÉ : routage déterministe surface→classe, leads candidats `leads.json` + bloc « Candidate leads » de `hunt.md` (2026-12-12, branche `feat/s10-c2-routing`, base 2579d38)** :
 > PLAN + contrat exécutable (« Incrément S10-C2 », fin du fichier). Premier consommateur de `skills/vuln/_class_map.json` : module NOUVEAU
 > `notebook/leads.py` (seul `src/**.py` autorisé à nommer la table, I255 amendé), appelé par `bughunter notebook` (hors ligne, zéro token, zéro
 > requête). `<t>/leads.json` `bughunter/leads@1` : une lead par (cible, classe, règle), confiance = granularité du kind (param high, endpoint medium,
@@ -504,6 +514,16 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.49 (2026-12-12, S-RATE-1 — pacing du client interne sur le budget RPS)** — PLAN + contrat exécutable. « Incrément S-RATE-1 » (fin du fichier) :
+  pacing AJOUTÉ dans `tools/http.py` (`HttpClient`), UNIQUE point d'étranglement séquentiel des 11 verticales (idor, cmdi, xss, sqli, ssti, open_redirect,
+  cors, path_traversal, nosqli, jwt, csrf). Pacer burst-aware à fenêtre glissante locale : `max_events`/`window_s` lus de
+  `RateLimiter.from_policy(self._guard.policy)` (dérivation EXACTE, limiter NON modifié), même règle de conservation (`t > now - window_s`, strict) et même
+  seuil (`len >= max_events`). `HttpClient.request()` appelle `self._pace()` AVANT `guard.check_url` : fenêtre pleine ⇒ `sleep(window[0] + window_s - now)`
+  puis ré-éviction, sinon ZÉRO délai (le 1er événement et tout burst ≤ `max_events` passent sans délai). Horloge/sleep injectables au `__init__`
+  (`clock=time.monotonic`, `sleep=time.sleep` par défaut). Invariant : un `HttpClient` ne remet jamais > `max_events` requêtes au guard dans une fenêtre
+  glissante de `window_s` ⇒ le `RateLimiter` du guard ne renvoie JAMAIS `RATE_LIMITED` pour un client ⇒ SQLi (N>rps) termine en observation normale (plus de
+  `partial_refused`) ; IDOR (3 req, rps=5) octet pour octet inchangé. Guard, `RateLimiter.allow/deny`, ordre halt/kill-avant-limiter, `sent_count`, boucle
+  ReAct INCHANGÉS. Fan-out multi-process = Bloc C3 (hors périmètre). I290–I294, hyp. 555–557.
 - **v1.48 (2026-12-12, S10-C2 — routage déterministe surface→classe)** — PLAN + contrat exécutable. « Incrément S10-C2 » (fin du fichier) :
   `notebook/leads.py` NOUVEAU (lecture fail-closed de `skills/vuln/_class_map.json` résolu comme `hunt_root.parent/vuln` ; `route_leads` PUR ;
   `leads_json` ; `render_leads_block`), branché dans `write_notebook` (`vuln_root` optionnel, `cli.py` inchangé). `<t>/leads.json`
@@ -17867,3 +17887,78 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
 - **hyp. 553** Bloc absent d'un `hunt.md` antérieur non inséré (hyp. 446), note dédiée ; `leads.json` est l'artefact primaire.
 - **hyp. 554** Table invalide ⇒ refus ENTIER (jamais partiel), bornée à 256 KiB, motif tirant sur `""` refusé : un arbre utilisateur ne peut ni router
   partiellement ni tout router.
+
+## Incrément S-RATE-1 — pacing du client interne sur le budget RPS (FIGÉ v1.49, 2026-12-12 ; base 14919ee)
+> Une verticale qui émet beaucoup de requêtes (SQLi) doit se CADENCER sous le budget `requests_per_second` au lieu de BURSTER et se faire refuser. Observé
+> au shakedown : à 5/s par défaut, la sonde SQLi est coupée après 5 requêtes ⇒ `RATE_LIMITED` ⇒ la boucle ReAct marque `partial_refused` ⇒ run
+> INCONCLUSIVE. Le pacing est ajouté dans le SEUL chemin sortant, le client interne `tools/http.py` (`HttpClient`), et NON dans chaque sonde. Le guard et
+> son `RateLimiter` (sécurité dure) ne sont PAS touchés : le pacer respecte le MÊME budget pour ne jamais faire tripper le DENY. Prérequis du fan-out
+> autonome du Bloc C3. Gate `./scripts/check.sh`. I290–I294, hyp. 555–557.
+
+### S-RATE-1.1 Périmètre, non-buts, emplacement
+- DANS : `src/bughunter/tools/http.py` seul — un pacer dans `HttpClient` (§.2), appelé par `request()` AVANT `guard.check_url`. Couvre les 11 verticales
+  actuelles (`idor, cmdi, xss, sqli, ssti, open_redirect, cors, path_traversal, nosqli, jwt, csrf`) + futures, car toutes émettent via ce client partagé,
+  séquentiel et unique.
+- HORS (FIGÉ) : `security/scope_guard.py` (guard et son `RateLimiter`), la sémantique `allow()`/`deny()`/`RATE_LIMITED`, l'ordre des contrôles (kill/halt
+  AVANT le limiter, limiter EN DERNIER), `orchestrator/react.py` (dont le mapping `partial_refused`/`scope_denied`), chaque `tools/vuln/*_probe.py`,
+  `tools/recon/**`, `cli.py` INCHANGÉS. Aucun champ de `Policy`, aucun schéma, aucun golden modifié.
+- NON-BUT explicite : le fan-out multi-process (plusieurs clients/processus partageant un limiter FICHIER) n'est PAS résolu ici — c'est le Bloc C3.
+  L'invariant est PAR `HttpClient` unique : un client cadence sa propre émission ≤ rps.
+- Pourquoi le client et pas la sonde : point d'étranglement unique et séquentiel ⇒ zéro duplication par sonde, couverture automatique des verticales
+  futures multi-requêtes ; miroir de la discipline `-rl`/`-rate-limit`/`--max-rate` déjà passée aux outils externes par `ReconIdentity.rate_per_second`
+  (le client interne n'avait pas d'équivalent).
+
+### S-RATE-1.2 Mécanisme et contrat (pacer burst-aware ; horloge/sleep injectables)
+- `HttpClient.__init__` gagne deux paramètres injectables, défauts PRODUCTION : `clock: Callable[[], float] = time.monotonic`,
+  `sleep: Callable[[float], None] = time.sleep`. Aucun autre changement de signature publique ; appelants existants inchangés (défauts).
+- Budget IDENTIQUE au guard : le pacer lit `max_events`/`window_s` de `RateLimiter.from_policy(self._guard.policy)` (MÊME dérivation EXACTE :
+  `rps >= 1 ⇒ max_events = max(1, int(rps)), window_s = 1.0` ; sinon `max_events = 1, window_s = 1.0 / rps`). Le limiter du guard N'EST PAS modifié ; le
+  client réutilise sa dérivation, il ne la ré-écrit pas.
+- Fenêtre glissante LOCALE au client (deque d'instants `clock()`), MÊME règle de conservation que `RateLimiter._decide` : on garde les événements
+  `t > now - window_s` (strict), le seuil de saturation est `len >= max_events`.
+- `request()` appelle `self._pace()` AVANT `guard.check_url` (donc avant la transmission au transport et l'incrément de `sent_count`). `_pace()` :
+  `now = clock()` ; éviction des événements `t <= now - window_s` ; si `len(window) >= max_events` : `sleep(window[0] + window_s - now)` (délai pour que le
+  plus vieil événement de fenêtre vieillisse au-delà de la fenêtre), `now = clock()`, ré-éviction ; puis `window.append(now)` et retour. Fenêtre non pleine
+  (y compris 1re requête et tout burst de `<= max_events`) ⇒ `sleep` non appelé, ZÉRO délai.
+- Conséquence déterministe : dans toute fenêtre glissante de `window_s` (temps réel), le client remet au guard AU PLUS `max_events` requêtes ⇒ au moment où
+  le guard appelle `self.limiter.allow()`, son propre compte (quelle que soit son horloge, `time.time` par défaut) est `< max_events` ⇒ le limiter du guard
+  ne renvoie JAMAIS `RATE_LIMITED` pour un client ⇒ aucune `ScopeViolation RATE_LIMITED`, la sonde TERMINE en observation normale.
+- Contrat de test déterministe : injecter UNE horloge factice PARTAGÉE dans le guard (`clock=`) ET le client (`clock=`/`sleep=` qui AVANCE cette même
+  horloge factice de la durée dormie) ⇒ cadencement exact et reproductible. En production, pacer (`monotonic`) et limiter du guard (`time.time`) avancent
+  en temps réel et `time.sleep` fait progresser les deux ; cadencer par temps réel écoulé maintient aussi le limiter horloge-murale sous budget.
+
+### S-RATE-1.3 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I290 Débit d'un client ≤ rps** — avec une horloge factice PARTAGÉE guard+client, une sonde émettant `N > rps` requêtes via un unique `HttpClient` les
+  fait TOUTES passer : à chaque appel `guard.check_url`, le compte du `RateLimiter` du guard dans la fenêtre glissante `window_s` reste `< max_events`, donc
+  `limiter.allow()` ne renvoie jamais `False` et aucune `Decision(False, "RATE_LIMITED", ...)` n'est produite (`tests/test_http_pacing.py`).
+- **I291 Verticale N>rps : terminaison étalée, pas de refus** — une verticale multi-requêtes ayant besoin de `N > rps` requêtes (profil SQLi) TERMINE avec
+  une observation normale, étalée sur ~`N / rps` s d'horloge factice, au lieu de lever `ScopeViolation` ⇒ la boucle ReAct ne marque PAS `partial_refused`
+  (`tests/test_http_pacing.py`).
+- **I292 Verticales à peu de requêtes : ZÉRO délai, octets identiques** — une verticale émettant `<= max_events` requêtes (IDOR, 3 requêtes à `rps=5`)
+  n'appelle JAMAIS `sleep` (temps factice avancé = 0) et produit des `outcome`/facts/`sent_count` octet pour octet identiques au comportement sans pacer
+  (burst dans le budget) (`tests/test_http_pacing.py`).
+- **I293 Guard/limiter/halt inchangés** — un test direct du `RateLimiter` au-delà du budget renvoie toujours `RATE_LIMITED` (allow/deny non relâchés) ; le
+  guard appelle toujours le limiter EN DERNIER et les halts sont vérifiés AVANT (un halt ne consomme rien : `sent_count` inchangé, `sleep` non appelé, le
+  limiter n'est pas touché) (`tests/test_scope_guard.py`, `tests/test_http_pacing.py`).
+- **I294 Périmètre** (reviewer, git) — `git diff --stat 14919ee` ⊂ {`PLAN.md`, `src/bughunter/tools/http.py`, `tests/test_http_pacing.py`, un éventuel
+  test client http préexistant} ; `git diff 14919ee --` sur `src/bughunter/security`, `src/bughunter/orchestrator`, `src/bughunter/tools/vuln`,
+  `src/bughunter/tools/recon`, `src/bughunter/cli.py`, `tests/golden` VIDE ; aucune régénération de golden (`check.sh`).
+
+### S-RATE-1.4 Rôles et fichiers FIGÉS
+- **core-engineer** (seul ; écrit code ET tests) : `src/bughunter/tools/http.py` (le pacer : `__init__` `clock=`/`sleep=`, `_pace()`, appel dans
+  `request()`), `tests/test_http_pacing.py` (NOUVEAU : I290–I293) ; peut toucher un test client http préexistant SI présent (ajout des seams injectables).
+- **architect** : `PLAN.md`. **tooling-engineer / autres** : rien.
+- **reviewer** (sans écriture) : gate `./scripts/check.sh`, I294, relecture binaire, tests d'invariants ; mutants attendus ROUGES : (1) retirer le `sleep`
+  de `_pace()` ⇒ SQLi retombe en `partial_refused` (I291) et le limiter du guard trippe (I290) ; (2) `sleep(0)` / délai fixe à 0 (ne jamais attendre) ⇒
+  limiter trippe (I290) ; (3) cadencer DÈS la 1re requête / au lieu de `len >= max_events` utiliser `len >= 1` ⇒ IDOR retardé (I292) ; (4) éviction en
+  `t >= now - window_s` (non strict) au lieu de `t > now - window_s` ⇒ divergence d'un cran du budget du guard (I290) ; (5) lire `max_events`/`window_s` d'un
+  rps en dur au lieu de `self._guard.policy` ⇒ débit décorrélé du budget (I290).
+
+### S-RATE-1.5 Hypothèses prises (S-RATE-1)
+- **hyp. 555** Pacing dans `HttpClient` (point d'étranglement unique et séquentiel) et NON par sonde : couvre les 11 verticales + futures sans duplication,
+  miroir du `-rl` de la recon ; une sonde ne gère jamais sa propre cadence.
+- **hyp. 556** Pacer burst-aware qui MIROITE le budget (fenêtre glissante lue de `RateLimiter.from_policy(self._guard.policy)`) plutôt qu'un intervalle fixe
+  naïf : rend « verticales à peu de requêtes inchangées » EXACTEMENT vrai (burst `<= max_events` sans délai) et garantit un budget identique au guard sans
+  modifier le limiter.
+- **hyp. 557** Horloge/sleep injectables (`time.monotonic`/`time.sleep` par défaut), UNE horloge factice partagée guard+client en test : cadencement exact et
+  reproductible ; en production le temps réel écoulé maintient le limiter horloge-murale du guard sous budget.

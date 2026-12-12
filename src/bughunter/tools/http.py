@@ -18,12 +18,14 @@ its outcome (status, or the exception TYPE name). ``audit is None`` runs today's
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
 
 from bughunter.security import ScopeGuard, halt_for
 from bughunter.security.policy import TestCategory
+from bughunter.security.scope_guard import RateLimiter
 
 from .base import ScopeViolation
 
@@ -56,11 +58,23 @@ class HttpClient:
         *,
         client: httpx.Client | None = None,
         timeout: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._guard = guard
         self._owned = client is None
         self._client = client or httpx.Client(follow_redirects=False, timeout=timeout)
         self._sent = 0
+        # S-RATE-1: self-pace under the SAME budget the guard's RateLimiter enforces, so this
+        # client never presents a request the guard would DENY with RATE_LIMITED. Reuse the
+        # guard's own rps->(max_events, window_s) derivation (no path => in-memory; we only read
+        # its two fields, never call .allow()).
+        self._clock = clock
+        self._sleep = sleep
+        budget = RateLimiter.from_policy(self._guard.policy)
+        self._pace_max = budget.max_events
+        self._pace_window = budget.window_s
+        self._pace_events: list[float] = []
 
     @property
     def sent_count(self) -> int:
@@ -70,6 +84,27 @@ class HttpClient:
         refusal does not count; a transport error (connect, timeout, protocol) already counted
         ("maybe sent", hyp. 104). ``get`` goes through ``request``."""
         return self._sent
+
+    def _pace(self) -> None:
+        """S-RATE-1: mirror the guard's sliding window, but BLOCK instead of DENY.
+
+        Same strict keep-rule (``t > now - window_s``) and same saturation threshold
+        (``len >= max_events``) as ``RateLimiter._decide``, so a request is only presented to
+        the guard once this client's own window has room — the guard never sees RATE_LIMITED.
+        A non-full window (the first request, and any burst of ``<= max_events``) sleeps ZERO
+        times; only a saturated window sleeps.
+        """
+        now = self._clock()
+        cutoff = now - self._pace_window
+        self._pace_events[:] = [t for t in self._pace_events if t > cutoff]
+        if len(self._pace_events) >= self._pace_max:
+            wait = self._pace_events[0] + self._pace_window - now
+            if wait > 0:
+                self._sleep(wait)
+            now = self._clock()
+            cutoff = now - self._pace_window
+            self._pace_events[:] = [t for t in self._pace_events if t > cutoff]
+        self._pace_events.append(now)
 
     def request(
         self,
@@ -81,6 +116,7 @@ class HttpClient:
         mutating: bool = False,
         content: bytes | None = None,
     ) -> HttpResponse:
+        self._pace()  # S-RATE-1: FIRST — before the guard, journaling, transport, counter.
         audit = self._guard.audit  # S4-6: the unattended journal; None => today's code path
         decision = self._guard.check_url(url, category, mutating=mutating)
         if not decision.allow:
