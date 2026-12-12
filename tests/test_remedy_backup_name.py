@@ -55,6 +55,7 @@ def _forbidden(what: str) -> Callable[..., Any]:
 @pytest.fixture
 def meta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An unreadable ``campaign.json`` in a hermetic state dir; returns its path."""
+    monkeypatch.chdir(tmp_path)  # load_dotenv() reads ./.env: never the checkout's
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(cli, "_utc_now", lambda: _FROZEN)
     monkeypatch.setattr(cli, "make_provider", _forbidden("a provider"))

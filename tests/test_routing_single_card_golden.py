@@ -511,6 +511,8 @@ def record_golden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                   capsys: pytest.CaptureFixture[str],
                   flags: GlobalFlags = model_flags) -> Recording:
     """Run both scenarios through ``cli.main`` and return the raw recording."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)  # load_dotenv() reads ./.env: never the checkout's
     state_root = tmp_path / "state"
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(state_root))
     card_path = tmp_path / "cards" / "golden.yaml"

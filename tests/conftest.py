@@ -30,3 +30,15 @@ def _xdg_roots_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ``~/.local/state`` or ``~/.config``. ``BUGHUNTER_STATE_DIR`` stays each test's own."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PLAN S10-FIX-UA (I295): the User-Agent a test sees never depends on the runner's
+    shell. ``resolve_user_agent`` reads ``$BUGHUNTER_USER_AGENT`` (scope.json > config.toml >
+    env > fallback), so an exported value turned the rendered ``source:`` into ``env`` and
+    made the goldens host-dependent. Removed before every test; a test exercising the
+    ``env`` source sets its own fixed value in its body/rig (it runs after this fixture).
+    ``config.toml`` / ``credentials.env`` live under ``$XDG_CONFIG_HOME`` only, already in
+    ``tmp_path`` (:func:`_xdg_roots_in_tmp`)."""
+    monkeypatch.delenv("BUGHUNTER_USER_AGENT", raising=False)

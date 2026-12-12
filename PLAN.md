@@ -1,6 +1,15 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.49 — S-RATE-1 FIGÉ : pacing du client interne sur le budget RPS (2026-12-12, branche `feat/s10-rate-pacing`, base 14919ee)** :
+> **Statut : v1.50 — S10-FIX-UA FIGÉ : aucun golden ne dépend d'une variable ambiante (2026-12-12, branche `feat/s10-fix-scope-md-golden`, base 17072ff)** :
+> PLAN + contrat exécutable (« Incrément S10-FIX-UA », fin du fichier). Tests + goldens SEULS, `src/` INCHANGÉ. Cause : `burp_off.json` et
+> `routing_single_card.json` (enregistrés en S9, d4030e7) figent la section User-Agent de `scope.md` avec `source: env` (shell de l'enregistreur avec
+> `BUGHUNTER_USER_AGENT` exporté) ⇒ 6 tests ROUGES selon l'environnement du runner (hook pre-push bloqué). Correctif : fixture autouse suite-wide dans
+> `tests/conftest.py` qui `delenv` `BUGHUNTER_USER_AGENT` (SEULE variable effacée) ; un test de la source `env` pose une valeur FIXE dans son corps ;
+> `monkeypatch.chdir(tmp_path)` dans les fixtures `record_golden` (`test_routing_single_card_golden.py`), `world` (`test_cli_routing.py`), `cw`
+> (`test_campaign_routing.py`), `meta` (`test_remedy_backup_name.py`) ; NOUVEAU `tests/test_ambient_env_isolation.py` (2 tests) ; goldens régénérés à
+> l'état contrôlé (`"bughunter-research scanner"`, `source: fallback`). I295–I298, hyp. 558 ; I294 précisé.
+>
+> **Historique — v1.49 — S-RATE-1 FIGÉ : pacing du client interne sur le budget RPS (2026-12-12, branche `feat/s10-rate-pacing`, base 14919ee)** :
 > PLAN + contrat exécutable (« Incrément S-RATE-1 », fin du fichier). Le pacing vit dans le client interne `tools/http.py` (`HttpClient`), UNIQUE
 > point d'étranglement séquentiel : il couvre les 11 verticales actuelles + futures sans duplication par sonde, miroir du `-rl` de la recon. Pacer à
 > fenêtre glissante LOCALE, `max_events`/`window_s` lus de `RateLimiter.from_policy(guard.policy)` (dérivation EXACTE, aucune modification du limiter) ; si
@@ -514,6 +523,18 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.50 (2026-12-12, S10-FIX-UA — goldens indépendants de l'environnement)** — PLAN + contrat exécutable. « Incrément S10-FIX-UA » (fin du fichier) :
+  tests + goldens SEULS, `src/` INCHANGÉ. Cause : 2 entrées `<STATE>/…/scope.md` de `tests/golden/burp_off.json` et de
+  `tests/golden/routing_single_card.json` (S9, d4030e7) figent `"bughunter-research/1.0 (authorized; toi@example.com)"` + `source: env` ; aucun test ne
+  contrôlait `BUGHUNTER_USER_AGENT` ⇒ `config.resolve_user_agent` (scope.json > config.toml > env > `FALLBACK_USER_AGENT`) rendait `fallback` sans la
+  variable ⇒ 6 ROUGES (`test_burp_off_matches_golden`, `test_single_card_matches_golden`, `test_single_card_routing_replays_the_golden[×4]`). Principe :
+  aucun golden ne dépend d'une variable ambiante. Fixture autouse dans `tests/conftest.py` : `monkeypatch.delenv("BUGHUNTER_USER_AGENT")` SEULEMENT
+  (config.toml/credentials.env ne se résolvent que sous `XDG_CONFIG_HOME`, déjà en tmp S5.7(1) ⇒ aucune autre variable à effacer) ; tests de la source
+  `env` = `monkeypatch.setenv` à valeur FIXE ; tout test dont le run CLI rend scope.md/la source UA tourne en cwd = `tmp_path` (jamais le `.env` du
+  checkout via `load_dotenv`) : `monkeypatch.chdir(tmp_path)` ajouté aux fixtures `record_golden` (`test_routing_single_card_golden.py`), `world`
+  (`test_cli_routing.py`), `cw` (`test_campaign_routing.py`), `meta` (`test_remedy_backup_name.py`) ; NOUVEAU `tests/test_ambient_env_isolation.py`
+  (2 tests). Goldens régénérés : seules les lignes valeur UA + `source:` des 4 entrées scope.md changent
+  (`"bughunter-research scanner"`, `source: fallback`). I294 précisé (borne le diff de S-RATE-1 seul). I295–I298, hyp. 558.
 - **v1.49 (2026-12-12, S-RATE-1 — pacing du client interne sur le budget RPS)** — PLAN + contrat exécutable. « Incrément S-RATE-1 » (fin du fichier) :
   pacing AJOUTÉ dans `tools/http.py` (`HttpClient`), UNIQUE point d'étranglement séquentiel des 11 verticales (idor, cmdi, xss, sqli, ssti, open_redirect,
   cors, path_traversal, nosqli, jwt, csrf). Pacer burst-aware à fenêtre glissante locale : `max_events`/`window_s` lus de
@@ -17942,7 +17963,9 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   limiter n'est pas touché) (`tests/test_scope_guard.py`, `tests/test_http_pacing.py`).
 - **I294 Périmètre** (reviewer, git) — `git diff --stat 14919ee` ⊂ {`PLAN.md`, `src/bughunter/tools/http.py`, `tests/test_http_pacing.py`, un éventuel
   test client http préexistant} ; `git diff 14919ee --` sur `src/bughunter/security`, `src/bughunter/orchestrator`, `src/bughunter/tools/vuln`,
-  `src/bughunter/tools/recon`, `src/bughunter/cli.py`, `tests/golden` VIDE ; aucune régénération de golden (`check.sh`).
+  `src/bughunter/tools/recon`, `src/bughunter/cli.py`, `tests/golden` VIDE ; aucune régénération de golden (`check.sh`). *(Précisé v1.50 : ce « aucune
+  régénération de golden » borne le diff PROPRE de S-RATE-1 seulement ; la régénération de la source UA des entrées scope.md relève de S10-FIX-UA (I296),
+  seule modification de golden qu'il autorise.)*
 
 ### S-RATE-1.4 Rôles et fichiers FIGÉS
 - **core-engineer** (seul ; écrit code ET tests) : `src/bughunter/tools/http.py` (le pacer : `__init__` `clock=`/`sleep=`, `_pace()`, appel dans
@@ -17962,3 +17985,45 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   modifier le limiter.
 - **hyp. 557** Horloge/sleep injectables (`time.monotonic`/`time.sleep` par défaut), UNE horloge factice partagée guard+client en test : cadencement exact et
   reproductible ; en production le temps réel écoulé maintient le limiter horloge-murale du guard sous budget.
+
+## Incrément S10-FIX-UA — goldens indépendants de l'environnement : source UA de `scope.md` (FIGÉ v1.50, 2026-12-12 ; base 17072ff)
+> 6 tests ROUGES sur la pile S10 (identiques à 14919ee) : `tests/test_burp_off_golden.py::test_burp_off_matches_golden`,
+> `tests/test_routing_single_card_golden.py::test_single_card_matches_golden`, `tests/test_cli_routing.py::test_single_card_routing_replays_the_golden`
+> (4 params). Cause : les 2 entrées `<STATE>/…/scope.md` de `tests/golden/burp_off.json` et de `tests/golden/routing_single_card.json` (S9, d4030e7)
+> figent `"bughunter-research/1.0 (authorized; toi@example.com)"` + `source: env`, enregistrées avec `BUGHUNTER_USER_AGENT` exporté. Aucun test ne
+> contrôlait la variable ⇒ `config.resolve_user_agent` (scope.json > config.toml > `$BUGHUNTER_USER_AGENT` > `FALLBACK_USER_AGENT`) rend `fallback` sur un
+> runner propre ⇒ ROUGE, hook pre-push bloqué. Second chemin ambiant : `config.load_dotenv()` (appelé par `cli.main`) fait `os.environ.setdefault` depuis
+> `./.env` du cwd, non défait par monkeypatch. Tests + goldens SEULS, `src/` INCHANGÉ. Gate `./scripts/check.sh`. I295–I298, hyp. 558.
+
+### S10-FIX-UA.1 Principe et mécanisme
+- **Aucun golden ne dépend d'une variable ambiante.** Fixture autouse SUITE-WIDE dans `tests/conftest.py` : `monkeypatch.delenv("BUGHUNTER_USER_AGENT",
+  raising=False)` avant CHAQUE test — SEULE variable effacée : config.toml/credentials.env ne se résolvent que sous `XDG_CONFIG_HOME`, déjà en tmp
+  (S5.7(1)), donc aucune autre variable ne déplace/injecte la source UA.
+- Un test qui exerce la source `env` pose une valeur FIXE via `monkeypatch.setenv` dans son PROPRE corps (jamais hérité du shell).
+- Tout test dont le run CLI rend scope.md/la source UA tourne en cwd = `tmp_path` (hyp. 558) : `monkeypatch.chdir(tmp_path)` dans `record_golden`
+  (`test_routing_single_card_golden.py`), `world` (`test_cli_routing.py`), `cw` (`test_campaign_routing.py`), `meta` (`test_remedy_backup_name.py`) ;
+  burp_off le faisait déjà. chdir autouse suite-wide REJETÉ (~20 tests utilisent des chemins relatifs au cwd : `models/`, `src/bughunter`).
+- Goldens régénérés à l'état contrôlé : les 4 entrées scope.md montrent `"bughunter-research scanner"` + `source: fallback` ; rien d'autre ne change.
+
+### S10-FIX-UA.2 INVARIANTS (binaires)
+- **I295 Isolation** — la fixture autouse de `tests/conftest.py` retire `BUGHUNTER_USER_AGENT` avant chaque test ; tout test de la source `env` pose une
+  valeur FIXE via `monkeypatch.setenv` dans son corps (`tests/conftest.py`, `tests/test_ambient_env_isolation.py`, 2 tests).
+- **I296 Golden régénéré à l'état contrôlé** — `git diff 17072ff -- tests/golden` ne touche QUE `burp_off.json` et `routing_single_card.json`, et dans
+  ceux-ci QUE la ligne valeur UA et la ligne `source:` de leurs entrées scope.md. Seule régénération de golden autorisée (cf. I294 précisé).
+- **I297 Indépendance prouvée** (reviewer) — `./scripts/check.sh` VERT avec `BUGHUNTER_USER_AGENT` exporté (valeur valide) ET sans. Constat ayant
+  motivé l'élargissement (`cw`, `meta`) : avant correctif, 9 tests ne passaient QUE parce que l'UA était déjà dans `os.environ` (exporté, ou fuité par
+  un test antérieur via `load_dotenv` du `.env` du checkout).
+- **I298 Périmètre** (reviewer, git) — `git diff --stat 17072ff` ⊂ {`PLAN.md`, `tests/conftest.py`, `tests/golden/burp_off.json`,
+  `tests/golden/routing_single_card.json`, `tests/test_routing_single_card_golden.py`, `tests/test_cli_routing.py`, `tests/test_burp_off_golden.py`,
+  `tests/test_campaign_routing.py`, `tests/test_remedy_backup_name.py`, `tests/test_ambient_env_isolation.py` (NOUVEAU)} ; `git diff 17072ff -- src`
+  VIDE.
+
+### S10-FIX-UA.3 Rôles, fichiers FIGÉS, hypothèse
+- **architect** : `PLAN.md`. **core-engineer** : `tests/conftest.py`, les 2 goldens, les 3 tests golden, `tests/test_campaign_routing.py` (`cw`),
+  `tests/test_remedy_backup_name.py` (`meta`), `tests/test_ambient_env_isolation.py` ; vérifie hyp. 558.
+  **reviewer** (sans écriture) : gate, I296–I298 ; mutant attendu ROUGE : retirer le scrub du conftest ⇒ les 6 tests ROUGES avec
+  `BUGHUNTER_USER_AGENT` exporté.
+- **hyp. 558** Chemin `.env` du cwd : TOUT test (golden ou non) dont le run `cli.main` rend scope.md/la source UA tourne en cwd = `tmp_path`, jamais
+  dans le checkout ⇒ `load_dotenv` n'y lit jamais le `.env` du checkout (vérifié par core-engineer) ; sinon ce `.env` réintroduirait par `setdefault`
+  une source ambiante non défaite par monkeypatch. chdir posé par fixture (`record_golden`, `world`, `cw`, `meta`, burp_off), PAS en autouse suite-wide
+  (~20 tests dépendent de chemins relatifs au cwd).

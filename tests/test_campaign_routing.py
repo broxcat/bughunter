@@ -164,6 +164,7 @@ class CW:
 @pytest.fixture
 def cw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
        capsys: pytest.CaptureFixture[str]) -> Iterator[CW]:
+    monkeypatch.chdir(tmp_path)  # load_dotenv() reads ./.env: never the checkout's
     state = tmp_path / "state"
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(state))
     paths = {cid: write_card(tmp_path / "cards" / f"{cid[:2]}.yaml", cid, **_ROOMY, **f)
