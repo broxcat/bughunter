@@ -141,8 +141,18 @@ from bughunter.mcp import (
 from bughunter.mcp.tools import runner_status_tool
 from bughunter.memory import Finding, Memory
 from bughunter.memory.durable import atomic_write_text
+from bughunter.orchestrator.autohunt import (
+    DEFAULT_MAX_LEADS,
+    DEFAULT_MAX_PER_CLASS,
+    AutoResult,
+    eligible_leads,
+    load_leads,
+    run_autohunt,
+    run_autovalidate,
+)
 from bughunter.orchestrator.context import load_agents_md, load_skill_md
 from bughunter.orchestrator.pipeline import (
+    Family,
     RuntimeDeps,
     run_hunt,
     run_hunt_cmdi,
@@ -1084,6 +1094,103 @@ def cmd_surface(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configured_families(accounts: dict[str, object] | None, *, mutation: bool) -> frozenset[
+    Family
+]:
+    """The families carrying a non-empty ``accounts.json`` config (PLAN §S10-C3.6, hyp. 562).
+
+    accounts.json keeps priority: auto-hunt SKIPS every family in this set (§I303). ``csrf``
+    only counts when ``--enable-mutation`` is set (it is MUTATING, otherwise unusable). Built
+    from the SAME per-family config helpers the model path uses, so the two agree exactly.
+    """
+    if accounts is None:
+        return frozenset()
+    present: set[Family] = set()
+    if _idor_inputs(accounts) is not None:
+        present.add("idor")
+    checks: tuple[tuple[Family, object], ...] = (
+        ("cmdi", _cmdi_config(accounts)),
+        ("xss", _xss_config(accounts)),
+        ("sqli", _sqli_config(accounts)),
+        ("ssti", _ssti_config(accounts)),
+        ("open_redirect", _open_redirect_config(accounts)),
+        ("cors", _cors_config(accounts)),
+        ("path_traversal", _path_traversal_config(accounts)),
+        ("nosqli", _nosqli_config(accounts)),
+        ("jwt", _jwt_config(accounts)),
+    )
+    for family, cfg in checks:
+        if cfg is not None:
+            present.add(family)
+    if mutation and _csrf_config(accounts) is not None:
+        present.add("csrf")
+    return frozenset(present)
+
+
+def _print_auto_drafts(result: AutoResult, memory: Memory) -> None:
+    """Print auto-hunt draft findings in the same style as the model path."""
+    for f in result.findings:
+        print(f"  draft {f.id}: {f.title} (status={f.status})")
+    print(f"draft findings: {len(result.findings)} -> {memory.findings_path}")
+
+
+def _run_pure_autohunt(
+    args: argparse.Namespace, scope: Scope, configured_families: frozenset[Family]
+) -> int:
+    """PURE auto-hunt (PLAN §S10-C3.6): recon-style, NO ModelCard, NO Provider (I300).
+
+    Builds the card-independent runtime directly (one ``build_guard``, one ``HttpClient`` so one
+    rate limit, a deterministic recon ``RunCtx``, an empty identity-less ``SessionStore``) exactly
+    like ``cmd_recon`` and drives ``run_autohunt`` over ``leads.json``.
+    """
+    guard = config.build_guard(scope, args.target)
+    http = HttpClient(guard)
+    memory = _memory(args.target)
+    ctx = _recon_ctx(args.target)
+    sessions = SessionStore()
+    print(f"target={args.target} model=(auto, deterministic) mode=auto-hunt")
+    try:
+        with http:
+            result = run_autohunt(
+                target=args.target, scope=scope, memory=memory, http=http, guard=guard,
+                sessions=sessions, ctx=ctx, configured_families=configured_families,
+                max_leads=args.max_leads, max_per_class=args.max_per_class,
+            )
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        return _fail(f"hunt aborted: {type(exc).__name__}: {exc}", 1)
+    _print_auto_drafts(result, memory)
+    print(f"next: bughunter validate {args.target}")
+    return 0
+
+
+def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
+    """PURE auto-validate (PLAN §S10-C3.6): recon-style, NO ModelCard, NO Provider (I300).
+
+    Re-tests the auto draft findings from ``leads.json`` with no accounts.json config present;
+    builds the card-independent runtime directly like :func:`_run_pure_autohunt`.
+    """
+    guard = config.build_guard(scope, args.target)
+    http = HttpClient(guard)
+    memory = _memory(args.target)
+    ctx = _recon_ctx(args.target)
+    sessions = SessionStore()
+    print(f"target={args.target} model=(auto, deterministic) mode=auto-validate")
+    try:
+        with http:
+            result = run_autovalidate(
+                target=args.target, scope=scope, memory=memory, http=http, guard=guard,
+                sessions=sessions, ctx=ctx, configured_families=frozenset(),
+                max_leads=args.max_leads, max_per_class=args.max_per_class,
+            )
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        return _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
+    for f in result.findings:
+        verdict = f.validator.verdict if f.validator else "?"
+        print(f"  {f.id}: {f.title} -> {verdict} (status={f.status})")
+    print(f"findings: {memory.findings_path}")
+    return 0
+
+
 def cmd_hunt(args: argparse.Namespace) -> int:
     """Hunt for IDOR via the model when accounts.json gives an id_map; else probe seeds.
 
@@ -1096,14 +1203,6 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     if not 1 <= args.max_steps <= MAX_STEPS_CAP:  # S2-5: before any card/provider/request
         return _fail(f"--max-steps must be in 1..{MAX_STEPS_CAP}, got {args.max_steps}")
     config.load_dotenv()
-    chosen = _command_card(args, "hunt")
-    if chosen is None:
-        return 2
-    card, routing = chosen
-    scope = _resolve_scope(args.target, create=False)
-    if scope is None:
-        return 2
-    deps, http = _build_deps(args, scope, card)
     accounts = None if args.goal else _load_accounts(args.target)
     idor = _idor_inputs(accounts) if accounts is not None else None
     cmdi = _cmdi_config(accounts) if accounts is not None else None
@@ -1117,6 +1216,38 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     jwt = _jwt_config(accounts) if accounts is not None else None
     enable_timing = bool(getattr(args, "enable_timing", False))
     enable_second_order = bool(getattr(args, "enable_second_order", False))
+    mutation = bool(getattr(args, "enable_mutation", False))
+    csrf = _csrf_config(accounts) if (accounts is not None and mutation) else None
+    configured_families = _configured_families(accounts, mutation=mutation)
+    has_configured = (
+        idor is not None or cmdi is not None or xss is not None
+        or sqli is not None or ssti is not None or open_redirect is not None
+        or cors is not None or path_traversal is not None or nosqli is not None
+        or jwt is not None or csrf is not None
+    )
+    # Auto-hunt (ZERO model, hyp. 559) fills the classes accounts.json does NOT configure, from
+    # leads.json, UNLESS the user drives the loop with --goal (hyp. 563). Computed once to decide
+    # the path; the per-probe scope re-check happens inside run_autohunt (§.3).
+    auto_eligibles = (
+        eligible_leads(load_leads(args.target), configured_families=configured_families)
+        if args.goal is None else []
+    )
+    # PURE AUTO: no configured vertical, no --goal, and eligible leads exist => recon-style, NO
+    # ModelCard and NO Provider (I300). This REPLACES the generic model fallback only here.
+    if not has_configured and args.goal is None and auto_eligibles:
+        scope = _resolve_scope(args.target, create=False)
+        if scope is None:
+            return 2
+        return _run_pure_autohunt(args, scope, configured_families)
+    # MODEL PATH (card required): preserve today's card->scope order byte-for-byte.
+    chosen = _command_card(args, "hunt")
+    if chosen is None:
+        return 2
+    card, routing = chosen
+    scope = _resolve_scope(args.target, create=False)
+    if scope is None:
+        return 2
+    deps, http = _build_deps(args, scope, card)
     if (
         sqli is not None and not enable_second_order
         and any(p.setter is not None for p in sqli[1])
@@ -1127,20 +1258,13 @@ def cmd_hunt(args: argparse.Namespace) -> int:
             "--enable-second-order to test it.",
             file=sys.stderr,
         )
-    mutation = bool(getattr(args, "enable_mutation", False))
-    csrf = _csrf_config(accounts) if (accounts is not None and mutation) else None
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
         print(
             "note: accounts.json has a 'csrf' block but CSRF is MUTATING and off by "
             "default; re-run with --enable-mutation to test it.",
             file=sys.stderr,
         )
-    if (
-        idor is not None or cmdi is not None or xss is not None
-        or sqli is not None or ssti is not None or open_redirect is not None
-        or cors is not None or path_traversal is not None or nosqli is not None
-        or jwt is not None or csrf is not None
-    ):
+    if has_configured:
         findings = []
         try:
             with http, deps.logger:
@@ -1254,6 +1378,18 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     findings += run_hunt_csrf(
                         deps, identity=csrf_identity, points=csrf_points
                     )
+                if args.goal is None and auto_eligibles:
+                    # Auto-hunt the unconfigured classes on the SAME guard/http/memory (one rate
+                    # limit) with a fresh identity-less SessionStore (ZERO model, I300/I303/I307).
+                    print(
+                        f"target={args.target} model=(auto, deterministic) mode=auto-hunt"
+                    )
+                    findings += run_autohunt(
+                        target=args.target, scope=scope, memory=deps.memory, http=http,
+                        guard=deps.guard, sessions=SessionStore(), ctx=deps.ctx,
+                        configured_families=configured_families,
+                        max_leads=args.max_leads, max_per_class=args.max_per_class,
+                    ).findings
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
             print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
@@ -1302,13 +1438,6 @@ def cmd_validate(args: argparse.Namespace) -> int:
     """Independent re-test of draft findings (IDOR, cmdi, xss, sqli, ssti, open_redirect, cors,
     path_traversal, nosqli, jwt and/or csrf, per accounts.json)."""
     config.load_dotenv()
-    chosen = _command_card(args, "validate")
-    if chosen is None:
-        return 2
-    card, _routing = chosen
-    scope = _resolve_scope(args.target, create=False)
-    if scope is None:
-        return 2
     accounts = _load_accounts(args.target)
     idor = _idor_inputs(accounts)
     cmdi = _cmdi_config(accounts)
@@ -1324,17 +1453,32 @@ def cmd_validate(args: argparse.Namespace) -> int:
     enable_second_order = bool(getattr(args, "enable_second_order", False))
     mutation = bool(getattr(args, "enable_mutation", False))
     csrf = _csrf_config(accounts) if mutation else None
+    has_config = not (
+        idor is None and cmdi is None and xss is None and sqli is None
+        and ssti is None and open_redirect is None and cors is None
+        and path_traversal is None and nosqli is None and jwt is None and csrf is None
+    )
+    # PURE AUTO validate (I300): NO accounts.json but leads.json present => recon-style, NO card.
+    if accounts is None and load_leads(args.target):
+        scope = _resolve_scope(args.target, create=False)
+        if scope is None:
+            return 2
+        return _run_pure_autovalidate(args, scope)
+    # MODEL PATH: preserve today's card->scope order byte-for-byte.
+    chosen = _command_card(args, "validate")
+    if chosen is None:
+        return 2
+    card, _routing = chosen
+    scope = _resolve_scope(args.target, create=False)
+    if scope is None:
+        return 2
     if accounts is not None and not mutation and _csrf_config(accounts) is not None:
         print(
             "note: accounts.json has a 'csrf' block but CSRF is MUTATING and off by "
             "default; re-run validate with --enable-mutation to re-test it.",
             file=sys.stderr,
         )
-    if (
-        idor is None and cmdi is None and xss is None and sqli is None
-        and ssti is None and open_redirect is None and cors is None
-        and path_traversal is None and nosqli is None and jwt is None and csrf is None
-    ):
+    if not has_config:
         print(
             "validate needs a test-account config. Create "
             f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi, xss, "
@@ -4243,6 +4387,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--enable-second-order", action="store_true", dest="enable_second_order",
         help="enable SQLi second-order points (the setter WRITES server state); off by default",
     )
+    p_hunt.add_argument(
+        "--max-leads", type=int, default=DEFAULT_MAX_LEADS, dest="max_leads",
+        help=f"auto-hunt: max leads probed across all classes (default {DEFAULT_MAX_LEADS})",
+    )
+    p_hunt.add_argument(
+        "--max-per-class", type=int, default=DEFAULT_MAX_PER_CLASS, dest="max_per_class",
+        help=f"auto-hunt: max leads probed per class (default {DEFAULT_MAX_PER_CLASS})",
+    )
     p_hunt.set_defaults(func=cmd_hunt)
 
     p_validate = sub.add_parser("validate", aliases=["v"], help="independent re-test of findings")
@@ -4258,6 +4410,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_validate.add_argument(
         "--enable-second-order", action="store_true", dest="enable_second_order",
         help="enable SQLi second-order re-test (the setter WRITES server state); off by default",
+    )
+    p_validate.add_argument(
+        "--max-leads", type=int, default=DEFAULT_MAX_LEADS, dest="max_leads",
+        help=f"auto-validate: max leads re-tested across all classes (default {DEFAULT_MAX_LEADS})",
+    )
+    p_validate.add_argument(
+        "--max-per-class", type=int, default=DEFAULT_MAX_PER_CLASS, dest="max_per_class",
+        help=f"auto-validate: max leads re-tested per class (default {DEFAULT_MAX_PER_CLASS})",
     )
     p_validate.set_defaults(func=cmd_validate)
 

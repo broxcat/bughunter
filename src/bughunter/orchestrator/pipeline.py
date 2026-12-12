@@ -711,6 +711,71 @@ def _endpoint_param(ep: Endpoint) -> str:
     return str(ep.params[0].get("name", "")) if ep.params else ""
 
 
+def decide_hunt_cmdi(
+    memory: Memory, model_id: str, ep: Endpoint, point: CmdiPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
+) -> HuntOutcome:
+    """Decision tail of :func:`hunt_cmdi_one` (PURE; PLAN §S10-C3.5).
+
+    Extracted verbatim so the model path ({hunt,validate}_cmdi_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
+    """
+    digest = digest_facts("cmdi", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a
+        # later run (e.g. after the rate limit clears) retries it instead of silently
+        # skipping it forever.
+        return HuntOutcome(ep.id, "cmdi", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    # A real probe result (positive or negative) marks the endpoint tested for cmdi
+    # (append-only update; folds last-wins).
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
+    )
+    executed = bool(facts.get("executed"))
+    hyp = memory.add_hypothesis(
+        Hypothesis(
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="cmdi",
+            wstg=["WSTG-INPV-12"], state="confirmed" if executed else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if executed else "no command execution proven",
+            skill="cmdi", agent="hunter", model_id=model_id,
+        )
+    )
+    if not (executed and facts.get("captured")):
+        return HuntOutcome(ep.id, "cmdi", probed=True, positive=executed,
+                           hypothesis=hyp, finding=None, digest=digest)
+    sep = facts.get("separator_used")
+    finding = Finding(
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Command injection on {ep.path} [{point.param}]",
+        severity="CRITICAL", cwe=["CWE-78"], wstg=["WSTG-INPV-12"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a benign shell-injection payload that asks the "
+            f"shell to COMPUTE an arithmetic expression (echo $((A*B))), using "
+            f"separator '{sep}'.",
+            "Observe that the response contains the COMPUTED product (which was never "
+            "present in the payload text), proving the server executed the command "
+            "rather than merely reflecting the input.",
+            f"Confirmed via separator '{sep}' with a captured request/response pair.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = memory.add_finding(finding)
+    return HuntOutcome(ep.id, "cmdi", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
 def hunt_cmdi_one(
     deps: RuntimeDeps, ep: Endpoint, point: CmdiPoint, *, identity: str | None,
     feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -732,58 +797,45 @@ def hunt_cmdi_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "cmdi_probe")
+    return decide_hunt_cmdi(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_cmdi(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: CmdiPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_cmdi_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
     digest = digest_facts("cmdi", facts)
-    if facts is None:
-        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a
-        # later run (e.g. after the rate limit clears) retries it instead of silently
-        # skipping it forever.
-        return HuntOutcome(ep.id, "cmdi", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    # A real probe result (positive or negative) marks the endpoint tested for cmdi
-    # (append-only update; folds last-wins).
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
+    confirmed = bool(facts and facts.get("executed") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "cmdi", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
     )
-    executed = bool(facts.get("executed"))
-    hyp = deps.memory.add_hypothesis(
-        Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="cmdi",
-            wstg=["WSTG-INPV-12"], state="confirmed" if executed else "rejected",
-            rationale=str(facts.get("diff", "")),
-            reject_reason=None if executed else "no command execution proven",
-            skill="cmdi", agent="hunter", model_id=deps.card.id,
-        )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
     )
-    if not (executed and facts.get("captured")):
-        return HuntOutcome(ep.id, "cmdi", probed=True, positive=executed,
-                           hypothesis=hyp, finding=None, digest=digest)
-    sep = facts.get("separator_used")
-    finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-        title=f"Command injection on {ep.path} [{point.param}]",
-        severity="CRITICAL", cwe=["CWE-78"], wstg=["WSTG-INPV-12"],
-        repro_steps=[
-            f"Send a {point.method} request to {ep.url} with parameter "
-            f"'{point.param}' set to a benign shell-injection payload that asks the "
-            f"shell to COMPUTE an arithmetic expression (echo $((A*B))), using "
-            f"separator '{sep}'.",
-            "Observe that the response contains the COMPUTED product (which was never "
-            "present in the payload text), proving the server executed the command "
-            "rather than merely reflecting the input.",
-            f"Confirmed via separator '{sep}' with a captured request/response pair.",
-        ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
-        validator=None, status="draft",
-    )
-    saved = deps.memory.add_finding(finding)
-    return HuntOutcome(ep.id, "cmdi", probed=True, positive=True,
-                       hypothesis=hyp, finding=saved, digest=digest)
+    return ValidateOutcome(finding.id, "cmdi", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_cmdi_one(
@@ -811,27 +863,13 @@ def validate_cmdi_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "cmdi_probe")
-    digest = digest_facts("cmdi", facts)
-    confirmed = bool(facts and facts.get("executed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "cmdi", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_cmdi(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "cmdi", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_cmdi(
@@ -883,6 +921,69 @@ def run_validate_cmdi(
 # un-escaped). A positive is REFLECTION, not browser-verified execution — the finding says so.
 
 
+def decide_hunt_xss(
+    memory: Memory, model_id: str, ep: Endpoint, point: XssPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
+) -> HuntOutcome:
+    """Decision tail of :func:`hunt_xss_one` (PURE; PLAN §S10-C3.5).
+
+    Extracted verbatim so the model path ({hunt,validate}_xss_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
+    """
+    digest = digest_facts("xss", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "xss", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
+    )
+    reflected = bool(facts.get("reflected_unescaped"))
+    hyp = memory.add_hypothesis(
+        Hypothesis(
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="xss",
+            wstg=["WSTG-INPV-01"], state="confirmed" if reflected else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if reflected else "no un-escaped reflection in HTML",
+            skill="xss", agent="hunter", model_id=model_id,
+        )
+    )
+    if not (reflected and facts.get("captured")):
+        return HuntOutcome(ep.id, "xss", probed=True, positive=reflected,
+                           hypothesis=hyp, finding=None, digest=digest)
+    variant = facts.get("variant_used")
+    finding = Finding(
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Reflected XSS on {ep.path} [{point.param}]",
+        severity="MEDIUM", cwe=["CWE-79"], wstg=["WSTG-INPV-01"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a benign, inert nonce-tag marker (variant "
+            f"'{variant}', e.g. an unknown tag or a non-script event-handler tag).",
+            "Observe that the marker's '<' and '>' are reflected into the HTML response "
+            "UN-escaped (not as &lt;/&gt;) and were absent from the baseline — the input "
+            "broke out of its context.",
+            "Note: confirmation is un-escaped reflection in an HTML context; browser "
+            "EXECUTION was not verified (bughunter has no DOM). Replay in a browser to "
+            "confirm script execution.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = memory.add_finding(finding)
+    return HuntOutcome(ep.id, "xss", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
 def hunt_xss_one(
     deps: RuntimeDeps, ep: Endpoint, point: XssPoint, *, identity: str | None,
     feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -903,56 +1004,45 @@ def hunt_xss_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "xss_probe")
+    return decide_hunt_xss(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_xss(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: XssPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_xss_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
     digest = digest_facts("xss", facts)
-    if facts is None:
-        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
-        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
-        return HuntOutcome(ep.id, "xss", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
+    confirmed = bool(facts and facts.get("reflected_unescaped") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "xss", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
     )
-    reflected = bool(facts.get("reflected_unescaped"))
-    hyp = deps.memory.add_hypothesis(
-        Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="xss",
-            wstg=["WSTG-INPV-01"], state="confirmed" if reflected else "rejected",
-            rationale=str(facts.get("diff", "")),
-            reject_reason=None if reflected else "no un-escaped reflection in HTML",
-            skill="xss", agent="hunter", model_id=deps.card.id,
-        )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
     )
-    if not (reflected and facts.get("captured")):
-        return HuntOutcome(ep.id, "xss", probed=True, positive=reflected,
-                           hypothesis=hyp, finding=None, digest=digest)
-    variant = facts.get("variant_used")
-    finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-        title=f"Reflected XSS on {ep.path} [{point.param}]",
-        severity="MEDIUM", cwe=["CWE-79"], wstg=["WSTG-INPV-01"],
-        repro_steps=[
-            f"Send a {point.method} request to {ep.url} with parameter "
-            f"'{point.param}' set to a benign, inert nonce-tag marker (variant "
-            f"'{variant}', e.g. an unknown tag or a non-script event-handler tag).",
-            "Observe that the marker's '<' and '>' are reflected into the HTML response "
-            "UN-escaped (not as &lt;/&gt;) and were absent from the baseline — the input "
-            "broke out of its context.",
-            "Note: confirmation is un-escaped reflection in an HTML context; browser "
-            "EXECUTION was not verified (bughunter has no DOM). Replay in a browser to "
-            "confirm script execution.",
-        ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
-        validator=None, status="draft",
-    )
-    saved = deps.memory.add_finding(finding)
-    return HuntOutcome(ep.id, "xss", probed=True, positive=True,
-                       hypothesis=hyp, finding=saved, digest=digest)
+    return ValidateOutcome(finding.id, "xss", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_xss_one(
@@ -980,27 +1070,13 @@ def validate_xss_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "xss_probe")
-    digest = digest_facts("xss", facts)
-    confirmed = bool(facts and facts.get("reflected_unescaped") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "xss", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_xss(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "xss", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_xss(
@@ -1054,6 +1130,68 @@ def run_validate_xss(
 # baseline). A positive proves TEMPLATE EVALUATION, not RCE — the finding says so.
 
 
+def decide_hunt_ssti(
+    memory: Memory, model_id: str, ep: Endpoint, point: SstiPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
+) -> HuntOutcome:
+    """Decision tail of :func:`hunt_ssti_one` (PURE; PLAN §S10-C3.5).
+
+    Extracted verbatim so the model path ({hunt,validate}_ssti_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
+    """
+    digest = digest_facts("ssti", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "ssti", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "ssti"}))
+    )
+    evaluated = bool(facts.get("evaluated"))
+    hyp = memory.add_hypothesis(
+        Hypothesis(
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="ssti",
+            wstg=["WSTG-INPV-18"], state="confirmed" if evaluated else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if evaluated else "no server-side template evaluation proven",
+            skill="ssti", agent="hunter", model_id=model_id,
+        )
+    )
+    if not (evaluated and facts.get("captured")):
+        return HuntOutcome(ep.id, "ssti", probed=True, positive=evaluated,
+                           hypothesis=hyp, finding=None, digest=digest)
+    variant = facts.get("variant_used")
+    finding = Finding(
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Server-side template injection on {ep.path} [{point.param}]",
+        severity="HIGH", cwe=["CWE-1336", "CWE-94"], wstg=["WSTG-INPV-18"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a benign template expression that asks the engine to "
+            f"COMPUTE integer arithmetic (variant '{variant}', e.g. the product 1337*7331).",
+            "Observe that the response contains the COMPUTED product 9801547, which was "
+            "never present in the payload text and was absent from the baseline — the server "
+            "EVALUATED the expression as a template (proven evaluation, not reflection).",
+            "Note: this proves TEMPLATE EVALUATION with benign integer arithmetic only (no "
+            "code-execution gadget was sent). Escalation to RCE is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = memory.add_finding(finding)
+    return HuntOutcome(ep.id, "ssti", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
 def hunt_ssti_one(
     deps: RuntimeDeps, ep: Endpoint, point: SstiPoint, *, identity: str | None,
     feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -1078,55 +1216,45 @@ def hunt_ssti_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "ssti_probe")
+    return decide_hunt_ssti(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_ssti(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: SstiPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_ssti_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
     digest = digest_facts("ssti", facts)
-    if facts is None:
-        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
-        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
-        return HuntOutcome(ep.id, "ssti", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "ssti"}))
+    confirmed = bool(facts and facts.get("evaluated") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "ssti", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
     )
-    evaluated = bool(facts.get("evaluated"))
-    hyp = deps.memory.add_hypothesis(
-        Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="ssti",
-            wstg=["WSTG-INPV-18"], state="confirmed" if evaluated else "rejected",
-            rationale=str(facts.get("diff", "")),
-            reject_reason=None if evaluated else "no server-side template evaluation proven",
-            skill="ssti", agent="hunter", model_id=deps.card.id,
-        )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
     )
-    if not (evaluated and facts.get("captured")):
-        return HuntOutcome(ep.id, "ssti", probed=True, positive=evaluated,
-                           hypothesis=hyp, finding=None, digest=digest)
-    variant = facts.get("variant_used")
-    finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-        title=f"Server-side template injection on {ep.path} [{point.param}]",
-        severity="HIGH", cwe=["CWE-1336", "CWE-94"], wstg=["WSTG-INPV-18"],
-        repro_steps=[
-            f"Send a {point.method} request to {ep.url} with parameter "
-            f"'{point.param}' set to a benign template expression that asks the engine to "
-            f"COMPUTE integer arithmetic (variant '{variant}', e.g. the product 1337*7331).",
-            "Observe that the response contains the COMPUTED product 9801547, which was "
-            "never present in the payload text and was absent from the baseline — the server "
-            "EVALUATED the expression as a template (proven evaluation, not reflection).",
-            "Note: this proves TEMPLATE EVALUATION with benign integer arithmetic only (no "
-            "code-execution gadget was sent). Escalation to RCE is left to a human, in scope.",
-        ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
-        validator=None, status="draft",
-    )
-    saved = deps.memory.add_finding(finding)
-    return HuntOutcome(ep.id, "ssti", probed=True, positive=True,
-                       hypothesis=hyp, finding=saved, digest=digest)
+    return ValidateOutcome(finding.id, "ssti", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_ssti_one(
@@ -1154,27 +1282,13 @@ def validate_ssti_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "ssti_probe")
-    digest = digest_facts("ssti", facts)
-    confirmed = bool(facts and facts.get("evaluated") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "ssti", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_ssti(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "ssti", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_ssti(
@@ -1229,6 +1343,68 @@ def run_validate_ssti(
 # baseline). The redirect is NEVER followed. The skill DIR is hyphenated ("open-redirect").
 
 
+def decide_hunt_open_redirect(
+    memory: Memory, model_id: str, ep: Endpoint, point: OpenRedirectPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
+) -> HuntOutcome:
+    """Decision tail of :func:`hunt_open_redirect_one` (PURE; PLAN §S10-C3.5).
+
+    Extracted verbatim so the model path ({hunt,validate}_open_redirect_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
+    """
+    digest = digest_facts("open_redirect", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "open_redirect", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "open_redirect"}))
+    )
+    redirected = bool(facts.get("redirected_offsite"))
+    hyp = memory.add_hypothesis(
+        Hypothesis(
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="open_redirect",
+            wstg=["WSTG-CLNT-04"], state="confirmed" if redirected else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if redirected else "no off-domain redirect controlled by input",
+            skill="open-redirect", agent="hunter", model_id=model_id,
+        )
+    )
+    if not (redirected and facts.get("captured")):
+        return HuntOutcome(ep.id, "open_redirect", probed=True, positive=redirected,
+                           hypothesis=hyp, finding=None, digest=digest)
+    vector = facts.get("vector")
+    finding = Finding(
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Open redirect on {ep.path} [{point.param}]",
+        severity="MEDIUM", cwe=["CWE-601"], wstg=["WSTG-CLNT-04"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a benign off-domain host (a reserved .example host that "
+            f"is never contacted).",
+            f"Observe that the off-domain host is named as the redirect target in the "
+            f"response's {vector} (Location header / meta-refresh / JS sink) and was absent "
+            f"from a same-site baseline — the parameter controls the redirect destination.",
+            "Note: the redirect was NOT followed (read-only confirmation). Escalation "
+            "(phishing / OAuth token theft) is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = memory.add_finding(finding)
+    return HuntOutcome(ep.id, "open_redirect", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
 def hunt_open_redirect_one(
     deps: RuntimeDeps, ep: Endpoint, point: OpenRedirectPoint, *, identity: str | None,
     feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -1250,55 +1426,45 @@ def hunt_open_redirect_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "open_redirect_probe")
+    return decide_hunt_open_redirect(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_open_redirect(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: OpenRedirectPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_open_redirect_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
     digest = digest_facts("open_redirect", facts)
-    if facts is None:
-        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
-        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
-        return HuntOutcome(ep.id, "open_redirect", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "open_redirect"}))
+    confirmed = bool(facts and facts.get("redirected_offsite") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "open_redirect", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
     )
-    redirected = bool(facts.get("redirected_offsite"))
-    hyp = deps.memory.add_hypothesis(
-        Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="open_redirect",
-            wstg=["WSTG-CLNT-04"], state="confirmed" if redirected else "rejected",
-            rationale=str(facts.get("diff", "")),
-            reject_reason=None if redirected else "no off-domain redirect controlled by input",
-            skill="open-redirect", agent="hunter", model_id=deps.card.id,
-        )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
     )
-    if not (redirected and facts.get("captured")):
-        return HuntOutcome(ep.id, "open_redirect", probed=True, positive=redirected,
-                           hypothesis=hyp, finding=None, digest=digest)
-    vector = facts.get("vector")
-    finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-        title=f"Open redirect on {ep.path} [{point.param}]",
-        severity="MEDIUM", cwe=["CWE-601"], wstg=["WSTG-CLNT-04"],
-        repro_steps=[
-            f"Send a {point.method} request to {ep.url} with parameter "
-            f"'{point.param}' set to a benign off-domain host (a reserved .example host that "
-            f"is never contacted).",
-            f"Observe that the off-domain host is named as the redirect target in the "
-            f"response's {vector} (Location header / meta-refresh / JS sink) and was absent "
-            f"from a same-site baseline — the parameter controls the redirect destination.",
-            "Note: the redirect was NOT followed (read-only confirmation). Escalation "
-            "(phishing / OAuth token theft) is left to a human, in scope.",
-        ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
-        validator=None, status="draft",
-    )
-    saved = deps.memory.add_finding(finding)
-    return HuntOutcome(ep.id, "open_redirect", probed=True, positive=True,
-                       hypothesis=hyp, finding=saved, digest=digest)
+    return ValidateOutcome(finding.id, "open_redirect", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_open_redirect_one(
@@ -1326,27 +1492,13 @@ def validate_open_redirect_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "open_redirect_probe")
-    digest = digest_facts("open_redirect", facts)
-    confirmed = bool(facts and facts.get("redirected_offsite") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "open_redirect", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_open_redirect(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "open_redirect", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_open_redirect(
@@ -1400,6 +1552,65 @@ def run_validate_open_redirect(
 # Access-Control-Allow-Credentials is true. No credentialed request is ever issued.
 
 
+def decide_hunt_cors(
+    memory: Memory, model_id: str, ep: Endpoint, point: CorsPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
+) -> HuntOutcome:
+    """Decision tail of :func:`hunt_cors_one` (PURE; PLAN §S10-C3.5).
+
+    Extracted verbatim so the model path ({hunt,validate}_cors_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
+    """
+    digest = digest_facts("cors", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint.
+        return HuntOutcome(ep.id, "cors", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cors"}))
+    )
+    reflected = bool(facts.get("reflected_with_credentials"))
+    hyp = memory.add_hypothesis(
+        Hypothesis(
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="cors",
+            wstg=["WSTG-CLNT-07"], state="confirmed" if reflected else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if reflected else "no arbitrary Origin reflected with credentials",
+            skill="cors", agent="hunter", model_id=model_id,
+        )
+    )
+    if not (reflected and facts.get("captured")):
+        return HuntOutcome(ep.id, "cors", probed=True, positive=reflected,
+                           hypothesis=hyp, finding=None, digest=digest)
+    finding = Finding(
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Insecure CORS configuration on {ep.path}",
+        severity="MEDIUM", cwe=["CWE-942", "CWE-346"], wstg=["WSTG-CLNT-07"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with an arbitrary Origin header (a "
+            f"reserved .example host).",
+            "Observe that the response reflects that arbitrary Origin in "
+            "Access-Control-Allow-Origin AND sets Access-Control-Allow-Credentials: true — "
+            "any origin can read authenticated responses.",
+            "Note: no credentialed cross-origin request was issued (read-only). A bare '*' "
+            "without credentials would NOT be a finding.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = memory.add_finding(finding)
+    return HuntOutcome(ep.id, "cors", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
 def hunt_cors_one(
     deps: RuntimeDeps, ep: Endpoint, point: CorsPoint, *, identity: str | None,
     feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -1420,52 +1631,45 @@ def hunt_cors_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "cors_probe")
+    return decide_hunt_cors(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_cors(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: CorsPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_cors_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
     digest = digest_facts("cors", facts)
-    if facts is None:
-        # Scope-denied / errored / no request sent: don't freeze the endpoint.
-        return HuntOutcome(ep.id, "cors", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cors"}))
+    confirmed = bool(facts and facts.get("reflected_with_credentials") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "cors", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
     )
-    reflected = bool(facts.get("reflected_with_credentials"))
-    hyp = deps.memory.add_hypothesis(
-        Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="cors",
-            wstg=["WSTG-CLNT-07"], state="confirmed" if reflected else "rejected",
-            rationale=str(facts.get("diff", "")),
-            reject_reason=None if reflected else "no arbitrary Origin reflected with credentials",
-            skill="cors", agent="hunter", model_id=deps.card.id,
-        )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
     )
-    if not (reflected and facts.get("captured")):
-        return HuntOutcome(ep.id, "cors", probed=True, positive=reflected,
-                           hypothesis=hyp, finding=None, digest=digest)
-    finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-        title=f"Insecure CORS configuration on {ep.path}",
-        severity="MEDIUM", cwe=["CWE-942", "CWE-346"], wstg=["WSTG-CLNT-07"],
-        repro_steps=[
-            f"Send a {point.method} request to {ep.url} with an arbitrary Origin header (a "
-            f"reserved .example host).",
-            "Observe that the response reflects that arbitrary Origin in "
-            "Access-Control-Allow-Origin AND sets Access-Control-Allow-Credentials: true — "
-            "any origin can read authenticated responses.",
-            "Note: no credentialed cross-origin request was issued (read-only). A bare '*' "
-            "without credentials would NOT be a finding.",
-        ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
-        validator=None, status="draft",
-    )
-    saved = deps.memory.add_finding(finding)
-    return HuntOutcome(ep.id, "cors", probed=True, positive=True,
-                       hypothesis=hyp, finding=saved, digest=digest)
+    return ValidateOutcome(finding.id, "cors", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_cors_one(
@@ -1492,27 +1696,13 @@ def validate_cors_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "cors_probe")
-    digest = digest_facts("cors", facts)
-    confirmed = bool(facts and facts.get("reflected_with_credentials") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "cors", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_cors(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "cors", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_cors(
@@ -1567,6 +1757,70 @@ def run_validate_cors(
 # hyphenated ("path-traversal").
 
 
+def decide_hunt_path_traversal(
+    memory: Memory, model_id: str, ep: Endpoint, point: PathTraversalPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
+) -> HuntOutcome:
+    """Decision tail of :func:`hunt_path_traversal_one` (PURE; PLAN §S10-C3.5).
+
+    Extracted verbatim so the model path ({hunt,validate}_path_traversal_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
+    """
+    digest = digest_facts("path_traversal", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "path_traversal", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "path_traversal"}))
+    )
+    traversed = bool(facts.get("traversed"))
+    hyp = memory.add_hypothesis(
+        Hypothesis(
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="path_traversal",
+            wstg=["WSTG-ATHZ-01"], state="confirmed" if traversed else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=None if traversed else "no input-controlled directory traversal proven",
+            skill="path-traversal", agent="hunter", model_id=model_id,
+        )
+    )
+    if not (traversed and facts.get("captured")):
+        return HuntOutcome(ep.id, "path_traversal", probed=True, positive=traversed,
+                           hypothesis=hyp, finding=None, digest=digest)
+    variant = facts.get("variant_used")
+    finding = Finding(
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"Path traversal on {ep.path} [{point.param}]",
+        severity="HIGH", cwe=["CWE-22"], wstg=["WSTG-ATHZ-01"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' set to a depth-escalating '../' sequence prefixed to the basename "
+            f"of the PUBLIC marker file '{point.known_file}' (variant '{variant}').",
+            f"Observe that the response body equals a direct fetch of the public file "
+            f"'{point.known_file}' OCTET FOR OCTET, while a benign non-traversing baseline "
+            f"differed — so the '../' sequence (not a sink that always serves that file) "
+            f"controls which file is returned.",
+            "Note: the ONLY file targeted was the caller-declared PUBLIC marker; no sensitive "
+            "path was read and nothing was extracted (read-only confirmation). Escalation to a "
+            "sensitive file is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = memory.add_finding(finding)
+    return HuntOutcome(ep.id, "path_traversal", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
 def hunt_path_traversal_one(
     deps: RuntimeDeps, ep: Endpoint, point: PathTraversalPoint, *, identity: str | None,
     feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -1588,57 +1842,45 @@ def hunt_path_traversal_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "path_traversal_probe")
+    return decide_hunt_path_traversal(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_path_traversal(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: PathTraversalPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_path_traversal_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
     digest = digest_facts("path_traversal", facts)
-    if facts is None:
-        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
-        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
-        return HuntOutcome(ep.id, "path_traversal", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "path_traversal"}))
+    confirmed = bool(facts and facts.get("traversed") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "path_traversal", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
     )
-    traversed = bool(facts.get("traversed"))
-    hyp = deps.memory.add_hypothesis(
-        Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="path_traversal",
-            wstg=["WSTG-ATHZ-01"], state="confirmed" if traversed else "rejected",
-            rationale=str(facts.get("diff", "")),
-            reject_reason=None if traversed else "no input-controlled directory traversal proven",
-            skill="path-traversal", agent="hunter", model_id=deps.card.id,
-        )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
     )
-    if not (traversed and facts.get("captured")):
-        return HuntOutcome(ep.id, "path_traversal", probed=True, positive=traversed,
-                           hypothesis=hyp, finding=None, digest=digest)
-    variant = facts.get("variant_used")
-    finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-        title=f"Path traversal on {ep.path} [{point.param}]",
-        severity="HIGH", cwe=["CWE-22"], wstg=["WSTG-ATHZ-01"],
-        repro_steps=[
-            f"Send a {point.method} request to {ep.url} with parameter "
-            f"'{point.param}' set to a depth-escalating '../' sequence prefixed to the basename "
-            f"of the PUBLIC marker file '{point.known_file}' (variant '{variant}').",
-            f"Observe that the response body equals a direct fetch of the public file "
-            f"'{point.known_file}' OCTET FOR OCTET, while a benign non-traversing baseline "
-            f"differed — so the '../' sequence (not a sink that always serves that file) "
-            f"controls which file is returned.",
-            "Note: the ONLY file targeted was the caller-declared PUBLIC marker; no sensitive "
-            "path was read and nothing was extracted (read-only confirmation). Escalation to a "
-            "sensitive file is left to a human, in scope.",
-        ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
-        validator=None, status="draft",
-    )
-    saved = deps.memory.add_finding(finding)
-    return HuntOutcome(ep.id, "path_traversal", probed=True, positive=True,
-                       hypothesis=hyp, finding=saved, digest=digest)
+    return ValidateOutcome(finding.id, "path_traversal", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_path_traversal_one(
@@ -1666,27 +1908,13 @@ def validate_path_traversal_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "path_traversal_probe")
-    digest = digest_facts("path_traversal", facts)
-    confirmed = bool(facts and facts.get("traversed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "path_traversal", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_path_traversal(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "path_traversal", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_path_traversal(
@@ -1740,6 +1968,72 @@ def run_validate_path_traversal(
 # operator differential over captured bytes). No data is ever extracted.
 
 
+def decide_hunt_nosqli(
+    memory: Memory, model_id: str, ep: Endpoint, point: NosqliPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
+) -> HuntOutcome:
+    """Decision tail of :func:`hunt_nosqli_one` (PURE; PLAN §S10-C3.5).
+
+    Extracted verbatim so the model path ({hunt,validate}_nosqli_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
+    """
+    digest = digest_facts("nosqli", facts)
+    if facts is None:
+        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
+        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
+        return HuntOutcome(ep.id, "nosqli", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "nosqli"}))
+    )
+    confirmed_signal = bool(facts.get("confirmed"))
+    hyp = memory.add_hypothesis(
+        Hypothesis(
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="nosqli",
+            wstg=["WSTG-INPV-05"], state="confirmed" if confirmed_signal else "rejected",
+            rationale=str(facts.get("diff", "")),
+            reject_reason=(
+                None if confirmed_signal else "no reproducible NoSQL operator differential"
+            ),
+            skill="nosqli", agent="hunter", model_id=model_id,
+        )
+    )
+    if not (confirmed_signal and facts.get("captured")):
+        return HuntOutcome(ep.id, "nosqli", probed=True, positive=confirmed_signal,
+                           hypothesis=hyp, finding=None, digest=digest)
+    location = facts.get("location")
+    finding = Finding(
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        title=f"NoSQL injection on {ep.path} [{point.param}]",
+        severity="HIGH", cwe=["CWE-943"], wstg=["WSTG-INPV-05"],
+        repro_steps=[
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' carrying a benign not-equal comparison operator wrapping a "
+            f"reserved non-matching marker (TRUE, {location} injection) and, separately, an "
+            f"equal operator on the same marker (FALSE).",
+            "Observe a reproducible boolean differential across independent trials: the TRUE "
+            "(not-equal) response differs from and is longer than the FALSE (equal) response — "
+            "the parameter changes the query's comparison semantics (operator injection).",
+            "Note: only a comparison operator was varied on a read-only search/filter field; "
+            "no data was extracted (no projection, $where, regex dump or auth bypass). "
+            "Escalation is left to a human, in scope.",
+        ],
+        evidence=Evidence(
+            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+            diff=str(facts.get("diff", "")), captured=True,
+        ),
+        validator=None, status="draft",
+    )
+    saved = memory.add_finding(finding)
+    return HuntOutcome(ep.id, "nosqli", probed=True, positive=True,
+                       hypothesis=hyp, finding=saved, digest=digest)
+
+
 def hunt_nosqli_one(
     deps: RuntimeDeps, ep: Endpoint, point: NosqliPoint, *, identity: str | None,
     feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -1761,59 +2055,45 @@ def hunt_nosqli_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "nosqli_probe")
+    return decide_hunt_nosqli(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_nosqli(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: NosqliPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_nosqli_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
     digest = digest_facts("nosqli", facts)
-    if facts is None:
-        # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
-        # run (e.g. after the rate limit clears) retries it instead of skipping forever.
-        return HuntOutcome(ep.id, "nosqli", probed=False, positive=False,
-                           hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "nosqli"}))
+    confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "nosqli", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
     )
-    confirmed_signal = bool(facts.get("confirmed"))
-    hyp = deps.memory.add_hypothesis(
-        Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="nosqli",
-            wstg=["WSTG-INPV-05"], state="confirmed" if confirmed_signal else "rejected",
-            rationale=str(facts.get("diff", "")),
-            reject_reason=(
-                None if confirmed_signal else "no reproducible NoSQL operator differential"
-            ),
-            skill="nosqli", agent="hunter", model_id=deps.card.id,
-        )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
     )
-    if not (confirmed_signal and facts.get("captured")):
-        return HuntOutcome(ep.id, "nosqli", probed=True, positive=confirmed_signal,
-                           hypothesis=hyp, finding=None, digest=digest)
-    location = facts.get("location")
-    finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
-        title=f"NoSQL injection on {ep.path} [{point.param}]",
-        severity="HIGH", cwe=["CWE-943"], wstg=["WSTG-INPV-05"],
-        repro_steps=[
-            f"Send a {point.method} request to {ep.url} with parameter "
-            f"'{point.param}' carrying a benign not-equal comparison operator wrapping a "
-            f"reserved non-matching marker (TRUE, {location} injection) and, separately, an "
-            f"equal operator on the same marker (FALSE).",
-            "Observe a reproducible boolean differential across independent trials: the TRUE "
-            "(not-equal) response differs from and is longer than the FALSE (equal) response — "
-            "the parameter changes the query's comparison semantics (operator injection).",
-            "Note: only a comparison operator was varied on a read-only search/filter field; "
-            "no data was extracted (no projection, $where, regex dump or auth bypass). "
-            "Escalation is left to a human, in scope.",
-        ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
-        validator=None, status="draft",
-    )
-    saved = deps.memory.add_finding(finding)
-    return HuntOutcome(ep.id, "nosqli", probed=True, positive=True,
-                       hypothesis=hyp, finding=saved, digest=digest)
+    return ValidateOutcome(finding.id, "nosqli", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_nosqli_one(
@@ -1841,27 +2121,13 @@ def validate_nosqli_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "nosqli_probe")
-    digest = digest_facts("nosqli", facts)
-    confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "nosqli", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_nosqli(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "nosqli", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_nosqli(
@@ -2283,67 +2549,37 @@ def _sqli_setter_state(ep: Endpoint, setter: SqliSetter) -> dict[str, Any]:
     }
 
 
-def hunt_sqli_one(
-    deps: RuntimeDeps, ep: Endpoint, point: SqliPoint, *, identity: str | None,
-    enable_timing: bool = False, enable_second_order: bool = False,
-    feedback: Sequence[str] = (), max_steps: int | None = None,
+def decide_hunt_sqli(
+    memory: Memory, model_id: str, ep: Endpoint, point: SqliPoint,
+    facts: dict[str, Any] | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False,
 ) -> HuntOutcome:
-    """Hunt SQL injection on ONE configured point (PLAN §S1.2). WSTG-INPV-05 / CWE-89.
+    """Decision tail of :func:`hunt_sqli_one` (PURE; PLAN §S10-C3.5).
 
-    A point carrying a ``setter`` is SECOND-ORDER (the payload is POSTed to the setter — a state
-    WRITE — then the reader is read). Calling this on such a point WITHOUT
-    ``enable_second_order`` raises ``ValueError`` BEFORE any request (explicit refusal, never
-    silent); the caller must gate it out.
+    Extracted verbatim so the model path ({hunt,validate}_sqli_one) and the auto
+    path (run_autohunt) share one byte-identical decision; the ONLY variation point is
+    ``model_id`` (``deps.card.id`` for the model, ``AUTO_MODEL_ID`` for auto).
     """
-    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
-    if point.setter is not None and not enable_second_order:
-        raise ValueError(
-            "second-order sqli point requires enable_second_order (setter writes server state)"
-        )
-    state: dict[str, Any] = {
-        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
-        "url": ep.url, "param": point.param, "method": point.method,
-        "identity": identity, "extra_params": dict(point.extra_params),
-        "enable_timing": enable_timing, "family": "sqli",
-    }
-    second_order = point.setter is not None and enable_second_order
-    if second_order:
-        assert point.setter is not None  # narrowed; for mypy
-        state["setter"] = _sqli_setter_state(ep, point.setter)
-    goal = (
-        f"Test {ep.path} parameter '{point.param}' for SQL injection (WSTG-INPV-05) "
-        f"with sqli_probe (benign injectability proof: boolean differential and SQL-error "
-        f"signal; no data extraction)."
-    )
-    if second_order:
-        goal += (
-            " This is SECOND-ORDER: the payload is written via the configured setter, then "
-            "read back at this reader; apply the confirmation to the reader's response."
-        )
-    goal += " Make one test, then finish."
-    steps = _subtask(deps, "hunter", "sqli", goal, _feedback_slice(state, feedback),
-                     max_steps=max_steps)
-    facts = _last_facts(steps, "sqli_probe")
     digest = digest_facts("sqli", facts)
     if facts is None:
         # Scope-denied / errored / no request sent: don't freeze the endpoint, so a later
         # run (e.g. after the rate limit clears) retries it instead of skipping forever.
         return HuntOutcome(ep.id, "sqli", probed=False, positive=False,
                            hypothesis=None, finding=None, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
+    memory.add_endpoint(
         replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
     )
     confirmed = bool(facts.get("confirmed"))
-    hyp = deps.memory.add_hypothesis(
+    hyp = memory.add_hypothesis(
         Hypothesis(
-            id=deps.memory.new_id("hy"), ts="", endpoint_id=ep.id, family="sqli",
+            id=memory.new_id("hy"), ts="", endpoint_id=ep.id, family="sqli",
             wstg=["WSTG-INPV-05"], state="confirmed" if confirmed else "rejected",
             rationale=str(facts.get("diff", "")),
             reject_reason=None if confirmed else "no reproducible injectability signal",
-            skill="sqli", agent="hunter", model_id=deps.card.id,
+            skill="sqli", agent="hunter", model_id=model_id,
         )
     )
     if not (confirmed and facts.get("captured")):
@@ -2394,7 +2630,7 @@ def hunt_sqli_one(
             f"'{variant}', {signal} signal)."
         )
     finding = Finding(
-        id=deps.memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
+        id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
         title=title,
         severity="HIGH", cwe=["CWE-89"], wstg=["WSTG-INPV-05"],
         repro_steps=[
@@ -2410,9 +2646,91 @@ def hunt_sqli_one(
         ),
         validator=None, status="draft",
     )
-    saved = deps.memory.add_finding(finding)
+    saved = memory.add_finding(finding)
     return HuntOutcome(ep.id, "sqli", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
+
+
+def hunt_sqli_one(
+    deps: RuntimeDeps, ep: Endpoint, point: SqliPoint, *, identity: str | None,
+    enable_timing: bool = False, enable_second_order: bool = False,
+    feedback: Sequence[str] = (), max_steps: int | None = None,
+) -> HuntOutcome:
+    """Hunt SQL injection on ONE configured point (PLAN §S1.2). WSTG-INPV-05 / CWE-89.
+
+    A point carrying a ``setter`` is SECOND-ORDER (the payload is POSTed to the setter — a state
+    WRITE — then the reader is read). Calling this on such a point WITHOUT
+    ``enable_second_order`` raises ``ValueError`` BEFORE any request (explicit refusal, never
+    silent); the caller must gate it out.
+    """
+    _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
+    if point.setter is not None and not enable_second_order:
+        raise ValueError(
+            "second-order sqli point requires enable_second_order (setter writes server state)"
+        )
+    state: dict[str, Any] = {
+        "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
+        "url": ep.url, "param": point.param, "method": point.method,
+        "identity": identity, "extra_params": dict(point.extra_params),
+        "enable_timing": enable_timing, "family": "sqli",
+    }
+    second_order = point.setter is not None and enable_second_order
+    if second_order:
+        assert point.setter is not None  # narrowed; for mypy
+        state["setter"] = _sqli_setter_state(ep, point.setter)
+    goal = (
+        f"Test {ep.path} parameter '{point.param}' for SQL injection (WSTG-INPV-05) "
+        f"with sqli_probe (benign injectability proof: boolean differential and SQL-error "
+        f"signal; no data extraction)."
+    )
+    if second_order:
+        goal += (
+            " This is SECOND-ORDER: the payload is written via the configured setter, then "
+            "read back at this reader; apply the confirmation to the reader's response."
+        )
+    goal += " Make one test, then finish."
+    steps = _subtask(deps, "hunter", "sqli", goal, _feedback_slice(state, feedback),
+                     max_steps=max_steps)
+    facts = _last_facts(steps, "sqli_probe")
+    return decide_hunt_sqli(
+        deps.memory, deps.card.id, ep, point, facts,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+    )
+
+
+def decide_validate_sqli(
+    memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: SqliPoint,
+    facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
+    scope_refused: bool = False, partial_refused: bool = False,
+    step_budget_exhausted: bool = False,
+) -> ValidateOutcome:
+    """Decision tail of :func:`validate_sqli_one` (PURE; PLAN §S10-C3.5).
+
+    Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    """
+    digest = digest_facts("sqli", facts)
+    confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
+    if facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, "sqli", probed=False, confirmed=False,
+                               finding=None, digest=digest,
+                               scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    verdict = ValidatorVerdict(
+        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
+        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    )
+    saved = memory.add_finding(
+        replace(finding, ts="", validator=verdict,
+                status="validated" if confirmed else "retracted")
+    )
+    return ValidateOutcome(finding.id, "sqli", probed=facts is not None,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused,
+                           partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_sqli_one(
@@ -2453,27 +2771,13 @@ def validate_sqli_one(
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "sqli_probe")
-    digest = digest_facts("sqli", facts)
-    confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "sqli", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return decide_validate_sqli(
+        deps.memory, deps.card.id, finding, ep, point, facts,
+        persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "sqli", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_sqli(

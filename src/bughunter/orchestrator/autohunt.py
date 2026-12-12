@@ -1,0 +1,615 @@
+"""Deterministic recon-style auto-hunt layer: *what to probe from a lead* (PLAN §S10-C3).
+
+This module is the DETERMINISTIC, ZERO-MODEL layer of ``bughunter hunt``'s autonomy: it
+reads ``leads.json`` (``bughunter/leads@1``, produced by ``bughunter notebook``), decides
+— by code, never by a model — which leads route to the eight auto-pilotable injection
+families, and BUILDS the exact ``<Family>Point`` / probe-arg / seed-endpoint objects a
+probe needs. It mirrors the discipline of ``cmd_recon`` and ``notebook/leads.py``: one
+fail-closed read of ``leads.json``, everything else pure. It constructs NO ``Provider``,
+resolves NO ``ModelCard`` and imports nothing from ``bughunter.llm`` / ``bughunter.agents``
+(I300).
+
+Scope boundary (PLAN §S10-C3.8): this file owns the ``load_leads`` / ``eligible_leads``
+reader + the per-family synthesis seam (``reconstruct_url``, ``synth_point``,
+``probe_category``, ``build_probe``, ``probe_args``, ``seed_endpoint``). The sequential
+``run_autohunt`` / ``run_autovalidate`` loop and the CLI wiring are appended by
+core-engineer; they consume the names below verbatim. The authoritative scope gate remains
+core's single ``guard.check_url`` at probe time — ``reconstruct_url`` only derives a
+reasonable in-scope candidate origin, it does NOT duplicate the guard.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Final
+from urllib.parse import urlsplit
+
+from bughunter import config
+from bughunter.memory import Endpoint, Finding, Memory, draft_findings
+from bughunter.orchestrator.pipeline import (
+    CmdiPoint,
+    CorsPoint,
+    Family,
+    HuntOutcome,
+    NosqliPoint,
+    OpenRedirectPoint,
+    PathTraversalPoint,
+    SqliPoint,
+    SstiPoint,
+    ValidateOutcome,
+    XssPoint,
+    _endpoint_param,
+    decide_hunt_cmdi,
+    decide_hunt_cors,
+    decide_hunt_nosqli,
+    decide_hunt_open_redirect,
+    decide_hunt_path_traversal,
+    decide_hunt_sqli,
+    decide_hunt_ssti,
+    decide_hunt_xss,
+    decide_validate_cmdi,
+    decide_validate_cors,
+    decide_validate_nosqli,
+    decide_validate_open_redirect,
+    decide_validate_path_traversal,
+    decide_validate_sqli,
+    decide_validate_ssti,
+    decide_validate_xss,
+)
+from bughunter.security import Scope, ScopeGuard
+from bughunter.security.policy import TestCategory
+from bughunter.security.scope import is_excluded
+from bughunter.tools.base import RunCtx, SessionStore
+from bughunter.tools.http import HttpClient
+from bughunter.tools.vuln.cmdi_probe import CmdiProbe
+from bughunter.tools.vuln.cors_probe import CorsProbe
+from bughunter.tools.vuln.nosqli_probe import NosqliProbe
+from bughunter.tools.vuln.open_redirect_probe import OpenRedirectProbe
+from bughunter.tools.vuln.path_traversal_probe import PathTraversalProbe
+from bughunter.tools.vuln.sqli_probe import SqliProbe
+from bughunter.tools.vuln.ssti_probe import SstiProbe
+from bughunter.tools.vuln.xss_probe import XssProbe
+
+# --- constants (PLAN §S10-C3.4) --------------------------------------------------------------
+
+# Canonical execution order of the auto-pilotable families.
+AUTO_FAMILIES: Final[tuple[Family, ...]] = (
+    "ssti", "open_redirect", "cors", "path_traversal", "nosqli", "sqli", "xss", "cmdi",
+)
+# Sentinel ``model_id`` carried into Hypothesis/Verdict by the auto path (never a real card id).
+AUTO_MODEL_ID: Final[str] = "deterministic/auto-hunt"
+DEFAULT_MAX_LEADS: Final[int] = 50
+DEFAULT_MAX_PER_CLASS: Final[int] = 10
+# Benign public marker for path-traversal (FROZEN; leads.json carries no ``known_file``).
+AUTO_KNOWN_FILE: Final[str] = "/robots.txt"
+
+LEADS_FILE: Final[str] = "leads.json"
+LEADS_SCHEMA: Final[str] = "bughunter/leads@1"
+MAX_LEADS_BYTES: Final[int] = 262_144
+
+# The ONLY auto table: hyphenated lead vuln_class -> underscore Family. Everything else
+# (jwt, csrf, idor, ssrf, subdomain-takeover, xxe, unknown) is NON-PILOTABLE and dropped.
+LEAD_FAMILY_MAP: Final[dict[str, Family]] = {
+    "cmdi": "cmdi",
+    "xss": "xss",
+    "sqli": "sqli",
+    "ssti": "ssti",
+    "open-redirect": "open_redirect",
+    "cors": "cors",
+    "path-traversal": "path_traversal",
+    "nosqli": "nosqli",
+}
+
+# Families whose probe needs a parameter (cors analyses headers, so it needs a path instead).
+PARAM_FAMILIES: Final[frozenset[Family]] = frozenset(
+    {"ssti", "open_redirect", "xss", "cmdi", "sqli", "nosqli", "path_traversal"}
+)
+
+# confidence -> sort rank; an unknown/absent confidence sorts LAST.
+CONFIDENCE_RANK: Final[dict[str, int]] = {"high": 0, "medium": 1, "low": 2}
+
+# Unions of the point / probe types this module builds (the eight auto families only).
+AutoPoint = (
+    CmdiPoint | XssPoint | SstiPoint | OpenRedirectPoint
+    | CorsPoint | PathTraversalPoint | NosqliPoint | SqliPoint
+)
+AutoProbe = (
+    SstiProbe | OpenRedirectProbe | CorsProbe | PathTraversalProbe
+    | NosqliProbe | SqliProbe | XssProbe | CmdiProbe
+)
+
+# family -> probe class (single dispatch; ``category`` is read off the class).
+PROBE_CLASSES: Final[dict[Family, type[AutoProbe]]] = {
+    "ssti": SstiProbe,
+    "open_redirect": OpenRedirectProbe,
+    "cors": CorsProbe,
+    "path_traversal": PathTraversalProbe,
+    "nosqli": NosqliProbe,
+    "sqli": SqliProbe,
+    "xss": XssProbe,
+    "cmdi": CmdiProbe,
+}
+
+
+# --- typed projections (PLAN §S10-C3.4) ------------------------------------------------------
+
+@dataclass(frozen=True)
+class AutoLead:
+    """A ``leads.json`` entry already mapped to an auto-pilotable :data:`Family`."""
+
+    host: str
+    path: str | None
+    param: str | None
+    vuln_class: str
+    family: Family
+    signal: str
+    source: str
+    confidence: str
+
+
+@dataclass(frozen=True)
+class AutoResult:
+    """Outcome of an auto-hunt/validate pass (core populates it; built incrementally)."""
+
+    probed: int = 0
+    findings: list[Finding] = field(default_factory=list)
+    skipped_non_pilotable: int = 0
+    skipped_out_of_scope: int = 0
+    skipped_no_config_room: int = 0
+    by_family: dict[Family, int] = field(default_factory=dict)
+
+
+# --- the ONE read: leads.json (fail closed) --------------------------------------------------
+
+def load_leads(target: str) -> list[dict[str, object]]:
+    """Return the raw list of ``leads.json`` entries, or ``[]`` on ANY defect.
+
+    Fail-closed (PLAN §S10-C3.2): absent / unreadable / non-UTF-8 / invalid JSON / wrong or
+    unknown ``schema`` / non-list ``leads`` all yield ``[]`` and never raise. Each entry is
+    minimally validated (a dict carrying a ``target`` dict and a string ``vuln_class``);
+    malformed entries are skipped. Mirrors ``notebook/leads.py::load_table``.
+    """
+    path = config.target_dir(target) / LEADS_FILE
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return []
+    if len(raw) > MAX_LEADS_BYTES:
+        return []
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return []
+    try:
+        doc: object = json.loads(text)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(doc, dict) or doc.get("schema") != LEADS_SCHEMA:
+        return []
+    entries = doc.get("leads")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, object]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        if not isinstance(entry.get("target"), dict):
+            continue
+        if not isinstance(entry.get("vuln_class"), str):
+            continue
+        out.append(entry)
+    return out
+
+
+# --- eligibility (PURE; no scope, no I/O) ----------------------------------------------------
+
+def _str_or_none(value: object) -> str | None:
+    """A non-empty string, else ``None``."""
+    return value if isinstance(value, str) and value else None
+
+
+def _confidence_rank(lead: AutoLead) -> int:
+    return CONFIDENCE_RANK.get(lead.confidence, len(CONFIDENCE_RANK))
+
+
+def eligible_leads(
+    raw: list[dict[str, object]], *, configured_families: frozenset[Family]
+) -> list[AutoLead]:
+    """Project the raw leads to the auto-pilotable :class:`AutoLead` set (PLAN §S10-C3.2(c)).
+
+    PURE: no scope re-check, no I/O, no clock. For each lead, in order: map ``vuln_class`` to
+    a :data:`Family` (drop if unmapped — idor/jwt/csrf/ssrf/subdomain-takeover/xxe/unknown);
+    drop if the family already has an ``accounts.json`` config (``configured_families``);
+    enforce the probe's required inputs (param-families need ``param``; ``cors`` needs
+    ``path``). The scope re-check (§.3(d)) and the budget caps are applied by core at probe
+    time, NOT here. Sorted by confidence rank then ``(host, path, param, family)``.
+    """
+    leads: list[AutoLead] = []
+    for entry in raw:
+        vuln_class = entry.get("vuln_class")
+        if not isinstance(vuln_class, str):
+            continue
+        family = LEAD_FAMILY_MAP.get(vuln_class)
+        if family is None or family in configured_families:
+            continue
+        target = entry.get("target")
+        if not isinstance(target, dict):
+            continue
+        host = _str_or_none(target.get("host"))
+        if host is None:
+            continue
+        path = _str_or_none(target.get("path"))
+        param = _str_or_none(target.get("param"))
+        if family in PARAM_FAMILIES:
+            if param is None:
+                continue
+        elif path is None:  # cors: needs a path, param ignored
+            continue
+        leads.append(AutoLead(
+            host=host,
+            path=path,
+            param=param,
+            vuln_class=vuln_class,
+            family=family,
+            signal=_str_or_none(entry.get("signal")) or "",
+            source=_str_or_none(entry.get("source")) or "",
+            confidence=_str_or_none(entry.get("confidence")) or "",
+        ))
+    leads.sort(key=lambda lead: (
+        _confidence_rank(lead), lead.host, lead.path or "", lead.param or "", lead.family,
+    ))
+    return leads
+
+
+# --- URL reconstruction (candidate origin from the LEAD's host, I302) ------------------------
+
+def _url_in_scope(scope: Scope, url: str) -> bool:
+    """Boolean mirror of the writer's asset-in-scope check (``notebook/leads.py``): deny
+    wins, then an asset must authorise the full URL."""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        return False
+    if not host or is_excluded(host, scope.exclusions):
+        return False
+    return scope.allows_url(url)
+
+
+def reconstruct_url(scope: Scope, host: str, path: str | None) -> str | None:
+    """Rebuild ``scheme://host<path>`` for the LEAD's host using a scheme the scope allows.
+
+    The origin comes from the LEAD's host (I302) — NEVER ``config.seed_urls(scope)[0]``, which
+    is the first seed's host and may be a different in-scope host than the lead's. ``path is
+    None`` (cors) uses ``/``. https is preferred over http; the first form that binds and that
+    the scope authorises wins. Returns ``None`` when no in-scope origin can be derived. This is
+    only a CANDIDATE: the authoritative gate is core's ``guard.check_url`` at probe time.
+    """
+    if not host:
+        return None
+    rel = path if path else "/"
+    if not rel.startswith("/"):
+        rel = "/" + rel
+    shown = f"[{host}]" if ":" in host else host
+    for scheme in ("https", "http"):
+        url = f"{scheme}://{shown}{rel}"
+        try:
+            bound = urlsplit(url).hostname == host
+        except ValueError:
+            bound = False
+        if bound and _url_in_scope(scope, url):
+            return url
+    return None
+
+
+# --- per-family synthesis seam (what to SEND; core calls probe.run) --------------------------
+
+def synth_point(family: Family, *, path: str, param: str | None) -> AutoPoint:
+    """Build the family's ``<Family>Point`` from an eligible lead.
+
+    ``endpoint=path``, ``method="GET"``, ``extra_params={}``; path_traversal also
+    ``known_file=AUTO_KNOWN_FILE``; nosqli ``body=None``; sqli ``setter=None`` (auto is a
+    SIMPLE read-only request — never second-order). cors carries no param. By the time core
+    calls this the lead is eligible, so ``param`` is a valid str for the param-families.
+    """
+    if family == "cors":
+        return CorsPoint(endpoint=path, method="GET")
+    if param is None:  # defensive: eligible_leads guarantees a param for these families
+        raise ValueError(f"{family} auto-point requires a non-empty param")
+    if family == "path_traversal":
+        return PathTraversalPoint(
+            endpoint=path, param=param, known_file=AUTO_KNOWN_FILE, method="GET", extra_params={},
+        )
+    if family == "nosqli":
+        return NosqliPoint(
+            endpoint=path, param=param, method="GET", body=None, extra_params={},
+        )
+    if family == "sqli":
+        return SqliPoint(
+            endpoint=path, param=param, method="GET", extra_params={}, setter=None,
+        )
+    if family == "ssti":
+        return SstiPoint(endpoint=path, param=param, method="GET", extra_params={})
+    if family == "open_redirect":
+        return OpenRedirectPoint(endpoint=path, param=param, method="GET", extra_params={})
+    if family == "xss":
+        return XssPoint(endpoint=path, param=param, method="GET", extra_params={})
+    if family == "cmdi":
+        return CmdiPoint(endpoint=path, param=param, method="GET", extra_params={})
+    raise ValueError(f"not an auto-pilotable family: {family}")
+
+
+def probe_category(family: Family) -> TestCategory:
+    """The probe's ``category`` class attribute — core's pre-probe ``guard.check_url`` key."""
+    return PROBE_CLASSES[family].category
+
+
+def build_probe(family: Family, http: HttpClient, sessions: SessionStore) -> AutoProbe:
+    """Construct the family's probe object (``<Family>Probe(http, sessions)``)."""
+    return PROBE_CLASSES[family](http, sessions)
+
+
+def probe_args(family: Family, *, url: str, point: AutoPoint) -> dict[str, object]:
+    """The ``args`` dict for ``probe.run(args, guard, ctx)`` (auto is identity-less).
+
+    ``identity=None``, ``method`` from the point. cors omits ``param``/``extra_params`` (header
+    analysis); the param-families add ``param`` + ``extra_params``; path_traversal adds
+    ``known_file``; nosqli adds ``body``. sqli stays a SIMPLE request (no ``setter``, timing
+    off by default).
+    """
+    args: dict[str, object] = {"url": url, "method": point.method, "identity": None}
+    if isinstance(point, CorsPoint):
+        return args
+    args["param"] = point.param
+    args["extra_params"] = dict(point.extra_params)
+    if isinstance(point, PathTraversalPoint):
+        args["known_file"] = point.known_file
+    elif isinstance(point, NosqliPoint):
+        args["body"] = point.body
+    return args
+
+
+def seed_endpoint(
+    memory: Memory, *, url: str, path: str, param: str | None, method: str, family: Family
+) -> Endpoint:
+    """Record the reconstructed endpoint (host = the LEAD's host, from ``url``) and return it.
+
+    Identity-less (``auth=False``); ``params`` carries the single injected param when set
+    (``in`` = ``query`` for GET, else ``body``); ``source`` marks the auto origin. Unlike the
+    historical ``_seed_<family>_endpoints``, the host comes from the LEAD's reconstructed URL,
+    not ``seed_urls(scope)[0]`` (I302).
+    """
+    params: list[dict[str, Any]] = []
+    if param:
+        params = [{"name": param, "in": "query" if method == "GET" else "body"}]
+    endpoint = Endpoint(
+        id=memory.new_id("ep"),
+        ts="",
+        method=method,
+        url=url,
+        host=urlsplit(url).hostname or "",
+        path=path,
+        params=params,
+        auth=False,
+        source=f"{family}_autohunt",
+        tested_for=[],
+    )
+    return memory.add_endpoint(endpoint)
+
+
+# --- the sequential runner (PLAN §S10-C3.4, core-engineer) -----------------------------------
+
+# family -> the PURE decision tail extracted from pipeline (PLAN §S10-C3.5). Shared verbatim
+# with the model path; the ONLY variation point is the ``model_id`` (``AUTO_MODEL_ID`` here).
+_DECIDE_HUNT: Final[dict[Family, Callable[..., HuntOutcome]]] = {
+    "ssti": decide_hunt_ssti,
+    "open_redirect": decide_hunt_open_redirect,
+    "cors": decide_hunt_cors,
+    "path_traversal": decide_hunt_path_traversal,
+    "nosqli": decide_hunt_nosqli,
+    "sqli": decide_hunt_sqli,
+    "xss": decide_hunt_xss,
+    "cmdi": decide_hunt_cmdi,
+}
+_DECIDE_VALIDATE: Final[dict[Family, Callable[..., ValidateOutcome]]] = {
+    "ssti": decide_validate_ssti,
+    "open_redirect": decide_validate_open_redirect,
+    "cors": decide_validate_cors,
+    "path_traversal": decide_validate_path_traversal,
+    "nosqli": decide_validate_nosqli,
+    "sqli": decide_validate_sqli,
+    "xss": decide_validate_xss,
+    "cmdi": decide_validate_cmdi,
+}
+
+
+def _count_non_pilotable(
+    raw: list[dict[str, object]], configured_families: frozenset[Family]
+) -> int:
+    """Count leads SKIPPED as non-pilotable, mirroring :func:`eligible_leads`' drop logic.
+
+    Mirrors §S10-C3.2 exactly so the counter stays consistent with what ``eligible_leads``
+    drops (I304/I305): an unmapped ``vuln_class`` (idor/jwt/csrf/ssrf/…), or a mapped-and-not-
+    configured family missing its required probe input (cors without ``path``; a param-family
+    without ``param``). A family already in ``configured_families`` is skipped SILENTLY (not
+    counted — accounts.json owns it, §I303). Does NOT re-check scope (that is the per-probe
+    gate) and does NOT count host-less leads (``eligible_leads`` drops those silently too).
+    """
+    count = 0
+    for entry in raw:
+        vuln_class = entry.get("vuln_class")
+        family = LEAD_FAMILY_MAP.get(vuln_class) if isinstance(vuln_class, str) else None
+        if family is None:
+            count += 1
+            continue
+        if family in configured_families:
+            continue
+        target = entry.get("target")
+        path = _str_or_none(target.get("path")) if isinstance(target, dict) else None
+        param = _str_or_none(target.get("param")) if isinstance(target, dict) else None
+        if family == "cors":
+            pilotable = path is not None
+        elif family in PARAM_FAMILIES:
+            pilotable = param is not None
+        else:
+            pilotable = False
+        if not pilotable:
+            count += 1
+    return count
+
+
+def run_autohunt(
+    *,
+    target: str,
+    scope: Scope,
+    memory: Memory,
+    http: HttpClient,
+    guard: ScopeGuard,
+    sessions: SessionStore,
+    ctx: RunCtx,
+    configured_families: frozenset[Family],
+    max_leads: int = DEFAULT_MAX_LEADS,
+    max_per_class: int = DEFAULT_MAX_PER_CLASS,
+) -> AutoResult:
+    """Deterministically probe the eligible ``leads.json`` leads (PLAN §S10-C3.4), ZERO model.
+
+    STRICTLY SEQUENTIAL (no concurrency primitive): the eligible leads are already priority-
+    sorted (``confidence`` then ``(host, path, param, family)``). For each, until the budget
+    caps are hit, reconstruct the URL from the LEAD's host (I302), re-check scope MEMBERSHIP with
+    EXACTLY one ``guard.covers_url`` (I301) — a NON-consuming check (no rate/category/time/read-
+    safety/halt), so it never injects a phantom event into the RateLimiter and the S-RATE-1 pacer
+    stays the sole rate authority (I307) — then run the family probe DIRECTLY (``probe.run`` —
+    never a model call, I300) and route the raw facts through the shared ``decide_hunt_<family>``
+    tail (I299) carrying ``AUTO_MODEL_ID``. The probe's own ``HttpClient`` still applies the FULL
+    authoritative gate (rate limit included) at send time. Every probe goes through the ONE paced
+    ``HttpClient`` (I307).
+    """
+    raw = load_leads(target)
+    eligibles = eligible_leads(raw, configured_families=configured_families)
+    findings: list[Finding] = []
+    by_family: dict[Family, int] = {}
+    probed = 0
+    skipped_out_of_scope = 0
+    skipped_no_config_room = 0
+    skipped_non_pilotable = _count_non_pilotable(raw, configured_families)
+    for lead in eligibles:
+        family = lead.family
+        if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
+            skipped_no_config_room += 1
+            continue
+        url = reconstruct_url(scope, lead.host, lead.path)
+        if url is None:
+            skipped_out_of_scope += 1
+            continue
+        if not guard.covers_url(url):
+            skipped_out_of_scope += 1
+            continue
+        ep_path = urlsplit(url).path or "/"
+        point = synth_point(family, path=ep_path, param=lead.param)
+        ep = seed_endpoint(
+            memory, url=url, path=ep_path, param=lead.param, method=point.method, family=family,
+        )
+        probe = build_probe(family, http, sessions)
+        facts = probe.run(probe_args(family, url=url, point=point), guard, ctx).facts
+        outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, facts)
+        probed += 1
+        by_family[family] = by_family.get(family, 0) + 1
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return AutoResult(
+        probed=probed,
+        findings=findings,
+        skipped_non_pilotable=skipped_non_pilotable,
+        skipped_out_of_scope=skipped_out_of_scope,
+        skipped_no_config_room=skipped_no_config_room,
+        by_family=by_family,
+    )
+
+
+def _lead_matches_endpoint(lead: AutoLead, ep: Endpoint) -> bool:
+    """Does this eligible lead correspond to a draft's seeded endpoint? (host/path/param)."""
+    return (
+        lead.host == ep.host
+        and (lead.path or "/") == (ep.path or "/")
+        and (lead.param or "") == _endpoint_param(ep)
+    )
+
+
+def run_autovalidate(
+    *,
+    target: str,
+    scope: Scope,
+    memory: Memory,
+    http: HttpClient,
+    guard: ScopeGuard,
+    sessions: SessionStore,
+    ctx: RunCtx,
+    configured_families: frozenset[Family],
+    max_leads: int = DEFAULT_MAX_LEADS,
+    max_per_class: int = DEFAULT_MAX_PER_CLASS,
+) -> AutoResult:
+    """Re-test each auto draft finding independently (PLAN §S10-C3.4), symmetric to hunt.
+
+    For every draft finding whose linked hypothesis names an auto family NOT owned by
+    accounts.json, rebuild the Point/URL from the matching ``leads.json`` lead (same synthesis
+    as hunt), re-check scope MEMBERSHIP with one NON-consuming ``guard.covers_url`` (I301/I307),
+    run the probe DIRECTLY (whose HttpClient still applies the full gate at send time) and route
+    the facts through ``decide_validate_<family>`` with ``persist_unprobed=True`` and
+    ``AUTO_MODEL_ID``. A draft with no current matching lead is skipped (non-pilotable).
+    """
+    eligibles = eligible_leads(load_leads(target), configured_families=configured_families)
+    endpoints = {e.id: e for e in memory.endpoints()}
+    hypotheses = {h.id: h for h in memory.hypotheses()}
+    findings: list[Finding] = []
+    by_family: dict[Family, int] = {}
+    probed = 0
+    skipped_non_pilotable = 0
+    skipped_out_of_scope = 0
+    skipped_no_config_room = 0
+    for finding in draft_findings(memory):
+        hyp = hypotheses.get(finding.hypothesis_id)
+        if hyp is None:
+            continue
+        family = hyp.family
+        if family not in AUTO_FAMILIES or family in configured_families:
+            continue
+        ep = endpoints.get(hyp.endpoint_id)
+        if ep is None:
+            continue
+        lead = next(
+            (ld for ld in eligibles if ld.family == family and _lead_matches_endpoint(ld, ep)),
+            None,
+        )
+        if lead is None:
+            skipped_non_pilotable += 1
+            continue
+        if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
+            skipped_no_config_room += 1
+            continue
+        url = reconstruct_url(scope, lead.host, lead.path)
+        if url is None:
+            skipped_out_of_scope += 1
+            continue
+        if not guard.covers_url(url):
+            skipped_out_of_scope += 1
+            continue
+        ep_path = urlsplit(url).path or "/"
+        point = synth_point(family, path=ep_path, param=lead.param)
+        probe = build_probe(family, http, sessions)
+        facts = probe.run(probe_args(family, url=url, point=point), guard, ctx).facts
+        outcome = _DECIDE_VALIDATE[family](
+            memory, AUTO_MODEL_ID, finding, ep, point, facts, persist_unprobed=True,
+        )
+        probed += 1
+        by_family[family] = by_family.get(family, 0) + 1
+        if outcome.finding is not None:
+            findings.append(outcome.finding)
+    return AutoResult(
+        probed=probed,
+        findings=findings,
+        skipped_non_pilotable=skipped_non_pilotable,
+        skipped_out_of_scope=skipped_out_of_scope,
+        skipped_no_config_room=skipped_no_config_room,
+        by_family=by_family,
+    )

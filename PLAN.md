@@ -1,6 +1,21 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.50 — S10-FIX-UA FIGÉ : aucun golden ne dépend d'une variable ambiante (2026-12-12, branche `feat/s10-fix-scope-md-golden`, base 17072ff)** :
+> **Statut : v1.51 — S10-C3 auto-hunt FIGÉ : `bughunter hunt <target>` SANS accounts.json pilote les verticales d'injection sans identité sur `leads.json`, déterministe, borné, scope re-vérifié, cadencé (2026-12-12, branche `feat/s10-c3-autohunt`, base 615a520)** :
+> PLAN + contrat exécutable (« Incrément S10-C3 », fin du fichier). Boucle d'autonomie boîte-noire, ZÉRO token modèle (calquée sur la recon déterministe,
+> `cmd_recon`). NOUVEAU module `orchestrator/autohunt.py` : lit `leads.json` (lecteur NOUVEAU, `bughunter/leads@1`), sélectionne les leads ÉLIGIBLES
+> (classe ∈ 8 auto ET pas de config accounts.json ET entrées requises présentes), reconstruit l'URL depuis `{host,path}` + le scheme/port du scope POUR
+> CET HÔTE (jamais l'origine du 1er seed), RE-VÉRIFIE `guard.check_url` AVANT chaque sonde (hors scope ⇒ saut + compteur), synthétise le Point, seed
+> l'endpoint, appelle la SONDE DIRECTEMENT (`probe.run(args, guard, ctx)` — ni `_subtask`, ni provider, ni boucle ReAct, ni ModelCard), lit les facts et
+> appelle les helpers PURS NOUVEAUX `decide_hunt_<family>` / `decide_validate_<family>` (extraction par PUR DÉPLACEMENT de la queue décisionnelle des
+> `hunt_<family>_one`/`validate_<family>_one` : chemin modèle identique octet pour octet). Classes auto (SANS identité) : ssti, open_redirect, cors,
+> path_traversal, nosqli, sqli, xss, cmdi. EXCLUES à jamais de l'auto (identité/état) : idor, jwt, csrf (xxe=OOB Bloc D ; ssrf/subdomain-takeover sans
+> sonde). accounts.json GARDE la priorité : une classe configurée en accounts.json garde le chemin modèle INCHANGÉ ; l'auto ne remplit QUE les classes
+> SANS config ET avec `leads.json`. `--goal` ⇒ boucle générique, pas d'auto. Séquentiel (une sonde à la fois) via le `HttpClient` déjà cadencé (S-RATE-1)
+> ⇒ RPS respecté, zéro concurrence. `cmd_validate` gagne un chemin auto symétrique (re-test déterministe des drafts d'auto-hunt). Budgets FIGÉS :
+> `--max-leads` (défaut 50, total probé), cap par classe (défaut 10), `known_file` auto = `/robots.txt`, sentinelle `model_id = "deterministic/auto-hunt"`.
+> Hors surface MCP (opt-in CLI seul ; l'exposition MCP de l'auto-hunt = décision sécurité SÉPARÉE, hors périmètre). I299–I309, hyp. 559–567.
+>
+> **Historique — v1.50 — S10-FIX-UA FIGÉ : aucun golden ne dépend d'une variable ambiante (2026-12-12, branche `feat/s10-fix-scope-md-golden`, base 17072ff)** :
 > PLAN + contrat exécutable (« Incrément S10-FIX-UA », fin du fichier). Tests + goldens SEULS, `src/` INCHANGÉ. Cause : `burp_off.json` et
 > `routing_single_card.json` (enregistrés en S9, d4030e7) figent la section User-Agent de `scope.md` avec `source: env` (shell de l'enregistreur avec
 > `BUGHUNTER_USER_AGENT` exporté) ⇒ 6 tests ROUGES selon l'environnement du runner (hook pre-push bloqué). Correctif : fixture autouse suite-wide dans
@@ -523,6 +538,18 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.51 (2026-12-12, S10-C3 — auto-hunt)** — PLAN + contrat exécutable. « Incrément S10-C3 » (fin du fichier) : boucle d'autonomie boîte-noire,
+  ZÉRO token modèle (calquée sur `cmd_recon`). NOUVEAU `orchestrator/autohunt.py` + lecteur `leads.json` (`bughunter/leads@1`). `bughunter hunt
+  <target>` SANS accounts.json pilote les 8 verticales d'injection SANS identité (ssti, open_redirect, cors, path_traversal, nosqli, sqli, xss, cmdi) sur
+  les leads éligibles : classe mappée vers une des 8 familles, AUCUNE config accounts.json pour cette famille, entrées requises présentes (param ≠ null
+  pour les familles à paramètre ; path ≠ null pour cors ; path_traversal + `known_file` par défaut `/robots.txt`). URL reconstruite depuis `{host,path}` +
+  scheme/port du scope POUR CET HÔTE (pas l'origine du 1er seed), RE-VÉRIFIÉE par `guard.check_url` AVANT chaque sonde (hors scope ⇒ saut + compteur). Les
+  sondes sont appelées DIRECTEMENT (`probe.run(args, guard, ctx)` ; ni `_subtask`, ni provider, ni ReAct, ni ModelCard), et la décision passe par les
+  helpers PURS NOUVEAUX `decide_hunt_<family>`/`decide_validate_<family>` — extraction par PUR DÉPLACEMENT depuis `hunt_<family>_one`/`validate_<family>_one`
+  (chemin modèle identique octet pour octet), appelés avec `model_id="deterministic/auto-hunt"`. accounts.json GARDE la priorité (classe configurée ⇒
+  chemin modèle INCHANGÉ) ; idor/jwt/csrf JAMAIS auto ; `--goal` ⇒ boucle générique, pas d'auto. Séquentiel via le `HttpClient` cadencé (S-RATE-1).
+  `cmd_validate` gagne le chemin auto symétrique (re-test déterministe des drafts). CLI : `--max-leads` (défaut 50) + `--max-per-class` (défaut 10) sur
+  `hunt` et `validate` ; auto-hunt HORS surface MCP. I299–I309, hyp. 559–567.
 - **v1.50 (2026-12-12, S10-FIX-UA — goldens indépendants de l'environnement)** — PLAN + contrat exécutable. « Incrément S10-FIX-UA » (fin du fichier) :
   tests + goldens SEULS, `src/` INCHANGÉ. Cause : 2 entrées `<STATE>/…/scope.md` de `tests/golden/burp_off.json` et de
   `tests/golden/routing_single_card.json` (S9, d4030e7) figent `"bughunter-research/1.0 (authorized; toi@example.com)"` + `source: env` ; aucun test ne
@@ -18027,3 +18054,178 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   dans le checkout ⇒ `load_dotenv` n'y lit jamais le `.env` du checkout (vérifié par core-engineer) ; sinon ce `.env` réintroduirait par `setdefault`
   une source ambiante non défaite par monkeypatch. chdir posé par fixture (`record_golden`, `world`, `cw`, `meta`, burp_off), PAS en autouse suite-wide
   (~20 tests dépendent de chemins relatifs au cwd).
+
+## Incrément S10-C3 — auto-hunt : pilotage déterministe des verticales d'injection sur `leads.json` (FIGÉ v1.51, 2026-12-12 ; base 615a520)
+> Fermer la boucle d'autonomie : `bughunter hunt <target>` SANS `accounts.json` pilote les verticales d'injection SANS identité sur `leads.json` (produit
+> en S10-C2 par `bughunter notebook`), de façon DÉTERMINISTE, BORNÉE, scope RE-VÉRIFIÉE et CADENCÉE. C'est l'autonomie boîte-noire des classes d'injection.
+> ZÉRO token modèle (comme la recon déterministe `cmd_recon`), evidence-first (sondes qui capturent des octets réels), drafts → `validate` confirme, bénin,
+> HORS surface MCP. Calqué sur `cmd_recon` (qui construit `HttpClient(guard)` + un `RunCtx` déterministe `_recon_ctx` et appelle les outils DIRECTEMENT, sans
+> ModelCard ni provider) : l'auto-hunt appelle les objets-sonde `tools/vuln/<family>_probe.py` DIRECTEMENT (`probe.run(args, guard, ctx)`), jamais le
+> modèle. Prérequis consommés : `leads.json` (S10-C2), `HttpClient` auto-cadencé (S-RATE-1). Gate `./scripts/check.sh`. I299–I309, hyp. 559–567.
+
+### S10-C3.1 Périmètre, non-buts, classes
+- Classes AUTO-PILOTÉES (SANS identité) : `ssti, open_redirect, cors, path_traversal, nosqli, sqli, xss, cmdi` (8). Produites aujourd'hui par le routage
+  (S10-C2, classes hyphénées de `_class_map.json`) : `{cors, open-redirect, ssti, nosqli, path-traversal}` ; `sqli`/`xss`/`cmdi` sont ÉLIGIBLES mais ne
+  reçoivent aucun lead aujourd'hui (le runner les traite si présents — aucun code spécial, aucune erreur).
+- EXCLUES À JAMAIS de l'auto (identité/état ⇒ restent `accounts.json`) : `idor, jwt, csrf`. (xxe = OOB, Bloc D ; `ssrf`/`subdomain-takeover` = pas de sonde.)
+  Ces classes ne sont JAMAIS reconstruites, seedées ni sondées par `autohunt.py`.
+- accounts.json GARDE la priorité : une classe CONFIGURÉE dans `accounts.json` garde EXACTEMENT son comportement actuel (chemin modèle inchangé) et prime.
+  L'auto ne remplit QUE les classes qui n'ont AUCUNE config `accounts.json` ET pour lesquelles `leads.json` existe.
+- NON-BUTS (FIGÉS) : aucune concurrence (séquentiel strict) ; aucune exposition MCP (l'exposition MCP de l'auto-hunt est une décision sécurité SÉPARÉE,
+  hors périmètre) ; aucun token modèle ; aucune mutation (les 8 classes auto sont read-only/bénignes ; csrf mutante exclue) ; aucun nouveau schéma de
+  `leads.json` (lecteur de `bughunter/leads@1` tel quel) ; aucune modification du guard, du `RateLimiter`, de la boucle ReAct, des sondes.
+
+### S10-C3.2 Lecteur `leads.json` + éligibilité (binaire, par lead)
+- Lecteur NOUVEAU de `config.target_dir(target)/leads.json` (schéma `bughunter/leads@1`, écrit par `bughunter notebook` ; AUCUN lecteur n'existait). Absent /
+  JSON invalide / `schema` inconnu ⇒ zéro lead (fail-closed, aucune exception remontée à l'utilisateur). Chaque lead : `{target{host, path|null, param|null},
+  vuln_class, signal, source, confidence, endpoint_ids[]}` ; `vuln_class` HYPHÉNÉ ; `target` SANS scheme/port ; `confidence ∈ {high, medium, low}`.
+- Mapping lead→Family (underscore), SEULE table d'auto : `cmdi→cmdi, xss→xss, sqli→sqli, ssti→ssti, open-redirect→open_redirect, cors→cors,
+  path-traversal→path_traversal, nosqli→nosqli`. Tout le reste (`jwt, csrf, idor, ssrf, subdomain-takeover, xxe`, inconnu) ⇒ NON-PILOTABLE (sauté + compté).
+- Un lead route vers l'auto-pilote SSI, dans l'ordre : (a) `vuln_class` mappe vers une des 8 familles ; (b) cette famille n'a AUCUNE config `accounts.json` ;
+  (c) le lead fournit les entrées requises par la sonde :
+  - familles à paramètre (`ssti, open_redirect, xss, cmdi, sqli, nosqli, path_traversal`) ⇒ `param != null` ;
+  - `cors` ⇒ `path != null` (pas de paramètre) ;
+  - `path_traversal` ⇒ en plus `known_file` = `/robots.txt` (défaut bénin FIGÉ ; `leads.json` ne porte pas `known_file` aujourd'hui) ;
+  - `sqli` auto = requête SIMPLE uniquement : jamais de `setter` (pas de second-ordre), `enable_timing=False` (pas de signal temporel).
+  - (d) l'URL reconstruite (§.3) est EN SCOPE au moment de la sonde.
+  Un lead non-pilotable OU hors scope est SAUTÉ et COMPTÉ (compteurs DISTINCTS : `skipped_non_pilotable`, `skipped_out_of_scope`).
+
+### S10-C3.3 Reconstruction d'URL + re-vérification de scope (obligatoire, par sonde)
+- L'URL est reconstruite depuis le `{host, path}` DU LEAD + le scheme/port du scope POUR CET HÔTE (jamais `config.seed_urls(scope)[0]` : un lead peut
+  vivre sur un AUTRE hôte en scope que l'origine du 1er seed — les `_seed_<family>_endpoints` historiques, qui prennent l'origine du 1er seed, ne
+  conviennent donc PAS à l'auto et ne sont PAS réutilisés pour reconstruire l'URL). `path=null` (cors) ⇒ chemin `/`.
+- AVANT chaque sonde, EXACTEMENT un appel `guard.covers_url(url)` (APPARTENANCE au scope, NON-CONSOMMANT) sur l'URL reconstruite ; `False` ⇒ fail-closed :
+  la sonde N'EST PAS lancée, le lead est compté `skipped_out_of_scope`, on passe au suivant. On N'utilise PAS `guard.check_url` ici : `check_url` CONSOMME
+  un jeton du `RateLimiter` (`self.limiter.allow(self._now())`) ET un jeton du cap horaire (`_hourly_cap().try_consume`) ; un pré-check consommant injecterait
+  un événement FANTÔME non cadencé dans le limiter du guard ⇒ (a) DÉSYNC du pacer S-RATE-1 (dont la garantie est « ne jamais présenter au guard une requête
+  qu'il refuserait en `RATE_LIMITED` ») — l'auto-hunt violerait le prérequis dont il dépend — et (b) risque de `RATE_LIMITED` sur le pré-check lui-même ⇒ FAUX
+  `skipped_out_of_scope` pour un lead EN SCOPE. `covers_url` est le contrôle DÉDIÉ : parse + exclusions hôte/chemin + couverture d'asset (mêmes sémantiques
+  de scope que le bras scope de `check_url`, à la granularité du chemin), SANS toucher rate-limit, catégorie, fenêtre temporelle, read-safety ni cap horaire.
+  Ce pré-check est en PLUS du guard que la sonde applique au SEND : le `HttpClient.check_url` de la sonde exécute toujours le portail AUTORITAIRE COMPLET
+  (catégorie, fenêtre, read-safety, RATE LIMIT, exclusions, scope, halts) ⇒ la défense en profondeur sur l'axe autoritaire est INCHANGÉE ; le pré-check
+  n'ajoute qu'une re-vérification de scope non-consommante à l'exécution (le scope peut avoir dérivé depuis la génération de `leads.json`). `probe_category`
+  n'est plus nécessaire au re-check (à supprimer s'il devient inutilisé ailleurs).
+- Après re-check OK : synthèse du `<Family>Point` (depuis `path` comme `endpoint`, `param`, `method="GET"`, `extra_params={}`, plus `known_file`
+  pour path_traversal, `body=None` pour nosqli, `setter=None` pour sqli), seed de l'endpoint avec l'URL reconstruite (hôte du LEAD), puis `probe.run(...)`.
+
+### S10-C3.4 Runner déterministe `orchestrator/autohunt.py` (API FIGÉE)
+- `AUTO_FAMILIES: Final[tuple[Family, ...]] = ("ssti","open_redirect","cors","path_traversal","nosqli","sqli","xss","cmdi")` — ordre canonique d'exécution.
+- `AUTO_MODEL_ID: Final[str] = "deterministic/auto-hunt"` — sentinelle `model_id` passée aux `decide_*` (jamais un id de carte réelle).
+- `DEFAULT_MAX_LEADS: Final[int] = 50` ; `DEFAULT_MAX_PER_CLASS: Final[int] = 10` ; `AUTO_KNOWN_FILE: Final[str] = "/robots.txt"`.
+- `@dataclass(frozen=True) class AutoLead: host: str; path: str | None; param: str | None; vuln_class: str; family: Family; signal: str; source: str;
+  confidence: str` (projection typée d'une entrée `leads.json` déjà mappée vers une `Family`).
+- `@dataclass(frozen=True) class AutoResult: probed: int; findings: list[Finding]; skipped_non_pilotable: int; skipped_out_of_scope: int;
+  skipped_no_config_room: int; by_family: dict[Family, int]` (`skipped_no_config_room` = leads sautés car le cap `--max-per-class` ou `--max-leads` est atteint).
+- `def load_leads(target: str) -> list[dict]` — lecteur fail-closed de `leads.json` (liste brute des entrées ; `[]` si absent/invalide/schéma inconnu).
+- `def eligible_leads(raw: list[dict], *, configured_families: frozenset[Family]) -> list[AutoLead]` — PUR : mappe→`Family`, exclut idor/jwt/csrf et les
+  classes de `configured_families`, applique les entrées requises (§.2), trie par priorité `confidence (high<medium<low)` puis `(host, path or "", param or
+  "", family)` ; n'inclut PAS le re-check scope (fait au moment de la sonde).
+- `def run_autohunt(*, target: str, scope: Scope, memory: Memory, http: HttpClient, guard: ScopeGuard, sessions: SessionStore, ctx: RunCtx,
+  configured_families: frozenset[Family], max_leads: int = DEFAULT_MAX_LEADS, max_per_class: int = DEFAULT_MAX_PER_CLASS) -> AutoResult` — boucle
+  SÉQUENTIELLE : pour chaque `AutoLead` éligible dans l'ordre, tant que `probed < max_leads` et `by_family[family] < max_per_class` : reconstruit l'URL
+  (§.3), `guard.check_url` (saut+compteur si refus), synthétise le Point, seed l'endpoint, `probe = <family>_probe` construit avec `(http, sessions)`,
+  `facts = probe.run(args, guard, ctx).facts`, `outcome = decide_hunt_<family>(memory, AUTO_MODEL_ID, ep, point, facts)`, agrège `outcome.finding`. AUCUN
+  provider, AUCUN `ModelCard`, AUCUN `_subtask`, AUCUNE boucle ReAct. Toutes les sondes passent par l'UNIQUE `HttpClient` cadencé (S-RATE-1) ⇒ RPS respecté.
+- `def run_autovalidate(*, target, scope, memory, http, guard, sessions, ctx, configured_families, max_leads=DEFAULT_MAX_LEADS,
+  max_per_class=DEFAULT_MAX_PER_CLASS) -> AutoResult` — symétrique : pour chaque draft finding d'une famille auto (famille lue via l'hypothèse liée),
+  reconstruit le Point/endpoint DEPUIS `leads.json` (même synthèse que hunt), re-check scope, `probe.run(...)`, `decide_validate_<family>(memory,
+  AUTO_MODEL_ID, finding, ep, point, facts, persist_unprobed=True)`.
+
+### S10-C3.5 Helpers de décision PURS dans `pipeline.py` (extraction par PUR DÉPLACEMENT)
+- Pour CHACUNE des 8 familles auto (`ssti, open_redirect, cors, path_traversal, nosqli, sqli, xss, cmdi`), extraire la QUEUE décisionnelle (tout ce qui
+  suit `facts = _last_facts(...)`) de `hunt_<family>_one` / `validate_<family>_one` en helpers module-level :
+  - `def decide_hunt_<family>(memory: Memory, model_id: str, ep: Endpoint, point: <Family>Point, facts: dict | None, *, scope_refused: bool = False,
+    partial_refused: bool = False, step_budget_exhausted: bool = False) -> HuntOutcome`
+  - `def decide_validate_<family>(memory: Memory, model_id: str, finding: Finding, ep: Endpoint, point: <Family>Point, facts: dict | None, *,
+    persist_unprobed: bool = True, scope_refused: bool = False, partial_refused: bool = False, step_budget_exhausted: bool = False) -> ValidateOutcome`
+- `hunt_<family>_one` / `validate_<family>_one` deviennent `_step_budget → _subtask → _last_facts → decide_<family>(deps.memory, deps.card.id, …, scope_refused=
+  _scope_refused(steps,facts), partial_refused=_partial_refused(steps,facts), step_budget_exhausted=_budget_cause(steps,facts,max_steps))`. Le `model_id`
+  passé aux `Hypothesis`/`ValidatorVerdict` vient du paramètre (`deps.card.id` côté modèle, `AUTO_MODEL_ID` côté auto) — SEULE valeur qui change entre les
+  deux appelants. Le chemin modèle reste IDENTIQUE OCTET POUR OCTET (même Finding/Hypothesis/Outcome qu'avant l'extraction).
+- Seules les 8 familles AUTO reçoivent des `decide_*` maintenant (idor/jwt/csrf NON : jamais atteints par l'auto ; leur `*_one` reste inchangé). FIGÉ.
+
+### S10-C3.6 Branchement `cmd_hunt` / `cmd_validate` + argparse
+- `cmd_hunt` (gating FIGÉ) : `accounts = None if args.goal else _load_accounts(args.target)`. Les `_<family>_config(accounts)` INCHANGÉS pilotent le chemin
+  modèle quand `accounts is not None`. APRÈS avoir lancé les verticales configurées (boucle existante, INCHANGÉE), SI `args.goal is None` : calculer
+  `configured_families` = ensemble des familles ayant une config `accounts.json` non vide, puis `run_autohunt(..., configured_families=configured_families,
+  max_leads=args.max_leads, max_per_class=args.max_per_class)` — qui SAUTE toute famille de `configured_families` (donc accounts.json prime et n'est jamais
+  touché) et ne fait rien si `leads.json` est absent/vide. `--goal` présent ⇒ `accounts=None` ET PAS d'auto (boucle générique seule, comportement actuel).
+  L'auto-hunt partage l'UNIQUE `HttpClient`/`guard`/`memory` déjà construits (pas de nouveau guard). AUCUN `ModelCard` n'est requis pour la partie auto.
+- `cmd_validate` (symétrique) : après le chemin modèle existant, SI `accounts is None` et `leads.json` existe, `run_autovalidate(...)` re-teste les drafts
+  des familles auto en reconstruisant Point/endpoint depuis `leads.json` (symétrique à hunt).
+- argparse : `p_hunt` et `p_validate` gagnent `--max-leads` (type int, défaut `DEFAULT_MAX_LEADS=50`, dest `max_leads`) et `--max-per-class` (type int,
+  défaut `DEFAULT_MAX_PER_CLASS=10`, dest `max_per_class`). Aucune autre option. Auto-hunt reste HORS `mcp serve` (aucun outil ajouté à la surface MCP).
+
+### S10-C3.7 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I299 Chemin modèle = pur déplacement** — pour chaque famille auto, `hunt_<family>_one`/`validate_<family>_one` produisent, sur les MÊMES `facts` et le
+  MÊME `deps`, un `HuntOutcome`/`ValidateOutcome` et un `Finding`/`Hypothesis` IDENTIQUES à 615a520 (modèle inchangé après extraction des `decide_*`)
+  (`tests/test_pipeline_decide.py`, snapshots pré/post).
+- **I300 Zéro modèle** — `run_autohunt`/`run_autovalidate` ne construisent AUCUN `Provider`, ne résolvent AUCUN `ModelCard` et n'appellent ni `_subtask`
+  ni `run_react` ; les imports de `autohunt.py` ⊄ {`llm`, `agents`, provider} ; `cmd_hunt`/`cmd_validate` atteignent l'auto SANS carte (chemin sans
+  `_command_card`) (`tests/test_autohunt.py`, grep d'imports).
+- **I301 Un seul re-check scope NON-CONSOMMANT par sonde** — chaque sonde lancée est précédée d'EXACTEMENT un `guard.covers_url(url_reconstruite)`
+  (appartenance au scope, NON-consommant : ne touche ni `RateLimiter` ni cap horaire) ; `False` ⇒ AUCUN appel `probe.run` et `skipped_out_of_scope++`. Aucun
+  `guard.check_url` n'est appelé par le runner hors du `HttpClient` de la sonde (`tests/test_autohunt.py`, guard espionné : `covers_url` appelé, `check_url`
+  jamais appelé directement par le runner).
+- **I302 URL depuis l'hôte DU LEAD** — pour un lead sur un hôte en scope ≠ l'origine de `seed_urls(scope)[0]`, l'URL reconstruite (et l'endpoint seedé)
+  porte l'hôte DU LEAD, pas l'origine du 1er seed (`tests/test_autohunt.py`).
+- **I303 accounts.json intouché** — avec une config `accounts.json` pour une famille `F`, `run_autohunt` ne reconstruit, ne seed ni ne sonde AUCUN lead de
+  `F` (F ∈ `configured_families`) ; la verticale modèle de `F` garde son comportement 615a520 (`tests/test_autohunt.py`, `tests/test_cli_hunt.py`).
+- **I304 idor/jwt/csrf jamais auto** — un `leads.json` contenant `idor`/`jwt`/`csrf` (ou `ssrf`/`subdomain-takeover`/`xxe`/inconnu) ne produit AUCUNE sonde
+  auto ; ces leads sont comptés `skipped_non_pilotable` (`tests/test_autohunt.py`).
+- **I305 Éligibilité des entrées** — un lead d'une famille à paramètre avec `param=null`, un lead `cors` avec `path=null`, sont sautés `skipped_non_pilotable`
+  sans sonde ; `path_traversal` auto utilise `known_file="/robots.txt"` ; `sqli` auto n'a jamais `setter` et `enable_timing=False`
+  (`tests/test_autohunt.py`).
+- **I306 Budget** — `AutoResult.probed <= max_leads` et pour toute famille `by_family[f] <= max_per_class` ; au-delà, les leads restants sont comptés
+  `skipped_no_config_room` et NON sondés (`tests/test_autohunt.py`).
+- **I307 Séquentiel / cadencé / pacer seule autorité** — le runner émet les sondes UNE À LA FOIS (aucune primitive de concurrence ; ordre = priorité
+  `confidence` puis tie-break déterministe `(host, path, param, family)`) via l'UNIQUE `HttpClient` partagé. Le pré-check `covers_url` étant NON-consommant,
+  il n'injecte AUCUN événement fantôme dans le `RateLimiter` du guard : le pacer S-RATE-1 reste la SEULE autorité de débit à TOUT rps, le `RateLimiter` n'est
+  consommé que par les SENDS réels ⇒ il ne trippe jamais pour l'auto-hunt (`tests/test_autohunt.py`).
+- **I308 Boucle de confirmation déterministe, zéro token** — sur la fixture démo : `hunt` (auto) produit ≥ 1 draft, puis `validate` (auto) CONFIRME au
+  moins un positif, le tout avec ZÉRO token modèle (aucun `Provider`), evidence-first (`Finding.evidence.captured is True`, refs présents)
+  (`tests/test_autohunt_e2e.py`).
+- **I309 Périmètre** (reviewer, git) — `git diff --stat 615a520` ⊂ {`PLAN.md`, `src/bughunter/orchestrator/autohunt.py` (NOUVEAU),
+  `src/bughunter/orchestrator/pipeline.py`, `src/bughunter/cli.py`, `tests/test_autohunt.py` (NOUVEAU), `tests/test_autohunt_e2e.py` (NOUVEAU),
+  `tests/test_pipeline_decide.py` (NOUVEAU), fixtures de leads sous `tests/fixtures/`} ; `git diff 615a520 --` sur `src/bughunter/security`,
+  `src/bughunter/tools`, `src/bughunter/llm`, `src/bughunter/mcp*`, `tests/golden` VIDE ; aucune régénération de golden (`check.sh`).
+
+### S10-C3.8 Rôles et fichiers FIGÉS (4 rôles SEULS)
+- **architect** : `PLAN.md`.
+- **core-engineer** : `src/bughunter/orchestrator/pipeline.py` (extraction PURE des `decide_hunt_<family>`/`decide_validate_<family>` des 8 familles auto +
+  réécriture des `*_one` en `→ decide_*`) ; `src/bughunter/orchestrator/autohunt.py` (NOUVEAU : `run_autohunt`/`run_autovalidate`/`eligible_leads` + constantes) ;
+  branchement `cmd_hunt`/`cmd_validate` + argparse `--max-leads`/`--max-per-class` dans `src/bughunter/cli.py` ; tests `tests/test_pipeline_decide.py`,
+  `tests/test_autohunt.py`, `tests/test_autohunt_e2e.py`. Coordonne la frontière §.2/§.3 avec tooling.
+- **tooling-engineer** : la synthèse `<Family>Point` + la RECONSTRUCTION d'URL (hôte du lead + scheme/port du scope) + le LECTEUR `load_leads`/`eligible_leads`
+  de `leads.json` (le « quoi sonder » depuis une lead) — livrés dans `autohunt.py`, split à convenir avec core (core possède la boucle `run_*` et le câblage).
+- **reviewer** (sans écriture) : gate `./scripts/check.sh`, I299–I309, relecture binaire ; mutants attendus ROUGES : (1) passer `deps.card.id` figé au lieu
+  du paramètre `model_id` ⇒ `model_id` auto incorrect dans Hypothesis/Verdict (I299/I308) ; (2) retirer le `guard.covers_url` du runner ⇒ sonde hors scope
+  lancée (I301) ; (2bis) remplacer `covers_url` par `check_url` ⇒ événement fantôme dans le `RateLimiter`, désync du pacer et faux `skipped_out_of_scope`
+  (I301/I307) ; (3) reconstruire depuis `seed_urls[0]` ⇒ mauvais hôte (I302) ; (4) ne pas exclure `configured_families` ⇒ auto touche accounts.json (I303) ;
+  (5) retirer l'exclusion idor/jwt/csrf (I304) ; (6) accepter `param=null` (I305) ; (7) ignorer `max_leads`/`max_per_class` (I306) ; (8) construire un
+  `Provider`/`ModelCard` dans l'auto (I300) ; (9) `known_file` ≠ `/robots.txt` ou `setter`/timing en auto (I305).
+
+### S10-C3.9 Hypothèses prises (S10-C3)
+- **hyp. 559** Runner déterministe DÉDIÉ `orchestrator/autohunt.py` calqué sur `cmd_recon` (sondes appelées DIRECTEMENT, `RunCtx` déterministe, ni carte ni
+  provider) plutôt qu'un chemin dans la boucle modèle : seule façon d'obtenir ZÉRO token et un résultat reproductible, et de garder le chemin modèle intact.
+- **hyp. 560** `decide_<family>` par PUR DÉPLACEMENT (le `model_id` devient un paramètre) : le seul point de variation modèle↔auto est la chaîne `model_id` ;
+  le reviewer peut asserter l'identité octet pour octet du Finding modèle (I299).
+- **hyp. 561** Seules les 8 familles AUTO obtiennent des `decide_*` maintenant (pas idor/jwt/csrf) : elles ne sont jamais atteintes par l'auto ; produire des
+  helpers inutilisés élargirait le diff sans besoin.
+- **hyp. 562** `configured_families` = ensemble des familles avec config `accounts.json` non vide, calculé dans `cmd_hunt` et passé au runner : accounts.json
+  reste l'autorité, l'auto ne « complète » que les trous — jamais de double pilotage d'une même famille.
+- **hyp. 563** `--goal` ⇒ pas d'auto (boucle générique seule) : `--goal` désactive déjà accounts.json ; l'étendre à l'auto garde une sémantique unique
+  « l'utilisateur pilote la boucle », sans surprise (le défaut raisonnable, enregistré).
+- **hyp. 564** `path_traversal` auto avec `known_file="/robots.txt"` (défaut bénin FIGÉ, jamais `/etc/passwd`) plutôt que d'exclure la famille : `leads.json`
+  ne porte pas `known_file`, et `/robots.txt` est un marqueur public standard ; la sonde reste bénigne (AGENTS.md). Révisable si les leads portent un jour
+  un `known_file`.
+- **hyp. 565** `sqli` auto = requête SIMPLE (jamais `setter`, `enable_timing=False`) : le second-ordre ÉCRIT l'état serveur et le timing charge le serveur ;
+  l'autonomie non supervisée reste strictement read-only/léger.
+- **hyp. 566** Compteurs de saut DISTINCTS (`skipped_non_pilotable`, `skipped_out_of_scope`, `skipped_no_config_room`) dans `AutoResult` : rend chaque
+  invariant de saut observable séparément (non-pilotable vs hors scope vs budget), sans exposer d'octet brut.
+- **hyp. 567** Le re-check de scope par sonde utilise `guard.covers_url` (appartenance NON-CONSOMMANTE) et NON `guard.check_url` : `check_url` consomme un
+  jeton du `RateLimiter` et du cap horaire ⇒ un pré-check consommant injecterait un événement fantôme qui DÉSYNC le pacer S-RATE-1 (dont la garantie est de
+  ne jamais présenter au guard une requête refusable en `RATE_LIMITED`) et pourrait TRIPPER `RATE_LIMITED` sur le pré-check lui-même (FAUX
+  `skipped_out_of_scope` pour un lead en scope). `covers_url` offre les mêmes sémantiques de scope que le bras scope de `check_url` (parse + exclusions
+  hôte/chemin + couverture d'asset, à la granularité du chemin) sans toucher rate-limit, catégorie, fenêtre, read-safety ni cap horaire ; le portail
+  AUTORITAIRE complet reste appliqué par le `HttpClient.check_url` de la sonde au SEND (défense en profondeur sur l'axe autoritaire inchangée).
