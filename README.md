@@ -465,6 +465,17 @@ file: `created`, `updated`, `unchanged` or `stale`.
   printed with `--show-mutating`, which enables nothing), then the findings table. Your own
   sections (`Program rules (human)`, `Leads and notes (human)`, `Journal (human)`) sit around
   the generated blocks.
+- **`leads.json`** and the `Candidate leads (generated)` block of `hunt.md`: candidate
+  (target, vulnerability class) pairs, each with the id of the rule that routed it. bughunter
+  evaluates the surface-to-class table of `src/bughunter/skills/vuln/` on the recon already
+  captured: parameter names, paths and response media types from `endpoints.jsonl`, response
+  headers, tech and CNAMEs from `assets.json`. **Candidates are not findings**: nothing is sent
+  to compute them and no model is called. Each target is re-checked against `scope.json` and
+  dropped when it is out of scope or excluded; an absent or invalid `scope.json` gives no lead
+  at all. The confidence (`high` for a parameter, `medium` for an endpoint, `low` for a whole
+  host) is the granularity of the signal, not a score. `leads.json` is rewritten on every run
+  when its bytes change. An older `hunt.md` without this block is left as it is: paste a bare
+  `leads` marker pair to show it.
 - **`findings/<id>.md`**: one YesWeHack / HackerOne submission draft per confirmed finding
   (validated, independent CONFIRMED verdict) whose raw request, response and validator
   evidence exist under `raw/`. A draft holds the facts (title, asset in scope, endpoint, CWE,

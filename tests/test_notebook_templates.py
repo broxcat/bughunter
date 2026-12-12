@@ -29,7 +29,7 @@ FILES = ("finding.md", "hunt.md", "wording.json")
 MARKER_RE = re.compile(
     r"<!-- bughunter:(begin|end) ([a-z][a-z0-9-]*)(?: sha256=([0-9a-f]{16}))? -->"
 )
-HUNT_BLOCKS = ("scope", "assets", "checklists", "optin", "findings")
+HUNT_BLOCKS = ("scope", "assets", "leads", "checklists", "optin", "findings")
 DRAFT_BLOCKS = ("facts", "evidence")
 HUNT_HEADINGS = [
     "## Program rules (human)",
@@ -142,6 +142,7 @@ def test_i212_hunt_pairs_and_headings_in_order() -> None:
     at = {h: lines.index(h) for h in HUNT_HEADINGS}
     assert at["## Program rules (human)"] < begins["scope"]
     assert begins["assets"] + 1 < at["## Leads and notes (human)"] < begins["checklists"]
+    assert begins["leads"] + 1 < at["## Leads and notes (human)"]
     assert at["## Journal (human)"] > begins["findings"] + 1
     assert all(not line.startswith("#") for line in lines[at["## Journal (human)"] + 1:])
 

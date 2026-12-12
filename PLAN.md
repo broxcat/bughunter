@@ -1,6 +1,14 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.47 — S10-C1 FIGÉ : signaux de réponse dans la recon déterministe (en-têtes allow-listés, Content-Type, CNAME) (2026-12-11, branche `feat/s10-c1-recon-signals`, base 163de1a)** :
+> **Statut : v1.48 — S10-C2 FIGÉ : routage déterministe surface→classe, leads candidats `leads.json` + bloc « Candidate leads » de `hunt.md` (2026-12-12, branche `feat/s10-c2-routing`, base 2579d38)** :
+> PLAN + contrat exécutable (« Incrément S10-C2 », fin du fichier). Premier consommateur de `skills/vuln/_class_map.json` : module NOUVEAU
+> `notebook/leads.py` (seul `src/**.py` autorisé à nommer la table, I255 amendé), appelé par `bughunter notebook` (hors ligne, zéro token, zéro
+> requête). `<t>/leads.json` `bughunter/leads@1` : une lead par (cible, classe, règle), confiance = granularité du kind (param high, endpoint medium,
+> hôte low), chaque cible re-vérifiée contre `scope.json` (absent/invalide ⇒ zéro lead, fichier quand même réécrit). Bloc `leads` de `hunt.md` entre
+> assets et « Leads and notes (human) ». `pt-param`/`ssti-param` resserrés ; `request_content_type` non routé (saut générique `produced:false`).
+> I277–I289, hyp. 542–554.
+>
+> **Historique — v1.47 — S10-C1 FIGÉ : signaux de réponse dans la recon déterministe (en-têtes allow-listés, Content-Type, CNAME) (2026-12-11, branche `feat/s10-c1-recon-signals`, base 163de1a)** :
 > PLAN + contrat exécutable (« Incrément S10-C1 », fin du fichier). httpx gagne `HTTPX_SIGNAL_FLAGS=("-irh","-ct","-cname")` (PASSIFS : même réponse unique +
 > une résolution CNAME de l'hôte en scope ; jamais `-irr`). `assets.json` passe à `bughunter/assets@2` (sur-ensemble strict de @1 : par asset `headers`
 > allow-listés + scrubés, `content_type`, `cname`) ; lecteurs acceptent {@1, @2}. Allow-list FIGÉE de 7 en-têtes, scrub de valeur (`location` via
@@ -496,6 +504,15 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.48 (2026-12-12, S10-C2 — routage déterministe surface→classe)** — PLAN + contrat exécutable. « Incrément S10-C2 » (fin du fichier) :
+  `notebook/leads.py` NOUVEAU (lecture fail-closed de `skills/vuln/_class_map.json` résolu comme `hunt_root.parent/vuln` ; `route_leads` PUR ;
+  `leads_json` ; `render_leads_block`), branché dans `write_notebook` (`vuln_root` optionnel, `cli.py` inchangé). `<t>/leads.json`
+  `bughunter/leads@1` {schema, state, dropped_out_of_scope, leads[{target{host,path,param}, vuln_class, signal, source, confidence, endpoint_ids}]},
+  trié, canonique, écrit seulement si changé, TOUJOURS présent. Scope : liaison cible–URL + `is_excluded` + `allows_url` ; hôte = racine https/http.
+  Bloc `leads` de `hunt.md` (`HUNT_BLOCKS` + template) ; hunt.md antérieur : non inséré, note dédiée. `_class_map.json` : `pt-param` sans
+  `view|page|item|name` (+`template`), `ssti-param` sans `format|subject|body|content`, `request_content_type.from` + phrase de `semantics` (saut
+  `produced:false`). I255 amendé (allow-set = `notebook/leads.py`). Aucun golden `tests/golden` ; fixture notebook `expected/` : bloc leads +
+  `leads.json`. I277–I289, hyp. 542–554.
 - **v1.47 (2026-12-11, S10-C1 — signaux de réponse dans la recon déterministe)** — PLAN + contrat exécutable. « Incrément S10-C1 » (fin du fichier) :
   httpx `HTTPX_SIGNAL_FLAGS=("-irh","-ct","-cname")` après `HTTPX_FINGERPRINT_FLAGS` (passifs ; `-irr`/`-irrb`/`-sr`/`-srd`/`-fr`/`-fhr`/`-favicon`/`-bp`
   interdits). Brut httpx complet sur disque local (inchangé, jamais relu ni donné à un modèle) ; seule l'allow-list FIGÉE (`access-control-allow-credentials,
@@ -16964,7 +16981,7 @@ consultées à la RÉDACTION ; rien n'est récupéré au runtime ; aucune de ces
    |---|---|---|---|
    | `param_name` | true | `endpoints.jsonl: names in the query string of url, plus params[].name` | `params: [str]` |
    | `path` | true | `endpoints.jsonl: path` | `path: str` |
-   | `request_content_type` | false | `none: not observable from a recon GET (inferred from forms/hints in Bloc C2)` *(amendé v1.47, §S10-C1.7)* | `request_content_type: str` |
+   | `request_content_type` | false | `none: not observable from a recon GET (inferred from forms/hints in Bloc C2)` *(amendé v1.47, §S10-C1.7 ; texte remplacé v1.48, §S10-C2.2 : kind NON routé)* | `request_content_type: str` |
    | `response_content_type` | **true** *(v1.47)* | `endpoints.jsonl: content_type (response media type seen by recon httpx)` | `response_content_type: str` |
    | `response_header` | **true** *(v1.47)* | `assets.json: assets[].headers of the endpoint host (allow-listed, scrubbed)` | `headers: {nom: valeur}` |
    | `tech` | true | `assets.json: assets[].tech of the endpoint host` | `tech: [str]` |
@@ -16977,7 +16994,8 @@ consultées à la RÉDACTION ; rien n'est récupéré au runtime ; aucune de ces
    `re.search(pattern, v, re.IGNORECASE)` vaut pour ≥ 1 valeur `v` de son kind (pour `response_header` : la valeur de l'en-tête nommé, s'il est
    présent ; noms d'en-tête comparés en minuscules) ; résultat = (union des `classes` des règles tirées, ordre de première apparition ; ids des règles
    tirées). Pas de score, de poids ni de seuil. Résultat = CANDIDATS seulement : ni finding, ni décision de sonde (la sélection reste soumise à
-   `risk_rules` ; `mutating` jamais auto-sélectionné).
+   `risk_rules` ; `mutating` jamais auto-sélectionné). *(v1.48, §S10-C2.2)* `semantics` + « A router skips every rule whose signal kind has
+   produced=false. » ; routeur = `notebook/leads.py` (§S10-C2.4).
 5. **Construction du sujet** (contrat du futur consommateur, non implémentée en S10-A) depuis un endpoint `e` : `params` = noms de
    `parse_qsl(urlsplit(e.url).query, keep_blank_values=True)` + `[p["name"] for p in e.params]` ; `path = e.path` ; `response_content_type` = média de
    `e.content_type` (minuscules, sans paramètres) ; `tech` = `assets.json` `assets[host == e.host].tech` ; kinds non produits = vides.
@@ -17054,7 +17072,7 @@ Portée : les 9 `SKILL.md` (frontmatter compris), `_manifest.json`, `_class_map.
   `load_manifest(skills/vuln) == []`.
 - **I254 Résolution** — CWD étranger portant des homonymes ⇒ `skills_root()/vuln/{_class_map,_manifest}.json` = octets embarqués ; arbre utilisateur
   sans `vuln/` ⇒ absents (jamais fusionnés).
-- **I255 Aucune URL ni consommateur dans `src/**.py`** — ni `portswigger`, `owasp.org`, `hacktricks`, `payloadsallthethings`, `swisskyrepo`, ni
+- **I255 Aucune URL ni consommateur dans `src/**.py`** *(amendé v1.48 : `_class_map` permis dans `src/bughunter/notebook/leads.py` SEUL, I278)* — ni `portswigger`, `owasp.org`, `hacktricks`, `payloadsallthethings`, `swisskyrepo`, ni
   `_class_map` (aucun code ne lit la table en S10-A).
 - **I256 Crédits** — §S10-A.7 : ancien glob absent, glob hérité présent, paragraphe et 5 puces présents (espaces normalisés), après BugHunterMethodology.
 - **I257 Périmètre** (reviewer, git) — `git diff --stat 50d8711` ⊂ {`PLAN.md`, `README.md`, `tests/test_vuln_class_skills.py`,
@@ -17518,7 +17536,7 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   avec `content_type == ""` alors que l'existant en a un, il en HÉRITE ; persistance `Endpoint(..., content_type=str(rec.get("content_type") or ""))`.
   Seeds / katana / gau / ffuf / nuclei ⇒ `""` (inchangé).
 - Sémantique FIGÉE : `Endpoint.content_type` = média de la RÉPONSE vue par la recon httpx ; provenance = `source == "recon"` + texte `from` de la table.
-  JAMAIS un média de requête : le Bloc C2 ajoutera un champ DISTINCT pour `request_content_type` (ne pas réutiliser celui-ci). Aucun champ de provenance
+  JAMAIS un média de requête : le Bloc C2 ajoutera un champ DISTINCT pour `request_content_type` *(abandonné v1.48, hyp. 547)* (ne pas réutiliser celui-ci). Aucun champ de provenance
   ajouté au ledger (bougerait chaque ligne `endpoints.jsonl` des goldens).
 - Conséquence vérifiée : lecteurs de `Endpoint.content_type` = `memory/ledger.py` (sérialisation) et `notebook/scoring.py::surfaces_of` SEULS (`json` ⇒
   `api`+`json-body`, `form` ⇒ `form-body`, `xml` ⇒ `xml-body`) ; aucun hunter ne l'émet comme en-tête de requête ; `surface_candidates` ne l'expose pas.
@@ -17625,7 +17643,7 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   de l'hôte (propriété DNS, indépendante du port/schéma).
 - **hyp. 535** `endpoints.jsonl` `content_type` rempli (source déclarée de la table, précise par URL, champ existant) ; provenance = `source="recon"` + texte
   `from` ; pas de nouveau champ ledger (bougerait tous les goldens `endpoints.jsonl`).
-- **hyp. 536** `request_content_type` reste `produced:false` ; le Bloc C2 ajoute un champ DISTINCT, `Endpoint.content_type` n'est jamais réutilisé pour un
+- **hyp. 536** `request_content_type` reste `produced:false` ; le Bloc C2 ajoute un champ DISTINCT *(abandonné v1.48, hyp. 547 : non routé)*, `Endpoint.content_type` n'est jamais réutilisé pour un
   média de requête.
 - **hyp. 537** bump `assets@2` (plutôt qu'enrichir @1 en place) : changement de contrat visible des consommateurs ; @2 sur-ensemble strict ; lecteurs
   {@1,@2} ; la fixture notebook reste @1 pour exercer la compatibilité.
@@ -17640,3 +17658,212 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
 - **F-C1-1 (LOW) scrub CSP incomplet** — survivent au scrub CSP : une query SANS `=` (`report-uri /csp?TOKEN`) et un segment de chemin d'allure secrète
   (`/csp/<32hex>/report`, relatif ou absolu), alors que `location` masque de tels segments (`scrub_request_url`). Donnée issue d'un GET public anonyme.
   Correctif suggéré (incrément ultérieur, amende I266/I267 et hyp. 533) : passer chaque jeton d'allure URL de la CSP par `safe_observation_url`.
+
+## Incrément S10-C2 — routage déterministe surface→classe : leads candidats `leads.json` + bloc « Candidate leads » de `hunt.md` (FIGÉ v1.48, 2026-12-12 ; base 2579d38)
+> Premier consommateur de `skills/vuln/_class_map.json` : `bughunter notebook` évalue ses règles sur la recon DÉJÀ capturée (`assets.json` @1|@2,
+> `endpoints.jsonl`) et écrit `<t>/leads.json` (`bughunter/leads@1`) + un bloc généré `## Candidate leads (generated)` dans `hunt.md`. Aucune sonde,
+> aucune requête, aucun réseau, zéro token LLM ; chaque cible re-vérifiée contre `scope.json` (fail closed). `pt-param`/`ssti-param` resserrés ;
+> `request_content_type` explicitement NON routé. Piloter les verticales depuis les leads = Bloc C3 (hors périmètre). Gate `./scripts/check.sh`.
+> I277–I289, hyp. 542–554.
+
+### S10-C2.1 Périmètre, non-buts, emplacement
+- DANS : module NOUVEAU `src/bughunter/notebook/leads.py` (§.3–§.6), branchement `notebook/writer.py` (§.7), vue `hunt.md` (§.8), table (§.2), README.
+- HORS (FIGÉ) : aucun appel HTTP/DNS/socket, aucune sonde, aucun modèle ; aucun consommateur de `leads.json` (C3) ; `campaign`/`hunt` ne le lisent pas ;
+  `recon.md`, `orchestrator/**`, `tools/**`, `memory/**`, `security/**`, `cli.py`, `notebook/{scoring,checklists,__init__}.py`, `AssetFacts`,
+  `score_assets`, `surfaces_of` INCHANGÉS ; aucun `SKILL.md`, `skills/_manifest.json`, `skills/vuln/_manifest.json`, `skills/hunt/**`, `AGENTS.md`,
+  `packaging/**`, golden `tests/golden/**` modifié ; sélection de points des verticales B1/B2 inchangée (la table reste consultative).
+- Pourquoi le notebook et pas la recon : déjà hors ligne, déterministe, il charge `scope.json` + assets + endpoints et n'importe pas `orchestrator`
+  (I211) ; recalcul à chaque `bughunter notebook` (étape `/notebook` du plugin, après `/recon`) ; la vue recon, ses goldens (`routing_single_card`,
+  `burp_off`) et `test_no_src_code_reads_recon_md` restent intacts. Nom `leads` (JAMAIS `routing` : `assets.ROUTING_SUBDIR` = routage de modèles) ;
+  dataclass `CandidateLead` (≠ `orchestrator.verticals.Lead` de campagne).
+
+### S10-C2.2 `_class_map.json` v1.48 (core ; `schema` 1, forme et ordre inchangés)
+- `pt-param.pattern` = `^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|template|include|inc)$` (RETIRÉS `view|page|item|name` :
+  pagination/libellés, faux positifs massifs ; `template` AJOUTÉ : inclusion de gabarit = contexte de service de fichier).
+- `ssti-param.pattern` = `^(?:template|tpl|tmpl|preview|theme|layout|render)$` (RETIRÉS `format|subject|body|content` ; `format=json` routait). Un
+  paramètre « réfléchi » n'est PAS observable sans sonde ⇒ ssti ne route que sur des noms de contexte de gabarit.
+- `signal_kinds.request_content_type` = `{"produced": false, "from": "none: not observed by the passive recon (no request body is sent, forms are not
+  captured); rules of this kind are not routed"}`. Règles `xxe-xml-request`/`nosqli-json-request` CONSERVÉES (contenu de table ; leurs entrées `MUST_ROUTE` restent).
+- `semantics` = chaîne v1.44 + `" A router skips every rule whose signal kind has produced=false."` (l'`evaluate()` du test reste la sémantique de
+  TABLE, sans drapeau ; routeur = table + saut). Octets canoniques `json.dumps(t, indent=2, ensure_ascii=False) + "\n"`.
+- Couverture §S10-A.6(6) re-vérifiée : indices `file, path` (path-traversal), `template` (ssti) routent ; chaque classe garde ≥ 1 règle produite.
+
+### S10-C2.3 Lecture de la table (`leads.py`, SEULE E/S du module : une lecture)
+- `TABLE_FILE: Final = "_class_map.json"` ; `MAX_TABLE_BYTES: Final = 262_144`. `load_table(vuln_root: Path) -> RouteTable | str` ; `str` = raison ∈
+  {`"absent"` (FileNotFoundError), `"unreadable"` (autre OSError, UTF-8 invalide), `"invalid"`}.
+- Table REFUSÉE ENTIÈRE (`"invalid"`, jamais partielle) au 1er défaut : taille > MAX ; JSON ; objet ; `schema == 1` ; `signal_kinds` objet de valeurs
+  objet à `produced` bool ; `rules` liste ; règle = objet aux clés EXACTES §S10-A.6(3) ; `id` et chaque classe fullmatch `[a-z0-9]+(?:-[a-z0-9]+)*`, ids
+  uniques ; `kind` ∈ `signal_kinds` ∩ `KIND_TARGET` ; `header` (ssi `response_header`) même regex ; `pattern` str 1..200, `re.compile(p, re.IGNORECASE)`
+  sans `re.error`, `search("") is None` ; `classes` liste non vide. `semantics` et `from` non lus.
+- `Rule(id: str, kind: str, header: str | None, rx: re.Pattern[str], classes: tuple[str, ...])`, `RouteTable(rules: tuple[Rule, ...], produced:
+  Mapping[str, bool])` (dataclasses frozen).
+
+### S10-C2.4 Sujets et évaluation (PUR : `route_leads`)
+- `route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object, endpoints: Sequence[Endpoint]) -> LeadsReport` — aucune E/S, horloge,
+  réseau. `LeadsReport(state: str, leads: tuple[CandidateLead, ...], dropped_out_of_scope: int, notes: tuple[str, ...], reason: str | None)`.
+- État : `scope is None` ⇒ `"no_scope"` ; sinon `table` est `str` ⇒ `"no_table"` (`reason` = la raison) ; sinon `"ok"`. Hors `"ok"` : rien évalué,
+  `leads == ()`, `dropped_out_of_scope == 0`.
+- SAUT générique : une règle dont `produced.get(kind) is not True` ne tire JAMAIS (avant toute lecture de sujet).
+- `KIND_TARGET: Final[Mapping[str, tuple[str, str]]]` (granularité, confiance), FIGÉE ; `CONFIDENCE_RANK: Final = {"high": 0, "medium": 1, "low": 2}` :
+
+  | kind | cible | confidence |
+  |---|---|---|
+  | `param_name` | `"param"` : endpoint + nom | `high` |
+  | `path`, `response_content_type`, `request_content_type` (sauté) | `"endpoint"` : param `null` | `medium` |
+  | `response_header`, `tech`, `dns_cname` | `"host"` : path et param `null` | `low` |
+
+  « confidence » = libellé de granularité du signal, PAS un score (§S10-A.6(4) intact).
+- Sujet endpoint (`e` déjà `endpoint_usable`, §S10-A.6(5)) : `split = urlsplit(e.url)` (ValueError ⇒ hors scope §.5) ; params = noms de
+  `parse_qsl(split.query, keep_blank_values=True)` + `p["name"]` des `p` de `e.params` qui sont des dict à `name` str ; `path = e.path` ;
+  `response_content_type` = `e.content_type.split(";", 1)[0].strip().lower()` si str, sinon `""`. `param_name` : une candidate PAR nom qui matche, cible
+  `(split.hostname, e.path, nom)` ; `path`/`response_content_type` : cible `(split.hostname, e.path, None)`.
+- Sujet hôte : seulement si `usable_assets(assets_doc) is not None` (@1|@2) ; entrées `assets` objet à `host` str non vide, clé `host.lower()`, 1re
+  entrée d'un hôte gagne (comme `usable_assets`) ; `tech`/`cname` = éléments str des listes, `headers` = objet à clés str minusculées et valeurs str (absents,
+  @1 ⇒ vides ; amende §S10-C1.1/I270 : `leads.py` LIT ces champs, `AssetFacts` toujours sans eux) ; `response_header` lit la valeur de `rule.header`. Cible `(host, None, None)` : UNE par hôte, quel que soit le nombre d'endpoints. Les
+  valeurs `cname`/`location` ne sont JAMAIS une cible (seul `host` de l'asset l'est).
+- Candidate = (cible, classe, `signal = rule.id`) pour CHAQUE classe de la règle ; `source` = `"endpoints.jsonl"` | `"assets.json"`.
+
+### S10-C2.5 Scope (fail closed, PUR)
+- `_url_in_scope(scope, url) -> bool` (miroir booléen de `writer._asset_in_scope`) : `urlsplit` (ValueError ⇒ False) ; `hostname` vide ⇒ False ;
+  `is_excluded(host, scope.exclusions)` ⇒ False ; sinon `scope.allows_url(url)`.
+- Endpoint gardé ssi LIAISON cible–URL `split.hostname == e.host.lower()` ET `(split.path or "/") == e.path` ET `_url_in_scope(scope, e.url)`.
+- Hôte `H` gardé ssi pour l'un de `u` ∈ (`https://H/`, `http://H/`) (`[H]` si `:` ∈ H) : `urlsplit(u).hostname == H` ET `_url_in_scope(scope, u)`.
+  Un asset de scope `URL` à préfixe de chemin n'autorise pas la racine ⇒ hôte non ciblable (voulu, fail closed).
+- Candidates d'un enregistrement refusé écartées ; `dropped_out_of_scope = |clés écartées − clés gardées|`, clé = (host, path, param, classe, signal).
+
+### S10-C2.6 `leads.json` = `bughunter/leads@1` (PUR : `leads_json(report) -> str`)
+- `LEADS_FILE: Final = "leads.json"`, `LEADS_SCHEMA: Final = "bughunter/leads@1"`, `MAX_ENDPOINT_IDS: Final = 5`.
+- Document, clés EXACTES : `schema`, `state` (`"ok"|"no_scope"|"no_table"`), `dropped_out_of_scope` (int), `leads` (liste). Lead, clés EXACTES :
+  `target` = `{"host": str, "path": str|null, "param": str|null}`, `vuln_class`, `signal` (id de règle), `source`, `confidence`, `endpoint_ids` (ids
+  str non vides des enregistrements GARDÉS ayant produit la clé : triés, uniques, 5 premiers ; `[]` pour `assets.json`). Aucune valeur observée
+  (en-tête, tech, cname, valeur de query) n'y figure.
+- Dédoublonnage : UNE lead par (host, path, param, vuln_class, signal) — N endpoints de même cible ⇒ une lead, ids unis.
+- Ordre TOTAL : `(host, path or "", param or "", vuln_class, signal)` (`signal` fixe le kind donc la granularité ; `param` jamais `""`, aucun motif ne
+  tirant sur `""`). Octets : `json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=True) + "\n"`.
+- Démo `tests/fixtures/notebook_ws/demo.example` (@1, INCHANGÉE) ⇒ `state "ok"`, `dropped_out_of_scope 0`, EXACTEMENT 5 leads dans cet ordre :
+  `api.demo.example` `/api/session` cors `cors-path` medium `[ep_api_login]` ; `/api/v1/orders/77` idem `[ep_api_orders]` ; `/api/v1/users/123` idem
+  `[ep_api_users]` ; `app.demo.example` `/logout` param `next` open-redirect `or-param` high `[ep_app_redirect]` ; `blog.demo.example` `/xmlrpc.php` xxe
+  `xxe-path` medium `[ep_blog_xmlrpc]`. Aucune lead d'hôte (tech sans correspondance, @1 sans en-têtes/cname). Figé : `expected/leads.json` (NOUVEAU).
+
+### S10-C2.7 Branchement `notebook/writer.py` (core)
+- `write_notebook(target_dir, *, hunt_root, show_mutating=False, vuln_root: Path | None = None)` ; `None` ⇒ `hunt_root.parent / "vuln"` : MÊME arbre
+  que les checklists (une seule résolution de `skills_root()`, jamais deux arbres mêlés) ; arbre utilisateur sans `vuln/` ⇒ `"absent"` (I254).
+  `cli.py` INCHANGÉ.
+- Après l'index de checklists : `report = route_leads(load_table(vuln_root), scope, assets_doc, endpoints)` (endpoints usables déjà lus ; ledger
+  illisible ⇒ `[]`) ; `notes += report.notes` ; `leads.json` écrit AVANT brouillons et `hunt.md`, indépendamment de leur sort, TOUJOURS — y compris
+  `no_scope`/`no_table` (écrase un état périmé).
+- `_write_generated(path, label, text, notes, refused) -> str | None` : `lstat` ; absent ⇒ `"created"` ; autre OSError ⇒ REFUSED `cannot be inspected` ;
+  non régulier (symlink, dossier) ⇒ REFUSED `not a regular file` (cible du lien intacte) ; octets égaux ⇒ `"unchanged"` SANS écriture ; sinon
+  `"updated"` ; échec d'écriture ⇒ REFUSED `cannot be written`. Refus ⇒ exit 2 (règle `refused` existante), `hunt.md` traité quand même.
+- UN SEUL site d'appel `atomic_write_text` dans `notebook/` : helper `_store(path, text, label, notes, refused) -> bool` partagé par `_write_merged` et
+  `_write_generated` (`test_i211_ast_writes_are_atomic_write_text_and_one_mkdir` INCHANGÉ).
+- `statuses` = `hunt.md`, `leads.json`, puis brouillons triés (fichier refusé absent). CLI démo : `hunt.md: created\nleads.json: created\n<draft>: created\n`.
+- Notes EXACTES (construites par `route_leads`) : `"leads: scope.json absent or invalid: no candidate lead (fail closed)"` ;
+  `f"leads: skills/vuln surface table {reason}: no candidate lead"` ; si `d > 0` : `f"leads: {d} candidate lead(s) dropped: target out of scope"`.
+- Docstring de tête « Writes: » + `<t>/leads.json` (amende l'ensemble d'écriture §S8-B.2). PIÈGE I278 : `writer.py` (et tout `src/**.py` hors `leads.py`) ne contient JAMAIS la sous-chaîne
+  `_class_map`, casse ignorée (`load_class_map`, `DEFAULT_CLASS_MAP` la contiennent) ⇒ dire « the skills/vuln surface table ». PIÈGE recon :
+  `leads.py` n'écrit jamais le nom de fichier de la vue recon.
+
+### S10-C2.8 Vue `hunt.md` (core : `markers.py`, template, `render_leads_block(report) -> str` PUR dans `leads.py`)
+- `HUNT_BLOCKS: Final = ("scope", "assets", "leads", "checklists", "optin", "findings")` ; template `hunt.md` : paire NUE `leads` (+ ligne vide) entre
+  `<!-- bughunter:end assets -->` et `## Leads and notes (human)`. `wording.json` INCHANGÉ (textes = constantes de `leads.py`).
+- Lignes : `## Candidate leads (generated)`, ``, `> Candidates routed by code from recon signals only: not findings, nothing was sent. Each target was
+  re-checked against scope.json; full list: leads.json.`, ``, puis selon l'état :
+  `no_scope` ⇒ `scope.json is absent or invalid: no candidate lead (fail closed).` ; `no_table` ⇒ `f"The skills/vuln surface table is {reason}: no
+  candidate lead."` ; `ok` sans lead ⇒ `- none` ; `ok` sinon ⇒ `| # | confidence | host | path | param | classes (signals) |`, `|---|---|---|---|---|---|`,
+  UNE ligne par cible (host, path, param) : `| {rang} | {conf} | {cell(host)} | {cell(path) ou -} | {cell(param) ou -} | {classes} |`, `classes` = pour
+  chaque classe triée `f"{cell(c)} ({', '.join(sorted(signaux))})"` joints par `"; "` ; tri `(CONFIDENCE_RANK, host, path or "", param or "")` ;
+  `MAX_LEAD_ROWS: Final = 50`, au-delà ``, `f"… {n - 50} more"`. Enfin, état `ok` seul : ``, `f"Dropped out of scope: {d}."`.
+- Démo (lignes figées) : `| 1 | high | app.demo.example | /logout | next | open-redirect (or-param) |`, `| 2 | medium | api.demo.example | /api/session |
+  - | cors (cors-path) |`, `| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path) |`, `| 4 | medium | api.demo.example |
+  /api/v1/users/123 | - | cors (cors-path) |`, `| 5 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |`, puis `Dropped out of scope: 0.`
+- `hunt.md` EXISTANT sans paire `leads` (antérieur à v1.48) : NON inséré (hyp. 446 : indistinguable d'une suppression humaine) ; note EXACTE à la place de
+  la générique, via `ABSENT_NOTES: Final = {"leads": ...}` dans `writer.py` : `'hunt.md: block "leads" is absent (hunt.md predates it or it was removed by
+  hand); not inserted: paste a bare leads marker pair to show it; leads.json is written regardless'`. Autres blocs : note générique inchangée. Paire nue
+  recollée ⇒ remplie (§S8-B.3(3)).
+- `hunt.md` seul (pas la vue recon) : demande utilisateur « recon.md/hunt.md » tranchée — §.1 + le filtre de scope fail-closed est celui du notebook ;
+  la vue recon reste une observation de signaux, sans verdict de routage.
+
+### S10-C2.9 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I277 Table v1.48** — `pt-param`/`ssti-param`, `semantics`, `signal_kinds.request_content_type` == littéraux §.2 ; octets canoniques ; `MUST_NOT_ROUTE`
+  += `{"params": [n]}` pour n ∈ {page, name, item, view, subject, body, content, format} ; `MUST_ROUTE` += (download ⇒ path-traversal), (template ⇒
+  path-traversal) ; I252/I273 verts (`test_vuln_class_skills.py`).
+- **I278 Consommateur unique** — `test_i255_*` amendé : sous-chaîne `_class_map` (texte minusculé) dans `src/**.py` ⇔ fichier ==
+  `src/bughunter/notebook/leads.py` (allow-set EXACT d'un module, non vacuité incluse) ; les 5 aiguilles d'URL restent interdites PARTOUT
+  (`test_vuln_class_skills.py`).
+- **I279 Aucun nom en dur** — constantes str (AST) de `leads.py` ∩ (vocab `vuln_class` du manifeste vuln ∪ ids et `header` des règles embarquées) = ∅ ;
+  `set(KIND_TARGET) == set(signal_kinds)` embarqué ; I253 vert inchangé (`test_notebook_leads.py`).
+- **I280 Schéma leads@1** — clés exactes doc/lead/target, types, `state` ∈ 3 ; octets == dumps §.6 ; ordre §.6 sur un lot à égalités ; 7 endpoints de même
+  cible ⇒ 1 lead, 5 ids triés ; démo == `expected/leads.json` (`test_notebook.py` boucle dorée ; `test_notebook_leads.py`).
+- **I281 Granularité/confiance** — `KIND_TARGET` == table §.4 ; `param_name` ⇒ param porté, `high` ; `path` et `response_content_type`
+  (`application/soap+xml; charset=utf-8` ⇒ xxe) ⇒ param null, `medium` ; asset @2 (ACAO `*`, ACAC `true`, `tech ["MongoDB"]`, `cname ["x.github.io"]`) avec
+  3 endpoints ⇒ exactement une lead par (classe, signal) sur l'hôte, path/param null, `low`, `endpoint_ids []` (`test_notebook_leads.py`).
+- **I282 Saut produced:false** — copie de table `path.produced=false` ⇒ zéro lead `cors-path`/`xxe-path` sur la démo (présentes à `true`) ;
+  `tech.produced=false` ⇒ zéro `nosqli-tech` ; jamais de lead `xxe-xml-request`/`nosqli-json-request` (`test_notebook_leads.py`).
+- **I283 Patrons raffinés bout en bout** — `/page?page=2`, `?name=x`, `?item=3`, `?view=list`, `?subject=x`, `?body=x`, `?content=x`, `?format=json` ⇒
+  aucune lead path-traversal ni ssti ; `?file=a`, `?download=a` ⇒ path-traversal `high` ; `?template=a` ⇒ path-traversal ET ssti `high`
+  (`test_notebook_leads.py`).
+- **I284 Scope fail closed** — `scope.json` absent / JSON invalide / forme invalide ⇒ `no_scope`, `leads []`, note exacte, fichier écrit ; état périmé
+  écrasé (run ok puis scope cassé ⇒ vidé) ; hôte hors scope, hôte exclu (`legacy.demo.example`, endpoint ET asset), scope `URL`
+  `https://app.demo.example/api` (endpoint hors préfixe ET hôte écartés), liaison rompue (`host` ≠ hôte d'URL ; `path` ≠ chemin) ⇒ écartés,
+  `dropped_out_of_scope` exact + note ; `x.github.io` (cname) et une `location` jamais `target.host` ; chaque défaut §.3 (absent, dossier, JSON,
+  motif tirant sur `""`, kind inconnu, clé en trop) ⇒ `no_table` + note (`test_notebook_leads.py`).
+- **I285 Déterminisme / idempotence** — lignes permutées et dupliquées, assets inversés, racine relative, TZ et horloge déplacées ⇒ `leads.json` et `hunt.md`
+  identiques ; 2e run ⇒ `unchanged`, `st_mtime_ns` et `st_ino` de `leads.json` inchangés (`test_notebook_leads.py`).
+- **I286 Zéro modèle, zéro réseau** — imports de `leads.py` ⊂ {`__future__`, `json`, `re`, `collections.abc`, `dataclasses`, `pathlib`, `typing`,
+  `urllib.parse`, `bughunter.memory`, `bughunter.security.scope`, `bughunter.notebook.markers`, `bughunter.notebook.scoring`} ; I211 (`FORBIDDEN`, écritures,
+  CLI sans socket ni seam) vert, seuls `out`/`added` amendés §.10 (`test_notebook_leads.py`, `test_notebook.py`).
+- **I287 Vue** — paire `leads` du template (ordre `HUNT_BLOCKS`, entre assets et « Leads and notes (human) ») ; lignes démo §.8 exactes ; `- none` ;
+  51 cibles ⇒ 50 lignes + `… 1 more` ; textes d'état exacts ; `<!--` dans un chemin routé ⇒ aucun marqueur formé ; `hunt.md` pré-v1.48 ⇒ non inséré +
+  note exacte + `leads.json` écrit ; paire nue recollée ⇒ remplie (`test_notebook_leads.py`, `test_notebook_templates.py`).
+- **I288 Écriture** — `leads.json` symlink (vers un fichier hors workspace) ou dossier ⇒ REFUSED + note, exit 2, cible intacte, `hunt.md` traité
+  (`test_notebook_leads.py`).
+- **I289 Périmètre** (reviewer, git) — `git diff --stat 2579d38` ⊂ fichiers §.11 ; `git diff 2579d38 --` sur `src/bughunter/{orchestrator,tools,memory,
+  security,llm,agents,campaign}`, `src/bughunter/cli.py`, `src/bughunter/AGENTS.md`, `src/bughunter/skills` (hors `vuln/_class_map.json`),
+  `src/bughunter/notebook/{scoring,checklists,__init__}.py`, `src/bughunter/notebook/templates/{finding.md,wording.json}`, `packaging`, `tests/golden`,
+  `tests/fixtures/notebook_ws/demo.example` VIDE ; aucune régénération de `tests/golden`.
+
+### S10-C2.10 Tests et fixtures qui bougent (diff légitime EXHAUSTIF)
+- `tests/test_vuln_class_skills.py` : `SEMANTICS`, `SIGNAL_KINDS["request_content_type"]` (+ commentaire l.155), `MUST_ROUTE`/`MUST_NOT_ROUTE` (ajouts
+  §I277), `test_i255_*` (I278). `evaluate()`, `SUBJECT_KEY`, I253, I254, I273 inchangés.
+- `tests/test_notebook.py` : l.152/161 (`statuses` + `("leads.json", "created"|"unchanged")`) ; boucle dorée l.154 + `("leads.json", ws / "leads.json")` ;
+  l.189/197/212/220 (dict + `"leads.json": "unchanged"`) ; l.301 `out == f"leads.json: unchanged\n{DRAFT}: created\n"` ; l.314 `out == "hunt.md:
+  created\nleads.json: unchanged\n"` ; l.749/959 `out == f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n"` ; l.822 `(("hunt.md", "created"),
+  ("leads.json", "created"))` ; l.961 `added` + `f"{TDIR}/leads.json"` ; docstring l.520–521 (« never read by the scoring »). RIEN d'autre.
+- `tests/test_notebook_templates.py` : `HUNT_BLOCKS` miroir + `begins["leads"] + 1 < at["## Leads and notes (human)"]`.
+- `tests/fixtures/notebook_ws/expected/hunt.md` : SEUL ajout = paire `leads` (avec empreinte) + contenu démo §.8 après le bloc assets ;
+  `expected/leads.json` NOUVEAU (§.6) ; `expected/fd_*.md` INCHANGÉ. Régénération : `BUGHUNTER_REGEN_GOLDEN=1 uv run pytest
+  tests/test_notebook.py::test_demo_outputs_are_frozen_and_rerun_is_unchanged`, relance sans la variable, diff relu.
+
+### S10-C2.11 Rôles et fichiers FIGÉS
+- **core-engineer** (seul ; écrit code ET tests) : `src/bughunter/notebook/leads.py` (NOUVEAU), `src/bughunter/notebook/writer.py`,
+  `src/bughunter/notebook/markers.py` (`HUNT_BLOCKS` seul), `src/bughunter/notebook/templates/hunt.md` (paire seule), `src/bughunter/skills/vuln/_class_map.json`,
+  `README.md` (section « Hunt notebook » : puce `leads.json` + bloc, candidats ≠ findings, rien envoyé, scope re-vérifié ; arbre « 6. The workspace »
+  INCHANGÉ, épinglé par `test_s9d_readme.py`), `tests/test_notebook_leads.py` (NOUVEAU : I279–I288), `tests/test_notebook.py`,
+  `tests/test_notebook_templates.py`, `tests/test_vuln_class_skills.py`, `tests/fixtures/notebook_ws/expected/{hunt.md,leads.json}`.
+- **architect** : `PLAN.md`. **tooling-engineer** : rien.
+- **reviewer** (sans écriture) : gate, I289, relecture binaire ; mutants attendus ROUGES : (1) remettre `page` dans `pt-param` ; (2) remettre `format` dans
+  `ssti-param` ; (3) `_url_in_scope` ⇒ `True` ; (4) retirer `is_excluded` ; (5) retirer la liaison cible–URL ; (6) retirer le saut `produced` ; (7) trier par
+  `vuln_class` d'abord ; (8) une lead d'hôte par endpoint ; (9) `ensure_ascii=False` ou `sort_keys=False` ; (10) écrire même à octets égaux ; (11) ne pas
+  écrire `leads.json` en `no_scope` ; (12) une classe en dur dans `leads.py` ; (13) `_class_map` dans un commentaire de `writer.py` ; (14) réinsérer le bloc
+  absent ; (15) suivre un symlink `leads.json`.
+
+### S10-C2.12 Hypothèses prises (S10-C2)
+- **hyp. 542** Routeur dans `notebook/leads.py`, appelé par `bughunter notebook` : hors ligne, scope déjà chargé, I211 ; recon et ses goldens intacts.
+- **hyp. 543** Vue dans `hunt.md` seule (la demande citait « recon.md/hunt.md ») : la vue recon est épinglée par 2 goldens et un test de source, et le
+  routage dépend du scope appliqué par le notebook ; `hunt.md` est la surface de travail lue par `/hunt`.
+- **hyp. 544** Table = `hunt_root.parent/vuln` : une seule résolution de `skills_root()` ; arbre utilisateur sans `vuln/` ⇒ aucun lead (jamais fusionné).
+- **hyp. 545** Confiance = granularité du kind (table fixe) : un nom de paramètre désigne un point précis, un en-tête/tech/cname seulement un hôte ;
+  pas de score (§S10-A.6(4)).
+- **hyp. 546** Signaux d'hôte évalués par asset (1re entrée gagne, comme `usable_assets`), une lead par hôte : pas de démultiplication par endpoint.
+- **hyp. 547** `request_content_type` non routé, `produced` reste false, saut GÉNÉRIQUE ; la promesse §S10-C1.7 / hyp. 536 « champ DISTINCT au Bloc C2 »
+  est ABANDONNÉE : aucune source observable sans sonde (recon = GET sans corps, formulaires/`enctype` non capturés) et les indices de chemin
+  (`/soap`, `/xmlrpc`) sont déjà couverts par `xxe-path` (réponse `soap+xml` par `xxe-soap-response`).
+- **hyp. 548** Noms génériques retirés de `pt-param`/`ssti-param` (pagination, libellés, `format=json`) ; « réfléchi » inobservable sans sonde.
+- **hyp. 549** `leads.json` TOUJOURS écrit (si changé), état explicite : un scope cassé vide les leads au lieu de laisser un état périmé.
+- **hyp. 550** Liaison cible–URL (hôte et chemin de l'URL == champs de l'enregistrement) : le scope vérifié est celui de la cible publiée.
+- **hyp. 551** Hôte ciblable ssi sa racine `https://`/`http://` est en scope : un scope `URL` à préfixe n'autorise pas l'hôte entier.
+- **hyp. 552** `endpoint_ids` (≤ 5, triés) pour C3 ; aucune valeur observée dans `leads.json` : rien de nouveau n'est exposé au harness.
+- **hyp. 553** Bloc absent d'un `hunt.md` antérieur non inséré (hyp. 446), note dédiée ; `leads.json` est l'artefact primaire.
+- **hyp. 554** Table invalide ⇒ refus ENTIER (jamais partiel), bornée à 256 KiB, motif tirant sur `""` refusé : un arbre utilisateur ne peut ni router
+  partiellement ni tout router.

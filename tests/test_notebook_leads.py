@@ -1,0 +1,841 @@
+"""S10-C2 — deterministic surface-to-class routing: candidate leads (PLAN « Incrément S10-C2 »,
+§S10-C2.9 I279–I288, plus the literal patterns of I277).
+
+``bughunter notebook`` evaluates the rules of the skills/vuln surface table on the recon
+already captured and writes ``<t>/leads.json`` (``bughunter/leads@1``) + the generated
+``leads`` block of ``hunt.md``. Hermetic: the demo fixture is copied per test (as in
+``test_notebook.py``); no request, no model.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import shutil
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+
+from bughunter import cli
+from bughunter.memory import Endpoint
+from bughunter.notebook import HUNT_BLOCKS, NotebookResult, write_notebook
+from bughunter.notebook.leads import (
+    CONFIDENCE_RANK,
+    KIND_TARGET,
+    LEADS_SCHEMA,
+    MAX_ENDPOINT_IDS,
+    MAX_LEAD_ROWS,
+    MAX_TABLE_BYTES,
+    CandidateLead,
+    LeadsReport,
+    RouteTable,
+    leads_json,
+    load_table,
+    render_leads_block,
+    route_leads,
+)
+from bughunter.notebook.markers import MARKER_RE
+from bughunter.notebook.writer import ABSENT_NOTES
+from bughunter.security.scope import Scope, parse_scope
+
+_REPO = Path(__file__).resolve().parents[1]
+SRC = _REPO / "src" / "bughunter"
+LEADS_PY = SRC / "notebook" / "leads.py"
+VULN = SRC / "skills" / "vuln"
+HUNT_ROOT = SRC / "skills" / "hunt"
+TABLE_PATH = VULN / "_class_map.json"
+TABLE_DOC: dict[str, Any] = json.loads(TABLE_PATH.read_text(encoding="utf-8"))
+VULN_MANIFEST = json.loads((VULN / "_manifest.json").read_text(encoding="utf-8"))
+FIXTURE = _REPO / "tests" / "fixtures" / "notebook_ws" / "demo.example"
+EXPECTED = _REPO / "tests" / "fixtures" / "notebook_ws" / "expected"
+TDIR = "bughunter_demo.example"
+DRAFT = "findings/fd_1a2b3c4d5e6f708192a3b4c5.md"
+
+NOTE_NO_SCOPE = "leads: scope.json absent or invalid: no candidate lead (fail closed)"
+INTRO = ("> Candidates routed by code from recon signals only: not findings, nothing was sent. "
+         "Each target was re-checked against scope.json; full list: leads.json.")
+ABSENT_LEADS_NOTE = ('hunt.md: block "leads" is absent (hunt.md predates it or it was removed '
+                     "by hand); not inserted: paste a bare leads marker pair to show it; "
+                     "leads.json is written regardless")
+DEMO_ROWS = [
+    "| # | confidence | host | path | param | classes (signals) |",
+    "|---|---|---|---|---|---|",
+    "| 1 | high | app.demo.example | /logout | next | open-redirect (or-param) |",
+    "| 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |",
+    "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path) |",
+    "| 4 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path) |",
+    "| 5 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |",
+]
+# (host, path, param, vuln_class, signal, confidence, endpoint_ids) — §S10-C2.6, in order
+DEMO_LEADS = [
+    ("api.demo.example", "/api/session", None, "cors", "cors-path", "medium", ["ep_api_login"]),
+    ("api.demo.example", "/api/v1/orders/77", None, "cors", "cors-path", "medium",
+     ["ep_api_orders"]),
+    ("api.demo.example", "/api/v1/users/123", None, "cors", "cors-path", "medium",
+     ["ep_api_users"]),
+    ("app.demo.example", "/logout", "next", "open-redirect", "or-param", "high",
+     ["ep_app_redirect"]),
+    ("blog.demo.example", "/xmlrpc.php", None, "xxe", "xxe-path", "medium", ["ep_blog_xmlrpc"]),
+]
+DOC_KEYS = {"schema", "state", "dropped_out_of_scope", "leads"}
+LEAD_KEYS = {"target", "vuln_class", "signal", "source", "confidence", "endpoint_ids"}
+TARGET_KEYS = {"host", "path", "param"}
+
+
+# --- helpers -------------------------------------------------------------------------------
+
+@pytest.fixture
+def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for var in [k for k in os.environ if k.startswith("BUGHUNTER_")]:
+        monkeypatch.delenv(var)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # absent: embedded skills
+    monkeypatch.chdir(tmp_path)
+    tdir = tmp_path / TDIR
+    shutil.copytree(FIXTURE, tdir)
+    return tdir
+
+
+def run(tdir: Path, *, vuln_root: Path | None = None,
+        hunt_root: Path = HUNT_ROOT) -> NotebookResult:
+    return write_notebook(tdir, hunt_root=hunt_root, vuln_root=vuln_root)
+
+
+def cli_run(capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    code = cli.main(["notebook", "demo.example"])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def read(path: Path) -> str:
+    return path.read_bytes().decode("utf-8")
+
+
+def leads_doc(tdir: Path) -> dict[str, Any]:
+    doc: dict[str, Any] = json.loads(read(tdir / "leads.json"))
+    return doc
+
+
+def block(text: str, bid: str) -> list[str]:
+    lines, inside, out = text.split("\n"), False, []
+    for line in lines:
+        m = MARKER_RE.fullmatch(line)
+        if m and m.group(2) == bid:
+            if m.group(1) == "end":
+                return out
+            inside = True
+        elif inside:
+            out.append(line)
+    raise AssertionError(f"block {bid} not found")
+
+
+def scope(*assets: str, exclusions: tuple[str, ...] = ()) -> Scope:
+    return parse_scope(json.dumps({"assets": list(assets), "exclusions": list(exclusions)}))
+
+
+DEMO_SCOPE = scope("demo.example", "*.demo.example", exclusions=("legacy.demo.example",))
+
+
+def ep(url: str, *, eid: str = "ep_x", host: str | None = None, path: str | None = None,
+       params: list[dict[str, Any]] | None = None, content_type: str = "") -> Endpoint:
+    split = urlsplit(url)
+    return Endpoint(id=eid, ts="", method="GET", url=url,
+                    host=(split.hostname or "") if host is None else host,
+                    path=(split.path or "/") if path is None else path,
+                    params=params or [], content_type=content_type)
+
+
+def table(edit: Callable[[dict[str, Any]], None] | None = None) -> RouteTable:
+    doc = json.loads(json.dumps(TABLE_DOC))
+    if edit is not None:
+        edit(doc)
+    parsed = _parse(doc)
+    assert isinstance(parsed, RouteTable)
+    return parsed
+
+
+def _parse(doc: object) -> RouteTable | str:
+    from bughunter.notebook import leads
+
+    parsed = leads._parse_table(doc)
+    return "invalid" if parsed is None else parsed
+
+
+def vuln_copy(tmp_path: Path, edit: Callable[[dict[str, Any]], None]) -> Path:
+    root = tmp_path / "vuln-copy"
+    root.mkdir(exist_ok=True)
+    doc = json.loads(json.dumps(TABLE_DOC))
+    edit(doc)
+    (root / "_class_map.json").write_text(json.dumps(doc), encoding="utf-8")
+    return root
+
+
+def route(eps: list[Endpoint], assets: object = None, *, sc: Scope | None = DEMO_SCOPE,
+          tbl: RouteTable | str | None = None) -> LeadsReport:
+    return route_leads(load_table(VULN) if tbl is None else tbl, sc, assets, eps)
+
+
+def keys(report: LeadsReport) -> list[tuple[str, str | None, str | None, str, str]]:
+    return [(x.host, x.path, x.param, x.vuln_class, x.signal) for x in report.leads]
+
+
+def assets_v2(*entries: dict[str, Any]) -> dict[str, Any]:
+    return {"schema": "bughunter/assets@2", "assets": list(entries)}
+
+
+def append_record(path: Path, record: dict[str, Any]) -> None:
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+
+
+def _set_produced(kind: str, value: bool) -> Callable[[dict[str, Any]], None]:
+    def edit(doc: dict[str, Any]) -> None:
+        doc["signal_kinds"][kind]["produced"] = value
+    return edit
+
+
+# --- I277 (complement): the refined patterns are the v1.48 literals ------------------------
+
+def test_i277_refined_patterns_are_the_v148_literals() -> None:
+    patterns = {r["id"]: r["pattern"] for r in TABLE_DOC["rules"]}
+    assert patterns["pt-param"] == (
+        "^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|template|"
+        "include|inc)$")
+    assert patterns["ssti-param"] == "^(?:template|tpl|tmpl|preview|theme|layout|render)$"
+    assert TABLE_DOC["signal_kinds"]["request_content_type"] == {
+        "produced": False,
+        "from": "none: not observed by the passive recon (no request body is sent, forms are "
+                "not captured); rules of this kind are not routed"}
+    assert TABLE_DOC["semantics"].endswith(
+        " A router skips every rule whose signal kind has produced=false.")
+
+
+# --- I279 no hard-coded name ---------------------------------------------------------------
+
+def test_i279_no_class_rule_id_nor_header_literal_in_leads_py() -> None:
+    constants = {n.value for n in ast.walk(ast.parse(read(LEADS_PY)))
+                 if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    names = set(VULN_MANIFEST["vocab"]["vuln_class"])
+    names |= {r["id"] for r in TABLE_DOC["rules"]}
+    names |= {r["header"] for r in TABLE_DOC["rules"] if "header" in r}
+    assert len(names) > 20 and constants  # non-vacuous
+    assert constants & names == set()
+
+
+def test_i279_kind_target_covers_exactly_the_embedded_signal_kinds() -> None:
+    assert set(KIND_TARGET) == set(TABLE_DOC["signal_kinds"])
+    assert {r["kind"] for r in TABLE_DOC["rules"]} <= set(KIND_TARGET)
+
+
+# --- I280 leads@1 ------------------------------------------------------------------------------
+
+def _assert_schema(doc: dict[str, Any]) -> None:
+    assert set(doc) == DOC_KEYS
+    assert doc["schema"] == LEADS_SCHEMA == "bughunter/leads@1"
+    assert doc["state"] in ("ok", "no_scope", "no_table")
+    assert type(doc["dropped_out_of_scope"]) is int and doc["dropped_out_of_scope"] >= 0
+    assert isinstance(doc["leads"], list)
+    for lead in doc["leads"]:
+        assert set(lead) == LEAD_KEYS and set(lead["target"]) == TARGET_KEYS
+        target = lead["target"]
+        assert isinstance(target["host"], str) and target["host"]
+        assert target["path"] is None or isinstance(target["path"], str)
+        assert target["param"] is None or (isinstance(target["param"], str) and target["param"])
+        for key in ("vuln_class", "signal", "source", "confidence"):
+            assert isinstance(lead[key], str), key
+        assert lead["source"] in ("endpoints.jsonl", "assets.json")
+        assert lead["confidence"] in CONFIDENCE_RANK
+        ids = lead["endpoint_ids"]
+        assert ids == sorted(set(ids)) and len(ids) <= MAX_ENDPOINT_IDS
+        assert all(isinstance(i, str) and i for i in ids)
+
+
+def test_i280_demo_leads_json_is_frozen_and_exact(ws: Path) -> None:
+    res = run(ws)
+    assert ("leads.json", "created") in res.statuses and res.refused == ()
+    raw = read(ws / "leads.json")
+    assert raw == read(EXPECTED / "leads.json")
+    doc = json.loads(raw)
+    _assert_schema(doc)
+    assert raw == json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    assert doc["state"] == "ok" and doc["dropped_out_of_scope"] == 0
+    got = [(x["target"]["host"], x["target"]["path"], x["target"]["param"], x["vuln_class"],
+            x["signal"], x["confidence"], x["endpoint_ids"]) for x in doc["leads"]]
+    assert got == [tuple(x) for x in DEMO_LEADS]
+    assert all(x["source"] == "endpoints.jsonl" for x in doc["leads"])
+
+
+def test_i280_bytes_are_the_sorted_ascii_dump() -> None:
+    report = route([ep("https://api.demo.example/api/été", eid="ep_e")])
+    text = leads_json(report)
+    doc = {"schema": "bughunter/leads@1", "state": "ok", "dropped_out_of_scope": 0, "leads": [
+        {"target": {"host": "api.demo.example", "path": "/api/été", "param": None},
+         "vuln_class": "cors", "signal": "cors-path", "source": "endpoints.jsonl",
+         "confidence": "medium", "endpoint_ids": ["ep_e"]}]}
+    assert text == json.dumps(doc, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    assert text.isascii() and "\\u00e9" in text
+    assert text.index('"confidence"') < text.index('"endpoint_ids"') < text.index('"signal"')
+
+
+def test_i280_total_order_on_a_batch_with_ties() -> None:
+    eps = [
+        ep("https://b.demo.example/x?url=1&file=2&template=3", eid="ep_1"),
+        ep("https://a.demo.example/api/z", eid="ep_2"),
+        ep("https://a.demo.example/api/a?next=1", eid="ep_3"),
+        ep("https://a.demo.example/api/a?callback=1", eid="ep_4"),
+    ]
+    assets = assets_v2({"host": "a.demo.example", "tech": ["MongoDB"],
+                        "headers": {"access-control-allow-origin": "*",
+                                    "access-control-allow-credentials": "true"}})
+    report = route(eps, assets)
+    assert keys(report) == [
+        ("a.demo.example", None, None, "cors", "cors-acac"),
+        ("a.demo.example", None, None, "cors", "cors-acao"),
+        ("a.demo.example", None, None, "nosqli", "nosqli-tech"),
+        ("a.demo.example", "/api/a", None, "cors", "cors-path"),
+        ("a.demo.example", "/api/a", "callback", "ssrf", "ssrf-param"),
+        ("a.demo.example", "/api/a", "next", "open-redirect", "or-param"),
+        ("a.demo.example", "/api/z", None, "cors", "cors-path"),
+        ("b.demo.example", "/x", "file", "path-traversal", "pt-param"),
+        ("b.demo.example", "/x", "template", "path-traversal", "pt-param"),
+        ("b.demo.example", "/x", "template", "ssti", "ssti-param"),
+        ("b.demo.example", "/x", "url", "ssrf", "ssrf-param"),
+    ]
+    assert [x.endpoint_ids for x in report.leads[3:5]] == [("ep_3", "ep_4"), ("ep_4",)]
+
+
+def test_i280_seven_endpoints_of_one_target_give_one_lead_and_five_sorted_ids() -> None:
+    ids = ["ep_g", "ep_c", "ep_a", "ep_f", "ep_b", "ep_e", "ep_d"]
+    eps = [ep("https://api.demo.example/api/x?q=1", eid=i) for i in ids]
+    eps.append(ep("https://api.demo.example/api/x", eid=""))  # an empty id is never listed
+    report = route(eps)
+    assert keys(report) == [("api.demo.example", "/api/x", None, "cors", "cors-path"),
+                            ("api.demo.example", "/api/x", "q", "nosqli", "nosqli-param")]
+    assert report.leads[0].endpoint_ids == ("ep_a", "ep_b", "ep_c", "ep_d", "ep_e")
+    assert report.leads[1].endpoint_ids == ("ep_a", "ep_b", "ep_c", "ep_d", "ep_e")
+
+
+# --- I281 granularity / confidence ----------------------------------------------------------
+
+def test_i281_kind_target_is_the_frozen_table() -> None:
+    assert dict(KIND_TARGET) == {
+        "param_name": ("param", "high"),
+        "path": ("endpoint", "medium"),
+        "response_content_type": ("endpoint", "medium"),
+        "request_content_type": ("endpoint", "medium"),
+        "response_header": ("host", "low"),
+        "tech": ("host", "low"),
+        "dns_cname": ("host", "low"),
+    }
+    assert CONFIDENCE_RANK == {"high": 0, "medium": 1, "low": 2}
+
+
+def test_i281_param_path_and_response_content_type_granularity() -> None:
+    report = route([
+        ep("https://app.demo.example/go?redirect=x", eid="ep_p"),
+        ep("https://app.demo.example/.well-known/jwks.json", eid="ep_w"),
+        ep("https://app.demo.example/svc", eid="ep_s",
+           content_type="application/soap+xml; charset=utf-8"),
+        ep("https://app.demo.example/q", eid="ep_n", params=[{"name": "filter", "in": "body"}]),
+    ])
+    got = {(x.path, x.param, x.vuln_class, x.signal, x.confidence, x.source, x.endpoint_ids)
+           for x in report.leads}
+    assert got == {
+        ("/go", "redirect", "open-redirect", "or-param", "high", "endpoints.jsonl", ("ep_p",)),
+        ("/.well-known/jwks.json", None, "jwt", "jwt-path", "medium", "endpoints.jsonl",
+         ("ep_w",)),
+        ("/svc", None, "xxe", "xxe-soap-response", "medium", "endpoints.jsonl", ("ep_s",)),
+        ("/q", "filter", "nosqli", "nosqli-param", "high", "endpoints.jsonl", ("ep_n",)),
+    }
+
+
+def test_i281_host_signals_give_one_low_lead_per_class_and_signal() -> None:
+    host = "h.demo.example"
+    assets = assets_v2({"host": host, "tech": ["MongoDB"], "cname": ["x.github.io"],
+                        "headers": {"Access-Control-Allow-Origin": "*",
+                                    "access-control-allow-credentials": "true"}})
+    eps = [ep(f"https://{host}/a", eid="ep_1"), ep(f"https://{host}/b", eid="ep_2"),
+           ep(f"https://{host}/c?x=1", eid="ep_3")]
+    report = route(eps, assets)
+    assert [(x.host, x.path, x.param, x.vuln_class, x.signal, x.confidence, x.source,
+             x.endpoint_ids) for x in report.leads] == [
+        (host, None, None, "cors", "cors-acac", "low", "assets.json", ()),
+        (host, None, None, "cors", "cors-acao", "low", "assets.json", ()),
+        (host, None, None, "nosqli", "nosqli-tech", "low", "assets.json", ()),
+        (host, None, None, "subdomain-takeover", "sto-cname", "low", "assets.json", ()),
+    ]
+    assert report.dropped_out_of_scope == 0
+
+
+def test_i281_host_subjects_need_a_usable_assets_doc() -> None:
+    entries = [{"host": "h.demo.example", "tech": ["Amazon S3", 7], "cname": "x.github.io",
+                "headers": ["access-control-allow-origin", "*"]}]
+    v1 = {"schema": "bughunter/assets@1", "assets": entries}
+    assert [x.signal for x in route([], v1).leads] == ["sto-tech"]  # ill-typed fields: empty
+    for bad in ({"schema": "bughunter/assets@3", "assets": entries},
+                {"schema": "bughunter/assets@2", "assets": {"h": entries[0]}}, None, []):
+        assert route([], bad).leads == ()
+
+
+def test_i281_first_asset_entry_of_a_host_wins() -> None:
+    assets = assets_v2({"host": "H.demo.example", "tech": ["Nginx"]},
+                       {"host": "h.demo.example", "tech": ["MongoDB"]})
+    assert route([], assets).leads == ()
+
+
+# --- I282 produced:false is skipped -----------------------------------------------------------
+
+def test_i282_path_kind_off_routes_no_path_lead(ws: Path, tmp_path: Path) -> None:
+    signals = {x["signal"] for x in json.loads(read(EXPECTED / "leads.json"))["leads"]}
+    assert {"cors-path", "xxe-path"} <= signals  # present when produced=true
+    run(ws, vuln_root=vuln_copy(tmp_path, _set_produced("path", False)))
+    doc = leads_doc(ws)
+    assert doc["state"] == "ok"
+    assert {x["signal"] for x in doc["leads"]} == {"or-param"}
+
+
+def test_i282_tech_kind_off_routes_no_tech_lead() -> None:
+    assets = assets_v2({"host": "h.demo.example", "tech": ["MongoDB"]})
+    assert [x.signal for x in route([], assets).leads] == ["nosqli-tech"]
+    off = table(_set_produced("tech", False))
+    assert route([], assets, tbl=off).leads == ()
+
+
+def test_i282_request_content_type_rules_never_fire() -> None:
+    eps = [ep("https://api.demo.example/api/x", content_type="application/xml"),
+           ep("https://api.demo.example/api/y", content_type="application/json"),
+           ep("https://api.demo.example/api/z", content_type="text/xml; charset=utf-8")]
+    for tbl in (table(), table(_set_produced("request_content_type", True))):
+        signals = {x.signal for x in route(eps, tbl=tbl).leads}
+        assert signals and not signals & {"xxe-xml-request", "nosqli-json-request"}
+
+
+# --- I283 refined patterns, end to end --------------------------------------------------------
+
+@pytest.mark.parametrize("query", ["page=2", "name=x", "item=3", "view=list", "subject=x",
+                                   "body=x", "content=x", "format=json"])
+def test_i283_generic_names_route_neither_traversal_nor_ssti(query: str) -> None:
+    report = route([ep(f"https://app.demo.example/page?{query}")])
+    assert not {x.vuln_class for x in report.leads} & {"path-traversal", "ssti"}
+
+
+@pytest.mark.parametrize(("query", "classes"), [
+    ("file=a", {"path-traversal"}), ("download=a", {"path-traversal"}),
+    ("template=a", {"path-traversal", "ssti"})])
+def test_i283_file_context_names_route_high(query: str, classes: set[str]) -> None:
+    report = route([ep(f"https://app.demo.example/x?{query}")])
+    assert {x.vuln_class for x in report.leads} == classes
+    assert {x.confidence for x in report.leads} == {"high"}
+    assert {x.param for x in report.leads} == {query.split("=")[0]}
+
+
+# --- I284 scope, fail closed -------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", [None, "{not json", '["demo.example"]', '{"assets": "x"}'])
+def test_i284_absent_or_invalid_scope_writes_no_scope(ws: Path, bad: str | None) -> None:
+    if bad is None:
+        (ws / "scope.json").unlink()
+    else:
+        (ws / "scope.json").write_text(bad, encoding="utf-8")
+    res = run(ws)
+    assert ("leads.json", "created") in res.statuses and NOTE_NO_SCOPE in res.notes
+    doc = leads_doc(ws)
+    _assert_schema(doc)
+    assert doc == {"schema": "bughunter/leads@1", "state": "no_scope",
+                   "dropped_out_of_scope": 0, "leads": []}
+    assert block(read(ws / "hunt.md"), "leads") == [
+        "## Candidate leads (generated)", "", INTRO, "",
+        "scope.json is absent or invalid: no candidate lead (fail closed)."]
+
+
+def test_i284_stale_leads_are_emptied_when_the_scope_breaks(ws: Path) -> None:
+    run(ws)
+    assert len(leads_doc(ws)["leads"]) == 5
+    (ws / "scope.json").write_text("{", encoding="utf-8")
+    res = run(ws)
+    assert dict(res.statuses)["leads.json"] == "updated"
+    assert leads_doc(ws)["state"] == "no_scope" and leads_doc(ws)["leads"] == []
+
+
+def test_i284_out_of_scope_and_excluded_targets_are_dropped(ws: Path) -> None:
+    for i, (url, host) in enumerate([("https://other.example/api/x", "other.example"),
+                                     ("https://legacy.demo.example/api/x",
+                                      "legacy.demo.example"),
+                                     ("https://LEGACY.demo.example/x?url=1",
+                                      "legacy.demo.example")]):
+        append_record(ws / "endpoints.jsonl", {
+            "id": f"ep_oos{i}", "ts": "", "method": "GET", "url": url, "host": host,
+            "path": url.split(".example", 1)[1].split("?")[0]})
+    doc = json.loads(read(ws / "assets.json"))
+    doc["assets"].append({"host": "legacy.demo.example", "tech": ["MongoDB"]})
+    (ws / "assets.json").write_text(json.dumps(doc), encoding="utf-8")
+    res = run(ws)
+    note = "leads: 4 candidate lead(s) dropped: target out of scope"
+    assert note in res.notes
+    out = leads_doc(ws)
+    assert out["dropped_out_of_scope"] == 4
+    assert [x["target"]["host"] for x in out["leads"]] == [x[0] for x in DEMO_LEADS]
+    assert block(read(ws / "hunt.md"), "leads")[-1] == "Dropped out of scope: 4."
+
+
+def test_i284_url_scope_with_a_path_prefix() -> None:
+    sc = scope("https://app.demo.example/api")
+    assets = assets_v2({"host": "app.demo.example", "tech": ["MongoDB"]})
+    report = route([ep("https://app.demo.example/api/v1", eid="ep_in"),
+                    ep("https://app.demo.example/logout?next=x", eid="ep_out")], assets, sc=sc)
+    assert keys(report) == [("app.demo.example", "/api/v1", None, "cors", "cors-path")]
+    assert report.dropped_out_of_scope == 2  # the endpoint off-prefix AND the host root
+    assert report.notes == ("leads: 2 candidate lead(s) dropped: target out of scope",)
+
+
+@pytest.mark.parametrize("record", [
+    {"host": "api.demo.example", "url": "https://app.demo.example/api/x", "path": "/api/x"},
+    {"host": "app.demo.example", "url": "https://api.demo.example/api/x", "path": "/api/x"},
+    {"host": "api.demo.example", "url": "https://api.demo.example/api/x", "path": "/api/y"},
+    {"host": "api.demo.example", "url": "https://api.demo.example/api/x?q=1", "path": ""},
+    {"host": "api.demo.example", "url": "https://[::1/api/x", "path": "/api/x"},
+    {"host": "api.demo.example", "url": "ftp://api.demo.example/api/x", "path": "/api/x"},
+    {"host": "api.demo.example", "url": "https://u:p@api.demo.example/api/x", "path": "/api/x"},
+])
+def test_i284_broken_target_url_binding_is_dropped(record: dict[str, str]) -> None:
+    rec = Endpoint(id="ep_x", ts="", method="GET", url=record["url"], host=record["host"],
+                   path=record["path"])
+    report = route([rec])
+    assert report.leads == () and report.dropped_out_of_scope >= 1
+
+
+def test_i284_cname_and_location_are_never_a_target() -> None:
+    assets = assets_v2({"host": "h.demo.example", "cname": ["x.github.io"],
+                        "headers": {"location": "https://evil.example/",
+                                    "access-control-allow-origin": "https://evil.example"}})
+    report = route([], assets, sc=scope("*.demo.example", "*.github.io", "evil.example"))
+    assert {x.host for x in report.leads} == {"h.demo.example"}
+    assert {x.signal for x in report.leads} == {"sto-cname", "cors-acao"}
+    text = leads_json(report)
+    for observed in ("x.github.io", "evil.example", "https://"):
+        assert observed not in text
+
+
+@pytest.mark.parametrize("host", [
+    "app.demo.example#evil.example", "app.demo.example/x", "app.demo.example?x",
+    "app.demo.example\nx", "evil.example@app.demo.example", "app.demo.example:8443",
+])
+def test_i284_asset_host_not_bound_to_its_root_url_is_dropped(host: str) -> None:
+    """The asset host must BE the hostname of its root URL: a host whose root URL parses to
+    another (in-scope) hostname is never a target (§S10-C2.5)."""
+    assets = assets_v2({"host": host, "cname": ["x.github.io"],
+                        "headers": {"access-control-allow-origin": "*"}})
+    report = route([], assets, sc=scope("*.demo.example"))
+    assert report.leads == ()
+    assert report.dropped_out_of_scope == 2  # cors-acao + sto-cname on the refused host
+    assert report.notes == ("leads: 2 candidate lead(s) dropped: target out of scope",)
+    control = route([], assets_v2({**assets["assets"][0], "host": "app.demo.example"}),
+                    sc=scope("*.demo.example"))
+    assert {x.signal for x in control.leads} == {"cors-acao", "sto-cname"}  # would fire
+
+
+TABLE_DEFECTS: dict[str, Callable[[dict[str, Any]], object]] = {
+    "json": lambda d: "{not json",
+    "not-object": lambda d: [d],
+    "schema-2": lambda d: {**d, "schema": 2},
+    "schema-true": lambda d: {**d, "schema": True},
+    "kinds-not-object": lambda d: {**d, "signal_kinds": []},
+    "produced-not-bool": lambda d: {**d, "signal_kinds": {
+        **d["signal_kinds"], "tech": {"produced": "yes", "from": ""}}},
+    "rules-not-list": lambda d: {**d, "rules": {}},
+    "rule-not-object": lambda d: {**d, "rules": [*d["rules"], "x"]},
+    "empty-pattern": lambda d: _rule(d, pattern=""),
+    "pattern-fires-on-empty": lambda d: _rule(d, pattern="x*"),
+    "pattern-too-long": lambda d: _rule(d, pattern="a" * 201),
+    "pattern-not-regex": lambda d: _rule(d, pattern="(unclosed"),
+    "pattern-not-str": lambda d: _rule(d, pattern=1),
+    "unknown-kind": lambda d: _rule(d, kind="cookie"),
+    "kind-outside-kind-target": lambda d: {**_rule(d, kind="cookie"), "signal_kinds": {
+        **d["signal_kinds"], "cookie": {"produced": True, "from": ""}}},
+    "kind-not-in-signal-kinds": lambda d: {**d, "signal_kinds": {
+        k: v for k, v in d["signal_kinds"].items() if k != "path"}},
+    "extra-key": lambda d: _rule(d, weight=1),
+    "missing-key": lambda d: {**d, "rules": [{k: v for k, v in d["rules"][0].items()
+                                              if k != "classes"}]},
+    "header-on-non-header-kind": lambda d: _rule(d, header="x-a"),
+    "header-kind-without-header": lambda d: _rule(d, kind="response_header"),
+    "bad-header": lambda d: _rule(d, kind="response_header", header="X_A"),
+    "bad-id": lambda d: _rule(d, id="Or Param"),
+    "duplicate-id": lambda d: {**d, "rules": [*d["rules"], d["rules"][0]]},
+    "empty-classes": lambda d: _rule(d, classes=[]),
+    "bad-class": lambda d: _rule(d, classes=["../x"]),
+}
+
+
+def _rule(doc: dict[str, Any], **changes: object) -> dict[str, Any]:
+    first = {**doc["rules"][0], **changes}
+    return {**doc, "rules": [first, *doc["rules"][1:]]}
+
+
+@pytest.mark.parametrize("case", sorted(TABLE_DEFECTS))
+def test_i284_each_table_defect_refuses_the_whole_table(tmp_path: Path, case: str) -> None:
+    root = tmp_path / "vuln"
+    root.mkdir()
+    bad = TABLE_DEFECTS[case](json.loads(json.dumps(TABLE_DOC)))
+    raw = bad if isinstance(bad, str) else json.dumps(bad)
+    (root / "_class_map.json").write_text(raw, encoding="utf-8")
+    assert load_table(root) == "invalid"
+
+
+def test_i284_table_unreadable_absent_and_oversize(tmp_path: Path) -> None:
+    assert load_table(tmp_path / "none") == "absent"
+    (tmp_path / "dir" / "_class_map.json").mkdir(parents=True)
+    assert load_table(tmp_path / "dir") == "unreadable"
+    (tmp_path / "utf").mkdir()
+    (tmp_path / "utf" / "_class_map.json").write_bytes(b'{"schema": 1, "x": "\xff"}')
+    assert load_table(tmp_path / "utf") == "unreadable"
+    (tmp_path / "big").mkdir()
+    big = json.dumps(TABLE_DOC) + " " * MAX_TABLE_BYTES
+    (tmp_path / "big" / "_class_map.json").write_text(big, encoding="utf-8")
+    assert load_table(tmp_path / "big") == "invalid"
+    assert isinstance(load_table(VULN), RouteTable)
+
+
+@pytest.mark.parametrize(("make", "reason"), [
+    (lambda p: None, "absent"),
+    (lambda p: (p / "_class_map.json").mkdir(parents=True), "unreadable"),
+    (lambda p: (p.mkdir(), (p / "_class_map.json").write_text("{", encoding="utf-8")), "invalid"),
+])
+def test_i284_no_table_end_to_end(ws: Path, tmp_path: Path, make: Callable[[Path], object],
+                                  reason: str) -> None:
+    root = tmp_path / "vuln-x"
+    make(root)
+    res = run(ws, vuln_root=root)
+    assert f"leads: skills/vuln surface table {reason}: no candidate lead" in res.notes
+    assert leads_doc(ws) == {"schema": "bughunter/leads@1", "state": "no_table",
+                             "dropped_out_of_scope": 0, "leads": []}
+    assert block(read(ws / "hunt.md"), "leads")[-1] == (
+        f"The skills/vuln surface table is {reason}: no candidate lead.")
+
+
+def test_i284_user_tree_without_vuln_is_absent_never_merged(ws: Path, tmp_path: Path) -> None:
+    hunt = tmp_path / "user-skills" / "hunt"
+    shutil.copytree(HUNT_ROOT, hunt)
+    res = write_notebook(ws, hunt_root=hunt)
+    assert "leads: skills/vuln surface table absent: no candidate lead" in res.notes
+    assert leads_doc(ws)["state"] == "no_table"
+
+
+# --- I285 determinism / idempotence --------------------------------------------------------
+
+def test_i285_same_bytes_under_permutation_clock_tz_and_relative_root(
+        ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run(ws)
+    ref = {p: (ws / p).read_bytes() for p in ("hunt.md", "leads.json")}
+    other = tmp_path / "elsewhere" / TDIR
+    shutil.copytree(FIXTURE, other)
+    lines = read(other / "endpoints.jsonl").splitlines(keepends=True)
+    (other / "endpoints.jsonl").write_text("".join([*reversed(lines), *lines[:3]]),
+                                           encoding="utf-8")
+    doc = json.loads(read(other / "assets.json"))
+    doc["assets"].reverse()
+    (other / "assets.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    monkeypatch.setattr(time, "time", lambda: 4102444800.0)
+    monkeypatch.setattr(time, "time_ns", lambda: 4102444800 * 10**9)
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+    time.tzset()
+    try:
+        monkeypatch.chdir(other.parent)
+        res = write_notebook(Path(TDIR), hunt_root=Path(os.path.relpath(HUNT_ROOT)))
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
+    assert res.refused == ()
+    assert {p: (other / p).read_bytes() for p in ref} == ref
+
+
+def test_i285_second_run_is_unchanged_and_never_rewrites(ws: Path) -> None:
+    run(ws)
+    before = (ws / "leads.json").stat()
+    time.sleep(0.01)
+    res = run(ws)
+    assert dict(res.statuses)["leads.json"] == "unchanged"
+    after = (ws / "leads.json").stat()
+    assert (after.st_mtime_ns, after.st_ino) == (before.st_mtime_ns, before.st_ino)
+
+
+# --- I286 zero model, zero network -------------------------------------------------------------
+
+ALLOWED_IMPORTS = {"__future__", "json", "re", "collections.abc", "dataclasses", "pathlib",
+                   "typing", "urllib.parse", "bughunter.memory", "bughunter.security.scope",
+                   "bughunter.notebook.markers", "bughunter.notebook.scoring"}
+
+
+def test_i286_leads_py_imports_are_the_allow_list() -> None:
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(read(LEADS_PY))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                base = "bughunter.notebook".rsplit(".", node.level - 1)[0]
+                module = f"{base}.{module}" if module else base
+            found.add(module)
+    assert found and found <= ALLOWED_IMPORTS, sorted(found - ALLOWED_IMPORTS)
+
+
+def test_i286_routing_is_pure() -> None:
+    first = route([ep("https://api.demo.example/api/x?file=1")])
+    assert first == route([ep("https://api.demo.example/api/x?file=1")])
+    assert render_leads_block(first) == render_leads_block(first)
+
+
+# --- I287 the hunt.md view ---------------------------------------------------------------------
+
+def test_i287_hunt_blocks_order() -> None:
+    assert HUNT_BLOCKS == ("scope", "assets", "leads", "checklists", "optin", "findings")
+
+
+def test_i287_demo_block_lines(ws: Path) -> None:
+    run(ws)
+    assert block(read(ws / "hunt.md"), "leads") == [
+        "## Candidate leads (generated)", "", INTRO, "", *DEMO_ROWS, "",
+        "Dropped out of scope: 0."]
+
+
+def test_i287_ok_without_lead_is_none() -> None:
+    report = route([ep("https://app.demo.example/")])
+    assert report.state == "ok" and report.leads == ()
+    assert render_leads_block(report).split("\n")[4:] == ["- none", "",
+                                                         "Dropped out of scope: 0.", ""]
+
+
+def test_i287_fifty_rows_then_more() -> None:
+    eps = [ep(f"https://app.demo.example/f{i:02d}?file=1", eid=f"ep_{i:02d}") for i in range(51)]
+    lines = render_leads_block(route(eps)).split("\n")
+    rows = [x for x in lines if x.startswith("| ") and not x.startswith("| #")]
+    assert len(rows) == MAX_LEAD_ROWS == 50
+    assert rows[0].startswith("| 1 | high | app.demo.example | /f00 | file |")
+    assert rows[-1].startswith("| 50 | high | app.demo.example | /f49 | file |")
+    assert lines[-5:] == ["", "… 1 more", "", "Dropped out of scope: 0.", ""]
+
+
+def test_i287_one_row_per_target_with_sorted_classes_and_signals() -> None:
+    assets = assets_v2({"host": "h.demo.example", "tech": ["MongoDB"],
+                        "headers": {"access-control-allow-origin": "*",
+                                    "access-control-allow-credentials": "true"}})
+    lines = render_leads_block(route([ep("https://h.demo.example/x?template=1")], assets))
+    assert "| 1 | high | h.demo.example | /x | template | path-traversal (pt-param); " \
+           "ssti (ssti-param) |" in lines
+    assert "| 2 | low | h.demo.example | - | - | cors (cors-acac, cors-acao); " \
+           "nosqli (nosqli-tech) |" in lines
+
+
+def test_i287_state_texts() -> None:
+    no_scope = render_leads_block(route([], sc=None))
+    assert no_scope.split("\n")[-2] == (
+        "scope.json is absent or invalid: no candidate lead (fail closed).")
+    no_table = render_leads_block(route([], tbl="unreadable"))
+    assert no_table.split("\n")[-2] == (
+        "The skills/vuln surface table is unreadable: no candidate lead.")
+    for text in (no_scope, no_table):
+        assert "Dropped out of scope" not in text
+
+
+def test_i287_comment_opener_in_a_routed_path_forms_no_marker(ws: Path) -> None:
+    append_record(ws / "endpoints.jsonl", {
+        "id": "ep_c", "ts": "", "method": "GET", "url": "https://api.demo.example/api/<!--x",
+        "host": "api.demo.example", "path": "/api/<!--x"})
+    run(ws)
+    text = read(ws / "hunt.md")
+    content = block(text, "leads")
+    assert any("/api/&lt;!--x" in x for x in content)
+    assert not any("<!--" in x for x in content)
+    forged = LeadsReport("ok", (CandidateLead(
+        "h.demo.example", "/<!-- bughunter:end leads -->", "a|b", "x", "y", "endpoints.jsonl",
+        "high", ()),), 0, (), None)
+    rendered = render_leads_block(forged)
+    assert "<!--" not in rendered and not any(MARKER_RE.fullmatch(x)
+                                              for x in rendered.split("\n"))
+    assert "| a\\|b |" in rendered
+
+
+def _drop_leads_pair(text: str) -> str:
+    lines = text.split("\n")
+    start = next(i for i, x in enumerate(lines) if x.startswith("<!-- bughunter:begin leads"))
+    end = lines.index("<!-- bughunter:end leads -->")
+    return "\n".join(lines[:start] + lines[end + 2:])
+
+
+def test_i287_pre_v148_hunt_md_is_not_inserted_note_and_leads_json(ws: Path) -> None:
+    run(ws)
+    old = _drop_leads_pair(read(ws / "hunt.md"))
+    (ws / "hunt.md").write_bytes(old.encode("utf-8"))
+    (ws / "leads.json").unlink()
+    res = run(ws)
+    assert dict(res.statuses)["hunt.md"] == "unchanged" and res.refused == ()
+    assert read(ws / "hunt.md") == old and "bughunter:begin leads" not in old
+    assert ABSENT_NOTES["leads"] == ABSENT_LEADS_NOTE and ABSENT_LEADS_NOTE in res.notes
+    assert not any('block "leads" was removed by hand' in n for n in res.notes)
+    assert dict(res.statuses)["leads.json"] == "created"
+    assert read(ws / "leads.json") == read(EXPECTED / "leads.json")
+    bare = old.replace("## Leads and notes (human)",
+                       "<!-- bughunter:begin leads -->\n<!-- bughunter:end leads -->\n\n"
+                       "## Leads and notes (human)")
+    (ws / "hunt.md").write_bytes(bare.encode("utf-8"))
+    res = run(ws)
+    assert dict(res.statuses)["hunt.md"] == "updated"
+    assert read(ws / "hunt.md") == read(EXPECTED / "hunt.md")
+
+
+def test_i287_other_absent_blocks_keep_the_generic_note(ws: Path) -> None:
+    run(ws)
+    lines = read(ws / "hunt.md").split("\n")
+    start = next(i for i, x in enumerate(lines) if x.startswith("<!-- bughunter:begin optin"))
+    end = lines.index("<!-- bughunter:end optin -->")
+    (ws / "hunt.md").write_bytes("\n".join(lines[:start] + lines[end + 1:]).encode("utf-8"))
+    res = run(ws)
+    assert 'hunt.md: block "optin" was removed by hand; not reinserted' in res.notes
+
+
+# --- I288 writing ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["symlink", "directory"])
+def test_i288_non_regular_leads_json_is_refused(
+        ws: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str) -> None:
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(b"keep me\n")
+    if kind == "symlink":
+        (ws / "leads.json").symlink_to(outside)
+    else:
+        (ws / "leads.json").mkdir()
+    code, out, err = cli_run(capsys)
+    assert code == 2
+    assert out == f"hunt.md: created\n{DRAFT}: created\n"
+    assert "note: leads.json: REFUSED (not a regular file); file left unchanged" in err
+    assert outside.read_bytes() == b"keep me\n"
+    if kind == "symlink":
+        assert (ws / "leads.json").is_symlink()
+    else:
+        assert (ws / "leads.json").is_dir() and not any((ws / "leads.json").iterdir())
+    assert read(ws / "hunt.md") == read(EXPECTED / "hunt.md")
+    assert not (ws / ".leads.json.tmp").exists()
+
+
+def test_i288_unwritable_leads_json_is_refused(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from bughunter.notebook import writer
+
+    real = writer.atomic_write_text
+
+    def fail(path: Path, text: str) -> None:
+        if path.name == "leads.json":
+            raise PermissionError("read-only")
+        real(path, text)
+
+    monkeypatch.setattr(writer, "atomic_write_text", fail)
+    res = run(ws)
+    assert res.refused == ("leads.json",)
+    assert "leads.json: REFUSED (cannot be written); file left unchanged" in res.notes
+    assert dict(res.statuses) == {"hunt.md": "created", DRAFT: "created"}
+    assert not (ws / "leads.json").exists()

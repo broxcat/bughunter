@@ -1,7 +1,8 @@
 """``bughunter notebook``: the living ``hunt.md`` and the ``findings/`` drafts (PLAN §S8-B).
 
 Offline and deterministic: local files only, no model, no request, no clock, no absolute path
-in the output. Writes: ``<t>/hunt.md``, ``<t>/findings/`` (created only for a draft) and
+in the output. Writes: ``<t>/hunt.md``, ``<t>/leads.json`` (the candidate leads routed by
+the skills/vuln surface table, §S10-C2), ``<t>/findings/`` (created only for a draft) and
 ``<t>/findings/<fd_id>.md`` — atomically and only when the bytes change; nothing is deleted,
 the ledgers are only read.
 """
@@ -26,6 +27,7 @@ from bughunter.memory.durable import atomic_write_text, read_jsonl
 from bughunter.security.scope import Scope, asset_allows_url, is_excluded, load_scope
 
 from .checklists import Checklist, ChecklistIndex, load_index
+from .leads import LEADS_FILE, leads_json, load_table, render_leads_block, route_leads
 from .markers import (
     DRAFT_BLOCKS,
     HUNT_BLOCKS,
@@ -46,6 +48,13 @@ SEVERITY_ORDER: Final = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO"
 OPTIN_HEADING: Final = ("## Human opt-in only — mutating checklists "
                         "(never selected by default)")
 NOT_MATCHED: Final = "NOT MATCHED — verify scope before any submission"
+# A block absent from an existing hunt.md is never inserted (hyp. 446); these replace the
+# generic note for the blocks added after hunt.md files already existed.
+ABSENT_NOTES: Final = {
+    "leads": ('hunt.md: block "leads" is absent (hunt.md predates it or it was removed by '
+              "hand); not inserted: paste a bare leads marker pair to show it; leads.json is "
+              "written regardless"),
+}
 
 
 @dataclass(frozen=True)
@@ -328,16 +337,50 @@ def _write_merged(path: Path, label: str, scaffold: Callable[[], str],
     for bid in result.salvaged:
         notes.append(f'{label}: human edits inside block "{bid}" were moved below it')
     for bid in result.absent:
-        notes.append(f'{label}: block "{bid}" was removed by hand; not reinserted')
+        generic = f'{label}: block "{bid}" was removed by hand; not reinserted'
+        notes.append(ABSENT_NOTES.get(bid, generic) if label == HUNT_FILE else generic)
     for bid in result.unknown:
         notes.append(f'{label}: marker pair "{bid}" is not a known block; kept as text')
     if result.text == old:
         return "unchanged"
-    try:
-        atomic_write_text(path, result.text)
-    except OSError:
-        return _refuse(label, "cannot be written", notes, refused)
+    if not _store(path, result.text, label, notes, refused):
+        return None
     return "created" if old is None else "updated"
+
+
+def _write_generated(path: Path, label: str, text: str, notes: list[str],
+                     refused: list[str]) -> str | None:
+    """Write a WHOLLY generated file (no marker, nothing human inside): never through a
+    symlink nor over a non-regular file, never when the bytes are already equal."""
+    old: bytes | None = None
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return _refuse(label, "cannot be inspected", notes, refused)
+    else:
+        if not stat.S_ISREG(st.st_mode):
+            return _refuse(label, "not a regular file", notes, refused)
+        try:
+            old = path.read_bytes()
+        except OSError:
+            old = b""  # unreadable: compared as different, then replaced
+        if old == text.encode("utf-8"):
+            return "unchanged"
+    if not _store(path, text, label, notes, refused):
+        return None
+    return "created" if old is None else "updated"
+
+
+def _store(path: Path, text: str, label: str, notes: list[str], refused: list[str]) -> bool:
+    """The ONE write of the notebook (atomic); a failure REFUSES ``label``."""
+    try:
+        atomic_write_text(path, text)
+    except OSError:
+        _refuse(label, "cannot be written", notes, refused)
+        return False
+    return True
 
 
 def _refuse(label: str, why: str, notes: list[str], refused: list[str]) -> str | None:
@@ -361,9 +404,11 @@ def _findings_dir_ready(findings_dir: Path) -> bool:
     return stat.S_ISDIR(st.st_mode)
 
 
-def write_notebook(target_dir: Path, *, hunt_root: Path,
-                   show_mutating: bool = False) -> NotebookResult:
-    """Regenerate ``hunt.md`` and the ``findings/`` drafts of ``target_dir`` (§S8-B)."""
+def write_notebook(target_dir: Path, *, hunt_root: Path, show_mutating: bool = False,
+                   vuln_root: Path | None = None) -> NotebookResult:
+    """Regenerate ``hunt.md``, ``leads.json`` and the ``findings/`` drafts of ``target_dir``
+    (§S8-B, §S10-C2). ``vuln_root`` defaults to the sibling of ``hunt_root``: the SAME skills
+    tree as the checklists, never two trees mixed."""
     notes: list[str] = []
     refused: list[str] = []
     target = target_dir.resolve().name.removeprefix(WORKSPACE_PREFIX)
@@ -382,6 +427,11 @@ def write_notebook(target_dir: Path, *, hunt_root: Path,
     index = load_index(hunt_root)
     if isinstance(index, str):
         notes.append(f"no checklist listed: {index}")
+    table = load_table(hunt_root.parent / "vuln" if vuln_root is None else vuln_root)
+    report = route_leads(table, scope, assets_doc, endpoints)
+    notes += report.notes
+    leads_status = _write_generated(target_dir / LEADS_FILE, LEADS_FILE, leads_json(report),
+                                    notes, refused)
 
     findings = _read_ledger(target_dir / "findings.jsonl", Finding.from_record, notes)
     hyps = _read_ledger(target_dir / "hypotheses.jsonl", Hypothesis.from_record, [])
@@ -427,6 +477,7 @@ def write_notebook(target_dir: Path, *, hunt_root: Path,
     rendered = {
         "scope": _render_scope(scope, wording),
         "assets": _render_assets(scores, statuses_by_host, index),
+        "leads": render_leads_block(report),
         "checklists": _render_checklists(index, scores, wording, optin=False, show=False),
         "optin": _render_checklists(index, scores, wording, optin=True, show=show_mutating),
         "findings": _render_findings(rows, stale),
@@ -438,5 +489,7 @@ def write_notebook(target_dir: Path, *, hunt_root: Path,
         rendered, HUNT_BLOCKS, notes, refused)
     if hunt_status is not None:
         statuses.append((HUNT_FILE, hunt_status))
+    if leads_status is not None:
+        statuses.append((LEADS_FILE, leads_status))
     statuses += sorted(draft_status.items())
     return NotebookResult(statuses=tuple(statuses), notes=tuple(notes), refused=tuple(refused))

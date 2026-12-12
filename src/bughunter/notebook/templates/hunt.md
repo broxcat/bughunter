@@ -14,6 +14,9 @@
 <!-- bughunter:begin assets -->
 <!-- bughunter:end assets -->
 
+<!-- bughunter:begin leads -->
+<!-- bughunter:end leads -->
+
 ## Leads and notes (human)
 
 - Lead: host, endpoint, what you observed, which checklist item answered YES.

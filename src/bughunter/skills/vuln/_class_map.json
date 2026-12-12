@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "semantics": "Rules are evaluated in file order. A rule fires when re.search(pattern, value, re.IGNORECASE) matches at least one value of its signal kind for the subject (for response_header: the value of the named header, when present). The result is the union of the classes of the fired rules, in order of first appearance, plus the ids of the fired rules. No score, no weight, no threshold.",
+  "semantics": "Rules are evaluated in file order. A rule fires when re.search(pattern, value, re.IGNORECASE) matches at least one value of its signal kind for the subject (for response_header: the value of the named header, when present). The result is the union of the classes of the fired rules, in order of first appearance, plus the ids of the fired rules. No score, no weight, no threshold. A router skips every rule whose signal kind has produced=false.",
   "signal_kinds": {
     "param_name": {
       "produced": true,
@@ -12,7 +12,7 @@
     },
     "request_content_type": {
       "produced": false,
-      "from": "none: not observable from a recon GET (inferred from forms/hints in Bloc C2)"
+      "from": "none: not observed by the passive recon (no request body is sent, forms are not captured); rules of this kind are not routed"
     },
     "response_content_type": {
       "produced": true,
@@ -51,7 +51,7 @@
     {
       "id": "pt-param",
       "kind": "param_name",
-      "pattern": "^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|view|page|include|inc|item|name)$",
+      "pattern": "^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|template|include|inc)$",
       "classes": [
         "path-traversal"
       ]
@@ -59,7 +59,7 @@
     {
       "id": "ssti-param",
       "kind": "param_name",
-      "pattern": "^(?:template|tpl|tmpl|preview|theme|layout|render|format|subject|body|content)$",
+      "pattern": "^(?:template|tpl|tmpl|preview|theme|layout|render)$",
       "classes": [
         "ssti"
       ]

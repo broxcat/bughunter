@@ -1,0 +1,77 @@
+{
+  "dropped_out_of_scope": 0,
+  "leads": [
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_login"
+      ],
+      "signal": "cors-path",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": null,
+        "path": "/api/session"
+      },
+      "vuln_class": "cors"
+    },
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_orders"
+      ],
+      "signal": "cors-path",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": null,
+        "path": "/api/v1/orders/77"
+      },
+      "vuln_class": "cors"
+    },
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_users"
+      ],
+      "signal": "cors-path",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": null,
+        "path": "/api/v1/users/123"
+      },
+      "vuln_class": "cors"
+    },
+    {
+      "confidence": "high",
+      "endpoint_ids": [
+        "ep_app_redirect"
+      ],
+      "signal": "or-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "app.demo.example",
+        "param": "next",
+        "path": "/logout"
+      },
+      "vuln_class": "open-redirect"
+    },
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_blog_xmlrpc"
+      ],
+      "signal": "xxe-path",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "blog.demo.example",
+        "param": null,
+        "path": "/xmlrpc.php"
+      },
+      "vuln_class": "xxe"
+    }
+  ],
+  "schema": "bughunter/leads@1",
+  "state": "ok"
+}

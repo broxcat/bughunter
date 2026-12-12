@@ -149,16 +149,19 @@ def hunt_copy(tmp_path: Path, edit: Callable[[dict[str, Any]], None]) -> Path:
 
 def test_demo_outputs_are_frozen_and_rerun_is_unchanged(ws: Path) -> None:
     res = run(ws)
-    assert res.statuses == (("hunt.md", "created"), (DRAFT, "created")) and res.refused == ()
+    assert res.statuses == (("hunt.md", "created"), ("leads.json", "created"),
+                            (DRAFT, "created")) and res.refused == ()
     assert sorted(p.name for p in (ws / "findings").iterdir()) == [f"{F1}.md"]
-    for name, path in (("hunt.md", ws / "hunt.md"), (f"{F1}.md", ws / DRAFT)):
+    for name, path in (("hunt.md", ws / "hunt.md"), (f"{F1}.md", ws / DRAFT),
+                       ("leads.json", ws / "leads.json")):
         if REGEN:
             EXPECTED.mkdir(parents=True, exist_ok=True)
             (EXPECTED / name).write_bytes(path.read_bytes())
         assert path.read_bytes() == (EXPECTED / name).read_bytes(), name
     before = tree(ws)
     again = run(ws)
-    assert again.statuses == (("hunt.md", "unchanged"), (DRAFT, "unchanged"))
+    assert again.statuses == (("hunt.md", "unchanged"), ("leads.json", "unchanged"),
+                              (DRAFT, "unchanged"))
     assert tree(ws) == before
 
 
@@ -186,7 +189,7 @@ def test_i203_human_text_in_every_zone_survives_changed_inputs(ws: Path) -> None
         "host": "blog.demo.example", "path": "/wp-login.php", "params": [], "auth": True})
     append_record(ws / "findings.jsonl", {**f1(ws), "title": "IDOR on profile (retitled)"})
     res = run(ws)
-    assert statuses(res) == {"hunt.md": "updated", DRAFT: "updated"}
+    assert statuses(res) == {"hunt.md": "updated", DRAFT: "updated", "leads.json": "unchanged"}
     for path, (text, known) in planted.items():
         new = read(path)
         assert new != text
@@ -194,7 +197,8 @@ def test_i203_human_text_in_every_zone_survives_changed_inputs(ws: Path) -> None
         assert new.endswith(f"{path.name} last note without newline")
     assert "blog.demo.example | 200 | any, php, wordpress | auth-flow" in read(ws / "hunt.md")
     assert "# IDOR on profile (retitled)\n" in read(ws / DRAFT)
-    assert statuses(run(ws)) == {"hunt.md": "unchanged", DRAFT: "unchanged"}
+    assert statuses(run(ws)) == {"hunt.md": "unchanged", DRAFT: "unchanged",
+                                 "leads.json": "unchanged"}
 
 
 def test_i203_edits_inside_blocks_are_salvaged_verbatim(ws: Path) -> None:
@@ -209,7 +213,7 @@ def test_i203_edits_inside_blocks_are_salvaged_verbatim(ws: Path) -> None:
         path.write_bytes(edited.encode("utf-8"))
         originals[path] = (text, edited, known)
     res = run(ws)
-    assert statuses(res) == {"hunt.md": "updated", DRAFT: "updated"}
+    assert statuses(res) == {"hunt.md": "updated", DRAFT: "updated", "leads.json": "unchanged"}
     for path, (text, edited, known) in originals.items():
         new = read(path)
         for bid in known:
@@ -217,7 +221,8 @@ def test_i203_edits_inside_blocks_are_salvaged_verbatim(ws: Path) -> None:
             notice = SALVAGE_NOTICE.format(id=bid)
             assert f"<!-- bughunter:end {bid} -->\n{notice}\n{block(edited, bid)}\n" in new
             assert any(f'human edits inside block "{bid}"' in n for n in res.notes)
-    assert statuses(run(ws)) == {"hunt.md": "unchanged", DRAFT: "unchanged"}
+    assert statuses(run(ws)) == {"hunt.md": "unchanged", DRAFT: "unchanged",
+                                 "leads.json": "unchanged"}
 
 
 def test_i203_merge_rules_unit() -> None:
@@ -298,7 +303,8 @@ def test_i204_malformed_hunt_md_is_refused_others_processed(
     code, out, err = cli_run(capsys)
     assert code == 2
     assert (ws / "hunt.md").read_bytes() == before
-    assert out == f"{DRAFT}: created\n" and "hunt.md: REFUSED" in err and "malformed" in err
+    assert out == f"leads.json: unchanged\n{DRAFT}: created\n" and "hunt.md: REFUSED" in err
+    assert "malformed" in err
 
 
 def test_i204_malformed_draft_is_refused_hunt_md_processed(
@@ -311,7 +317,7 @@ def test_i204_malformed_draft_is_refused_hunt_md_processed(
     (ws / "hunt.md").unlink()
     code, out, err = cli_run(capsys)
     assert code == 2 and (ws / DRAFT).read_bytes() == before
-    assert out == "hunt.md: created\n" and f"{DRAFT}: REFUSED" in err
+    assert out == "hunt.md: created\nleads.json: unchanged\n" and f"{DRAFT}: REFUSED" in err
 
 
 def test_i204_malformed_raises_unit() -> None:
@@ -520,7 +526,7 @@ V2_SIGNALS = {"headers": {"access-control-allow-origin": "*", "server": "nginx"}
 
 def test_s10c1_assets_v2_is_usable_and_scores_like_v1(ws: Path) -> None:
     """I270: @2 (strict superset of @1) gives the SAME AssetFacts / scores / notebook as @1;
-    the 3 new asset keys are never read by the notebook."""
+    the 3 new asset keys are never read by the scoring."""
     entries = [{"host": "h.example", "status": 200, "tech": ["Django"], "ports": [8080]},
                {"host": "c.example", "clone_of": "h.example"}]
     v1 = doc(*entries)
@@ -746,7 +752,7 @@ def test_i207_cwd_homonym_skills_and_templates_are_ignored(
             (tdir / name).write_text(f"CWD HOMONYM $target\n{body}", encoding="utf-8")
         (tdir / "wording.json").write_text("{}", encoding="utf-8")
     code, out, _ = cli_run(capsys)
-    assert code == 0 and out == f"hunt.md: created\n{DRAFT}: created\n"
+    assert code == 0 and out == f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n"
     assert (ws / "hunt.md").read_bytes() == (EXPECTED / "hunt.md").read_bytes()
     assert (ws / DRAFT).read_bytes() == (EXPECTED / f"{F1}.md").read_bytes()
 
@@ -819,7 +825,8 @@ def test_i209_each_condition_alone_blocks_the_draft(ws: Path, case: str) -> None
     edit(rec, ws)
     append_record(ws / "findings.jsonl", rec)
     res = run(ws)
-    assert res.statuses == (("hunt.md", "created"),) and res.refused == ()
+    assert res.statuses == (("hunt.md", "created"), ("leads.json", "created")) \
+        and res.refused == ()
     assert not (ws / "findings").exists()
     row = next(x for x in block(read(ws / "hunt.md"), "findings").split("\n") if F1 in x)
     assert f"| not drafted: {reason}" in row
@@ -956,10 +963,11 @@ def test_i211_cli_offline_no_socket_no_seam_exact_footprint(
     before = tree(tmp_path)
     code, out, _ = cli_run(capsys, "--show-mutating")
     assert code == 0 and attempts == []
-    assert out == f"hunt.md: created\n{DRAFT}: created\n"
+    assert out == f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n"
     after = tree(tmp_path)
     added = set(after) - set(before)
-    assert added == {f"{TDIR}/hunt.md", f"{TDIR}/findings", f"{TDIR}/{DRAFT}"}
+    assert added == {f"{TDIR}/hunt.md", f"{TDIR}/findings", f"{TDIR}/{DRAFT}",
+                     f"{TDIR}/leads.json"}
     assert {k: v for k, v in after.items() if k in before} == before
     assert {d: _snapshot(d) for d in guarded} == guarded
 

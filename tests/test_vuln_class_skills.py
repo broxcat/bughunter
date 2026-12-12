@@ -144,7 +144,8 @@ SEMANTICS = (
     "re.IGNORECASE) matches at least one value of its signal kind for the subject (for "
     "response_header: the value of the named header, when present). The result is the union "
     "of the classes of the fired rules, in order of first appearance, plus the ids of the "
-    "fired rules. No score, no weight, no threshold."
+    "fired rules. No score, no weight, no threshold. A router skips every rule whose signal "
+    "kind has produced=false."
 )
 SIGNAL_KINDS: dict[str, dict[str, object]] = {
     "param_name": {
@@ -152,9 +153,10 @@ SIGNAL_KINDS: dict[str, dict[str, object]] = {
         "from": "endpoints.jsonl: names in the query string of url, plus params[].name",
     },
     "path": {"produced": True, "from": "endpoints.jsonl: path"},
-    "request_content_type": {  # v1.47 (S10-C1.7): Bloc C2 adds a DISTINCT field
+    "request_content_type": {  # v1.48 (S10-C2.2): not observable without a probe, NOT routed
         "produced": False,
-        "from": "none: not observable from a recon GET (inferred from forms/hints in Bloc C2)",
+        "from": "none: not observed by the passive recon (no request body is sent, forms are "
+                "not captured); rules of this kind are not routed",
     },
     "response_content_type": {
         "produced": True,
@@ -185,6 +187,8 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"params": ["url"]}, "ssrf"),
     ({"params": ["file"]}, "path-traversal"),
     ({"params": ["path"]}, "path-traversal"),
+    ({"params": ["download"]}, "path-traversal"),  # v1.48 (S10-C2.2, I277)
+    ({"params": ["template"]}, "path-traversal"),
     ({"params": ["template"]}, "ssti"),
     ({"params": ["id_token"]}, "jwt"),
     ({"path": "/.well-known/jwks.json"}, "jwt"),
@@ -200,7 +204,12 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"cname": ["example.github.io"]}, "subdomain-takeover"),
     ({"cname": ["example.herokuapp.com"]}, "subdomain-takeover"),
 ]
-MUST_NOT_ROUTE: list[dict[str, Any]] = [{}, {"path": "/"}]
+MUST_NOT_ROUTE: list[dict[str, Any]] = [
+    {}, {"path": "/"},
+    # v1.48 (S10-C2.2, I277): pagination / labels / generic body names no longer route
+    *({"params": [n]} for n in ("page", "name", "item", "view", "subject", "body", "content",
+                                "format")),
+]
 
 # --- PLAN §S10-A.7 README credits -------------------------------------------------------------
 
@@ -973,14 +982,20 @@ def test_i254_resolution_ignores_cwd_and_whole_tree_override(
 # --- I255 no source reference, no consumer in src/**.py ---------------------------------------
 
 
+CLASS_MAP_CONSUMER = "src/bughunter/notebook/leads.py"  # v1.48 (S10-C2, I278): the ONE reader
+
+
 def test_i255_no_source_url_nor_class_map_consumer_in_src_python() -> None:
-    needles = ("portswigger", "owasp.org", "hacktricks", "payloadsallthethings", "swisskyrepo",
-               "_class_map")
-    offenders = [
-        str(path.relative_to(REPO)) for path in sorted(SRC.rglob("*.py"))
-        if any(n in path.read_text(encoding="utf-8").lower() for n in needles)
-    ]
+    """I255 amended by I278: no source URL anywhere in src/**.py; the `_class_map` substring
+    appears in exactly ONE module, the notebook router."""
+    needles = ("portswigger", "owasp.org", "hacktricks", "payloadsallthethings", "swisskyrepo")
+    texts = {str(path.relative_to(REPO)): path.read_text(encoding="utf-8").lower()
+             for path in sorted(SRC.rglob("*.py"))}
+    assert texts, "the scan found no source file"
+    offenders = [rel for rel, text in texts.items() if any(n in text for n in needles)]
     assert offenders == []
+    consumers = sorted(rel for rel, text in texts.items() if "_class_map" in text)
+    assert consumers == [CLASS_MAP_CONSUMER]
 
 
 # --- I256 README credits ----------------------------------------------------------------------

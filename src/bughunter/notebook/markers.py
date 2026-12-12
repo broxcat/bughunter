@@ -16,7 +16,7 @@ from typing import Final
 
 from bughunter.tools.safety import redact_observation_text, safe_observation_url
 
-HUNT_BLOCKS: Final = ("scope", "assets", "checklists", "optin", "findings")
+HUNT_BLOCKS: Final = ("scope", "assets", "leads", "checklists", "optin", "findings")
 DRAFT_BLOCKS: Final = ("facts", "evidence")
 
 MARKER_RE: Final = re.compile(
