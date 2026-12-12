@@ -64,6 +64,14 @@ from bughunter.security.scope import parse_http_url
 from ..base import RunCtx, write_raw
 from ..requestlog import TRUNCATED_SUFFIX, scrub_request_url
 from ..safety import redact_observation_text
+from .params import (
+    DiscoveredEndpoint,
+    ParamItem,
+    has_template_markers,
+    make_param,
+    merge_params,
+    query_params,
+)
 
 # Recon egress is active scanning; the guard applies the same axis-1 checks as any tool.
 _CATEGORY: TestCategory = "ACTIVE_SCANNING"
@@ -963,6 +971,14 @@ def run_httpx(
 # default rdn is the whole registrable domain, out-of-scope siblings included); -dr =
 # disable redirects (otherwise followed up to 10 hops to ANY host, unchecked).
 KATANA_PINS = ("-duc", "-fs", "fqdn", "-dr")
+# PLAN §S10-PD.3, after -silent: -jc = parse JS for endpoints (katana fetches the in-scope JS
+# itself, same pins / rate limit); -fx = emit form STRUCTURE (never filled nor submitted);
+# -j = jsonl; -or / -ob = drop raw requests/responses and bodies from that jsonl. -jsl
+# (jsluice, memory intensive) only on explicit operator opt-in.
+KATANA_PARAM_FLAGS: Final = ("-jc", "-fx", "-j", "-or", "-ob")
+KATANA_JSLUICE_FLAG: Final = "-jsl"
+KATANA_JS_TAGS: Final = frozenset({"js", "jsluice"})
+KATANA_METHODS: Final = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 
 
 def _urls_step(
@@ -982,6 +998,115 @@ def _urls_step(
     )
 
 
+@dataclass
+class KatanaParse:
+    """:func:`parse_katana_output`: what survived the scope re-filter, and the counts."""
+
+    urls: list[str]                      # kept URLs, distinct, first-seen order
+    endpoints: list[DiscoveredEndpoint]  # one per distinct (method, url), first-seen order
+    dropped: int                         # DISTINCT URL strings refused by guard.covers_url
+    js: int                              # distinct kept URLs from a request tagged JS
+    forms: int                           # distinct kept (method, action URL) from forms
+    templated: int                       # distinct IN-SCOPE jsonl URLs with template markers
+
+
+def _katana_base(source: object, crawl_url: str) -> str:
+    """``request.source`` when it is an absolute http(s) URL, else the crawled URL."""
+    if isinstance(source, str):
+        try:
+            split = urlsplit(source)
+        except ValueError:
+            return crawl_url
+        if split.scheme.lower() in ("http", "https") and split.netloc:
+            return source
+    return crawl_url
+
+
+def _katana_method(value: object) -> str:
+    method = value.upper() if isinstance(value, str) else ""
+    return method if method in KATANA_METHODS else "GET"
+
+
+def parse_katana_output(stdout: str, guard: ScopeGuard, crawl_url: str) -> KatanaParse:
+    """katana stdout -> in-scope URLs and endpoints with parameter NAMES (PLAN §S10-PD.3).
+
+    Each non-blank line: a JSON object is a katana jsonl record, anything else (invalid JSON,
+    a non-object) a legacy plain URL (``GET``, no params, no template filter). A record needs
+    ``request`` (object) with a non-empty ``endpoint`` string, else it is ignored (uncounted);
+    its URL is ``endpoint`` joined on ``request.source`` (absolute http(s)) or ``crawl_url``.
+    A JS-tagged request carries its query names (``katana-js``); every ``response.forms``
+    entry is a candidate of its own (action joined on the request URL, POST => ``form``
+    params, else GET => ``query``). EVERY candidate URL is re-filtered through the guard's
+    non-consuming ``covers_url`` (refused => ``dropped``), then jsonl candidates with template
+    markers are skipped (``templated``). Never raises on arbitrary input; values never kept."""
+    kept: dict[tuple[str, str], list[ParamItem]] = {}
+    urls: dict[str, None] = {}
+    dropped: set[str] = set()
+    templated: set[str] = set()
+    js: set[str] = set()
+    forms: set[tuple[str, str]] = set()
+
+    def keep(url: str, method: str, params: list[ParamItem], *, jsonl: bool) -> bool:
+        if not _in_scope_url(guard, url):
+            dropped.add(url)
+            return False
+        if jsonl and has_template_markers(url):
+            templated.add(url)
+            return False
+        urls.setdefault(url, None)
+        kept.setdefault((method, url), []).extend(params)
+        return True
+
+    for line in _nonblank_lines(stdout):
+        try:
+            record: object = json.loads(line)
+        except (ValueError, RecursionError):
+            record = None
+        if not isinstance(record, dict):
+            keep(line, "GET", [], jsonl=False)
+            continue
+        request = record.get("request")
+        if not isinstance(request, dict):
+            continue
+        endpoint = request.get("endpoint")
+        if not isinstance(endpoint, str) or not endpoint:
+            continue
+        try:
+            url = urljoin(_katana_base(request.get("source"), crawl_url), endpoint)
+        except ValueError:
+            continue
+        tag = request.get("tag")
+        from_js = isinstance(tag, str) and tag in KATANA_JS_TAGS
+        params = query_params(url, "katana-js") if from_js else []
+        if keep(url, _katana_method(request.get("method")), params, jsonl=True) and from_js:
+            js.add(url)
+        response = record.get("response")
+        found_forms = response.get("forms") if isinstance(response, dict) else None
+        if not isinstance(found_forms, list):
+            continue
+        for form in found_forms:
+            if not isinstance(form, dict):
+                continue
+            action = form.get("action")
+            try:
+                f_url = urljoin(url, action if isinstance(action, str) else "")
+            except ValueError:
+                continue
+            post = str(form.get("method")).upper() == "POST"
+            f_method, where = ("POST", "form") if post else ("GET", "query")
+            names = form.get("parameters")
+            f_params = [p for n in (names if isinstance(names, list) else [])
+                        if (p := make_param(n, where, "form")) is not None]
+            if keep(f_url, f_method, f_params, jsonl=True):
+                forms.add((f_method, f_url))
+    endpoints: list[DiscoveredEndpoint] = [
+        {"url": url, "method": method, "params": merge_params(params)}
+        for (method, url), params in kept.items()
+    ]
+    return KatanaParse(urls=list(urls), endpoints=endpoints, dropped=len(dropped),
+                       js=len(js), forms=len(forms), templated=len(templated))
+
+
 def run_katana(
     runner: CommandRunner,
     guard: ScopeGuard,
@@ -992,22 +1117,36 @@ def run_katana(
     depth: int = 2,
     timeout: float = 180.0,
     env: Mapping[str, str] | None = None,
+    jsluice: bool = False,
 ) -> ReconStep:
-    """Crawl ``url`` for in-scope endpoints (plain URL output, one per line).
+    """Crawl ``url`` for in-scope endpoints and their parameter NAMES (jsonl, JS endpoints,
+    form structure); ``jsluice`` adds :data:`KATANA_JSLUICE_FLAG` (off by default).
 
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``; stdin is
-    ``/dev/null``, never bughunter's), :data:`KATANA_PINS` right after the binary."""
+    ``/dev/null``, never bughunter's), :data:`KATANA_PINS` right after the binary. The raw
+    stdout is kept as ``.txt``; only :func:`parse_katana_output` reads it."""
     if not runner.available(KATANA):
         return _skipped(KATANA, "katana not installed")
     argv = [
-        KATANA, *KATANA_PINS, "-silent", "-u", url, "-depth", str(depth),
+        KATANA, *KATANA_PINS, "-silent", *KATANA_PARAM_FLAGS,
+        *([KATANA_JSLUICE_FLAG] if jsluice else []), "-u", url, "-depth", str(depth),
         "-rate-limit", str(identity.rate_per_second), *identity.header_args(),
     ]
     source = os.environ if env is None else env
     res = launch_isolated(runner, KATANA, argv, source=source, timeout=timeout)
     if res is None:
         return _home_unavailable(KATANA)
-    return _urls_step(KATANA, res, guard, ctx, "txt")
+    raw_ref = write_raw(ctx, KATANA, res.stdout, "txt")
+    parsed = parse_katana_output(res.stdout, guard, url)
+    note = f"{len(parsed.urls)} in-scope URL(s), {parsed.dropped} dropped out of scope"
+    if parsed.js or parsed.forms or parsed.templated:
+        note += (f" ({parsed.js} from JS, {parsed.forms} form(s), "
+                 f"{parsed.templated} templated skipped)")
+    return ReconStep(
+        tool=KATANA, ran=True, urls=parsed.urls,
+        endpoints=[dict(e) for e in parsed.endpoints], raw_ref=raw_ref,
+        dropped_out_of_scope=parsed.dropped, note=note,
+    )
 
 
 def run_gau(

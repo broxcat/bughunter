@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from bughunter import config
 from bughunter.memory import Endpoint, Finding, Memory
 from bughunter.security import Scope
+from bughunter.tools.recon.params import config_params
 
 from .pipeline import (
     CmdiPoint,
@@ -192,7 +193,7 @@ def _seed_cmdi_endpoints(
     existing = {
         (ep.path, str(p.get("name", "")))
         for ep in memory.endpoints()
-        for p in (ep.params or [{}])
+        for p in (config_params(ep.params) or [{}])
     }
     seeds = config.seed_urls(scope)
     origin = ""
@@ -279,7 +280,7 @@ def _seed_xss_endpoints(
     existing = {
         (ep.path, str(p.get("name", "")))
         for ep in memory.endpoints()
-        for p in (ep.params or [{}])
+        for p in (config_params(ep.params) or [{}])
     }
     seeds = config.seed_urls(scope)
     origin = ""
@@ -367,7 +368,7 @@ def _seed_ssti_endpoints(
     existing = {
         (ep.path, str(p.get("name", "")))
         for ep in memory.endpoints()
-        for p in (ep.params or [{}])
+        for p in (config_params(ep.params) or [{}])
     }
     seeds = config.seed_urls(scope)
     origin = ""
@@ -454,7 +455,7 @@ def _seed_open_redirect_endpoints(
     existing = {
         (ep.path, str(p.get("name", "")))
         for ep in memory.endpoints()
-        for p in (ep.params or [{}])
+        for p in (config_params(ep.params) or [{}])
     }
     seeds = config.seed_urls(scope)
     origin = ""
@@ -582,7 +583,7 @@ def _seed_sqli_endpoints(
     existing = {
         (ep.path, str(p.get("name", "")))
         for ep in memory.endpoints()
-        for p in (ep.params or [{}])
+        for p in (config_params(ep.params) or [{}])
     }
     seeds = config.seed_urls(scope)
     origin = ""
@@ -848,7 +849,7 @@ def _seed_path_traversal_endpoints(
     existing = {
         (ep.path, str(p.get("name", "")))
         for ep in memory.endpoints()
-        for p in (ep.params or [{}])
+        for p in (config_params(ep.params) or [{}])
     }
     seeds = config.seed_urls(scope)
     origin = ""
@@ -938,7 +939,7 @@ def _seed_nosqli_endpoints(
     existing = {
         (ep.path, str(p.get("name", "")))
         for ep in memory.endpoints()
-        for p in (ep.params or [{}])
+        for p in (config_params(ep.params) or [{}])
     }
     seeds = config.seed_urls(scope)
     origin = ""

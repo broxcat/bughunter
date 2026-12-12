@@ -1,0 +1,134 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Shop fixture API", "version": "1.0.0"},
+  "servers": [{"url": "/api"}],
+  "paths": {
+    "/Products/search": {
+      "get": {
+        "parameters": [
+          {"name": "q", "in": "query", "schema": {"type": "string"}, "example": "pdsentinel-spec"},
+          {"name": "X-Trace-Id", "in": "header", "schema": {"type": "string"}},
+          {"name": "session", "in": "cookie", "schema": {"type": "string"}},
+          {"name": "bad name", "in": "query", "schema": {"type": "string"}}
+        ],
+        "responses": {"200": {"description": "ok"}}
+      }
+    },
+    "/Products/{id}": {
+      "parameters": [{"$ref": "#/components/parameters/ProductId"}],
+      "get": {"responses": {"200": {"description": "ok"}}},
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {"schema": {"$ref": "#/components/schemas/Product"}}
+          }
+        },
+        "responses": {"200": {"description": "ok"}}
+      }
+    },
+    "/Feedbacks": {
+      "get": {
+        "parameters": [
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 10}}
+        ],
+        "responses": {"200": {"description": "ok"}}
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "comment": {"type": "string", "default": "pdsentinel-spec"},
+                  "rating": {"type": "integer", "enum": [1, 2, 3, 4, 5]}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"201": {"description": "created"}}
+      }
+    },
+    "/user/login": {
+      "post": {
+        "requestBody": {"$ref": "#/components/requestBodies/Login"},
+        "responses": {"200": {"description": "ok"}, "401": {"description": "denied"}}
+      }
+    },
+    "/files": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {"properties": {"file": {"type": "string"}, "description": {"type": "string"}}}
+            },
+            "text/plain": {"schema": {"properties": {"ignored": {"type": "string"}}}}
+          }
+        },
+        "responses": {"204": {"description": "stored"}}
+      }
+    },
+    "/tree": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {"schema": {"$ref": "#/components/schemas/Node"}}
+          }
+        },
+        "responses": {"200": {"description": "ok"}}
+      }
+    },
+    "/remote": {
+      "get": {
+        "parameters": [
+          {"$ref": "https://evil.example.net/params.json#/components/parameters/q"},
+          {"$ref": "params.json#/components/parameters/q"}
+        ],
+        "responses": {"200": {"description": "ok"}}
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ProductId": {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}
+    },
+    "requestBodies": {
+      "Login": {
+        "content": {
+          "application/json": {"schema": {"$ref": "#/components/schemas/Credentials"}}
+        }
+      }
+    },
+    "schemas": {
+      "Base": {"type": "object", "properties": {"createdAt": {"type": "string"}}},
+      "Product": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Base"},
+          {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "price": {"type": "number", "example": 1.5}
+            }
+          }
+        ]
+      },
+      "Credentials": {
+        "type": "object",
+        "properties": {
+          "email": {"type": "string", "example": "pdsentinel-spec"},
+          "password": {"type": "string"}
+        }
+      },
+      "Node": {
+        "type": "object",
+        "properties": {
+          "label": {"type": "string"},
+          "child": {"$ref": "#/components/schemas/Node"}
+        },
+        "allOf": [{"$ref": "#/components/schemas/Node"}]
+      }
+    }
+  }
+}

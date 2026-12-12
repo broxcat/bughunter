@@ -188,6 +188,9 @@ previous one:
    re-checked by the scope guard on both schemes.
 6. **katana / gau** (skipped with `--no-crawl`): katana crawls the URL assets and the live URLs
    of non-clone hosts (at most 25); gau queries public archives for each wildcard apex.
+   katana also parses JS and form structure (`-jc -fx`; `--katana-jsluice` adds `-jsl`), and an
+   OpenAPI/Swagger spec is fetched from at most 5 live origins through the scope-gated client:
+   `endpoints.jsonl` gets parameter names only, never a value.
 7. **ffuf** (skipped with `--no-crawl`): a path fuzz of at most 10 live URLs of non-clone
    hosts, with a wordlist picked from the fingerprinted stack (`common` plus `php`,
    `wordpress`, `java`, `dotnet`, `node`, `python`, `api`; at most 80 words, discovery path

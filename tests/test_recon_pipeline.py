@@ -56,7 +56,7 @@ def test_wildcard_pipeline_enumerates_and_refilters(tmp_path: Path) -> None:
     assert all("attacker.com" not in e.host for e in report.endpoints)
     # numeric id segment => object-id endpoint (IDOR candidate)
     users = next(e for e in report.endpoints if e.path == "/users/42")
-    assert users.params == [{"name": "id", "in": "path"}]
+    assert users.params == [{"name": "id", "in": "path", "source": "path-id"}]  # S10-PD.2
 
 
 def test_endpoints_are_persisted_to_the_ledger(tmp_path: Path) -> None:

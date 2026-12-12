@@ -310,7 +310,7 @@ def test_i275_signals_open_no_new_action_surface(tmp_path: Path,
     loud = _run(tmp_path / "loud", monkeypatch)
     quiet = _run(tmp_path / "quiet", monkeypatch, signals=False)
     assert OOS_KEYS == ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana",
-                        "gau", "ffuf", "nuclei")
+                        "gau", "ffuf", "openapi", "nuclei")
     assert [s.tool for s in loud.report.steps] == [s.tool for s in quiet.report.steps]
     assert _actions(loud) == _actions(quiet)              # same argv, same stdin, same order
     assert loud.runner.tools().count("httpx") == 2

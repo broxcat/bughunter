@@ -361,8 +361,9 @@ def _expected_argv(tool: str) -> list[str]:
         "subfinder": ["subfinder", "-duc", "-all", "-recursive", "-oJ", "-silent", "-d", APEX],
         "httpx": ["httpx", "-duc", "-json", "-silent", "-rl", "7", "-nfs",
                   "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS],
-        "katana": ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent", "-u", URL, "-depth", "2",
-                   "-rate-limit", "7", *HEADERS],
+        # S10-PD.3: -jc -fx -j -or -ob after -silent; -jsl absent by default.
+        "katana": ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent", "-jc", "-fx", "-j", "-or",
+                   "-ob", "-u", URL, "-depth", "2", "-rate-limit", "7", *HEADERS],
         "gau": ["gau", "--subs", APEX],
     }[tool]
 
@@ -385,7 +386,7 @@ NEVER = {
              "-tls-probe -csp-probe -hae -http-api-endpoint -o -sr -srd -pd -dashboard -up "
              "-update",
     "katana": "-list -config -resume -proxy -ns -no-scope -cs -crawl-scope -hl -headless -cwu "
-              "-chrome-ws-url -o -sr -srd -up -update",
+              "-chrome-ws-url -o -sr -srd -up -update -xhr -aff -automatic-form-fill",
     "gau": "--config --proxy -o --providers",
 }
 
@@ -407,6 +408,18 @@ def test_argv_never_carries_forbidden_flags(tmp_path: Path, tool: str) -> None:
         assert argv.count("-u") == 1 and argv[argv.index("-u") + 1] == URL
     if tool == "gau":
         assert argv[-1] == APEX
+
+
+def test_katana_jsluice_flag_is_opt_in(tmp_path: Path) -> None:
+    """S10-PD.3 (I331): ``jsluice=True`` adds ``-jsl`` once, right after ``-ob``; nothing else
+    moves, and the forbidden list still holds."""
+    runner = IsoSpy()
+    _call("katana", runner, tmp_path, env=CANARY_ENV, jsluice=True)
+    (argv,) = runner.calls
+    default = _expected_argv("katana")
+    cut = default.index("-ob") + 1
+    assert argv == [*default[:cut], "-jsl", *default[cut:]]
+    assert not set(NEVER["katana"].split()) & set(argv)
 
 
 @pytest.mark.parametrize("tool", FOUR)

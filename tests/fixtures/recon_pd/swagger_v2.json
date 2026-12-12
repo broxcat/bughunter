@@ -1,0 +1,88 @@
+{
+  "swagger": "2.0",
+  "info": {"title": "Pet fixture API", "version": "1.0.0"},
+  "host": "shop.example.com",
+  "basePath": "/v2/",
+  "schemes": ["https"],
+  "paths": {
+    "/pet": {
+      "post": {
+        "consumes": ["application/json"],
+        "parameters": [
+          {"in": "body", "name": "body", "required": true, "schema": {"$ref": "#/definitions/Pet"}}
+        ],
+        "responses": {"200": {"description": "ok"}}
+      }
+    },
+    "/pet/findByStatus": {
+      "get": {
+        "parameters": [
+          {
+            "name": "status", "in": "query", "type": "array",
+            "items": {"type": "string", "enum": ["available", "sold"], "default": "pdsentinel-spec"}
+          }
+        ],
+        "responses": {"200": {"description": "ok"}}
+      }
+    },
+    "/pet/{petId}": {
+      "parameters": [{"$ref": "#/parameters/PetId"}],
+      "get": {"responses": {"200": {"description": "ok"}}},
+      "post": {
+        "consumes": ["application/x-www-form-urlencoded"],
+        "parameters": [
+          {"name": "name", "in": "formData", "type": "string"},
+          {"name": "status", "in": "formData", "type": "string", "default": "pdsentinel-spec"}
+        ],
+        "responses": {"405": {"description": "invalid input"}}
+      },
+      "delete": {
+        "parameters": [{"name": "api_key", "in": "header", "type": "string"}],
+        "responses": {"400": {"description": "invalid id"}}
+      }
+    },
+    "/store/order": {
+      "post": {
+        "parameters": [
+          {"in": "body", "name": "body", "schema": {"$ref": "#/definitions/Order"}}
+        ],
+        "responses": {"200": {"description": "ok"}}
+      }
+    },
+    "/user/login": {
+      "get": {
+        "parameters": [
+          {"name": "username", "in": "query", "type": "string"},
+          {"name": "password", "in": "query", "type": "string"}
+        ],
+        "responses": {"200": {"description": "ok"}}
+      }
+    }
+  },
+  "parameters": {
+    "PetId": {"name": "petId", "in": "path", "required": true, "type": "integer"}
+  },
+  "definitions": {
+    "Base": {"type": "object", "properties": {"id": {"type": "integer"}}},
+    "Pet": {
+      "allOf": [
+        {"$ref": "#/definitions/Base"},
+        {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string", "example": "pdsentinel-spec"},
+            "photoUrls": {"type": "array", "items": {"type": "string"}}
+          }
+        }
+      ]
+    },
+    "Order": {
+      "type": "object",
+      "properties": {
+        "petId": {"type": "integer"},
+        "quantity": {"type": "integer", "default": 1},
+        "status": {"type": "string", "enum": ["placed", "approved"]}
+      }
+    }
+  }
+}

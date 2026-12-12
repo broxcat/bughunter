@@ -64,7 +64,8 @@ ASSET_KEYS_V1 = {"host", "ips", "fmt", "source", "status", "title", "tech", "fav
 ASSET_KEYS = ASSET_KEYS_V1 | {"headers", "content_type", "cname"}  # S10-C1.5: @2 superset
 CLUSTER_KEYS = {"id", "favicon_hash", "title", "content_length", "members"}
 SECTIONS = ["# Recon", "## Phase 0", "## Assets in scope", "## Clone clusters", "## CDN",
-            "## Open ports", "## Response signals", "## Candidates", "## Out-of-Scope"]
+            "## Open ports", "## Response signals", "## Candidates", "## Parameters",
+            "## Out-of-Scope"]
 
 
 # --- scripted runner -------------------------------------------------------------------------
@@ -258,7 +259,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
 
 EXPECTED_DROPS = {"phase0": 1, "subfinder": 2, "httpx": 2, "nmap": 1, "httpx_ports": 3,
-                  "katana": 1, "gau": 1, "ffuf": 1, "nuclei": 1}
+                  "katana": 1, "gau": 1, "ffuf": 1, "openapi": 0, "nuclei": 1}
 
 
 # --- I154 Phase 0 ---------------------------------------------------------------------------
@@ -312,7 +313,7 @@ def test_tool_order_and_stdin(world: World) -> None:
                          *["ffuf"] * 6, "nuclei"]
     assert [s.tool for s in world.report.steps] == [
         "phase0", "subfinder", "httpx", "nmap", "httpx", *["katana"] * 8, "gau",
-        *["ffuf"] * 6, "nuclei"]
+        *["ffuf"] * 6, "openapi", "nuclei"]  # S10-PD: openapi (no runner launch) after ffuf
     assert r.of("subfinder")[0].argv[-2:] == ["-d", "ex.com"]
     assert r.of("httpx")[0].stdin == "\n".join([
         "a.ex.com", "b.ex.com", "c.ex.com", "cdn.ex.com", "ex.org",
@@ -375,7 +376,7 @@ def test_crawl_and_fuzz_caps(tmp_path: Path) -> None:
 def test_oos_drops_exact_per_phase_with_suffixes(world: World) -> None:
     drops = world.report.oos_drops
     assert OOS_KEYS == ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana",
-                        "gau", "ffuf", "nuclei")
+                        "gau", "ffuf", "openapi", "nuclei")
     assert list(drops) == list(EXPECTED_DROPS) and drops == EXPECTED_DROPS
     steps = world.report.steps
     for step in steps:
@@ -479,6 +480,7 @@ def test_the_pipeline_refilter_removes_and_counts_at_every_phase(
     assert list(report.oos_drops) == list(OOS_KEYS)
     assert report.oos_drops == {"phase0": 1, "subfinder": 1, "httpx": 1, "nmap": 1,
                                 "httpx_ports": 2, "katana": 3, "gau": 1, "ffuf": 2,
+                                "openapi": 0,  # no http client => no openapi step
                                 "nuclei": 1}  # httpx_ports = re-filter 1 + R1 (SCAN_IP:8080)
     for s in report.steps[1:]:
         assert s.note == f"raw [oos: {2 if s is report.steps[4] else 1} dropped]"
@@ -700,7 +702,7 @@ def test_recon_md_sections_escaping_and_determinism(world: World) -> None:
     for pos in positions:
         assert lines[pos - 1] == ""                        # sections separated by a blank line
     assert text == render_recon_md(world.inventory(), [
-        "a.ex.com/orders/{id}", "a.ex.com/users/{id}"])
+        "a.ex.com/orders/{id}", "a.ex.com/users/{id}"], world.report.endpoints)
     row = next(ln for ln in lines if ln.startswith("| cdn.ex.com |"))
     title_cell = row.split(" | ")[2]
     assert title_cell.startswith("Edge \\| xxx") and len(title_cell) == 80
@@ -710,8 +712,12 @@ def test_recon_md_sections_escaping_and_determinism(world: World) -> None:
     assert f"- {SCAN_IP}: 22, 443, 8080" in lines
     assert lines[lines.index("## Candidates") + 1:lines.index("## Candidates") + 3] == [
         "- a.ex.com/orders/{id}", "- a.ex.com/users/{id}"]
+    params = lines[lines.index("## Parameters") + 1:lines.index("## Out-of-Scope") - 1]
+    assert params == ["- by source: katana-js 0, form 0, url-query 0, path-id 2, openapi 0",
+                      "- GET a.ex.com/orders/7: id (path, path-id)",
+                      "- GET a.ex.com/users/42: id (path, path-id)"]
     oos = lines[lines.index("## Out-of-Scope") + 1:]
-    assert oos[:11] == [f"- exclusions: {BLOCKED}",
+    assert oos[:12] == [f"- exclusions: {BLOCKED}",
                         *(f"- {k}: {EXPECTED_DROPS[k]}" for k in OOS_KEYS),
                         "- cdn_excluded: 1"]
 
@@ -782,6 +788,82 @@ def test_i271_response_signals_section_format_cap_and_cleaning() -> None:
     assert _signal_lines(render_recon_md(_signals_inv(quiet), [])) == ["- none"]
 
 
+def _param_lines(text: str) -> list[str]:
+    lines = text.split("\n")
+    return lines[lines.index("## Parameters") + 1:lines.index("## Out-of-Scope") - 1]
+
+
+def test_i338_parameters_section_format_merge_sort_cap_and_cleaning() -> None:
+    """S10-PD.6: after Candidates, before Out-of-Scope, always present; ``by source`` over the
+    MERGED params of every (host, path, method) group before the cap; sorted rows; cap 50 +
+    ``(+k more)``; ``_md_clean`` on every piece; never a query string nor a value."""
+    from bughunter.memory import Endpoint
+
+    def ep(url: str, params: list[dict[str, object]], method: str = "GET",
+           host: str = "a.example", path: str | None = None) -> Endpoint:
+        return Endpoint(id="ep_x", ts="", method=method, url=url, host=host,
+                        path=path if path is not None else "/" + url.split("/", 3)[3]
+                        .split("?")[0], params=params, source="recon")
+
+    def item(name: str, where: str, source: str) -> dict[str, object]:
+        return {"name": name, "in": where, "source": source}
+
+    eps = [
+        # one group, two records (https + another port): the params MERGE, katana-js wins
+        ep("https://a.example/s?q=VALUE1", [item("q", "query", "url-query")]),
+        ep("http://a.example:8080/s?q=VALUE2", [item("q", "query", "katana-js"),
+                                                item("x", "body", "openapi")]),
+        ep("https://a.example/s", [item("t", "form", "form")], method="POST"),
+        ep("https://a.example/w|x/1", [item("id", "path", "path-id")]),   # "|" in a path
+        ep("https://a.example/none", []),                                 # no param: no row
+        ep("https://0.example/z", [{"name": "bad name", "in": "query", "source": "openapi"},
+                                   item("k", "query", "openapi")], host="0.example"),
+    ]
+    inv = _signals_inv()
+    text = render_recon_md(inv, [], eps)
+    assert text == render_recon_md(inv, [], list(reversed(eps)))   # input order irrelevant
+    lines = text.split("\n")
+    assert lines.index("## Candidates") < lines.index("## Parameters") \
+        < lines.index("## Out-of-Scope")
+    assert _param_lines(text) == [
+        "- by source: katana-js 1, form 1, url-query 0, path-id 1, openapi 2",
+        "- GET 0.example/z: k (query, openapi)",
+        "- GET a.example/s: x (body, openapi); q (query, katana-js)",
+        "- POST a.example/s: t (form, form)",
+        "- GET a.example/w\\|x/1: id (path, path-id)",
+    ]
+    assert "VALUE" not in text and not any("?" in ln for ln in _param_lines(text))
+    # always present, even with no endpoint at all
+    assert _param_lines(render_recon_md(inv, [])) == [
+        "- by source: katana-js 0, form 0, url-query 0, path-id 0, openapi 0"]
+    # cap: 53 groups => 50 rows + (+3 more); the counts are taken BEFORE the cap
+    many = [ep(f"https://a.example/p{i:02d}", [item("q", "query", "url-query")])
+            for i in range(53)]
+    capped = _param_lines(render_recon_md(inv, [], many))
+    assert capped[0] == "- by source: katana-js 0, form 0, url-query 53, path-id 0, openapi 0"
+    assert capped[1] == "- GET a.example/p00: q (query, url-query)"
+    assert capped[50] == "- GET a.example/p49: q (query, url-query)"
+    assert capped[51:] == ["- (+3 more)"]
+    exact = _param_lines(render_recon_md(inv, [], many[:50]))
+    assert len(exact) == 51 and not exact[-1].startswith("- (+")
+    oos = text.split("\n")[lines.index("## Out-of-Scope") + 1:]
+    assert oos[1:1 + len(OOS_KEYS)] == [f"- {k}: 0" for k in OOS_KEYS]
+    assert oos[OOS_KEYS.index("openapi") + 1] == "- openapi: 0"
+
+
+def test_i337_oos_keys_and_assets_schema_unchanged(world: World) -> None:
+    from bughunter.notebook.scoring import ASSETS_SCHEMAS
+
+    assert OOS_KEYS == ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana",
+                        "gau", "ffuf", "openapi", "nuclei")
+    inv = world.inventory()
+    assert inv["schema"] == "bughunter/assets@2" == rp.ASSETS_SCHEMA
+    assert list(inv["oos_drops"]) == sorted(OOS_KEYS) and inv["oos_drops"]["openapi"] == 0
+    assert ASSETS_SCHEMAS == ("bughunter/assets@1", "bughunter/assets@2")
+    for a in inv["assets"]:
+        assert "params" not in a                                # no param summary in assets
+
+
 def test_no_src_code_reads_recon_md() -> None:
     users = [p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py")
              if "recon.md" in p.read_text(encoding="utf-8")
@@ -798,7 +880,8 @@ def test_no_src_code_reads_recon_md() -> None:
 def test_endpoints_jsonl_always_written_with_ffuf_hits(world: World, tmp_path: Path) -> None:
     eps = {e.url: e for e in world.memory.endpoints()}
     assert eps["https://a.ex.com/admin"].status == 403        # ffuf hit with its status
-    assert eps["https://a.ex.com/users/42"].params == [{"name": "id", "in": "path"}]
+    assert eps["https://a.ex.com/users/42"].params == [
+        {"name": "id", "in": "path", "source": "path-id"}]  # S10-PD.2: the legacy id item
     assert "nuclei:tech-detect(info)" in eps["https://a.ex.com/"].notes
     urls = [json.loads(ln)["url"] for ln in
             world.memory.endpoints_path.read_text(encoding="utf-8").splitlines()]
@@ -814,8 +897,14 @@ def test_endpoints_jsonl_always_written_with_ffuf_hits(world: World, tmp_path: P
 
 # --- I163 favicon ----------------------------------------------------------------------------
 
+def _icons_seen(icons: Icons) -> list[str]:
+    """The favicon GETs only: the S10-PD spec GETs go through the same client."""
+    return [u for u in icons.seen if u.endswith("/favicon.ico")]
+
+
 def test_favicon_requests_go_through_the_guarded_client(world: World) -> None:
-    assert world.icons.seen == sorted(world.icons.seen) == [
+    seen = _icons_seen(world.icons)
+    assert seen == sorted(seen) == [
         f"https://{CDN_IP}/favicon.ico", "https://a.ex.com/favicon.ico",
         "https://b.ex.com/favicon.ico", "https://c.ex.com/favicon.ico",
         "https://cdn.ex.com/favicon.ico", "https://ex.org/favicon.ico"]
@@ -845,7 +934,7 @@ def test_favicon_cap_filter_then_cap_and_path_assets(tmp_path: Path) -> None:
                                 memory=Memory(tmp_path / "state"), runner=runner,
                                 http=icons.client(guard))
     # app.ex.io/favicon.ico is outside the URL asset's path: filtered BEFORE the cap
-    assert icons.seen == [f"https://h{i:02d}.ex.com/favicon.ico" for i in range(25)]
+    assert _icons_seen(icons) == [f"https://h{i:02d}.ex.com/favicon.ico" for i in range(25)]
     fav = {a["host"]: a["favicon_hash"] for a in report.assets}
     assert fav["h24.ex.com"] == favicon_hash(ICON) and fav["h25.ex.com"] is None
     assert fav["app.ex.io"] is None
@@ -938,7 +1027,7 @@ def test_cli_recon_wires_the_guarded_client_and_the_views(
 
     monkeypatch.setattr(cli, "HttpClient", client)
     assert cli.main(["recon", "example.com"]) == 0
-    assert icons.seen == ["https://example.com/favicon.ico"] and len(built) == 1
+    assert _icons_seen(icons) == ["https://example.com/favicon.ico"] and len(built) == 1
     inv = json.loads((config.target_dir("example.com") / "assets.json").read_text("ascii"))
     assert inv["assets"][0]["favicon_hash"] == favicon_hash(ICON)
     assert (config.target_dir("example.com") / "recon.md").is_file()

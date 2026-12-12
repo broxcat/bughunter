@@ -1056,6 +1056,7 @@ def cmd_recon(args: argparse.Namespace) -> int:
             scope=scope, guard=guard, ctx=ctx, memory=memory,
             light_nuclei=args.nuclei, crawl=not args.no_crawl,
             http=http, views_dir=config.target_dir(args.target),
+            jsluice=args.katana_jsluice,
         )
     except Exception:  # S4-10a: killed => Halt (14), never a failure; else the SAME exception
         _halts_of(guard, args.target).check_kill()
@@ -4363,6 +4364,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_target(p_recon)
     p_recon.add_argument("--nuclei", action="store_true", help="add a light nuclei signal sweep")
     p_recon.add_argument("--no-crawl", action="store_true", help="skip katana/gau crawling")
+    p_recon.add_argument("--katana-jsluice", action="store_true",
+                         help="also parse JS with katana -jsl (jsluice; memory intensive, "
+                              "off by default)")
     p_recon.set_defaults(func=cmd_recon)
 
     p_surface = sub.add_parser("surface", help="LLM ranks the attack surface for hunting")

@@ -897,7 +897,8 @@ def test_imports_are_the_baseline_plus_three() -> None:
             found.add("." * node.level + (node.module or ""))
     assert found == BASELINE_IMPORTS | {"ipaddress", "xml.etree.ElementTree",
                                         "bughunter.security.scope",
-                                        "..requestlog", "..safety"}  # S10-C1.3 scrub helpers
+                                        "..requestlog", "..safety",  # S10-C1.3 scrub helpers
+                                        ".params"}  # S10-PD.3 katana parameter names
     scope_from = [n for n in ast.walk(_tree()) if isinstance(n, ast.ImportFrom)
                   and n.module == "bughunter.security.scope"]
     assert [[a.name for a in n.names] for n in scope_from] == [["parse_http_url"]]
@@ -906,6 +907,10 @@ def test_imports_are_the_baseline_plus_three() -> None:
                   and n.module in ("requestlog", "safety")}
     assert scrub_from == {"requestlog": ["TRUNCATED_SUFFIX", "scrub_request_url"],
                           "safety": ["redact_observation_text"]}
+    params_from = [[a.name for a in n.names] for n in ast.walk(_tree())
+                   if isinstance(n, ast.ImportFrom) and n.level == 1 and n.module == "params"]
+    assert params_from == [["DiscoveredEndpoint", "ParamItem", "has_template_markers",
+                            "make_param", "merge_params", "query_params"]]
 
 
 def test_subprocess_only_inside_subprocess_runner() -> None:

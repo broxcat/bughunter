@@ -38,6 +38,7 @@ from bughunter.memory import (
 from bughunter.memory.durable import atomic_write_text
 from bughunter.security import ScopeGuard
 from bughunter.tools.base import RunCtx, Tool
+from bughunter.tools.recon.params import config_params
 
 from .context import build_validator_context, load_agents_md, load_skill_md
 from .react import SentCounter, StepResult, run_react
@@ -703,12 +704,15 @@ def run_validate(
 
 
 def _endpoint_param(ep: Endpoint) -> str:
-    """The parameter name a cmdi-seeded endpoint carries (its first recorded param).
+    """The parameter name a cmdi-seeded endpoint carries (its first CONFIGURATION param).
 
     Points are matched by (path, param), so two parameters on the same path are each
-    tested rather than one silently shadowing the other.
+    tested rather than one silently shadowing the other. Recon discovery params (S10-PD
+    ``source`` katana-js / form / url-query / openapi) never key a point: the first item of
+    ``config_params`` (PLAN §S10-PD.7), the same view the ``*_config`` seeding reads.
     """
-    return str(ep.params[0].get("name", "")) if ep.params else ""
+    configured = config_params(ep.params)
+    return str(configured[0].get("name", "")) if configured else ""
 
 
 def decide_hunt_cmdi(

@@ -1,6 +1,16 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.53 — S10-C2b FIGÉ : `_class_map.json` enrichi pour que l'auto-hunt (S10-C3) exerce vraiment la surface — routage des 3 classes legacy `sqli`/`xss`/`cmdi` + élargissement de `or-param`, avec override de confiance PAR RÈGLE (2026-12-12, branche `feat/s10-c2b-routing-coverage`, base db84123)** :
+> **Statut : v1.54 — S10-PD FIGÉ : la recon déterministe remplit `params` d'`endpoints.jsonl` (NOMS seulement) depuis les query strings, le JS et les formulaires katana (`-jc -fx`) et les specs OpenAPI/Swagger JSON/YAML (2026-12-12, branche `feat/s10-pd-param-discovery`, base 80213df)** :
+> PLAN + contrat exécutable (« Incrément S10-PD », fin du fichier). NOUVEAUX modules purs `tools/recon/params.py` (item `{name,in,source}`, fusion dédoublonnée
+> par priorité `katana-js > form > url-query > path-id > openapi`, tri `(in,name)`, ≤ 50/endpoint) et `tools/recon/openapi.py` (sniff JSON puis YAML, pré-scan
+> SafeLoader refusant alias/ancre/tag/directive, plafonds octets/événements/imbrication, OpenAPI 2 et 3, `$ref` locaux ≤ 3, ops posées sur l'origine fetchée
+> SEULE). katana : `-jc -fx -j -or -ob` par défaut, `-jsl` opt-in (`recon --katana-jsluice`, CLI seule), parseur jsonl tolérant aux lignes brutes. Pipeline :
+> étape `openapi` (≤ 5 origines vivantes × 7 chemins, `HttpClient` gardé et cadencé, `covers_url` non consommant), `OOS_KEYS` + `openapi` (assets@2
+> INCHANGÉ), section `## Parameters` de `recon.md`. Ops à gabarit jamais persistées (params rattachés aux records observés). Correctif `config_params` : les
+> params de découverte ne changent pas la clé des verticales `accounts.json`. Goldens : `burp_off.json` + `routing_single_card.json` seuls. I328–I345,
+> hyp. 581–598.
+>
+> **Historique — v1.53 — S10-C2b FIGÉ : `_class_map.json` enrichi pour que l'auto-hunt (S10-C3) exerce vraiment la surface — routage des 3 classes legacy `sqli`/`xss`/`cmdi` + élargissement de `or-param`, avec override de confiance PAR RÈGLE (2026-12-12, branche `feat/s10-c2b-routing-coverage`, base db84123)** :
 > PLAN + contrat exécutable (« Incrément S10-C2b », fin du fichier). `src/bughunter/skills/vuln/_class_map.json` gagne 3 règles `param_name` insérées APRÈS `nosqli-param`
 > et AVANT `cors-path` : `cmdi-param` (classes `["cmdi"]`, confiance `medium`, noms de contexte d'exécution), `sqli-param` et `xss-param` (classes `["sqli"]`/`["xss"]`,
 > catch-all `^.+$`, confiance `low`, modèle scanner « tester tout param, borné par le budget ») ; `or-param` élargi (variantes underscore + `to|url|callback|r|u`) ; une
@@ -562,6 +572,20 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.54 (2026-12-12, S10-PD — découverte de paramètres dans la recon déterministe)** — PLAN + contrat exécutable. « Incrément S10-PD » (fin du fichier) :
+  `params` d'`endpoints.jsonl` = items `{name,in,source}` (NOMS seuls ; `source` ∈ katana-js/form/url-query/path-id/openapi ; legacy id ⇒ `source:"path-id"`).
+  NOUVEAUX `tools/recon/params.py` (validation, `query_params`, `merge_params` priorité+tri+plafond, `config_params`, `has_template_markers`) et
+  `tools/recon/openapi.py` (`load_spec_document`/`parse_openapi`/`template_matches`, JSON+YAML, YAML strict, v2/v3, `$ref` locaux). `run_katana` :
+  `KATANA_PARAM_FLAGS=(-jc,-fx,-j,-or,-ob)` après `-silent`, `-jsl` SSI `jsluice=True`, `parse_katana_output` (jsonl + lignes brutes legacy, formulaires,
+  scope re-filtré, brut `.txt`). `recon_pipeline` : étape `openapi` (après ffuf, SSI `http` + origine vivante), `OOS_KEYS` + `openapi`, tri `(url, method)`,
+  `## Parameters` dans `recon.md`. `pipeline._endpoint_param` + 7 sites `verticals.py` via `config_params`. CLI `recon --katana-jsluice` ; MCP inchangé.
+  Goldens : `burp_off.json`, `routing_single_card.json` (argv katana, `source:"path-id"`, params `/search`, section `recon.md`, `oos_drops.openapi`).
+  I328–I345, hyp. 581–598.
+  - v1.54-A (amendement, décisions utilisateur) : rattachement d'op gabarit SSI segments liés `_ID_SEGMENT` ET chemin non déclaré concret par une spec
+    de même origine (I345, hyp. 596) ; `MAX_SPEC_BYTES` 1 MiB, `too-large` avant parse (hyp. 597) ; suivi `}`/quote sans `{` persisté verbatim (hyp. 598).
+- **v1.53 (2026-12-12, S10-C2b — couverture de routage)** — (entrée rattrapée en v1.54) PLAN + contrat exécutable. « Incrément S10-C2b » : règles
+  `cmdi-param` (medium), `sqli-param`/`xss-param` (catch-all, low) + `or-param` élargi dans `_class_map.json` ; `Rule.confidence` optionnelle fail-closed dans
+  `notebook/leads.py` ; goldens démo `leads.json` 5 → 11, bloc leads de `hunt.md` 7 lignes. I320–I327, hyp. 576–580.
 - **v1.52 (2026-12-12, S10-WS — espaces par cible sous `./workspaces/`)** — PLAN + contrat exécutable. « Incrément S10-WS » (fin du fichier) :
   défaut CWD de `config.workspace_root()` `Path()` → `Path("workspaces")` (constante `WORKSPACES_DIR_NAME`, RELATIF, non mis en cache, jamais créé par
   le résolveur) ⇒ `./workspaces/bughunter_<t>/` et `./workspaces/bughunter_bench/` ; `$BUGHUNTER_STATE_DIR` posée ⇒ `$VAR/bughunter_<t>/` EXACTEMENT
@@ -18615,3 +18639,315 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   confiance reste un LIBELLÉ discret (jamais un score numérique, §S10-A.6(4)) ; `KIND_TARGET` figée intacte (I281). AMENDE hyp. 545.
 - **hyp. 580** `or-param` élargi (variantes underscore, `to|url|callback|r|u`) : couvre `/redirect?to=` (Juice Shop) et les conventions courantes ; le chevauchement
   avec `ssrf-param` et les catch-all = UNION des règles tirées (jamais un conflit, sémantique §S10-A.6 inchangée).
+
+## Incrément S10-PD — découverte de paramètres dans la recon déterministe : JS/formulaires katana, OpenAPI/Swagger, query strings (FIGÉ v1.54, 2026-12-12 ; base 80213df)
+> Sur une cible SPA/API (Juice Shop), la recon trouve ~46 chemins mais `params` de `endpoints.jsonl` reste vide (seul `{"name":"id","in":"path"}` quand un segment
+> numérique/UUID est vu, étape (9)). Or `notebook/leads.py` (S10-C2/C2b) route sur les noms (query de l'URL ∪ `params[*].name`) : remplir `params` alimente le
+> routage puis l'auto-hunt (S10-C3). S10-PD remplit `params` depuis 4 sources DÉTERMINISTES — query string de toute URL découverte, katana `-jc` (endpoints du
+> JS), katana `-fx` (formulaires), specs OpenAPI/Swagger (JSON ET YAML) lues via le `HttpClient` gardé et cadencé — NOMS seulement, zéro modèle, toute URL
+> re-filtrée par le scope. Crawl SPA headless HORS périmètre (étape future). Gate `./scripts/check.sh`. I328–I345, hyp. 581–598.
+
+### S10-PD.1 Périmètre, non-buts
+- DANS : `tools/recon/params.py` et `tools/recon/openapi.py` (NOUVEAUX, purs), `tools/recon/external.py` (katana), `orchestrator/recon_pipeline.py`,
+  `orchestrator/pipeline.py` + `orchestrator/verticals.py` (clé de point configuré SEULEMENT, §.7), `cli.py` (`--katana-jsluice`), `README.md` (≤ 3 lignes), tests,
+  2 goldens (§.10).
+- HORS (FIGÉ) : headless/`-xhr`, soumission de formulaires (`-aff`), toute requête vers un hôte nommé par une spec, `$ref` distants, valeurs de params, schéma
+  `assets.json` (reste `bughunter/assets@2`, §.5(5)), `notebook/**` (`leads.py` lit déjà `params[*].name`), `orchestrator/autohunt.py`, `memory/**`, `security/**`,
+  `tools/http.py`, `mcp/**` (schéma `recon` INCHANGÉ), `skills/**`, `packaging/**`.
+- Rappels de gate : aucun `.py` de `src/` hors `recon_pipeline.py` ne contient `recon.md` ni `RECON_MD_FILE` ; aucun hors `notebook/leads.py` ne contient
+  `_class_map` — docstrings et commentaires des nouveaux modules COMPRIS.
+
+### S10-PD.2 Schéma `params` + `tools/recon/params.py` (tooling ; API FIGÉE ; pur : ni I/O, ni guard, ni réseau)
+- Item persisté par la recon (records `source:"recon"`) : EXACTEMENT `{"name","in","source"}`. NOMS seuls : S10-PD n'extrait ni ne stocke AUCUNE valeur (ni
+  `params`, ni `recon.md`, ni `assets.json`) ; le champ `url` garde l'URL découverte VERBATIM comme avant (S6, inchangé). L'entrée legacy devient
+  `{"name":"id","in":"path","source":"path-id"}` (move golden §.10). Records non-recon (`id_map`, `*_config`, `*_autohunt`) INCHANGÉS, sans `source` : la clé
+  `source` d'un item est OPTIONNELLE pour tout lecteur. AMENDE §7 (exemple `params`).
+```python
+ParamItem = TypedDict("ParamItem", {"name": str, "in": str, "source": str})   # "in" est un mot-clé => forme fonctionnelle
+DiscoveredEndpoint = TypedDict("DiscoveredEndpoint", {"url": str, "method": str, "params": list[ParamItem]})
+PARAM_LOCATIONS: Final = ("body", "form", "path", "query")
+PARAM_SOURCES: Final = ("katana-js", "form", "url-query", "path-id", "openapi")   # ORDRE DE PRIORITÉ : index 0 gagne
+DISCOVERY_SOURCES: Final = frozenset({"katana-js", "form", "url-query", "openapi"})
+PARAM_NAME_RE: Final = re.compile(r"[A-Za-z0-9_.:$\[\]-]{1,64}")                  # fullmatch
+MAX_PARAMS_PER_ENDPOINT: Final = 50
+def valid_param_name(name: object) -> bool: ...
+def make_param(name: object, where: str, source: str) -> ParamItem | None: ...
+def path_id_param() -> ParamItem: ...
+def query_params(url: str, source: str) -> list[ParamItem]: ...
+def merge_params(items: Iterable[Mapping[str, object]]) -> list[ParamItem]: ...
+def config_params(params: object) -> list[dict[str, Any]]: ...
+def has_template_markers(url: str) -> bool: ...
+```
+- `valid_param_name` : `str` ET `PARAM_NAME_RE.fullmatch`. `make_param` : `None` sauf nom valide, `where ∈ PARAM_LOCATIONS`, `source ∈ PARAM_SOURCES` ; dict NEUF
+  à 3 clés (ordre `name, in, source`). `path_id_param()` : `{"name":"id","in":"path","source":"path-id"}`, dict neuf à chaque appel.
+- `query_params` : `parse_qsl(urlsplit(url).query, keep_blank_values=True)` (`ValueError` ⇒ `[]`), valeurs jetées immédiatement, `in "query"`, puis
+  `merge_params`. Même décodage que `leads.py` ⇒ mêmes noms des deux côtés.
+- `merge_params` : (1) écarte tout item que `make_param` refuserait (clés en trop ignorées) ; (2) dédoublonne sur `(name, in)` en gardant la `source` d'index
+  MINIMAL dans `PARAM_SOURCES` ; (3) trie par `(in, name)` (lexical) ; (4) tronque à `MAX_PARAMS_PER_ENDPOINT` APRÈS le tri. Sortie indépendante de l'ordre
+  d'entrée ; dicts neufs.
+- `config_params` : si `params` est une liste ⇒ ses items `dict` dont `get("source") ∉ DISCOVERY_SOURCES` (ordre et objets conservés), sinon `[]` (§.7).
+- `has_template_markers` : vrai ssi l'URL contient un caractère parmi ``{ } ` < > " '``.
+
+### S10-PD.3 katana : drapeaux, opt-in jsluice, parseur jsonl (tooling ; `tools/recon/external.py`)
+```python
+KATANA_PARAM_FLAGS: Final = ("-jc", "-fx", "-j", "-or", "-ob")
+KATANA_JSLUICE_FLAG: Final = "-jsl"
+KATANA_JS_TAGS: Final = frozenset({"js", "jsluice"})
+KATANA_METHODS: Final = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+@dataclass
+class KatanaParse:
+    urls: list[str]                      # URLs gardées, distinctes, ordre de 1re apparition
+    endpoints: list[DiscoveredEndpoint]  # 1 par (method, url) distinct, ordre de 1re apparition, params = merge_params(...)
+    dropped: int                         # chaînes d'URL DISTINCTES refusées par guard.covers_url (requêtes, actions, lignes brutes)
+    js: int                              # URLs gardées distinctes issues d'une requête de tag ∈ KATANA_JS_TAGS
+    forms: int                           # (method, url d'action) distincts gardés depuis response.forms
+    templated: int                       # URLs jsonl EN SCOPE distinctes écartées par has_template_markers
+def parse_katana_output(stdout: str, guard: ScopeGuard, crawl_url: str) -> KatanaParse: ...
+def run_katana(runner: CommandRunner, guard: ScopeGuard, ctx: RunCtx, url: str, identity: ReconIdentity, *,
+               depth: int = 2, timeout: float = 180.0, env: Mapping[str, str] | None = None,
+               jsluice: bool = False) -> ReconStep: ...
+```
+- argv EXACT : `[KATANA, *KATANA_PINS, "-silent", *KATANA_PARAM_FLAGS, *([KATANA_JSLUICE_FLAG] if jsluice else []), "-u", url, "-depth", str(depth),
+  "-rate-limit", str(identity.rate_per_second), *identity.header_args()]`. `KATANA_PINS` INCHANGÉ, en tête. JAMAIS : `-xhr`, `-hl`/`-headless`, `-aff`/
+  `-automatic-form-fill`, `-o`, `-sr`/`-srd` ; `-jsl` ABSENT par défaut.
+- `parse_katana_output`, ligne non vide (strip) par ligne, dans l'ordre : `json.loads` ; `ValueError` OU résultat non-`dict` ⇒ URL BRUTE (legacy exact : `GET`,
+  params `[]`, pas de filtre de gabarit). Sinon `request` doit être un `dict` et `request.endpoint` une `str` non vide, sinon ligne IGNORÉE (non comptée) ;
+  `url = urljoin(base, endpoint)`, `base = request.source` si `str` http(s) sinon `crawl_url` ; `method = request.method.upper()` si ∈ `KATANA_METHODS` sinon
+  `GET` ; tag ∈ `KATANA_JS_TAGS` ⇒ params `query_params(url, "katana-js")`, sinon `[]` (le `url-query` est ajouté à la persistance, §.5). Formulaires : chaque
+  `dict` de `response.forms` (liste) ⇒ `f_url = urljoin(url, action or "")`, `f_method = "POST"` ssi `str(method).upper() == "POST"` sinon `GET`, params
+  `make_param(n, "form" if POST else "query", "form")` pour chaque `n` de `parameters` (non-str/invalides écartés).
+  Chaque candidate (requête OU formulaire) : `not guard.covers_url(u)` ⇒ `dropped` (distincte), écartée ; puis, candidates jsonl SEULES,
+  `has_template_markers(u)` ⇒ `templated`, écartée ; sinon gardée (une requête est gardée même sans param). Aucune exception sur entrée arbitraire.
+- `run_katana` : lit `res.stdout` SEUL ; brut `write_raw(ctx, KATANA, res.stdout, "txt")` (extension INCHANGÉE) ; `ReconStep(tool=KATANA, ran=True, urls=p.urls,
+  endpoints=[dict(e) for e in p.endpoints], raw_ref=…, dropped_out_of_scope=p.dropped, note=…)` ; note = legacy `f"{len(p.urls)} in-scope URL(s), {p.dropped}
+  dropped out of scope"` + SSI `p.js or p.forms or p.templated` : `f" ({p.js} from JS, {p.forms} form(s), {p.templated} templated skipped)"`. `_urls_step` (gau)
+  INCHANGÉ. Import : UNE ligne `from .params import …` ajoutée à `external.py` (noms exacts figés par le test de pin d'imports) ; aucun autre module importé.
+
+### S10-PD.4 OpenAPI/Swagger : `tools/recon/openapi.py` (tooling ; API FIGÉE ; pur ; import interne : `.params` SEUL)
+```python
+SPEC_CANDIDATE_PATHS: Final = ("/openapi.json", "/swagger.json", "/openapi.yaml", "/swagger.yaml", "/api-docs", "/v2/api-docs", "/v3/api-docs")
+MAX_SPEC_ORIGINS: Final = 5
+MAX_SPEC_BYTES: Final = 1_048_576   # 1 MiB (v1.54-A)
+MAX_YAML_EVENTS: Final = 400_000
+MAX_SPEC_NESTING: Final = 64
+MAX_SPEC_OPERATIONS: Final = 500
+MAX_REF_DEPTH: Final = 3
+SPEC_METHODS: Final = ("get", "put", "post", "delete", "options", "head", "patch")
+SPEC_REJECT_REASONS: Final = ("too-large", "undecodable", "markup", "unparseable", "unsafe-yaml", "too-complex", "not-a-mapping", "not-openapi")
+@dataclass(frozen=True)
+class SpecOperation:
+    method: str                          # MAJUSCULES
+    path: str                            # base_path + clé de `paths`, accolades VERBATIM
+    templated: bool                      # "{" in path
+    params: tuple[ParamItem, ...]        # sortie de merge_params ; source "openapi" pour tous
+@dataclass(frozen=True)
+class SpecResult:
+    ok: bool
+    reason: str                          # "" ssi ok, sinon ∈ SPEC_REJECT_REASONS
+    version: str                         # "2" | "3" ssi ok, sinon ""
+    base_path: str                       # "" ou "/seg[/seg…]" sans "/" final
+    operations: tuple[SpecOperation, ...]  # triées (path, method), tronquées à MAX_SPEC_OPERATIONS APRÈS tri
+    truncated: bool                      # MAX_SPEC_OPERATIONS atteint
+def load_spec_document(body: bytes) -> tuple[dict[Any, Any] | None, str]: ...   # (doc, "") | (None, reason)
+def parse_openapi(body: bytes, *, origin: str) -> SpecResult: ...               # ne lève JAMAIS ; origin = "scheme://netloc"
+def template_matches(template: str, path: str) -> bool: ...
+```
+- `load_spec_document`, dans l'ordre : `len(body) > MAX_SPEC_BYTES` (1 MiB) ⇒ `too-large` AVANT tout parse JSON/YAML ; `decode("utf-8-sig")` sinon `undecodable` ; `text.lstrip()`
+  commence par `<` ⇒ `markup` (catch-all SPA `index.html`, page swagger-ui) ; `json.loads` (`RecursionError` ⇒ `too-complex`) ; si JSON invalide ⇒ YAML :
+  PRÉ-SCAN `yaml.parse(text, Loader=yaml.SafeLoader)` (politique de `_strict_providers`, PAS son code) : tout `AliasEvent`, tout `anchor`, tout `tag`
+  explicite (`ScalarEvent`/`CollectionStartEvent`), toute directive (`DocumentStartEvent.version`/`.tags`) ⇒ `unsafe-yaml` ; > `MAX_YAML_EVENTS` événements
+  ou imbrication > `MAX_SPEC_NESTING` ⇒ `too-complex` (arrêt dès le dépassement) ; `YAMLError` ⇒ `unparseable` ; puis `yaml.load(text, Loader=yaml.SafeLoader)`
+  (`YAMLError` ⇒ `unparseable`, `RecursionError` ⇒ `too-complex`). Racine non-`dict` (scalaire, liste, `None`) ⇒ `not-a-mapping`.
+- Version : `openapi` scalaire non-bool avec `str(v).startswith("3.")` ⇒ `"3"`, sinon `swagger` scalaire non-bool avec `str(v).startswith("2")` ⇒ `"2"`,
+  sinon `not-openapi`.
+- Base : v2 `basePath` (str commençant par `/`) SAUF si `host` (str) a un hostname ≠ celui d'`origin` ; v3 = chemin du 1er `servers[].url` (str, sans `{`)
+  RELATIF (commence par `/`) ou absolu de MÊME hostname qu'`origin`. Normalisée (`rstrip("/")`, segments sans `?#{}`/espace), sinon `""`. La spec ne fait
+  JAMAIS contacter ni construire un autre hôte : les opérations sont posées sur l'`origin` FETCHÉE.
+- Opérations : clés de `paths` `str` commençant par `/`, ≤ 1024 car., sans `?`/`#`/espace/contrôle ; item `dict` ; clés exactes `SPEC_METHODS` ; params = niveau
+  chemin + niveau opération. `in` : v2 `query→query`, `path→path`, `formData→form`, `body` ⇒ propriétés du schéma `→body` ; v3 `query→query`, `path→path`,
+  `requestBody.content` (media en minuscules, avant `;`) `application/json` ou `…+json` ⇒ propriétés `→body`, `application/x-www-form-urlencoded`/
+  `multipart/form-data` ⇒ propriétés `→form` ; `header`/`cookie`/autres ignorés. Propriétés = clés `str` de `properties` du schéma résolu ∪ celles des membres
+  `allOf` (pas d'imbrication, pas de `oneOf`/`anyOf`). `$ref` LOCAUX seuls, fullmatch `#/(definitions|parameters|components/(schemas|parameters|requestBodies))/<nom>`
+  (`~1`→`/`, `~0`→`~`), profondeur cumulée (refs + `allOf`) ≤ `MAX_REF_DEPTH`, cycle ⇒ arrêt ; tout autre `$ref` ignoré (jamais d'I/O). Clés/valeurs non-`str`
+  (clés int YAML `200:`, dates, bools) ignorées sans erreur ; `example`/`default`/`enum` JAMAIS lus.
+- `template_matches` : `path` sans `{`, même nombre de segments `/` ; segment de gabarit contenant `{…}` ⇒ regex (littéraux échappés, chaque `{x}` → `[^/]+`)
+  fullmatch ; sinon égalité stricte ; accolades déséquilibrées ⇒ `False`.
+
+### S10-PD.5 Câblage `orchestrator/recon_pipeline.py` (core)
+```python
+OOS_KEYS: Final = ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana", "gau", "ffuf", "openapi", "nuclei")
+_MAX_MD_PARAM_ROWS: Final = 50
+def _endpoint_record(url: str, *, method: str = "GET", status: int | None = None, auth: bool = False,
+                     content_type: str = "") -> dict[str, object]: ...
+def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
+                    parameters: Sequence[Endpoint] = ()) -> str: ...
+def run_recon_pipeline(*, scope: Scope, guard: ScopeGuard, ctx: RunCtx, memory: Memory, runner: CommandRunner | None = None,
+                       identity: ReconIdentity | None = None, light_nuclei: bool = False, crawl: bool = True,
+                       http: HttpClient | None = None, views_dir: Path | None = None, jsluice: bool = False) -> ReconReport: ...
+```
+1. Accumulateur `found: dict[tuple[str, str], list[ParamItem]]` (clé `(method, url)`), SÉPARÉ de `records` : un remplacement de record par `_record` ne perd
+   aucun param.
+2. katana : `run_katana(..., jsluice=jsluice)` ; pour chaque item de `katana_step.endpoints` : `_record(_endpoint_record(url, method=method))` +
+   `found[(method, url)] += params` (remplace l'itération sur `.urls`). seeds/httpx/gau/ffuf/nuclei INCHANGÉS.
+3. Étape `openapi`, dans `if crawl:` APRÈS ffuf, SSI `http is not None` ET `origins = sorted({_origin(u) for u in live})[:MAX_SPEC_ORIGINS]` non vide (sinon
+   AUCUNE étape, AUCUNE requête). Par origine, candidates `origin + p` dans l'ordre `SPEC_CANDIDATE_PATHS` : refusée par `guard.covers_url` ⇒ jamais demandée,
+   refus +1 ; sinon, dans UN `try/except Exception` (⇒ candidate suivante ; `Halt` propage) : `resp = http.get(c, "ACTIVE_SCANNING")`, puis SSI `resp.status
+   == 200` et corps non vide `parse_openapi(resp.body, origin=origin)` ; rejet ⇒ `rejected[reason] += 1` ; 1re spec ACCEPTÉE ⇒ fin des candidates de
+   l'origine. JAMAIS `guard.check_url` en pré-contrôle (consomme un jeton, hyp. 567). Opération non gabarit : `u = origin + op.path` ; `covers_url(u)` faux ⇒
+   refus +1, non persistée ; sinon `_record(_endpoint_record(u, method=op.method))` + `found`. Opérations gabarit, APRÈS les non-gabarit de TOUTES les
+   origines : JAMAIS de record ; leurs params s'ajoutent à `found` de chaque record EXISTANT de même origine (`_origin(url)`), même méthode, SSI (a)
+   `template_matches(op.path, rec["path"])` ET (b) chaque segment lié à une position `{var}` fullmatch `_ID_SEGMENT` (numérique/UUID, la définition de
+   `has_id`) ET (c) `rec["path"]` n'est le chemin CONCRET (non gabarit) déclaré par AUCUNE spec acceptée de la même origine (précédence OpenAPI
+   concret-avant-gabarit) — règle utilisateur « un path param n'appartient qu'à son chemin déclarant » (v1.54-A) ; aucun ⇒ `unmatched += 1`. Clôture `oos.close("openapi", ReconStep(tool="openapi", ran=True, note=…), refus)` ;
+   note = `f"{specs} spec(s) from {len(origins)} origin(s), {ops} operation(s), {unmatched} templated unmatched"` + SSI rejet `"; rejected: " +
+   ", ".join(f"{r} {n}" for r in SPEC_REJECT_REASONS if (n := rejected[r]))`.
+4. Persistance (9) : tri `(url, method)` (au lieu de `url` seul) ; `params = merge_params([*found.get(key, []), *query_params(url, "url-query"),
+   *([path_id_param()] if rec.get("has_id") else [])])`.
+5. `assets.json` : SEUL `oos_drops` gagne la clé `openapi` (via `OOS_KEYS`) ; schéma `bughunter/assets@2` INCHANGÉ (aucun lecteur ne valide les clés de
+   `oos_drops` ; `notebook/scoring.ASSETS_SCHEMAS` intact) ; AUCUN résumé de params dans `assets.json`. AMENDE §S6-2.3 (ordre : `openapi` entre ffuf et nuclei)
+   et §S6-2.4 (`OOS_KEYS`).
+
+### S10-PD.6 `recon.md` — section `## Parameters` (core ; format FIGÉ, AMENDE §S6-2.7)
+- APRÈS `## Candidates`, AVANT `## Out-of-Scope`, TOUJOURS présente ; `_write_views` reçoit les `Endpoint` persistés et les passe à `render_recon_md`.
+- 1re ligne : `- by source: katana-js <n>, form <n>, url-query <n>, path-id <n>, openapi <n>` (ordre `PARAM_SOURCES`). Puis une ligne par `(host, path, method)`
+  distinct ayant ≥ 1 param — params = `merge_params` de tous les records du groupe — triées `(host, path, method)`, au plus `_MAX_MD_PARAM_ROWS`, puis
+  `- (+<k> more)` SSI `k > 0`. Ligne : `- <METHOD> <host><path>: <name> (<in>, <source>); <name> (<in>, <source>)…`, chaque morceau via `_md_clean`. Comptes =
+  sur les params FUSIONNÉS de TOUS les groupes, avant plafond. Ni query string ni valeur. `## Out-of-Scope` gagne `- openapi: <n>` (ordre `OOS_KEYS`).
+
+### S10-PD.7 Stabilité des verticales configurées (core) + impact routage/auto-hunt
+- Défaut latent : `pipeline._endpoint_param` lit le 1er param ; les 7 ensembles `existing` de `verticals.py` (`for p in (ep.params or [{}])`) lisent TOUS les
+  params. Un record recon portant `(path, cmd)` parmi d'autres ferait SAUTER l'amorçage `*_config` alors que l'appariement ne voit que son 1er param ⇒ point
+  `accounts.json` jamais testé. Correctif FIGÉ : `_endpoint_param` = `name` du 1er item de `config_params(ep.params)` (sinon `""`) ; les 7 sites itèrent
+  `config_params(ep.params) or [{}]`. Records pré-S10-PD et non-recon : clé IDENTIQUE ; `path-id` prime sur `openapi` (même `(id, path)`) ⇒ la clé d'un record
+  recon est celle d'avant S10-PD. `autohunt._lead_matches_endpoint` (endpoints auto-amorcés, sans `source`) : inchangé.
+- Routage (`leads.py` INCHANGÉ) : plus de noms ⇒ plus de leads (catch-all `sqli`/`xss` `low` sur tout nom, S10-C2b). Routeur et auto-hunt ignorent `in`/méthode
+  (sonde GET en query, S10-C3 INCHANGÉ) : limite connue, bornée par `--max-leads`/`--max-per-class`. S10-PD ne persiste AUCUN chemin à accolades (gabarits
+  jamais en record, URL JS à marqueurs écartées) ⇒ l'auto-hunt ne sonde jamais un gabarit littéral. `memory/views` (`has_id` = un `in == "path"`) peut devenir
+  vrai via un param `openapi` rattaché : indice de pré-tri, accepté.
+
+### S10-PD.8 CLI / MCP (core)
+- `recon` : `p_recon.add_argument("--katana-jsluice", action="store_true", help="also parse JS with katana -jsl (jsluice; memory intensive, off by default)")` ;
+  `cmd_recon` ⇒ `run_recon_pipeline(..., jsluice=args.katana_jsluice)`. Aucune autre sous-commande. `README.md` : ≤ 3 lignes sous l'étape katana (`-jc -fx`,
+  spec OpenAPI, `--katana-jsluice`).
+- MCP `recon` : schéma et runtime INCHANGÉS ⇒ `jsluice` toujours `False` ; `-jc -fx` et l'étape `openapi` s'appliquent par défaut comme en CLI.
+
+### S10-PD.9 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I328 Schéma et fusion** — littéraux §.2 ; nom hors `PARAM_NAME_RE` (espace, `|`, unicode, 65 car.) écarté ; `(q,query)` katana-js + url-query ⇒ `katana-js` ;
+  `(id,path)` path-id + openapi ⇒ `path-id` ; tri `(in,name)` ; 60 noms ⇒ 50 ; toute permutation de l'entrée ⇒ sortie identique (`test_recon_params.py`).
+- **I329 Déterminisme bout en bout** — 2 runs pipeline, même sortie katana jsonl en ordre INVERSÉ ⇒ `endpoints.jsonl` et `recon.md` identiques octet pour octet
+  (`test_recon_param_discovery.py`).
+- **I330 Noms seulement** — sentinelle en valeur de query JS, de champ de formulaire et en `example`/`default` de spec : absente de tout item `params`, de
+  `recon.md`, de `assets.json` ; la sentinelle de spec absente de TOUT fichier hors `raw/` (`test_recon_param_discovery.py`).
+- **I331 argv katana** — défaut = argv EXACT §.3 (`-jc -fx -j -or -ob` présents, `-jsl` ABSENT) ; `jsluice=True` ⇒ `-jsl` une fois, juste après `-ob` ;
+  `KATANA_PINS == ("-duc","-fs","fqdn","-dr")` en tête ; `NEVER` katana étendu de `-xhr -aff -automatic-form-fill` (`test_recon_isolation.py`).
+- **I332 Parseur katana** — lignes brutes seules ⇒ `urls`/`dropped`/note IDENTIQUES au legacy ; jsonl `tag:"js"` (source `…/main.js`) `…/api/x?q=1` ⇒ `GET`
+  param `q` (`query`,`katana-js`) ; formulaire POST `{action:"/login", parameters:["email","password"]}` ⇒ `(POST, …/login)` `in:"form"`, `source:"form"` ;
+  formulaire GET ⇒ `in:"query"` ; URL JS hors scope et action hors scope ⇒ absentes ET `dropped` +1 chacune (distinctes) ; URL jsonl `${…}` ⇒ `templated` +1,
+  absente ; JSON corrompu, `request` non-dict, `forms` non-liste ⇒ ignorés sans exception ; mélange brut + jsonl OK (`test_recon_katana_jsonl.py`).
+- **I333 Parse OpenAPI** — fixture v3 JSON et la MÊME en YAML ⇒ `SpecResult` ÉGAUX ; v2 ⇒ query/path, `formData`→form, `body`→propriétés `body` ; v3
+  `requestBody` json→body, form-urlencoded→form ; header/cookie absents ; `$ref` local résolu, distant ignoré (aucun I/O), cyclique termine ; clés int YAML
+  tolérées ; 501 ops ⇒ 500 + `truncated` ; base v2/v3 relative appliquée (`test_recon_openapi.py`).
+- **I334 Sûreté YAML et non-spec** — alias (doc minimal ET « laughs » ≤ 4 niveaux CONSTRUIT dans le test, aucun fichier bombe committé) ⇒ `unsafe-yaml`, sans
+  exception ni expansion ; ancre seule, tag `!!python/object:…`/`!x`, directive ⇒ `unsafe-yaml` ; imbrication 65 ⇒ `too-complex` ; > `MAX_SPEC_BYTES` ⇒
+  `too-large` ; HTML ⇒ `markup` ; scalaire/liste ⇒ `not-a-mapping` ; mapping sans version ⇒ `not-openapi` ; non UTF-8 ⇒ `undecodable` ; `parse_openapi` ne
+  lève jamais (`test_recon_openapi.py`).
+- **I335 Un seul hôte, scope partout** — `servers[0].url`/v2 `host` d'un autre hôte ⇒ `base_path == ""`, ops sur l'origine fetchée ; op dont l'URL est exclue ⇒
+  non persistée ET `oos_drops["openapi"]` +1 ; candidate hors scope (scope à chemin) ⇒ jamais demandée ET +1 ; op gabarit ⇒ jamais de record, params rattachés au
+  seul record observé correspondant (origine + méthode) ; sans correspondant ⇒ `1 templated unmatched` ; URL JS/action hors scope ⇒ `oos_drops["katana"]`
+  (`test_recon_param_discovery.py`).
+- **I336 Fetch gardé** — requêtes de l'étape = `GET` du `HttpClient` injecté sur `SPEC_CANDIDATE_PATHS` d'au plus 5 origines vivantes, arrêt à la 1re spec
+  acceptée ; `http=None`, `crawl=False` ou aucune origine vivante ⇒ ZÉRO requête et pas d'étape `openapi` ; catch-all HTML 200 partout ⇒ `0 spec(s)` +
+  `rejected: markup 7` ; YAML à alias ⇒ `rejected: unsafe-yaml 1`, run OK ; transport qui lève ⇒ candidate sautée ; `Halt` propagée
+  (`test_recon_param_discovery.py`).
+- **I337 OOS et assets** — `OOS_KEYS` == tuple §.5 ; `assets.json.oos_drops` porte `openapi` ; `schema == "bughunter/assets@2"` ; `ASSETS_SCHEMAS` de
+  `notebook/scoring.py` inchangé (`test_recon_orchestration.py`, `test_recon_signals_e2e.py`).
+- **I338 `recon.md`** — section §.6 exacte (position, ligne `by source`, tri, plafond 50 + `(+k more)`, `|` échappé), aucune `?` ni valeur dans la section ;
+  `- openapi: <n>` (`test_recon_orchestration.py`).
+- **I339 Verticales configurées stables** — record recon `/run` params `[a (query,url-query), cmd (query,url-query)]` + point cmdi `(/run, cmd)` ⇒ amorçage
+  `cmdi_config` créé et c'est LUI qui est testé, exactement comme sans params de découverte ; `_endpoint_param` de `[path-id id, …découverte]` == `"id"`
+  (`test_recon_param_discovery.py`).
+- **I340 Modules purs, zéro modèle** — imports de `params.py`/`openapi.py` ⊆ {`__future__`, `re`, `json`, `typing`, `collections.abc`, `dataclasses`,
+  `urllib.parse`, `yaml`, `yaml.events`, `.params`} ; ni `recon.md` ni `_class_map` littéraux ; `test_zero_model_imports` vert (`test_recon_params.py`,
+  `test_recon_openapi.py`, `test_recon_orchestration.py`).
+- **I341 Opt-in jsluice** — `bughunter recon <t> --katana-jsluice` ⇒ argv katana avec `-jsl` ; sans le drapeau ⇒ sans ; MCP `recon` : `input_schema` inchangé,
+  argv sans `-jsl` (`test_recon_param_discovery.py`).
+- **I342 Goldens** — seuls les moves §.10 ; relance SANS `BUGHUNTER_REGEN_GOLDEN` verte.
+- **I343 Périmètre** (reviewer, git) — `git diff --stat 80213df` ⊂ fichiers §.11 ; `src/bughunter/{notebook,memory,security,mcp,skills,llm,agents,campaign}`,
+  `src/bughunter/orchestrator/autohunt.py`, `src/bughunter/tools/http.py`, `packaging`, `tests/fixtures/notebook_ws` : diff VIDE.
+- **I344 Bout en bout SPA, zéro modèle** — runner factice katana (fixture jsonl SPA : endpoint JS à query + formulaire) + `HttpClient` à transport factice servant
+  la spec v3 sur `/api-docs` ⇒ `endpoints.jsonl` porte des params des 4 sources ; `route_leads` (S10-C2) sur ce ledger produit une lead `param` pour le nom JS ;
+  aucun provider/carte construit (fabrique monkeypatchée qui lève) (`test_recon_param_discovery.py`).
+- **I345 Path param confiné à son chemin déclarant** (v1.54-A) — spec acceptée déclarant `GET /api/Products/{id}` ET `GET /api/Products/search`, records
+  observés `/api/Products/7`, `/api/Products/search`, `/api/Products/abc` : les params de l'op gabarit s'attachent à `/api/Products/7` SEUL ; jamais à
+  `/api/Products/search` (déclaré concret, (c)) ni à `/api/Products/abc` (non `_ID_SEGMENT`, (b)) — même si `search` n'est qu'observé et non déclaré, (b)
+  l'exclut ; corps de 1 048 577 octets ⇒ `too-large` sans appel au parseur JSON/YAML (`test_recon_param_discovery.py`, `test_recon_openapi.py`).
+
+### S10-PD.10 Tests et politique goldens
+- tooling : NOUVEAUX `tests/test_recon_params.py` (I328, I340), `tests/test_recon_openapi.py` (I333, I334, I340), `tests/test_recon_katana_jsonl.py` (I332) ;
+  fixtures NOUVELLES `tests/fixtures/recon_pd/` (`openapi_v3.json`, `openapi_v3.yaml` même contenu, `swagger_v2.json`, `katana_spa.jsonl`, `spa_index.html` ; noms
+  de params en `str` dans les deux syntaxes, hyp. 592 ; AUCUNE bombe YAML en fichier) ; MODIFIÉS `tests/test_recon_isolation.py` (`_expected_argv("katana")`,
+  `NEVER`), `tests/test_recon_nmap_ffuf.py` (pin d'imports : + `".params"` et sa liste de noms exacte).
+- core : NOUVEAU `tests/test_recon_param_discovery.py` (I329, I330, I335, I336, I339, I341, I344 ; LIT `tests/fixtures/recon_pd/` sans l'écrire ; client de test
+  avec `sleep` injecté no-op pour ne pas cadencer en vrai) ; MODIFIÉS `tests/test_recon_orchestration.py` (`OOS_KEYS`, `EXPECTED_DROPS` + `openapi`, textes
+  `recon.md`, assertions `icons.seen` restreintes aux URLs `favicon.ico` — les GET de spec s'y ajoutent —, params `path-id`), `tests/test_recon_pipeline.py`
+  (params `path-id`), `tests/test_recon_signals_e2e.py` (tuple `OOS_KEYS`).
+- Goldens : SEULS `tests/golden/burp_off.json` et `tests/golden/routing_single_card.json` bougent, et SEULEMENT par : (a) argv katana de `runner_argvs` :
+  `"-jc","-fx","-j","-or","-ob"` insérés après `"-silent"` ; (b) records `source:"recon"` à path-id : l'item gagne `"source": "path-id"` (records `id_map` INCHANGÉS) ;
+  (c) burp_off, record `https://files.example/search?q=report&page=2` (recon[0] et recon[1]) : `params` = `[{"in":"query","name":"page","source":"url-query"},
+  {"in":"query","name":"q","source":"url-query"}]` ; (d) `recon.md` : section §.6 — burp_off recon[0] : `- by source: katana-js 0, form 0, url-query 2, path-id 1,
+  openapi 0`, `- GET files.example/api/notes/12: id (path, path-id)`, `- GET files.example/search: page (query, url-query); q (query, url-query)` ;
+  routing_single_card standalone[0] : `- by source: katana-js 0, form 0, url-query 0, path-id 1, openapi 0`, `- GET notes.example/api/notes/1: id (path,
+  path-id)` — et `- openapi: 0` entre `ffuf` et `nuclei` ; (e) `assets.json` : `"openapi": 0` dans `oos_drops`. stdout (notes katana legacy, pas d'étape
+  `openapi` : httpx absent ⇒ aucune origine vivante) INCHANGÉ. `s4_state_files.json` (brut `.txt` gardé), `campaign_report.*`,
+  `pipeline_idor_orchestration.json`, `tests/fixtures/notebook_ws/expected/*` : INCHANGÉS. Régénération :
+  `BUGHUNTER_REGEN_GOLDEN=1 uv run pytest tests/test_burp_off_golden.py tests/test_routing_single_card_golden.py`, relance SANS la variable, diff relu ligne à
+  ligne contre (a)–(e).
+
+### S10-PD.11 Rôles et fichiers FIGÉS (disjoints ; travail en PARALLÈLE)
+- **tooling-engineer** : `src/bughunter/tools/recon/params.py` (NOUVEAU), `src/bughunter/tools/recon/openapi.py` (NOUVEAU), `src/bughunter/tools/recon/external.py`
+  (constantes `KATANA_*`, `KatanaParse`, `parse_katana_output`, `run_katana`), les tests/fixtures tooling de §.10.
+- **core-engineer** : `src/bughunter/orchestrator/recon_pipeline.py`, `src/bughunter/orchestrator/pipeline.py` (`_endpoint_param` SEUL),
+  `src/bughunter/orchestrator/verticals.py` (les 7 ensembles `existing` SEULS), `src/bughunter/cli.py` (`--katana-jsluice` + `cmd_recon`), `README.md`, les
+  tests core de §.10, les 2 goldens. Code contre les signatures §.2–§.4 ; sa gate se joue une fois les modules tooling présents (ordre d'intégration : tooling
+  puis core) ; un besoin de fixture ⇒ demande à tooling, jamais création.
+- **architect** : `PLAN.md`. **reviewer** (sans écriture) : gate, I328–I345 ; mutants attendus ROUGES : (1) `-jsl` par défaut (I331) ; (2) action de formulaire non
+  re-filtrée (I332/I335) ; (3) `check_url` en pré-contrôle des candidates (I336) ; (4) `yaml.load` sans pré-scan / alias tolérés (I334) ; (5) base prise sur un
+  `servers[].url` étranger (I335) ; (6) op gabarit persistée en record (I335) ; (7) fusion « 1er vu gagne » (I328/I329) ; (8) une valeur stockée (I330) ;
+  (9) `config_params` retiré (I339) ; (10) bump `assets@3` (I337) ; (11) `url-query` prioritaire sur `katana-js` (I328/I332).
+
+### S10-PD.12 Hypothèses prises (S10-PD)
+- **hyp. 581** Op de spec À GABARIT jamais persistée : ses params se rattachent aux records OBSERVÉS de même origine/méthode (`template_matches`) ; les ops sans
+  gabarit sont persistées (documentées, `status` null). Pas d'accolade littérale dans le ledger recon ⇒ aucune sonde auto sur un gabarit, aucune valeur inventée.
+- **hyp. 582** Priorité `katana-js > form > url-query > path-id > openapi` : la provenance la plus spécifique l'emporte (le `url-query` est recalculé pour toute
+  URL à la persistance, il doit céder au JS) ; `path-id` avant `openapi` fige la clé des verticales configurées (§.7).
+- **hyp. 583** YAML strict : alias, ancre, tag explicite, directive refusés (politique `_strict_providers`) — l'alias seul suffit contre les bombes ; refuser
+  l'ancre ne perd rien (une ancre sans alias est inutile). Code ré-écrit dans `openapi.py` (aucun import d'un privé d'`external.py`).
+- **hyp. 584** Pas de bump `assets@2` : `oos_drops` est une table de compteurs indexée par `OOS_KEYS`, aucun lecteur n'en valide les clés ; le résumé de params
+  vit dans `recon.md` (vue humaine, jamais relue) et le ledger, PAS dans `assets.json`.
+- **hyp. 585** Étape `openapi` SSI `http` fourni ET ≥ 1 origine vivante (httpx), comme le favicon : sans httpx, aucune origine sûre ⇒ ni requête ni étape ;
+  listes d'étapes et stdout legacy/goldens stables.
+- **hyp. 586** Brut katana gardé en `.txt` (contenu jsonl ou mixte) : aucun lecteur ne dépend de l'extension, `s4_state_files.json` ne bouge pas. Le brut garde
+  les en-têtes de réponse localement (`-or -ob` retirent bruts/corps) — précédent S10-C1, jamais relu ni donné à un modèle.
+- **hyp. 587** URL jsonl à marqueurs de gabarit (`${…}`, quotes, `<>`) écartées et comptées `templated` (PAS OOS) : l'extraction regex du JS en produit ; les
+  persister nourrirait routeur et auto-hunt de chemins littéraux. Les lignes brutes gardent le comportement legacy exact.
+- **hyp. 588** `config_params` (§.7) : défaut latent révélé par S10-PD (clé d'amorçage ≠ clé d'appariement dès qu'un record a > 1 param) ; corrigé en excluant les
+  params de découverte de la clé, plutôt qu'en réécrivant l'appariement des 7 verticales.
+- **hyp. 589** `--katana-jsluice` CLI SEULEMENT, MCP non exposé : opt-in coûteux en mémoire = décision d'opérateur ; MCP garde `-jc -fx` par défaut.
+- **hyp. 590** Charset des noms `[A-Za-z0-9_.:$\[\]-]{1,64}` ASCII : couvre `filter[x]`, `page.size`, `$filter`, kebab ; exclut `|`, espaces, unicode (sûr pour
+  Markdown et `ensure_ascii`) ; nom invalide écarté silencieusement.
+- **hyp. 591** Routeur et auto-hunt ignorent `in`/méthode (S10-C2/C3 inchangés) : un param `body`/`form`/`path` est sondé en query GET ; limite assumée, bornée
+  par le budget ; routage sensible à `in`/méthode = incrément futur.
+- **hyp. 592** Coercitions YAML 1.1 (`on`/`yes` → bool, `2.0` → float) : version lue via `str()` d'un scalaire non-bool ; noms non-`str` écartés ⇒ l'identité
+  JSON/YAML vaut pour les specs dont les noms sont des chaînes dans les deux syntaxes (règle des fixtures).
+- **hyp. 593** Tri de persistance `(url, method)` : départage déterministe d'une même URL sous plusieurs méthodes (formulaires POST, ops de spec) ; aucun effet
+  sur les goldens (tout en `GET`).
+- **hyp. 594** 7 chemins candidats fixes × ≤ 5 origines (≤ 35 GET cadencés), arrêt à la 1re spec acceptée, sniff `markup` avant tout parse ; pas d'heuristique
+  de catch-all SPA (Juice Shop répond `index.html` ⇒ `markup` ×7) : simplicité préférée à ~5 requêtes économisées.
+- **hyp. 595** `-jc` fait récupérer par katana lui-même les JS/endpoints EN SCOPE (GET, `-fs fqdn`, `-dr`, `-rate-limit` inchangés) : plus d'egress de l'outil,
+  mêmes épingles ; `-aff` (remplissage/soumission auto de formulaires) INTERDIT — `-fx` n'émet que la structure.
+- **hyp. 596** (v1.54-A, décision utilisateur) Rattachement gabarit restreint aux segments `_ID_SEGMENT` et aux chemins non déclarés concrets : précision
+  préférée au rappel — coût accepté, `/users/{username}` ne s'attache plus à `/users/alice` (ni `/api/Products/{id}` à `/api/Products/search`).
+- **hyp. 597** (v1.54-A) `MAX_SPEC_BYTES` 2 MiB → 1 MiB : un YAML de 2 Mo prenait ~10 s (SafeLoader passe DEUX fois : pré-scan + construction) ; raison
+  `too-large` réutilisée, `SPEC_REJECT_REASONS` inchangé.
+- **hyp. 598** (v1.54-A, SUIVI non bloquant, LOW) Un chemin de spec contenant un `}` isolé ou une quote (sans `{`) n'est pas `templated` et est persisté
+  VERBATIM (le filtre `has_template_markers` ne vise que katana jsonl) ; à durcir dans un incrément ultérieur.
