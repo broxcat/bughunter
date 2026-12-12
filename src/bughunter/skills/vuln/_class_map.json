@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "semantics": "Rules are evaluated in file order. A rule fires when re.search(pattern, value, re.IGNORECASE) matches at least one value of its signal kind for the subject (for response_header: the value of the named header, when present). The result is the union of the classes of the fired rules, in order of first appearance, plus the ids of the fired rules. No score, no weight, no threshold. A router skips every rule whose signal kind has produced=false.",
+  "semantics": "Rules are evaluated in file order. A rule fires when re.search(pattern, value, re.IGNORECASE) matches at least one value of its signal kind for the subject (for response_header: the value of the named header, when present). The result is the union of the classes of the fired rules, in order of first appearance, plus the ids of the fired rules. No score, no weight, no threshold. A router skips every rule whose signal kind has produced=false. A rule may carry an optional confidence (high, medium or low) that overrides the signal kind's default for its leads; it never changes which rules fire.",
   "signal_kinds": {
     "param_name": {
       "produced": true,
@@ -35,7 +35,7 @@
     {
       "id": "or-param",
       "kind": "param_name",
-      "pattern": "^(?:redirect|redir|redirect-url|redirect-uri|return|returnurl|returnto|next|dest|destination|continue|goto|forward|rurl|back-url)$",
+      "pattern": "^(?:redirect|redir|redirect-url|redirect_url|redirect-uri|redirect_uri|return|returnurl|returnto|return_to|next|dest|destination|continue|goto|forward|to|url|callback|rurl|back-url|r|u)$",
       "classes": [
         "open-redirect"
       ]
@@ -79,6 +79,33 @@
       "classes": [
         "nosqli"
       ]
+    },
+    {
+      "id": "cmdi-param",
+      "kind": "param_name",
+      "pattern": "^(?:cmd|exec|command|run|ping|host|ip|domain|url|dns|lookup)$",
+      "classes": [
+        "cmdi"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": "sqli-param",
+      "kind": "param_name",
+      "pattern": "^.+$",
+      "classes": [
+        "sqli"
+      ],
+      "confidence": "low"
+    },
+    {
+      "id": "xss-param",
+      "kind": "param_name",
+      "pattern": "^.+$",
+      "classes": [
+        "xss"
+      ],
+      "confidence": "low"
     },
     {
       "id": "cors-path",

@@ -40,18 +40,20 @@ Time windows (0):
 | 4 | clone | 0 | app2.demo.example | 200 | any, proxy-cdn, react, spa | - | - | - | - |
 <!-- bughunter:end assets -->
 
-<!-- bughunter:begin leads sha256=2672a5dae96d87f2 -->
+<!-- bughunter:begin leads sha256=e6e61bac926249f5 -->
 ## Candidate leads (generated)
 
 > Candidates routed by code from recon signals only: not findings, nothing was sent. Each target was re-checked against scope.json; full list: leads.json.
 
 | # | confidence | host | path | param | classes (signals) |
 |---|---|---|---|---|---|
-| 1 | high | app.demo.example | /logout | next | open-redirect (or-param) |
+| 1 | high | app.demo.example | /logout | next | open-redirect (or-param); sqli (sqli-param); xss (xss-param) |
 | 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |
 | 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path) |
 | 4 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path) |
 | 5 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |
+| 6 | low | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param); xss (xss-param) |
+| 7 | low | api.demo.example | /api/v1/users/123 | id | sqli (sqli-param); xss (xss-param) |
 
 Dropped out of scope: 0.
 <!-- bughunter:end leads -->

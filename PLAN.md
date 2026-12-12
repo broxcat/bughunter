@@ -1,6 +1,18 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.52 — S10-WS FIGÉ : les espaces par cible passent de `./bughunter_<t>/` à `./workspaces/bughunter_<t>/` (défaut CWD seul ; override, runner, goldens inchangés) (2026-12-12, branche `feat/s10-workspace-dir`, base 14f6c25)** :
+> **Statut : v1.53 — S10-C2b FIGÉ : `_class_map.json` enrichi pour que l'auto-hunt (S10-C3) exerce vraiment la surface — routage des 3 classes legacy `sqli`/`xss`/`cmdi` + élargissement de `or-param`, avec override de confiance PAR RÈGLE (2026-12-12, branche `feat/s10-c2b-routing-coverage`, base db84123)** :
+> PLAN + contrat exécutable (« Incrément S10-C2b », fin du fichier). `src/bughunter/skills/vuln/_class_map.json` gagne 3 règles `param_name` insérées APRÈS `nosqli-param`
+> et AVANT `cors-path` : `cmdi-param` (classes `["cmdi"]`, confiance `medium`, noms de contexte d'exécution), `sqli-param` et `xss-param` (classes `["sqli"]`/`["xss"]`,
+> catch-all `^.+$`, confiance `low`, modèle scanner « tester tout param, borné par le budget ») ; `or-param` élargi (variantes underscore + `to|url|callback|r|u`) ; une
+> phrase ajoutée à `semantics` décrit l'override. AUCUN code sonde ni autohunt ne bouge : `LEAD_FAMILY_MAP` mappe DÉJÀ `sqli/xss/cmdi` → Family ⇒ ces leads deviennent
+> auto-pilotables tels quels, la confiance pilotant la priorité de budget (`--max-per-class`, `--max-leads`). Le routeur `notebook/leads.py` (SEUL consommateur, S10-C2) gagne un
+> champ `Rule.confidence: str | None` : `_parse_rule` accepte une clé OPTIONNELLE `confidence` (`extra = set(raw) − base ⊆ {"confidence"}`, `base ⊆ set(raw)`, valeur str ∈
+> `CONFIDENCE_RANK` sinon REFUS ENTIER fail-closed) ; `route_leads` résout `confidence = rule.confidence or KIND_TARGET[kind][1]`. Granularité/cible TOUJOURS 100 % dérivées du
+> kind — seul le LIBELLÉ discret de confiance peut être surchargé (jamais un score, §S10-A.6(4)) ; `KIND_TARGET` INCHANGÉE (I281 vert). Vocab résolu SANS toucher au manifeste
+> (le test devient `vuln_class ∪ legacy`). Ripple goldens démo : `leads.json` 5 → 11 leads, bloc leads de `hunt.md` 7 lignes. AMENDE §S10-C2.4/I281/hyp.545 (confiance = DÉFAUT du
+> kind, surchargeable par règle) et §S10-C2.6/§S10-C2.8/I280/I283 (goldens démo refigés). Gate `./scripts/check.sh`. I320–I327, hyp. 576–580.
+>
+> **Historique — v1.52 — S10-WS FIGÉ : les espaces par cible passent de `./bughunter_<t>/` à `./workspaces/bughunter_<t>/` (défaut CWD seul ; override, runner, goldens inchangés) (2026-12-12, branche `feat/s10-workspace-dir`, base 14f6c25)** :
 > PLAN + contrat exécutable (« Incrément S10-WS », fin du fichier). `config.workspace_root()` = `Path($BUGHUNTER_STATE_DIR)` si posée et non vide
 > (INCHANGÉ), SINON `Path("workspaces")` (nouvelle constante `WORKSPACES_DIR_NAME`) — toujours RELATIF au CWD (refs des ledgers sans `$HOME`), évalué à
 > chaque appel, jamais créé par le résolveur. `target_dir(t)` = `workspace_root()/bughunter_<safe>` et `bench_dir()` = `workspace_root()/bughunter_bench`
@@ -18446,3 +18458,160 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   la version ; correctif (patch) car le comportement des commandes est inchangé hors chemin.
 - **hyp. 575** `campaign/report.py` `_relative_ref` (base CWD) INCHANGÉ : les refs nouvelles se résolvent sous `<t>/` ; une ref legacy d'un dossier
   déplacé retombe sur la chaîne de ref expurgée (cosmétique, aucune preuve perdue) — documenté dans la note §S10-WS.6.
+
+## Incrément S10-C2b — couverture de routage : classes legacy `sqli`/`xss`/`cmdi` + `or-param` élargi, confiance surchargeable par règle (FIGÉ v1.53, 2026-12-12 ; base db84123)
+> L'auto-hunt déterministe (S10-C3) ne pilote que les classes que la table `skills/vuln/_class_map.json` route depuis la recon. Or `sqli`/`xss`/`cmdi`
+> (classes legacy ayant pourtant SKILL.md + sonde + mapping `LEAD_FAMILY_MAP`) ne figurent PAS dans la table ⇒ l'auto-hunt n'exerce jamais la surface pour
+> elles. S10-C2b les ROUTE (3 règles `param_name` nouvelles) et ÉLARGIT `or-param`, avec un override de confiance PAR RÈGLE pour que le budget borné de
+> l'auto-hunt priorise les signaux forts (param précis) avant les catch-all `low`. Déterministe, hors ligne, zéro réseau, zéro token ; aucune sonde ni
+> changement d'autohunt (`LEAD_FAMILY_MAP` mappe déjà les 3 classes). Gate `./scripts/check.sh`. I320–I327, hyp. 576–580.
+
+### S10-C2b.1 Périmètre, non-buts, emplacement
+- DANS : `src/bughunter/skills/vuln/_class_map.json` (§.2, contenu de table) ; `src/bughunter/notebook/leads.py` (§.3, override de confiance — le routeur, PAS une
+  sonde) ; tests + goldens démo (§.8).
+- HORS (FIGÉ) : aucun appel HTTP/DNS/socket, aucune sonde, aucun modèle ; `orchestrator/autohunt.py` et son `LEAD_FAMILY_MAP` INCHANGÉS (les 3 classes y sont
+  déjà mappées) ; `tools/vuln/*_probe.py`, `tools/recon/**`, `memory/**`, `security/**`, `cli.py`, `AGENTS.md`, `orchestrator/**` (le reste), `campaign/**`,
+  `notebook/{writer,markers,scoring,checklists,__init__}.py`, `notebook/templates/**` INCHANGÉS ; AUCUN `SKILL.md`, AUCUN `skills/_manifest.json`,
+  `skills/vuln/_manifest.json` (le vocab est résolu DANS LE TEST, §.4), `skills/hunt/**`, `packaging/**` modifié. `KIND_TARGET` et `CONFIDENCE_RANK` de
+  `leads.py` NON modifiés (seuls `Rule`/`_parse_rule`/`route_leads`/le commentaire de `KIND_TARGET` bougent).
+- Pourquoi dans la table + le routeur et pas dans une sonde : le routeur `leads.py` (SEUL consommateur de la table, S10-C2, I278) produit `leads.json`, lu par
+  l'auto-hunt (S10-C3) ; écrire des règles dont `classes` valent EXACTEMENT `["sqli"]`/`["xss"]`/`["cmdi"]` rend leurs leads auto-pilotables SANS toucher
+  l'autohunt. L'override de confiance vit dans le routeur (il mappe déjà kind → confiance) : c'est un LIBELLÉ de priorité, pas un comportement de sonde.
+
+### S10-C2b.2 `_class_map.json` v1.53 (core ; `schema` 1, forme inchangée)
+- **`or-param` élargi** (`param_name`, classes `["open-redirect"]`, PAS de `confidence` ⇒ défaut `high`). Pattern EXACT (ajoute variantes underscore +
+  `to|url|callback|r|u` à l'existant) :
+  `^(?:redirect|redir|redirect-url|redirect_url|redirect-uri|redirect_uri|return|returnurl|returnto|return_to|next|dest|destination|continue|goto|forward|to|url|callback|rurl|back-url|r|u)$`
+- **`cmdi-param` NOUVELLE** (`param_name`, classes `["cmdi"]`, `"confidence": "medium"`) ; pattern : `^(?:cmd|exec|command|run|ping|host|ip|domain|url|dns|lookup)$`.
+- **`sqli-param` NOUVELLE** (`param_name`, classes `["sqli"]`, `"confidence": "low"`) ; pattern catch-all : `^.+$` (tout nom non vide ; `search("")` is None ⇒
+  passe le validateur). Modèle : « scanner — tester tout param, borné par le budget ».
+- **`xss-param` NOUVELLE** (`param_name`, classes `["xss"]`, `"confidence": "low"`) ; pattern catch-all : `^.+$`.
+- **Placement EXACT** : `cmdi-param`, puis `sqli-param`, puis `xss-param`, insérées immédiatement APRÈS `nosqli-param` et AVANT `cors-path` (toutes les règles
+  `param_name` groupées). L'ordre de fichier n'influe PAS sur l'ordre de `leads.json` (re-trié §S10-C2.6) mais FIGE les octets canoniques.
+- `pt-param`, `ssti-param`, `ssrf-param`, et TOUTE autre règle : INCHANGÉES (path-traversal garde son contexte resserré de service de fichier §S10-C2.2).
+- **`semantics`** = chaîne v1.48 (§S10-C2.2, incl. la phrase `produced=false`) + EXACTEMENT :
+  `" A rule may carry an optional confidence (high, medium or low) that overrides the signal kind's default for its leads; it never changes which rules fire."`
+- Octets canoniques : `json.dumps(table, indent=2, ensure_ascii=False) + "\n"` (CE fichier seul ; `leads.json` reste `ensure_ascii=True`, inchangé).
+- Couverture §S10-A.6(6) re-vérifiée : chaque classe route encore ≥ 1 règle produite ; `sqli`/`xss`/`cmdi` (legacy) sont désormais produites.
+
+### S10-C2b.3 Override de confiance par règle (`leads.py` ; le routeur, autorisé — PAS une sonde)
+- `Rule` gagne un champ : `Rule(id, kind, header, rx, classes, confidence: str | None)` (frozen).
+- `_parse_rule` : clé `"confidence"` OPTIONNELLE. Logique (fail-closed, cohérente avec tout autre défaut §S10-C2.3) : soit `base` l'ensemble de clés EXACT du
+  kind (`_RULE_KEYS`, ou `_HEADER_RULE_KEYS` pour `response_header`) ; `extra = set(raw) − base` doit être ⊆ `{"confidence"}` (sinon REFUS) ; `base ⊆ set(raw)`
+  (clés requises présentes, sinon REFUS) ; si `"confidence"` présente, elle DOIT être une `str` ∈ `CONFIDENCE_RANK` (sinon REFUS ENTIER de la table). Stocker
+  `confidence = raw.get("confidence")` (donc `None` quand absente). Le reste de `_parse_rule` (tokens, pattern 1..200, `IGNORECASE`, `search("") is None`,
+  classes non vides) INCHANGÉ.
+- `route_leads` : construire `rule_of = {r.id: r for r in rules}` (remplace `kind_of`) ; pour chaque clé gardée, `rule = rule_of[signal]`,
+  `granularity, default_conf = KIND_TARGET[rule.kind]`, `confidence = rule.confidence or default_conf`. Granularité/cible/`source` TOUJOURS 100 % dérivées du
+  kind ; SEUL le libellé `confidence` peut être surchargé.
+- Commentaire de `KIND_TARGET` (l. 38–40) précisé : la confiance y est le DÉFAUT du kind, surchargeable par règle, et reste un LIBELLÉ discret (jamais un score
+  numérique, §S10-A.6(4)). Le dict `KIND_TARGET` lui-même et `CONFIDENCE_RANK` : INCHANGÉS (`test_i281_*` reste vert).
+- AMENDE §S10-C2.4, I281, hyp. 545 : « confiance = granularité du kind, jamais par règle » devient « confiance = override de la règle si présent, sinon défaut
+  de granularité du kind ».
+
+### S10-C2b.4 Résolution du vocab (SANS toucher au manifeste)
+- La table peut router des skills de DÉTECTION legacy (`sqli`/`xss`/`cmdi`) : ils ont `skills/vuln/{sqli,xss,cmdi}/SKILL.md`, une sonde et un mapping
+  `LEAD_FAMILY_MAP`. Le manifeste `skills/vuln/_manifest.json` N'EST PAS édité (I244 octet pour octet vert).
+- `tests/test_vuln_class_skills.py::test_i252_rules_are_well_formed` : son `vocab` devient `set(m["vocab"]["vuln_class"]) | set(m["legacy"])`. Le contrôle
+  d'existence de `SKILL.md` reste. L'assertion de clés EXACTES de règle autorise un `confidence` optionnel final (§.8).
+
+### S10-C2b.5 Ripple goldens démo (FIGÉ)
+- Avec les catch-all, les params démo `id` (ep_api_users, ep_api_orders) et `next` (ep_app_redirect) routent AUSSI `sqli`+`xss` (`low`). `leads.json` passe de 5 à
+  **11 leads**, `state "ok"`, `dropped_out_of_scope 0`. Ordre TOTAL §S10-C2.6 `(host, path or "", param or "", vuln_class, signal)` :
+  1. `api.demo.example` `/api/session` · cors `cors-path` · medium · `[ep_api_login]`
+  2. `api.demo.example` `/api/v1/orders/77` · cors `cors-path` · medium · `[ep_api_orders]`
+  3. `api.demo.example` `/api/v1/orders/77` param `id` · sqli `sqli-param` · low · `[ep_api_orders]`
+  4. `api.demo.example` `/api/v1/orders/77` param `id` · xss `xss-param` · low · `[ep_api_orders]`
+  5. `api.demo.example` `/api/v1/users/123` · cors `cors-path` · medium · `[ep_api_users]`
+  6. `api.demo.example` `/api/v1/users/123` param `id` · sqli `sqli-param` · low · `[ep_api_users]`
+  7. `api.demo.example` `/api/v1/users/123` param `id` · xss `xss-param` · low · `[ep_api_users]`
+  8. `app.demo.example` `/logout` param `next` · open-redirect `or-param` · high · `[ep_app_redirect]`
+  9. `app.demo.example` `/logout` param `next` · sqli `sqli-param` · low · `[ep_app_redirect]`
+  10. `app.demo.example` `/logout` param `next` · xss `xss-param` · low · `[ep_app_redirect]`
+  11. `blog.demo.example` `/xmlrpc.php` · xxe `xxe-path` · medium · `[ep_blog_xmlrpc]`
+- Bloc leads de `hunt.md` (groupé par cible host/path/param, confiance = rang MIN du groupe, tri `(CONFIDENCE_RANK, host, path, param or "")`) = **7 lignes** :
+  - `| 1 | high | app.demo.example | /logout | next | open-redirect (or-param); sqli (sqli-param); xss (xss-param) |`
+  - `| 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |`
+  - `| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path) |`
+  - `| 4 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path) |`
+  - `| 5 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |`
+  - `| 6 | low | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param); xss (xss-param) |`
+  - `| 7 | low | api.demo.example | /api/v1/users/123 | id | sqli (sqli-param); xss (xss-param) |`
+  (en-tête de table, ligne `Dropped out of scope: 0.` et préambule §S10-C2.8 INCHANGÉS ; `classes` = par classe triée `f"{c} ({', '.join(sorted(signaux))})"`
+  joints par `"; "`). AMENDE §S10-C2.6, §S10-C2.8, I280, I283.
+
+### S10-C2b.6 `MUST_ROUTE`/`MUST_NOT_ROUTE` (sémantique amendée)
+- Le catch-all route désormais `sqli`+`xss` sur TOUT nom de param. `MUST_NOT_ROUTE` SE SCINDE : les sujets SANS param (`{}`, `{"path":"/"}`) routent toujours
+  RIEN (inchangés, `evaluate() == ([], [])`) ; les sujets à nom de param GÉNÉRIQUE (`page`, `name`, `item`, `view`, `subject`, `body`, `content`, `format`) ne
+  doivent router QUE dans `{sqli, xss}` — JAMAIS les classes ciblées sujettes aux faux positifs (`path-traversal`, `ssti`, …). Ils quittent donc `MUST_NOT_ROUTE`
+  pour un contrôle dédié « route ⊆ {sqli, xss} » (I323).
+- `MUST_ROUTE` gagne : `({"params": ["cmd"]}, "cmdi")`, `({"params": ["ip"]}, "cmdi")`, `({"params": ["anything"]}, "sqli")`, `({"params": ["anything"]}, "xss")`,
+  et des noms `or-param` élargis `({"params": ["to"]}, "open-redirect")`, `({"params": ["goto"]}, "open-redirect")` (+ au choix `redirect_uri`).
+
+### S10-C2b.7 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I320 Table v1.53** — `or-param.pattern`, `cmdi-param`/`sqli-param`/`xss-param` (patterns, `classes`, `confidence`), leur PLACEMENT (après `nosqli-param`, avant
+  `cors-path`) et `semantics` == littéraux §.2 ; `pt-param`/`ssti-param`/`ssrf-param`/autres INCHANGÉES ; octets canoniques `json.dumps(indent=2,
+  ensure_ascii=False)+"\n"` ; `test_i252_class_map_shape_and_canonical_bytes` (avec `SEMANTICS` mis à jour) et `test_i273` verts (`test_vuln_class_skills.py`).
+- **I321 Confiance : accepté / refusé (fail-closed)** — une règle avec `"confidence"` ∈ `{"high","medium","low"}` (en plus des clés exactes du kind) est ACCEPTÉE ;
+  une règle SANS `confidence` reste valide (`rule.confidence is None`) ; `confidence` non-str, hors `CONFIDENCE_RANK`, OU toute clé en trop ⇒ `load_table` renvoie
+  `"invalid"` (REFUS ENTIER, jamais partiel) (`test_notebook_leads.py`).
+- **I322 Confiance = override sinon défaut du kind** — `route_leads` : lead d'une règle `param_name` SANS confidence ⇒ `high` ; `cmdi-param` ⇒ `medium` ;
+  `sqli-param`/`xss-param` ⇒ `low` ; granularité/cible = celles du kind (param porté, `source` endpoints) quel que soit l'override ; `KIND_TARGET` == table
+  §S10-C2.4 INCHANGÉE (`test_i281_kind_target_is_the_frozen_table` vert) (`test_notebook_leads.py`).
+- **I323 Catch-all borné à `{sqli, xss}`** — `{"params":["<tout nom non vide>"]}` route sqli ET xss ; un nom purement générique (`page`, `name`, `item`, `view`,
+  `subject`, `body`, `content`, `format`) route ⊆ `{sqli, xss}` (jamais path-traversal ni ssti — I283 préservé) ; `{"params":["cmd"]}`/`{"params":["ip"]}` route
+  cmdi ; `{}`/`{"path":"/"}` routent RIEN (`test_vuln_class_skills.py`).
+- **I324 `or-param` élargi** — `{"params":["to"]}`, `{"params":["goto"]}`, `{"params":["redirect_uri"]}` routent `open-redirect` (`test_vuln_class_skills.py`).
+- **I325 Vocab legacy, manifeste intact** — `test_i252_rules_are_well_formed` : `vocab = set(m["vocab"]["vuln_class"]) | set(m["legacy"])`, chaque classe de règle ∈
+  vocab ET `skills/vuln/<c>/SKILL.md` existe ; `skills/vuln/_manifest.json` octet pour octet INCHANGÉ (I244 vert) (`test_vuln_class_skills.py`).
+- **I326 Ripple goldens démo** — démo `leads.json` = EXACTEMENT les 11 leads de §.5 dans l'ordre §S10-C2.6 (`state "ok"`, `dropped_out_of_scope 0`) ; bloc leads de
+  `hunt.md` = EXACTEMENT les 7 lignes de §.5 ; `?file=a`/`?download=a` ⇒ path-traversal `high` ET sqli/xss `low` (rien d'autre) ; `?template=a` ⇒ path-traversal
+  ET ssti `high` + sqli/xss `low` (I283 amendé) (`test_notebook.py` boucle dorée, `test_notebook_leads.py`).
+- **I327 Périmètre** (reviewer, git) — `git diff --stat db84123` ⊂ fichiers §.9 ; `git diff db84123 --` sur `src/bughunter/{orchestrator,tools,memory,security,llm,
+  agents,campaign}`, `src/bughunter/cli.py`, `src/bughunter/AGENTS.md`, `src/bughunter/skills` (hors `vuln/_class_map.json`), `src/bughunter/skills/vuln/_manifest.json`,
+  tout `SKILL.md`, `src/bughunter/notebook/{writer,markers,scoring,checklists,__init__}.py`, `src/bughunter/notebook/templates`, `packaging`, `tests/golden` VIDE ;
+  régénération des SEULS goldens démo `expected/{leads.json,hunt.md}` (boucle dorée), aucune autre.
+
+### S10-C2b.8 Tests et fixtures qui bougent (diff légitime EXHAUSTIF)
+- `tests/test_vuln_class_skills.py` :
+  - `SEMANTICS` (constante) = v1.48 + la phrase override §.2 ; `test_i252_class_map_shape_and_canonical_bytes` reste vert avec elle.
+  - `test_i252_rules_are_well_formed` : `vocab = set(m["vocab"]["vuln_class"]) | set(m["legacy"])` ; l'assertion de clés EXACTES de règle autorise un `confidence`
+    optionnel final — p. ex. `assert list(rule)[:4] == ["id","kind","pattern","classes"] and set(rule) - {"id","kind","pattern","classes","header"} <= {"confidence"}`
+    (ou la forme équivalente préservant le contrôle `response_header`).
+  - `MUST_ROUTE` += (cmd ⇒ cmdi), (ip ⇒ cmdi), (anything ⇒ sqli), (anything ⇒ xss), (to ⇒ open-redirect), (goto ⇒ open-redirect) ; `MUST_NOT_ROUTE` retire les 8
+    noms génériques (reste `{}`, `{"path":"/"}`) ; NOUVEAU contrôle paramétré « nom générique ⇒ classes ⊆ {sqli, xss} ET jamais path-traversal/ssti » (I323).
+  - `evaluate()`, `SUBJECT_KEY`, I244/I245/I246/I273 INCHANGÉS (`evaluate()` ne lit pas `confidence`).
+- `tests/test_notebook_leads.py` :
+  - NOUVEAUX cas I321 (table avec `confidence` valide acceptée ; `confidence` invalide/clé en trop ⇒ `"invalid"`), I322 (confiance medium/low/high selon la règle,
+    `KIND_TARGET` figée inchangée).
+  - I283 AMENDÉ : `?file=a`/`?download=a` ⇒ assert path-traversal `high` présent ET sqli/xss `low` présents ET AUCUNE autre classe ; `?template=a` ⇒ path-traversal
+    ET ssti `high` + sqli/xss `low` ; noms génériques (`page`…`format`) ⇒ AUCUNE lead path-traversal/ssti, mais sqli/xss `low` autorisés.
+  - I280/démo : le lot démo attendu passe de 5 à 11 leads (§.5).
+- `tests/test_notebook.py` : boucle dorée (`test_demo_outputs_are_frozen_and_rerun_is_unchanged`) régénère `expected/leads.json` + `expected/hunt.md` ; les
+  `statuses`/comptes de fichiers (`hunt.md`, `leads.json`, brouillons) INCHANGÉS (le NOMBRE de fichiers ne change pas, seul leur CONTENU).
+- `tests/fixtures/notebook_ws/expected/leads.json` (11 leads §.5) et `tests/fixtures/notebook_ws/expected/hunt.md` (bloc leads 7 lignes §.5) : SEULS goldens
+  régénérés. Régénération : `BUGHUNTER_REGEN_GOLDEN=1 uv run pytest tests/test_notebook.py::test_demo_outputs_are_frozen_and_rerun_is_unchanged`, relance SANS la
+  variable, diff relu (seuls les deux fichiers ci-dessus doivent bouger).
+
+### S10-C2b.9 Rôles et fichiers FIGÉS
+- **core-engineer** (seul ; écrit code ET tests ET JSON ET régénère) : `src/bughunter/skills/vuln/_class_map.json`, `src/bughunter/notebook/leads.py`
+  (`Rule.confidence`, `_parse_rule`, `route_leads`, commentaire `KIND_TARGET`), `tests/test_vuln_class_skills.py`, `tests/test_notebook_leads.py`,
+  `tests/test_notebook.py`, `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}`.
+- **architect** : `PLAN.md`. **tooling-engineer / autres** : rien.
+- **reviewer** (sans écriture) : gate `./scripts/check.sh`, I320–I327, relecture binaire ; mutants attendus ROUGES : (a) retirer les catch-all `sqli-param`/`xss-param`
+  ⇒ l'auto-hunt sous-couvre (I323, I326) ; (b) `sqli-param`/`xss-param` en `high` au lieu de `low` ⇒ budget mal priorisé, ordre `hunt.md`/leads faux (I322, I326) ;
+  (c) `_parse_rule` accepte une `confidence` hors `CONFIDENCE_RANK` (ou non-str) ⇒ table non fail-closed (I321) ; (d) rétrécir `or-param` (retirer `to`) ⇒
+  `/redirect?to=` (Juice Shop) manqué (I324) ; (e) `cmdi-param` en catch-all `^.+$` ⇒ cmdi routé partout, faux positifs (I323) ; (f) override appliqué à la
+  granularité/cible et non au seul libellé (I322) ; (g) éditer le manifeste pour y glisser les legacy (I325).
+
+### S10-C2b.10 Hypothèses prises (S10-C2b)
+- **hyp. 576** Router `sqli`/`xss`/`cmdi` bien qu'ABSENTES de `vocab.vuln_class` (classes legacy) : elles ont `SKILL.md` + sonde + `LEAD_FAMILY_MAP` ⇒
+  auto-pilotables ; le manifeste N'EST PAS touché, le test accepte `vuln_class ∪ legacy` (moindre surface de changement, I325).
+- **hyp. 577** Catch-all `^.+$` pour `sqli`/`xss` à confiance `low` (modèle scanner : tester tout param, borné par le budget) : la confiance basse les range APRÈS les
+  signaux précis dans le tri de budget de l'auto-hunt ; `search("")` is None ⇒ le validateur l'accepte (ne tire jamais sur une valeur vide).
+- **hyp. 578** `cmdi-param` = liste de noms de contexte d'exécution à confiance `medium` (PAS catch-all) : la cmdi aveugle est plus spécifique, un catch-all
+  produirait trop de faux positifs ; `medium` se place entre le param précis `high` et les catch-all `low`.
+- **hyp. 579** Override de confiance PAR RÈGLE dans le ROUTEUR (pas une refonte de `KIND_TARGET`) : la granularité/cible restent 100 % dérivées du kind et la
+  confiance reste un LIBELLÉ discret (jamais un score numérique, §S10-A.6(4)) ; `KIND_TARGET` figée intacte (I281). AMENDE hyp. 545.
+- **hyp. 580** `or-param` élargi (variantes underscore, `to|url|callback|r|u`) : couvre `/redirect?to=` (Juice Shop) et les conventions courantes ; le chevauchement
+  avec `ssrf-param` et les catch-all = UNION des règles tirées (jamais un conflit, sémantique §S10-A.6 inchangée).

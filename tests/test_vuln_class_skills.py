@@ -145,7 +145,8 @@ SEMANTICS = (
     "response_header: the value of the named header, when present). The result is the union "
     "of the classes of the fired rules, in order of first appearance, plus the ids of the "
     "fired rules. No score, no weight, no threshold. A router skips every rule whose signal "
-    "kind has produced=false."
+    "kind has produced=false. A rule may carry an optional confidence (high, medium or low) "
+    "that overrides the signal kind's default for its leads; it never changes which rules fire."
 )
 SIGNAL_KINDS: dict[str, dict[str, object]] = {
     "param_name": {
@@ -203,13 +204,20 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"tech": ["GitHub Pages"]}, "subdomain-takeover"),
     ({"cname": ["example.github.io"]}, "subdomain-takeover"),
     ({"cname": ["example.herokuapp.com"]}, "subdomain-takeover"),
+    # v1.53 (S10-C2b): legacy classes cmdi/sqli/xss routed + or-param widened
+    ({"params": ["cmd"]}, "cmdi"),
+    ({"params": ["ip"]}, "cmdi"),
+    ({"params": ["anything"]}, "sqli"),
+    ({"params": ["anything"]}, "xss"),
+    ({"params": ["to"]}, "open-redirect"),
+    ({"params": ["goto"]}, "open-redirect"),
+    ({"params": ["redirect_uri"]}, "open-redirect"),
 ]
-MUST_NOT_ROUTE: list[dict[str, Any]] = [
-    {}, {"path": "/"},
-    # v1.48 (S10-C2.2, I277): pagination / labels / generic body names no longer route
-    *({"params": [n]} for n in ("page", "name", "item", "view", "subject", "body", "content",
-                                "format")),
-]
+# v1.53 (S10-C2b): the sqli/xss catch-all routes every non-empty param name; only subjects
+# with no param name route nothing at all.
+MUST_NOT_ROUTE: list[dict[str, Any]] = [{}, {"path": "/"}]
+# Generic param names must stay OUT of the false-positive-prone targeted classes (I323).
+GENERIC_PARAM_NAMES = ("page", "name", "item", "view", "subject", "body", "content", "format")
 
 # --- PLAN §S10-A.7 README credits -------------------------------------------------------------
 
@@ -825,7 +833,8 @@ def test_i273_signal_kinds_produced_flags() -> None:
 
 def test_i252_rules_are_well_formed() -> None:
     t = _class_map()
-    vocab = _manifest()["vocab"]["vuln_class"]
+    m = _manifest()
+    vocab = set(m["vocab"]["vuln_class"]) | set(m["legacy"])
     ids = [r["id"] for r in t["rules"]]
     assert ids and len(ids) == len(set(ids))
     for rule in t["rules"]:
@@ -833,10 +842,11 @@ def test_i252_rules_are_well_formed() -> None:
         assert RULE_ID_RE.match(rid), rid
         assert rule["kind"] in SIGNAL_KINDS, rid
         if rule["kind"] == "response_header":
-            assert list(rule) == ["id", "kind", "header", "pattern", "classes"], rid
+            base = ["id", "kind", "header", "pattern", "classes"]
             assert HEADER_RE.match(rule["header"]), rid
         else:
-            assert list(rule) == ["id", "kind", "pattern", "classes"], rid
+            base = ["id", "kind", "pattern", "classes"]
+        assert list(rule) == base or list(rule) == [*base, "confidence"], rid
         pattern = rule["pattern"]
         assert isinstance(pattern, str) and 0 < len(pattern) <= 200, rid
         rx = re.compile(pattern, re.IGNORECASE)
@@ -875,6 +885,15 @@ def test_i252_canonical_signals_route(subject: dict[str, Any], klass: str) -> No
 @pytest.mark.parametrize("subject", MUST_NOT_ROUTE)
 def test_i252_no_signal_routes_nothing(subject: dict[str, Any]) -> None:
     assert evaluate(_class_map(), subject) == ([], [])
+
+
+@pytest.mark.parametrize("name", GENERIC_PARAM_NAMES)
+def test_s10c2b_generic_names_route_only_sqli_xss(name: str) -> None:
+    """I323: a purely generic param name routes the universal sqli/xss catch-all ONLY — never
+    a false-positive-prone targeted class such as path-traversal or ssti."""
+    classes = set(evaluate(_class_map(), {"params": [name]})[0])
+    assert classes <= {"sqli", "xss"}, (name, classes)
+    assert not classes & {"path-traversal", "ssti"}
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

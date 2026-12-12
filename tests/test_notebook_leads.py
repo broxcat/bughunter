@@ -65,21 +65,36 @@ ABSENT_LEADS_NOTE = ('hunt.md: block "leads" is absent (hunt.md predates it or i
 DEMO_ROWS = [
     "| # | confidence | host | path | param | classes (signals) |",
     "|---|---|---|---|---|---|",
-    "| 1 | high | app.demo.example | /logout | next | open-redirect (or-param) |",
+    "| 1 | high | app.demo.example | /logout | next | open-redirect (or-param); sqli "
+    "(sqli-param); xss (xss-param) |",
     "| 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |",
     "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path) |",
     "| 4 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path) |",
     "| 5 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |",
+    "| 6 | low | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param); xss "
+    "(xss-param) |",
+    "| 7 | low | api.demo.example | /api/v1/users/123 | id | sqli (sqli-param); xss "
+    "(xss-param) |",
 ]
 # (host, path, param, vuln_class, signal, confidence, endpoint_ids) — §S10-C2.6, in order
 DEMO_LEADS = [
     ("api.demo.example", "/api/session", None, "cors", "cors-path", "medium", ["ep_api_login"]),
     ("api.demo.example", "/api/v1/orders/77", None, "cors", "cors-path", "medium",
      ["ep_api_orders"]),
+    ("api.demo.example", "/api/v1/orders/77", "id", "sqli", "sqli-param", "low",
+     ["ep_api_orders"]),
+    ("api.demo.example", "/api/v1/orders/77", "id", "xss", "xss-param", "low",
+     ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/users/123", None, "cors", "cors-path", "medium",
+     ["ep_api_users"]),
+    ("api.demo.example", "/api/v1/users/123", "id", "sqli", "sqli-param", "low",
+     ["ep_api_users"]),
+    ("api.demo.example", "/api/v1/users/123", "id", "xss", "xss-param", "low",
      ["ep_api_users"]),
     ("app.demo.example", "/logout", "next", "open-redirect", "or-param", "high",
      ["ep_app_redirect"]),
+    ("app.demo.example", "/logout", "next", "sqli", "sqli-param", "low", ["ep_app_redirect"]),
+    ("app.demo.example", "/logout", "next", "xss", "xss-param", "low", ["ep_app_redirect"]),
     ("blog.demo.example", "/xmlrpc.php", None, "xxe", "xxe-path", "medium", ["ep_blog_xmlrpc"]),
 ]
 DOC_KEYS = {"schema", "state", "dropped_out_of_scope", "leads"}
@@ -211,8 +226,11 @@ def test_i277_refined_patterns_are_the_v148_literals() -> None:
         "produced": False,
         "from": "none: not observed by the passive recon (no request body is sent, forms are "
                 "not captured); rules of this kind are not routed"}
+    assert " A router skips every rule whose signal kind has produced=false." in (
+        TABLE_DOC["semantics"])
     assert TABLE_DOC["semantics"].endswith(
-        " A router skips every rule whose signal kind has produced=false.")
+        " A rule may carry an optional confidence (high, medium or low) that overrides the "
+        "signal kind's default for its leads; it never changes which rules fire.")
 
 
 # --- I279 no hard-coded name ---------------------------------------------------------------
@@ -293,18 +311,33 @@ def test_i280_total_order_on_a_batch_with_ties() -> None:
                         "headers": {"access-control-allow-origin": "*",
                                     "access-control-allow-credentials": "true"}})
     report = route(eps, assets)
+    # v1.53 (S10-C2b): the sqli/xss catch-all fires on every param; or-param now also covers
+    # url/callback; cmdi-param covers url.
     assert keys(report) == [
         ("a.demo.example", None, None, "cors", "cors-acac"),
         ("a.demo.example", None, None, "cors", "cors-acao"),
         ("a.demo.example", None, None, "nosqli", "nosqli-tech"),
         ("a.demo.example", "/api/a", None, "cors", "cors-path"),
+        ("a.demo.example", "/api/a", "callback", "open-redirect", "or-param"),
+        ("a.demo.example", "/api/a", "callback", "sqli", "sqli-param"),
         ("a.demo.example", "/api/a", "callback", "ssrf", "ssrf-param"),
+        ("a.demo.example", "/api/a", "callback", "xss", "xss-param"),
         ("a.demo.example", "/api/a", "next", "open-redirect", "or-param"),
+        ("a.demo.example", "/api/a", "next", "sqli", "sqli-param"),
+        ("a.demo.example", "/api/a", "next", "xss", "xss-param"),
         ("a.demo.example", "/api/z", None, "cors", "cors-path"),
         ("b.demo.example", "/x", "file", "path-traversal", "pt-param"),
+        ("b.demo.example", "/x", "file", "sqli", "sqli-param"),
+        ("b.demo.example", "/x", "file", "xss", "xss-param"),
         ("b.demo.example", "/x", "template", "path-traversal", "pt-param"),
+        ("b.demo.example", "/x", "template", "sqli", "sqli-param"),
         ("b.demo.example", "/x", "template", "ssti", "ssti-param"),
+        ("b.demo.example", "/x", "template", "xss", "xss-param"),
+        ("b.demo.example", "/x", "url", "cmdi", "cmdi-param"),
+        ("b.demo.example", "/x", "url", "open-redirect", "or-param"),
+        ("b.demo.example", "/x", "url", "sqli", "sqli-param"),
         ("b.demo.example", "/x", "url", "ssrf", "ssrf-param"),
+        ("b.demo.example", "/x", "url", "xss", "xss-param"),
     ]
     assert [x.endpoint_ids for x in report.leads[3:5]] == [("ep_3", "ep_4"), ("ep_4",)]
 
@@ -314,10 +347,13 @@ def test_i280_seven_endpoints_of_one_target_give_one_lead_and_five_sorted_ids() 
     eps = [ep("https://api.demo.example/api/x?q=1", eid=i) for i in ids]
     eps.append(ep("https://api.demo.example/api/x", eid=""))  # an empty id is never listed
     report = route(eps)
+    # v1.53 (S10-C2b): `q` now also routes the sqli/xss catch-all (low).
     assert keys(report) == [("api.demo.example", "/api/x", None, "cors", "cors-path"),
-                            ("api.demo.example", "/api/x", "q", "nosqli", "nosqli-param")]
-    assert report.leads[0].endpoint_ids == ("ep_a", "ep_b", "ep_c", "ep_d", "ep_e")
-    assert report.leads[1].endpoint_ids == ("ep_a", "ep_b", "ep_c", "ep_d", "ep_e")
+                            ("api.demo.example", "/api/x", "q", "nosqli", "nosqli-param"),
+                            ("api.demo.example", "/api/x", "q", "sqli", "sqli-param"),
+                            ("api.demo.example", "/api/x", "q", "xss", "xss-param")]
+    for lead in report.leads:
+        assert lead.endpoint_ids == ("ep_a", "ep_b", "ep_c", "ep_d", "ep_e")
 
 
 # --- I281 granularity / confidence ----------------------------------------------------------
@@ -347,10 +383,14 @@ def test_i281_param_path_and_response_content_type_granularity() -> None:
            for x in report.leads}
     assert got == {
         ("/go", "redirect", "open-redirect", "or-param", "high", "endpoints.jsonl", ("ep_p",)),
+        ("/go", "redirect", "sqli", "sqli-param", "low", "endpoints.jsonl", ("ep_p",)),
+        ("/go", "redirect", "xss", "xss-param", "low", "endpoints.jsonl", ("ep_p",)),
         ("/.well-known/jwks.json", None, "jwt", "jwt-path", "medium", "endpoints.jsonl",
          ("ep_w",)),
         ("/svc", None, "xxe", "xxe-soap-response", "medium", "endpoints.jsonl", ("ep_s",)),
         ("/q", "filter", "nosqli", "nosqli-param", "high", "endpoints.jsonl", ("ep_n",)),
+        ("/q", "filter", "sqli", "sqli-param", "low", "endpoints.jsonl", ("ep_n",)),
+        ("/q", "filter", "xss", "xss-param", "low", "endpoints.jsonl", ("ep_n",)),
     }
 
 
@@ -368,6 +408,9 @@ def test_i281_host_signals_give_one_low_lead_per_class_and_signal() -> None:
         (host, None, None, "cors", "cors-acao", "low", "assets.json", ()),
         (host, None, None, "nosqli", "nosqli-tech", "low", "assets.json", ()),
         (host, None, None, "subdomain-takeover", "sto-cname", "low", "assets.json", ()),
+        # catch-all sqli/xss on the ?x=1 endpoint's param (low); host leads sort first (path "")
+        (host, "/c", "x", "sqli", "sqli-param", "low", "endpoints.jsonl", ("ep_3",)),
+        (host, "/c", "x", "xss", "xss-param", "low", "endpoints.jsonl", ("ep_3",)),
     ]
     assert report.dropped_out_of_scope == 0
 
@@ -388,6 +431,59 @@ def test_i281_first_asset_entry_of_a_host_wins() -> None:
     assert route([], assets).leads == ()
 
 
+# --- I321 per-rule confidence override (fail closed) ---------------------------------------
+
+def _with_confidence(rid: str, value: object) -> dict[str, Any]:
+    doc = json.loads(json.dumps(TABLE_DOC))
+    for r in doc["rules"]:
+        if r["id"] == rid:
+            r["confidence"] = value
+    return doc
+
+
+def test_i321_valid_confidence_is_accepted() -> None:
+    for value in CONFIDENCE_RANK:
+        parsed = _parse(_with_confidence("or-param", value))
+        assert isinstance(parsed, RouteTable)
+        assert {r.id: r.confidence for r in parsed.rules}["or-param"] == value
+
+
+def test_i321_rule_without_confidence_stays_valid() -> None:
+    parsed = _parse(json.loads(json.dumps(TABLE_DOC)))
+    assert isinstance(parsed, RouteTable)
+    conf = {r.id: r.confidence for r in parsed.rules}
+    assert conf["or-param"] is None            # no override: falls back to the kind default
+    assert conf["sqli-param"] == conf["xss-param"] == "low"  # embedded catch-all overrides
+
+
+@pytest.mark.parametrize("bad", ["bogus", "HIGH", "", 1, True, None, ["low"]])
+def test_i321_bad_confidence_refuses_the_whole_table(bad: object) -> None:
+    assert _parse(_with_confidence("or-param", bad)) == "invalid"
+
+
+def test_i321_unknown_extra_key_refuses_the_whole_table() -> None:
+    doc = json.loads(json.dumps(TABLE_DOC))
+    doc["rules"][0]["weight"] = 1
+    assert _parse(doc) == "invalid"
+    doc = _with_confidence("or-param", "low")   # a valid confidence does not excuse an extra key
+    doc["rules"][0]["weight"] = 1
+    assert _parse(doc) == "invalid"
+
+
+# --- I322 resolved confidence = override else kind default ---------------------------------
+
+def test_i322_resolved_confidence_is_override_else_kind_default() -> None:
+    report = route([ep("https://app.demo.example/x?cmd=1&next=2")])
+    conf = {x.vuln_class: x.confidence for x in report.leads}
+    assert conf["cmdi"] == "medium"                     # cmdi-param override
+    assert conf["sqli"] == conf["xss"] == "low"         # sqli/xss catch-all override
+    assert conf["open-redirect"] == "high"              # or-param: no override -> kind default
+    # the override touches only the label: granularity/target stay derived from the kind.
+    for lead in report.leads:
+        assert lead.source == "endpoints.jsonl"
+        assert lead.param in {"cmd", "next"} and lead.path == "/x"
+
+
 # --- I282 produced:false is skipped -----------------------------------------------------------
 
 def test_i282_path_kind_off_routes_no_path_lead(ws: Path, tmp_path: Path) -> None:
@@ -396,7 +492,9 @@ def test_i282_path_kind_off_routes_no_path_lead(ws: Path, tmp_path: Path) -> Non
     run(ws, vuln_root=vuln_copy(tmp_path, _set_produced("path", False)))
     doc = leads_doc(ws)
     assert doc["state"] == "ok"
-    assert {x["signal"] for x in doc["leads"]} == {"or-param"}
+    # with path off, cors-path/xxe-path drop; param rules remain: or-param on `next`, plus the
+    # sqli/xss catch-all on `id` (users, orders) and `next`.
+    assert {x["signal"] for x in doc["leads"]} == {"or-param", "sqli-param", "xss-param"}
 
 
 def test_i282_tech_kind_off_routes_no_tech_lead() -> None:
@@ -425,12 +523,14 @@ def test_i283_generic_names_route_neither_traversal_nor_ssti(query: str) -> None
 
 
 @pytest.mark.parametrize(("query", "classes"), [
-    ("file=a", {"path-traversal"}), ("download=a", {"path-traversal"}),
-    ("template=a", {"path-traversal", "ssti"})])
+    ("file=a", {"path-traversal", "sqli", "xss"}),
+    ("download=a", {"path-traversal", "sqli", "xss"}),
+    ("template=a", {"path-traversal", "ssti", "sqli", "xss"})])
 def test_i283_file_context_names_route_high(query: str, classes: set[str]) -> None:
+    # v1.53 (S10-C2b): the targeted class stays `high`, plus the universal sqli/xss `low`.
     report = route([ep(f"https://app.demo.example/x?{query}")])
     assert {x.vuln_class for x in report.leads} == classes
-    assert {x.confidence for x in report.leads} == {"high"}
+    assert {x.confidence for x in report.leads} == {"high", "low"}
     assert {x.param for x in report.leads} == {query.split("=")[0]}
 
 
@@ -455,7 +555,7 @@ def test_i284_absent_or_invalid_scope_writes_no_scope(ws: Path, bad: str | None)
 
 def test_i284_stale_leads_are_emptied_when_the_scope_breaks(ws: Path) -> None:
     run(ws)
-    assert len(leads_doc(ws)["leads"]) == 5
+    assert len(leads_doc(ws)["leads"]) == len(DEMO_LEADS)
     (ws / "scope.json").write_text("{", encoding="utf-8")
     res = run(ws)
     assert dict(res.statuses)["leads.json"] == "updated"
@@ -475,12 +575,12 @@ def test_i284_out_of_scope_and_excluded_targets_are_dropped(ws: Path) -> None:
     doc["assets"].append({"host": "legacy.demo.example", "tech": ["MongoDB"]})
     (ws / "assets.json").write_text(json.dumps(doc), encoding="utf-8")
     res = run(ws)
-    note = "leads: 4 candidate lead(s) dropped: target out of scope"
+    note = "leads: 8 candidate lead(s) dropped: target out of scope"
     assert note in res.notes
     out = leads_doc(ws)
-    assert out["dropped_out_of_scope"] == 4
+    assert out["dropped_out_of_scope"] == 8
     assert [x["target"]["host"] for x in out["leads"]] == [x[0] for x in DEMO_LEADS]
-    assert block(read(ws / "hunt.md"), "leads")[-1] == "Dropped out of scope: 4."
+    assert block(read(ws / "hunt.md"), "leads")[-1] == "Dropped out of scope: 8."
 
 
 def test_i284_url_scope_with_a_path_prefix() -> None:
@@ -489,8 +589,9 @@ def test_i284_url_scope_with_a_path_prefix() -> None:
     report = route([ep("https://app.demo.example/api/v1", eid="ep_in"),
                     ep("https://app.demo.example/logout?next=x", eid="ep_out")], assets, sc=sc)
     assert keys(report) == [("app.demo.example", "/api/v1", None, "cors", "cors-path")]
-    assert report.dropped_out_of_scope == 2  # the endpoint off-prefix AND the host root
-    assert report.notes == ("leads: 2 candidate lead(s) dropped: target out of scope",)
+    # off-prefix /logout?next=x → open-redirect + catch-all sqli + xss (3), plus host-root tech (1)
+    assert report.dropped_out_of_scope == 4
+    assert report.notes == ("leads: 4 candidate lead(s) dropped: target out of scope",)
 
 
 @pytest.mark.parametrize("record", [
@@ -727,7 +828,7 @@ def test_i287_one_row_per_target_with_sorted_classes_and_signals() -> None:
                                     "access-control-allow-credentials": "true"}})
     lines = render_leads_block(route([ep("https://h.demo.example/x?template=1")], assets))
     assert "| 1 | high | h.demo.example | /x | template | path-traversal (pt-param); " \
-           "ssti (ssti-param) |" in lines
+           "sqli (sqli-param); ssti (ssti-param); xss (xss-param) |" in lines
     assert "| 2 | low | h.demo.example | - | - | cors (cors-acac, cors-acao); " \
            "nosqli (nosqli-tech) |" in lines
 

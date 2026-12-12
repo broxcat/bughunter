@@ -30,6 +30,34 @@
       "vuln_class": "cors"
     },
     {
+      "confidence": "low",
+      "endpoint_ids": [
+        "ep_api_orders"
+      ],
+      "signal": "sqli-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": "id",
+        "path": "/api/v1/orders/77"
+      },
+      "vuln_class": "sqli"
+    },
+    {
+      "confidence": "low",
+      "endpoint_ids": [
+        "ep_api_orders"
+      ],
+      "signal": "xss-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": "id",
+        "path": "/api/v1/orders/77"
+      },
+      "vuln_class": "xss"
+    },
+    {
       "confidence": "medium",
       "endpoint_ids": [
         "ep_api_users"
@@ -44,6 +72,34 @@
       "vuln_class": "cors"
     },
     {
+      "confidence": "low",
+      "endpoint_ids": [
+        "ep_api_users"
+      ],
+      "signal": "sqli-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": "id",
+        "path": "/api/v1/users/123"
+      },
+      "vuln_class": "sqli"
+    },
+    {
+      "confidence": "low",
+      "endpoint_ids": [
+        "ep_api_users"
+      ],
+      "signal": "xss-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": "id",
+        "path": "/api/v1/users/123"
+      },
+      "vuln_class": "xss"
+    },
+    {
       "confidence": "high",
       "endpoint_ids": [
         "ep_app_redirect"
@@ -56,6 +112,34 @@
         "path": "/logout"
       },
       "vuln_class": "open-redirect"
+    },
+    {
+      "confidence": "low",
+      "endpoint_ids": [
+        "ep_app_redirect"
+      ],
+      "signal": "sqli-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "app.demo.example",
+        "param": "next",
+        "path": "/logout"
+      },
+      "vuln_class": "sqli"
+    },
+    {
+      "confidence": "low",
+      "endpoint_ids": [
+        "ep_app_redirect"
+      ],
+      "signal": "xss-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "app.demo.example",
+        "param": "next",
+        "path": "/logout"
+      },
+      "vuln_class": "xss"
     },
     {
       "confidence": "medium",

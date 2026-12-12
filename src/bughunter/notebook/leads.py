@@ -35,9 +35,10 @@ STATES: Final = ("ok", "no_scope", "no_table")
 SOURCE_ENDPOINTS: Final = "endpoints.jsonl"
 SOURCE_ASSETS: Final = "assets.json"
 
-# signal kind -> (target granularity, confidence). The confidence is the granularity label of
-# the signal (a parameter names a precise point, a header / tech / CNAME only a host), NEVER a
-# score (§S10-A.6(4)).
+# signal kind -> (target granularity, confidence). The confidence here is the kind's DEFAULT: a
+# granularity label of the signal (a parameter names a precise point, a header / tech / CNAME
+# only a host), overridable per rule via an optional rule `confidence`. It stays a discrete
+# label, NEVER a numeric score (§S10-A.6(4)).
 KIND_TARGET: Final[Mapping[str, tuple[str, str]]] = {
     "param_name": ("param", "high"),
     "path": ("endpoint", "medium"),
@@ -73,6 +74,7 @@ class Rule:
     header: str | None
     rx: re.Pattern[str]
     classes: tuple[str, ...]
+    confidence: str | None
 
 
 @dataclass(frozen=True)
@@ -166,7 +168,11 @@ def _parse_rule(raw: object, kinds: Mapping[str, bool]) -> Rule | None:
     if not isinstance(kind, str) or kind not in kinds or kind not in KIND_TARGET:
         return None
     is_header = kind == _HEADER_KIND
-    if set(raw) != (_HEADER_RULE_KEYS if is_header else _RULE_KEYS):
+    base = _HEADER_RULE_KEYS if is_header else _RULE_KEYS
+    if not (base <= set(raw) and set(raw) - base <= {"confidence"}):
+        return None
+    conf = raw.get("confidence")
+    if "confidence" in raw and (not isinstance(conf, str) or conf not in CONFIDENCE_RANK):
         return None
     rid, header, pattern, classes = raw["id"], raw.get("header"), raw["pattern"], raw["classes"]
     if not _is_token(rid) or (is_header and not _is_token(header)):
@@ -182,7 +188,7 @@ def _parse_rule(raw: object, kinds: Mapping[str, bool]) -> Rule | None:
     if rx.search("") is not None:  # a rule firing on an empty value would route everything
         return None
     return Rule(id=str(rid), kind=kind, header=str(header) if is_header else None, rx=rx,
-                classes=tuple(str(c) for c in classes))
+                classes=tuple(str(c) for c in classes), confidence=raw.get("confidence"))
 
 
 # --- scope (fail closed) ---------------------------------------------------------------------
@@ -312,7 +318,7 @@ def route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object
                            0, (f"leads: skills/vuln surface table {table}: no candidate lead",),
                            table)
     rules = tuple(r for r in table.rules if table.produced.get(r.kind) is True)
-    kind_of = {r.id: r.kind for r in rules}
+    rule_of = {r.id: r for r in rules}
     kept: dict[_Key, set[str]] = {}
     dropped: set[_Key] = set()
     for ep in endpoints:
@@ -335,7 +341,9 @@ def route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object
             kept.setdefault(key, set())
     leads: list[CandidateLead] = []
     for (host, path, param, vuln_class, signal), ids in kept.items():
-        granularity, confidence = KIND_TARGET[kind_of[signal]]
+        rule = rule_of[signal]
+        granularity, default_conf = KIND_TARGET[rule.kind]
+        confidence = rule.confidence or default_conf
         leads.append(CandidateLead(
             host=host, path=path, param=param, vuln_class=vuln_class, signal=signal,
             source=SOURCE_ASSETS if granularity == "host" else SOURCE_ENDPOINTS,
