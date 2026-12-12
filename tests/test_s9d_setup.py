@@ -26,7 +26,7 @@ KEY = "sk-ant-S9D-fake-0123456789abcdefZQ7"
 HEADER = "# bughunter API keys (mode 0600). Loaded after ./.env; the shell environment wins.\n"
 NEXT = ("next steps:\n"
         "  1. bughunter doctor\n"
-        "  2. bughunter recon <target>   (workspace: ./bughunter_<target>/)\n"
+        "  2. bughunter recon <target>   (workspace: ./workspaces/bughunter_<target>/)\n"
         "  3. bughunter hunt <target>   (or /hunt <target> in Claude Code)\n")
 
 

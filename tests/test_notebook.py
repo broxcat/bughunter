@@ -65,7 +65,7 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # absent: embedded skills
     monkeypatch.chdir(tmp_path)
-    tdir = tmp_path / TDIR
+    tdir = tmp_path / "workspaces" / TDIR
     shutil.copytree(FIXTURE, tdir)
     return tdir
 
@@ -839,6 +839,38 @@ def test_i209_absolute_ref_inside_raw_is_eligible(ws: Path) -> None:
     assert statuses(run(ws))[DRAFT] == "created"
 
 
+I317_REFS: dict[str, tuple[str, bool]] = {   # request_ref -> drafted?
+    "new": (f"workspaces/{TDIR}/raw/http/f1_request.txt", True),
+    "legacy": (f"{TDIR}/raw/http/f1_request.txt", True),
+    "other-target": ("workspaces/bughunter_other/raw/http/f1_request.txt", False),
+    "other-target-legacy": ("bughunter_other/raw/http/f1_request.txt", False),
+    "dotdot": (f"workspaces/{TDIR}/raw/../scope.json", False),
+}
+
+
+@pytest.mark.parametrize("case", sorted(I317_REFS))
+def test_i317_cwd_and_legacy_refs_resolve_confined_to_the_target_raw(
+        ws: Path, tmp_path: Path, case: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """S10-WS.4: a relative ref is tried from the CWD (the form ``write_raw`` stores), then
+    from ``target_dir.parent`` (pre-S10-WS form); each candidate stays confined to <t>/raw."""
+    other_raw = tmp_path / "workspaces" / "bughunter_other" / "raw" / "http"
+    other_raw.mkdir(parents=True)
+    shutil.copy(ws / "raw" / "http" / "f1_request.txt", other_raw / "f1_request.txt")
+    ref, drafted = I317_REFS[case]
+    rec = f1(ws)
+    rec["evidence"]["request_ref"] = ref
+    if case == "new":
+        rec["evidence"]["response_ref"] = f"workspaces/{TDIR}/raw/http/f1_response.txt"
+        rec["validator"]["evidence_ref"] = f"workspaces/{TDIR}/raw/validator/f1_retest.txt"
+    append_record(ws / "findings.jsonl", rec)
+    code, out, _ = cli_run(capsys)
+    assert code == 0
+    assert (f"{DRAFT}: created" in out) is drafted
+    assert (ws / DRAFT).is_file() is drafted
+    if not drafted:
+        assert "request evidence not found under raw/" in read(ws / "hunt.md")
+
+
 def test_i209_bad_id_gives_no_file_and_ineligible_draft_goes_stale(ws: Path) -> None:
     append_record(ws / "findings.jsonl", {**f1(ws), "id": "fd_NOT-HEX"})
     run(ws)
@@ -966,8 +998,9 @@ def test_i211_cli_offline_no_socket_no_seam_exact_footprint(
     assert out == f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n"
     after = tree(tmp_path)
     added = set(after) - set(before)
-    assert added == {f"{TDIR}/hunt.md", f"{TDIR}/findings", f"{TDIR}/{DRAFT}",
-                     f"{TDIR}/leads.json"}
+    added_ws = {f"workspaces/{TDIR}/{name}" for name in ("hunt.md", "findings", DRAFT,
+                                                          "leads.json")}
+    assert added == added_ws
     assert {k: v for k, v in after.items() if k in before} == before
     assert {d: _snapshot(d) for d in guarded} == guarded
 
@@ -983,5 +1016,7 @@ def test_i211_absent_workspace_exit_2_nothing_created(
     code, out, err = cli_run(capsys)
     assert code == 2 and out == "" and "run bughunter recon demo.example first" in err
     assert tree(tmp_path) == before
-    (tmp_path / TDIR).write_text("not a directory", encoding="utf-8")
-    assert cli_run(capsys)[0] == 2 and tree(tmp_path) == {**before, TDIR: b"not a directory"}
+    (tmp_path / "workspaces").mkdir()
+    (tmp_path / "workspaces" / TDIR).write_text("not a directory", encoding="utf-8")
+    assert cli_run(capsys)[0] == 2 and tree(tmp_path) == {
+        **before, "workspaces": None, f"workspaces/{TDIR}": b"not a directory"}

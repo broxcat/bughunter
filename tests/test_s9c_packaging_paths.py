@@ -1,7 +1,7 @@
 """S9-C.4 — packaging leftovers (PLAN §S9-C.4, I234).
 
 (1) The ChatGPT connector launches ``--model models/claude-opus.yaml mcp serve <TARGET>`` (a
-card that exists) and every packaging text names the workspace ``bughunter_<target>/``.
+card that exists) and every packaging text names ``workspaces/bughunter_<target>/``.
 (2) Under ``packaging/`` the old ``state/<target>`` layout is only named by the systemd
 migration note; every ``models/*.yaml`` cited under ``packaging/`` or in ``README.md`` exists.
 """
@@ -30,7 +30,7 @@ def test_i234_connector_args_are_exact() -> None:
     assert args == ["--model", "models/claude-opus.yaml", "mcp", "serve", "<TARGET>"]
     assert (REPO / args[1]).is_file()
     comment = " ".join(data["$comment"])
-    assert "bughunter_<target>/scope.json" in comment
+    assert "workspaces/bughunter_<target>/scope.json" in comment
     assert OLD_LAYOUT not in comment
     assert "or-claude-opus" not in CONNECTOR.read_text(encoding="utf-8")
 
@@ -38,7 +38,7 @@ def test_i234_connector_args_are_exact() -> None:
 def test_i234_packaging_texts_name_the_workspace() -> None:
     for path in (PACKAGING / "README.md", PACKAGING / "chatgpt" / "instructions.md"):
         text = path.read_text(encoding="utf-8")
-        assert "`bughunter_<target>/scope.json`" in text, path
+        assert "`workspaces/bughunter_<target>/scope.json`" in text, path
         assert OLD_LAYOUT not in text, path
 
 

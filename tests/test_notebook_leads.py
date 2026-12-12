@@ -96,7 +96,7 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))  # absent: embedded skills
     monkeypatch.chdir(tmp_path)
-    tdir = tmp_path / TDIR
+    tdir = tmp_path / "workspaces" / TDIR
     shutil.copytree(FIXTURE, tdir)
     return tdir
 

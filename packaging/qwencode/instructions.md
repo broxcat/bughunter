@@ -2,7 +2,7 @@
 
 Wire this text into Qwen Code's context: put the quoted preamble below in a `QWEN.md` at
 the root of the folder where you launch `qwen` (the folder that holds
-`bughunter_<target>/`), or append it to the context file you already use there
+`workspaces/`), or append it to the context file you already use there
 (`context.fileName` in `.qwen/settings.json` if you renamed it). Same server, same rules as
 every other bughunter front-end; no model is named here: Qwen Code's model is the brain.
 

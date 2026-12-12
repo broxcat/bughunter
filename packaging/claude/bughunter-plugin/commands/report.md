@@ -1,5 +1,5 @@
 ---
-description: Compile confirmed, redacted findings of bughunter_<target>/ into a draft write-up for the human — never submitted anywhere.
+description: Compile confirmed, redacted findings of workspaces/bughunter_<target>/ into a draft write-up for the human — never submitted anywhere.
 argument-hint: "[finding id, optional]"
 ---
 
@@ -7,8 +7,9 @@ Assemble a human-reviewable report from **confirmed** findings for the active ta
 (`$ARGUMENTS` selects one finding; omit it for all).
 
 **Ground rules.** The active target is the `target:` line of the bughunter MCP `status`
-tool; its workspace is `bughunter_<target>/` in the folder where Claude Code runs (under
-`$BUGHUNTER_STATE_DIR` when that variable is set). The server serves that one target only:
+tool; its workspace is `workspaces/bughunter_<target>/` in the folder where Claude Code runs
+(`$BUGHUNTER_STATE_DIR/bughunter_<target>/` when that variable is set). The server serves
+that one target only:
 if `$ARGUMENTS` names another target, stop and tell the user to change the plugin's
 `userConfig.target`. The workspace User-Agent applies to every request;
 `bughunter user-agent <target>` shows it, and it is never changed from this chat. Report
@@ -16,7 +17,7 @@ bounded facts only (counts, paths, refs): cite `raw/` evidence by ref, never pas
 is enforced in code, mutation is OFF, and nothing is ever submitted.
 
 1. Run `bughunter report <target>` (offline: findings sorted by severity) and read the
-   drafts in `bughunter_<target>/findings/*.md`. Follow the finding rules in
+   drafts in `workspaces/bughunter_<target>/findings/*.md`. Follow the finding rules in
    `src/bughunter/AGENTS.md` and the skill of the vuln class
    (`src/bughunter/skills/vuln/idor/SKILL.md` for IDOR), relative to the bughunter checkout.
    Never invent a finding or upgrade its severity.

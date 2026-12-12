@@ -7,19 +7,20 @@ Hunt from the notebook. The decision criteria are owned by the skills; do not re
 payloads or logic here.
 
 **Ground rules.** The active target is the `target:` line of the bughunter MCP `status`
-tool; its workspace is `bughunter_<target>/` in the folder where Claude Code runs (under
-`$BUGHUNTER_STATE_DIR` when that variable is set). The server serves that one target only:
+tool; its workspace is `workspaces/bughunter_<target>/` in the folder where Claude Code runs
+(`$BUGHUNTER_STATE_DIR/bughunter_<target>/` when that variable is set). The server serves
+that one target only:
 if `$ARGUMENTS` names another target, stop and tell the user to change the plugin's
 `userConfig.target`. The workspace User-Agent applies to every request;
 `bughunter user-agent <target>` shows it, and it is never changed from this chat. Report
 bounded facts only (counts, paths, refs): cite `raw/` evidence by ref, never paste it. Scope
 is enforced in code, mutation is OFF, and nothing is ever submitted.
 
-1. Read `bughunter_<target>/hunt.md` (missing ⇒ run `/notebook` first) and
-   `bughunter_<target>/recon.md` for context.
+1. Read `workspaces/bughunter_<target>/hunt.md` (missing ⇒ run `/notebook` first) and
+   `workspaces/bughunter_<target>/recon.md` for context.
 2. Pick the mode from `$ARGUMENTS`:
    - **Empty, or the target itself** — build a short IDOR shortlist from
-     `bughunter_<target>/endpoints.jsonl`, following `src/bughunter/skills/vuln/idor/SKILL.md`
+     `workspaces/bughunter_<target>/endpoints.jsonl`, following `src/bughunter/skills/vuln/idor/SKILL.md`
      and the ranking skill `src/bughunter/skills/surface/SKILL.md` (paths relative to the
      bughunter checkout): endpoint, why it is a candidate
      (authenticated, object-id parameter, not yet tested for IDOR), the identities and ids it

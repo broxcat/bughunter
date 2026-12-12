@@ -36,8 +36,9 @@ These are enforced in code by the server, identically for Claude, ChatGPT and th
 `hunt` loop:
 
 1. **Scope must be loaded.** The server refuses to start without
-   `bughunter_<target>/scope.json` (under `$BUGHUNTER_STATE_DIR` if set, else the working
-   directory), and refuses any scoped tool call if no scope is bound.
+   `workspaces/bughunter_<target>/scope.json` in the working directory
+   (`$BUGHUNTER_STATE_DIR/bughunter_<target>/scope.json` when set), and refuses any scoped
+   tool call if no scope is bound.
 2. **Out-of-scope is refused before any send.** For every URL a tool would hit, the gate
    asks the real `ScopeGuard`; one out-of-scope target refuses the whole call.
 3. **Mutating tools are off by default.** `auth_login` (and any future mutating tool) is

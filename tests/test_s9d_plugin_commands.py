@@ -2,8 +2,8 @@
 
 Seven slash commands, one per step of ``/scope`` → ``/recon`` → ``/notebook`` → ``/hunt`` →
 ``/validate`` → ``/report`` plus the ``/campaign`` relay, all aware of the workspace
-``bughunter_<target>/``. ``notebook`` is the only command that pre-approves a tool (offline,
-zero egress). ``plugin.json`` 0.3.0 carries the frozen description; both Claude
+``workspaces/bughunter_<target>/``. ``notebook`` is the only command that pre-approves a tool
+(offline, zero egress). ``plugin.json`` 0.3.1 carries the frozen description; both Claude
 ``.mcp.json`` files stay byte for byte as they were.
 """
 
@@ -27,7 +27,7 @@ SKILLS = REPO / "src" / "bughunter" / "skills"
 
 EXPECTED = {"scope", "recon", "notebook", "hunt", "validate", "report", "campaign"}
 PIPELINE = ("/scope", "/recon", "/notebook", "/hunt", "/validate", "/report")
-WORKSPACE = "bughunter_<target>/"
+WORKSPACE = "workspaces/bughunter_<target>/"
 
 REQUIRED: dict[str, tuple[str, ...]] = {
     "scope": ("scope.json", "scope.md"),
@@ -61,8 +61,9 @@ ALLOWED_TOOLS = "Bash(bughunter notebook:*)"
 
 DESCRIPTION = (
     "Authorized web bug-bounty research from Claude Code: scope → recon → notebook → hunt → "
-    "validate → report over the workspace bughunter_<target>/ of the current folder. Claude "
-    "Code is the brain (OAuth); the bughunter MCP server is model-free and read-only (status, "
+    "validate → report over the workspace workspaces/bughunter_<target>/ of the current "
+    "folder. Claude Code is the brain (OAuth); the bughunter MCP server is model-free and "
+    "read-only (status, "
     "recon, http_probe, idor_probe). IDOR is the only vertical exposed; mutation is OFF; scope "
     "and the workspace User-Agent are enforced in code; nothing is ever submitted."
 )
@@ -178,7 +179,7 @@ def test_recon_takes_no_base_url() -> None:
     low = text.lower()
     assert "base url" not in low and "base-url" not in low
     assert "nuclei: true" in text and "crawl: false" in text
-    assert "bughunter_<target>/scope.json" in text
+    assert "workspaces/bughunter_<target>/scope.json" in text
 
 
 def test_hunt_cites_the_ranking_skill_path_literally() -> None:
@@ -192,7 +193,7 @@ def test_hunt_cites_the_ranking_skill_path_literally() -> None:
 
 def test_plugin_manifest_version_and_description() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    assert manifest["version"] == "0.3.0"
+    assert manifest["version"] == "0.3.1"
     assert manifest["description"] == DESCRIPTION
     # name, author, keywords, userConfig unchanged.
     assert manifest["name"] == "bughunter"
@@ -203,7 +204,8 @@ def test_plugin_manifest_version_and_description() -> None:
         "target": {
             "type": "string",
             "title": "Target",
-            "description": "In-scope asset that already has bughunter_<target>/scope.json "
+            "description": "In-scope asset that already has "
+                           "workspaces/bughunter_<target>/scope.json "
                            "(the server refuses to start without it).",
         }
     }
@@ -230,5 +232,5 @@ def test_plugin_readmes_follow_the_pipeline(path: Path) -> None:
     for entry in ("scope.json", "scope.md", "endpoints.jsonl", "assets.json", "recon.md",
                   "hunt.md", "findings/", "raw/"):
         assert entry in text, (path.name, entry)
-    assert "bughunter_<target>/" in text
+    assert "workspaces/bughunter_<target>/" in text
     assert "state/<target>" not in text

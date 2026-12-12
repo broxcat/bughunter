@@ -62,8 +62,8 @@ def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A virgin CWD (the workspace root); no ``BUGHUNTER_*`` identity / rate variable; the
-    config dir is the suite's isolated ``XDG_CONFIG_HOME`` (conftest)."""
+    """A virgin CWD (the parent of ``workspaces/``); no ``BUGHUNTER_*`` identity / rate
+    variable; the config dir is the suite's isolated ``XDG_CONFIG_HOME`` (conftest)."""
     cwd = tmp_path / "ws"
     cwd.mkdir()
     monkeypatch.chdir(cwd)
@@ -80,7 +80,7 @@ def write_config(text: str) -> Path:
 
 
 def scope_file(ws: Path) -> Path:
-    return ws / WS / "scope.json"
+    return ws / "workspaces" / WS / "scope.json"
 
 
 def write_scope(ws: Path, data: Mapping[str, object] | None = None, *,
@@ -468,7 +468,7 @@ def test_i218_set_keeps_order_and_appends_last(ws: Path, capsys: pytest.CaptureF
     assert path.read_bytes() == (json.dumps(expected, indent=2) + "\n").encode()
     assert list(json.loads(path.read_text(encoding="utf-8"))) == [
         "zeta", "assets", "alpha", "exclusions", "time_windows", "user_agent"]
-    view = ws / WS / "scope.md"
+    view = ws / "workspaces" / WS / "scope.md"
     lines = view.read_text(encoding="utf-8").split("\n")
     assert lines[-5:] == [json.dumps(SCOPE_UA), "~~~", "source: scope", HINT, ""]
     # again: unchanged, NOTHING written (scope.json nor scope.md), no note
@@ -495,7 +495,7 @@ def test_i218_unset(ws: Path, monkeypatch: pytest.MonkeyPatch,
     assert (code, out, err) == (0, "scope.json: updated\n" + shown(ENV_UA, "env"), NOTE)
     assert path.read_bytes() == (json.dumps(
         {"assets": [TARGET], "exclusions": []}, indent=2) + "\n").encode()
-    view = (ws / WS / "scope.md").read_text(encoding="utf-8")
+    view = (ws / "workspaces" / WS / "scope.md").read_text(encoding="utf-8")
     assert f"{json.dumps(ENV_UA)}\n~~~\nsource: env\n" in view
     # absent key => unchanged, even for a non-canonical file: never rewritten
     compact = write_scope(ws, text='{"assets":["example.com"],"exclusions":[]}')
@@ -511,7 +511,7 @@ def test_i218_a_missing_scope_is_refused_and_nothing_created(
     if kind == "directory":
         scope_file(ws).mkdir(parents=True)
     elif kind == "symlink":
-        (ws / WS).mkdir()
+        (ws / "workspaces" / WS).mkdir(parents=True)
         (ws / "real.json").write_text('{"assets": ["example.com"]}', encoding="utf-8")
         scope_file(ws).symlink_to(ws / "real.json")
     before = tree(ws)
@@ -519,10 +519,10 @@ def test_i218_a_missing_scope_is_refused_and_nothing_created(
         assert run(capsys, TARGET, *extra) == (2, "", ABSENT), extra
     assert tree(ws) == before
     if kind == "absent":
-        assert not (ws / WS).exists()
+        assert not (ws / "workspaces" / WS).exists()
         with pytest.raises(FileNotFoundError):
             config.set_scope_user_agent(TARGET, SCOPE_UA)
-        assert not (ws / WS).exists()
+        assert not (ws / "workspaces" / WS).exists()
 
 
 @pytest.mark.parametrize("value", ["", "Zq\x01Zq", "ZqDEL\x7f", "ZqéZq", "Z" * 257,
@@ -627,7 +627,7 @@ def test_i219_editing_the_view_has_no_effect(ws: Path, monkeypatch: pytest.Monke
     monkeypatch.setenv(UA_ENV, ENV_UA)
     write_scope(ws, {"assets": [TARGET], "exclusions": [], "user_agent": SCOPE_UA})
     scope = config.resolve_scope(TARGET, create=False)
-    view = ws / WS / "scope.md"
+    view = ws / "workspaces" / WS / "scope.md"
     view.write_text(view.read_text(encoding="utf-8").replace(SCOPE_UA, "edited/0"),
                     encoding="utf-8")
     scope = config.resolve_scope(TARGET, create=False)
@@ -638,7 +638,7 @@ def test_i219_editing_the_view_has_no_effect(ws: Path, monkeypatch: pytest.Monke
 def test_i219_an_invalid_config_keeps_the_view(ws: Path) -> None:
     write_scope(ws)
     scope = config.resolve_scope(TARGET, create=False)
-    view = ws / WS / "scope.md"
+    view = ws / "workspaces" / WS / "scope.md"
     before = view.read_bytes(), stamp(view)
     write_config("user_agent = 1\n")
     assert config.write_scope_view(TARGET, Scope(assets=scope.assets, exclusions=["x.com"]))\

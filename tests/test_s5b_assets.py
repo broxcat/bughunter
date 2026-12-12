@@ -730,7 +730,7 @@ SETUP_TAIL = (
     "next steps:\n"
     "  1. export ANTHROPIC_API_KEY=...   (in your shell or a .env file; never in config.toml)\n"
     "  2. bughunter doctor\n"
-    "  3. bughunter recon <target>   (workspace: ./bughunter_<target>/)\n"
+    "  3. bughunter recon <target>   (workspace: ./workspaces/bughunter_<target>/)\n"
     "  4. bughunter hunt <target>   (or /hunt <target> in Claude Code)\n")
 
 

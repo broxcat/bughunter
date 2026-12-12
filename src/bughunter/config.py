@@ -1,7 +1,7 @@
 """Runtime configuration: env, per-target paths, and policy/guard assembly.
 
 CLI + files only — no server, no DB (S5). A target's data lives in ``bughunter_<target>/``
-under :func:`workspace_root` (the CWD unless ``$BUGHUNTER_STATE_DIR`` is set); the GLOBAL
+under :func:`workspace_root` (``./workspaces/`` unless ``$BUGHUNTER_STATE_DIR`` is set); the GLOBAL
 runner state (``.runner/``) lives under :func:`runner_state_root` (``$BUGHUNTER_STATE_DIR``,
 else ``$XDG_STATE_HOME/bughunter``); shipped model cards are found by :func:`models_dir`,
 never in the CWD. The user config file (S5-B) is :func:`user_config_path`, read by
@@ -265,6 +265,7 @@ def load_user_credentials() -> bool:
 STATE_DIR_ENV: Final = "BUGHUNTER_STATE_DIR"
 WORKSPACE_PREFIX: Final = "bughunter_"
 BENCH_DIR_NAME: Final = "bughunter_bench"
+WORKSPACES_DIR_NAME: Final = "workspaces"
 SCOPE_VIEW_NAME: Final = "scope.md"
 
 
@@ -276,11 +277,13 @@ def _state_dir_override() -> Path | None:
 
 
 def workspace_root() -> Path:
-    """Parent of the per-target folders: the override, else ``Path()`` — RELATIVE, resolved
-    against the CWD at use, so refs stored in ledgers never carry the user's home. Evaluated
-    on every call, never cached; never created here."""
+    """Parent of the per-target folders: the override AS IS, else ``Path("workspaces")``
+    (S10-WS) — RELATIVE, resolved against the CWD at use, so refs stored in ledgers never
+    carry the user's home. No ``workspaces/`` level is ever added under the override.
+    Evaluated on every call, never cached; never created here (the first writer's
+    ``mkdir(parents=True)`` creates it)."""
     override = _state_dir_override()
-    return override if override is not None else Path()
+    return override if override is not None else Path(WORKSPACES_DIR_NAME)
 
 
 def target_dir(target: str) -> Path:
@@ -289,7 +292,8 @@ def target_dir(target: str) -> Path:
 
 
 def bench_dir() -> Path:
-    """The benchmark folder, a sibling of the target folders (``bughunter_bench``)."""
+    """The benchmark folder, a sibling of the target folders
+    (``<workspace_root>/bughunter_bench``)."""
     return workspace_root() / BENCH_DIR_NAME
 
 

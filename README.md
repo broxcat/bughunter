@@ -69,7 +69,7 @@ bughunter status    # what will run: every card name and its origin, recon tools
 
 ### 4. Hunt from the CLI
 
-Work from any folder: each target gets `./bughunter_<target>/` in the current folder.
+Work from any folder: each target gets `./workspaces/bughunter_<target>/` in the current folder.
 
 ```bash
 bughunter recon target.com        # deterministic, no LLM; derives scope.json if absent
@@ -86,7 +86,7 @@ The Claude Code plugin ([`packaging/claude/bughunter-plugin/`](packaging/claude/
 drives the same engine with no API key and no card: Claude Code is the brain (OAuth), the
 bughunter MCP server is model-free. Set the plugin's `target` option (`userConfig.target`)
 to `target.com`, then launch `claude` in the working folder that holds
-`bughunter_target.com/` (run `bughunter recon target.com` there once: the server needs its
+`workspaces/bughunter_target.com/` (run `bughunter recon target.com` there once: the server needs its
 `scope.json`):
 
 ```bash
@@ -100,7 +100,7 @@ submitted. Other install options: [`packaging/claude/README.md`](packaging/claud
 ### 6. The workspace
 
 ```
-bughunter_target.com/
+workspaces/bughunter_target.com/
 ├── scope.json           # the authorized scope: derived by recon if absent, edited by you
 ├── scope.md             # generated read-only view of scope.json
 ├── endpoints.jsonl      # endpoint ledger (recon)
@@ -159,7 +159,7 @@ uv run bughunter status # what will run: model cards + which recon tools are pre
 
 `bughunter recon <target>` maps the in-scope attack surface with scripts only: it burns no
 model tokens and nothing it collects is sent to a model. The scope is
-`bughunter_<target>/scope.json`, derived from the target on the first run (see [Scope](#scope)).
+`workspaces/bughunter_<target>/scope.json`, derived from the target on the first run (see [Scope](#scope)).
 
 ### The pipeline
 
@@ -200,7 +200,7 @@ Every step's output is re-filtered through the scope guard, on top of the wrappe
 filter. A refused value is dropped and only counted: `[oos: N dropped]` on each step line,
 per phase in `oos_drops` of `assets.json`. It is never written to any file except `raw/`.
 
-Outputs, in `bughunter_<target>/`:
+Outputs, in `workspaces/bughunter_<target>/`:
 
 - `endpoints.jsonl`: the endpoint ledger. It is always written, even with no tool installed,
   because the in-scope URLs are seeded.
@@ -417,7 +417,7 @@ bughunter --model <name|card.yaml> <command> <target>
 
 ```bash
 # 1. Recon — deterministic, no LLM: endpoints.jsonl, assets.json, recon.md. Scope is
-#    derived from the target if bughunter_<target>/scope.json does not exist yet.
+#    derived from the target if workspaces/bughunter_<target>/scope.json does not exist yet.
 bughunter recon acme.com           # alias: r
 bughunter recon '*.acme.com'       # wildcard: subdomain-enum + crawl, in scope only
 bughunter recon acme.com --nuclei  # add a light nuclei signal sweep
@@ -494,7 +494,7 @@ recon tools, the MCP server's tools.
 
 ```bash
 bughunter user-agent acme.com                 # the resolved User-Agent and its source
-bughunter user-agent acme.com --set "<UA>"    # stored in bughunter_acme.com/scope.json
+bughunter user-agent acme.com --set "<UA>"    # stored in workspaces/bughunter_acme.com/scope.json
 bughunter user-agent acme.com --unset         # back to config.toml / environment / default
 ```
 
@@ -538,7 +538,7 @@ attempts) on its own, and **pauses at human checkpoints**. It **never submits an
 (there is no submit/send command; the report is a local file to review and submit by hand)
 and **never leaves scope**: every item is admitted against `scope.json`, re-checked before
 each dispatch, and every request still goes through the scope guard. It needs an explicit
-`bughunter_<target>/scope.json` (and `accounts.json` for the verticals, below).
+`workspaces/bughunter_<target>/scope.json` (and `accounts.json` for the verticals, below).
 
 ```bash
 M=claude-opus
@@ -551,7 +551,7 @@ bughunter campaign reject  acme.com <ck_id> [--note "…"]   # reject every item
 bughunter --model $M campaign resume acme.com [--extend N]
 bughunter campaign requeue acme.com <wi_id>      # a needs_human item, scope re-checked
 bughunter campaign discard acme.com <wi_id>[,<wi_id>…]
-bughunter campaign report  acme.com              # (re)write bughunter_<t>/reports/…
+bughunter campaign report  acme.com              # (re)write workspaces/bughunter_<t>/reports/…
 ```
 
 - **Default gates** (`--gates` absent): `after_recon` (approve newly *discovered* assets
@@ -560,7 +560,7 @@ bughunter campaign report  acme.com              # (re)write bughunter_<t>/repor
   into the local report). `--gates a,b` replaces the default; `--gates none` is refused
   with `--enable-mutation` or `--enable-second-order`, which always need `before_hunt`.
 - **Workflow**: `run` → exit 10 → `review` → `approve`/`reject` → `resume` … until exit 0.
-  The report lands in `bughunter_<target>/reports/<campaign>-NN.{md,json}`, marked NOT SUBMITTED.
+  The report lands in `workspaces/bughunter_<target>/reports/<campaign>-NN.{md,json}`, marked NOT SUBMITTED.
 - **Frozen config**: `resume` refuses any flag that differs from the config frozen by `run`
   (exit 2); only `--extend N` (more iterations) is allowed. `run` on an unfinished campaign
   needs `--new`, which marks the old one `abandoned` (its items are kept for audit).
@@ -574,7 +574,7 @@ bughunter campaign report  acme.com              # (re)write bughunter_<t>/repor
 - **Bounds**: `--max-attempts` (default 2, at most 10) per lead, `--max-iterations`
   (default 200) per campaign, `--max-items` (default 500).
 - One writer per target: `run|resume|approve|reject|requeue|discard|report` take
-  `bughunter_<t>/.campaign.lock`; `status`/`review` work while a campaign is running.
+  `workspaces/bughunter_<t>/.campaign.lock`; `status`/`review` work while a campaign is running.
 - **Per-phase model cards (optional)**: `surface`, `hunt` and `validate` can each run on
   their own card, with flags placed BEFORE the command, like `--model`:
   `--routing <name|file.yaml>` (free tier labels -> cards; the name `example` is
@@ -592,7 +592,7 @@ bughunter campaign report  acme.com              # (re)write bughunter_<t>/repor
   paths last used as a ready-to-run command). `resume --reroute` accepts other cards (human
   decision, recorded as a `reroute`); with an unchanged routing `--reroute` is ignored
   (note on stderr). Each accepted `run`/`resume` appends one line to
-  `bughunter_<t>/campaign_cards.jsonl` (cards per phase, the trajectory `run_id` of each card,
+  `workspaces/bughunter_<t>/campaign_cards.jsonl` (cards per phase, the trajectory `run_id` of each card,
   card paths). `campaign status` shows `routing=surface:<id>,hunt:<id>,validate:<id>`
   instead of `model=<id>` when the phases use different cards, plus `reroutes: <k>` once
   a reroute happened (`--json`: `routing`, `card_uses`, `reroutes`).
@@ -696,7 +696,7 @@ Items, attempts, approvals and pending checkpoints are untouched, and a call alr
 still counted; a `final` answer or a tool already launched at the last step ends as without a
 stop. Not stopped: `bench`, and the token counting of a tool's output by a `tokenizer: server`
 card (nothing is generated). The flag is
-`<runner root>/.runner/KILL_LLM` (global) or `bughunter_<t>/KILL_LLM` (one target), plus
+`<runner root>/.runner/KILL_LLM` (global) or `workspaces/bughunter_<t>/KILL_LLM` (one target), plus
 `$BUGHUNTER_LLM_KILL_FILE` when set; it is independent of the kill-switch (`kill`/`unkill` without
 `--llm` never touch it; both engaged ⇒ exit 14) and only a human lifts it. An `unkill` whose path
 is really another stop's flag (a variable aliasing it, links and `..` resolved) exits 2 and lifts
@@ -801,8 +801,9 @@ BUGHUNTER_TARGET=acme.com bughunter mcp serve   # no positional: the target come
 
 `mcp serve` never reads the `model` / `routing` of `config.toml`: without `--model` it is
 model-free, which is how the harnesses below run it (their own model is the brain). It serves
-the workspace `bughunter_<target>/` of its working directory (under `$BUGHUNTER_STATE_DIR`
-when set) and refuses to start without its `scope.json`: launch the client from the folder
+the workspace `workspaces/bughunter_<target>/` of its working directory
+(`$BUGHUNTER_STATE_DIR/bughunter_<target>/` when set) and refuses to start without its
+`scope.json`: launch the client from the folder
 that holds it, after one `bughunter recon <target>` there.
 
 Exposed tools: `status`, `recon`, `surface`, `hunt`, `validate`, `http_probe`,
@@ -862,7 +863,7 @@ covers the copy, the validation (`claude plugin validate`, `pi mcp list`, `openc
 **The Claude Code plugin** drives the pipeline with exactly seven slash commands: `/scope`,
 `/recon`, `/notebook`, `/hunt`, `/validate`, `/report`, `/campaign`. Claude Code is the brain
 (OAuth): no API key, no card. `/recon` takes **no URL**: it recons the scope loaded from
-`bughunter_<target>/scope.json`, and a new asset is added to that file by hand first.
+`workspaces/bughunter_<target>/scope.json`, and a new asset is added to that file by hand first.
 `/notebook` runs the offline `bughunter notebook`. There is no surface slash command:
 prioritisation comes from `hunt.md`, and `/hunt` without an argument shortlists IDOR
 candidates from `endpoints.jsonl` following `src/bughunter/skills/surface/SKILL.md`. Only IDOR
@@ -872,18 +873,19 @@ is exposed, mutation is OFF, and nothing is ever submitted.
 
 bughunter can be started from any folder (a Claude Code project, a terminal, a VPS unit):
 
-- **Workspace** — each target lives in `./bughunter_<target>/` of the current folder:
+- **Workspace** — each target lives in `./workspaces/bughunter_<target>/` of the current folder:
   `scope.json`, the generated read-only view `scope.md`, `endpoints.jsonl`, `assets.json`,
   `recon.md`, `hunt.md`, `findings/`, the other ledgers (`findings.jsonl`,
   `trajectories.jsonl`…), `raw/` evidence, `accounts.json` (yours), campaign files and
-  `reports/`. Refs stored in the ledgers stay relative (`bughunter_<t>/raw/…`). The benchmark
-  uses `./bughunter_bench/` (a target named `bench` shares it). Both are gitignored
-  (`bughunter_*/`).
+  `reports/`. Refs stored in the ledgers stay relative (`workspaces/bughunter_<t>/raw/…`). The benchmark
+  uses `./workspaces/bughunter_bench/` (a target named `bench` shares it). Both are gitignored
+  (`workspaces/`; the legacy `bughunter_*/` stays ignored).
 - **Runner root** — the GLOBAL `.runner/` state (kill / LLM-stop / `HALT` / `STOP` flags,
   token and cost meters, request caps and journals, runner lock and events) lives in
   `$XDG_STATE_HOME/bughunter/.runner/` (default `~/.local/state/bughunter/.runner/`), never in
   the current folder: one runner per user, and a global `runner kill` stops every workspace.
-  Per-target flags (`bughunter_<t>/KILL`, `bughunter_<t>/KILL_LLM`) stay in the workspace.
+  Per-target flags (`workspaces/bughunter_<t>/KILL`,
+  `workspaces/bughunter_<t>/KILL_LLM`) stay in the workspace.
 - **`BUGHUNTER_STATE_DIR`** (VPS, Docker) — when set, it is BOTH the workspace parent and
   the runner root (`$BUGHUNTER_STATE_DIR/bughunter_<t>/`, `$BUGHUNTER_STATE_DIR/.runner/`).
   The systemd unit sets `/var/lib/bughunter/state`, the compose file `/app/state`.
@@ -902,12 +904,22 @@ Stop the runner first. Outside a VPS the old `state/.runner/` is **no longer rea
 KILL / KILL_LLM / HALT posed there **stops nothing any more** — re-engage it with
 `bughunter runner kill` (`--llm`) before relaunching; the 24 h token / cost windows restart
 from zero. Move each target by hand from the folder you will work in:
-`mv state/<t> ./bughunter_<t>` (and `state/bench` → `bughunter_bench`).
+`mkdir -p workspaces && mv state/<t> workspaces/bughunter_<t>` (and `state/bench` →
+`workspaces/bughunter_bench`).
 VPS: see [`packaging/systemd/README.md`](packaging/systemd/README.md).
+
+**Upgrading from a root-level layout (before S10-WS).** Per-target folders used to live as
+`bughunter_<target>/` directly in the current folder; they now live in
+`workspaces/bughunter_<target>/`. Nothing is migrated: an old folder is simply ignored (never
+read, moved or deleted). Move it by hand —
+`mkdir -p workspaces && mv bughunter_<target> workspaces/` — or rerun
+`bughunter recon <target>`. With `$BUGHUNTER_STATE_DIR` set nothing changes. Refs in a moved
+folder keep their old form (`bughunter_<t>/raw/…`): `bughunter notebook` still resolves them;
+a campaign report prints them as is. Old folders stay gitignored (`bughunter_*/`).
 
 ### Scope
 
-`bughunter_<target>/scope.json` is the single source of truth, enforced in code:
+`workspaces/bughunter_<target>/scope.json` is the single source of truth, enforced in code:
 
 ```json
 { "assets": ["*.acme.com", "https://api.acme.com"], "exclusions": ["admin.acme.com"] }
@@ -932,7 +944,7 @@ discovers is re-checked against the scope before it is probed. Optional keys:
 - Identity headers are forced on every request (internal HTTP client, httpx / katana / nuclei /
   ffuf `-H`, nmap `--script-args http.useragent`, the MCP server's tools, the Burp MCP
   transport). The User-Agent is per workspace: `bughunter user-agent <target> --set "<UA>"`
-  stores it in `bughunter_<target>/scope.json` (`--unset` removes it; no option prints the
+  stores it in `workspaces/bughunter_<target>/scope.json` (`--unset` removes it; no option prints the
   resolved value and its source). `scope.md` shows it read-only: editing it has no effect.
   Precedence: `scope.json` > `config.toml` `user_agent` > `BUGHUNTER_USER_AGENT` > built-in
   default (see [User-Agent](#user-agent-per-workspace)). A running `mcp serve` keeps the
@@ -945,7 +957,7 @@ discovers is re-checked against the scope before it is probed. Optional keys:
 ### Test accounts & vulnerability verticals (`hunt` / `validate`)
 
 `hunt`/`validate` drive config-defined verticals, each decided by the CODE from captured
-evidence. Put the config in `bughunter_<target>/accounts.json` (gitignored — never committed):
+evidence. Put the config in `workspaces/bughunter_<target>/accounts.json` (gitignored — never committed):
 
 ```json
 {

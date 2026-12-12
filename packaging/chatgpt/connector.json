@@ -4,8 +4,9 @@
     "as packaging/claude/ and as `bughunter mcp serve` (Livrable A) — it is NOT a second",
     "integration. bughunter is stdio-only by design (zero web stack: no HTTP server, no",
     "socket), so this config launches the local server by command, exactly like Claude.",
-    "Replace <TARGET> with an in-scope asset that already has bughunter_<target>/scope.json",
-    "(under $BUGHUNTER_STATE_DIR if set, else the working directory).",
+    "Replace <TARGET> with an in-scope asset that already has",
+    "workspaces/bughunter_<target>/scope.json in the working directory",
+    "($BUGHUNTER_STATE_DIR/bughunter_<target>/scope.json when set).",
     "Add `--enable-mutation` ONLY to allow auth/login tools; it is off by default."
   ],
   "mcpServers": {

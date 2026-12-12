@@ -30,8 +30,9 @@ defaults kept).
 ## Workspace (current directory)
 
 The server is the one `bughunter mcp serve`: it refuses to start without
-`bughunter_<target>/scope.json` in its working directory (or under `$BUGHUNTER_STATE_DIR`
-when set). Launch the harness from the folder that holds `bughunter_<target>/`; run
+`workspaces/bughunter_<target>/scope.json` in its working directory (or
+`$BUGHUNTER_STATE_DIR/bughunter_<target>/scope.json` when set). Launch the harness from the
+folder that holds `workspaces/`; run
 `bughunter recon <target>` there once to derive the scope, or write it by hand. Preflight:
 `bughunter mcp doctor <target>`. If your harness passes the server only the variables of
 the manifest, add `"BUGHUNTER_STATE_DIR": "/absolute/path"` to its environment block.

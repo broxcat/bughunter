@@ -65,6 +65,7 @@ RUN useradd --create-home --uid 10001 hunter \
 USER hunter
 
 # Set BUGHUNTER_STATE_DIR to a mounted volume to persist evidence (compose: /app/state holds
-# bughunter_<target>/ and .runner/); unset, targets land in ./bughunter_<target>/ (S5).
+# bughunter_<target>/ and .runner/); unset, targets land in ./workspaces/bughunter_<target>/
+# (S10-WS).
 ENTRYPOINT ["bughunter"]
 CMD ["status"]

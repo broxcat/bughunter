@@ -227,18 +227,21 @@ def _render_findings(rows: Sequence[_Row] | None, stale: set[str]) -> str:
 # --- findings/ eligibility and drafts (§S8-B.6) ----------------------------------------------
 
 def _raw_ref(ref: object, target_dir: Path, raw_root: Path) -> str | None:
-    """``raw/…`` when ``ref`` resolves to a REGULAR file under ``<t>/raw`` (relative refs from
-    ``target_dir.parent``, F7), else ``None``."""
+    """``raw/…`` when ``ref`` resolves to a REGULAR file under ``<t>/raw`` (a relative ref from
+    the CWD — the form ``write_raw`` stores — else from ``target_dir.parent``, the pre-S10-WS
+    form; S10-WS), else ``None``."""
     if not isinstance(ref, str) or not ref:
         return None
     path = Path(ref)
-    try:
-        resolved = (path if path.is_absolute() else target_dir.parent / path).resolve()
-        if not resolved.is_relative_to(raw_root) or not stat.S_ISREG(resolved.stat().st_mode):
-            return None
-        return "raw/" + resolved.relative_to(raw_root).as_posix()
-    except (OSError, ValueError, RuntimeError):
-        return None
+    candidates = (path,) if path.is_absolute() else (path, target_dir.parent / path)
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+            if resolved.is_relative_to(raw_root) and stat.S_ISREG(resolved.stat().st_mode):
+                return "raw/" + resolved.relative_to(raw_root).as_posix()
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return None
 
 
 def _eligibility(f: Finding, target_dir: Path, raw_root: Path) -> _Row:

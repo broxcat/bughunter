@@ -1,6 +1,18 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.51 — S10-C3 auto-hunt FIGÉ : `bughunter hunt <target>` SANS accounts.json pilote les verticales d'injection sans identité sur `leads.json`, déterministe, borné, scope re-vérifié, cadencé (2026-12-12, branche `feat/s10-c3-autohunt`, base 615a520)** :
+> **Statut : v1.52 — S10-WS FIGÉ : les espaces par cible passent de `./bughunter_<t>/` à `./workspaces/bughunter_<t>/` (défaut CWD seul ; override, runner, goldens inchangés) (2026-12-12, branche `feat/s10-workspace-dir`, base 14f6c25)** :
+> PLAN + contrat exécutable (« Incrément S10-WS », fin du fichier). `config.workspace_root()` = `Path($BUGHUNTER_STATE_DIR)` si posée et non vide
+> (INCHANGÉ), SINON `Path("workspaces")` (nouvelle constante `WORKSPACES_DIR_NAME`) — toujours RELATIF au CWD (refs des ledgers sans `$HOME`), évalué à
+> chaque appel, jamais créé par le résolveur. `target_dir(t)` = `workspace_root()/bughunter_<safe>` et `bench_dir()` = `workspace_root()/bughunter_bench`
+> suivent ; AUCUN niveau `workspaces/` sous l'override. `runner_state_root()` (`.runner/` GLOBAL) INCHANGÉ. Aucune migration : un `./bughunter_<t>/`
+> existant est simplement ignoré (note : `mkdir -p workspaces && mv bughunter_<t> workspaces/` ou relancer la recon). `.gitignore` gagne `workspaces/`
+> (garde `bughunter_*/` et `state/`). Vérifs : (a) tous les écrivains font `mkdir(parents=True)` (seul `findings_dir.mkdir()` du notebook, sous un
+> `<t>/` dont l'existence est exigée, cli.py:1605) ⇒ AUCUN changement d'écrivain ; MAIS le LECTEUR `notebook/writer.py:236` `_raw_ref` résolvait les refs
+> relatives depuis `target_dir.parent` (égal au CWD seulement quand la racine valait `Path()`) ⇒ correctif REQUIS (CWD d'abord, puis `target_dir.parent`
+> legacy, confinement inchangé). (b) goldens intouchés (tous posent la variable) ; 9 fichiers de test bougent. Docs/packaging : préfixe `workspaces/` sur
+> les chemins relatifs au CWD ; plugin 0.3.0 → 0.3.1. I310–I319, hyp. 568–575.
+>
+> **Historique — v1.51 — S10-C3 auto-hunt FIGÉ : `bughunter hunt <target>` SANS accounts.json pilote les verticales d'injection sans identité sur `leads.json`, déterministe, borné, scope re-vérifié, cadencé (2026-12-12, branche `feat/s10-c3-autohunt`, base 615a520)** :
 > PLAN + contrat exécutable (« Incrément S10-C3 », fin du fichier). Boucle d'autonomie boîte-noire, ZÉRO token modèle (calquée sur la recon déterministe,
 > `cmd_recon`). NOUVEAU module `orchestrator/autohunt.py` : lit `leads.json` (lecteur NOUVEAU, `bughunter/leads@1`), sélectionne les leads ÉLIGIBLES
 > (classe ∈ 8 auto ET pas de config accounts.json ET entrées requises présentes), reconstruit l'URL depuis `{host,path}` + le scheme/port du scope POUR
@@ -538,6 +550,15 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.52 (2026-12-12, S10-WS — espaces par cible sous `./workspaces/`)** — PLAN + contrat exécutable. « Incrément S10-WS » (fin du fichier) :
+  défaut CWD de `config.workspace_root()` `Path()` → `Path("workspaces")` (constante `WORKSPACES_DIR_NAME`, RELATIF, non mis en cache, jamais créé par
+  le résolveur) ⇒ `./workspaces/bughunter_<t>/` et `./workspaces/bughunter_bench/` ; `$BUGHUNTER_STATE_DIR` posée ⇒ `$VAR/bughunter_<t>/` EXACTEMENT
+  comme avant (pas de niveau `workspaces/`) ; `runner_state_root()` INCHANGÉ ; aucune migration (ancien `./bughunter_<t>/` ignoré, note manuelle).
+  Correctif REQUIS hors config : `notebook/writer.py` `_raw_ref` résout une ref relative depuis le CWD PUIS depuis `target_dir.parent` (legacy), sous le
+  MÊME confinement `<t>/raw` (précise hyp. 452). Chaînes `cli.py:980/1035` `(workspace: ./workspaces/bughunter_<target>/)`. `.gitignore` + `workspaces/`.
+  Docs (README, SHAKEDOWN, packaging/**, plugin, install.sh, Dockerfile) : chemins relatifs au CWD préfixés ; plugin 0.3.1. Tests : 9 fichiers
+  (test_s5_paths, test_kill_dotenv, test_notebook, test_notebook_leads, test_s9d_setup, test_s9d_setup_openai, test_s5b_assets,
+  test_s9c_packaging_paths, test_s9d_plugin_commands) ; AUCUN golden régénéré. I310–I319, hyp. 568–575.
 - **v1.51 (2026-12-12, S10-C3 — auto-hunt)** — PLAN + contrat exécutable. « Incrément S10-C3 » (fin du fichier) : boucle d'autonomie boîte-noire,
   ZÉRO token modèle (calquée sur `cmd_recon`). NOUVEAU `orchestrator/autohunt.py` + lecteur `leads.json` (`bughunter/leads@1`). `bughunter hunt
   <target>` SANS accounts.json pilote les 8 verticales d'injection SANS identité (ssti, open_redirect, cors, path_traversal, nosqli, sqli, xss, cmdi) sur
@@ -18229,3 +18250,199 @@ idor/sqli/xss/cmdi/csrf + ssti/open_redirect/cors OCTET POUR OCTET inchangées e
   `skipped_out_of_scope` pour un lead en scope). `covers_url` offre les mêmes sémantiques de scope que le bras scope de `check_url` (parse + exclusions
   hôte/chemin + couverture d'asset, à la granularité du chemin) sans toucher rate-limit, catégorie, fenêtre, read-safety ni cap horaire ; le portail
   AUTORITAIRE complet reste appliqué par le `HttpClient.check_url` de la sonde au SEND (défense en profondeur sur l'axe autoritaire inchangée).
+
+## Incrément S10-WS — espaces par cible sous `./workspaces/` (FIGÉ v1.52, 2026-12-12 ; base 14f6c25)
+> Ranger les dossiers par cible sous UN dossier `workspaces/` du CWD au lieu de la racine du CWD. Changement de VALEUR PAR DÉFAUT seulement : le
+> résolveur unique `config.workspace_root()` change son repli ; tout chemin par cible en dérive déjà (`target_dir` = SEUL point de jonction, `bench_dir`
+> frère ; aucun autre module de `src/` ne fabrique de chemin `bughunter_<t>`). Override `$BUGHUNTER_STATE_DIR`, état runner GLOBAL et goldens INCHANGÉS.
+> Zéro migration. Décisions de l'utilisateur (non négociables) : §S10-WS.1. Gate `./scripts/check.sh`. I310–I319, hyp. 568–575.
+
+### S10-WS.1 Décisions FIGÉES (utilisateur)
+1. `workspace_root()` = `Path($BUGHUNTER_STATE_DIR)` posée et non vide (TEL QUEL, inchangé ; valeur vide = non posée), SINON `Path("workspaces")` —
+   RELATIF au CWD (les refs des ledgers ne portent jamais `$HOME`), évalué à CHAQUE appel, jamais mis en cache, JAMAIS créé par le résolveur.
+2. `target_dir(t)` = `workspace_root() / f"bughunter_{safe_target_name(t)}"` (forme INCHANGÉE) ⇒ défaut `./workspaces/bughunter_<t>/` ; variable posée ⇒
+   `$BUGHUNTER_STATE_DIR/bughunter_<t>/` EXACTEMENT comme avant — AUCUN niveau `workspaces/` sous l'override.
+3. `bench_dir()` = `workspace_root() / "bughunter_bench"` (forme INCHANGÉE, frère des dossiers cibles) ⇒ défaut `./workspaces/bughunter_bench/` ; une cible
+   nommée `bench` le partage toujours (S5).
+4. `runner_state_root()` (`.runner/` GLOBAL : kill/stop/halt, compteurs, caps, journaux, verrou runner) = override sinon `$XDG_STATE_HOME/bughunter` :
+   INCHANGÉ, jamais sous `workspaces/`.
+5. Compat : AUCUNE migration silencieuse, aucune détection, aucun avertissement. Un `./bughunter_<t>/` (ou `state/`) existant à la racine du CWD est
+   simplement IGNORÉ (jamais lu, déplacé, copié ni modifié). Note documentée §S10-WS.6.
+6. `.gitignore` : AJOUT `workspaces/` ; `bughunter_*/` et `state/` CONSERVÉS (protègent les preuves brutes des anciennes exécutions à la racine).
+7. Docs : les chemins littéraux `bughunter_<t>/…` des docs utilisateur entendus comme défaut relatif au CWD → `workspaces/bughunter_<t>/…` ; ceux
+   explicitement sous `$BUGHUNTER_STATE_DIR` (`$BUGHUNTER_STATE_DIR/…`, `state/…`, `st/…`, `/var/lib/bughunter/state/…`) INCHANGÉS. Les sections
+   historiques de PLAN.md ne sont PAS réécrites (seuls cet incrément, le Statut et le Changelog).
+
+### S10-WS.2 Contrat `src/bughunter/config.py` (texte EXACT)
+- Nouvelle constante, juste après `BENCH_DIR_NAME` : `WORKSPACES_DIR_NAME: Final = "workspaces"`.
+- `workspace_root()` (corps + docstring EXACTS) :
+  ```python
+  def workspace_root() -> Path:
+      """Parent of the per-target folders: the override AS IS, else ``Path("workspaces")``
+      (S10-WS) — RELATIVE, resolved against the CWD at use, so refs stored in ledgers never
+      carry the user's home. No ``workspaces/`` level is ever added under the override.
+      Evaluated on every call, never cached; never created here (the first writer's
+      ``mkdir(parents=True)`` creates it)."""
+      override = _state_dir_override()
+      return override if override is not None else Path(WORKSPACES_DIR_NAME)
+  ```
+- `bench_dir()` : corps INCHANGÉ ; docstring EXACTE `"""The benchmark folder, a sibling of the target folders (``<workspace_root>/bughunter_bench``)."""`.
+- `target_dir`, `_state_dir_override`, `runner_state_root`, `xdg_state_home`, `STATE_DIR_ENV`, `WORKSPACE_PREFIX`, `BENCH_DIR_NAME` : INCHANGÉS.
+- Docstring de module, ligne 4 EXACTE (≤ 100 col.) :
+  ``under :func:`workspace_root` (``./workspaces/`` unless ``$BUGHUNTER_STATE_DIR`` is set); the GLOBAL`` — remplace
+  ``under :func:`workspace_root` (the CWD unless ``$BUGHUNTER_STATE_DIR`` is set); the GLOBAL``. Le reste du docstring INCHANGÉ.
+
+### S10-WS.3 Vérifications préalables (faites par l'architecte sur 14f6c25)
+- **(a) Création du niveau `workspaces/` — PASS, aucun écrivain à changer.** Tous les `mkdir(` de `src/bughunter` sont `mkdir(parents=True, …)`
+  (config.py:754 `ensure_scope` = premier écrivain de la recon ; cli.py:471, :3642 ; memory/ledger.py:239 ; tools/base.py:94 `write_raw` ;
+  tools/requestlog.py:389 ; security/scope_guard.py:172 ; security/capstore.py:65 ; orchestrator/recon_pipeline.py:825 ; eval/logger.py:240 ;
+  mcp/runtime.py:178 ; campaign/report.py:172 ; campaign/store.py:79 ; training/export.py:791, :941 ; runner/state.py:165/190/220 ;
+  runner/supervisor.py:232 ; runner/events.py:173) ; tools/recon/external.py:291 = `os.makedirs(…, exist_ok=True)` (récursif). SEULE exception :
+  notebook/writer.py:398 `findings_dir.mkdir()` SANS parents — SANS risque : `cmd_notebook` exige `target_dir(t).is_dir()` (cli.py:1605, sinon exit 2)
+  avant d'écrire, donc `<t>/` (et `workspaces/`) existe déjà et `findings/` est à un seul niveau.
+- **(a-bis) LECTEUR cassé par le déplacement — correctif REQUIS (§S10-WS.4).** `notebook/writer.py:236` `_raw_ref` résout une ref RELATIVE depuis
+  `target_dir.parent` (S8-B, hyp. 452). Or `write_raw` (tools/base.py:91-101) range `str(ctx.raw_dir/…)` avec `ctx.raw_dir = config.raw_dir(t)` ⇒ refs
+  RELATIVES AU CWD : `workspaces/bughunter_<t>/raw/…` désormais. Avant S10-WS `target_dir.parent == Path("")` = CWD, les deux bases coïncidaient ;
+  après, `target_dir.parent / ref` = `workspaces/workspaces/bughunter_<t>/raw/…` ⇒ AUCUNE preuve trouvée ⇒ aucun brouillon `findings/` (régression
+  silencieuse du notebook sur le chemin PAR DÉFAUT). Bug latent identique AUJOURD'HUI avec une override RELATIVE (`BUGHUNTER_STATE_DIR=state` ⇒
+  `state/state/…`), corrigé par effet de bord. `campaign/report.py:47` `_relative_ref` résout déjà depuis le CWD (`path.resolve()`) ⇒ INCHANGÉ.
+  `cli.py:3613/3694` `flag_alias(…, state_root=config.workspace_root())` suit automatiquement (le drapeau cible `workspaces/bughunter_<t>/KILL` a
+  `path.parent.parent == workspace_root()`, même géométrie qu'avant) ⇒ INCHANGÉ.
+- **(b) Tests/goldens touchés.** `tests/conftest.py` ne touche PAS `BUGHUNTER_STATE_DIR` ; tous les goldens et rigs (`_runner_rig`, `_unattended_rig`,
+  `_campaign_routing_fixtures`, test_s4_golden & dérivés) POSENT la variable ⇒ chemins relatifs à la racine d'état INCHANGÉS, AUCUN golden régénéré.
+  Fichiers qui DÉPENDENT du défaut CWD (variable effacée) ou épinglent un littéral modifié — 9, listés §S10-WS.5(e) : test_s5_paths.py (seul
+  `delenv("BUGHUNTER_STATE_DIR")` explicite), test_kill_dotenv.py (enfants sans variable), test_notebook.py et test_notebook_leads.py (fixtures `ws`
+  qui effacent TOUT `BUGHUNTER_*` puis `cli.main(["notebook", …])` ⇒ `<tmp>/bughunter_demo.example` introuvable), test_s9d_setup.py,
+  test_s9d_setup_openai.py, test_s5b_assets.py (sortie du wizard), test_s9c_packaging_paths.py, test_s9d_plugin_commands.py (littéraux de packaging).
+
+### S10-WS.4 Correctif lecteur `notebook/writer.py` `_raw_ref` (contrat EXACT)
+- Ref ABSOLUE : telle quelle (inchangé). Ref RELATIVE : candidats ESSAYÉS DANS CET ORDRE — (1) `Path(ref)` depuis le CWD (forme stockée par
+  `write_raw` : `workspaces/bughunter_<t>/raw/…` par défaut, `<VAR>/bughunter_<t>/raw/…` pour une override relative) ; (2) `target_dir.parent / ref`
+  (forme LEGACY `bughunter_<t>/raw/…` : ledgers d'avant S10-WS déplacés à la main, fixture S8-B). Le PREMIER candidat dont `.resolve()` est un fichier
+  RÉGULIER `is_relative_to(raw_root)` gagne ⇒ `"raw/" + relative_to(raw_root)` ; aucun ⇒ `None` (inéligible). Confinement `(<t>/raw).resolve()`, test
+  `S_ISREG` et exceptions avalées (`OSError, ValueError, RuntimeError`) IDENTIQUES pour CHAQUE candidat : aucun candidat ne sort de `<t>/raw`.
+- Docstring EXACTE : `"""``raw/…`` when ``ref`` resolves to a REGULAR file under ``<t>/raw`` (a relative ref from the CWD — the form ``write_raw``
+  stores — else from ``target_dir.parent``, the pre-S10-WS form; S10-WS), else ``None``."""` (repliée ≤ 100 col.). Signature INCHANGÉE.
+- Précise (sans les réécrire) hyp. 452 et §S8-B « refs relatives depuis `target_dir.parent` » : la base CWD passe EN PREMIER.
+
+### S10-WS.5 Liste de fichiers (core-engineer) — lignes à 14f6c25
+- **(a) `src/bughunter/config.py`** — §S10-WS.2 (constante, `workspace_root`, docstring `bench_dir`, docstring de module l. 4).
+- **(b) `src/bughunter/notebook/writer.py:229-240`** — §S10-WS.4.
+- **(c) `src/bughunter/cli.py:980` et `:1035`** — `(workspace: ./bughunter_<target>/)` → `(workspace: ./workspaces/bughunter_<target>/)`, rien d'autre
+  dans cli.py. Docstrings/commentaires/aides argparse qui nomment `bughunter_<t>/` GÉNÉRIQUEMENT (cli.py:1197, 1724, 2971, 4273, 4278, 4495, 4502 ;
+  mcp/gate.py:72 ; security/scope_guard.py:152 ; security/halt.py:59 ; campaign/* ; runner/views.py:4 ; config.py:57, 694, 742) : NON touchés (hyp. 573).
+- **(d) `.gitignore`** — après la ligne `bughunter_*/` (l. 10), ajouter :
+  `# Per-target workspaces (S10-WS): ./workspaces/bughunter_<target>/ and ./workspaces/bughunter_bench/.` puis `workspaces/`. Commentaire l. 9 complété
+  en `# Per-target workspaces (S5, pre-S10-WS root layout; kept ignored): bughunter_<target>/ and bughunter_bench/.` ; `state/` INCHANGÉ.
+- **(e) Tests (attendus EXACTS)** :
+  - `tests/test_s5_paths.py` — l. 106-125 (I119) : `(ws / "workspaces" / WS / "scope.json")`, `scope.md`, `raw/katana` ; `[p.name for p in
+    ws.iterdir()] == ["workspaces"]` ET `[p.name for p in (ws / "workspaces").iterdir()] == [WS]` ; `f"-> workspaces/{WS}/endpoints.jsonl" in out.out` ;
+    `ref.startswith(f"workspaces/{WS}/raw/")` (toujours relatif, sans `tmp_path`). l. 130-134 : `workspace_root() == Path("workspaces")`,
+    `target_dir("t") == Path("workspaces/bughunter_t")`, `target_dir("*.example.com") == Path("workspaces/bughunter_example.com")`,
+    `bench_dir() == Path("workspaces/bughunter_bench")`, `scope_view_path("t") == Path("workspaces/bughunter_t") / "scope.md"`. l. 257 (variable vide) :
+    `workspace_root() == Path("workspaces")`. l. 415-600 : `ws / WS` → `ws / "workspaces" / WS` ; `(ws / WS).mkdir()` (l. 490, 536) →
+    `mkdir(parents=True)`. l. 669-681 : `tdir = cwd / "workspaces" / f"bughunter_{RIG_HOST}"` (créer `cwd / "workspaces"` avant `shutil.move`),
+    `config.target_dir(RIG_HOST).absolute() == tdir`, journal toujours sous `xdg-state` ; `not any(p.name == ".runner" for p in cwd.rglob("*"))`.
+    Override (l. ~235 `d / "bughunter_bench"`) INCHANGÉ. NOUVEAUX : I312 (pas de `workspaces` sous override), I314, I315, I316 (lignes `.gitignore`).
+  - `tests/test_kill_dotenv.py` — chemins cibles SANS variable `bughunter_acme.example/…` → `workspaces/bughunter_acme.example/…` (l. 189 commentaire,
+    255, 1072, 1093-1094, 1117, 1180-1183, 1245, 1399) ; l. 1251 (cible rendue inutilisable par un FICHIER) : le fichier va en
+    `top / "workspaces" / "bughunter_acme.example"` (dossier `workspaces/` créé). Cas override `st/bughunter_…` (l. 257-258) INCHANGÉS.
+  - `tests/test_notebook.py` (fixture `ws` l. 67) et `tests/test_notebook_leads.py` (l. 99) — `tdir = tmp_path / "workspaces" / TDIR` ; clés d'arbre
+    relatives à `tmp_path` préfixées `workspaces/` (p. ex. test_notebook.py:969-970) ; refs de fixture en forme LEGACY `f"{TDIR}/raw/…"` (l. 788-813)
+    CONSERVÉES (elles couvrent la base legacy) ; tests « elsewhere » (test_notebook.py:407-421, test_notebook_leads.py:635-649) INCHANGÉS. NOUVEAU dans
+    test_notebook.py : I317 (ref forme NOUVELLE `workspaces/{TDIR}/raw/http/…` éligible via `cli.main(["notebook", …])` ; ref vers le `raw/` d'une
+    AUTRE cible inéligible).
+  - `tests/test_s9d_setup.py:29`, `tests/test_s9d_setup_openai.py:102`, `tests/test_s5b_assets.py:733` — `(workspace: ./workspaces/bughunter_<target>/)`.
+  - `tests/test_s9c_packaging_paths.py:33, 41` — `"workspaces/bughunter_<target>/scope.json"` / ``"`workspaces/bughunter_<target>/scope.json`"``.
+  - `tests/test_s9d_plugin_commands.py` — l. 30 `WORKSPACE = "workspaces/bughunter_<target>/"` ; l. 64 `DESCRIPTION` = même texte avec
+    `over the workspace workspaces/bughunter_<target>/ of the current folder` ; l. 181 `"workspaces/bughunter_<target>/scope.json"` ; l. 195
+    `== "0.3.1"` ; l. 206 `"In-scope asset that already has workspaces/bughunter_<target>/scope.json "` ; l. 233 `"workspaces/bughunter_<target>/"`.
+  - Tout AUTRE test rouge au gate parce qu'il supposait le défaut CWD : même substitution mécanique, signalée au reviewer et ajoutée à I319 ; JAMAIS de
+    régénération de golden.
+- **(f) Docs / packaging (règle §S10-WS.1.7 ; lignes à 14f6c25)** :
+  - `README.md` : 72, 89, 103, 162, 203, 420, 497, 541, 554, 563, 577, 595, 699, 804, 865, 875, 879 (« refs … relatives (`workspaces/bughunter_<t>/raw/…`) »),
+    880 (`./workspaces/bughunter_bench/`), 881 (« (`workspaces/`; the legacy `bughunter_*/` stays ignored) »), 886, 905 (note S5 :
+    `mkdir -p workspaces && mv state/<t> workspaces/bughunter_<t>` et `state/bench` → `workspaces/bughunter_bench`) + note §S10-WS.6, 910, 935, 948.
+    INCHANGÉS : 328 (`./state/`), 779 (`/var/lib/…`), 888 (`$BUGHUNTER_STATE_DIR/…`).
+  - `SHAKEDOWN.md` : 14, 50, 62 (« `workspaces/` (and the legacy `bughunter_*/`) is gitignored »), 78, 96 (`mv workspaces/bughunter_http_localhost_3000
+    workspaces/bughunter_run-opus`), 103, 108, 109, 114, 123, 138, 463 (`./workspaces/bughunter_bench/`), 474, 475, 492-494, 522. INCHANGÉS : 145, 250, 256.
+  - `packaging/README.md:39`, `packaging/chatgpt/instructions.md:27` : « `workspaces/bughunter_<target>/scope.json` in the working directory
+    (`$BUGHUNTER_STATE_DIR/bughunter_<target>/scope.json` when set) » ; `packaging/chatgpt/connector.json:7` (`$comment`).
+  - `packaging/{pi/instructions.md:4, pi/README.md:33-34, opencode/README.md:32-33, qwencode/README.md:20 (`workspaces/bughunter_${BUGHUNTER_TARGET}/`),
+    31-32, qwencode/instructions.md:5}` : « the folder that holds `workspaces/` » / `workspaces/bughunter_<target>/…`.
+  - `packaging/claude/README.md:21, 51, 61, 64` ; `packaging/claude/bughunter-plugin/README.md:13, 38, 42` (39 `$BUGHUNTER_STATE_DIR/…` INCHANGÉ) ;
+    `packaging/claude/bughunter-plugin/commands/{scope,recon,notebook,hunt,validate,report,campaign}.md` : TOUTES les occurrences (frontmatter
+    `description:` compris) sauf la parenthèse `$BUGHUNTER_STATE_DIR/bughunter_<target>/` ; `.claude-plugin/plugin.json` : `version` `0.3.1`,
+    `description` et `userConfig.target.description` = textes de (e) ci-dessus.
+  - `packaging/systemd/README.md` : 431, 438 SEULEMENT (mentions du CWD) ; 29-35, 165, 391, 459, 507 (sous `$BUGHUNTER_STATE_DIR`/`state/`) INCHANGÉS.
+  - `scripts/install.sh:8` (commentaire) et `Dockerfile:68` (commentaire : « unset, targets land in ./workspaces/bughunter_<target>/ (S10-WS) »).
+    `docker-compose.yml` (pose la variable) INCHANGÉ.
+
+### S10-WS.6 Note de compatibilité (texte EXACT, README section Workspace, après la note S5 l. 905 ; reprise en une ligne dans SHAKEDOWN près de la l. 14)
+> **Upgrading from a root-level layout (before S10-WS).** Per-target folders used to live as `bughunter_<target>/` directly in the current folder;
+> they now live in `workspaces/bughunter_<target>/`. Nothing is migrated: an old folder is simply ignored (never read, moved or deleted). Move it by
+> hand — `mkdir -p workspaces && mv bughunter_<target> workspaces/` — or rerun `bughunter recon <target>`. With `$BUGHUNTER_STATE_DIR` set nothing
+> changes. Refs in a moved folder keep their old form (`bughunter_<t>/raw/…`): `bughunter notebook` still resolves them; a campaign report prints them
+> as is. Old folders stay gitignored (`bughunter_*/`).
+
+### S10-WS.7 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I310 Résolveurs par défaut** — sans variable OU variable vide : `workspace_root() == Path("workspaces")`, `target_dir("t") ==
+  Path("workspaces/bughunter_t")`, `target_dir("*.example.com") == Path("workspaces/bughunter_example.com")`, `bench_dir() ==
+  Path("workspaces/bughunter_bench")`, `scope_view_path("t") == Path("workspaces/bughunter_t/scope.md")` ; aucun n'est absolu. (test_s5_paths.py)
+- **I311 CWD vierge** — CWD vide, sans variable, `bughunter recon example.com` (exit 0) ⇒ le CWD ne contient QUE `workspaces/`, qui ne contient QUE
+  `bughunter_example.com/` avec `scope.json`, `scope.md` et `raw/katana/…` ; stdout `-> workspaces/bughunter_example.com/endpoints.jsonl` ; toute ref
+  des ledgers commence par `workspaces/bughunter_example.com/raw/`, relative, sans `tmp_path` ; ni `.runner` ni `state/` ni `models/` dans le CWD.
+  (test_s5_paths.py, I119 réécrit)
+- **I312 Override inchangé** — variable = `D` (absolue ; et relative `st`) : `target_dir("t") == D/"bughunter_t"`, `bench_dir() == D/"bughunter_bench"` ;
+  après `bughunter recon example.com`, `D/bughunter_example.com/scope.json` existe et AUCUN chemin nommé `workspaces` n'existe sous le CWD ni sous `D`
+  (`rglob`). Tous les tests/goldens qui posent la variable : diff NUL. (test_s5_paths.py)
+- **I313 État runner inchangé** — `runner_state_root()` == override sinon `$XDG_STATE_HOME/bughunter` ; run non surveillé sans variable (l. 669-681) :
+  journal `requests/<host>.jsonl` sous `xdg-state/bughunter/.runner/`, aucun `.runner` sous le CWD ni sous `workspaces/`. (test_s5_paths.py)
+- **I314 Création paresseuse** — dans un CWD vide, appeler `workspace_root()`, `target_dir("t")`, `bench_dir()`, `scope_view_path("t")` laisse le CWD
+  VIDE ; `bughunter notebook example.com` sans espace ⇒ exit 2 et pas de `workspaces/`. (test_s5_paths.py)
+- **I315 Aucune migration** — CWD contenant `bughunter_example.com/scope.json` (contenu marqueur) et `state/x` ; `bughunter recon example.com` sans
+  variable ⇒ instantané (chemins + octets) de `bughunter_example.com/` et `state/` IDENTIQUE avant/après ; nouvel espace dérivé de la cible dans
+  `workspaces/bughunter_example.com/scope.json` (≠ marqueur). (test_s5_paths.py)
+- **I316 gitignore** — `.gitignore` contient les lignes EXACTES `workspaces/`, `bughunter_*/`, `state/` (test_s5_paths.py) ; reviewer :
+  `git check-ignore -q workspaces/x && git check-ignore -q workspaces/bughunter_t/raw/a && git check-ignore -q bughunter_t/x && git check-ignore -q
+  state/x` ⇒ exit 0.
+- **I317 Refs du notebook** — espace `workspaces/bughunter_demo.example/`, CWD parent de `workspaces/` : un finding dont `request_ref`/`response_ref`
+  sont en forme NOUVELLE `workspaces/bughunter_demo.example/raw/http/…` produit son brouillon `findings/<id>.md` (`bughunter notebook demo.example`) ;
+  en forme LEGACY `bughunter_demo.example/raw/http/…` aussi ; une ref vers `workspaces/bughunter_other/raw/…` (fichier réel) ou `…/raw/../scope.json`
+  ⇒ inéligible. (test_notebook.py)
+- **I318 Textes utilisateur** — le wizard `setup` imprime `(workspace: ./workspaces/bughunter_<target>/)` (test_s9d_setup.py, test_s9d_setup_openai.py,
+  test_s5b_assets.py) ; `plugin.json` version `0.3.1` + description/userConfig de §S10-WS.5(e), chaque commande du plugin contient
+  `workspaces/bughunter_<target>/`, packaging/README + chatgpt contiennent `` `workspaces/bughunter_<target>/scope.json` `` (test_s9d_plugin_commands.py,
+  test_s9c_packaging_paths.py) ; reviewer : `grep -rn '\./bughunter_' README.md SHAKEDOWN.md packaging scripts/install.sh Dockerfile src/bughunter` VIDE.
+- **I319 Périmètre** (reviewer, git) — `git diff --stat 14f6c25` ⊂ {`PLAN.md`, `.gitignore`, `README.md`, `SHAKEDOWN.md`, `Dockerfile`,
+  `scripts/install.sh`, fichiers `packaging/**` de §S10-WS.5(f), `src/bughunter/config.py`, `src/bughunter/notebook/writer.py`, `src/bughunter/cli.py`
+  (EXACTEMENT 2 lignes, 980/1035), les 9 fichiers de test de §S10-WS.5(e) (+ ceux signalés)} ; `git diff 14f6c25 -- tests/golden src/bughunter/security
+  src/bughunter/tools src/bughunter/llm src/bughunter/orchestrator src/bughunter/runner src/bughunter/mcp src/bughunter/campaign docker-compose.yml`
+  VIDE ; aucune régénération de golden (`check.sh`).
+
+### S10-WS.8 Rôles et fichiers FIGÉS
+- **architect** : `PLAN.md`.
+- **core-engineer** : TOUT §S10-WS.5 (a)–(f) (code, `.gitignore`, tests, docs/packaging).
+- **reviewer** (sans écriture) : gate `./scripts/check.sh`, I310–I319, relecture binaire ; mutants attendus ROUGES : (1) repli `Path()` conservé
+  (I310/I311) ; (2) `bench_dir` resté à `Path("bughunter_bench")` (I310) ; (3) niveau `workspaces/` ajouté sous l'override (I312) ; (4)
+  `runner_state_root` déplacé sous `workspaces/` (I313) ; (5) `mkdir` dans le résolveur (I314) ; (6) déplacement/copie automatique d'un
+  `./bughunter_<t>/` (I315) ; (7) ligne `workspaces/` retirée du `.gitignore` (I316) ; (8) `_raw_ref` gardant SEULEMENT `target_dir.parent` (I317,
+  forme nouvelle) ; (8bis) `_raw_ref` SEULEMENT depuis le CWD (I317, forme legacy) ; (8ter) candidat sans confinement `raw_root` (I317, autre cible).
+
+### S10-WS.9 Hypothèses prises (S10-WS)
+- **hyp. 568** Constante `WORKSPACES_DIR_NAME = "workspaces"` non configurable à part : l'override `$BUGHUNTER_STATE_DIR` couvre déjà toute
+  relocalisation ; un second réglage doublerait les combinaisons à tester sans besoin.
+- **hyp. 569** Aucun niveau `workspaces/` sous l'override : préserve octet pour octet les dispositions systemd/docker (`$STATE_DIR/bughunter_<t>`, frère
+  de `.runner/`) et TOUS les goldens ⇒ zéro migration pour les services déployés.
+- **hyp. 570** `bench_dir` suit le défaut : il est frère des dossiers cibles et une cible nommée `bench` le partage (S5) ; le séparer casserait ce lien.
+- **hyp. 571** Ni migration, ni détection, ni avertissement : déplacer des preuves brutes est irréversible (peut traverser des systèmes de fichiers) ;
+  décision utilisateur ; une note manuelle suffit et l'ancien dossier reste gitignoré.
+- **hyp. 572** `_raw_ref` essaie le CWD PUIS `target_dir.parent` (au lieu de basculer sur le seul CWD) : la forme écrite par `write_raw` est relative
+  au CWD ; la base legacy garde lisibles les ledgers d'avant S10-WS déplacés à la main et la fixture S8-B sans la réécrire ; le confinement `<t>/raw`
+  par candidat rend l'ajout d'une base sans effet sur la sûreté. Corrige aussi le bug latent d'une override RELATIVE. Précise hyp. 452.
+- **hyp. 573** Docstrings, commentaires et aides argparse qui nomment `bughunter_<t>/` GÉNÉRIQUEMENT (nom de dossier vrai sous les deux racines) ne
+  sont PAS touchés ; seuls les littéraux explicitement relatifs au CWD (`./bughunter_<…>`) et les docs utilisateur changent : diff minimal.
+- **hyp. 574** Plugin Claude Code `0.3.0 → 0.3.1` : les textes des commandes (chemins) changent et le rafraîchissement d'un plugin installé se fonde sur
+  la version ; correctif (patch) car le comportement des commandes est inchangé hors chemin.
+- **hyp. 575** `campaign/report.py` `_relative_ref` (base CWD) INCHANGÉ : les refs nouvelles se résolvent sous `<t>/` ; une ref legacy d'un dossier
+  déplacé retombe sur la chaîne de ref expurgée (cosmétique, aucune preuve perdue) — documenté dans la note §S10-WS.6.

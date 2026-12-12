@@ -977,7 +977,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print("  1. export ANTHROPIC_API_KEY=...   (in your shell or a .env file; never in "
               "config.toml)")
         print("  2. bughunter doctor")
-        print("  3. bughunter recon <target>   (workspace: ./bughunter_<target>/)")
+        print("  3. bughunter recon <target>   (workspace: ./workspaces/bughunter_<target>/)")
         print("  4. bughunter hunt <target>   (or /hunt <target> in Claude Code)")
         return 0
     request: SetupRequest | None
@@ -1032,7 +1032,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         print(f"note: {note}")
     print("next steps:")
     print("  1. bughunter doctor")
-    print("  2. bughunter recon <target>   (workspace: ./bughunter_<target>/)")
+    print("  2. bughunter recon <target>   (workspace: ./workspaces/bughunter_<target>/)")
     print("  3. bughunter hunt <target>   (or /hunt <target> in Claude Code)")
     return 0
 

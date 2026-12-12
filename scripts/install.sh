@@ -5,7 +5,8 @@
 #   ./scripts/install.sh --link    # + symlink ${PREFIX:-/usr/local}/bin/bughunter
 #
 # After it, `bughunter` runs from ANY directory: model cards and skills ship inside the
-# package, per-target data goes to ./bughunter_<target>/ in the directory you run it from.
+# package, per-target data goes to ./workspaces/bughunter_<target>/ in the directory you run
+# it from.
 # The uv install is EDITABLE: it keeps reading this checkout (do not move or delete it).
 # Idempotent: re-running repeats the same install command (a no-op when unchanged).
 # Only the installer contacts the network (package registries). Never elevates privileges:

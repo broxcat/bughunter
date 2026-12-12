@@ -103,18 +103,19 @@ def test_i119_recon_in_a_virgin_workspace(ws: Path, tmp_path: Path,
                                           capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["recon", TARGET]) == 0
     out = capsys.readouterr()
-    assert (ws / WS / "scope.json").is_file()
-    assert (ws / WS / "scope.md").is_file()
-    assert [p.name for p in ws.iterdir()] == [WS]          # nothing else in the CWD
+    assert (ws / "workspaces" / WS / "scope.json").is_file()
+    assert (ws / "workspaces" / WS / "scope.md").is_file()
+    assert [p.name for p in ws.iterdir()] == ["workspaces"]  # nothing else in the CWD
+    assert [p.name for p in (ws / "workspaces").iterdir()] == [WS]
     assert not (ws / "state").exists() and not (ws / "models").exists()
     assert not any(p.name == ".runner" for p in ws.rglob("*"))
-    assert list((ws / WS / "raw" / "katana").iterdir())    # raw evidence inside the workspace
+    assert list((ws / "workspaces" / WS / "raw" / "katana").iterdir())  # raw evidence inside
     # stdout paths stay relative; nothing of the HOME / tmp path anywhere on disk or output
-    assert f"-> {WS}/endpoints.jsonl" in out.out
+    assert f"-> workspaces/{WS}/endpoints.jsonl" in out.out
     assert str(tmp_path) not in out.out + out.err
     assert str(tmp_path) not in files_text(ws)
     refs: list[str] = []
-    for ledger in (ws / WS).glob("*.jsonl"):
+    for ledger in (ws / "workspaces" / WS).glob("*.jsonl"):
         for line in ledger.read_text(encoding="utf-8").splitlines():
             refs += raw_refs(json.loads(line))
     ctx = RunCtx(target=TARGET, raw_dir=config.raw_dir(TARGET), tool_output_max_tokens=64,
@@ -122,16 +123,16 @@ def test_i119_recon_in_a_virgin_workspace(ws: Path, tmp_path: Path,
     refs.append(write_raw(ctx, "katana", "x", "txt"))       # the ref a tool hands the ledgers
     assert refs
     for ref in refs:
-        assert ref.startswith(f"{WS}/raw/") and str(tmp_path) not in ref, ref
+        assert ref.startswith(f"workspaces/{WS}/raw/") and str(tmp_path) not in ref, ref
         assert not Path(ref).is_absolute()
 
 
 def test_i119_resolvers_are_relative_without_the_variable(ws: Path) -> None:
-    assert config.workspace_root() == Path()
-    assert config.target_dir("t") == Path("bughunter_t")
-    assert config.target_dir("*.example.com") == Path("bughunter_example.com")
-    assert config.bench_dir() == Path("bughunter_bench")
-    assert config.scope_view_path("t") == Path("bughunter_t") / "scope.md"
+    assert config.workspace_root() == Path("workspaces")
+    assert config.target_dir("t") == Path("workspaces/bughunter_t")
+    assert config.target_dir("*.example.com") == Path("workspaces/bughunter_example.com")
+    assert config.bench_dir() == Path("workspaces/bughunter_bench")
+    assert config.scope_view_path("t") == Path("workspaces/bughunter_t") / "scope.md"
 
 
 def test_i119_resolvers_create_nothing(ws: Path, tmp_path: Path) -> None:
@@ -254,7 +255,7 @@ def test_i121_recon_and_kill_land_under_the_variable(ws: Path, tmp_path: Path,
 def test_i121_an_empty_variable_counts_as_unset(ws: Path, tmp_path: Path,
                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", "")
-    assert config.workspace_root() == Path()
+    assert config.workspace_root() == Path("workspaces")
     assert config.runner_state_root() == xdg_runner(tmp_path)
 
 
@@ -412,12 +413,12 @@ def test_i123_values_are_escaped(value: str) -> None:
 
 
 def _scope_json(ws: Path) -> Path:
-    return ws / WS / "scope.json"
+    return ws / "workspaces" / WS / "scope.json"
 
 
 def test_i123_second_command_does_not_rewrite(ws: Path) -> None:
     assert main(["recon", TARGET]) == 0
-    view = ws / WS / "scope.md"
+    view = ws / "workspaces" / WS / "scope.md"
     st = view.stat()
     scope_bytes = _scope_json(ws).read_bytes()
     assert main(["recon", TARGET]) == 0
@@ -434,7 +435,7 @@ def test_i123_edited_scope_refreshes_the_view(ws: Path) -> None:
     edited = json.dumps({"assets": [TARGET], "exclusions": ["admin.example.com"]})
     _scope_json(ws).write_text(edited, encoding="utf-8")
     assert main(["recon", TARGET]) == 0
-    view = (ws / WS / "scope.md").read_text(encoding="utf-8")
+    view = (ws / "workspaces" / WS / "scope.md").read_text(encoding="utf-8")
     assert '"admin.example.com"' in view and "## Exclusions (1)" in view
     assert _scope_json(ws).read_text(encoding="utf-8") == edited
 
@@ -442,7 +443,7 @@ def test_i123_edited_scope_refreshes_the_view(ws: Path) -> None:
 def test_i123_invalid_scope_keeps_the_view(ws: Path, tmp_path: Path,
                                            capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["recon", TARGET]) == 0
-    view = ws / WS / "scope.md"
+    view = ws / "workspaces" / WS / "scope.md"
     before = view.read_bytes()
     _scope_json(ws).write_text("{not json", encoding="utf-8")
     capsys.readouterr()
@@ -472,25 +473,25 @@ def test_i123_unwritable_view_changes_nothing(ws: Path, tmp_path: Path,
         other = tmp_path / name
         other.mkdir()
         monkeypatch.chdir(other)
-        (other / WS).mkdir()
+        (other / "workspaces" / WS).mkdir(parents=True)
         if name == "dir":
-            (other / WS / "scope.md").mkdir()             # a directory where the view goes
+            (other / "workspaces" / WS / "scope.md").mkdir()     # a directory where the view goes
         else:  # a read-only folder, emulated (root ignores mode bits): the write is refused
             def refuse(path: Path, text: str) -> None:
                 raise PermissionError(13, "Permission denied")
             monkeypatch.setattr("bughunter.memory.durable.atomic_write_text", refuse)
         assert _recon_outcome(capsys) == normal, name
         assert _recon_outcome(capsys)[0] == normal[0]
-        assert (other / WS / "scope.json").is_file()
-        assert not (other / WS / "scope.md").is_file()
+        assert (other / "workspaces" / WS / "scope.json").is_file()
+        assert not (other / "workspaces" / WS / "scope.md").is_file()
 
 
 def test_i123_write_scope_view_contract(ws: Path) -> None:
     scope = Scope(assets=[detect_scope_asset(TARGET)], exclusions=[])
-    (ws / WS).mkdir()
+    (ws / "workspaces" / WS).mkdir(parents=True)
     assert config.write_scope_view(TARGET, scope) is True
     assert config.write_scope_view(TARGET, scope) is False          # identical => untouched
-    view = ws / WS / "scope.md"
+    view = ws / "workspaces" / WS / "scope.md"
     view.write_bytes(b"\xff\xfe")                                     # undecodable => False
     assert config.write_scope_view(TARGET, scope) is False
     view.unlink()
@@ -533,13 +534,13 @@ def test_i123_unattended_and_runner_paths_never_write_the_view() -> None:
 def test_i123_direct_load_scope_paths_write_no_view(ws: Path) -> None:
     from bughunter.cli import _campaign_scope
 
-    (ws / WS).mkdir()
+    (ws / "workspaces" / WS).mkdir(parents=True)
     _scope_json(ws).write_text(json.dumps({"assets": [TARGET], "exclusions": []}),
                                encoding="utf-8")
     assert _campaign_scope(TARGET, view=False) is not None
-    assert not (ws / WS / "scope.md").exists()
+    assert not (ws / "workspaces" / WS / "scope.md").exists()
     assert _campaign_scope(TARGET) is not None              # attended: the view appears
-    assert (ws / WS / "scope.md").is_file()
+    assert (ws / "workspaces" / WS / "scope.md").is_file()
 
 
 # --- I124 child_env ---------------------------------------------------------------------------
@@ -597,10 +598,11 @@ def test_i125_old_state_is_neither_read_nor_touched(ws: Path, tmp_path: Path,
     capsys.readouterr()
     assert main(["recon", TARGET]) == 0                   # the old KILL stops nothing
     err = capsys.readouterr().err
-    assert json.loads((ws / WS / "scope.json").read_text(encoding="utf-8"))["assets"] == [TARGET]
+    new = ws / "workspaces" / WS / "scope.json"
+    assert json.loads(new.read_text(encoding="utf-8"))["assets"] == [TARGET]
     assert tree(old) == before
     assert "state" not in err and TARGET not in err
-    assert sorted(p.name for p in ws.iterdir()) == [WS, "state"]
+    assert sorted(p.name for p in ws.iterdir()) == ["state", "workspaces"]
 
 
 # --- review fixes: aliases of a target flag, real-process XDG root, unattended journal ----------
@@ -610,10 +612,10 @@ ACME = "bughunter_acme"
 
 def test_unkill_refuses_an_alias_of_a_target_flag_without_the_variable(
         ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    flag = ws / ACME / "KILL_LLM"                      # the target's LLM stop, engaged
-    flag.parent.mkdir()
+    flag = ws / "workspaces" / ACME / "KILL_LLM"       # the target's LLM stop, engaged
+    flag.parent.mkdir(parents=True)
     flag.write_text("posed by hand\n", encoding="utf-8")
-    monkeypatch.setenv("BUGHUNTER_KILL_FILE", f"{ACME}/KILL_LLM")
+    monkeypatch.setenv("BUGHUNTER_KILL_FILE", f"workspaces/{ACME}/KILL_LLM")
     assert main(["runner", "unkill"]) == 2
     assert "nothing was lifted" in capsys.readouterr().err
     assert flag.read_text(encoding="utf-8") == "posed by hand\n"
@@ -624,12 +626,13 @@ def test_kill_skips_an_alias_of_a_target_flag_as_with_the_variable(
         capsys: pytest.CaptureFixture[str]) -> None:
     outcomes = []
     for variable in (False, True):
-        root = tmp_path / "vps" if variable else ws
+        root = tmp_path / "vps" if variable else ws / "workspaces"
         if variable:
             monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(root))
         (root / ACME).mkdir(parents=True)
         alias = root / ACME / "KILL"                   # the OTHER family's target flag
-        monkeypatch.setenv("BUGHUNTER_LLM_KILL_FILE", str(alias) if variable else f"{ACME}/KILL")
+        monkeypatch.setenv("BUGHUNTER_LLM_KILL_FILE",
+                           str(alias) if variable else f"workspaces/{ACME}/KILL")
         capsys.readouterr()
         code = main(["runner", "kill", "--llm"])
         err = capsys.readouterr().err
@@ -666,12 +669,13 @@ def test_an_unattended_resume_journals_under_the_xdg_root(
     from _unattended_rig import make_rig
 
     rig = make_rig(tmp_path / "ws", monkeypatch)
-    monkeypatch.delenv("BUGHUNTER_STATE_DIR")         # no variable: workspace = CWD
+    monkeypatch.delenv("BUGHUNTER_STATE_DIR")         # no variable: workspace = ./workspaces
     cwd = tmp_path / "ws"
-    tdir = cwd / f"bughunter_{RIG_HOST}"
+    tdir = cwd / "workspaces" / f"bughunter_{RIG_HOST}"
+    (cwd / "workspaces").mkdir()
     shutil.move(str(rig.tdir), str(tdir))
     rig.state.rmdir()
-    rig = dataclasses.replace(rig, state=cwd, tdir=tdir)
+    rig = dataclasses.replace(rig, state=cwd / "workspaces", tdir=tdir)
     assert config.target_dir(RIG_HOST).absolute() == tdir
     rig.ready_to_hunt()
     assert rig.unattended() in (0, 11) and rig.target.seen
@@ -679,3 +683,56 @@ def test_an_unattended_resume_journals_under_the_xdg_root(
     assert journal.is_file() and journal.read_text(encoding="utf-8")
     assert not any(p.name == ".runner" for p in cwd.rglob("*"))
     assert not (cwd / "state").exists()
+
+
+# --- S10-WS: per-target folders under ./workspaces/ (I312, I314, I315, I316) ------------------
+
+def _named_workspaces(root: Path) -> list[Path]:
+    return [p for p in root.rglob("*") if p.name == "workspaces"] if root.exists() else []
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_i312_the_override_adds_no_workspaces_level(ws: Path, tmp_path: Path, absolute: bool,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    value = str(tmp_path / "vps") if absolute else "st"
+    monkeypatch.setenv("BUGHUNTER_STATE_DIR", value)
+    d = Path(value)
+    assert config.workspace_root() == d
+    assert config.target_dir("t") == d / "bughunter_t"
+    assert config.bench_dir() == d / "bughunter_bench"
+    assert main(["recon", TARGET]) == 0
+    assert (d / WS / "scope.json").is_file()
+    assert _named_workspaces(ws) == [] and _named_workspaces(d) == []
+    assert not (ws / "workspaces").exists()
+
+
+def test_i314_resolvers_and_a_refused_notebook_create_nothing(
+        ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config.workspace_root()
+    config.target_dir("t")
+    config.bench_dir()
+    config.scope_view_path("t")
+    assert list(ws.iterdir()) == []
+    assert main(["notebook", TARGET]) == 2                # no workspace yet: refused
+    assert list(ws.iterdir()) == [] and not (ws / "workspaces").exists()
+
+
+def test_i315_a_root_level_workspace_is_neither_migrated_nor_touched(
+        ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    marker = json.dumps({"assets": ["marker.example"], "exclusions": []})
+    (ws / WS).mkdir()
+    (ws / WS / "scope.json").write_text(marker, encoding="utf-8")
+    (ws / "state").mkdir()
+    (ws / "state" / "x").write_text("old\n", encoding="utf-8")
+    old_ws, old_state = tree(ws / WS), tree(ws / "state")
+    assert main(["recon", TARGET]) == 0
+    assert tree(ws / WS) == old_ws and tree(ws / "state") == old_state
+    new = (ws / "workspaces" / WS / "scope.json").read_text(encoding="utf-8")
+    assert new != marker and json.loads(new)["assets"] == [TARGET]
+    assert sorted(p.name for p in ws.iterdir()) == sorted([WS, "state", "workspaces"])
+
+
+def test_i316_gitignore_keeps_the_legacy_lines_and_adds_workspaces() -> None:
+    lines = (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    for line in ("workspaces/", "bughunter_*/", "state/"):
+        assert line in lines, line

@@ -8,15 +8,16 @@ The engine proposes at checkpoints, **the human decides**. Never approve, reject
 anything on the user's behalf.
 
 **Ground rules.** The active target is the `target:` line of the bughunter MCP `status`
-tool; its workspace is `bughunter_<target>/` in the folder where Claude Code runs (under
-`$BUGHUNTER_STATE_DIR` when that variable is set). The server serves that one target only:
+tool; its workspace is `workspaces/bughunter_<target>/` in the folder where Claude Code runs
+(`$BUGHUNTER_STATE_DIR/bughunter_<target>/` when that variable is set). The server serves
+that one target only:
 if `$ARGUMENTS` names another target, stop and tell the user to change the plugin's
 `userConfig.target`. The workspace User-Agent applies to every request;
 `bughunter user-agent <target>` shows it, and it is never changed from this chat. Report
 bounded facts only (counts, paths, refs): cite `raw/` evidence by ref, never paste it. Scope
 is enforced in code, mutation is OFF, and nothing is ever submitted.
 
-1. **Show state.** The campaign lives in `bughunter_<target>/campaign.json`. Use the
+1. **Show state.** The campaign lives in `workspaces/bughunter_<target>/campaign.json`. Use the
    read-only commands (no model, no network):
    - `bughunter campaign status <target>` — items and pending checkpoints.
    - `bughunter campaign review <target>` — the pending checkpoint in detail.

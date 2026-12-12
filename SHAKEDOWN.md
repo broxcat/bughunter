@@ -11,7 +11,9 @@ Target throughout: **`http://localhost:3000`** (Juice Shop). A single-label URL 
 
 Install `bughunter` once from the repo (`./scripts/install.sh`, see the README "Get Started"),
 then run every command below from ONE working folder: the target's workspace is
-`./bughunter_http_localhost_3000/` in that folder (scope, ledgers, raw evidence).
+`./workspaces/bughunter_http_localhost_3000/` in that folder (scope, ledgers, raw evidence).
+A root-level `bughunter_<target>/` from before S10-WS is ignored, never migrated: move it by
+hand (`mkdir -p workspaces && mv bughunter_<target> workspaces/`, README "Where bughunter writes").
 
 ---
 
@@ -47,7 +49,7 @@ docker run -d -p 127.0.0.1:3000:3000 --name juiceshop bkimminich/juice-shop:v17.
 ### 1.3 Test accounts for `validate` (gitignored — never committed)
 
 Create two users in Juice Shop, give the victim a distinguishing basket item, then write
-`bughunter_http_localhost_3000/accounts.json` in your working folder (the recon of §2 creates
+`workspaces/bughunter_http_localhost_3000/accounts.json` in your working folder (the recon of §2 creates
 the folder; `mkdir -p` it if you write this file first):
 ```json
 {
@@ -59,7 +61,7 @@ the folder; `mkdir -p` it if you write this file first):
   "id_map": { "/rest/basket/{id}": [<A's basket id>, <B's basket id>] }
 }
 ```
-(The workspace is local and `bughunter_*/` is gitignored in the repo; tokens never leave
+(The workspace is local and `workspaces/` (and the legacy `bughunter_*/`) is gitignored in the repo; tokens never leave
 your disk.)
 
 ---
@@ -75,7 +77,7 @@ export PATH="$HOME/.local/bin:$PATH"   # where uv tool / pipx put `bughunter`, i
 T=http://localhost:3000
 
 # --- deterministic recon (once; reused by both models) ---
-bughunter recon "$T"      # -> bughunter_http_localhost_3000/: scope.json, endpoints.jsonl,
+bughunter recon "$T"      # -> workspaces/bughunter_http_localhost_3000/: scope.json, endpoints.jsonl,
                           #    assets.json, recon.md
 bughunter notebook "$T"   # offline: ranked hunt.md (no model, no request)
 
@@ -93,25 +95,25 @@ bughunter report "$T"
 ```
 
 Tip: to keep the two runs' trajectories separate, archive the workspace between runs
-(`mv bughunter_http_localhost_3000 bughunter_run-opus`; the `bughunter_` prefix keeps it
+(`mv workspaces/bughunter_http_localhost_3000 workspaces/bughunter_run-opus`; the `bughunter_` prefix keeps it
 gitignored), then re-run `recon` and copy `accounts.json` back before run B — both runs are
 tagged by `model_id` regardless.
 
 ### Optional — campaign mode (semi-autonomous, human checkpoints)
 
 Same target, same `accounts.json`. `campaign run` refuses to start without an explicit
-`bughunter_<t>/scope.json` (exit 2), so if you archived the workspace (tip above), derive the
+`workspaces/bughunter_<t>/scope.json` (exit 2), so if you archived the workspace (tip above), derive the
 scope again with `recon` and put `accounts.json` (§1.3) back before running. The campaign
 pauses (exit 10) at each default gate (`after_recon` only if recon discovered a new asset,
 `before_hunt`, `before_report`); nothing is ever submitted and the report is a local file.
 ```bash
-bughunter recon "$T"                     # derives bughunter_http_localhost_3000/scope.json
-cp bughunter_run-haiku/accounts.json bughunter_http_localhost_3000/   # archived copy (§1.3)
+bughunter recon "$T"                     # derives workspaces/bughunter_http_localhost_3000/scope.json
+cp workspaces/bughunter_run-haiku/accounts.json workspaces/bughunter_http_localhost_3000/   # archived copy (§1.3)
 bughunter --model claude-opus campaign run    "$T"   # -> exit 10
 bughunter campaign review  "$T"                      # read the checkpoint
 bughunter campaign approve "$T" <ck_id> --all        # or --only '#1,#2'
 bughunter --model claude-opus campaign resume "$T"   # repeat until exit 0
-bughunter campaign status  "$T"       # state=done, report under bughunter_<t>/reports/
+bughunter campaign status  "$T"       # state=done, report under workspaces/bughunter_<t>/reports/
 ```
 Check: no hunt request before the `before_hunt` approval (trajectories), the report lists
 only the findings approved at `before_report`, and it is marked NOT SUBMITTED.
@@ -120,7 +122,7 @@ Per-phase cards (optional): the same chain with `--routing example` (the shipped
 `models/routing/example.yaml`: surface on Claude Haiku, hunt/validate on Claude Opus) instead
 of `--model` on `campaign run` AND every `campaign resume` (another routing is refused, exit 2,
 unless `--reroute`). Check: `campaign status "$T"` shows
-`routing=surface:…,hunt:…,validate:…`; each line of `bughunter_<t>/campaign_cards.jsonl` maps
+`routing=surface:…,hunt:…,validate:…`; each line of `workspaces/bughunter_<t>/campaign_cards.jsonl` maps
 every card to its trajectory `run_id`; in
 `trajectories.jsonl` the `surface` agent steps carry the Claude Haiku `model_id`, the `hunter`/
 `validator` ones Claude Opus's.
@@ -135,7 +137,7 @@ bughunter --model claude-opus mcp serve  "$T"     # stdio server
 See `packaging/` for the client bundles: Claude Code (the plugin pipeline `/scope` → `/recon` →
 `/notebook` → `/hunt` → `/validate` → `/report`, no API key, no card), ChatGPT, Pi, OpenCode
 and Qwen Code. Launch the client from the working folder that holds
-`bughunter_http_localhost_3000/`: the server refuses to start without its `scope.json`.
+`workspaces/bughunter_http_localhost_3000/`: the server refuses to start without its `scope.json`.
 
 ### Annex — unattended runner on the VPS (S4, optional)
 
@@ -460,7 +462,7 @@ bump a tool, change its tag in the script, the Dockerfile and README.md together
 
 `bench` runs a suite against a card and prints metrics (solve-rate, steps, FP-rate, cost,
 overflow). With no Docker/challenges in scope, each available challenge is reported SKIP.
-Its files go to `./bughunter_bench/`.
+Its files go to `./workspaces/bughunter_bench/`.
 ```bash
 export BUGHUNTER_XBOW_ROOT=/path/to/xbow          # local challenges (gitignored)
 bughunter --model claude-opus  bench --json
@@ -471,8 +473,8 @@ bughunter --model claude-haiku bench --json
 
 ## 3. Where to read the results
 
-All under `bughunter_<target>/` in the folder you ran the commands from (here
-`bughunter_http_localhost_3000/`):
+All under `workspaces/bughunter_<target>/` in the folder you ran the commands from (here
+`workspaces/bughunter_http_localhost_3000/`):
 
 | File | What it holds |
 |------|---------------|
@@ -489,9 +491,9 @@ All under `bughunter_<target>/` in the folder you ran the commands from (here
 
 Quick reads:
 ```bash
-jq -r 'select(.outcome=="budget_exceeded") | .step' bughunter_http_localhost_3000/trajectories.jsonl
-jq -r '[.tokens.prompt, .tokens.completion] | @tsv'   bughunter_http_localhost_3000/trajectories.jsonl
-jq -r '.title + " -> " + (.validator.verdict // "unvalidated")' bughunter_http_localhost_3000/findings.jsonl
+jq -r 'select(.outcome=="budget_exceeded") | .step' workspaces/bughunter_http_localhost_3000/trajectories.jsonl
+jq -r '[.tokens.prompt, .tokens.completion] | @tsv'   workspaces/bughunter_http_localhost_3000/trajectories.jsonl
+jq -r '.title + " -> " + (.validator.verdict // "unvalidated")' workspaces/bughunter_http_localhost_3000/findings.jsonl
 ```
 
 ---
@@ -519,7 +521,7 @@ one model fails — the comparison is the deliverable.
 
 ### If something looks off
 - No endpoints → external recon tools absent (fine) but confirm the URL seed is present:
-  `grep rest/basket bughunter_http_localhost_3000/endpoints.jsonl` (recon seeds the in-scope
+  `grep rest/basket workspaces/bughunter_http_localhost_3000/endpoints.jsonl` (recon seeds the in-scope
   URL even with no Go tools; the auth basket endpoint needs the crawl or the agent to probe).
 - `validate` complains about accounts → see §1.3 (needs `attacker`/`victim`/`id_map`).
 - A finding without `raw/` evidence refs should be impossible (code enforces

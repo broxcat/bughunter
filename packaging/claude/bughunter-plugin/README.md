@@ -10,7 +10,8 @@ source of truth. There is no API key or card needed for this flow.
 
 - **Authorized testing only.** Test exclusively assets you are authorized to test.
 - **In-scope only.** Scope is enforced in code (`security/scope_guard.py`,
-  `bughunter_<target>/scope.json`). The commands never bypass the guard or widen scope.
+  `workspaces/bughunter_<target>/scope.json`). The commands never bypass the guard or widen
+  scope.
 - **Non-destructive PoC.** Read-only probes; benign evidence only. Mutation is OFF.
 - **The workspace User-Agent applies.** `bughunter user-agent <target>` shows it; the
   commands never change it.
@@ -35,11 +36,11 @@ command and points at the skills — no hunting logic or payloads live in the ma
 | `/campaign` | relays `bughunter campaign status\|review\|approve\|reject\|resume`; the human decides |
 
 The active target is the one the server was started for (`userConfig.target`, shown on the
-`target:` line of the `status` tool). Its workspace is `bughunter_<target>/` in the folder
-where Claude Code runs (`$BUGHUNTER_STATE_DIR/bughunter_<target>/` when that is set):
+`target:` line of the `status` tool). Its workspace is `workspaces/bughunter_<target>/` in the
+folder where Claude Code runs (`$BUGHUNTER_STATE_DIR/bughunter_<target>/` when that is set):
 
 ```
-bughunter_<target>/
+workspaces/bughunter_<target>/
 ├── scope.json          # the authorized scope — edited by the human only
 ├── scope.md            # generated read-only view of scope.json
 ├── endpoints.jsonl     # endpoint ledger            (/recon)

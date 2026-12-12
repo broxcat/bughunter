@@ -68,7 +68,8 @@ EXPECTED: dict[str, dict[str, Any]] = {          # PLAN §S9-B.3, retyped ON PUR
         "burp": {"httpUrl": BURP}}},
 }
 TARGET = "127.0.0.1"                 # itself an asset: a create=True slip would derive a scope
-WORKSPACE = f"{config.WORKSPACE_PREFIX}{config.safe_target_name(TARGET)}"
+WORKSPACE = (f"{config.WORKSPACES_DIR_NAME}/"   # S10-WS default, no BUGHUNTER_STATE_DIR
+             f"{config.WORKSPACE_PREFIX}{config.safe_target_name(TARGET)}")
 SCOPE_UA = "smoke-scope-ua/4.2 (+S4)"
 CANARY = "UACANARY9z"
 BAD_UA = f"{CANARY}\r\nX-Injected: 1"

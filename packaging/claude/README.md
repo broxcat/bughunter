@@ -18,7 +18,7 @@ Full text: [`bughunter-plugin/README.md`](bughunter-plugin/README.md).
   `./scripts/install.sh` (`uv tool install --editable .`, else `pipx install .`; `--link` adds
   `/usr/local/bin/bughunter`). The `.mcp.json` launches `bughunter` from `PATH`, so it works
   in any project folder, whatever the current directory, without a checkout there.
-- A loaded scope for your target: `./bughunter_<target>/scope.json` (in the folder where
+- A loaded scope for your target: `./workspaces/bughunter_<target>/scope.json` (in the folder where
   Claude Code runs) **must exist** — the server refuses to start without it. Run
   `bughunter recon <target>` once there (it derives the file) or write it by hand.
 - There is no API key or card needed for this flow — Claude Code is the model. The
@@ -48,8 +48,8 @@ the tools/CLI and reference the skills), one per pipeline step:
 
 `/scope` → `/recon` → `/notebook` → `/hunt` → `/validate` → `/report`, plus `/campaign`.
 
-| Command | Drives | Reads / writes in `bughunter_<target>/` |
-|---------|--------|------------------------------------------|
+| Command | Drives | Reads / writes in `workspaces/bughunter_<target>/` |
+|---------|--------|-----------------------------------------------------|
 | `/scope <asset>` | MCP `status` | `scope.json` (human-edited), `scope.md` (generated view) |
 | `/recon` | MCP `recon` | writes `endpoints.jsonl`, `assets.json`, `recon.md` |
 | `/notebook` | `bughunter notebook <target>` (offline; the only pre-approved command) | writes `hunt.md`, `findings/` drafts |
@@ -58,10 +58,10 @@ the tools/CLI and reference the skills), one per pipeline step:
 | `/report` | `bughunter report <target>` | confirmed `findings/*.md` ⇒ redacted draft, never submitted |
 | `/campaign` | `bughunter campaign status\|review\|approve\|reject\|resume` | `campaign.json`; the human decides |
 
-The workspace is `bughunter_<target>/` in the folder where Claude Code runs:
+The workspace is `workspaces/bughunter_<target>/` in the folder where Claude Code runs:
 
 ```
-bughunter_<target>/
+workspaces/bughunter_<target>/
 ├── scope.json  scope.md                     # scope (human) + generated view
 ├── endpoints.jsonl  assets.json  recon.md   # /recon
 ├── hunt.md  findings/                       # /notebook (offline)

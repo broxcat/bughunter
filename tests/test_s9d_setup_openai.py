@@ -99,7 +99,7 @@ def test_a_keyed_card_round_trips_on_the_generic_provider(
                    f"credentials: {cred} ({VAR} stored)\n"
                    "next steps:\n"
                    "  1. bughunter doctor\n"
-                   "  2. bughunter recon <target>   (workspace: ./bughunter_<target>/)\n"
+                   "  2. bughunter recon <target>   (workspace: ./workspaces/bughunter_<target>/)\n"
                    "  3. bughunter hunt <target>   (or /hunt <target> in Claude Code)\n")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700

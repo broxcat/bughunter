@@ -101,7 +101,8 @@ def test_required_mentions() -> None:
 def test_workspace_tree_lists_the_ten_entries() -> None:
     section = _section()
     tree = section[section.index("### 6. The workspace"):]
-    block = re.search(r"^```\n(bughunter_target\.com/\n.*?)^```", tree, re.DOTALL | re.MULTILINE)
+    block = re.search(r"^```\n(workspaces/bughunter_target\.com/\n.*?)^```", tree,
+                      re.DOTALL | re.MULTILINE)
     assert block is not None
     entries = re.findall(r"[├└]── (\S+)", block.group(1))
     assert entries == list(TREE)

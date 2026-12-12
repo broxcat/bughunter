@@ -1,7 +1,7 @@
 # bughunter preamble for Pi
 
 Wire this text into Pi's context: put the quoted preamble below in an `AGENTS.md` at the
-root of the folder where you launch `pi` (the folder that holds `bughunter_<target>/`), or
+root of the folder where you launch `pi` (the folder that holds `workspaces/`), or
 append it to the `AGENTS.md` you already use there. Pi loads `AGENTS.md` as project
 context (format assumption, see README.md). Same server, same rules as every other
 bughunter front-end; no model is named here: Pi's model is the brain.

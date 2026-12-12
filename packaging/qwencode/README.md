@@ -17,8 +17,8 @@ the brain: the manifest names no model and no card.
    ```
 
    Qwen Code expands `$VAR` / `${VAR}` in the strings of the file. An unknown variable is
-   left as is: the server then looks for `bughunter_${BUGHUNTER_TARGET}/scope.json`, does
-   not find it and refuses to start (exit 2, nothing created).
+   left as is: the server then looks for `workspaces/bughunter_${BUGHUNTER_TARGET}/scope.json`,
+   does not find it and refuses to start (exit 2, nothing created).
 4. Validate: `qwen mcp list` shows `bughunter` and `burp`.
 5. Wire the preamble of [`instructions.md`](instructions.md) into `QWEN.md`.
 
@@ -28,8 +28,9 @@ No `trust` key is shipped: Qwen Code asks for confirmation before each tool call
 ## Workspace (current directory)
 
 The server is the one `bughunter mcp serve`: it refuses to start without
-`bughunter_<target>/scope.json` in its working directory (or under `$BUGHUNTER_STATE_DIR`
-when set). Launch the harness from the folder that holds `bughunter_<target>/`; run
+`workspaces/bughunter_<target>/scope.json` in its working directory (or
+`$BUGHUNTER_STATE_DIR/bughunter_<target>/scope.json` when set). Launch the harness from the
+folder that holds `workspaces/`; run
 `bughunter recon <target>` there once to derive the scope, or write it by hand. Preflight:
 `bughunter mcp doctor <target>`. If your harness passes the server only the variables of
 the manifest, add `"BUGHUNTER_STATE_DIR": "/absolute/path"` to its environment block.

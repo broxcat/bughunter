@@ -6,8 +6,10 @@
 credentials.env
 # Per-target state holds RAW HTTP evidence: session tokens, test-account PII, scans.
 state/
-# Per-target workspaces (S5): bughunter_<target>/ and bughunter_bench/ hold the same evidence.
+# Per-target workspaces (S5, pre-S10-WS root layout; kept ignored): bughunter_<target>/ and bughunter_bench/.
 bughunter_*/
+# Per-target workspaces (S10-WS): ./workspaces/bughunter_<target>/ and ./workspaces/bughunter_bench/.
+workspaces/
 # Benchmark datasets / challenge content are never committed.
 eval/datasets/
 **/xbow/
