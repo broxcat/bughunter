@@ -108,6 +108,15 @@
       "confidence": "low"
     },
     {
+      "id": "xss-param-hint",
+      "kind": "param_name",
+      "pattern": "^(?:search|q|query|keyword|name|message|comment|msg|title|subject|text|content|lang|ref|redirect|return|url|callback|jsonp|input|value)$",
+      "classes": [
+        "xss"
+      ],
+      "confidence": "medium"
+    },
+    {
       "id": "xss-param",
       "kind": "param_name",
       "pattern": "^.+$",

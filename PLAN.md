@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.58 — S13C-SQLI FIGÉ : la classe sqli migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13c-sqli-skill`, base dd26c63)** :
+> **Statut : v1.59 — S13D-XSS FIGÉ : la classe xss migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, REFLET/INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13d-xss-skill`, base 511d4f3)** :
+> PLAN SEUL (aucun code). Jumeau structurel exact de S13C appliqué à xss. xss RESTE dans l'INDEX legacy (`manifest.legacy`) : son corps libre devient le gabarit 8 sections (note d'honnêteté no-DOM = REFLET SANS ÉCHAPPEMENT et non exécution navigateur ; breakouts per-contexte texte-HTML/attribut-guillemets/attribut-sans-guillemets/attribut-URL/`<script>`/commentaire-`<style>` ; distinction reflected vs STORED vs DOM ; variantes de sonde `raw`/`attr`/`case`/`img-onerror`/`svg-onload` INERTES ; décision `contains_unescaped` ; gate contexte-HTML — tous préservés), son frontmatter garde la forme legacy (`wstg: ["WSTG-INPV-01"]` inchangé) + `source:` attribuées (même allowlist que README Acknowledgements) ; `payloads.md` INCHANGÉ octet-pour-octet. BÉNIN only : REFLET SANS ÉCHAPPEMENT prouvé par un CANARI inerte unique en contexte exécutable ; AUCUN payload armé (vol de cookie/`document.cookie`, beacon/exfiltration, keylogger, redirection-comme-attaque) ; escalade (exécution navigateur, impact stocké/DOM) DÉCRITE pour l'humain, jamais tirée par l'outil. Routage ADDITIF : on GARDE le catch-all `xss-param` (`^.+$`, low) EXACTEMENT et on AJOUTE UNE règle `param_name` `xss-param-hint` (liste de noms de reflet ancrée & segment-exacte `^(?:search|q|query|keyword|name|message|comment|msg|title|subject|text|content|lang|ref|redirect|return|url|callback|jsonp|input|value)$`, confiance `medium` — override parallèle `sqli-param-hint`), placée AVANT le catch-all. Aucun param de fixture (`id`, `next`) n'est un hint ⇒ ZÉRO nouveau lead : goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS` INCHANGÉS (comme §S13B cmdi) ; seuls des tests synthétiques in-test de `test_notebook_leads.py` ripplent additivement (la famille `test_i280…/i281…` sur `q`/`redirect` ; `test_i284…` drop 8→9 via l'OOS `?url=1`). AUCUNE nouvelle signal kind. README / `_manifest.json` / `leads.py` / `autohunt.py` / `xss_probe.py` / `payloads.md` INTOUCHÉS. I391–I402, hyp. 634–640.
+>
+> **Historique — v1.58 — S13C-SQLI FIGÉ : la classe sqli migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13c-sqli-skill`, base dd26c63)** :
 > PLAN SEUL (aucun code). Jumeau structurel exact de S13B appliqué à sqli. sqli RESTE dans l'INDEX legacy (`manifest.legacy`) : son corps libre devient le gabarit 8 sections (signatures d'erreur per-moteur MySQL/MariaDB, PostgreSQL, MSSQL, Oracle, SQLite ; per-contexte string/numérique/commentaire `-- -` & `#` ; cas LIKE/parenthèses couvert par `1')` ; note ORDER BY ; méthodo SECOND-ORDRE préservés), son frontmatter garde la forme legacy + `source:` attribuées (même allowlist que README Acknowledgements) ; `payloads.md` INCHANGÉ octet-pour-octet. INJECTABILITÉ seule (quote cassée, booléens inertes ET 1=1/1=2, signatures d'erreur per-moteur) ; AUCUNE extraction (ni UNION exfil, ni information_schema/sqlite_master), AUCUN dump ; time-based BORNÉ et opt-in `--enable-timing`, escalade DÉCRITE pour l'humain, jamais tirée par l'outil. Routage : on GARDE le catch-all `sqli-param` (`^.+$`, low) EXACTEMENT et on AJOUTE UNE règle `param_name` `sqli-param-hint` (liste de noms suggestifs ancrée & segment-exacte, confiance `medium` — override parallèle `cmdi-param`). Le seul hint présent en fixture est `id` (2 endpoints in-scope) ⇒ EXACTEMENT +2 leads `sqli-param-hint` : goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS` régénérés additivement ; `dropped_out_of_scope==8` INCHANGÉ (`url` pas un hint). AUCUNE nouvelle signal kind. README / `_manifest.json` / `leads.py` / `autohunt.py` / `sqli_probe.py` / `payloads.md` INTOUCHÉS. I379–I390, hyp. 627–633.
 >
 > **Historique — v1.57 — S13B-CMDI FIGÉ : la classe cmdi migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + routage context-aware « surface → classe » étendu aux ENDPOINTS à sémantique commande (détection seule) (2026-12-13, branche `feat/s13b-cmdi-skill`, base 878108b)** :
@@ -589,6 +592,17 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.59 (2026-12-13, S13D-XSS — classe xss migrée au gabarit méthodo SKILL.md + routage « surface → classe » affiné par une couche additive de hints de nom de param)** — PLAN SEUL.
+  « Incrément S13D-XSS » (fin du fichier), jumeau structurel exact de S13C appliqué à xss (REFLET/INJECTABILITÉ seule). xss RESTE legacy ; corps libre → gabarit
+  8 sections (note d'honnêteté no-DOM = REFLET SANS ÉCHAPPEMENT et non exécution navigateur, breakouts per-contexte texte-HTML/attribut/`<script>`/commentaire-`<style>`,
+  distinction reflected vs STORED vs DOM, variantes de sonde `raw`/`attr`/`case`/`img-onerror`/`svg-onload` INERTES, décision `contains_unescaped`, gate contexte-HTML
+  — tous préservés), frontmatter legacy (`wstg: ["WSTG-INPV-01"]` inchangé) + `source:` attribuées ; `payloads.md` INCHANGÉ octet-pour-octet. BÉNIN only : CANARI
+  inerte unique en contexte exécutable, aucun payload armé (vol de cookie/`document.cookie`, beacon/exfiltration, keylogger, redirection-comme-attaque) ; escalade
+  DÉCRITE, jamais tirée. Routage ADDITIF : KEEP `xss-param` (`^.+$`, low) + ADD `xss-param-hint` (`param_name`, confiance `medium`, liste de noms de reflet ancrée
+  `^(?:search|q|query|keyword|name|message|comment|msg|title|subject|text|content|lang|ref|redirect|return|url|callback|jsonp|input|value)$`), placée AVANT le
+  catch-all. Fixture : aucun param (`id`, `next`) n'est un hint ⇒ ZÉRO nouveau lead ⇒ goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS` INCHANGÉS ; seule la
+  famille de tests synthétiques `test_i280…/i281…/i282…` ripple additivement (`q`, `redirect`). README / `_manifest.json` / `leads.py` / `autohunt.py` / `xss_probe.py` /
+  `payloads.md` INTOUCHÉS. I391–I402, hyp. 634–640.
 - **v1.58 (2026-12-13, S13C-SQLI — classe sqli migrée au gabarit méthodo SKILL.md + routage « surface → classe » affiné par une couche additive de hints de nom de param)** — PLAN SEUL.
   « Incrément S13C-SQLI » (fin du fichier), jumeau structurel exact de S13B appliqué à sqli (INJECTABILITÉ seule). sqli RESTE legacy ; corps libre → gabarit
   8 sections (per-moteur MySQL/MariaDB/PostgreSQL/MSSQL/Oracle/SQLite, per-contexte string/numérique/commentaire `-- -` & `#`, cas LIKE/parenthèses `1')`, note
@@ -19598,3 +19612,166 @@ par règle. => ZÉRO changement de `leads.py` (générique sur la table, comme `
 - **hyp. 633** INJECTABILITÉ seule, time-based BORNÉ opt-in `--enable-timing` (jamais un défaut outil), sources via frontmatter `source:` + §8 : raison — garde le
   skill exact et bénin sans toucher à `sqli_probe.py` ; l'adaptation Claude-Red/Claude-BugHunter reste créditée dans le README figé (`test_i256_readme_credits`),
   non dupliquée en URLs concurrentes dans `source:` (parallèle hyp. 617).
+
+## Incrément S13D-XSS — migration de la classe xss au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, REFLET/INJECTABILITÉ seule) + affinage ADDITIF du routage context-aware « surface → classe » par une couche de hints de NOM de param (détection seule) (FIGÉ v1.59, 2026-12-13 ; base 511d4f3)
+
+> PLAN SEUL : cet incrément ne produit AUCUN code, skill, test ni JSON. Il FIGE l'application à la classe xss (a) du gabarit commun 8 sections des SKILL.md (déjà
+> figé en §S13A.2), et (b) du contrat de routage context-aware `surface → classe` (déjà figé en §S13A.3), affiné ADDITIVEMENT : on GARDE le catch-all
+> `xss-param` existant et on AJOUTE au-dessus une couche de hints de NOM de param à HAUT signal. Détection/méthodo BÉNIGNE uniquement : on prouve le REFLET
+> SANS ÉCHAPPEMENT (injectabilité), via un CANARI inerte unique en contexte exécutable, JAMAIS l'exécution navigateur ni un payload armé. La livraison des octets
+> est faite par skill-author (`xss/SKILL.md`) et core-engineer (`_class_map.json`, deux tests, goldens) selon §S13D.5. Jumeau structurel exact de §S13C.
+
+### S13D.1 Périmètre & non-buts
+- **IN.** (1) l'application du gabarit commun 8 sections (§S13A.2) à `xss/SKILL.md` : réécriture du CORPS libre legacy au gabarit, en gardant la FORME de
+  frontmatter legacy + ajout `source:` (§S13A.2bis) ; (2) l'affinage ADDITIF du routage context-aware (§S13A.3) à xss : on GARDE la règle `param_name` catch-all
+  `xss-param` (`^.+$`, low) EXACTEMENT et on AJOUTE UNE NOUVELLE règle `param_name` `xss-param-hint` (noms de params suggestifs de reflet, confiance `medium`).
+  Détection BÉNIGNE seulement — REFLET SANS ÉCHAPPEMENT prouvé par un CANARI inerte unique en contexte exécutable (jamais l'exécution navigateur).
+- **NON-BUTS (hors S13D).** Migrer l'autre skill legacy (csrf) ou les 9 NEW vers le gabarit (DIFFÉRÉ, cf. hyp. 619) ; toucher au routage d'une autre classe ;
+  SUPPRIMER ou modifier le catch-all `xss-param` (le retirer DROPPERAIT des leads xss existants comme `/logout?next=` — INTERDIT) ; tout payload armé (vol de
+  cookie / `document.cookie`, beacon/exfiltration, keylogger, redirection-comme-attaque) ; toute preuve d'exécution navigateur tirée par l'outil (bughunter n'a
+  pas de DOM — cf. §S13D.2) ; tout NOUVEAU fichier sous `vuln/` (le gabarit vit DANS PLAN.md, jamais comme `_TEMPLATE.md` ; `test_i244_tree` interdit tout fichier
+  hors `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}`) ; toute modif de `signal_kinds`, du vocab du manifeste (`vuln_class`/`surface`/`legacy`), des
+  chaînes figées du README, de `leads.py`, de `LEAD_FAMILY_MAP` (`autohunt.py`), ou de `xss_probe.py`/`payloads.md`. xss N'est PAS ajouté à `vocab.vuln_class` ni à
+  `skills[]` : il RESTE legacy.
+
+### S13D.2 Application du gabarit à xss — spec FIGÉE, BÉNIN
+- **Gabarit = §S13A.2 (référence).** Le gabarit commun 8 sections est celui FIGÉ en §S13A.2 ; S13D ne le modifie PAS, il l'applique à xss. Le gabarit vit
+  UNIQUEMENT dans PLAN.md et n'existe JAMAIS comme fichier dans `vuln/`. Pour xss (classe legacy) il REMPLACE le corps libre du SKILL.md tout en gardant la FORME
+  de frontmatter legacy (cf. ci-dessous).
+- **Titre.** Une ligne de titre H1 `# Reflected XSS — detection & methodology skill` est AUTORISÉE avant la section (1), par parallèle avec idor (§S13A.2), cmdi
+  (§S13B.2), sqli (§S13C.2) et les skills NEW.
+- **Les 8 en-têtes H2 VERBATIM, DANS CET ORDRE** (identiques à §S13A.2 / §S13B.2 / §S13C.2 ; FR) :
+  1. `## Priorisation & signaux de surface`
+  2. `## Méthodo de détection`
+  3. `## Sondes de confirmation bénignes (par contexte / moteur)`
+  4. `## Notes filtres / WAF (détection, bénin)`
+  5. `## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)`
+  6. `## Burp MCP vs proxy — quand / pourquoi`
+  7. `## Crochets de routage « surface → classe »`
+  8. `## WSTG / CWE & sources attribuées`
+- **Frontmatter (INCHANGÉ, backward-compatible ; cf. §S13A.2bis).** xss garde ses clés legacy existantes (`name, description, triggers, wstg, budget_tokens,
+  version`) — dont `wstg: ["WSTG-INPV-01"]` INCHANGÉ (le finding automatisé est un reflected-XSS/INPV-01) — et AJOUTE la seule clé `source:` (tableau d'URLs
+  allowlistées — mêmes origines que les Acknowledgements du README : `portswigger.net/web-security/*`, `owasp.org` WSTG, `cheatsheetseries.owasp.org`). Ajout
+  purement ADDITIF : aucun test ne valide les clés du frontmatter xss (seul le SHA256 du fichier l'est, mis à jour par core-engineer). xss n'adopte PAS les clés de
+  routage NEW (`vuln_class`/`surface`/`hunt`) : son routage passe par `_class_map.json` (§S13D.3).
+- **`payloads.md` INTOUCHÉ.** `vuln/xss/payloads.md` reste octet-pour-octet inchangé (hash `LEGACY["xss"]["payloads.md"]` inchangé — il est déjà pleinement
+  bénin). S13D ne touche QUE le corps de `xss/SKILL.md`.
+- **Contenu substantiel PRÉSERVÉ dans la réécriture.** Le corps réécrit au gabarit DOIT conserver intégralement le fond méthodologique existant de xss, replié
+  dans les sections idoines : la NOTE D'HONNÊTETÉ (bughunter n'a pas de DOM/navigateur ⇒ il prouve le REFLET SANS ÉCHAPPEMENT, PAS l'exécution navigateur — le
+  finding est labellisé exactement ainsi) ; les BREAKOUTS per-contexte (texte HTML, attribut entre guillemets / sans guillemets, attribut d'URL, à l'intérieur de
+  `<script>`, commentaire HTML / `<style>`) ; la distinction reflected vs STORED vs DOM (stocké/DOM NON auto-confirmés par la sonde de reflet-serveur) ; les
+  variantes réelles de la sonde (`raw` `<bhxNNNN>`, `attr` `"><bhxNNNN>`, `case` en majuscules, `img-onerror` `<bhxNNNNimg src=x onerror=1>`, `svg-onload` — où
+  `onerror=1`/`onload=1` sont des no-ops INERTES) ; la décision porteuse `contains_unescaped` (décoder d'abord les entités du corps, PUIS exiger `<`/`>` VERBATIM ;
+  un reflet échappé `&lt;…&gt;` est un NÉGATIF) ; le GATE de contexte HTML (un reflet dans du JSON ou un header n'est PAS un finding) ; les faits
+  `reflected_unescaped`/`variant_used`/`reflected_escaped`/`status`/`diff`. Ces éléments survivent à la réécriture, pliés dans §2 (Méthodo) + §3 (Sondes).
+  (REVIEWER manuel.)
+- **Bénin par construction.** xss étant hors scan auto (comme idor/cmdi/sqli — seuls les 9 NEW sont scannés par denylist/lexique-mutant et les 4 titres), le
+  gabarit lui-même INTERDIT en prose tout payload armé / vol de cookie (`document.cookie`) / beacon ou exfiltration / keylogger / redirection-comme-attaque ; la
+  bénignité de xss réécrit (REFLET/CANARI inerte seulement, jamais l'exécution navigateur) est garantie par ces interdits de gabarit + le REVIEWER manuel
+  (I394/I395) + les invariants §S13D.4, PAS par un scan automatique. L'escalade (preuve d'exécution navigateur, impact stocké/DOM) est DÉCRITE pour l'humain,
+  JAMAIS tirée par l'outil (`xss_probe.py` ne fait que du reflet-serveur avec canaris inertes).
+
+### S13D.3 Le contrat de routage (UNE édition additive, backward-compatible)
+Une édition additive et rétro-compatible de `src/bughunter/skills/vuln/_class_map.json`. `leads.py` reste le SEUL consommateur, règles évaluées dans l'ordre du
+fichier, `re.search(pattern, valeur, re.IGNORECASE)`, UNION ordonnée, SANS score. L'identité d'un lead est `(host, path, param, vuln_class, rule_id)` : DEUX règles
+de même classe sur le même param produisent DEUX leads distincts (même classe, signal différent). La kind `param_name` a un défaut de confiance `high`, surchargeable
+par règle. => ZÉRO changement de `leads.py` (générique sur la table, comme `sqli-param-hint`/`cmdi-param`).
+
+- **Réalité (vérifiée).** `_class_map.json` route aujourd'hui xss via une SEULE règle CATCH-ALL `xss-param` (`"pattern": "^.+$"`, `"confidence": "low"`, ligne 111)
+  qui tire sur TOUT nom de param non vide. On la GARDE EXACTEMENT (la retirer DROPPERAIT des leads xss existants tels que `/logout?next=` — INTERDIT). Les règles
+  `param_name` courantes sont : or-param, ssrf-param, pt-param, ssti-param, jwt-param, nosqli-param, cmdi-param, sqli-param-hint, sqli-param, xss-param.
+- **NOUVELLE règle `xss-param-hint`** (couche context-aware à HAUT signal, par-dessus le catch-all) :
+  - **id de règle :** `xss-param-hint` (jeton `^[a-z0-9]+(?:-[a-z0-9]+)*$`). **kind :** `param_name`. **classes :** `["xss"]`.
+  - **confiance :** `"medium"` — override EXPLICITE du défaut `param_name` (`high`), EXACTEMENT parallèle au `"confidence": "medium"` de `sqli-param-hint` /
+    `cmdi-param`. Justification : un NOM suggestif de reflet est un signal de contexte, pas une preuve ; `medium` se place au-dessus du plancher `low` de
+    tout-param et s'aligne sur `sqli-param-hint`. (`high` sur-classerait un simple match de nom.)
+  - **pattern (VERBATIM, valeur de la clé JSON `pattern`) :** `^(?:search|q|query|keyword|name|message|comment|msg|title|subject|text|content|lang|ref|redirect|return|url|callback|jsonp|input|value)$`
+    (ancré des deux côtés, alternance segment-exacte sur la liste de hints de reflet figée ; 136 caractères ≤ 200 ; ne matche JAMAIS `""`). La liste est EXACTEMENT
+    celle figée par la tâche (`search, q, query, keyword, name, message, comment, msg, title, subject, text, content, lang, ref, redirect, return, url, callback,
+    jsonp, input, value`) ; aucune variante proche ajoutée.
+  - **placement dans `rules[]` :** immédiatement AVANT le catch-all `xss-param` (c.-à-d. après `sqli-param`), pour garder les règles xss groupées. L'ordre est
+    COSMÉTIQUE ici : `leads.py` clé par-signal et `_rows`/`leads_json` trient par classe/signal, donc un changement d'ordre ne change aucun golden.
+    `_class_map.json` reste du JSON canonique : `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"`.
+  - **comportement EXIGÉ (vérifié par l'architecte, `re.search(pattern, v, re.IGNORECASE)`)** :
+    - TIRE sur `search`, `q`, `query`, `keyword`, `name`, `message`, `comment`, `msg`, `title`, `subject`, `text`, `content`, `lang`, `ref`, `redirect`, `return`,
+      `url`, `callback`, `jsonp`, `input`, `value`.
+    - NE TIRE PAS sur `""`, ni sur des noms hors-liste : `id`, `pid`, `csrftoken`, `submit`, `searching` (≠ search), `names` (≠ name), `urls` (≠ url), `next`
+      (l'ancrage empêche tout sur-match par sous-chaîne). `id` et `next` NE matchent PAS ⇒ les deux params de fixture ne gagnent AUCUN lead xss-hint.
+  - **I323 non impacté.** `test_s10c2b_generic_names_route_only_sqli_xss` vérifie l'ensemble des CLASSES (pas des signaux) pour les `GENERIC_PARAM_NAMES`
+    (`page,name,item,view,subject,body,content,format`) : les hints `name`/`subject`/`content` chevauchent GENERIC, mais comme `xss-param-hint` a `classes:["xss"]`,
+    ajouter un second signal xss laisse le set de classes INCHANGÉ (`⊆ {sqli,xss}`). Additif-safe.
+
+### S13D.4 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I391 xss reste legacy** — `_manifest.json` INCHANGÉ : `legacy == sorted([cmdi,csrf,idor,sqli,xss])`, xss ABSENT de `vocab.vuln_class` et de `skills[]`
+  (canonical-bytes-pinned). (`tests/test_vuln_class_skills.py`)
+- **I392 répertoire xss figé** — `vuln/xss/` = EXACTEMENT `{SKILL.md, payloads.md}` ; `payloads.md` INCHANGÉ octet-pour-octet (hash `LEGACY["xss"]["payloads.md"]`
+  inchangé) ; seul `LEGACY["xss"]["SKILL.md"]` est mis à jour (core-engineer, après que skill-author a figé les octets). (`tests/test_vuln_class_skills.py`)
+- **I393 arbre `vuln/` figé** — `vuln/` = EXACTEMENT `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}` ; AUCUN nouveau fichier (pas de `_TEMPLATE.md`).
+  (`tests/test_vuln_class_skills.py::test_i244_tree`)
+- **I394 corps xss au gabarit** — `xss/SKILL.md` contient les 8 sections §S13A.2 dans l'ordre, en-têtes H2 VERBATIM ; ligne de titre H1 autorisée ; frontmatter =
+  forme legacy (`name, description, triggers, wstg, budget_tokens, version`, `wstg: ["WSTG-INPV-01"]` inchangé) + `source:` allowlistée (`portswigger.net/web-security/*`,
+  `owasp.org` WSTG, `cheatsheetseries.owasp.org`) ; note d'honnêteté no-DOM + breakouts per-contexte + distinction reflected/stored/DOM + variantes de sonde +
+  `contains_unescaped` + gate contexte-HTML + faits PRÉSERVÉS. (REVIEWER manuel — xss hors scan auto.)
+- **I395 xss bénin — REFLET/CANARI seulement** — `xss/SKILL.md` : aucun payload armé, aucun vol de cookie (`document.cookie`), aucun beacon/exfiltration, aucun
+  keylogger, aucune redirection-comme-attaque ; preuve = REFLET SANS ÉCHAPPEMENT d'un CANARI inerte unique en contexte exécutable (jamais l'exécution navigateur) ;
+  escalade (exécution navigateur, impact stocké/DOM) DÉCRITE pour l'humain, jamais tirée par l'outil (`xss_probe.py` ne fait que du reflet-serveur). (REVIEWER manuel.)
+- **I396 règle `xss-param-hint` bien formée** — kind `param_name` (produite), `classes:["xss"]` ⊆ `vocab.vuln_class ∪ legacy` avec `xss/SKILL.md` sur disque ;
+  AUCUNE nouvelle signal kind ; `confidence:"medium"` (override explicite du défaut `high`) ; catch-all `xss-param` (`^.+$`, low) PRÉSERVÉ EXACTEMENT ;
+  `_class_map.json` reste JSON canonique `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"`. (`tests/test_vuln_class_skills.py`)
+- **I397 fire / no-fire** — `xss-param-hint` TIRE sur `search,q,query,keyword,name,message,comment,msg,title,subject,text,content,lang,ref,redirect,return,url,callback,jsonp,input,value` ;
+  NE TIRE PAS sur `""`, `id`, `pid`, `csrftoken`, `submit`, `searching`, `names`, `urls`, `next`. (`tests/test_vuln_class_skills.py` evaluate/`MUST_ROUTE` + test de
+  garde no-overmatch, jumeau de `test_s13c_sqli_param_hint_routes_high_signal_names_without_overmatch`.)
+- **I398 cas de test** — `/search?q=`, `/page?msg=`, `/view?title=` routent chacun un lead xss (via le param `q`/`msg`/`title` ∈ liste de hints), ajoutés à
+  `MUST_ROUTE` (assertés via l'`evaluate` de référence / `MUST_ROUTE`, pas nécessairement comme fixtures golden). (`tests/test_vuln_class_skills.py`)
+- **I399 goldens `notebook_ws` INCHANGÉS (zéro nouveau lead)** — les seuls params de fixture sont `id` (path, 2 endpoints) et `next` (query sur `/logout`), AUCUN
+  n'est un hint de reflet ⇒ ZÉRO nouveau lead xss ; `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` et `DEMO_LEADS` restent BYTE-UNCHANGED (comme §S13B
+  cmdi, PAS comme §S13C sqli). Les SEULES adjacences touchées dans `tests/test_notebook_leads.py` sont des tests synthétiques in-test, ADDITIVEMENT (rien de retiré
+  ni reclassé) : (a) la famille `test_i280…/i281…` dont certains params sont des hints de reflet (`q` dans `test_i280_seven_endpoints…`, `redirect` dans
+  `test_i281_param_path_and_response_content_type_granularity`) gagne un lead `xss-param-hint`/`medium` (il trie APRÈS `xss-param` pour la même cible) ; (b)
+  `test_i284_out_of_scope_and_excluded_targets_are_dropped` dont l'endpoint synthétique HORS-SCOPE `LEGACY.demo.example/x?url=1` a `url` ∈ hints ⇒ UN candidat
+  xss-hint supplémentaire, correctement DROPPÉ : `dropped_out_of_scope` passe 8→9 (miroir de §S13C où `url` n'était PAS un hint sqli, d'où 8 inchangé). Les leads
+  IN-SCOPE, `DEMO_LEADS` et les goldens `notebook_ws` restent inchangés ; l'assertion `[host for lead] == [host for DEMO_LEADS]` tient toujours.
+  (`tests/test_notebook_leads.py` ; `tests/test_recon_param_discovery.py:~336` en `any(...)` sur `(host,path,param)`, additif-safe, NON touché.)
+- **I400 I323 non impacté** — `test_s10c2b_generic_names_route_only_sqli_xss` conserve son set de CLASSES `⊆ {sqli,xss}` pour les `GENERIC_PARAM_NAMES` : les hints
+  `name`/`subject`/`content` chevauchent GENERIC mais `xss-param-hint` a `classes:["xss"]`, donc le set de classes est INCHANGÉ. (`tests/test_vuln_class_skills.py`)
+- **I401 README figé** — `src/.../vuln/{idor,cmdi,xss,sqli,csrf}/SKILL.md` reste le glob « legacy » ; README INTOUCHÉ ; sources xss dans le frontmatter `source:` +
+  la section 8, PAS dans le README (l'adaptation Claude-Red/Claude-BugHunter reste créditée dans le README figé, non dupliquée en URLs concurrentes dans `source:`).
+  (`tests/..::test_i256_readme_credits`)
+- **I402 check.sh vert** — l'ensemble passe. (`check.sh`)
+
+### S13D.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/xss/SKILL.md` UNIQUEMENT (réécriture du corps au gabarit 8 sections + frontmatter legacy — `wstg: ["WSTG-INPV-01"]`
+  inchangé — + `source:` additif ; note no-DOM / breakouts per-contexte / distinction reflected-stored-DOM / variantes de sonde / `contains_unescaped` / gate
+  contexte-HTML préservés). Fige les octets, puis signale son SHA256 à core-engineer.
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (ajout de `xss-param-hint` selon §S13D.3, catch-all `xss-param` préservé, placé avant lui, JSON
+  canonique) ; `tests/test_vuln_class_skills.py` (`LEGACY["xss"]["SKILL.md"]` ← nouveau SHA256 ; ajout des cas `MUST_ROUTE` de fire — `/search?q=`, `/page?msg=`,
+  `/view?title=` et noms de hints ; un test de garde no-overmatch, jumeau de `test_s13c_sqli_param_hint_routes_high_signal_names_without_overmatch`) ;
+  `tests/test_notebook_leads.py` (mise à jour ADDITIVE : la famille `test_i280…/i281…` là où un param est un hint de reflet — `q`, `redirect` — ET
+  `test_i284_out_of_scope_and_excluded_targets_are_dropped` dont l'OOS `?url=1` a `url` ∈ hints ⇒ `dropped_out_of_scope` 8→9, additif ; les goldens `notebook_ws` +
+  `DEMO_LEADS` restent BYTE-UNCHANGED, à confirmer vert — AUCUNE régénération). `payloads.md` NON touché.
+- **reviewer** → lecture seule + `./scripts/check.sh` ; vérifie I394/I395 (gabarit + bénignité REFLET/CANARI-seulement) manuellement.
+- **Personne** ne touche `notebook/leads.py`, `_manifest.json`, `orchestrator/autohunt.py` (ni `LEAD_FAMILY_MAP`), `xss_probe.py`, `payloads.md`, le README, ni
+  aucune autre classe de vuln.
+
+### S13D.6 Hypothèses prises (S13D)
+- **hyp. 634** xss promu au gabarit S13D tout en RESTANT dans l'INDEX legacy (`manifest.legacy`), parallèle hyp. 627 (sqli) / hyp. 621 (cmdi) / hyp. 613 (idor) :
+  raison — `_manifest.json` est canonical-bytes-pinned (xss hors `vuln_class`/`skills[]`) ; le migrer casserait l'oracle gelé. On ne change que le corps + un ajout
+  `source:`.
+- **hyp. 635** KEEP le catch-all `xss-param` (`^.+$`, low) + ADD une couche `xss-param-hint` `medium` : raison — additif, backward-compatible ; retirer le
+  catch-all dropperait des leads xss existants (`/logout?next=`), ce qui est interdit ; l'identité de lead `(host,path,param,vuln_class,rule_id)` fait coexister
+  deux signaux xss sur un même param (deux leads distincts).
+- **hyp. 636** Liste de hints = noms de reflet figés de la tâche, alternance ANCRÉE & SEGMENT-EXACTE : raison — précision > rappel ; l'ancrage empêche le sur-match
+  par sous-chaîne (`searching`, `names`, `urls`, `next` NE tirent pas, vérifié) tout en couvrant `search`/`q`/`msg`/`title`/`redirect`…
+- **hyp. 637** Confiance `medium` via un override EXPLICITE (défaut `param_name` = `high`), parallèle `sqli-param-hint`/`cmdi-param` : raison — un NOM suggestif de
+  reflet est un signal de contexte, pas une preuve ; `medium` sort du plancher `low` du catch-all sans sur-classer ; `high` sur-rankerait un simple match de nom.
+- **hyp. 638** Placement de `xss-param-hint` immédiatement AVANT le catch-all `xss-param` (après `sqli-param`) : raison — garder les règles xss groupées ; l'ordre
+  est COSMÉTIQUE (`leads.py` clé par-signal, `_rows`/`leads_json` trient par classe/signal), aucun golden n'en dépend.
+- **hyp. 639** Fond méthodologique PRÉSERVÉ dans le corps réécrit (note d'honnêteté no-DOM = REFLET SANS ÉCHAPPEMENT et non exécution navigateur ; breakouts
+  per-contexte texte-HTML/attribut-guillemets/attribut-sans-guillemets/attribut-URL/`<script>`/commentaire-`<style>` ; distinction reflected vs STORED vs DOM
+  — stocké/DOM non auto-confirmés ; variantes `raw`/`attr`/`case`/`img-onerror`/`svg-onload` avec `onerror=1`/`onload=1` INERTES ; décision `contains_unescaped`
+  entity-decode-puis-`<`/`>`-verbatim, reflet échappé = NÉGATIF ; gate contexte-HTML ; faits `reflected_unescaped`/`variant_used`/`reflected_escaped`/`status`/`diff`) :
+  raison — la migration au gabarit réorganise sans PERDRE le contenu substantiel existant ; vérifié par le REVIEWER (I394).
+- **hyp. 640** `wstg` frontmatter gardé à `WSTG-INPV-01` (le finding automatisé est un reflected-XSS/INPV-01) tandis que la §8 prose cite WSTG-INPV-01/02 + CWE-79 ;
+  REFLET/CANARI inerte seulement (jamais l'exécution navigateur ni payload armé), sources via frontmatter `source:` + §8 ; goldens `notebook_ws` INCHANGÉS car aucun
+  param de fixture (`id`, `next`) n'est un hint de reflet : raison — garde le skill exact et bénin sans toucher à `xss_probe.py` ; l'adaptation
+  Claude-Red/Claude-BugHunter reste créditée dans le README figé (`test_i256_readme_credits`), non dupliquée en URLs concurrentes dans `source:` (parallèle hyp. 633).

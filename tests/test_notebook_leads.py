@@ -332,6 +332,7 @@ def test_i280_total_order_on_a_batch_with_ties() -> None:
         ("a.demo.example", "/api/a", "callback", "sqli", "sqli-param"),
         ("a.demo.example", "/api/a", "callback", "ssrf", "ssrf-param"),
         ("a.demo.example", "/api/a", "callback", "xss", "xss-param"),
+        ("a.demo.example", "/api/a", "callback", "xss", "xss-param-hint"),
         ("a.demo.example", "/api/a", "next", "open-redirect", "or-param"),
         ("a.demo.example", "/api/a", "next", "sqli", "sqli-param"),
         ("a.demo.example", "/api/a", "next", "xss", "xss-param"),
@@ -348,6 +349,7 @@ def test_i280_total_order_on_a_batch_with_ties() -> None:
         ("b.demo.example", "/x", "url", "sqli", "sqli-param"),
         ("b.demo.example", "/x", "url", "ssrf", "ssrf-param"),
         ("b.demo.example", "/x", "url", "xss", "xss-param"),
+        ("b.demo.example", "/x", "url", "xss", "xss-param-hint"),
     ]
     assert [x.endpoint_ids for x in report.leads[3:5]] == [("ep_3", "ep_4"), ("ep_4",)]
 
@@ -359,11 +361,13 @@ def test_i280_seven_endpoints_of_one_target_give_one_lead_and_five_sorted_ids() 
     report = route(eps)
     # v1.53 (S10-C2b): `q` now also routes the sqli/xss catch-all (low).
     # v1.58 (S13C): `q` is a hint name, so sqli-param-hint (medium) also fires (additive).
+    # v1.59 (S13D): `q` is an xss hint name, so xss-param-hint (medium) also fires (additive).
     assert keys(report) == [("api.demo.example", "/api/x", None, "cors", "cors-path"),
                             ("api.demo.example", "/api/x", "q", "nosqli", "nosqli-param"),
                             ("api.demo.example", "/api/x", "q", "sqli", "sqli-param"),
                             ("api.demo.example", "/api/x", "q", "sqli", "sqli-param-hint"),
-                            ("api.demo.example", "/api/x", "q", "xss", "xss-param")]
+                            ("api.demo.example", "/api/x", "q", "xss", "xss-param"),
+                            ("api.demo.example", "/api/x", "q", "xss", "xss-param-hint")]
     for lead in report.leads:
         assert lead.endpoint_ids == ("ep_a", "ep_b", "ep_c", "ep_d", "ep_e")
 
@@ -397,6 +401,7 @@ def test_i281_param_path_and_response_content_type_granularity() -> None:
         ("/go", "redirect", "open-redirect", "or-param", "high", "endpoints.jsonl", ("ep_p",)),
         ("/go", "redirect", "sqli", "sqli-param", "low", "endpoints.jsonl", ("ep_p",)),
         ("/go", "redirect", "xss", "xss-param", "low", "endpoints.jsonl", ("ep_p",)),
+        ("/go", "redirect", "xss", "xss-param-hint", "medium", "endpoints.jsonl", ("ep_p",)),
         ("/.well-known/jwks.json", None, "jwt", "jwt-path", "medium", "endpoints.jsonl",
          ("ep_w",)),
         ("/svc", None, "xxe", "xxe-soap-response", "medium", "endpoints.jsonl", ("ep_s",)),
@@ -589,12 +594,14 @@ def test_i284_out_of_scope_and_excluded_targets_are_dropped(ws: Path) -> None:
     doc["assets"].append({"host": "legacy.demo.example", "tech": ["MongoDB"]})
     (ws / "assets.json").write_text(json.dumps(doc), encoding="utf-8")
     res = run(ws)
-    note = "leads: 8 candidate lead(s) dropped: target out of scope"
+    # v1.59 (S13D): the dropped `?url=1` endpoint's `url` is an xss hint, so xss-param-hint
+    # adds one more dropped lead (8 -> 9) — purely additive, same hosts kept in scope.
+    note = "leads: 9 candidate lead(s) dropped: target out of scope"
     assert note in res.notes
     out = leads_doc(ws)
-    assert out["dropped_out_of_scope"] == 8
+    assert out["dropped_out_of_scope"] == 9
     assert [x["target"]["host"] for x in out["leads"]] == [x[0] for x in DEMO_LEADS]
-    assert block(read(ws / "hunt.md"), "leads")[-1] == "Dropped out of scope: 8."
+    assert block(read(ws / "hunt.md"), "leads")[-1] == "Dropped out of scope: 9."
 
 
 def test_i284_url_scope_with_a_path_prefix() -> None:

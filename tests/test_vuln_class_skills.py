@@ -59,7 +59,7 @@ LEGACY: dict[str, dict[str, str]] = {
         "payloads.md": "01cee49f5fbb58825b26c555e83e69e4501175c4c627a00765534e3aa9fd7b8d",
     },
     "xss": {
-        "SKILL.md": "f97481401fe37d1b32a258ff39b9a01b5243c1f28033c6a17c2c5e370351aa6c",
+        "SKILL.md": "c165ffdd0372c7161526f7df81a1d30d960f3aae8c171c6db9dc6f0cc7e4d8cd",
         "payloads.md": "f7a0a9f56609de84dd490fe7be9cfb9e83abe16cb3aef72f1ae44165f2cc9fdf",
     },
 }
@@ -215,6 +215,10 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"path": "/search", "params": ["q"]}, "sqli"),
     ({"path": "/list", "params": ["cat"]}, "sqli"),
     ({"path": "/items", "params": ["sort"]}, "sqli"),
+    # S13D (xss-param-hint): a reflected-prone param NAME routes xss via the additive hint layer.
+    ({"path": "/search", "params": ["q"]}, "xss"),
+    ({"path": "/page", "params": ["msg"]}, "xss"),
+    ({"path": "/view", "params": ["title"]}, "xss"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -935,6 +939,26 @@ def test_s13c_sqli_param_hint_routes_high_signal_names_without_overmatch() -> No
     assert "sqli" in evaluate(t, {"path": "/search", "params": ["q"]})[0]
     assert "sqli" in evaluate(t, {"path": "/list", "params": ["cat"]})[0]
     assert "sqli" in evaluate(t, {"path": "/items", "params": ["sort"]})[0]
+
+
+def test_s13d_xss_param_hint_routes_reflected_names_without_overmatch() -> None:
+    """S13D: the additive xss-param-hint param_name rule fires on reflected-prone names and
+    is anchored segment-exact, so a name off the hint-list never fires it — while the low
+    xss-param catch-all still fires on those names (nothing dropped)."""
+    t = _class_map()
+    hints = ("search", "q", "query", "keyword", "name", "message", "comment", "msg", "title",
+             "subject", "text", "content", "lang", "ref", "redirect", "return", "url",
+             "callback", "jsonp", "input", "value")
+    for name in hints:
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "xss-param-hint" in fired, name
+    for name in ("id", "pid", "csrftoken", "submit", "searching", "names", "urls", "next"):
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "xss-param-hint" not in fired, name
+        assert "xss-param" in fired, name  # the low catch-all still fires (additive)
+    assert "xss" in evaluate(t, {"path": "/search", "params": ["q"]})[0]
+    assert "xss" in evaluate(t, {"path": "/page", "params": ["msg"]})[0]
+    assert "xss" in evaluate(t, {"path": "/view", "params": ["title"]})[0]
 
 
 def test_i252_reference_semantics_ordered_union() -> None:
