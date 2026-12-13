@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.55 — S11-BURP-INGEST FIGÉ : `bughunter burp import <target>` ingère l'historique proxy Burp (client MCP LECTURE SEULE existant) dans `endpoints.jsonl` — méthode, URL canonique, NOMS de params `{name,in,source:"burp"}` (2026-12-12, branche `feat/s11-burp-ingest`, base 1c4bfc1)** :
+> **Statut : v1.56 — S13A-SKILL-FRAMEWORK FIGÉ : gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + contrat de routage context-aware « surface → classe », appliqués à la classe de référence IDOR (détection seule) (2026-12-13, branche `feat/s13a-skill-framework`, base cca6151)** :
+> PLAN SEUL (aucun code). Gabarit 8 sections figé DANS PLAN.md (jamais de fichier sous `vuln/`). idor reste dans l'INDEX legacy (manifest.legacy) : son corps libre devient le gabarit S13A, son frontmatter garde la forme legacy + `source:` attribuées (même allowlist que README Acknowledgements). Routage : règle `path` `idor-objpath` dans `_class_map.json` (segment PUREMENT numérique OU UUID, `re.search` non ancré), classe `idor`, confiance `medium` (défaut path-kind), AUCUNE nouvelle signal kind, AUCUN id_map. Lead idor ADVISORY : autohunt le drop toujours (idor hors `LEAD_FAMILY_MAP`). Goldens `notebook_ws` + `DEMO_LEADS` régénérés (+2 leads idor). README/_manifest/leads.py/autohunt INTOUCHÉS. I357–I367, hyp. 613–620.
+>
+> **Historique — v1.55 — S11-BURP-INGEST FIGÉ : `bughunter burp import <target>` ingère l'historique proxy Burp (client MCP LECTURE SEULE existant) dans `endpoints.jsonl` — méthode, URL canonique, NOMS de params `{name,in,source:"burp"}` (2026-12-12, branche `feat/s11-burp-ingest`, base 1c4bfc1)** :
 > PLAN + contrat exécutable (« Incrément S11-BURP-INGEST », fin du fichier). Reprend S3-2/S3-3 (§S3.5–§S3.7) amendés au schéma S10-PD. tooling :
 > NOUVEAU `integrations/burp_mcp/ingest.py` (découpage, pagination bornée tout-ou-rien, normalisation query/`form`/`body` JSON 1er niveau, schéma
 > origin-form résolu par le scope sinon `NO_SCHEME`, scope AVANT tout, scrub-égalité, agrégation), `"burp"` en DERNIER dans `PARAM_SOURCES` et dans
@@ -580,6 +583,12 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.56 (2026-12-13, S13A-SKILL-FRAMEWORK — gabarit méthodo SKILL.md + routage « surface → classe », classe de référence IDOR)** — PLAN SEUL.
+  « Incrément S13A-SKILL-FRAMEWORK » (fin du fichier) : gabarit commun 8 sections (BÉNIN, figé DANS PLAN.md, jamais de fichier sous `vuln/`), contrat de
+  routage context-aware backward-compatible, appliqués à idor (détection seule). idor RESTE legacy ; corps libre → gabarit, frontmatter legacy + `source:`
+  attribuées. Règle `path` `idor-objpath` (segment numérique pur OU UUID, `re.search` non ancré), classe `idor`, confiance `medium`, AUCUNE nouvelle signal
+  kind ni id_map. Lead idor ADVISORY (autohunt le drop toujours, idor hors `LEAD_FAMILY_MAP`). Goldens `notebook_ws` + `DEMO_LEADS` régénérés (+2). README /
+  `_manifest.json` / `leads.py` / `autohunt.py` INTOUCHÉS. I357–I367, hyp. 613–620.
 - **v1.55 (2026-12-12, S11-BURP-INGEST — historique proxy Burp → `endpoints.jsonl`)** — PLAN + contrat exécutable. « Incrément S11-BURP-INGEST »
   (fin du fichier) : `bughunter burp import <target> [--burp-config <f>]` (scope.json existant exigé, zéro modèle). tooling : `integrations/burp_mcp/ingest.py`
   (`BurpEntry`, `FetchResult`, `IngestResult`, `DropKind` + `NO_SCHEME`, `canonical_url`, `fetch_history`, `normalize_item`, `scheme_resolver`, `scope_drop`,
@@ -19176,3 +19185,126 @@ tooling `test_burp_ingest.py` : I346–I350 unitaires + `fetch_history` sur `His
 - **hyp. 610** `ALLOWED_FOR_BURP` += `tools.recon.params` (module pur) : extension additive du test I49.
 - **hyp. 611** Orchestration dans `integrations/burp_mcp/importer.py`, pas `orchestrator/` (I49 : `orchestrator/` n'importe jamais le package burp).
 - **hyp. 612** Corps JSON = `application/json` ou suffixe `+json` ; clés de premier niveau seulement.
+
+## Incrément S13A-SKILL-FRAMEWORK — gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + contrat de routage context-aware « surface → classe », appliqués à la classe de référence IDOR (détection seule) (FIGÉ v1.56, 2026-12-13 ; base cca6151)
+
+> PLAN SEUL : cet incrément ne produit AUCUN code, skill, test ni JSON. Il FIGE (a) le gabarit commun 8 sections des SKILL.md par classe, (b) le contrat
+> de routage context-aware `surface → classe`, et (c) leur application à IDOR comme classe de référence (détection/méthodo BÉNIGNE uniquement). La livraison
+> des octets est faite par skill-author (idor/SKILL.md) et core-engineer (`_class_map.json`, deux tests, deux goldens) selon §S13A.5.
+
+### S13A.1 Périmètre & non-buts
+- **IN.** (1) le gabarit commun 8 sections des SKILL.md (spec, BÉNIN) ; (2) le contrat de routage context-aware `surface → classe` (comment un skill DÉCLARE
+  ses signaux de surface, comment `leads.py` + `_class_map.json` en DÉRIVENT un lead, pur, union ordonnée, sans score) ; (3) l'application des DEUX à idor
+  comme classe de référence : réécriture du corps d'`idor/SKILL.md` au gabarit + AJOUT d'une règle `path` `idor-objpath` dans `_class_map.json`.
+- **NON-BUTS (hors S13A).** Migrer les 9 skills NEW vers le gabarit 8 sections (DIFFÉRÉ, hyp. 619) ; toucher au routage d'une autre classe ; tout payload armé
+  ou exfiltration ; tout NOUVEAU fichier sous `vuln/` (le gabarit vit DANS PLAN.md, jamais comme `_TEMPLATE.md` : `test_i244_tree` interdit tout fichier hors
+  `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}`) ; toute modif de `signal_kinds`, du vocab du manifeste (`vuln_class`/`surface`/`legacy`), des
+  chaînes figées du README, de `leads.py`, ou de `LEAD_FAMILY_MAP` (`autohunt.py`). idor N'est PAS ajouté à `vocab.vuln_class` ni à `skills[]` : il RESTE legacy.
+
+### S13A.2 LE GABARIT commun (8 sections) — spec FIGÉE, BÉNIN
+- **Emplacement.** Le gabarit vit UNIQUEMENT ici (PLAN.md). Il n'existe JAMAIS comme fichier dans `vuln/`. Pour une classe legacy (idor) il REMPLACE le corps
+  libre du SKILL.md tout en gardant la FORME de frontmatter legacy (cf. §S13A.2bis).
+- **Titre.** Une ligne de titre `# <Nom de la classe> — detection & methodology skill` (H1) est AUTORISÉE avant la section (1), par parallèle avec les skills
+  NEW (`# … — detection skill`). Puis les 8 sections, en H2 (`##`), DANS CET ORDRE, en-têtes VERBATIM (FR, aligné sur le corps legacy FR d'idor et la
+  convention H2 des skills NEW) :
+  1. `## Priorisation & signaux de surface` — quels signaux de surface (noms de params, forme de chemin/object-id, `tech`, en-têtes/MIME de réponse) hissent
+     cette classe en tête ; mappe sur le frontmatter (`param_hints`/`endpoint_hints`/`surface`/`tech`) et sur les règles `_class_map.json` correspondantes.
+  2. `## Méthodo de détection` — la démarche d'observation/détection pas-à-pas, read-only, telle qu'un humain ou le harness la suit ; AUCUN payload armé.
+  3. `## Sondes de confirmation bénignes (par contexte / moteur)` — sondes de CONFIRMATION strictement bénignes, déclinées par contexte/moteur (marqueur inerte,
+     variante d'en-tête, comparaison self/control, etc.) ; rien qui écrive, crée, envoie, réinitialise, verrouille ou exfiltre ; pas de charge active.
+  4. `## Notes filtres / WAF (détection, bénin)` — comment reconnaître un filtre/WAF et distinguer blocage vs vuln, en DÉTECTION seulement ; aucun contournement
+     armé, aucune évasion offensive décrite comme action de l'outil.
+  5. `## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)` — l'impact/escalade est DÉCRIT pour l'analyste humain (ce qu'un attaquant pourrait
+     faire, de quoi mesurer la gravité) ; explicitement JAMAIS exécuté par l'outil/harness ; aucune recette d'exploitation armée fournie.
+  6. `## Burp MCP vs proxy — quand / pourquoi` — quand s'appuyer sur le client Burp MCP (LECTURE SEULE, ingestion d'historique) vs le proxy, et pourquoi ;
+     cohérent avec S3/S11 (Burp reste read-only, opt-in).
+  7. `## Crochets de routage « surface → classe »` — les signaux que ce skill DÉCLARE (via frontmatter) et la (les) règle(s) `_class_map.json` qui en dérivent
+     un lead de cette classe (id de règle, kind, pattern résumé) ; renvoie au contrat §S13A.3.
+  8. `## WSTG / CWE & sources attribuées` — identifiants WSTG + CWE de la classe, et sources attribuées (mêmes origines allowlistées que les Acknowledgements du
+     README : `portswigger.net/web-security/*`, `owasp.org` WSTG, `cheatsheetseries.owasp.org`, `book.hacktricks.wiki`, répertoires METHODO de
+     `github.com/swisskyrepo/PayloadsAllTheThings` uniquement). Les URLs de sources sont AUSSI portées par le frontmatter `source:` (§S13A.2bis).
+- **Bénin par construction.** Comme les 9 NEW seuls sont scannés par les tests denylist/lexique-mutant et les 4 titres (idor n'est PAS scanné), le gabarit lui-même
+  INTERDIT en prose tout payload armé / exfiltration / action mutante ; la bénignité d'idor réécrit est garantie par ces interdits de gabarit + le REVIEWER manuel
+  + les invariants §S13A.4, PAS par un scan automatique.
+
+### S13A.2bis Contrat de frontmatter (INCHANGÉ, backward-compatible)
+- Le contrat de frontmatter des skills NEW (les 12 clés : `name, vuln_class, wstg, surface, param_hints, endpoint_hints, risk, testability, hunt, budget_tokens,
+  version, source`) est INCHANGÉ par S13A : S13A ne modifie pas ce schéma.
+- Pour une classe LEGACY (idor), le gabarit remplace le CORPS mais conserve la FORME de frontmatter legacy. idor/SKILL.md garde ses clés legacy existantes
+  (`name, description, triggers, wstg, budget_tokens, version`) et AJOUTE la seule clé `source:` (tableau d'URLs allowlistées). Ajout purement ADDITIF et
+  backward-compatible : aucun test ne valide les clés du frontmatter idor (seul le SHA256 du fichier l'est, mis à jour par core-engineer). idor n'adopte PAS les
+  clés de routage NEW (`vuln_class`/`surface`/`hunt`) : son routage passe par `_class_map.json` (§S13A.3), pas par le frontmatter.
+
+### S13A.3 LE CONTRAT de routage context-aware (backward-compatible)
+- **Comment un skill DÉCLARE ses signaux de surface.** Trois canaux de déclaration, chacun mappé sur UNE kind existante de `_class_map.json` (aucune nouvelle kind) :
+  `param_hints` → règle `param_name` ; `endpoint_hints` / forme de chemin object-id → règle `path` ; `tech` → règle `tech`. (Les kinds `response_header`,
+  `response_content_type`, `dns_cname` restent disponibles ; `request_content_type` reste `produced=false` donc non routée.)
+- **Comment un lead est DÉRIVÉ (rappel, inchangé).** `leads.py` est le SEUL consommateur de `_class_map.json` : règles évaluées dans l'ordre du fichier,
+  `re.search(pattern, valeur, re.IGNORECASE)`, UNION des classes des règles qui ont tiré (ordre de première apparition) + ids, SANS score. Une règle `path` tire
+  sur `re.search(pattern, ep.path)` et émet un lead à granularité ENDPOINT, `param=None`, confiance par défaut `medium` de la kind `path`, surchargée par un
+  `confidence` de règle optionnel. => la règle idor est une règle `path` pure : ZÉRO changement de `leads.py`.
+- **Règle `surface → classe` d'IDOR (FIGÉE).** Un chemin d'endpoint à object-id — un segment de chemin PUREMENT NUMÉRIQUE ou un UUID (8-4-4-4-12) — route la
+  classe `idor`, SANS id_map écrit à la main. La règle `classes:["idor"]` est bien formée car idor ∈ legacy et possède un `SKILL.md` sur disque.
+  - **id de règle :** `idor-objpath` (jeton `^[a-z0-9]+(?:-[a-z0-9]+)*$`).
+  - **kind :** `path`. **classes :** `["idor"]`.
+  - **pattern (VERBATIM, valeur de la clé JSON `pattern`) :** `/(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)`
+    (aucun backslash d'échappement JSON requis ; `re.search` NON ancré ⇒ un object-id IMBRIQUÉ comme `/users/42/orders` tire aussi).
+  - **confiance :** `medium` — on NE met PAS de clé `confidence` dans la règle ; on s'appuie sur le défaut `medium` de la kind `path`. Justification : idor est
+    NON-PILOTABLE (lead advisory, jamais auto-tiré, cf. §S13A.4 I363), l'heuristique numérique-pur/UUID est PRÉCISE (évite `v1`, `page123`, `2fa`), et c'est
+    cohérent avec les autres règles `path` (`cors-path`, `jwt-path`, `xxe-path`) qui n'overrident pas. Pas de risque justifiant `low`.
+  - **comportement EXIGÉ (vérifié par l'architecte, `re.search(..., re.IGNORECASE)`)** :
+    - TIRE sur `/api/v1/orders/77` et `/api/v1/users/123` (+ `/users/<uuid>`, `/users/42/orders`).
+    - NE TIRE PAS sur `/`, `/api/session`, `/logout`, `/xmlrpc.php`, `/static/main.js`, ni la chaîne VIDE `""` (ni `/api/v1/orders`, `/page123/`, `/2fa`, `/v1/catalog`).
+  - **placement dans `rules[]` :** DERNIÈRE règle de kind `path`, insérée immédiatement APRÈS `xxe-path` et AVANT `xxe-xml-request`, pour garder les règles `path`
+    contiguës. `_class_map.json` reste du JSON canonique : `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"`.
+- **Décision FIGÉE : UNE SEULE règle.** On ajoute UNIQUEMENT `idor-objpath` (object-id de chemin). AUCUNE règle `profile`/`download` n'est ajoutée : elle serait
+  de kind `param_name` et augmenterait le risque de faux positifs et perturberait `MUST_NOT_ROUTE` (hyp. 616). Minimal et déterministe.
+
+### S13A.4 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I357 idor reste legacy** — `_manifest.json` : `legacy == sorted([cmdi,csrf,idor,sqli,xss])`, idor ABSENT de `vocab.vuln_class` et de `skills[]`
+  (canonical-bytes-pinned). (`tests/test_vuln_class_skills.py`)
+- **I358 répertoire idor figé** — `vuln/idor/` = EXACTEMENT `{SKILL.md, payloads.md}` ; `payloads.md` INCHANGÉ octet-pour-octet (hash `LEGACY["idor"]["payloads.md"]`
+  inchangé) ; seul `LEGACY["idor"]["SKILL.md"]` est mis à jour (core-engineer, après que skill-author a figé les octets). (`tests/test_vuln_class_skills.py`)
+- **I359 arbre `vuln/` figé** — `vuln/` = EXACTEMENT `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}` ; AUCUN nouveau fichier (pas de `_TEMPLATE.md`).
+  (`tests/test_vuln_class_skills.py::test_i244_tree`)
+- **I360 corps idor au gabarit** — `idor/SKILL.md` contient les 8 sections §S13A.2 dans l'ordre, en-têtes H2 VERBATIM ; frontmatter = forme legacy + `source:`
+  allowlistée (§S13A.2bis). (REVIEWER manuel — idor hors scan auto.)
+- **I361 idor bénin** — `idor/SKILL.md` : aucun payload armé, aucune exfiltration, aucune action mutante ; détection + confirmation bénigne seulement ; escalade
+  DÉCRITE pour l'humain, jamais tirée par l'outil. (REVIEWER manuel — idor hors denylist/lexique-mutant.)
+- **I362 règle `idor-objpath` bien formée** — kind `path` (produite), `classes:["idor"]` ⊆ `vocab.vuln_class ∪ legacy` avec `idor/SKILL.md` sur disque ; AUCUNE
+  nouvelle signal kind ; `_class_map.json` reste JSON canonique. (`tests/test_vuln_class_skills.py`)
+- **I363 fire / no-fire** — `idor-objpath` TIRE sur `/api/v1/orders/77` et `/api/v1/users/123` ; NE TIRE PAS sur `/`, `/api/session`, `/logout`, `/xmlrpc.php`,
+  `/static/main.js`, `""`. (`tests/test_vuln_class_skills.py` evaluate de référence / `tests/test_notebook_leads.py`)
+- **I364 lead idor ADVISORY** — le lead idor est émis à granularité endpoint (`param=None`, confiance `medium`) mais JAMAIS auto-tiré : idor reste NON-PILOTABLE,
+  hors `LEAD_FAMILY_MAP` ; core-engineer N'ajoute PAS idor à `LEAD_FAMILY_MAP`. (`tests/test_autohunt*.py`)
+- **I365 goldens régénérés, backward-compat** — `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` gagnent +2 leads idor (paths `/api/v1/orders/77` et
+  `/api/v1/users/123`) via `BUGHUNTER_REGEN_GOLDEN=1` ; `DEMO_LEADS` gagne +2 rangées, tenues dans l'ordre `_order == (host, path, param, vuln_class, signal)` ;
+  TOUS les autres leads démo INCHANGÉS. (`tests/test_notebook_leads.py` ; `tests/test_recon_param_discovery.py:~336` en `any(...)`, additif-safe.)
+- **I366 README figé** — `src/.../vuln/{idor,cmdi,xss,sqli,csrf}/SKILL.md` reste le glob « legacy » ; README INTOUCHÉ ; sources idor dans le frontmatter, pas le
+  README. (`tests/..::test_i256_readme_credits`)
+- **I367 check.sh vert** — l'ensemble passe. (`check.sh`)
+
+### S13A.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/idor/SKILL.md` UNIQUEMENT (réécriture du corps au gabarit 8 sections + frontmatter legacy + `source:`). Fige les
+  octets, puis signale son hash à core-engineer.
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (ajout de `idor-objpath` selon §S13A.3, JSON canonique) ; `tests/test_notebook_leads.py`
+  (`DEMO_LEADS` +2 rangées) ; `tests/test_vuln_class_skills.py` (`LEGACY["idor"]["SKILL.md"]` ← nouveau SHA256) ; goldens régénérés
+  `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` (`BUGHUNTER_REGEN_GOLDEN=1`).
+- **reviewer** → lecture seule + `check.sh` ; vérifie I360/I361 manuellement.
+- **Personne** ne touche `notebook/leads.py`, `_manifest.json`, `orchestrator/autohunt.py` (ni `LEAD_FAMILY_MAP`), ni le README.
+
+### S13A.6 Hypothèses prises (S13A)
+- **hyp. 613** idor promu du corps legacy figé au gabarit S13A tout en RESTANT dans l'INDEX legacy (`manifest.legacy`) : raison — `_manifest.json` est
+  canonical-bytes-pinned (idor hors `vuln_class`/`skills[]`) ; le migrer casserait l'oracle gelé. On ne change que le corps + un ajout `source:`.
+- **hyp. 614** Heuristique object-id = segment PUREMENT numérique OU UUID 8-4-4-4-12 ; `re.search` NON ancré (object-id imbriqué autorisé) : raison — précision >
+  rappel ; évite `v1`, `page123`, `2fa`, `/v1/catalog` (vérifié) tout en couvrant les fixtures démo et les ids imbriqués.
+- **hyp. 615** Confiance `medium` sans override (défaut kind `path`) : raison — idor est advisory/non-pilotable, cohérence avec `cors-path`/`jwt-path`/`xxe-path`,
+  règle minimale ; `low` non justifié vu la précision de l'heuristique.
+- **hyp. 616** UNE seule règle `idor-objpath`, pas de règle `profile`/`download` : raison — une règle `param_name` élargirait les faux positifs et perturberait
+  `MUST_NOT_ROUTE` ; on reste déterministe et minimal.
+- **hyp. 617** Sources idor dans le frontmatter `source:` (additif), pas dans le README : raison — `test_i256_readme_credits` fige la chaîne README ; l'attribution
+  par-classe vit dans la section 8 + le frontmatter.
+- **hyp. 618** En-têtes des 8 sections en H2 FR : raison — aligné sur le corps legacy FR d'idor et la convention H2 des skills NEW ; titre H1 avant §1 autorisé.
+- **hyp. 619** Migration des 9 skills NEW vers le gabarit 8 sections DIFFÉRÉE (hors S13A) : raison — périmètre borné ; leur contrat 4 sections reste scanné tel quel.
+- **hyp. 620** Placement de `idor-objpath` en DERNIÈRE règle `path` (après `xxe-path`, avant `xxe-xml-request`) : raison — garder les règles `path` contiguës ;
+  l'ordre ne change pas quelles règles tirent, seulement l'ordre d'union (sans effet, idor est seul dans sa classe).

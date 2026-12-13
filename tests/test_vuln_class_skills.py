@@ -51,7 +51,7 @@ LEGACY: dict[str, dict[str, str]] = {
         "payloads.md": "4cfa79a2b01ecefca2cfe9ae365e12cf30a4d5b68d88cb5f958f567b132ddfba",
     },
     "idor": {
-        "SKILL.md": "c1f567a6bb1a6eb163052eea20e4129d3ce9a096dab2918da13a8f795a84a17f",
+        "SKILL.md": "74e831ef867d17ae4c48c6e4f7c1e6216b31dbd864bc446f00c1115768dd1485",
         "payloads.md": "a73c82accff7763affe967d0fea0220355259b0150842f95b48308eb19f08549",
     },
     "sqli": {

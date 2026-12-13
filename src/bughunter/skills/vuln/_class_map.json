@@ -132,6 +132,14 @@
       ]
     },
     {
+      "id": "idor-objpath",
+      "kind": "path",
+      "pattern": "/(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)",
+      "classes": [
+        "idor"
+      ]
+    },
+    {
       "id": "xxe-xml-request",
       "kind": "request_content_type",
       "pattern": "^(?:application|text)/(?:[a-z0-9.+-]*\\+)?xml$",

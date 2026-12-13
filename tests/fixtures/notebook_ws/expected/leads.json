@@ -30,6 +30,20 @@
       "vuln_class": "cors"
     },
     {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_orders"
+      ],
+      "signal": "idor-objpath",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": null,
+        "path": "/api/v1/orders/77"
+      },
+      "vuln_class": "idor"
+    },
+    {
       "confidence": "low",
       "endpoint_ids": [
         "ep_api_orders"
@@ -70,6 +84,20 @@
         "path": "/api/v1/users/123"
       },
       "vuln_class": "cors"
+    },
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_users"
+      ],
+      "signal": "idor-objpath",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": null,
+        "path": "/api/v1/users/123"
+      },
+      "vuln_class": "idor"
     },
     {
       "confidence": "low",

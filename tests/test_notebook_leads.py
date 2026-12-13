@@ -68,8 +68,10 @@ DEMO_ROWS = [
     "| 1 | high | app.demo.example | /logout | next | open-redirect (or-param); sqli "
     "(sqli-param); xss (xss-param) |",
     "| 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |",
-    "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path) |",
-    "| 4 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path) |",
+    "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path); idor "
+    "(idor-objpath) |",
+    "| 4 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path); idor "
+    "(idor-objpath) |",
     "| 5 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |",
     "| 6 | low | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param); xss "
     "(xss-param) |",
@@ -81,11 +83,15 @@ DEMO_LEADS = [
     ("api.demo.example", "/api/session", None, "cors", "cors-path", "medium", ["ep_api_login"]),
     ("api.demo.example", "/api/v1/orders/77", None, "cors", "cors-path", "medium",
      ["ep_api_orders"]),
+    ("api.demo.example", "/api/v1/orders/77", None, "idor", "idor-objpath", "medium",
+     ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/orders/77", "id", "sqli", "sqli-param", "low",
      ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/orders/77", "id", "xss", "xss-param", "low",
      ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/users/123", None, "cors", "cors-path", "medium",
+     ["ep_api_users"]),
+    ("api.demo.example", "/api/v1/users/123", None, "idor", "idor-objpath", "medium",
      ["ep_api_users"]),
     ("api.demo.example", "/api/v1/users/123", "id", "sqli", "sqli-param", "low",
      ["ep_api_users"]),
