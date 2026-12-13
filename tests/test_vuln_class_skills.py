@@ -142,6 +142,11 @@ ZONE_ALIAS8 = {
     "## Benign confirmation": HEADINGS8[2],
     "## False positives": HEADINGS8[2],
 }
+# S13L (I525): classes whose SKILL.md was migrated to the §S13A 8-section template =
+# the 4 original legacy (idor/cmdi/sqli/xss) + csrf (legacy, migrated S13K) + the 5 NEW in
+# TEMPLATE8. ssti is intentionally EXCLUDED (routing-only; its SKILL.md is still the
+# 4-heading legacy template).
+MIGRATED_8SECTION = sorted({"idor", "cmdi", "sqli", "xss", "csrf"} | TEMPLATE8)
 CHECK_RE = re.compile(r"^\d+\. \[(passive|active|mutating)\] ")
 HITL_PREFIX = "HITL: "
 OOB_TOKEN = "<OOB_HOST>"
@@ -1585,3 +1590,26 @@ def test_i256_readme_credits() -> None:
         assert " ".join(bullet.split()) in flat, bullet
     # The new credits come after the BugHunterMethodology entry, before ## License.
     assert flat.index("BugHunterMethodology") < flat.index(README_PARAGRAPH)
+
+
+# --- S13L (I525) structural lock on migrated 8-section skills ----------------------------------
+
+
+def test_s13l_migrated_skills_have_eight_section_titles_in_order() -> None:
+    """S13L (I525): every MIGRATED vuln skill's SKILL.md carries the 8 §S13A section
+    titles (== HEADINGS8) in order. Closes the gap that the legacy SHA256 pin guards bytes
+    but not structure, and the NEW TEMPLATE8 skills weren't locked on the ordered 8 titles.
+    Fails if any migrated skill drops, renames, reorders, or duplicates a section. ssti is
+    excluded on purpose (routing-only, still the 4-heading legacy template)."""
+    # guard the list itself so it can't silently drift
+    assert set(MIGRATED_8SECTION) == {"idor", "cmdi", "sqli", "xss", "csrf"} | set(TEMPLATE8)
+    assert "ssti" not in MIGRATED_8SECTION
+    assert len(MIGRATED_8SECTION) == 10
+    for name in MIGRATED_8SECTION:
+        body = (VULN / name / "SKILL.md").read_text(encoding="utf-8")
+        titles = re.findall(r"^## .*", body, flags=re.M)
+        assert titles == HEADINGS8, (name, titles)
+    # sanity: ssti is genuinely different (would fail the assertion above), proving the
+    # exclusion is meaningful and the check actually discriminates.
+    ssti = (VULN / "ssti" / "SKILL.md").read_text(encoding="utf-8")
+    assert re.findall(r"^## .*", ssti, flags=re.M) != HEADINGS8
