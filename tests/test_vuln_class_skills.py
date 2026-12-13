@@ -120,7 +120,9 @@ HEADINGS = ["## Applies when", "## Checks", "## Benign confirmation", "## False 
 # template (the classifier did not block it). The ssti migration stays deferred.
 # S13G: `path-traversal` is enrolled too — its body was migrated to the 8-heading template
 # (the classifier did not block it).
-TEMPLATE8: frozenset[str] = frozenset({"nosqli", "path-traversal"})
+# S13H: `open-redirect` is enrolled too — its body was migrated to the 8-heading template
+# (the classifier did not block it). The ssti migration stays deferred.
+TEMPLATE8: frozenset[str] = frozenset({"nosqli", "path-traversal", "open-redirect"})
 HEADINGS8 = [
     "## Priorisation & signaux de surface",
     "## Méthodo de détection",
@@ -258,6 +260,12 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"params": ["attachment"]}, "path-traversal"),
     ({"path": "/download", "params": ["file"]}, "path-traversal"),
     ({"path": "/view", "params": ["path"]}, "path-traversal"),
+    # S13H (or-param-hint, or-redirpath): destination-naming param hints and redirect/auth
+    # endpoint PATHS route open-redirect via the additive layer (or-param itself unchanged).
+    ({"path": "/redirect", "params": ["url"]}, "open-redirect"),
+    ({"path": "/login", "params": ["next"]}, "open-redirect"),
+    ({"params": ["target"]}, "open-redirect"),
+    ({"path": "/out"}, "open-redirect"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -530,13 +538,15 @@ def test_i247_origin_patterns_reject_off_list_urls() -> None:
 # --- I248 body --------------------------------------------------------------------------------
 
 
-def test_s13g_template8_carveout_is_nosqli_and_pathtrav() -> None:
-    """S13G: the §S13A 8-section carve-out now holds EXACTLY `nosqli` and `path-traversal` —
-    both bodies were migrated to the 8-heading template (the classifier blocked neither). The
-    ssti migration stays deferred. Every enrolled name must be a NEW skill whose body is
-    actually migrated; enrolling or retiring one is a deliberate edit of this test."""
+def test_s13h_template8_carveout_is_nosqli_pathtrav_openredir() -> None:
+    """S13H (I461): the §S13A 8-section carve-out now holds EXACTLY `nosqli`,
+    `path-traversal` and `open-redirect` — all three bodies were migrated to the 8-heading
+    template (the classifier blocked none). The ssti migration stays deferred. Every enrolled
+    name must be a NEW skill whose body is actually migrated; enrolling or retiring one is a
+    deliberate edit of this test."""
     assert isinstance(TEMPLATE8, frozenset)
-    assert frozenset({"nosqli", "path-traversal"}) == TEMPLATE8, sorted(TEMPLATE8)
+    assert frozenset({"nosqli", "path-traversal", "open-redirect"}) == TEMPLATE8, sorted(
+        TEMPLATE8)
     assert set(NEW) >= TEMPLATE8
 
 
@@ -1146,6 +1156,100 @@ def test_s13g_pathtrav_routes_file_surfaces_without_overmatch() -> None:
     for name in GENERIC_PARAM_NAMES:
         assert "path-traversal" not in evaluate(t, {"params": [name]})[0], name
     assert "path-traversal" not in evaluate(t, {"path": "/page", "params": ["name"]})[0]
+
+
+OR_R1: dict[str, Any] = {
+    "id": "or-param", "kind": "param_name",
+    "pattern": "^(?:redirect|redir|redirect-url|redirect_url|redirect-uri|redirect_uri|return|"
+               "returnurl|returnto|return_to|next|dest|destination|continue|goto|forward|to|url|"
+               "callback|rurl|back-url|r|u)$",
+    "classes": ["open-redirect"]}
+OR_R2: dict[str, Any] = {
+    "id": "or-param-hint", "kind": "param_name",
+    "pattern": "^(?:target|redirect_to|redirectto|return_url|return_path|returnpath|next_url|"
+               "nexturl|success_url|continue_url)$",
+    "classes": ["open-redirect"], "confidence": "medium"}
+OR_R3: dict[str, Any] = {
+    "id": "or-redirpath", "kind": "path",
+    "pattern": "(?:^|/)(?:redirect|out|go|link|logout|login)(?:/|$)",
+    "classes": ["open-redirect"]}
+OR_IDS = {"or-param", "or-param-hint", "or-redirpath"}
+
+
+def test_s13h_openredir_routes_redirect_surfaces_without_overmatch() -> None:
+    """S13H (I450-I455): the additive or-param-hint (param_name, medium) and or-redirpath
+    (path, segment-bounded, kind default) route redirect/auth-flow surfaces; the hint list is
+    anchored segment-exact and disjoint from or-param and the generic names, the path rule is
+    segment-bounded, or-param stays byte-for-byte, and every other class's fired rules are
+    unchanged on the same subjects (the new rules only ever add open-redirect)."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    # I451: R1 pinned verbatim at index 0 (first byte pin of or-param), neighbours untouched
+    assert rules["or-param"] == OR_R1
+    assert ids.index("or-param") == 0
+    assert rules["ssrf-param"]["pattern"] == (
+        "^(?:url|uri|link|src|source|host|target|domain|site|feed|fetch|proxy|resource|webhook|"
+        "callback|remote|u)$")
+    assert rules["cmdi-param"]["pattern"] == (
+        "^(?:cmd|exec|command|run|ping|host|hostname|ip|addr|domain|target|url|dns|lookup)$")
+    assert rules["xxe-xml-request"]["pattern"] == "^(?:application|text)/(?:[a-z0-9.+-]*\\+)?xml$"
+    assert {r["kind"] for r in t["rules"]} == set(SIGNAL_KINDS)  # no new signal kind
+    # I452 / I454: R2 and R3 verbatim + placement
+    assert rules["or-param-hint"] == OR_R2
+    assert rules["or-redirpath"] == OR_R3
+    assert "confidence" not in rules["or-redirpath"]
+    assert ids.index("or-param-hint") == ids.index("or-param") + 1
+    assert ids.index("or-redirpath") == ids.index("pt-filepath") + 1
+    assert ids.index("or-redirpath") < ids.index("xxe-xml-request")
+    # R2 fire / no-fire (anchored: plurals, suffixes and R1 names never fire it)
+    r2_names = ("target", "redirect_to", "redirectto", "return_url", "return_path", "returnpath",
+                "next_url", "nexturl", "success_url", "continue_url")
+    for name in (*r2_names, *(n.upper() for n in r2_names), "Redirect_To"):
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "or-param-hint" in fired and "or-param" not in fired, name
+    for name in ("", "targets", "target_id", "redirect_tos", "redirect", "return", "next", "url",
+                 "page", "name", "view"):
+        assert "or-param-hint" not in evaluate(t, {"params": [name]})[1], name
+    for name in ("redirect", "next", "to", "goto", "redirect_uri", "url", "return", "r", "u"):
+        assert "or-param" in evaluate(t, {"params": [name]})[1], name  # nothing dropped
+    # R3 fire / no-fire (segment-bounded)
+    for p in ("/redirect", "/out", "/go", "/link", "/logout", "/login", "/api/redirect",
+              "/redirect/x", "/auth/login", "/auth/login/", "/Login", "/Logout"):
+        assert "or-redirpath" in evaluate(t, {"path": p})[1], p
+    for p in ("", "/", "/redirects", "/outbound", "/output", "/about", "/google", "/goto",
+              "/golang", "/links", "/linkedin", "/logins", "/logout-all", "/blogout",
+              "/redirect.php", "/download"):
+        assert "or-redirpath" not in evaluate(t, {"path": p})[1], p
+    # I453: the generic names never route open-redirect (alone or on /page)
+    for name in GENERIC_PARAM_NAMES:
+        assert "open-redirect" not in evaluate(t, {"params": [name]})[0], name
+    assert "open-redirect" not in evaluate(t, {"path": "/page", "params": ["view"]})[0]
+    # end-to-end leads of §S13H.3
+    for subject, fired_or in (
+        ({"path": "/redirect", "params": ["url"]}, {"or-param", "or-redirpath"}),
+        ({"path": "/login", "params": ["next"]}, {"or-param", "or-redirpath"}),
+        ({"path": "/x", "params": ["target"]}, {"or-param-hint"}),
+        ({"path": "/out"}, {"or-redirpath"}),
+    ):
+        classes, fired = evaluate(t, subject)
+        assert "open-redirect" in classes, subject
+        assert {f for f in fired if f in OR_IDS} == fired_or, (subject, fired)
+    # additive only: the other classes' fired rules are unchanged on the same subjects
+    for subject, others in (
+        ({"path": "/login", "params": ["username"]},
+         ["nosqli-param-hint", "sqli-param-hint", "sqli-param", "xss-param", "nosqli-findpath"]),
+        ({"path": "/login", "params": ["next"]}, ["sqli-param", "xss-param", "nosqli-findpath"]),
+        ({"path": "/redirect", "params": ["url"]},
+         ["ssrf-param", "cmdi-param", "sqli-param", "xss-param-hint", "xss-param"]),
+        ({"params": ["target"]}, ["ssrf-param", "cmdi-param", "sqli-param", "xss-param"]),
+    ):
+        fired = evaluate(t, subject)[1]
+        assert [f for f in fired if f not in OR_IDS] == others, (subject, fired)
+    assert {"nosqli", "open-redirect"} <= set(
+        evaluate(t, {"path": "/login", "params": ["username"]})[0])
+    # target co-fires ssrf/cmdi by design (distinct semantics, union wanted)
+    assert {"open-redirect", "ssrf", "cmdi"} <= set(evaluate(t, {"params": ["target"]})[0])
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

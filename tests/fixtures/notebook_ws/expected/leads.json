@@ -156,6 +156,20 @@
       "vuln_class": "xss"
     },
     {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_app_redirect"
+      ],
+      "signal": "or-redirpath",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "app.demo.example",
+        "param": null,
+        "path": "/logout"
+      },
+      "vuln_class": "open-redirect"
+    },
+    {
       "confidence": "high",
       "endpoint_ids": [
         "ep_app_redirect"

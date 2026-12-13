@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.62 — S13G-PATHTRAV FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de path-traversal (hints de NOM de param de fichier/ressource + segments de CHEMIN de service de fichier) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13g-pathtrav-skill`, base 782f6f6)** :
+> **Statut : v1.63 — S13H-OPENREDIR FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » d'open-redirect (hints de NOM de param de destination + segments de CHEMIN de redirection/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13h-openredir-skill`, base 4bff052)** :
+> Jumeau structurel exact de S13G appliqué à open-redirect. LIVRÉ (inconditionnel) : `_class_map.json` + `or-param-hint` (`param_name`, `medium`, `^(?:target|redirect_to|redirectto|return_url|return_path|returnpath|next_url|nexturl|success_url|continue_url)$`, IMMÉDIATEMENT APRÈS `or-param` ⇒ index 1) + `or-redirpath` (`path`, défaut `medium`, `(?:^|/)(?:redirect|out|go|link|logout|login)(?:/|$)`, APRÈS `pt-filepath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `or-param` INCHANGÉ octet-pour-octet (désormais ÉPINGLÉ par la garde `test_s13h_openredir_routes_redirect_surfaces_without_overmatch`) ; 4 ajouts `MUST_ROUTE`. Noms GÉNÉRIQUES I323 jamais routés open-redirect ; `target` co-tire ssrf/cmdi (voulu). RIPPLE DÉLIBÉRÉ et strictement ADDITIF (seuls de nouveaux leads `or-redirpath`) : `/go` synthétique de `test_i281`, `/logout` du démo `notebook_ws` ⇒ goldens régénérés, `DEMO_LEADS`/hunt.md/compteurs mis à jour. Params R2 éligibles à `open_redirect_probe` (bénin, inchangé). DÉTECTION strictement BÉNIGNE : canari EXTERNE <FOREIGN_HOST> possédé par le testeur, observé dans la réponse CAPTURÉE (Location 3xx / meta refresh / redirection DOM-JS), JAMAIS suivi ; escalade (flux OAuth/jeton, phishing) DÉCRITE pour l'humain seulement. CONDITIONNEL — migration 8 sections (`TEMPLATE8={"nosqli","path-traversal","open-redirect"}`, carveout renommé `test_s13h_template8_carveout_is_nosqli_pathtrav_openredir`), `budget_tokens` 1200→1500, `source:` = PortSwigger DOM-based open redirection + WSTG-CLNT-04 + cheat sheet (PayloadsAllTheThings retiré), CWE-601 en prose ; plafond 1500 relevable UNE fois à 1800 SSI mesuré nécessaire. FALLBACK ROUTING-ONLY si classifier-blocked. Gate = reviewer. I450–I468 (I459–I467 CONDITIONNELS, I468 FALLBACK), hyp. 662–669.
+>
+> **Historique — v1.62 — S13G-PATHTRAV FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de path-traversal (hints de NOM de param de fichier/ressource + segments de CHEMIN de service de fichier) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13g-pathtrav-skill`, base 782f6f6)** :
 > Jumeau structurel exact de S13F appliqué à path-traversal. LIVRÉ (inconditionnel) : `_class_map.json` + `pt-param-hint` (`param_name`, `medium`, `^(?:load|read|img|image|attachment)$`, IMMÉDIATEMENT APRÈS `pt-param` ⇒ `index==index("pt-param")+1`) + `pt-filepath` (`path`, défaut `medium`, `(?:^|/)(?:download|file|read|view|fetch|include)(?:/|$)`, APRÈS `nosqli-findpath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `pt-param` INCHANGÉ octet-pour-octet (ÉPINGLÉ par I277 `test_i277_refined_patterns_are_the_v148_literals`) ; ajouts `MUST_ROUTE` + garde dédiée `test_s13g_pathtrav_…`. Noms GÉNÉRIQUES (`page`/`name`/`item`/`view`/`subject`/`body`/`content`/`format`) jamais routés path-traversal (I323) — `view`/`page` DÉLIBÉRÉMENT EXCLUS des hints malgré leur suggestion. DÉTECTION strictement BÉNIGNE : traversée prouvée par lecture d'UN SEUL fichier PUBLIC inoffensif déclaré par l'appelant (ex. /robots.txt) via égalité octet-pour-octet ; JAMAIS un chemin sensible, AUCUN wrapper/LFI→RCE, AUCUN log poisoning ; escalade (matériel sensible, chaînage code-exec) DÉCRITE pour l'humain, jamais tirée par `path_traversal_probe`. ZÉRO ripple golden/`DEMO_LEADS`/synthétique (aucun param/chemin de fixture ne matche). CONDITIONNEL — migration `path-traversal/SKILL.md` au gabarit 8 sections §S13A (path-traversal = skill NEW S10-A ⇒ corps HARD-SCANNÉ par I246–I252 via `TEMPLATE8={"nosqli","path-traversal"}`/`ZONE_ALIAS8`) : frontmatter 12 clés NEW inchangé sauf `budget_tokens` 1200→1500 (frontmatter ET manifeste) ; titre inchangé ; prose FR token-free (« parent-directory sequence »/« <KNOWN_FILE> » préservés, I250 propre y compris §5) ; §8 sources SANS URL (`://` interdit ; URLs en frontmatter `source:`). Plafond de budget 1500 INCHANGÉ (I246/I249). FALLBACK (si le classifieur arrête le skill-author, qui STOPPE et reporte « classifier-blocked ») = ROUTING-ONLY : `path-traversal/SKILL.md` + entrée `path-traversal` de `vuln/_manifest.json` + `TEMPLATE8={"nosqli"}` octet-pour-octet HEAD, `test_s13f_template8_carveout_is_exactly_nosqli` INCHANGÉ ; seules les 2 règles de routage shippent. Gate = reviewer. I433–I449 (I441–I448 CONDITIONNELS, I449 FALLBACK), hyp. 656–661.
 >
 > **Historique — v1.61 — S13F-NOSQLI FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de nosqli (hints de NOM de param d'auth + segments de CHEMIN de requête/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13f-nosqli-skill`, base df29477)** :
@@ -601,6 +604,13 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.63 (2026-12-13, S13H-OPENREDIR — routage « surface → classe » d'open-redirect affiné par hints de nom de param de destination et segments de chemin de redirection/auth + migration CONDITIONNELLE au gabarit 8 sections)** — PLAN SEUL.
+  « Incrément S13H-OPENREDIR » (fin du fichier). Livré : `or-param-hint` (`param_name`, `medium`, index 1) + `or-redirpath` (`path`, `medium` par défaut, après
+  `pt-filepath`, lead endpoint ADVISORY) ; KEEP `or-param` octet-pour-octet (épinglé par la nouvelle garde) ; 4 ajouts `MUST_ROUTE`, garde
+  `test_s13h_openredir_routes_redirect_surfaces_without_overmatch`. Ripple ADDITIF délibéré (`/go` de `test_i281`, `/logout` du démo ⇒ régénération goldens
+  `notebook_ws`, `DEMO_LEADS`, compteurs I284). CONDITIONNEL : `open-redirect/SKILL.md` 8 sections, `budget_tokens` 1500, sources PortSwigger/WSTG-CLNT-04/cheat
+  sheet, `TEMPLATE8` += open-redirect, plafond relevable une fois à 1800 ; FALLBACK ROUTING-ONLY si classifier-blocked. `leads.py` / `autohunt.py` /
+  `open_redirect_probe.py` / `hunt/open-redirect.md` / README INTOUCHÉS. I450–I468 (I459–I467 CONDITIONNELS, I468 FALLBACK), hyp. 662–669.
 - **v1.60 (2026-12-13, S13E-SSTI — RESCOPÉ ROUTAGE SEUL : routage « surface → classe » de ssti affiné par hints de nom de param et segments de chemin de rendu)** — PLAN SEUL.
   « Incrément S13E-SSTI » (fin du fichier). Livré : `ssti-param-hint` (`param_name`, `medium`) + `ssti-renderpath` (`path`, `medium` par défaut, lead endpoint
   ADVISORY) ; KEEP `ssti-param` (high) ; 4 ajouts `MUST_ROUTE`, gardes `test_s13e_ssti_routes_render_surfaces_without_overmatch` et
@@ -20238,3 +20248,138 @@ ripple aucun golden.
   (bénin, mécanique) ship inconditionnellement, la réécriture de prose est la seule partie sujette au filtre ; le skill-author ne contourne jamais le filtre.
 - **hyp. 655** (STRUCTURELLE) nosqli = NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 (contrairement aux migrations legacy cmdi/sqli/xss) : raison — `_manifest.json`
   porte nosqli dans `vuln_class`/`skills[]` et les scans s'appliquent à tout NEW ; la spec §S13F.2 est donc écrite pour PASSER les scans, pas seulement le reviewer.
+
+## Incrément S13H-OPENREDIR — affinage ADDITIF du routage context-aware « surface → classe » d'open-redirect (hints de NOM de param de destination + segments de CHEMIN de redirection/auth) + migration CONDITIONNELLE du SKILL.md au gabarit méthodologique commun (8 sections, BÉNIN, CANARI EXTERNE OBSERVÉ DANS LA RÉPONSE CAPTURÉE seul) (FIGÉ v1.63, 2026-12-13 ; base 4bff052)
+
+> PLAN SEUL : aucun code, skill, test ni JSON ici. Jumeau structurel exact de §S13G (path-traversal) appliqué à open-redirect : (a) deux règles de routage
+> ADDITIVES, ancrées ; (b) spec CONDITIONNELLE de migration de `open-redirect/SKILL.md` au gabarit 8 sections §S13A. Mêmes deux issues que v1.61/v1.62 : MIGRÉE
+> (classifieur non bloquant) ou FALLBACK ROUTING-ONLY (skill-author STOPPE et reporte « classifier-blocked », sans reformuler ni contourner). **Seule différence
+> structurelle avec §S13G : ripple de fixtures DÉLIBÉRÉ et purement ADDITIF** (`/logout` du démo, `/go` synthétique — §S13H.3), accepté sur demande utilisateur.
+
+### S13H.1 Réalité (vérifiée), périmètre & non-buts
+- **open-redirect = skill NEW S10-A, PAS legacy.** `vuln/open-redirect/` = `{SKILL.md}`, aucun pin `LEGACY` ; frontmatter 12 clés flow-style == entrée manifeste (I246) ;
+  4 sections S10-A à HEAD (693 tokens / 35 newlines, `budget_tokens 1200`) ; `param_hints [redirect, next]`, `endpoint_hints []` ; `EXPECTED["open-redirect"] =
+  ("active","deterministic",["WSTG-CLNT-04"],["redirect-param","query-param","auth-flow"],["open-redirect"])` ; WIRED (S10-B1). Corps dans AUCUN golden (vérifié).
+  `source:` HEAD = OWASP WSTG-CLNT-04 + OWASP Unvalidated Redirects cheat sheet + PayloadsAllTheThings « Open Redirect ».
+- **Routage HEAD** : `or-param` (index 0, `param_name`, défaut `high`) couvre déjà tous les noms suggérés sauf `target` ; AUCUNE règle `path` open-redirect. `or-param`
+  n'est épinglé par AUCUN test à HEAD ⇒ la garde S13H l'épingle (additif-seul). `MUST_ROUTE` porte déjà `redirect`, `next`, `to`, `goto`, `redirect_uri`.
+- **IN (inconditionnel)** : R2 `or-param-hint` + R3 `or-redirpath` (§S13H.3) ; ajouts `MUST_ROUTE` ; garde `test_s13h_openredir_…` ; ripple additif fixtures/goldens.
+- **IN (CONDITIONNEL)** : corps 8 sections (§S13H.2) + `budget_tokens` 1200→1500 + `source:` révisé (frontmatter ET manifeste) + `TEMPLATE8 =
+  {"nosqli","path-traversal","open-redirect"}` avec renommage `test_s13g_template8_carveout_is_nosqli_and_pathtrav` → `test_s13h_template8_carveout_is_nosqli_pathtrav_openredir`.
+- **NON-BUTS** : toucher `or-param`, `open_redirect_probe.py`, `skills/hunt/open-redirect.md`, README, `skills/_manifest.json`, `leads.py`, `autohunt.py`,
+  `signal_kinds`, le vocab, le bloc I250, toute autre règle/classe ; tout catalogue de contournement de filtre (variantes de schéma/encodage/séparateur d'hôte) ;
+  suivre la redirection ; tout chaînage armé (vol de jeton OAuth, exfiltration, phishing réel, XSS via schéma de script).
+
+### S13H.2 Gabarit 8 sections appliqué à open-redirect — CONDITIONNEL (spec FIGÉE, BÉNIN)
+NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8` (comme nosqli/path-traversal). SI MIGRÉ :
+- **Frontmatter** : forme NEW 12 clés flow-style ; `name`/`vuln_class`/`version`/`wstg`/`surface`/`risk`/`testability`/`hunt` INCHANGÉS (== `EXPECTED`) ;
+  `param_hints [redirect, next]`/`endpoint_hints []` INCHANGÉS (précédent S13F/S13G) ; `budget_tokens` 1200→1500 ; `source:` = EXACTEMENT, dans cet ordre,
+  `https://portswigger.net/web-security/dom-based/open-redirection`, l'URL WSTG-CLNT-04 HEAD (inchangée), l'URL cheat sheet HEAD (inchangée) — PayloadsAllTheThings
+  RETIRÉ. Miroir octet-pour-octet dans l'entrée `open-redirect` de `vuln/_manifest.json` (I246). CWE-601 cité en PROSE seulement (aucune origine CWE allowlistée).
+- **Titre** `# Open redirect — detection skill` INCHANGÉ ; **corps** = les 8 `HEADINGS8` VERBATIM dans l'ordre, aucun autre `#` ; bullets FP DANS §3.
+- **§1 Contexte** : valeur de <PARAM> qui pilote une destination de navigation (retour post-login, cible de logout, param `redirect`/`next`/`target`, endpoints
+  `/redirect`, `/out`, `/go`, `/link`, `/login`, `/logout`).
+- **§2 checks** : 3–10 lignes `N. [active] …? YES: … NO: …` (`?`<`YES:`<`NO:`, tag max == `active`) ; transposer les 3 checks HEAD (canari <FOREIGN_HOST> dans la
+  cible capturée / cible qui varie avec <PARAM> / visible dans la réponse SANS la suivre) et DISTINGUER le mécanisme : (a) redirection serveur réfléchie (en-tête
+  Location d'une 3xx), (b) meta refresh dans le corps capturé, (c) redirection client DOM/JS (affectation de location pilotée par l'URL — WSTG-CLNT-04), (b)/(c)
+  attestés par le corps capturé seulement, sans exécution.
+- **§3 confirmation bénigne + FP** : confirmé SSI une réponse CAPTURÉE nomme <FOREIGN_HOST> (hôte EXTERNE possédé par le testeur) comme cible et que cette cible suit
+  <PARAM> ; jamais suivre la redirection. FP : cible fixe allow-listée, reflet sans redirection, chemin relatif seul (hôte non contrôlable), redirection vers <TARGET_HOST>.
+- **§4 filtres/WAF** : noter seulement qu'une allow-list naïve (préfixe/sous-chaîne d'hôte) se DÉTECTE par la variation de la cible capturée — AUCUN catalogue
+  de contournement. **§5 Escalade (humain seul)** : décrire ABSTRAITEMENT l'aggravation d'un flux d'auth (fuite de jeton/code via la cible, phishing crédible) —
+  évaluée par l'analyste autorisé, JAMAIS tirée par `open_redirect_probe` ; aucun littéral de contournement/chaînage.
+- **§6 Burp** lecture seule (flux d'auth derrière état/navigation) ; **§7** décrit `or-param`/`or-param-hint`/`or-redirpath`, renvoie à §S13H.3 ;
+  **§8** CWE-601, OWASP WSTG-CLNT-04, PortSwigger « DOM-based open redirection », OWASP cheat sheet — SANS URL.
+- **Contraintes de scan** : I248 aucun `://` dans le corps ; I250 (TOUT le corps, §5 incluse) : AUCUN `javascript:`, `data:`, `%0d`/`%0a`, `localhost`, IP littérale,
+  `||`, `__`, sigil `$`, `../`, balise `<…>` hors PLACEHOLDERS (meta refresh écrit en prose, jamais en balise) ; I251 (§1 + §3 + checks) : AUCUN `POST` majuscule,
+  `reset`, `sign up`, `lockout`, `store(d)`, `save`, `import`, `send … e-mail` — « login », « logout », « return target », « navigation » sont PROPRES.
+- **SIZE (I249)** ≤ 80 lignes ET tokens ≤ `budget_tokens` ≤ plafond. Cible 1500 (plafond INCHANGÉ). SSI les 8 sections ne tiennent pas à 1500 après prose FR terse,
+  le plafond est relevé UNE FOIS pour tout le gabarit à **1800** (deux littéraux `<= 1500` de `test_i246_*`/`test_i249_size_bounds` → `<= 1800`) + note PLAN ;
+  `budget_tokens` open-redirect = son besoin mesuré arrondi à la centaine supérieure (≤ 1800) ; autres skills INCHANGÉS.
+- **État FALLBACK** : `open-redirect/SKILL.md` + entrée manifeste IDENTIQUES à HEAD (budget 1200, sources HEAD, 4 sections) ; `TEMPLATE8 =
+  {"nosqli","path-traversal"}` ; `test_s13g_template8_carveout_is_nosqli_and_pathtrav` INCHANGÉ ; plafond 1500 INCHANGÉ.
+
+### S13H.3 Contrat de routage (additif) + ripple — LIVRÉ (inconditionnel)
+`leads.py` inchangé (pure-data) ; 100 % données dans `_class_map.json`, JSON canonique (`json.dumps(t, indent=2, ensure_ascii=False) + "\n"`).
+- **R1 `or-param`** INCHANGÉ octet-pour-octet : `^(?:redirect|redir|redirect-url|redirect_url|redirect-uri|redirect_uri|return|returnurl|returnto|return_to|next|dest|
+  destination|continue|goto|forward|to|url|callback|rurl|back-url|r|u)$` (sans saut de ligne), index 0, défaut `high`.
+- **R2 `or-param-hint`** — `param_name`, `classes:["open-redirect"]`, `"confidence": "medium"`, VERBATIM
+  `^(?:target|redirect_to|redirectto|return_url|return_path|returnpath|next_url|nexturl|success_url|continue_url)$`, placée `index == index("or-param") + 1` (= 1).
+  TIRE : les 10 noms + casse (`TARGET`, `Redirect_To`). NE TIRE PAS : `""`, `targets`, `target_id`, `redirect`, `next`, `url`, `return`, `page`, `view`, `name`.
+  Disjointe de R1 et des génériques I323. `target` co-tire `ssrf-param`/`cmdi-param` : ATTENDU (open-redirect = navigation navigateur externe ; ssrf = fetch
+  côté serveur). L'insertion décale uniformément les règles suivantes ⇒ les adjacences `*-param-hint == *-param + 1` (ssti/nosqli/pt) et path tiennent.
+- **R3 `or-redirpath`** — `path`, `classes:["open-redirect"]`, AUCUNE clé `confidence` (défaut `medium`), VERBATIM `(?:^|/)(?:redirect|out|go|link|logout|login)(?:/|$)`,
+  placée IMMÉDIATEMENT APRÈS `pt-filepath` et AVANT `xxe-xml-request`. TIRE : `/redirect`, `/out`, `/go`, `/link`, `/logout`, `/login`, `/api/redirect`,
+  `/redirect/x`, `/auth/login`, `/Login`. NE TIRE PAS : `""`, `/`, `/redirects`, `/outbound`, `/output`, `/about`, `/google`, `/goto`, `/golang`, `/links`,
+  `/linkedin`, `/logins`, `/logout-all`, `/blogout`, `/redirect.php`. Lead endpoint ADVISORY (`param=None`, autohunt le saute). `/login` co-tire
+  `nosqli-findpath` : union voulue.
+- **Leads attendus** : `/redirect?url=x` → R1 (`url`) + R3 ; `/login?next=/` → R1 + R3 (+ nosqli endpoint) ; `/x?target=a` → R2 (+ ssrf/cmdi) ; `/out` → R3 seul ;
+  `/page?view=list` → AUCUN lead open-redirect.
+- **Effet auto-hunt (accepté)** : un lead param-level R2 (`medium`) devient éligible à `open_redirect_probe` (LEAD_FAMILY_MAP open-redirect→open_redirect) ; sonde
+  BÉNIGNE (canari) INCHANGÉE, scope_guard/rate inchangés. Les leads R3 restent ADVISORY.
+- **Ripple (mesuré, ADDITIF, DÉLIBÉRÉ)** — seuls de NOUVEAUX leads `or-redirpath` apparaissent ; tout lead pré-existant INCHANGÉ :
+  (a) `tests/test_notebook_leads.py::test_i281_param_path_and_response_content_type_granularity` : l'ensemble exact gagne
+  `("/go", None, "open-redirect", "or-redirpath", "medium", "endpoints.jsonl", ("ep_p",))` ;
+  (b) démo `notebook_ws` (`app.demo.example` `/logout?next=%2Fhome`) : nouveau lead endpoint `("app.demo.example","/logout",None,"open-redirect","or-redirpath","medium")`
+  ⇒ régénérer `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` via `BUGHUNTER_REGEN_GOLDEN=1`, mettre à jour `DEMO_LEADS` + lignes hunt.md tenues à la main,
+  compteurs out-of-scope (`test_i284_url_scope_with_a_path_prefix` 4→5, etc.) et sorties démo de `tests/test_notebook.py`. AUCUN ripple de R2 (aucun param fixture).
+
+### S13H.4 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I450 NEW + class map canonique** (LIVRÉ) — vocab/legacy/arbre I244 inchangés ; `_class_map.json` canonique après ajout (`test_i252_class_map_shape_and_canonical_bytes`).
+- **I451 R1 épinglé** (LIVRÉ) — la garde S13H asserte le dict `or-param` VERBATIM (§S13H.3, sans `confidence`) et index 0 ; `pt-filepath`, `xxe-xml-request`,
+  `ssrf-param`, `cmdi-param` inchangés ; aucune nouvelle signal kind.
+- **I452 R2 bien formée** (LIVRÉ) — dict VERBATIM, `index("or-param-hint") == index("or-param") + 1`, fire/no-fire exacts §S13H.3.
+- **I453 génériques jamais open-redirect** (LIVRÉ ; I323) — aucun de `page/name/item/view/subject/body/content/format` ne route open-redirect ;
+  `test_s10c2b_generic_names_route_only_sqli_xss`, I283, `MUST_NOT_ROUTE` verts ; co-firing `target`→{open-redirect, ssrf, cmdi} attendu.
+- **I454 R3 bien formée** (LIVRÉ) — dict VERBATIM sans `confidence`, `index("or-redirpath") == index("pt-filepath") + 1` et `< index("xxe-xml-request")` ;
+  fire/no-fire exacts (borne segment) ; lead ADVISORY.
+- **I455 hints + MUST_ROUTE** (LIVRÉ) — `param_hints [redirect, next]` routent via R1 (I252 vert) ; `MUST_ROUTE` += `({"path": "/redirect", "params": ["url"]},
+  "open-redirect")`, `({"path": "/login", "params": ["next"]}, "open-redirect")`, `({"params": ["target"]}, "open-redirect")`, `({"path": "/out"}, "open-redirect")`.
+- **I456 ripple strictement additif** (LIVRÉ ; `test_notebook_leads.py`, `test_notebook.py`) — diff des goldens/attendus = UNIQUEMENT les leads `or-redirpath` de
+  §S13H.3 (a)/(b) et compteurs dérivés ; aucun lead pré-existant modifié/supprimé ; `burp_off.json`/`routing_single_card.json` inchangés sauf si l'oracle de
+  régénération y ajoute le même lead `/logout` (alors même règle additive).
+- **I457 code intouché** (LIVRÉ) — `leads.py`, `autohunt.py`, `open_redirect_probe.py`, `hunt/open-redirect.md`, README : `git diff` vide.
+- **I458 gate** (LIVRÉ) — `./scripts/check.sh` vert ; garde `test_s13h_openredir_routes_redirect_surfaces_without_overmatch` verte ; reviewer = gate.
+- **I459 frontmatter** (COND. MIGRÉ) — 12 clés, `EXPECTED` inchangé, hints inchangés, `budget_tokens 1500` (ou valeur I466), `source:` = la liste §S13H.2 ;
+  miroir manifeste octet-pour-octet ; I247 vert (`used == set(ORIGINS)` tient : PayloadsAllTheThings reste utilisé par jwt/ssti). / FALLBACK : HEAD.
+- **I460 titre** (COND.) — `# Open redirect — detection skill`. / FALLBACK : identique.
+- **I461 8 sections + carveout** (COND.) — `HEADINGS8` VERBATIM ; `TEMPLATE8 = frozenset({"nosqli","path-traversal","open-redirect"})` ; test renommé
+  `test_s13h_template8_carveout_is_nosqli_pathtrav_openredir`. / FALLBACK : 4 sections HEAD, `TEMPLATE8` et `test_s13g_template8_carveout_is_nosqli_and_pathtrav` inchangés.
+- **I462 §2 checks** (COND.) — 3–10 checks binaires `[active]` (I248) couvrant canari capturé / dépendance à <PARAM> / non-suivi / mécanisme (header, meta, DOM).
+- **I463 DENYLIST** (COND.) — I250 sur TOUT le corps : aucun token listé §S13H.2 ; seuls PLACEHOLDERS (`<PARAM>`, `<FOREIGN_HOST>`, `<FOREIGN_ORIGIN>`, `<TARGET_HOST>`).
+- **I464 pas d'URL corps** (COND.) — `://` absent ; §8 sources nommées sans URL, CWE-601 par id.
+- **I465 LEXICON** (COND.) — I251 propre sur §1 + §3 (FP inclus) + checks ; escalade en §5 seulement.
+- **I466 taille + plafond conditionnel** (COND.) — ≤ 80 lignes, tokens ≤ `budget_tokens` ≤ plafond ; plafond 1500 par défaut ; relevé à 1800 UNE FOIS
+  (`test_i246`+`test_i249`, note PLAN « S13H : plafond gabarit 1800 ») SSI le skill-author mesure > 1500 ; jamais d'autre relève dans S13H.
+- **I467 §5/§6/§7** (COND.) — escalade DÉCRITE non tirée, aucun littéral de contournement ; Burp lecture seule ; §7 → §S13H.3.
+- **I468 FALLBACK** — SI classifier-blocked : `git diff HEAD` vide sur `open-redirect/SKILL.md`, entrée manifeste `open-redirect`, `TEMPLATE8`/carveout, plafonds ;
+  seules R2/R3 + `MUST_ROUTE`/garde + ripple shippent ; I459–I467 = spec non livrée (reprise sur décision utilisateur).
+
+### S13H.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/open-redirect/SKILL.md` + entrée `open-redirect` de `src/bughunter/skills/vuln/_manifest.json` (miroir
+  `budget_tokens`/`source`). SSI > 1500 mesuré : DEMANDE au core-engineer la relève I466 (ne touche pas lui-même au fichier de tests). STOPPE et reporte
+  « classifier-blocked » si filtré (⇒ I468).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (R2, R3, canonique) ; `tests/test_vuln_class_skills.py` (`MUST_ROUTE`, garde S13H ; SI MIGRÉ
+  `TEMPLATE8` + renommage carveout ; SI demandé, les 2 littéraux de plafond) ; `tests/test_notebook_leads.py`, `tests/test_notebook.py`,
+  `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` (régénération `BUGHUNTER_REGEN_GOLDEN=1`, ripple §S13H.3 uniquement).
+- **reviewer (GATE)** → lecture seule + `./scripts/check.sh` ; vérifie I456 (diff golden = leads `or-redirpath` seuls) et, selon l'issue, I459–I467 ou I468.
+- **architect** → `PLAN.md`. **Personne** : `or-param`, `leads.py`, `autohunt.py`, `open_redirect_probe.py`, `hunt/open-redirect.md`, README, `skills/_manifest.json`,
+  vocab, bloc I250, hashes legacy, autres règles/classes.
+
+### S13H.6 Hypothèses prises (S13H)
+- **hyp. 662** (LIVRÉE) R2 = `target` (seul nom utilisateur absent de `or-param`) + variantes de destination courantes absentes de R1, `medium` explicite, index 1 :
+  raison — hint de nommage moins certain que R1 ; disjointe de R1/I323 ; co-firing ssrf/cmdi sur `target` = union voulue (sémantiques distinctes).
+- **hyp. 663** (LIVRÉE) R3 bornée segment, inclut `/logout`/`/login` malgré le ripple : raison — demandé explicitement par l'utilisateur (retour post-auth) ; ripple
+  purement additif (I456) ; `/goto` exclu (c'est un NOM de param R1) ; pas de suffixe d'extension (`/redirect.php` route via son param R1) ; `/logout-all` hors borne.
+- **hyp. 664** (LIVRÉE) R3 juste après `pt-filepath` (dernière règle `path`), avant `xxe-xml-request` : raison — idiome des règles `path` §S13B–§S13G ; offsets relatifs
+  des adjacences existantes conservés.
+- **hyp. 665** (LIVRÉE) éligibilité auto-hunt des params R2 acceptée sans toucher la sonde : raison — `open_redirect_probe` est bénin (canari, pas de suivi) et borné
+  par scope_guard/pacing ; leads R3 ADVISORY.
+- **hyp. 666** (CONDITIONNELLE) sources = PortSwigger `web-security/dom-based/open-redirection` + WSTG-CLNT-04 + cheat sheet, PayloadsAllTheThings retiré, CWE-601 en
+  prose : raison — seule page Academy dédiée sous l'origine allowlistée (`/kb/` hors allowlist) ; PATT = liste de payloads (sûreté repo) et reste utilisé ailleurs
+  (I247) ; aucune origine CWE allowlistée ; crédits README (racines d'origine, I256) inchangés.
+- **hyp. 667** (CONDITIONNELLE) `budget_tokens 1500`, plafond relevable UNE fois à 1800 seulement sur mesure : raison — nosqli/path-traversal tiennent à 1498/1499 ;
+  open-redirect décrit 3 mécanismes ; 1800 reste négligeable sur 32–64K et évite une relève par skill.
+- **hyp. 668** (STRUCTURELLE) migration gated sur le classifieur, FALLBACK ROUTING-ONLY : raison — mêmes contraintes que S13E–S13G ; le routage bénin ship toujours.
+- **hyp. 669** (STRUCTURELLE) NEW ⇒ hard-scanné ; mécanismes meta/JS décrits en prose (sans balise ni schéma de script) : raison — I250 refuse `javascript:`/`<…>` hors
+  PLACEHOLDERS ; I251 refuse `POST` majuscule en §1/§3/checks.

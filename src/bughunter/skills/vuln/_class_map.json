@@ -41,6 +41,15 @@
       ]
     },
     {
+      "id": "or-param-hint",
+      "kind": "param_name",
+      "pattern": "^(?:target|redirect_to|redirectto|return_url|return_path|returnpath|next_url|nexturl|success_url|continue_url)$",
+      "classes": [
+        "open-redirect"
+      ],
+      "confidence": "medium"
+    },
+    {
       "id": "ssrf-param",
       "kind": "param_name",
       "pattern": "^(?:url|uri|link|src|source|host|target|domain|site|feed|fetch|proxy|resource|webhook|callback|remote|u)$",
@@ -214,6 +223,14 @@
       "pattern": "(?:^|/)(?:download|file|read|view|fetch|include)(?:/|$)",
       "classes": [
         "path-traversal"
+      ]
+    },
+    {
+      "id": "or-redirpath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:redirect|out|go|link|logout|login)(?:/|$)",
+      "classes": [
+        "open-redirect"
       ]
     },
     {

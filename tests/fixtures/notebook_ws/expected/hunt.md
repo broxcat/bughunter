@@ -40,7 +40,7 @@ Time windows (0):
 | 4 | clone | 0 | app2.demo.example | 200 | any, proxy-cdn, react, spa | - | - | - | - |
 <!-- bughunter:end assets -->
 
-<!-- bughunter:begin leads sha256=ac45f12cce2f29fd -->
+<!-- bughunter:begin leads sha256=8d146c98184d007f -->
 ## Candidate leads (generated)
 
 > Candidates routed by code from recon signals only: not findings, nothing was sent. Each target was re-checked against scope.json; full list: leads.json.
@@ -53,7 +53,8 @@ Time windows (0):
 | 4 | medium | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param, sqli-param-hint); xss (xss-param) |
 | 5 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path); idor (idor-objpath) |
 | 6 | medium | api.demo.example | /api/v1/users/123 | id | sqli (sqli-param, sqli-param-hint); xss (xss-param) |
-| 7 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |
+| 7 | medium | app.demo.example | /logout | - | open-redirect (or-redirpath) |
+| 8 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |
 
 Dropped out of scope: 0.
 <!-- bughunter:end leads -->

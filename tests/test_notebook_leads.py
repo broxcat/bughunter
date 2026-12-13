@@ -76,7 +76,9 @@ DEMO_ROWS = [
     "(idor-objpath) |",
     "| 6 | medium | api.demo.example | /api/v1/users/123 | id | sqli (sqli-param, "
     "sqli-param-hint); xss (xss-param) |",
-    "| 7 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |",
+    # v1.63 (S13H): or-redirpath fires on the demo `/logout` path (new endpoint lead, rank 7).
+    "| 7 | medium | app.demo.example | /logout | - | open-redirect (or-redirpath) |",
+    "| 8 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |",
 ]
 # (host, path, param, vuln_class, signal, confidence, endpoint_ids) — §S10-C2.6, in order
 DEMO_LEADS = [
@@ -101,6 +103,9 @@ DEMO_LEADS = [
      ["ep_api_users"]),
     ("api.demo.example", "/api/v1/users/123", "id", "xss", "xss-param", "low",
      ["ep_api_users"]),
+    # v1.63 (S13H): or-redirpath adds an advisory endpoint lead on the demo `/logout` path.
+    ("app.demo.example", "/logout", None, "open-redirect", "or-redirpath", "medium",
+     ["ep_app_redirect"]),
     ("app.demo.example", "/logout", "next", "open-redirect", "or-param", "high",
      ["ep_app_redirect"]),
     ("app.demo.example", "/logout", "next", "sqli", "sqli-param", "low", ["ep_app_redirect"]),
@@ -398,6 +403,8 @@ def test_i281_param_path_and_response_content_type_granularity() -> None:
     got = {(x.path, x.param, x.vuln_class, x.signal, x.confidence, x.source, x.endpoint_ids)
            for x in report.leads}
     assert got == {
+        # v1.63 (S13H): or-redirpath fires on the `/go` path (advisory endpoint lead, additive).
+        ("/go", None, "open-redirect", "or-redirpath", "medium", "endpoints.jsonl", ("ep_p",)),
         ("/go", "redirect", "open-redirect", "or-param", "high", "endpoints.jsonl", ("ep_p",)),
         ("/go", "redirect", "sqli", "sqli-param", "low", "endpoints.jsonl", ("ep_p",)),
         ("/go", "redirect", "xss", "xss-param", "low", "endpoints.jsonl", ("ep_p",)),
@@ -640,8 +647,9 @@ def test_i284_url_scope_with_a_path_prefix() -> None:
                     ep("https://app.demo.example/logout?next=x", eid="ep_out")], assets, sc=sc)
     assert keys(report) == [("app.demo.example", "/api/v1", None, "cors", "cors-path")]
     # off-prefix /logout?next=x → open-redirect + catch-all sqli + xss (3), plus host-root tech (1)
-    assert report.dropped_out_of_scope == 4
-    assert report.notes == ("leads: 4 candidate lead(s) dropped: target out of scope",)
+    # v1.63 (S13H): or-redirpath adds the off-prefix `/logout` endpoint lead (4 -> 5).
+    assert report.dropped_out_of_scope == 5
+    assert report.notes == ("leads: 5 candidate lead(s) dropped: target out of scope",)
 
 
 @pytest.mark.parametrize("record", [

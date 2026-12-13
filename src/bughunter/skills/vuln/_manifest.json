@@ -168,12 +168,12 @@
       "hunt": [
         "open-redirect"
       ],
-      "budget_tokens": 1200,
+      "budget_tokens": 1500,
       "version": 1,
       "source": [
+        "https://portswigger.net/web-security/dom-based/open-redirection",
         "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/04-Testing_for_Client-side_URL_Redirect",
-        "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",
-        "https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Open%20Redirect"
+        "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html"
       ]
     },
     {
