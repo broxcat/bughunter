@@ -553,6 +553,35 @@ def test_i283_file_context_names_route_high(query: str, classes: set[str]) -> No
     assert {x.param for x in report.leads} == {query.split("=")[0]}
 
 
+# --- S13E (I414) ssti rendering surfaces, end to end ------------------------------------------
+
+def _drop_s13e_ssti_rules(doc: dict[str, Any]) -> None:
+    doc["rules"] = [r for r in doc["rules"]
+                    if r["id"] not in {"ssti-param-hint", "ssti-renderpath"}]
+
+
+def test_s13e_ssti_render_leads_are_endpoint_granular() -> None:
+    """S13E (I414): through the real router, ssti-renderpath gives an ENDPOINT-level lead
+    (param None: advisory, autohunt skips it), ssti-param/ssti-param-hint a param lead;
+    `name` never routes ssti, so /page?name=x yields no ssti lead; non-ssti leads unchanged."""
+    cases: dict[str, set[tuple[str | None, str | None, str, str]]] = {
+        "/render?name=x": {("/render", None, "ssti-renderpath", "medium")},
+        "/preview?template=x": {("/preview", "template", "ssti-param", "high"),
+                                ("/preview", None, "ssti-renderpath", "medium")},
+        "/greeting?msg=x": {("/greeting", "msg", "ssti-param-hint", "medium"),
+                            ("/greeting", None, "ssti-renderpath", "medium")},
+        "/page?name=x": set(),
+    }
+    for query, expected in cases.items():
+        eps = [ep(f"https://app.demo.example{query}")]
+        leads = route(eps).leads
+        got = {(x.path, x.param, x.signal, x.confidence) for x in leads if x.vuln_class == "ssti"}
+        assert got == expected, query
+        before = route(eps, tbl=table(_drop_s13e_ssti_rules)).leads
+        assert [x for x in leads if x.signal not in {"ssti-param-hint", "ssti-renderpath"}] == (
+            list(before)), query
+
+
 # --- I284 scope, fail closed -------------------------------------------------------------------
 
 @pytest.mark.parametrize("bad", [None, "{not json", '["demo.example"]', '{"assets": "x"}'])

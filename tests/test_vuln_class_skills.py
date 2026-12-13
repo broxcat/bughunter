@@ -114,6 +114,26 @@ WSTG_RE = re.compile(
 )
 
 HEADINGS = ["## Applies when", "## Checks", "## Benign confirmation", "## False positives"]
+# S13E (C4): a NEW skill migrated to the common §S13A 8-section template keeps every I246-I252
+# scan; only its H2 list differs, and each 4-heading zone is read from its §S13A alias.
+# Dormant: empty until a NEW skill body is actually migrated (the ssti migration is deferred).
+TEMPLATE8: frozenset[str] = frozenset()
+HEADINGS8 = [
+    "## Priorisation & signaux de surface",
+    "## Méthodo de détection",
+    "## Sondes de confirmation bénignes (par contexte / moteur)",
+    "## Notes filtres / WAF (détection, bénin)",
+    "## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)",
+    "## Burp MCP vs proxy — quand / pourquoi",
+    "## Crochets de routage « surface → classe »",
+    "## WSTG / CWE & sources attribuées",
+]
+ZONE_ALIAS8 = {
+    "## Applies when": HEADINGS8[0],
+    "## Checks": HEADINGS8[1],
+    "## Benign confirmation": HEADINGS8[2],
+    "## False positives": HEADINGS8[2],
+}
 CHECK_RE = re.compile(r"^\d+\. \[(passive|active|mutating)\] ")
 HITL_PREFIX = "HITL: "
 OOB_TOKEN = "<OOB_HOST>"
@@ -219,6 +239,12 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"path": "/search", "params": ["q"]}, "xss"),
     ({"path": "/page", "params": ["msg"]}, "xss"),
     ({"path": "/view", "params": ["title"]}, "xss"),
+    # S13E (ssti-param-hint, ssti-renderpath): a rendering ENDPOINT path or a rendered-prone
+    # param NAME routes ssti via the additive layer (`name` itself never routes ssti).
+    ({"path": "/render", "params": ["name"]}, "ssti"),
+    ({"path": "/preview", "params": ["template"]}, "ssti"),
+    ({"path": "/greeting", "params": ["msg"]}, "ssti"),
+    ({"params": ["msg"]}, "ssti"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -299,9 +325,19 @@ def _sections(body: str) -> dict[str, str]:
     return {k: "\n".join(v) for k, v in out.items()}
 
 
-def _checks(body: str) -> list[str]:
+def _headings(name: str) -> list[str]:
+    return HEADINGS8 if name in TEMPLATE8 else HEADINGS
+
+
+def _zone(name: str, body: str, heading: str) -> str:
+    """The 4-heading zone `heading` of `name`'s body (its §S13A alias for a TEMPLATE8 skill)."""
+    return _sections(body)[ZONE_ALIAS8[heading] if name in TEMPLATE8 else heading]
+
+
+def _checks(name: str, body: str) -> list[str]:
     checks: list[str] = []
-    for line in _sections(body).get("## Checks", "").splitlines():
+    key = ZONE_ALIAS8["## Checks"] if name in TEMPLATE8 else "## Checks"
+    for line in _sections(body).get(key, "").splitlines():
         if re.match(r"^\d+\. ", line):
             checks.append(line)
         elif line.startswith("   ") and checks:
@@ -487,11 +523,12 @@ def test_i248_title_and_headings() -> None:
         lines = body.splitlines()
         first = next(ln for ln in lines if ln.strip())
         assert re.match(r"^# .+ — detection skill$", first), name
-        assert [ln for ln in lines if ln.startswith("#")] == [first, *HEADINGS], name
+        assert [ln for ln in lines if ln.startswith("#")] == [first, *_headings(name)], name
         sections = _sections(body)
-        for heading in HEADINGS:
+        for heading in _headings(name):
             assert sections[heading].strip(), (name, heading)
-        assert any(ln.startswith("- ") for ln in sections["## False positives"].splitlines())
+        fps = _zone(name, body, "## False positives")
+        assert any(ln.startswith("- ") for ln in fps.splitlines()), name
         assert "://" not in body, name
 
 
@@ -499,9 +536,9 @@ def test_i248_checks_are_binary_and_risk_tagged() -> None:
     entries = _entries()
     for name in NEW:
         _, _, body = _split(name)
-        checks = _checks(body)
+        checks = _checks(name, body)
         assert 3 <= len(checks) <= 10, (name, len(checks))
-        for line in _sections(body)["## Checks"].splitlines():
+        for line in _zone(name, body, "## Checks").splitlines():
             # only numbered checks and their 3-space continuations: no untagged prose
             assert not line.strip() or re.match(r"^\d+\. ", line) or line.startswith("   "), (
                 name, line)
@@ -518,7 +555,7 @@ def test_i248_checks_are_binary_and_risk_tagged() -> None:
 def test_i248_testability_markers() -> None:
     for name, e in _entries().items():
         _, _, body = _split(name)
-        confirm = _sections(body)["## Benign confirmation"]
+        confirm = _zone(name, body, "## Benign confirmation")
         hitl = [ln for ln in confirm.splitlines() if ln.startswith(HITL_PREFIX)]
         assert len(hitl) == (1 if e["testability"] == "hitl" else 0), name
         assert all("[" not in ln for ln in hitl), name
@@ -766,15 +803,14 @@ def test_i251_no_side_effect_wording_outside_mutating() -> None:
     hits = []
     for name, e in _entries().items():
         _, _, body = _split(name)
-        for ch in _checks(body):
+        for ch in _checks(name, body):
             tag = CHECK_RE.match(ch)
             if tag and tag.group(1) != "mutating":
                 hits += [(name, "check", h) for h in _lexicon_hits(ch)]
         if e["risk"] == "mutating":
             continue
-        sections = _sections(body)
-        for zone in LEXICON_ZONES:
-            kept = "\n".join(ln for ln in sections[zone].splitlines()
+        for zone in LEXICON_ZONES:  # TEMPLATE8: §1 + §3 (its FP bullets included)
+            kept = "\n".join(ln for ln in _zone(name, body, zone).splitlines()
                              if not ln.startswith(HITL_PREFIX))
             hits += [(name, zone, h) for h in _lexicon_hits(kept)]
     assert hits == []
@@ -959,6 +995,56 @@ def test_s13d_xss_param_hint_routes_reflected_names_without_overmatch() -> None:
     assert "xss" in evaluate(t, {"path": "/search", "params": ["q"]})[0]
     assert "xss" in evaluate(t, {"path": "/page", "params": ["msg"]})[0]
     assert "xss" in evaluate(t, {"path": "/view", "params": ["title"]})[0]
+
+
+SSTI_R2: dict[str, Any] = {"id": "ssti-param-hint", "kind": "param_name",
+                           "pattern": "^(?:msg|greeting|title|text|lang|locale|value|input)$",
+                           "classes": ["ssti"], "confidence": "medium"}
+SSTI_R3: dict[str, Any] = {"id": "ssti-renderpath", "kind": "path",
+                           "pattern": "(?:^|/)(?:render|preview|template|greeting)(?:/|$)",
+                           "classes": ["ssti"]}
+
+
+def test_s13e_ssti_routes_render_surfaces_without_overmatch() -> None:
+    """S13E (I412, I413): the additive ssti-param-hint (param_name, medium) and
+    ssti-renderpath (path, segment-bounded, kind default) rules route rendering surfaces;
+    R2 is disjoint from ssti-param and from the generic names, R3 never fires on a token that
+    is only a substring of a segment, and the generic names alone never route ssti."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    assert rules["ssti-param-hint"] == SSTI_R2
+    assert rules["ssti-renderpath"] == SSTI_R3
+    assert ids.index("ssti-param-hint") == ids.index("ssti-param") + 1
+    assert ids.index("ssti-renderpath") == ids.index("cmdi-cmdpath") + 1
+    assert rules["ssti-param"]["pattern"] == "^(?:template|tpl|tmpl|preview|theme|layout|render)$"
+    # positive: the three canonical rendering surfaces
+    for subject, fired_ssti in (
+        ({"path": "/render", "params": ["name"]}, {"ssti-renderpath"}),
+        ({"path": "/preview", "params": ["template"]}, {"ssti-param", "ssti-renderpath"}),
+        ({"path": "/greeting", "params": ["msg"]}, {"ssti-param-hint", "ssti-renderpath"}),
+    ):
+        classes, fired = evaluate(t, subject)
+        assert "ssti" in classes, subject
+        assert {f for f in fired if f.startswith("ssti-")} == fired_ssti, (subject, fired)
+    # R2 fire / no-fire (anchored: plurals and longer names never fire it)
+    for name in ("msg", "greeting", "title", "text", "lang", "locale", "value", "input", "MSG"):
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "ssti-param-hint" in fired and "ssti-param" not in fired, name
+    for name in ("", "message", "titles", "msgs", "language", "values", "inputs", "template",
+                 "name", "page", "subject", "content"):
+        assert "ssti-param-hint" not in evaluate(t, {"params": [name]})[1], name
+    # R3 fire / no-fire (segment-bounded)
+    for p in ("/render", "/preview", "/template", "/greeting", "/api/render", "/render/x",
+              "/v1/preview/", "/Template"):
+        assert "ssti-renderpath" in evaluate(t, {"path": p})[1], p
+    for p in ("", "/", "/page", "/rendering", "/previews", "/templates", "/api/renderer",
+              "/prerender", "/greetings", "/logout"):
+        assert "ssti-renderpath" not in evaluate(t, {"path": p})[1], p
+    # the generic names (prose-only signals) never route ssti, alone or on /page
+    assert "ssti" not in evaluate(t, {"path": "/page", "params": ["name"]})[0]
+    for name in ("name", "page", "subject", "content", *GENERIC_PARAM_NAMES):
+        assert "ssti" not in evaluate(t, {"params": [name]})[0], name
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

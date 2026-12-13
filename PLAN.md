@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.59 — S13D-XSS FIGÉ : la classe xss migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, REFLET/INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13d-xss-skill`, base 511d4f3)** :
+> **Statut : v1.60 — S13E-SSTI FIGÉ (RESCOPÉ ROUTAGE SEUL) : routage context-aware « surface → classe » de ssti affiné ADDITIVEMENT (hints de NOM de param + segments de CHEMIN de rendu) ; migration du SKILL.md au gabarit 8 sections DIFFÉRÉE (2026-12-13, branche `feat/s13e-ssti-skill`, base 61872bf)** :
+> Livré : `_class_map.json` + `ssti-param-hint` (`param_name`, `medium`, `^(?:msg|greeting|title|text|lang|locale|value|input)$`, juste après `ssti-param`) + `ssti-renderpath` (`path`, défaut `medium`, `(?:^|/)(?:render|preview|template|greeting)(?:/|$)`, après `cmdi-cmdpath`, lead endpoint ADVISORY) ; `ssti-param` INCHANGÉ ; 4 ajouts `MUST_ROUTE` + 2 gardes ; helper de dérogation `TEMPLATE8 = frozenset()` DORMANT. `name/page/subject/content` et `/page` jamais routés (I323/I283). DIFFÉRÉ (« migration du contenu différée — filtre sécurité, décision utilisateur ») : réécriture 8 sections de `ssti/SKILL.md`, valeurs de frontmatter/manifeste, amendement ERB I250 (C5, REVERTÉ). `ssti/SKILL.md` + entrée `ssti` de `vuln/_manifest.json` et le bloc I250 restent identiques octet-pour-octet à HEAD ; ssti reste au format 4 sections S10-A (I248/I251 inchangés). ZÉRO ripple golden. Gate = reviewer. I403–I415 (I404–I411 DIFFÉRÉS), hyp. 641–649 (643/644/648/649 DIFFÉRÉES).
+>
+> **Historique — v1.59 — S13D-XSS FIGÉ : la classe xss migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, REFLET/INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13d-xss-skill`, base 511d4f3)** :
 > PLAN SEUL (aucun code). Jumeau structurel exact de S13C appliqué à xss. xss RESTE dans l'INDEX legacy (`manifest.legacy`) : son corps libre devient le gabarit 8 sections (note d'honnêteté no-DOM = REFLET SANS ÉCHAPPEMENT et non exécution navigateur ; breakouts per-contexte texte-HTML/attribut-guillemets/attribut-sans-guillemets/attribut-URL/`<script>`/commentaire-`<style>` ; distinction reflected vs STORED vs DOM ; variantes de sonde `raw`/`attr`/`case`/`img-onerror`/`svg-onload` INERTES ; décision `contains_unescaped` ; gate contexte-HTML — tous préservés), son frontmatter garde la forme legacy (`wstg: ["WSTG-INPV-01"]` inchangé) + `source:` attribuées (même allowlist que README Acknowledgements) ; `payloads.md` INCHANGÉ octet-pour-octet. BÉNIN only : REFLET SANS ÉCHAPPEMENT prouvé par un CANARI inerte unique en contexte exécutable ; AUCUN payload armé (vol de cookie/`document.cookie`, beacon/exfiltration, keylogger, redirection-comme-attaque) ; escalade (exécution navigateur, impact stocké/DOM) DÉCRITE pour l'humain, jamais tirée par l'outil. Routage ADDITIF : on GARDE le catch-all `xss-param` (`^.+$`, low) EXACTEMENT et on AJOUTE UNE règle `param_name` `xss-param-hint` (liste de noms de reflet ancrée & segment-exacte `^(?:search|q|query|keyword|name|message|comment|msg|title|subject|text|content|lang|ref|redirect|return|url|callback|jsonp|input|value)$`, confiance `medium` — override parallèle `sqli-param-hint`), placée AVANT le catch-all. Aucun param de fixture (`id`, `next`) n'est un hint ⇒ ZÉRO nouveau lead : goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS` INCHANGÉS (comme §S13B cmdi) ; seuls des tests synthétiques in-test de `test_notebook_leads.py` ripplent additivement (la famille `test_i280…/i281…` sur `q`/`redirect` ; `test_i284…` drop 8→9 via l'OOS `?url=1`). AUCUNE nouvelle signal kind. README / `_manifest.json` / `leads.py` / `autohunt.py` / `xss_probe.py` / `payloads.md` INTOUCHÉS. I391–I402, hyp. 634–640.
 >
 > **Historique — v1.58 — S13C-SQLI FIGÉ : la classe sqli migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13c-sqli-skill`, base dd26c63)** :
@@ -592,6 +595,14 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.60 (2026-12-13, S13E-SSTI — RESCOPÉ ROUTAGE SEUL : routage « surface → classe » de ssti affiné par hints de nom de param et segments de chemin de rendu)** — PLAN SEUL.
+  « Incrément S13E-SSTI » (fin du fichier). Livré : `ssti-param-hint` (`param_name`, `medium`) + `ssti-renderpath` (`path`, `medium` par défaut, lead endpoint
+  ADVISORY) ; KEEP `ssti-param` (high) ; 4 ajouts `MUST_ROUTE`, gardes `test_s13e_ssti_routes_render_surfaces_without_overmatch` et
+  `test_s13e_ssti_render_leads_are_endpoint_granular` ; helper `TEMPLATE8 = frozenset()` DORMANT. DIFFÉRÉ (« migration du contenu différée — filtre sécurité,
+  décision utilisateur ») : réécriture 8 sections de `ssti/SKILL.md`, valeurs `param_hints`/`endpoint_hints`/`budget_tokens`, amendement ERB I250 (REVERTÉ).
+  `ssti/SKILL.md`, entrée manifeste `ssti` et bloc I250 identiques à HEAD ; I252 `frontmatter_hints_route_to_their_class` tient avec `[template]`/`[]`.
+  ZÉRO ripple golden. `ssti_probe.py` / `hunt/ssti.md` / README / `skills/_manifest.json` / `leads.py` / `autohunt.py` INTOUCHÉS. I403–I415 (I404–I411
+  DIFFÉRÉS), hyp. 641–649 (643/644/648/649 DIFFÉRÉES).
 - **v1.59 (2026-12-13, S13D-XSS — classe xss migrée au gabarit méthodo SKILL.md + routage « surface → classe » affiné par une couche additive de hints de nom de param)** — PLAN SEUL.
   « Incrément S13D-XSS » (fin du fichier), jumeau structurel exact de S13C appliqué à xss (REFLET/INJECTABILITÉ seule). xss RESTE legacy ; corps libre → gabarit
   8 sections (note d'honnêteté no-DOM = REFLET SANS ÉCHAPPEMENT et non exécution navigateur, breakouts per-contexte texte-HTML/attribut/`<script>`/commentaire-`<style>`,
@@ -19775,3 +19786,94 @@ par règle. => ZÉRO changement de `leads.py` (générique sur la table, comme `
   REFLET/CANARI inerte seulement (jamais l'exécution navigateur ni payload armé), sources via frontmatter `source:` + §8 ; goldens `notebook_ws` INCHANGÉS car aucun
   param de fixture (`id`, `next`) n'est un hint de reflet : raison — garde le skill exact et bénin sans toucher à `xss_probe.py` ; l'adaptation
   Claude-Red/Claude-BugHunter reste créditée dans le README figé (`test_i256_readme_credits`), non dupliquée en URLs concurrentes dans `source:` (parallèle hyp. 633).
+
+## Incrément S13E-SSTI — RESCOPÉ ROUTAGE SEUL : affinage ADDITIF du routage context-aware « surface → classe » de ssti (hints de NOM de param + segments de CHEMIN de rendu) ; migration du SKILL.md au gabarit 8 sections DIFFÉRÉE (détection seule) (FIGÉ v1.60, 2026-12-13 ; base 61872bf)
+
+> PLAN SEUL : aucun code, skill, test ni JSON ici. Livré : deux règles additives dans `_class_map.json` + gardes de test + helper de dérogation DORMANT.
+> **DIFFÉRÉ — « migration du contenu différée — filtre sécurité, décision utilisateur »** : le skill-author a été arrêté par un filtre de sécurité et n'a
+> rien écrit ; l'utilisateur a décidé de NE PAS réécrire `ssti/SKILL.md` et de ne pas contourner le filtre. Numéros I403–I415 / hyp. 641–649 STABLES.
+
+### S13E.1 Réalité (vérifiée) & périmètre
+- **ssti = skill NEW S10-A, pas legacy.** `vuln/ssti/` = `{SKILL.md}`, AUCUN pin `LEGACY` ; frontmatter 12 clés == entrée `vuln/_manifest.json` (I246) ;
+  corps 4 sections tenu par I248/I249/I250/I251. WIRED (S10-B1), pilotable (`LEAD_FAMILY_MAP`) ; `PARAM_FAMILIES` ⇒ un lead ssti `param=None` est SAUTÉ.
+  Corps dans AUCUN golden ; aucun param/chemin de fixture `notebook_ws` n'est ssti-pertinent.
+- **IN (livré).** Règles `ssti-param-hint` (R2) et `ssti-renderpath` (R3) ; 4 ajouts `MUST_ROUTE` ; garde `test_s13e_ssti_routes_render_surfaces_without_overmatch`
+  (`tests/test_vuln_class_skills.py`) ; garde `test_s13e_ssti_render_leads_are_endpoint_granular` (`tests/test_notebook_leads.py`) ; helper de dérogation
+  `TEMPLATE8 = frozenset()` DORMANT (§S13E.4).
+- **DIFFÉRÉ.** Réécriture 8 sections de `ssti/SKILL.md` (§S13E.2) ; valeurs de frontmatter + entrée manifeste ; amendement ERB I250 (C5, REVERTÉ).
+- **NON-BUTS.** Basculer ssti en legacy ; migrer un autre skill NEW (hyp. 619) ; toucher `ssti/SKILL.md`, `vuln/_manifest.json`, `ssti_probe.py`,
+  `skills/hunt/ssti.md`, README, `skills/_manifest.json`, `leads.py`, `autohunt.py`, `signal_kinds`, vocab, `ssti-param` (pin `test_notebook_leads.py:234`),
+  le bloc I250, toute autre classe/règle ; tout gadget, évasion de sandbox, RCE, traversée d'objet, dump de config.
+
+### S13E.2 Gabarit 8 sections appliqué à ssti — DIFFÉRÉ
+Spec NON livrée, conservée pour une reprise sur décision utilisateur : titre `# Server-side template injection — detection skill` inchangé ; 8 H2 §S13A.2
+verbatim ; prose EN ; ÉVALUATION prouvée par marqueur arithmétique inerte (outil `1337*7331`→9801547) distinguée du reflet (xss) et de l'interpolation client ;
+escalade décrite pour l'humain ; frontmatter `param_hints [template, msg, greeting]`, `endpoint_hints [/render, /preview, /template, /greeting]`,
+`budget_tokens 1500`. **État livré** : `ssti/SKILL.md` et l'entrée `ssti` de `vuln/_manifest.json` IDENTIQUES octet-pour-octet à HEAD (`param_hints: [template]`,
+`endpoint_hints: []`, `budget_tokens: 1200`) ; ssti reste au format 4 sections S10-A et passe I246–I252 inchangés.
+
+### S13E.3 Contrat de routage (additif, backward-compatible) — LIVRÉ
+`leads.py` seul consommateur, inchangé : ordre du fichier, `re.search(p, v, re.IGNORECASE)`, union ordonnée, identité `(host, path, param, vuln_class, rule_id)`.
+- **R1 `ssti-param`** — INCHANGÉ octet-pour-octet (`^(?:template|tpl|tmpl|preview|theme|layout|render)$`, défaut `high`).
+- **R2 `ssti-param-hint`** — kind `param_name`, `classes:["ssti"]`, `"confidence": "medium"` (override explicite), pattern VERBATIM
+  `^(?:msg|greeting|title|text|lang|locale|value|input)$` (53 car.) ; placée IMMÉDIATEMENT APRÈS `ssti-param`. DISJOINTE de R1 (C3) et de
+  `GENERIC_PARAM_NAMES` (I323). TIRE : `msg, greeting, title, text, lang, locale, value, input` (+ casse, ex. `MSG`). NE TIRE PAS : `""`, `message`, `titles`,
+  `msgs`, `language`, `values`, `inputs`, `template`, `name`, `page`, `subject`, `content`.
+- **R3 `ssti-renderpath`** — kind `path`, `classes:["ssti"]`, AUCUNE clé `confidence` (défaut path `medium`, comme `cors-path`/`idor-objpath`/`cmdi-cmdpath`),
+  pattern VERBATIM `(?:^|/)(?:render|preview|template|greeting)(?:/|$)` (50 car., borné segment) ; placée IMMÉDIATEMENT APRÈS `cmdi-cmdpath`, AVANT
+  `xxe-xml-request`. TIRE : `/render`, `/preview`, `/template`, `/greeting`, `/api/render`, `/render/x`, `/v1/preview/`, `/Template`. NE TIRE PAS : `""`, `/`,
+  `/page`, `/rendering`, `/previews`, `/templates`, `/api/renderer`, `/prerender`, `/greetings`, `/logout`, ni aucun chemin de fixture.
+- **Leads attendus** — `/render?name=x` → ssti = SEUL `(/render, None, ssti-renderpath, medium)` (`name` ne route jamais ssti) ; `/preview?template=x` →
+  `(/preview, template, ssti-param, high)` + `(/preview, None, ssti-renderpath, medium)` ; `/greeting?msg=x` → `(/greeting, msg, ssti-param-hint, medium)` +
+  `(/greeting, None, ssti-renderpath, medium)` ; `/page?name=x` → AUCUN lead ssti. Tous les leads non-ssti inchangés.
+- **Compat** — `_class_map.json` canonique ; I250 propre sur les 2 patterns ; I283 (`/page?…` génériques ; `/x?template=a` ⇒ confiances `{high, low}`) et I323
+  tiennent ; `MUST_NOT_ROUTE` inchangé. **I252 `frontmatter_hints_route_to_their_class` tient avec les hints INCHANGÉS** : `param_hints [template]` route ssti
+  via R1, `endpoint_hints []` est vide. ZÉRO ripple (goldens `notebook_ws`, `DEMO_LEADS`, `burp_off.json`, `routing_single_card.json` intacts).
+- **`name/page/subject/content` et `/page`** — jamais routés vers ssti (I323/I283) ; leur mention en prose dans le skill est DIFFÉRÉE avec §S13E.2.
+
+### S13E.4 Dérogation de test — C4 livrée DORMANTE, C5 DIFFÉRÉE (REVERTÉE)
+- **C4 — `TEMPLATE8 = frozenset()`** (`tests/test_vuln_class_skills.py`) : `HEADINGS8` (8 H2 §S13A.2) + alias de zones (`## Applies when` → §1, `## Checks` → §2,
+  `## Benign confirmation` et `## False positives` → §3 ; `LEXICON_ZONES` I251 = §1 + §3) présents mais INACTIFS : aucun skill dans `TEMPLATE8` ⇒ les 9 NEW, ssti
+  compris, passent I248/I251 sur les 4 titres EXACTEMENT comme à HEAD. L'activation (`{"ssti"}`) est DIFFÉRÉE avec §S13E.2.
+- **C5 — amendement ERB I250 : DIFFÉRÉ, REVERTÉ.** Le bloc I250 (`DENY_*`, `TEMPLATE_DELIMS`, `TEMPLATE_RESIDUE`, `ARITH_RE`, `_deny_hits`, listes paramétrées
+  ALLOWED/DENIED — `"<%= 7*7 %>"` reste DENIED) est identique octet-pour-octet à HEAD ; §S10-A.9 r. 1–2 non supersédé.
+
+### S13E.5 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I403 ssti reste NEW, octets intacts** (LIVRÉ) — `vocab.vuln_class == NEW`, `legacy` inchangé, `vuln/ssti/` = `{SKILL.md}`, aucun pin `LEGACY["ssti"]`, arbre
+  I244 inchangé ; `ssti/SKILL.md` + entrée manifeste `ssti` == HEAD ; `TEMPLATE8 == frozenset()` ⇒ I248/I251 inchangés pour ssti.
+- **I404 frontmatter 3 valeurs** — DIFFÉRÉ. **I405 titres 8 H2** — DIFFÉRÉ. **I406 checks en §2** — DIFFÉRÉ. **I407 confirmation en §3** — DIFFÉRÉ.
+- **I408 taille 1500** — DIFFÉRÉ (I249 tient à `budget_tokens: 1200`). **I409 denylist + C5** — DIFFÉRÉ (I250 tient à HEAD). **I410 lexique §1+§3** — DIFFÉRÉ
+  (I251 tient sur les 4 titres). **I411 bénignité du corps réécrit** — DIFFÉRÉ.
+- **I412 R2** (LIVRÉ) — bien formée (§S13E.3), placée après `ssti-param` ; fire/no-fire exacts ; disjointe de R1 et `GENERIC_PARAM_NAMES`.
+- **I413 R3** (LIVRÉ) — bien formée, sans `confidence`, placée après `cmdi-cmdpath` ; fire/no-fire exacts ; I252 `frontmatter_hints_route_to_their_class` vert
+  avec les hints inchangés.
+- **I414 leads** (LIVRÉ ; `tests/test_notebook_leads.py`) — les 4 cas §S13E.3 exacts ; lead R3 `param=None` ⇒ sauté par autohunt (aucun changement
+  d'`autohunt.py`) ; R1 pin ligne 234, I283, I323, `MUST_NOT_ROUTE`, goldens, `DEMO_LEADS` INCHANGÉS ; `MUST_ROUTE` += les 4 sujets de §S13E.6.
+- **I415 check.sh vert** (LIVRÉ) — fichiers hors §S13E.6 intouchés ; le **reviewer est le gate**.
+
+### S13E.6 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → AUCUN fichier (DIFFÉRÉ).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (R2, R3 ; JSON canonique) ; `tests/test_vuln_class_skills.py` (helper C4 DORMANT
+  `TEMPLATE8 = frozenset()` + `HEADINGS8` + alias ; `MUST_ROUTE` += `({"path": "/render", "params": ["name"]}, "ssti")`,
+  `({"path": "/preview", "params": ["template"]}, "ssti")`, `({"path": "/greeting", "params": ["msg"]}, "ssti")`, `({"params": ["msg"]}, "ssti")` ; garde
+  `test_s13e_ssti_routes_render_surfaces_without_overmatch` ; bloc I250 INTOUCHÉ) ; `tests/test_notebook_leads.py`
+  (`test_s13e_ssti_render_leads_are_endpoint_granular`).
+- **reviewer (GATE)** → lecture seule + `./scripts/check.sh` ; vérifie `git diff HEAD` vide sur `ssti/SKILL.md`, `vuln/_manifest.json` et le bloc I250.
+- **Personne** : `ssti/SKILL.md`, `vuln/_manifest.json`, `ssti_probe.py`, `skills/hunt/ssti.md`, README, `skills/_manifest.json`, `leads.py`, `autohunt.py`,
+  goldens, toute autre classe/règle.
+
+### S13E.7 Hypothèses prises (S13E)
+- **hyp. 641** (LIVRÉE) ssti RESTE NEW ; la dérogation de test est livrée DORMANTE (`frozenset()`) plutôt qu'un passage en legacy : raison — garde tous les scans
+  automatiques NEW sur ssti ; l'activation ne demandera que `{"ssti"}` le jour où le contenu sera migré.
+- **hyp. 642** (LIVRÉE, DORMANTE) Alias de zones §2 = checks, §3 = confirmation + FP + marqueurs, lexique = §1 + §3 : raison — correspondance 1:1 avec les 4 titres
+  NEW ; sans effet tant que `TEMPLATE8` est vide.
+- **hyp. 643** — DIFFÉRÉE (titre I248 conservé, prose EN, H2 FR du corps réécrit).
+- **hyp. 644** — DIFFÉRÉE (amendement ERB I250 étroit ; REVERTÉ).
+- **hyp. 645** (LIVRÉE) `name/page/subject/content` et `/page` jamais routés vers ssti : raison — I323/I283 ; `/page` sur-matcherait la pagination ; leur mention en
+  prose est DIFFÉRÉE.
+- **hyp. 646** (LIVRÉE) R2 `medium` explicite, juste après R1, disjointe de R1 et GENERIC : raison — nom suggestif = signal de contexte (parallèle
+  `sqli-param-hint`/`xss-param-hint`) ; la disjonction garde `{high, low}` de I283 sur `template`.
+- **hyp. 647** (LIVRÉE) R3 bornée segment, défaut `medium` sans override, après `cmdi-cmdpath` : raison — cohérent avec les règles `path` (§S13A/§S13B) ; lead
+  endpoint ADVISORY (autohunt saute `param=None`), aucun changement d'autohunt.
+- **hyp. 648** — DIFFÉRÉE (frontmatter `[template, msg, greeting]` / 4 chemins / 1500). Les hints actuels `[template]`/`[]` satisfont I252.
+- **hyp. 649** — DIFFÉRÉE (contenu : ERB/Smarty manuels, Velocity non revendiqué). `ssti_probe.py` reste intouché (I415).

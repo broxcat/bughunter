@@ -65,6 +65,15 @@
       ]
     },
     {
+      "id": "ssti-param-hint",
+      "kind": "param_name",
+      "pattern": "^(?:msg|greeting|title|text|lang|locale|value|input)$",
+      "classes": [
+        "ssti"
+      ],
+      "confidence": "medium"
+    },
+    {
       "id": "jwt-param",
       "kind": "param_name",
       "pattern": "^(?:id_token|access_token|refresh_token|jwt|token|bearer|assertion|auth_token|session_token)$",
@@ -163,6 +172,14 @@
       "pattern": "(?:^|/)(?:ping|exec|cmd|command|run|dns|nslookup|traceroute|tracert|ip|netstat|whois|lookup)(?:/|$)",
       "classes": [
         "cmdi"
+      ]
+    },
+    {
+      "id": "ssti-renderpath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:render|preview|template|greeting)(?:/|$)",
+      "classes": [
+        "ssti"
       ]
     },
     {
