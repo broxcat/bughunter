@@ -5,115 +5,59 @@ triggers: ["csrf", "cross-site request forgery", "state change", "no token", "an
 wstg: ["WSTG-SESS-05"]
 budget_tokens: 3000
 version: 1
+source:
+  - https://portswigger.net/web-security/csrf
+  - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery
 ---
 
-# Objectif
-Decide whether a STATE-CHANGING action can be forged by a cross-site attacker — i.e. it
-lacks an effective anti-CSRF protection (Cross-Site Request Forgery — WSTG-SESS-05,
-CWE-352). Produce a confirmed hypothesis + finding ONLY when a BENIGN, REVERSIBLE state
-change is captured as raw evidence succeeding WITHOUT a valid anti-CSRF token. This family
-is **MUTATING**: it actually changes server state, so it runs only behind an explicit
-`--enable-mutation` opt-in, scope-gated, against an authorised target with a disposable
-test account — and it RESTORES the state it changed.
+# Cross-Site Request Forgery — detection & methodology skill
 
-# Ce qu'est la vuln (comprendre pour expliquer)
-A browser attaches the victim's ambient credentials (session cookie, HTTP auth) to EVERY
-request to a site, including requests triggered from a *different* origin (a form auto-
-submitted from `attacker.com`, an image tag, `fetch`). If a state-changing endpoint has no
-way to tell a first-party request from a forged cross-site one, an attacker can make the
-victim perform the action unknowingly: change their password/email, transfer funds, delete
-data, link accounts. The effective defences are:
-- **Unpredictable anti-CSRF token** (synchronizer token / double-submit): a per-session or
-  per-request secret the attacker cannot read cross-origin, required on the request.
-- **`SameSite` cookies** (`Strict`, or `Lax` which still allows top-level GET navigations):
-  the session cookie is not sent on a cross-site request at all.
-- **Origin / Referer validation** done CORRECTLY (exact origin match, not a substring).
+## Priorisation & signaux de surface
+Classer d'abord les actions changeant l'état, atteignables cross-site :
+- CHEMINS d'état : `/account, /settings, /profile, /password, /email, /change, /update, /edit, /delete, /remove, /create, /add, /transfer, /admin…` (bornés segment).
+- Actions MUTANTES typiques : changer mot de passe/email, mettre à jour le profil, transférer, supprimer, lier des comptes, actions d'admin ; formulaires POST.
+- Signaux de FAIBLESSE : pas de jeton anti-CSRF dans le formulaire, jeton non validé, changement d'état en GET, cookie de session sans `SameSite`.
+Ce sont les signaux de surface que lit le routage (§7).
 
-CSRF is the *absence or weakness* of all of these on a request that changes state.
+## Méthodo de détection
+Préconditions : un endpoint changeant l'état avec `"csrf"` absent de `tested_for`, donné `{url, method, fields, success, restore, identity-LABEL}` ; `method` = `GET` (query) ou `POST` (body) ; `fields` = la/les nouvelle(s) valeur(s) BÉNIGNE(s) réversible(s) ; `success` = chaîne présente SEULEMENT quand le changement a eu lieu (absente de la page du formulaire) ; `restore` = champ(s) remettant la valeur antérieure (REQUIS pour ce vertical mutant — un point sans restore est rejeté) ; identité en LABEL (jamais le cookie/bearer brut).
+Démarche derrière `--enable-mutation`, scope-gated, compte de test jetable, pilotée par l'outil :
+1. Appeler `csrf_probe{url, method:"GET|POST", fields:{…}, success:"<signal>", restore:{…}, identity:"<label>"}`. L'outil : (a) GET le formulaire avec la session et MOISSONNE ses champs ; (b) DÉTECTE le champ jeton anti-CSRF et le RETIRE (un attaquant cross-site ne peut pas le connaître) ; (c) rejoue le changement bénin SANS le jeton — d'abord sans Referer, puis avec un Referer/Origin forgé qui CONTIENT seulement l'hôte (défait une vérification substring faible) ; (d) vérifie que `success` apparaît (et était absent de la page du formulaire) ; (e) RESTAURE la valeur antérieure. Octets bruts du formulaire, de chaque tentative et du restore écrits sur disque.
+2. Lire `facts.confirmed` (bool — décision du CODE), `facts.state_changed`, `facts.bypass_used` (`none`/`referer`), `facts.token_detected`, `facts.samesite_protected`, `facts.restore_attempted`, et le `diff`.
+3. Appliquer §3 (POSITIF) et §4 (faux positifs / régimes) aux FAITS capturés, jamais à une intuition.
+4. Marquer l'endpoint `tested_for += ["csrf"]` quel que soit le résultat.
+Référence conceptuelle bénigne chargeable à la demande : `vuln/csrf/payloads.md` (formes de bypass Referer/Origin, notes réutilisation/prédictibilité de jeton, nuances SameSite, astuces méthode/Content-Type ; conceptuel, rien d'armé).
 
-# Préconditions
-- A state-changing endpoint from the ledger with `"csrf"` NOT in its `tested_for`, given as
-  `{url, method, fields, success, restore}`.
-- `method` is `GET` (params in the query) or `POST` (form body).
-- `fields`: the BENIGN new value(s) to set (e.g. a throwaway password). Reversible.
-- `success`: a string that appears in the response ONLY when the change truly happened
-  (e.g. `Password Changed`). It must NOT already be on the form page.
-- `restore`: the field(s) that put the prior value back. REQUIRED for this mutating
-  vertical (a point with no `restore` is rejected) — the probe leaves the target as found.
-- An authenticated identity LABEL (CSRF forges an authenticated action). Pass the label,
-  never the raw cookie/bearer.
+## Sondes de confirmation bénignes (par contexte / moteur)
+La SEULE confirmation est un changement d'état BÉNIN & RÉVERSIBLE capturé. POSITIF binaire (= `facts.confirmed == true`), TOUT doit tenir :
+- l'action est MUTANTE et `success` apparaît dans la réponse d'une requête rejouée SANS jeton anti-CSRF valide (et, pour un formulaire GET, `success` n'était PAS déjà sur la page — vrai changement, pas réflexion), ET
+- aucun autre garde-fou ne l'a bloqué : aucun jeton imprévisible requis n'a survécu au retrait, et aucun cookie `SameSite=Strict|Lax` n'empêcherait la requête cross-site (`facts.samesite_protected == false`), ET
+- les octets bruts requête/réponse écrits sur disque (refs existent), ET
+- le changement a été RESTAURÉ (`facts.restore_attempted == true`).
 
-# Méthode pas-à-pas
-1. Call `csrf_probe` with:
-   `{"url":"…", "method":"GET|POST", "fields":{…}, "success":"<signal>",
-     "restore":{…}, "identity":"<label>"}`.
-   The tool: (a) GETs the form with the session and HARVESTS its fields; (b) DETECTS the
-   anti-CSRF token field and **strips it** (a cross-site attacker cannot know it); (c)
-   replays the benign change WITHOUT the token — first with no Referer, then with a forged
-   Referer/Origin that merely CONTAINS the host (defeats a weak substring check); (d)
-   verifies the `success` signal appears (and was absent from the form page); (e) RESTORES
-   the prior value. It writes the raw request/response of the form, each attempt and the
-   restore to disk.
-2. Read `facts.confirmed` (bool — the CODE's decision), `facts.state_changed`,
-   `facts.bypass_used` (`none`/`referer`), `facts.token_detected`,
-   `facts.samesite_protected`, `facts.restore_attempted`, and the `diff`.
-3. Apply Signal POSITIF / Faux positifs below to the captured facts — never to a guess.
-4. Mark the endpoint `tested_for += ["csrf"]` regardless of outcome.
+## Notes filtres / WAF (détection, bénin)
+Distinguer une PROTECTION d'une VULN — faux positifs à EXCLURE (chacun ⇒ `facts.confirmed == false`) :
+- Jeton imprévisible exigé & vérifié : le formulaire porte un jeton, la requête sans jeton est REJETÉE → protection OK, PAS un finding (régime DVWA-high ; zéro faux positif = la barre dure).
+- `SameSite` Strict/Lax : le cookie de session ne part pas sur une requête cross-site → la prémisse de forgerie échoue (Lax autorise une navigation GET top-level — noter la nuance, défaut « protégé »).
+- Action non-mutante : rien n'a changé (réponse = même page) ; un « success » qui n'est que la valeur soumise RÉFLÉCHIE n'est pas un changement d'état.
+- Vérification Origin/Referer correcte : le changement n'opère qu'avec un Referer/Origin de première partie authentique, le Referer forgé (contenant l'hôte) est rejeté → vérification saine.
+Régimes attendus (p.ex. DVWA) : low = aucun jeton → succès sans jeton (`bypass=none`) ; medium = vérification Referer substring faible → succès avec Referer forgé contenant l'hôte (`bypass=referer`) ; high = `user_token` imprévisible requis → retiré → REJET → pas de finding (vrai négatif).
 
-# Signal POSITIF (binary)
-ALL must hold, from captured facts (`facts.confirmed == true` encodes exactly this):
-- the action is MUTATING and the `success` signal appears in the response of a request
-  replayed **without a valid anti-CSRF token** (and, for a GET form, the signal was NOT
-  already on the baseline form page — so it is a real change, not form reflection), AND
-- NO other protection blocked it: no required unpredictable token survived the strip, and
-  no `SameSite=Strict|Lax` cookie would stop the cross-site request (`facts.samesite_
-  protected == false`), AND
-- the raw request/response were written to disk (refs exist), AND
-- the change was RESTORED (`facts.restore_attempted == true`).
+## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)
+Pour l'analyste humain uniquement — DÉCRIT, jamais automatisé. Un CSRF confirmé laisse un attaquant faire exécuter l'action par une victime connectée à son insu : changer son mot de passe/email (puis prise de contrôle du compte), transférer des fonds, supprimer des données, lier des comptes ; chaînage avec d'autres faiblesses pour aggraver l'impact — de quoi coter la gravité. L'outil s'ARRÊTE au SEUL changement BÉNIN & RÉVERSIBLE, RESTAURÉ, sur un compte de test autorisé : il n'exécute JAMAIS d'action destructrice, n'exploite JAMAIS une vraie victime, ne laisse aucun état modifié. L'escalade est manuelle, autorisée, hors du chemin automatique de l'outil.
 
-# Faux positifs à EXCLURE (binary)
-Reject (NOT a CSRF finding) if any holds — each maps to `facts.confirmed == false`:
-- **Unpredictable token required & enforced:** the form carries an anti-CSRF token and the
-  tokenless request is REJECTED (no `success` signal). The protection works → NOT a finding.
-  This is the DVWA-high regime; zero false positive here is the hard bar.
-- **`SameSite` Strict/Lax:** the session cookie would not ride a cross-site request, so the
-  forgery premise fails even if a tokenless request works first-party. (`Lax` still permits
-  a top-level GET; note that nuance but default to "protected".)
-- **Non-mutating action:** nothing actually changed — the response is the same form/page and
-  no state moved. A "success" that is merely the submitted value REFLECTED back in the form
-  is not a state change.
-- **Correct Origin/Referer check:** the change only works with a genuine first-party
-  Referer/Origin and the forged (host-containing) one is rejected → the check is sound.
+## Burp MCP vs proxy — quand / pourquoi
+Recourir à Burp quand l'action n'est atteignable qu'après login / flux multi-étapes — le formulaire vit derrière un état applicatif authentifié. Capturer le formulaire réel et ses champs via l'historique du proxy Burp / l'import MCP (LECTURE SEULE) plutôt que de deviner `fields`/`success`. Le proxy sert à OBSERVER ; la confirmation reste le changement réversible restauré de l'opérateur, derrière `--enable-mutation`.
 
-# Régimes attendus (p.ex. DVWA)
-- **low** — no token at all → tokenless change succeeds (`bypass=none`) → CONFIRMED.
-- **medium** — weak Referer substring check → succeeds only with a forged Referer that
-  contains the host (`bypass=referer`) → CONFIRMED.
-- **high** — unpredictable `user_token` required; stripped → request REJECTED → NO finding
-  (true negative).
+## Crochets de routage « surface → classe »
+csrf déclare ses signaux de surface, mappés sur `_class_map.json` (lead ADVISORY routé depuis le recon, rien n'est envoyé ; csrf jamais auto-sondé, mutation off par défaut) :
+- CHEMIN à sémantique de changement d'état (`account|settings|profile|password|passwd|email|change|update|edit|delete|remove|create|add|transfer|admin`) → règle `csrf-statepath`, kind `path`, confiance `medium` (défaut path-kind), SEGMENT-BORNÉ. Distinct d'idor (id numérique/UUID) et d'open-redirect (redirect/login/logout).
+Voir le contrat de routage §S13K.3 / §S13A.3.
 
-# Critère de sortie
-If Signal POSITIF holds with captured refs:
-1. Append `Hypothesis(family="csrf", wstg=["WSTG-SESS-05"], state="confirmed", endpoint_id=…)`.
-2. Append `Finding`:
-   `cwe:["CWE-352"], wstg:["WSTG-SESS-05"], severity:"MEDIUM", status:"draft",`
-   `evidence:{request_ref, response_ref, diff, captured:true}`, and `repro_steps` a
-   validator can replay from the steps alone (url, method, the benign fields, the token was
-   removed, any Referer bypass used, the success signal, and that the prior value was
-   restored).
-If Signal POSITIF does NOT hold, write `Hypothesis(state="rejected", reject_reason=…)` and
-STOP. **No captured raw evidence ⇒ no finding** — the memory façade rejects a finding whose
-`evidence.captured` is not `true`; never fabricate refs, never claim CSRF from a status code,
-a missing token alone, or a reflected form.
-
-# Pour aller plus loin
-On demand, load `vuln/csrf/payloads.md` for the Referer/Origin bypass shapes, token
-reuse/predictability notes, SameSite nuances and method/Content-Type tricks. Conceptual and
-BENIGN only — the confirmation stays the operator's reversible field change, always restored.
-
-# Credits
-Methodology ADAPTED (not copied) from the consolidated Red-Team / Bug-Bounty skill fusing
-**Claude-BugHunter** (github.com/elementalsouls/Claude-BugHunter) and **Claude-Red**
-(github.com/SnailSploit/claude-red) — the "CSRF" notes (token absent/non vérifié, SameSite,
-bypass via Referer/méthode). Claude-Red's public index has no standalone CSRF skill yet
-(roadmap), so the binary criteria here are grounded in OWASP WSTG-SESS-05.
+## WSTG / CWE & sources attribuées
+- WSTG-SESS-05 (Testing for Cross Site Request Forgery). CWE-352 (Cross-Site Request Forgery).
+- Couche DÉTECTION uniquement ; mutation bénigne et réversible (restore), jamais destructrice, jamais contre une vraie victime.
+- Sortie : POSITIF (refs capturées) ⇒ `Hypothesis(family="csrf", wstg=["WSTG-SESS-05"], state="confirmed")` + `Finding{cwe:["CWE-352"], wstg:["WSTG-SESS-05"], severity:"MEDIUM", status:"draft", evidence:{request_ref, response_ref, diff, captured:true}}` + `repro_steps` rejouables (url, method, champs bénins, jeton retiré, bypass Referer éventuel, signal success, valeur restaurée). Pas de preuve brute capturée ⇒ pas de finding (la façade mémoire rejette `evidence.captured != true`) ; POSITIF non tenu ⇒ `Hypothesis(state="rejected")` et STOP.
+- Sources attribuées (= clé `source:` ci-dessus) :
+  - https://portswigger.net/web-security/csrf
+  - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery

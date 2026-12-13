@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.65 — S13J-JWT FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de jwt (segments de CHEMIN d'identité / de cycle de vie du jeton — endpoint qui CONSOMME un token, COMPLÉMENTAIRE de `jwt-param`/`jwt-path`) ; migration du SKILL.md au gabarit 8 sections LIVRÉE / MIGRÉE cette session (corps 60 lignes, jwt `budget_tokens 1800` — mesuré 1799, plafond du gabarit relevé 1500→1800 ; non classifier-blocked ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise) ; relève DÉLIBÉRÉE du plafond de budget du gabarit 1500→1800 (jwt est la classe riche qui le justifie, anticipée par S13I I487/hyp.675) (2026-12-13, branche `feat/s13j-jwt-skill`, base 96f8f9c)** :
+> **Statut : v1.66 — S13K-CSRF FIGÉ (CONTRAT) : jumeau structurel de §S13B appliqué à csrf (classe LEGACY, MUTANTE) : (a) UNE règle de routage `path` ADDITIVE `csrf-statepath` (segments de CHEMIN à sémantique de changement d'état, bornés segment) ; (b) migration du corps de `csrf/SKILL.md` au gabarit 8 sections §S13A LIVRÉE / MIGRÉE cette session (corps legacy 8 sections, 63 lignes, FORME de frontmatter LEGACY conservée + `source:` ajouté comme idor/cmdi ; `budget_tokens 3000` INCHANGÉ ; NON classifier-blocked ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise) ; csrf RESTE dans `manifest.legacy`, PAS dans TEMPLATE8, `budget_tokens 3000` INCHANGÉ et NON borné par le plafond 1800 (propre aux NEW) (2026-12-13, branche `feat/s13k-csrf-skill`, base f0eeaa4)** :
+> csrf = LEGACY hash-pinnée (`LEGACY["csrf"]["SKILL.md"]` SHA256), ABSENTE des 9 NEW, HORS carveout TEMPLATE8 (`set(NEW) >= TEMPLATE8` inchangé) ; `budget_tokens 3000` RESTE INCHANGÉ (== valeur figée du manifeste principal `skills/_manifest.json` `MAIN_SHA256` ; les skills legacy gardent SKILL==manifeste ; le plafond 1800 est propre aux NEW et ne s'applique pas — cmdi legacy siège à 2900). La mention « ajoute csrf à TEMPLATE8 » / « plafond 1800 » du brief de session est une ERREUR reportée de S13J, corrigée ici. LIVRÉ (inconditionnel) : `_class_map.json` + `csrf-statepath` (`path`, `medium` par défaut, `(?:^|/)(?:account|settings|profile|password|passwd|email|change|update|edit|delete|remove|create|add|transfer|admin)(?:/|$)`, IMMÉDIATEMENT APRÈS `cors-apipath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; csrf jamais auto-sondé (sonde `csrf_probe.py` MUTANTE bénigne & RÉVERSIBLE derrière `--enable-mutation`, off MCP, INTOUCHÉE) ; 2 ajouts `MUST_ROUTE`, garde `test_s13k_csrf_routes_state_change_surfaces_without_overmatch`. RIPPLE mesuré = AUCUN (aucun chemin routé de fixture ne matche un segment csrf ; `_class_map` ne nourrit que `leads.py`/`notebook_ws`, I255) ⇒ goldens `notebook_ws`/`DEMO_LEADS` INCHANGÉS, ZÉRO régénération. DÉTECTION BÉNIGNE : la sonde détecte+retire le jeton anti-CSRF, rejoue un changement d'état BÉNIN & RÉVERSIBLE sans jeton + Referer forgé, VÉRIFIE le signal `success`, puis RESTAURE ; AUCUNE action destructrice ni exploitation réelle d'une victime ; escalade (prise de contrôle du compte, change password/email, transfert) DÉCRITE pour l'humain seulement. MIGRÉE (LIVRÉE cette session, NON classifier-blocked) : corps legacy 8 sections H2 VERBATIM (63 lignes) + FORME frontmatter legacy (`name/description/triggers/wstg [WSTG-SESS-05]/budget_tokens 3000/version` INCHANGÉS) + AJOUT `source:` allowlisté (PortSwigger CSRF + OWASP WSTG-SESS-05), `payloads.md` figé octet-pour-octet, hash `LEGACY["csrf"]["SKILL.md"]` mis à jour par le core-engineer ; TEMPLATE8 / plafond 1800 / manifeste principal `MAIN_SHA256` INCHANGÉS. La clause FALLBACK ROUTING-ONLY (classifier-blocked) existait mais n'a PAS été prise. csrf HORS scan auto I246–I252 (seuls les 9 NEW) ⇒ bénignité garantie par le gabarit + REVIEWER manuel ; mots d'état (POST/change/delete/restore) AUTORISÉS dans le corps legacy. Gate = reviewer. I513–I524 (I524 COND. MIGRÉ — LIVRÉ), hyp. 684–688.
+>
+> **Historique — v1.65 — S13J-JWT FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de jwt (segments de CHEMIN d'identité / de cycle de vie du jeton — endpoint qui CONSOMME un token, COMPLÉMENTAIRE de `jwt-param`/`jwt-path`) ; migration du SKILL.md au gabarit 8 sections LIVRÉE / MIGRÉE cette session (corps 60 lignes, jwt `budget_tokens 1800` — mesuré 1799, plafond du gabarit relevé 1500→1800 ; non classifier-blocked ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise) ; relève DÉLIBÉRÉE du plafond de budget du gabarit 1500→1800 (jwt est la classe riche qui le justifie, anticipée par S13I I487/hyp.675) (2026-12-13, branche `feat/s13j-jwt-skill`, base 96f8f9c)** :
 > Jumeau structurel exact de S13I appliqué à jwt. **Différences structurelles avec §S13I** : AUCUNE règle `param_name` nouvelle (jwt a déjà `jwt-param` ; jwt route par SURFACE = un endpoint qui CONSOMME un token, pas par un param injectable) ; c'est l'incrément qui RELÈVE le plafond de gabarit 1500→1800. LIVRÉ (inconditionnel) : `_class_map.json` + `jwt-authpath` (`path`, défaut `medium`, `(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|revoke)(?:/|$)`, IMMÉDIATEMENT APRÈS `jwt-path` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `jwt-param`/`jwt-path` INCHANGÉS octet-pour-octet (ÉPINGLÉS par la garde `test_s13j_jwt_routes_token_surfaces_without_overmatch`) ; `param_hints [id_token]` route toujours via `jwt-param` (inchangé) ; 2 ajouts `MUST_ROUTE`. Co-application VOULUE avec cors sur les chemins d'identité/auth partagés (ex. `/api/session` → `cors-path` + `jwt-authpath` ; `/auth/login` → `cors-apipath` + `or-redirpath` + `nosqli-findpath` + `jwt-authpath`) — leads endpoint, propriétés distinctes du même endpoint. RIPPLE mesuré = UN SEUL endpoint : le démo `/api/session` gagne un lead jwt ⇒ régénération des goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS`/`DEMO_MD` ; golden/ (`routing_single_card.json`, `burp_off.json`) INTACT (aucun chemin matchant). DÉTECTION strictement BÉNIGNE : inspection STRUCTURELLE passive de l'en-tête décodé base64url (algorithme faible / durée de vie trop longue), puis alg:none / signature retirée / signature altérée acceptées, PAYLOAD INCHANGÉ, contrôle « sans token rejeté » (écarte un endpoint qui s'appuie sur un cookie de session) ; AUCUN secret récupéré/brute-force, aucun champ de payload modifié ; escalade (usurpation, confusion d'algo asymétrique→symétrique, secret faible, manipulation du `kid`) DÉCRITE pour l'humain seulement, jamais tirée par `jwt_probe` (INTOUCHÉ). MIGRÉE (LIVRÉE cette session) — migration 8 sections (corps 60 lignes, `TEMPLATE8={"cors","jwt","nosqli","open-redirect","path-traversal"}`, carveout test renommé `test_s13j_template8_carveout_is_nosqli_pathtrav_openredir_cors_jwt`), `budget_tokens` 1200→1800 (mesuré 1799), `endpoint_hints [/.well-known/jwks.json]` INCHANGÉ (route via `jwt-path`), `source:` HEAD inchangé (4 URLs : PortSwigger JWT + OWASP JWT cheat sheet + HackTricks JWT + PayloadsAllTheThings JWT), CWE-347 / CWE-345 en prose. RELÈVE DÉLIBÉRÉE du plafond gabarit : les deux littéraux `<= 1500` (`test_i246`+`test_i249`) → `<= 1800`, UNE FOIS, justifiée par jwt ; autres skills NEW budgets INCHANGÉS (cors/nosqli/open-redirect/path-traversal restent 1500). La clause FALLBACK ROUTING-ONLY (classifier-blocked) existait mais n'a PAS été prise. Gate = reviewer. I490–I512 (I500–I511 COND. MIGRÉ — LIVRÉS, I512 FALLBACK non pris), hyp. 679–683.
 >
 > **Historique — v1.64 — S13I-CORS FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de cors (segments de CHEMIN d'API de données / d'identité, COMPLÉMENTAIRE de `cors-path`) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13i-cors-skill`, base 4d97bd5)** :
@@ -610,6 +613,21 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.66 (2026-12-13, S13K-CSRF — routage « surface → classe » de csrf affiné par une règle `path` additive de segments de chemin à sémantique de changement d'état + migration du corps au gabarit 8 sections LIVRÉE / MIGRÉE cette session ; csrf RESTE LEGACY, hash-pinnée, HORS TEMPLATE8, `budget_tokens 3000` INCHANGÉ, NON borné par 1800)** — PLAN SEUL.
+  « Incrément S13K-CSRF » (fin du fichier), jumeau structurel de §S13B appliqué à csrf (classe LEGACY, MUTANTE). Livré : `csrf-statepath` (`path`, `medium` par
+  défaut, `(?:^|/)(?:account|settings|profile|password|passwd|email|change|update|edit|delete|remove|create|add|transfer|admin)(?:/|$)`, IMMÉDIATEMENT APRÈS
+  `cors-apipath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY, jamais auto-sondé) ; 2 ajouts `MUST_ROUTE`, garde
+  `test_s13k_csrf_routes_state_change_surfaces_without_overmatch`. Ensembles de segments DISJOINTS d'idor (object-id) et d'open-redirect
+  (`redirect|out|go|link|logout|login`) ⇒ un chemin d'état pur (`/account/password`) ne tire QUE csrf ; `/account/42/delete` co-tire idor + csrf (union voulue).
+  ZÉRO ripple (mesuré : aucun chemin routé de fixture ne matche ; `_class_map` ne nourrit que `leads.py`/`notebook_ws`, I255) ⇒ goldens `notebook_ws`/`DEMO_LEADS`
+  INCHANGÉS, aucune régénération. MIGRÉE (LIVRÉE cette session, NON classifier-blocked) : `csrf/SKILL.md` corps legacy 8 sections H2 VERBATIM (63 lignes) + FORME
+  frontmatter legacy (`name/description/triggers/wstg [WSTG-SESS-05]/budget_tokens 3000/version` INCHANGÉS, SKILL==manifeste principal figé) + AJOUT `source:`
+  allowlisté (PortSwigger CSRF + OWASP WSTG-SESS-05), `payloads.md` figé octet-pour-octet, hash `LEGACY["csrf"]["SKILL.md"]` mis à jour par le core-engineer ;
+  TEMPLATE8 / plafond 1800 / manifeste principal `MAIN_SHA256` INCHANGÉS ; la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise. csrf RESTE legacy
+  (hash-pinnée, csrf ∉ NEW ∉ TEMPLATE8, `MAIN_SHA256` inchangé), `budget_tokens 3000` NON borné par le plafond 1800 (propre aux NEW) — correction de l'erreur
+  « TEMPLATE8 / 1800 » reportée du brief S13J. DÉTECTION BÉNIGNE : sonde MUTANTE réversible (strip token + rejeu sans jeton + Referer forgé + vérif `success` +
+  RESTORE) derrière `--enable-mutation`, escalade DÉCRITE pour l'humain seulement. `leads.py` / `autohunt.py` / `csrf_probe.py` / `payloads.md` / README /
+  `skills/_manifest.json` principal INTOUCHÉS. I513–I524 (I524 COND. MIGRÉ — LIVRÉ), hyp. 684–688.
 - **v1.65 (2026-12-13, S13J-JWT — routage « surface → classe » de jwt affiné par segments de chemin d'identité / de cycle de vie du jeton — endpoint CONSOMMANT un token, complémentaire de `jwt-param`/`jwt-path` + migration CONDITIONNELLE au gabarit 8 sections + relève du plafond 1500→1800)** — PLAN SEUL.
   « Incrément S13J-JWT » (fin du fichier), jumeau structurel exact de §S13I appliqué à jwt. Livré : `jwt-authpath` (`path`, `medium` par défaut, immédiatement après
   `jwt-path`, lead endpoint ADVISORY, `(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|revoke)(?:/|$)`) ; KEEP `jwt-param`/`jwt-path`
@@ -20677,3 +20695,159 @@ NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8`.
   contiguës ; les adjacences épinglées sont toutes relatives, aucune n'est rompue.
 - **hyp. 683** (CONDITIONNELLE) relève du plafond 1500→1800 DÉLIBÉRÉE, jwt la justifie (anticipée par S13I I487/hyp.675) : raison — jwt est la classe riche (inspection
   structurelle + 4 variantes de signature + escalade abstraite) ; valeur `budget_tokens` arrondie à la centaine sup. ; relève UNE FOIS, autres skills NEW inchangés.
+
+## Incrément S13K-CSRF — migration CONDITIONNELLE du corps de la classe csrf au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, sonde MUTANTE RÉVERSIBLE seule) + routage context-aware « surface → classe » étendu aux ENDPOINTS à sémantique de changement d'état (détection seule) ; csrf RESTE LEGACY, hash-pinnée, HORS TEMPLATE8, `budget_tokens` NON borné par le plafond 1800 (FIGÉ v1.66, 2026-12-13 ; base f0eeaa4)
+
+> PLAN SEUL : aucun code, skill, test ni JSON ici. Jumeau structurel de §S13B (cmdi) appliqué à csrf (classe LEGACY, MUTANTE — PAS un des 9 NEW) : (a) UNE règle de
+> routage `path` ADDITIVE, bornée segment ; (b) migration du corps de `csrf/SKILL.md` au gabarit 8 sections §S13A, FORME de frontmatter LEGACY conservée + `source:`
+> ajouté (comme idor/cmdi). csrf RESTE dans `manifest.legacy` ; PAS dans TEMPLATE8 (le carveout asserte `set(NEW) >= TEMPLATE8`, csrf ∉ NEW) ; `budget_tokens 3000`
+> INCHANGÉ et NON borné par le plafond 1800 (propre aux NEW). `payloads.md` INCHANGÉ octet-pour-octet. Deux issues possibles, comme §S13B : MIGRÉE (corps réécrit, hash
+> `LEGACY["csrf"]["SKILL.md"]` mis à jour) ou FALLBACK ROUTING-ONLY (skill-author STOPPE « classifier-blocked » ⇒ corps/hash HEAD inchangés, seule la règle de routage
+> shippe) — **la branche MIGRÉE a été LIVRÉE cette session** (corps legacy 8 sections, 63 lignes, `budget_tokens 3000` inchangé, `source:` ajouté ; NON
+> classifier-blocked ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise ; hash `LEGACY["csrf"]["SKILL.md"]` mis à jour par le core-engineer ;
+> `payloads.md` figé ; TEMPLATE8 / plafond 1800 / manifeste principal `MAIN_SHA256` inchangés). La livraison des octets est faite par skill-author (`csrf/SKILL.md`) et
+> core-engineer (`_class_map.json`, `tests/test_vuln_class_skills.py`) selon §S13K.5.
+> **Différences structurelles avec §S13J** (qui était un skill NEW) : csrf est LEGACY ⇒ hash-pinnée (pas de scan auto I246–I252), HORS TEMPLATE8, `budget_tokens` NON
+> borné par 1800 ; la mention « ajoute csrf à TEMPLATE8 » / « plafond 1800 » du brief de session est une ERREUR reportée de S13J, corrigée ici (hyp. 687).
+
+### S13K.1 Réalité (vérifiée), périmètre & non-buts
+- **csrf = skill LEGACY, PAS NEW.** `vuln/csrf/` = EXACTEMENT `{SKILL.md, payloads.md}`. Frontmatter HEAD legacy : `name, description, triggers, wstg: [WSTG-SESS-05],
+  budget_tokens: 3000, version: 1` (PAS de `source:`, PAS de clés de routage NEW `vuln_class`/`surface`/`hunt`). Corps HEAD = format libre (Objectif / Ce qu'est la
+  vuln / Préconditions / Méthode pas-à-pas / Signal POSITIF / Faux positifs / Régimes attendus / Critère de sortie / Pour aller plus loin / Credits).
+  `tools/vuln/csrf_probe.py` = sonde MUTANTE bénigne (détecte+retire le jeton anti-CSRF, rejoue un changement d'état BÉNIN sans jeton + Referer forgé, VÉRIFIE le
+  signal `success`, puis RESTAURE ; derrière `--enable-mutation`, off la surface MCP) — INTOUCHÉE. csrf n'a AUCUNE règle `_class_map` à HEAD.
+- **Manifeste principal.** csrf est indexé par le manifeste PRINCIPAL `src/bughunter/skills/_manifest.json` (name + description + triggers ; SHA256 figé par I253
+  `MAIN_SHA256`) — NE PAS le toucher ⇒ `description`/`triggers` de csrf STRICTEMENT INCHANGÉS. Convention legacy vérifiée empiriquement : pour TOUT skill legacy, le
+  `budget_tokens` du frontmatter SKILL.md ÉGALE sa valeur dans le manifeste principal figé (cmdi 2900=2900, idor 2800=2800, sqli 3000=3000, xss 2900=2900,
+  csrf 3000=3000) ⇒ aucune migration legacy n'a ajusté `budget_tokens`.
+- **IN (inconditionnel).** règle `csrf-statepath` (§S13K.3) ; `MUST_ROUTE` += 2 ; garde `test_s13k_csrf_routes_state_change_surfaces_without_overmatch`.
+- **IN (CONDITIONNEL → LIVRÉ cette session, MIGRÉ).** corps legacy 8 sections (§S13K.2, 63 lignes) + AJOUT `source:` ; mise à jour de `LEGACY["csrf"]["SKILL.md"]`
+  (hash) dans `tests/test_vuln_class_skills.py` par le core-engineer. `budget_tokens 3000` RESTE INCHANGÉ (== manifeste principal figé `MAIN_SHA256` ; legacy ⇒
+  SKILL==manifeste ; plafond 1800 propre aux NEW, non applicable). NON classifier-blocked ⇒ la branche FALLBACK n'a PAS été prise.
+- **NON-BUTS (hors S13K).** TEMPLATE8/carveout (csrf legacy ⇒ inchangés) ; le plafond 1800 (inchangé) ; `csrf_probe.py` ; `payloads.md` (figé octet-pour-octet) ;
+  `skills/_manifest.json` principal ; README ; `notebook/leads.py` ; `orchestrator/autohunt.py` (ni `LEAD_FAMILY_MAP`) ; `signal_kinds`, vocab du manifeste vuln,
+  autres règles/classes ; toute action destructrice ou exploitation réelle d'une victime ; tout NOUVEAU fichier sous `vuln/`. csrf N'est PAS ajouté à
+  `vocab.vuln_class` ni à `skills[]` : il RESTE legacy.
+
+### S13K.2 Gabarit 8 sections appliqué à csrf — CONDITIONNEL (spec FIGÉE, BÉNIN)
+Legacy ⇒ corps NON hard-scanné par I246–I252 (ceux-ci ne scannent que les 9 NEW) ; la bénignité + les 8 sections sont garanties par le gabarit §S13A.2 + le REVIEWER
+manuel (comme idor/cmdi §S13A.4 I360/I361 et §S13B I371/I372). SI MIGRÉ :
+- **Frontmatter — FORME LEGACY conservée.** `name, description, triggers, wstg, budget_tokens, version` INCHANGÉS ; en particulier `budget_tokens 3000` INCHANGÉ
+  (== manifeste principal figé `MAIN_SHA256` ; les skills legacy gardent SKILL==manifeste ; le plafond 1800 est propre aux NEW et ne s'applique pas). AJOUT de la
+  seule clé `source:` (style bloc `  - url`, URLs allowlistées : PortSwigger CSRF + OWASP WSTG-SESS-05, mêmes origines que les Acknowledgements du README :
+  `portswigger.net/web-security/*`, `owasp.org` WSTG). `description`/`triggers` STRICTEMENT inchangés (cohérence avec le manifeste principal figé). csrf n'adopte PAS
+  les clés de routage NEW : son routage passe par `_class_map.json` (§S13K.3).
+- **Titre.** `# Cross-Site Request Forgery — detection & methodology skill` (parallèle cmdi/idor « — detection & methodology skill »).
+- **Corps = les 8 en-têtes H2 VERBATIM, DANS CET ORDRE** (identiques à §S13A.2 / cmdi / idor) :
+  1. `## Priorisation & signaux de surface`
+  2. `## Méthodo de détection`
+  3. `## Sondes de confirmation bénignes (par contexte / moteur)`
+  4. `## Notes filtres / WAF (détection, bénin)`
+  5. `## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)`
+  6. `## Burp MCP vs proxy — quand / pourquoi`
+  7. `## Crochets de routage « surface → classe »`
+  8. `## WSTG / CWE & sources attribuées`
+  §2 reste PROCÉDURAL (style cmdi : préconditions + étapes pilotées par `csrf_probe` + lecture `facts` + application §3/§4 ; référence `vuln/csrf/payloads.md`
+  chargeable à la demande inline). PAS de section « Pour aller plus loin » ni « Credits » séparées (repliées : `payloads.md` en §2, attribution en §8). Réorganiser le
+  contenu HEAD riche dans les 8 sections, SANS perte de méthodo.
+- **Contenu BÉNIN (par section).** §1 signaux de surface : endpoints changeant l'état (segments `account|settings|profile|password|email|change|update|delete|remove|
+  create|add|transfer|admin…`, formulaires POST ; renvoi §7). §2 procédure read-only pilotée par csrf_probe (strip token, rejeu sans jeton + Referer forgé substring,
+  vérif `success`, RESTORE) + préconditions `{url, method, fields, success, restore, identity-LABEL}`. §3 Signal POSITIF binaire = changement d'état BÉNIN &
+  RÉVERSIBLE capturé réussissant SANS jeton anti-CSRF valide, aucun autre garde-fou (token/SameSite) ne l'a bloqué, refs capturées, état RESTAURÉ. §4 faux positifs
+  (token imprévisible exigé & vérifié, SameSite Strict/Lax, action non-mutante/réflexion, Origin/Referer correct) + régimes DVWA low/medium/high. §5 Escalade POUR
+  L'HUMAIN : impact (chaînage, prise de contrôle du compte victime, change password/email, transfert) DÉCRIT abstraitement ; csrf_probe s'ARRÊTE au changement bénin
+  réversible restauré, n'exécute AUCUNE action destructrice ni exploitation réelle d'une victime. §6 Burp quand l'endpoint est derrière auth / flux multi-étapes
+  (lecture seule). §7 décrit `csrf-statepath`, renvoie §S13K.3 / §S13A.3. §8 WSTG-SESS-05, CWE-352, sources nommées (= clé `source:`), critère de sortie
+  `Hypothesis`/`Finding{cwe:["CWE-352"], severity:MEDIUM}`.
+- **MUTANTE mais bénigne.** La sonde reste derrière `--enable-mutation`, change l'état de façon BÉNIGNE et RÉVERSIBLE (avec RESTORE), jamais auto-tirée (lead
+  advisory). Le corps legacy n'étant PAS soumis à I251 (lexique mutant, 9 NEW seuls), les mots d'état (POST/change/delete/restore) sont AUTORISÉS dans le corps csrf
+  (contrairement aux NEW).
+- **SIZE.** legacy ⇒ PAS de borne de test (I249 ne scanne que les 9 NEW) ; cible compacte mais sans troncature de méthodo ; `budget_tokens 3000` INCHANGÉ (NE PAS le
+  relever ; ne pas chercher à atteindre 1800 — non pertinent pour legacy).
+- **État FALLBACK.** `csrf/SKILL.md` + `payloads.md` + hash `LEGACY["csrf"]` IDENTIQUES à HEAD ; seules `csrf-statepath` + `MUST_ROUTE`/garde shippent ; prose
+  différée signalée (reprise sur décision utilisateur).
+
+### S13K.3 Contrat de routage (additif) — LIVRÉ (inconditionnel)
+`leads.py` inchangé (pure-data, SEUL consommateur de `_class_map.json`, I255) ; 100 % données dans `_class_map.json`, JSON canonique
+(`json.dumps(t, indent=2, ensure_ascii=False) + "\n"`). Une règle `path` tire sur `re.search(pattern, ep.path, re.IGNORECASE)` et émet un lead à granularité ENDPOINT
+(`param=None`), confiance par défaut `medium` de la kind `path`.
+- **R `csrf-statepath`** — `path`, `classes:["csrf"]` (bien formée : csrf ∈ legacy, `vuln/csrf/SKILL.md` existe), AUCUNE clé `confidence` (défaut `medium`), pattern
+  VERBATIM (valeur de la clé JSON `pattern`) :
+  `(?:^|/)(?:account|settings|profile|password|passwd|email|change|update|edit|delete|remove|create|add|transfer|admin)(?:/|$)`
+  (aucun backslash d'échappement JSON requis ; SEGMENT-BORNÉ : un jeton en simple sous-chaîne ne tire JAMAIS). Placée IMMÉDIATEMENT APRÈS `cors-apipath` (dernière
+  règle de kind `path`) et AVANT `xxe-xml-request`, sans perturber les adjacences épinglées (toutes relatives : `cors-apipath == index("or-redirpath") + 1` et
+  `cors-apipath < xxe-xml-request` restent vraies). `_class_map.json` reste JSON canonique.
+  - **TIRE (vérifié `re.search(..., re.IGNORECASE)`)** : `/account/password`, `/settings/email`, `/account`, `/settings`, `/profile`, `/profile/edit`, `/password`,
+    `/email`, `/change`, `/update`, `/edit`, `/delete`, `/remove`, `/create`, `/add`, `/transfer`, `/admin`, `/admin/users`, `/user/account/delete`, `/CHANGE`.
+  - **NE TIRE PAS** : `""`, `/`, `/accounts`, `/settings-page`, `/profiles`, `/passwords`, `/emails`, `/updated`, `/deleted`, `/created`, `/removed`, `/administrator`,
+    `/home`, `/static/main.js`, `/logout`, `/api/v1/users/123`.
+- **Distinction idor / open-redirect.** idor = segment numérique / UUID (`idor-objpath`) ; open-redirect = `redirect|out|go|link|logout|login` (`or-redirpath`) ;
+  csrf = verbes / noms d'état — ensembles DISJOINTS. Un chemin d'état pur (`/account/password`) ne tire QUE csrf (ni idor ni open-redirect). Un `/account/42/delete`
+  peut co-tirer idor (42) + csrf (advisory, union VOULUE — leads endpoint, propriétés distinctes du même endpoint).
+- **Additif-seul.** sur tous les sujets, `evaluate(t)` vs `evaluate(t sans csrf-statepath)` diffèrent AU PLUS par `csrf-statepath` dans les règles tirées et `csrf`
+  dans les classes ; règles tirées des autres classes identiques.
+- **MUST_ROUTE** += `({"path": "/account/password"}, "csrf")`, `({"path": "/settings/email"}, "csrf")`.
+- **Leads** : endpoint-level (`param=None`), `medium`, ADVISORY (csrf jamais auto-sondé ; mutation off par défaut, hors `LEAD_FAMILY_MAP` piloté).
+- **Ripple (mesuré) : AUCUN.** Aucun chemin routé des fixtures ne matche un segment csrf : démo `notebook_ws` (`/api/v1/users/123`, `/api/v1/orders/77`, `/api/session`,
+  `/`, `/logout`, `/static/main.js`, `/xmlrpc.php`, `/lib.js`) et sujets synthétiques `test_notebook_leads` (`/go`, `/svc`, `/q`, `/api/a`, `/x`, `/render`, `/preview`,
+  `/greeting`, `/.well-known/jwks.json`…) : ZÉRO match. `golden/` (`routing_single_card.json`, `burp_off.json`) n'embarque PAS les leads `_class_map` (I255 : SEUL
+  `leads.py` lit la table ; ces goldens proviennent d'autres chemins de code) — les occurrences `/api/profile/{id}` / `admin` y sont de la PROSE de carte IDOR non
+  routée, inchangée. ⇒ AUCUNE régénération de fixture/golden ; `tests/fixtures/notebook_ws/expected` + `DEMO_LEADS` INCHANGÉS.
+
+### S13K.4 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I513 csrf reste LEGACY + class map canonique** (LIVRÉ) — `_manifest.json` (vuln) INCHANGÉ : `legacy == sorted([cmdi,csrf,idor,sqli,xss])`, csrf ABSENT de
+  `vocab.vuln_class` et de `skills[]`, csrf ∉ NEW ∉ TEMPLATE8 (carveout `set(NEW) >= TEMPLATE8` INCHANGÉ), manifeste principal `MAIN_SHA256` INCHANGÉ ;
+  `_class_map.json` canonique après ajout (`test_i252_class_map_shape_and_canonical_bytes`).
+- **I514 arbre `vuln/csrf/` figé** (LIVRÉ) — `vuln/csrf/` = EXACTEMENT `{SKILL.md, payloads.md}` ; `payloads.md` INCHANGÉ octet-pour-octet (hash
+  `LEGACY["csrf"]["payloads.md"]` INCHANGÉ) ; arbre `vuln/` I244 inchangé = `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}`, AUCUN nouveau fichier
+  (`test_i244_tree`).
+- **I515 règle `csrf-statepath` bien formée + placement** (LIVRÉ) — dict VERBATIM, kind `path` (produite), `classes:["csrf"]` ⊆ `vocab.vuln_class ∪ legacy` avec
+  `csrf/SKILL.md` sur disque, AUCUNE clé `confidence` (défaut `medium`), AUCUNE nouvelle signal kind ; `index == index("cors-apipath") + 1` et `< index("xxe-xml-request")`
+  ; adjacences relatives épinglées préservées (`cors-apipath == index("or-redirpath") + 1`, `cors-apipath < xxe-xml-request`).
+- **I516 fire / no-fire** (LIVRÉ) — fire/no-fire EXACTS de §S13K.3.
+- **I517 additif-seul** (LIVRÉ) — diff `evaluate` avec/sans `csrf-statepath` ⊆ ({`csrf-statepath`} règles, {`csrf`} classes) ; règles des autres classes inchangées.
+- **I518 distinction idor / open-redirect** (LIVRÉ) — ensembles de segments DISJOINTS : un chemin d'état pur (`/account/password`) ne tire QUE csrf (ni idor ni
+  open-redirect) ; `/account/42/delete` co-tire idor (42) + csrf (union voulue).
+- **I519 MUST_ROUTE + lead ADVISORY** (LIVRÉ) — `MUST_ROUTE` += `({"path": "/account/password"}, "csrf")`, `({"path": "/settings/email"}, "csrf")` ; lead
+  endpoint-level (`param=None`, `medium`), csrf jamais auto-sondé (hors `LEAD_FAMILY_MAP` piloté, core-engineer N'y ajoute PAS csrf).
+- **I520 ripple ZÉRO** (LIVRÉ ; `test_notebook*.py`, `test_cli_routing*`) — aucun chemin routé de fixture ne matche un segment csrf ⇒ `git diff` VIDE sur
+  `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}`, `tests/golden/` (`routing_single_card.json`, `burp_off.json`) et les sujets synthétiques ; `DEMO_LEADS`
+  INCHANGÉ ; AUCUNE régénération.
+- **I521 déterminisme** (LIVRÉ) — `evaluate` deux fois sur les mêmes sujets ⇒ résultats identiques (classes + ordre des règles tirées).
+- **I522 code intouché** (LIVRÉ) — `git diff` vide sur `notebook/leads.py`, `orchestrator/autohunt.py` (+ `LEAD_FAMILY_MAP`), `tools/vuln/csrf_probe.py`,
+  `vuln/csrf/payloads.md`, README, `skills/_manifest.json` (principal), `signal_kinds`, vocab vuln.
+- **I523 gate** (LIVRÉ) — `./scripts/check.sh` vert ; garde `test_s13k_csrf_routes_state_change_surfaces_without_overmatch` verte ; reviewer = gate.
+- **I524 corps csrf au gabarit** (COND. MIGRÉ — LIVRÉ cette session ; NON classifier-blocked) — `csrf/SKILL.md` contient les 8 sections §S13A.2 dans l'ordre, en-têtes
+  H2 VERBATIM, titre H1 autorisé, corps legacy 63 lignes (REVIEWER manuel — csrf HORS scan auto I246–I252) ; frontmatter = FORME legacy (`name, description, triggers,
+  wstg [WSTG-SESS-05], budget_tokens 3000, version` INCHANGÉS, SKILL==manifeste principal figé) + AJOUT `source:` allowlisté (PortSwigger CSRF + OWASP WSTG-SESS-05) ;
+  `payloads.md` octet-pour-octet ; hash `LEGACY["csrf"]["SKILL.md"]` mis à jour par le core-engineer (après que skill-author a figé les octets) ; BÉNIN (sonde MUTANTE
+  gated `--enable-mutation` & RÉVERSIBLE avec RESTORE, escalade §5 DÉCRITE pour l'humain jamais tirée, aucune action destructrice ni exploitation réelle) ; sources
+  attribuées (§8 + `source:`). / FALLBACK (NON pris cette session ; si skill-author « classifier-blocked ») : `csrf/SKILL.md` + `payloads.md` + hash `LEGACY["csrf"]`
+  IDENTIQUES à HEAD ; seules `csrf-statepath` + `MUST_ROUTE`/garde shippent ; prose différée signalée.
+
+### S13K.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/csrf/SKILL.md` UNIQUEMENT (réécriture du corps au gabarit 8 sections + FORME frontmatter legacy + AJOUT `source:` ;
+  `budget_tokens 3000` INCHANGÉ). Fige les octets, puis signale son SHA256 à core-engineer. STOPPE et reporte « classifier-blocked » si filtré (⇒ FALLBACK).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (ajout de `csrf-statepath` selon §S13K.3, JSON canonique) ; `tests/test_vuln_class_skills.py`
+  (`MUST_ROUTE` += 2, garde S13K, SI MIGRÉ `LEGACY["csrf"]["SKILL.md"]` ← nouveau SHA256). AUCUN changement des goldens `notebook_ws` ni de `DEMO_LEADS` (confirmer
+  qu'ils restent verts, INCHANGÉS).
+- **reviewer (GATE)** → lecture seule + `./scripts/check.sh` ; vérifie I520 (ripple nul, diffs vides) et, selon l'issue, I524 (COND. MIGRÉ ou FALLBACK) manuellement.
+- **architect** → `PLAN.md`. **Personne** : `payloads.md`, `csrf_probe.py`, `skills/_manifest.json` (principal), README, `notebook/leads.py`,
+  `orchestrator/autohunt.py`, TEMPLATE8/carveout, les plafonds (1500/1800), les hashes legacy des autres classes, toute autre règle/classe.
+
+### S13K.6 Hypothèses prises (S13K)
+- **hyp. 684** `csrf-statepath` règle `path` ADDITIVE, segments d'état bornés segment `(?:^|/)…(?:/|$)`, confiance `medium` via le défaut de la kind `path` (pas
+  d'override) : raison — précision > rappel (évite `/accounts`, `/settings-page`, `/updated`, `/administrator` ; un jeton en sous-chaîne ne tire pas) ; cohérence avec
+  `idor-objpath`/`cmdi-cmdpath`/`cors-apipath`.
+- **hyp. 685** segments = noms/verbes de changement d'état `{account,settings,profile,password,passwd,email,change,update,edit,delete,remove,create,add,transfer,admin}`
+  (curés depuis la liste du brief ; le `…` du brief ⇒ sélection figée ci-dessus) : raison — couvre les endpoints mutants typiques tout en restant disjoint d'idor
+  (numérique/UUID) et d'open-redirect (`redirect|out|go|link|logout|login`).
+- **hyp. 686** placement de `csrf-statepath` APRÈS `cors-apipath` (idiome dernière règle `path`), avant `xxe-xml-request` : raison — garder les règles `path`
+  contiguës ; l'ordre ne change pas quelles règles tirent, seulement l'ordre d'union (sans effet, csrf est seul dans sa classe pour cette règle) ; adjacences
+  épinglées toutes relatives, aucune rompue.
+- **hyp. 687** csrf RESTE legacy (hash-pinnée via `LEGACY["csrf"]`, HORS TEMPLATE8, `budget_tokens 3000` INCHANGÉ et NON borné par 1800) : raison — le manifeste
+  principal est SHA-pinné (`MAIN_SHA256`) et les skills legacy gardent SKILL==manifeste (vérifié : cmdi/idor/sqli/xss/csrf) ; la mention « TEMPLATE8 / plafond 1800 »
+  du brief de session est une ERREUR reportée de S13J (skill NEW), corrigée ici. On ne change que le corps + un ajout `source:`.
+- **hyp. 688** ZÉRO ripple : raison — aucun chemin routé de fixture ne matche un segment csrf (démo `notebook_ws` + sujets synthétiques vérifiés) et `_class_map` ne
+  nourrit que `leads.py`/`notebook_ws` (I255) ; `golden/` ne porte pas les leads `_class_map` (occurrences `/api/profile/{id}`/`admin` = prose de carte IDOR non
+  routée) ⇒ aucune régénération de fixture/golden.

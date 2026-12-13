@@ -250,6 +250,14 @@
       ]
     },
     {
+      "id": "csrf-statepath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:account|settings|profile|password|passwd|email|change|update|edit|delete|remove|create|add|transfer|admin)(?:/|$)",
+      "classes": [
+        "csrf"
+      ]
+    },
+    {
       "id": "xxe-xml-request",
       "kind": "request_content_type",
       "pattern": "^(?:application|text)/(?:[a-z0-9.+-]*\\+)?xml$",

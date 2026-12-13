@@ -47,7 +47,7 @@ LEGACY: dict[str, dict[str, str]] = {
         "payloads.md": "1e2c521b602ad627d9ddd79ce51630635d732207ba94052b6795c92a2cd38a12",
     },
     "csrf": {
-        "SKILL.md": "6cfd60cdc19f96a26bb5365e1ab51b42c98f6e1682ec9425683133913f4c244c",
+        "SKILL.md": "681ab000a58f06223d2bcecc5eb50db18456d049c46d4381761348544233e7a8",
         "payloads.md": "4cfa79a2b01ecefca2cfe9ae365e12cf30a4d5b68d88cb5f958f567b132ddfba",
     },
     "idor": {
@@ -277,6 +277,10 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     # additive layer (jwt routes by SURFACE, not a new param rule).
     ({"path": "/api/me"}, "jwt"),
     ({"path": "/token"}, "jwt"),
+    # S13K (csrf-statepath): a state-changing endpoint PATH segment routes the LEGACY csrf class
+    # via the additive layer (detection only; csrf stays legacy, off the auto-probe surface).
+    ({"path": "/account/password"}, "csrf"),
+    ({"path": "/settings/email"}, "csrf"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -1348,6 +1352,11 @@ JWT_AUTHPATH: dict[str, Any] = {
     "pattern": "(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|"
                "revoke)(?:/|$)",
     "classes": ["jwt"]}
+CSRF_STATEPATH: dict[str, Any] = {
+    "id": "csrf-statepath", "kind": "path",
+    "pattern": "(?:^|/)(?:account|settings|profile|password|passwd|email|change|update|edit|"
+               "delete|remove|create|add|transfer|admin)(?:/|$)",
+    "classes": ["csrf"]}
 
 
 def test_s13j_jwt_routes_token_surfaces_without_overmatch() -> None:
@@ -1391,6 +1400,51 @@ def test_s13j_jwt_routes_token_surfaces_without_overmatch() -> None:
     # co-fires with cors on shared identity paths (both advisory, by design)
     assert {"cors", "jwt"} <= set(evaluate(t, {"path": "/api/session"})[0])
     assert {"cors", "jwt"} <= set(evaluate(t, {"path": "/auth/login"})[0])
+    t2 = _class_map()
+    for subject in subjects:
+        assert evaluate(t, subject) == evaluate(t2, subject), subject
+
+
+def test_s13k_csrf_routes_state_change_surfaces_without_overmatch() -> None:
+    """S13K (I513-I523): the additive csrf-statepath (path, segment-bounded, kind default medium)
+    routes state-changing endpoint surfaces of the LEGACY csrf class; segment-bounded (plurals/
+    suffixes never fire); disjoint from idor (numeric/uuid) and open-redirect (redirect/login);
+    additive-only; csrf stays legacy (not NEW, not in TEMPLATE8)."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    assert rules["csrf-statepath"] == CSRF_STATEPATH
+    assert "confidence" not in rules["csrf-statepath"]
+    assert ids.index("csrf-statepath") == ids.index("cors-apipath") + 1
+    assert ids.index("csrf-statepath") < ids.index("xxe-xml-request")
+    assert {r["kind"] for r in t["rules"]} == set(SIGNAL_KINDS)  # no new signal kind
+    assert "csrf" in set(_manifest()["legacy"])
+    assert "csrf" not in NEW and "csrf" not in TEMPLATE8
+    for p in ("/account/password", "/settings/email", "/account", "/settings", "/profile",
+              "/profile/edit", "/password", "/email", "/change", "/update", "/edit", "/delete",
+              "/remove", "/create", "/add", "/transfer", "/admin", "/admin/users",
+              "/user/account/delete", "/CHANGE"):
+        assert "csrf-statepath" in evaluate(t, {"path": p})[1], p
+    for p in ("", "/", "/accounts", "/settings-page", "/profiles", "/passwords", "/emails",
+              "/updated", "/deleted", "/created", "/removed", "/administrator", "/home",
+              "/static/main.js", "/logout", "/api/v1/users/123"):
+        assert "csrf-statepath" not in evaluate(t, {"path": p})[1], p
+    # a pure state-change path routes ONLY csrf (distinct from idor / open-redirect)
+    assert set(evaluate(t, {"path": "/account/password"})[0]) == {"csrf"}
+    assert set(evaluate(t, {"path": "/settings/email"})[0]) == {"csrf"}
+    # co-exists with idor when a numeric id is present (both advisory, union)
+    assert {"csrf", "idor"} <= set(evaluate(t, {"path": "/account/42/delete"})[0])
+    # additive only: diff with/without csrf-statepath is at most {csrf-statepath}/{csrf}
+    t_without = {**t, "rules": [r for r in t["rules"] if r["id"] != "csrf-statepath"]}
+    subjects = [{"path": p} for p in ("/account/password", "/settings/email", "/account",
+                "/admin", "/transfer", "/account/42/delete", "/", "/logout",
+                "/api/v1/users/123", "/profile/edit")]
+    for subject in subjects:
+        classes, fired = evaluate(t, subject)
+        classes0, fired0 = evaluate(t_without, subject)
+        assert [f for f in fired if f != "csrf-statepath"] == fired0, subject
+        assert set(classes) - set(classes0) <= {"csrf"}, subject
+        assert [c for c in classes if c != "csrf"] == [c for c in classes0 if c != "csrf"], subject
     t2 = _class_map()
     for subject in subjects:
         assert evaluate(t, subject) == evaluate(t2, subject), subject
