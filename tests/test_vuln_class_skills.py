@@ -517,6 +517,13 @@ def test_i247_origin_patterns_reject_off_list_urls() -> None:
 # --- I248 body --------------------------------------------------------------------------------
 
 
+def test_s13e_template8_stays_empty() -> None:
+    """I403: the §S13A 8-section carve-out is DORMANT — the ssti content migration is deferred
+    (safety filter, user decision), so no NEW skill may be read through the 8-heading aliases.
+    Enrolling a skill here must come with its migrated body and a deliberate edit of this test."""
+    assert isinstance(TEMPLATE8, frozenset) and not TEMPLATE8, sorted(TEMPLATE8)
+
+
 def test_i248_title_and_headings() -> None:
     for name in NEW:
         _, _, body = _split(name)

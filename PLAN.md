@@ -19840,7 +19840,8 @@ escalade décrite pour l'humain ; frontmatter `param_hints [template, msg, greet
 
 ### S13E.5 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
 - **I403 ssti reste NEW, octets intacts** (LIVRÉ) — `vocab.vuln_class == NEW`, `legacy` inchangé, `vuln/ssti/` = `{SKILL.md}`, aucun pin `LEGACY["ssti"]`, arbre
-  I244 inchangé ; `ssti/SKILL.md` + entrée manifeste `ssti` == HEAD ; `TEMPLATE8 == frozenset()` ⇒ I248/I251 inchangés pour ssti.
+  I244 inchangé ; `ssti/SKILL.md` + entrée manifeste `ssti` == HEAD ; `TEMPLATE8 == frozenset()` ⇒ I248/I251 inchangés pour ssti
+  (`test_s13e_template8_stays_empty`).
 - **I404 frontmatter 3 valeurs** — DIFFÉRÉ. **I405 titres 8 H2** — DIFFÉRÉ. **I406 checks en §2** — DIFFÉRÉ. **I407 confirmation en §3** — DIFFÉRÉ.
 - **I408 taille 1500** — DIFFÉRÉ (I249 tient à `budget_tokens: 1200`). **I409 denylist + C5** — DIFFÉRÉ (I250 tient à HEAD). **I410 lexique §1+§3** — DIFFÉRÉ
   (I251 tient sur les 4 titres). **I411 bénignité du corps réécrit** — DIFFÉRÉ.
