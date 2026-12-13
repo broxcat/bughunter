@@ -83,7 +83,7 @@
     {
       "id": "cmdi-param",
       "kind": "param_name",
-      "pattern": "^(?:cmd|exec|command|run|ping|host|ip|domain|url|dns|lookup)$",
+      "pattern": "^(?:cmd|exec|command|run|ping|host|hostname|ip|addr|domain|target|url|dns|lookup)$",
       "classes": [
         "cmdi"
       ],
@@ -137,6 +137,14 @@
       "pattern": "/(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)",
       "classes": [
         "idor"
+      ]
+    },
+    {
+      "id": "cmdi-cmdpath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:ping|exec|cmd|command|run|dns|nslookup|traceroute|tracert|ip|netstat|whois|lookup)(?:/|$)",
+      "classes": [
+        "cmdi"
       ]
     },
     {

@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.56 — S13A-SKILL-FRAMEWORK FIGÉ : gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + contrat de routage context-aware « surface → classe », appliqués à la classe de référence IDOR (détection seule) (2026-12-13, branche `feat/s13a-skill-framework`, base cca6151)** :
+> **Statut : v1.57 — S13B-CMDI FIGÉ : la classe cmdi migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + routage context-aware « surface → classe » étendu aux ENDPOINTS à sémantique commande (détection seule) (2026-12-13, branche `feat/s13b-cmdi-skill`, base 878108b)** :
+> PLAN SEUL (aucun code). Jumeau structurel de S13A appliqué à cmdi. cmdi RESTE dans l'INDEX legacy (`manifest.legacy`) : son corps libre devient le gabarit 8 sections, son frontmatter garde la forme legacy + `source:` attribuées (même allowlist que README Acknowledgements) ; `payloads.md` INCHANGÉ octet-pour-octet. Routage : NOUVELLE règle `path` `cmdi-cmdpath` dans `_class_map.json` (segment de chemin à sémantique commande — `ping|exec|cmd|command|run|dns|nslookup|traceroute|tracert|ip|netstat|whois|lookup`, borné `(?:^|/)…(?:/|$)`), classe `cmdi`, confiance `medium` (défaut path-kind, AUCUN override) ; EXTENSION additive de `cmdi-param` (+`hostname`/`addr`/`target`, override `medium` conservé). AUCUNE nouvelle signal kind. BÉNIN only : aucun payload armé, reverse shell, chaîne destructive ni exfiltration ; escalade DÉCRITE pour l'humain ; tout signal temporel borné et opt-in `--enable-timing` (cmdi_probe n'a pas de timing). Aucun fixture n'a de chemin à sémantique commande ni de param `addr`/`target`/`hostname` ⇒ ZÉRO nouveau lead : goldens `notebook_ws` + `DEMO_LEADS` INCHANGÉS ; `routing_single_card.json`/`burp_off.json` non concernés (corps cmdi non embarqué). README / `_manifest.json` / `leads.py` / `autohunt.py` / `cmdi_probe.py` INTOUCHÉS. I368–I378, hyp. 621–626.
+>
+> **Historique — v1.56 — S13A-SKILL-FRAMEWORK FIGÉ : gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + contrat de routage context-aware « surface → classe », appliqués à la classe de référence IDOR (détection seule) (2026-12-13, branche `feat/s13a-skill-framework`, base cca6151)** :
 > PLAN SEUL (aucun code). Gabarit 8 sections figé DANS PLAN.md (jamais de fichier sous `vuln/`). idor reste dans l'INDEX legacy (manifest.legacy) : son corps libre devient le gabarit S13A, son frontmatter garde la forme legacy + `source:` attribuées (même allowlist que README Acknowledgements). Routage : règle `path` `idor-objpath` dans `_class_map.json` (segment PUREMENT numérique OU UUID, `re.search` non ancré), classe `idor`, confiance `medium` (défaut path-kind), AUCUNE nouvelle signal kind, AUCUN id_map. Lead idor ADVISORY : autohunt le drop toujours (idor hors `LEAD_FAMILY_MAP`). Goldens `notebook_ws` + `DEMO_LEADS` régénérés (+2 leads idor). README/_manifest/leads.py/autohunt INTOUCHÉS. I357–I367, hyp. 613–620.
 >
 > **Historique — v1.55 — S11-BURP-INGEST FIGÉ : `bughunter burp import <target>` ingère l'historique proxy Burp (client MCP LECTURE SEULE existant) dans `endpoints.jsonl` — méthode, URL canonique, NOMS de params `{name,in,source:"burp"}` (2026-12-12, branche `feat/s11-burp-ingest`, base 1c4bfc1)** :
@@ -583,6 +586,14 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.57 (2026-12-13, S13B-CMDI — classe cmdi migrée au gabarit méthodo SKILL.md + routage « surface → classe » étendu aux endpoints à sémantique commande)** — PLAN SEUL.
+  « Incrément S13B-CMDI » (fin du fichier), jumeau structurel de S13A appliqué à cmdi (détection seule). cmdi RESTE legacy ; corps libre → gabarit 8 sections,
+  frontmatter legacy + `source:` attribuées ; `payloads.md` INCHANGÉ octet-pour-octet. Routage : NOUVELLE règle `path` `cmdi-cmdpath` (segment de chemin à
+  sémantique commande, borné `(?:^|/)…(?:/|$)`), classe `cmdi`, confiance `medium` (défaut path-kind, AUCUN override) ; EXTENSION additive de `cmdi-param`
+  (+`hostname`/`addr`/`target`, override `medium` conservé). AUCUNE nouvelle signal kind. BÉNIN only (aucun payload armé / reverse shell / chaîne destructive /
+  exfiltration ; escalade DÉCRITE ; timing borné opt-in `--enable-timing`). Aucun fixture ne matche ⇒ ZÉRO nouveau lead : goldens `notebook_ws` + `DEMO_LEADS`
+  INCHANGÉS ; `routing_single_card.json` / `burp_off.json` non concernés. README / `_manifest.json` / `leads.py` / `autohunt.py` / `cmdi_probe.py` INTOUCHÉS.
+  I368–I378, hyp. 621–626.
 - **v1.56 (2026-12-13, S13A-SKILL-FRAMEWORK — gabarit méthodo SKILL.md + routage « surface → classe », classe de référence IDOR)** — PLAN SEUL.
   « Incrément S13A-SKILL-FRAMEWORK » (fin du fichier) : gabarit commun 8 sections (BÉNIN, figé DANS PLAN.md, jamais de fichier sous `vuln/`), contrat de
   routage context-aware backward-compatible, appliqués à idor (détection seule). idor RESTE legacy ; corps libre → gabarit, frontmatter legacy + `source:`
@@ -19308,3 +19319,121 @@ tooling `test_burp_ingest.py` : I346–I350 unitaires + `fetch_history` sur `His
 - **hyp. 619** Migration des 9 skills NEW vers le gabarit 8 sections DIFFÉRÉE (hors S13A) : raison — périmètre borné ; leur contrat 4 sections reste scanné tel quel.
 - **hyp. 620** Placement de `idor-objpath` en DERNIÈRE règle `path` (après `xxe-path`, avant `xxe-xml-request`) : raison — garder les règles `path` contiguës ;
   l'ordre ne change pas quelles règles tirent, seulement l'ordre d'union (sans effet, idor est seul dans sa classe).
+
+## Incrément S13B-CMDI — migration de la classe cmdi au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + routage context-aware « surface → classe » étendu aux ENDPOINTS à sémantique commande (détection seule) (FIGÉ v1.57, 2026-12-13 ; base 878108b)
+
+> PLAN SEUL : cet incrément ne produit AUCUN code, skill, test ni JSON. Il FIGE l'application à la classe cmdi (a) du gabarit commun 8 sections des SKILL.md (déjà
+> figé en §S13A.2), et (b) du contrat de routage context-aware `surface → classe` (déjà figé en §S13A.3), étendu au cas réel manquant : les ENDPOINTS à
+> sémantique commande (aujourd'hui seuls certains NOMS de params routent cmdi). Détection/méthodo BÉNIGNE uniquement. La livraison des octets est faite par
+> skill-author (`cmdi/SKILL.md`) et core-engineer (`_class_map.json`, `tests/test_vuln_class_skills.py`) selon §S13B.5. Jumeau structurel exact de §S13A.
+
+### S13B.1 Périmètre & non-buts
+- **IN.** (1) l'application du gabarit commun 8 sections (§S13A.2) à `cmdi/SKILL.md` : réécriture du CORPS libre legacy au gabarit, en gardant la FORME de
+  frontmatter legacy + ajout `source:` (§S13A.2bis) ; (2) l'extension du routage context-aware (§S13A.3) à cmdi : NOUVELLE règle `path` `cmdi-cmdpath` (chemin à
+  sémantique commande) + EXTENSION additive de la règle `param_name` existante `cmdi-param` (noms `hostname`/`addr`/`target`). Détection/méthodo BÉNIGNE seulement.
+- **NON-BUTS (hors S13B).** Migrer les autres skills legacy (csrf/sqli/xss) ou les 9 NEW vers le gabarit (DIFFÉRÉ, cf. hyp. 619) ; toucher au routage d'une autre
+  classe ; tout payload armé, reverse shell, chaîne de commandes destructive ou exfiltration ; tout canal temporel/OOB tiré par l'outil (cmdi_probe n'en a pas) ;
+  tout NOUVEAU fichier sous `vuln/` (le gabarit vit DANS PLAN.md, jamais comme `_TEMPLATE.md` ; `test_i244_tree` interdit tout fichier hors `{5 legacy} ∪ {9 new} ∪
+  {_class_map.json,_manifest.json}`) ; toute modif de `signal_kinds`, du vocab du manifeste (`vuln_class`/`surface`/`legacy`), des chaînes figées du README, de
+  `leads.py`, de `LEAD_FAMILY_MAP` (`autohunt.py`), ou de `cmdi_probe.py`/`payloads.md`. cmdi N'est PAS ajouté à `vocab.vuln_class` ni à `skills[]` : il RESTE legacy.
+
+### S13B.2 Application du gabarit à cmdi — spec FIGÉE, BÉNIN
+- **Gabarit = §S13A.2 (référence).** Le gabarit commun 8 sections est celui FIGÉ en §S13A.2 ; S13B ne le modifie PAS, il l'applique à cmdi. Le gabarit vit
+  UNIQUEMENT dans PLAN.md et n'existe JAMAIS comme fichier dans `vuln/`. Pour cmdi (classe legacy) il REMPLACE le corps libre du SKILL.md tout en gardant la FORME
+  de frontmatter legacy (cf. ci-dessous).
+- **Titre.** Une ligne de titre H1 `# Command injection — detection & methodology skill` est AUTORISÉE avant la section (1), par parallèle avec idor (§S13A.2) et
+  les skills NEW.
+- **Les 8 en-têtes H2 VERBATIM, DANS CET ORDRE** (identiques à §S13A.2 ; FR) :
+  1. `## Priorisation & signaux de surface`
+  2. `## Méthodo de détection`
+  3. `## Sondes de confirmation bénignes (par contexte / moteur)`
+  4. `## Notes filtres / WAF (détection, bénin)`
+  5. `## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)`
+  6. `## Burp MCP vs proxy — quand / pourquoi`
+  7. `## Crochets de routage « surface → classe »`
+  8. `## WSTG / CWE & sources attribuées`
+- **Frontmatter (INCHANGÉ, backward-compatible ; cf. §S13A.2bis).** cmdi garde ses clés legacy existantes (`name, description, triggers, wstg, budget_tokens,
+  version`) et AJOUTE la seule clé `source:` (tableau d'URLs allowlistées — mêmes origines que les Acknowledgements du README : `portswigger.net/web-security/*`,
+  `owasp.org` WSTG, `cheatsheetseries.owasp.org`). Ajout purement ADDITIF : aucun test ne valide les clés du frontmatter cmdi (seul le SHA256 du fichier l'est, mis
+  à jour par core-engineer). cmdi n'adopte PAS les clés de routage NEW (`vuln_class`/`surface`/`hunt`) : son routage passe par `_class_map.json` (§S13B.3).
+- **`payloads.md` INTOUCHÉ.** `vuln/cmdi/payloads.md` reste octet-pour-octet inchangé (hash `LEGACY["cmdi"]["payloads.md"]` inchangé). S13B ne touche QUE le corps
+  de `cmdi/SKILL.md`.
+- **Bénin par construction.** cmdi étant hors scan auto (comme idor — seuls les 9 NEW sont scannés par denylist/lexique-mutant et les 4 titres), le gabarit lui-même
+  INTERDIT en prose tout payload armé / reverse shell / chaîne destructive / exfiltration / action mutante ; la bénignité de cmdi réécrit est garantie par ces
+  interdits de gabarit + le REVIEWER manuel (I371/I372), PAS par un scan automatique.
+
+### S13B.3 Le contrat de routage (deux éditions additives, backward-compatible)
+Deux éditions additives et rétro-compatibles de `src/bughunter/skills/vuln/_class_map.json`. `leads.py` reste le SEUL consommateur, règles évaluées dans l'ordre du
+fichier, `re.search(pattern, valeur, re.IGNORECASE)`, UNION ordonnée, SANS score. Une règle `path` tire sur `re.search(pattern, ep.path)` et émet un lead à
+granularité ENDPOINT (`param=None`), confiance par défaut `medium` de la kind `path`. => ZÉRO changement de `leads.py` (générique sur la table, comme idor-objpath).
+
+1. **NOUVELLE règle `cmdi-cmdpath`** (le vrai manque : chemin d'endpoint à sémantique commande) :
+   - **id de règle :** `cmdi-cmdpath` (jeton `^[a-z0-9]+(?:-[a-z0-9]+)*$`). **kind :** `path`. **classes :** `["cmdi"]`.
+   - **pattern (VERBATIM, valeur de la clé JSON `pattern`) :** `(?:^|/)(?:ping|exec|cmd|command|run|dns|nslookup|traceroute|tracert|ip|netstat|whois|lookup)(?:/|$)`
+     (aucun backslash d'échappement JSON requis ; SEGMENT-BORNÉ : un jeton comme simple sous-chaîne ne tire JAMAIS).
+   - **confiance :** `medium` — on NE met PAS de clé `confidence` ; on s'appuie sur le défaut `medium` de la kind `path`, EXACTEMENT comme `idor-objpath` et par
+     parallèle avec `cors-path`/`jwt-path`/`xxe-path`. L'heuristique segment-bornée est PRÉCISE (évite `/runner`, `/clipboard`, `/description`) : pas de risque
+     justifiant `low`.
+   - **placement dans `rules[]` :** DERNIÈRE règle de kind `path`, insérée immédiatement APRÈS `idor-objpath` et AVANT `xxe-xml-request`, pour garder les règles
+     `path` contiguës. `_class_map.json` reste du JSON canonique : `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"`.
+   - **comportement EXIGÉ (vérifié par l'architecte, `re.search(..., re.IGNORECASE)`)** :
+     - TIRE sur `/ip`, `/ping`, `/exec`, `/cmd`, `/dns`, `/nslookup`, `/traceroute`, `/netstat`, `/whois`, et imbriqués `/api/ping`, `/vulnerabilities/exec/`.
+     - NE TIRE PAS sur `""` (vide), `/`, `/logout`, `/static/main.js`, `/runner`, `/clipboard`, `/description` (segment-borné ⇒ un jeton en sous-chaîne ne tire pas).
+2. **EXTENSION additive de la règle existante `cmdi-param`** (hints de NOM de param) — complète la liste des hints params de l'étape 1 :
+   - **ancien pattern :** `^(?:cmd|exec|command|run|ping|host|ip|domain|url|dns|lookup)$`
+   - **nouveau pattern :** `^(?:cmd|exec|command|run|ping|host|hostname|ip|addr|domain|target|url|dns|lookup)$`
+   - AJOUTE UNIQUEMENT `hostname`, `addr`, `target` ; CONSERVE son override `"confidence": "medium"` existant. Croissance union-only, backward-compatible (vérifié :
+     aucun fixture/test n'utilise ces noms ; aucun n'est un `GENERIC_PARAM_NAME` ; passe le scan denylist I250).
+- Les deux patterns sont du texte strictement bénin et passent le scan denylist I250 qui couvre `_class_map.json`.
+
+### S13B.4 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I368 cmdi reste legacy** — `_manifest.json` INCHANGÉ : `legacy == sorted([cmdi,csrf,idor,sqli,xss])`, cmdi ABSENT de `vocab.vuln_class` et de `skills[]`
+  (canonical-bytes-pinned). (`tests/test_vuln_class_skills.py`)
+- **I369 répertoire cmdi figé** — `vuln/cmdi/` = EXACTEMENT `{SKILL.md, payloads.md}` ; `payloads.md` INCHANGÉ octet-pour-octet (hash `LEGACY["cmdi"]["payloads.md"]`
+  inchangé) ; seul `LEGACY["cmdi"]["SKILL.md"]` est mis à jour (core-engineer, après que skill-author a figé les octets). (`tests/test_vuln_class_skills.py`)
+- **I370 arbre `vuln/` figé** — `vuln/` = EXACTEMENT `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}` ; AUCUN nouveau fichier.
+  (`tests/test_vuln_class_skills.py::test_i244_tree`)
+- **I371 corps cmdi au gabarit** — `cmdi/SKILL.md` contient les 8 sections §S13A.2 dans l'ordre, en-têtes H2 VERBATIM ; ligne de titre H1 autorisée ; frontmatter =
+  forme legacy (`name, description, triggers, wstg, budget_tokens, version`) + `source:` allowlistée (mêmes origines que les Acknowledgements du README :
+  `portswigger.net/web-security/*`, `owasp.org` WSTG, `cheatsheetseries.owasp.org`). (REVIEWER manuel — cmdi hors denylist/scan de sections auto, comme idor.)
+- **I372 cmdi bénin** — `cmdi/SKILL.md` : aucun payload armé, aucun reverse shell, aucune chaîne de commandes destructive, aucune exfiltration ; détection +
+  confirmation bénigne (marqueur arithmétique/echo inerte) seulement ; tout signal temporel est une note BORNÉE, opt-in (`--enable-timing`) DÉCRITE pour l'humain,
+  JAMAIS un défaut outil (cmdi_probe n'a pas de timing) ; escalade DÉCRITE pour l'humain, jamais tirée par l'outil. (REVIEWER manuel.)
+- **I373 règle `cmdi-cmdpath` bien formée** — kind `path` (produite), `classes:["cmdi"]` ⊆ `vocab.vuln_class ∪ legacy` avec `cmdi/SKILL.md` sur disque ; AUCUNE
+  nouvelle signal kind ; AUCUNE clé `confidence` (défaut path-kind `medium`) ; `_class_map.json` reste JSON canonique `json.dumps(obj, indent=2, ensure_ascii=False)
+  + "\n"`. (`tests/test_vuln_class_skills.py`)
+- **I374 fire / no-fire** — `cmdi-cmdpath` TIRE sur `/ip`, `/ping`, `/exec`, `/cmd`, `/dns`, `/nslookup`, `/traceroute`, `/netstat`, `/whois` (+ imbriqués) ; NE TIRE
+  PAS sur `""`, `/`, `/logout`, `/static/main.js`, `/runner`, `/clipboard`, `/description`. `cmdi-param` étendu tire sur `addr`/`target`/`hostname` (+ noms
+  existants). (`tests/test_vuln_class_skills.py` evaluate/`MUST_ROUTE`)
+- **I375 cas de test** — `/ip?search=` et `/ping?host=` routent chacun un lead cmdi, ajoutés à `MUST_ROUTE` : `/ip?search=` → cmdi via la SEULE règle `path`
+  `cmdi-cmdpath` (`search` hors liste param cmdi) ; `/ping?host=` → cmdi via `cmdi-cmdpath` ET (déjà) `cmdi-param` (`host`). (`tests/test_vuln_class_skills.py`)
+- **I376 goldens & DEMO inchangés** — aucun endpoint de fixture n'a de chemin à sémantique commande et aucun param de fixture n'est `addr`/`target`/`hostname` ⇒
+  ZÉRO nouveau lead ; `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` et `DEMO_LEADS` INCHANGÉS ; `routing_single_card.json`/`burp_off.json` non concernés
+  (corps cmdi non embarqué). (`tests/test_notebook_leads.py`, `tests/test_cli_routing*`)
+- **I377 README figé** — `src/.../vuln/{idor,cmdi,xss,sqli,csrf}/SKILL.md` reste le glob « legacy » ; README INTOUCHÉ ; sources cmdi dans le frontmatter `source:` +
+  la section 8, PAS dans le README. (`tests/..::test_i256_readme_credits`)
+- **I378 check.sh vert** — l'ensemble passe. (`check.sh`)
+
+### S13B.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/cmdi/SKILL.md` UNIQUEMENT (réécriture du corps au gabarit 8 sections + frontmatter legacy + `source:` additif). Fige
+  les octets, puis signale son SHA256 à core-engineer.
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (ajout de `cmdi-cmdpath` + extension de `cmdi-param` selon §S13B.3, JSON canonique) ;
+  `tests/test_vuln_class_skills.py` (`LEGACY["cmdi"]["SKILL.md"]` ← nouveau SHA256 ; ajout des deux entrées `MUST_ROUTE` de fire + un test ciblé de garde no-fire).
+  AUCUN changement des goldens `notebook_ws` ni de `DEMO_LEADS` (confirmer qu'ils restent verts, INCHANGÉS).
+- **reviewer** → lecture seule + `check.sh` ; vérifie I371/I372 manuellement.
+- **Personne** ne touche `notebook/leads.py`, `_manifest.json`, `orchestrator/autohunt.py` (ni `LEAD_FAMILY_MAP`), `cmdi_probe.py`, `payloads.md`, le README, ni
+  aucune autre classe de vuln.
+
+### S13B.6 Hypothèses prises (S13B)
+- **hyp. 621** cmdi promu au gabarit S13B tout en RESTANT dans l'INDEX legacy (`manifest.legacy`), parallèle hyp. 613 (idor) : raison — `_manifest.json` est
+  canonical-bytes-pinned (cmdi hors `vuln_class`/`skills[]`) ; le migrer casserait l'oracle gelé. On ne change que le corps + un ajout `source:`.
+- **hyp. 622** Heuristique command-surface = segment de chemin ∈ `{ping,exec,cmd,command,run,dns,nslookup,traceroute,tracert,ip,netstat,whois,lookup}` ; `re.search`
+  NON ancré mais SEGMENT-BORNÉ `(?:^|/)…(?:/|$)` : raison — précision > rappel (évite `/runner`, `/clipboard`, `/description` ; un jeton en sous-chaîne ne tire pas).
+- **hyp. 623** Confiance `medium` via le défaut de la kind `path` (pas d'override), parallèle hyp. 615 : raison — cohérence avec `cors-path`/`jwt-path`/`xxe-path`/
+  `idor-objpath` ; heuristique précise, `low` non justifié.
+- **hyp. 624** Extension additive de `cmdi-param` (+`hostname`/`addr`/`target`) plutôt qu'une nouvelle règle `param_name` : raison — croissance union-only,
+  backward-compatible, garde l'override `medium` existant ; aucun fixture/test ni `GENERIC_PARAM_NAME` n'utilise ces noms.
+- **hyp. 625** Placement de `cmdi-cmdpath` en DERNIÈRE règle `path` (après `idor-objpath`, avant `xxe-xml-request`) : raison — garder les règles `path` contiguës ;
+  l'ordre ne change pas quelles règles tirent, seulement l'ordre d'union (sans effet, cmdi est seul dans sa classe pour cette règle).
+- **hyp. 626** Signal temporel BORNÉ + opt-in `--enable-timing` DÉCRIT comme note humaine, jamais un défaut outil (cmdi_probe n'a pas de timing) : raison — garde le
+  skill exact et bénin sans toucher au code du probe.

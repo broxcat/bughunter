@@ -43,7 +43,7 @@ NEW = [
 # The five pre-S10 vuln skills: byte-for-byte untouched, indexed by the MAIN manifest only.
 LEGACY: dict[str, dict[str, str]] = {
     "cmdi": {
-        "SKILL.md": "5c2bfeb790b937d0ba8d10ff21ba05e464f192dac244c10ff72d846984527a8c",
+        "SKILL.md": "7cc7e6f358b1cf7ee64f9fe5335d883b89dbcad252fe950631a149582a71978e",
         "payloads.md": "1e2c521b602ad627d9ddd79ce51630635d732207ba94052b6795c92a2cd38a12",
     },
     "csrf": {
@@ -207,6 +207,10 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     # v1.53 (S10-C2b): legacy classes cmdi/sqli/xss routed + or-param widened
     ({"params": ["cmd"]}, "cmdi"),
     ({"params": ["ip"]}, "cmdi"),
+    # S13B (cmdi-cmdpath): a command-semantic ENDPOINT path routes cmdi even when the
+    # param name is off the cmdi name-list (the observed /ip?search= gap).
+    ({"path": "/ip", "params": ["search"]}, "cmdi"),
+    ({"path": "/ping", "params": ["host"]}, "cmdi"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -894,6 +898,20 @@ def test_s10c2b_generic_names_route_only_sqli_xss(name: str) -> None:
     classes = set(evaluate(_class_map(), {"params": [name]})[0])
     assert classes <= {"sqli", "xss"}, (name, classes)
     assert not classes & {"path-traversal", "ssti"}
+
+
+def test_s13b_cmdi_cmdpath_routes_command_paths_without_overmatch() -> None:
+    """S13B (I374): the cmdi-cmdpath path rule fires on command-semantic endpoints — even
+    when the param name is off the cmdi name-list — and is segment-bounded, so a token
+    appearing only as a substring never fires it."""
+    t = _class_map()
+    assert "cmdi" in evaluate(t, {"path": "/ip", "params": ["search"]})[0]
+    assert "cmdi" in evaluate(t, {"path": "/ping", "params": ["host"]})[0]
+    for p in ("/ip", "/ping", "/exec", "/cmd", "/dns", "/nslookup", "/traceroute", "/netstat",
+              "/whois", "/api/ping", "/vulnerabilities/exec/"):
+        assert "cmdi-cmdpath" in evaluate(t, {"path": p})[1], p
+    for p in ("", "/", "/logout", "/static/main.js", "/runner", "/clipboard", "/description"):
+        assert "cmdi-cmdpath" not in evaluate(t, {"path": p})[1], p
 
 
 def test_i252_reference_semantics_ordered_union() -> None:
