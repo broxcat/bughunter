@@ -122,7 +122,10 @@ HEADINGS = ["## Applies when", "## Checks", "## Benign confirmation", "## False 
 # (the classifier did not block it).
 # S13H: `open-redirect` is enrolled too — its body was migrated to the 8-heading template
 # (the classifier did not block it). The ssti migration stays deferred.
-TEMPLATE8: frozenset[str] = frozenset({"nosqli", "path-traversal", "open-redirect", "cors"})
+# S13J: `jwt` is enrolled too — its body was migrated to the 8-heading template (the classifier
+# did not block it); it justifies the one-time 1500→1800 budget-ceiling raise.
+TEMPLATE8: frozenset[str] = frozenset(
+    {"nosqli", "path-traversal", "open-redirect", "cors", "jwt"})
 HEADINGS8 = [
     "## Priorisation & signaux de surface",
     "## Méthodo de détection",
@@ -270,6 +273,10 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     # additive layer, complementary to cors-path (I475).
     ({"path": "/rest/v1/users"}, "cors"),
     ({"path": "/graphql"}, "cors"),
+    # S13J (jwt-authpath): a token-consuming identity/auth ENDPOINT path routes jwt via the
+    # additive layer (jwt routes by SURFACE, not a new param rule).
+    ({"path": "/api/me"}, "jwt"),
+    ({"path": "/token"}, "jwt"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -473,7 +480,7 @@ def test_i246_types_and_vocab_membership() -> None:
         assert len(e["hunt"]) <= 1
         for hid in e["hunt"]:
             assert hid in hunt_ids and hunt_ids[hid]["vuln_class"] == name, (name, hid)
-        assert type(e["budget_tokens"]) is int and 0 < e["budget_tokens"] <= 1500, name
+        assert type(e["budget_tokens"]) is int and 0 < e["budget_tokens"] <= 1800, name
         assert type(e["version"]) is int and e["version"] == 1, name
 
 
@@ -542,15 +549,14 @@ def test_i247_origin_patterns_reject_off_list_urls() -> None:
 # --- I248 body --------------------------------------------------------------------------------
 
 
-def test_s13i_template8_carveout_is_nosqli_pathtrav_openredir_cors() -> None:
-    """S13I (I482): the §S13A 8-section carve-out now holds EXACTLY `nosqli`,
-    `path-traversal`, `open-redirect` and `cors` — all four bodies were migrated to the
-    8-heading template. The ssti migration stays deferred. Every enrolled name must be a NEW
-    skill whose body is actually migrated; enrolling or retiring one is a deliberate edit of
-    this test."""
+def test_s13j_template8_carveout_is_nosqli_pathtrav_openredir_cors_jwt() -> None:
+    """S13J (I503): the §S13A 8-section carve-out now holds EXACTLY `cors`, `jwt`, `nosqli`,
+    `open-redirect` and `path-traversal` — all five bodies were migrated to the 8-heading
+    template. The ssti migration stays deferred. Every enrolled name must be a NEW skill whose
+    body is actually migrated; enrolling or retiring one is a deliberate edit of this test."""
     assert isinstance(TEMPLATE8, frozenset)
-    assert frozenset({"nosqli", "path-traversal", "open-redirect", "cors"}) == TEMPLATE8, sorted(
-        TEMPLATE8)
+    assert frozenset({"cors", "jwt", "nosqli", "open-redirect", "path-traversal"}) == TEMPLATE8, (
+        sorted(TEMPLATE8))
     assert set(NEW) >= TEMPLATE8
 
 
@@ -608,7 +614,7 @@ def test_i249_size_bounds() -> None:
     for name, e in _entries().items():
         text = _text(name)
         assert text.count("\n") <= 80, name
-        assert counter.count(text) <= e["budget_tokens"] <= 1500, name
+        assert counter.count(text) <= e["budget_tokens"] <= 1800, name
 
 
 # --- I250 denylist + narrow allowlist (§S10-A.9) ----------------------------------------------
@@ -1327,6 +1333,67 @@ def test_s13i_cors_routes_api_surfaces_without_overmatch() -> None:
     t2 = _class_map()
     for subject in subjects:
         assert evaluate(t, subject) == evaluate(t2, subject) == evaluate(t, subject), subject
+
+
+JWT_PARAM: dict[str, Any] = {
+    "id": "jwt-param", "kind": "param_name",
+    "pattern": "^(?:id_token|access_token|refresh_token|jwt|token|bearer|assertion|auth_token|"
+               "session_token)$",
+    "classes": ["jwt"]}
+JWT_PATH: dict[str, Any] = {
+    "id": "jwt-path", "kind": "path",
+    "pattern": "^/\\.well-known/(?:jwks\\.json|openid-configuration)", "classes": ["jwt"]}
+JWT_AUTHPATH: dict[str, Any] = {
+    "id": "jwt-authpath", "kind": "path",
+    "pattern": "(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|"
+               "revoke)(?:/|$)",
+    "classes": ["jwt"]}
+
+
+def test_s13j_jwt_routes_token_surfaces_without_overmatch() -> None:
+    """S13J (I490-I499): the additive jwt-authpath (path, segment-bounded, kind default medium)
+    routes token-consuming endpoint surfaces; jwt routes by SURFACE, not by a new param rule, so
+    jwt-param/jwt-path stay byte-for-byte; the path rule is segment-bounded (plurals/suffixes
+    never fire); it co-fires with cors on shared identity paths BY DESIGN; and it only ever adds
+    jwt — every other class's fired rules are unchanged on the same subjects."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    assert rules["jwt-param"] == JWT_PARAM
+    assert rules["jwt-path"] == JWT_PATH
+    assert rules["jwt-authpath"] == JWT_AUTHPATH
+    assert "confidence" not in rules["jwt-authpath"]
+    assert ids.index("jwt-authpath") == ids.index("jwt-path") + 1
+    assert ids.index("jwt-authpath") < ids.index("xxe-xml-request")
+    assert {r["kind"] for r in t["rules"]} == set(SIGNAL_KINDS)  # no new signal kind
+    for p in ("/api/me", "/me", "/token", "/refresh", "/userinfo", "/whoami", "/session",
+              "/api/session", "/oauth", "/oauth/token", "/oauth2/authorize", "/auth",
+              "/auth/login", "/introspect", "/revoke", "/Token"):
+        assert "jwt-authpath" in evaluate(t, {"path": p})[1], p
+    for p in ("", "/", "/home", "/readme", "/sessions", "/tokens", "/authors", "/author",
+              "/refreshed", "/revoked", "/logout", "/static/main.js", "/api/v1/users/123"):
+        assert "jwt-authpath" not in evaluate(t, {"path": p})[1], p
+    # surface, not a new param rule: jwt-param is the ONLY param_name rule carrying jwt, unchanged
+    assert [r["id"] for r in t["rules"]
+            if r["kind"] == "param_name" and "jwt" in r["classes"]] == ["jwt-param"]
+    assert "jwt" in evaluate(t, {"params": ["id_token"]})[0]  # frontmatter hint still routes
+    # additive only: diff with/without jwt-authpath is at most {jwt-authpath} rules / {jwt} classes
+    t_without = {**t, "rules": [r for r in t["rules"] if r["id"] != "jwt-authpath"]}
+    subjects = [{"path": p} for p in ("/api/me", "/token", "/refresh", "/session", "/api/session",
+                "/auth/login", "/oauth/token", "/me", "/userinfo", "/whoami", "/introspect",
+                "/revoke", "/", "/logout", "/api/v1/users/123")]
+    for subject in subjects:
+        classes, fired = evaluate(t, subject)
+        classes0, fired0 = evaluate(t_without, subject)
+        assert [f for f in fired if f != "jwt-authpath"] == fired0, subject
+        assert set(classes) - set(classes0) <= {"jwt"}, subject
+        assert [c for c in classes if c != "jwt"] == [c for c in classes0 if c != "jwt"], subject
+    # co-fires with cors on shared identity paths (both advisory, by design)
+    assert {"cors", "jwt"} <= set(evaluate(t, {"path": "/api/session"})[0])
+    assert {"cors", "jwt"} <= set(evaluate(t, {"path": "/auth/login"})[0])
+    t2 = _class_map()
+    for subject in subjects:
+        assert evaluate(t, subject) == evaluate(t2, subject), subject
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

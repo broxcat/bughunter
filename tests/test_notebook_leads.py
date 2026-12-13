@@ -67,7 +67,7 @@ DEMO_ROWS = [
     "|---|---|---|---|---|---|",
     "| 1 | high | app.demo.example | /logout | next | open-redirect (or-param); sqli "
     "(sqli-param); xss (xss-param) |",
-    "| 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |",
+    "| 2 | medium | api.demo.example | /api/session | - | cors (cors-path); jwt (jwt-authpath) |",
     "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path); idor "
     "(idor-objpath) |",
     "| 4 | medium | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param, "
@@ -83,6 +83,7 @@ DEMO_ROWS = [
 # (host, path, param, vuln_class, signal, confidence, endpoint_ids) — §S10-C2.6, in order
 DEMO_LEADS = [
     ("api.demo.example", "/api/session", None, "cors", "cors-path", "medium", ["ep_api_login"]),
+    ("api.demo.example", "/api/session", None, "jwt", "jwt-authpath", "medium", ["ep_api_login"]),
     ("api.demo.example", "/api/v1/orders/77", None, "cors", "cors-path", "medium",
      ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/orders/77", None, "idor", "idor-objpath", "medium",

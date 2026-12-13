@@ -178,6 +178,14 @@
       ]
     },
     {
+      "id": "jwt-authpath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|revoke)(?:/|$)",
+      "classes": [
+        "jwt"
+      ]
+    },
+    {
       "id": "xxe-path",
       "kind": "path",
       "pattern": "^/(?:soap|xmlrpc|xml-rpc|wsdl|services)",

@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.64 — S13I-CORS FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de cors (segments de CHEMIN d'API de données / d'identité, COMPLÉMENTAIRE de `cors-path`) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13i-cors-skill`, base 4d97bd5)** :
+> **Statut : v1.65 — S13J-JWT FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de jwt (segments de CHEMIN d'identité / de cycle de vie du jeton — endpoint qui CONSOMME un token, COMPLÉMENTAIRE de `jwt-param`/`jwt-path`) ; migration du SKILL.md au gabarit 8 sections LIVRÉE / MIGRÉE cette session (corps 60 lignes, jwt `budget_tokens 1800` — mesuré 1799, plafond du gabarit relevé 1500→1800 ; non classifier-blocked ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise) ; relève DÉLIBÉRÉE du plafond de budget du gabarit 1500→1800 (jwt est la classe riche qui le justifie, anticipée par S13I I487/hyp.675) (2026-12-13, branche `feat/s13j-jwt-skill`, base 96f8f9c)** :
+> Jumeau structurel exact de S13I appliqué à jwt. **Différences structurelles avec §S13I** : AUCUNE règle `param_name` nouvelle (jwt a déjà `jwt-param` ; jwt route par SURFACE = un endpoint qui CONSOMME un token, pas par un param injectable) ; c'est l'incrément qui RELÈVE le plafond de gabarit 1500→1800. LIVRÉ (inconditionnel) : `_class_map.json` + `jwt-authpath` (`path`, défaut `medium`, `(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|revoke)(?:/|$)`, IMMÉDIATEMENT APRÈS `jwt-path` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `jwt-param`/`jwt-path` INCHANGÉS octet-pour-octet (ÉPINGLÉS par la garde `test_s13j_jwt_routes_token_surfaces_without_overmatch`) ; `param_hints [id_token]` route toujours via `jwt-param` (inchangé) ; 2 ajouts `MUST_ROUTE`. Co-application VOULUE avec cors sur les chemins d'identité/auth partagés (ex. `/api/session` → `cors-path` + `jwt-authpath` ; `/auth/login` → `cors-apipath` + `or-redirpath` + `nosqli-findpath` + `jwt-authpath`) — leads endpoint, propriétés distinctes du même endpoint. RIPPLE mesuré = UN SEUL endpoint : le démo `/api/session` gagne un lead jwt ⇒ régénération des goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS`/`DEMO_MD` ; golden/ (`routing_single_card.json`, `burp_off.json`) INTACT (aucun chemin matchant). DÉTECTION strictement BÉNIGNE : inspection STRUCTURELLE passive de l'en-tête décodé base64url (algorithme faible / durée de vie trop longue), puis alg:none / signature retirée / signature altérée acceptées, PAYLOAD INCHANGÉ, contrôle « sans token rejeté » (écarte un endpoint qui s'appuie sur un cookie de session) ; AUCUN secret récupéré/brute-force, aucun champ de payload modifié ; escalade (usurpation, confusion d'algo asymétrique→symétrique, secret faible, manipulation du `kid`) DÉCRITE pour l'humain seulement, jamais tirée par `jwt_probe` (INTOUCHÉ). MIGRÉE (LIVRÉE cette session) — migration 8 sections (corps 60 lignes, `TEMPLATE8={"cors","jwt","nosqli","open-redirect","path-traversal"}`, carveout test renommé `test_s13j_template8_carveout_is_nosqli_pathtrav_openredir_cors_jwt`), `budget_tokens` 1200→1800 (mesuré 1799), `endpoint_hints [/.well-known/jwks.json]` INCHANGÉ (route via `jwt-path`), `source:` HEAD inchangé (4 URLs : PortSwigger JWT + OWASP JWT cheat sheet + HackTricks JWT + PayloadsAllTheThings JWT), CWE-347 / CWE-345 en prose. RELÈVE DÉLIBÉRÉE du plafond gabarit : les deux littéraux `<= 1500` (`test_i246`+`test_i249`) → `<= 1800`, UNE FOIS, justifiée par jwt ; autres skills NEW budgets INCHANGÉS (cors/nosqli/open-redirect/path-traversal restent 1500). La clause FALLBACK ROUTING-ONLY (classifier-blocked) existait mais n'a PAS été prise. Gate = reviewer. I490–I512 (I500–I511 COND. MIGRÉ — LIVRÉS, I512 FALLBACK non pris), hyp. 679–683.
+>
+> **Historique — v1.64 — S13I-CORS FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de cors (segments de CHEMIN d'API de données / d'identité, COMPLÉMENTAIRE de `cors-path`) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13i-cors-skill`, base 4d97bd5)** :
 > Jumeau structurel exact de S13H appliqué à cors. LIVRÉ (inconditionnel) : `_class_map.json` + `cors-apipath` (`path`, défaut `medium`, `^(?!/api(?:/|$))(?:.*/)?(?:api|rest|v[0-9]+|graphql|json|auth|oauth2?|token|userinfo|me|whoami|session)(?:/|$)`, IMMÉDIATEMENT APRÈS `or-redirpath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `cors-path`/`cors-acao`/`cors-acac` INCHANGÉS octet-pour-octet (ÉPINGLÉS par la garde `test_s13i_cors_routes_api_surfaces_without_overmatch`) ; AUCUNE règle `param_name` cors (cors route par SURFACE) ; COMPLÉMENTARITÉ par lookahead négatif (jamais `cors-path` ET `cors-apipath` sur un même chemin) ⇒ ZÉRO ripple golden/`DEMO_LEADS`/synthétique (mesuré) ; 2 ajouts `MUST_ROUTE`. DÉTECTION strictement BÉNIGNE : en-tête Origin canari <FOREIGN_ORIGIN> possédé par le testeur, requête lecture seule, lecture de la réponse CAPTURÉE (Origin reflété dans ACAO, `null` accepté, ACAO permissif + ACAC true) ; exploitable (reflet/`null` + credentials) ≠ bénin (`*` sans credentials) ; AUCUNE exfiltration cross-origin réelle ; escalade DÉCRITE pour l'humain seulement. CONDITIONNEL — migration 8 sections (`TEMPLATE8={"nosqli","path-traversal","open-redirect","cors"}`, carveout renommé `test_s13i_template8_carveout_is_nosqli_pathtrav_openredir_cors`), `budget_tokens` 1200→1500, `endpoint_hints [/api, /rest, /graphql]`, `source:` HEAD inchangé (CWE-942/CWE-346 en prose) ; plafond 1500 relevable UNE fois à 1800 SSI mesuré nécessaire. FALLBACK ROUTING-ONLY si classifier-blocked. Gate = reviewer. I469–I489 (I480–I488 CONDITIONNELS, I489 FALLBACK), hyp. 670–678.
 >
 > **Historique — v1.63 — S13H-OPENREDIR FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » d'open-redirect (hints de NOM de param de destination + segments de CHEMIN de redirection/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13h-openredir-skill`, base 4bff052)** :
@@ -607,6 +610,18 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.65 (2026-12-13, S13J-JWT — routage « surface → classe » de jwt affiné par segments de chemin d'identité / de cycle de vie du jeton — endpoint CONSOMMANT un token, complémentaire de `jwt-param`/`jwt-path` + migration CONDITIONNELLE au gabarit 8 sections + relève du plafond 1500→1800)** — PLAN SEUL.
+  « Incrément S13J-JWT » (fin du fichier), jumeau structurel exact de §S13I appliqué à jwt. Livré : `jwt-authpath` (`path`, `medium` par défaut, immédiatement après
+  `jwt-path`, lead endpoint ADVISORY, `(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|revoke)(?:/|$)`) ; KEEP `jwt-param`/`jwt-path`
+  octet-pour-octet (épinglés par la nouvelle garde `test_s13j_jwt_routes_token_surfaces_without_overmatch`) ; AUCUNE règle `param_name` jwt nouvelle (jwt route par
+  SURFACE, pas par param ; `param_hints [id_token]` inchangé) ; 2 ajouts `MUST_ROUTE`. Co-application VOULUE avec cors sur les chemins d'identité/auth partagés.
+  RIPPLE mesuré = UN SEUL endpoint (`/api/session` du démo gagne un lead jwt) ⇒ régénération des goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS`/`DEMO_MD` ;
+  golden/ (`routing_single_card.json`, `burp_off.json`) INTACT. MIGRÉE (LIVRÉE cette session, non classifier-blocked) : `jwt/SKILL.md` 8 sections (corps 60 lignes),
+  `budget_tokens` 1200→1800 (mesuré 1799), `endpoint_hints [/.well-known/jwks.json]` inchangé, sources HEAD inchangées (4 URLs, CWE-347/CWE-345 en prose), `TEMPLATE8`
+  += jwt (set 5 éléments), carveout test renommé `test_s13j_template8_carveout_is_nosqli_pathtrav_openredir_cors_jwt`. RELÈVE DÉLIBÉRÉE du plafond
+  gabarit 1500→1800 (deux littéraux `<= 1500` → `<= 1800`, UNE FOIS, jwt le justifie — anticipée I487/hyp.675) ; autres skills NEW budgets INCHANGÉS. La clause
+  FALLBACK ROUTING-ONLY (classifier-blocked) existait mais n'a PAS été prise. `leads.py` / `autohunt.py` / `jwt_probe.py` / README / `skills/_manifest.json` principal INTOUCHÉS.
+  I490–I512 (I500–I511 COND. MIGRÉ — LIVRÉS, I512 FALLBACK non pris), hyp. 679–683.
 - **v1.64 (2026-12-13, S13I-CORS — routage « surface → classe » de cors affiné par segments de chemin d'API de données / d'identité, complémentaire de `cors-path` + migration CONDITIONNELLE au gabarit 8 sections)** — PLAN SEUL.
   « Incrément S13I-CORS » (fin du fichier). Livré : `cors-apipath` (`path`, `medium` par défaut, après `or-redirpath`, lead endpoint ADVISORY, lookahead
   négatif ⇒ complémentaire de `cors-path`) ; KEEP `cors-path`/`cors-acao`/`cors-acac` octet-pour-octet (épinglés par la nouvelle garde) ; aucune règle
@@ -20520,3 +20535,145 @@ NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8`.
 - **hyp. 677** (STRUCTURELLE) migration gated sur le classifieur, FALLBACK ROUTING-ONLY : raison — mêmes contraintes que S13E–S13H ; le routage bénin ship toujours.
 - **hyp. 678** (STRUCTURELLE) NEW ⇒ hard-scanné ; détection = Origin canari + requête lecture seule + réponse capturée ; `*` sans credentials classé bénin : raison —
   les navigateurs refusent `*` avec credentials ; exploitation cross-site DÉCRITE (§5) jamais exécutée (règle anti-hallucination : preuve = réponse capturée).
+
+## Incrément S13J-JWT — affinage ADDITIF du routage context-aware « surface → classe » de jwt (segments de CHEMIN d'identité / de cycle de vie du jeton — endpoint qui CONSOMME un token, COMPLÉMENTAIRE de `jwt-param`/`jwt-path`) + migration CONDITIONNELLE du SKILL.md au gabarit méthodologique commun (8 sections, BÉNIN, inspection STRUCTURELLE + signature CASSÉE acceptée, PAYLOAD INCHANGÉ seul) + relève DÉLIBÉRÉE du plafond de budget du gabarit 1500→1800 (FIGÉ v1.65, 2026-12-13 ; base 96f8f9c)
+
+> PLAN SEUL : aucun code, skill, test ni JSON ici. Jumeau structurel exact de §S13I (cors) appliqué à jwt : (a) UNE règle de routage `path` ADDITIVE, bornée segment ;
+> (b) spec CONDITIONNELLE de migration de `jwt/SKILL.md` au gabarit 8 sections §S13A. Mêmes deux issues que v1.61–v1.64 : MIGRÉE ou FALLBACK ROUTING-ONLY — **la branche
+> MIGRÉE a été LIVRÉE cette session** (corps 8 sections écrit, 60 lignes, `budget_tokens 1800` — mesuré 1799, plafond du gabarit relevé 1500→1800, `TEMPLATE8` set à
+> 5 éléments incl. `jwt`, carveout test → `test_s13j_template8_carveout_is_nosqli_pathtrav_openredir_cors_jwt` ; NON classifier-blocked, la clause FALLBACK
+> ROUTING-ONLY n'a PAS été prise). **Différences structurelles avec §S13I** : pas de NOUVELLE règle `param_name` (jwt a déjà `jwt-param` ; jwt route par
+> SURFACE = un endpoint qui CONSOMME un token, pas par un param injectable) ; c'est l'incrément qui RELÈVE le plafond de gabarit 1500→1800 (jwt est la classe riche
+> qui le justifie, anticipée par S13I I487/hyp.675).
+
+### S13J.1 Réalité (vérifiée), périmètre & non-buts
+- **jwt = skill NEW S10-A, PAS legacy.** `vuln/jwt/` = `{SKILL.md}` ; frontmatter 12 clés flow-style == entrée manifeste (I246) ; 4 sections S10-A à HEAD
+  (`budget_tokens 1200`) ; `param_hints [id_token]`, `endpoint_hints [/.well-known/jwks.json]` ; `surface [header, cookie, auth-flow]` ; `risk active`,
+  `testability deterministic`, `hunt []` ; `source:` HEAD = PortSwigger JWT + OWASP JWT cheat sheet + HackTricks JWT + PayloadsAllTheThings JWT (4 URLs, INCHANGÉES).
+  `tools/vuln/jwt_probe.py` = sonde bénigne (alg:none / stripped / altered, PAYLOAD INCHANGÉ, OFF la surface MCP) — INTOUCHÉE. Corps dans AUCUN golden.
+- **Routage HEAD** : `jwt-param` (`param_name`, `^(?:id_token|access_token|refresh_token|jwt|token|bearer|assertion|auth_token|session_token)$`, classes `["jwt"]`),
+  `jwt-path` (`path`, `^/\.well-known/(?:jwks\.json|openid-configuration)`, classes `["jwt"]`, AUCUNE clé `confidence` ⇒ défaut `medium`). `leads.py` : `re.search` +
+  IGNORECASE ; règle `path` ⇒ lead endpoint (`param=None`), `medium` ⇒ ADVISORY (autohunt ne le sonde jamais). Aucun changement de `leads.py` requis (pure-data).
+- **IN (inconditionnel)** : R `jwt-authpath` (§S13J.3) ; `MUST_ROUTE` += 2 ; garde `test_s13j_jwt_routes_token_surfaces_without_overmatch` ; la SEULE régénération de
+  ripple mesurée (§S13J.3).
+- **IN (CONDITIONNEL → LIVRÉ cette session, MIGRÉ)** : corps 8 sections (§S13J.2, 60 lignes) + `budget_tokens` 1200→1800 (mesuré 1799) + relève du plafond 1500→1800 +
+  `TEMPLATE8 = {"cors","jwt","nosqli","open-redirect","path-traversal"}` avec le test de carveout mis à jour au set de 5 éléments
+  (`test_s13j_template8_carveout_is_nosqli_pathtrav_openredir_cors_jwt`). NON classifier-blocked ⇒ la branche FALLBACK n'a pas été prise.
+- **NON-BUTS** : toucher `jwt-param`/`jwt-path`, `jwt_probe.py`, README, `skills/_manifest.json` (principal), `leads.py`, `autohunt.py`, `signal_kinds`, le vocab, le
+  bloc I250, l'allowlist `ORIGINS`, `golden/`, les hashes legacy, toute autre règle/classe ; toute règle `param_name` jwt NOUVELLE ; toute forge de token à privilège,
+  tout brute-force / récupération de secret, toute exfiltration.
+
+### S13J.2 Gabarit 8 sections appliqué à jwt — CONDITIONNEL (spec FIGÉE, BÉNIN)
+NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8`. SI MIGRÉ :
+- **Frontmatter** : forme NEW 12 clés flow-style, ordre inchangé ; `name`/`vuln_class`/`version`/`wstg` (`[WSTG-SESS-10]`)/`surface` (`[header, cookie, auth-flow]`)/`risk`
+  (`active`)/`testability` (`deterministic`)/`hunt` (`[]`) INCHANGÉS (== `EXPECTED`) ; `param_hints [id_token]` INCHANGÉ ; `endpoint_hints [/.well-known/jwks.json]`
+  INCHANGÉ (route jwt via `jwt-path`, I252) ; `budget_tokens` 1200→besoin mesuré arrondi à la centaine sup. (≤ 1800) ; `source:` = les 4 URLs HEAD INCHANGÉES. Miroir
+  octet-pour-octet dans l'entrée `jwt` de `vuln/_manifest.json` (I246). CWE-347 et CWE-345 cités en PROSE seulement.
+- **Titre** `# JSON Web Token handling — detection skill` INCHANGÉ ; **corps** = les 8 `HEADINGS8` VERBATIM dans l'ordre, aucun autre `#` ; bullets FP DANS §3.
+- **§1 Contexte** : endpoint qui CONSOMME un token (en-tête Authorization Bearer, cookie de session JWT) et renvoie l'identité de l'appelant (`/me`, `/userinfo`,
+  `/token`, `/refresh`, endpoints auth) + endpoint `jwks` ; signaux `jwt-param`/`jwt-path`/`jwt-authpath`.
+- **§2 checks** : 3–10 lignes `N. [tag] …? YES: … NO: …` (`?`<`YES:`<`NO:`, tag max == `active`) : inspection STRUCTURELLE [passive] (décoder l'en-tête base64url :
+  algorithme faible / durée de vie trop longue), puis [active] alg:none accepté (payload INCHANGÉ), signature retirée acceptée, signature altérée acceptée, le tout
+  avec contrôle « sans token rejeté » (écarte un endpoint qui s'appuie sur un cookie de session).
+- **§3 confirmation bénigne + FP** : confirmé SSI une réponse CAPTURÉE d'un endpoint d'identité accepte un token à signature cassée ou algorithme abaissé, payload
+  INCHANGÉ, et rejette quand l'intégrité tient ; aucun secret récupéré, aucun champ de payload modifié. FP : endpoint qui s'appuie sur un cookie de session, métadonnée
+  publique seule, token correctement rejeté.
+- **§4 filtres/WAF** : détection seule. **§5 Escalade (humain seul)** : décrire ABSTRAITEMENT que, la non-vérification prouvée, un analyste autorisé pourrait éditer un
+  champ de payload (sujet/rôle) pour usurper un utilisateur à privilège supérieur, évaluer la confusion d'algorithme (asymétrique→symétrique), un secret faible/devinable,
+  la manipulation du paramètre `kid` — JAMAIS tiré par l'outil, aucun PoC / littéral armé.
+- **§6 Burp** lecture seule ; **§7** décrit `jwt-param`/`jwt-path`/`jwt-authpath`, renvoie à §S13J.3 ; **§8** OWASP WSTG-SESS-10, CWE-347 (+ CWE-345 en prose), sources
+  nommées SANS URL.
+- **Contraintes de scan** (ÉNUMÉRÉES — le skill-author en dépend) : I248 aucun `://` dans le corps. I250 (TOUT le corps, §5 incluse) : AUCUN `eyJ` (aucun token
+  d'exemple), `__`, `||`, IP littérale, `../`/`%2e`, balise `<…>` hors PLACEHOLDERS (`<TARGET_HOST>`, `<PARAM>`, `<MARKER>`), mot `crack`/`brute`, nom d'outil de
+  récupération de secret, sigil `$` / résidu de gabarit, `SYSTEM`/`PUBLIC` majuscules. I251 (§1 + §3 + checks) : AUCUN mot `claim(s)` (utiliser « champ de payload »),
+  `store(d)`/`save`/`write`/`reset`/`sign up`/`lock`/`import`/`persist`, verbe mutant majuscule (`POST`/`PUT`/…), `send … e-mail`.
+- **SIZE (I249)** ≤ 80 lignes ET tokens ≤ `budget_tokens` ≤ **1800**.
+- **Relève du plafond (CONDITIONNELLE, DÉLIBÉRÉE)** : les deux littéraux `<= 1500` (borne budget de `test_i246_types_and_vocab_membership` et `test_i249_size_bounds`) →
+  `<= 1800`, UNE FOIS, justifiée par jwt (classe riche, anticipée par S13I I487/hyp.675) ; `budget_tokens` jwt = besoin mesuré arrondi à la centaine sup. (≤ 1800) ;
+  autres skills NEW budgets INCHANGÉS (cors/nosqli/open-redirect/path-traversal restent 1500). Documentée ici et miroir dans le manifeste.
+- **État FALLBACK** : `jwt/SKILL.md` + entrée manifeste IDENTIQUES à HEAD ; `TEMPLATE8 = {"cors","nosqli","open-redirect","path-traversal"}` INCHANGÉ ; le carveout
+  test S13I INCHANGÉ ; plafond 1500 INCHANGÉ ; seules `jwt-authpath` + `MUST_ROUTE`/garde + la régénération de ripple shippent.
+
+### S13J.3 Contrat de routage (additif) — LIVRÉ (inconditionnel)
+`leads.py` inchangé (pure-data) ; 100 % données dans `_class_map.json`, JSON canonique (`json.dumps(t, indent=2, ensure_ascii=False) + "\n"`).
+- **KEEP octet-pour-octet** : `jwt-param`, `jwt-path` (dicts §S13J.1).
+- **R `jwt-authpath`** — `path`, `classes:["jwt"]`, AUCUNE clé `confidence` (défaut `medium`), pattern VERBATIM (valeur de la clé JSON `pattern`) :
+  `(?:^|/)(?:me|whoami|userinfo|session|auth|oauth2?|token|refresh|introspect|revoke)(?:/|$)`,
+  placée `index == index("jwt-path") + 1` et `< index("xxe-xml-request")`, sans perturber les adjacences existantes épinglées (toutes relatives).
+  TIRE (vérifié `re.search(..., re.IGNORECASE)`) : `/api/me`, `/me`, `/token`, `/refresh`, `/userinfo`, `/whoami`, `/session`, `/api/session`, `/oauth`, `/oauth/token`,
+  `/oauth2/authorize`, `/auth`, `/auth/login`, `/introspect`, `/revoke`, `/Token`.
+  NE TIRE PAS : `""`, `/`, `/home`, `/readme`, `/sessions`, `/tokens`, `/authors`, `/author`, `/refreshed`, `/revoked`, `/logout`, `/static/main.js`, `/api/v1/users/123`.
+- **Distinction cors (importante)** : `jwt-authpath` = l'endpoint CONSOMME un token ; `cors` = politique CORS de la réponse. Les deux CO-TIRENT sur les chemins
+  d'identité/auth partagés (ex. `/api/session` → `cors-path` + `jwt-authpath` ; `/auth/login` → `cors-apipath` + `or-redirpath` + `nosqli-findpath` + `jwt-authpath`).
+  Cette co-application en ADVISORY est VOULUE et OK (leads endpoint, les deux classes décrivent des propriétés distinctes du même endpoint).
+- **Additif-seul** : sur tous les sujets ci-dessus, `evaluate(t)` vs `evaluate(t sans jwt-authpath)` diffèrent AU PLUS par `jwt-authpath` dans les règles tirées et `jwt`
+  dans les classes ; règles tirées des autres classes identiques.
+- **MUST_ROUTE** += `({"path": "/api/me"}, "jwt")`, `({"path": "/token"}, "jwt")`.
+- **Leads** : endpoint-level (`param=None`), `medium`, ADVISORY ; autohunt ne sonde JAMAIS jwt (hors `LEAD_FAMILY_MAP` piloté).
+- **Ripple (mesuré) : UN SEUL endpoint.** Le démo `/api/session` (host `api.demo.example`, `ep_api_login`) gagne un lead jwt (`jwt-authpath`, `medium`). ⇒ régénérer
+  `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` (via `BUGHUNTER_REGEN_GOLDEN=1`) + éditer `tests/test_notebook_leads.py` `DEMO_LEADS` (+1 tuple jwt après
+  le tuple cors `/api/session`) et `DEMO_MD` (ligne `/api/session` → `cors (cors-path); jwt (jwt-authpath)`). `golden/` (`routing_single_card.json`, `burp_off.json`)
+  INTACT — vérifié aucun chemin matchant. Autres tests de routage synthétiques inchangés (`/go`, `/.well-known/jwks.json`, `/svc`, `/q` ne contiennent aucun segment
+  `jwt-authpath`). La régénération est SIGNALÉE.
+
+### S13J.4 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I490 NEW + class map canonique** (LIVRÉ) — vocab/legacy/arbre I244 inchangés ; `_class_map.json` canonique après ajout (`test_i252_class_map_shape_and_canonical_bytes`).
+- **I491 règles jwt HEAD épinglées** (LIVRÉ) — la garde S13J asserte VERBATIM les dicts `jwt-param`, `jwt-path` et l'ordre relatif `jwt-param` (param_name) puis
+  `jwt-path` < `jwt-authpath` (path).
+- **I492 R bien formée** (LIVRÉ) — dict `jwt-authpath` VERBATIM sans `confidence`, `index == index("jwt-path") + 1`, `< index("xxe-xml-request")` ; fire/no-fire exacts §S13J.3.
+- **I493 additif-seul** (LIVRÉ) — diff `evaluate` avec/sans `jwt-authpath` ⊆ ({`jwt-authpath`} règles, {`jwt`} classes) ; règles des autres classes inchangées.
+- **I494 surface, pas param** (LIVRÉ) — AUCUNE règle `param_name` jwt NOUVELLE ; aucune nouvelle signal kind ; `param_hints [id_token]` route toujours via `jwt-param`
+  (inchangé, I252 vert).
+- **I495 MUST_ROUTE** (LIVRÉ) — `MUST_ROUTE` += `({"path": "/api/me"}, "jwt")`, `({"path": "/token"}, "jwt")`.
+- **I496 ripple = UN endpoint** (LIVRÉ ; `test_notebook*.py`) — `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` régénérés (+1 lead jwt sur `/api/session`) ;
+  `DEMO_LEADS` += 1 tuple jwt (après le tuple cors `/api/session`), `DEMO_MD` ligne `/api/session` → `cors (cors-path); jwt (jwt-authpath)` ; `git diff` VIDE sur
+  `tests/golden/` (`routing_single_card.json`, `burp_off.json`) et sur les autres tests de routage synthétiques.
+- **I497 code intouché** (LIVRÉ) — `leads.py`, `autohunt.py`, `tools/vuln/jwt_probe.py`, README, `skills/_manifest.json` (principal), `ORIGINS`, bloc I250, vocab :
+  `git diff` vide.
+- **I498 déterminisme** (LIVRÉ) — `evaluate` deux fois sur les mêmes sujets ⇒ résultats identiques (classes + ordre des règles tirées).
+- **I499 gate** (LIVRÉ) — `./scripts/check.sh` vert ; garde `test_s13j_jwt_routes_token_surfaces_without_overmatch` verte ; reviewer = gate.
+- **I500 frontmatter** (COND. MIGRÉ — LIVRÉ) — 12 clés, ordre inchangé, `EXPECTED` inchangé, `param_hints [id_token]`, `endpoint_hints [/.well-known/jwks.json]`, `budget_tokens`
+  = besoin mesuré (≤ 1800), `source:` HEAD (4 URLs) ; miroir manifeste octet-pour-octet ; I247 vert. / FALLBACK : HEAD.
+- **I501 titre** (COND. MIGRÉ — LIVRÉ) — `# JSON Web Token handling — detection skill`. / FALLBACK : identique.
+- **I502 8 sections** (COND. MIGRÉ — LIVRÉ) — `HEADINGS8` VERBATIM dans l'ordre, aucun autre `#`, bullets FP DANS §3. / FALLBACK : 4 sections HEAD.
+- **I503 carveout 5 éléments** (COND. MIGRÉ — LIVRÉ) — `TEMPLATE8 = frozenset({"cors","jwt","nosqli","open-redirect","path-traversal"})` ; test de carveout S13I mis à jour au set de
+  5 éléments. / FALLBACK : `TEMPLATE8` 4 éléments HEAD, carveout S13I INCHANGÉ.
+- **I504 §2 checks** (COND. MIGRÉ — LIVRÉ) — 3–10 checks binaires (I248), tag max `active`, couvrant inspection structurelle passive / alg:none / signature retirée / signature
+  altérée / contrôle « sans token rejeté ».
+- **I505 DENYLIST** (COND. MIGRÉ — LIVRÉ) — I250 sur TOUT le corps (§5 incluse) : aucun `eyJ`, `__`, `||`, IP littérale, `../`/`%2e`, balise `<…>` hors PLACEHOLDERS
+  (`<TARGET_HOST>`, `<PARAM>`, `<MARKER>`), `crack`/`brute`, nom d'outil de récupération de secret, sigil `$`/résidu de gabarit, `SYSTEM`/`PUBLIC` majuscules.
+- **I506 pas d'URL corps** (COND. MIGRÉ — LIVRÉ) — `://` absent (I248) ; §8 sources nommées sans URL, CWE-347/CWE-345 par id.
+- **I507 LEXICON** (COND. MIGRÉ — LIVRÉ) — I251 propre sur §1 + §3 (FP inclus) + checks : aucun `claim(s)` (« champ de payload »), aucun `store(d)`/`save`/`write`/`reset`/`sign up`/
+  `lock`/`import`/`persist`, aucun verbe mutant majuscule, aucun `send … e-mail` ; escalade en §5 seulement.
+- **I508 taille** (COND. MIGRÉ — LIVRÉ) — ≤ 80 lignes, tokens ≤ `budget_tokens` ≤ 1800.
+- **I509 relève plafond 1800 cohérente** (COND. MIGRÉ — LIVRÉ) — les deux littéraux `<= 1500` (`test_i246`+`test_i249`) → `<= 1800`, UNE FOIS ; `budget_tokens` jwt (frontmatter +
+  manifeste) ≤ 1800 ; autres skills NEW budgets INCHANGÉS ; jamais d'autre relève dans S13J.
+- **I510 §5/§6/§7** (COND. MIGRÉ — LIVRÉ) — escalade DÉCRITE non tirée, aucune exfiltration/PoC/token forgé ; Burp lecture seule ; §7 → §S13J.3.
+- **I511 probe intouché + bénin** (COND. MIGRÉ — LIVRÉ) — `jwt_probe.py` INCHANGÉ (PAYLOAD INCHANGÉ, OFF MCP) ; la méthodo migrée reste inspection structurelle + signature
+  cassée acceptée, aucun secret cracké ni champ modifié.
+- **I512 FALLBACK** — SI classifier-blocked : `git diff HEAD` vide sur `jwt/SKILL.md`, entrée manifeste `jwt`, `TEMPLATE8`/carveout, plafonds (1500 inchangé) ; seules
+  `jwt-authpath` + `MUST_ROUTE`/garde + la régénération de ripple shippent ; I500–I511 = spec non livrée (prose différée, signalée ; reprise sur décision utilisateur).
+
+### S13J.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/jwt/SKILL.md` + entrée `jwt` de `src/bughunter/skills/vuln/_manifest.json` (miroir `budget_tokens`). STOPPE et reporte
+  « classifier-blocked » si filtré (⇒ I512, FALLBACK).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (`jwt-authpath`, canonique) ; `tests/test_vuln_class_skills.py` (`MUST_ROUTE`, garde S13J, les 2
+  littéraux de plafond 1800 ; SI MIGRÉ `TEMPLATE8` 5 éléments + carveout mis à jour) ; `tests/test_notebook_leads.py` (`DEMO_LEADS`/`DEMO_MD` ripple) ; régénère
+  `tests/fixtures/notebook_ws/expected` (`BUGHUNTER_REGEN_GOLDEN=1`).
+- **reviewer (GATE)** → lecture seule + `./scripts/check.sh` ; vérifie I496/I497 (ripple borné, diffs vides) et, selon l'issue, I500–I511 ou I512.
+- **architect** → `PLAN.md`. **Personne** : `jwt-param`/`jwt-path`, `leads.py`, `autohunt.py`, `jwt_probe.py`, README, `skills/_manifest.json` (principal), `ORIGINS`,
+  `golden/`, vocab, bloc I250, hashes legacy, autres règles/classes.
+
+### S13J.6 Hypothèses prises (S13J)
+> Note de numérotation : §S13I a consommé hyp. 670–678 (et non 675 comme l'indiquait la consigne) ; pour préserver l'unicité canonique des numéros, S13J prend 679–683.
+- **hyp. 679** (LIVRÉE) `jwt-authpath` ADDITIVE pure (pas de lookahead, CO-TIRE avec cors) : raison — jwt (endpoint consommant un token) et cors (politique de réponse)
+  sont des propriétés DISTINCTES du même endpoint ; la co-application en ADVISORY est voulue, aucune règle existante perturbée.
+- **hyp. 680** (LIVRÉE) segments = identité/jeton consommant un token (`me|whoami|userinfo|session`) + cycle de vie du jeton/auth (`auth|oauth|oauth2|token|refresh|
+  introspect|revoke`), bornés segment : raison — pluriels/suffixes (`/sessions`, `/tokens`, `/authors`, `/refreshed`) exclus ; `session` INCLUS délibérément ⇒ ripple
+  assumé sur `/api/session`, régénéré.
+- **hyp. 681** (LIVRÉE) AUCUNE nouvelle règle `param_name` : raison — jwt route par SURFACE (endpoint consommant un token), pas par param injectable ; `jwt-param` +
+  `param_hints [id_token]` restent inchangés.
+- **hyp. 682** (LIVRÉE) placement juste après `jwt-path` (`index == index("jwt-path") + 1`), avant `xxe-xml-request` : raison — idiome §S13A–§S13I, règles `path`
+  contiguës ; les adjacences épinglées sont toutes relatives, aucune n'est rompue.
+- **hyp. 683** (CONDITIONNELLE) relève du plafond 1500→1800 DÉLIBÉRÉE, jwt la justifie (anticipée par S13I I487/hyp.675) : raison — jwt est la classe riche (inspection
+  structurelle + 4 variantes de signature + escalade abstraite) ; valeur `budget_tokens` arrondie à la centaine sup. ; relève UNE FOIS, autres skills NEW inchangés.

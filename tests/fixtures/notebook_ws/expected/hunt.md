@@ -40,7 +40,7 @@ Time windows (0):
 | 4 | clone | 0 | app2.demo.example | 200 | any, proxy-cdn, react, spa | - | - | - | - |
 <!-- bughunter:end assets -->
 
-<!-- bughunter:begin leads sha256=8d146c98184d007f -->
+<!-- bughunter:begin leads sha256=5edeebc75db33032 -->
 ## Candidate leads (generated)
 
 > Candidates routed by code from recon signals only: not findings, nothing was sent. Each target was re-checked against scope.json; full list: leads.json.
@@ -48,7 +48,7 @@ Time windows (0):
 | # | confidence | host | path | param | classes (signals) |
 |---|---|---|---|---|---|
 | 1 | high | app.demo.example | /logout | next | open-redirect (or-param); sqli (sqli-param); xss (xss-param) |
-| 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |
+| 2 | medium | api.demo.example | /api/session | - | cors (cors-path); jwt (jwt-authpath) |
 | 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path); idor (idor-objpath) |
 | 4 | medium | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param, sqli-param-hint); xss (xss-param) |
 | 5 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path); idor (idor-objpath) |

@@ -18,6 +18,20 @@
     {
       "confidence": "medium",
       "endpoint_ids": [
+        "ep_api_login"
+      ],
+      "signal": "jwt-authpath",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": null,
+        "path": "/api/session"
+      },
+      "vuln_class": "jwt"
+    },
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
         "ep_api_orders"
       ],
       "signal": "cors-path",
