@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.63 — S13H-OPENREDIR FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » d'open-redirect (hints de NOM de param de destination + segments de CHEMIN de redirection/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13h-openredir-skill`, base 4bff052)** :
+> **Statut : v1.64 — S13I-CORS FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de cors (segments de CHEMIN d'API de données / d'identité, COMPLÉMENTAIRE de `cors-path`) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13i-cors-skill`, base 4d97bd5)** :
+> Jumeau structurel exact de S13H appliqué à cors. LIVRÉ (inconditionnel) : `_class_map.json` + `cors-apipath` (`path`, défaut `medium`, `^(?!/api(?:/|$))(?:.*/)?(?:api|rest|v[0-9]+|graphql|json|auth|oauth2?|token|userinfo|me|whoami|session)(?:/|$)`, IMMÉDIATEMENT APRÈS `or-redirpath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `cors-path`/`cors-acao`/`cors-acac` INCHANGÉS octet-pour-octet (ÉPINGLÉS par la garde `test_s13i_cors_routes_api_surfaces_without_overmatch`) ; AUCUNE règle `param_name` cors (cors route par SURFACE) ; COMPLÉMENTARITÉ par lookahead négatif (jamais `cors-path` ET `cors-apipath` sur un même chemin) ⇒ ZÉRO ripple golden/`DEMO_LEADS`/synthétique (mesuré) ; 2 ajouts `MUST_ROUTE`. DÉTECTION strictement BÉNIGNE : en-tête Origin canari <FOREIGN_ORIGIN> possédé par le testeur, requête lecture seule, lecture de la réponse CAPTURÉE (Origin reflété dans ACAO, `null` accepté, ACAO permissif + ACAC true) ; exploitable (reflet/`null` + credentials) ≠ bénin (`*` sans credentials) ; AUCUNE exfiltration cross-origin réelle ; escalade DÉCRITE pour l'humain seulement. CONDITIONNEL — migration 8 sections (`TEMPLATE8={"nosqli","path-traversal","open-redirect","cors"}`, carveout renommé `test_s13i_template8_carveout_is_nosqli_pathtrav_openredir_cors`), `budget_tokens` 1200→1500, `endpoint_hints [/api, /rest, /graphql]`, `source:` HEAD inchangé (CWE-942/CWE-346 en prose) ; plafond 1500 relevable UNE fois à 1800 SSI mesuré nécessaire. FALLBACK ROUTING-ONLY si classifier-blocked. Gate = reviewer. I469–I489 (I480–I488 CONDITIONNELS, I489 FALLBACK), hyp. 670–678.
+>
+> **Historique — v1.63 — S13H-OPENREDIR FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » d'open-redirect (hints de NOM de param de destination + segments de CHEMIN de redirection/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13h-openredir-skill`, base 4bff052)** :
 > Jumeau structurel exact de S13G appliqué à open-redirect. LIVRÉ (inconditionnel) : `_class_map.json` + `or-param-hint` (`param_name`, `medium`, `^(?:target|redirect_to|redirectto|return_url|return_path|returnpath|next_url|nexturl|success_url|continue_url)$`, IMMÉDIATEMENT APRÈS `or-param` ⇒ index 1) + `or-redirpath` (`path`, défaut `medium`, `(?:^|/)(?:redirect|out|go|link|logout|login)(?:/|$)`, APRÈS `pt-filepath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `or-param` INCHANGÉ octet-pour-octet (désormais ÉPINGLÉ par la garde `test_s13h_openredir_routes_redirect_surfaces_without_overmatch`) ; 4 ajouts `MUST_ROUTE`. Noms GÉNÉRIQUES I323 jamais routés open-redirect ; `target` co-tire ssrf/cmdi (voulu). RIPPLE DÉLIBÉRÉ et strictement ADDITIF (seuls de nouveaux leads `or-redirpath`) : `/go` synthétique de `test_i281`, `/logout` du démo `notebook_ws` ⇒ goldens régénérés, `DEMO_LEADS`/hunt.md/compteurs mis à jour. Params R2 éligibles à `open_redirect_probe` (bénin, inchangé). DÉTECTION strictement BÉNIGNE : canari EXTERNE <FOREIGN_HOST> possédé par le testeur, observé dans la réponse CAPTURÉE (Location 3xx / meta refresh / redirection DOM-JS), JAMAIS suivi ; escalade (flux OAuth/jeton, phishing) DÉCRITE pour l'humain seulement. CONDITIONNEL — migration 8 sections (`TEMPLATE8={"nosqli","path-traversal","open-redirect"}`, carveout renommé `test_s13h_template8_carveout_is_nosqli_pathtrav_openredir`), `budget_tokens` 1200→1500, `source:` = PortSwigger DOM-based open redirection + WSTG-CLNT-04 + cheat sheet (PayloadsAllTheThings retiré), CWE-601 en prose ; plafond 1500 relevable UNE fois à 1800 SSI mesuré nécessaire. FALLBACK ROUTING-ONLY si classifier-blocked. Gate = reviewer. I450–I468 (I459–I467 CONDITIONNELS, I468 FALLBACK), hyp. 662–669.
 >
 > **Historique — v1.62 — S13G-PATHTRAV FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de path-traversal (hints de NOM de param de fichier/ressource + segments de CHEMIN de service de fichier) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13g-pathtrav-skill`, base 782f6f6)** :
@@ -604,6 +607,13 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.64 (2026-12-13, S13I-CORS — routage « surface → classe » de cors affiné par segments de chemin d'API de données / d'identité, complémentaire de `cors-path` + migration CONDITIONNELLE au gabarit 8 sections)** — PLAN SEUL.
+  « Incrément S13I-CORS » (fin du fichier). Livré : `cors-apipath` (`path`, `medium` par défaut, après `or-redirpath`, lead endpoint ADVISORY, lookahead
+  négatif ⇒ complémentaire de `cors-path`) ; KEEP `cors-path`/`cors-acao`/`cors-acac` octet-pour-octet (épinglés par la nouvelle garde) ; aucune règle
+  `param_name` cors ; 2 ajouts `MUST_ROUTE`, garde `test_s13i_cors_routes_api_surfaces_without_overmatch`. ZÉRO ripple fixtures/goldens (mesuré). CONDITIONNEL :
+  `cors/SKILL.md` 8 sections, `budget_tokens` 1500, `endpoint_hints [/api, /rest, /graphql]`, sources HEAD inchangées, `TEMPLATE8` += cors, plafond relevable une
+  fois à 1800 ; FALLBACK ROUTING-ONLY si classifier-blocked. `leads.py` / `autohunt.py` / `cors_probe.py` / `hunt/cors.md` / README INTOUCHÉS.
+  I469–I489 (I480–I488 CONDITIONNELS, I489 FALLBACK), hyp. 670–678.
 - **v1.63 (2026-12-13, S13H-OPENREDIR — routage « surface → classe » d'open-redirect affiné par hints de nom de param de destination et segments de chemin de redirection/auth + migration CONDITIONNELLE au gabarit 8 sections)** — PLAN SEUL.
   « Incrément S13H-OPENREDIR » (fin du fichier). Livré : `or-param-hint` (`param_name`, `medium`, index 1) + `or-redirpath` (`path`, `medium` par défaut, après
   `pt-filepath`, lead endpoint ADVISORY) ; KEEP `or-param` octet-pour-octet (épinglé par la nouvelle garde) ; 4 ajouts `MUST_ROUTE`, garde
@@ -20383,3 +20393,130 @@ NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8` 
 - **hyp. 668** (STRUCTURELLE) migration gated sur le classifieur, FALLBACK ROUTING-ONLY : raison — mêmes contraintes que S13E–S13G ; le routage bénin ship toujours.
 - **hyp. 669** (STRUCTURELLE) NEW ⇒ hard-scanné ; mécanismes meta/JS décrits en prose (sans balise ni schéma de script) : raison — I250 refuse `javascript:`/`<…>` hors
   PLACEHOLDERS ; I251 refuse `POST` majuscule en §1/§3/checks.
+
+## Incrément S13I-CORS — affinage ADDITIF du routage context-aware « surface → classe » de cors (segments de CHEMIN d'API de données / d'identité, COMPLÉMENTAIRE de `cors-path`) + migration CONDITIONNELLE du SKILL.md au gabarit méthodologique commun (8 sections, BÉNIN, ORIGIN CANARI + LECTURE DE LA RÉPONSE CAPTURÉE seul) (FIGÉ v1.64, 2026-12-13 ; base 4d97bd5)
+
+> PLAN SEUL : aucun code, skill, test ni JSON ici. Jumeau structurel exact de §S13H (open-redirect) appliqué à cors : (a) UNE règle de routage `path` ADDITIVE,
+> bornée segment ; (b) spec CONDITIONNELLE de migration de `cors/SKILL.md` au gabarit 8 sections §S13A. Mêmes deux issues que v1.61–v1.63 : MIGRÉE ou FALLBACK
+> ROUTING-ONLY (skill-author STOPPE et reporte « classifier-blocked »). **Différences structurelles avec §S13H** : pas de R2 `param_name` (cors route par
+> SURFACE, pas par param injectable) ; ZÉRO ripple de fixtures (complémentarité par lookahead, §S13I.3).
+
+### S13I.1 Réalité (vérifiée), périmètre & non-buts
+- **cors = skill NEW S10-A, PAS legacy.** `vuln/cors/` = `{SKILL.md}` ; frontmatter 12 clés flow-style == entrée manifeste (I246) ; 4 sections S10-A à HEAD
+  (`budget_tokens 1200`) ; `param_hints []`, `endpoint_hints [/api]` ; `source:` HEAD = `https://portswigger.net/web-security/cors` + URL WSTG-CLNT-07 (v42).
+  `tools/vuln/cors_probe.py` = sonde bénigne (INTOUCHÉE). Corps dans AUCUN golden.
+- **Routage HEAD** : `cors-path` (`path`, `^/api(?:/|$)`, défaut `medium`), `cors-acao` (`response_header` `access-control-allow-origin`, `^\*$|^https?://|^null$`),
+  `cors-acac` (`response_header` `access-control-allow-credentials`, `^true$`). `leads.py` : `re.search` + IGNORECASE ; règle `path` ⇒ lead endpoint (`param=None`),
+  `medium` ⇒ ADVISORY (autohunt ne le sonde jamais). Aucun changement de `leads.py` requis.
+- **IN (inconditionnel)** : R `cors-apipath` (§S13I.3) ; ajouts `MUST_ROUTE` ; garde `test_s13i_cors_routes_api_surfaces_without_overmatch`.
+- **IN (CONDITIONNEL)** : corps 8 sections (§S13I.2) + `budget_tokens` 1200→1500 + `endpoint_hints` étendus (frontmatter ET manifeste) + `TEMPLATE8 =
+  {"nosqli","path-traversal","open-redirect","cors"}` avec renommage `test_s13h_template8_carveout_is_nosqli_pathtrav_openredir` →
+  `test_s13i_template8_carveout_is_nosqli_pathtrav_openredir_cors`.
+- **NON-BUTS** : toucher `cors-path`/`cors-acao`/`cors-acac`, `cors_probe.py`, `skills/hunt/cors.md`, README, `skills/_manifest.json`, `leads.py`, `autohunt.py`,
+  `signal_kinds`, le vocab, le bloc I250, l'allowlist `ORIGINS`, fixtures/goldens, toute autre règle/classe ; toute règle `param_name` cors ; toute requête
+  cross-origin authentifiée réelle, page attaquante, exfiltration.
+
+### S13I.2 Gabarit 8 sections appliqué à cors — CONDITIONNEL (spec FIGÉE, BÉNIN)
+NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8`. SI MIGRÉ :
+- **Frontmatter** : forme NEW 12 clés flow-style, ordre inchangé ; `name`/`vuln_class`/`version`/`wstg`/`surface`/`risk`/`testability`/`hunt` INCHANGÉS (== `EXPECTED`) ;
+  `param_hints []` INCHANGÉ ; `endpoint_hints [/api, /rest, /graphql]` (chacun route cors via I252 : `/api`→`cors-path`, `/rest`/`/graphql`→`cors-apipath`) ;
+  `budget_tokens` 1200→1500 ; `source:` = les 2 URLs HEAD INCHANGÉES (PortSwigger CORS, WSTG-CLNT-07). Miroir octet-pour-octet dans l'entrée `cors` de
+  `vuln/_manifest.json` (I246). CWE-942 et CWE-346 cités en PROSE seulement (`cwe.mitre.org` absent de `ORIGINS` ⇒ hyp. 674).
+- **Titre** `# Cross-origin resource sharing — detection skill` INCHANGÉ ; **corps** = les 8 `HEADINGS8` VERBATIM dans l'ordre, aucun autre `#` ; bullets FP DANS §3.
+- **§1 Contexte** : endpoint qui RETOURNE des données (API JSON/REST/GraphQL, versionnée, endpoints d'identité/session/jeton) et/ou porte des en-têtes CORS ; signaux
+  `cors-path`/`cors-apipath`/`cors-acao`/`cors-acac`.
+- **§2 checks** : 3–10 lignes `N. [active] …? YES: … NO: …` (`?`<`YES:`<`NO:`, tag max == `active`) ; transposer les 3 checks HEAD (Origin <FOREIGN_ORIGIN> reflété
+  dans ACAO capturé / ACAC true dans la MÊME réponse capturée / second <FOREIGN_ORIGIN> distinct reflété ⇒ arbitraire vs allow-list) + origine `null` acceptée
+  (ACAO `null` capturé) + ACAO `*` (permissif) distingué : sans credentials = non exploitable pour données authentifiées.
+- **§3 confirmation bénigne + FP** : EXPLOITABLE SSI une réponse CAPTURÉE à une requête lecture seule reflète <FOREIGN_ORIGIN> (ou accepte `null`) dans ACAO AVEC ACAC
+  true ; aucune requête cross-origin authentifiée réellement émise. FP : ACAO fixe ne suivant pas l'Origin envoyé, `*` sans credentials (les navigateurs refusent
+  `*` avec credentials), partenaire de confiance documenté, réponse sans données sensibles/publiques.
+- **§4 filtres/WAF** : noter seulement qu'une validation naïve d'origine (préfixe/suffixe/sous-chaîne) se DÉTECTE par la variation de l'ACAO capturé — AUCUN catalogue
+  de contournement. **§5 Escalade (humain seul)** : décrire ABSTRAITEMENT le vol de données authentifiées cross-site (page tierce lisant la réponse d'API de la
+  victime) — évalué par l'analyste autorisé, JAMAIS tiré par `cors_probe` ; aucun littéral de contournement/PoC.
+- **§6 Burp** lecture seule (endpoints authentifiés derrière session) ; **§7** décrit `cors-path`/`cors-apipath`/`cors-acao`/`cors-acac`, renvoie à §S13I.3 ;
+  **§8** CWE-942, CWE-346, OWASP WSTG-CLNT-07, PortSwigger « CORS » — SANS URL.
+- **Contraintes de scan** : I248 aucun `://` dans le corps ; I250 (TOUT le corps, §5 incluse) : AUCUN `localhost`, IP littérale, `||`, `__`, sigil `$`, `../`, balise
+  `<…>` hors PLACEHOLDERS (`<FOREIGN_ORIGIN>`, `<TARGET_HOST>`, `<PARAM>`) ; I251 (§1 + §3 + checks) : AUCUN `POST` majuscule, `reset`, `sign up`, `lockout`,
+  `store(d)`, `save`, `import`, `send … e-mail`.
+- **SIZE (I249)** ≤ 80 lignes ET tokens ≤ `budget_tokens` ≤ plafond. Cible 1500 (plafond INCHANGÉ). SSI les 8 sections ne tiennent pas à 1500 APRÈS resserrement de la
+  formulation (jamais de troncature de méthodologie), plafond relevé UNE FOIS pour tout le gabarit à **1800** (deux littéraux `<= 1500` de
+  `test_i246_*`/`test_i249_size_bounds` → `<= 1800`) + note PLAN « S13I : plafond gabarit 1800 » ; `budget_tokens` cors = besoin mesuré arrondi à la centaine
+  supérieure (≤ 1800) ; autres skills INCHANGÉS.
+- **État FALLBACK** : `cors/SKILL.md` + entrée manifeste IDENTIQUES à HEAD ; `TEMPLATE8 = {"nosqli","path-traversal","open-redirect"}` ;
+  `test_s13h_template8_carveout_is_nosqli_pathtrav_openredir` INCHANGÉ ; plafond 1500 INCHANGÉ.
+
+### S13I.3 Contrat de routage (additif) — LIVRÉ (inconditionnel)
+`leads.py` inchangé (pure-data) ; 100 % données dans `_class_map.json`, JSON canonique (`json.dumps(t, indent=2, ensure_ascii=False) + "\n"`).
+- **KEEP octet-pour-octet** : `cors-path`, `cors-acao`, `cors-acac` (dicts §S13I.1), ordre relatif `cors-path` < `cors-apipath` < `cors-acao` < `cors-acac`.
+- **R `cors-apipath`** — `path`, `classes:["cors"]`, AUCUNE clé `confidence` (défaut `medium`), VERBATIM
+  `^(?!/api(?:/|$))(?:.*/)?(?:api|rest|v[0-9]+|graphql|json|auth|oauth2?|token|userinfo|me|whoami|session)(?:/|$)`,
+  placée `index == index("or-redirpath") + 1` et `< index("xxe-xml-request")`.
+  TIRE : `/rest/v1/users`, `/graphql`, `/v2/items`, `/foo/api/x`, `/oauth/token`, `/oauth2/authorize`, `/auth/login`, `/me`, `/token`, `/userinfo`, `/whoami`,
+  `/session`, `/json`, `/REST/x`. NE TIRE PAS : `""`, `/`, `/apis`, `/restaurant`, `/v1beta`, `/json.php`, `/tokens`, `/memo`, `/sessions`, `/authors`, `/graphiql`,
+  ni `/api`, `/api/data`, `/api/v1/x`, `/API/x`, `/api/session`, `/api/v1/users/123` (ceux-ci tirent `cors-path` SEUL).
+- **Complémentarité** : pour tout chemin, jamais `cors-path` ET `cors-apipath` ensemble (lookahead `(?!/api(?:/|$))` == négation exacte de `cors-path` sous
+  IGNORECASE) ⇒ au plus UN signal `path` cors par endpoint.
+- **Additif-seul** : sur tous les sujets ci-dessus, `evaluate(t)` vs `evaluate(t sans cors-apipath)` diffèrent AU PLUS par `cors-apipath` dans les règles tirées et
+  `cors` dans les classes ; règles tirées des autres classes identiques (ex. `/auth/login` garde `nosqli-findpath` + `or-redirpath`).
+- **Leads** : endpoint-level (`param=None`), `medium`, ADVISORY ; `cors_probe` jamais déclenché par autohunt (inchangé).
+- **Ripple (mesuré) : AUCUN.** Démo `notebook_ws` (`/api/v1/users/123`, `/api/v1/orders/77`, `/api/session`) garde l'unique signal `cors-path` ; variante non
+  complémentaire mesurée à 13 échecs (rejetée). Autres chemins `session` du dépôt (`test_burp_ingest`, `test_cli_sqli_second_order`, `test_safety`) ne calculent
+  pas de leads.
+
+### S13I.4 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I469 NEW + class map canonique** (LIVRÉ) — vocab/legacy/arbre I244 inchangés ; `_class_map.json` canonique après ajout (`test_i252_class_map_shape_and_canonical_bytes`).
+- **I470 règles cors HEAD épinglées** (LIVRÉ) — la garde S13I asserte VERBATIM les dicts `cors-path`, `cors-acao`, `cors-acac` et l'ordre relatif §S13I.3.
+- **I471 R bien formée** (LIVRÉ) — dict `cors-apipath` VERBATIM sans `confidence`, `index == index("or-redirpath") + 1`, `< index("xxe-xml-request")` ; fire/no-fire exacts §S13I.3.
+- **I472 complémentarité** (LIVRÉ) — sur l'union des listes §S13I.3, jamais `{cors-path, cors-apipath} ⊆ fired` ; les 6 chemins `/api…` listés tirent `cors-path` seul.
+- **I473 additif-seul** (LIVRÉ) — diff `evaluate` avec/sans `cors-apipath` ⊆ ({`cors-apipath`} règles, {`cors`} classes) ; règles des autres classes inchangées.
+- **I474 surface, pas param** (LIVRÉ) — aucune règle `param_name` ne porte `cors` ; aucune nouvelle signal kind ; `param_hints []` route rien (I252 vert).
+- **I475 MUST_ROUTE** (LIVRÉ) — `MUST_ROUTE` += `({"path": "/rest/v1/users"}, "cors")`, `({"path": "/graphql"}, "cors")`.
+- **I476 zéro ripple** (LIVRÉ ; `test_notebook*.py`, `test_autohunt*.py`) — `git diff` vide sur `tests/fixtures/`, `tests/golden/`, `tests/test_notebook*.py`,
+  `tests/test_autohunt*.py` ; `DEMO_LEADS`, `test_i281`, `test_i284` inchangés et verts.
+- **I477 code intouché** (LIVRÉ) — `leads.py`, `autohunt.py`, `tools/vuln/cors_probe.py`, `skills/hunt/cors.md`, README, `skills/_manifest.json` : `git diff` vide.
+- **I478 déterminisme** (LIVRÉ) — `evaluate` deux fois sur les mêmes sujets ⇒ résultats identiques (classes + ordre des règles tirées).
+- **I479 gate** (LIVRÉ) — `./scripts/check.sh` vert ; garde `test_s13i_cors_routes_api_surfaces_without_overmatch` verte ; reviewer = gate.
+- **I480 frontmatter** (COND. MIGRÉ) — 12 clés, ordre inchangé, `EXPECTED` inchangé, `param_hints []`, `endpoint_hints [/api, /rest, /graphql]`, `budget_tokens 1500`
+  (ou valeur I487), `source:` HEAD ; miroir manifeste octet-pour-octet ; I247 vert. / FALLBACK : HEAD.
+- **I481 titre** (COND.) — `# Cross-origin resource sharing — detection skill`. / FALLBACK : identique.
+- **I482 8 sections + carveout** (COND.) — `HEADINGS8` VERBATIM ; `TEMPLATE8 = frozenset({"nosqli","path-traversal","open-redirect","cors"})` ; test renommé
+  `test_s13i_template8_carveout_is_nosqli_pathtrav_openredir_cors`. / FALLBACK : 4 sections HEAD, `TEMPLATE8`/carveout S13H inchangés.
+- **I483 §2 checks** (COND.) — 3–10 checks binaires `[active]` (I248) couvrant Origin reflété / ACAC true même réponse / origine arbitraire / `null` / `*` sans credentials.
+- **I484 DENYLIST** (COND.) — I250 sur TOUT le corps ; seuls PLACEHOLDERS (`<FOREIGN_ORIGIN>`, `<TARGET_HOST>`, `<PARAM>`).
+- **I485 pas d'URL corps** (COND.) — `://` absent ; §8 sources nommées sans URL, CWE-942/CWE-346 par id.
+- **I486 LEXICON** (COND.) — I251 propre sur §1 + §3 (FP inclus) + checks ; escalade en §5 seulement.
+- **I487 taille + plafond conditionnel** (COND.) — ≤ 80 lignes, tokens ≤ `budget_tokens` ≤ plafond ; plafond 1500 par défaut ; relevé à 1800 UNE FOIS
+  (`test_i246`+`test_i249`, note PLAN « S13I : plafond gabarit 1800 ») SSI mesuré > 1500 après resserrement ; jamais d'autre relève dans S13I.
+- **I488 §5/§6/§7** (COND.) — escalade DÉCRITE non tirée, aucune exfiltration/PoC ; Burp lecture seule ; §7 → §S13I.3.
+- **I489 FALLBACK** — SI classifier-blocked : `git diff HEAD` vide sur `cors/SKILL.md`, entrée manifeste `cors`, `TEMPLATE8`/carveout, plafonds ; seules
+  `cors-apipath` + `MUST_ROUTE`/garde shippent ; I480–I488 = spec non livrée (prose différée, signalée ; reprise sur décision utilisateur).
+
+### S13I.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/cors/SKILL.md` + entrée `cors` de `src/bughunter/skills/vuln/_manifest.json` (miroir `budget_tokens`/`endpoint_hints`).
+  SSI > 1500 mesuré : DEMANDE au core-engineer la relève I487. STOPPE et reporte « classifier-blocked » si filtré (⇒ I489).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (`cors-apipath`, canonique) ; `tests/test_vuln_class_skills.py` (`MUST_ROUTE`, garde S13I ; SI MIGRÉ
+  `TEMPLATE8` + renommage carveout ; SI demandé, les 2 littéraux de plafond).
+- **reviewer (GATE)** → lecture seule + `./scripts/check.sh` ; vérifie I476/I477 (diffs vides) et, selon l'issue, I480–I488 ou I489.
+- **architect** → `PLAN.md`. **Personne** : `cors-path`/`cors-acao`/`cors-acac`, `leads.py`, `autohunt.py`, `cors_probe.py`, `hunt/cors.md`, README,
+  `skills/_manifest.json`, `ORIGINS`, fixtures/goldens, vocab, bloc I250, hashes legacy, autres règles/classes.
+
+### S13I.6 Hypothèses prises (S13I)
+- **hyp. 670** (LIVRÉE) `cors-apipath` COMPLÉMENTAIRE de `cors-path` (lookahead négatif) : raison — un seul signal cors par endpoint, `cors-path` rétro-compatible
+  octet-pour-octet, zéro ripple (variante simple mesurée : 13 échecs démo/`DEMO_LEADS`/i280–i288).
+- **hyp. 671** (LIVRÉE) segments = API de données (`api|rest|v[0-9]+|graphql|json`) + identité (`auth|oauth|oauth2|token|userinfo|me|whoami|session`), bornés segment :
+  raison — surfaces renvoyant des données authentifiées ; pluriels/suffixes (`/tokens`, `/sessions`, `/graphiql`, `/json.php`) exclus ; `session` ajouté après la
+  mesure de la variante B, zéro ripple re-vérifié (seul `/api/session` en fixture à leads, bloqué par le lookahead).
+- **hyp. 672** (LIVRÉE) aucune règle `param_name` cors, défaut `medium` : raison — CORS est une propriété de la réponse de l'endpoint, pas d'un param injectable ;
+  lead endpoint ADVISORY ⇒ autohunt inchangé.
+- **hyp. 673** (LIVRÉE) placement juste après `or-redirpath` (dernière règle `path`), avant `xxe-xml-request` : raison — idiome §S13B–§S13H ; aucun décalage des
+  adjacences existantes (`cors-path` reste à son index).
+- **hyp. 674** (CONDITIONNELLE) `source:` HEAD inchangé, CWE-942/CWE-346 en prose : raison — `cwe.mitre.org` absent de `ORIGINS` ⇒ l'URL échouerait l'oracle
+  d'origine ; étendre l'allowlist est hors périmètre.
+- **hyp. 675** (CONDITIONNELLE) `budget_tokens 1500`, plafond relevable UNE fois à 1800 sur mesure seulement : raison — plafond toujours 1500 à HEAD (S13H tient à
+  1496) ; même valeur pré-figée qu'I466.
+- **hyp. 676** (CONDITIONNELLE) `endpoint_hints [/api, /rest, /graphql]` : raison — aucun consommateur dans `src/` ni golden (grep) ; chaque hint route cors (I252) ;
+  `param_hints` reste `[]`.
+- **hyp. 677** (STRUCTURELLE) migration gated sur le classifieur, FALLBACK ROUTING-ONLY : raison — mêmes contraintes que S13E–S13H ; le routage bénin ship toujours.
+- **hyp. 678** (STRUCTURELLE) NEW ⇒ hard-scanné ; détection = Origin canari + requête lecture seule + réponse capturée ; `*` sans credentials classé bénin : raison —
+  les navigateurs refusent `*` avec credentials ; exploitation cross-site DÉCRITE (§5) jamais exécutée (règle anti-hallucination : preuve = réponse capturée).

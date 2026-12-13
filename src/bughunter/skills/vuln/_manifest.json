@@ -75,14 +75,16 @@
       ],
       "param_hints": [],
       "endpoint_hints": [
-        "/api"
+        "/api",
+        "/rest",
+        "/graphql"
       ],
       "risk": "active",
       "testability": "deterministic",
       "hunt": [
         "cors"
       ],
-      "budget_tokens": 1200,
+      "budget_tokens": 1500,
       "version": 1,
       "source": [
         "https://portswigger.net/web-security/cors",

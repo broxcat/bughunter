@@ -122,7 +122,7 @@ HEADINGS = ["## Applies when", "## Checks", "## Benign confirmation", "## False 
 # (the classifier did not block it).
 # S13H: `open-redirect` is enrolled too — its body was migrated to the 8-heading template
 # (the classifier did not block it). The ssti migration stays deferred.
-TEMPLATE8: frozenset[str] = frozenset({"nosqli", "path-traversal", "open-redirect"})
+TEMPLATE8: frozenset[str] = frozenset({"nosqli", "path-traversal", "open-redirect", "cors"})
 HEADINGS8 = [
     "## Priorisation & signaux de surface",
     "## Méthodo de détection",
@@ -266,6 +266,10 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"path": "/login", "params": ["next"]}, "open-redirect"),
     ({"params": ["target"]}, "open-redirect"),
     ({"path": "/out"}, "open-redirect"),
+    # S13I (cors-apipath): data/identity API PATH segments outside `/api` route cors via the
+    # additive layer, complementary to cors-path (I475).
+    ({"path": "/rest/v1/users"}, "cors"),
+    ({"path": "/graphql"}, "cors"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -538,14 +542,14 @@ def test_i247_origin_patterns_reject_off_list_urls() -> None:
 # --- I248 body --------------------------------------------------------------------------------
 
 
-def test_s13h_template8_carveout_is_nosqli_pathtrav_openredir() -> None:
-    """S13H (I461): the §S13A 8-section carve-out now holds EXACTLY `nosqli`,
-    `path-traversal` and `open-redirect` — all three bodies were migrated to the 8-heading
-    template (the classifier blocked none). The ssti migration stays deferred. Every enrolled
-    name must be a NEW skill whose body is actually migrated; enrolling or retiring one is a
-    deliberate edit of this test."""
+def test_s13i_template8_carveout_is_nosqli_pathtrav_openredir_cors() -> None:
+    """S13I (I482): the §S13A 8-section carve-out now holds EXACTLY `nosqli`,
+    `path-traversal`, `open-redirect` and `cors` — all four bodies were migrated to the
+    8-heading template. The ssti migration stays deferred. Every enrolled name must be a NEW
+    skill whose body is actually migrated; enrolling or retiring one is a deliberate edit of
+    this test."""
     assert isinstance(TEMPLATE8, frozenset)
-    assert frozenset({"nosqli", "path-traversal", "open-redirect"}) == TEMPLATE8, sorted(
+    assert frozenset({"nosqli", "path-traversal", "open-redirect", "cors"}) == TEMPLATE8, sorted(
         TEMPLATE8)
     assert set(NEW) >= TEMPLATE8
 
@@ -1250,6 +1254,79 @@ def test_s13h_openredir_routes_redirect_surfaces_without_overmatch() -> None:
         evaluate(t, {"path": "/login", "params": ["username"]})[0])
     # target co-fires ssrf/cmdi by design (distinct semantics, union wanted)
     assert {"open-redirect", "ssrf", "cmdi"} <= set(evaluate(t, {"params": ["target"]})[0])
+
+
+CORS_PATH: dict[str, Any] = {
+    "id": "cors-path", "kind": "path", "pattern": "^/api(?:/|$)", "classes": ["cors"]}
+CORS_ACAO: dict[str, Any] = {
+    "id": "cors-acao", "kind": "response_header", "header": "access-control-allow-origin",
+    "pattern": "^\\*$|^https?://|^null$", "classes": ["cors"]}
+CORS_ACAC: dict[str, Any] = {
+    "id": "cors-acac", "kind": "response_header", "header": "access-control-allow-credentials",
+    "pattern": "^true$", "classes": ["cors"]}
+CORS_APIPATH: dict[str, Any] = {
+    "id": "cors-apipath", "kind": "path",
+    "pattern": "^(?!/api(?:/|$))(?:.*/)?(?:api|rest|v[0-9]+|graphql|json|auth|oauth2?|token|"
+               "userinfo|me|whoami|session)(?:/|$)",
+    "classes": ["cors"]}
+CORS_APIPATH_FIRE = ("/rest/v1/users", "/graphql", "/v2/items", "/foo/api/x", "/oauth/token",
+                     "/oauth2/authorize", "/auth/login", "/me", "/token", "/userinfo", "/whoami",
+                     "/session", "/json", "/REST/x")
+CORS_APIPATH_NO_FIRE = ("", "/", "/apis", "/restaurant", "/v1beta", "/json.php", "/tokens",
+                        "/memo", "/sessions", "/authors", "/graphiql")
+CORS_PATH_ONLY = ("/api", "/api/data", "/api/v1/x", "/API/x", "/api/session", "/api/v1/users/123")
+
+
+def test_s13i_cors_routes_api_surfaces_without_overmatch() -> None:
+    """S13I (I470-I478): the additive cors-apipath (path, segment-bounded, kind default)
+    routes data/identity API surfaces OUTSIDE `/api`; its negative lookahead is the exact
+    negation of cors-path, so an endpoint carries at most ONE cors path signal (zero ripple on
+    the `/api…` demo). cors-path/cors-acao/cors-acac stay byte-for-byte, no param_name rule
+    carries cors, and every other class's fired rules are unchanged on the same subjects."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    # I470: HEAD cors rules pinned verbatim + relative order
+    assert rules["cors-path"] == CORS_PATH
+    assert rules["cors-acao"] == CORS_ACAO
+    assert rules["cors-acac"] == CORS_ACAC
+    assert (ids.index("cors-path") < ids.index("cors-apipath") < ids.index("cors-acao")
+            < ids.index("cors-acac"))
+    # I471: R verbatim (no confidence key) + placement
+    assert rules["cors-apipath"] == CORS_APIPATH
+    assert "confidence" not in rules["cors-apipath"]
+    assert ids.index("cors-apipath") == ids.index("or-redirpath") + 1
+    assert ids.index("cors-apipath") < ids.index("xxe-xml-request")
+    for p in CORS_APIPATH_FIRE:
+        classes, fired = evaluate(t, {"path": p})
+        assert "cors-apipath" in fired and "cors" in classes, p
+    for p in (*CORS_APIPATH_NO_FIRE, *CORS_PATH_ONLY):
+        assert "cors-apipath" not in evaluate(t, {"path": p})[1], p
+    # I472: complementarity — never both cors path rules; the `/api…` paths fire cors-path ONLY
+    subjects = [{"path": p} for p in (*CORS_APIPATH_FIRE, *CORS_APIPATH_NO_FIRE, *CORS_PATH_ONLY)]
+    for subject in subjects:
+        assert not {"cors-path", "cors-apipath"} <= set(evaluate(t, subject)[1]), subject
+    for p in CORS_PATH_ONLY:
+        fired = evaluate(t, {"path": p})[1]
+        assert [f for f in fired if f.startswith("cors-")] == ["cors-path"], (p, fired)
+    # I473: additive only — without cors-apipath, the diff is at most {cors-apipath}/{cors}
+    t_without = {**t, "rules": [r for r in t["rules"] if r["id"] != "cors-apipath"]}
+    for subject in subjects:
+        classes, fired = evaluate(t, subject)
+        classes0, fired0 = evaluate(t_without, subject)
+        assert [f for f in fired if f != "cors-apipath"] == fired0, subject
+        assert set(classes) - set(classes0) <= {"cors"}, subject
+        assert [c for c in classes if c != "cors"] == [c for c in classes0 if c != "cors"], subject
+    assert {"nosqli-findpath", "or-redirpath", "cors-apipath"} <= set(
+        evaluate(t, {"path": "/auth/login"})[1])
+    # I474: surface, not param — no param_name rule carries cors; no new signal kind
+    assert not [r["id"] for r in t["rules"]
+                if r["kind"] == "param_name" and "cors" in r["classes"]]
+    assert {r["kind"] for r in t["rules"]} == set(SIGNAL_KINDS)
+    # I478: determinism (classes + fired-rule order), across a fresh load of the map
+    t2 = _class_map()
+    for subject in subjects:
+        assert evaluate(t, subject) == evaluate(t2, subject) == evaluate(t, subject), subject
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

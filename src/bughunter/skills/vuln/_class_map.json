@@ -234,6 +234,14 @@
       ]
     },
     {
+      "id": "cors-apipath",
+      "kind": "path",
+      "pattern": "^(?!/api(?:/|$))(?:.*/)?(?:api|rest|v[0-9]+|graphql|json|auth|oauth2?|token|userinfo|me|whoami|session)(?:/|$)",
+      "classes": [
+        "cors"
+      ]
+    },
+    {
       "id": "xxe-xml-request",
       "kind": "request_content_type",
       "pattern": "^(?:application|text)/(?:[a-z0-9.+-]*\\+)?xml$",
