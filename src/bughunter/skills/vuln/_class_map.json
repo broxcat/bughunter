@@ -57,6 +57,15 @@
       ]
     },
     {
+      "id": "pt-param-hint",
+      "kind": "param_name",
+      "pattern": "^(?:load|read|img|image|attachment)$",
+      "classes": [
+        "path-traversal"
+      ],
+      "confidence": "medium"
+    },
+    {
       "id": "ssti-param",
       "kind": "param_name",
       "pattern": "^(?:template|tpl|tmpl|preview|theme|layout|render)$",
@@ -197,6 +206,14 @@
       "pattern": "(?:^|/)(?:search|find|query|login|signin|authenticate|lookup)(?:/|$)",
       "classes": [
         "nosqli"
+      ]
+    },
+    {
+      "id": "pt-filepath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:download|file|read|view|fetch|include)(?:/|$)",
+      "classes": [
+        "path-traversal"
       ]
     },
     {

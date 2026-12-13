@@ -118,7 +118,9 @@ HEADINGS = ["## Applies when", "## Checks", "## Benign confirmation", "## False 
 # scan; only its H2 list differs, and each 4-heading zone is read from its §S13A alias.
 # S13F: the carve-out is now ACTIVE for `nosqli` — its body was migrated to the 8-heading
 # template (the classifier did not block it). The ssti migration stays deferred.
-TEMPLATE8: frozenset[str] = frozenset({"nosqli"})
+# S13G: `path-traversal` is enrolled too — its body was migrated to the 8-heading template
+# (the classifier did not block it).
+TEMPLATE8: frozenset[str] = frozenset({"nosqli", "path-traversal"})
 HEADINGS8 = [
     "## Priorisation & signaux de surface",
     "## Méthodo de détection",
@@ -251,6 +253,11 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"path": "/login", "params": ["username"]}, "nosqli"),
     ({"params": ["email"]}, "nosqli"),
     ({"path": "/search"}, "nosqli"),
+    # S13G (pt-param-hint, pt-filepath): file/resource-naming param hints and file-serving
+    # endpoint PATHS route path-traversal via the additive layer (generic view/page never do).
+    ({"params": ["attachment"]}, "path-traversal"),
+    ({"path": "/download", "params": ["file"]}, "path-traversal"),
+    ({"path": "/view", "params": ["path"]}, "path-traversal"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -523,13 +530,13 @@ def test_i247_origin_patterns_reject_off_list_urls() -> None:
 # --- I248 body --------------------------------------------------------------------------------
 
 
-def test_s13f_template8_carveout_is_exactly_nosqli() -> None:
-    """S13F: the §S13A 8-section carve-out now holds EXACTLY `nosqli` — its body was migrated to
-    the 8-heading template (the classifier did not block it). The ssti migration stays deferred.
-    Every enrolled name must be a NEW skill whose body is actually migrated; enrolling or
-    retiring one is a deliberate edit of this test."""
+def test_s13g_template8_carveout_is_nosqli_and_pathtrav() -> None:
+    """S13G: the §S13A 8-section carve-out now holds EXACTLY `nosqli` and `path-traversal` —
+    both bodies were migrated to the 8-heading template (the classifier blocked neither). The
+    ssti migration stays deferred. Every enrolled name must be a NEW skill whose body is
+    actually migrated; enrolling or retiring one is a deliberate edit of this test."""
     assert isinstance(TEMPLATE8, frozenset)
-    assert frozenset({"nosqli"}) == TEMPLATE8, sorted(TEMPLATE8)
+    assert frozenset({"nosqli", "path-traversal"}) == TEMPLATE8, sorted(TEMPLATE8)
     assert set(NEW) >= TEMPLATE8
 
 
@@ -1098,6 +1105,47 @@ def test_s13f_nosqli_routes_auth_surfaces_without_overmatch() -> None:
     assert "nosqli" in evaluate(t, {"path": "/search"})[0]
     for name in GENERIC_PARAM_NAMES:
         assert "nosqli" not in evaluate(t, {"params": [name]})[0], name
+
+
+def test_s13g_pathtrav_routes_file_surfaces_without_overmatch() -> None:
+    """S13G: the additive pt-param-hint (param_name, medium) and pt-filepath (path,
+    segment-bounded, kind default) route file-serving surfaces; the hint list is anchored
+    segment-exact (plurals/longer names never fire), the path rule is segment-bounded, the
+    generic names never route path-traversal, and the existing pt-param stays intact."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    assert rules["pt-param-hint"] == {
+        "id": "pt-param-hint", "kind": "param_name",
+        "pattern": "^(?:load|read|img|image|attachment)$",
+        "classes": ["path-traversal"], "confidence": "medium"}
+    assert rules["pt-filepath"] == {
+        "id": "pt-filepath", "kind": "path",
+        "pattern": "(?:^|/)(?:download|file|read|view|fetch|include)(?:/|$)",
+        "classes": ["path-traversal"]}
+    assert ids.index("pt-param-hint") == ids.index("pt-param") + 1
+    assert rules["pt-param"]["pattern"] == (
+        "^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|template|"
+        "include|inc)$")  # pinned by test_i277 (leads tests): additive-only
+    for name in ("load", "read", "img", "image", "attachment", "IMG"):
+        assert "pt-param-hint" in evaluate(t, {"params": [name]})[1], name
+    for name in ("", "loads", "reads", "images", "attachments", "readme", "file", "path",
+                 "download", "view", "page", "name"):
+        assert "pt-param-hint" not in evaluate(t, {"params": [name]})[1], name
+    for name in ("file", "filename", "path", "download", "template", "include", "doc"):
+        assert "pt-param" in evaluate(t, {"params": [name]})[1], name  # nothing dropped
+    for p in ("/download", "/file", "/read", "/view", "/fetch", "/include", "/api/download",
+              "/download/x", "/v1/file/", "/View"):
+        assert "pt-filepath" in evaluate(t, {"path": p})[1], p
+    for p in ("", "/", "/downloads", "/fileserver", "/reader", "/viewer", "/overview",
+              "/review", "/preview", "/prefetch", "/includes", "/logout", "/page"):
+        assert "pt-filepath" not in evaluate(t, {"path": p})[1], p
+    assert "path-traversal" in evaluate(t, {"path": "/download", "params": ["file"]})[0]
+    assert "path-traversal" in evaluate(t, {"path": "/view", "params": ["path"]})[0]
+    assert "path-traversal" in evaluate(t, {"params": ["attachment"]})[0]
+    for name in GENERIC_PARAM_NAMES:
+        assert "path-traversal" not in evaluate(t, {"params": [name]})[0], name
+    assert "path-traversal" not in evaluate(t, {"path": "/page", "params": ["name"]})[0]
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

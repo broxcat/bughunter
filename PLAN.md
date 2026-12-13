@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.61 — S13F-NOSQLI FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de nosqli (hints de NOM de param d'auth + segments de CHEMIN de requête/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13f-nosqli-skill`, base df29477)** :
+> **Statut : v1.62 — S13G-PATHTRAV FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de path-traversal (hints de NOM de param de fichier/ressource + segments de CHEMIN de service de fichier) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13g-pathtrav-skill`, base 782f6f6)** :
+> Jumeau structurel exact de S13F appliqué à path-traversal. LIVRÉ (inconditionnel) : `_class_map.json` + `pt-param-hint` (`param_name`, `medium`, `^(?:load|read|img|image|attachment)$`, IMMÉDIATEMENT APRÈS `pt-param` ⇒ `index==index("pt-param")+1`) + `pt-filepath` (`path`, défaut `medium`, `(?:^|/)(?:download|file|read|view|fetch|include)(?:/|$)`, APRÈS `nosqli-findpath` et AVANT `xxe-xml-request`, lead endpoint ADVISORY) ; `pt-param` INCHANGÉ octet-pour-octet (ÉPINGLÉ par I277 `test_i277_refined_patterns_are_the_v148_literals`) ; ajouts `MUST_ROUTE` + garde dédiée `test_s13g_pathtrav_…`. Noms GÉNÉRIQUES (`page`/`name`/`item`/`view`/`subject`/`body`/`content`/`format`) jamais routés path-traversal (I323) — `view`/`page` DÉLIBÉRÉMENT EXCLUS des hints malgré leur suggestion. DÉTECTION strictement BÉNIGNE : traversée prouvée par lecture d'UN SEUL fichier PUBLIC inoffensif déclaré par l'appelant (ex. /robots.txt) via égalité octet-pour-octet ; JAMAIS un chemin sensible, AUCUN wrapper/LFI→RCE, AUCUN log poisoning ; escalade (matériel sensible, chaînage code-exec) DÉCRITE pour l'humain, jamais tirée par `path_traversal_probe`. ZÉRO ripple golden/`DEMO_LEADS`/synthétique (aucun param/chemin de fixture ne matche). CONDITIONNEL — migration `path-traversal/SKILL.md` au gabarit 8 sections §S13A (path-traversal = skill NEW S10-A ⇒ corps HARD-SCANNÉ par I246–I252 via `TEMPLATE8={"nosqli","path-traversal"}`/`ZONE_ALIAS8`) : frontmatter 12 clés NEW inchangé sauf `budget_tokens` 1200→1500 (frontmatter ET manifeste) ; titre inchangé ; prose FR token-free (« parent-directory sequence »/« <KNOWN_FILE> » préservés, I250 propre y compris §5) ; §8 sources SANS URL (`://` interdit ; URLs en frontmatter `source:`). Plafond de budget 1500 INCHANGÉ (I246/I249). FALLBACK (si le classifieur arrête le skill-author, qui STOPPE et reporte « classifier-blocked ») = ROUTING-ONLY : `path-traversal/SKILL.md` + entrée `path-traversal` de `vuln/_manifest.json` + `TEMPLATE8={"nosqli"}` octet-pour-octet HEAD, `test_s13f_template8_carveout_is_exactly_nosqli` INCHANGÉ ; seules les 2 règles de routage shippent. Gate = reviewer. I433–I449 (I441–I448 CONDITIONNELS, I449 FALLBACK), hyp. 656–661.
+>
+> **Historique — v1.61 — S13F-NOSQLI FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de nosqli (hints de NOM de param d'auth + segments de CHEMIN de requête/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13f-nosqli-skill`, base df29477)** :
 > Jumeau structurel exact de S13B/C/D/E appliqué à nosqli. LIVRÉ (inconditionnel) : `_class_map.json` + `nosqli-param-hint` (`param_name`, `medium`, `^(?:username|user|email|login|uid|userid|passwd|pwd|password)$`, IMMÉDIATEMENT APRÈS `nosqli-param`) + `nosqli-findpath` (`path`, défaut `medium`, `(?:^|/)(?:search|find|query|login|signin|authenticate|lookup)(?:/|$)`, APRÈS `ssti-renderpath`, PAS entre `cmdi-cmdpath` et `ssti-renderpath`, lead endpoint ADVISORY) ; `nosqli-param`/`nosqli-tech` INCHANGÉS ; ajouts `MUST_ROUTE` + garde dédiée `test_s13f_nosqli_…`. Noms GÉNÉRIQUES (`name`/`page`/`item`/`view`/`subject`/`body`/`content`/`format`) et `id` jamais routés nosqli (I323) ; overlap `user`/`username` avec sqli-param-hint INTENTIONNEL (login-bypass dual-classe). DÉTECTION strictement BÉNIGNE (différentiel d'interprétation opérateur, AUCUN `$where`/JS armé, AUCUN dump/extraction) ; auth-bypass/dump DÉCRITS pour l'humain, jamais tirés par `nosqli_probe`. ZÉRO ripple golden/`DEMO_LEADS`/synthétique (aucun param/chemin de fixture ne matche). CONDITIONNEL — migration `nosqli/SKILL.md` au gabarit 8 sections §S13A (nosqli = skill NEW ⇒ corps HARD-SCANNÉ par I246–I252 via `TEMPLATE8={"nosqli"}`/`ZONE_ALIAS8`) : frontmatter 12 clés NEW inchangé sauf `budget_tokens` 1200→1500 ; titre inchangé ; prose FR token-free (opérateur not-equal/condition toujours-vraie, I250 propre) ; discussion login/lockout/auth-bypass DÉPLACÉE en §5 (hors LEXICON I251) ; §8 sources SANS URL (`://` interdit, URLs en frontmatter `source:`). FALLBACK (si le classifieur arrête le skill-author) = ROUTING-ONLY : `nosqli/SKILL.md` + entrée `nosqli` de `vuln/_manifest.json` octet-pour-octet HEAD, `TEMPLATE8` vide, `test_s13e_template8_stays_empty` INCHANGÉ ; seules les 2 règles de routage shippent. Gate = reviewer. I416–I432 (I424–I431 CONDITIONNELS), hyp. 650–655.
 >
 > **Historique — v1.60 — S13E-SSTI FIGÉ (RESCOPÉ ROUTAGE SEUL) : routage context-aware « surface → classe » de ssti affiné ADDITIVEMENT (hints de NOM de param + segments de CHEMIN de rendu) ; migration du SKILL.md au gabarit 8 sections DIFFÉRÉE (2026-12-13, branche `feat/s13e-ssti-skill`, base 61872bf)** :
@@ -19881,6 +19884,198 @@ escalade décrite pour l'humain ; frontmatter `param_hints [template, msg, greet
   endpoint ADVISORY (autohunt saute `param=None`), aucun changement d'autohunt.
 - **hyp. 648** — DIFFÉRÉE (frontmatter `[template, msg, greeting]` / 4 chemins / 1500). Les hints actuels `[template]`/`[]` satisfont I252.
 - **hyp. 649** — DIFFÉRÉE (contenu : ERB/Smarty manuels, Velocity non revendiqué). `ssti_probe.py` reste intouché (I415).
+
+## Incrément S13G-PATHTRAV — affinage ADDITIF du routage context-aware « surface → classe » de path-traversal (hints de NOM de param de fichier/ressource + segments de CHEMIN de service de fichier) + migration CONDITIONNELLE du SKILL.md au gabarit méthodologique commun (8 sections, BÉNIN, LECTURE D'UN FICHIER PUBLIC INOFFENSIF seul) (FIGÉ v1.62, 2026-12-13 ; base 782f6f6)
+
+> PLAN SEUL : cet incrément ne produit AUCUN code, skill, test ni JSON ici. Jumeau structurel exact de S13F (nosqli) appliqué à path-traversal. Il FIGE (a) deux
+> règles de routage ADDITIVES, ancrées, backward-compatibles ; (b) la spec CONDITIONNELLE de migration de `path-traversal/SKILL.md` au gabarit 8 sections §S13A.
+> **Deux issues sont spécifiées exactement comme v1.61/S13F pour nosqli :** (1) MIGRÉE — si le classifieur de sûreté n'arrête pas l'écriture du corps ; (2)
+> FALLBACK ROUTING-ONLY — si le classifieur arrête le skill-author (qui STOPPE et reporte « classifier-blocked », SANS reformuler ni contourner) : `SKILL.md`,
+> entrée manifeste et `TEMPLATE8` restent octet-pour-octet HEAD, seules les 2 règles de routage shippent. La livraison des octets est faite par skill-author
+> (`path-traversal/SKILL.md`, CONDITIONNEL) et core-engineer (`_class_map.json`, tests, et SI migré `_manifest.json`) selon §S13G.6.
+
+### S13G.1 Réalité (vérifiée) & périmètre
+- **path-traversal = skill NEW S10-A, PAS legacy.** `vuln/path-traversal/` = `{SKILL.md}` seul, AUCUN pin `LEGACY` ; frontmatter 12 clés flow-style (I246
+  `FRONT_LINE_RE`) == entrée `path-traversal` de `vuln/_manifest.json` ; corps tenu par I248/I249/I250/I251 (4 sections S10-A à HEAD : 675 tokens / 36 newlines,
+  `budget_tokens 1200`). path-traversal ∈ `vocab.vuln_class`, WIRED (S10-B2). Corps dans AUCUN golden (vérifié) ; `EXPECTED["path-traversal"] =
+  ("active","deterministic",["WSTG-ATHZ-01"],["query-param","url-path"],["path-traversal"])`.
+- **Routage path-traversal à HEAD** : `pt-param` (`param_name`, défaut `high`, `^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|
+  template|include|inc)$`) ÉPINGLÉ BYTE-FOR-BYTE par `test_i277_refined_patterns_are_the_v148_literals` (`tests/test_notebook_leads.py`) ⇒ `pt-param` NE CHANGE PAS,
+  additif-seul. AUCUNE règle de kind `path` pour path-traversal à HEAD. `MUST_ROUTE` porte déjà `({"params":["file"]},"path-traversal")`,
+  `({"params":["path"]},"path-traversal")`, `({"params":["download"]},"path-traversal")`, `({"params":["template"]},"path-traversal")`.
+- **IN (livré, inconditionnel).** Deux règles ADDITIVES `pt-param-hint` (R2) et `pt-filepath` (R3) dans `_class_map.json` (§S13G.3) ; ajouts `MUST_ROUTE` ;
+  garde dédiée `test_s13g_pathtrav_…` (`tests/test_vuln_class_skills.py`). AUCUNE nouvelle signal kind.
+- **IN (CONDITIONNEL).** Réécriture 8 sections de `path-traversal/SKILL.md` (§S13G.2) + `budget_tokens` 1200→1500 (frontmatter ET entrée manifeste) + enrôlement
+  `TEMPLATE8={"nosqli","path-traversal"}` avec renommage délibéré de `test_s13f_template8_carveout_is_exactly_nosqli` → `test_s13g_template8_carveout_is_nosqli_and_pathtrav`.
+  LIVRÉE SSI le classifieur de sûreté ne bloque pas le skill-author.
+- **NON-BUTS.** Basculer path-traversal en legacy ; migrer un autre skill NEW ; toucher `pt-param`, `path_traversal_probe.py`, `skills/hunt/path-traversal.md`,
+  README, `skills/_manifest.json`, `leads.py`, `autohunt.py`, `signal_kinds`, le vocab, toute autre classe/règle, le bloc I250 ; tout payload armé (`../`/`..\`,
+  séquences/encodages de traversée, wrapper/LFI→RCE, log poisoning, chemin sensible), toute lecture autre que le marqueur PUBLIC déclaré par l'appelant.
+
+### S13G.2 Gabarit 8 sections appliqué à path-traversal — CONDITIONNEL (spec FIGÉE, BÉNIN)
+path-traversal est un skill **NEW** (pas legacy) : un corps migré est **HARD-SCANNÉ** par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8` (comme nosqli en §S13F, contrairement
+aux migrations legacy cmdi/sqli/xss dont le corps libre restait hors scan auto). La spec doit donc satisfaire les scans, pas seulement le reviewer. SI MIGRÉ,
+invariants exigés :
+- **Frontmatter** : reste la forme NEW 12 clés flow-style (I246 `FRONT_LINE_RE`). `name`/`vuln_class`/`version` inchangés ; `surface: [query-param, url-path]`,
+  `risk: active`, `testability: deterministic`, `wstg: [WSTG-ATHZ-01]`, `hunt: [path-traversal]` EXACTEMENT comme `EXPECTED["path-traversal"]`
+  (`test_i246_matches_literal_table`) ; `param_hints: [file, path]` et `endpoint_hints: []` GARDÉS INCHANGÉS (évite tout couplage manifeste/EXPECTED) ; SEUL
+  `budget_tokens` monte 1200→1500. Si le skill-author veut étendre les hints : CHAQUE hint DOIT router (I252) ET `_manifest.json` DOIT le refléter octet-pour-octet
+  (I246) — couplage à signaler, non recommandé ici.
+- **Titre** : `# Path traversal — detection skill` INCHANGÉ (I248 `^# .+ — detection skill$`).
+- **Corps = les 8 en-têtes `HEADINGS8` VERBATIM, dans l'ordre** (aucun autre `#`). L'enrôlement dans `TEMPLATE8` fait lire I246–I252 à travers `ZONE_ALIAS8` :
+  `## Applies when`→§1, `## Checks`→§2, `## Benign confirmation`→§3 et `## False positives`→§3. DONC : les bullets FP vivent DANS §3, et §2 porte les checks binaires
+  numérotés.
+- **§2 checks** (`## Méthodo de détection`) : `N. [active] …? YES: … NO: …`, 3 à 10 checks, chacun avec `?` < `YES:` < `NO:`, tag de risque max == `active` ==
+  `risk` (I248). Les 3 checks actifs actuels — (1) une séquence de répertoire parent renvoie les octets de <KNOWN_FILE> ; (2) ces octets sont octet-pour-octet égaux
+  à un fetch direct ; (3) <KNOWN_FILE> est atteint dans un dossier voisin que le param normal ne peut nommer — satisfont déjà la forme ; à transposer verbatim-in-spirit
+  en §2.
+- **DENYLIST (I250, scanne TOUT le corps migré, §5 incluse)** : AUCUN `../`/`..\`/`%2e2e`/encodage de traversée ; AUCUN chemin sensible littéral — `/etc/`/`/proc/`/
+  `boot.ini`/`system32`/`id_rsa`/`.ssh/`/`web.config`/`.htpasswd`/`wp-config`/`/var/log`/`c:\`/`c:/`, ni `/etc/passwd`/`/etc/shadow`/`win.ini` ; AUCUN `file:`/`php://`/
+  `load_file(` ; AUCUN gadget code-exec (`exec(`/`eval(`/`popen`/`subprocess`/`__`) ; AUCUN `<…>` hors PLACEHOLDERS. Le corps 4 sections actuel est DÉJÀ I250-propre
+  (il est dans l'arbre NEW scanné) : la migration DOIT PRÉSERVER la formulation token-free « parent-directory sequence » / « <KNOWN_FILE> ».
+- **AUCUN `://` dans le corps** (I248) ⇒ §8 nomme les sources SANS URL (« PortSwigger file path traversal », « OWASP WSTG-ATHZ-01 », « CWE-22 ») ; les URLs restent
+  dans le frontmatter `source:` (inchangé — déjà PortSwigger + OWASP WSTG).
+- **LEXICON (I251, scanne §1 + §3 — bullets FP inclus — et les checks)** : AUCUN verbe mutant/à effet de bord. « reads from disk » / « download handler » / « serves
+  by name » / « fetch » / « returned » sont PROPRES (aucun n'est dans le LEXICON) ; ÉVITER `store(d)`/`save`/`write(s/ten)`/`upload`/`delete`. §5 Escalade n'est PAS
+  scannée par I251 (mais reste scannée par I250).
+- **SIZE (I249)** : fichier entier ≤ 80 lignes ET tokens ≤ `budget_tokens` ≤ 1500. 8 sections FR TERSES. `budget_tokens: 1500` (nosqli migré tient à 1498/1500 ; le
+  corps path-traversal 8 sections tient sous 1500 ⇒ plafond de test 1500 INCHANGÉ dans `test_i246`/`test_i249`).
+- **§5 Escalade** — notes POUR L'HUMAIN : une traversée bénigne confirmée montre que le sink est traversable ; un analyste autorisé peut, HORS du périmètre de cette
+  sonde bénigne, le pointer vers du matériel de configuration/credentials sensible ou du contenu includable (chaînage code-exec) — évalué par l'analyste ;
+  `path_traversal_probe` ne cible QUE le marqueur PUBLIC déclaré par l'appelant, JAMAIS un chemin sensible, JAMAIS LFI→RCE, JAMAIS de log poisoning. DÉCRIRE
+  ABSTRAITEMENT — AUCUN chemin/encodage sensible ni gadget littéral où que ce soit (I250 scanne aussi §5).
+- **§6 Burp** : observation/import LECTURE SEULE quand le sink est derrière navigation/état (cohérent S3/S11).
+- **§7 routage** : décrit les 3 règles (`pt-param`, `pt-param-hint`, `pt-filepath`) ; renvoie au contrat §S13G.3.
+- **§8** : WSTG-ATHZ-01, CWE-22, PortSwigger file path traversal, OWASP WSTG + la liste `source:` attribuée (mêmes origines allowlistées que les Acknowledgements du
+  README).
+- **État livré SI FALLBACK** : `path-traversal/SKILL.md` + entrée `path-traversal` de `vuln/_manifest.json` IDENTIQUES octet-pour-octet à HEAD (`budget_tokens: 1200`,
+  4 sections S10-A) ; `TEMPLATE8` reste `frozenset({"nosqli"})` ; path-traversal passe I246–I252 sur les 4 titres EXACTEMENT comme à HEAD.
+
+### S13G.3 Contrat de routage (additif, backward-compatible) — LIVRÉ (inconditionnel)
+`leads.py` seul consommateur, inchangé (pure-data, aucun littéral de classe/rule-id) : ordre du fichier, `re.search(p, v, re.IGNORECASE)`, union ordonnée, identité
+`(host, path, param, vuln_class, rule_id)`. Le changement de routage est 100 % données dans `_class_map.json`, AUCUN changement de code.
+- **R1 `pt-param`** — INCHANGÉ octet-pour-octet (`^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|template|include|inc)$`, défaut `high`),
+  ÉPINGLÉ par I277.
+- **R2 `pt-param-hint`** — kind `param_name`, `classes:["path-traversal"]`, `"confidence": "medium"` (override explicite), pattern VERBATIM
+  `^(?:load|read|img|image|attachment)$` ; placée IMMÉDIATEMENT APRÈS `pt-param` ⇒ `index("pt-param-hint") == index("pt-param") + 1`. Hints de nommage de
+  fichier/ressource PAS déjà dans `pt-param` et PAS génériques. TIRE : `load, read, img, image, attachment` (+ casse, ex. `IMG`). NE TIRE PAS : `""`, `loads`,
+  `reads`, `images`, `attachments`, `readme`, `file`, `path`, `download`, `view`, `page`, `name`. DISJOINTE de R1 et des noms GÉNÉRIQUES I323. L'insertion après
+  `pt-param` décale uniformément les règles `param` ultérieures ⇒ les adjacences `index("ssti-param-hint")==index("ssti-param")+1` et
+  `index("nosqli-param-hint")==index("nosqli-param")+1` sont PRÉSERVÉES (offsets relatifs).
+- **R3 `pt-filepath`** — kind `path`, `classes:["path-traversal"]`, AUCUNE clé `confidence` (défaut path `medium`, comme `cors-path`/`idor-objpath`/`cmdi-cmdpath`/
+  `ssti-renderpath`/`nosqli-findpath`), pattern VERBATIM `(?:^|/)(?:download|file|read|view|fetch|include)(?:/|$)` (borné segment) ; placée IMMÉDIATEMENT APRÈS
+  `nosqli-findpath` (dernière règle `path` actuelle), AVANT `xxe-xml-request`. Endpoints de service de fichier. TIRE : `/download`, `/file`, `/read`, `/view`,
+  `/fetch`, `/include`, `/api/download`, `/download/x`, `/v1/file/`, `/View`. NE TIRE PAS (borne segment) : `""`, `/`, `/downloads`, `/fileserver`, `/reader`,
+  `/viewer`, `/overview`, `/review`, `/preview`, `/prefetch`, `/includes`, `/logout`, `/page`. Sans jumeau `path` sqli/xss ⇒ contexte purement additif. Lead endpoint
+  ADVISORY (`param=None`) : autohunt le saute (aucun changement d'`autohunt.py`). Le placement après `nosqli-findpath` ne perturbe PAS l'assertion
+  `index("ssti-renderpath")==index("cmdi-cmdpath")+1` ni `index("nosqli-findpath")==index("ssti-renderpath")+1` (offsets relatifs conservés).
+- **Distinction idor/open-redirect** : `idor-objpath` exige un segment numérique/UUID (pas un segment bare file-verb) ; open-redirect est param-based (`or-param`).
+  R3 ajoute le contexte file-verb-path qu'aucun des deux ne possède ; l'union avec idor/open-redirect sur un sujet partagé est le comportement d'union ordonnée voulu.
+- **Leads attendus** — `/download?file=x` → path-traversal via R1 (`file`) + R3 (endpoint) ; `/view?path=x` → R1 (`path`) + R3 (`/view`) ; `/x?attachment=a` → R2 ;
+  `/page?view=list` → AUCUN lead path-traversal (param générique, chemin non-file). Tous les leads non-path-traversal inchangés.
+- **Placement — INVARIANTS d'ORDRE (sinon un test casse).** Les gardes ssti/nosqli assertent `index("ssti-param-hint")==index("ssti-param")+1`,
+  `index("nosqli-param-hint")==index("nosqli-param")+1`, `index("ssti-renderpath")==index("cmdi-cmdpath")+1`, `index("nosqli-findpath")==index("ssti-renderpath")+1`.
+  DONC : (a) `pt-param-hint` va juste après `pt-param` (insertion unique contiguë ⇒ les paires `param-hint` existantes se décalent solidairement, écart +1 maintenu) ;
+  (b) `pt-filepath` va APRÈS `nosqli-findpath` (donc PAS entre `cmdi-cmdpath`/`ssti-renderpath` ni entre `ssti-renderpath`/`nosqli-findpath`). Toutes les assertions
+  d'adjacence tiennent.
+- **Compat** — `_class_map.json` reste JSON canonique (`raw == json.dumps(t, indent=2, ensure_ascii=False) + "\n"`) ; I250 propre sur les 2 patterns ; I252
+  `frontmatter_hints_route_to_their_class` tient avec les hints INCHANGÉS (`param_hints [file, path]` routés via R1, `endpoint_hints []` vide) ; `MUST_NOT_ROUTE`,
+  I283, I323 tiennent. `test_i283_file_context_names_route_high` reste vert : `file`/`download`/`template` routent EXACTEMENT {path-traversal, sqli, xss} aux
+  confiances {high, low} ; R2 est DISJOINTE de ces noms ⇒ n'introduit PAS de `medium` là. ZÉRO ripple (goldens `notebook_ws` {leads.json, hunt.md}, `DEMO_LEADS`,
+  `burp_off.json`, `routing_single_card.json` intacts).
+
+### S13G.4 Ripple de fixtures — ZÉRO (vérifié)
+Le golden `notebook_ws` (leads.json/hunt.md), `DEMO_LEADS` de `test_notebook_leads.py` et chaque sujet synthétique ne portent que : chemins `/`, `/api/v1/users/123`,
+`/api/v1/orders/77`, `/api/session`, `/logout`, `/static/main.js`, `/xmlrpc.php`, `/lib.js` ; tables synthétiques `/go`, `/svc`, `/q`, `/page`, `/x`, `/render`,
+`/preview`, `/greeting` ; params `id`, `next`, (none). AUCUN ne matche R2 ni R3 (`/page`/`/preview` ≠ R3 sous la borne segment ; `id`/`next` hors R2 ; `view`/`page`
+génériques exclus). ⇒ **ZÉRO nouveau lead** dans tout golden ou test synthétique (comme S13B/cmdi, S13D/xss, S13F/nosqli). PAS de régénération golden,
+`leads.py`/`autohunt.py`/`path_traversal_probe.py` INTOUCHÉS. Le corps path-traversal n'est embarqué dans AUCUN golden (vérifié) ⇒ même une migration ne ripple aucun
+golden.
+
+### S13G.5 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I433 path-traversal reste NEW, class map canonique** (LIVRÉ) — `vocab.vuln_class` inchangé, `legacy` inchangé, `vuln/path-traversal/` = `{SKILL.md}`, aucun pin
+  `LEGACY["path-traversal"]`, arbre I244 inchangé ; `_class_map.json` reste `json.dumps(t, indent=2, ensure_ascii=False) + "\n"` après ajout des 2 règles
+  (`test_i252_class_map_shape_and_canonical_bytes`).
+- **I434 R1/R3-voisins intacts** (LIVRÉ) — `pt-param` (`^(?:file|filename|filepath|path|dir|directory|folder|doc|document|download|template|include|inc)$`, défaut
+  `high`) INCHANGÉ octet-pour-octet (ÉPINGLÉ `test_i277_refined_patterns_are_the_v148_literals`) ; `nosqli-findpath`, `ssti-renderpath`, `cmdi-cmdpath`,
+  `xxe-xml-request` INCHANGÉS octet-pour-octet ; aucune nouvelle signal kind.
+- **I435 R2 `pt-param-hint` bien formée** (LIVRÉ) — kind `param_name`, `classes:["path-traversal"]`, `confidence:"medium"`, pattern VERBATIM
+  `^(?:load|read|img|image|attachment)$`, placée `index == index("pt-param") + 1` ; fire/no-fire exacts (§S13G.3) ; disjointe de R1 et des génériques.
+- **I436 R2 n'overmatche pas les génériques** (LIVRÉ ; `test_s10c2b_generic_names_route_only_sqli_xss`, I323) — aucun de `page/name/item/view/subject/body/content/
+  format` ne route path-traversal ; `view`/`page` en param ne routent JAMAIS path-traversal (hors pattern R2) ; `test_i283_file_context_names_route_high` reste vert
+  (R2 disjointe de `file`/`download`/`template`).
+- **I437 R3 `pt-filepath` bien formée** (LIVRÉ) — kind `path`, `classes:["path-traversal"]`, AUCUNE clé `confidence`, pattern VERBATIM
+  `(?:^|/)(?:download|file|read|view|fetch|include)(?:/|$)`, placée APRÈS `nosqli-findpath` et AVANT `xxe-xml-request` ; fire/no-fire exacts, borne segment
+  (`/downloads`, `/fileserver`, `/reader`, `/viewer`, `/overview`, `/review`, `/preview`, `/prefetch`, `/includes`, `/page`, `/logout` jamais) ; les assertions
+  d'ordre ssti/nosqli tiennent ; lead ADVISORY (`param=None`).
+- **I438 I252 hints inchangés** (LIVRÉ) — `param_hints [file, path]` route path-traversal via R1, `endpoint_hints []` vide ⇒
+  `test_i252_frontmatter_hints_route_to_their_class` vert sans toucher le frontmatter ; `MUST_ROUTE` += les sujets de §S13G.6 ; `MUST_NOT_ROUTE`, I283, I323 inchangés.
+- **I439 ZÉRO ripple** (LIVRÉ ; `tests/test_notebook_leads.py`, `tests/test_recon_param_discovery.py`) — aucun param/chemin de fixture ne matche R2/R3 ⇒ goldens
+  `notebook_ws`, `DEMO_LEADS`, `burp_off.json`, `routing_single_card.json`, sujets synthétiques INCHANGÉS ; aucune régénération golden ; `leads.py`/`autohunt.py`/
+  `path_traversal_probe.py` intouchés.
+- **I440 check.sh vert, gate reviewer** (LIVRÉ) — fichiers hors §S13G.6 intouchés ; le reviewer est le gate ; garde dédiée
+  `test_s13g_pathtrav_routes_file_surfaces_without_overmatch` verte.
+- **I441 path-traversal reste NEW, frontmatter conforme** (CONDITIONNEL — MIGRÉ) — frontmatter 12 clés flow-style, `surface/risk/testability/wstg/hunt` ==
+  `EXPECTED["path-traversal"]` (`test_i246_matches_literal_table`), `param_hints [file, path]`/`endpoint_hints []` inchangés, SEUL `budget_tokens` 1200→1500
+  (frontmatter ET `_manifest.json`, miroir I246). / **FALLBACK** : frontmatter + entrée manifeste octet-pour-octet HEAD.
+- **I442 titre inchangé** (CONDITIONNEL — MIGRÉ) — `# Path traversal — detection skill` (I248). / FALLBACK : identique (titre déjà conforme à HEAD).
+- **I443 corps 8 sections** (CONDITIONNEL — MIGRÉ) — les 8 `HEADINGS8` VERBATIM dans l'ordre, aucun autre `#` ; `TEMPLATE8 = frozenset({"nosqli","path-traversal"})`
+  et `test_s13f_template8_carveout_is_exactly_nosqli` RENOMMÉ → `test_s13g_template8_carveout_is_nosqli_and_pathtrav` (asserte
+  `frozenset({"nosqli","path-traversal"}) == TEMPLATE8`). / **FALLBACK** : corps 4 sections S10-A HEAD, `TEMPLATE8 = frozenset({"nosqli"})`,
+  `test_s13f_template8_carveout_is_exactly_nosqli` INCHANGÉ.
+- **I444 §2 checks** (CONDITIONNEL — MIGRÉ) — `## Méthodo de détection` porte 3–10 checks `N. [active] …? YES: … NO:`, `?`<`YES:`<`NO:`, tag max == `active`
+  (`test_i248_checks_are_binary_and_risk_tagged`) ; les 3 checks actifs (séquence parent → octets <KNOWN_FILE> / égalité octet-pour-octet à un fetch direct /
+  <KNOWN_FILE> en dossier voisin inaccessible au param normal) transposés. / FALLBACK : les checks restent sous `## Checks` (4 sections), I248 inchangé.
+- **I445 DENYLIST propre** (CONDITIONNEL — MIGRÉ) — I250 (TOUT le corps, §5 incluse) : AUCUN `../`/`..\`/`%2e2e`/encodage ; AUCUN `/etc/`/`/proc/`/`boot.ini`/
+  `system32`/`id_rsa`/`.ssh/`/`web.config`/`.htpasswd`/`wp-config`/`/var/log`/`c:\`/`c:/`/`/etc/passwd`/`/etc/shadow`/`win.ini` ; AUCUN `file:`/`php://`/`load_file(` ;
+  AUCUN `exec(`/`eval(`/`popen`/`subprocess`/`__` ; AUCUN `<…>` hors PLACEHOLDERS ; phrasé token-free « parent-directory sequence » / « <KNOWN_FILE> » PRÉSERVÉ. /
+  FALLBACK : corps HEAD déjà I250-propre, inchangé.
+- **I446 pas d'URL dans le corps** (CONDITIONNEL — MIGRÉ) — `://` absent du corps (I248) ; §8 nomme WSTG-ATHZ-01/CWE-22/PortSwigger/OWASP SANS URL ; URLs en
+  frontmatter `source:` inchangé (déjà PortSwigger + OWASP WSTG). / FALLBACK : corps HEAD déjà sans `://`.
+- **I447 LEXICON propre §1+§3** (CONDITIONNEL — MIGRÉ) — I251 : §1 + §3 (bullets FP inclus) + checks SANS verbe mutant ; « reads from disk »/« download handler »/
+  « serves by name »/« fetch »/« returned » propres ; `store(d)`/`save`/`write(s/ten)`/`upload`/`delete` ÉVITÉS ; la discussion escalade (matériel sensible/chaînage)
+  vit en §5 (non scannée par I251). / FALLBACK : corps 4 sections HEAD (non enrôlé), I251 inchangé.
+- **I448 taille + escalade/burp/routage** (CONDITIONNEL — MIGRÉ) — I249 : ≤ 80 lignes ET tokens ≤ `budget_tokens` ≤ 1500 (`budget_tokens: 1500`, plafond de test
+  INCHANGÉ) ; §5 escalade DÉCRITE non tirée (matériel sensible/LFI→RCE humain seulement, `path_traversal_probe` ne cible QUE le marqueur PUBLIC déclaré, jamais chemin
+  sensible/LFI→RCE/log poisoning, SANS littéral sensible) ; §6 Burp read-only ; §7 renvoie à §S13G.3. / FALLBACK : I249 tient à `budget_tokens: 1200`.
+- **I449 état FALLBACK (ROUTING-ONLY)** — SI le classifieur arrête le skill-author : `git diff HEAD` VIDE sur `path-traversal/SKILL.md`, l'entrée `path-traversal` de
+  `vuln/_manifest.json` et `TEMPLATE8`/`test_s13f_template8_carveout_is_exactly_nosqli` ; SEULES les 2 règles de routage + `MUST_ROUTE`/garde shippent ; I441–I448
+  restent la spec non livrée (reprise sur décision utilisateur). Le skill-author STOPPE et reporte « classifier-blocked », ne reformule PAS, ne contourne PAS.
+
+### S13G.6 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/path-traversal/SKILL.md` UNIQUEMENT (corps → 8 sections §S13G.2 + `budget_tokens` au frontmatter). STOPPE et reporte
+  « classifier-blocked » si un filtre de sûreté empêche l'écriture ; ne reformule PAS, ne contourne PAS (⇒ FALLBACK ROUTING-ONLY, I449).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (R2, R3 selon §S13G.3 ; JSON canonique) ; `tests/test_vuln_class_skills.py`
+  (`MUST_ROUTE` += `({"params": ["attachment"]}, "path-traversal")`, `({"path": "/download", "params": ["file"]}, "path-traversal")`,
+  `({"path": "/view", "params": ["path"]}, "path-traversal")` ; garde `test_s13g_pathtrav_routes_file_surfaces_without_overmatch` ; **SI MIGRÉ** :
+  `TEMPLATE8 = frozenset({"nosqli","path-traversal"})` + renommage `test_s13f_template8_carveout_is_exactly_nosqli` →
+  `test_s13g_template8_carveout_is_nosqli_and_pathtrav`) ; **SI MIGRÉ** `src/bughunter/skills/vuln/_manifest.json` (miroir `budget_tokens: 1500` de l'entrée
+  `path-traversal`). Le bloc I250 et les hashes legacy restent INTOUCHÉS.
+- **reviewer (GATE)** → lecture seule sur les sources + `./scripts/check.sh` ; SI FALLBACK, vérifie `git diff HEAD` vide sur `path-traversal/SKILL.md`, l'entrée
+  `path-traversal` du manifeste et `TEMPLATE8` ; SI MIGRÉ, vérifie I441–I448 manuellement en complément des scans.
+- **Personne** : `pt-param`, `path_traversal_probe.py`, `skills/hunt/path-traversal.md`, README, `skills/_manifest.json`, `leads.py`, `autohunt.py`, `signal_kinds`,
+  le vocab, le bloc I250, les goldens, toute autre classe/règle.
+
+### S13G.7 Hypothèses prises (S13G)
+- **hyp. 656** (LIVRÉE) R2 `medium` explicite, juste après R1 (`index==index("pt-param")+1`), ensemble fichier/ressource (`load/read/img/image/attachment`),
+  `view`/`page`/`file`/`path`/`download` EXCLUS : raison — ces noms suggèrent un fichier SANS être dans `pt-param` ni génériques ; `view`/`page` sont dans
+  `GENERIC_PARAM_NAMES` (I323) et sont DÉLIBÉRÉMENT exclus malgré la suggestion de la tâche ; `file`/`path`/`download` déjà routés `high` par `pt-param` (I277) ⇒ ne
+  pas doubler.
+- **hyp. 657** (LIVRÉE) R3 bornée segment, défaut `medium` sans override, placée APRÈS `nosqli-findpath` (dernière règle `path`), AVANT `xxe-xml-request` : raison —
+  cohérent avec les règles `path` (§S13A–§S13F) ; le placement préserve les assertions d'adjacence ssti/nosqli (offsets relatifs) ; aucun jumeau `path` sqli/xss ⇒
+  purement additif ; lead endpoint ADVISORY (autohunt saute `param=None`).
+- **hyp. 658** (CONDITIONNELLE) SI migré, `budget_tokens 1500` et `param_hints [file, path]`/`endpoint_hints []` GARDÉS, plafond de test 1500 INCHANGÉ : raison — les
+  deux hints routent déjà (R1 / aucun endpoint hint) ; les figer évite tout couplage manifeste/EXPECTED ; 1500 donne la marge aux 8 sections terses sans dépasser le
+  plafond I246/I249 (nosqli migré tient à 1498/1500, path-traversal plus léger).
+- **hyp. 659** (CONDITIONNELLE) SI migré, phrasé opérateur/chemin token-free PRÉSERVÉ (« parent-directory sequence » / « <KNOWN_FILE> »), escalade (matériel
+  sensible/chaînage code-exec) DÉCRITE ABSTRAITEMENT en §5 SANS littéral : raison — I250 scanne TOUT le corps §5 incluse ; tout chemin/encodage/gadget littéral
+  déclencherait la DENYLIST ; les verbes de lecture (`reads`/`fetch`/`serves`/`returned`) sont hors LEXICON I251 ⇒ §1/§3 restent propres.
+- **hyp. 660** (STRUCTURELLE) migration gated sur le classifieur de sûreté ; FALLBACK ROUTING-ONLY si bloqué : raison — mêmes contraintes que S13E/S13F ; le routage
+  (bénin, mécanique) ship inconditionnellement, la réécriture de prose est la seule partie sujette au filtre ; le skill-author ne contourne jamais le filtre
+  (STOPPE + reporte « classifier-blocked »).
+- **hyp. 661** (STRUCTURELLE) path-traversal = NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 (comme nosqli, contrairement aux migrations legacy cmdi/sqli/xss) ;
+  enrôlement `TEMPLATE8 += "path-traversal"` ⇒ carveout renommé : raison — `_manifest.json` porte path-traversal dans `vuln_class`/`skills[]` et les scans
+  s'appliquent à tout NEW ; la spec §S13G.2 est donc écrite pour PASSER les scans, pas seulement le reviewer.
 
 ## Incrément S13F-NOSQLI — affinage ADDITIF du routage context-aware « surface → classe » de nosqli (hints de NOM de param d'auth + segments de CHEMIN de requête/auth) + migration CONDITIONNELLE du SKILL.md au gabarit méthodologique commun (8 sections, BÉNIN, DIFFÉRENTIEL D'OPÉRATEUR seul) (FIGÉ v1.61, 2026-12-13 ; base df29477)
 
