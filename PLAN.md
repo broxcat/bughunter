@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.60 — S13E-SSTI FIGÉ (RESCOPÉ ROUTAGE SEUL) : routage context-aware « surface → classe » de ssti affiné ADDITIVEMENT (hints de NOM de param + segments de CHEMIN de rendu) ; migration du SKILL.md au gabarit 8 sections DIFFÉRÉE (2026-12-13, branche `feat/s13e-ssti-skill`, base 61872bf)** :
+> **Statut : v1.61 — S13F-NOSQLI FIGÉ (CONTRAT) : affinage ADDITIF du routage context-aware « surface → classe » de nosqli (hints de NOM de param d'auth + segments de CHEMIN de requête/auth) ; migration du SKILL.md au gabarit 8 sections CONDITIONNELLE (livrée SSI le classifieur de sûreté ne la bloque pas, sinon FALLBACK ROUTING-ONLY) (2026-12-13, branche `feat/s13f-nosqli-skill`, base df29477)** :
+> Jumeau structurel exact de S13B/C/D/E appliqué à nosqli. LIVRÉ (inconditionnel) : `_class_map.json` + `nosqli-param-hint` (`param_name`, `medium`, `^(?:username|user|email|login|uid|userid|passwd|pwd|password)$`, IMMÉDIATEMENT APRÈS `nosqli-param`) + `nosqli-findpath` (`path`, défaut `medium`, `(?:^|/)(?:search|find|query|login|signin|authenticate|lookup)(?:/|$)`, APRÈS `ssti-renderpath`, PAS entre `cmdi-cmdpath` et `ssti-renderpath`, lead endpoint ADVISORY) ; `nosqli-param`/`nosqli-tech` INCHANGÉS ; ajouts `MUST_ROUTE` + garde dédiée `test_s13f_nosqli_…`. Noms GÉNÉRIQUES (`name`/`page`/`item`/`view`/`subject`/`body`/`content`/`format`) et `id` jamais routés nosqli (I323) ; overlap `user`/`username` avec sqli-param-hint INTENTIONNEL (login-bypass dual-classe). DÉTECTION strictement BÉNIGNE (différentiel d'interprétation opérateur, AUCUN `$where`/JS armé, AUCUN dump/extraction) ; auth-bypass/dump DÉCRITS pour l'humain, jamais tirés par `nosqli_probe`. ZÉRO ripple golden/`DEMO_LEADS`/synthétique (aucun param/chemin de fixture ne matche). CONDITIONNEL — migration `nosqli/SKILL.md` au gabarit 8 sections §S13A (nosqli = skill NEW ⇒ corps HARD-SCANNÉ par I246–I252 via `TEMPLATE8={"nosqli"}`/`ZONE_ALIAS8`) : frontmatter 12 clés NEW inchangé sauf `budget_tokens` 1200→1500 ; titre inchangé ; prose FR token-free (opérateur not-equal/condition toujours-vraie, I250 propre) ; discussion login/lockout/auth-bypass DÉPLACÉE en §5 (hors LEXICON I251) ; §8 sources SANS URL (`://` interdit, URLs en frontmatter `source:`). FALLBACK (si le classifieur arrête le skill-author) = ROUTING-ONLY : `nosqli/SKILL.md` + entrée `nosqli` de `vuln/_manifest.json` octet-pour-octet HEAD, `TEMPLATE8` vide, `test_s13e_template8_stays_empty` INCHANGÉ ; seules les 2 règles de routage shippent. Gate = reviewer. I416–I432 (I424–I431 CONDITIONNELS), hyp. 650–655.
+>
+> **Historique — v1.60 — S13E-SSTI FIGÉ (RESCOPÉ ROUTAGE SEUL) : routage context-aware « surface → classe » de ssti affiné ADDITIVEMENT (hints de NOM de param + segments de CHEMIN de rendu) ; migration du SKILL.md au gabarit 8 sections DIFFÉRÉE (2026-12-13, branche `feat/s13e-ssti-skill`, base 61872bf)** :
 > Livré : `_class_map.json` + `ssti-param-hint` (`param_name`, `medium`, `^(?:msg|greeting|title|text|lang|locale|value|input)$`, juste après `ssti-param`) + `ssti-renderpath` (`path`, défaut `medium`, `(?:^|/)(?:render|preview|template|greeting)(?:/|$)`, après `cmdi-cmdpath`, lead endpoint ADVISORY) ; `ssti-param` INCHANGÉ ; 4 ajouts `MUST_ROUTE` + 2 gardes ; helper de dérogation `TEMPLATE8 = frozenset()` DORMANT. `name/page/subject/content` et `/page` jamais routés (I323/I283). DIFFÉRÉ (« migration du contenu différée — filtre sécurité, décision utilisateur ») : réécriture 8 sections de `ssti/SKILL.md`, valeurs de frontmatter/manifeste, amendement ERB I250 (C5, REVERTÉ). `ssti/SKILL.md` + entrée `ssti` de `vuln/_manifest.json` et le bloc I250 restent identiques octet-pour-octet à HEAD ; ssti reste au format 4 sections S10-A (I248/I251 inchangés). ZÉRO ripple golden. Gate = reviewer. I403–I415 (I404–I411 DIFFÉRÉS), hyp. 641–649 (643/644/648/649 DIFFÉRÉES).
 >
 > **Historique — v1.59 — S13D-XSS FIGÉ : la classe xss migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, REFLET/INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13d-xss-skill`, base 511d4f3)** :
@@ -19878,3 +19881,165 @@ escalade décrite pour l'humain ; frontmatter `param_hints [template, msg, greet
   endpoint ADVISORY (autohunt saute `param=None`), aucun changement d'autohunt.
 - **hyp. 648** — DIFFÉRÉE (frontmatter `[template, msg, greeting]` / 4 chemins / 1500). Les hints actuels `[template]`/`[]` satisfont I252.
 - **hyp. 649** — DIFFÉRÉE (contenu : ERB/Smarty manuels, Velocity non revendiqué). `ssti_probe.py` reste intouché (I415).
+
+## Incrément S13F-NOSQLI — affinage ADDITIF du routage context-aware « surface → classe » de nosqli (hints de NOM de param d'auth + segments de CHEMIN de requête/auth) + migration CONDITIONNELLE du SKILL.md au gabarit méthodologique commun (8 sections, BÉNIN, DIFFÉRENTIEL D'OPÉRATEUR seul) (FIGÉ v1.61, 2026-12-13 ; base df29477)
+
+> PLAN SEUL : cet incrément ne produit AUCUN code, skill, test ni JSON ici. Jumeau structurel exact de S13B/S13C/S13D/S13E appliqué à nosqli. Il FIGE (a) deux
+> règles de routage ADDITIVES, ancrées, backward-compatibles ; (b) la spec CONDITIONNELLE de migration de `nosqli/SKILL.md` au gabarit 8 sections §S13A.
+> **Deux issues sont spécifiées exactement comme v1.60/S13E pour ssti :** (1) MIGRÉE — si le classifieur de sûreté n'arrête pas l'écriture du corps ; (2)
+> FALLBACK ROUTING-ONLY — si le classifieur arrête le skill-author (qui STOPPE et reporte « classifier-blocked », SANS reformuler ni contourner) : `SKILL.md`,
+> entrée manifeste et `TEMPLATE8` restent octet-pour-octet HEAD, seules les 2 règles de routage shippent. La livraison des octets est faite par skill-author
+> (`nosqli/SKILL.md`, CONDITIONNEL) et core-engineer (`_class_map.json`, tests, et SI migré `_manifest.json`) selon §S13F.5.
+
+### S13F.1 Réalité (vérifiée) & périmètre
+- **nosqli = skill NEW S10-A, PAS legacy.** `vuln/nosqli/` = `{SKILL.md}` seul, AUCUN pin `LEGACY` ; frontmatter 12 clés flow-style (I246 `FRONT_LINE_RE`) ==
+  entrée `nosqli` de `vuln/_manifest.json` ; corps tenu par I248/I249/I250/I251 (4 sections S10-A à HEAD). nosqli ∈ `vocab.vuln_class`, WIRED (S10-B2,
+  `WIRED` du test), pilotable (`LEAD_FAMILY_MAP`). Corps dans AUCUN golden (vérifié) ; `EXPECTED["nosqli"] = ("active","deterministic",["WSTG-INPV-05"],
+  ["query-param","json-body","form-body"],[])`.
+- **Routage nosqli à HEAD** : `nosqli-param` (`param_name`, défaut `high`, `^(?:filter|search|q|query|where|find|sort|order|conditions|criteria|lookup)$`) ;
+  `nosqli-json-request` (`request_content_type`, `produced=false` ⇒ NON routée) ; `nosqli-tech` (`tech`, `^(?:mongodb|couchdb|elasticsearch|opensearch|redis|
+  cassandra|ravendb|dynamodb)`). `MUST_ROUTE` porte déjà `({"request_content_type":"application/json"},"nosqli")` et `({"tech":["MongoDB"]},"nosqli")`.
+- **IN (livré, inconditionnel).** Deux règles ADDITIVES `nosqli-param-hint` (R2) et `nosqli-findpath` (R3) dans `_class_map.json` (§S13F.3) ; ajouts `MUST_ROUTE` ;
+  garde dédiée `test_s13f_nosqli_…` (`tests/test_vuln_class_skills.py`). AUCUNE nouvelle signal kind.
+- **IN (CONDITIONNEL).** Réécriture 8 sections de `nosqli/SKILL.md` (§S13F.2) + `budget_tokens` 1200→1500 (frontmatter ET entrée manifeste) + enrôlement
+  `TEMPLATE8={"nosqli"}` avec réécriture délibérée de `test_s13e_template8_stays_empty`. LIVRÉE SSI le classifieur de sûreté ne bloque pas le skill-author.
+- **NON-BUTS.** Basculer nosqli en legacy ; migrer un autre skill NEW ; toucher `nosqli_probe.py`, `skills/hunt/nosqli.md`, README, `skills/_manifest.json`,
+  `leads.py`, `autohunt.py`, `signal_kinds`, le vocab, `nosqli-param`/`nosqli-tech`/`nosqli-json-request`, toute autre classe/règle, le bloc I250 ; tout payload
+  armé (`$where`, JS côté serveur, regex de dump, projection, auth-bypass piloté), toute extraction, tout dump.
+
+### S13F.2 Gabarit 8 sections appliqué à nosqli — CONDITIONNEL (spec FIGÉE, BÉNIN)
+nosqli est un skill **NEW** (pas legacy) : un corps migré est **HARD-SCANNÉ** par I246–I252 via `TEMPLATE8`/`ZONE_ALIAS8` (contrairement aux migrations legacy
+cmdi/sqli/xss dont le corps libre restait hors scan auto). La spec doit donc satisfaire les scans, pas seulement le reviewer. SI MIGRÉ, invariants exigés :
+- **Frontmatter** : reste la forme NEW 12 clés flow-style (I246 `FRONT_LINE_RE`). `name`/`vuln_class`/`version` inchangés ; `surface: [query-param, json-body,
+  form-body]`, `risk: active`, `testability: deterministic`, `wstg: [WSTG-INPV-05]`, `hunt: []` EXACTEMENT comme `EXPECTED["nosqli"]` (`test_i246_matches_literal_table`) ;
+  `param_hints: [filter, search]` et `endpoint_hints: []` GARDÉS INCHANGÉS (tous deux déjà routés via `nosqli-param` / aucun endpoint hint déclaré — évite tout
+  couplage manifeste/EXPECTED) ; SEUL `budget_tokens` monte 1200→1500. Si le skill-author veut étendre les hints : CHAQUE hint DOIT router (I252) ET
+  `_manifest.json` DOIT le refléter octet-pour-octet (I246) — couplage à signaler, non recommandé ici.
+- **Titre** : `# NoSQL injection — detection skill` INCHANGÉ (I248 `^# .+ — detection skill$`).
+- **Corps = les 8 en-têtes `HEADINGS8` VERBATIM, dans l'ordre** (aucun autre `#`). L'enrôlement dans `TEMPLATE8` fait lire I246–I252 à travers `ZONE_ALIAS8` :
+  `## Applies when`→§1 (`## Priorisation & signaux de surface`), `## Checks`→§2 (`## Méthodo de détection`), `## Benign confirmation`→§3 et
+  `## False positives`→§3 (`## Sondes de confirmation bénignes (par contexte / moteur)`). DONC : les bullets FP vivent DANS §3, et §2 porte les checks binaires numérotés.
+- **§2 checks** : `N. [active] …? YES: … NO: …`, 3 à 10 checks, chacun avec `?` < `YES:` < `NO:`, tag de risque max == `active` == `risk` (I248). Les 3 checks
+  actuels (caractère cassant / condition toujours-vraie vs toujours-fausse / objet opérateur not-equal) satisfont déjà la forme ; à transposer en §2.
+- **DENYLIST (I250, scanne le corps migré)** : AUCUN `$ne`/`$eq`/`$gt`/`$where`/`$in`… (regex `\$(?:ne|eq|gt|…|where|…)`), AUCUN `||`, AUCUN `../`, AUCUN `<…>`
+  hors PLACEHOLDERS. Le corps 4 sections actuel décrit DÉJÀ l'injection d'opérateur SANS token (« not-equal operator object », « always-true condition »,
+  « query operator ») : la migration DOIT PRÉSERVER cette formulation token-free.
+- **AUCUN `://` dans le corps** (I248) ⇒ §8 nomme les sources SANS URL (« PortSwigger NoSQL injection », « OWASP WSTG-INPV-05 », « CWE-943 ») ; les URLs restent
+  dans le frontmatter `source:` (inchangé).
+- **LEXICON (I251, scanne §1 + §3 — bullets FP inclus — et les checks)** : AUCUN verbe mutant/à effet de bord. Le FP actuel « a login form, where a differential
+  risks account **lockout** » DÉCLENCHERAIT I251 une fois en §3 (le motif `\block(?:s|ed|ing|out)?\b` matche « lockout »/« lock »). La discussion
+  login/auth-bypass/lockout DOIT donc MIGRER en **§5 (Escalade — NON scannée)** ; §1 et §3 restent strictement read-only search/filter bénins.
+- **SIZE (I249)** : fichier entier ≤ 80 lignes ET tokens ≤ `budget_tokens` ≤ 1500. 8 sections FR TERSES. `budget_tokens: 1500` recommandé (le corps legacy 8
+  sections de cmdi ~66 lignes/~2900 tokens est trop lourd — nosqli doit être plus léger).
+- **§5 Escalade** : auth-bypass et data-dump sont IN-SCOPE pour l'analyste humain, DÉCRITS seulement, JAMAIS tirés par l'outil ; `nosqli_probe` s'arrête au
+  différentiel booléen bénin et refuse les formulaires de login/mutants.
+- **§6 Burp** : observation/import LECTURE SEULE quand le sink est derrière navigation/état (cohérent S3/S11).
+- **§7 routage** : décrit les 2 nouvelles règles + les existantes `nosqli-param`/`nosqli-tech` ; renvoie au contrat §S13F.3.
+- **§8** : WSTG-INPV-05, CWE-943, PortSwigger NoSQL injection, OWASP WSTG + la liste `source:` attribuée (mêmes origines allowlistées que les Acknowledgements du README).
+- **État livré SI DIFFÉRÉ (fallback)** : `nosqli/SKILL.md` + entrée `nosqli` de `vuln/_manifest.json` IDENTIQUES octet-pour-octet à HEAD (`budget_tokens: 1200`,
+  4 sections S10-A) ; `TEMPLATE8` reste `frozenset()` ; nosqli passe I246–I252 sur les 4 titres EXACTEMENT comme à HEAD.
+
+### S13F.3 Contrat de routage (additif, backward-compatible) — LIVRÉ (inconditionnel)
+`leads.py` seul consommateur, inchangé : ordre du fichier, `re.search(p, v, re.IGNORECASE)`, union ordonnée, identité `(host, path, param, vuln_class, rule_id)`.
+- **R1 `nosqli-param`** — INCHANGÉ octet-pour-octet (`^(?:filter|search|q|query|where|find|sort|order|conditions|criteria|lookup)$`, défaut `high`).
+- **R2 `nosqli-param-hint`** — kind `param_name`, `classes:["nosqli"]`, `"confidence": "medium"` (override explicite), pattern VERBATIM
+  `^(?:username|user|email|login|uid|userid|passwd|pwd|password)$` ; placée IMMÉDIATEMENT APRÈS `nosqli-param`. Ensemble d'AUTH/identité qui alimente une
+  requête d'auth/lookup de base documentaire (le contexte auth-bypass NoSQL que sqli ne possède pas proprement). TIRE : `username, user, email, login, uid,
+  userid, passwd, pwd, password` (+ casse, ex. `EMAIL`). NE TIRE PAS : `""`, `name`, `id`, `usernames`, `users`, `emails`, `logins`, `uids`, `userids`,
+  `passwords`, `page`, `item`, `view`, `subject`, `body`, `content`, `format`. DISJOINTE des noms GÉNÉRIQUES (I323) et de R1. Overlap avec `sqli-param-hint`
+  (`user`/`username`/`uid`) INTENTIONNEL : login-bypass est à la fois sqli ET nosqli ; R2 ajoute l'ensemble auth-spécifique (`email`/`login`/`userid`/`passwd`/
+  `pwd`/`password`) que sqli n'a pas. `id` VOLONTAIREMENT EXCLU (trop large ⇒ explosion de leads).
+- **R3 `nosqli-findpath`** — kind `path`, `classes:["nosqli"]`, AUCUNE clé `confidence` (défaut path `medium`, comme `cors-path`/`idor-objpath`/`cmdi-cmdpath`/
+  `ssti-renderpath`), pattern VERBATIM `(?:^|/)(?:search|find|query|login|signin|authenticate|lookup)(?:/|$)` (borné segment) ; placée IMMÉDIATEMENT APRÈS
+  `ssti-renderpath`, AVANT `xxe-xml-request` (DERNIÈRE règle de kind `path`). Endpoints de requête/auth de store documentaire. TIRE : `/search`, `/find`,
+  `/query`, `/login`, `/signin`, `/authenticate`, `/lookup`, `/api/search`, `/find/x`, `/v1/login/`, `/Lookup`. NE TIRE PAS : `""`, `/`, `/logout` (≠ `login`
+  sous la borne segment), `/searching`, `/api/finder`, `/queries`, `/logins`, `/lookups`, `/page`, ni aucun chemin de fixture. Sans jumeau `path` sqli/xss ⇒
+  contexte purement additif. Lead endpoint ADVISORY (`param=None`) : autohunt le saute (aucun changement d'`autohunt.py`).
+- **Leads attendus** — `/search?q=x` → nosqli via R1 (`q`) + R3 (endpoint) ; `/login?username=x` → `(/login, username, nosqli-param-hint, medium)` +
+  `(/login, None, nosqli-findpath, medium)` (+ sqli/xss catch-all low sur `username`, inchangés) ; `/page?name=x` → AUCUN lead nosqli. Tous les leads non-nosqli inchangés.
+- **Placement — INVARIANTS d'ORDRE (sinon un test casse).** `test_s13e_ssti_routes_render_surfaces_without_overmatch` asserte
+  `index("ssti-param-hint") == index("ssti-param") + 1` ET `index("ssti-renderpath") == index("cmdi-cmdpath") + 1`. DONC : (a) `nosqli-param-hint` va juste
+  après `nosqli-param` (R1 est APRÈS `ssti-param`/`ssti-param-hint` dans le fichier ⇒ n'altère PAS l'adjacence ssti) ; (b) `nosqli-findpath` NE DOIT PAS être
+  inséré entre `cmdi-cmdpath` et `ssti-renderpath` — il va APRÈS `ssti-renderpath`. Les deux assertions ssti tiennent (les paires concernées se décalent
+  solidairement, l'écart reste +1).
+- **Compat** — `_class_map.json` reste JSON canonique (`raw == json.dumps(t, indent=2, ensure_ascii=False) + "\n"`) ; I250 propre sur les 2 patterns ; I252
+  `frontmatter_hints_route_to_their_class` tient avec les hints INCHANGÉS (`param_hints [filter, search]` routés via R1, `endpoint_hints []` vide) ; `MUST_NOT_ROUTE`,
+  I283, I323 tiennent. ZÉRO ripple (goldens `notebook_ws` {leads.json, hunt.md}, `DEMO_LEADS`, `burp_off.json`, `routing_single_card.json` intacts).
+
+### S13F.4 Ripple de fixtures — ZÉRO (vérifié)
+Le golden `notebook_ws` (leads.json/hunt.md), `DEMO_LEADS` de `test_notebook_leads.py` et chaque sujet synthétique de `test_notebook_leads.py` ne portent que :
+chemins `/`, `/api/*`, `/logout`, `/xmlrpc.php`, `/x`, `/api/a`, `/api/z` ; params `id`, `next`, `url`, `file`, `template`, `callback`. AUCUN ne matche R2 ni R3
+(`/logout` ≠ `login` sous la borne segment ; `id` exclu de R2). ⇒ **ZÉRO nouveau lead** dans tout golden ou test synthétique (comme S13B/cmdi et S13D/xss). PAS de
+régénération golden, `leads.py`/`autohunt.py`/`nosqli_probe.py` INTOUCHÉS. Le corps nosqli n'est embarqué dans AUCUN golden (vérifié) ⇒ même une migration ne
+ripple aucun golden.
+
+### S13F.5 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I416 nosqli reste NEW, class map canonique** (LIVRÉ) — `vocab.vuln_class` inchangé, `legacy` inchangé, `vuln/nosqli/` = `{SKILL.md}`, aucun pin
+  `LEGACY["nosqli"]`, arbre I244 inchangé ; `_class_map.json` reste `json.dumps(t, indent=2, ensure_ascii=False) + "\n"` après ajout des 2 règles
+  (`test_i252_class_map_shape_and_canonical_bytes`).
+- **I417 R1/R3-voisins intacts** (LIVRÉ) — `nosqli-param` (`^(?:filter|search|q|query|where|find|sort|order|conditions|criteria|lookup)$`, défaut `high`),
+  `nosqli-tech`, `nosqli-json-request`, `cmdi-cmdpath`, `ssti-renderpath` INCHANGÉS octet-pour-octet ; aucune nouvelle signal kind.
+- **I418 R2 `nosqli-param-hint` bien formée** (LIVRÉ) — kind `param_name`, `classes:["nosqli"]`, `confidence:"medium"`, pattern VERBATIM
+  `^(?:username|user|email|login|uid|userid|passwd|pwd|password)$`, placée `index == index("nosqli-param") + 1` ; fire/no-fire exacts (§S13F.3) ; disjointe de R1.
+- **I419 R2 n'overmatche pas les génériques** (LIVRÉ ; `test_s10c2b_generic_names_route_only_sqli_xss`) — aucun de `page/name/item/view/subject/body/content/
+  format` ne route nosqli ; `id` non plus (hors pattern R2).
+- **I420 R3 `nosqli-findpath` bien formée** (LIVRÉ) — kind `path`, `classes:["nosqli"]`, AUCUNE clé `confidence`, pattern VERBATIM
+  `(?:^|/)(?:search|find|query|login|signin|authenticate|lookup)(?:/|$)`, placée `index == index("ssti-renderpath") + 1` (donc PAS entre `cmdi-cmdpath` et
+  `ssti-renderpath`) ; fire/no-fire exacts, borne segment (`/logout`, `/searching`, `/api/finder`, pluriels jamais) ; les 2 assertions d'ordre ssti tiennent.
+- **I421 I252 hints inchangés** (LIVRÉ) — `param_hints [filter, search]` route nosqli via R1, `endpoint_hints []` vide ⇒
+  `test_i252_frontmatter_hints_route_to_their_class` vert sans toucher le frontmatter ; `MUST_ROUTE` += les sujets de §S13F.6 ; `MUST_NOT_ROUTE`, I283, I323 inchangés.
+- **I422 ZÉRO ripple** (LIVRÉ ; `tests/test_notebook_leads.py`, `tests/test_recon_param_discovery.py`) — aucun param/chemin de fixture ne matche R2/R3 ⇒ goldens
+  `notebook_ws`, `DEMO_LEADS`, `burp_off.json`, `routing_single_card.json`, sujets synthétiques INCHANGÉS ; aucune régénération golden ; `leads.py`/`autohunt.py`/
+  `nosqli_probe.py` intouchés.
+- **I423 check.sh vert, gate reviewer** (LIVRÉ) — fichiers hors §S13F.6 intouchés ; le reviewer est le gate ; garde dédiée `test_s13f_nosqli_…` verte.
+- **I424 nosqli reste NEW, frontmatter conforme** (CONDITIONNEL — MIGRÉ) — frontmatter 12 clés flow-style, `surface/risk/testability/wstg/hunt` == `EXPECTED["nosqli"]`
+  (`test_i246_matches_literal_table`), `param_hints [filter, search]`/`endpoint_hints []` inchangés, SEUL `budget_tokens` 1200→1500 (frontmatter ET
+  `_manifest.json`, miroir I246). / **FALLBACK (DIFFÉRÉ)** : frontmatter + entrée manifeste octet-pour-octet HEAD.
+- **I425 titre inchangé** (CONDITIONNEL — MIGRÉ) — `# NoSQL injection — detection skill` (I248). / FALLBACK : identique (titre déjà conforme à HEAD).
+- **I426 corps 8 sections** (CONDITIONNEL — MIGRÉ) — les 8 `HEADINGS8` VERBATIM dans l'ordre, aucun autre `#` ; `TEMPLATE8 = {"nosqli"}` et
+  `test_s13e_template8_stays_empty` RÉÉCRIT délibérément. / **FALLBACK (DIFFÉRÉ)** : corps 4 sections S10-A HEAD, `TEMPLATE8 = frozenset()`,
+  `test_s13e_template8_stays_empty` INCHANGÉ.
+- **I427 §2 checks** (CONDITIONNEL — MIGRÉ) — `## Méthodo de détection` porte 3–10 checks `N. [active] …? YES: … NO:`, `?`<`YES:`<`NO:`, tag max == `active`
+  (`test_i248_checks_are_binary_and_risk_tagged`). / FALLBACK : les checks restent sous `## Checks` (4 sections), I248 inchangé.
+- **I428 DENYLIST propre** (CONDITIONNEL — MIGRÉ) — I250 : AUCUN `$ne`/`$eq`/`$gt`/`$where`/`$in`/`||`/`../`/`<…>` hors PLACEHOLDERS ; phrasé token-free
+  (« not-equal operator object », « always-true condition », « query operator ») PRÉSERVÉ. / FALLBACK : corps HEAD déjà token-free, I250 inchangé.
+- **I429 pas d'URL dans le corps** (CONDITIONNEL — MIGRÉ) — `://` absent du corps (I248) ; §8 nomme WSTG-INPV-05/CWE-943/PortSwigger/OWASP SANS URL ; URLs en
+  frontmatter `source:` inchangé. / FALLBACK : corps HEAD déjà sans `://`.
+- **I430 LEXICON propre §1+§3** (CONDITIONNEL — MIGRÉ) — I251 : §1 + §3 (bullets FP inclus) + checks SANS verbe mutant ; la discussion login/lockout/auth-bypass
+  DÉPLACÉE en §5 (non scannée) ; §1/§3 read-only search/filter. / FALLBACK : FP « account lockout » reste dans le corps 4 sections (non enrôlé ⇒ non scanné par
+  I251 sur les 4 titres comme à HEAD), I251 inchangé.
+- **I431 taille + escalade/burp/routage** (CONDITIONNEL — MIGRÉ) — I249 : ≤ 80 lignes ET tokens ≤ `budget_tokens` ≤ 1500 (`budget_tokens: 1500`) ; §5 escalade
+  DÉCRITE non tirée (auth-bypass/dump humain, `nosqli_probe` refuse login/mutant) ; §6 Burp read-only ; §7 renvoie à §S13F.3. / FALLBACK : I249 tient à
+  `budget_tokens: 1200`.
+- **I432 état FALLBACK (ROUTING-ONLY)** — SI le classifieur arrête le skill-author : `git diff HEAD` VIDE sur `nosqli/SKILL.md`, l'entrée `nosqli` de
+  `vuln/_manifest.json` et `TEMPLATE8`/`test_s13e_template8_stays_empty` ; SEULES les 2 règles de routage + `MUST_ROUTE`/garde shippent ; I424–I431 restent la
+  spec non livrée (reprise sur décision utilisateur). Le skill-author STOPPE et reporte « classifier-blocked », ne reformule PAS, ne contourne PAS.
+
+### S13F.6 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/nosqli/SKILL.md` UNIQUEMENT (corps → 8 sections §S13F.2 + `budget_tokens` au frontmatter). STOPPE et reporte
+  « classifier-blocked » si un filtre de sûreté empêche l'écriture ; ne reformule PAS, ne contourne PAS (⇒ FALLBACK ROUTING-ONLY, I432).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (R2, R3 selon §S13F.3 ; JSON canonique) ; `tests/test_vuln_class_skills.py`
+  (`MUST_ROUTE` += `({"path": "/login", "params": ["username"]}, "nosqli")`, `({"params": ["email"]}, "nosqli")`, `({"path": "/search"}, "nosqli")` ; garde
+  `test_s13f_nosqli_routes_auth_surfaces_without_overmatch` ; **SI MIGRÉ** : `TEMPLATE8 = frozenset({"nosqli"})` + réécriture délibérée de
+  `test_s13e_template8_stays_empty`) ; **SI MIGRÉ** `src/bughunter/skills/vuln/_manifest.json` (miroir `budget_tokens: 1500` de l'entrée `nosqli`). Le bloc I250
+  et les hashes legacy restent INTOUCHÉS.
+- **reviewer (GATE)** → lecture seule sur les sources + `./scripts/check.sh` ; SI FALLBACK, vérifie `git diff HEAD` vide sur `nosqli/SKILL.md`, l'entrée `nosqli`
+  du manifeste et `TEMPLATE8` ; SI MIGRÉ, vérifie I424–I431 manuellement en complément des scans.
+- **Personne** : `nosqli-param`/`nosqli-tech`/`nosqli-json-request`, `nosqli_probe.py`, `skills/hunt/nosqli.md`, README, `skills/_manifest.json`, `leads.py`,
+  `autohunt.py`, `LEAD_FAMILY_MAP`, `signal_kinds`, le bloc I250, les goldens, toute autre classe/règle.
+
+### S13F.7 Hypothèses prises (S13F)
+- **hyp. 650** (LIVRÉE) R2 `medium` explicite, juste après R1, ensemble auth/identité (`username/user/email/login/uid/userid/passwd/pwd/password`), `name`/`id`
+  EXCLUS : raison — nom d'auth = signal de contexte NoSQL auth-bypass (parallèle `sqli-param-hint`/`xss-param-hint`/`ssti-param-hint`) ; exclure `name`/`id` garde
+  I323 vert et évite l'explosion de leads ; l'overlap `user`/`username` avec sqli est volontaire (login-bypass dual-classe).
+- **hyp. 651** (LIVRÉE) R3 bornée segment, défaut `medium` sans override, placée APRÈS `ssti-renderpath` (PAS entre `cmdi-cmdpath` et `ssti-renderpath`) : raison —
+  cohérent avec les règles `path` (§S13A–§S13E) ; le placement préserve les 2 assertions d'adjacence ssti ; aucun jumeau `path` sqli/xss ⇒ purement additif ;
+  lead endpoint ADVISORY (autohunt saute `param=None`).
+- **hyp. 652** (CONDITIONNELLE) SI migré, `budget_tokens 1500` et `param_hints [filter, search]`/`endpoint_hints []` GARDÉS : raison — les deux hints routent déjà
+  (R1 / aucun endpoint hint) ; les figer évite tout couplage manifeste/EXPECTED ; 1500 donne la marge aux 8 sections terses sans dépasser le plafond I249.
+- **hyp. 653** (CONDITIONNELLE) SI migré, discussion login/lockout/auth-bypass DÉPLACÉE en §5 (hors LEXICON), phrasé opérateur token-free PRÉSERVÉ : raison —
+  `\block(?:…|out)?\b` matcherait « lockout »/« lock » une fois en §3 (LEXICON scanne §1+§3) ; §5 Escalade n'est pas scannée ; I250 reste propre.
+- **hyp. 654** (STRUCTURELLE) migration gated sur le classifieur de sûreté ; FALLBACK ROUTING-ONLY si bloqué : raison — mêmes contraintes que S13E/ssti ; le routage
+  (bénin, mécanique) ship inconditionnellement, la réécriture de prose est la seule partie sujette au filtre ; le skill-author ne contourne jamais le filtre.
+- **hyp. 655** (STRUCTURELLE) nosqli = NEW ⇒ corps migré HARD-SCANNÉ par I246–I252 (contrairement aux migrations legacy cmdi/sqli/xss) : raison — `_manifest.json`
+  porte nosqli dans `vuln_class`/`skills[]` et les scans s'appliquent à tout NEW ; la spec §S13F.2 est donc écrite pour PASSER les scans, pas seulement le reviewer.

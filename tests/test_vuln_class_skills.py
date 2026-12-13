@@ -116,8 +116,9 @@ WSTG_RE = re.compile(
 HEADINGS = ["## Applies when", "## Checks", "## Benign confirmation", "## False positives"]
 # S13E (C4): a NEW skill migrated to the common §S13A 8-section template keeps every I246-I252
 # scan; only its H2 list differs, and each 4-heading zone is read from its §S13A alias.
-# Dormant: empty until a NEW skill body is actually migrated (the ssti migration is deferred).
-TEMPLATE8: frozenset[str] = frozenset()
+# S13F: the carve-out is now ACTIVE for `nosqli` — its body was migrated to the 8-heading
+# template (the classifier did not block it). The ssti migration stays deferred.
+TEMPLATE8: frozenset[str] = frozenset({"nosqli"})
 HEADINGS8 = [
     "## Priorisation & signaux de surface",
     "## Méthodo de détection",
@@ -245,6 +246,11 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     ({"path": "/preview", "params": ["template"]}, "ssti"),
     ({"path": "/greeting", "params": ["msg"]}, "ssti"),
     ({"params": ["msg"]}, "ssti"),
+    # S13F (nosqli-param-hint, nosqli-findpath): auth/identity param NAMES and document-store
+    # query/auth endpoint PATHS route nosqli via the additive layer (generic `name` never does).
+    ({"path": "/login", "params": ["username"]}, "nosqli"),
+    ({"params": ["email"]}, "nosqli"),
+    ({"path": "/search"}, "nosqli"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -517,11 +523,14 @@ def test_i247_origin_patterns_reject_off_list_urls() -> None:
 # --- I248 body --------------------------------------------------------------------------------
 
 
-def test_s13e_template8_stays_empty() -> None:
-    """I403: the §S13A 8-section carve-out is DORMANT — the ssti content migration is deferred
-    (safety filter, user decision), so no NEW skill may be read through the 8-heading aliases.
-    Enrolling a skill here must come with its migrated body and a deliberate edit of this test."""
-    assert isinstance(TEMPLATE8, frozenset) and not TEMPLATE8, sorted(TEMPLATE8)
+def test_s13f_template8_carveout_is_exactly_nosqli() -> None:
+    """S13F: the §S13A 8-section carve-out now holds EXACTLY `nosqli` — its body was migrated to
+    the 8-heading template (the classifier did not block it). The ssti migration stays deferred.
+    Every enrolled name must be a NEW skill whose body is actually migrated; enrolling or
+    retiring one is a deliberate edit of this test."""
+    assert isinstance(TEMPLATE8, frozenset)
+    assert frozenset({"nosqli"}) == TEMPLATE8, sorted(TEMPLATE8)
+    assert set(NEW) >= TEMPLATE8
 
 
 def test_i248_title_and_headings() -> None:
@@ -1052,6 +1061,43 @@ def test_s13e_ssti_routes_render_surfaces_without_overmatch() -> None:
     assert "ssti" not in evaluate(t, {"path": "/page", "params": ["name"]})[0]
     for name in ("name", "page", "subject", "content", *GENERIC_PARAM_NAMES):
         assert "ssti" not in evaluate(t, {"params": [name]})[0], name
+
+
+def test_s13f_nosqli_routes_auth_surfaces_without_overmatch() -> None:
+    """S13F: the additive nosqli-param-hint (param_name, medium) and nosqli-findpath (path,
+    segment-bounded, kind default) route document-store auth/query surfaces; the hint list is
+    anchored segment-exact (plurals/longer names never fire), the path rule is segment-bounded,
+    the generic names never route nosqli, and the existing nosqli-param stays intact."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    assert rules["nosqli-param-hint"] == {
+        "id": "nosqli-param-hint", "kind": "param_name",
+        "pattern": "^(?:username|user|email|login|uid|userid|passwd|pwd|password)$",
+        "classes": ["nosqli"], "confidence": "medium"}
+    assert rules["nosqli-findpath"] == {
+        "id": "nosqli-findpath", "kind": "path",
+        "pattern": "(?:^|/)(?:search|find|query|login|signin|authenticate|lookup)(?:/|$)",
+        "classes": ["nosqli"]}
+    assert ids.index("nosqli-param-hint") == ids.index("nosqli-param") + 1
+    for name in ("username", "user", "email", "login", "uid", "userid", "passwd", "pwd",
+                 "password", "LOGIN"):
+        assert "nosqli-param-hint" in evaluate(t, {"params": [name]})[1], name
+    for name in ("", "name", "usernames", "emails", "logins", "id", "next", "filter"):
+        assert "nosqli-param-hint" not in evaluate(t, {"params": [name]})[1], name
+    for name in ("filter", "search", "q", "query", "where", "find", "sort", "lookup"):
+        assert "nosqli-param" in evaluate(t, {"params": [name]})[1], name  # nothing dropped
+    for p in ("/search", "/find", "/query", "/login", "/signin", "/authenticate", "/lookup",
+              "/api/search", "/search/x", "/v1/find/", "/Login"):
+        assert "nosqli-findpath" in evaluate(t, {"path": p})[1], p
+    for p in ("", "/", "/logout", "/searching", "/api/finder", "/overquery", "/queries",
+              "/logins"):
+        assert "nosqli-findpath" not in evaluate(t, {"path": p})[1], p
+    assert "nosqli" in evaluate(t, {"path": "/login", "params": ["username"]})[0]
+    assert "nosqli" in evaluate(t, {"params": ["email"]})[0]
+    assert "nosqli" in evaluate(t, {"path": "/search"})[0]
+    for name in GENERIC_PARAM_NAMES:
+        assert "nosqli" not in evaluate(t, {"params": [name]})[0], name
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

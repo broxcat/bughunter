@@ -139,7 +139,7 @@
       "risk": "active",
       "testability": "deterministic",
       "hunt": [],
-      "budget_tokens": 1200,
+      "budget_tokens": 1500,
       "version": 1,
       "source": [
         "https://portswigger.net/web-security/nosql-injection",

@@ -90,6 +90,15 @@
       ]
     },
     {
+      "id": "nosqli-param-hint",
+      "kind": "param_name",
+      "pattern": "^(?:username|user|email|login|uid|userid|passwd|pwd|password)$",
+      "classes": [
+        "nosqli"
+      ],
+      "confidence": "medium"
+    },
+    {
       "id": "cmdi-param",
       "kind": "param_name",
       "pattern": "^(?:cmd|exec|command|run|ping|host|hostname|ip|addr|domain|target|url|dns|lookup)$",
@@ -180,6 +189,14 @@
       "pattern": "(?:^|/)(?:render|preview|template|greeting)(?:/|$)",
       "classes": [
         "ssti"
+      ]
+    },
+    {
+      "id": "nosqli-findpath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:search|find|query|login|signin|authenticate|lookup)(?:/|$)",
+      "classes": [
+        "nosqli"
       ]
     },
     {
