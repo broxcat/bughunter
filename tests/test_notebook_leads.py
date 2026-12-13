@@ -70,13 +70,13 @@ DEMO_ROWS = [
     "| 2 | medium | api.demo.example | /api/session | - | cors (cors-path) |",
     "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path); idor "
     "(idor-objpath) |",
-    "| 4 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path); idor "
+    "| 4 | medium | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param, "
+    "sqli-param-hint); xss (xss-param) |",
+    "| 5 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path); idor "
     "(idor-objpath) |",
-    "| 5 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |",
-    "| 6 | low | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param); xss "
-    "(xss-param) |",
-    "| 7 | low | api.demo.example | /api/v1/users/123 | id | sqli (sqli-param); xss "
-    "(xss-param) |",
+    "| 6 | medium | api.demo.example | /api/v1/users/123 | id | sqli (sqli-param, "
+    "sqli-param-hint); xss (xss-param) |",
+    "| 7 | medium | blog.demo.example | /xmlrpc.php | - | xxe (xxe-path) |",
 ]
 # (host, path, param, vuln_class, signal, confidence, endpoint_ids) — §S10-C2.6, in order
 DEMO_LEADS = [
@@ -87,6 +87,8 @@ DEMO_LEADS = [
      ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/orders/77", "id", "sqli", "sqli-param", "low",
      ["ep_api_orders"]),
+    ("api.demo.example", "/api/v1/orders/77", "id", "sqli", "sqli-param-hint", "medium",
+     ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/orders/77", "id", "xss", "xss-param", "low",
      ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/users/123", None, "cors", "cors-path", "medium",
@@ -94,6 +96,8 @@ DEMO_LEADS = [
     ("api.demo.example", "/api/v1/users/123", None, "idor", "idor-objpath", "medium",
      ["ep_api_users"]),
     ("api.demo.example", "/api/v1/users/123", "id", "sqli", "sqli-param", "low",
+     ["ep_api_users"]),
+    ("api.demo.example", "/api/v1/users/123", "id", "sqli", "sqli-param-hint", "medium",
      ["ep_api_users"]),
     ("api.demo.example", "/api/v1/users/123", "id", "xss", "xss-param", "low",
      ["ep_api_users"]),
@@ -354,9 +358,11 @@ def test_i280_seven_endpoints_of_one_target_give_one_lead_and_five_sorted_ids() 
     eps.append(ep("https://api.demo.example/api/x", eid=""))  # an empty id is never listed
     report = route(eps)
     # v1.53 (S10-C2b): `q` now also routes the sqli/xss catch-all (low).
+    # v1.58 (S13C): `q` is a hint name, so sqli-param-hint (medium) also fires (additive).
     assert keys(report) == [("api.demo.example", "/api/x", None, "cors", "cors-path"),
                             ("api.demo.example", "/api/x", "q", "nosqli", "nosqli-param"),
                             ("api.demo.example", "/api/x", "q", "sqli", "sqli-param"),
+                            ("api.demo.example", "/api/x", "q", "sqli", "sqli-param-hint"),
                             ("api.demo.example", "/api/x", "q", "xss", "xss-param")]
     for lead in report.leads:
         assert lead.endpoint_ids == ("ep_a", "ep_b", "ep_c", "ep_d", "ep_e")
@@ -396,6 +402,7 @@ def test_i281_param_path_and_response_content_type_granularity() -> None:
         ("/svc", None, "xxe", "xxe-soap-response", "medium", "endpoints.jsonl", ("ep_s",)),
         ("/q", "filter", "nosqli", "nosqli-param", "high", "endpoints.jsonl", ("ep_n",)),
         ("/q", "filter", "sqli", "sqli-param", "low", "endpoints.jsonl", ("ep_n",)),
+        ("/q", "filter", "sqli", "sqli-param-hint", "medium", "endpoints.jsonl", ("ep_n",)),
         ("/q", "filter", "xss", "xss-param", "low", "endpoints.jsonl", ("ep_n",)),
     }
 
@@ -499,8 +506,9 @@ def test_i282_path_kind_off_routes_no_path_lead(ws: Path, tmp_path: Path) -> Non
     doc = leads_doc(ws)
     assert doc["state"] == "ok"
     # with path off, cors-path/xxe-path drop; param rules remain: or-param on `next`, plus the
-    # sqli/xss catch-all on `id` (users, orders) and `next`.
-    assert {x["signal"] for x in doc["leads"]} == {"or-param", "sqli-param", "xss-param"}
+    # sqli/xss catch-all on `id` (users, orders) and `next`, plus sqli-param-hint on `id`.
+    assert {x["signal"] for x in doc["leads"]} == {"or-param", "sqli-param", "sqli-param-hint",
+                                                   "xss-param"}
 
 
 def test_i282_tech_kind_off_routes_no_tech_lead() -> None:

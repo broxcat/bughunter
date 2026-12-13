@@ -90,6 +90,15 @@
       "confidence": "medium"
     },
     {
+      "id": "sqli-param-hint",
+      "kind": "param_name",
+      "pattern": "^(?:id|pid|uid|cat|category|search|q|query|filter|sort|order|orderby|name|user|username|page|item|product|year)$",
+      "classes": [
+        "sqli"
+      ],
+      "confidence": "medium"
+    },
+    {
       "id": "sqli-param",
       "kind": "param_name",
       "pattern": "^.+$",

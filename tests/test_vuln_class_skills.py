@@ -55,7 +55,7 @@ LEGACY: dict[str, dict[str, str]] = {
         "payloads.md": "a73c82accff7763affe967d0fea0220355259b0150842f95b48308eb19f08549",
     },
     "sqli": {
-        "SKILL.md": "f301a5da143cf251309bd9ac58d93c0df68699b6f2ee5e061ed65a1bf8e55cfe",
+        "SKILL.md": "3c768c396a8a7b9ddee8dcbf18bbfb69ce2ea9fa4a00f852aca2ea86ae86183b",
         "payloads.md": "01cee49f5fbb58825b26c555e83e69e4501175c4c627a00765534e3aa9fd7b8d",
     },
     "xss": {
@@ -211,6 +211,10 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     # param name is off the cmdi name-list (the observed /ip?search= gap).
     ({"path": "/ip", "params": ["search"]}, "cmdi"),
     ({"path": "/ping", "params": ["host"]}, "cmdi"),
+    # S13C (sqli-param-hint): a high-signal param NAME routes sqli via the additive hint layer.
+    ({"path": "/search", "params": ["q"]}, "sqli"),
+    ({"path": "/list", "params": ["cat"]}, "sqli"),
+    ({"path": "/items", "params": ["sort"]}, "sqli"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -912,6 +916,25 @@ def test_s13b_cmdi_cmdpath_routes_command_paths_without_overmatch() -> None:
         assert "cmdi-cmdpath" in evaluate(t, {"path": p})[1], p
     for p in ("", "/", "/logout", "/static/main.js", "/runner", "/clipboard", "/description"):
         assert "cmdi-cmdpath" not in evaluate(t, {"path": p})[1], p
+
+
+def test_s13c_sqli_param_hint_routes_high_signal_names_without_overmatch() -> None:
+    """S13C (I385): the additive sqli-param-hint param_name rule fires on high-signal names
+    and is anchored segment-exact, so a name off the hint-list never fires it — while the
+    low sqli-param catch-all still fires on those names (nothing dropped)."""
+    t = _class_map()
+    hints = ("id", "pid", "uid", "cat", "category", "search", "q", "query", "filter", "sort",
+             "order", "orderby", "name", "user", "username", "page", "item", "product", "year")
+    for name in hints:
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "sqli-param-hint" in fired, name
+    for name in ("next", "url", "csrftoken", "submit", "idx", "userid", "category_id"):
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "sqli-param-hint" not in fired, name
+        assert "sqli-param" in fired, name  # the low catch-all still fires (additive)
+    assert "sqli" in evaluate(t, {"path": "/search", "params": ["q"]})[0]
+    assert "sqli" in evaluate(t, {"path": "/list", "params": ["cat"]})[0]
+    assert "sqli" in evaluate(t, {"path": "/items", "params": ["sort"]})[0]
 
 
 def test_i252_reference_semantics_ordered_union() -> None:

@@ -5,157 +5,62 @@ triggers: ["sql injection", "sqli", "WSTG-INPV-05", "CWE-89", "boolean blind", "
 wstg: ["WSTG-INPV-05"]
 budget_tokens: 3000
 version: 1
+source:
+  - https://portswigger.net/web-security/sql-injection
+  - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+  - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
 ---
 
-# Objectif
-Decide whether one parameter reaches a SQL query unsafely (SQL Injection — WSTG-INPV-05,
-CWE-89). Produce a confirmed hypothesis + finding ONLY when a BENIGN injectability signal is
-captured as raw evidence. **This probe proves INJECTABILITY, never data.** It never extracts
-rows, never reads `information_schema`, never bypasses auth, never runs a destructive or stacked
-query. Escalation to data impact is a human's job, in scope.
+# SQL injection — detection & methodology skill
 
-**What is proven.** A positive means the parameter's value is interpreted as SQL (a controllable
-boolean predicate changes the result set the same way every time, OR a stray quote makes the
-database's own error surface). That is a necessary, high-signal condition for SQLi and the point
-where a human confirms impact.
+## Priorisation & signaux de surface
+Classer d'abord les points où une valeur utilisateur atteint une requête SQL :
+- NOMS de params à HAUT signal : `id, pid, uid, cat, category, search, q, query, filter, sort, order, name, user, page, item, product, year` (+ `orderby`, `username`). Ce sont les noms que lit le routage (voir §7).
+- CONTEXTES d'injection où la valeur peut atterrir, à identifier pour choisir la bonne sonde : NUMÉRIQUE non quoté (`WHERE id=HERE`), CHAÎNE entre quotes simples (`WHERE id='HERE'`), `ORDER BY` (seul un différentiel numérique / ordinal de colonne s'applique, pas de quote), et LIKE / contexte parenthésé à double-parenthèse (`WHERE (id=…)`, `LIKE ('%…%')`).
+Ces signaux de surface sont ce que lit le routage (voir §7).
 
-# Ce qu'est la vuln (comprendre pour expliquer)
-SQL injection happens when untrusted input is concatenated into a SQL statement instead of being
-passed as a bound parameter, so the input's quotes/keywords change the query's structure. Impact
-ranges from authentication bypass and cross-account data theft to full database read/write and,
-via file or command primitives, host compromise. The defence is **parameterised queries /
-prepared statements** (and least-privilege DB accounts); input filtering alone is bypassable. A
-PDO/prepared sink is NOT injectable — that is a TRUE NEGATIVE and must yield zero findings.
+## Méthodo de détection
+Préconditions : un endpoint du ledger avec un param injectable, `"sqli"` absent de `tested_for` ; point donné comme `{url, param, method}` ; `method` = `GET` (param en query) ou `POST` (param en body) ; identité optionnelle en LABEL si le sink est derrière auth (jamais le token brut) ; `extra_params` = champs co-requis que le handler attend (ex. DVWA `{"Submit":"Submit"}`), envoyés à CHAQUE requête, baseline incluse ; `enable_timing` OFF par défaut (le time-based charge le serveur).
+Démarche, read-only, pilotée par l'outil :
+1. Appeler `sqli_probe{url, param, method:"GET|POST", identity:"<label ou omis>", extra_params:{…}, enable_timing:false}`.
+2. L'outil récupère une BASELINE bénigne (la valeur brute, ex. `1`), puis, par variante de contexte (chaîne / numérique / commentaire `-- -` / `#`), envoie une quote qui casse la syntaxe et une paire booléenne inerte TRUE/FALSE, du plus simple au plus évasif, et s'ARRÊTE au premier signal confirmé. Octets bruts requête/réponse de la baseline ET de chaque tentative écrits sur disque.
+3. Lire `facts.confirmed` (bool, décision du CODE), `facts.signal_type` (`boolean`/`error`/`timing`), `facts.variant_used`, `facts.engine`, `facts.status`, et le `diff` fourni.
+4. Appliquer §3 (sondes positives) et §4 (faux positifs) aux FAITS capturés, jamais à une intuition. Marquer l'endpoint `tested_for += ["sqli"]` quel que soit le résultat.
 
-Signal shapes (see `payloads.md`): in-band **error-based** (the DB error leaks into the page),
-**boolean-blind** (no error/data, but a true/false condition flips a visible difference), and
-**time-based blind** (a conditional `SLEEP` delays the response). This probe uses the first two
-by default and the third only when timing is explicitly enabled.
+SECOND-ORDRE (stocké-puis-exécuté, DVWA-high). Certains sinks n'exécutent pas la valeur là où elle est soumise : elle est STOCKÉE à un *setter* (écriture d'état serveur) puis interpolée dans une requête SQL à un *reader* distinct qui la rend. GATÉ derrière `--enable-second-order` (car le setter écrit un état) ; le point porte alors un `setter{url,param,method,extra_params}` optionnel, ses propres `url`/`param` décrivant le reader. Démarche : `sqli_probe` POSTe chaque payload bénin au setter, PUIS lit le reader, et applique la confirmation binaire à la réponse du READER. La paire setter→reader s'exécute dans UN SEUL contexte de session : CHAQUE requête porte l'identité ENTIÈRE — le cookie de session ET tout autre cookie d'identité (ex. DVWA `security=high`) — fusionnée avec toute session émise par le setter en UN seul en-tête `Cookie`. `facts.setter_cookie_names`/`facts.reader_cookie_names` reportent les NOMS de cookies envoyés (noms seulement, jamais de valeur — redaction-safe) : sur un DVWA-high réel `reader_cookie_names` DOIT contenir `PHPSESSID` ET `security`, sinon le reader lit au mauvais niveau et un résultat nul est un artefact de mesure, pas un vrai négatif. La divergence est mesurée de façon INDÉPENDANTE DE LA TAILLE (on compte les caractères qui diffèrent, pas un ratio de page entière), car le reader ne surface qu'au plus UNE ligne bornée par `LIMIT` au milieu d'une page de chrome.
 
-# Préconditions
-- A target endpoint from the ledger with an injectable parameter, `"sqli"` NOT in its
-  `tested_for`. The point is given as `{url, param, method}`.
-- `method` is `GET` (param in the query) or `POST` (param in the form body).
-- An optional authenticated identity LABEL if the sink is behind auth. Pass the label, never the
-  raw credential.
-- `extra_params`: co-required fields the handler needs (e.g. DVWA's `{"Submit":"Submit"}`).
-- `enable_timing`: pass `true` ONLY when the run opted into the time-based signal
-  (`--enable-timing`); it is OFF by default because it loads the server.
+## Sondes de confirmation bénignes (par contexte / moteur)
+La SEULE confirmation est un signal d'INJECTABILITÉ bénin, reproductible et absent de la baseline (`facts.confirmed == true` encode exactement ceci) :
+- Différentiel BOOLÉEN : `… AND 1=1` se comporte comme la baseline ET `… AND 1=2` diverge, et ce sur les DEUX essais indépendants (reproductible, jamais un coup unique). Jamais un `OR 1=1` mono-requête. La paire ÉLARGISSANTE `OR '1'='1'` / `OR '1'='2'` sert UNIQUEMENT d'oracle 0/1 en second-ordre, BORNÉE à UNE ligne par `LIMIT`, jamais un contournement d'auth/login.
+- Par CONTEXTE : CHAÎNE quote-simple (`1' AND '1'='1` / `1' AND '1'='2`, quotes rééquilibrées par le littéral de fin) ; NUMÉRIQUE / non quoté (`1 AND 1=1` / `1 AND 1=2`, sans quote) ; COMMENTAIRE-terminé pour jeter une clause de fin (`-- -` avec l'espace final, ou MySQL `#`). Le contexte LIKE / double-parenthèse et les autres contextes parenthésés (`WHERE (id=…)`, `LIKE ('%…%')`) sont atteints par la variante parenthésée de la sonde d'erreur `1')`. `ORDER BY` : contexte où seul un différentiel numérique / ordinal de colonne s'applique (pas de quote).
+- ERREUR : une quote isolée `'` (et `')`) fait apparaître une erreur SQL per-moteur CONNUE, ABSENTE de la baseline. Signatures résumées (regex exactes dans `payloads.md`) : MySQL/MariaDB (`error in your SQL syntax`, `com.mysql.jdbc`), PostgreSQL (`syntax error at or near`, `PSQLException`), MSSQL (`Unclosed quotation mark`, `Microsoft SQL Server`), Oracle (`ORA-#####`, `quoted string not properly terminated`), SQLite (`unrecognized token`, `sqlite3.OperationalError`).
+- TEMPS (GATÉ, `--enable-timing` seul, OFF par défaut — charge le serveur) : UN `SLEEP` borné ≤3s plus un contrôle `SLEEP(0)` ; forme MySQL mono-instruction UNIQUEMENT ; confirmé seulement si le `SLEEP` est lent ET le contrôle ET la baseline sont rapides. JAMAIS un délai par requête empilée.
+Référence complète per-contexte / per-moteur (bénigne) : `vuln/sqli/payloads.md`.
 
-# Méthode pas-à-pas
-1. Call `sqli_probe` with:
-   `{"url":"…", "param":"<name>", "method":"GET|POST", "identity":"<label or omit>",
-     "extra_params":{"<co-required>":"<value>"}, "enable_timing": false}`.
-   The tool fetches a benign BASELINE (the raw value, e.g. `1`), then, per context variant
-   (string / numeric / `-- -` comment / `#` comment), sends a syntax-breaking quote and a
-   boolean TRUE/FALSE pair, simplest → most evasive, stopping at the first confirmed signal. It
-   writes the raw request/response bytes of the baseline and every attempt to disk.
-2. Read `facts.confirmed` (bool — the CODE's decision), `facts.signal_type`
-   (`boolean`/`error`/`timing`), `facts.variant_used`, `facts.engine` (for error/timing),
-   `facts.status`, and the tool-provided `diff`.
-3. Apply Signal POSITIF / Faux positifs below to the captured facts — never to a guess.
-4. Mark the endpoint `tested_for += ["sqli"]` regardless of outcome.
+## Notes filtres / WAF (détection, bénin)
+DÉTECTION uniquement, pour distinguer un BLOCAGE d'une VULN :
+- Quote vs sans quote : si `'` est strippé/échappé, le contexte NUMÉRIQUE (`1 AND 1=1`) prouve l'injection SANS aucune quote.
+- Style de commentaire : échanger `-- -` ↔ `#` selon le moteur et pour jeter une clause de fin ; casse (`aNd`) et espacement `/**/` — conceptuel, payloads inertes.
+- Reconnaître un leurre : une page 403/WAF peut DIFFÉRER de la baseline SANS prouver l'injection ; seuls un différentiel booléen reproductible ou une erreur SQL absente de la baseline la prouvent. Un payload reflété (valeur visible, aucun changement de comportement) est de la réflexion, pas du SQLi. Aucun bypass armé offensif.
 
-# Signal POSITIF (binary)
-A finding needs AT LEAST ONE of these, reproducible and absent from the baseline
-(`facts.confirmed == true` encodes exactly this):
-- **Boolean differential:** the TRUE payload (`… AND 1=1`) makes the page match the BASELINE
-  AND the FALSE payload (`… AND 1=2`) makes it DIVERGE from the baseline AND the two differ —
-  and this holds across BOTH independent trials (reproducible, not a one-off on a flaky page).
-- **Error-based:** a syntax-breaking value (a stray `'`) makes a KNOWN per-DBMS SQL error
-  signature appear in the response that was ABSENT from the baseline.
-- **Time-based (only if `enable_timing`):** one bounded `SLEEP(n)` payload is slow while a
-  `SLEEP(0)` control and the baseline are both fast.
-In all cases the raw request/response of the successful attempt were written to disk (refs exist).
+## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)
+Pour l'analyste humain uniquement — DÉCRIT, jamais automatisé. Un SQLi confirmé peut s'enchaîner en contournement d'auth, vol de données inter-comptes, lecture/écriture complète de la base, et via des primitives fichier/commande en compromission de l'hôte — de quoi coter la gravité (HIGH). L'outil s'ARRÊTE au SEUL signal bénin d'injectabilité : il n'extrait JAMAIS de lignes, ne lit JAMAIS `information_schema`/`pg_catalog`/`sqlite_master`, ne lance aucun dump de colonnes par `UNION`, aucun contournement d'auth `OR 1=1`, aucune instruction empilée `;`, ni aucun `DROP`/`UPDATE`/`DELETE`/`INSERT`/`INTO OUTFILE`/`LOAD_FILE`. L'escalade est manuelle, autorisée, hors du chemin automatique de l'outil.
 
-# Faux positifs à EXCLURE (binary)
-Reject (NOT a SQLi finding) if any holds — each maps to `facts.confirmed == false`:
-- **Parameterised / escaped sink:** TRUE and FALSE both look like the baseline (or both differ
-  the same way) — the predicate is not interpreted as SQL. A prepared statement is a true
-  negative; report NOTHING.
-- **Non-reproducible / flaky differential:** the TRUE≈baseline, FALSE≠baseline pattern appears
-  in one trial but not the other (dynamic page, caching, random content). One coincidence is not
-  injectability.
-- **Pre-existing error:** the SQL error signature is ALSO present in the baseline response — the
-  page always shows it, so it was not caused by the injection.
-- **Uniformly slow host (timing):** the sleep payload is slow but so is the `SLEEP(0)` control
-  or the baseline — the latency is the server, not a conditional delay.
+## Burp MCP vs proxy — quand / pourquoi
+Recourir à Burp quand le sink n'est atteignable qu'après navigation / état applicatif / auth. Capturer la requête RÉELLE via l'historique du proxy Burp / l'import MCP (LECTURE SEULE) plutôt que de deviner les `extra_params`. Le proxy sert à OBSERVER la navigation réelle ; l'objectif reste d'atteindre le sink et d'y obtenir le signal bénin d'injectabilité, read-only.
 
-# Critère de sortie
-If Signal POSITIF holds with captured refs:
-1. Append `Hypothesis(family="sqli", wstg=["WSTG-INPV-05"], state="confirmed", endpoint_id=…)`.
-2. Append `Finding`:
-   `cwe:["CWE-89"], wstg:["WSTG-INPV-05"], severity:"HIGH", status:"draft",`
-   `evidence:{request_ref, response_ref, diff, captured:true}`, and `repro_steps` a validator can
-   replay from the steps alone (url, param, method, identity label, the variant + signal_type
-   used, and that the proof is benign INJECTABILITY — no data was extracted).
-If Signal POSITIF does NOT hold, write `Hypothesis(state="rejected", reject_reason=…)` and STOP.
-**No captured raw evidence ⇒ no finding** — the memory façade rejects a finding whose
-`evidence.captured` is not `true`; never fabricate refs, never report from a status code, a
-one-off differential, or an error that already lived in the baseline.
+## Crochets de routage « surface → classe »
+sqli déclare des signaux de surface de NOM de param, mappés sur DEUX règles de `_class_map.json` (lead ADVISORY, routé depuis le recon, rien n'est envoyé) :
+- NOMS à HAUT signal (`id, pid, uid, cat, category, search, q, query, filter, sort, order, orderby, name, user, username, page, item, product, year`) → règle `sqli-param-hint`, kind `param_name`, confiance `medium`.
+- Catch-all universel — TOUT nom de param non vide → règle `sqli-param`, kind `param_name`, confiance `low`.
+L'identité d'un lead étant `(host, path, param, vuln_class, rule_id)`, un param-hint produit DEUX leads sqli distincts (même classe, signal différent). Voir le contrat de routage §S13C.3 / §S13A.3.
 
-# Second-order (stored-then-executed) — WSTG-INPV-05
-Some sinks don't execute the input where it is submitted: the value is STORED at one endpoint
-(the *setter*, a state WRITE) and only later interpolated into a SQL query when a DIFFERENT
-endpoint (the *reader*) renders it. DVWA-high is the canonical shape:
-`POST /vulnerabilities/sqli/session-input.php` stores `id`, then `GET /vulnerabilities/sqli/`
-runs `WHERE user_id='<stored>' LIMIT 1`.
-
-- **Gated**: because the setter WRITES server state, second-order mode is OFF by default and runs
-  only behind the CLI's `--enable-second-order`. The accounts.json point adds an optional
-  `setter{endpoint,param,method,extra_params}`; its own `endpoint`/`param` then describe the
-  reader. Without a `setter`, the point stays single-request (unchanged).
-- **Method (DVWA-high)**: `sqli_probe` POSTs each benign payload to the setter, then reads the
-  reader, and applies the binary confirmation to the READER's response. The baseline is a benign
-  **non-existent id** (`999`) posted via the setter then read → the reader returns ZERO rows.
-  The boolean oracle is the widening pair `999' OR '1'='1' -- -` (→ ONE `LIMIT`-bounded row — a
-  reproducible divergence) vs `999' OR '1'='2' -- -` (→ still zero rows, like the baseline); the
-  error signal is a known SQL error (from `999'`) absent from the reader's baseline. Confirmed
-  only when the widening TRUE diverges AND the FALSE stays at the baseline, reproducibly over 2
-  trials, and/or the error signal fires.
-- **Divergence is measured size-independently**: the reader surfaces at most ONE `LIMIT`-bounded
-  row (~tens of chars) inside a full page of chrome (a DVWA reader is ~4 KB), so the whole-page
-  similarity ratio used single-request would read that one-row delta as "same page" and MISS it.
-  The second-order path instead counts the DIFFERING characters (independent of how much identical
-  chrome surrounds them), so a true 1/0 divergence is caught on a real target.
-- **Session continuity (load-bearing)**: the setter→reader pair runs in ONE session context. EVERY
-  request carries the WHOLE identity — the session cookie AND every other identity cookie, notably
-  DVWA's `security=high` — merged with any session the setter mints (`Set-Cookie`) into one explicit
-  `Cookie` header. If only the session cookie travels, the reader reads at the WRONG level (DVWA
-  falls back to the parameterised default) → no divergence → false negative. Verify this on a run:
-  `facts.setter_cookie_names` / `facts.reader_cookie_names` list the cookie NAMES actually sent
-  (names only — never values, redaction-safe). On a real DVWA-high target `reader_cookie_names` MUST
-  contain both `PHPSESSID` and `security`; if `security` is missing, the reader is reading at the
-  wrong level and a zero result is a measurement artefact, NOT a true negative.
-- **Signal POSITIF** is identical to the single-request case, measured on the reader, and
-  `facts` additionally carry `second_order=true`, `setter_endpoint`, `reader_endpoint`,
-  `setter_cookie_names`, `reader_cookie_names`.
-- **Faux positifs à EXCLURE** (same binary bar, on the reader): a flaky reader, a one-off
-  non-reproducible divergence, a SQL error already present in the reader's baseline, OR a setter
-  whose write has no effect on the reader (no divergence) — all ⇒ no finding. A PDO/prepared
-  reader is a true negative (zero false positive).
-- **Still benign**: the `OR '1'='1'` / `OR '1'='2'` pair is the standard boolean DETECTION
-  payload (see the source skills), used here ONLY as a 0/1 divergence oracle on a DATA reader and
-  **bounded by the reader's `LIMIT`** — it surfaces at most one row, never reads a column, never
-  dumps a table, and is NOT a login/auth bypass (that — "an auth bypass that connects" — stays
-  forbidden; it is a different, out-of-scope target). The setter only ever writes these benign
-  differential/error payloads — no UNION, no `information_schema`, no stacked or destructive
-  statement.
-
-# Pour aller plus loin
-On demand, load `vuln/sqli/payloads.md` for per-context benign probes (string / numeric /
-comment styles), the per-DBMS error signatures, and the gated time-based form. Conceptual and
-BENIGN only — boolean predicates, a syntax-breaking quote and a bounded `SLEEP`; NEVER a `UNION`
-read, an `information_schema` dump, an `OR 1=1` auth bypass, a stacked `;` statement, or any
-`DROP`/`UPDATE`/`DELETE`/`INTO OUTFILE`. The confirmation stays the injectability differential.
-
-# Credits
-Methodology ADAPTED (not copied) from two open-source Claude security skill collections —
-**Claude-Red** (github.com/SnailSploit/claude-red, `Skills/web/offensive-sqli/SKILL.md`) and
-**Claude-BugHunter** (github.com/elementalsouls/Claude-BugHunter, `skills/hunt-sqli/SKILL.md`).
-Taken from them: the DETECTION layer only — a single quote to trigger a DB error, the boolean
-true/false differential, and the per-engine time-based signals + error strings. Deliberately
-DROPPED (out of scope here): their extraction/exploitation layer (UNION column dumps,
-`information_schema`/`sqlite_master` reads, `OR 1=1` auth bypass, sqlmap/ghauri automation).
-Reformulated into bughunter's binary, evidence-first, benign-injectability-only criteria and
-grounded in OWASP WSTG-INPV-05.
+## WSTG / CWE & sources attribuées
+- WSTG-INPV-05 (Testing for SQL Injection). CWE-89 (SQL Injection).
+- Couche DÉTECTION uniquement ; aucun texte WSTG ni payload armé copié.
+- Sortie : POSITIF ⇒ `Hypothesis(family="sqli", state="confirmed")` + `Finding{cwe:["CWE-89"], wstg:["WSTG-INPV-05"], severity:"HIGH", evidence:{request_ref, response_ref, diff, captured:true}}`. Un finding second-ordre est titré `Second-order SQL injection on <reader> [<param>]` et son `repro_steps[0]` nomme le couple setter→reader. Pas de preuve brute capturée ⇒ pas de finding (la façade mémoire rejette `evidence.captured != true`). Faux positif ⇒ `Hypothesis(state="rejected")` et STOP.
+- Sources attribuées (= clé `source:` ci-dessus) :
+  - https://portswigger.net/web-security/sql-injection
+  - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+  - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+- La méthodo de détection adapte aussi les deux collections open-source de skills Claude (Claude-Red, Claude-BugHunter) créditées dans les Acknowledgements du README ; leurs URLs de dépôt ne sont PAS dans `source:` (hors allowlist du frontmatter — le README porte ce crédit).

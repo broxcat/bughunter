@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.57 — S13B-CMDI FIGÉ : la classe cmdi migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + routage context-aware « surface → classe » étendu aux ENDPOINTS à sémantique commande (détection seule) (2026-12-13, branche `feat/s13b-cmdi-skill`, base 878108b)** :
+> **Statut : v1.58 — S13C-SQLI FIGÉ : la classe sqli migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, INJECTABILITÉ seule) + routage context-aware « surface → classe » affiné par une couche ADDITIVE de hints de NOM de param (détection seule) (2026-12-13, branche `feat/s13c-sqli-skill`, base dd26c63)** :
+> PLAN SEUL (aucun code). Jumeau structurel exact de S13B appliqué à sqli. sqli RESTE dans l'INDEX legacy (`manifest.legacy`) : son corps libre devient le gabarit 8 sections (signatures d'erreur per-moteur MySQL/MariaDB, PostgreSQL, MSSQL, Oracle, SQLite ; per-contexte string/numérique/commentaire `-- -` & `#` ; cas LIKE/parenthèses couvert par `1')` ; note ORDER BY ; méthodo SECOND-ORDRE préservés), son frontmatter garde la forme legacy + `source:` attribuées (même allowlist que README Acknowledgements) ; `payloads.md` INCHANGÉ octet-pour-octet. INJECTABILITÉ seule (quote cassée, booléens inertes ET 1=1/1=2, signatures d'erreur per-moteur) ; AUCUNE extraction (ni UNION exfil, ni information_schema/sqlite_master), AUCUN dump ; time-based BORNÉ et opt-in `--enable-timing`, escalade DÉCRITE pour l'humain, jamais tirée par l'outil. Routage : on GARDE le catch-all `sqli-param` (`^.+$`, low) EXACTEMENT et on AJOUTE UNE règle `param_name` `sqli-param-hint` (liste de noms suggestifs ancrée & segment-exacte, confiance `medium` — override parallèle `cmdi-param`). Le seul hint présent en fixture est `id` (2 endpoints in-scope) ⇒ EXACTEMENT +2 leads `sqli-param-hint` : goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS` régénérés additivement ; `dropped_out_of_scope==8` INCHANGÉ (`url` pas un hint). AUCUNE nouvelle signal kind. README / `_manifest.json` / `leads.py` / `autohunt.py` / `sqli_probe.py` / `payloads.md` INTOUCHÉS. I379–I390, hyp. 627–633.
+>
+> **Historique — v1.57 — S13B-CMDI FIGÉ : la classe cmdi migrée au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + routage context-aware « surface → classe » étendu aux ENDPOINTS à sémantique commande (détection seule) (2026-12-13, branche `feat/s13b-cmdi-skill`, base 878108b)** :
 > PLAN SEUL (aucun code). Jumeau structurel de S13A appliqué à cmdi. cmdi RESTE dans l'INDEX legacy (`manifest.legacy`) : son corps libre devient le gabarit 8 sections, son frontmatter garde la forme legacy + `source:` attribuées (même allowlist que README Acknowledgements) ; `payloads.md` INCHANGÉ octet-pour-octet. Routage : NOUVELLE règle `path` `cmdi-cmdpath` dans `_class_map.json` (segment de chemin à sémantique commande — `ping|exec|cmd|command|run|dns|nslookup|traceroute|tracert|ip|netstat|whois|lookup`, borné `(?:^|/)…(?:/|$)`), classe `cmdi`, confiance `medium` (défaut path-kind, AUCUN override) ; EXTENSION additive de `cmdi-param` (+`hostname`/`addr`/`target`, override `medium` conservé). AUCUNE nouvelle signal kind. BÉNIN only : aucun payload armé, reverse shell, chaîne destructive ni exfiltration ; escalade DÉCRITE pour l'humain ; tout signal temporel borné et opt-in `--enable-timing` (cmdi_probe n'a pas de timing). Aucun fixture n'a de chemin à sémantique commande ni de param `addr`/`target`/`hostname` ⇒ ZÉRO nouveau lead : goldens `notebook_ws` + `DEMO_LEADS` INCHANGÉS ; `routing_single_card.json`/`burp_off.json` non concernés (corps cmdi non embarqué). README / `_manifest.json` / `leads.py` / `autohunt.py` / `cmdi_probe.py` INTOUCHÉS. I368–I378, hyp. 621–626.
 >
 > **Historique — v1.56 — S13A-SKILL-FRAMEWORK FIGÉ : gabarit méthodologique commun SKILL.md (8 sections, BÉNIN) + contrat de routage context-aware « surface → classe », appliqués à la classe de référence IDOR (détection seule) (2026-12-13, branche `feat/s13a-skill-framework`, base cca6151)** :
@@ -586,6 +589,15 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.58 (2026-12-13, S13C-SQLI — classe sqli migrée au gabarit méthodo SKILL.md + routage « surface → classe » affiné par une couche additive de hints de nom de param)** — PLAN SEUL.
+  « Incrément S13C-SQLI » (fin du fichier), jumeau structurel exact de S13B appliqué à sqli (INJECTABILITÉ seule). sqli RESTE legacy ; corps libre → gabarit
+  8 sections (per-moteur MySQL/MariaDB/PostgreSQL/MSSQL/Oracle/SQLite, per-contexte string/numérique/commentaire `-- -` & `#`, cas LIKE/parenthèses `1')`, note
+  ORDER BY, méthodo SECOND-ORDRE — tous préservés dans la réécriture), frontmatter legacy + `source:` attribuées ; `payloads.md` INCHANGÉ octet-pour-octet.
+  BÉNIN only : aucune extraction (ni UNION, ni information_schema/sqlite_master), aucun dump ; time-based BORNÉ opt-in `--enable-timing` ; escalade DÉCRITE,
+  jamais tirée. Routage ADDITIF : KEEP `sqli-param` (`^.+$`, low) + ADD `sqli-param-hint` (`param_name`, confiance `medium`, liste de noms suggestifs ancrée
+  `^(?:id|pid|uid|cat|category|search|q|query|filter|sort|order|orderby|name|user|username|page|item|product|year)$`), placée AVANT le catch-all. Fixture :
+  seul `id` est un hint (2 endpoints) ⇒ +2 leads `sqli-param-hint` (medium) ⇒ goldens `notebook_ws` {leads.json,hunt.md} + `DEMO_LEADS` régénérés additivement ;
+  `dropped_out_of_scope==8` INCHANGÉ. README / `_manifest.json` / `leads.py` / `autohunt.py` / `sqli_probe.py` / `payloads.md` INTOUCHÉS. I379–I390, hyp. 627–633.
 - **v1.57 (2026-12-13, S13B-CMDI — classe cmdi migrée au gabarit méthodo SKILL.md + routage « surface → classe » étendu aux endpoints à sémantique commande)** — PLAN SEUL.
   « Incrément S13B-CMDI » (fin du fichier), jumeau structurel de S13A appliqué à cmdi (détection seule). cmdi RESTE legacy ; corps libre → gabarit 8 sections,
   frontmatter legacy + `source:` attribuées ; `payloads.md` INCHANGÉ octet-pour-octet. Routage : NOUVELLE règle `path` `cmdi-cmdpath` (segment de chemin à
@@ -19437,3 +19449,152 @@ granularité ENDPOINT (`param=None`), confiance par défaut `medium` de la kind 
   l'ordre ne change pas quelles règles tirent, seulement l'ordre d'union (sans effet, cmdi est seul dans sa classe pour cette règle).
 - **hyp. 626** Signal temporel BORNÉ + opt-in `--enable-timing` DÉCRIT comme note humaine, jamais un défaut outil (cmdi_probe n'a pas de timing) : raison — garde le
   skill exact et bénin sans toucher au code du probe.
+
+## Incrément S13C-SQLI — migration de la classe sqli au gabarit méthodologique commun SKILL.md (8 sections, BÉNIN, INJECTABILITÉ seule) + affinage ADDITIF du routage context-aware « surface → classe » par une couche de hints de NOM de param (détection seule) (FIGÉ v1.58, 2026-12-13 ; base dd26c63)
+
+> PLAN SEUL : cet incrément ne produit AUCUN code, skill, test ni JSON. Il FIGE l'application à la classe sqli (a) du gabarit commun 8 sections des SKILL.md (déjà
+> figé en §S13A.2), et (b) du contrat de routage context-aware `surface → classe` (déjà figé en §S13A.3), affiné ADDITIVEMENT : on GARDE le catch-all
+> `sqli-param` existant et on AJOUTE au-dessus une couche de hints de NOM de param à HAUT signal. Détection/méthodo BÉNIGNE uniquement : on prouve
+> l'INJECTABILITÉ, jamais l'extraction. La livraison des octets est faite par skill-author (`sqli/SKILL.md`) et core-engineer (`_class_map.json`, deux tests, deux
+> goldens) selon §S13C.5. Jumeau structurel exact de §S13B.
+
+### S13C.1 Périmètre & non-buts
+- **IN.** (1) l'application du gabarit commun 8 sections (§S13A.2) à `sqli/SKILL.md` : réécriture du CORPS libre legacy au gabarit, en gardant la FORME de
+  frontmatter legacy + ajout `source:` (§S13A.2bis) ; (2) l'affinage ADDITIF du routage context-aware (§S13A.3) à sqli : on GARDE la règle `param_name` catch-all
+  `sqli-param` (`^.+$`, low) EXACTEMENT et on AJOUTE UNE NOUVELLE règle `param_name` `sqli-param-hint` (noms de params suggestifs, confiance `medium`). Détection
+  BÉNIGNE seulement — INJECTABILITÉ (quote cassée, booléens inertes ET 1=1/1=2, signatures d'erreur per-moteur).
+- **NON-BUTS (hors S13C).** Migrer les autres skills legacy (csrf/xss) ou les 9 NEW vers le gabarit (DIFFÉRÉ, cf. hyp. 619) ; toucher au routage d'une autre classe ;
+  SUPPRIMER ou modifier le catch-all `sqli-param` (le retirer DROPPERAIT des leads sqli existants comme `/logout?next=` — INTERDIT) ; toute extraction de données
+  (UNION exfil, `information_schema`/`sqlite_master`), tout dump, tout contournement d'auth, toute instruction empilée/destructive ; tout canal temporel tiré par
+  l'outil par défaut (`sqli_probe.py` n'en a pas ; time-based reste une note BORNÉE opt-in `--enable-timing`) ; tout NOUVEAU fichier sous `vuln/` (le gabarit vit
+  DANS PLAN.md, jamais comme `_TEMPLATE.md` ; `test_i244_tree` interdit tout fichier hors `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}`) ; toute modif
+  de `signal_kinds`, du vocab du manifeste (`vuln_class`/`surface`/`legacy`), des chaînes figées du README, de `leads.py`, de `LEAD_FAMILY_MAP` (`autohunt.py`), ou
+  de `sqli_probe.py`/`payloads.md`. sqli N'est PAS ajouté à `vocab.vuln_class` ni à `skills[]` : il RESTE legacy.
+
+### S13C.2 Application du gabarit à sqli — spec FIGÉE, BÉNIN
+- **Gabarit = §S13A.2 (référence).** Le gabarit commun 8 sections est celui FIGÉ en §S13A.2 ; S13C ne le modifie PAS, il l'applique à sqli. Le gabarit vit
+  UNIQUEMENT dans PLAN.md et n'existe JAMAIS comme fichier dans `vuln/`. Pour sqli (classe legacy) il REMPLACE le corps libre du SKILL.md tout en gardant la FORME
+  de frontmatter legacy (cf. ci-dessous).
+- **Titre.** Une ligne de titre H1 `# SQL injection — detection & methodology skill` est AUTORISÉE avant la section (1), par parallèle avec idor (§S13A.2), cmdi
+  (§S13B.2) et les skills NEW.
+- **Les 8 en-têtes H2 VERBATIM, DANS CET ORDRE** (identiques à §S13A.2 / §S13B.2 ; FR) :
+  1. `## Priorisation & signaux de surface`
+  2. `## Méthodo de détection`
+  3. `## Sondes de confirmation bénignes (par contexte / moteur)`
+  4. `## Notes filtres / WAF (détection, bénin)`
+  5. `## Escalade — notes POUR L'HUMAIN (décrites, jamais tirées par l'outil)`
+  6. `## Burp MCP vs proxy — quand / pourquoi`
+  7. `## Crochets de routage « surface → classe »`
+  8. `## WSTG / CWE & sources attribuées`
+- **Frontmatter (INCHANGÉ, backward-compatible ; cf. §S13A.2bis).** sqli garde ses clés legacy existantes (`name, description, triggers, wstg, budget_tokens,
+  version`) et AJOUTE la seule clé `source:` (tableau d'URLs allowlistées — mêmes origines que les Acknowledgements du README : `portswigger.net/web-security/*`,
+  `owasp.org` WSTG, `cheatsheetseries.owasp.org`). Ajout purement ADDITIF : aucun test ne valide les clés du frontmatter sqli (seul le SHA256 du fichier l'est, mis
+  à jour par core-engineer). sqli n'adopte PAS les clés de routage NEW (`vuln_class`/`surface`/`hunt`) : son routage passe par `_class_map.json` (§S13C.3).
+- **`payloads.md` INTOUCHÉ.** `vuln/sqli/payloads.md` reste octet-pour-octet inchangé (hash `LEGACY["sqli"]["payloads.md"]` inchangé — il est déjà pleinement
+  bénin). S13C ne touche QUE le corps de `sqli/SKILL.md`.
+- **Contenu substantiel PRÉSERVÉ dans la réécriture.** Le corps réécrit au gabarit DOIT conserver intégralement le fond méthodologique existant de sqli, replié
+  dans les sections idoines : les signatures d'erreur PER-MOTEUR (MySQL/MariaDB, PostgreSQL, MSSQL, Oracle, SQLite) ; les sondes PER-CONTEXTE (chaîne / numérique /
+  commentaire `-- -` & `#`) ; le cas LIKE / double-parenthèse (le payload d'erreur `1')` couvre le contexte parenthésé `LIKE ('%...%')` / `WHERE (id=...)`) ; la
+  note ORDER BY ; et la méthodo SECOND-ORDRE complète (stocké-puis-exécuté, DVWA-high). Ces éléments survivent à la réécriture, pliés dans §2 (Méthodo) + §3
+  (Sondes). (REVIEWER manuel.)
+- **Bénin par construction.** sqli étant hors scan auto (comme idor/cmdi — seuls les 9 NEW sont scannés par denylist/lexique-mutant et les 4 titres), le gabarit
+  lui-même INTERDIT en prose tout payload armé / exfiltration / dump / UNION / `information_schema` / `sqlite_master` / contournement d'auth / instruction empilée
+  ou destructive ; la bénignité de sqli réécrit (INJECTABILITÉ seule, jamais extraction) est garantie par ces interdits de gabarit + le REVIEWER manuel
+  (I382/I383) + les invariants §S13C.4, PAS par un scan automatique. Le time-based est une note BORNÉE, opt-in (`--enable-timing`), JAMAIS un signal outil
+  par défaut (`sqli_probe.py` ne fait pas de timing).
+
+### S13C.3 Le contrat de routage (UNE édition additive, backward-compatible)
+Une édition additive et rétro-compatible de `src/bughunter/skills/vuln/_class_map.json`. `leads.py` reste le SEUL consommateur, règles évaluées dans l'ordre du
+fichier, `re.search(pattern, valeur, re.IGNORECASE)`, UNION ordonnée, SANS score. L'identité d'un lead est `(host, path, param, vuln_class, rule_id)` : DEUX règles
+de même classe sur le même param produisent DEUX leads distincts (même classe, signal différent). La kind `param_name` a un défaut de confiance `high`, surchargeable
+par règle. => ZÉRO changement de `leads.py` (générique sur la table, comme `cmdi-param`).
+
+- **Réalité (vérifiée).** `_class_map.json` route aujourd'hui sqli via une SEULE règle CATCH-ALL `sqli-param` (`"pattern": "^.+$"`, `"confidence": "low"`) qui tire
+  sur TOUT nom de param non vide. On la GARDE EXACTEMENT (la retirer DROPPERAIT des leads sqli existants tels que `/logout?next=` — INTERDIT).
+- **NOUVELLE règle `sqli-param-hint`** (couche context-aware à HAUT signal, par-dessus le catch-all) :
+  - **id de règle :** `sqli-param-hint` (jeton `^[a-z0-9]+(?:-[a-z0-9]+)*$`). **kind :** `param_name`. **classes :** `["sqli"]`.
+  - **confiance :** `"medium"` — override EXPLICITE du défaut `param_name` (`high`), EXACTEMENT parallèle au `"confidence": "medium"` de `cmdi-param`. Justification :
+    un NOM suggestif est un signal de contexte, pas une preuve ; `medium` se place au-dessus du plancher `low` de tout-param et s'aligne sur `cmdi-param`. (`high`
+    sur-classerait un simple match de nom.)
+  - **pattern (VERBATIM, valeur de la clé JSON `pattern`) :** `^(?:id|pid|uid|cat|category|search|q|query|filter|sort|order|orderby|name|user|username|page|item|product|year)$`
+    (ancré des deux côtés, alternance segment-exacte sur la liste de hints figée ; 112 caractères ≤ 200 ; ne matche JAMAIS `""`). Les deux variantes proches
+    `orderby` et `username` SONT retenues et figées dans la chaîne ci-dessus.
+  - **placement dans `rules[]` :** immédiatement AVANT le catch-all `sqli-param`, pour garder les règles sqli groupées. L'ordre est COSMÉTIQUE ici : `leads.py`
+    clé par-signal et `_rows`/`leads_json` trient par classe/signal, donc un changement d'ordre ne change aucun golden. `_class_map.json` reste du JSON canonique :
+    `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"`.
+  - **comportement EXIGÉ (vérifié par l'architecte, `re.search(pattern, v, re.IGNORECASE)`)** :
+    - TIRE sur `id`, `q`, `cat`, `sort`, `search`, `category`, `name`, `user`, `page`, `item`, `product`, `year`, `pid`, `uid`, `filter`, `order`, `query`,
+      `orderby`, `username`.
+    - NE TIRE PAS sur `""`, ni sur des noms hors-liste : `next`, `url`, `csrftoken`, `submit`, `idx`, `userid`, `category_id` (l'ancrage empêche tout
+      sur-match par sous-chaîne). `next` et `url` NE matchent PAS ⇒ l'existant `/logout?next=` reste sqli `low` via le seul catch-all, et l'endpoint OOS `?url=1`
+      ne gagne AUCUN lead sqli-hint.
+  - **I323 non impacté.** `test_s10c2b_generic_names_route_only_sqli_xss` vérifie l'ensemble des CLASSES (pas des signaux) pour les `GENERIC_PARAM_NAMES`
+    (`page,name,item,view,subject,body,content,format`) : comme `sqli-param-hint` a `classes:["sqli"]`, ajouter un second signal sqli sur `page`/`name`/`item`
+    laisse le set de classes INCHANGÉ (`⊆ {sqli,xss}`). Additif-safe.
+
+### S13C.4 INVARIANTS (binaires ; fichier de test entre parenthèses)
+- **I379 sqli reste legacy** — `_manifest.json` INCHANGÉ : `legacy == sorted([cmdi,csrf,idor,sqli,xss])`, sqli ABSENT de `vocab.vuln_class` et de `skills[]`
+  (canonical-bytes-pinned). (`tests/test_vuln_class_skills.py`)
+- **I380 répertoire sqli figé** — `vuln/sqli/` = EXACTEMENT `{SKILL.md, payloads.md}` ; `payloads.md` INCHANGÉ octet-pour-octet (hash `LEGACY["sqli"]["payloads.md"]`
+  inchangé) ; seul `LEGACY["sqli"]["SKILL.md"]` est mis à jour (core-engineer, après que skill-author a figé les octets). (`tests/test_vuln_class_skills.py`)
+- **I381 arbre `vuln/` figé** — `vuln/` = EXACTEMENT `{5 legacy} ∪ {9 new} ∪ {_class_map.json,_manifest.json}` ; AUCUN nouveau fichier (pas de `_TEMPLATE.md`).
+  (`tests/test_vuln_class_skills.py::test_i244_tree`)
+- **I382 corps sqli au gabarit** — `sqli/SKILL.md` contient les 8 sections §S13A.2 dans l'ordre, en-têtes H2 VERBATIM ; ligne de titre H1 autorisée ; frontmatter =
+  forme legacy (`name, description, triggers, wstg, budget_tokens, version`) + `source:` allowlistée (`portswigger.net/web-security/*`, `owasp.org` WSTG,
+  `cheatsheetseries.owasp.org`) ; fond per-moteur + per-contexte + LIKE/`1')` + ORDER BY + SECOND-ORDRE PRÉSERVÉS. (REVIEWER manuel — sqli hors scan auto.)
+- **I383 sqli bénin — INJECTABILITÉ seule** — `sqli/SKILL.md` : aucune extraction (UNION exfil, `information_schema`, `sqlite_master`), aucun dump, aucun
+  contournement d'auth, aucune instruction empilée/destructive, aucun payload armé ; INJECTABILITÉ seulement (quote cassée, booléens inertes ET 1=1/1=2,
+  signatures d'erreur per-moteur) ; time-based = note BORNÉE opt-in `--enable-timing` (jamais un défaut outil ; `sqli_probe.py` n'a pas de timing) ; escalade
+  DÉCRITE pour l'humain, jamais tirée par l'outil. (REVIEWER manuel.)
+- **I384 règle `sqli-param-hint` bien formée** — kind `param_name` (produite), `classes:["sqli"]` ⊆ `vocab.vuln_class ∪ legacy` avec `sqli/SKILL.md` sur disque ;
+  AUCUNE nouvelle signal kind ; `confidence:"medium"` (override explicite du défaut `high`) ; catch-all `sqli-param` (`^.+$`, low) PRÉSERVÉ EXACTEMENT ;
+  `_class_map.json` reste JSON canonique `json.dumps(obj, indent=2, ensure_ascii=False) + "\n"`. (`tests/test_vuln_class_skills.py`)
+- **I385 fire / no-fire** — `sqli-param-hint` TIRE sur `id,q,cat,sort,search,category,name,user,page,item,product,year,pid,uid,filter,order,query,orderby,username` ;
+  NE TIRE PAS sur `""`, `next`, `url`, `csrftoken`, `submit`, `idx`, `userid`, `category_id`. (`tests/test_vuln_class_skills.py` evaluate/`MUST_ROUTE` + test de garde
+  no-overmatch, jumeau de `test_s13b_cmdi_cmdpath_routes_command_paths_without_overmatch`.)
+- **I386 cas de test** — `/search?q=`, `/list?cat=`, `/items?sort=` routent chacun un lead sqli (via le param `q`/`cat`/`sort` ∈ liste de hints), ajoutés à
+  `MUST_ROUTE` (assertés via l'`evaluate` de référence / `MUST_ROUTE`, pas nécessairement comme fixtures golden). (`tests/test_vuln_class_skills.py`)
+- **I387 goldens régénérés, additifs +2** — le seul hint présent en fixture est `id`, sur deux endpoints IN-scope (`/api/v1/orders/77`, `/api/v1/users/123`) ⇒
+  EXACTEMENT +2 nouveaux leads sqli (`sqli-param-hint`, `medium`). `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}` gagnent +2 entrées via
+  `BUGHUNTER_REGEN_GOLDEN=1` : dans `hunt.md` les deux rangées param=`id` passent `low`→`medium` et leur cellule classes gagne `sqli-param-hint` dans la liste de
+  signaux sqli. `DEMO_LEADS` gagne +2 rangées, tenues dans l'ordre `_order == (host, path, param, vuln_class, signal)` (la nouvelle rangée `sqli-param-hint` trie
+  APRÈS `sqli-param`, AVANT `xss-param` pour chaque cible `id`) ; TOUS les autres leads démo INCHANGÉS. (`tests/test_notebook_leads.py` ;
+  `tests/test_recon_param_discovery.py:~336` en `any(...)` sur `(host,path,param)`, additif-safe, NON touché.)
+- **I388 drop-count INCHANGÉ** — `test_i284_out_of_scope_and_excluded_targets_are_dropped` conserve `dropped_out_of_scope == 8` : les endpoints OOS n'ont AUCUN param
+  de la liste de hints (`url` n'est pas un hint). (`tests/test_notebook_leads.py`)
+- **I389 README figé** — `src/.../vuln/{idor,cmdi,xss,sqli,csrf}/SKILL.md` reste le glob « legacy » ; README INTOUCHÉ ; sources sqli dans le frontmatter `source:` +
+  la section 8, PAS dans le README (l'adaptation Claude-Red/Claude-BugHunter reste créditée dans le README figé, non dupliquée en URLs concurrentes dans `source:`).
+  (`tests/..::test_i256_readme_credits`)
+- **I390 check.sh vert** — l'ensemble passe. (`check.sh`)
+
+### S13C.5 Rôles et fichiers FIGÉS (disjoints)
+- **skill-author** → `src/bughunter/skills/vuln/sqli/SKILL.md` UNIQUEMENT (réécriture du corps au gabarit 8 sections + frontmatter legacy + `source:` additif ;
+  fond per-moteur/per-contexte/LIKE/ORDER BY/SECOND-ORDRE préservé). Fige les octets, puis signale son SHA256 à core-engineer.
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (ajout de `sqli-param-hint` selon §S13C.3, catch-all `sqli-param` préservé, JSON canonique) ;
+  `tests/test_vuln_class_skills.py` (`LEGACY["sqli"]["SKILL.md"]` ← nouveau SHA256 ; ajout des cas `MUST_ROUTE` de fire — `/search?q=`, `/list?cat=`, `/items?sort=`
+  et noms de hints ; un test de garde no-overmatch, jumeau de `test_s13b_cmdi_cmdpath_routes_command_paths_without_overmatch`) ;
+  `tests/test_notebook_leads.py` (`DEMO_LEADS` +2 rangées) ; goldens régénérés `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}`
+  (`BUGHUNTER_REGEN_GOLDEN=1`).
+- **reviewer** → lecture seule + `./scripts/check.sh` ; vérifie I382/I383 (gabarit + bénignité INJECTABILITÉ-seule) manuellement.
+- **Personne** ne touche `notebook/leads.py`, `_manifest.json`, `orchestrator/autohunt.py` (ni `LEAD_FAMILY_MAP`), `sqli_probe.py`, `payloads.md`, le README, ni
+  aucune autre classe de vuln.
+
+### S13C.6 Hypothèses prises (S13C)
+- **hyp. 627** sqli promu au gabarit S13C tout en RESTANT dans l'INDEX legacy (`manifest.legacy`), parallèle hyp. 613 (idor) / hyp. 621 (cmdi) : raison —
+  `_manifest.json` est canonical-bytes-pinned (sqli hors `vuln_class`/`skills[]`) ; le migrer casserait l'oracle gelé. On ne change que le corps + un ajout
+  `source:`.
+- **hyp. 628** KEEP le catch-all `sqli-param` (`^.+$`, low) + ADD une couche `sqli-param-hint` `medium` : raison — additif, backward-compatible ; retirer le
+  catch-all dropperait des leads sqli existants (`/logout?next=`), ce qui est interdit ; l'identité de lead `(host,path,param,vuln_class,rule_id)` fait coexister
+  deux signaux sqli sur un même param (deux leads distincts).
+- **hyp. 629** Liste de hints = noms figés de la tâche + les deux variantes proches `orderby`/`username`, alternance ANCRÉE & SEGMENT-EXACTE : raison — précision >
+  rappel ; l'ancrage empêche le sur-match par sous-chaîne (`next`, `url`, `userid`, `category_id` NE tirent pas, vérifié) tout en couvrant `id`/`q`/`cat`/`sort`…
+- **hyp. 630** Confiance `medium` via un override EXPLICITE (défaut `param_name` = `high`), parallèle `cmdi-param` : raison — un NOM suggestif est un signal de
+  contexte, pas une preuve ; `medium` sort du plancher `low` du catch-all sans sur-classer ; `high` sur-rankerait un simple match de nom.
+- **hyp. 631** Placement de `sqli-param-hint` immédiatement AVANT le catch-all `sqli-param` : raison — garder les règles sqli groupées ; l'ordre est COSMÉTIQUE
+  (`leads.py` clé par-signal, `_rows`/`leads_json` trient par classe/signal), aucun golden n'en dépend.
+- **hyp. 632** Fond méthodologique PRÉSERVÉ dans le corps réécrit (second-ordre + per-moteur MySQL/MariaDB/PostgreSQL/MSSQL/Oracle/SQLite + per-contexte
+  string/numérique/commentaire `-- -` & `#` + cas LIKE/parenthèses `1')` + note ORDER BY) : raison — la migration au gabarit réorganise sans PERDRE le contenu
+  substantiel existant ; vérifié par le REVIEWER (I382).
+- **hyp. 633** INJECTABILITÉ seule, time-based BORNÉ opt-in `--enable-timing` (jamais un défaut outil), sources via frontmatter `source:` + §8 : raison — garde le
+  skill exact et bénin sans toucher à `sqli_probe.py` ; l'adaptation Claude-Red/Claude-BugHunter reste créditée dans le README figé (`test_i256_readme_credits`),
+  non dupliquée en URLs concurrentes dans `source:` (parallèle hyp. 617).

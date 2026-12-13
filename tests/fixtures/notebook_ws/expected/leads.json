@@ -58,6 +58,20 @@
       "vuln_class": "sqli"
     },
     {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_orders"
+      ],
+      "signal": "sqli-param-hint",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": "id",
+        "path": "/api/v1/orders/77"
+      },
+      "vuln_class": "sqli"
+    },
+    {
       "confidence": "low",
       "endpoint_ids": [
         "ep_api_orders"
@@ -105,6 +119,20 @@
         "ep_api_users"
       ],
       "signal": "sqli-param",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": "id",
+        "path": "/api/v1/users/123"
+      },
+      "vuln_class": "sqli"
+    },
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_users"
+      ],
+      "signal": "sqli-param-hint",
       "source": "endpoints.jsonl",
       "target": {
         "host": "api.demo.example",
