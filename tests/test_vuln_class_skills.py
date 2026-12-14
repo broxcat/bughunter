@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -286,6 +287,12 @@ MUST_ROUTE: list[tuple[dict[str, Any], str]] = [
     # via the additive layer (detection only; csrf stays legacy, off the auto-probe surface).
     ({"path": "/account/password"}, "csrf"),
     ({"path": "/settings/email"}, "csrf"),
+    # S14 (bl-flowpath, bl-param, bl-stateparam): transactional endpoint PATHS and amount/state
+    # param NAMES route the ADVISORY business-logic class (leads only, never auto-probed).
+    ({"path": "/checkout"}, "business-logic"),
+    ({"path": "/api/v1/orders/77"}, "business-logic"),
+    ({"params": ["price"]}, "business-logic"),
+    ({"params": ["state"]}, "business-logic"),
     ({"params": ["anything"]}, "sqli"),
     ({"params": ["anything"]}, "xss"),
     ({"params": ["to"]}, "open-redirect"),
@@ -320,6 +327,88 @@ README_BULLETS = [
     "- **PayloadsAllTheThings** — https://github.com/swisskyrepo/PayloadsAllTheThings — "
     "methodology and detection sections only; its payload lists and Intruder files were "
     "deliberately not used.",
+]
+
+# --- PLAN §S14.3 advisory class `business-logic` (verbatim oracle) ---------------------------
+# A THIRD category of the vuln index, declared POSITIVELY by `_manifest.json["advisory"]`:
+# neither NEW (absent from vocab.vuln_class / skills[]) nor legacy (absent from the main
+# manifest). Methodology only: no probe, never auto-probed, no automatic finding. Exempt from
+# TEMPLATE8 / I525 / I248 / I251, with its own stricter guards (I526-I542). Values copied
+# verbatim from PLAN §S14.3 (only the line wrapping differs, to fit the 100-column lint).
+ADVISORY: frozenset[str] = frozenset({"business-logic"})
+ADVISORY_TITLE = "# Business logic — advisory methodology skill"
+ADVISORY_DECLARATION = (
+    "> ADVISORY — méthodologie seule. L'outil n'envoie, ne rejoue, ne modifie et ne confirme "
+    "RIEN pour cette classe : aucune sonde, jamais auto-sondée, aucun finding automatique. Le "
+    "modèle de hunt LIT des flux déjà capturés et n'envoie aucune requête tirée de ce "
+    "catalogue ; tout test décrit ici est mené, s'il l'est, par un humain autorisé, hors de "
+    "l'outil."
+)
+ADVISORY_HEADINGS = [
+    "## Priorisation & surfaces candidates",
+    "## Catalogue de motifs (décrits, jamais exécutés)",
+    "## Détection par motif — POUR L'HUMAIN / LE MODÈLE (observation seule)",
+    "## Signaux d'une faille & faux positifs",
+    "## Escalade — POUR L'HUMAIN seul (décrite, jamais tirée par l'outil)",
+    "## Burp — observer les flux (lecture seule)",
+    "## WSTG / CWE & sources attribuées",
+]
+# (label, WSTG ids, CWE ids) — §2 line i starts with f"{i}. {label} — " and cites every id of row i
+ADVISORY_PATTERNS: list[tuple[str, list[str], list[str]]] = [
+    ("Manipulation de prix / quantité / identifiant", ["WSTG-BUSL-01", "WSTG-BUSL-03"],
+     ["CWE-472"]),
+    ("Contournement d'étape / de workflow", ["WSTG-BUSL-06"], ["CWE-841"]),
+    ("Rejeu", ["WSTG-BUSL-05"], ["CWE-837"]),
+    ("Condition de course", ["WSTG-BUSL-04"], ["CWE-362"]),
+    ("Abus de machine à états", ["WSTG-BUSL-06"], ["CWE-642"]),
+    ("Coupons / quotas", ["WSTG-BUSL-05"], ["CWE-799"]),
+    ("Autorisation décidée par un paramètre client", ["WSTG-BUSL-02"], ["CWE-807"]),
+    ("Valeurs négatives / débordement", ["WSTG-BUSL-01"], ["CWE-1284", "CWE-190"]),
+]
+ADVISORY_SOURCES = [
+    "https://portswigger.net/web-security/logic-flaws",
+    "https://portswigger.net/web-security/logic-flaws/examples",
+    "https://portswigger.net/web-security/race-conditions",
+    "https://owasp.org/www-project-web-security-testing-guide/v42/"
+    "4-Web_Application_Security_Testing/10-Business_Logic_Testing/"
+    "00-Introduction_to_Business_Logic",
+    "https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html",
+]
+# the parsed frontmatter minus budget_tokens (budget: I535)
+ADVISORY_FRONT: dict[str, Any] = {
+    "name": "business-logic", "vuln_class": "business-logic",
+    "wstg": [f"WSTG-BUSL-0{i}" for i in range(1, 10)],
+    "surface": ["url-path", "query-param", "form-body", "json-body"],
+    "param_hints": ["price", "quantity", "coupon"],
+    "endpoint_hints": ["/checkout", "/cart", "/orders"],
+    "risk": "passive", "testability": "hitl", "hunt": [], "version": 1,
+    "source": ADVISORY_SOURCES,
+}
+ADVISORY_BUDGET_CEILING = 2800
+ADVISORY_MAX_LINES = 90
+ADVISORY_DETECTION_HUMAN = "   Humain : "  # exactly 3 spaces
+# "unarmed" guard (I534), applied to the BODY (after the frontmatter)
+ADVISORY_TOOL_DENY_I = [  # re.IGNORECASE
+    r"_probe\b", r"\bauth_login\b", r"\brunner_status\b", r"--", r"enable.mutation", r"autohunt",
+    r"\bbughunter\s+(?:hunt|recon|notebook|burp|validate|report|setup|serve|mcp|campaign|run)\b",
+    r"\b(?:curl|wget|httpie|python|xmlhttprequest)\b", r"fetch\(",
+    r"\b(?:intruder|turbo|repeater)\b",
+    r"single.packet", r"last.byte", r"`{3}", r"[{}]", r"\w\s*=",
+]
+ADVISORY_TOOL_DENY_CS = [  # case-sensitive; the second one with re.MULTILINE
+    r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/", r"^(?: {4,}|\t)",
+]
+# strip, then no digit may remain
+ADVISORY_DIGIT_OK = re.compile(r"WSTG-BUSL-0[1-9]|CWE-\d{1,4}|^\d+\. ", re.MULTILINE)
+ADVISORY_ARMED_SAMPLES = [
+    "price=0", "qty = -1", '{"total": 0}', "POST /cart", "use http_probe", "--enable-mutation",
+    "Turbo Intruder", "single-packet attack", "send it to Repeater", "curl the endpoint",
+    "card 4111 1111", "send 20 requests", "`" * 3, "    indented code",
+]
+ADVISORY_BENIGN_SAMPLES = [
+    "Sources (= clé `source:`)", "formulaire POST capturé",
+    "1. Rejeu — (WSTG-BUSL-05 ; CWE-837)",
+    "Lead : candidat", "CWE-1284, CWE-190", "   Humain : vérifier si la limite tient.",
 ]
 
 
@@ -394,10 +483,13 @@ def _sha(path: Path) -> str:
 
 
 def test_i244_tree_is_legacy_plus_nine_plus_two_indexes() -> None:
+    """I244, amended by S14 (I528): the tree also holds the ADVISORY class directories, each
+    holding EXACTLY one SKILL.md (no payloads, no probe material)."""
     entries = {p.name: p for p in VULN.iterdir()}
-    assert sorted(entries) == sorted([*LEGACY, *NEW, "_class_map.json", "_manifest.json"])
+    assert sorted(entries) == sorted(
+        [*LEGACY, *NEW, *ADVISORY, "_class_map.json", "_manifest.json"])
     assert entries["_manifest.json"].is_file() and entries["_class_map.json"].is_file()
-    for name in NEW:
+    for name in [*NEW, *sorted(ADVISORY)]:
         assert RULE_ID_RE.match(name), name
         assert sorted(p.name for p in (VULN / name).iterdir()) == ["SKILL.md"], name
 
@@ -416,12 +508,14 @@ def test_i245_manifest_shape_and_canonical_bytes() -> None:
     raw = MANIFEST_PATH.read_text(encoding="utf-8")
     m = json.loads(raw)
     assert raw == json.dumps(m, indent=2, ensure_ascii=False) + "\n"
-    assert list(m) == ["schema", "vocab", "risk_rules", "legacy", "skills"]
+    # S14 (I526): the ADVISORY category key sits right after `legacy`, before `skills`.
+    assert list(m) == ["schema", "vocab", "risk_rules", "legacy", "advisory", "skills"]
     assert m["schema"] == 1
     assert list(m["vocab"]) == ["vuln_class", "surface", "risk", "testability"]
     assert m["vocab"]["vuln_class"] == NEW
     assert m["vocab"]["testability"] == TESTABILITY
     assert m["legacy"] == sorted(LEGACY)
+    assert m["advisory"] == ["business-logic"] == sorted(ADVISORY)
     names = [e["name"] for e in m["skills"]]
     assert names == sorted(names) == NEW
     for e in m["skills"]:
@@ -703,7 +797,9 @@ def _deny_hits(text: str) -> list[str]:
 
 
 def _scanned_files() -> list[Path]:
-    return [*(VULN / n / "SKILL.md" for n in NEW), MANIFEST_PATH, CLASS_MAP_PATH]
+    # S14 (I534): the ADVISORY skills are scanned too (whole file, frontmatter included).
+    return [*(VULN / n / "SKILL.md" for n in [*NEW, *sorted(ADVISORY)]), MANIFEST_PATH,
+            CLASS_MAP_PATH]
 
 
 def test_i250_no_denylist_occurrence_in_the_new_tree() -> None:
@@ -934,7 +1030,8 @@ def test_i273_signal_kinds_produced_flags() -> None:
 def test_i252_rules_are_well_formed() -> None:
     t = _class_map()
     m = _manifest()
-    vocab = set(m["vocab"]["vuln_class"]) | set(m["legacy"])
+    # S14 (I537): a rule may also name an ADVISORY class (declared by the manifest's key).
+    vocab = set(m["vocab"]["vuln_class"]) | set(m["legacy"]) | set(m["advisory"])
     ids = [r["id"] for r in t["rules"]]
     assert ids and len(ids) == len(set(ids))
     for rule in t["rules"]:
@@ -960,7 +1057,9 @@ def test_i252_rules_are_well_formed() -> None:
 def test_i252_coverage_of_kinds_and_classes() -> None:
     t = _class_map()
     assert {r["kind"] for r in t["rules"]} == set(SIGNAL_KINDS)
-    for name in NEW:
+    # S14 (I540): every ADVISORY class is routable today too (>= 1 rule of a produced kind).
+    assert set(_manifest()["advisory"]) == ADVISORY
+    for name in [*NEW, *sorted(ADVISORY)]:
         kinds = {r["kind"] for r in t["rules"] if name in r["classes"]}
         assert kinds, name
         assert any(SIGNAL_KINDS[k]["produced"] for k in kinds), name  # routable today
@@ -1512,15 +1611,24 @@ def test_i253_no_code_path_names_a_new_class_skill() -> None:
     assert literals, "the scan found no skill name at all"
     assert literals <= LOADER_NAMES, sorted(literals - LOADER_NAMES)
     assert not literals & (set(NEW) - WIRED)      # no code path names a STILL-INERT class skill
+    assert not literals & ADVISORY                # S14 (I542): nor an ADVISORY class skill
     assert set(dynamic) <= DYNAMIC_OK, sorted(set(dynamic) - DYNAMIC_OK)
+    # S14 (I542): no src/ Python text names an advisory class at all (either spelling), so no
+    # probe module, MCP tool, family or loader call can exist for it.
+    spellings = {s for a in ADVISORY for s in (a, a.replace("-", "_"))}
+    offenders = sorted(str(p.relative_to(SRC)) for p in SRC.rglob("*.py")
+                       if any(s in p.read_text(encoding="utf-8") for s in spellings))
+    assert offenders == []
 
 
 def test_i253_indexes_are_invisible_to_the_main_loader() -> None:
     raw = (SKILLS / "_manifest.json").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == MAIN_SHA256
     main = json.loads(raw)
-    assert all(e["name"] not in NEW for e in main)
-    assert all(not e.get("path", "").startswith(tuple(f"vuln/{n}/" for n in NEW))
+    # S14 (I542): an ADVISORY class is as invisible to the main loader as a NEW one.
+    hidden = [*NEW, *sorted(ADVISORY)]
+    assert all(e["name"] not in hidden for e in main)
+    assert all(not e.get("path", "").startswith(tuple(f"vuln/{n}/" for n in hidden))
                for e in main)
     assert load_manifest(VULN) == []  # an OBJECT index: the array-only loader yields nothing
 
@@ -1613,3 +1721,371 @@ def test_s13l_migrated_skills_have_eight_section_titles_in_order() -> None:
     # exclusion is meaningful and the check actually discriminates.
     ssti = (VULN / "ssti" / "SKILL.md").read_text(encoding="utf-8")
     assert re.findall(r"^## .*", ssti, flags=re.M) != HEADINGS8
+
+
+# --- S14 (I526-I540) ADVISORY class `business-logic` ------------------------------------------
+
+BL = "business-logic"
+
+
+def _bl_sections() -> dict[str, str]:
+    return _sections(_split(BL)[2])
+
+
+def _nonempty(zone: str) -> list[str]:
+    return [ln for ln in zone.splitlines() if ln.strip()]
+
+
+def test_s14_advisory_category_is_explicit_and_disjoint() -> None:
+    """S14 (I526): the ADVISORY category is declared POSITIVELY by the `advisory` key of the vuln
+    index (right after `legacy`), sorted, without duplicate, canonical JSON; it is a THIRD
+    category, disjoint from NEW and legacy, whose lists stay strictly unchanged."""
+    raw = MANIFEST_PATH.read_text(encoding="utf-8")
+    m = json.loads(raw)
+    assert raw == json.dumps(m, indent=2, ensure_ascii=False) + "\n"
+    assert list(m) == ["schema", "vocab", "risk_rules", "legacy", "advisory", "skills"]
+    assert isinstance(ADVISORY, frozenset)
+    assert m["advisory"] == [BL] == sorted(ADVISORY) == sorted(set(m["advisory"]))
+    assert m["vocab"]["vuln_class"] == NEW
+    assert [e["name"] for e in m["skills"]] == NEW
+    assert m["legacy"] == sorted(LEGACY) and len(m["legacy"]) == 5
+    assert ADVISORY.isdisjoint({*NEW, *LEGACY, *m["vocab"]["vuln_class"], *m["legacy"]})
+    assert ADVISORY.isdisjoint(_entries())  # so I246-I249/I251 never iterate it
+    for name in m["advisory"]:
+        assert RULE_ID_RE.match(name), name  # hyphenated: `_is_token` would refuse `_`
+        assert (VULN / name / "SKILL.md").is_file(), name
+
+
+def test_s14_advisory_class_is_exempt_from_template8_and_i525() -> None:
+    """S14 (I527): the exemption from the §S13A 8-section template and from I525 is EXPLICIT and
+    TESTED, not a mere non-enrolment: TEMPLATE8 (5) and MIGRATED_8SECTION (10) are unchanged,
+    the advisory class is in neither, and its H2 titles are its own (sanity, like ssti)."""
+    assert ADVISORY.isdisjoint({*NEW, *LEGACY, *TEMPLATE8, *MIGRATED_8SECTION})
+    assert ADVISORY.isdisjoint(_entries())
+    assert frozenset({"cors", "jwt", "nosqli", "open-redirect", "path-traversal"}) == TEMPLATE8
+    assert MIGRATED_8SECTION == ["cmdi", "cors", "csrf", "idor", "jwt", "nosqli", "open-redirect",
+                                 "path-traversal", "sqli", "xss"]
+    assert len(MIGRATED_8SECTION) == 10
+    for name in sorted(ADVISORY):
+        titles = re.findall(r"^## .*", _text(name), flags=re.M)
+        assert titles == ADVISORY_HEADINGS, (name, titles)
+        assert titles != HEADINGS8 and titles != HEADINGS, name
+
+
+def test_s14_business_logic_frontmatter() -> None:
+    """S14 (I529): the same 12-line flow-style frontmatter as a NEW skill (FRONT_LINE_RE, order
+    FRONT_KEYS), equal to the literal ADVISORY_FRONT minus the measured budget; the declared
+    surface is where signals are READ (no `state-change`: nothing is mutated)."""
+    raw, front, _ = _split(BL)
+    assert len(raw) == len(FRONT_LINE_RE) == 12, raw
+    for line, pattern in zip(raw, FRONT_LINE_RE, strict=True):
+        assert pattern.match(line), line
+    assert list(front) == FRONT_KEYS
+    assert {k: v for k, v in front.items() if k != "budget_tokens"} == ADVISORY_FRONT
+    assert front["name"] == front["vuln_class"] == BL
+    vocab = _manifest()["vocab"]
+    assert set(front["surface"]) <= set(vocab["surface"])
+    assert "state-change" not in front["surface"]
+    assert front["risk"] == "passive" and front["risk"] in vocab["risk"]
+    assert front["testability"] == "hitl" and front["testability"] in vocab["testability"]
+    for w in front["wstg"]:
+        assert WSTG_RE.match(w), w
+
+
+def test_s14_business_logic_title_declaration_and_headings() -> None:
+    """S14 (I530): title, ADVISORY declaration and first heading open the body; the only `#`
+    lines are the title and the 7 frozen H2 titles (no H3); every section is non-empty; §1
+    names the three routing rules by their literal id."""
+    _, _, body = _split(BL)
+    lines = body.splitlines()
+    assert _nonempty(body)[:3] == [ADVISORY_TITLE, ADVISORY_DECLARATION, ADVISORY_HEADINGS[0]]
+    assert [ln for ln in lines if ln.startswith("#")] == [ADVISORY_TITLE, *ADVISORY_HEADINGS]
+    assert re.findall(r"^## .*", body, flags=re.M) == ADVISORY_HEADINGS != HEADINGS8
+    sections = _sections(body)
+    assert list(sections) == ADVISORY_HEADINGS
+    for heading in ADVISORY_HEADINGS:
+        assert sections[heading].strip(), heading
+    for rid in ("bl-flowpath", "bl-param", "bl-stateparam"):
+        assert f"`{rid}`" in sections[ADVISORY_HEADINGS[0]], rid
+
+
+def test_s14_business_logic_pattern_catalogue() -> None:
+    """S14 (I531): §2 is EXACTLY the 8 numbered patterns of ADVISORY_PATTERNS, in order, no
+    continuation line; line i opens with `i. <label> — ` and cites every WSTG and CWE id of
+    row i (whole id: CWE-12 never satisfies CWE-1284)."""
+    rows = _nonempty(_bl_sections()[ADVISORY_HEADINGS[1]])
+    assert len(rows) == len(ADVISORY_PATTERNS) == 8, rows
+    for i, (line, (label, wstg, cwe)) in enumerate(
+            zip(rows, ADVISORY_PATTERNS, strict=True), start=1):
+        assert line.startswith(f"{i}. {label} — "), (i, line)
+        for ident in (*wstg, *cwe):
+            assert re.search(rf"{ident}(?!\d)", line), (i, ident)
+
+
+def test_s14_business_logic_detection_is_passive_observation() -> None:
+    """S14 (I532): §3 is EXACTLY 8 pairs (16 non-empty lines, 0-based indexes 2(k-1) and
+    2(k-1)+1 for pattern k): a `k. [passive] ` observation question answerable from captures
+    (`?` < `YES:` < `NO:`), then the human test line opening with exactly 3 spaces + `Humain : `.
+    No `[active]` / `[mutating]` tag anywhere in the body."""
+    _, _, body = _split(BL)
+    rows = _nonempty(_sections(body)[ADVISORY_HEADINGS[2]])
+    assert len(rows) == 2 * len(ADVISORY_PATTERNS) == 16, rows
+    assert ADVISORY_DETECTION_HUMAN == "   Humain : "
+    for k in range(1, len(ADVISORY_PATTERNS) + 1):
+        observe, human = rows[2 * (k - 1)], rows[2 * (k - 1) + 1]
+        assert observe.startswith(f"{k}. [passive] "), (k, observe)
+        q, yes, no = observe.find("?"), observe.find("YES:"), observe.find("NO:")
+        assert -1 < q < yes < no, (k, observe)
+        assert human.startswith(ADVISORY_DETECTION_HUMAN), (k, human)
+        assert not human.startswith("    "), (k, human)
+    # every numbered risk-tagged line of the WHOLE body is one of the 8 `[passive]` checks
+    tags = [m.group(1) for ln in body.splitlines() if (m := CHECK_RE.match(ln))]
+    assert tags == ["passive"] * len(ADVISORY_PATTERNS), tags
+    for tag in ("[active]", "[mutating]"):
+        assert tag not in body, tag
+    assert re.search(r"\[(?:active|mutating)\]", body, re.IGNORECASE) is None
+
+
+def test_s14_business_logic_hitl_fp_and_attribution() -> None:
+    """S14 (I533): EXACTLY one `HITL: ` line in the body, in §5, without `[`; §4 documents the
+    OAuth `state` false positive in a `- FP : ` bullet; §7 attributes CWE-840 and puts the
+    upload tests WSTG-BUSL-08 / -09 explicitly out of the catalogue."""
+    _, _, body = _split(BL)
+    sections = _sections(body)
+    assert body.count(HITL_PREFIX) == 1
+    hitl = [ln for ln in sections[ADVISORY_HEADINGS[4]].splitlines()
+            if ln.startswith(HITL_PREFIX)]
+    assert len(hitl) == 1 and "[" not in hitl[0], hitl
+    fps = [ln for ln in sections[ADVISORY_HEADINGS[3]].splitlines() if ln.startswith("- FP : ")]
+    assert fps, "no `- FP : ` bullet"
+    assert any("`state`" in ln and "OAuth" in ln for ln in fps), fps
+    s7 = sections[ADVISORY_HEADINGS[6]]
+    for ident in ("CWE-840", "WSTG-BUSL-08", "WSTG-BUSL-09"):
+        assert re.search(rf"{ident}(?!\d)", s7), ident
+
+
+_ADV_DENY_I = [re.compile(p, re.IGNORECASE) for p in ADVISORY_TOOL_DENY_I]
+_ADV_DENY_CS = [re.compile(ADVISORY_TOOL_DENY_CS[0]),
+                re.compile(ADVISORY_TOOL_DENY_CS[1], re.MULTILINE)]
+# one dedicated sample per unarmed-guard pattern (ADVISORY_TOOL_DENY_I then _CS, in order)
+_ADV_PER_PATTERN = [
+    "use http_probe", "call auth_login first", "poll runner_status", "a --flag",
+    "enable_mutation on", "the AutoHunt pass", "bughunter  hunt the target", "curl the endpoint",
+    "fetch(url)", "send it to Repeater", "single-packet attack", "last-byte sync", "`" * 3,
+    "a {x}", "price=0",
+    "POST /cart", "ok\n    indented code",
+]
+
+
+def _unarmed_hits(text: str) -> list[str]:
+    """Hits of the advisory "unarmed" guard (I534) on `text` (a skill BODY or a sample): the
+    tool / request / code denylists, any URL scheme, and every digit left once the WSTG-BUSL
+    ids, CWE ids and line numbering are stripped."""
+    hits = [r.pattern for r in (*_ADV_DENY_I, *_ADV_DENY_CS) if r.search(text)]
+    if "://" in text:
+        hits.append("://")
+    return hits + re.findall(r"\d", ADVISORY_DIGIT_OK.sub("", text))
+
+
+def test_s14_business_logic_is_unarmed() -> None:
+    """S14 (I534): the whole file passes the I250 denylist (via `_scanned_files`), and the BODY
+    carries no URL, no request line, no request body, no concrete value, no CLI flag, no tool /
+    probe / command name and no code block."""
+    path = VULN / BL / "SKILL.md"
+    assert path in _scanned_files()
+    assert _deny_hits(_text(BL)) == []
+    _, _, body = _split(BL)
+    assert "://" not in body
+    assert _unarmed_hits(body) == []
+
+
+def test_s14_unarmed_guard_catches_samples_and_spares_benign() -> None:
+    """S14 (I534): the unarmed guard bites — every frozen armed sample is caught, alone AND
+    embedded after a first line; every benign sample passes; each pattern bites on its own
+    sample; the indentation anchor is MULTILINE (an indented SECOND line is caught by it
+    alone, and would be missed without the flag)."""
+    assert all(r.flags & re.IGNORECASE for r in _ADV_DENY_I)
+    assert not _ADV_DENY_CS[0].flags & (re.IGNORECASE | re.MULTILINE)
+    assert _ADV_DENY_CS[1].flags & re.MULTILINE and not _ADV_DENY_CS[1].flags & re.IGNORECASE
+    for sample in ADVISORY_ARMED_SAMPLES:
+        assert _unarmed_hits(sample), sample
+        assert _unarmed_hits(f"Lead : candidat\n{sample}\nfin"), sample
+    for sample in ADVISORY_BENIGN_SAMPLES:
+        assert _unarmed_hits(sample) == [], sample
+        assert _deny_hits(sample) == [], sample
+    assert _unarmed_hits("\n".join(ADVISORY_BENIGN_SAMPLES)) == []
+    # MULTILINE is load-bearing
+    late = "ok\n    indented code"
+    assert _unarmed_hits(late) == [ADVISORY_TOOL_DENY_CS[1]]
+    assert re.compile(ADVISORY_TOOL_DENY_CS[1]).search(late) is None
+    assert _unarmed_hits("ok\n\tindented") == [ADVISORY_TOOL_DENY_CS[1]]
+    assert _unarmed_hits("   Humain : trois espaces") == []
+    # case-sensitive request line: only the upper-case method is a request line
+    assert _unarmed_hits("un post / un commentaire") == []
+    # each pattern bites on its dedicated sample
+    patterns = [*ADVISORY_TOOL_DENY_I, *ADVISORY_TOOL_DENY_CS]
+    for pattern, sample in zip(patterns, _ADV_PER_PATTERN, strict=True):
+        assert pattern in _unarmed_hits(sample), (pattern, sample)
+    # the digit rule: ids and numbering are stripped, any other digit survives
+    for clean in ("1. x (WSTG-BUSL-05 ; CWE-837)", "CWE-1284, CWE-190", "WSTG-BUSL-09"):
+        assert _unarmed_hits(clean) == [], clean
+    for dirty in ("card 4111 1111", "send 20 requests", "voir 2. ici", "WSTG-BUSL-10",
+                  "CWE-12345", "WSTG-INPV-05", "https://x"):
+        assert _unarmed_hits(dirty), dirty
+
+
+def test_s14_business_logic_size_and_budget() -> None:
+    """S14 (I535): <= 90 lines; budget_tokens is the MEASURED count rounded up to the next
+    hundred, within the advisory ceiling (2800, idor's legacy budget; not the NEW 1800)."""
+    text = _text(BL)
+    _, front, _ = _split(BL)
+    assert text.count("\n") <= ADVISORY_MAX_LINES == 90
+    count = ApproxTokenCounter().count(text)
+    budget = front["budget_tokens"]
+    assert type(budget) is int
+    assert count <= budget == math.ceil(count / 100) * 100 <= ADVISORY_BUDGET_CEILING == 2800
+
+
+def test_s14_business_logic_sources() -> None:
+    """S14 (I536): the five frozen sources, all on the I247 allowlist, PortSwigger AND OWASP
+    WSTG among them; CWE ids are cited by id only (no cwe.mitre.org origin); ORIGINS unchanged."""
+    _, front, _ = _split(BL)
+    assert front["source"] == ADVISORY_SOURCES
+    assert 1 <= len(ADVISORY_SOURCES) == len(set(ADVISORY_SOURCES)) <= 6
+    origins = [_origin(url) for url in front["source"]]
+    assert None not in origins, origins
+    assert {o for o in origins if o} >= BASELINE_ORIGINS == {"portswigger", "owasp-wstg"}
+    for url in front["source"]:
+        assert "cwe.mitre.org" not in url, url
+        for banned in ("/Intruder", "/Files", "/Images"):
+            assert banned not in url, url
+    assert list(ORIGINS) == ["portswigger", "owasp-wstg", "owasp-cheatsheets", "hacktricks",
+                             "payloadsallthethings"]
+
+
+BL_PARAM: dict[str, Any] = {
+    "id": "bl-param", "kind": "param_name",
+    "pattern": "^(?:price|amount|qty|quantity|total|cost|discount|coupon|balance|credit|points)$",
+    "classes": ["business-logic"], "confidence": "medium"}
+BL_STATEPARAM: dict[str, Any] = {
+    "id": "bl-stateparam", "kind": "param_name", "pattern": "^(?:status|state|step)$",
+    "classes": ["business-logic"], "confidence": "low"}
+BL_FLOWPATH: dict[str, Any] = {
+    "id": "bl-flowpath", "kind": "path",
+    "pattern": "(?:^|/)(?:checkouts?|carts?|orders?|payments?|pay|purchases?|transfers?|withdraw|"
+               "redeem|apply|coupons?|discounts?|confirm|approve|subscribe|upgrade)(?:/|$)",
+    "classes": ["business-logic"]}
+BL_IDS = ("bl-param", "bl-stateparam", "bl-flowpath")
+BL_FLOWPATH_FIRE = (
+    "/checkout", "/checkouts", "/cart", "/carts", "/order", "/orders", "/api/v1/orders/77",
+    "/payment", "/payments", "/pay", "/purchase", "/purchases", "/transfer", "/transfers",
+    "/withdraw", "/redeem", "/apply", "/coupon", "/coupons", "/discount", "/discounts",
+    "/confirm", "/approve", "/subscribe", "/upgrade", "/rest/basket/6/checkout", "/cart/apply",
+    "/v1/payments/", "/CHECKOUT", "/Orders/12", "/api/cart")
+BL_FLOWPATH_NO_FIRE = (
+    "", "/", "/orderly", "/ordering", "/reorder", "/order-history", "/orders.json",
+    "/cartography", "/carton", "/payload", "/paypal", "/pays", "/payroll", "/repay", "/prepay",
+    "/payments-api", "/purchased", "/transferred", "/withdrawals", "/redeemed", "/application",
+    "/applying", "/applies", "/couponing", "/discounted", "/confirmation", "/confirmed",
+    "/approved", "/approval", "/subscribers", "/subscription", "/subscriptions", "/unsubscribe",
+    "/upgrades", "/upgraded", "/checkout.php", "/logout", "/static/main.js", "/api/v1/users/123",
+    "/api/session", "/xmlrpc.php", "/basket", "/lib.js", "/account/password", "/settings/email")
+BL_PARAM_FIRE = ("price", "amount", "qty", "quantity", "total", "cost", "discount", "coupon",
+                 "balance", "credit", "points", "PRICE", "Qty")
+BL_PARAM_NO_FIRE = (
+    "", "prices", "amounts", "unit_price", "price_id", "totals", "subtotal", "total_pages",
+    "costs", "discounts", "coupons", "coupon_code", "balances", "credits", "credit_card", "point",
+    "order", "id", "next", "quantity2", "state", "status", "step", *GENERIC_PARAM_NAMES)
+BL_STATEPARAM_FIRE = ("status", "state", "step", "STATE", "Status")
+BL_STATEPARAM_NO_FIRE = (
+    "", "states", "statuses", "steps", "stage", "statement", "stats", "stat", "state_id",
+    "oauth_state", "price", "order", *GENERIC_PARAM_NAMES)
+# §S14.4 co-fires, compared as SETS of `evaluate` classes
+BL_COFIRES: list[tuple[dict[str, Any], set[str]]] = [
+    ({"path": "/checkout"}, {"business-logic"}),
+    ({"path": "/orders"}, {"business-logic"}),
+    ({"path": "/transfer"}, {"csrf", "business-logic"}),
+    ({"path": "/api/v1/orders/77"}, {"cors", "idor", "business-logic"}),
+    ({"path": "/api/cart"}, {"cors", "business-logic"}),
+    ({"path": "/account/42/delete"}, {"idor", "csrf"}),
+    ({"params": ["order"]}, {"nosqli", "sqli", "xss"}),
+]
+BL_OAUTH = {"path": "/oauth/authorize", "params": ["state", "redirect_uri"]}
+
+
+def test_s14_bl_routes_business_surfaces_without_overmatch() -> None:
+    """S14 (I537-I540): the three additive bl-* rules are verbatim and placed at the end of their
+    kind block; they fire on EXACTLY the §S14.4 lists (segment-bounded path, anchored names);
+    they only ever ADD business-logic (every other class's fired rules and classes unchanged);
+    the co-fires are exact; the sort param `order` and the I323 generic names never route
+    business-logic; the frontmatter hints route it; evaluation is deterministic."""
+    t = _class_map()
+    ids = [r["id"] for r in t["rules"]]
+    rules = {r["id"]: r for r in t["rules"]}
+    # I537: verbatim (values AND key order), placement, no new signal kind
+    for expected in (BL_PARAM, BL_STATEPARAM, BL_FLOWPATH):
+        got = rules[expected["id"]]
+        assert json.dumps(got, ensure_ascii=False) == json.dumps(expected, ensure_ascii=False)
+    assert "confidence" not in rules["bl-flowpath"]
+    assert rules["bl-param"]["confidence"] == "medium"  # never high for an advisory name
+    assert len(ids) == 38
+    assert ids.index("bl-param") == ids.index("xss-param") + 1
+    assert ids.index("bl-stateparam") == ids.index("bl-param") + 1
+    assert ids.index("bl-stateparam") < ids.index("cors-path")
+    assert ids.index("bl-flowpath") == ids.index("csrf-statepath") + 1
+    assert ids.index("bl-flowpath") < ids.index("xxe-xml-request")
+    assert {r["kind"] for r in t["rules"]} == set(SIGNAL_KINDS)
+    assert [r["id"] for r in t["rules"] if BL in r["classes"]] == list(BL_IDS)
+    # I538: fire / no-fire, exact lists
+    for p in BL_FLOWPATH_FIRE:
+        classes, fired = evaluate(t, {"path": p})
+        assert "bl-flowpath" in fired and BL in classes, p
+    for p in BL_FLOWPATH_NO_FIRE:
+        assert "bl-flowpath" not in evaluate(t, {"path": p})[1], p
+    for name in BL_PARAM_FIRE:
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "bl-param" in fired and "bl-stateparam" not in fired, name
+    for name in BL_PARAM_NO_FIRE:
+        assert "bl-param" not in evaluate(t, {"params": [name]})[1], name
+    for name in BL_STATEPARAM_FIRE:
+        fired = evaluate(t, {"params": [name]})[1]
+        assert "bl-stateparam" in fired and "bl-param" not in fired, name
+    for name in BL_STATEPARAM_NO_FIRE:
+        assert "bl-stateparam" not in evaluate(t, {"params": [name]})[1], name
+    # I539: exact co-fires (sets), the sort param never routes business-logic, OAuth state FP
+    for subject, expected_classes in BL_COFIRES:
+        assert set(evaluate(t, subject)[0]) == expected_classes, subject
+    assert {"csrf-statepath", "bl-flowpath"} <= set(evaluate(t, {"path": "/transfer"})[1])
+    assert BL not in evaluate(t, {"params": ["order"]})[0]
+    classes, fired = evaluate(t, BL_OAUTH)
+    assert BL in classes
+    assert [f for f in fired if f in BL_IDS] == ["bl-stateparam"], fired
+    for name in GENERIC_PARAM_NAMES:  # I323 unchanged
+        classes, fired = evaluate(t, {"params": [name]})
+        assert set(classes) <= {"sqli", "xss"} and BL not in classes, (name, classes)
+        assert not set(fired) & set(BL_IDS), (name, fired)
+    # I539: additive only — with/without bl-*, the diff is at most ({bl-*}, {business-logic})
+    t_without = {**t, "rules": [r for r in t["rules"] if r["id"] not in BL_IDS]}
+    subjects: list[dict[str, Any]] = [
+        *({"path": p} for p in (*BL_FLOWPATH_FIRE, *BL_FLOWPATH_NO_FIRE)),
+        *({"params": [n]} for n in (*BL_PARAM_FIRE, *BL_PARAM_NO_FIRE, *BL_STATEPARAM_FIRE,
+                                   *BL_STATEPARAM_NO_FIRE)),
+        *(subject for subject, _ in BL_COFIRES), BL_OAUTH,
+    ]
+    for subject in subjects:
+        classes, fired = evaluate(t, subject)
+        classes0, fired0 = evaluate(t_without, subject)
+        assert [f for f in fired if f not in BL_IDS] == fired0, subject
+        assert set(classes) - set(classes0) <= {BL}, subject
+        assert [c for c in classes if c != BL] == [c for c in classes0 if c != BL], subject
+    # I540: the frontmatter hints route business-logic
+    _, front, _ = _split(BL)
+    assert front["param_hints"] and front["endpoint_hints"]
+    for hint in front["param_hints"]:
+        assert BL in evaluate(t, {"params": [hint]})[0], hint
+    for hint in front["endpoint_hints"]:
+        assert BL in evaluate(t, {"path": hint})[0], hint
+    # I539: determinism across two fresh loads
+    t2 = _class_map()
+    for subject in subjects:
+        assert evaluate(t, subject) == evaluate(t2, subject) == evaluate(t, subject), subject

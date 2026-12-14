@@ -34,6 +34,20 @@
       "endpoint_ids": [
         "ep_api_orders"
       ],
+      "signal": "bl-flowpath",
+      "source": "endpoints.jsonl",
+      "target": {
+        "host": "api.demo.example",
+        "param": null,
+        "path": "/api/v1/orders/77"
+      },
+      "vuln_class": "business-logic"
+    },
+    {
+      "confidence": "medium",
+      "endpoint_ids": [
+        "ep_api_orders"
+      ],
       "signal": "cors-path",
       "source": "endpoints.jsonl",
       "target": {

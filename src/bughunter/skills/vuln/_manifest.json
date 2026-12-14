@@ -61,6 +61,9 @@
     "sqli",
     "xss"
   ],
+  "advisory": [
+    "business-logic"
+  ],
   "skills": [
     {
       "name": "cors",

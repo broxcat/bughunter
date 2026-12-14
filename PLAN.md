@@ -1,6 +1,9 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.67 — S13L-CLEANUP FIGÉ (CONTRAT) : incrément DÉCLARATIF de bookkeeping — AUCUN changement de routage / skill / probe / golden / sémantique d'invariant. Réconcilie les lignes de statut et en-têtes S13F–S13K (top-block Historique, en-têtes `## Incrément`, intros `>`) de CONDITIONNELLE → MIGRÉ-LIVRÉ (le corps 8 sections a été écrit, classifieur NON bloquant ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise) ; ssti (S13E) RESTE ROUTAGE-SEUL (SKILL.md NON migré, 4 titres legacy) ; backfill des entrées de Changelog v1.61/v1.62 ; AJOUT d'UNE garde structurelle (invariant I525) asservissant les 8 titres de section §S13A, DANS L'ORDRE, des 10 classes MIGRÉES. Gate = reviewer (2026-12-13, branche `feat/s13l-cleanup`, base 39f82c1)** :
+> **Statut : v1.68 — S14-BUSINESS-LOGIC FIGÉ (CONTRAT) : NOUVELLE classe ADVISORY `business-logic` (TIRET, pas `business_logic`) — skill de MÉTHODOLOGIE qui n'exécute RIEN (titre + déclaration ADVISORY verbatim + 7 sections PROPRES : surfaces candidates, catalogue de 8 motifs DÉCRITS, par motif une question d'observation `[passive]` pour le modèle + un test `Humain :` DÉCRIT, signaux & FP dont `state` OAuth, escalade humaine avec l'unique ligne `HITL: `, Burp en lecture seule, WSTG-BUSL / CWE-840 & sources) ; TROISIÈME catégorie EXPLICITE `"advisory": ["business-logic"]` de `vuln/_manifest.json` (ni NEW ni legacy ; EXEMPTÉE de TEMPLATE8 / I525 / I248 / I251, exemption TESTÉE positivement, remplacée par des gardes dédiées au moins aussi strictes : `[passive]` seul, denylist « non armé », aucun chiffre hors ids, sources allowlistées, ≤ 90 lignes, budget mesuré ≤ 2800) ; 3 règles `_class_map.json` ADDITIVES et ANCRÉES `bl-param` (`param_name`, `medium`), `bl-stateparam` (`param_name`, `low`), `bl-flowpath` (`path`, défaut `medium`, bornée segment, pluriels de collection) ⇒ leads ADVISORY jamais auto-sondés (absente de `LEAD_FAMILY_MAP`, désormais TESTÉ) ; UN ripple SIGNALÉ (démo `notebook_ws` `/api/v1/orders/77` gagne un lead `business-logic (bl-flowpath)`). Gate = reviewer (2026-12-14, branche `feat/s14-business-logic`, base 8d964ff)** :
+> business-logic ∉ NEW (9, inchangé) ∪ legacy (5) ∪ TEMPLATE8 (5) ∪ MIGRATED_8SECTION (10) ; manifeste principal `MAIN_SHA256`, `leads.py`, `autohunt.py`, `pipeline.py`, sondes, MCP, checklists `skills/hunt/`, README, `packaging/`, `tests/golden/` INTOUCHÉS. I526–I546, hyp. 690–705.
+>
+> **Historique — v1.67 — S13L-CLEANUP FIGÉ (CONTRAT) : incrément DÉCLARATIF de bookkeeping — AUCUN changement de routage / skill / probe / golden / sémantique d'invariant. Réconcilie les lignes de statut et en-têtes S13F–S13K (top-block Historique, en-têtes `## Incrément`, intros `>`) de CONDITIONNELLE → MIGRÉ-LIVRÉ (le corps 8 sections a été écrit, classifieur NON bloquant ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise) ; ssti (S13E) RESTE ROUTAGE-SEUL (SKILL.md NON migré, 4 titres legacy) ; backfill des entrées de Changelog v1.61/v1.62 ; AJOUT d'UNE garde structurelle (invariant I525) asservissant les 8 titres de section §S13A, DANS L'ORDRE, des 10 classes MIGRÉES. Gate = reviewer (2026-12-13, branche `feat/s13l-cleanup`, base 39f82c1)** :
 > TEMPLATE8 = {cors, jwt, nosqli, open-redirect, path-traversal} (5 skills NEW) ; LEGACY migrés HORS TEMPLATE8 = idor, cmdi, sqli, xss, csrf ⇒ 10 classes MIGRÉES au gabarit §S13A ; ssti EXCLUE (routage-seul, encore 4 titres legacy). AUCUN routage/rule-dict/pattern/probe/golden touché ; seuls des LABELS de statut flippés + le Changelog backfillé + I525 ajouté. I525, hyp. 689.
 >
 > **Historique — v1.66 — S13K-CSRF FIGÉ (CONTRAT) : jumeau structurel de §S13B appliqué à csrf (classe LEGACY, MUTANTE) : (a) UNE règle de routage `path` ADDITIVE `csrf-statepath` (segments de CHEMIN à sémantique de changement d'état, bornés segment) ; (b) migration du corps de `csrf/SKILL.md` au gabarit 8 sections §S13A LIVRÉE / MIGRÉE cette session (corps legacy 8 sections, 63 lignes, FORME de frontmatter LEGACY conservée + `source:` ajouté comme idor/cmdi ; `budget_tokens 3000` INCHANGÉ ; NON classifier-blocked ⇒ la clause FALLBACK ROUTING-ONLY existait mais n'a PAS été prise) ; csrf RESTE dans `manifest.legacy`, PAS dans TEMPLATE8, `budget_tokens 3000` INCHANGÉ et NON borné par le plafond 1800 (propre aux NEW) (2026-12-13, branche `feat/s13k-csrf-skill`, base f0eeaa4)** :
@@ -616,6 +619,22 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.68 (2026-12-14, S14-BUSINESS-LOGIC — nouvelle classe ADVISORY `business-logic` : skill de méthodologie qui n'exécute rien + troisième catégorie explicite `advisory` de l'index vuln + routage « surface → classe » additif vers des leads advisory jamais auto-sondés)** — PLAN SEUL.
+  « Incrément S14-BUSINESS-LOGIC » (fin du fichier). Nom `business-logic` (tiret : `_is_token` de `leads.py` refuserait `business_logic` et rejetterait la table
+  ENTIÈRE). Catégorie : clé `"advisory": ["business-logic"]` de `vuln/_manifest.json` après `legacy` (`vocab.vuln_class`/`skills[]` = 9 NEW inchangés, legacy
+  inchangé, manifeste principal `MAIN_SHA256` inchangé) ; EXEMPTÉE de TEMPLATE8 / I525 / I248 / I251 (exemption testée positivement, TEMPLATE8 = 5 et
+  `MIGRATED_8SECTION` = 10 inchangés). Skill `vuln/business-logic/SKILL.md` : frontmatter NEW 12 clés (`risk: passive`, `testability: hitl`, `hunt: []`,
+  `wstg` WSTG-BUSL-01…09, `surface` sans `state-change`, 5 sources allowlistées : PortSwigger logic-flaws / examples / race-conditions, chapitre WSTG-BUSL,
+  cheat sheet OWASP ; CWE-840 cité par id) ; titre `# Business logic — advisory methodology skill` + déclaration ADVISORY verbatim + 7 titres H2 figés ; catalogue
+  de 8 motifs (prix/quantité/id, étape/workflow, rejeu, course, machine à états, coupons/quotas, autorisation par param client, négatifs/débordement) avec
+  WSTG/CWE figés ; 8 paires `[passive]` / `Humain :` ; garde « non armé » (pas d'accolades, de `mot=`, de ligne de requête, de `--`, de nom de sonde / outil /
+  commande, d'outil Burp d'envoi, de bloc de code, de chiffre hors ids) ; ≤ 90 lignes, `budget_tokens` = mesure arrondie à la centaine ≤ 2800. Routage : `bl-param`
+  (`^(?:price|amount|qty|quantity|total|cost|discount|coupon|balance|credit|points)$`, `medium`) et `bl-stateparam` (`^(?:status|state|step)$`, `low`, FP OAuth
+  documenté) IMMÉDIATEMENT APRÈS `xss-param` ; `bl-flowpath` (`path`, défaut `medium`, 16 jetons bornés segment, `s?` sur les 8 noms de collection) IMMÉDIATEMENT
+  APRÈS `csrf-statepath` ; additif-seul, I323 intact, co-tirs csrf (`/transfer`) et cors+idor (`/api/v1/orders/77`) voulus ; jamais auto-sondé (testé dans
+  `test_autohunt.py`). Ripple UNIQUE et SIGNALÉ : `notebook_ws/expected/{leads.json,hunt.md}` régénérés (+1 lead, ligne 3 du tableau, marqueur sha) +
+  `DEMO_LEADS`/`DEMO_ROWS` ; `tests/golden/` intact. `leads.py` / `autohunt.py` / sondes / MCP / README / `packaging/` / checklists hunt INTOUCHÉS. I526–I546,
+  hyp. 690–705.
 - **v1.67 (2026-12-13, S13L-CLEANUP — réconciliation DÉCLARATIVE de bookkeeping : lignes de statut S13F–S13K et en-têtes `## Incrément` passés de CONDITIONNELLE → MIGRÉ-LIVRÉ ; backfill Changelog v1.61/v1.62 ; UNE garde structurelle I525 sur les 8 titres §S13A des 10 classes migrées)** — PLAN SEUL + garde.
   « Incrément S13L-CLEANUP » (fin du fichier). AUCUN changement de routage / skill / probe / golden / sémantique d'invariant. Réconcilié : les 4 lignes top-block
   Historique v1.61/v1.62/v1.63/v1.64 (migration LIVRÉE / MIGRÉE, clause FALLBACK ROUTING-ONLY non prise, tails d'invariants `MIGRÉ-LIVRÉS`/`FALLBACK non pris`) ; les 6
@@ -20922,3 +20941,388 @@ manuel (comme idor/cmdi §S13A.4 I360/I361 et §S13B I371/I372). SI MIGRÉ :
   aucune modification de skill/règle/golden). **reviewer (GATE)** → `./scripts/check.sh`, vérifie que la garde passe et qu'aucun diff hors `PLAN.md` + ce test n'existe.
 - **architect** → `PLAN.md`. **NON-BUTS** : toucher un pattern de routage, un rule-dict, un probe, un golden/fixture, un hash legacy, le CONTENU numéroté d'un invariant
   antérieur, ou migrer ssti ; ajouter/retirer une classe ; modifier un budget ou TEMPLATE8/carveout.
+
+## Incrément S14-BUSINESS-LOGIC — classe ADVISORY `business-logic` : skill de MÉTHODOLOGIE (catalogue de 8 motifs DÉCRITS, observation PASSIVE pour le modèle, tests DÉCRITS pour l'humain, JAMAIS exécutés) + routage « surface → classe » ADDITIF vers des leads ADVISORY jamais auto-sondés ; TROISIÈME catégorie EXPLICITE `advisory` de l'index vuln, HORS NEW / legacy / TEMPLATE8 / I525 (FIGÉ v1.68, 2026-12-14 ; base 8d964ff)
+
+> PLAN SEUL : aucun code, skill, test ni JSON ici (architect). Incrément NOUVELLE CLASSE, ADVISORY PAR NATURE : la logique métier ne se détecte pas par motif
+> et ne se confirme pas par sonde. L'outil (a) REPÈRE des surfaces candidates (flux transactionnels / multi-étapes, noms de param de montant / quantité / état) par
+> 3 règles `_class_map.json` ADDITIVES ⇒ leads ADVISORY, jamais auto-sondés ; (b) livre un SKILL.md de MÉTHODOLOGIE (catalogue de 8 motifs, question d'observation
+> PASSIVE par motif pour le modèle, test DÉCRIT par motif pour l'humain, escalade humaine, Burp en lecture seule, sources) ; (c) n'exécute RIEN : aucune sonde,
+> aucune mutation, aucun rejeu, aucune course, aucun finding automatique. Seuls l'humain autorisé, ou le modèle de hunt EN LECTURE de flux déjà capturés, jugent si
+> l'intention métier est violée. La livraison des octets est faite par skill-author puis core-engineer selon §S14.8 ; reviewer = gate.
+> **Différences structurelles avec §S13K et les 9 NEW** : business-logic n'est NI NEW (absente de `vocab.vuln_class` / `skills[]`, donc hors I246–I249/I251, qui
+> présupposent une sonde) NI legacy (absente du manifeste principal `MAIN_SHA256`, non hash-pinnée) : c'est une TROISIÈME catégorie déclarée POSITIVEMENT par la clé
+> `"advisory"` de `vuln/_manifest.json`. Gabarit PROPRE (titre + déclaration + 7 sections), EXEMPTÉ de TEMPLATE8 et de la garde I525 (pas de « sonde bénigne par
+> moteur »), avec des invariants dédiés au moins aussi stricts là où ça compte (bénignité, sources, taille, jamais-sondé) : I526–I546.
+
+### S14.1 Réalité (vérifiée), périmètre & non-buts
+- **Nom = `business-logic` (TIRET), pas `business_logic`.** `notebook/leads.py` `_is_token` valide chaque entrée `classes` d'une règle contre
+  `[a-z0-9]+(?:-[a-z0-9]+)*` ; un underscore fait renvoyer `"invalid"` à `load_table` ⇒ la table ENTIÈRE est refusée (état `no_table`, TOUS les leads de TOUTES les
+  classes perdus). Les tests utilisent la même regex (`RULE_ID_RE` / `_TOK`). Tous les répertoires vuln sont à tiret (`open-redirect`, `path-traversal`) ; le plan
+  initial (§S10-A) prévoyait déjà `vuln/{…,business-logic}/SKILL.md`. Chemin du skill : `src/bughunter/skills/vuln/business-logic/SKILL.md` (hyp. 690).
+- **Aucune notion explicite « advisory / sans sonde » n'existe à HEAD.** De facto : toute classe ABSENTE de `orchestrator/autohunt.py` `LEAD_FAMILY_MAP` (cmdi, xss,
+  sqli, ssti, open-redirect, cors, path-traversal, nosqli) n'est jamais auto-sondée : `eligible_leads` la jette et `_count_non_pilotable` la compte
+  (`skipped_non_pilotable`) — c'est le cas d'idor/jwt/csrf/ssrf/subdomain-takeover/xxe. Aucun test n'épinglait les clés de `LEAD_FAMILY_MAP`. Tout lead de
+  `leads.json` (`bughunter/leads@1`) est déjà « un candidat, pas un finding ; rien n'a été envoyé » (INTRO de `hunt.md`). Aucun champ `advisory` n'existe dans le
+  manifeste, la table ni le schéma de leads.
+- **L'« exemption » TEMPLATE8 / I525 ne marche aujourd'hui que par NON-inscription.** `TEMPLATE8 = {cors, jwt, nosqli, open-redirect, path-traversal}` (carveout
+  `set(NEW) >= TEMPLATE8`) ; `MIGRATED_8SECTION` = 10 (auto-gardé `len == 10`) ; rien n'asserte POSITIVEMENT qu'une classe est exemptée. S14 ajoute cette assertion.
+- **Index vuln à 2 catégories à HEAD.** `vuln/_manifest.json` : clés `["schema","vocab","risk_rules","legacy","skills"]` (test_i245) ; `vocab.vuln_class == skills[] ==`
+  les 9 NEW ; `legacy == [cmdi,csrf,idor,sqli,xss]` (hash-pinnés, indexés par le manifeste PRINCIPAL). AUCUN code `src/` ne lit `vuln/_manifest.json` (seuls des tests :
+  `test_vuln_class_skills.py`, et `test_notebook_leads.py` I279 qui lit `vocab.vuln_class`). Le manifeste PRINCIPAL `skills/_manifest.json` est SHA-pinné
+  (`MAIN_SHA256`) et injecté dans les prompts ⇒ il NE CHANGE PAS. `_class_map.json` ne peut nommer une classe que si elle ∈ `vocab.vuln_class ∪ legacy` et que
+  `vuln/<c>/SKILL.md` existe (`test_i252_rules_are_well_formed`) ⇒ amendé en `∪ advisory`.
+- **Pourquoi ni NEW ni legacy.** En NEW, toute la machinerie I244–I253 s'appliquerait : I248 (4 titres legacy ou HEADINGS8, titre `— detection skill`, 3–10 checks
+  binaires dont le tag max == risk), I251 (lexique qui INTERDIT `purchas*|payment*|transfer*`, `subscri*`, `stor(e|ed)`, `sav(e|ed)`, POST/PUT/PATCH/DELETE… — le
+  vocabulaire même du catalogue), plafond 1800, littéral `EXPECTED`, `used == set(ORIGINS)`. En legacy : manifeste principal SHA-pinné à modifier ⇒ ripple de goldens.
+  Ces invariants présupposent une classe SONDABLE ; la logique métier les heurte par nature ⇒ 3e catégorie (hyp. 691).
+- **Comment le modèle consulte le skill.** La boucle in-process charge `load_skill_md(skills_root, name)` → `skills/<name>/SKILL.md` puis `skills/vuln/<name>/SKILL.md`
+  PAR NOM, mais AUCUN chemin de code ne passe `business-logic` (les noms sont littéraux par famille dans `pipeline.py` ; I253 étendu l'interdit). Le tableau des leads de
+  `hunt.md` affiche `classe (ids de règle)` ⇒ un modèle (plugin Claude / harness externe) ou un humain qui voit `business-logic (bl-…)` résout
+  `src/bughunter/skills/vuln/business-logic/SKILL.md` par convention (classe == répertoire). Les checklists `skills/hunt/` (S8-A) sont un système SÉPARÉ (en ajouter une
+  ripplerait les fixtures `hunt.md`) ; `mass-assignment` (WSTG-BUSL-02) y existe déjà et reste intouchée.
+- **Sources vérifiées (HTTP 200 ce jour, après une redirection 308 owasp.org → wstg.owasp.org/v4.2/… identique à TOUTES les sources WSTG déjà en place)** :
+  PortSwigger `logic-flaws`, `logic-flaws/examples`, `race-conditions` ; OWASP Business Logic Security Cheat Sheet ; OWASP WSTG v4.2 `10-Business_Logic_Testing/00`…`09`
+  (la page `00-Introduction_to_Business_Logic` LIE les 9 pages de test 01–09, vérifié) ; CWE-840 « Business Logic Errors » (Grouping) et les CWE associées de §S14.3
+  (titres vérifiés sur cwe.mitre.org). WSTG-BUSL-08/09 = upload de fichiers (traitement : hyp. 695).
+- **IN.** (1) `vuln/business-logic/SKILL.md` (NOUVEAU, §S14.3) ; (2) clé `"advisory": ["business-logic"]` dans `vuln/_manifest.json` (§S14.2) ; (3) 3 règles
+  `_class_map.json` `bl-param`, `bl-stateparam`, `bl-flowpath` (§S14.4) ; (4) tests : amendements I244/I245/I250/I252/I253 + gardes S14 dans
+  `tests/test_vuln_class_skills.py`, garde jamais-sondé dans `tests/test_autohunt.py`, I279 + `DEMO_LEADS`/`DEMO_ROWS` dans `tests/test_notebook_leads.py` ;
+  (5) ripple SIGNALÉ d'UNE fixture (§S14.6).
+- **NON-BUTS (hors S14).** toute sonde / module `tools/vuln/*_probe.py` / outil MCP ; toute modification de `orchestrator/autohunt.py` (ni `LEAD_FAMILY_MAP`) ou de
+  `notebook/leads.py` ; le schéma `bughunter/leads@1` (aucun champ `advisory` par lead) ; une checklist `skills/hunt/` business-logic ; le câblage dans une boucle d'agent
+  (`pipeline.py`, plugin, harness) ; le manifeste PRINCIPAL ; README ; `packaging/` ; `tests/golden/` ; TEMPLATE8 / `MIGRATED_8SECTION` / plafonds 1500/1800 ; les
+  règles, skills, hashes des AUTRES classes ; toute action destructrice, tout achat / transfert / rejeu / course réels, même « bénins ».
+
+### S14.2 Catégorie ADVISORY & contrat d'exemption
+- **Déclaration POSITIVE au niveau données.** `vuln/_manifest.json` gagne UNE clé de premier niveau `"advisory": ["business-logic"]`, placée IMMÉDIATEMENT APRÈS
+  `legacy` et AVANT `skills` ⇒ `list(m) == ["schema", "vocab", "risk_rules", "legacy", "advisory", "skills"]` ; liste triée, sans doublon ; JSON canonique
+  (`json.dumps(m, indent=2, ensure_ascii=False) + "\n"`). Sémantique figée : **classe advisory = aucune sonde, aucun auto-hunt, aucun finding automatique ;
+  méthodologie seule ; ses leads sont des candidats que seul un humain (ou le modèle en lecture) instruit.** `vocab.vuln_class`, `skills[]`, `legacy`, `vocab.*`,
+  `risk_rules` STRICTEMENT inchangés ; manifeste principal INCHANGÉ (`MAIN_SHA256`). Aucun code `src/` ne lit cette clé (effet runtime nul ; garde = tests).
+- **Disjonction.** `ADVISORY = frozenset({"business-logic"})` ; `ADVISORY ∩ (set(NEW) ∪ set(LEGACY) ∪ TEMPLATE8 ∪ set(MIGRATED_8SECTION)) == ∅` ;
+  `ADVISORY == set(m["advisory"])` ; business-logic ∉ `_entries()` (donc les tests NEW I246–I249/I251 qui itèrent `_entries()`/`NEW` ne la voient pas, par construction).
+- **Exemption EXPLICITE et TESTÉE (pas par simple non-inscription).** TEMPLATE8 reste EXACTEMENT les 5 (carveout S13J inchangé) ; `MIGRATED_8SECTION` reste EXACTEMENT
+  les 10 (`len == 10`, I525 inchangé) ; un test S14 asserte `business-logic ∉ TEMPLATE8 ∪ MIGRATED_8SECTION`, ses titres H2 `== ADVISORY_HEADINGS` et `!= HEADINGS8`
+  (sanity, comme ssti dans I525). Les invariants NEW ne s'appliquent pas tels quels ; leurs ÉQUIVALENTS stricts sont figés pour la classe advisory :
+  | NEW / legacy | business-logic (advisory) |
+  |---|---|
+  | I244 arbre `LEGACY + NEW + 2 index` | arbre `LEGACY + NEW + ADVISORY + 2 index` ; `business-logic/` == `{SKILL.md}` (I528) |
+  | I246 frontmatter 12 clés flow-style, == entrée manifeste | MÊME forme 12 lignes `FRONT_LINE_RE`, == `ADVISORY_FRONT` littéral (I529) |
+  | I247 sources allowlistées, ≤ 6 | == `ADVISORY_SOURCES` (5), toutes sur `ORIGINS`, portswigger ET owasp-wstg (I536) |
+  | I248 titre / titres / checks binaires / FP / pas de `://` | titre + déclaration + 7 titres figés, catalogue 8 motifs, 8 checks `[passive]` + 8 `Humain :`, FP OAuth, pas de `://` (I530–I533) |
+  | I249 ≤ 80 lignes, ≤ budget ≤ 1800 | ≤ 90 lignes, `budget_tokens == ceil(count/100)*100 ≤ 2800` (I535) |
+  | I250 denylist | MÊME denylist sur le fichier entier (via `_scanned_files`) + denylist « non armé » dédiée (I534) |
+  | I251 lexique d'effets de bord | NON applicable (il interdirait le catalogue lui-même) ; REMPLACÉ par I532 (`[passive]` seul) + I534 (aucun corps de requête, aucune valeur concrète, aucun outil) |
+  | I252 règle produite par classe NEW | règle produite par classe ADVISORY (I540) |
+  | I253 aucun chemin de code ne nomme une NEW inerte | aucun chemin de code ne nomme une classe ADVISORY (I542) |
+
+### S14.3 Skill `business-logic` — structure FIGÉE (titre, déclaration, 7 sections, frontmatter, tailles, bénignité)
+Les constantes ci-dessous sont VERBATIM : skill-author les reproduit dans `SKILL.md`, core-engineer les copie dans `tests/test_vuln_class_skills.py` (oracle
+indépendant). Faisabilité PROUVÉE : un prototype jetable (hors repo) satisfaisant TOUS les invariants S14 mesurait 75 lignes / 2515 tokens approx.
+```python
+ADVISORY: frozenset[str] = frozenset({"business-logic"})
+ADVISORY_TITLE = "# Business logic — advisory methodology skill"
+ADVISORY_DECLARATION = (
+    "> ADVISORY — méthodologie seule. L'outil n'envoie, ne rejoue, ne modifie et ne confirme RIEN pour "
+    "cette classe : aucune sonde, jamais auto-sondée, aucun finding automatique. Le modèle de hunt LIT des "
+    "flux déjà capturés et n'envoie aucune requête tirée de ce catalogue ; tout test décrit ici est mené, "
+    "s'il l'est, par un humain autorisé, hors de l'outil."
+)
+ADVISORY_HEADINGS = [
+    "## Priorisation & surfaces candidates",
+    "## Catalogue de motifs (décrits, jamais exécutés)",
+    "## Détection par motif — POUR L'HUMAIN / LE MODÈLE (observation seule)",
+    "## Signaux d'une faille & faux positifs",
+    "## Escalade — POUR L'HUMAIN seul (décrite, jamais tirée par l'outil)",
+    "## Burp — observer les flux (lecture seule)",
+    "## WSTG / CWE & sources attribuées",
+]
+# (label, WSTG ids, CWE ids) — §2 line i starts with f"{i}. {label} — " and cites every id of row i
+ADVISORY_PATTERNS: list[tuple[str, list[str], list[str]]] = [
+    ("Manipulation de prix / quantité / identifiant", ["WSTG-BUSL-01", "WSTG-BUSL-03"], ["CWE-472"]),
+    ("Contournement d'étape / de workflow", ["WSTG-BUSL-06"], ["CWE-841"]),
+    ("Rejeu", ["WSTG-BUSL-05"], ["CWE-837"]),
+    ("Condition de course", ["WSTG-BUSL-04"], ["CWE-362"]),
+    ("Abus de machine à états", ["WSTG-BUSL-06"], ["CWE-642"]),
+    ("Coupons / quotas", ["WSTG-BUSL-05"], ["CWE-799"]),
+    ("Autorisation décidée par un paramètre client", ["WSTG-BUSL-02"], ["CWE-807"]),
+    ("Valeurs négatives / débordement", ["WSTG-BUSL-01"], ["CWE-1284", "CWE-190"]),
+]
+ADVISORY_SOURCES = [
+    "https://portswigger.net/web-security/logic-flaws",
+    "https://portswigger.net/web-security/logic-flaws/examples",
+    "https://portswigger.net/web-security/race-conditions",
+    "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/"
+    "10-Business_Logic_Testing/00-Introduction_to_Business_Logic",
+    "https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html",
+]
+# the parsed frontmatter minus budget_tokens (budget: I535)
+ADVISORY_FRONT: dict[str, Any] = {
+    "name": "business-logic", "vuln_class": "business-logic",
+    "wstg": [f"WSTG-BUSL-0{i}" for i in range(1, 10)],
+    "surface": ["url-path", "query-param", "form-body", "json-body"],
+    "param_hints": ["price", "quantity", "coupon"],
+    "endpoint_hints": ["/checkout", "/cart", "/orders"],
+    "risk": "passive", "testability": "hitl", "hunt": [], "version": 1,
+    "source": ADVISORY_SOURCES,
+}
+ADVISORY_BUDGET_CEILING = 2800
+ADVISORY_MAX_LINES = 90
+ADVISORY_DETECTION_HUMAN = "   Humain : "  # exactly 3 spaces
+# "unarmed" guard (I534), applied to the BODY (after the frontmatter)
+ADVISORY_TOOL_DENY_I = [  # re.IGNORECASE
+    r"_probe\b", r"\bauth_login\b", r"\brunner_status\b", r"--", r"enable.mutation", r"autohunt",
+    r"\bbughunter\s+(?:hunt|recon|notebook|burp|validate|report|setup|serve|mcp|campaign|run)\b",
+    r"\b(?:curl|wget|httpie|python|xmlhttprequest)\b", r"fetch\(", r"\b(?:intruder|turbo|repeater)\b",
+    r"single.packet", r"last.byte", r"`{3}", r"[{}]", r"\w\s*=",
+]
+ADVISORY_TOOL_DENY_CS = [  # case-sensitive; the second one with re.MULTILINE
+    r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/", r"^(?: {4,}|\t)",
+]
+ADVISORY_DIGIT_OK = re.compile(r"WSTG-BUSL-0[1-9]|CWE-\d{1,4}|^\d+\. ", re.MULTILINE)  # strip, then no digit may remain
+ADVISORY_ARMED_SAMPLES = [
+    "price=0", "qty = -1", '{"total": 0}', "POST /cart", "use http_probe", "--enable-mutation",
+    "Turbo Intruder", "single-packet attack", "send it to Repeater", "curl the endpoint",
+    "card 4111 1111", "send 20 requests", "`" * 3, "    indented code",
+]
+ADVISORY_BENIGN_SAMPLES = [
+    "Sources (= clé `source:`)", "formulaire POST capturé", "1. Rejeu — (WSTG-BUSL-05 ; CWE-837)",
+    "Lead : candidat", "CWE-1284, CWE-190", "   Humain : vérifier si la limite tient.",
+]
+```
+- **Frontmatter (12 lignes flow-style, ORDRE `FRONT_KEYS`, chaque ligne matche `FRONT_LINE_RE`)** — VERBATIM sauf `budget_tokens` :
+  ```
+  name: business-logic
+  vuln_class: business-logic
+  wstg: [WSTG-BUSL-01, WSTG-BUSL-02, WSTG-BUSL-03, WSTG-BUSL-04, WSTG-BUSL-05, WSTG-BUSL-06, WSTG-BUSL-07, WSTG-BUSL-08, WSTG-BUSL-09]
+  surface: [url-path, query-param, form-body, json-body]
+  param_hints: [price, quantity, coupon]
+  endpoint_hints: [/checkout, /cart, /orders]
+  risk: passive
+  testability: hitl
+  hunt: []
+  budget_tokens: <ceil(ApproxTokenCounter().count(texte complet) / 100) * 100, ≤ 2800>
+  version: 1
+  source: ["<ADVISORY_SOURCES[0]>", …, "<ADVISORY_SOURCES[4]>"]   (une seule ligne, URLs entre guillemets doubles, séparées par ", ")
+  ```
+  `risk: passive` = ce que fait l'OUTIL (rien) ; `testability: hitl` = un humain décide (comme subdomain-takeover) ; `surface` SANS `state-change` (le principe I251
+  « non-mutant ⇒ pas de surface d'effet de bord » est conservé : la surface déclarée est celle où les SIGNAUX sont lus — chemin, noms de param) ; `hunt: []` (pas de
+  checklist S8-A) ; `param_hints`/`endpoint_hints` routent vers business-logic (I540).
+- **Corps — ordre exact des lignes non vides en tête** : ligne 1 `ADVISORY_TITLE`, ligne 2 `ADVISORY_DECLARATION`, ligne 3 `ADVISORY_HEADINGS[0]`. Les SEULES lignes
+  commençant par `#` sont `[ADVISORY_TITLE, *ADVISORY_HEADINGS]` (aucun H3) ; chaque section non vide ; les titres H2 (`^## .*`) `== ADVISORY_HEADINGS != HEADINGS8`.
+- **§1 Priorisation & surfaces candidates.** La faille viole l'INTENTION métier, pas une syntaxe ; prioriser les flux transactionnels et multi-étapes DÉJÀ capturés.
+  Nomme les 3 règles par leur id littéral `` `bl-flowpath` `` (segments de chemin, `medium`), `` `bl-param` `` (montant / quantité, `medium`), `` `bl-stateparam` ``
+  (`status`/`state`/`step`, `low`) et rappelle : lead ADVISORY (endpoint ou param), jamais auto-sondé ; co-tir voulu avec csrf (`transfer`) et idor (collection à id).
+- **§2 Catalogue de motifs.** EXACTEMENT 8 lignes non vides, toutes numérotées `1.`…`8.` dans l'ordre de `ADVISORY_PATTERNS`, sans continuation ; la ligne i commence
+  par `f"{i}. {label_i} — "` et cite CHAQUE id WSTG et CWE de la rangée i (forme recommandée : `— <définition d'une phrase> (WSTG… ; CWE…).`). Définitions
+  ABSTRAITES (ce que le serveur croit à tort), aucune valeur concrète.
+- **§3 Détection par motif.** EXACTEMENT 16 lignes non vides = 8 PAIRES, paire i ↔ motif i : (a) `f"{i}. [passive] "` + question d'OBSERVATION répondable depuis des
+  captures existantes, avec `?` puis `YES:` puis `NO:` dans cet ordre (forme I248) ; (b) ligne suivante commençant par `ADVISORY_DETECTION_HUMAN` (`"   Humain : "`,
+  3 espaces exactement) = le test que SEUL un humain autorisé déciderait de mener sur ses comptes / paniers de test, DÉCRIT en une phrase (« vérifier si … »), sans
+  valeur, sans outil, sans recette. Aucune ligne de prose libre dans §3. Aucun tag `[active]`/`[mutating]` nulle part dans le corps.
+- **§4 Signaux d'une faille & faux positifs.** Signaux lus dans les captures (total / solde / statut final incohérent avec le flux, étape finale atteinte sans les
+  précédentes, même jeton de transaction accepté deux fois…), chacun reste une HYPOTHÈSE tant qu'un humain n'a pas jugé l'intention métier. ≥ 1 puce `- FP : `, dont
+  UNE contenant `` `state` `` ET `OAuth` (le param `state` du flux d'autorisation OAuth est un jeton anti-rejeu, pas un état métier) ; autres FP recommandés : valeur
+  client recalculée et vérifiée côté serveur ; écart volontaire documenté par le programme.
+- **§5 Escalade — POUR L'HUMAIN seul.** Impact DÉCRIT abstraitement (perte financière, contournement de paiement, abus de quota, élévation de droits métier) ; garde-fous
+  du test humain : comptes / paniers de test du testeur, sans débit réel, sans tiers ni autre utilisateur, dans le périmètre et les règles du programme, tout changement
+  annulé. Contient la SEULE ligne `HITL: ` du corps (sans `[`), p. ex. `HITL: un humain autorisé décide de mener ou non chaque test décrit ici ; l'outil ne le lance
+  jamais.` Rapport : endpoint, étapes du flux, refs de requêtes / réponses capturées ; sans octets bruts capturés ⇒ pas de finding. WSTG-BUSL-07 (réaction de
+  l'application à l'abus) : NOTÉE par l'humain, jamais provoquée par l'outil.
+- **§6 Burp — observer les flux.** Historique du proxy / import MCP en LECTURE SEULE : reconstituer l'ordre des étapes, les params métier et les jetons d'un flux déjà
+  parcouru par le testeur ; rien n'est renvoyé depuis l'outil. Aucun outil Burp d'ENVOI nommé (Repeater / Intruder / Turbo bannis, I534).
+- **§7 WSTG / CWE & sources attribuées.** Cite `CWE-840` (Business Logic Errors, classe parapluie ; CWE par motif en §2), WSTG-BUSL-01…07 distillés, et
+  `WSTG-BUSL-08` + `WSTG-BUSL-09` explicitement HORS catalogue (upload : l'outil ne téléverse rien ; une étape d'upload dans un flux est seulement SIGNALÉE à
+  l'humain). Sortie : `Hypothesis` pour l'humain, jamais de finding automatique. Sources NOMMÉES (= clé `source:`), aucune URL dans le corps.
+- **Bénignité / non armé (I534).** Corps : `_deny_hits` vide (fichier entier), pas de `://`, aucun motif `ADVISORY_TOOL_DENY_I` (IGNORECASE) ni `ADVISORY_TOOL_DENY_CS`,
+  et après `ADVISORY_DIGIT_OK.sub("", corps)` AUCUN chiffre ne subsiste (⇒ aucun prix, quantité, compte de requêtes, numéro de carte, borne entière). Concrètement :
+  ni accolades, ni `mot=`/`mot =` (écrire « : »), ni ligne de requête (`POST /…`), ni `--` (aucun flag CLI), ni nom de sonde / d'outil MCP / commande `bughunter …`,
+  ni bloc de code (```` ``` ````, ligne indentée de ≥ 4 espaces ou tabulation). **Pièges de rédaction (mesurés sur le prototype)** : le mot français « brute(s) »
+  déclenche I250 `\bbrute\w*` (écrire « brut(s) » ou « octets bruts capturés ») ; « Lead = … » déclenche `\w\s*=` (écrire « Lead : … ») ; aucun `<` hors
+  placeholders fermés de `PLACEHOLDERS` (donc pas de « a < b ») ; éviter `PUBLIC`/`SYSTEM` en capitales, `data :`/`file :` (regex de schéma I250).
+- **Taille (I535).** `texte.count("\n") ≤ 90` ; `ApproxTokenCounter().count(texte) ≤ budget_tokens == ceil(count/100)*100 ≤ 2800` (budget = valeur MESURÉE arrondie à la
+  centaine supérieure ; toute édition du texte qui change la centaine impose de mettre à jour `budget_tokens`). Cible recommandée ≤ 2600 (le skill est injecté tel
+  quel, frontmatter compris, dans un contexte de 32–64K).
+
+### S14.4 Contrat de routage (additif, ancré, ADVISORY, jamais auto-sondé)
+`leads.py` INCHANGÉ (pure-data, SEUL consommateur de `_class_map.json`, I255 ; aucun nom de classe ni id de règle en littéral, I279). 100 % données dans
+`_class_map.json`, JSON canonique (`json.dumps(t, indent=2, ensure_ascii=False) + "\n"`). Dicts VERBATIM (ordre des clés compris) :
+```json
+{"id": "bl-param", "kind": "param_name", "pattern": "^(?:price|amount|qty|quantity|total|cost|discount|coupon|balance|credit|points)$", "classes": ["business-logic"], "confidence": "medium"}
+{"id": "bl-stateparam", "kind": "param_name", "pattern": "^(?:status|state|step)$", "classes": ["business-logic"], "confidence": "low"}
+{"id": "bl-flowpath", "kind": "path", "pattern": "(?:^|/)(?:checkouts?|carts?|orders?|payments?|pay|purchases?|transfers?|withdraw|redeem|apply|coupons?|discounts?|confirm|approve|subscribe|upgrade)(?:/|$)", "classes": ["business-logic"]}
+```
+(aucun backslash à échapper en JSON ; longueurs 80 / 23 / 155 ≤ 200 ; aucun ne matche `""` ; bien formés : business-logic ∈ `advisory` et `vuln/business-logic/SKILL.md`
+existe.) **Placement** : `index("bl-param") == index("xss-param") + 1` ; `index("bl-stateparam") == index("bl-param") + 1` ; `index("bl-stateparam") <
+index("cors-path")` (fin du bloc `param_name`) ; `index("bl-flowpath") == index("csrf-statepath") + 1` et `< index("xxe-xml-request")` (fin du bloc `path`). Ordre
+résultant (38 règles) : … `xss-param-hint`, `xss-param`, **`bl-param`**, **`bl-stateparam`**, `cors-path`, … `cors-apipath`, `csrf-statepath`, **`bl-flowpath`**,
+`xxe-xml-request`, … Toutes les adjacences épinglées antérieures (`or-param` index 0, `or-param-hint`, `ssti-param-hint`, `nosqli-param-hint`, `pt-param-hint`,
+`ssti-renderpath`, `or-redirpath`, `cors-apipath`, `csrf-statepath`, `jwt-authpath`, path < `xxe-xml-request`) sont RELATIVES et restent vraies (mesuré : leurs tests
+verts sur une copie jetable).
+- **`bl-flowpath`** (`path`, défaut `medium`, lead ENDPOINT `param=None`) — 16 jetons de l'utilisateur, BORNÉS SEGMENT ; pluriel `s?` sur les SEULS noms de collection
+  REST (`checkout, cart, order, payment, purchase, transfer, coupon, discount`), verbes exacts (`pay, withdraw, redeem, apply, confirm, approve, subscribe, upgrade`) ;
+  aucune extension (`.php`/`.json` ne tirent pas, convention §S13H/§S13I).
+  - **TIRE** : `/checkout`, `/checkouts`, `/cart`, `/carts`, `/order`, `/orders`, `/api/v1/orders/77`, `/payment`, `/payments`, `/pay`, `/purchase`, `/purchases`,
+    `/transfer`, `/transfers`, `/withdraw`, `/redeem`, `/apply`, `/coupon`, `/coupons`, `/discount`, `/discounts`, `/confirm`, `/approve`, `/subscribe`, `/upgrade`,
+    `/rest/basket/6/checkout`, `/cart/apply`, `/v1/payments/`, `/CHECKOUT`, `/Orders/12`, `/api/cart`.
+  - **NE TIRE PAS** : `""`, `/`, `/orderly`, `/ordering`, `/reorder`, `/order-history`, `/orders.json`, `/cartography`, `/carton`, `/payload`, `/paypal`, `/pays`,
+    `/payroll`, `/repay`, `/prepay`, `/payments-api`, `/purchased`, `/transferred`, `/withdrawals`, `/redeemed`, `/application`, `/applying`, `/applies`, `/couponing`,
+    `/discounted`, `/confirmation`, `/confirmed`, `/approved`, `/approval`, `/subscribers`, `/subscription`, `/subscriptions`, `/unsubscribe`, `/upgrades`,
+    `/upgraded`, `/checkout.php`, `/logout`, `/static/main.js`, `/api/v1/users/123`, `/api/session`, `/xmlrpc.php`, `/basket`, `/lib.js`, `/account/password`,
+    `/settings/email`.
+- **`bl-param`** (`param_name`, `confidence: medium` — JAMAIS `high` : un nom seul est une preuve faible pour une classe advisory ; lead PARAM) — 11 noms exacts, ancrés.
+  - **TIRE** : `price`, `amount`, `qty`, `quantity`, `total`, `cost`, `discount`, `coupon`, `balance`, `credit`, `points`, `PRICE`, `Qty`.
+  - **NE TIRE PAS** : `""`, `prices`, `amounts`, `unit_price`, `price_id`, `totals`, `subtotal`, `total_pages`, `costs`, `discounts`, `coupons`, `coupon_code`,
+    `balances`, `credits`, `credit_card`, `point`, `order`, `id`, `next`, `quantity2`, `state`, `status`, `step`, + les 8 noms génériques I323.
+- **`bl-stateparam`** (`param_name`, `confidence: low`, lead PARAM) — `status|state|step` exacts ; `state` = FP OAuth DOCUMENTÉ (§S14.3 §4). `low` ⇒ n'élève jamais le
+  rang d'une ligne de `hunt.md` au-dessus du catch-all sqli/xss (déjà `low` sur tout param).
+  - **TIRE** : `status`, `state`, `step`, `STATE`, `Status`.
+  - **NE TIRE PAS** : `""`, `states`, `statuses`, `steps`, `stage`, `statement`, `stats`, `stat`, `state_id`, `oauth_state`, `price`, `order`, + les 8 noms I323.
+- **Co-tirs (classes de `evaluate`, comparées en ENSEMBLES)** : `{"path": "/checkout"}` → `{business-logic}` ; `{"path": "/orders"}` → `{business-logic}` ;
+  `{"path": "/transfer"}` → `{csrf, business-logic}` (csrf-statepath + bl-flowpath, deux leads endpoint advisory, union voulue) ; `{"path": "/api/v1/orders/77"}` →
+  `{cors, idor, business-logic}` ; `{"path": "/api/cart"}` → `{cors, business-logic}` ; `{"path": "/account/42/delete"}` → `{idor, csrf}` (INCHANGÉ) ;
+  `{"params": ["order"]}` → `{nosqli, sqli, xss}` (le param `order` = ordre de TRI, JAMAIS business-logic) ; `{"path": "/oauth/authorize", "params": ["state",
+  "redirect_uri"]}` → business-logic par `bl-stateparam` SEUL (règles bl tirées `== ["bl-stateparam"]`, FP OAuth documenté) ; I323 : chacun des 8 noms génériques →
+  ⊆ `{sqli, xss}` (test existant INCHANGÉ, vert).
+- **Additif-seul.** Pour chaque sujet des listes ci-dessus, `evaluate(t)` vs `evaluate(t sans {bl-param, bl-stateparam, bl-flowpath})` : règles tirées hors `bl-*`
+  IDENTIQUES et dans le même ordre ; `set(classes) - set(classes0) ⊆ {business-logic}` ; classes hors business-logic identiques et dans le même ordre.
+- **MUST_ROUTE** += `({"path": "/checkout"}, "business-logic")`, `({"path": "/api/v1/orders/77"}, "business-logic")`, `({"params": ["price"]}, "business-logic")`,
+  `({"params": ["state"]}, "business-logic")`. `MUST_NOT_ROUTE` INCHANGÉ (`{}`, `{"path": "/"}` toujours vides).
+
+### S14.5 Jamais auto-sondé — `autohunt.py` INTOUCHÉ
+business-logic n'est PAS (et ne sera pas dans S14) une clé de `LEAD_FAMILY_MAP` ; aucune `Family`, aucun `decide_validate_*`, aucune sonde, aucun outil MCP. La
+garantie est désormais TESTÉE POSITIVEMENT (`tests/test_autohunt.py`) : pour `leads = [_lead("business-logic", "host-a.test", "/cart", "price"),
+_lead("business-logic", "host-a.test", "/checkout", None)]` : `"business-logic" not in autohunt.LEAD_FAMILY_MAP` ; `eligible_leads(leads,
+configured_families=frozenset()) == []` ; `autohunt._count_non_pilotable(leads, frozenset()) == 2` ; `run_autohunt` sur le rig (`_rig`/`_run`) ⇒ `probed == 0`,
+`by_family == {}`, `skipped_non_pilotable == 2`, `rig.seen == rig.checks == rig.covers == []` (AUCUNE requête, aucun passage au garde), aucun endpoint de source
+`*_autohunt` (prototype mesuré vert sur une copie jetable).
+
+### S14.6 Ripple de fixtures — UN, DÉLIBÉRÉ et SIGNALÉ (mesuré sur une copie jetable du dépôt)
+Choix des pluriels de collection (hyp. 696) ⇒ la démo `notebook_ws` `/api/v1/orders/77` (segment `orders`) gagne UN lead endpoint advisory. Rien d'autre : les seuls
+noms de param de la démo sont `id` et `next` (aucun bl), aucun autre chemin de démo ne matche (`/api/v1/users/123`, `/api/session`, `/`, `/logout`, `/static/main.js`,
+`/xmlrpc.php`, `/lib.js`).
+- **`tests/fixtures/notebook_ws/expected/leads.json`** : +1 objet (14 lignes), inséré AVANT le lead `cors-path` de `/api/v1/orders/77` (tri `(host, path, param or "",
+  vuln_class, signal)`, `business-logic` < `cors`) : `{"confidence": "medium", "endpoint_ids": ["ep_api_orders"], "signal": "bl-flowpath", "source": "endpoints.jsonl",
+  "target": {"host": "api.demo.example", "param": null, "path": "/api/v1/orders/77"}, "vuln_class": "business-logic"}` (17 → 18 leads).
+- **`tests/fixtures/notebook_ws/expected/hunt.md`** : EXACTEMENT 2 lignes : marqueur `<!-- bughunter:begin leads sha256=5edeebc75db33032 -->` →
+  `<!-- bughunter:begin leads sha256=be26387260c3ccf8 -->` ; ligne 3 du tableau → `| 3 | medium | api.demo.example | /api/v1/orders/77 | - | business-logic
+  (bl-flowpath); cors (cors-path); idor (idor-objpath) |` (classes triées alphabétiquement par `_rows` ; 8 lignes, rangs inchangés). `expected/fd_…md` INCHANGÉ.
+- **Régénération** : `BUGHUNTER_REGEN_GOLDEN=1 uv run pytest tests/test_notebook.py` (réécrit `expected/{leads.json,hunt.md}`), puis édition À LA MAIN de
+  `tests/test_notebook_leads.py` : `DEMO_ROWS` ligne 3 = la ligne ci-dessus ; `DEMO_LEADS` += `("api.demo.example", "/api/v1/orders/77", None, "business-logic",
+  "bl-flowpath", "medium", ["ep_api_orders"])` inséré JUSTE AVANT le tuple `cors-path` de `/api/v1/orders/77`.
+- **Tests rouges avant correctif (mesurés), tous verts après** : `test_notebook_leads.py::{test_i280_demo_leads_json_is_frozen_and_exact,
+  test_i284_stale_leads_are_emptied_when_the_scope_breaks, test_i284_out_of_scope_and_excluded_targets_are_dropped, test_i287_demo_block_lines,
+  test_i287_pre_v148_hunt_md_is_not_inserted_note_and_leads_json, test_i288_non_regular_leads_json_is_refused[symlink|directory]}`,
+  `test_notebook.py::{test_demo_outputs_are_frozen_and_rerun_is_unchanged, test_i207_cwd_homonym_skills_and_templates_are_ignored}` ; et dans
+  `test_vuln_class_skills.py` les 3 amendements attendus (`test_i244_tree…`, `test_i245_manifest_shape…`, `test_i252_rules_are_well_formed`).
+- **NON touchés (mesurés verts sans régénération)** : `tests/golden/` (`routing_single_card`, `burp_off`, s4 — `_class_map` ne nourrit que `leads.py`/`notebook_ws`,
+  I255), `test_autohunt_e2e.py`, `test_burp_*`, `test_cli_burp_import.py`, `test_recon_param*`, `test_notebook_templates.py`.
+
+### S14.7 INVARIANTS (binaires ; `tests/test_vuln_class_skills.py` sauf mention)
+- **I526 catégorie ADVISORY explicite** — `vuln/_manifest.json` : `list(m) == ["schema","vocab","risk_rules","legacy","advisory","skills"]`, `m["advisory"] ==
+  ["business-logic"] == sorted(ADVISORY)`, `vocab.vuln_class == NEW` (9), noms de `skills[]` == NEW, `legacy` == 5 INCHANGÉ, JSON canonique
+  (`test_i245_manifest_shape_and_canonical_bytes` AMENDÉ + `test_s14_advisory_category_is_explicit_and_disjoint`).
+- **I527 disjonction & exemption POSITIVE** — `ADVISORY ∩ (NEW ∪ LEGACY ∪ TEMPLATE8 ∪ MIGRATED_8SECTION) == ∅` ; business-logic ∉ `_entries()` ; TEMPLATE8 == les 5 et
+  `MIGRATED_8SECTION` == les 10 INCHANGÉS ; titres H2 de business-logic `== ADVISORY_HEADINGS` et `!= HEADINGS8`
+  (`test_s14_advisory_class_is_exempt_from_template8_and_i525` ; `test_s13j_template8_carveout_…` et I525 INCHANGÉS et verts).
+- **I528 arbre** — `vuln/` == `LEGACY ∪ NEW ∪ ADVISORY ∪ {_class_map.json, _manifest.json}` ; `vuln/business-logic/` == EXACTEMENT `{SKILL.md}`
+  (`test_i244_tree_is_legacy_plus_nine_plus_two_indexes` AMENDÉ, nom conservé).
+- **I529 frontmatter** — 12 lignes, chacune matche `FRONT_LINE_RE[i]` ; `list(front) == FRONT_KEYS` ; front sans `budget_tokens` `== ADVISORY_FRONT` ; `surface ⊆
+  vocab.surface`, `state-change ∉ surface` ; chaque `wstg` matche `WSTG_RE` (`test_s14_business_logic_frontmatter`).
+- **I530 titre, déclaration, titres** — 1re/2e/3e lignes non vides du corps == `ADVISORY_TITLE` / `ADVISORY_DECLARATION` / `ADVISORY_HEADINGS[0]` ; lignes `#` ==
+  `[ADVISORY_TITLE, *ADVISORY_HEADINGS]` ; chaque section non vide ; §1 contient `` `bl-flowpath` ``, `` `bl-param` ``, `` `bl-stateparam` ``
+  (`test_s14_business_logic_title_declaration_and_headings`).
+- **I531 catalogue** — §2 = 8 lignes non vides ; ligne i commence par `f"{i}. {label_i} — "` et contient chaque id WSTG/CWE de `ADVISORY_PATTERNS[i]` (match
+  `rf"{id}(?!\d)"`) (`test_s14_business_logic_pattern_catalogue`).
+- **I532 détection = observation passive** — §3 = 16 lignes non vides en 8 paires ; ligne 2i commence par `f"{i}. [passive] "` avec `-1 < find("?") < find("YES:") <
+  find("NO:")` ; ligne 2i+1 commence par `"   Humain : "` et pas par 4 espaces ; aucun `[active]`/`[mutating]` dans le corps
+  (`test_s14_business_logic_detection_is_passive_observation`).
+- **I533 HITL, FP, attribution** — EXACTEMENT une ligne `HITL: ` dans le corps (`body.count("HITL: ") == 1`), dans §5, sans `[` ; §4 a une puce `- FP : ` contenant
+  `` `state` `` et `OAuth` ; §7 contient `CWE-840`, `WSTG-BUSL-08`, `WSTG-BUSL-09` (`test_s14_business_logic_hitl_fp_and_attribution`).
+- **I534 bénin / non armé** — `_deny_hits(texte entier) == []` (`_scanned_files()` AMENDÉ pour inclure `vuln/<a>/SKILL.md` pour `a ∈ ADVISORY` ⇒
+  `test_i250_no_denylist_occurrence_in_the_new_tree`) ; `"://" not in corps` ; aucun hit `ADVISORY_TOOL_DENY_I`/`_CS` ; aucun chiffre après `ADVISORY_DIGIT_OK.sub` ;
+  et la garde se prouve : chaque `ADVISORY_ARMED_SAMPLES` est détecté, aucun `ADVISORY_BENIGN_SAMPLES` ne l'est (`test_s14_business_logic_is_unarmed`,
+  `test_s14_unarmed_guard_catches_samples_and_spares_benign`).
+- **I535 taille & budget** — `texte.count("\n") ≤ 90` ; `count ≤ budget_tokens == ceil(count/100)*100 ≤ 2800` (`test_s14_business_logic_size_and_budget`).
+- **I536 sources** — `front["source"] == ADVISORY_SOURCES` ; chaque URL a une origine `ORIGINS` (`_origin`), `{portswigger, owasp-wstg} ⊆ origines` ; `ORIGINS` et
+  `test_i247_sources_on_the_allowlist` (NEW seuls, `used == set(ORIGINS)`) INCHANGÉS ; aucune origine `cwe.mitre.org` (`test_s14_business_logic_sources`).
+- **I537 règles verbatim, bien formées, placées** — les 3 dicts == §S14.4 octet-pour-octet ; placements §S14.4 ; `{kind}` == `set(SIGNAL_KINDS)` (aucune nouvelle kind)
+  ; `test_i252_rules_are_well_formed` AMENDÉ (`vocab = vuln_class ∪ legacy ∪ advisory`) ; `_class_map.json` canonique (`test_i252_class_map_shape…`)
+  (`test_s14_bl_routes_business_surfaces_without_overmatch`).
+- **I538 fire / no-fire** — listes EXACTES de §S14.4 pour les 3 règles (même test).
+- **I539 additif-seul, co-tirs, I323, déterminisme** — diff avec/sans `bl-*` ⊆ ({bl-*}, {business-logic}) sur tous les sujets de §S14.4 ; co-tirs EXACTS de §S14.4 ;
+  `{"params": ["order"]}` sans business-logic ; I323 inchangé et vert ; `evaluate` identique sur deux chargements frais (même test).
+- **I540 hints, MUST_ROUTE, couverture** — chaque `param_hints`/`endpoint_hints` du frontmatter route business-logic ; `MUST_ROUTE` += 4 (§S14.4) ;
+  `test_i252_coverage_of_kinds_and_classes` AMENDÉ : chaque classe ADVISORY a ≥ 1 règle de kind `produced` (même test S14 + i252).
+- **I541 jamais auto-sondé** (`tests/test_autohunt.py::test_s14_business_logic_lead_is_never_auto_probed`) — assertions EXACTES de §S14.5 ; `autohunt.py` diff vide.
+- **I542 aucun chemin de code ne nomme une classe advisory** — `test_i253_no_code_path_names_a_new_class_skill` AMENDÉ (`not literals & ADVISORY` ; `LOADER_NAMES`/`WIRED`
+  INCHANGÉS) ; `test_i253_indexes_are_invisible_to_the_main_loader` AMENDÉ (`MAIN_SHA256` inchangé, aucune entrée/chemin `vuln/business-logic/` dans le manifeste
+  principal) ; aucun nouveau fichier sous `src/` hormis le SKILL.md (aucun module de sonde, aucun outil MCP).
+- **I543 pas de littéral de classe advisory dans `leads.py`** (`tests/test_notebook_leads.py::test_i279_no_class_rule_id_nor_header_literal_in_leads_py` AMENDÉ :
+  `names |= set(VULN_MANIFEST["advisory"])`) ; ids `bl-*` déjà couverts (ils viennent de la table).
+- **I544 ripple = EXACTEMENT §S14.6** (`test_notebook*.py`) — `git diff --stat` sous `tests/fixtures/` = `notebook_ws/expected/{leads.json,hunt.md}` SEULS, contenus ==
+  §S14.6 ; `DEMO_LEADS` (18) / `DEMO_ROWS` == §S14.6 ; `tests/golden/` diff VIDE.
+- **I545 code & périmètre intouchés** — `git diff` vide sur `notebook/leads.py`, `orchestrator/autohunt.py`, `orchestrator/pipeline.py`, `tools/vuln/*`, `mcp/*`,
+  `skills/_manifest.json` (principal), `skills/hunt/*`, `packaging/*`, README, `tests/golden/*`, les SKILL.md/payloads.md des 14 autres classes ; diff total ⊆ fichiers
+  de §S14.8 (reviewer).
+- **I546 gate** — `./scripts/check.sh` vert (ruff + mypy + pytest) ; toutes les gardes S14 vertes ; reviewer = gate.
+
+### S14.8 Rôles et fichiers FIGÉS (disjoints ; ordre : skill-author → core-engineer → reviewer)
+- **skill-author** → `src/bughunter/skills/vuln/business-logic/SKILL.md` (NOUVEAU : frontmatter + corps selon §S14.3, constantes VERBATIM) ;
+  `src/bughunter/skills/vuln/_manifest.json` (SEULE la clé `"advisory": ["business-logic"]` insérée après `legacy`, JSON canonique, rien d'autre). Mesure
+  `ApproxTokenCounter` et fixe `budget_tokens` (I535), vérifie lui-même I530–I535 avant remise, puis signale le compte mesuré à core-engineer. STOPPE et reporte
+  « classifier-blocked » si filtré (aucun FALLBACK partiel : sans SKILL.md, aucune règle ne peut nommer la classe — I252).
+- **core-engineer** → `src/bughunter/skills/vuln/_class_map.json` (3 règles §S14.4, JSON canonique) ; `tests/test_vuln_class_skills.py` (constantes §S14.3 + `BL_PARAM`,
+  `BL_STATEPARAM`, `BL_FLOWPATH` ; amendements `test_i244_tree…`, `test_i245_manifest_shape…`, `_scanned_files`, `test_i252_rules_are_well_formed`,
+  `test_i252_coverage_of_kinds_and_classes`, `test_i253_no_code_path_names…`, `test_i253_indexes_are_invisible…` ; `MUST_ROUTE` += 4 ; tests S14 nommés en §S14.7) ;
+  `tests/test_autohunt.py` (UN test, §S14.5) ; `tests/test_notebook_leads.py` (`DEMO_ROWS`, `DEMO_LEADS`, I279) ; `tests/fixtures/notebook_ws/expected/{leads.json,hunt.md}`
+  (RÉGÉNÉRÉS, jamais édités à la main). NE MODIFIE PAS le SKILL.md ni le manifeste (renvoie à skill-author si une garde S14 échoue sur eux).
+- **reviewer (GATE)** → lecture seule + `./scripts/check.sh` ; vérifie : advisory-only (I541, I542, déclaration I530), additif & rétro-compatible (I537–I539, I323),
+  exemption documentée ET testée (I526–I528), bénin (I532–I534 + lecture manuelle : aucune instruction exécutable, tests humains bornés), sources attribuées (I533,
+  I536), déterminisme (I539), ripple == §S14.6 (I544), périmètre (I545).
+- **architect** → `PLAN.md`. **Personne** : `notebook/leads.py`, `orchestrator/autohunt.py`, `pipeline.py`, sondes, `mcp/`, manifeste principal, `skills/hunt/`,
+  `packaging/`, README, `tests/golden/`, TEMPLATE8 / `MIGRATED_8SECTION` / plafonds 1500/1800, hashes legacy, règles/skills des autres classes.
+
+### S14.9 Hypothèses prises (S14)
+- **hyp. 690** nom `business-logic` (tiret) au lieu de `business_logic` (orthographe du brief utilisateur) : raison — `_is_token` refuse l'underscore et fait rejeter la
+  table ENTIÈRE (perte de tous les leads de toutes les classes) ; convention classe == répertoire à tiret, déjà prévue en §S10-A.
+- **hyp. 691** TROISIÈME catégorie explicite `"advisory"` dans `vuln/_manifest.json` (ni NEW ni legacy) : raison — les invariants NEW (I248/I251/plafond 1800/`EXPECTED`)
+  présupposent une sonde et interdiraient le vocabulaire même du catalogue ; legacy imposerait de modifier le manifeste principal SHA-pinné et injecté (ripple de
+  goldens). Aucun code ne lit l'index vuln ⇒ effet runtime nul ; la déclaration est positive et testée.
+- **hyp. 692** frontmatter = forme NEW 12 clés, `risk: passive`, `testability: hitl`, `hunt: []`, `surface: [url-path, query-param, form-body, json-body]` SANS
+  `state-change` : raison — `risk`/`surface` décrivent ce que fait l'OUTIL et où il lit ses signaux (rien n'est muté) ; le principe I251 est conservé ; forme
+  uniforme réutilisant `FRONT_LINE_RE`.
+- **hyp. 693** gabarit PROPRE (titre + déclaration + 7 sections) EXEMPTÉ de TEMPLATE8 / I525 / I248 / I251 : raison — pas de « sonde bénigne par moteur » ; I251
+  interdirait achat/paiement/transfert/abonnement qui SONT les motifs. Remplacé par des gardes plus strictes là où ça compte : `[passive]` seul, paires
+  observation-modèle / test-humain décrit, denylist « non armé » (I532/I534).
+- **hyp. 694** `source:` = 5 URLs (3 PortSwigger + page chapitre WSTG-BUSL `00-Introduction…` + cheat sheet OWASP), pas les 9 pages de test : raison — chaque URL WSTG
+  coûte ~55 tokens approx (9 ≈ 500, ~17 % du skill injecté dans 32–64K) ; la page chapitre lie les 9 tests (vérifié), chaque test est attribué par son id dans
+  `wstg:` et §7. CWE-840 et les CWE par motif cités PAR ID seulement (convention existante : cors cite CWE-942/346 sans URL) ⇒ aucune origine `cwe.mitre.org`,
+  `ORIGINS` et `used == set(ORIGINS)` (NEW) intacts. ≤ 6 sources comme I247.
+- **hyp. 695** WSTG-BUSL-08/09 (upload) présents dans `wstg:` (la classe couvre le chapitre WSTG-BUSL entier) mais HORS catalogue : raison — sujets d'upload de fichiers
+  distincts de la logique métier ; l'outil ne téléverse rien ; une étape d'upload dans un flux est seulement signalée à l'humain (§7).
+- **hyp. 696** `bl-flowpath` : les 16 jetons du brief, bornés segment, pluriel `s?` sur les 8 NOMS de collection seulement, verbes exacts, sans extension : raison —
+  en REST les surfaces transactionnelles canoniques sont des collections (`/orders/{id}`, `/payments`, `/coupons`) ; le singulier seul les raterait ; coût d'un
+  sur-match = une ligne advisory `medium` jamais sondée ; le bornage segment écarte `/orderly`, `/payload`, `/paypal`, `/reorder`. Accepte UN ripple signalé (§S14.6).
+- **hyp. 697** `bl-param` = 11 noms exacts, `medium` (jamais `high`) ; variantes composées / camelCase (`unit_price`, `coupon_code`, `couponCode`, `total_pages`) NON
+  matchées : raison — convention S13 ancrée exacte (précision ; `total_pages`/`totalCount` seraient des FP de pagination) ; rappel élargissable plus tard.
+- **hyp. 698** `bl-stateparam` séparée, `low`, `status|state|step` : raison — l'utilisateur demande `state` malgré le FP OAuth ; `low` le rend inoffensif (ne change
+  aucun rang de ligne, le catch-all sqli/xss est déjà `low` sur tout param) et le FP est documenté (§4 du skill, I533).
+- **hyp. 699** placements `bl-param`/`bl-stateparam` après `xss-param` (fin du bloc param) et `bl-flowpath` après `csrf-statepath` (fin du bloc path) : raison —
+  contiguïté des kinds ; l'ordre ne change pas QUELLES règles tirent, seulement l'ordre d'union ; toutes les adjacences épinglées sont relatives (mesuré vert).
+- **hyp. 700** le param `order` n'est PAS un nom bl (ordre de tri, déjà hint nosqli/sqli) alors que le SEGMENT `order(s)` l'est : raison — sémantiques distinctes ;
+  l'utilisateur liste `order` comme jeton d'ENDPOINT seulement.
+- **hyp. 701** aucun synonyme ajouté (`basket`, `wallet`, `refund`, `billing`, `invoice`, `voucher`, `promo`, `gift`, `subscription(s)`, `withdrawal(s)`) : raison — la
+  liste du brief est figée telle quelle ; élargissement = incrément ultérieur si des trous de rappel sont observés (Juice Shop `/rest/basket/…` n'est attrapé que via
+  `checkout`/`coupon`).
+- **hyp. 702** budget = valeur MESURÉE arrondie à la centaine supérieure, plafond advisory 2800, ≤ 90 lignes : raison — 8 motifs × 3 lignes denses sont inhérents
+  (prototype mesuré 2515) ; 2800 = plus petit budget legacy (idor) ; le plafond NEW 1800 ne s'applique pas (business-logic ∉ `_entries()`).
+- **hyp. 703** garde « non armé » par proxies binaires (pas d'accolades, pas de `mot=`, pas de ligne de requête, pas de `--`, pas de noms d'outils / de sondes / de
+  commandes, pas d'outil Burp d'envoi, pas de bloc de code, aucun chiffre hors ids WSTG/CWE et numérotation) : raison — traduit « aucun corps de requête concret,
+  script, recette de requêtes parallèles, numéro de carte ou compte » en assertions testables ; échantillons armés / bénins figés pour prouver qu'elle mord.
+- **hyp. 704** README, `packaging/` (commande `/hunt` du plugin), checklists `skills/hunt/` INTOUCHÉS : raison — non-buts du brief ; le README crédite déjà les 3
+  origines utilisées (PortSwigger, OWASP WSTG, OWASP Cheat Sheet Series) et l'attribution exacte vit dans `source:` + §7. Suivis : ligne de crédit README pour le
+  skill advisory ; pointeur du plugin `/hunt` vers `vuln/business-logic/SKILL.md` pour les leads business-logic.
+- **hyp. 705** aucun champ `advisory` par lead ni changement de `bughunter/leads@1` : raison — tout lead est déjà « candidat, rien envoyé » ; le jamais-sondé est garanti
+  par l'absence de `LEAD_FAMILY_MAP`, désormais testée positivement (I541) ; un champ ripplerait toutes les fixtures et le consommateur autohunt.

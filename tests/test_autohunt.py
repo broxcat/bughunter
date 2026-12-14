@@ -254,6 +254,28 @@ def test_i306_budget_caps_bound_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.skipped_out_of_scope == 0
 
 
+# --- S14 (I541): an ADVISORY class is never auto-probed -------------------------------------
+
+def test_s14_business_logic_lead_is_never_auto_probed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # business-logic is an ADVISORY class (PLAN §S14.5): it is not (and will not be in S14) a
+    # LEAD_FAMILY_MAP key, so its leads are dropped as non-pilotable BEFORE any scope check,
+    # probe or request: no covers_url, no check_url, no send, no seeded *_autohunt endpoint.
+    leads = [
+        _lead("business-logic", "host-a.test", "/cart", "price"),
+        _lead("business-logic", "host-a.test", "/checkout", None),
+    ]
+    assert "business-logic" not in autohunt.LEAD_FAMILY_MAP
+    assert autohunt.eligible_leads(leads, configured_families=frozenset()) == []
+    assert autohunt._count_non_pilotable(leads, frozenset()) == 2
+    rig = _rig(monkeypatch, leads)
+    result = _run(rig)
+    assert result.probed == 0
+    assert result.by_family == {}
+    assert result.skipped_non_pilotable == 2
+    assert rig.seen == rig.checks == rig.covers == []
+    assert not [ep for ep in rig.memory.endpoints() if ep.source.endswith("_autohunt")]
+
+
 # --- I307: sequential / paced ---------------------------------------------------------------
 
 def test_i307_sequential_pre_check_is_non_consuming(monkeypatch: pytest.MonkeyPatch) -> None:

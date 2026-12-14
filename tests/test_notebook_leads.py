@@ -68,8 +68,9 @@ DEMO_ROWS = [
     "| 1 | high | app.demo.example | /logout | next | open-redirect (or-param); sqli "
     "(sqli-param); xss (xss-param) |",
     "| 2 | medium | api.demo.example | /api/session | - | cors (cors-path); jwt (jwt-authpath) |",
-    "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | cors (cors-path); idor "
-    "(idor-objpath) |",
+    # v1.68 (S14): bl-flowpath adds the ADVISORY business-logic class on `/api/v1/orders/77`.
+    "| 3 | medium | api.demo.example | /api/v1/orders/77 | - | business-logic (bl-flowpath); "
+    "cors (cors-path); idor (idor-objpath) |",
     "| 4 | medium | api.demo.example | /api/v1/orders/77 | id | sqli (sqli-param, "
     "sqli-param-hint); xss (xss-param) |",
     "| 5 | medium | api.demo.example | /api/v1/users/123 | - | cors (cors-path); idor "
@@ -84,6 +85,10 @@ DEMO_ROWS = [
 DEMO_LEADS = [
     ("api.demo.example", "/api/session", None, "cors", "cors-path", "medium", ["ep_api_login"]),
     ("api.demo.example", "/api/session", None, "jwt", "jwt-authpath", "medium", ["ep_api_login"]),
+    # v1.68 (S14): bl-flowpath adds an ADVISORY endpoint lead (never auto-probed) on the demo
+    # `/api/v1/orders/77` path (segment `orders`); `business-logic` sorts before `cors`.
+    ("api.demo.example", "/api/v1/orders/77", None, "business-logic", "bl-flowpath", "medium",
+     ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/orders/77", None, "cors", "cors-path", "medium",
      ["ep_api_orders"]),
     ("api.demo.example", "/api/v1/orders/77", None, "idor", "idor-objpath", "medium",
@@ -255,6 +260,7 @@ def test_i279_no_class_rule_id_nor_header_literal_in_leads_py() -> None:
     constants = {n.value for n in ast.walk(ast.parse(read(LEADS_PY)))
                  if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     names = set(VULN_MANIFEST["vocab"]["vuln_class"])
+    names |= set(VULN_MANIFEST["advisory"])  # S14 (I543): no advisory class literal either
     names |= {r["id"] for r in TABLE_DOC["rules"]}
     names |= {r["header"] for r in TABLE_DOC["rules"] if "header" in r}
     assert len(names) > 20 and constants  # non-vacuous

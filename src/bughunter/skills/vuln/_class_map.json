@@ -162,6 +162,24 @@
       "confidence": "low"
     },
     {
+      "id": "bl-param",
+      "kind": "param_name",
+      "pattern": "^(?:price|amount|qty|quantity|total|cost|discount|coupon|balance|credit|points)$",
+      "classes": [
+        "business-logic"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": "bl-stateparam",
+      "kind": "param_name",
+      "pattern": "^(?:status|state|step)$",
+      "classes": [
+        "business-logic"
+      ],
+      "confidence": "low"
+    },
+    {
       "id": "cors-path",
       "kind": "path",
       "pattern": "^/api(?:/|$)",
@@ -255,6 +273,14 @@
       "pattern": "(?:^|/)(?:account|settings|profile|password|passwd|email|change|update|edit|delete|remove|create|add|transfer|admin)(?:/|$)",
       "classes": [
         "csrf"
+      ]
+    },
+    {
+      "id": "bl-flowpath",
+      "kind": "path",
+      "pattern": "(?:^|/)(?:checkouts?|carts?|orders?|payments?|pay|purchases?|transfers?|withdraw|redeem|apply|coupons?|discounts?|confirm|approve|subscribe|upgrade)(?:/|$)",
+      "classes": [
+        "business-logic"
       ]
     },
     {
