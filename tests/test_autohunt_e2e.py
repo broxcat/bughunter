@@ -418,3 +418,69 @@ def test_s16_pure_hunt_default_rps_contention_waits_and_completes(
     drafts = _findings()
     assert len(drafts) == 1 and drafts[0]["evidence"]["captured"] is True
     assert spy.calls == 0
+
+
+# --- S11-B-PARAM-METHOD (I573/I575/I578): an `in:body` lead forces the JSON POST path --------
+
+
+def _mock_ssti_any_encoding(sent: list[tuple[str, str | None, bytes]]) -> httpx.MockTransport:
+    """An SSTI sink reading 'name' from query, urlencoded body OR JSON body (records each req)."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != PATH:
+            return httpx.Response(404)
+        sent.append((request.method, request.headers.get("content-type"), request.content))
+        if request.method == "GET":
+            value = request.url.params.get("name", "")
+        elif (request.headers.get("content-type") or "").startswith("application/json"):
+            value = json.loads(request.content or b"{}").get("name", "")
+        else:
+            from urllib.parse import parse_qs
+
+            value = parse_qs(request.content.decode()).get("name", [""])[0]
+        rendered = "9801547" if "1337*7331" in value else value
+        return httpx.Response(200, text=f"<html><body><p>Hello {rendered}</p></body></html>",
+                              headers={"content-type": "text/html"})
+
+    return httpx.MockTransport(handle)
+
+
+def test_s11b_body_lead_forces_json_post_and_still_confirms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[tuple[str, str | None, bytes]] = []
+    spy = _wire(monkeypatch, _mock_ssti_any_encoding(sent))
+
+    scope_file = config.scope_path(TARGET)
+    scope_file.parent.mkdir(parents=True, exist_ok=True)
+    scope_file.write_text(json.dumps({"assets": [HOST], "exclusions": []}), encoding="utf-8")
+    leads = {
+        "schema": "bughunter/leads@1",
+        "leads": [
+            {"target": {"host": HOST, "path": PATH, "param": "name"}, "vuln_class": "ssti",
+             "signal": "reflected-param", "source": "endpoints.jsonl", "confidence": "high",
+             "endpoint_ids": ["ep-body"]},
+        ],
+    }
+    (config.target_dir(TARGET) / "leads.json").write_text(json.dumps(leads), encoding="utf-8")
+    # The ledger endpoint declares 'name' as a BODY param (plus a benign body sibling).
+    memory = Memory(config.target_dir(TARGET))
+    memory.add_endpoint(Endpoint(
+        id="ep-body", ts="", method="POST", url=f"https://{HOST}{PATH}", host=HOST, path=PATH,
+        params=[{"name": "name", "in": "body"}, {"name": "csrf", "in": "body"}], source="httpx",
+    ))
+
+    assert main(["hunt", TARGET]) == 0
+    # the lead still CONFIRMS, and every probe request was POST application/json (the new path).
+    drafts = _findings()
+    assert len(drafts) == 1 and drafts[0]["status"] == "draft"
+    assert drafts[0]["title"] == f"Server-side template injection on {PATH} [name]"
+    assert sent and all(m == "POST" and ct == "application/json" for m, ct, _ in sent)
+    for _m, _ct, body in sent:
+        data = json.loads(body)
+        assert data["csrf"] == "test" and "name" in data  # sibling placeholder + injected param
+    # the seeded auto endpoint records the RESOLVED `in` (body), not a GET/query guess (I578).
+    autos = _autos(Memory(config.target_dir(TARGET)))
+    assert len(autos) == 1 and autos[0].method == "POST"
+    assert autos[0].params == [{"name": "name", "in": "body"}]
+    assert spy.calls == 0

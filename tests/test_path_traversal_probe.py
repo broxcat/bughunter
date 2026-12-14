@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -83,6 +84,68 @@ def test_post_body_traversal_detected(tmp_path: Path) -> None:
     probe, guard, ctx = _env(_make_target("vuln"), tmp_path)
     facts = probe.run(_args(method="POST"), guard, ctx).facts
     assert facts["traversed"] is True
+
+
+# --- S11-B: opt-in JSON body mode --------------------------------------------
+
+
+def _recording_vuln_target(reqs: list[tuple[str | None, bytes]]) -> httpx.MockTransport:
+    """The vuln file server recording each /download request; 'file' read JSON-aware."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == _KNOWN:
+            return httpx.Response(200, content=_CSS, headers={"content-type": "text/css"})
+        if path == "/download":
+            reqs.append((request.headers.get("content-type"), request.content))
+            if request.method == "GET":
+                value = request.url.params.get("file", "")
+            elif (request.headers.get("content-type") or "").startswith("application/json"):
+                value = json.loads(request.content or b"{}").get("file", "")
+            else:
+                value = parse_qs(request.content.decode()).get("file", [""])[0]
+            if "../" in value and value.endswith("app.css"):
+                return httpx.Response(200, content=_CSS)
+            return httpx.Response(200, content=b"no such file in base dir\n")
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handle)
+
+
+def test_json_body_off_post_is_urlencoded(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_vuln_target(reqs), tmp_path)
+    probe.run({**_args(method="POST"), "extra_params": {"dir": "test"}}, guard, ctx)
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/x-www-form-urlencoded"
+        assert body.startswith(b"dir=test&file=")
+
+
+def test_json_body_on_post_emits_application_json(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_vuln_target(reqs), tmp_path)
+    facts = probe.run(
+        {**_args(method="POST"), "extra_params": {"dir": "test"}, "json_body": True}, guard, ctx
+    ).facts
+    assert facts["traversed"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/json"
+        data = json.loads(body)
+        assert data["dir"] == "test"
+        assert "file" in data
+
+
+def test_json_body_ignored_on_get(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_vuln_target(reqs), tmp_path)
+    facts = probe.run({**_args(method="GET"), "json_body": True}, guard, ctx).facts
+    assert facts["traversed"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert body == b""
+        assert ct != "application/json"
 
 
 def test_sanitised_target_is_not_a_finding(tmp_path: Path) -> None:

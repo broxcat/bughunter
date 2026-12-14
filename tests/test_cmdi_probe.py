@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -117,6 +118,66 @@ def test_post_body_injection(tmp_path: Path) -> None:
     probe, guard, ctx = _env(_make_target(), tmp_path)
     facts = probe.run(_args(method="POST"), guard, ctx).facts
     assert facts["executed"] is True
+
+
+# --- S11-B: opt-in JSON body mode --------------------------------------------
+
+
+def _recording_target(reqs: list[tuple[str | None, bytes]]) -> httpx.MockTransport:
+    """The vuln shell endpoint recording each request; 'host' read JSON-aware."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        reqs.append((request.headers.get("content-type"), request.content))
+        if request.url.path != "/ping":
+            return httpx.Response(404)
+        if request.method == "GET":
+            value = request.url.params.get("host", "")
+        elif (request.headers.get("content-type") or "").startswith("application/json"):
+            value = json.loads(request.content or b"{}").get("host", "")
+        else:
+            value = parse_qs(request.content.decode()).get("host", [""])[0]
+        products = compute_markers(value)
+        if products:
+            return httpx.Response(200, text="PING output\n" + "\n".join(products))
+        return httpx.Response(200, text=f"PING {value}")
+
+    return httpx.MockTransport(handle)
+
+
+def test_json_body_off_post_is_urlencoded(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_target(reqs), tmp_path)
+    probe.run({**_args(method="POST"), "extra_params": {"Submit": "test"}}, guard, ctx)
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/x-www-form-urlencoded"
+        assert body.startswith(b"Submit=test&host=")
+
+
+def test_json_body_on_post_emits_application_json(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_target(reqs), tmp_path)
+    facts = probe.run(
+        {**_args(method="POST"), "extra_params": {"Submit": "test"}, "json_body": True}, guard, ctx
+    ).facts
+    assert facts["executed"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/json"
+        data = json.loads(body)
+        assert data["Submit"] == "test"
+        assert "host" in data
+
+
+def test_json_body_ignored_on_get(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_target(reqs), tmp_path)
+    facts = probe.run({**_args(method="GET"), "json_body": True}, guard, ctx).facts
+    assert facts["executed"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert body == b""
+        assert ct != "application/json"
 
 
 def _submit_gated_target() -> httpx.MockTransport:

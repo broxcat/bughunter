@@ -20,6 +20,7 @@ carry a token.
 
 from __future__ import annotations
 
+import json
 import random
 import re
 from collections.abc import Callable, Sequence
@@ -126,7 +127,7 @@ class CmdiProbe:
 
     def _send(
         self, method: str, url: str, param: str, value: str,
-        headers: dict[str, str], extra: dict[str, str],
+        headers: dict[str, str], extra: dict[str, str], *, json_body: bool = False,
     ) -> HttpResponse:
         if method == "GET":
             # The injection is deliberate (not a passive read): mark it mutating so the
@@ -136,9 +137,15 @@ class CmdiProbe:
                 "GET", _inject_url(url, param, value, extra), self.category,
                 headers=headers, mutating=True,
             )
-        # Co-required fields go in the body ALONGSIDE the injected param.
-        body = urlencode([*extra.items(), (param, value)]).encode("utf-8")
-        hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
+        if json_body:
+            # Body injection as a top-level JSON field (the auto pass sets this for an
+            # ``in:body`` param); the injected VALUE is identical to the urlencoded mode.
+            body = json.dumps({**extra, param: value}).encode("utf-8")
+            hdrs = {**headers, "Content-Type": "application/json"}
+        else:
+            # Co-required fields go in the body ALONGSIDE the injected param.
+            body = urlencode([*extra.items(), (param, value)]).encode("utf-8")
+            hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
         return self._http.request(
             method, url, self.category, headers=hdrs, mutating=True, content=body,
         )
@@ -156,6 +163,7 @@ class CmdiProbe:
         url = str(url_arg)
         param = str(param_arg)
         method = str(args.get("method", "GET")).upper()
+        json_body = bool(args.get("json_body"))
         identity = args.get("identity")
         headers = self._headers(identity)
         extra_raw = args.get("extra_params") or {}
@@ -190,7 +198,7 @@ class CmdiProbe:
 
         # Baseline: a benign, non-injecting value. The marker must be absent here so a
         # server that happens to always contain the number cannot be mistaken for execution.
-        r_base = self._send(method, url, param, _BASE_VALUE, headers, extra)
+        r_base = self._send(method, url, param, _BASE_VALUE, headers, extra, json_body=json_body)
         baseline_has_marker = marker in _body_text(r_base)
 
         dumps = [_dump(f"baseline ({method})", method, url, param, _BASE_VALUE, extra, r_base)]
@@ -202,7 +210,7 @@ class CmdiProbe:
         attempts: list[str] = []
 
         for label, form, payload in candidates:
-            resp = self._send(method, url, param, payload, headers, extra)
+            resp = self._send(method, url, param, payload, headers, extra, json_body=json_body)
             last_status = resp.status
             body = _body_text(resp)
             marker_in_body = marker in body

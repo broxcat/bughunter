@@ -22,6 +22,7 @@ summary/facts never carry a payload or a credential.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -92,7 +93,7 @@ class PathTraversalProbe:
 
     def _send(
         self, method: str, url: str, param: str, value: str,
-        headers: dict[str, str], extra: dict[str, str],
+        headers: dict[str, str], extra: dict[str, str], *, json_body: bool = False,
     ) -> HttpResponse:
         if method == "GET":
             # ``mutating=True`` only waives the guard's safe-read heuristic for the
@@ -101,8 +102,14 @@ class PathTraversalProbe:
                 "GET", _inject_url(url, param, value, extra), self.category,
                 headers=headers, mutating=True,
             )
-        body = urlencode([*extra.items(), (param, value)]).encode("utf-8")
-        hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
+        if json_body:
+            # Body injection as a top-level JSON field (the auto pass sets this for an
+            # ``in:body`` param); the injected VALUE is identical to the urlencoded mode.
+            body = json.dumps({**extra, param: value}).encode("utf-8")
+            hdrs = {**headers, "Content-Type": "application/json"}
+        else:
+            body = urlencode([*extra.items(), (param, value)]).encode("utf-8")
+            hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
         return self._http.request(
             method, url, self.category, headers=hdrs, mutating=True, content=body,
         )
@@ -122,6 +129,7 @@ class PathTraversalProbe:
         param = str(param_arg)
         known_file = str(known_file_arg)
         method = str(args.get("method", "GET")).upper()
+        json_body = bool(args.get("json_body"))
         identity = args.get("identity")
         headers = self._headers(identity)
         extra_raw = args.get("extra_params") or {}
@@ -142,7 +150,7 @@ class PathTraversalProbe:
 
         # Baseline: a benign, non-traversing value. It must NOT already equal the reference, so
         # a later octet match is attributable to the ``../`` sequence (input-tracking).
-        r_base = self._send(method, url, param, _BASE_VALUE, headers, extra)
+        r_base = self._send(method, url, param, _BASE_VALUE, headers, extra, json_body=json_body)
         baseline_eq_ref = r_base.body == reference
 
         dumps = [
@@ -155,7 +163,7 @@ class PathTraversalProbe:
         attempts: list[str] = []
 
         for label, value in build_variants(basename):
-            resp = self._send(method, url, param, value, headers, extra)
+            resp = self._send(method, url, param, value, headers, extra, json_body=json_body)
             last_status = resp.status
             match = resp.body == reference
             attempts.append(f"{label}:{resp.status}:{'Y' if match else 'n'}")

@@ -75,6 +75,7 @@ are written to disk as evidence; the summary/facts never carry a token.
 from __future__ import annotations
 
 import html
+import json
 import random
 import re
 import time
@@ -484,7 +485,7 @@ class SqliProbe:
 
     def _send(
         self, method: str, url: str, param: str, value: str,
-        headers: dict[str, str], extra: dict[str, str],
+        headers: dict[str, str], extra: dict[str, str], *, json_body: bool = False,
     ) -> HttpResponse:
         if method == "GET":
             # ``mutating=True`` only disables the guard's action-shaped-URL rejection for this
@@ -493,18 +494,24 @@ class SqliProbe:
                 "GET", _inject_url(url, param, value, extra), self.category,
                 headers=headers, mutating=True,
             )
-        body = urlencode([*extra.items(), (param, value)]).encode("utf-8")
-        hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
+        if json_body:
+            # Body injection as a top-level JSON field (the auto pass sets this for an
+            # ``in:body`` param); the injected VALUE is identical to the urlencoded mode.
+            body = json.dumps({**extra, param: value}).encode("utf-8")
+            hdrs = {**headers, "Content-Type": "application/json"}
+        else:
+            body = urlencode([*extra.items(), (param, value)]).encode("utf-8")
+            hdrs = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
         return self._http.request(
             method, url, self.category, headers=hdrs, mutating=True, content=body,
         )
 
     def _timed_send(
         self, method: str, url: str, param: str, value: str,
-        headers: dict[str, str], extra: dict[str, str],
+        headers: dict[str, str], extra: dict[str, str], *, json_body: bool = False,
     ) -> tuple[HttpResponse, int]:
         started = self._monotonic()
-        resp = self._send(method, url, param, value, headers, extra)
+        resp = self._send(method, url, param, value, headers, extra, json_body=json_body)
         return resp, int((self._monotonic() - started) * 1000)
 
     def _read_reader(
@@ -542,6 +549,7 @@ class SqliProbe:
         url = str(url_arg)
         param = str(param_arg)
         method = str(args.get("method", "GET")).upper()
+        json_body = bool(args.get("json_body"))
         identity = args.get("identity")
         headers = self._headers(identity)
         enable_timing = bool(args.get("enable_timing", False))
@@ -604,7 +612,7 @@ class SqliProbe:
                     extra, rresp,
                 ))
                 return rresp
-            resp = self._send(method, url, param, payload, headers, extra)
+            resp = self._send(method, url, param, payload, headers, extra, json_body=json_body)
             dumps.append(_dump(f"inject [{tag}]", method, url, param, payload, extra, resp))
             return resp
 
@@ -615,7 +623,9 @@ class SqliProbe:
             r_base = _do_payload("baseline", base_value)
             base_ms = 0
         else:
-            r_base, base_ms = self._timed_send(method, url, param, base_value, headers, extra)
+            r_base, base_ms = self._timed_send(
+                method, url, param, base_value, headers, extra, json_body=json_body,
+            )
             dumps.append(
                 _dump(f"baseline ({method})", method, url, param, base_value, extra, r_base)
             )
@@ -686,8 +696,12 @@ class SqliProbe:
             n = self._sleep_seconds
             sleep_payload = f"1' AND SLEEP({_fmt_seconds(n)})-- -"
             control_payload = "1' AND SLEEP(0)-- -"
-            r_ctrl, ctrl_ms = self._timed_send(method, url, param, control_payload, headers, extra)
-            r_sleep, sleep_ms = self._timed_send(method, url, param, sleep_payload, headers, extra)
+            r_ctrl, ctrl_ms = self._timed_send(
+                method, url, param, control_payload, headers, extra, json_body=json_body,
+            )
+            r_sleep, sleep_ms = self._timed_send(
+                method, url, param, sleep_payload, headers, extra, json_body=json_body,
+            )
             last_status = r_sleep.status
             dumps.append(_dump("inject [timing/control SLEEP(0)]", method, url, param,
                                control_payload, extra, r_ctrl))

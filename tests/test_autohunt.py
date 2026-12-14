@@ -23,12 +23,16 @@ from bughunter.memory import Endpoint, Memory
 from bughunter.orchestrator import autohunt
 from bughunter.orchestrator.autohunt import (
     AUTO_KNOWN_FILE,
+    AUTO_SIBLING_VALUE,
     UnreachableSkip,
+    eligible_leads,
     known_origins,
     probe_args,
     reconstruct_url,
+    resolve_request,
     run_autohunt,
     run_autovalidate,
+    seed_endpoint,
     synth_point,
 )
 from bughunter.security import ScopeGuard
@@ -722,3 +726,235 @@ def test_i568_advisory_and_off_map_never_probed_even_under_contention(
     assert result.skipped_rate_limited == 0 and result.rate_limit_waits == 0
     assert clocks.sleeps == [] and rig.seen == rig.checks == rig.covers == []
     assert _autos(rig.memory) == []
+
+
+# --- S11-B-PARAM-METHOD (I570-I582): the auto request is built for the target param's `in` ----
+
+
+def _ep(ep_id: str, params: list[dict[str, Any]], *, host: str = "host-a.test") -> Endpoint:
+    """An in-memory ledger endpoint carrying ``params`` (with their ``in``) for resolution."""
+    return Endpoint(
+        id=ep_id, ts="", method="GET", url=f"https://{host}/x", host=host, path="/x",
+        params=params, source="recon",
+    )
+
+
+def _by(*eps: Endpoint) -> dict[str, Endpoint]:
+    return {e.id: e for e in eps}
+
+
+def _mem_ep(
+    memory: Memory, ep_id: str, url: str, params: list[dict[str, Any]], *, source: str = "recon"
+) -> None:
+    """Seed a resolution endpoint in the ledger (explicit id, params with ``in``)."""
+    parts = httpx.URL(url)
+    memory.add_endpoint(Endpoint(
+        id=ep_id, ts="", method="GET", url=url, host=parts.host, path=parts.path or "/",
+        params=params, source=source,
+    ))
+
+
+def test_i570_endpoint_ids_populated_set_and_order_unchanged() -> None:
+    leads = [
+        {**_lead("xss", "host-a.test", "/x", "q"), "endpoint_ids": ["ep2", "ep1"]},
+        {**_lead("ssti", "host-a.test", "/s", "n"), "endpoint_ids": "nope"},     # non-list
+        {**_lead("cmdi", "host-a.test", "/c", "p"), "endpoint_ids": ["ep1", 7]}, # non-str elem
+        {**_lead("sqli", "host-a.test", "/q", "id"), "endpoint_ids": ["", "ep9"]},  # empty elem
+        _lead("open-redirect", "host-a.test", "/r", "next"),                     # absent (=> [])
+    ]
+    el = eligible_leads(leads, configured_families=frozenset())
+    by_param = {ld.param: ld.endpoint_ids for ld in el}
+    assert by_param["q"] == ("ep2", "ep1")   # order PRESERVED (writer already sorted)
+    assert by_param["n"] == ()               # non-list => ()
+    assert by_param["p"] == ()               # a non-str element => ()
+    assert by_param["id"] == ()              # an empty-string element => ()
+    assert by_param["next"] == ()            # absent => ()
+    # the eligible set / drops / sort order are IDENTICAL to a run with endpoint_ids stripped.
+    stripped = [{k: v for k, v in ld.items() if k != "endpoint_ids"} for ld in leads]
+    base = eligible_leads(stripped, configured_families=frozenset())
+    assert [(ld.host, ld.path, ld.param, ld.family) for ld in el] == \
+           [(ld.host, ld.path, ld.param, ld.family) for ld in base]
+
+
+def test_i571_resolve_in_priority_is_deterministic() -> None:
+    # query ANYWHERE wins (even against a body hit elsewhere).
+    assert resolve_request(
+        "xss", "q", ("ep1", "ep2"),
+        _by(_ep("ep1", [{"name": "q", "in": "body"}]), _ep("ep2", [{"name": "q", "in": "query"}])),
+    )[0] == "query"
+    # only form present => FORM; only body present => BODY.
+    assert resolve_request(
+        "xss", "q", ("ep1", "ep2"),
+        _by(_ep("ep1", [{"name": "q", "in": "form"}]), _ep("ep2", [{"name": "q", "in": "body"}])),
+    )[0] == "form"
+    assert resolve_request(
+        "xss", "q", ("ep1",), _by(_ep("ep1", [{"name": "q", "in": "body"}])),
+    )[0] == "body"
+    # not found anywhere / endpoint absent from the map => QUERY.
+    by_body = _by(_ep("ep1", [{"name": "q", "in": "body"}]))
+    assert resolve_request("xss", "zzz", ("ep1",), by_body)[0] == "query"
+    assert resolve_request("xss", "q", ("missing",), by_body)[0] == "query"
+    # path / unknown `in` => QUERY (I581, fail-to-GET).
+    assert resolve_request(
+        "xss", "q", ("ep1",), _by(_ep("ep1", [{"name": "q", "in": "path"}])),
+    )[0] == "query"
+    assert resolve_request(
+        "xss", "q", ("ep1",), _by(_ep("ep1", [{"name": "q", "in": "whatever"}])),
+    )[0] == "query"
+    # the `in` comes from the FULL ep.params — a lead carrying no endpoint_ids => QUERY.
+    assert resolve_request("xss", "q", (), {})[0] == "query"
+
+
+def test_i572_siblings_from_first_sorted_endpoint_same_in() -> None:
+    by = _by(
+        _ep("ep2", [{"name": "q", "in": "form"}, {"name": "zz", "in": "form"}]),
+        _ep("ep1", [
+            {"name": "q", "in": "form"},     # target
+            {"name": "s", "in": "form"},     # sibling (same in)
+            {"name": "s", "in": "form"},     # duplicate name -> de-duped
+            {"name": "b", "in": "body"},     # different in -> excluded
+            {"name": "", "in": "form"},      # invalid name -> excluded
+        ]),
+    )
+    # sorted(endpoint_ids) => ep1 first; its OTHER same-`in` params, in order, de-duped.
+    resolved, siblings = resolve_request("cmdi", "q", ("ep2", "ep1"), by)
+    assert resolved == "form"
+    assert siblings == ("s",)
+
+
+def test_i573_query_point_is_byte_identical_to_pre_s11b() -> None:
+    by = _by(_ep("ep1", [{"name": "q", "in": "query"}, {"name": "s", "in": "query"}]))
+    resolved, siblings = resolve_request("xss", "q", ("ep1",), by)
+    assert resolved == "query" and siblings == ()  # query injects ZERO siblings
+    point = synth_point("xss", path="/x", param="q", resolved_in=resolved, siblings=siblings)
+    assert point == synth_point("xss", path="/x", param="q")  # identical to the default call
+    assert point.method == "GET" and point.extra_params == {}  # type: ignore[union-attr]
+    args = probe_args("xss", url="https://host-a.test/x", point=point, json_body=False)
+    assert args == probe_args("xss", url="https://host-a.test/x", point=point)
+    assert args["method"] == "GET" and args["extra_params"] == {} and "json_body" not in args
+
+
+def test_i574_form_point_is_post_urlencoded_with_siblings() -> None:
+    by = _by(_ep("ep1", [{"name": "q", "in": "form"}, {"name": "s", "in": "form"}]))
+    resolved, siblings = resolve_request("cmdi", "q", ("ep1",), by)
+    assert resolved == "form" and siblings == ("s",)
+    point = synth_point("cmdi", path="/c", param="q", resolved_in=resolved, siblings=siblings)
+    assert point.method == "POST"  # type: ignore[union-attr]
+    assert point.extra_params == {"s": AUTO_SIBLING_VALUE} == {"s": "test"}  # type: ignore[union-attr]
+    args = probe_args("cmdi", url="https://host-a.test/c", point=point, json_body=False)
+    assert args["extra_params"] == {"s": "test"} and "json_body" not in args  # urlencoded, no flag
+
+
+def test_i575_body_point_json_for_the_six_and_template_for_nosqli() -> None:
+    by = _by(_ep("ep1", [{"name": "q", "in": "body"}, {"name": "s", "in": "body"}]))
+    for family in ("ssti", "open_redirect", "xss", "cmdi", "sqli", "path_traversal"):
+        resolved, siblings = resolve_request(family, "q", ("ep1",), by)  # type: ignore[arg-type]
+        assert resolved == "body" and siblings == ("s",)
+        point = synth_point(
+            family, path="/t", param="q", resolved_in=resolved, siblings=siblings,  # type: ignore[arg-type]
+        )
+        assert point.method == "POST"  # type: ignore[union-attr]
+        assert point.extra_params == {"s": "test"}  # type: ignore[union-attr]
+        json_body = resolved == "body" and family != "nosqli"
+        args = probe_args(family, url="https://host-a.test/t", point=point, json_body=json_body)  # type: ignore[arg-type]
+        assert args["json_body"] is True  # the six emit application/json via this flag
+    # nosqli `in:body` uses its EXISTING body-template path; no json_body flag.
+    byn = _by(_ep("ep1", [{"name": "filter", "in": "body"}, {"name": "s", "in": "body"}]))
+    resolved, siblings = resolve_request("nosqli", "filter", ("ep1",), byn)
+    assert resolved == "body"
+    point = synth_point(
+        "nosqli", path="/n", param="filter", resolved_in=resolved, siblings=siblings,
+    )
+    assert point.method == "POST"  # type: ignore[union-attr]
+    assert point.extra_params == {}  # type: ignore[union-attr]
+    assert json.loads(point.body) == {"filter": "test", "s": "test"}  # type: ignore[union-attr]
+    args = probe_args("nosqli", url="https://host-a.test/n", point=point, json_body=False)
+    assert args["body"] == point.body and "json_body" not in args  # type: ignore[union-attr]
+
+
+def test_i580_nosqli_form_degrades_to_query_get_bracket() -> None:
+    by = _by(_ep("ep1", [{"name": "filter", "in": "form"}, {"name": "s", "in": "form"}]))
+    resolved, siblings = resolve_request("nosqli", "filter", ("ep1",), by)
+    assert resolved == "query" and siblings == ()  # no urlencoded body-operator mode (I580)
+    point = synth_point(
+        "nosqli", path="/n", param="filter", resolved_in=resolved, siblings=siblings,
+    )
+    assert point.method == "GET" and point.body is None  # type: ignore[union-attr]
+    assert point.extra_params == {}  # type: ignore[union-attr]
+
+
+def test_i578_seed_endpoint_records_resolved_in(tmp_path: Path) -> None:
+    memory = Memory(tmp_path / "ledger")
+    for resolved_in, method in (("query", "GET"), ("form", "POST"), ("body", "POST")):
+        ep = seed_endpoint(
+            memory, url="https://host-b.test/x", path="/x", param="q", method=method,
+            resolved_in=resolved_in, family="xss",
+        )
+        assert ep.params == [{"name": "q", "in": resolved_in}]  # the RESOLVED `in`, not a guess
+        assert ep.method == method and ep.source == "xss_autohunt" and ep.host == "host-b.test"
+        assert ep.auth is False
+
+
+def test_i573_query_lead_end_to_end_stays_get(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[str, str | None]] = []
+
+    def page(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.headers.get("content-type")))
+        return httpx.Response(200, text="<html><body>ok</body></html>",
+                              headers={"content-type": "text/html"})
+
+    lead = {**_lead("xss", "host-a.test", "/x", "q"), "endpoint_ids": ["ep1"]}
+    rig = _rig(monkeypatch, [lead], page=page)
+    _mem_ep(rig.memory, "ep1", "https://host-a.test/x",
+            [{"name": "q", "in": "query"}, {"name": "s", "in": "query"}])
+    result = _run(rig)
+    assert result.probed == 1
+    assert sent and all(method == "GET" and ct is None for method, ct in sent)  # GET, no body
+    autos = [ep for ep in rig.memory.endpoints() if ep.source == "xss_autohunt"]
+    assert len(autos) == 1 and autos[0].method == "GET"
+    assert autos[0].params == [{"name": "q", "in": "query"}]
+
+
+def test_i574_form_lead_end_to_end_posts_urlencoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[str, str | None, bytes]] = []
+
+    def page(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.headers.get("content-type"), request.content))
+        return httpx.Response(200, text="<html><body>ok</body></html>",
+                              headers={"content-type": "text/html"})
+
+    lead = {**_lead("xss", "host-a.test", "/x", "q"), "endpoint_ids": ["ep1"]}
+    rig = _rig(monkeypatch, [lead], page=page)
+    _mem_ep(rig.memory, "ep1", "https://host-a.test/x",
+            [{"name": "q", "in": "form"}, {"name": "s", "in": "form"}])
+    result = _run(rig)
+    assert result.probed == 1
+    assert sent
+    for method, ct, body in sent:
+        assert method == "POST" and ct == "application/x-www-form-urlencoded"
+        assert b"s=test" in body  # the benign sibling placeholder travels as a co-field
+    autos = [ep for ep in rig.memory.endpoints() if ep.source == "xss_autohunt"]
+    assert autos[0].params == [{"name": "q", "in": "form"}] and autos[0].method == "POST"
+
+
+def test_i575_body_lead_end_to_end_posts_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[str, str | None, bytes]] = []
+
+    def page(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.headers.get("content-type"), request.content))
+        return httpx.Response(200, text="<html><body>ok</body></html>",
+                              headers={"content-type": "text/html"})
+
+    lead = {**_lead("xss", "host-a.test", "/x", "q"), "endpoint_ids": ["ep1"]}
+    rig = _rig(monkeypatch, [lead], page=page)
+    _mem_ep(rig.memory, "ep1", "https://host-a.test/x",
+            [{"name": "q", "in": "body"}, {"name": "s", "in": "body"}])
+    result = _run(rig)
+    assert result.probed == 1
+    assert sent
+    for method, ct, body in sent:
+        assert method == "POST" and ct == "application/json"
+        data = json.loads(body)
+        assert data["s"] == "test" and "q" in data  # siblings + injected param as JSON fields
+    autos = [ep for ep in rig.memory.endpoints() if ep.source == "xss_autohunt"]
+    assert autos[0].params == [{"name": "q", "in": "body"}] and autos[0].method == "POST"

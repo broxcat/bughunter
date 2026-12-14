@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -121,6 +122,67 @@ def test_post_body_injection(tmp_path: Path) -> None:
     probe, guard, ctx = _env(_make_target("location"), tmp_path)
     facts = probe.run(_args(method="POST"), guard, ctx).facts
     assert facts["redirected_offsite"] is True
+
+
+# --- S11-B: opt-in JSON body mode --------------------------------------------
+
+
+def _recording_location_target(
+    reqs: list[tuple[str | None, bytes]]
+) -> httpx.MockTransport:
+    """A Location redirector recording each request; 'next' read from query/urlencoded/JSON."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        reqs.append((request.headers.get("content-type"), request.content))
+        if request.url.path != "/go":
+            return httpx.Response(404)
+        if request.method == "GET":
+            nxt = request.url.params.get("next", "")
+        elif (request.headers.get("content-type") or "").startswith("application/json"):
+            nxt = json.loads(request.content or b"{}").get("next", "")
+        else:
+            from urllib.parse import parse_qs
+
+            nxt = parse_qs(request.content.decode()).get("next", [""])[0]
+        return httpx.Response(302, headers={"location": nxt})
+
+    return httpx.MockTransport(handle)
+
+
+def test_json_body_off_post_is_urlencoded(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_location_target(reqs), tmp_path)
+    probe.run({**_args(method="POST"), "extra_params": {"q": "test"}}, guard, ctx)
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/x-www-form-urlencoded"
+        assert body.startswith(b"q=test&next=")
+
+
+def test_json_body_on_post_emits_application_json(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_location_target(reqs), tmp_path)
+    facts = probe.run(
+        {**_args(method="POST"), "extra_params": {"q": "test"}, "json_body": True}, guard, ctx
+    ).facts
+    assert facts["redirected_offsite"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/json"
+        data = json.loads(body)
+        assert data["q"] == "test"
+        assert "next" in data
+
+
+def test_json_body_ignored_on_get(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_location_target(reqs), tmp_path)
+    facts = probe.run({**_args(method="GET"), "json_body": True}, guard, ctx).facts
+    assert facts["redirected_offsite"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert body == b""
+        assert ct != "application/json"
 
 
 def test_out_of_scope_url_is_refused_by_guard(tmp_path: Path) -> None:

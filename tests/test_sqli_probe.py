@@ -10,6 +10,7 @@ is tested deterministically with no wall-clock sleeping.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -118,6 +119,8 @@ def _classify(v: str) -> str:
 def _id_of(request: httpx.Request) -> str:
     if request.method == "GET":
         return request.url.params.get("id", "")
+    if (request.headers.get("content-type") or "").startswith("application/json"):
+        return str(json.loads(request.content or b"{}").get("id", ""))
     return parse_qs(request.content.decode()).get("id", [""])[0]
 
 
@@ -378,6 +381,62 @@ def test_boolean_blind_confirmed_post(tmp_path: Path) -> None:
     facts = probe.run(_args(method="POST"), guard, ctx).facts
     assert facts["confirmed"] is True
     assert facts["signal_type"] == "boolean"
+
+
+# --- S11-B: opt-in JSON body mode (primary _send only) -----------------------
+
+
+def _recording_inband_sink(reqs: list[tuple[str | None, bytes]]) -> httpx.MockTransport:
+    """The in-band sink, recording each request's content-type + body (id read JSON-aware)."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        reqs.append((request.headers.get("content-type"), request.content))
+        v = _id_of(request)
+        cat = _classify(v)
+        if cat == "error":
+            body = f"<html><body><pre>ID: {v}</pre><p>{_MYSQL_ERROR}</p></body></html>"
+        else:
+            body = (_ROW if cat == "row" else _NOROW).format(v=v)
+        return httpx.Response(200, text=body, headers={"content-type": "text/html"})
+
+    return httpx.MockTransport(handle)
+
+
+def test_json_body_off_post_is_urlencoded(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_inband_sink(reqs), tmp_path)
+    probe.run(_args(method="POST", extra_params={"q": "test"}), guard, ctx)
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/x-www-form-urlencoded"
+        assert body.startswith(b"q=test&id=")  # extra first, injected param last
+
+
+def test_json_body_on_post_emits_application_json(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_inband_sink(reqs), tmp_path)
+    facts = probe.run(
+        _args(method="POST", extra_params={"q": "test"}, json_body=True), guard, ctx
+    ).facts
+    assert facts["confirmed"] is True  # same decision, regardless of encoding
+    assert facts["signal_type"] == "error"
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/json"
+        data = json.loads(body)
+        assert data["q"] == "test"
+        assert "id" in data
+
+
+def test_json_body_ignored_on_get(tmp_path: Path) -> None:
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_inband_sink(reqs), tmp_path)
+    facts = probe.run(_args(method="GET", json_body=True), guard, ctx).facts
+    assert facts["confirmed"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert body == b""
+        assert ct != "application/json"
 
 
 # --- DVWA-style regimes: the variant cycling beats each level (low/medium/high/blind) ---------

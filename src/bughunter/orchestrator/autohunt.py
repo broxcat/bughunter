@@ -89,6 +89,10 @@ DEFAULT_MAX_PER_CLASS: Final[int] = 10
 AUTO_RATE_LIMIT_MAX_WAITS: Final[int] = 3
 # Benign public marker for path-traversal (FROZEN; leads.json carries no ``known_file``).
 AUTO_KNOWN_FILE: Final[str] = "/robots.txt"
+# S11-B (§S11-B.4): the single benign, inert placeholder value given to EVERY resolved sibling
+# co-field of a form/body probe request. Never an observed value, never a payload — the co-field
+# only needs to EXIST so the server-side handler runs (like ``{"Submit": "Submit"}``).
+AUTO_SIBLING_VALUE: Final[str] = "test"
 
 LEADS_FILE: Final[str] = "leads.json"
 LEADS_SCHEMA: Final[str] = "bughunter/leads@1"
@@ -152,6 +156,10 @@ class AutoLead:
     signal: str
     source: str
     confidence: str
+    # S11-B: the ledger endpoint ids this lead was routed from (already sorted, <= 5 by the
+    # writer). Used to recover the target param's ``in`` + sibling fields from
+    # ``memory.endpoints()``; ``()`` when absent/malformed. Does NOT affect eligibility or sort.
+    endpoint_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -232,6 +240,22 @@ def _str_or_none(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _endpoint_ids(value: object) -> tuple[str, ...]:
+    """Project a raw ``endpoint_ids`` field to a tuple of non-empty ``str`` (order preserved).
+
+    ``()`` on absent / non-list / any non-``str`` or empty element (S11-B.3). The writer stores
+    a sorted ``tuple(sorted(ids)[:5])``, so the order is already deterministic; we preserve it.
+    """
+    if not isinstance(value, list):
+        return ()
+    ids: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item:
+            return ()
+        ids.append(item)
+    return tuple(ids)
+
+
 def _confidence_rank(lead: AutoLead) -> int:
     return CONFIDENCE_RANK.get(lead.confidence, len(CONFIDENCE_RANK))
 
@@ -278,6 +302,7 @@ def eligible_leads(
             signal=_str_or_none(entry.get("signal")) or "",
             source=_str_or_none(entry.get("source")) or "",
             confidence=_str_or_none(entry.get("confidence")) or "",
+            endpoint_ids=_endpoint_ids(entry.get("endpoint_ids")),
         ))
     leads.sort(key=lambda lead: (
         _confidence_rank(lead), lead.host, lead.path or "", lead.param or "", lead.family,
@@ -388,40 +413,161 @@ def reconstruct_url(
     return None
 
 
+# --- `in`-aware request resolution from the ledger endpoints (S11-B.3/.4; PURE) --------------
+
+def _param_item_name(item: object) -> str:
+    """The ``name`` of a ``ep.params`` item, or ``""`` when absent/non-str."""
+    if isinstance(item, dict):
+        name = item.get("name")
+        if isinstance(name, str):
+            return name
+    return ""
+
+
+def _param_item_in(item: object) -> str:
+    """The ``in`` of a ``ep.params`` item, or ``""`` when absent/non-str."""
+    if isinstance(item, dict):
+        loc = item.get("in")
+        if isinstance(loc, str):
+            return loc
+    return ""
+
+
+def _resolve_in(param: str, endpoint_ids: tuple[str, ...], by_id: dict[str, Endpoint]) -> str:
+    """Resolve the target ``param``'s ``in`` across the referenced endpoints (S11-B.3; PURE).
+
+    Scan the FULL ``ep.params`` (all sources, NEVER ``config_params``) of every referenced
+    endpoint present in ``by_id`` and collect the ``in`` of each item named ``param``. Priority
+    (deterministic, set-based): ``query`` anywhere OR the param is found nowhere => ``query``
+    (byte-for-byte GET — anything ever a query/url param is unchanged); else ``form``; else
+    ``body``; else (only ``path`` / an unknown ``in``) => ``query`` (fail-to-GET).
+    """
+    found: set[str] = set()
+    for ep_id in endpoint_ids:
+        ep = by_id.get(ep_id)
+        if ep is None:
+            continue
+        for item in ep.params:
+            if _param_item_name(item) == param:
+                loc = _param_item_in(item)
+                if loc:
+                    found.add(loc)
+    if "query" in found or not found:
+        return "query"
+    if "form" in found:
+        return "form"
+    if "body" in found:
+        return "body"
+    return "query"
+
+
+def _resolve_siblings(
+    param: str, resolved_in: str, endpoint_ids: tuple[str, ...], by_id: dict[str, Endpoint]
+) -> tuple[str, ...]:
+    """Sibling co-field NAMES for a ``form``/``body`` target (S11-B.4; PURE).
+
+    The siblings come from the FIRST endpoint (in SORTED ``endpoint_ids`` order) that holds the
+    target ``param`` with the CHOSEN ``in``: its OTHER params (``name != param``, valid name) of
+    the SAME ``in``, in ``ep.params`` order, de-duped by name. Names only — no values. ``()`` for
+    a ``query`` target (query injects ZERO siblings) or when no such endpoint exists.
+    """
+    if resolved_in not in ("form", "body"):
+        return ()
+    for ep_id in sorted(endpoint_ids):
+        ep = by_id.get(ep_id)
+        if ep is None:
+            continue
+        if not any(
+            _param_item_name(item) == param and _param_item_in(item) == resolved_in
+            for item in ep.params
+        ):
+            continue
+        siblings: list[str] = []
+        seen: set[str] = set()
+        for item in ep.params:
+            name = _param_item_name(item)
+            if not name or name == param or _param_item_in(item) != resolved_in or name in seen:
+                continue
+            seen.add(name)
+            siblings.append(name)
+        return tuple(siblings)
+    return ()
+
+
+def resolve_request(
+    family: Family, param: str | None, endpoint_ids: tuple[str, ...], by_id: dict[str, Endpoint]
+) -> tuple[str, tuple[str, ...]]:
+    """Resolve ``(in, siblings)`` for a lead's target ``param`` (S11-B.3/.4; PURE).
+
+    ``query`` + no siblings for a param-less family (cors) or an absent param. nosqli has no
+    urlencoded body-operator mode, so a nosqli ``form`` target DEGRADES to ``query`` (I580, GET
+    bracket, no sibling) — a documented limit, never a false positive.
+    """
+    if param is None:
+        return "query", ()
+    resolved = _resolve_in(param, endpoint_ids, by_id)
+    if family == "nosqli" and resolved == "form":
+        resolved = "query"
+    return resolved, _resolve_siblings(param, resolved, endpoint_ids, by_id)
+
+
 # --- per-family synthesis seam (what to SEND; core calls probe.run) --------------------------
 
-def synth_point(family: Family, *, path: str, param: str | None) -> AutoPoint:
-    """Build the family's ``<Family>Point`` from an eligible lead.
+def synth_point(
+    family: Family, *, path: str, param: str | None,
+    resolved_in: str = "query", siblings: Sequence[str] = (),
+) -> AutoPoint:
+    """Build the family's ``<Family>Point`` from an eligible lead, aware of the resolved ``in``.
 
-    ``endpoint=path``, ``method="GET"``, ``extra_params={}``; path_traversal also
-    ``known_file=AUTO_KNOWN_FILE``; nosqli ``body=None``; sqli ``setter=None`` (auto is a
-    SIMPLE read-only request — never second-order). cors carries no param. By the time core
+    Defaults (``resolved_in="query"``, ``siblings=()``) reproduce the pre-S11-B GET/query point
+    BYTE-for-BYTE: ``method="GET"``, ``extra_params={}`` (nosqli ``body=None``). ``form``/``body``
+    set ``method="POST"``; the 6 non-nosqli families carry the siblings (each
+    :data:`AUTO_SIBLING_VALUE`) as ``extra_params`` (the JSON vs urlencoded choice is made in
+    :func:`probe_args` via ``json_body``, NOT here — it is not a Point field). For a ``body``
+    nosqli target the operator template goes in ``NosqliPoint.body``; ``extra_params`` stays empty.
+    path_traversal also carries ``known_file=AUTO_KNOWN_FILE``; sqli keeps ``setter=None`` (auto is
+    a SIMPLE read-only request — never second-order). cors carries no param. By the time core
     calls this the lead is eligible, so ``param`` is a valid str for the param-families.
     """
     if family == "cors":
         return CorsPoint(endpoint=path, method="GET")
     if param is None:  # defensive: eligible_leads guarantees a param for these families
         raise ValueError(f"{family} auto-point requires a non-empty param")
-    if family == "path_traversal":
-        return PathTraversalPoint(
-            endpoint=path, param=param, known_file=AUTO_KNOWN_FILE, method="GET", extra_params={},
-        )
+
+    sibling_fields = {name: AUTO_SIBLING_VALUE for name in siblings}
+
     if family == "nosqli":
+        if resolved_in == "body":
+            body = json.dumps({param: AUTO_SIBLING_VALUE, **sibling_fields})
+            return NosqliPoint(
+                endpoint=path, param=param, method="POST", body=body, extra_params={},
+            )
         return NosqliPoint(
             endpoint=path, param=param, method="GET", body=None, extra_params={},
         )
+
+    if resolved_in in ("form", "body"):
+        method, extra = "POST", sibling_fields
+    else:
+        method, extra = "GET", {}
+
+    if family == "path_traversal":
+        return PathTraversalPoint(
+            endpoint=path, param=param, known_file=AUTO_KNOWN_FILE, method=method,
+            extra_params=extra,
+        )
     if family == "sqli":
         return SqliPoint(
-            endpoint=path, param=param, method="GET", extra_params={}, setter=None,
+            endpoint=path, param=param, method=method, extra_params=extra, setter=None,
         )
     if family == "ssti":
-        return SstiPoint(endpoint=path, param=param, method="GET", extra_params={})
+        return SstiPoint(endpoint=path, param=param, method=method, extra_params=extra)
     if family == "open_redirect":
-        return OpenRedirectPoint(endpoint=path, param=param, method="GET", extra_params={})
+        return OpenRedirectPoint(endpoint=path, param=param, method=method, extra_params=extra)
     if family == "xss":
-        return XssPoint(endpoint=path, param=param, method="GET", extra_params={})
+        return XssPoint(endpoint=path, param=param, method=method, extra_params=extra)
     if family == "cmdi":
-        return CmdiPoint(endpoint=path, param=param, method="GET", extra_params={})
+        return CmdiPoint(endpoint=path, param=param, method=method, extra_params=extra)
     raise ValueError(f"not an auto-pilotable family: {family}")
 
 
@@ -435,13 +581,17 @@ def build_probe(family: Family, http: HttpClient, sessions: SessionStore) -> Aut
     return PROBE_CLASSES[family](http, sessions)
 
 
-def probe_args(family: Family, *, url: str, point: AutoPoint) -> dict[str, object]:
+def probe_args(
+    family: Family, *, url: str, point: AutoPoint, json_body: bool = False
+) -> dict[str, object]:
     """The ``args`` dict for ``probe.run(args, guard, ctx)`` (auto is identity-less).
 
     ``identity=None``, ``method`` from the point. cors omits ``param``/``extra_params`` (header
     analysis); the param-families add ``param`` + ``extra_params``; path_traversal adds
     ``known_file``; nosqli adds ``body``. sqli stays a SIMPLE request (no ``setter``, timing
-    off by default).
+    off by default). S11-B: ``json_body`` is set to ``True`` ONLY for an ``in:body`` target of
+    a non-nosqli family (the key is OMITTED otherwise, so query/form args stay byte-identical);
+    it is NOT a Point field — it only travels through the auto pass's ``probe_args``.
     """
     args: dict[str, object] = {"url": url, "method": point.method, "identity": None}
     if isinstance(point, CorsPoint):
@@ -452,22 +602,27 @@ def probe_args(family: Family, *, url: str, point: AutoPoint) -> dict[str, objec
         args["known_file"] = point.known_file
     elif isinstance(point, NosqliPoint):
         args["body"] = point.body
+    if json_body:
+        args["json_body"] = True
     return args
 
 
 def seed_endpoint(
-    memory: Memory, *, url: str, path: str, param: str | None, method: str, family: Family
+    memory: Memory, *, url: str, path: str, param: str | None, method: str,
+    resolved_in: str, family: Family,
 ) -> Endpoint:
     """Record the reconstructed endpoint (host = the LEAD's host, from ``url``) and return it.
 
-    Identity-less (``auth=False``); ``params`` carries the single injected param when set
-    (``in`` = ``query`` for GET, else ``body``); ``source`` marks the auto origin. Unlike the
-    historical ``_seed_<family>_endpoints``, the host comes from the LEAD's reconstructed URL,
-    not ``seed_urls(scope)[0]`` (I302).
+    Identity-less (``auth=False``); ``params`` carries the single injected param when set, with
+    its RESOLVED ``in`` (query/form/body — S11-B.6, replacing the old ``"query" if GET else
+    "body"`` guess); ``source`` marks the auto origin. The resolved sibling co-fields are NOT
+    seeded (benign transient co-fields, not discovered params). Unlike the historical
+    ``_seed_<family>_endpoints``, the host comes from the LEAD's reconstructed URL, not
+    ``seed_urls(scope)[0]`` (I302).
     """
     params: list[dict[str, Any]] = []
     if param:
-        params = [{"name": param, "in": "query" if method == "GET" else "body"}]
+        params = [{"name": param, "in": resolved_in}]
     endpoint = Endpoint(
         id=memory.new_id("ep"),
         ts="",
@@ -593,6 +748,7 @@ def run_autohunt(
     unreachable: list[UnreachableSkip] = []
     skipped_rate_limited = 0
     known = known_origins(memory)  # ONE snapshot per pass (S15.2)
+    by_id = {e.id: e for e in memory.endpoints()}  # S11-B: ONE map per pass for `in` resolution
     waits_before = http.rate_limit_waits
     with http.rate_limit_waiting(AUTO_RATE_LIMIT_MAX_WAITS):  # S16: scoped to the lead loop
         for lead in eligibles:
@@ -608,10 +764,16 @@ def run_autohunt(
                 skipped_out_of_scope += 1
                 continue
             ep_path = urlsplit(url).path or "/"
-            point = synth_point(family, path=ep_path, param=lead.param)
+            resolved_in, siblings = resolve_request(family, lead.param, lead.endpoint_ids, by_id)
+            point = synth_point(
+                family, path=ep_path, param=lead.param, resolved_in=resolved_in, siblings=siblings,
+            )
+            json_body = resolved_in == "body" and family != "nosqli"
             probe = build_probe(family, http, sessions)
             try:
-                run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
+                run = probe.run(
+                    probe_args(family, url=url, point=point, json_body=json_body), guard, ctx,
+                )
             except httpx.TransportError as exc:
                 _record_unreachable(unreachable, family, url, exc, on_unreachable)
                 continue
@@ -622,7 +784,7 @@ def run_autohunt(
                 continue
             ep = seed_endpoint(
                 memory, url=url, path=ep_path, param=lead.param, method=point.method,
-                family=family,
+                resolved_in=resolved_in, family=family,
             )
             outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, run.facts)
             probed += 1
@@ -735,10 +897,18 @@ def run_autovalidate(
                 skipped_out_of_scope += 1
                 continue
             ep_path = urlsplit(url).path or "/"
-            point = synth_point(family, path=ep_path, param=lead.param)
+            resolved_in, siblings = resolve_request(
+                family, lead.param, lead.endpoint_ids, endpoints,
+            )
+            point = synth_point(
+                family, path=ep_path, param=lead.param, resolved_in=resolved_in, siblings=siblings,
+            )
+            json_body = resolved_in == "body" and family != "nosqli"
             probe = build_probe(family, http, sessions)
             try:
-                run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
+                run = probe.run(
+                    probe_args(family, url=url, point=point, json_body=json_body), guard, ctx,
+                )
             except httpx.TransportError as exc:
                 _record_unreachable(unreachable, family, url, exc, on_unreachable)
                 continue

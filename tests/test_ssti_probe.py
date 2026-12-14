@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -157,6 +158,70 @@ def test_marker_is_never_in_a_payload() -> None:
     for _label, payload in build_variants():
         assert MARKER not in payload
     assert MARKER == "9801547"
+
+
+def _recording_target(
+    reqs: list[tuple[str | None, bytes]], *, engines: frozenset[str] | None = None
+) -> httpx.MockTransport:
+    """A vuln greeting endpoint that records every request and reads 'name' from query,
+    urlencoded body OR JSON body, so the SAME decision holds across encodings (I577)."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        reqs.append((request.headers.get("content-type"), request.content))
+        if request.url.path != "/greet":
+            return httpx.Response(404)
+        if request.method == "GET":
+            value = request.url.params.get("name", "")
+        elif (request.headers.get("content-type") or "").startswith("application/json"):
+            value = json.loads(request.content or b"{}").get("name", "")
+        else:
+            value = parse_qs(request.content.decode()).get("name", [""])[0]
+        products = _render(value, engines)
+        if products:
+            return httpx.Response(200, text="Hello " + " ".join(products))
+        return httpx.Response(200, text=f"Hello {value}")
+
+    return httpx.MockTransport(handle)
+
+
+def test_json_body_off_post_is_urlencoded(tmp_path: Path) -> None:
+    # Default OFF: a POST stays byte-for-byte urlencoded (I576).
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_target(reqs), tmp_path)
+    probe.run({**_args(method="POST"), "extra_params": {"q": "test"}}, guard, ctx)
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/x-www-form-urlencoded"
+        assert body.startswith(b"q=test&name=")  # extra first, injected param last
+
+
+def test_json_body_on_post_emits_application_json(tmp_path: Path) -> None:
+    # json_body=True on POST => application/json {**extra, param: value}, SAME decision (I575/I577).
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_target(reqs), tmp_path)
+    facts = probe.run(
+        {**_args(method="POST"), "extra_params": {"q": "test"}, "json_body": True}, guard, ctx
+    ).facts
+    assert facts["evaluated"] is True
+    assert facts["variant_used"] == "jinja"
+    assert reqs
+    for ct, body in reqs:
+        assert ct == "application/json"
+        data = json.loads(body)
+        assert data["q"] == "test"
+        assert "name" in data  # the injected param is a top-level JSON field
+
+
+def test_json_body_ignored_on_get(tmp_path: Path) -> None:
+    # json_body=True is ignored on a GET: the query-injection path is unchanged.
+    reqs: list[tuple[str | None, bytes]] = []
+    probe, guard, ctx = _env(_recording_target(reqs), tmp_path)
+    facts = probe.run({**_args(method="GET"), "json_body": True}, guard, ctx).facts
+    assert facts["evaluated"] is True
+    assert reqs
+    for ct, body in reqs:
+        assert body == b""
+        assert ct != "application/json"
 
 
 def test_variants_are_benign_integer_arithmetic_only() -> None:
