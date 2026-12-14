@@ -19,8 +19,13 @@ import pytest
 
 from bughunter import cli, config
 from bughunter.cli import main
+from bughunter.llm import CompletionRequest, CompletionResult
+from bughunter.memory import Endpoint, Memory
+from bughunter.orchestrator.autohunt import AutoResult
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import ExecutionPolicy
+from bughunter.security.scope_guard import Decision
+from bughunter.tools.base import RunCtx, ScopeViolation
 from bughunter.tools.http import HttpClient
 
 TARGET = "http://host-a.test"
@@ -125,3 +130,203 @@ def test_autohunt_e2e_hunt_then_validate_zero_model(monkeypatch: pytest.MonkeyPa
 
     # ZERO model: the Provider factory was NEVER called across hunt AND validate.
     assert spy.calls == 0
+
+
+# --- S15-AUTOHUNT-CONNECT (I550/I551/I554/I555) ---------------------------------------------
+
+CARD = str(Path(__file__).parent / "fixtures" / "offline-card.yaml")
+HOST_B = "host-b.test"
+
+
+def _write(scope_assets: list[str], leads: list[dict[str, object]]) -> Memory:
+    scope_file = config.scope_path(TARGET)
+    scope_file.parent.mkdir(parents=True, exist_ok=True)
+    scope_file.write_text(json.dumps({"assets": scope_assets, "exclusions": []}),
+                          encoding="utf-8")
+    doc = {"schema": "bughunter/leads@1", "leads": leads}
+    (config.target_dir(TARGET) / "leads.json").write_text(json.dumps(doc), encoding="utf-8")
+    return Memory(config.target_dir(TARGET))
+
+
+def _lead(vuln_class: str, host: str, path: str, param: str) -> dict[str, object]:
+    return {"target": {"host": host, "path": path, "param": param}, "vuln_class": vuln_class,
+            "signal": "reflected-param", "source": "endpoints.jsonl", "confidence": "high",
+            "endpoint_ids": []}
+
+
+def _recon(memory: Memory, url: str) -> None:
+    """A synthetic recon endpoint: the origin (scheme+host+PORT) recon actually reached."""
+    u = httpx.URL(url)
+    memory.add_endpoint(Endpoint(id=memory.new_id("ep"), ts="", method="GET", url=url,
+                                 host=u.host, path=u.path or "/", source="httpx"))
+
+
+def _autos(memory: Memory) -> list[Endpoint]:
+    return [ep for ep in memory.endpoints() if ep.source.endswith("_autohunt")]
+
+
+def _origin(request: httpx.Request) -> str:
+    return f"{request.url.host}:{request.url.port}"
+
+
+def _ssti_page(request: httpx.Request) -> httpx.Response:
+    value = request.url.params.get("name", "")
+    rendered = "9801547" if "1337*7331" in value else value
+    return httpx.Response(200, text=f"<html><body><p>Hello {rendered}</p></body></html>",
+                          headers={"content-type": "text/html"})
+
+
+def test_s15_unreachable_origin_is_skipped_hunt_and_validate_continue(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    # host-a's recon origin (:8080) is DOWN; host-b lives on http://host-b.test:8081 (only
+    # known from the ledger: the old https://host-b.test:443 guess would never connect).
+    down = {"host-a.test:8080"}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if _origin(request) in down:
+            raise httpx.ConnectError(f"[Errno 111] refused {request.url}&tok=s3cr3t",
+                                     request=request)
+        if _origin(request) != f"{HOST_B}:8081" or request.url.path != PATH:
+            raise httpx.ConnectError("wrong origin", request=request)
+        return _ssti_page(request)
+
+    spy = _wire(monkeypatch, httpx.MockTransport(handle))
+    memory = _write([HOST, HOST_B], [_lead("ssti", HOST, PATH, "name"),
+                                     _lead("ssti", HOST_B, PATH, "name")])
+    _recon(memory, f"http://{HOST}:8080/")
+    _recon(memory, f"http://{HOST_B}:8081/")
+
+    # HUNT: host-a is skipped (no abort), host-b is probed on its KNOWN origin -> one draft.
+    assert main(["hunt", TARGET]) == 0
+    out, err = capsys.readouterr()
+    assert ("auto-hunt: probed=1 findings=1 skipped(non_pilotable=0 out_of_scope=0 "
+            "no_config_room=0 unreachable=1)") in out.splitlines()
+    assert [ln for ln in err.splitlines() if "unreachable" in ln] == [
+        "auto-hunt: skipped unreachable lead: family=ssti origin=host-a.test:8080 (ConnectError)"
+    ]
+    assert "s3cr3t" not in err and PATH not in err and "Errno" not in err and "aborted" not in err
+    drafts = _findings()
+    assert len(drafts) == 1 and drafts[0]["status"] == "draft"
+    assert drafts[0]["evidence"]["captured"] is True
+    assert "9801547" in Path(drafts[0]["evidence"]["response_ref"]).read_text(encoding="utf-8")
+    # I553: the unreachable lead seeded NOTHING; the probed one sits on its recon origin.
+    assert [ep.url for ep in _autos(memory)] == [f"http://{HOST_B}:8081{PATH}"]
+
+    # VALIDATE: host-b is now down too -> skipped, not aborted; validate never seeds.
+    down.add(f"{HOST_B}:8081")
+    n_endpoints = len(memory.endpoints())
+    assert main(["validate", TARGET]) == 0
+    out, err = capsys.readouterr()
+    assert ("auto-validate: probed=0 findings=0 skipped(non_pilotable=0 out_of_scope=0 "
+            "no_config_room=0 unreachable=1)") in out.splitlines()
+    assert [ln for ln in err.splitlines() if "unreachable" in ln] == [
+        "auto-validate: skipped unreachable lead: family=ssti origin=host-b.test:8081 "
+        "(ConnectError)"
+    ]
+    assert "s3cr3t" not in err and len(memory.endpoints()) == n_endpoints
+    assert spy.calls == 0  # pure path: still NO Provider (I300/I308)
+
+
+def test_s15_scope_violation_in_a_probe_still_aborts_the_pass(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    hit: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        hit.append(_origin(request))
+        raise ScopeViolation(Decision(allow=False, reason="OUT_OF_SCOPE"))
+
+    _wire(monkeypatch, httpx.MockTransport(handle))
+    memory = _write([HOST, HOST_B], [_lead("ssti", HOST, PATH, "name"),
+                                     _lead("ssti", HOST_B, PATH, "name")])
+    _recon(memory, f"http://{HOST}:8080/")
+    _recon(memory, f"http://{HOST_B}:8081/")
+    assert main(["hunt", TARGET]) == 1  # I551: fail-closed, the CLI boundary reports it
+    out, err = capsys.readouterr()
+    assert "hunt aborted: ScopeViolation" in err
+    assert "skipped unreachable" not in err and "auto-hunt: probed=" not in out
+    assert set(hit) == {"host-a.test:8080"}  # the pass STOPPED: host-b was never contacted
+    assert _autos(memory) == [] and _findings() == []
+
+
+class _PhaseSpy:
+    """Records, for each card-counter / provider call, whether the auto pass was running."""
+
+    def __init__(self) -> None:
+        self.in_auto = False
+        self.counts: list[bool] = []
+        self.completions: list[bool] = []
+        self.ctxs: list[RunCtx] = []
+
+
+def test_s15_mixed_path_autohunt_never_touches_card_counter_or_provider(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    # I554: accounts.json configures ssti (a MODEL vertical) and leads.json carries an
+    # auto-eligible xss lead => the MIXED path. The vertical legitimately uses the card's
+    # counter/provider; the deterministic auto pass must use NEITHER.
+    phase = _PhaseSpy()
+    sent: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(f"{_origin(request)}{request.url.path}")
+        return httpx.Response(200, text="<html><body>ok</body></html>",
+                              headers={"content-type": "text/html"})
+
+    class _Counter:
+        source = "server"
+
+        def count(self, text: str) -> int:
+            phase.counts.append(phase.in_auto)
+            return len(text.split())
+
+    class _FinalBrain:
+        def complete(self, req: CompletionRequest) -> CompletionResult:
+            phase.completions.append(phase.in_auto)
+            return CompletionResult(
+                text=json.dumps({"thought": "t", "action": {"tool": "final", "args": {}}}),
+                prompt_tokens=5, completion_tokens=5, finish_reason="stop", tool_calls=None,
+            )
+
+    real_autohunt = cli.run_autohunt
+
+    def autohunt_spy(**kw: object) -> AutoResult:
+        ctx = kw["ctx"]
+        assert isinstance(ctx, RunCtx)
+        phase.ctxs.append(ctx)
+        phase.in_auto = True
+        try:
+            return real_autohunt(**kw)  # type: ignore[arg-type]
+        finally:
+            phase.in_auto = False
+
+    _wire(monkeypatch, httpx.MockTransport(handle))
+    monkeypatch.setattr(cli, "make_provider", lambda card: _FinalBrain())
+    monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Counter())
+    monkeypatch.setattr(cli, "run_autohunt", autohunt_spy)
+    memory = _write([HOST], [_lead("xss", HOST, "/search", "q")])
+    _recon(memory, f"http://{HOST}:8080/")
+    accounts = {
+        "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+        "ssti": {"identity": "alice",
+                 "points": [{"endpoint": PATH, "param": "name", "method": "GET"}]},
+    }
+    (config.target_dir(TARGET) / "accounts.json").write_text(json.dumps(accounts),
+                                                              encoding="utf-8")
+
+    assert main(["--model", CARD, "hunt", TARGET]) == 0
+    out, _err = capsys.readouterr()
+    assert "mode=ssti" in out and "mode=auto-hunt" in out
+    # the vertical DID use the card counter + provider (the spies are live) ...
+    assert False in phase.counts and False in phase.completions
+    # ... but the auto pass made ZERO counter and ZERO provider calls (S15.4).
+    assert True not in phase.counts and True not in phase.completions
+    assert len(phase.ctxs) == 1 and phase.ctxs[0].tool_output_max_tokens == 10_000
+    n_counts = len(phase.counts)
+    assert phase.ctxs[0].count_tokens("a b c") == 3
+    assert len(phase.counts) == n_counts  # the auto ctx's counter is NOT the card's
+    # the xss lead really ran, on its KNOWN recon origin, and the summary line is printed.
+    assert sent and all(s == "host-a.test:8080/search" for s in sent)
+    assert ("auto-hunt: probed=1 findings=0 skipped(non_pilotable=0 out_of_scope=0 "
+            "no_config_room=0 unreachable=0)") in out.splitlines()

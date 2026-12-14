@@ -21,10 +21,12 @@ reasonable in-scope candidate origin, it does NOT duplicate the guard.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import urlsplit
+
+import httpx
 
 from bughunter import config
 from bughunter.memory import Endpoint, Finding, Memory, draft_findings
@@ -150,6 +152,19 @@ class AutoLead:
 
 
 @dataclass(frozen=True)
+class UnreachableSkip:
+    """A lead skipped because its probe hit an ``httpx.TransportError`` (PLAN §S15.3).
+
+    Secret-free by construction: ``origin`` is the netloc ONLY (``host:port`` or ``host`` — no
+    path, no query, no userinfo) and ``error`` is the exception CLASS name, never ``str(exc)``.
+    """
+
+    family: Family
+    origin: str
+    error: str
+
+
+@dataclass(frozen=True)
 class AutoResult:
     """Outcome of an auto-hunt/validate pass (core populates it; built incrementally)."""
 
@@ -159,6 +174,8 @@ class AutoResult:
     skipped_out_of_scope: int = 0
     skipped_no_config_room: int = 0
     by_family: dict[Family, int] = field(default_factory=dict)
+    skipped_unreachable: int = 0
+    unreachable: list[UnreachableSkip] = field(default_factory=list)
 
 
 # --- the ONE read: leads.json (fail closed) --------------------------------------------------
@@ -277,20 +294,83 @@ def _url_in_scope(scope: Scope, url: str) -> bool:
     return scope.allows_url(url)
 
 
-def reconstruct_url(scope: Scope, host: str, path: str | None) -> str | None:
-    """Rebuild ``scheme://host<path>`` for the LEAD's host using a scheme the scope allows.
+_DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
+
+
+def _bracket(host: str) -> str:
+    """An IPv6 literal is bracketed in a URL authority; any other host is shown as-is."""
+    return f"[{host}]" if ":" in host else host
+
+
+def known_origins(memory: Memory) -> tuple[str, ...]:
+    """Distinct ``scheme://host[:port]`` origins of the KNOWN ledger endpoints (PLAN §S15.2).
+
+    In ledger order (``memory.endpoints()``: fold-last-wins, append order). An endpoint whose
+    ``source`` ends with ``_autohunt`` (seeded by :func:`seed_endpoint`) is EXCLUDED, so a
+    wrong-origin seed left by an aborted run can never win the resolution (poison immunity).
+    The port is omitted when absent or the scheme default; a hostname is required. Pure: no
+    network I/O, no scope check (that is :func:`reconstruct_url`'s job).
+    """
+    out: list[str] = []
+    for ep in memory.endpoints():
+        if ep.source.endswith("_autohunt"):
+            continue
+        try:
+            parts = urlsplit(ep.url)
+            host = parts.hostname or ""
+            port = parts.port
+        except ValueError:
+            continue
+        scheme = parts.scheme.lower()
+        if not scheme or not host:
+            continue
+        origin = f"{scheme}://{_bracket(host)}"
+        if port is not None and port != _DEFAULT_PORTS.get(scheme):
+            origin = f"{origin}:{port}"
+        if origin not in out:
+            out.append(origin)
+    return tuple(out)
+
+
+def _netloc(url: str) -> str:
+    """``host:port`` (or ``host``) of ``url`` — never a path, query or userinfo."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:
+        return ""
+    shown = _bracket(host)
+    return f"{shown}:{port}" if port is not None else shown
+
+
+def reconstruct_url(
+    scope: Scope, host: str, path: str | None, *, known: Sequence[str] = ()
+) -> str | None:
+    """Rebuild ``scheme://host[:port]<path>`` for the LEAD's host (PLAN §S10-C3, §S15.2).
 
     The origin comes from the LEAD's host (I302) — NEVER ``config.seed_urls(scope)[0]``, which
     is the first seed's host and may be a different in-scope host than the lead's. ``path is
-    None`` (cors) uses ``/``. https is preferred over http; the first form that binds and that
-    the scope authorises wins. Returns ``None`` when no in-scope origin can be derived. This is
-    only a CANDIDATE: the authoritative gate is core's ``guard.check_url`` at probe time.
+    None`` (cors) uses ``/``. FIRST, the first ``known`` origin (see :func:`known_origins`, in
+    ledger order) whose hostname equals the lead's host (case-insensitive) and whose rebuilt
+    URL the scope authorises wins — it keeps the port recon actually reached. Otherwise https
+    is preferred over http; the first form that binds and that the scope authorises wins.
+    Returns ``None`` when no in-scope origin can be derived. This is only a CANDIDATE: the
+    authoritative gate is the probe's ``HttpClient`` (``guard.check_url``) at send time.
     """
     if not host:
         return None
     rel = path if path else "/"
     if not rel.startswith("/"):
         rel = "/" + rel
+    wanted = host.lower()
+    for origin in known:
+        try:
+            origin_host = urlsplit(origin).hostname
+        except ValueError:
+            continue
+        if origin_host and origin_host.lower() == wanted and _url_in_scope(scope, origin + rel):
+            return origin + rel
     shown = f"[{host}]" if ":" in host else host
     for scheme in ("https", "http"):
         url = f"{scheme}://{shown}{rel}"
@@ -471,6 +551,7 @@ def run_autohunt(
     configured_families: frozenset[Family],
     max_leads: int = DEFAULT_MAX_LEADS,
     max_per_class: int = DEFAULT_MAX_PER_CLASS,
+    on_unreachable: Callable[[UnreachableSkip], None] | None = None,
 ) -> AutoResult:
     """Deterministically probe the eligible ``leads.json`` leads (PLAN §S10-C3.4), ZERO model.
 
@@ -484,6 +565,12 @@ def run_autohunt(
     tail (I299) carrying ``AUTO_MODEL_ID``. The probe's own ``HttpClient`` still applies the FULL
     authoritative gate (rate limit included) at send time. Every probe goes through the ONE paced
     ``HttpClient`` (I307).
+
+    S15 (§S15.2/§S15.3): the URL reuses the ORIGIN of a known (non auto-seeded) ledger endpoint
+    of the lead's host first. A probe raising ``httpx.TransportError`` SKIPS only that lead
+    (recorded in ``unreachable``, reported via ``on_unreachable``, counted in neither ``probed``
+    nor ``by_family``); anything else (``ScopeViolation``, ``Halt``, …) propagates. The endpoint
+    is seeded only AFTER a successful probe.
     """
     raw = load_leads(target)
     eligibles = eligible_leads(raw, configured_families=configured_families)
@@ -493,12 +580,14 @@ def run_autohunt(
     skipped_out_of_scope = 0
     skipped_no_config_room = 0
     skipped_non_pilotable = _count_non_pilotable(raw, configured_families)
+    unreachable: list[UnreachableSkip] = []
+    known = known_origins(memory)  # ONE snapshot per pass (S15.2)
     for lead in eligibles:
         family = lead.family
         if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
             skipped_no_config_room += 1
             continue
-        url = reconstruct_url(scope, lead.host, lead.path)
+        url = reconstruct_url(scope, lead.host, lead.path, known=known)
         if url is None:
             skipped_out_of_scope += 1
             continue
@@ -507,12 +596,16 @@ def run_autohunt(
             continue
         ep_path = urlsplit(url).path or "/"
         point = synth_point(family, path=ep_path, param=lead.param)
+        probe = build_probe(family, http, sessions)
+        try:
+            run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
+        except httpx.TransportError as exc:
+            _record_unreachable(unreachable, family, url, exc, on_unreachable)
+            continue
         ep = seed_endpoint(
             memory, url=url, path=ep_path, param=lead.param, method=point.method, family=family,
         )
-        probe = build_probe(family, http, sessions)
-        facts = probe.run(probe_args(family, url=url, point=point), guard, ctx).facts
-        outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, facts)
+        outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, run.facts)
         probed += 1
         by_family[family] = by_family.get(family, 0) + 1
         if outcome.finding is not None:
@@ -524,7 +617,23 @@ def run_autohunt(
         skipped_out_of_scope=skipped_out_of_scope,
         skipped_no_config_room=skipped_no_config_room,
         by_family=by_family,
+        skipped_unreachable=len(unreachable),
+        unreachable=unreachable,
     )
+
+
+def _record_unreachable(
+    sink: list[UnreachableSkip],
+    family: Family,
+    url: str,
+    exc: httpx.TransportError,
+    on_unreachable: Callable[[UnreachableSkip], None] | None,
+) -> None:
+    """Record one transport-skipped lead (netloc + exception class only, never ``str(exc)``)."""
+    skip = UnreachableSkip(family=family, origin=_netloc(url), error=type(exc).__name__)
+    sink.append(skip)
+    if on_unreachable is not None:
+        on_unreachable(skip)
 
 
 def _lead_matches_endpoint(lead: AutoLead, ep: Endpoint) -> bool:
@@ -548,6 +657,7 @@ def run_autovalidate(
     configured_families: frozenset[Family],
     max_leads: int = DEFAULT_MAX_LEADS,
     max_per_class: int = DEFAULT_MAX_PER_CLASS,
+    on_unreachable: Callable[[UnreachableSkip], None] | None = None,
 ) -> AutoResult:
     """Re-test each auto draft finding independently (PLAN §S10-C3.4), symmetric to hunt.
 
@@ -557,6 +667,8 @@ def run_autovalidate(
     run the probe DIRECTLY (whose HttpClient still applies the full gate at send time) and route
     the facts through ``decide_validate_<family>`` with ``persist_unprobed=True`` and
     ``AUTO_MODEL_ID``. A draft with no current matching lead is skipped (non-pilotable).
+    Same S15 origin resolution and transport-only per-lead skip as :func:`run_autohunt`; it
+    never seeds an endpoint.
     """
     eligibles = eligible_leads(load_leads(target), configured_families=configured_families)
     endpoints = {e.id: e for e in memory.endpoints()}
@@ -567,6 +679,8 @@ def run_autovalidate(
     skipped_non_pilotable = 0
     skipped_out_of_scope = 0
     skipped_no_config_room = 0
+    unreachable: list[UnreachableSkip] = []
+    known = known_origins(memory)  # ONE snapshot per pass (S15.2)
     for finding in draft_findings(memory):
         hyp = hypotheses.get(finding.hypothesis_id)
         if hyp is None:
@@ -587,7 +701,7 @@ def run_autovalidate(
         if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
             skipped_no_config_room += 1
             continue
-        url = reconstruct_url(scope, lead.host, lead.path)
+        url = reconstruct_url(scope, lead.host, lead.path, known=known)
         if url is None:
             skipped_out_of_scope += 1
             continue
@@ -597,9 +711,13 @@ def run_autovalidate(
         ep_path = urlsplit(url).path or "/"
         point = synth_point(family, path=ep_path, param=lead.param)
         probe = build_probe(family, http, sessions)
-        facts = probe.run(probe_args(family, url=url, point=point), guard, ctx).facts
+        try:
+            run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
+        except httpx.TransportError as exc:
+            _record_unreachable(unreachable, family, url, exc, on_unreachable)
+            continue
         outcome = _DECIDE_VALIDATE[family](
-            memory, AUTO_MODEL_ID, finding, ep, point, facts, persist_unprobed=True,
+            memory, AUTO_MODEL_ID, finding, ep, point, run.facts, persist_unprobed=True,
         )
         probed += 1
         by_family[family] = by_family.get(family, 0) + 1
@@ -612,4 +730,6 @@ def run_autovalidate(
         skipped_out_of_scope=skipped_out_of_scope,
         skipped_no_config_room=skipped_no_config_room,
         by_family=by_family,
+        skipped_unreachable=len(unreachable),
+        unreachable=unreachable,
     )

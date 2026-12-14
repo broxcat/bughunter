@@ -145,6 +145,7 @@ from bughunter.orchestrator.autohunt import (
     DEFAULT_MAX_LEADS,
     DEFAULT_MAX_PER_CLASS,
     AutoResult,
+    UnreachableSkip,
     eligible_leads,
     load_leads,
     run_autohunt,
@@ -1133,6 +1134,24 @@ def _configured_families(accounts: dict[str, object] | None, *, mutation: bool) 
     return frozenset(present)
 
 
+def _unreachable_reporter(mode: str) -> Callable[[UnreachableSkip], None]:
+    """The ``on_unreachable`` callback: one stderr line per transport-skipped lead (PLAN
+    §S15.5). Secret-free: family + netloc + exception class only (no path/query/``str(exc)``)."""
+    def report(skip: UnreachableSkip) -> None:
+        print(f"{mode}: skipped unreachable lead: family={skip.family} origin={skip.origin} "
+              f"({skip.error})", file=sys.stderr)
+    return report
+
+
+def _print_auto_summary(mode: str, result: AutoResult) -> None:
+    """The additive per-pass summary line on stdout (PLAN §S15.5)."""
+    print(f"{mode}: probed={result.probed} findings={len(result.findings)} "
+          f"skipped(non_pilotable={result.skipped_non_pilotable} "
+          f"out_of_scope={result.skipped_out_of_scope} "
+          f"no_config_room={result.skipped_no_config_room} "
+          f"unreachable={result.skipped_unreachable})")
+
+
 def _print_auto_drafts(result: AutoResult, memory: Memory) -> None:
     """Print auto-hunt draft findings in the same style as the model path."""
     for f in result.findings:
@@ -1161,10 +1180,12 @@ def _run_pure_autohunt(
                 target=args.target, scope=scope, memory=memory, http=http, guard=guard,
                 sessions=sessions, ctx=ctx, configured_families=configured_families,
                 max_leads=args.max_leads, max_per_class=args.max_per_class,
+                on_unreachable=_unreachable_reporter("auto-hunt"),
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         return _fail(f"hunt aborted: {type(exc).__name__}: {exc}", 1)
     _print_auto_drafts(result, memory)
+    _print_auto_summary("auto-hunt", result)
     print(f"next: bughunter validate {args.target}")
     return 0
 
@@ -1187,6 +1208,7 @@ def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
                 target=args.target, scope=scope, memory=memory, http=http, guard=guard,
                 sessions=sessions, ctx=ctx, configured_families=frozenset(),
                 max_leads=args.max_leads, max_per_class=args.max_per_class,
+                on_unreachable=_unreachable_reporter("auto-validate"),
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         return _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
@@ -1194,6 +1216,7 @@ def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
         verdict = f.validator.verdict if f.validator else "?"
         print(f"  {f.id}: {f.title} -> {verdict} (status={f.status})")
     print(f"findings: {memory.findings_path}")
+    _print_auto_summary("auto-validate", result)
     return 0
 
 
@@ -1272,6 +1295,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         )
     if has_configured:
         findings = []
+        auto: AutoResult | None = None
         try:
             with http, deps.logger:
                 if idor is not None:
@@ -1390,12 +1414,16 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     print(
                         f"target={args.target} model=(auto, deterministic) mode=auto-hunt"
                     )
-                    findings += run_autohunt(
+                    # ctx = the tokenizer-free recon RunCtx (S15.4, I554): the deterministic
+                    # pass never touches the card's counter, unlike the config verticals.
+                    auto = run_autohunt(
                         target=args.target, scope=scope, memory=deps.memory, http=http,
-                        guard=deps.guard, sessions=SessionStore(), ctx=deps.ctx,
+                        guard=deps.guard, sessions=SessionStore(), ctx=_recon_ctx(args.target),
                         configured_families=configured_families,
                         max_leads=args.max_leads, max_per_class=args.max_per_class,
-                    ).findings
+                        on_unreachable=_unreachable_reporter("auto-hunt"),
+                    )
+                    findings += auto.findings
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
             print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
@@ -1403,6 +1431,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         for f in findings:
             print(f"  draft {f.id}: {f.title} (status={f.status})")
         print(f"draft findings: {len(findings)} -> {deps.memory.findings_path}")
+        if auto is not None:
+            _print_auto_summary("auto-hunt", auto)
         if _given_routing_flags(args):
             print(f"next: bughunter {_card_flags_for(args, 'validate', routing)} "
                   f"validate {args.target}")

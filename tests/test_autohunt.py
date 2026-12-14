@@ -16,19 +16,25 @@ import httpx
 import pytest
 
 from bughunter import config
-from bughunter.memory import Memory
+from bughunter.memory import Endpoint, Memory
 from bughunter.orchestrator import autohunt
 from bughunter.orchestrator.autohunt import (
     AUTO_KNOWN_FILE,
+    UnreachableSkip,
+    known_origins,
     probe_args,
+    reconstruct_url,
     run_autohunt,
     synth_point,
 )
 from bughunter.security import ScopeGuard
+from bughunter.security.halt import Halt
 from bughunter.security.policy import ExecutionPolicy
 from bughunter.security.scope import parse_scope
-from bughunter.tools.base import RunCtx, SessionStore
+from bughunter.security.scope_guard import Decision
+from bughunter.tools.base import RunCtx, ScopeViolation, SessionStore
 from bughunter.tools.http import HttpClient
+from bughunter.tools.vuln.xss_probe import XssProbe
 
 TARGET = "http://host-a.test"
 ASSETS = ["host-a.test", "host-b.test", "host-c.test"]  # host-c.test is guard-excluded below
@@ -63,7 +69,8 @@ class _Rig:
 
 
 def _rig(
-    monkeypatch: pytest.MonkeyPatch, leads: list[dict[str, object]], *, rps: float = 1000.0
+    monkeypatch: pytest.MonkeyPatch, leads: list[dict[str, object]], *, rps: float = 1000.0,
+    fail_hosts: frozenset[str] = frozenset(),
 ) -> _Rig:
     scope_assets = parse_scope(json.dumps({"assets": ASSETS, "exclusions": []})).assets
     tdir = config.target_dir(TARGET)
@@ -80,6 +87,8 @@ def _rig(
 
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.host)
+        if request.url.host in fail_hosts:  # S15: the origin is down (ECONNREFUSED)
+            raise httpx.ConnectError(f"refused {request.url}?tok=s3cr3t", request=request)
         return httpx.Response(200, text="<html><body>ok</body></html>",
                               headers={"content-type": "text/html"})
 
@@ -112,14 +121,25 @@ def _scope() -> object:
 
 
 def _run(rig: _Rig, *, configured: frozenset[str] = frozenset(), max_leads: int = 50,
-         max_per_class: int = 10) -> autohunt.AutoResult:
+         max_per_class: int = 10,
+         on_unreachable: list[UnreachableSkip] | None = None) -> autohunt.AutoResult:
     with rig.http:
         return run_autohunt(
             target=TARGET, scope=_scope(), memory=rig.memory, http=rig.http,  # type: ignore[arg-type]
             guard=rig.guard, sessions=SessionStore(), ctx=_ctx(),
             configured_families=configured,  # type: ignore[arg-type]
             max_leads=max_leads, max_per_class=max_per_class,
+            on_unreachable=None if on_unreachable is None else on_unreachable.append,
         )
+
+
+def _recon_ep(memory: Memory, url: str, *, source: str = "httpx") -> None:
+    """Append a synthetic ledger endpoint (recon by default; ``*_autohunt`` = a poison seed)."""
+    parts = httpx.URL(url)
+    memory.add_endpoint(Endpoint(
+        id=memory.new_id("ep"), ts="", method="GET", url=url, host=parts.host,
+        path=parts.path or "/", source=source,
+    ))
 
 
 # --- I300: zero model ------------------------------------------------------------------------
@@ -296,3 +316,141 @@ def test_i307_sequential_pre_check_is_non_consuming(monkeypatch: pytest.MonkeyPa
     # the pre-check injected ZERO phantom events into the limiter.
     assert len(rig.checks) == len(rig.seen)
     assert len(rig.seen) >= 6  # each xss probe sends a baseline + variants through the one client
+
+
+# --- S15 (I547/I548/I549): origin resolution reuses a KNOWN recon origin ---------------------
+
+def test_i547_known_origin_keeps_recon_port_else_fallback_unchanged(tmp_path: Path) -> None:
+    scope = parse_scope(json.dumps({"assets": ASSETS, "exclusions": []}))  # host/IP assets
+    memory = Memory(tmp_path / "ledger")
+    # Empty ledger => no known origin => today's https->http fallback, byte-for-byte.
+    assert known_origins(memory) == ()
+    legacy = reconstruct_url(scope, "host-a.test", "/t")
+    assert legacy == "https://host-a.test/t"
+    assert reconstruct_url(scope, "host-a.test", "/t", known=()) == legacy
+    assert reconstruct_url(scope, "host-a.test", "/t", known=known_origins(memory)) == legacy
+    # Recon reached the target on http://host-a.test:8080 => that origin (port kept) wins.
+    _recon_ep(memory, "http://host-a.test:8080/x")
+    _recon_ep(memory, "http://host-a.test:8080/y")      # same origin: deduplicated
+    _recon_ep(memory, "https://host-b.test:443/z", source="recon")  # default port omitted
+    known = known_origins(memory)
+    assert known == ("http://host-a.test:8080", "https://host-b.test")
+    assert reconstruct_url(scope, "host-a.test", "/t", known=known) == "http://host-a.test:8080/t"
+    assert reconstruct_url(scope, "HOST-A.test", "t", known=known) == "http://host-a.test:8080/t"
+    assert reconstruct_url(scope, "host-a.test", None, known=known) == "http://host-a.test:8080/"
+    # I302: a known origin is only ever used for ITS host, never for another lead host.
+    assert reconstruct_url(scope, "host-c.test", "/t", known=known) == "https://host-c.test/t"
+
+
+def test_i547_first_in_scope_known_origin_wins() -> None:
+    # URL asset pins the port: the first KNOWN origin of the host that is IN SCOPE wins (an
+    # earlier out-of-scope origin is passed over), and with no known origin nothing binds.
+    scope = parse_scope(json.dumps({"assets": ["http://host-a.test:8080"], "exclusions": []}))
+    known = ("http://host-a.test:9999", "http://host-b.test:8080", "http://host-a.test:8080")
+    assert reconstruct_url(scope, "host-a.test", "/t", known=known) == "http://host-a.test:8080/t"
+    assert reconstruct_url(scope, "host-a.test", "/t") is None
+
+
+def test_i548_poisoned_autohunt_seed_never_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = _rig(monkeypatch, [_lead("ssti", "host-a.test", "/t", "name")])
+    # An aborted pre-S15 run left a WRONG-origin auto seed BEFORE the recon origin.
+    _recon_ep(rig.memory, "https://host-a.test/t", source="ssti_autohunt")
+    _recon_ep(rig.memory, "http://host-a.test:8080/", source="recon")
+    assert known_origins(rig.memory) == ("http://host-a.test:8080",)
+    result = _run(rig)
+    assert result.probed == 1
+    # I549: EXACTLY one non-consuming covers_url, on the recon origin; every send hits it.
+    assert rig.covers == ["http://host-a.test:8080/t"]
+    assert rig.checks and all(u.startswith("http://host-a.test:8080/t") for u, _m in rig.checks)
+    seeded = [ep for ep in rig.memory.endpoints()
+              if ep.source == "ssti_autohunt" and ep.url.startswith("http://host-a.test:8080")]
+    assert len(seeded) == 1
+
+
+# --- S15 (I550/I552/I553): transport-only per-lead degradation -------------------------------
+
+def test_i550_i552_i553_unreachable_lead_is_skipped_not_counted_not_seeded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    leads = [
+        _lead("xss", "host-b.test", "/y", "q", conf="high"),   # first; its origin is DOWN
+        _lead("xss", "host-a.test", "/x", "q"),
+        _lead("ssti", "host-a.test", "/s", "name", conf="low"),
+    ]
+    rig = _rig(monkeypatch, leads, fail_hosts=frozenset({"host-b.test"}))
+    _recon_ep(rig.memory, "http://host-b.test:8081/", source="recon")
+    got: list[UnreachableSkip] = []
+    # max_per_class=1 / max_leads=2: the unreachable xss lead must NOT consume the xss slot
+    # nor a max_leads slot (I552), so both host-a leads still run.
+    result = _run(rig, max_leads=2, max_per_class=1, on_unreachable=got)
+    skip = UnreachableSkip(family="xss", origin="host-b.test:8081", error="ConnectError")
+    assert result.skipped_unreachable == 1
+    assert result.unreachable == [skip] and got == [skip]   # I550 (+ the callback)
+    assert "s3cr3t" not in repr(result.unreachable)         # never str(exc)
+    assert result.probed == 2 and result.by_family == {"xss": 1, "ssti": 1}
+    assert result.skipped_no_config_room == 0 and result.skipped_out_of_scope == 0
+    # I553: the failed probe seeded NOTHING; the successful ones seeded exactly as before.
+    autos = [ep for ep in rig.memory.endpoints() if ep.source.endswith("_autohunt")]
+    assert sorted((ep.host, ep.path, ep.source) for ep in autos) == [
+        ("host-a.test", "/s", "ssti_autohunt"), ("host-a.test", "/x", "xss_autohunt"),
+    ]
+    assert all(ep.params and ep.auth is False and ep.method == "GET" for ep in autos)
+
+
+@pytest.mark.parametrize("exc", [
+    ScopeViolation(Decision(allow=False, reason="OUT_OF_SCOPE")),
+    Halt("KILL_SWITCH"),
+    RuntimeError("probe bug"),
+], ids=["scope_violation", "halt", "other"])
+def test_i551_non_transport_errors_propagate_fail_closed(
+    monkeypatch: pytest.MonkeyPatch, exc: BaseException,
+) -> None:
+    calls: list[str] = []
+
+    def boom(self: XssProbe, args: dict[str, object], guard: object, ctx: object) -> object:
+        calls.append(str(args["url"]))
+        raise exc
+
+    monkeypatch.setattr(XssProbe, "run", boom)
+    leads = [_lead("xss", "host-a.test", "/x", "q"), _lead("xss", "host-b.test", "/y", "q")]
+    rig = _rig(monkeypatch, leads)
+    got: list[UnreachableSkip] = []
+    with pytest.raises(type(exc)) as raised:
+        _run(rig, on_unreachable=got)
+    assert raised.value is exc                 # propagated UNCHANGED
+    assert calls == ["https://host-a.test/x"]  # the pass STOPPED at the first lead
+    assert got == []                           # not counted as unreachable
+    assert not [ep for ep in rig.memory.endpoints() if ep.source.endswith("_autohunt")]
+
+
+# --- S15 (I556): advisory / *-path / off-map leads are still never auto-probed ---------------
+
+def test_i556_advisory_path_rules_and_off_map_never_probed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _sig(lead: dict[str, object], signal: str) -> dict[str, object]:
+        return {**lead, "signal": signal}
+
+    leads = [
+        _sig(_lead("business-logic", "host-a.test", "/cart", "price"), "business-logic-flow"),
+        _sig(_lead("jwt", "host-a.test", "/api/session", None), "jwt-authpath"),
+        _sig(_lead("csrf", "host-a.test", "/account/update", None), "csrf-statepath"),
+        _lead("idor", "host-a.test", "/basket/1", "id"),
+        _lead("ssrf", "host-a.test", "/fetch", "url"),
+        _lead("cmdi-cmdpath", "host-a.test", "/ping", "ip"),  # a rule id is NOT a class
+    ]
+    assert set(autohunt.LEAD_FAMILY_MAP) == {
+        "cmdi", "xss", "sqli", "ssti", "open-redirect", "cors", "path-traversal", "nosqli",
+    }
+    assert autohunt.AUTO_FAMILIES == (
+        "ssti", "open_redirect", "cors", "path_traversal", "nosqli", "sqli", "xss", "cmdi",
+    )
+    assert autohunt.eligible_leads(leads, configured_families=frozenset()) == []
+    rig = _rig(monkeypatch, leads)
+    # a known recon origin changes nothing: these leads never reach reconstruct_url
+    _recon_ep(rig.memory, "http://host-a.test:8080/", source="recon")
+    result = _run(rig)
+    assert result.probed == 0 and result.by_family == {} and result.skipped_unreachable == 0
+    assert result.skipped_non_pilotable == len(leads)
+    assert rig.seen == rig.checks == rig.covers == []
+    assert not [ep for ep in rig.memory.endpoints() if ep.source.endswith("_autohunt")]
