@@ -230,7 +230,7 @@ def test_spa_records_carry_params_from_every_source(tmp_path: Path,
     for op in plain:
         assert params[(op.method, ORIGIN + op.path)] == [dict(p) for p in op.params], op.path
     sources = {p["source"] for items in params.values() for p in items}
-    assert sources == set(PARAM_SOURCES) - {"burp"}  # all five recon provenances present
+    assert sources == set(PARAM_SOURCES) - {"burp", "js-extract"}  # five recon provenances
     # never a template (braces, ${…}) as a record; the legacy item shape everywhere
     for rec in run.records():
         assert "{" not in rec["url"] and "$" not in rec["url"], rec["url"]
@@ -248,7 +248,7 @@ def test_spa_records_carry_params_from_every_source(tmp_path: Path,
     assert step.ran and step.note == (
         "1 spec(s) from 1 origin(s), 9 operation(s), 1 templated unmatched [oos: 0 dropped]")
     assert [s.tool for s in run.report.steps] == ["phase0", "httpx", "nmap", "katana", "ffuf",
-                                                  "openapi"]  # nmap / ffuf: skipped (absent)
+                                                  "openapi", "js-extract"]  # nmap/ffuf: absent
 
 
 def test_spa_recon_md_parameters_section(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -512,7 +512,8 @@ def test_i336_stops_at_the_first_accepted_spec(tmp_path: Path,
                                                monkeypatch: pytest.MonkeyPatch) -> None:
     run = _run(tmp_path, monkeypatch)
     assert run.site.seen == [("GET", f"{ORIGIN}/favicon.ico"),
-                             *(("GET", f"{ORIGIN}{p}") for p in SPEC_CANDIDATE_PATHS[:5])]
+                             *(("GET", f"{ORIGIN}{p}") for p in SPEC_CANDIDATE_PATHS[:5]),
+                             ("GET", f"{ORIGIN}/main.js")]
 
 
 def test_i336_at_most_five_live_origins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

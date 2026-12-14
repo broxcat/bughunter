@@ -8,7 +8,10 @@ optional nuclei discovery sweep. S10-PD: katana also reports JS endpoints and fo
 structure, and an ``openapi`` step (after ffuf) fetches OpenAPI/Swagger specs of the live
 origins through the guarded ``HttpClient``; every record carries parameter NAMES (never a
 value) merged from the katana JS/forms, its own query string, the spec and the legacy path
-id. After EVERY step the pipeline re-filters what it keeps against the guard and counts each
+id. S17: a ``js-extract`` step (after ``openapi``) fetches the in-scope ``.js`` the recon already
+recorded on a live origin, once each through the same client, and merges the endpoint + param
+NAMES a pure extraction finds (never a JS body nor a value persisted). After EVERY step the
+pipeline re-filters what it keeps against the guard and counts each
 refusal per phase (``oos_drops``); the structured result is written to ``endpoints.jsonl``
 and, when ``views_dir`` is given, to ``assets.json`` (+ its human view ``recon.md``). It
 burns NO model tokens (nothing of ``bughunter.llm`` / ``bughunter.agents`` is imported here).
@@ -73,6 +76,14 @@ from bughunter.tools.recon.external import (
     run_subfinder,
 )
 from bughunter.tools.recon.fingerprint import favicon_hash
+from bughunter.tools.recon.jsextract import (
+    MAX_JS_BYTES,
+    MAX_JS_FILES,
+    JsExtract,
+    extract_js,
+    is_js_url,
+    resolve_js_url,
+)
 from bughunter.tools.recon.openapi import (
     MAX_SPEC_ORIGINS,
     SPEC_CANDIDATE_PATHS,
@@ -113,8 +124,9 @@ RECON_MD_HEADER: Final = (
 _MAX_MD_CANDIDATES = 50
 _MAX_MD_PARAM_ROWS: Final = 50
 # S11.6: a source listed in the ``- by source:`` line ONLY when its count is > 0, so a view
-# without it is byte-identical to the pre-S11 one (goldens unchanged, hyp. 605).
-_MD_OPTIONAL_SOURCES: Final = frozenset({"burp"})
+# without it is byte-identical to the pre-S11 one (goldens unchanged, hyp. 605). S17.6: the
+# same for "js-extract".
+_MD_OPTIONAL_SOURCES: Final = frozenset({"burp", "js-extract"})
 _MD_PARAMETERS_TITLE: Final = "## Parameters"
 _MAX_MD_TITLE = 80
 _MAX_MD_HEADER: Final = 120
@@ -639,6 +651,51 @@ def _fetch_specs(http: HttpClient, guard: ScopeGuard, origins: Sequence[str]) ->
             accepted.append((origin, spec))
             break
     return _Specs(accepted=accepted, refused=refused, rejected=rejected)
+
+
+# --- passive extraction from the in-scope .js bodies (S17.5) ---------------------------------
+
+def _fetch_js(http: HttpClient, url: str) -> bytes | None:
+    """The body of a 200 non-empty answer, else None (=> file skipped); any ``Exception``
+    (guard refusal, ``RATE_LIMITED``, transport error…) => None. ``Halt`` (a BaseException)
+    propagates UNCHANGED. Mirrors :func:`_fetch_spec`; the body is never persisted."""
+    try:
+        response = http.get(url, "ACTIVE_SCANNING")
+        if response.status != 200 or not response.body:
+            return None
+        return response.body
+    except Exception:  # noqa: BLE001 - a .js body is a hint, never a failure (hyp. 740)
+        return None
+
+
+@dataclass
+class _JsTally:
+    """Counters of step (7c): what the guarded fetches and the pure extraction gave."""
+
+    parsed: int = 0
+    kept: set[tuple[str, str]] = field(default_factory=set)
+    names: int = 0
+    dynamic: int = 0
+    relative: int = 0
+    too_large: int = 0
+    refused: int = 0
+
+    def note(self, targets: int) -> str:
+        return (f"{self.parsed} of {targets} JS file(s) parsed, {len(self.kept)} endpoint(s), "
+                f"{self.names} param name(s), {self.dynamic} dynamic skipped, "
+                f"{self.relative} relative skipped, {self.too_large} too large")
+
+
+def _js_extract(http: HttpClient, url: str, tally: _JsTally) -> JsExtract | None:
+    """One guarded fetch + the pure extraction; > :data:`MAX_JS_BYTES` => never parsed."""
+    body = _fetch_js(http, url)
+    if body is None:
+        return None
+    if len(body) > MAX_JS_BYTES:
+        tally.too_large += 1
+        return None
+    tally.parsed += 1
+    return extract_js(body.decode("utf-8", errors="replace"))
 
 
 def _binds_ids(template: str, path: str) -> bool:
@@ -1188,6 +1245,45 @@ def run_recon_pipeline(
             oos.close("openapi", ReconStep(tool="openapi", ran=True,
                                            note=_spec_note(specs, len(origins), ops, unmatched)),
                       refused)
+
+        # (7c) passive extraction from the .js ALREADY recorded (S17.5): GET records on a LIVE
+        # origin, status absent or < 400, sorted — else no step, no request (hyp. 736). Each
+        # target is fetched ONCE through the guarded client; never a probe of what it names,
+        # never a body / value persisted (hyp. 740), refusals booked under "katana" (hyp. 735).
+        live_origins = {_origin(u) for u in live}
+        js_cands = sorted({url for (m, url), rec in records.items()
+                           if m == "GET" and is_js_url(url) and _origin(url) in live_origins
+                           and not (isinstance(st := rec.get("status"), int) and st >= 400)})
+        if http is not None and js_cands:
+            tally = _JsTally()
+            js_targets: list[str] = []
+            for js_url in js_cands:  # NON-consuming pre-check only, never check_url (hyp. 567)
+                if guard.covers_url(js_url):
+                    js_targets.append(js_url)
+                else:
+                    tally.refused += 1  # never requested
+            js_targets = js_targets[:MAX_JS_FILES]
+            for js_url in js_targets:
+                extract = _js_extract(http, js_url, tally)
+                if extract is None:
+                    continue
+                tally.dynamic += extract.dynamic_skipped
+                tally.relative += extract.relative_skipped
+                for js_ep in extract.endpoints:
+                    ep_url = resolve_js_url(js_url, js_ep.url)
+                    if ep_url is None:
+                        tally.dynamic += 1
+                        continue
+                    if not guard.covers_url(ep_url):
+                        tally.refused += 1
+                        continue
+                    _record(_endpoint_record(ep_url, method=js_ep.method))
+                    found.setdefault((js_ep.method, ep_url), []).extend(js_ep.params)
+                    tally.kept.add((js_ep.method, ep_url))
+                    tally.names += len(js_ep.params)
+            oos.close("katana", ReconStep(tool="js-extract", ran=True,
+                                          note=tally.note(len(js_targets))),
+                      tally.refused)
 
     # (8) optional light discovery sweep — recon signals, NEVER findings (PLAN §9).
     if light_nuclei:

@@ -42,8 +42,10 @@ ALLOWED_IMPORTS = {"__future__", "re", "json", "typing", "collections.abc", "dat
 
 def test_frozen_literals() -> None:
     assert PARAM_LOCATIONS == ("body", "form", "path", "query")
-    assert PARAM_SOURCES == ("katana-js", "form", "url-query", "path-id", "openapi", "burp")
-    assert frozenset({"katana-js", "form", "url-query", "openapi", "burp"}) == DISCOVERY_SOURCES
+    assert PARAM_SOURCES == ("katana-js", "form", "url-query", "path-id", "openapi",
+                             "js-extract", "burp")
+    assert frozenset({"katana-js", "form", "url-query", "openapi", "burp",
+                      "js-extract"}) == DISCOVERY_SOURCES
     assert PARAM_NAME_RE.pattern == r"[A-Za-z0-9_.:$\[\]-]{1,64}"
     assert MAX_PARAMS_PER_ENDPOINT == 50
     assert params_mod.ParamItem.__annotations__.keys() == {"name", "in", "source"}

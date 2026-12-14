@@ -403,7 +403,8 @@ def test_by_source_lists_burp_only_when_counted() -> None:
     both = [*P_SETS[1], _ep("GET", ITEMS, "/api/items", [_p("id", "query", "burp")],
                             source="burp")]
     assert by_source(both).endswith("url-query 1, path-id 0, openapi 0")
-    assert "_MD_OPTIONAL_SOURCES" in vars(rp) and frozenset({"burp"}) == rp._MD_OPTIONAL_SOURCES
+    assert "_MD_OPTIONAL_SOURCES" in vars(rp) and frozenset(
+        {"burp", "js-extract"}) == rp._MD_OPTIONAL_SOURCES
 
 
 def test_refresh_parameters_view(tmp_path: Path) -> None:
