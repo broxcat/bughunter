@@ -21,9 +21,9 @@ from bughunter import cli, config
 from bughunter.cli import main
 from bughunter.llm import CompletionRequest, CompletionResult
 from bughunter.memory import Endpoint, Memory
-from bughunter.orchestrator.autohunt import AutoResult
+from bughunter.orchestrator.autohunt import AUTO_RATE_LIMIT_MAX_WAITS, AutoResult
 from bughunter.security import ScopeGuard
-from bughunter.security.policy import ExecutionPolicy
+from bughunter.security.policy import DEFAULT_REQUESTS_PER_SECOND, ExecutionPolicy
 from bughunter.security.scope_guard import Decision
 from bughunter.tools.base import RunCtx, ScopeViolation
 from bughunter.tools.http import HttpClient
@@ -92,6 +92,11 @@ def _write_scope_and_leads() -> None:
     (config.target_dir(TARGET) / "leads.json").write_text(json.dumps(leads), encoding="utf-8")
     # NO accounts.json is written on purpose: the auto path owns this run.
     assert not (config.target_dir(TARGET) / "accounts.json").exists()
+
+
+def _rate_lines(out: str) -> list[str]:
+    """The S16 second summary line(s) (``{mode}: rate_limit waits=W skipped_rate_limited=S``)."""
+    return [ln for ln in out.splitlines() if "rate_limit" in ln]
 
 
 def _findings() -> list[dict[str, object]]:
@@ -206,6 +211,7 @@ def test_s15_unreachable_origin_is_skipped_hunt_and_validate_continue(
         "auto-hunt: skipped unreachable lead: family=ssti origin=host-a.test:8080 (ConnectError)"
     ]
     assert "s3cr3t" not in err and PATH not in err and "Errno" not in err and "aborted" not in err
+    assert _rate_lines(out) == []  # S16 (I567): no contention => no second line
     drafts = _findings()
     assert len(drafts) == 1 and drafts[0]["status"] == "draft"
     assert drafts[0]["evidence"]["captured"] is True
@@ -225,6 +231,7 @@ def test_s15_unreachable_origin_is_skipped_hunt_and_validate_continue(
         "(ConnectError)"
     ]
     assert "s3cr3t" not in err and len(memory.endpoints()) == n_endpoints
+    assert _rate_lines(out) == []  # S16 (I567)
     assert spy.calls == 0  # pure path: still NO Provider (I300/I308)
 
 
@@ -269,8 +276,13 @@ def test_s15_mixed_path_autohunt_never_touches_card_counter_or_provider(
     phase = _PhaseSpy()
     sent: list[str] = []
 
+    made: list[HttpClient] = []  # S16 (I564): the ONE shared client of the mixed path
+    auto_budgets: list[int] = []
+    vertical_budgets: list[int] = []
+
     def handle(request: httpx.Request) -> httpx.Response:
         sent.append(f"{_origin(request)}{request.url.path}")
+        auto_budgets.append(made[-1]._rl_max_waits)
         return httpx.Response(200, text="<html><body>ok</body></html>",
                               headers={"content-type": "text/html"})
 
@@ -284,6 +296,7 @@ def test_s15_mixed_path_autohunt_never_touches_card_counter_or_provider(
     class _FinalBrain:
         def complete(self, req: CompletionRequest) -> CompletionResult:
             phase.completions.append(phase.in_auto)
+            vertical_budgets.append(made[-1]._rl_max_waits)
             return CompletionResult(
                 text=json.dumps({"thought": "t", "action": {"tool": "final", "args": {}}}),
                 prompt_tokens=5, completion_tokens=5, finish_reason="stop", tool_calls=None,
@@ -302,6 +315,13 @@ def test_s15_mixed_path_autohunt_never_touches_card_counter_or_provider(
             phase.in_auto = False
 
     _wire(monkeypatch, httpx.MockTransport(handle))
+    wired_http = cli.HttpClient
+
+    def _capture(guard: ScopeGuard, **kw: object) -> HttpClient:
+        made.append(wired_http(guard, **kw))
+        return made[-1]
+
+    monkeypatch.setattr(cli, "HttpClient", _capture)
     monkeypatch.setattr(cli, "make_provider", lambda card: _FinalBrain())
     monkeypatch.setattr(cli, "make_counter", lambda card, provider=None: _Counter())
     monkeypatch.setattr(cli, "run_autohunt", autohunt_spy)
@@ -330,3 +350,71 @@ def test_s15_mixed_path_autohunt_never_touches_card_counter_or_provider(
     assert sent and all(s == "host-a.test:8080/search" for s in sent)
     assert ("auto-hunt: probed=1 findings=0 skipped(non_pilotable=0 out_of_scope=0 "
             "no_config_room=0 unreachable=0)") in out.splitlines()
+    # S16 (I564): the model vertical ran OUTSIDE the wait mode, the auto pass INSIDE it, on the
+    # SAME client; the budget is OFF again afterwards. (I567): no contention => no second line.
+    assert len(made) == 1 and vertical_budgets and set(vertical_budgets) == {0}
+    assert auto_budgets and set(auto_budgets) == {AUTO_RATE_LIMIT_MAX_WAITS}
+    assert made[0]._rl_max_waits == 0
+    assert _rate_lines(out) == []
+
+
+# --- S16-AUTOHUNT-THROTTLE (I567): RATE_LIMITED contention no longer aborts a pure hunt ------
+
+
+class _Clocks:
+    """SEPARATE fake guard (wall) / client (monotonic) clocks; ``sleep`` advances both and
+    records the call (nothing really sleeps)."""
+
+    def __init__(self) -> None:
+        self.g, self.c = 1_700_000_000.0, 50.0
+        self.sleeps: list[float] = []
+
+    def guard_now(self) -> float:
+        return self.g
+
+    def client_now(self) -> float:
+        return self.c
+
+    def sleep(self, dt: float) -> None:
+        self.sleeps.append(dt)
+        self.g += max(0.0, dt)
+        self.c += max(0.0, dt)
+
+
+def test_s16_pure_hunt_default_rps_contention_waits_and_completes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    clocks = _Clocks()
+    spy = _wire(monkeypatch, _mock_ssti_vuln())
+
+    def _contended_guard(scope: object, target: str) -> ScopeGuard:
+        guard = ScopeGuard(scope.assets,  # type: ignore[attr-defined]
+                           ExecutionPolicy(required_user_agent="t/1.0"),  # DEFAULT rps
+                           clock=clocks.guard_now)
+        assert guard.policy.requests_per_second == DEFAULT_REQUESTS_PER_SECOND == 5.0
+        for _ in range(guard.limiter.max_events):  # a previous command filled the window
+            assert guard.limiter.allow(clocks.guard_now())
+        return guard
+
+    def _paced_http(guard: ScopeGuard, **_kw: object) -> HttpClient:
+        return HttpClient(guard, client=httpx.Client(transport=_mock_ssti_vuln(),
+                                                     follow_redirects=False),
+                          clock=clocks.client_now, sleep=clocks.sleep)
+
+    monkeypatch.setattr(config, "build_guard", _contended_guard)
+    monkeypatch.setattr(cli, "HttpClient", _paced_http)
+    _write_scope_and_leads()
+
+    assert main(["hunt", TARGET]) == 0  # before S16: "hunt aborted: ScopeViolation [RATE_LIMITED]"
+    out, err = capsys.readouterr()
+    assert "aborted" not in err and "RATE_LIMITED" not in err
+    lines = out.splitlines()
+    s15 = ("auto-hunt: probed=1 findings=1 skipped(non_pilotable=0 out_of_scope=0 "
+           "no_config_room=0 unreachable=0)")
+    assert s15 in lines  # the S15 line, byte-identical
+    assert lines[lines.index(s15) + 1] == "auto-hunt: rate_limit waits=1 skipped_rate_limited=0"
+    assert _rate_lines(out) == ["auto-hunt: rate_limit waits=1 skipped_rate_limited=0"]
+    assert clocks.sleeps[0] == 1.0  # ONE limiter window absorbed the pre-filled window
+    drafts = _findings()
+    assert len(drafts) == 1 and drafts[0]["evidence"]["captured"] is True
+    assert spy.calls == 0

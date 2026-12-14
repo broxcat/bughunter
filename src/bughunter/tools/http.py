@@ -13,12 +13,17 @@ Per-request journal (S4-6, §S4.16.2): when the guard carries an ``audit`` (unat
 only) every request presented here is journaled — a refusal / halt BEFORE today's exception,
 an allowed request by a DURABLE write-ahead record BEFORE the counter and the transport, then
 its outcome (status, or the exception TYPE name). ``audit is None`` runs today's code.
+S16 (§S16.3): an OPT-IN, SCOPED wait mode (:meth:`HttpClient.rate_limit_waiting`, OFF by
+default) re-presents the SAME request after one limiter window when the guard answers
+``RATE_LIMITED``, at most ``max_waits`` times per request; the guard re-checks the full gate on
+every attempt and only the FINAL decision is journaled. OFF => today's ``request()`` exactly.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import httpx
@@ -75,6 +80,10 @@ class HttpClient:
         self._pace_max = budget.max_events
         self._pace_window = budget.window_s
         self._pace_events: list[float] = []
+        # S16 (§S16.3): per-request RATE_LIMITED wait budget (0 = OFF, today's behaviour) set
+        # only inside ``rate_limit_waiting``; and the MONOTONIC count of waits performed.
+        self._rl_max_waits = 0
+        self._rl_waits = 0
 
     @property
     def sent_count(self) -> int:
@@ -85,12 +94,38 @@ class HttpClient:
         ("maybe sent", hyp. 104). ``get`` goes through ``request``."""
         return self._sent
 
+    @property
+    def rate_limit_waits(self) -> int:
+        """MONOTONIC number of ``RATE_LIMITED`` waits PERFORMED by this client since it was
+        built (S16, §S16.3; never reset, never decremented — same style as ``sent_count``)."""
+        return self._rl_waits
+
+    @contextmanager
+    def rate_limit_waiting(self, max_waits: int) -> Iterator[None]:
+        """S16 (§S16.3): for the duration of the block, a request the guard refuses with
+        ``RATE_LIMITED`` sleeps ONE limiter window and is re-checked (full gate), at most
+        ``max_waits`` times PER REQUEST; any other refusal is never waited. The previous budget
+        is restored on exit (normal, exception or ``Halt``); nesting: the inner block wins.
+        ``max_waits`` must be a non-negative ``int`` (not ``bool``), else ``ValueError`` before
+        any state change."""
+        if isinstance(max_waits, bool) or not isinstance(max_waits, int) or max_waits < 0:
+            raise ValueError(f"max_waits must be a non-negative int, got {max_waits!r}")
+        previous = self._rl_max_waits
+        self._rl_max_waits = max_waits
+        try:
+            yield
+        finally:
+            self._rl_max_waits = previous
+
     def _pace(self) -> None:
         """S-RATE-1: mirror the guard's sliding window, but BLOCK instead of DENY.
 
         Same strict keep-rule (``t > now - window_s``) and same saturation threshold
         (``len >= max_events``) as ``RateLimiter._decide``, so a request is only presented to
-        the guard once this client's own window has room — the guard never sees RATE_LIMITED.
+        the guard once this client's own window has room — in-process, the pacer alone never
+        makes the guard answer RATE_LIMITED. It cannot see what is outside this process (other
+        writers of a shared ``.ratelimit``, wall/monotonic drift): that residual RATE_LIMITED is
+        still raised, or absorbed under the opt-in S16 wait mode (``rate_limit_waiting``).
         A non-full window (the first request, and any burst of ``<= max_events``) sleeps ZERO
         times; only a saturated window sleeps.
         """
@@ -119,6 +154,17 @@ class HttpClient:
         self._pace()  # S-RATE-1: FIRST — before the guard, journaling, transport, counter.
         audit = self._guard.audit  # S4-6: the unattended journal; None => today's code path
         decision = self._guard.check_url(url, category, mutating=mutating)
+        # S16 (§S16.3): wait mode only (max_waits > 0). A RATE_LIMITED refusal sleeps ONE window
+        # and the guard re-checks the FULL gate (halts first); absorbed refusals are not
+        # journaled. Any other reason, or the budget spent => exactly today's path below.
+        used = 0
+        while (not decision.allow and decision.reason == "RATE_LIMITED"
+               and used < self._rl_max_waits):
+            self._sleep(self._pace_window)
+            used += 1
+            self._rl_waits += 1
+            self._pace_events[-1] = self._clock()  # _pace stamped THIS request; it sends later
+            decision = self._guard.check_url(url, category, mutating=mutating)
         if not decision.allow:
             halting = self._guard.is_halt(decision)
             if audit is not None:  # journaled, then EXACTLY today's exception (never blocked)

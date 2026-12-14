@@ -1150,6 +1150,10 @@ def _print_auto_summary(mode: str, result: AutoResult) -> None:
           f"out_of_scope={result.skipped_out_of_scope} "
           f"no_config_room={result.skipped_no_config_room} "
           f"unreachable={result.skipped_unreachable})")
+    # S16 (§S16.6): a SECOND line, only when the pass waited on / skipped for RATE_LIMITED.
+    if result.rate_limit_waits + result.skipped_rate_limited > 0:
+        print(f"{mode}: rate_limit waits={result.rate_limit_waits} "
+              f"skipped_rate_limited={result.skipped_rate_limited}")
 
 
 def _print_auto_drafts(result: AutoResult, memory: Memory) -> None:

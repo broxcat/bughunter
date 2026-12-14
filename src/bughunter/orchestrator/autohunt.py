@@ -63,7 +63,7 @@ from bughunter.orchestrator.pipeline import (
 from bughunter.security import Scope, ScopeGuard
 from bughunter.security.policy import TestCategory
 from bughunter.security.scope import is_excluded
-from bughunter.tools.base import RunCtx, SessionStore
+from bughunter.tools.base import RunCtx, ScopeViolation, SessionStore
 from bughunter.tools.http import HttpClient
 from bughunter.tools.vuln.cmdi_probe import CmdiProbe
 from bughunter.tools.vuln.cors_probe import CorsProbe
@@ -84,6 +84,9 @@ AUTO_FAMILIES: Final[tuple[Family, ...]] = (
 AUTO_MODEL_ID: Final[str] = "deterministic/auto-hunt"
 DEFAULT_MAX_LEADS: Final[int] = 50
 DEFAULT_MAX_PER_CLASS: Final[int] = 10
+# S16 (§S16.4): per-request RATE_LIMITED wait budget of the auto pass (one window suffices
+# in-process; the rest absorbs another writer of the shared .ratelimit; then the lead is skipped).
+AUTO_RATE_LIMIT_MAX_WAITS: Final[int] = 3
 # Benign public marker for path-traversal (FROZEN; leads.json carries no ``known_file``).
 AUTO_KNOWN_FILE: Final[str] = "/robots.txt"
 
@@ -176,6 +179,8 @@ class AutoResult:
     by_family: dict[Family, int] = field(default_factory=dict)
     skipped_unreachable: int = 0
     unreachable: list[UnreachableSkip] = field(default_factory=list)
+    skipped_rate_limited: int = 0  # S16: leads whose probe exhausted the RATE_LIMITED waits
+    rate_limit_waits: int = 0  # S16: delta of ``http.rate_limit_waits`` over the pass
 
 
 # --- the ONE read: leads.json (fail closed) --------------------------------------------------
@@ -571,6 +576,11 @@ def run_autohunt(
     (recorded in ``unreachable``, reported via ``on_unreachable``, counted in neither ``probed``
     nor ``by_family``); anything else (``ScopeViolation``, ``Halt``, …) propagates. The endpoint
     is seeded only AFTER a successful probe.
+
+    S16 (§S16.4): the lead loop runs under ``http.rate_limit_waiting(AUTO_RATE_LIMIT_MAX_WAITS)``
+    (a ``RATE_LIMITED`` send waits one window, re-checked by the guard). A probe whose waits are
+    exhausted (``ScopeViolation`` [RATE_LIMITED]) SKIPS only that lead (``skipped_rate_limited``;
+    not probed, not seeded, no decide); any other ``ScopeViolation`` and ``Halt`` propagate.
     """
     raw = load_leads(target)
     eligibles = eligible_leads(raw, configured_families=configured_families)
@@ -581,35 +591,44 @@ def run_autohunt(
     skipped_no_config_room = 0
     skipped_non_pilotable = _count_non_pilotable(raw, configured_families)
     unreachable: list[UnreachableSkip] = []
+    skipped_rate_limited = 0
     known = known_origins(memory)  # ONE snapshot per pass (S15.2)
-    for lead in eligibles:
-        family = lead.family
-        if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
-            skipped_no_config_room += 1
-            continue
-        url = reconstruct_url(scope, lead.host, lead.path, known=known)
-        if url is None:
-            skipped_out_of_scope += 1
-            continue
-        if not guard.covers_url(url):
-            skipped_out_of_scope += 1
-            continue
-        ep_path = urlsplit(url).path or "/"
-        point = synth_point(family, path=ep_path, param=lead.param)
-        probe = build_probe(family, http, sessions)
-        try:
-            run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
-        except httpx.TransportError as exc:
-            _record_unreachable(unreachable, family, url, exc, on_unreachable)
-            continue
-        ep = seed_endpoint(
-            memory, url=url, path=ep_path, param=lead.param, method=point.method, family=family,
-        )
-        outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, run.facts)
-        probed += 1
-        by_family[family] = by_family.get(family, 0) + 1
-        if outcome.finding is not None:
-            findings.append(outcome.finding)
+    waits_before = http.rate_limit_waits
+    with http.rate_limit_waiting(AUTO_RATE_LIMIT_MAX_WAITS):  # S16: scoped to the lead loop
+        for lead in eligibles:
+            family = lead.family
+            if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
+                skipped_no_config_room += 1
+                continue
+            url = reconstruct_url(scope, lead.host, lead.path, known=known)
+            if url is None:
+                skipped_out_of_scope += 1
+                continue
+            if not guard.covers_url(url):
+                skipped_out_of_scope += 1
+                continue
+            ep_path = urlsplit(url).path or "/"
+            point = synth_point(family, path=ep_path, param=lead.param)
+            probe = build_probe(family, http, sessions)
+            try:
+                run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
+            except httpx.TransportError as exc:
+                _record_unreachable(unreachable, family, url, exc, on_unreachable)
+                continue
+            except ScopeViolation as exc:
+                if exc.decision.reason != "RATE_LIMITED":
+                    raise  # a real scope refusal stays fatal (fail closed)
+                skipped_rate_limited += 1  # S16: waits exhausted => skip THIS lead only
+                continue
+            ep = seed_endpoint(
+                memory, url=url, path=ep_path, param=lead.param, method=point.method,
+                family=family,
+            )
+            outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, run.facts)
+            probed += 1
+            by_family[family] = by_family.get(family, 0) + 1
+            if outcome.finding is not None:
+                findings.append(outcome.finding)
     return AutoResult(
         probed=probed,
         findings=findings,
@@ -619,6 +638,8 @@ def run_autohunt(
         by_family=by_family,
         skipped_unreachable=len(unreachable),
         unreachable=unreachable,
+        skipped_rate_limited=skipped_rate_limited,
+        rate_limit_waits=http.rate_limit_waits - waits_before,
     )
 
 
@@ -667,8 +688,9 @@ def run_autovalidate(
     run the probe DIRECTLY (whose HttpClient still applies the full gate at send time) and route
     the facts through ``decide_validate_<family>`` with ``persist_unprobed=True`` and
     ``AUTO_MODEL_ID``. A draft with no current matching lead is skipped (non-pilotable).
-    Same S15 origin resolution and transport-only per-lead skip as :func:`run_autohunt`; it
-    never seeds an endpoint.
+    Same S15 origin resolution and transport-only per-lead skip as :func:`run_autohunt`, and the
+    same S16 bounded RATE_LIMITED wait + per-lead skip (the draft is left as is); it never seeds
+    an endpoint.
     """
     eligibles = eligible_leads(load_leads(target), configured_families=configured_families)
     endpoints = {e.id: e for e in memory.endpoints()}
@@ -680,49 +702,58 @@ def run_autovalidate(
     skipped_out_of_scope = 0
     skipped_no_config_room = 0
     unreachable: list[UnreachableSkip] = []
+    skipped_rate_limited = 0
     known = known_origins(memory)  # ONE snapshot per pass (S15.2)
-    for finding in draft_findings(memory):
-        hyp = hypotheses.get(finding.hypothesis_id)
-        if hyp is None:
-            continue
-        family = hyp.family
-        if family not in AUTO_FAMILIES or family in configured_families:
-            continue
-        ep = endpoints.get(hyp.endpoint_id)
-        if ep is None:
-            continue
-        lead = next(
-            (ld for ld in eligibles if ld.family == family and _lead_matches_endpoint(ld, ep)),
-            None,
-        )
-        if lead is None:
-            skipped_non_pilotable += 1
-            continue
-        if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
-            skipped_no_config_room += 1
-            continue
-        url = reconstruct_url(scope, lead.host, lead.path, known=known)
-        if url is None:
-            skipped_out_of_scope += 1
-            continue
-        if not guard.covers_url(url):
-            skipped_out_of_scope += 1
-            continue
-        ep_path = urlsplit(url).path or "/"
-        point = synth_point(family, path=ep_path, param=lead.param)
-        probe = build_probe(family, http, sessions)
-        try:
-            run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
-        except httpx.TransportError as exc:
-            _record_unreachable(unreachable, family, url, exc, on_unreachable)
-            continue
-        outcome = _DECIDE_VALIDATE[family](
-            memory, AUTO_MODEL_ID, finding, ep, point, run.facts, persist_unprobed=True,
-        )
-        probed += 1
-        by_family[family] = by_family.get(family, 0) + 1
-        if outcome.finding is not None:
-            findings.append(outcome.finding)
+    waits_before = http.rate_limit_waits
+    with http.rate_limit_waiting(AUTO_RATE_LIMIT_MAX_WAITS):  # S16: scoped to the lead loop
+        for finding in draft_findings(memory):
+            hyp = hypotheses.get(finding.hypothesis_id)
+            if hyp is None:
+                continue
+            family = hyp.family
+            if family not in AUTO_FAMILIES or family in configured_families:
+                continue
+            ep = endpoints.get(hyp.endpoint_id)
+            if ep is None:
+                continue
+            lead = next(
+                (ld for ld in eligibles
+                 if ld.family == family and _lead_matches_endpoint(ld, ep)),
+                None,
+            )
+            if lead is None:
+                skipped_non_pilotable += 1
+                continue
+            if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
+                skipped_no_config_room += 1
+                continue
+            url = reconstruct_url(scope, lead.host, lead.path, known=known)
+            if url is None:
+                skipped_out_of_scope += 1
+                continue
+            if not guard.covers_url(url):
+                skipped_out_of_scope += 1
+                continue
+            ep_path = urlsplit(url).path or "/"
+            point = synth_point(family, path=ep_path, param=lead.param)
+            probe = build_probe(family, http, sessions)
+            try:
+                run = probe.run(probe_args(family, url=url, point=point), guard, ctx)
+            except httpx.TransportError as exc:
+                _record_unreachable(unreachable, family, url, exc, on_unreachable)
+                continue
+            except ScopeViolation as exc:
+                if exc.decision.reason != "RATE_LIMITED":
+                    raise  # a real scope refusal stays fatal (fail closed)
+                skipped_rate_limited += 1  # S16: waits exhausted => skip; the draft is untouched
+                continue
+            outcome = _DECIDE_VALIDATE[family](
+                memory, AUTO_MODEL_ID, finding, ep, point, run.facts, persist_unprobed=True,
+            )
+            probed += 1
+            by_family[family] = by_family.get(family, 0) + 1
+            if outcome.finding is not None:
+                findings.append(outcome.finding)
     return AutoResult(
         probed=probed,
         findings=findings,
@@ -732,4 +763,6 @@ def run_autovalidate(
         by_family=by_family,
         skipped_unreachable=len(unreachable),
         unreachable=unreachable,
+        skipped_rate_limited=skipped_rate_limited,
+        rate_limit_waits=http.rate_limit_waits - waits_before,
     )

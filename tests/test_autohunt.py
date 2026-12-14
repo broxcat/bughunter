@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import ast
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -25,10 +28,11 @@ from bughunter.orchestrator.autohunt import (
     probe_args,
     reconstruct_url,
     run_autohunt,
+    run_autovalidate,
     synth_point,
 )
 from bughunter.security import ScopeGuard
-from bughunter.security.halt import Halt
+from bughunter.security.halt import Halt, HaltSource, KillSwitch
 from bughunter.security.policy import ExecutionPolicy
 from bughunter.security.scope import parse_scope
 from bughunter.security.scope_guard import Decision
@@ -60,6 +64,31 @@ def _ctx() -> RunCtx:
                   count_tokens=lambda s: len(s.split()))
 
 
+class _Clocks:
+    """S16: SEPARATE fake guard (wall) and client (monotonic) clocks. ``sleep`` records ``dt``,
+    advances the client clock by it and the guard clock by ``guard_rate * dt`` (drift), then
+    runs ``on_sleep``; ``sends`` = the guard time of every request that reached the transport."""
+
+    def __init__(self, *, guard_rate: float = 1.0) -> None:
+        self.g, self.c, self.guard_rate = 1_700_000_000.0, 50.0, guard_rate
+        self.sleeps: list[float] = []
+        self.sends: list[float] = []
+        self.on_sleep: Callable[[], None] | None = None
+
+    def guard_now(self) -> float:
+        return self.g
+
+    def client_now(self) -> float:
+        return self.c
+
+    def sleep(self, dt: float) -> None:
+        self.sleeps.append(dt)
+        self.c += max(0.0, dt)
+        self.g += max(0.0, dt) * self.guard_rate
+        if self.on_sleep is not None:
+            self.on_sleep()
+
+
 class _Rig:
     def __init__(self, guard: ScopeGuard, http: HttpClient, memory: Memory, seen: list[str],
                  checks: list[tuple[str, bool]], covers: list[str]) -> None:
@@ -70,7 +99,8 @@ class _Rig:
 
 def _rig(
     monkeypatch: pytest.MonkeyPatch, leads: list[dict[str, object]], *, rps: float = 1000.0,
-    fail_hosts: frozenset[str] = frozenset(),
+    fail_hosts: frozenset[str] = frozenset(), clocks: _Clocks | None = None,
+    page: Callable[[httpx.Request], httpx.Response] | None = None,
 ) -> _Rig:
     scope_assets = parse_scope(json.dumps({"assets": ASSETS, "exclusions": []})).assets
     tdir = config.target_dir(TARGET)
@@ -82,6 +112,7 @@ def _rig(
         scope_assets,
         ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=rps,
                         host_exclusions=["host-c.test"]),
+        clock=None if clocks is None else clocks.guard_now,  # S16: a SEPARATE guard clock
     )
     seen: list[str] = []
 
@@ -89,11 +120,18 @@ def _rig(
         seen.append(request.url.host)
         if request.url.host in fail_hosts:  # S15: the origin is down (ECONNREFUSED)
             raise httpx.ConnectError(f"refused {request.url}?tok=s3cr3t", request=request)
+        if clocks is not None:
+            clocks.sends.append(clocks.g)  # S16: guard time of every real send
+        if page is not None:
+            return page(request)
         return httpx.Response(200, text="<html><body>ok</body></html>",
                               headers={"content-type": "text/html"})
 
+    # S16: with ``clocks`` the client paces/waits on fake time (nothing ever really sleeps).
+    pace: dict[str, Any] = ({} if clocks is None
+                            else {"clock": clocks.client_now, "sleep": clocks.sleep})
     http = HttpClient(guard, client=httpx.Client(transport=httpx.MockTransport(handle),
-                                                 follow_redirects=False))
+                                                 follow_redirects=False), **pace)
     # check_url is the RATE-LIMIT-CONSUMING authoritative gate (called only by HttpClient at send
     # time); covers_url is the runner's NON-consuming pre-probe membership check (S10-C3.3).
     checks: list[tuple[str, bool]] = []
@@ -454,3 +492,233 @@ def test_i556_advisory_path_rules_and_off_map_never_probed(
     assert result.skipped_non_pilotable == len(leads)
     assert rig.seen == rig.checks == rig.covers == []
     assert not [ep for ep in rig.memory.endpoints() if ep.source.endswith("_autohunt")]
+
+
+# --- S16-AUTOHUNT-THROTTLE (I562/I563/I566/I568): bounded RATE_LIMITED wait in the pass -------
+#
+# REAL HttpClient + MockTransport, SEPARATE fake guard/client clocks (``_Clocks``): every wait is
+# a recorded fake sleep, nothing really sleeps, no real host is contacted.
+
+
+def _preload(rig: _Rig, clocks: _Clocks) -> None:
+    """Another process filled the shared window at the guard's "now" (S16.1)."""
+    for _ in range(rig.guard.limiter.max_events):
+        assert rig.guard.limiter.allow(clocks.guard_now())
+
+
+def _contend(monkeypatch: pytest.MonkeyPatch, rig: _Rig, path: str) -> None:
+    """PERSISTENT contention on ONE lead: while a URL on ``path`` is checked, the guard's REAL
+    limiter has no free slot (another writer holds them all); every other send is unchanged."""
+    current = [""]
+    real_allow = rig.guard.limiter.allow
+    inner = rig.guard.check_url  # the rig's spy
+
+    def allow(now: float | None = None) -> bool:
+        return False if urlsplit(current[0]).path == path else real_allow(now)
+
+    def check(url: str, category: object, *, mutating: bool = False) -> object:
+        current[0] = url
+        return inner(url, category, mutating=mutating)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(rig.guard.limiter, "allow", allow)
+    monkeypatch.setattr(rig.guard, "check_url", check)
+
+
+def _decided(monkeypatch: pytest.MonkeyPatch, table: dict[Any, Any]) -> list[str]:
+    """Spy every ``decide_*`` of ``table``: the endpoint path of each call, in order."""
+    paths: list[str] = []
+    for family, fn in list(table.items()):
+        def spy(*args: Any, _fn: Any = fn, **kw: Any) -> Any:
+            paths.append(next(a for a in args if isinstance(a, Endpoint)).path)
+            return _fn(*args, **kw)
+        monkeypatch.setitem(table, family, spy)
+    return paths
+
+
+def _autos(memory: Memory) -> list[Endpoint]:
+    return [ep for ep in memory.endpoints() if ep.source.endswith("_autohunt")]
+
+
+def _ssti_page(request: httpx.Request) -> httpx.Response:
+    value = request.url.params.get("name", "")
+    rendered = "9801547" if "1337*7331" in value else value
+    return httpx.Response(200, text=f"<html><body><p>Hello {rendered}</p></body></html>",
+                          headers={"content-type": "text/html"})
+
+
+def test_i566_desync_over_budget_every_lead_probed_rate_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # rps 5 (the default), a window pre-filled by another process AND a guard clock that sees
+    # only half of every client sleep: the guard keeps answering RATE_LIMITED under the pacer.
+    clocks = _Clocks(guard_rate=0.5)
+    leads = [_lead("xss", "host-a.test", f"/x{i}", "q") for i in range(8)]
+    rig = _rig(monkeypatch, leads, rps=5.0, clocks=clocks)
+    _preload(rig, clocks)
+    result = _run(rig)  # completes: no ScopeViolation escapes
+    assert result.probed == 8 and result.by_family == {"xss": 8}
+    assert result.skipped_rate_limited == 0 and result.skipped_unreachable == 0
+    assert result.rate_limit_waits == rig.http.rate_limit_waits > 0  # delta of a fresh client
+    assert len(clocks.sends) == len(rig.seen) >= 8 > rig.guard.limiter.max_events
+    window = rig.guard.limiter.window_s
+    assert max(sum(1 for u in clocks.sends if t - window < u <= t)
+               for t in clocks.sends) <= rig.guard.limiter.max_events  # rate <= RPS
+
+
+def test_i566_persistent_contention_skips_only_that_lead_uncounted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clocks = _Clocks()
+    paths: list[str] = []
+
+    def page(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, text="<html><body>ok</body></html>",
+                              headers={"content-type": "text/html"})
+
+    leads = [
+        _lead("xss", "host-a.test", "/slow", "q", conf="high"),  # waits exhausted => skipped
+        _lead("xss", "host-b.test", "/y", "q", conf="high"),     # S15: its origin is down
+        _lead("xss", "host-a.test", "/x", "q"),
+        _lead("ssti", "host-a.test", "/s", "name", conf="low"),
+    ]
+    rig = _rig(monkeypatch, leads, clocks=clocks, page=page,
+               fail_hosts=frozenset({"host-b.test"}))
+    _contend(monkeypatch, rig, "/slow")
+    decided = _decided(monkeypatch, autohunt._DECIDE_HUNT)
+    got: list[UnreachableSkip] = []
+    # max_per_class=1 / max_leads=2: neither skipped xss lead may take the xss or a lead slot.
+    result = _run(rig, max_leads=2, max_per_class=1, on_unreachable=got)
+    assert result.skipped_rate_limited == 1
+    max_waits = autohunt.AUTO_RATE_LIMIT_MAX_WAITS
+    assert result.rate_limit_waits == rig.http.rate_limit_waits == max_waits == 3
+    assert clocks.sleeps == [rig.guard.limiter.window_s] * max_waits
+    assert result.probed == 2 and result.by_family == {"xss": 1, "ssti": 1}
+    assert result.skipped_no_config_room == 0 and result.skipped_out_of_scope == 0
+    # S15 transport skip unchanged and DISJOINT: only the down origin reached on_unreachable
+    assert result.skipped_unreachable == 1 and result.unreachable == got
+    assert [(u.family, u.error) for u in got] == [("xss", "ConnectError")]
+    # the contended lead: never sent, never seeded, never decided
+    assert "/slow" not in paths and "/slow" not in decided
+    assert sorted(set(decided)) == ["/s", "/x"]
+    assert sorted(ep.path for ep in _autos(rig.memory)) == ["/s", "/x"]
+
+
+def test_i566_autovalidate_contention_skips_the_draft_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clocks = _Clocks()
+    rig = _rig(monkeypatch, [_lead("ssti", "host-a.test", "/page", "name", conf="high")],
+               clocks=clocks, page=_ssti_page)
+    hunt = _run(rig)
+    assert hunt.probed == 1 and len(hunt.findings) == 1 and hunt.rate_limit_waits == 0
+    draft_ledger = rig.memory.findings_path.read_bytes()
+    n_endpoints = len(rig.memory.endpoints())
+    _contend(monkeypatch, rig, "/page")
+    decided = _decided(monkeypatch, autohunt._DECIDE_VALIDATE)
+    got: list[UnreachableSkip] = []
+    with rig.http:
+        result = run_autovalidate(
+            target=TARGET, scope=_scope(), memory=rig.memory, http=rig.http,  # type: ignore[arg-type]
+            guard=rig.guard, sessions=SessionStore(), ctx=_ctx(),
+            configured_families=frozenset(), max_leads=50, max_per_class=10,
+            on_unreachable=got.append,
+        )
+    assert result.skipped_rate_limited == 1
+    assert result.rate_limit_waits == autohunt.AUTO_RATE_LIMIT_MAX_WAITS
+    assert result.probed == 0 and result.by_family == {} and result.findings == []
+    assert result.skipped_unreachable == 0 and got == [] and decided == []
+    assert rig.memory.findings_path.read_bytes() == draft_ledger  # the draft is untouched
+    assert len(rig.memory.endpoints()) == n_endpoints              # validate never seeds
+
+
+def test_i562_non_rate_refusal_at_send_still_aborts_the_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clocks = _Clocks()
+    leads = [_lead("xss", "host-a.test", "/oos", "q", conf="high"),
+             _lead("xss", "host-b.test", "/y", "q")]
+    rig = _rig(monkeypatch, leads, clocks=clocks)
+    inner = rig.guard.check_url
+
+    def check(url: str, category: object, *, mutating: bool = False) -> object:
+        if urlsplit(url).path == "/oos":
+            return Decision(allow=False, reason="OUT_OF_SCOPE", detail=f"no asset covers {url}")
+        return inner(url, category, mutating=mutating)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(rig.guard, "check_url", check)
+    with pytest.raises(ScopeViolation) as raised:
+        _run(rig)
+    assert raised.value.decision.reason == "OUT_OF_SCOPE"  # never waited, never skipped
+    assert clocks.sleeps == [] and rig.http.rate_limit_waits == 0
+    assert rig.seen == []  # nothing sent; the pass stopped before host-b
+    assert _autos(rig.memory) == []
+
+
+def test_i562_validate_non_rate_refusal_at_send_still_aborts_the_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clocks = _Clocks()
+    rig = _rig(monkeypatch, [_lead("ssti", "host-a.test", "/page", "name", conf="high")],
+               clocks=clocks, page=_ssti_page)
+    hunt = _run(rig)
+    assert hunt.probed == 1 and len(hunt.findings) == 1 and hunt.rate_limit_waits == 0
+    assert clocks.sleeps == []
+    draft_ledger = rig.memory.findings_path.read_bytes()
+    waits_before = rig.http.rate_limit_waits
+    inner = rig.guard.check_url
+
+    def check(url: str, category: object, *, mutating: bool = False) -> object:
+        if urlsplit(url).path == "/page":
+            return Decision(allow=False, reason="OUT_OF_SCOPE", detail=f"no asset covers {url}")
+        return inner(url, category, mutating=mutating)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(rig.guard, "check_url", check)
+    with pytest.raises(ScopeViolation) as raised, rig.http:
+        run_autovalidate(
+            target=TARGET, scope=_scope(), memory=rig.memory, http=rig.http,  # type: ignore[arg-type]
+            guard=rig.guard, sessions=SessionStore(), ctx=_ctx(),
+            configured_families=frozenset(), max_leads=50, max_per_class=10,
+        )
+    assert raised.value.decision.reason == "OUT_OF_SCOPE"  # never waited, never skipped
+    assert clocks.sleeps == [] and rig.http.rate_limit_waits == waits_before
+    assert rig.memory.findings_path.read_bytes() == draft_ledger  # the draft is untouched
+
+
+def test_i563_kill_switch_during_a_wait_aborts_the_pass(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    clocks = _Clocks()
+    leads = [_lead("xss", "host-a.test", "/slow", "q", conf="high"),
+             _lead("xss", "host-b.test", "/y", "q")]
+    rig = _rig(monkeypatch, leads, clocks=clocks)
+    _contend(monkeypatch, rig, "/slow")
+    kill = tmp_path / "KILL"
+    rig.guard.halts = HaltSource(kill=KillSwitch((kill,)))
+    clocks.on_sleep = kill.touch  # the kill flag appears WHILE the client waits
+    with pytest.raises(Halt) as raised:
+        _run(rig)
+    assert raised.value.kind == "KILL_SWITCH"  # never caught by the pass
+    assert clocks.sleeps == [rig.guard.limiter.window_s]  # halted at the first re-check
+    assert rig.seen == [] and _autos(rig.memory) == []
+
+
+def test_i568_advisory_and_off_map_never_probed_even_under_contention(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    leads = [
+        _lead("business-logic", "host-a.test", "/cart", "price"),
+        {**_lead("jwt", "host-a.test", "/api/session", None), "signal": "jwt-authpath"},
+        {**_lead("csrf", "host-a.test", "/account/update", None), "signal": "csrf-statepath"},
+        _lead("idor", "host-a.test", "/basket/1", "id"),
+        _lead("ssrf", "host-a.test", "/fetch", "url"),
+    ]
+    clocks = _Clocks()
+    rig = _rig(monkeypatch, leads, rps=5.0, clocks=clocks)
+    _preload(rig, clocks)  # contention present: still nothing is sent, waited or skipped
+    result = _run(rig)
+    assert result.probed == 0 and result.by_family == {}
+    assert result.skipped_non_pilotable == len(leads)
+    assert result.skipped_rate_limited == 0 and result.rate_limit_waits == 0
+    assert clocks.sleeps == [] and rig.seen == rig.checks == rig.covers == []
+    assert _autos(rig.memory) == []
