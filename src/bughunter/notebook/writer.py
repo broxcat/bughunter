@@ -62,6 +62,7 @@ class NotebookResult:
     statuses: tuple[tuple[str, str], ...]
     notes: tuple[str, ...]
     refused: tuple[str, ...]
+    ambiguous_hosts: tuple[str, ...] = ()  # S18: the routing report's, for the CLI emitter
 
 
 @dataclass(frozen=True)
@@ -495,4 +496,5 @@ def write_notebook(target_dir: Path, *, hunt_root: Path, show_mutating: bool = F
     if leads_status is not None:
         statuses.append((LEADS_FILE, leads_status))
     statuses += sorted(draft_status.items())
-    return NotebookResult(statuses=tuple(statuses), notes=tuple(notes), refused=tuple(refused))
+    return NotebookResult(statuses=tuple(statuses), notes=tuple(notes), refused=tuple(refused),
+                          ambiguous_hosts=report.ambiguous_hosts)

@@ -104,6 +104,9 @@ class LeadsReport:
     dropped_out_of_scope: int
     notes: tuple[str, ...]
     reason: str | None
+    # S18: the hosts of the dropped keys minus the explicit exclusions (sorted, unique); only
+    # carried to the caller, never written by this module (leads.json / hunt.md unchanged).
+    ambiguous_hosts: tuple[str, ...] = ()
 
 
 # --- the table (the ONE read) ----------------------------------------------------------------
@@ -348,9 +351,12 @@ def route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object
             host=host, path=path, param=param, vuln_class=vuln_class, signal=signal,
             source=SOURCE_ASSETS if granularity == "host" else SOURCE_ENDPOINTS,
             confidence=confidence, endpoint_ids=tuple(sorted(ids)[:MAX_ENDPOINT_IDS])))
-    count = len(dropped - kept.keys())
+    gone = dropped - kept.keys()
+    count = len(gone)
     notes = (f"leads: {count} candidate lead(s) dropped: target out of scope",) if count else ()
-    return LeadsReport("ok", tuple(sorted(leads, key=_order)), count, notes, None)
+    ambiguous = tuple(sorted({host for host, *_ in gone
+                              if not is_excluded(host, scope.exclusions)}))
+    return LeadsReport("ok", tuple(sorted(leads, key=_order)), count, notes, None, ambiguous)
 
 
 # --- outputs (PURE) --------------------------------------------------------------------------

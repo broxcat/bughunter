@@ -1639,7 +1639,10 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 def cmd_notebook(args: argparse.Namespace) -> int:
     """OFFLINE (§S8-B.2): regenerate ``hunt.md`` and the ``findings/`` drafts from local files
-    only — no card, no ScopeGuard, no HTTP client; nothing is created without a workspace."""
+    only — no card, no ScopeGuard, no HTTP client; nothing is created without a workspace.
+    S18: the hosts the routing dropped as out of scope (minus the explicit exclusions) are
+    RECORDED in ``escalations.jsonl`` (``SCOPE_AMBIGUOUS_ASSET``); the exit code never
+    depends on that recording."""
     config.load_dotenv()
     tdir = config.target_dir(args.target)
     if not tdir.is_dir():
@@ -1654,6 +1657,18 @@ def cmd_notebook(args: argparse.Namespace) -> int:
         print(f"{name}: {status}")
     for note in result.notes:
         print(f"note: {note}", file=sys.stderr)
+    if result.ambiguous_hosts:  # S18: record only, the exit code never depends on it
+        from bughunter.escalation.emit import emit_scope_ambiguous
+
+        target = tdir.resolve().name.removeprefix(config.WORKSPACE_PREFIX)
+        esc = emit_scope_ambiguous(tdir, target, result.ambiguous_hosts)
+        if esc.error is None:
+            line = (f"escalations: {esc.created} recorded, {esc.unchanged} already present "
+                    "-> escalations.jsonl")
+            print(f"{line} ({esc.skipped} not recorded)" if esc.skipped > 0 else line)
+        else:
+            print(f"note: escalations: not recorded ({esc.error}); no existing "
+                  "escalations.jsonl line rewritten", file=sys.stderr)
     return EXIT_USAGE if result.refused else 0
 
 
