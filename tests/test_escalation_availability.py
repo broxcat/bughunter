@@ -1390,6 +1390,59 @@ def test_i632_l_store_failure_keeps_code_and_bytes(site: str, monkeypatch: pytes
     assert wired.code == 0 and wired.esc == b"not json\n" == witness.esc
 
 
+def _assert_note_after_the_error_lines(wired: Run, witness: Run, *, hinted: bool) -> None:
+    """The abort's existing stderr lines (``error: … aborted: …``, then the LLM hint when
+    ``hinted``) come FIRST, then EXACTLY one store-failure note, the LAST stderr line."""
+    note = NOTE_FAIL.format("StoreError")
+    assert_additive(wired, witness, err_line=note)
+    assert wired.code == witness.code == 1
+    assert wired.out == witness.out
+    assert wired.esc == b"not json\n" == witness.esc
+    lines = wired.err.splitlines()
+    assert lines[:-1] == witness.err.splitlines() and lines.count(note) == 1
+    assert lines[-1] == note and lines.index(note) == len(lines) - 1
+    assert "aborted: " in lines[0]
+    errors = [i for i, ln in enumerate(lines) if ln.startswith("error: ") and "aborted: " in ln]
+    assert errors and max(errors) < lines.index(note)
+    if hinted:
+        hints = [i for i, ln in enumerate(lines) if "is the LLM endpoint reachable" in ln]
+        assert hints and max(errors) < min(hints) and max(hints) < lines.index(note)
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_i632_m_abort_error_lines_precede_the_escalation_note(
+        site: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        autos: list[AutoResult]) -> None:
+    net = Net(status={ORIGIN_A: 429})
+    clients = wire(monkeypatch, net)
+    build, argv = scene(site, monkeypatch, net, clients, then="abort")
+
+    def corrupt() -> None:
+        build()
+        (ws() / ESCALATIONS_FILE).write_bytes(b"not json\n")
+
+    wired, witness = twin(corrupt, argv, capsys, monkeypatch, autos)
+    _assert_note_after_the_error_lines(
+        wired, witness, hinted=site in ("mixed", "vertical_alone", "react", "react_goal"))
+
+
+def test_i632_m_mixed_abort_inside_the_auto_pass_note_is_last(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        autos: list[AutoResult]) -> None:
+    net = Net(status={ORIGIN_A: 429}, violation={ORIGIN_B: "EXCLUDED"})
+    clients = wire(monkeypatch, net)
+    monkeypatch.setattr(cli, "run_hunt_ssti", Fake(clients, (ORIGIN_A,)))
+    leads = [lead("xss", HOST, "/search", "q"), lead("xss", HOST_B, "/search", "q")]
+
+    def corrupt() -> None:
+        write_ws(leads, accounts=SSTI_CONFIG)
+        (ws() / ESCALATIONS_FILE).write_bytes(b"not json\n")
+
+    wired, witness = twin(corrupt, MODEL_HUNT, capsys, monkeypatch, autos)
+    assert "mode=auto-hunt" in wired.out  # the abort happened INSIDE the auto pass
+    _assert_note_after_the_error_lines(wired, witness, hinted=True)
+
+
 def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
     return {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
@@ -1503,6 +1556,19 @@ def test_i631_c_malformed_items_are_refused_and_counted() -> None:
     assert [r.subject.origin for r in records] == ["ok.test"]
     assert refused == len(REFUSED_ITEMS)
     assert NETLOC_RE.fullmatch("bücher.example") is None
+
+
+def test_i631_c_the_emitter_never_rechecks_the_threshold() -> None:
+    """§S18D.5 / hyp. 802: the emitter checks the FORM, never the threshold (the observer is
+    its ONLY authority): "1 of 1" (under the 8-sample floor) and "1 of 100" (1 % <= 15 %) are
+    well-formed, so both are recorded and nothing is refused."""
+    records, refused = availability_records(NAME, [("x.test", 1, 1), ("y.test", 100, 1)],
+                                            FIXED_TS)
+    assert refused == 0 and len(records) == 2
+    assert [r.subject.origin for r in records] == ["x.test", "y.test"]
+    assert [r.trigger.raw_ref for r in records] == ["status-window/30s/1-of-1",
+                                                    "status-window/30s/1-of-100"]
+    assert {r.reason_code for r in records} == {AVAIL}
 
 
 def test_i631_d_cap_is_50_after_sort() -> None:
