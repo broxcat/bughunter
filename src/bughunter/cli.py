@@ -39,7 +39,7 @@ import stat
 import sys
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager, redirect_stderr
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -282,7 +282,7 @@ from bughunter.security.cost import MICRO_PER_UNIT, PICO_PER_MICRO, micro_ceil
 from bughunter.security.halt import flag_label
 from bughunter.security.policy import is_valid_user_agent
 from bughunter.tools import Tool
-from bughunter.tools.base import Identity, RunCtx, SessionStore
+from bughunter.tools.base import Identity, RunCtx, ScopeViolation, SessionStore
 from bughunter.tools.http import HttpClient
 from bughunter.tools.requestlog import (
     REQUEST_LAST_MAX,
@@ -1143,6 +1143,46 @@ def _unreachable_reporter(mode: str) -> Callable[[UnreachableSkip], None]:
     return report
 
 
+def _outside_window(exc: BaseException) -> bool:
+    """S18-B (§S18B.6): the auto pass stopped on the scope's time window (POLICY emitter)."""
+    return isinstance(exc, ScopeViolation) and exc.decision.reason == "OUTSIDE_TIME_WINDOW"
+
+
+def _collecting_reporter(mode: str, sink: list[str]) -> Callable[[UnreachableSkip], None]:
+    """S18-B (hyp. 759): the UNCHANGED :func:`_unreachable_reporter` line (same bytes, same
+    instant), THEN the skip's origin (netloc only) is collected for the ACCESS emitter."""
+    report = _unreachable_reporter(mode)
+
+    def collect(skip: UnreachableSkip) -> None:
+        report(skip)
+        sink.append(skip.origin)
+    return collect
+
+
+def _emit_auto_escalations(target: str, *, origins: Sequence[str],
+                           leads: Sequence[Mapping[str, object]] = (),
+                           accounts: object = None, window: bool = False) -> None:
+    """S18-B (§S18B.6): record the candidates of ONE auto pass in ``escalations.jsonl``, AFTER
+    the pass and its existing lines, outside any lock. No candidate => nothing at all; else ONE
+    line, the LAST of its stream (formats of §S18.6). Recording only: it never changes the
+    exit code nor any existing line."""
+    from bughunter.escalation import emit_auto_escalations
+
+    tdir = config.target_dir(target)
+    name = tdir.resolve().name.removeprefix(config.WORKSPACE_PREFIX)
+    esc = emit_auto_escalations(tdir, name, origins=origins, leads=leads, accounts=accounts,
+                                window=window)
+    if esc is None:
+        return
+    if esc.error is None:
+        line = (f"escalations: {esc.created} recorded, {esc.unchanged} already present "
+                "-> escalations.jsonl")
+        print(f"{line} ({esc.skipped} not recorded)" if esc.skipped > 0 else line)
+    else:
+        print(f"note: escalations: not recorded ({esc.error}); no existing "
+              "escalations.jsonl line rewritten", file=sys.stderr)
+
+
 def _print_auto_summary(mode: str, result: AutoResult) -> None:
     """The additive per-pass summary line on stdout (PLAN §S15.5)."""
     print(f"{mode}: probed={result.probed} findings={len(result.findings)} "
@@ -1164,13 +1204,15 @@ def _print_auto_drafts(result: AutoResult, memory: Memory) -> None:
 
 
 def _run_pure_autohunt(
-    args: argparse.Namespace, scope: Scope, configured_families: frozenset[Family]
+    args: argparse.Namespace, scope: Scope, configured_families: frozenset[Family], *,
+    leads: Sequence[Mapping[str, object]] = (), accounts: dict[str, object] | None = None,
 ) -> int:
     """PURE auto-hunt (PLAN §S10-C3.6): recon-style, NO ModelCard, NO Provider (I300).
 
     Builds the card-independent runtime directly (one ``build_guard``, one ``HttpClient`` so one
     rate limit, a deterministic recon ``RunCtx``, an empty identity-less ``SessionStore``) exactly
-    like ``cmd_recon`` and drives ``run_autohunt`` over ``leads.json``.
+    like ``cmd_recon`` and drives ``run_autohunt`` over ``leads.json``. S18-B: AFTER the pass
+    and its lines, its escalation candidates are recorded (:func:`_emit_auto_escalations`).
     """
     guard = config.build_guard(scope, args.target)
     http = HttpClient(guard)
@@ -1178,19 +1220,24 @@ def _run_pure_autohunt(
     ctx = _recon_ctx(args.target)
     sessions = SessionStore()
     print(f"target={args.target} model=(auto, deterministic) mode=auto-hunt")
+    origins: list[str] = []
     try:
         with http:
             result = run_autohunt(
                 target=args.target, scope=scope, memory=memory, http=http, guard=guard,
                 sessions=sessions, ctx=ctx, configured_families=configured_families,
                 max_leads=args.max_leads, max_per_class=args.max_per_class,
-                on_unreachable=_unreachable_reporter("auto-hunt"),
+                on_unreachable=_collecting_reporter("auto-hunt", origins),
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
-        return _fail(f"hunt aborted: {type(exc).__name__}: {exc}", 1)
+        code = _fail(f"hunt aborted: {type(exc).__name__}: {exc}", 1)
+        _emit_auto_escalations(args.target, origins=origins, leads=leads, accounts=accounts,
+                               window=_outside_window(exc))
+        return code
     _print_auto_drafts(result, memory)
     _print_auto_summary("auto-hunt", result)
     print(f"next: bughunter validate {args.target}")
+    _emit_auto_escalations(args.target, origins=origins, leads=leads, accounts=accounts)
     return 0
 
 
@@ -1198,7 +1245,8 @@ def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
     """PURE auto-validate (PLAN §S10-C3.6): recon-style, NO ModelCard, NO Provider (I300).
 
     Re-tests the auto draft findings from ``leads.json`` with no accounts.json config present;
-    builds the card-independent runtime directly like :func:`_run_pure_autohunt`.
+    builds the card-independent runtime directly like :func:`_run_pure_autohunt`. S18-B: only
+    the ACCESS and POLICY candidates are recorded after the pass (hyp. 768).
     """
     guard = config.build_guard(scope, args.target)
     http = HttpClient(guard)
@@ -1206,21 +1254,25 @@ def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
     ctx = _recon_ctx(args.target)
     sessions = SessionStore()
     print(f"target={args.target} model=(auto, deterministic) mode=auto-validate")
+    origins: list[str] = []
     try:
         with http:
             result = run_autovalidate(
                 target=args.target, scope=scope, memory=memory, http=http, guard=guard,
                 sessions=sessions, ctx=ctx, configured_families=frozenset(),
                 max_leads=args.max_leads, max_per_class=args.max_per_class,
-                on_unreachable=_unreachable_reporter("auto-validate"),
+                on_unreachable=_collecting_reporter("auto-validate", origins),
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
-        return _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
+        code = _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
+        _emit_auto_escalations(args.target, origins=origins, window=_outside_window(exc))
+        return code
     for f in result.findings:
         verdict = f.validator.verdict if f.validator else "?"
         print(f"  {f.id}: {f.title} -> {verdict} (status={f.status})")
     print(f"findings: {memory.findings_path}")
     _print_auto_summary("auto-validate", result)
+    _emit_auto_escalations(args.target, origins=origins)
     return 0
 
 
@@ -1261,8 +1313,11 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     # Auto-hunt (ZERO model, hyp. 559) fills the classes accounts.json does NOT configure, from
     # leads.json, UNLESS the user drives the loop with --goal (hyp. 563). Computed once to decide
     # the path; the per-probe scope re-check happens inside run_autohunt (§.3).
+    # S18-B (§S18B.6(4)): the ONE leads.json read is hoisted so the escalation emitter sees the
+    # same raw entries (same value, same number of reads).
+    raw_leads = load_leads(args.target) if args.goal is None else []
     auto_eligibles = (
-        eligible_leads(load_leads(args.target), configured_families=configured_families)
+        eligible_leads(raw_leads, configured_families=configured_families)
         if args.goal is None else []
     )
     # PURE AUTO: no configured vertical, no --goal, and eligible leads exist => recon-style, NO
@@ -1271,7 +1326,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         scope = _resolve_scope(args.target, create=False)
         if scope is None:
             return 2
-        return _run_pure_autohunt(args, scope, configured_families)
+        return _run_pure_autohunt(args, scope, configured_families, leads=raw_leads,
+                                  accounts=accounts)
     # MODEL PATH (card required): preserve today's card->scope order byte-for-byte.
     chosen = _command_card(args, "hunt")
     if chosen is None:
@@ -1300,6 +1356,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     if has_configured:
         findings = []
         auto: AutoResult | None = None
+        origins: list[str] = []
+        auto_entered = False  # S18-B (hyp. 763): only the AUTO pass's outcome is recorded
         try:
             with http, deps.logger:
                 if idor is not None:
@@ -1420,17 +1478,21 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                     )
                     # ctx = the tokenizer-free recon RunCtx (S15.4, I554): the deterministic
                     # pass never touches the card's counter, unlike the config verticals.
+                    auto_entered = True
                     auto = run_autohunt(
                         target=args.target, scope=scope, memory=deps.memory, http=http,
                         guard=deps.guard, sessions=SessionStore(), ctx=_recon_ctx(args.target),
                         configured_families=configured_families,
                         max_leads=args.max_leads, max_per_class=args.max_per_class,
-                        on_unreachable=_unreachable_reporter("auto-hunt"),
+                        on_unreachable=_collecting_reporter("auto-hunt", origins),
                     )
                     findings += auto.findings
         except Exception as exc:  # noqa: BLE001 - CLI boundary
             print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
             print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
+            if auto_entered:
+                _emit_auto_escalations(args.target, origins=origins, leads=raw_leads,
+                                       accounts=accounts, window=_outside_window(exc))
             return 1
         for f in findings:
             print(f"  draft {f.id}: {f.title} (status={f.status})")
@@ -1442,6 +1504,9 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                   f"validate {args.target}")
         else:
             print(f"next: bughunter --model {args.model} validate {args.target}")
+        if auto_entered:
+            _emit_auto_escalations(args.target, origins=origins, leads=raw_leads,
+                                   accounts=accounts)
         return 0
     seeds = config.seed_urls(scope)[:10]
     goal = args.goal or (
@@ -1670,6 +1735,77 @@ def cmd_notebook(args: argparse.Namespace) -> int:
             print(f"note: escalations: not recorded ({esc.error}); no existing "
                   "escalations.jsonl line rewritten", file=sys.stderr)
     return EXIT_USAGE if result.refused else 0
+
+
+def cmd_escalations(args: argparse.Namespace) -> int:
+    """OFFLINE (§S18B.9): list the recorded human escalations (``open`` ones, every state with
+    ``--all``) or apply ONE human decision (``ack`` / ``resolve`` / ``dismiss``). No card, no
+    ``scope.json``, no ScopeGuard, no HTTP client, no hunt; reads / writes the target's
+    escalation store only, through ``load`` (list) or ``transition`` (decision), + ``.ledger.lock``
+    for a transition on an existing store. Never prints a resolution, a trigger, the typed id
+    of a refusal, the note nor a file content."""
+    config.load_dotenv()
+    tdir = config.target_dir(args.target)
+    if not tdir.is_dir():
+        print(f"error: no workspace for '{args.target}': run bughunter recon {args.target} first",
+              file=sys.stderr)
+        return EXIT_USAGE
+    from bughunter.escalation import (
+        SUBJECT_KEYS,
+        State,
+        StoreError,
+        TransitionRefused,
+        UnknownEscalation,
+        human_resolution,
+        load,
+        transition,
+    )
+
+    action = getattr(args, "esc_action", None)
+    try:
+        if action is None:
+            records = load(tdir)
+            shown = sorted((r for r in records.values() if args.show_all or r.state is State.open),
+                           key=lambda r: (r.ts, r.dedup_key))
+            for r in shown:
+                subj = " ".join(f"{k}={v}" for k in SUBJECT_KEYS
+                                if (v := getattr(r.subject, k)) is not None) or "-"
+                print(f"{r.id} {r.state.value} {r.reason_code.value} {r.family.value} {subj} "
+                      f"dedup_key={r.dedup_key} ask={r.ask}")
+            n_open = sum(1 for r in records.values() if r.state is State.open)
+            print(f"escalations: {n_open} open, {len(records)} total -> escalations.jsonl")
+            return 0
+        state = {"ack": State.acked, "resolve": State.resolved,
+                 "dismiss": State.dismissed}[action]
+        note = getattr(args, "note", "")
+        try:
+            res = human_resolution(note)
+        except ValueError:
+            print("error: escalations: note refused (at most 500 printable characters on one "
+                  "line, without '@' or '%'); nothing written", file=sys.stderr)
+            return EXIT_USAGE
+        previous, rec, written = transition(tdir, args.esc_id, state, res)
+    except UnknownEscalation:
+        print("error: escalations: no escalation with this id; nothing written", file=sys.stderr)
+        return EXIT_USAGE
+    except TransitionRefused as exc:
+        print(f"error: escalations: a {exc.current.value} escalation cannot become "
+              f"{exc.requested.value}; nothing written", file=sys.stderr)
+        return EXIT_USAGE
+    except StoreError:
+        print("error: escalations: escalations.jsonl is not a valid bughunter/escalation@1 "
+              "store; nothing written", file=sys.stderr)
+        return EXIT_USAGE
+    except OSError as exc:
+        print(f"error: escalations: {type(exc).__name__}; nothing written", file=sys.stderr)
+        return 1
+    if not written:
+        print(f"escalations: {rec.id} already {rec.state.value}; nothing written")
+        return 0
+    print(f"escalations: {rec.id} {previous.value} -> {rec.state.value}")
+    if res.note != note:
+        print("note: escalations: the note was scrubbed before it was recorded", file=sys.stderr)
+    return 0
 
 
 _UA_CMD = "bughunter user-agent"
@@ -4601,6 +4737,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--show-mutating", action="store_true", dest="show_mutating",
         help="also list the checks of the human opt-in (mutating) checklists; enables nothing")
     p_notebook.set_defaults(func=cmd_notebook)
+
+    p_esc = sub.add_parser(
+        "escalations",
+        help="offline: list the recorded human escalations (escalations.jsonl); ack / resolve "
+             "/ dismiss one")
+    add_target(p_esc)
+    p_esc.add_argument("--all", action="store_true", dest="show_all",
+                       help="list every state, not only open")
+    esc_sub = p_esc.add_subparsers(dest="esc_action", required=False,
+                                   metavar="{ack,resolve,dismiss}")
+    p_esc_ack = esc_sub.add_parser("ack", help="human decision: acknowledge one escalation")
+    p_esc_ack.add_argument("esc_id", metavar="ID", help="the escalation id (esc_…)")
+    for esc_name, esc_help in (("resolve", "mark one escalation resolved"),
+                               ("dismiss", "dismiss one escalation")):
+        p_esc_action = esc_sub.add_parser(esc_name, help=f"human decision: {esc_help}")
+        p_esc_action.add_argument("esc_id", metavar="ID", help="the escalation id (esc_…)")
+        p_esc_action.add_argument(
+            "--note", default="", metavar="TEXT",
+            help="optional reason (at most 500 printable characters on one line, without '@' "
+                 "or '%%'; known secret forms are scrubbed)")
+    p_esc.set_defaults(func=cmd_escalations)
 
     p_ua = sub.add_parser(
         "user-agent", help="offline: show or set the workspace's User-Agent (scope.json)")

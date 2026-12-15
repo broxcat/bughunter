@@ -37,7 +37,7 @@ REQUIRED = (
 )
 TREE = (
     "scope.json", "scope.md", "endpoints.jsonl", "assets.json", "recon.md", "hunt.md",
-    "findings/", "findings.jsonl", "raw/", "trajectories.jsonl",
+    "findings/", "findings.jsonl", "escalations.jsonl", "raw/", "trajectories.jsonl",
 )
 CLI_STEPS = ("recon", "notebook", "hunt", "validate", "report", "user-agent")
 CLAUDE_PIPELINE = ("/scope", "/recon", "/notebook", "/hunt", "/validate", "/report")
@@ -98,7 +98,7 @@ def test_required_mentions() -> None:
     assert missing == []
 
 
-def test_workspace_tree_lists_the_ten_entries() -> None:
+def test_workspace_tree_lists_the_eleven_entries() -> None:
     section = _section()
     tree = section[section.index("### 6. The workspace"):]
     block = re.search(r"^```\n(workspaces/bughunter_target\.com/\n.*?)^```", tree,

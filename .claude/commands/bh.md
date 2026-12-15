@@ -13,10 +13,13 @@ Affiche cet index à l'humain, puis attends sa commande. N'enchaîne rien de toi
 | `/bh-hunt <cible> [--max-leads N] [--max-per-class N]` | `bughunter hunt` | Auto-hunt déterministe uniquement, et seulement si ses conditions sont réunies. Sinon, explique pourquoi et s'arrête. |
 | `/bh-validate <cible> [--max-leads N] [--max-per-class N]` | `bughunter validate` | Auto-validate déterministe uniquement. Affiche ensuite `findings.jsonl`. |
 | `/bh-report <cible>` | `bughunter report` | Présente la sortie réelle de `report` et liste les brouillons `findings/*.md`. |
+| `/bh-escalations <cible> [--all]` | `bughunter escalations` | Hors ligne. Liste les escalades enregistrées (`reason_code`, `ask`) ; `ack` / `resolve` / `dismiss` seulement sur demande explicite de l'humain. |
 
 ## Pipeline
 
 `/bh-recon` → `/bh-notebook` → (surface*) → `/bh-hunt` → `/bh-validate` → `/bh-report`
+
+À tout moment : `/bh-escalations <cible>` (hors ligne).
 
 \* `bughunter surface <cible>` existe, mais c'est le modèle qui y classe la surface : il faut une carte modèle. C'est hors du périmètre de ces commandes, et il n'existe donc pas de `/bh-surface`. Le chemin modèle (`--model`, `--routing`, `--goal`, verticales `accounts.json`) et `bughunter campaign` sont lancés par l'humain, pas par ces commandes.
 
@@ -32,4 +35,4 @@ Ces commandes sont distinctes du plugin MCP S9-D (`packaging/claude/bughunter-pl
 
 Si tu rencontres un mur d'auth/signup, un challenge MFA, un CAPTCHA/WAF, un pic de rejets, une écriture destructive/financière, un actif à la frontière du scope ou un finding HIGH/CRITICAL : arrête-toi et formule la demande humaine précise, conformément au contrat d'escalade humaine du projet, plutôt que de forcer. La demande indique ce que tu as observé (commande, ligne de sortie, ref de preuve sur disque), pourquoi tu t'arrêtes, et la décision précise attendue de l'humain. Ne relance pas, ne contourne pas, n'élargis rien.
 
-Le dépôt ne définit encore aucun `reason_code` pour ce contrat. N'en invente pas et décris la situation en clair. Quand le futur registre d'escalade fera émettre à bughunter un `reason_code` structuré, relaie-le tel quel.
+bughunter enregistre lui-même cinq situations dans `escalations.jsonl` (workspace de la cible), chacune avec un `reason_code` et une demande `ask` fixe : `SCOPE_AMBIGUOUS_ASSET` (notebook : hôte écarté à la frontière du scope), `ACCESS_ENV_OR_SECRET_MISSING` (hunt/validate : origine injoignable au transport, accès manquant ou simple panne), `AUTH_SECOND_ACCOUNT_NEEDED` (hunt : lead idor sans 2e compte de test), `LOGIC_INTENDED_BEHAVIOR_UNCLEAR` (hunt : lead business-logic advisory) et `SCOPE_AUTOMATION_POLICY_CONFLICT` (hunt/validate : passe arrêtée hors de la fenêtre horaire de `scope.json`). `bughunter hunt` n'enregistre `AUTH_SECOND_ACCOUNT_NEEDED` et `LOGIC_INTENDED_BEHAVIOR_UNCLEAR` QUE lorsque sa passe auto déterministe tourne (jamais avec `--goal`) ; sinon, décris ces leads en clair. Quand une sortie affiche une ligne `escalations: …`, lance `bughunter escalations <cible>` (lecture seule) et relaie chaque `reason_code` et son `ask` tels quels ; n'invente aucun code. `ack`, `resolve` et `dismiss` sont des décisions humaines : ne les lance jamais de ta propre initiative. Les autres situations (MFA, CAPTCHA/WAF, pic de 429/403/503, écriture destructive ou financière, finding HIGH/CRITICAL) n'ont pas de détecteur : décris-les en clair, sans code.

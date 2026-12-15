@@ -109,6 +109,7 @@ workspaces/bughunter_target.com/
 ├── hunt.md              # ranked hunt checklist (notebook, offline)
 ├── findings/            # one draft per finding (notebook)
 ├── findings.jsonl       # findings ledger (hunt, validate; read by report)
+├── escalations.jsonl    # questions for you: reason_code + ask (bughunter escalations)
 ├── raw/                 # raw evidence, cited by ref
 └── trajectories.jsonl   # agent trajectories (hunt, validate)
 ```

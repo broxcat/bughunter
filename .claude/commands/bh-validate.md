@@ -35,6 +35,7 @@ bughunter validate $ARGUMENTS
 - La première ligne doit être `target=<cible> model=(auto, deterministic) mode=auto-validate`. Si elle affiche une carte, dis-le tel quel et arrête-toi.
 - Chaque finding re-testé donne une ligne `  <id>: <titre> -> <verdict> (status=…)`.
 - Viennent ensuite `findings: <workspace>/findings.jsonl` et `auto-validate: probed=… findings=… skipped(…)`, avec éventuellement `auto-validate: rate_limit waits=… skipped_rate_limited=…`. Ces compteurs `rate_limit` mesurent le pacing **local** de bughunter, pas des 429/503 du serveur.
+- En dernière ligne de son flux, s'il y en a une : `escalations: N recorded, M already present -> escalations.jsonl` (parfois suivie de ` (K not recorded)`), ou sur stderr `note: escalations: not recorded (<Classe>); no existing escalations.jsonl line rewritten`. Relaie-la telle quelle, puis applique « Escalade humaine ».
 
 ## 3. Afficher findings.jsonl
 
@@ -53,7 +54,7 @@ Un finding n'est confirmé que si validate l'a confirmé **avec** une preuve cap
 
 Si tu rencontres un mur d'auth/signup, un challenge MFA, un CAPTCHA/WAF, un pic de rejets, une écriture destructive/financière, un actif à la frontière du scope ou un finding HIGH/CRITICAL : arrête-toi et formule la demande humaine précise, conformément au contrat d'escalade humaine du projet, plutôt que de forcer. La demande indique ce que tu as observé (commande, ligne de sortie, ref de preuve sur disque), pourquoi tu t'arrêtes, et la décision précise attendue de l'humain. Ne relance pas, ne contourne pas, n'élargis rien.
 
-Le dépôt ne définit encore aucun `reason_code` pour ce contrat. N'en invente pas et décris la situation en clair. Quand le futur registre d'escalade fera émettre à bughunter un `reason_code` structuré, relaie-le tel quel.
+bughunter enregistre lui-même cinq situations dans `escalations.jsonl` (workspace de la cible), chacune avec un `reason_code` et une demande `ask` fixe : `SCOPE_AMBIGUOUS_ASSET` (notebook : hôte écarté à la frontière du scope), `ACCESS_ENV_OR_SECRET_MISSING` (hunt/validate : origine injoignable au transport, accès manquant ou simple panne), `AUTH_SECOND_ACCOUNT_NEEDED` (hunt : lead idor sans 2e compte de test), `LOGIC_INTENDED_BEHAVIOR_UNCLEAR` (hunt : lead business-logic advisory) et `SCOPE_AUTOMATION_POLICY_CONFLICT` (hunt/validate : passe arrêtée hors de la fenêtre horaire de `scope.json`). `bughunter hunt` n'enregistre `AUTH_SECOND_ACCOUNT_NEEDED` et `LOGIC_INTENDED_BEHAVIOR_UNCLEAR` QUE lorsque sa passe auto déterministe tourne (jamais avec `--goal`) ; sinon, décris ces leads en clair. Quand une sortie affiche une ligne `escalations: …`, lance `bughunter escalations <cible>` (lecture seule) et relaie chaque `reason_code` et son `ask` tels quels ; n'invente aucun code. `ack`, `resolve` et `dismiss` sont des décisions humaines : ne les lance jamais de ta propre initiative. Les autres situations (MFA, CAPTCHA/WAF, pic de 429/403/503, écriture destructive ou financière, finding HIGH/CRITICAL) n'ont pas de détecteur : décris-les en clair, sans code.
 
 Un finding confirmé HIGH/CRITICAL se présente à l'humain et l'on s'arrête là : pas de re-test supplémentaire, pas d'exploration plus loin.
 

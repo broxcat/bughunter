@@ -10,8 +10,11 @@ Les fichiers de `.claude/commands/bh*.md` sont des commandes projet Claude Code.
 | `/bh-hunt <cible> [--max-leads N] [--max-per-class N]` | `bughunter hunt` (chemin auto seulement) |
 | `/bh-validate <cible> [--max-leads N] [--max-per-class N]` | `bughunter validate` (chemin auto seulement) |
 | `/bh-report <cible>` | `bughunter report` (hors ligne) |
+| `/bh-escalations <cible> [--all]` | `bughunter escalations` (hors ligne) |
 
 Pipeline : `/bh-recon` → `/bh-notebook` → (surface : carte modèle requise, hors périmètre) → `/bh-hunt` → `/bh-validate` → `/bh-report`.
+
+À tout moment : `/bh-escalations <cible>` (hors ligne).
 
 ## Une console Claude Code par cible
 
@@ -27,6 +30,6 @@ Une même cible sous deux formes (IP nue, puis URL `http://hôte:port`) donne **
 - **Pas de chemin modèle.** `/bh-hunt` et `/bh-validate` vérifient avant tout envoi que le chemin auto déterministe s'applique. Il faut pour cela : pas de `accounts.json`, pas de `--goal`, et des leads éligibles. Sinon, elles s'expliquent et s'arrêtent. Le chemin modèle (`bughunter --model <carte> hunt <cible>`, verticales `accounts.json`, `surface`, `campaign`) est lancé par l'humain.
 - **Pas d'opt-in implicite.** `--enable-mutation`, `--enable-timing` et `--enable-second-order` ne sont jamais ajoutés par les commandes.
 - **Pas de rapport gouverné.** `/bh-report` montre la sortie réelle de `bughunter report` et liste les brouillons `findings/*.md` du notebook. Rien n'est soumis nulle part.
-- **Pas d'escalade codée.** Chaque commande porte le même bloc « Escalade humaine » : s'arrêter et formuler la demande humaine au lieu de forcer. Aucun `reason_code` n'est défini dans le dépôt, donc les commandes n'en inventent pas. Quand le registre d'escalade existera, bughunter émettra le code et les commandes le relaieront tel quel. Il suffira alors de mettre à jour les deux paragraphes communs du bloc, identiques dans chaque fichier. Certaines commandes y ajoutent un paragraphe qui leur est propre.
+- **Escalades enregistrées, jamais décidées à la place de l'humain.** Chaque commande porte le même bloc « Escalade humaine » : s'arrêter et formuler la demande humaine au lieu de forcer. bughunter enregistre lui-même cinq situations dans `escalations.jsonl` avec un `reason_code` (`SCOPE_AMBIGUOUS_ASSET`, `ACCESS_ENV_OR_SECRET_MISSING`, `AUTH_SECOND_ACCOUNT_NEEDED`, `LOGIC_INTENDED_BEHAVIOR_UNCLEAR`, `SCOPE_AUTOMATION_POLICY_CONFLICT`) ; les commandes les relaient tels quels (`/bh-escalations <cible>`) et n'en inventent aucun. `ack`, `resolve` et `dismiss` ne sont lancés que sur demande explicite de l'humain. Les deux paragraphes communs du bloc sont identiques dans chaque fichier ; certaines commandes y ajoutent un paragraphe qui leur est propre.
 
 Ces commandes sont distinctes du plugin MCP S9-D, qui reste inchangé : `packaging/claude/bughunter-plugin/`, avec les commandes `/scope` … `/campaign` et des outils MCP model-free. Ne mélangez pas les deux dans une même console.

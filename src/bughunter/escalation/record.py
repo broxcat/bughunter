@@ -6,7 +6,9 @@ fields (``target``, ``subject.host`` / ``origin`` / ``endpoint_id`` / ``lead_key
 ``finding_id``, ``trigger.raw_ref``, ``dedup_key``): printable ASCII without whitespace
 nor ``@`` ``=`` ``;`` ``&`` ``%``, and every segment between ``: / ? #`` must be a fixed
 point of the credential scrubber (:func:`bughunter.tools.safety.redact_observation_text`). LABELS
-(``identity``, ``actor``) and the resolution ``note`` (no ``@``) must be WHOLE fixed points.
+(``identity``, ``actor``) and the resolution ``note`` (one printable line, no character of
+:data:`NOTE_REFUSED_CHARS` = ``@``, ``%`` and their NFKC lookalikes, S18-B) must be WHOLE fixed
+points.
 ``ask`` is a fixed text per reason code: no observed value ever enters it. The id
 is derived from ``dedup_key`` (no uuid, no clock). Any change of an enum, a JSON key, an
 ``ASK`` text, ``DEFAULT_PENDING`` or ``SCHEMA`` requires ``bughunter/escalation@2`` (I596).
@@ -144,6 +146,11 @@ _REFUSED_CHARS: Final = frozenset("@=;&%")
 _SEGMENTS: Final = re.compile(r"[:/?#]")
 _LABEL: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _TS: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+# S18-B (§S18B.7, hyp. 773): EXACTLY the NFKC preimages of `@` and `%` (COMMERCIAL AT, SMALL /
+# FULLWIDTH COMMERCIAL AT, PERCENT SIGN, SMALL / FULLWIDTH PERCENT SIGN), hard-coded: no
+# normalisation is ever applied to a note. Refused in `make_resolution` AND in `Resolution`.
+NOTE_REFUSED_CHARS: Final[frozenset[str]] = frozenset(
+    {"\u0040", "\ufe6b", "\uff20", "\u0025", "\ufe6a", "\uff05"})
 _E = TypeVar("_E", bound=StrEnum)
 
 
@@ -247,6 +254,13 @@ class Resolution:
         if redact_observation_text(self.note) != self.note:
             raise ValueError("resolution.note: not scrubbed")
         _timestamp("resolution.ts", self.ts)
+        # S18-B (§S18B.7): a stored note is one printable line without any character of
+        # NOTE_REFUSED_CHARS (a hand-edited file cannot bring back a percent-encoding nor an
+        # e-mail lookalike the scrubber never sees).
+        if any(c in NOTE_REFUSED_CHARS for c in self.note):
+            raise ValueError("resolution.note: '%' refused (percent-encoding)")
+        if not self.note.isprintable():
+            raise ValueError("resolution.note: one printable line (no control or separator)")
 
 
 @dataclass(frozen=True)
@@ -310,9 +324,23 @@ def make_record(reason_code: ReasonCode, *, target: str, subject: Subject, trigg
 
 
 def make_resolution(actor: str, note: str, ts: str) -> Resolution:
-    """A resolution whose note is scrubbed BEFORE it is built."""
+    """A resolution whose note is checked then scrubbed BEFORE it is built (§S18B.7), in this
+    order, ``ValueError`` at the first violation (the message names the field, never the
+    value): not a string; more than :data:`MAX_NOTE_CHARS` characters (raw note); not one
+    printable line (``\\n``, ``\\r``, ``\\t``, control, format, line / paragraph separator,
+    U+00A0 refused; ``""`` accepted); a character of :data:`NOTE_REFUSED_CHARS` (``@``, ``%``
+    and their NFKC lookalikes: e-mail / userinfo / percent-encoding, the scrubber sees none of
+    them, so they are REFUSED, never cleaned). A known secret form
+    (``password=…``, ``Bearer …``, ``Cookie: …``, JWT, AWS key, URL query) is then SCRUBBED by
+    :func:`redact_observation_text`; the stored note is a WHOLE fixed point."""
     if not isinstance(note, str):
         raise ValueError("resolution.note: not a string")
+    if len(note) > MAX_NOTE_CHARS:
+        raise ValueError(f"resolution.note: at most {MAX_NOTE_CHARS} characters")
+    if not note.isprintable():
+        raise ValueError("resolution.note: one printable line (no control or separator)")
+    if any(c in NOTE_REFUSED_CHARS for c in note):
+        raise ValueError("resolution.note: '@' and '%' are refused")
     return Resolution(actor=actor, note=redact_observation_text(note), ts=ts)
 
 

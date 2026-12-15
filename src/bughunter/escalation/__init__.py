@@ -1,20 +1,49 @@
-"""Human-escalation substrate (PLAN « Incrément S18-ESCALATION-REGISTRY », tranche 1).
+"""Human-escalation substrate (PLAN « Incrément S18-ESCALATION-REGISTRY », tranches 1 and 2).
 
 ADDITIVE and BENIGN: a frozen record (``bughunter/escalation@1``, :mod:`.record`), an
 append-only per-workspace store deduplicated by ``dedup_key`` (``escalations.jsonl``,
-:mod:`.store`) and the emitters (:mod:`.emit`). Recording only: no detector, no read of a
-server signal, no behaviour change. Outside ``tools/vuln/``; its only caller in ``src/`` is
-``bughunter notebook`` (``cli.cmd_notebook``).
+:mod:`.store`: insert-if-absent upsert + the DISTINCT human state transition) and the emitters
+(:mod:`.emit`). Recording only: no detector, no read of a server signal, no behaviour change.
+Outside ``tools/vuln/``; its only callers in ``src/`` are three ``cli.py`` functions:
+``cmd_notebook`` (tranche 1), ``_emit_auto_escalations`` (the auto pass of ``hunt`` /
+``validate``) and ``cmd_escalations`` (offline list / ack / resolve / dismiss), S18-B.
 """
 
 from __future__ import annotations
 
-from .emit import MAX_SCOPE_RECORDS, ScopeEmit, emit_scope_ambiguous, scope_ambiguous_records
+from .emit import (
+    ACCOUNT_CLASSES,
+    ENDPOINT_ID_RE,
+    HUMAN_ACTOR,
+    LEADS_RAW_REF,
+    LOGIC_CLASSES,
+    LOGIC_CONFIDENCES,
+    MAX_AUTO_RECORDS,
+    MAX_SCOPE_RECORDS,
+    NETLOC_RE,
+    POLICY_RAW_REF,
+    EmitResult,
+    LogicLead,
+    ScopeEmit,
+    access_records,
+    account_hosts,
+    account_records,
+    emit_auto_escalations,
+    emit_scope_ambiguous,
+    human_resolution,
+    lead_key,
+    logic_leads,
+    logic_records,
+    policy_records,
+    scope_ambiguous_records,
+    second_identity_present,
+)
 from .record import (
     ASK,
     DEFAULT_PENDING,
     FAMILY_OF,
     SCHEMA,
+    SUBJECT_KEYS,
     EscalationRecord,
     Family,
     PendingBehavior,
@@ -30,17 +59,41 @@ from .record import (
     record_id,
     to_json_dict,
 )
-from .store import ESCALATIONS_FILE, StoreError, load, upsert_many
+from .store import (
+    ESCALATIONS_FILE,
+    RECORD_ID_RE,
+    TRANSITIONS,
+    StoreError,
+    TransitionRefused,
+    UnknownEscalation,
+    load,
+    transition,
+    upsert_many,
+)
 
 __all__ = [
+    "ACCOUNT_CLASSES",
     "ASK",
     "DEFAULT_PENDING",
+    "ENDPOINT_ID_RE",
     "ESCALATIONS_FILE",
     "FAMILY_OF",
+    "HUMAN_ACTOR",
+    "LEADS_RAW_REF",
+    "LOGIC_CLASSES",
+    "LOGIC_CONFIDENCES",
+    "MAX_AUTO_RECORDS",
     "MAX_SCOPE_RECORDS",
+    "NETLOC_RE",
+    "POLICY_RAW_REF",
+    "RECORD_ID_RE",
     "SCHEMA",
+    "SUBJECT_KEYS",
+    "TRANSITIONS",
+    "EmitResult",
     "EscalationRecord",
     "Family",
+    "LogicLead",
     "PendingBehavior",
     "ReasonCode",
     "Resolution",
@@ -48,15 +101,28 @@ __all__ = [
     "State",
     "StoreError",
     "Subject",
+    "TransitionRefused",
     "Trigger",
     "TriggerSource",
+    "UnknownEscalation",
+    "access_records",
+    "account_hosts",
+    "account_records",
+    "emit_auto_escalations",
     "emit_scope_ambiguous",
     "from_json_dict",
+    "human_resolution",
+    "lead_key",
     "load",
+    "logic_leads",
+    "logic_records",
     "make_record",
     "make_resolution",
+    "policy_records",
     "record_id",
     "scope_ambiguous_records",
+    "second_identity_present",
     "to_json_dict",
+    "transition",
     "upsert_many",
 ]

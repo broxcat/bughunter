@@ -606,7 +606,7 @@ def _escalation_import_sites(path: Path) -> list[str]:
     return sites
 
 
-def test_i601_only_cmd_notebook_calls_the_escalation_package() -> None:
+def test_i601_escalation_callers_are_the_three_cli_sites() -> None:
     callers: dict[str, list[str]] = {}
     for path in sorted(SRC.rglob("*.py")):
         if ESC_DIR in path.parents:
@@ -618,7 +618,9 @@ def test_i601_only_cmd_notebook_calls_the_escalation_package() -> None:
         text = path.read_text(encoding="utf-8")
         if "bughunter.escalation" in text or "escalations.jsonl" in text:
             assert rel == "cli.py", rel
-    assert callers == {"cli.py": ["cmd_notebook"]}
+    assert set(callers) == {"cli.py"}
+    assert sorted(callers["cli.py"]) == ["_emit_auto_escalations", "cmd_escalations",
+                                         "cmd_notebook"]
 
 
 def test_i601_autohunt_and_notebook_do_not_import_the_substrate() -> None:
