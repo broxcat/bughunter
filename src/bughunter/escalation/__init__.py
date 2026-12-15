@@ -3,7 +3,9 @@
 ADDITIVE and BENIGN: a frozen record (``bughunter/escalation@1``, :mod:`.record`), an
 append-only per-workspace store deduplicated by ``dedup_key`` (``escalations.jsonl``,
 :mod:`.store`: insert-if-absent upsert + the DISTINCT human state transition) and the emitters
-(:mod:`.emit`). Recording only: no detector, no read of a server signal, no behaviour change.
+(:mod:`.emit`). Recording only: this package reads no server signal and changes no behaviour;
+the only detector (S18-D) is the read-only status window of ``tools/http.py``, whose aggregated
+counts reach :func:`emit_auto_escalations` through the CLI.
 Outside ``tools/vuln/``; its only callers in ``src/`` are three ``cli.py`` functions:
 ``cmd_notebook`` (tranche 1), ``_emit_auto_escalations`` (the auto pass of ``hunt`` /
 ``validate``) and ``cmd_escalations`` (offline list / ack / resolve / dismiss), S18-B.
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 from .emit import (
     ACCOUNT_CLASSES,
+    AVAIL_RAW_REF_PREFIX,
     ENDPOINT_ID_RE,
     HUMAN_ACTOR,
     LEADS_RAW_REF,
@@ -29,6 +32,7 @@ from .emit import (
     access_records,
     account_hosts,
     account_records,
+    availability_records,
     emit_auto_escalations,
     emit_notebook_escalations,
     emit_scope_ambiguous,
@@ -76,6 +80,7 @@ from .store import (
 __all__ = [
     "ACCOUNT_CLASSES",
     "ASK",
+    "AVAIL_RAW_REF_PREFIX",
     "DEFAULT_PENDING",
     "ENDPOINT_ID_RE",
     "ESCALATIONS_FILE",
@@ -110,6 +115,7 @@ __all__ = [
     "access_records",
     "account_hosts",
     "account_records",
+    "availability_records",
     "emit_auto_escalations",
     "emit_notebook_escalations",
     "emit_scope_ambiguous",

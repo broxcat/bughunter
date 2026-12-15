@@ -1161,17 +1161,20 @@ def _collecting_reporter(mode: str, sink: list[str]) -> Callable[[UnreachableSki
 
 def _emit_auto_escalations(target: str, *, origins: Sequence[str],
                            leads: Sequence[Mapping[str, object]] = (),
-                           accounts: object = None, window: bool = False) -> None:
+                           accounts: object = None, window: bool = False,
+                           availability: Sequence[tuple[str, int, int]] = ()) -> None:
     """S18-B (§S18B.6): record the candidates of ONE auto pass in ``escalations.jsonl``, AFTER
     the pass and its existing lines, outside any lock. No candidate => nothing at all; else ONE
     line, the LAST of its stream (formats of §S18.6). Recording only: it never changes the
-    exit code nor any existing line."""
+    exit code nor any existing line. S18-D (§S18D.6): ``availability`` = the command client's
+    ``availability_signals`` (a 429 / 503 spike per origin); outside the auto pass it is the
+    ONLY candidate passed (never ``leads`` / ``accounts`` / ``window``)."""
     from bughunter.escalation import emit_auto_escalations
 
     tdir = config.target_dir(target)
     name = tdir.resolve().name.removeprefix(config.WORKSPACE_PREFIX)
     esc = emit_auto_escalations(tdir, name, origins=origins, leads=leads, accounts=accounts,
-                                window=window)
+                                window=window, availability=availability)
     if esc is None:
         return
     if esc.error is None:
@@ -1232,12 +1235,14 @@ def _run_pure_autohunt(
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         code = _fail(f"hunt aborted: {type(exc).__name__}: {exc}", 1)
         _emit_auto_escalations(args.target, origins=origins, leads=leads, accounts=accounts,
-                               window=_outside_window(exc))
+                               window=_outside_window(exc),
+                               availability=http.availability_signals)
         return code
     _print_auto_drafts(result, memory)
     _print_auto_summary("auto-hunt", result)
     print(f"next: bughunter validate {args.target}")
-    _emit_auto_escalations(args.target, origins=origins, leads=leads, accounts=accounts)
+    _emit_auto_escalations(args.target, origins=origins, leads=leads, accounts=accounts,
+                           availability=http.availability_signals)
     return 0
 
 
@@ -1265,14 +1270,15 @@ def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         code = _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
-        _emit_auto_escalations(args.target, origins=origins, window=_outside_window(exc))
+        _emit_auto_escalations(args.target, origins=origins, window=_outside_window(exc),
+                               availability=http.availability_signals)
         return code
     for f in result.findings:
         verdict = f.validator.verdict if f.validator else "?"
         print(f"  {f.id}: {f.title} -> {verdict} (status={f.status})")
     print(f"findings: {memory.findings_path}")
     _print_auto_summary("auto-validate", result)
-    _emit_auto_escalations(args.target, origins=origins)
+    _emit_auto_escalations(args.target, origins=origins, availability=http.availability_signals)
     return 0
 
 
@@ -1492,7 +1498,11 @@ def cmd_hunt(args: argparse.Namespace) -> int:
             print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
             if auto_entered:
                 _emit_auto_escalations(args.target, origins=origins, leads=raw_leads,
-                                       accounts=accounts, window=_outside_window(exc))
+                                       accounts=accounts, window=_outside_window(exc),
+                                       availability=http.availability_signals)
+            elif http.availability_signals:
+                _emit_auto_escalations(args.target, origins=(),
+                                       availability=http.availability_signals)
             return 1
         for f in findings:
             print(f"  draft {f.id}: {f.title} (status={f.status})")
@@ -1506,7 +1516,10 @@ def cmd_hunt(args: argparse.Namespace) -> int:
             print(f"next: bughunter --model {args.model} validate {args.target}")
         if auto_entered:
             _emit_auto_escalations(args.target, origins=origins, leads=raw_leads,
-                                   accounts=accounts)
+                                   accounts=accounts, availability=http.availability_signals)
+        elif http.availability_signals:
+            _emit_auto_escalations(args.target, origins=(),
+                                   availability=http.availability_signals)
         return 0
     seeds = config.seed_urls(scope)[:10]
     goal = args.goal or (
@@ -1531,11 +1544,15 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
         print(f"       (is the LLM endpoint reachable at {card.endpoint}?)", file=sys.stderr)
+        if http.availability_signals:
+            _emit_auto_escalations(args.target, origins=(), availability=http.availability_signals)
         return 1
     for step in steps:
         tag = "final" if step.done and step.action.tool == "final" else step.action.tool
         print(f"  step {step.step}: {tag}")
     print(f"trajectory: {config.trajectories_path(args.target)}")
+    if http.availability_signals:
+        _emit_auto_escalations(args.target, origins=(), availability=http.availability_signals)
     return 0
 
 
@@ -1676,11 +1693,16 @@ def cmd_validate(args: argparse.Namespace) -> int:
                     deps, identity=csrf_identity, points=csrf_points
                 )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
-        return _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
+        code = _fail(f"validate aborted: {type(exc).__name__}: {exc}", 1)
+        if http.availability_signals:
+            _emit_auto_escalations(args.target, origins=(), availability=http.availability_signals)
+        return code
     for f in validated:
         verdict = f.validator.verdict if f.validator else "?"
         print(f"  {f.id}: {f.title} -> {verdict} (status={f.status})")
     print(f"findings: {deps.memory.findings_path}")
+    if http.availability_signals:
+        _emit_auto_escalations(args.target, origins=(), availability=http.availability_signals)
     return 0
 
 

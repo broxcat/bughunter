@@ -7,7 +7,10 @@ origin (``ACCESS_ENV_OR_SECRET_MISSING``), an idor lead without a second test ac
 (``AUTH_SECOND_ACCOUNT_NEEDED``), an advisory ``business-logic`` lead of medium / high
 confidence (``LOGIC_INTENDED_BEHAVIOR_UNCLEAR``) and a pass stopped outside the time window of
 ``scope.json`` (``SCOPE_AUTOMATION_POLICY_CONFLICT``). Tranche 3 (S18-C): ``cmd_notebook``
-emits SCOPE + ACCOUNT + LOGIC in ONE batch (:func:`emit_notebook_escalations`).
+emits SCOPE + ACCOUNT + LOGIC in ONE batch (:func:`emit_notebook_escalations`). Tranche 4
+(S18-D): the 429 / 503 spike of an origin, counted READ-ONLY by ``tools/http.py``, is recorded
+by the CLI hunt / validate through :func:`emit_auto_escalations`
+(``RISK_AVAILABILITY_OR_RATE_LIMIT``), without any action.
 
 Recording ONLY: nothing here reads a server signal, changes a behaviour or widens the scope;
 every lead stays exactly as the auto pass left it. Identifiers are BUILT from validated parts
@@ -58,6 +61,9 @@ HUMAN_ACTOR: Final = "human-cli"
 NETLOC_RE: Final = re.compile(r"[A-Za-z0-9._:\[\]-]{1,253}")
 # R3: the exact form of ``Memory.new_id("ep")``.
 ENDPOINT_ID_RE: Final = re.compile(r"ep_[0-9a-f]{24}")
+# S18-D (§S18D.4): ``trigger.raw_ref`` of an AVAILABILITY record = this prefix + ``/<h>-of-<n>``
+# (a MEASURE of the 30 s status window of ``tools/http.py``, not a workspace file; hyp. 801).
+AVAIL_RAW_REF_PREFIX: Final = "status-window/30s"
 
 
 @dataclass(frozen=True)
@@ -306,23 +312,66 @@ def logic_records(target: str, leads: Iterable[LogicLead],
     return _capped(records, refused)
 
 
+def availability_records(target: str, signals: Iterable[object],
+                         ts: str) -> tuple[tuple[EscalationRecord, ...], int]:
+    """AVAILABILITY (S18-D, §S18D.5): one ``RISK_AVAILABILITY_OR_RATE_LIMIT`` record per
+    unique sorted origin of the ``(origin, samples, hits)`` counts aggregated by the read-only
+    status window of ``tools/http.py`` (``subject.origin`` only, ``trigger`` = http,
+    ``raw_ref`` = :data:`AVAIL_RAW_REF_PREFIX` + ``/<hits>-of-<samples>``, ``seq`` null). The
+    FORM is checked (a 3-tuple, a ``str`` origin, ``int`` counts, ``1 <= hits <= samples``),
+    never the threshold (the observer is its only authority): a malformed item is refused and
+    counted; a duplicate origin is merged (first kept, not counted)."""
+    kept: dict[str, tuple[int, int]] = {}
+    refused = 0
+    for item in signals:
+        if not isinstance(item, tuple) or len(item) != 3:
+            refused += 1
+            continue
+        origin, samples, hits = item
+        if (not isinstance(origin, str) or isinstance(samples, bool)
+                or not isinstance(samples, int) or isinstance(hits, bool)
+                or not isinstance(hits, int) or not 1 <= hits <= samples):
+            refused += 1
+            continue
+        kept.setdefault(origin, (samples, hits))
+    records: list[EscalationRecord] = []
+    for origin in sorted(kept):
+        samples, hits = kept[origin]
+        if NETLOC_RE.fullmatch(origin) is None:
+            refused += 1
+            continue
+        try:
+            records.append(make_record(
+                ReasonCode.RISK_AVAILABILITY_OR_RATE_LIMIT, target=target,
+                subject=Subject(origin=origin),
+                trigger=Trigger(TriggerSource.http,
+                                raw_ref=f"{AVAIL_RAW_REF_PREFIX}/{hits}-of-{samples}"),
+                dedup_key=f"avail:{target}:{origin}", ts=ts))
+        except ValueError:
+            refused += 1
+    return _capped(records, refused)
+
+
 # --- S18-B: I/O ------------------------------------------------------------------------------
 
 def emit_auto_escalations(target_dir: Path, target: str, *, origins: Iterable[str] = (),
                           leads: Iterable[Mapping[str, object]] = (), accounts: object = None,
-                          window: bool = False,
+                          window: bool = False, availability: Iterable[object] = (),
                           now: Callable[[], float] = time.time) -> EmitResult | None:
     """Record the candidates of one auto pass (§S18B.5) in ``<target_dir>/escalations.jsonl``
     (insert-if-absent). No candidate => ``None``: no clock read, no store access, no file nor
     lock created. Otherwise EXACTLY one call to ``now`` and ONE :func:`upsert_many` of the
-    batch POLICY (iff ``window``), ACCESS, ACCOUNT, LOGIC, in this order. An ``OSError`` /
-    ``ValueError`` (``StoreError`` included) is caught: ``error`` = its class name (never its
-    message), nothing raised, no existing line rewritten."""
+    batch POLICY (iff ``window``), ACCESS, ACCOUNT, LOGIC, AVAILABILITY, in this order. An
+    ``OSError`` / ``ValueError`` (``StoreError`` included) is caught: ``error`` = its class
+    name (never its message), nothing raised, no existing line rewritten. S18-D (§S18D.5):
+    ``availability`` = the ``(origin, samples, hits)`` counts of the read-only status window
+    (:func:`availability_records`), LAST in the batch; ``()`` => the S18-B behaviour exactly."""
     origin_list = tuple(origins)
     lead_list = tuple(leads)
+    avail_list = tuple(availability)
     hosts = () if second_identity_present(accounts) else account_hosts(lead_list)
     logic = logic_leads(lead_list)
-    if not window and not origin_list and not hosts and not logic:
+    if not window and not origin_list and not hosts and not logic and not avail_list:
         return None
     skipped = 0
     try:
@@ -330,7 +379,7 @@ def emit_auto_escalations(target_dir: Path, target: str, *, origins: Iterable[st
         parts: list[tuple[tuple[EscalationRecord, ...], int]] = (
             [policy_records(target, ts)] if window else [])
         parts += [access_records(target, origin_list, ts), account_records(target, hosts, ts),
-                  logic_records(target, logic, ts)]
+                  logic_records(target, logic, ts), availability_records(target, avail_list, ts)]
         batch = [record for records, _ in parts for record in records]
         skipped = sum(count for _, count in parts)
         created, unchanged = upsert_many(target_dir, batch)

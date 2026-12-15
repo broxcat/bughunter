@@ -17,14 +17,22 @@ S16 (§S16.3): an OPT-IN, SCOPED wait mode (:meth:`HttpClient.rate_limit_waiting
 default) re-presents the SAME request after one limiter window when the guard answers
 ``RATE_LIMITED``, at most ``max_waits`` times per request; the guard re-checks the full gate on
 every attempt and only the FINAL decision is journaled. OFF => today's ``request()`` exactly.
+
+S18-D (§S18D.3): a READ-ONLY count of the statuses of the REAL responses, per origin (a sliding
+window of 30 s, :class:`AvailabilityObserver`, fed once per response just before ``request()``
+returns, at the instant already read for it); nothing here acts on it nor writes anything. The
+CLI reads :attr:`HttpClient.availability_signals`.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from typing import Final, NamedTuple
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -52,6 +60,94 @@ class HttpResponse:
 
 def _elapsed_ms(started: float) -> int:
     return max(0, int((time.monotonic() - started) * 1000))
+
+
+# --- S18-D (§S18D.3): read-only availability observation --------------------------------------
+AVAIL_WINDOW_S: Final = 30  # sliding window (seconds), strict keep-rule ``e > t - window``
+AVAIL_MIN_SAMPLES: Final = 8  # no signal on fewer responses (never on "1 of 2")
+AVAIL_RATE_PERCENT: Final = 15  # signal iff hits * 100 > 15 * samples (integers, strict)
+AVAIL_STATUSES: Final = frozenset({429, 503})  # the ONLY statuses counted as hits
+AVAIL_MAX_ORIGINS: Final = 64  # origins tracked at once, and signals kept
+AVAIL_MAX_SAMPLES: Final = 1024  # most recent samples kept per window
+
+
+class AvailabilitySignal(NamedTuple):
+    """One origin whose window crossed the threshold: the counts of the FIRST crossing (a
+    ``tuple[str, int, int]``, immutable)."""
+
+    origin: str
+    samples: int
+    hits: int
+
+
+def _origin(url: object) -> str | None:
+    """``host[:port]`` of ``url`` (the ``autohunt._netloc`` form, re-implemented): lowercase
+    host, IPv6 bracketed, the port only when explicit; never userinfo, path, query nor
+    fragment. ``None`` for a non-``str``, an unparsable URL or an empty host."""
+    if not isinstance(url, str):
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    if not host:
+        return None
+    shown = f"[{host}]" if ":" in host else host
+    return f"{shown}:{port}" if port is not None else shown
+
+
+class AvailabilityObserver:
+    """PURE per-origin sliding window of response statuses (S18-D, §S18D.3): no I/O, no clock,
+    no sleep, never raises. Every observed response is a SAMPLE; only :data:`AVAIL_STATUSES`
+    are HITS. An origin crossing the threshold is signalled ONCE (counts frozen at the first
+    crossing, its window released); a signal is never removed nor changed. Nothing reads the
+    signals to skip, delay or refuse a request."""
+
+    def __init__(self) -> None:
+        self._windows: dict[str, list[tuple[float, bool]]] = {}
+        self._signals: dict[str, AvailabilitySignal] = {}
+
+    def observe(self, url: object, status: object, t: object) -> None:
+        """Count one response of ``status`` from the origin of ``url`` at instant ``t``. A
+        degenerate input (no origin, non-``int`` / ``bool`` status, non-finite / non-number /
+        ``bool`` instant) is IGNORED: no sample, no state change."""
+        origin = _origin(url)
+        if origin is None:
+            return
+        if isinstance(status, bool) or not isinstance(status, int):
+            return
+        if isinstance(t, bool) or not isinstance(t, int | float):
+            return
+        try:
+            tf = float(t)
+        except OverflowError:
+            return
+        if not math.isfinite(tf):
+            return
+        if origin in self._signals:  # monotone: frozen at the first crossing
+            return
+        cutoff = tf - AVAIL_WINDOW_S
+        if origin not in self._windows and len(self._windows) >= AVAIL_MAX_ORIGINS:
+            for known in [o for o, w in self._windows.items() if all(e <= cutoff for e, _ in w)]:
+                del self._windows[known]  # only windows EMPTY at ``tf`` are forgotten
+            if len(self._windows) >= AVAIL_MAX_ORIGINS:
+                return
+        window = [*self._windows.get(origin, ()), (tf, status in AVAIL_STATUSES)]
+        window = [entry for entry in window if entry[0] > cutoff][-AVAIL_MAX_SAMPLES:]
+        self._windows[origin] = window
+        samples = len(window)
+        hits = sum(1 for _, hit in window if hit)
+        if (samples >= AVAIL_MIN_SAMPLES and hits * 100 > AVAIL_RATE_PERCENT * samples
+                and len(self._signals) < AVAIL_MAX_ORIGINS):
+            self._signals[origin] = AvailabilitySignal(origin, samples, hits)
+            del self._windows[origin]
+
+    @property
+    def signals(self) -> tuple[AvailabilitySignal, ...]:
+        """The signals, sorted by origin (never shrinks)."""
+        return tuple(self._signals[origin] for origin in sorted(self._signals))
 
 
 class HttpClient:
@@ -84,6 +180,8 @@ class HttpClient:
         # only inside ``rate_limit_waiting``; and the MONOTONIC count of waits performed.
         self._rl_max_waits = 0
         self._rl_waits = 0
+        # S18-D (§S18D.3): read-only status count per origin; nothing acts on it.
+        self._availability = AvailabilityObserver()
 
     @property
     def sent_count(self) -> int:
@@ -99,6 +197,13 @@ class HttpClient:
         """MONOTONIC number of ``RATE_LIMITED`` waits PERFORMED by this client since it was
         built (S16, §S16.3; never reset, never decremented — same style as ``sent_count``)."""
         return self._rl_waits
+
+    @property
+    def availability_signals(self) -> tuple[AvailabilitySignal, ...]:
+        """S18-D (§S18D.3): the origins whose REAL responses crossed the 429 / 503 threshold,
+        sorted by origin; MONOTONIC for the life of the client, readable after ``close()``.
+        Read-only: nothing in this client skips, delays or refuses a request because of it."""
+        return self._availability.signals
 
     @contextmanager
     def rate_limit_waiting(self, max_waits: int) -> Iterator[None]:
@@ -208,6 +313,7 @@ class HttpClient:
         if audit is not None:
             audit.after_send(seq, status=response.status, error=None,
                              elapsed_ms=max(0, elapsed_ms))
+        self._availability.observe(url, response.status, started)  # S18-D: after a response
         return response
 
     def get(

@@ -1023,15 +1023,16 @@ def _definition_hashes(source: str) -> dict[str, str]:
 
 # TRANCHE pins (S18-C, PLAN I623(b), amendment rule of I611): computed on `git show 819e1fc:…`.
 # A later increment that changes one of these definitions AMENDS the pin explicitly.
+# S18-D (PLAN §S18D.9): the S18D_AMENDED pins are RECALCULATED on the S18-D definitions.
 CLI_PINS = {
-    "cmd_hunt": "92ae35a160828e04c4192d8c7dd4d34e1e251a0b5cddbd7649b434b25877c34f",
-    "_run_pure_autohunt": "e981b6abc469b25db1e960e02641ab3f1ccf913bf9057ca0f28a1ca5db19193e",
-    "_run_pure_autovalidate": "305d66d43d4224c7fc562f7c5b11a2ab1c5b479a6f54f378648a138d2552600d",
-    "_emit_auto_escalations": "d24e4794254f4ce3c8b3c694a9ead5eacbe1a9617bc9edc20d7a323d664d7a63",
+    "cmd_hunt": "7d7f53173e74700603e0dd126b06fc8777ca328aa075b99cf962905b6d3817da",
+    "_run_pure_autohunt": "0b49576a6d2b36a648b7baec2190f285f8ee10120097acdd8f2075ef791e45e4",
+    "_run_pure_autovalidate": "593571410d1952f3e40daa28e755f17f3541b40b2e5363e3a352e0e3d543a86c",
+    "_emit_auto_escalations": "9ec170ae49686ef226bf86944d8690995bce75414fa70449b5522328ad529fa4",
     "_collecting_reporter": "a812981ef5d5622f050866db4360f2ea9e3e6a5ef03b7340194e65cf44f3f26f",
     "_outside_window": "c95a4efac5d51850e35f0a03c709da07f275fc4bef0d8bc1f5b4f277f7ab7e2b",
     "_load_accounts": "2040d37f41913b5babbdaf7267204a95b13ea8e95fc4dc01dda1a1a9f2a44410",
-    "cmd_validate": "a5e0ca2ce5434153e5935d96fe6fa4da22f9e891031e817dfd2de9d08253a7bc",
+    "cmd_validate": "5e97eba5549bce633b197522c8742925b2c804c67af68aa81b236de16d755c50",
     "cmd_report": "fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef",
     "cmd_escalations": "2591ff271767c10fb00ff1f903b794e7aae556eebd2521ef1f85d5712f78a907",
 }
@@ -1067,13 +1068,16 @@ EMIT_PINS = {
     "access_records": "02c6527a26eb4c9e6646ec22fd70394d5307fbc6bb9d81bd26f3a8bb2f24d1fc",
     "account_records": "c3bad1d2cd80fc9136bed35f644bc834dcf5ca12450af233be2eaba9dbf0c0b3",
     "logic_records": "e7b77d87b7f3c1759922e9c89e530e5021c06679055c7c01ef95d0b0d11bba8b",
-    "emit_auto_escalations": "95930270da2bf80cf50c938f81c81c0e36a2e786a2b58d032dd329d52fe53085",
+    "emit_auto_escalations": "e721dc57316f7ba9513bc7d6efe8d8807d3c719ce4a4578bba591d59e589a3b4",
     "human_resolution": "ceb745548ff8e2a347be095ff8c97a9c24fd2e6714798047f2cd38c9f502d0d2",
 }
+S18D_AMENDED = frozenset({"cmd_hunt", "_run_pure_autohunt", "_run_pure_autovalidate",
+                          "_emit_auto_escalations", "cmd_validate", "emit_auto_escalations"})
 FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bughunter/tools",
                 "src/bughunter/campaign", "src/bughunter/runner", "src/bughunter/memory",
                 "src/bughunter/security", "src/bughunter/escalation/record.py",
-                "src/bughunter/escalation/store.py", "tests/golden", "tests/fixtures"]
+                "src/bughunter/escalation/store.py", "tests/golden", "tests/fixtures",
+                ":(exclude)src/bughunter/tools/http.py"]
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:
@@ -1095,7 +1099,8 @@ def test_i623_frozen_definitions_are_byte_identical_to_the_base() -> None:
     assert {n: cli_now.get(n) for n in CLI_PINS} == CLI_PINS
     emit_now = _definition_hashes(EMIT_PY.read_text(encoding="utf-8"))
     assert {n: emit_now.get(n) for n in EMIT_PINS} == EMIT_PINS
-    assert set(emit_now) - set(EMIT_PINS) == {"emit_notebook_escalations"}  # ADDITIVE only
+    assert set(emit_now) - set(EMIT_PINS) == {
+        "emit_notebook_escalations", "AVAIL_RAW_REF_PREFIX", "availability_records"}  # ADDITIVE
 
 
 def test_i623_pins_match_git_show_of_the_base() -> None:
@@ -1107,7 +1112,10 @@ def test_i623_pins_match_git_show_of_the_base() -> None:
         shown = _git("show", f"{BASE}:{rel}")
         assert shown is not None and shown.returncode == 0
         base = _definition_hashes(shown.stdout.decode("utf-8"))
-        assert {n: base[n] for n in pins} == pins, rel
+        kept = {n: v for n, v in pins.items() if n not in S18D_AMENDED}
+        assert {n: base[n] for n in kept} == kept, rel
+        assert all(base[n] != pins[n] for n in pins if n in S18D_AMENDED), rel  # never stale
+    assert set(CLI_PINS) | set(EMIT_PINS) >= S18D_AMENDED
     diff = _git("diff", "--quiet", BASE, "--", *FROZEN_PATHS)
     assert diff is not None and diff.returncode == 0, FROZEN_PATHS
 

@@ -736,21 +736,23 @@ def test_i615_human_resolution_never_names_the_user(monkeypatch: pytest.MonkeyPa
 # --- I617 docs (the reviewer greps; pinned here too) ------------------------------------------
 
 SHARED_2 = (
-    "bughunter enregistre lui-même cinq situations dans `escalations.jsonl` (workspace de la "
+    "bughunter enregistre lui-même six situations dans `escalations.jsonl` (workspace de la "
     "cible), chacune avec un `reason_code` et une demande `ask` fixe : `SCOPE_AMBIGUOUS_ASSET` "
     "(notebook : hôte écarté à la frontière du scope), `ACCESS_ENV_OR_SECRET_MISSING` "
     "(hunt/validate : origine injoignable au transport, accès manquant ou simple panne), "
     "`AUTH_SECOND_ACCOUNT_NEEDED` (notebook/hunt : lead idor sans 2e compte de test), "
-    "`LOGIC_INTENDED_BEHAVIOR_UNCLEAR` (notebook/hunt : lead business-logic advisory) et "
+    "`LOGIC_INTENDED_BEHAVIOR_UNCLEAR` (notebook/hunt : lead business-logic advisory), "
     "`SCOPE_AUTOMATION_POLICY_CONFLICT` (hunt/validate : passe arrêtée hors de la fenêtre "
-    "horaire de `scope.json`). `bughunter notebook` enregistre `AUTH_SECOND_ACCOUNT_NEEDED` et "
+    "horaire de `scope.json`) et `RISK_AVAILABILITY_OR_RATE_LIMIT` (hunt/validate : pic de "
+    "réponses 429/503 du serveur sur une origine, enregistré seulement, sans action "
+    "automatique). `bughunter notebook` enregistre `AUTH_SECOND_ACCOUNT_NEEDED` et "
     "`LOGIC_INTENDED_BEHAVIOR_UNCLEAR` dès le routage, même si aucune passe auto ne tourne "
     "ensuite ; chaque situation n'est enregistrée qu'une fois (une relance affiche `0 recorded, "
     "N already present`). Quand une sortie affiche une ligne "
     "`escalations: …`, lance `bughunter escalations <cible>` (lecture seule) et relaie chaque "
     "`reason_code` et son `ask` tels quels ; n'invente aucun code. `ack`, `resolve` et "
     "`dismiss` sont des décisions humaines : ne les lance jamais de ta propre initiative. Les "
-    "autres situations (MFA, CAPTCHA/WAF, pic de 429/403/503, écriture destructive ou "
+    "autres situations (MFA, CAPTCHA/WAF, pic de 403, écriture destructive ou "
     "financière, finding HIGH/CRITICAL) n'ont pas de détecteur : décris-les en clair, sans "
     "code.")
 SEVEN = ("bh", "bh-recon", "bh-notebook", "bh-hunt", "bh-validate", "bh-report",
