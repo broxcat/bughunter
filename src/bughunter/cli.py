@@ -1706,8 +1706,10 @@ def cmd_notebook(args: argparse.Namespace) -> int:
     """OFFLINE (§S8-B.2): regenerate ``hunt.md`` and the ``findings/`` drafts from local files
     only — no card, no ScopeGuard, no HTTP client; nothing is created without a workspace.
     S18: the hosts the routing dropped as out of scope (minus the explicit exclusions) are
-    RECORDED in ``escalations.jsonl`` (``SCOPE_AMBIGUOUS_ASSET``); the exit code never
-    depends on that recording."""
+    RECORDED in ``escalations.jsonl`` (``SCOPE_AMBIGUOUS_ASSET``); S18-C: so are, in the SAME
+    batch, the routed leads of ``leads.json`` that need a human (``AUTH_SECOND_ACCOUNT_NEEDED``
+    / ``LOGIC_INTENDED_BEHAVIOR_UNCLEAR``), whether an auto pass runs later or not; the exit
+    code never depends on that recording."""
     config.load_dotenv()
     tdir = config.target_dir(args.target)
     if not tdir.is_dir():
@@ -1722,11 +1724,25 @@ def cmd_notebook(args: argparse.Namespace) -> int:
         print(f"{name}: {status}")
     for note in result.notes:
         print(f"note: {note}", file=sys.stderr)
-    if result.ambiguous_hosts:  # S18: record only, the exit code never depends on it
-        from bughunter.escalation.emit import emit_scope_ambiguous
+    # S18 / S18-C: record only (one batch, or None without candidate); the exit code never
+    # depends on it. leads.json is read AFTER write_notebook by hunt's own reader, unless the
+    # writer REFUSED it (then the bytes on disk are not the product of this routing).
+    from bughunter.escalation.emit import emit_notebook_escalations
+    from bughunter.notebook.leads import LEADS_FILE
 
-        target = tdir.resolve().name.removeprefix(config.WORKSPACE_PREFIX)
-        esc = emit_scope_ambiguous(tdir, target, result.ambiguous_hosts)
+    leads = load_leads(args.target) if LEADS_FILE not in result.refused else []
+    target = tdir.resolve().name.removeprefix(config.WORKSPACE_PREFIX)
+    # hyp. 793 (fail-closed): a non-regular accounts.json (FIFO, device, dir) is never opened,
+    # a too deeply nested one is unreadable; both => None (no second identity known).
+    accounts: dict[str, object] | None = None
+    if (tdir / "accounts.json").is_file():
+        try:
+            accounts = _load_accounts(args.target)
+        except RecursionError:
+            accounts = None
+    esc = emit_notebook_escalations(tdir, target, hosts=result.ambiguous_hosts, leads=leads,
+                                    accounts=accounts)
+    if esc is not None:
         if esc.error is None:
             line = (f"escalations: {esc.created} recorded, {esc.unchanged} already present "
                     "-> escalations.jsonl")

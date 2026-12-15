@@ -7,6 +7,7 @@ append-only per-workspace store deduplicated by ``dedup_key`` (``escalations.jso
 Outside ``tools/vuln/``; its only callers in ``src/`` are three ``cli.py`` functions:
 ``cmd_notebook`` (tranche 1), ``_emit_auto_escalations`` (the auto pass of ``hunt`` /
 ``validate``) and ``cmd_escalations`` (offline list / ack / resolve / dismiss), S18-B.
+Tranche 3 (S18-C): ``cmd_notebook`` emits SCOPE + ACCOUNT + LOGIC in ONE batch.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from .emit import (
     account_hosts,
     account_records,
     emit_auto_escalations,
+    emit_notebook_escalations,
     emit_scope_ambiguous,
     human_resolution,
     lead_key,
@@ -109,6 +111,7 @@ __all__ = [
     "account_hosts",
     "account_records",
     "emit_auto_escalations",
+    "emit_notebook_escalations",
     "emit_scope_ambiguous",
     "from_json_dict",
     "human_resolution",

@@ -6,7 +6,8 @@ Tranche 1: the hosts of the candidate leads the routing dropped as out of scope
 origin (``ACCESS_ENV_OR_SECRET_MISSING``), an idor lead without a second test account
 (``AUTH_SECOND_ACCOUNT_NEEDED``), an advisory ``business-logic`` lead of medium / high
 confidence (``LOGIC_INTENDED_BEHAVIOR_UNCLEAR``) and a pass stopped outside the time window of
-``scope.json`` (``SCOPE_AUTOMATION_POLICY_CONFLICT``).
+``scope.json`` (``SCOPE_AUTOMATION_POLICY_CONFLICT``). Tranche 3 (S18-C): ``cmd_notebook``
+emits SCOPE + ACCOUNT + LOGIC in ONE batch (:func:`emit_notebook_escalations`).
 
 Recording ONLY: nothing here reads a server signal, changes a behaviour or widens the scope;
 every lead stays exactly as the auto pass left it. Identifiers are BUILT from validated parts
@@ -330,6 +331,40 @@ def emit_auto_escalations(target_dir: Path, target: str, *, origins: Iterable[st
             [policy_records(target, ts)] if window else [])
         parts += [access_records(target, origin_list, ts), account_records(target, hosts, ts),
                   logic_records(target, logic, ts)]
+        batch = [record for records, _ in parts for record in records]
+        skipped = sum(count for _, count in parts)
+        created, unchanged = upsert_many(target_dir, batch)
+    except (OSError, ValueError) as exc:
+        return EmitResult(created=0, unchanged=0, skipped=skipped, error=type(exc).__name__)
+    return EmitResult(created=created, unchanged=unchanged, skipped=skipped, error=None)
+
+
+def emit_notebook_escalations(
+    target_dir: Path, target: str, *, hosts: Iterable[str] = (),
+    leads: Iterable[Mapping[str, object]] = (), accounts: object = None,
+    now: Callable[[], float] = time.time,
+) -> EmitResult | None:
+    """Record the candidates of ONE ``bughunter notebook`` routing (§S18C.3) in
+    ``<target_dir>/escalations.jsonl`` (insert-if-absent), built by the SAME pure functions as
+    tranches 1 and 2 (same ``dedup_key``): the ambiguous ``hosts`` (SCOPE), the hosts of the
+    :data:`ACCOUNT_CLASSES` leads unless :func:`second_identity_present` (ACCOUNT) and the
+    :func:`logic_leads` (LOGIC). Never ACCESS nor POLICY (traffic facts: hunt-time only). No
+    candidate => ``None``: no clock read, no store access, no file nor lock created. Otherwise
+    EXACTLY one call to ``now`` and ONE :func:`upsert_many` of the batch SCOPE, ACCOUNT,
+    LOGIC, in this order. An ``OSError`` / ``ValueError`` (``StoreError`` included) is caught:
+    ``error`` = its class name (never its message), nothing raised, no existing line
+    rewritten."""
+    host_list = tuple(hosts)
+    lead_list = tuple(leads)
+    acct = () if second_identity_present(accounts) else account_hosts(lead_list)
+    logic = logic_leads(lead_list)
+    if not host_list and not acct and not logic:
+        return None
+    skipped = 0
+    try:
+        ts = _iso_utc(now())
+        parts = [scope_ambiguous_records(target, host_list, ts),
+                 account_records(target, acct, ts), logic_records(target, logic, ts)]
         batch = [record for records, _ in parts for record in records]
         skipped = sum(count for _, count in parts)
         created, unchanged = upsert_many(target_dir, batch)

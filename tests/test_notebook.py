@@ -54,6 +54,9 @@ TDIR = "bughunter_demo.example"
 F1, F2 = "fd_1a2b3c4d5e6f708192a3b4c5", "fd_00112233445566778899aabb"
 DRAFT = f"findings/{F1}.md"
 REGEN = bool(os.environ.get("BUGHUNTER_REGEN_GOLDEN"))
+# S18-C (§S18C.9): `bughunter notebook` records the demo's idor (ACCOUNT) and business-logic
+# (LOGIC) leads in ONE batch, the LAST stdout line.
+ESC_DEMO = "escalations: 2 recorded, 0 already present -> escalations.jsonl\n"
 
 
 # --- helpers -------------------------------------------------------------------------------
@@ -303,7 +306,8 @@ def test_i204_malformed_hunt_md_is_refused_others_processed(
     code, out, err = cli_run(capsys)
     assert code == 2
     assert (ws / "hunt.md").read_bytes() == before
-    assert out == f"leads.json: unchanged\n{DRAFT}: created\n" and "hunt.md: REFUSED" in err
+    assert out == f"leads.json: unchanged\n{DRAFT}: created\n{ESC_DEMO}"
+    assert "hunt.md: REFUSED" in err
     assert "malformed" in err
 
 
@@ -317,7 +321,8 @@ def test_i204_malformed_draft_is_refused_hunt_md_processed(
     (ws / "hunt.md").unlink()
     code, out, err = cli_run(capsys)
     assert code == 2 and (ws / DRAFT).read_bytes() == before
-    assert out == "hunt.md: created\nleads.json: unchanged\n" and f"{DRAFT}: REFUSED" in err
+    assert out == f"hunt.md: created\nleads.json: unchanged\n{ESC_DEMO}"
+    assert f"{DRAFT}: REFUSED" in err
 
 
 def test_i204_malformed_raises_unit() -> None:
@@ -752,7 +757,8 @@ def test_i207_cwd_homonym_skills_and_templates_are_ignored(
             (tdir / name).write_text(f"CWD HOMONYM $target\n{body}", encoding="utf-8")
         (tdir / "wording.json").write_text("{}", encoding="utf-8")
     code, out, _ = cli_run(capsys)
-    assert code == 0 and out == f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n"
+    assert code == 0 and out == (f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n"
+                                 f"{ESC_DEMO}")
     assert (ws / "hunt.md").read_bytes() == (EXPECTED / "hunt.md").read_bytes()
     assert (ws / DRAFT).read_bytes() == (EXPECTED / f"{F1}.md").read_bytes()
 
@@ -995,11 +1001,12 @@ def test_i211_cli_offline_no_socket_no_seam_exact_footprint(
     before = tree(tmp_path)
     code, out, _ = cli_run(capsys, "--show-mutating")
     assert code == 0 and attempts == []
-    assert out == f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n"
+    assert out == f"hunt.md: created\nleads.json: created\n{DRAFT}: created\n{ESC_DEMO}"
     after = tree(tmp_path)
     added = set(after) - set(before)
     added_ws = {f"workspaces/{TDIR}/{name}" for name in ("hunt.md", "findings", DRAFT,
-                                                          "leads.json")}
+                                                          "leads.json", "escalations.jsonl",
+                                                          ".ledger.lock")}
     assert added == added_ws
     assert {k: v for k, v in after.items() if k in before} == before
     assert {d: _snapshot(d) for d in guarded} == guarded

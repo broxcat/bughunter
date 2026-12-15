@@ -33,6 +33,8 @@ build/
 
 # --- Claude Code local worktrees (other sessions; never commit) ---
 .claude/worktrees/
+# Claude Code per-user local settings (permissions, local paths; never commit).
+.claude/settings.local.json
 
 # --- Recon tool output/config dirs generated at the repo root (never commit) ---
 # e.g. katana writes katana/{config,field-config,form-config}.yaml into the cwd.

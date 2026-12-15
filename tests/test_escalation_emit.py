@@ -30,6 +30,7 @@ from bughunter.escalation import store as store_mod
 from bughunter.escalation.emit import (
     MAX_SCOPE_RECORDS,
     ScopeEmit,
+    emit_notebook_escalations,
     emit_scope_ambiguous,
     scope_ambiguous_records,
 )
@@ -124,10 +125,12 @@ def fixed_clock(monkeypatch: pytest.MonkeyPatch, now: float = FIXED_NOW) -> list
         calls.append(now)
         return now
 
-    def wrapper(target_dir: Path, target: str, hosts: Iterable[str]) -> ScopeEmit:
-        return emit_scope_ambiguous(target_dir, target, hosts, now=clock)  # the real one
+    def wrapper(target_dir: Path, target: str, **kw: Any) -> ScopeEmit | None:
+        # S18-C (§S18C.9): the imported REFERENCE, never the module attribute (a 2nd
+        # fixed_clock in the same test would otherwise stack two ``now``).
+        return emit_notebook_escalations(target_dir, target, **kw, now=clock)  # the real one
 
-    monkeypatch.setattr(emit_mod, "emit_scope_ambiguous", wrapper)
+    monkeypatch.setattr(emit_mod, "emit_notebook_escalations", wrapper)
     return calls
 
 
@@ -154,6 +157,37 @@ def scope_doc(host: str, *, target: str = "demo.example", ts: str = FIXED_TS,
 def jsonl(*docs: dict[str, Any]) -> bytes:
     return b"".join((json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n").encode()
                     for d in docs)
+
+
+# S18-C (§S18C.9): the demo routes 2 idor leads on api.demo.example (no accounts.json) and 1
+# business-logic bl-flowpath medium lead: `bughunter notebook` records them in the SAME batch.
+_SUBJECT_NONE = {"host": None, "origin": None, "endpoint_id": None, "lead_key": None,
+                 "finding_id": None, "identity": None}
+ACCT_DOC: dict[str, Any] = {
+    "schema": "bughunter/escalation@1", "id": "esc_a59d99d244ab034747f0f7d1", "ts": FIXED_TS,
+    "reason_code": "AUTH_SECOND_ACCOUNT_NEEDED", "family": "ACCESS", "target": "demo.example",
+    "subject": {**_SUBJECT_NONE, "host": "api.demo.example"},
+    "trigger": {"source": "notebook", "raw_ref": "leads.json", "seq": None},
+    "ask": "Fournir un 2e compte de test (victime) pour le test inter-comptes",
+    "pending_behavior": "SKIP_LEAD", "state": "open", "resolution": None,
+    "dedup_key": "acct2:demo.example:api.demo.example"}
+LOGIC_DOC: dict[str, Any] = {
+    "schema": "bughunter/escalation@1", "id": "esc_b8f0616223acdb5ee07a614b", "ts": FIXED_TS,
+    "reason_code": "LOGIC_INTENDED_BEHAVIOR_UNCLEAR", "family": "LOGIC", "target": "demo.example",
+    "subject": {**_SUBJECT_NONE, "host": "api.demo.example",
+                "lead_key": "lk_e9f49f44fdd9f6760ccdbbce"},
+    "trigger": {"source": "notebook", "raw_ref": "leads.json", "seq": None},
+    "ask": "Comportement voulu ? Confirmer si c'est le fonctionnement prévu",
+    "pending_behavior": "SKIP_LEAD", "state": "open", "resolution": None,
+    "dedup_key": "logic:lk_e9f49f44fdd9f6760ccdbbce"}
+
+
+def strip_routing_candidates(tdir: Path) -> None:
+    """Drop, from the COPIED demo, the 2 endpoints that route idor / business-logic leads."""
+    path = tdir / "endpoints.jsonl"
+    kept = [line for line in path.read_text(encoding="utf-8").splitlines(keepends=True)
+            if json.loads(line)["id"] not in {"ep_api_orders", "ep_api_users"}]
+    path.write_text("".join(kept), encoding="utf-8")
 
 
 def scope(*assets: str, exclusions: tuple[str, ...] = ()) -> Scope:
@@ -418,7 +452,7 @@ def test_i600_cli_with_drops_is_byte_identical_to_the_unwired_writer(
     for name in ("leads.json", "hunt.md", DRAFT):
         assert (ws / name).read_bytes() == (twin / name).read_bytes(), name
     status_lines = "".join(f"{n}: {s}\n" for n, s in plain.statuses)
-    assert out == status_lines + "escalations: 1 recorded, 0 already present -> escalations.jsonl\n"
+    assert out == status_lines + "escalations: 3 recorded, 0 already present -> escalations.jsonl\n"
     assert err == "".join(f"note: {n}\n" for n in plain.notes)
     assert "leads: 9 candidate lead(s) dropped: target out of scope" in plain.notes
     assert json.loads((ws / "leads.json").read_text())["dropped_out_of_scope"] == 9
@@ -431,15 +465,16 @@ def test_i600_cli_exact_stdout_store_content_and_rerun(
     calls = fixed_clock(monkeypatch)
     code, out, _ = cli_run(capsys)
     assert code == 0 and calls == [FIXED_NOW]
-    assert out == DEMO_OUT + "escalations: 1 recorded, 0 already present -> escalations.jsonl\n"
+    assert out == DEMO_OUT + "escalations: 3 recorded, 0 already present -> escalations.jsonl\n"
     path = ws / ESCALATIONS_FILE
-    assert path.read_bytes() == jsonl(scope_doc("other.example", rid=OTHER_ID))
+    assert path.read_bytes() == jsonl(scope_doc("other.example", rid=OTHER_ID), ACCT_DOC,
+                                      LOGIC_DOC)
     first = path.read_bytes()
     fixed_clock(monkeypatch, FIXED_NOW + 86400)
     code, out, _ = cli_run(capsys)
     assert code == 0
     assert out == (f"hunt.md: unchanged\nleads.json: unchanged\n{DRAFT}: unchanged\n"
-                   "escalations: 0 recorded, 1 already present -> escalations.jsonl\n")
+                   "escalations: 0 recorded, 3 already present -> escalations.jsonl\n")
     assert path.read_bytes() == first
 
 
@@ -455,8 +490,10 @@ def test_i600_cli_target_is_the_workspace_name_not_the_cli_argument(
     code = cli.main(["notebook", "demo.example."])
     out = capsys.readouterr().out
     assert code == 0
-    assert out == DEMO_OUT + "escalations: 1 recorded, 0 already present -> escalations.jsonl\n"
-    (row,) = [json.loads(x) for x in (ws / ESCALATIONS_FILE).read_bytes().splitlines()]
+    assert out == DEMO_OUT + "escalations: 3 recorded, 0 already present -> escalations.jsonl\n"
+    lines = [json.loads(x) for x in (ws / ESCALATIONS_FILE).read_bytes().splitlines()]
+    assert {x["target"] for x in lines} == {"demo.example"}
+    (row,) = [x for x in lines if x["reason_code"] == "SCOPE_AMBIGUOUS_ASSET"]
     assert row["target"] == "demo.example"
     assert row["dedup_key"] == "scope?:demo.example:other.example"
     assert row == scope_doc("other.example", rid=OTHER_ID)
@@ -469,10 +506,11 @@ def test_i600_cli_reports_hosts_not_recorded(
     fixed_clock(monkeypatch)
     code, out, _ = cli_run(capsys)
     assert code == 0
-    assert out == DEMO_OUT + ("escalations: 50 recorded, 0 already present -> escalations.jsonl"
+    assert out == DEMO_OUT + ("escalations: 52 recorded, 0 already present -> escalations.jsonl"
                               " (1 not recorded)\n")
     rows = (ws / ESCALATIONS_FILE).read_bytes().splitlines()
-    assert [json.loads(r)["subject"]["host"] for r in rows] == [
+    assert [json.loads(r)["subject"]["host"] for r in rows
+            if json.loads(r)["reason_code"] == "SCOPE_AMBIGUOUS_ASSET"] == [
         f"h{i:02d}.other.example" for i in range(50)]
 
 
@@ -517,21 +555,29 @@ def test_i600_refused_notebook_keeps_exit_2_whatever_the_emission(
     if fail:
         assert "escalations" not in out and err.endswith(NOTE_FAIL.format("StoreError"))
     else:
-        assert out.endswith("escalations: 1 recorded, 0 already present -> escalations.jsonl\n")
+        assert out.endswith("escalations: 3 recorded, 0 already present -> escalations.jsonl\n")
 
 
 @pytest.mark.parametrize("drops", [[], DROPS[1:]], ids=["no-drop", "excluded-drops-only"])
 def test_i600_no_ambiguous_host_no_emission_no_footprint(
         ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
         drops: list[tuple[str, str]]) -> None:
+    strip_routing_candidates(ws)  # S18-C (§S18C.9): no idor / business-logic lead either
     append_endpoints(ws, drops)
 
-    def never(*_a: object, **_k: object) -> ScopeEmit:
-        raise AssertionError("emitter called without an ambiguous host")
+    def never() -> float:
+        raise AssertionError("clock read without an escalation candidate")
 
-    monkeypatch.setattr(emit_mod, "emit_scope_ambiguous", never)
+    results: list[ScopeEmit | None] = []
+
+    def wrapper(target_dir: Path, target: str, **kw: Any) -> ScopeEmit | None:
+        results.append(emit_notebook_escalations(target_dir, target, **kw, now=never))
+        return results[-1]
+
+    monkeypatch.setattr(emit_mod, "emit_notebook_escalations", wrapper)
     before = files(ws)
     code, out, err = cli_run(capsys)
+    assert results == [None]
     assert code == 0 and out == DEMO_OUT and "escalation" not in err
     assert files(ws) - before == {"hunt.md", "leads.json", "findings", DRAFT}
     assert not (ws / ESCALATIONS_FILE).exists() and not (ws / LEDGER_LOCK_NAME).exists()
