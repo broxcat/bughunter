@@ -65,6 +65,7 @@ DecisionReason = Literal[
     "KILL_SWITCH",
     "STOP_REQUESTED",
     "HOURLY_CAP",
+    "ORIGIN_QUARANTINED",  # S18-E: raised by HttpClient only, never by the guard
 ]
 
 # Reasons that are a HALT (stop everything, never a scope refusal); OUTSIDE_TIME_WINDOW is

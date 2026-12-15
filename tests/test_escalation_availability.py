@@ -600,6 +600,15 @@ BASE_HTTP_IMPORTS = {".base.ScopeViolation", "__future__.annotations",
 ADDED_HTTP_IMPORTS = {"math", "typing.Final", "typing.NamedTuple", "urllib.parse.urlsplit"}
 OBSERVE = "self._availability.observe(url, response.status, started)"
 OBSERVER_INIT = "self._availability = AvailabilityObserver()"
+# S18-E (PLAN §S18E.11(A)1): the breaker's additions to http.py — its gate is the FIRST statement
+# of ``request`` (taken out before hashing: the 73e4d50 pins above stay UNCHANGED), plus two
+# module-level names, two imports and three ``HttpClient`` members.
+BREAKER_GATE = "self._quarantine_gate(method, url, category, mutating)"
+S18E_HTTP_NAMES = {"AVAIL_BREAKER_ENV", "OriginQuarantined"}
+S18E_HTTP_IMPORTS = {"os", "bughunter.security.Decision"}
+# S18-E (PLAN §S18E.15.4): + the quarantine_exempt() scope (review round 1).
+S18E_HTTP_METHODS = {"arm_availability_breaker", "quarantined_origins", "_quarantine_gate",
+                     "quarantine_exempt"}
 
 
 def _expr(source: str) -> ast.expr:
@@ -649,6 +658,9 @@ def _stripped_http(source: str) -> dict[str, str]:
     assert _dump(request.body[-1]) == _dump(ast.parse("return response").body[0])
     assert _dump(request.body[-2]) == _dump(ast.parse(OBSERVE).body[0])
     del request.body[-2]
+    # S18-E (PLAN §S18E.11(A)1): the gate is request.body[0]; taken out like the observation.
+    assert _dump(request.body[0]) == _dump(ast.parse(BREAKER_GATE).body[0])
+    del request.body[0]
     init = copy.deepcopy(defs["HttpClient.__init__"])
     assert isinstance(init, ast.FunctionDef)
     assert _dump(init.body[-1]) == _dump(ast.parse(OBSERVER_INIT).body[0])
@@ -682,11 +694,12 @@ def test_i629_d_http_py_is_the_base_plus_the_three_additions() -> None:
     source = HTTP_PY.read_text(encoding="utf-8")
     assert _stripped_http(source) == HTTP_AST_PINS
     defs, names, imports = _http_parts(source)
-    assert names == BASE_HTTP_NAMES | ADDED_HTTP_NAMES
-    assert imports == BASE_HTTP_IMPORTS | ADDED_HTTP_IMPORTS
+    # S18-E (PLAN §S18E.11(A)1): + exactly the S18-E names, imports and methods.
+    assert names == BASE_HTTP_NAMES | ADDED_HTTP_NAMES | S18E_HTTP_NAMES
+    assert imports == BASE_HTTP_IMPORTS | ADDED_HTTP_IMPORTS | S18E_HTTP_IMPORTS
     methods = {n.split(".", 1)[1] for n in defs if n.startswith("HttpClient.")}
     base_methods = {n.split(".", 1)[1] for n in HTTP_AST_PINS if n.startswith("HttpClient.")}
-    assert methods == base_methods | {"availability_signals"}
+    assert methods == base_methods | {"availability_signals"} | S18E_HTTP_METHODS
     prop = defs["HttpClient.availability_signals"]
     assert isinstance(prop, ast.FunctionDef)
     assert [_dump(d) for d in prop.decorator_list] == [_dump(_expr("property"))]
@@ -1682,6 +1695,9 @@ def test_i633_a_signalled_origin_is_never_skipped_delayed_nor_refused(
 def test_i633_b_the_auto_pass_is_unchanged_by_the_observer(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
         autos: list[AutoResult]) -> None:
+    # S18-E (PLAN §S18E.11(A)2): "the observer alone changes nothing" is now the OPT-OUT's
+    # property (parity witness); the armed default is covered by tests/test_availability_breaker.
+    monkeypatch.setenv("BUGHUNTER_AVAIL_BREAKER", "0")
     net = Net(status={ORIGIN_A: 429})
     clients = wire(monkeypatch, net)
     leads = [lead("ssti", HOST), lead("xss", HOST, "/search", "q"), lead("sqli", HOST, "/i", "id")]
@@ -1742,6 +1758,9 @@ def _segment_fixed_point(value: str) -> bool:
 def test_i634_seeded_traffic_never_reaches_a_record_nor_a_line(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
         autos: list[AutoResult]) -> None:
+    # S18-E (PLAN §S18E.11(A)3): replayed under the opt-out (this fake ReAct does not catch the
+    # breaker's refusal of its 9th request); the armed benign scene is I651.
+    monkeypatch.setenv("BUGHUNTER_AVAIL_BREAKER", "0")
     net = Net(status={ORIGIN_A: 429}, seeded=True)
     clients = wire(monkeypatch, net)
     refusals: list[str] = []
@@ -1850,7 +1869,8 @@ S18D_CLI_PINS = {
     "_outside_window": "c95a4efac5d51850e35f0a03c709da07f275fc4bef0d8bc1f5b4f277f7ab7e2b",
     "_unreachable_reporter": "12d925993c9af586b38f2f5163951a109f47bca30ea18a7172239fcb3ca26744",
     "_load_accounts": "2040d37f41913b5babbdaf7267204a95b13ea8e95fc4dc01dda1a1a9f2a44410",
-    "_print_auto_summary": "650ea28b4ab61d02af383d8ad1315d21b6a9f60625cbc82bddfc0f1d2723cce1",
+    # S18-E (PLAN §S18E.11(A)4): RECALCULATED on the S18-E definition (third summary line).
+    "_print_auto_summary": "d4a9c1f5cc5b7d37df54750ae3ed8186f73b78270ca9488933d908b09a46db0a",
     "_print_auto_drafts": "3fb6b211fba421e901df9d9b6eba896584bd6b817a0dabf9059f4e5977109fe6",
     "_fail": "530ce14109348d77d2515d1b584c7038c82f6aa98a940714a62d77a1d0303464",
 }
@@ -1890,14 +1910,23 @@ S18D_EMIT_PINS = {
         "0d1122da01d5fdae6a58458dd7c42cde3a4b9495ff230ffae17e74cb6bcccd9e",
     "human_resolution": "ceb745548ff8e2a347be095ff8c97a9c24fd2e6714798047f2cd38c9f502d0d2",
 }
+# S18-E (PLAN §S18E.11(A)4): the S18D_CLI_PINS amended since 73e4d50 (compared to the base by
+# "differs", never by equality).
+S18E_AMENDED = frozenset({"_print_auto_summary"})
 CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d33202"
 CLI_IMPORTS_SHA = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
     "llm", "skills", "eval", "integrations")]
+# S18-E (PLAN §S18E.11(A)4): per-FILE exclusions of autohunt.py and scope_guard.py (compensated
+# by the d78cf18 pins of I654 in tests/test_availability_breaker.py).
 FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/tools/http.py",
                 "src/bughunter/escalation/record.py", "src/bughunter/escalation/store.py",
-                "src/bughunter/config.py", "tests/golden", "tests/fixtures"]
+                "src/bughunter/config.py", "tests/golden", "tests/fixtures",
+                ":(exclude)src/bughunter/orchestrator/autohunt.py",
+                ":(exclude)src/bughunter/security/scope_guard.py",
+                # S18-E (PLAN §S18E.15.4): per-FILE exclusion of the csrf restore edit (I659).
+                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py"]
 
 
 def _all_imports(source: str) -> list[str]:
@@ -1931,13 +1960,19 @@ def test_i636_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
         pytest.skip("git history unavailable: the content pins above are the guard")
     cli_src = _show("src/bughunter/cli.py")
     cli_base = _definition_hashes(cli_src)
-    assert {n: cli_base[n] for n in S18D_CLI_PINS} == S18D_CLI_PINS
+    # S18-E (PLAN §S18E.11(A)4): equality for the pins NOT amended; the amended ones DIFFER.
+    kept = {n: v for n, v in S18D_CLI_PINS.items() if n not in S18E_AMENDED}
+    assert {n: cli_base[n] for n in kept} == kept
+    assert all(cli_base[n] != S18D_CLI_PINS[n] for n in S18E_AMENDED)  # never stale
+    assert set(S18D_CLI_PINS) >= S18E_AMENDED
     assert _sha_lines(sorted(cli_base)) == CLI_NAMES_SHA
     assert _sha_lines(_all_imports(cli_src)) == CLI_IMPORTS_SHA
     emit_base = _definition_hashes(_show("src/bughunter/escalation/emit.py"))
     assert set(emit_base) == set(S18D_EMIT_PINS) | {"emit_auto_escalations"}
     assert {n: emit_base[n] for n in S18D_EMIT_PINS} == S18D_EMIT_PINS
-    for paths in (["src/bughunter/orchestrator/autohunt.py", "src/bughunter/tools/vuln"],
+    # S18-E (PLAN §S18E.11(A)4): autohunt.py is pinned by I611 (amended) and I654 instead.
+    # S18-E (PLAN §S18E.15.4): csrf_probe.py excluded per FILE (pinned by I659 instead).
+    for paths in (["src/bughunter/tools/vuln", ":(exclude)src/bughunter/tools/vuln/csrf_probe.py"],
                   FROZEN_PATHS):
         diff = _git("diff", "--quiet", BASE, "--", *paths)
         assert diff is not None and diff.returncode == 0, paths
@@ -1954,8 +1989,9 @@ SHARED_2 = (
     "`LOGIC_INTENDED_BEHAVIOR_UNCLEAR` (notebook/hunt : lead business-logic advisory), "
     "`SCOPE_AUTOMATION_POLICY_CONFLICT` (hunt/validate : passe arrêtée hors de la fenêtre "
     "horaire de `scope.json`) et `RISK_AVAILABILITY_OR_RATE_LIMIT` (hunt/validate : pic de "
-    "réponses 429/503 du serveur sur une origine, enregistré seulement, sans action "
-    "automatique). `bughunter notebook` enregistre `AUTH_SECOND_ACCOUNT_NEEDED` et "
+    "réponses 429/503 du serveur sur une origine ; bughunter n'envoie alors plus aucune requête "
+    "à cette origine jusqu'à la fin de la commande). `bughunter notebook` enregistre "
+    "`AUTH_SECOND_ACCOUNT_NEEDED` et "
     "`LOGIC_INTENDED_BEHAVIOR_UNCLEAR` dès le routage, même si aucune passe auto ne tourne "
     "ensuite ; chaque situation n'est enregistrée qu'une fois (une relance affiche `0 recorded, "
     "N already present`). Quand une sortie affiche une ligne "
@@ -1965,8 +2001,16 @@ SHARED_2 = (
     "autres situations (MFA, CAPTCHA/WAF, pic de 403, écriture destructive ou "
     "financière, finding HIGH/CRITICAL) n'ont pas de détecteur : décris-les en clair, sans "
     "code.")
+# S18-E (PLAN §S18E.11(A)5): SHARED_2 carries the §S18E.10(1) replacement; SHARED_2_BASE undoes
+# it FIRST, then the 3 replacements of §S18D.8(1).
+S18E_SHARED_AFTER = ("(hunt/validate : pic de réponses 429/503 du serveur sur une origine ; "
+                     "bughunter n'envoie alors plus aucune requête à cette origine jusqu'à la "
+                     "fin de la commande).")
+S18E_SHARED_BEFORE = ("(hunt/validate : pic de réponses 429/503 du serveur sur une origine, "
+                      "enregistré seulement, sans action automatique).")
 # The §S18C.8 text it replaces: the 3 replacements of §S18D.8(1), reversed.
-SHARED_2_BASE = (SHARED_2.replace("six situations", "cinq situations")
+SHARED_2_BASE = (SHARED_2.replace(S18E_SHARED_AFTER, S18E_SHARED_BEFORE)
+                 .replace("six situations", "cinq situations")
                  .replace("(notebook/hunt : lead business-logic advisory), "
                           "`SCOPE_AUTOMATION_POLICY_CONFLICT`",
                           "(notebook/hunt : lead business-logic advisory) et "
@@ -1982,6 +2026,29 @@ README_OLD = ("cinq situations dans `escalations.jsonl` avec un `reason_code`",
               "`SCOPE_AUTOMATION_POLICY_CONFLICT`) ;")
 README_NEW = ("six situations dans `escalations.jsonl` avec un `reason_code`",
               "`SCOPE_AUTOMATION_POLICY_CONFLICT`, `RISK_AVAILABILITY_OR_RATE_LIMIT`) ;")
+# S18-E (PLAN §S18E.11(A)5): the file-specific S18-E edits (§S18E.10(2)(3)(4)) as (after, before)
+# couples, undone (each present EXACTLY once) before comparing to the base.
+S18E_DOC_EDITS: dict[str, tuple[tuple[str, str], ...]] = {
+    "bh-hunt": (
+        ("- S'il y en a une : `auto-hunt: availability breaker skipped_quarantined=…`.\n", ""),
+        ("Au-delà de 15 % de 429/503 sur au moins 8 réponses d'une même origine (fenêtre de "
+         "30 s), bughunter met cette origine en quarantaine jusqu'à la fin de la commande et "
+         "saute les leads restants vers elle (`skipped_quarantined`) ; sous ce seuil, bughunter "
+         "ne réagit à aucun 429/503, et ce résumé n'en compte aucun.",
+         "bughunter ne réagit à aucun 429/503, et ce résumé n'en compte aucun."),
+    ),
+    "bh-validate": (
+        ("avec éventuellement `auto-validate: rate_limit waits=… skipped_rate_limited=…` puis "
+         "`auto-validate: availability breaker skipped_quarantined=…`. Ces compteurs "
+         "`rate_limit` mesurent le pacing **local** de bughunter, pas des 429/503 du serveur ; "
+         "`skipped_quarantined` compte les findings non re-testés (laissés en brouillon) parce "
+         "que leur origine a dépassé 15 % de 429/503 sur au moins 8 réponses (quarantaine "
+         "jusqu'à la fin de la commande).",
+         "avec éventuellement `auto-validate: rate_limit waits=… skipped_rate_limited=…`. Ces "
+         "compteurs `rate_limit` mesurent le pacing **local** de bughunter, pas des 429/503 du "
+         "serveur."),
+    ),
+}
 
 
 def _escalation_paragraphs(name: str) -> list[str]:
@@ -2012,6 +2079,10 @@ def test_i637_only_the_frozen_doc_lines_changed_since_the_base() -> None:
     for name in SEVEN:
         rel = f".claude/commands/{name}.md"
         now = (REPO / rel).read_text(encoding="utf-8")
+        # S18-E (PLAN §S18E.11(A)5): undo this file's own S18-E edits first (each exactly once).
+        for after, before in S18E_DOC_EDITS.get(name, ()):
+            assert now.count(after) == 1, (name, after)
+            now = now.replace(after, before)
         assert now.count(SHARED_2) == 1, name
         assert now.replace(SHARED_2, SHARED_2_BASE) == _show(rel), name
     readme = (REPO / ".claude" / "README.md").read_text(encoding="utf-8")

@@ -1197,6 +1197,9 @@ def _print_auto_summary(mode: str, result: AutoResult) -> None:
     if result.rate_limit_waits + result.skipped_rate_limited > 0:
         print(f"{mode}: rate_limit waits={result.rate_limit_waits} "
               f"skipped_rate_limited={result.skipped_rate_limited}")
+    # S18-E (§S18E.6): a THIRD line, only when leads were skipped for a quarantined origin.
+    if result.skipped_quarantined > 0:
+        print(f"{mode}: availability breaker skipped_quarantined={result.skipped_quarantined}")
 
 
 def _print_auto_drafts(result: AutoResult, memory: Memory) -> None:
@@ -1219,6 +1222,7 @@ def _run_pure_autohunt(
     """
     guard = config.build_guard(scope, args.target)
     http = HttpClient(guard)
+    http.arm_availability_breaker()  # S18-E (§S18E.6): this command's client only
     memory = _memory(args.target)
     ctx = _recon_ctx(args.target)
     sessions = SessionStore()
@@ -1255,6 +1259,7 @@ def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
     """
     guard = config.build_guard(scope, args.target)
     http = HttpClient(guard)
+    http.arm_availability_breaker()  # S18-E (§S18E.6): this command's client only
     memory = _memory(args.target)
     ctx = _recon_ctx(args.target)
     sessions = SessionStore()
@@ -1343,6 +1348,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     if scope is None:
         return 2
     deps, http = _build_deps(args, scope, card)
+    http.arm_availability_breaker()  # S18-E (§S18E.6): ONE client for every hunt path
     if (
         sqli is not None and not enable_second_order
         and any(p.setter is not None for p in sqli[1])
@@ -1635,6 +1641,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         )
         return 2
     deps, http = _build_deps(args, scope, card)
+    http.arm_availability_breaker()  # S18-E (§S18E.6): this command's client only
     print(f"target={args.target} model={card.id} {thinking_label(card)}")
     validated: list[Finding] = []
     try:

@@ -22,11 +22,20 @@ S18-D (§S18D.3): a READ-ONLY count of the statuses of the REAL responses, per o
 window of 30 s, :class:`AvailabilityObserver`, fed once per response just before ``request()``
 returns, at the instant already read for it); nothing here acts on it nor writes anything. The
 CLI reads :attr:`HttpClient.availability_signals`.
+
+S18-E (§S18E.3): a client ARMED by the CLI ``hunt`` / ``validate`` command
+(:meth:`HttpClient.arm_availability_breaker`) refuses, BEFORE anything is paced, checked, counted
+or sent, every request to an origin the observer has signalled, until the end of the command
+(:class:`OriginQuarantined`); only a global halt (kill-switch, stop) wins over it. The quarantine
+lives in memory in that one client: a new command starts clean. Opt-out:
+``BUGHUNTER_AVAIL_BREAKER=0`` (exact value) leaves the client unarmed — observation unchanged.
+Nothing is written.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -36,7 +45,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from bughunter.security import ScopeGuard, halt_for
+from bughunter.security import Decision, ScopeGuard, halt_for
 from bughunter.security.policy import TestCategory
 from bughunter.security.scope_guard import RateLimiter
 
@@ -69,6 +78,7 @@ AVAIL_RATE_PERCENT: Final = 15  # signal iff hits * 100 > 15 * samples (integers
 AVAIL_STATUSES: Final = frozenset({429, 503})  # the ONLY statuses counted as hits
 AVAIL_MAX_ORIGINS: Final = 64  # origins tracked at once, and signals kept
 AVAIL_MAX_SAMPLES: Final = 1024  # most recent samples kept per window
+AVAIL_BREAKER_ENV: Final = "BUGHUNTER_AVAIL_BREAKER"  # S18-E: exactly "0" leaves a client unarmed
 
 
 class AvailabilitySignal(NamedTuple):
@@ -102,8 +112,9 @@ class AvailabilityObserver:
     """PURE per-origin sliding window of response statuses (S18-D, §S18D.3): no I/O, no clock,
     no sleep, never raises. Every observed response is a SAMPLE; only :data:`AVAIL_STATUSES`
     are HITS. An origin crossing the threshold is signalled ONCE (counts frozen at the first
-    crossing, its window released); a signal is never removed nor changed. Nothing reads the
-    signals to skip, delay or refuse a request."""
+    crossing, its window released); a signal is never removed nor changed. The observer itself
+    never skips, delays nor refuses a request; an ARMED :class:`HttpClient` refuses the
+    signalled origins (S18-E)."""
 
     def __init__(self) -> None:
         self._windows: dict[str, list[tuple[float, bool]]] = {}
@@ -150,8 +161,26 @@ class AvailabilityObserver:
         return tuple(self._signals[origin] for origin in sorted(self._signals))
 
 
+class OriginQuarantined(ScopeViolation):
+    """S18-E (§S18E.3): a LOCAL refusal to emit — the request's origin crossed the S18-D 429/503
+    threshold earlier in this command and the client is armed; NOTHING was sent. A
+    :class:`ScopeViolation` (reason ``ORIGIN_QUARANTINED``), never a ``Halt`` nor a transport
+    error; its ``detail`` carries the origin (netloc) ONLY — never a path, query, userinfo,
+    fragment, header or body."""
+
+    def __init__(self, origin: str) -> None:
+        self.origin = origin
+        super().__init__(Decision(
+            False, "ORIGIN_QUARANTINED",
+            f"origin {origin} quarantined for the rest of this command after a 429/503 "
+            "spike; request not sent"))
+
+
 class HttpClient:
     """Minimal HTTP client that cannot send an un-checked request."""
+
+    _breaker: bool = False  # S18-E: unarmed by default; set (True only) by arm_availability_breaker
+    _quarantine_exempt: bool = False  # S18-E (§S18E.15): set only inside quarantine_exempt()
 
     def __init__(
         self,
@@ -202,8 +231,25 @@ class HttpClient:
     def availability_signals(self) -> tuple[AvailabilitySignal, ...]:
         """S18-D (§S18D.3): the origins whose REAL responses crossed the 429 / 503 threshold,
         sorted by origin; MONOTONIC for the life of the client, readable after ``close()``.
-        Read-only: nothing in this client skips, delays or refuses a request because of it."""
+        The observer never acts; an ARMED client (S18-E) refuses these origins
+        (:attr:`quarantined_origins`)."""
         return self._availability.signals
+
+    def arm_availability_breaker(self) -> bool:
+        """S18-E (§S18E.3): arm THIS client's availability breaker, unless the environment
+        variable ``BUGHUNTER_AVAIL_BREAKER`` is EXACTLY ``"0"`` (read once, here; any other value,
+        absence included, arms). MONOTONIC: never disarms. Returns whether the client is armed."""
+        if os.environ.get(AVAIL_BREAKER_ENV) != "0":
+            self._breaker = True
+        return self._breaker
+
+    @property
+    def quarantined_origins(self) -> tuple[str, ...]:
+        """S18-E (§S18E.3): the origins this client refuses — those of
+        :attr:`availability_signals` when armed (sorted, MONOTONIC), else ``()``."""
+        if not self._breaker:
+            return ()
+        return tuple(signal.origin for signal in self.availability_signals)
 
     @contextmanager
     def rate_limit_waiting(self, max_waits: int) -> Iterator[None]:
@@ -221,6 +267,50 @@ class HttpClient:
             yield
         finally:
             self._rl_max_waits = previous
+
+    @contextmanager
+    def quarantine_exempt(self) -> Iterator[None]:
+        """S18-E (§S18E.15): for the duration of the block, the availability-quarantine gate
+        refuses nothing — ONLY that gate is skipped: pacing, the guard's ``check_url`` (halts,
+        scope, exclusions, category, rate limit, hourly cap), the S16 wait, identity, journal,
+        counter and observation apply unchanged. Reserved for the RESTORE that undoes a state
+        change the same probe run has just made (``csrf_probe``). The previous state is restored
+        on exit (normal, exception or ``Halt``); nesting is allowed. No clock, no sleep, no I/O;
+        an unarmed client is unaffected."""
+        previous = self._quarantine_exempt
+        self._quarantine_exempt = True
+        try:
+            yield
+        finally:
+            self._quarantine_exempt = previous
+
+    def _quarantine_gate(
+        self, method: str, url: str, category: TestCategory, mutating: bool,
+    ) -> None:
+        """S18-E (§S18E.3): refuse a request to a quarantined origin BEFORE anything else (no
+        pacing, no guard event, no wait, no count, no transport). Unarmed, inside
+        :meth:`quarantine_exempt`, no signalled origin, or another origin => returns with no
+        observable effect. A global halt (the NON-consuming ``check_halt``) wins; the refusal is
+        journaled when a journal exists."""
+        if not self._breaker or self._quarantine_exempt:
+            return
+        quarantined = self.quarantined_origins
+        if not quarantined:
+            return
+        origin = _origin(url)
+        if origin is None or origin not in quarantined:
+            return
+        halted = self._guard.check_halt()  # kill-switch / stop only: consumes nothing, no clock
+        audit = self._guard.audit
+        if not halted.allow:
+            if audit is not None:
+                audit.refused(method=method, url=url, category=category, mutating=mutating,
+                              reason=halted.reason, halt=True)
+            raise halt_for(halted)
+        if audit is not None:
+            audit.refused(method=method, url=url, category=category, mutating=mutating,
+                          reason="ORIGIN_QUARANTINED", halt=False)
+        raise OriginQuarantined(origin)
 
     def _pace(self) -> None:
         """S-RATE-1: mirror the guard's sliding window, but BLOCK instead of DENY.
@@ -256,7 +346,8 @@ class HttpClient:
         mutating: bool = False,
         content: bytes | None = None,
     ) -> HttpResponse:
-        self._pace()  # S-RATE-1: FIRST — before the guard, journaling, transport, counter.
+        self._quarantine_gate(method, url, category, mutating)  # S18-E: before ANYTHING else
+        self._pace()  # S-RATE-1: right after the S18-E gate — before the guard, journal, counter.
         audit = self._guard.audit  # S4-6: the unattended journal; None => today's code path
         decision = self._guard.check_url(url, category, mutating=mutating)
         # S16 (§S16.3): wait mode only (max_waits > 0). A RATE_LIMITED refusal sleeps ONE window

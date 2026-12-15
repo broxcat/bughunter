@@ -64,7 +64,7 @@ from bughunter.security import Scope, ScopeGuard
 from bughunter.security.policy import TestCategory
 from bughunter.security.scope import is_excluded
 from bughunter.tools.base import RunCtx, ScopeViolation, SessionStore
-from bughunter.tools.http import HttpClient
+from bughunter.tools.http import HttpClient, OriginQuarantined
 from bughunter.tools.vuln.cmdi_probe import CmdiProbe
 from bughunter.tools.vuln.cors_probe import CorsProbe
 from bughunter.tools.vuln.nosqli_probe import NosqliProbe
@@ -189,6 +189,7 @@ class AutoResult:
     unreachable: list[UnreachableSkip] = field(default_factory=list)
     skipped_rate_limited: int = 0  # S16: leads whose probe exhausted the RATE_LIMITED waits
     rate_limit_waits: int = 0  # S16: delta of ``http.rate_limit_waits`` over the pass
+    skipped_quarantined: int = 0  # S18-E: leads skipped because their origin is quarantined
 
 
 # --- the ONE read: leads.json (fail closed) --------------------------------------------------
@@ -736,6 +737,11 @@ def run_autohunt(
     (a ``RATE_LIMITED`` send waits one window, re-checked by the guard). A probe whose waits are
     exhausted (``ScopeViolation`` [RATE_LIMITED]) SKIPS only that lead (``skipped_rate_limited``;
     not probed, not seeded, no decide); any other ``ScopeViolation`` and ``Halt`` propagate.
+
+    S18-E (§S18E.5): a probe refused because its origin is quarantined by an armed client
+    (``OriginQuarantined``, caught BEFORE any other ``ScopeViolation``) SKIPS only that lead
+    (``skipped_quarantined``; not probed, not seeded, no decide, outside the budget caps,
+    ``on_unreachable`` never called); the pass goes on with the other leads and never aborts.
     """
     raw = load_leads(target)
     eligibles = eligible_leads(raw, configured_families=configured_families)
@@ -747,6 +753,7 @@ def run_autohunt(
     skipped_non_pilotable = _count_non_pilotable(raw, configured_families)
     unreachable: list[UnreachableSkip] = []
     skipped_rate_limited = 0
+    skipped_quarantined = 0
     known = known_origins(memory)  # ONE snapshot per pass (S15.2)
     by_id = {e.id: e for e in memory.endpoints()}  # S11-B: ONE map per pass for `in` resolution
     waits_before = http.rate_limit_waits
@@ -777,6 +784,9 @@ def run_autohunt(
             except httpx.TransportError as exc:
                 _record_unreachable(unreachable, family, url, exc, on_unreachable)
                 continue
+            except OriginQuarantined:
+                skipped_quarantined += 1  # S18-E: origin quarantined => skip THIS lead only
+                continue
             except ScopeViolation as exc:
                 if exc.decision.reason != "RATE_LIMITED":
                     raise  # a real scope refusal stays fatal (fail closed)
@@ -802,6 +812,7 @@ def run_autohunt(
         unreachable=unreachable,
         skipped_rate_limited=skipped_rate_limited,
         rate_limit_waits=http.rate_limit_waits - waits_before,
+        skipped_quarantined=skipped_quarantined,
     )
 
 
@@ -853,6 +864,10 @@ def run_autovalidate(
     Same S15 origin resolution and transport-only per-lead skip as :func:`run_autohunt`, and the
     same S16 bounded RATE_LIMITED wait + per-lead skip (the draft is left as is); it never seeds
     an endpoint.
+
+    S18-E (§S18E.5): a re-test refused because its origin is quarantined by an armed client
+    (``OriginQuarantined``) SKIPS only that draft (``skipped_quarantined``; no decide, the draft
+    is left as is, never retracted); the pass goes on and never aborts.
     """
     eligibles = eligible_leads(load_leads(target), configured_families=configured_families)
     endpoints = {e.id: e for e in memory.endpoints()}
@@ -865,6 +880,7 @@ def run_autovalidate(
     skipped_no_config_room = 0
     unreachable: list[UnreachableSkip] = []
     skipped_rate_limited = 0
+    skipped_quarantined = 0
     known = known_origins(memory)  # ONE snapshot per pass (S15.2)
     waits_before = http.rate_limit_waits
     with http.rate_limit_waiting(AUTO_RATE_LIMIT_MAX_WAITS):  # S16: scoped to the lead loop
@@ -912,6 +928,9 @@ def run_autovalidate(
             except httpx.TransportError as exc:
                 _record_unreachable(unreachable, family, url, exc, on_unreachable)
                 continue
+            except OriginQuarantined:
+                skipped_quarantined += 1  # S18-E: origin quarantined => skip; draft untouched
+                continue
             except ScopeViolation as exc:
                 if exc.decision.reason != "RATE_LIMITED":
                     raise  # a real scope refusal stays fatal (fail closed)
@@ -935,4 +954,5 @@ def run_autovalidate(
         unreachable=unreachable,
         skipped_rate_limited=skipped_rate_limited,
         rate_limit_waits=http.rate_limit_waits - waits_before,
+        skipped_quarantined=skipped_quarantined,
     )

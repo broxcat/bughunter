@@ -1024,15 +1024,18 @@ def _definition_hashes(source: str) -> dict[str, str]:
 # TRANCHE pins (S18-C, PLAN I623(b), amendment rule of I611): computed on `git show 819e1fc:…`.
 # A later increment that changes one of these definitions AMENDS the pin explicitly.
 # S18-D (PLAN §S18D.9): the S18D_AMENDED pins are RECALCULATED on the S18-D definitions.
+# S18-E (PLAN §S18E.11(B)): cmd_hunt, _run_pure_autohunt, _run_pure_autovalidate and cmd_validate
+# RECALCULATED on the S18-E definitions (one breaker-arming statement each); S18D_AMENDED now
+# reads "amended since 819e1fc".
 CLI_PINS = {
-    "cmd_hunt": "7d7f53173e74700603e0dd126b06fc8777ca328aa075b99cf962905b6d3817da",
-    "_run_pure_autohunt": "0b49576a6d2b36a648b7baec2190f285f8ee10120097acdd8f2075ef791e45e4",
-    "_run_pure_autovalidate": "593571410d1952f3e40daa28e755f17f3541b40b2e5363e3a352e0e3d543a86c",
+    "cmd_hunt": "bde423502be6cedc5d661be4a7b0f8f2ac0579a745f99545522d150e68aa239e",
+    "_run_pure_autohunt": "3ede1044dff56cdc1eab2b5187938d1fff0f46e2a798425f13d4095f8b27e7a8",
+    "_run_pure_autovalidate": "de91b36a455b7f094e9b801aaebfe1c0987237baf1e3d229358aeb06bc518565",
     "_emit_auto_escalations": "9ec170ae49686ef226bf86944d8690995bce75414fa70449b5522328ad529fa4",
     "_collecting_reporter": "a812981ef5d5622f050866db4360f2ea9e3e6a5ef03b7340194e65cf44f3f26f",
     "_outside_window": "c95a4efac5d51850e35f0a03c709da07f275fc4bef0d8bc1f5b4f277f7ab7e2b",
     "_load_accounts": "2040d37f41913b5babbdaf7267204a95b13ea8e95fc4dc01dda1a1a9f2a44410",
-    "cmd_validate": "5e97eba5549bce633b197522c8742925b2c804c67af68aa81b236de16d755c50",
+    "cmd_validate": "75435168a692a527ed61296844e14140d83eedac7b8f5e8829883c213d3b0809",
     "cmd_report": "fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef",
     "cmd_escalations": "2591ff271767c10fb00ff1f903b794e7aae556eebd2521ef1f85d5712f78a907",
 }
@@ -1077,7 +1080,11 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 "src/bughunter/campaign", "src/bughunter/runner", "src/bughunter/memory",
                 "src/bughunter/security", "src/bughunter/escalation/record.py",
                 "src/bughunter/escalation/store.py", "tests/golden", "tests/fixtures",
-                ":(exclude)src/bughunter/tools/http.py"]
+                ":(exclude)src/bughunter/tools/http.py",
+                ":(exclude)src/bughunter/orchestrator/autohunt.py",
+                ":(exclude)src/bughunter/security/scope_guard.py",
+                # S18-E (PLAN §S18E.15.4): per-FILE exclusion of the csrf restore edit (I659).
+                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py"]
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:

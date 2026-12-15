@@ -85,6 +85,8 @@ from bughunter.tools.safety import redact_observation_text
 REPO = Path(__file__).resolve().parents[1]
 AUTOHUNT = REPO / "src" / "bughunter" / "orchestrator" / "autohunt.py"
 AUTOHUNT_SHA256_AT_BASE = "445a85f838e1e9e5b1c5534fc4a9412b5de88d98c3ac9efa4604d1cc147a9688"
+# S18-E (PLAN §S18E.11(C)): the S18-E content of autohunt.py (OriginQuarantined per-lead skip).
+AUTOHUNT_SHA256_S18E = "66f958444fa5dce790f6f1e7bae17e6391743eb74993b52f36cf3dd13b7b9617"
 BASE = "3b99b8f"
 CARD = str(REPO / "tests" / "fixtures" / "offline-card.yaml")
 
@@ -1092,9 +1094,13 @@ def test_i611_autohunt_is_untouched() -> None:
     """TRANCHE pin (S18-B, PLAN I611): ``AUTOHUNT_SHA256_AT_BASE`` is the content of
     ``autohunt.py`` at 3b99b8f and pins THIS tranche only. A later increment that changes
     ``autohunt.py`` AMENDS this test explicitly (new value + a mention in its own PLAN
-    section, like the frozen-legacy skill pin); it never deletes nor silently bypasses it."""
+    section, like the frozen-legacy skill pin); it never deletes nor silently bypasses it.
+
+    S18-E (PLAN §S18E.11(C)): amended — the content is pinned EXACTLY at
+    ``AUTOHUNT_SHA256_S18E``, and the provenance is proven: ``git show 3b99b8f`` still hashes to
+    ``AUTOHUNT_SHA256_AT_BASE`` (kept), which differs from the S18-E value."""
     data = AUTOHUNT.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_AT_BASE
+    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_S18E
     assert b"escalation" not in data
     try:
         known = subprocess.run(["git", "cat-file", "-e", f"{BASE}^{{commit}}"], cwd=REPO,
@@ -1103,9 +1109,12 @@ def test_i611_autohunt_is_untouched() -> None:
         known = False
     if not known:
         pytest.skip("git history unavailable: the content hash above is the guard")
-    diff = subprocess.run(["git", "diff", "--quiet", BASE, "--",
-                           "src/bughunter/orchestrator/autohunt.py"], cwd=REPO, check=False)
-    assert diff.returncode == 0
+    # S18-E (PLAN §S18E.11(C)): PROVENANCE chain instead of `git diff --quiet` (never stale).
+    shown = subprocess.run(["git", "show", f"{BASE}:src/bughunter/orchestrator/autohunt.py"],
+                           cwd=REPO, capture_output=True, check=False)
+    assert shown.returncode == 0
+    assert hashlib.sha256(shown.stdout).hexdigest() == AUTOHUNT_SHA256_AT_BASE
+    assert AUTOHUNT_SHA256_AT_BASE != AUTOHUNT_SHA256_S18E
 
 
 # --- I615 benign (emitter side) --------------------------------------------------------------

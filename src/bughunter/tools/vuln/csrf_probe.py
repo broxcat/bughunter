@@ -262,7 +262,10 @@ class CsrfProbe:
         if state_changed and restore_fields:
             restore_attempted = True
             restore_req = self._request_fields(form_fields, restore_fields, token_fields)
-            r_restore = self._send(method, url, restore_req, success_attempt_headers)
+            # S18-E (PLAN §S18E.15): the restore undoes the change made just above, so the
+            # availability quarantine never blocks it; the guard and the pacer still apply.
+            with self._http.quarantine_exempt():
+                r_restore = self._send(method, url, restore_req, success_attempt_headers)
             restore_ok = r_restore.status < 400
             dumps.append(_dump("restore", method, url, restore_req, r_restore))
 
