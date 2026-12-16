@@ -1099,7 +1099,9 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/tools/recon/http_fetch.py",
                 ":(exclude)src/bughunter/tools/finding_verifier.py",
                 ":(exclude)src/bughunter/tools/emit_finding.py",
-                ":(exclude)src/bughunter/orchestrator/tools_registry.py"]
+                ":(exclude)src/bughunter/orchestrator/tools_registry.py",
+                # T1 (PLAN §T1.6): per-FILE, compensated by I688
+                ":(exclude)src/bughunter/security/scope.py"]
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:

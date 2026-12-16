@@ -1945,7 +1945,10 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/tools/recon/http_fetch.py",
                 ":(exclude)src/bughunter/tools/finding_verifier.py",
                 ":(exclude)src/bughunter/tools/emit_finding.py",
-                ":(exclude)src/bughunter/orchestrator/tools_registry.py"]
+                ":(exclude)src/bughunter/orchestrator/tools_registry.py",
+                # T1 (PLAN §T1.6): per-FILE, compensated by I688
+                ":(exclude)src/bughunter/security/scope.py",
+                ":(exclude)src/bughunter/config.py"]
 
 
 def _all_imports(source: str) -> list[str]:

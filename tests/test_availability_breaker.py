@@ -2279,7 +2279,10 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                ":(exclude)src/bughunter/tools/finding_verifier.py",
                ":(exclude)src/bughunter/tools/emit_finding.py",
                ":(exclude)src/bughunter/orchestrator/tools_registry.py",
-               "src/bughunter/config.py", "tests/golden", "tests/fixtures", "tests/conftest.py"]
+               "src/bughunter/config.py", "tests/golden", "tests/fixtures", "tests/conftest.py",
+               # T1 (PLAN §T1.6): per-FILE, compensated by I688
+               ":(exclude)src/bughunter/security/scope.py",
+               ":(exclude)src/bughunter/config.py"]
     quiet = _git("diff", "--quiet", BASE, "--", *frozen)
     assert quiet is not None and quiet.returncode == 0
 

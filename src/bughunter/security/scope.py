@@ -423,16 +423,61 @@ SCOPE_UA_ERROR: Final = ("scope.json 'user_agent' must be a string of 1 to 256 p
                          "characters")
 
 
+# T1 (PLAN §T1.2-§T1.4): per-program identity headers. Fixed messages, never the value.
+IDENTITY_HEADERS_MAX: Final = 16
+IDENTITY_HEADER_NAME_MAX: Final = 64
+IDENTITY_HEADER_VALUE_MAX: Final = 256
+IDENTITY_DENIED_NAMES: Final[frozenset[str]] = frozenset({
+    "user-agent",
+    # framing / connection
+    "host", "transfer-encoding", "connection", "keep-alive", "upgrade", "te", "trailer",
+    "expect",
+    # credentials
+    "cookie", "authorization",
+    # per-request (set by the probes / the client; identify() would override them everywhere)
+    "origin", "referer", "accept", "accept-encoding", "range",
+    # routing / forwarding (rewrite host / path / method server-side, after the scope check)
+    "forwarded", "x-real-ip", "x-original-url", "x-rewrite-url", "x-http-method-override",
+    "x-http-method", "x-method-override", "x-host",
+})
+IDENTITY_DENIED_PREFIXES: Final[tuple[str, ...]] = (
+    "content-", "proxy-", "x-forwarded-", "x-bughunter-")
+IDENTITY_PREFIX_EXCEPTIONS: Final[frozenset[str]] = frozenset({"x-bughunter-researcher"})
+# RFC 9110 tchar; FULLMATCH only (never match / ^...$: ``$`` accepts a trailing newline).
+_HEADER_TOKEN_RE: Final = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+SCOPE_IDENTITY_ERROR: Final = "scope.json 'identity' must be an object whose only key is 'headers'"
+SCOPE_IDENTITY_HEADERS_ERROR: Final = (
+    "scope.json 'identity.headers' must be an object of at most 16 headers: each name an RFC 9110 "
+    "token of 1 to 64 characters, each value a string of 1 to 256 printable ASCII characters "
+    "without leading or trailing space")
+SCOPE_IDENTITY_DENIED_ERROR: Final = (
+    "scope.json 'identity.headers' must not set User-Agent (use 'user_agent'), a credential, "
+    "a framing, routing or forwarding header, a per-request header or a reserved X-Bughunter-* "
+    "header")
+SCOPE_IDENTITY_DUPLICATE_ERROR: Final = (
+    "scope.json 'identity.headers' names must be unique, case-insensitively")
+
+
+@dataclass(frozen=True)
+class ScopeIdentity:
+    """Per-program attribution headers (T1). ``headers``: (name, value) in scope.json order,
+    name casing kept, NEVER empty (an empty block normalises to ``Scope.identity = None``)."""
+
+    headers: tuple[tuple[str, str], ...]
+
+
 @dataclass(frozen=True)
 class Scope:
     """A loaded ``scope.json``: authorised assets + deny-wins exclusions (+ the program's
     optional authorised hours, S4-2) (+ the workspace's own User-Agent, S9: authoritative
-    when set, ``None`` => ``config.toml`` / env / fallback)."""
+    when set, ``None`` => ``config.toml`` / env / fallback) (+ the program's identity
+    headers, T1: ``identity.headers``, ``None`` when absent / ``null`` / empty)."""
 
     assets: list[ScopeAsset]
     exclusions: list[str]
     time_windows: tuple[TimeWindow, ...] = ()
     user_agent: str | None = None
+    identity: ScopeIdentity | None = None
 
     def allows_host(self, host: str) -> bool:
         return any(asset_allows_host(a, host) for a in self.assets)
@@ -444,7 +489,8 @@ class Scope:
 def load_scope(path: str | Path) -> Scope:
     """Load and validate ``scope.json`` ({"assets": [...], "exclusions": [...]}, optional
     ``time_windows`` and ``user_agent``: absent / ``null`` => ``None``, invalid =>
-    ``ScopeError(SCOPE_UA_ERROR)``)."""
+    ``ScopeError(SCOPE_UA_ERROR)``; optional ``identity`` = {"headers": {name: value}}:
+    absent / ``null`` / empty => ``None``, invalid => ``ScopeError``, T1)."""
     return parse_scope(Path(path).read_text(encoding="utf-8"))
 
 
@@ -463,9 +509,10 @@ def parse_scope(raw: str) -> Scope:
     user_agent = data.get("user_agent")
     if user_agent is not None and not is_valid_user_agent(user_agent):
         raise ScopeError(SCOPE_UA_ERROR)  # FAIL CLOSED, the value never echoed
+    identity = _load_identity(data.get("identity"))  # T1: after the UA check, before windows
     return Scope(assets=assets, exclusions=exclusions,
                  time_windows=_load_time_windows(data.get("time_windows", [])),
-                 user_agent=user_agent)
+                 user_agent=user_agent, identity=identity)
 
 
 _WINDOW_KEYS = frozenset({"start", "end", "tz"})
@@ -487,6 +534,54 @@ def _load_time_windows(raw: Any) -> tuple[TimeWindow, ...]:
         except ValueError as exc:
             raise ScopeError(f"scope.json time_windows[{i}]: {exc}") from None
     return tuple(windows)
+
+
+def _identity_name_ok(name: object) -> bool:
+    """An RFC 9110 token of 1..64 characters. CR / LF / NUL are refused EXPLICITLY
+    (anti header-splitting, redundant with the token by design); ``fullmatch`` only — a
+    ``$`` anchor would accept a trailing newline."""
+    return (isinstance(name, str)
+            and 1 <= len(name) <= IDENTITY_HEADER_NAME_MAX
+            and not any(c in name for c in ("\r", "\n", "\x00"))
+            and _HEADER_TOKEN_RE.fullmatch(name) is not None)
+
+
+def _identity_value_ok(value: object) -> bool:
+    """A string of 1..256 printable ASCII characters (0x20-0x7E: HTAB, DEL, non-ASCII
+    refused), CR / LF / NUL refused EXPLICITLY, no leading or trailing space."""
+    return (isinstance(value, str)
+            and 1 <= len(value) <= IDENTITY_HEADER_VALUE_MAX
+            and not any(c in value for c in ("\r", "\n", "\x00"))
+            and all(0x20 <= ord(c) <= 0x7E for c in value)
+            and value == value.strip(" "))
+
+
+def _load_identity(raw: Any) -> ScopeIdentity | None:
+    """``"identity": {"headers": {"Name": "Value", …}}`` (T1, optional). Absent / ``null`` /
+    ``{}`` / ``{"headers": {}}`` => ``None``; anything else invalid => ``ScopeError`` with a
+    FIXED message (never the offending name or value), in the order of PLAN §T1.3."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"headers"}:
+        raise ScopeError(SCOPE_IDENTITY_ERROR)
+    headers = raw.get("headers", {})
+    if not isinstance(headers, dict) or len(headers) > IDENTITY_HEADERS_MAX:
+        raise ScopeError(SCOPE_IDENTITY_HEADERS_ERROR)
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for name, value in headers.items():
+        if not _identity_name_ok(name) or not _identity_value_ok(value):
+            raise ScopeError(SCOPE_IDENTITY_HEADERS_ERROR)
+        lowered = name.lower()
+        if lowered in IDENTITY_DENIED_NAMES or (
+                lowered.startswith(IDENTITY_DENIED_PREFIXES)
+                and lowered not in IDENTITY_PREFIX_EXCEPTIONS):
+            raise ScopeError(SCOPE_IDENTITY_DENIED_ERROR)
+        if lowered in seen:
+            raise ScopeError(SCOPE_IDENTITY_DUPLICATE_ERROR)
+        seen.add(lowered)
+        out.append((name, value))
+    return ScopeIdentity(headers=tuple(out)) if out else None
 
 
 ASSET_FORMATS: tuple[str, ...] = get_args(AssetFormat)

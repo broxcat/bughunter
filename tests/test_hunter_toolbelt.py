@@ -667,6 +667,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         # escalation-caller enumeration in test_escalation_emit.py) stale; the eval-engineer
         # updated it to add cmd_hunt (set stays exact). Ripple un-enumerated in §S19B.9.
         "tests/test_escalation_emit.py",
+        # T1 (PLAN §T1.6): per-FILE, compensated by I688
+        "src/bughunter/security/scope.py", "src/bughunter/config.py",
+        "tests/test_scope_identity.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -974,7 +977,9 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               "src/bughunter/orchestrator/react.py", "src/bughunter/orchestrator/autohunt.py",
               "src/bughunter/orchestrator/pipeline.py", "src/bughunter/orchestrator/verticals.py",
               "src/bughunter/mcp", "src/bughunter/tools/vuln", "src/bughunter/escalation",
-              "src/bughunter/security", "tests/golden", "tests/fixtures", "tests/conftest.py"]
+              "src/bughunter/security", "tests/golden", "tests/fixtures", "tests/conftest.py",
+              # T1 (PLAN §T1.6): per-FILE, compensated by I688
+              ":(exclude)src/bughunter/security/scope.py"]
     diff = subprocess.run(["git", "diff", "--quiet", FIX_BASE, "--", *frozen], cwd=REPO,
                           capture_output=True, check=False)
     assert diff.returncode == 0
@@ -2000,8 +2005,10 @@ def _git_ok() -> bool:
 def test_i683_escalation_and_vuln_trees_are_untouched_since_base() -> None:
     if not _git_ok():
         pytest.skip("git base unavailable")
-    for tree in ("src/bughunter/escalation", "src/bughunter/tools/vuln", "src/bughunter/security"):
-        res = subprocess.run(["git", "diff", "--quiet", STEP1B_BASE, "--", tree], cwd=REPO,
+    for tree in (("src/bughunter/escalation",), ("src/bughunter/tools/vuln",),
+                 # T1 (PLAN §T1.6): per-FILE, compensated by I688
+                 ("src/bughunter/security", ":(exclude)src/bughunter/security/scope.py")):
+        res = subprocess.run(["git", "diff", "--quiet", STEP1B_BASE, "--", *tree], cwd=REPO,
                              capture_output=True, check=False)
         assert res.returncode == 0, f"{tree} changed since {STEP1B_BASE}"
 

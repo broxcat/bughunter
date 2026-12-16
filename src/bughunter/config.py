@@ -672,8 +672,9 @@ def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
 
 def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     """ExecutionPolicy from the workspace's resolved User-Agent (:func:`resolve_user_agent`,
-    resolved ONCE here) + env identity + scope exclusions (inherited rate defaults) + the
-    scope's optional authorised hours (``time_windows``, S4-2; none => any hour)."""
+    resolved ONCE here) + env identity + scope identity headers (scope wins on collision, T1)
+    + scope exclusions (inherited rate defaults) + the scope's optional authorised hours
+    (``time_windows``, S4-2; none => any hour)."""
     host_rules: list[str] = []
     url_prefixes: list[str] = []
     if scope is not None:
@@ -682,6 +683,13 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     username = os.environ.get("BUGHUNTER_HUNTER_USERNAME")
     if username:
         headers.append(("X-Bughunter-Researcher", username))
+    # T1 (PLAN §T1.5): per-program identity headers (scope.json "identity.headers") take precedence
+    # over env-derived ones: on a case-insensitive name collision the env header is DROPPED.
+    # Order = surviving env headers (their order) THEN scope headers (scope.json order).
+    # No identity => the list is exactly the env-derived one (v1.79 byte-identical).
+    if scope is not None and scope.identity is not None:
+        names = {name.lower() for name, _ in scope.identity.headers}
+        headers = [h for h in headers if h[0].lower() not in names] + list(scope.identity.headers)
     return ExecutionPolicy(
         required_user_agent=resolve_user_agent(scope)[0],
         required_headers=headers,
