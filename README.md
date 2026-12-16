@@ -937,6 +937,22 @@ A bare `recon acme.com` auto-creates it from the target. A wildcard `*.acme.com`
 discovers is re-checked against the scope before it is probed. Optional keys:
 `time_windows`, and `user_agent` (set with `bughunter user-agent`, see above).
 
+Optional key `identity`: per-program attribution headers, forced on every request like the
+User-Agent. Headers only: the User-Agent stays the top-level `user_agent`.
+
+```json
+{ "assets": ["*.acme.com"], "exclusions": [],
+  "identity": { "headers": { "X-Bug-Bounty": "your-platform-username" } } }
+```
+
+At most 16 headers: each name an HTTP token, each value 1 to 256 printable ASCII characters.
+On a same-name header `scope.json` wins over `BUGHUNTER_HUNTER_USERNAME`
+(`X-Bughunter-Researcher`), which follows the same value rule (exit 2 otherwise). Refused
+(`ScopeError`, nothing sent): `User-Agent`, credentials, framing, routing, forwarding and
+client-IP headers (`Host`, `Via`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `X-Client-IP`, …),
+conditionals (`If-*`), per-request headers and `X-Bughunter-*` other than
+`X-Bughunter-Researcher`. `scope.md` lists them read-only.
+
 - **IP / CIDR assets** (`203.0.113.7`, `203.0.113.0/24`, IPv6 too) admit only IP literals
   inside them, with no DNS resolution in the guard; a name asset never admits an IP literal.
   IP / CIDR exclusions work the same way, and every exclusion is checked first.

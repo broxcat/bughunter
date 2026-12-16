@@ -670,6 +670,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         # T1 (PLAN §T1.6): per-FILE, compensated by I688
         "src/bughunter/security/scope.py", "src/bughunter/config.py",
         "tests/test_scope_identity.py",
+        # T1.10 (PLAN §T1.10(E)): README.md compensated by I688 (exact block)
+        "README.md",
     }
     assert changed <= allowed, changed - allowed
 

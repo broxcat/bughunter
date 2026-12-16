@@ -439,9 +439,15 @@ IDENTITY_DENIED_NAMES: Final[frozenset[str]] = frozenset({
     # routing / forwarding (rewrite host / path / method server-side, after the scope check)
     "forwarded", "x-real-ip", "x-original-url", "x-rewrite-url", "x-http-method-override",
     "x-http-method", "x-method-override", "x-host",
+    # source-IP spoofing (defeats attribution; T1.10)
+    "x-client-ip", "true-client-ip", "cf-connecting-ip", "fastly-client-ip", "x-forwarded",
+    "x-original-host",
+    # hop-by-hop routing (T1.10)
+    "via", "max-forwards",
 })
+# "if-": conditionals forced on every request => 304/412, detection silently broken (T1.10)
 IDENTITY_DENIED_PREFIXES: Final[tuple[str, ...]] = (
-    "content-", "proxy-", "x-forwarded-", "x-bughunter-")
+    "content-", "proxy-", "x-forwarded-", "x-bughunter-", "if-")
 IDENTITY_PREFIX_EXCEPTIONS: Final[frozenset[str]] = frozenset({"x-bughunter-researcher"})
 # RFC 9110 tchar; FULLMATCH only (never match / ^...$: ``$`` accepts a trailing newline).
 _HEADER_TOKEN_RE: Final = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
@@ -452,8 +458,8 @@ SCOPE_IDENTITY_HEADERS_ERROR: Final = (
     "without leading or trailing space")
 SCOPE_IDENTITY_DENIED_ERROR: Final = (
     "scope.json 'identity.headers' must not set User-Agent (use 'user_agent'), a credential, "
-    "a framing, routing or forwarding header, a per-request header or a reserved X-Bughunter-* "
-    "header")
+    "a framing, routing, forwarding or client-IP header, a conditional If-* header, a "
+    "per-request header or a reserved X-Bughunter-* header")
 SCOPE_IDENTITY_DUPLICATE_ERROR: Final = (
     "scope.json 'identity.headers' names must be unique, case-insensitively")
 
@@ -554,6 +560,12 @@ def _identity_value_ok(value: object) -> bool:
             and not any(c in value for c in ("\r", "\n", "\x00"))
             and all(0x20 <= ord(c) <= 0x7E for c in value)
             and value == value.strip(" "))
+
+
+def is_valid_identity_value(value: object) -> bool:
+    """The ONE header-value rule of T1 (:func:`_identity_value_ok`), public: it also gates
+    ``$BUGHUNTER_HUNTER_USERNAME`` in :func:`bughunter.config.build_policy` (PLAN §T1.10(B))."""
+    return _identity_value_ok(value)
 
 
 def _load_identity(raw: Any) -> ScopeIdentity | None:

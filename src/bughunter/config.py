@@ -53,6 +53,7 @@ from bughunter.security.policy import (
     ExecutionPolicy,
     is_valid_user_agent,
 )
+from bughunter.security.scope import is_valid_identity_value
 
 # A target name becomes a directory ``bughunter_<name>/``; keep it to a safe charset so a scope
 # like "*.example.com" cannot smuggle path separators or globs into a filesystem path.
@@ -356,6 +357,21 @@ class UserAgentEnvError(ConfigFileError):
         super().__init__(UA_ENV_PATH, UA_ENV_REASON)
 
 
+HUNTER_USERNAME_ENV_PATH: Final = Path("$BUGHUNTER_HUNTER_USERNAME")  # pseudo-path: NEVER opened
+HUNTER_USERNAME_ENV_REASON: Final = ("environment variable must be 1 to 256 printable ASCII "
+                                     "characters without leading or trailing space")
+
+
+class HunterUsernameEnvError(ConfigFileError):
+    """``$BUGHUNTER_HUNTER_USERNAME`` is non-empty and fails :func:`is_valid_identity_value`
+    (T1.10: CR / LF / NUL, control, non-ASCII, edge space, > 256). A :class:`ConfigFileError` so
+    every existing handler applies unchanged; takes NO argument: the value never reaches an
+    attribute nor a message."""
+
+    def __init__(self) -> None:
+        super().__init__(HUNTER_USERNAME_ENV_PATH, HUNTER_USERNAME_ENV_REASON)
+
+
 @dataclass(frozen=True)
 class UserConfig:
     """The user config file as read. ``model``/``routing``: a card NAME as written, or an
@@ -521,7 +537,8 @@ def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
 
     Values go through ``json.dumps`` (ASCII-escaped) so none can start a ``~~~`` line or carry
     a control / bidi character; the file's order is kept. ``user_agent`` is the RESOLVED
-    ``(value, source)`` (the caller resolves, S9.5(1)): shown last, read-only."""
+    ``(value, source)`` (the caller resolves, S9.5(1)): shown last, read-only.
+    ``scope.identity`` headers (T1.10) listed read-only before the User-Agent, ONLY when set."""
     lines = [_SCOPE_VIEW_HEADER, "# Scope", "", f"## Assets ({len(scope.assets)})", "~~~text"]
     lines += [f"{a.fmt} {json.dumps(a.normalized)}" for a in scope.assets]
     lines += ["~~~", "", f"## Exclusions ({len(scope.exclusions)})"]
@@ -533,6 +550,11 @@ def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
         lines += ["", f"## Time windows ({len(scope.time_windows)})", "~~~text"]
         lines += [f"{w.start_hhmm}-{w.end_hhmm} {w.tz}" for w in scope.time_windows]
         lines.append("~~~")
+    if scope.identity is not None:  # T1.10: absent => the view is byte-identical to v1.80
+        lines += ["", f"## Identity headers ({len(scope.identity.headers)}, read-only)", "~~~text"]
+        lines += [f"{json.dumps(name)}: {json.dumps(value)}"
+                  for name, value in scope.identity.headers]
+        lines += ["~~~", "set in scope.json `identity.headers` (editing this file has no effect)"]
     value, source = user_agent
     lines += ["", "## User-Agent (read-only)", "~~~text", json.dumps(value), "~~~",
               f"source: {source}",
@@ -672,9 +694,9 @@ def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
 
 def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     """ExecutionPolicy from the workspace's resolved User-Agent (:func:`resolve_user_agent`,
-    resolved ONCE here) + env identity + scope identity headers (scope wins on collision, T1)
-    + scope exclusions (inherited rate defaults) + the scope's optional authorised hours
-    (``time_windows``, S4-2; none => any hour)."""
+    resolved ONCE here) + env identity (the env tag validated (T1.10)) + scope identity headers
+    (scope wins on collision, T1) + scope exclusions (inherited rate defaults) + the scope's
+    optional authorised hours (``time_windows``, S4-2; none => any hour)."""
     host_rules: list[str] = []
     url_prefixes: list[str] = []
     if scope is not None:
@@ -682,6 +704,10 @@ def build_policy(scope: Scope | None = None) -> ExecutionPolicy:
     headers: list[tuple[str, str]] = []
     username = os.environ.get("BUGHUNTER_HUNTER_USERNAME")
     if username:
+        # T1.10 (PLAN §T1.10(B)): the env tag is a header value too: the identity value rule,
+        # FAIL CLOSED, before any merge, the value never echoed.
+        if not is_valid_identity_value(username):
+            raise HunterUsernameEnvError()
         headers.append(("X-Bughunter-Researcher", username))
     # T1 (PLAN §T1.5): per-program identity headers (scope.json "identity.headers") take precedence
     # over env-derived ones: on a case-insensitive name collision the env header is DROPPED.

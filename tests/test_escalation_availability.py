@@ -2114,5 +2114,6 @@ def test_i637_only_the_frozen_doc_lines_changed_since_the_base() -> None:
         assert readme.count(new) == 1
         readme = readme.replace(new, old)
     assert readme == _show(".claude/README.md")
-    diff = _git("diff", "--quiet", BASE, "--", "README.md", "packaging")
+    # T1.10 (PLAN §T1.10(E)): README.md compensated by I688 (exact block)
+    diff = _git("diff", "--quiet", BASE, "--", "packaging")
     assert diff is not None and diff.returncode == 0

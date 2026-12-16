@@ -5,6 +5,11 @@
 case-insensitive collision over the env-derived ``X-Bughunter-Researcher`` (I686); the unchanged
 consumers (``ScopeGuard.identify``, ``ReconIdentity.header_args``) carry them (I687); the change
 is confined to the two declared source files (I688). Generic FAKE values only, no network.
+
+T1-HARDEN (PLAN §T1.10, v1.80.1): reserved names extended to client-IP spoofing, ``If-*``
+conditionals and ``Via`` / ``Max-Forwards`` (I689); a literal ``User-Agent`` is refused (I690);
+``$BUGHUNTER_HUNTER_USERNAME`` follows the identity value rule, fail-closed (I691); ``scope.md``
+lists ``identity`` read-only, only when set (I692).
 """
 
 from __future__ import annotations
@@ -14,7 +19,9 @@ import dataclasses
 import hashlib
 import inspect
 import json
+import os
 import re
+import socket
 import subprocess
 from collections import Counter
 from pathlib import Path
@@ -23,6 +30,7 @@ from typing import Any
 import pytest
 
 from bughunter import config
+from bughunter.cli import main
 from bughunter.security import ScopeError, ScopeGuard, detect_scope_asset, load_scope
 from bughunter.security.policy import (
     DEFAULT_REQUESTS_PER_SECOND,
@@ -48,6 +56,7 @@ from bughunter.security.scope import (
     _identity_name_ok,
     _identity_value_ok,
     _load_identity,
+    is_valid_identity_value,
     parse_scope,
 )
 from bughunter.tools.recon.external import ReconIdentity
@@ -249,14 +258,20 @@ def test_i685_more_than_sixteen_headers_is_refused() -> None:
 
 
 def test_i685_denied_names_are_the_frozen_set() -> None:
+    """Amended by T1.10(A): the 24 names of §T1.4 + 8 (client-IP spoofing, hop-by-hop routing),
+    and the ``if-`` prefix appended LAST."""
     assert frozenset({
         "user-agent", "host", "transfer-encoding", "connection", "keep-alive", "upgrade", "te",
         "trailer", "expect", "cookie", "authorization", "origin", "referer", "accept",
         "accept-encoding", "range", "forwarded", "x-real-ip", "x-original-url", "x-rewrite-url",
         "x-http-method-override", "x-http-method", "x-method-override", "x-host",
+        # T1.10
+        "x-client-ip", "true-client-ip", "cf-connecting-ip", "fastly-client-ip", "x-forwarded",
+        "x-original-host", "via", "max-forwards",
     }) == IDENTITY_DENIED_NAMES
-    assert len(IDENTITY_DENIED_NAMES) == 24
-    assert IDENTITY_DENIED_PREFIXES == ("content-", "proxy-", "x-forwarded-", "x-bughunter-")
+    assert len(IDENTITY_DENIED_NAMES) == 32
+    assert IDENTITY_DENIED_PREFIXES == ("content-", "proxy-", "x-forwarded-", "x-bughunter-",
+                                        "if-")
     assert frozenset({"x-bughunter-researcher"}) == IDENTITY_PREFIX_EXCEPTIONS
     assert (IDENTITY_HEADERS_MAX, IDENTITY_HEADER_NAME_MAX, IDENTITY_HEADER_VALUE_MAX) == (
         16, 64, 256)
@@ -491,7 +506,14 @@ SCOPE_ADDED = frozenset({
     "IDENTITY_PREFIX_EXCEPTIONS", "_HEADER_TOKEN_RE", "SCOPE_IDENTITY_ERROR",
     "SCOPE_IDENTITY_HEADERS_ERROR", "SCOPE_IDENTITY_DENIED_ERROR",
     "SCOPE_IDENTITY_DUPLICATE_ERROR", "_identity_name_ok", "_identity_value_ok",
-    "_load_identity"})
+    "_load_identity",
+    "is_valid_identity_value"})  # T1.10(A)
+T1_COMMIT = "3439083"  # the T1 commit (v1.80): base of the T1.10 hardening pass
+T110_SCOPE_CHANGED = frozenset({
+    "IDENTITY_DENIED_NAMES", "IDENTITY_DENIED_PREFIXES", "SCOPE_IDENTITY_DENIED_ERROR"})
+CONFIG_AMENDED = frozenset({"build_policy", "render_scope_md"})  # T1 + T1.10(B)(C)
+CONFIG_ADDED = frozenset({  # T1.10(B)
+    "HUNTER_USERNAME_ENV_PATH", "HUNTER_USERNAME_ENV_REASON", "HunterUsernameEnvError"})
 TESTS_ALLOWED = frozenset({
     "tests/test_scope_identity.py", "tests/test_availability_breaker.py",
     "tests/test_escalation_availability.py", "tests/test_escalation_notebook.py",
@@ -512,8 +534,8 @@ def _require_base() -> None:
         pytest.skip("git history unavailable: the T1 base is absent")
 
 
-def _show(rel: str) -> str:
-    shown = _git("show", f"{BASE}:{rel}")
+def _show(rel: str, rev: str = BASE) -> str:
+    shown = _git("show", f"{rev}:{rel}")
     assert shown is not None and shown.returncode == 0, rel
     return shown.stdout.decode("utf-8")
 
@@ -572,18 +594,34 @@ def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_name
         k: now[k] for k in base if k not in SCOPE_AMENDED}
     assert all(now[k] != base[k] for k in SCOPE_AMENDED)  # never stale
     assert _imports(now_src) == _imports(base_src)
+    # T1.10(A) sub-check vs the T1 commit: only the three denylist definitions moved
+    probe = _git("cat-file", "-e", f"{T1_COMMIT}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T1 commit is absent")
+    t1_src = _show(SCOPE_PY, T1_COMMIT)
+    t1 = _definition_hashes(t1_src)
+    assert set(now) - set(t1) == {"is_valid_identity_value"}
+    assert set(t1) <= set(now)
+    assert {k: v for k, v in t1.items() if k not in T110_SCOPE_CHANGED} == {
+        k: now[k] for k in t1 if k not in T110_SCOPE_CHANGED}
+    assert all(now[k] != t1[k] for k in T110_SCOPE_CHANGED)  # never stale
+    assert _imports(now_src) == _imports(t1_src)
 
 
 def test_i688_config_py_amends_only_build_policy() -> None:
+    """Amended by T1.10(E): ``render_scope_md`` amended too, exactly three names added, one
+    import added."""
     _require_base()
     base_src = _show(CONFIG_PY)
     now_src = (REPO / CONFIG_PY).read_text(encoding="utf-8")
     base, now = _definition_hashes(base_src), _definition_hashes(now_src)
-    assert sorted(now) == sorted(base)
-    assert {k: v for k, v in now.items() if k != "build_policy"} == {
-        k: v for k, v in base.items() if k != "build_policy"}
-    assert now["build_policy"] != base["build_policy"]
-    assert _imports(now_src) == _imports(base_src)
+    assert set(now) - set(base) == CONFIG_ADDED
+    assert set(base) <= set(now)
+    assert {k: v for k, v in base.items() if k not in CONFIG_AMENDED} == {
+        k: now[k] for k in base if k not in CONFIG_AMENDED}
+    assert all(now[k] != base[k] for k in CONFIG_AMENDED)  # never stale
+    assert _imports(now_src) == sorted(
+        _imports(base_src) + ["bughunter.security.scope.is_valid_identity_value"])
 
 
 def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> None:
@@ -592,10 +630,36 @@ def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> 
     untracked = _names("ls-files", "--others", "--exclude-standard", "--", "tests/")
     assert changed | untracked <= TESTS_ALLOWED, (changed | untracked) - TESTS_ALLOWED
     quiet = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
-                 "tests/conftest.py", "README.md", "packaging")
+                 "tests/conftest.py", "packaging")
     assert quiet is not None and quiet.returncode == 0
     assert _names("ls-files", "--others", "--exclude-standard", "--", "tests/golden",
                   "tests/fixtures", "packaging") == set()
+    # T1.10(D)(E): README.md left the --quiet list for this EXACT check (anchor + block only)
+    readme_base = _show("README.md")
+    assert readme_base.count(README_ANCHOR) == 1
+    readme_now = (REPO / "README.md").read_text(encoding="utf-8")
+    assert readme_now == readme_base.replace(README_ANCHOR, README_ANCHOR + README_T110_BLOCK, 1)
+    assert _names("diff", "--name-only", BASE, "--", "src/") <= {SCOPE_PY, CONFIG_PY}
+
+
+README_ANCHOR = "`time_windows`, and `user_agent` (set with `bughunter user-agent`, see above).\n"
+README_T110_BLOCK = """
+Optional key `identity`: per-program attribution headers, forced on every request like the
+User-Agent. Headers only: the User-Agent stays the top-level `user_agent`.
+
+```json
+{ "assets": ["*.acme.com"], "exclusions": [],
+  "identity": { "headers": { "X-Bug-Bounty": "your-platform-username" } } }
+```
+
+At most 16 headers: each name an HTTP token, each value 1 to 256 printable ASCII characters.
+On a same-name header `scope.json` wins over `BUGHUNTER_HUNTER_USERNAME`
+(`X-Bughunter-Researcher`), which follows the same value rule (exit 2 otherwise). Refused
+(`ScopeError`, nothing sent): `User-Agent`, credentials, framing, routing, forwarding and
+client-IP headers (`Host`, `Via`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `X-Client-IP`, \u2026),
+conditionals (`If-*`), per-request headers and `X-Bughunter-*` other than
+`X-Bughunter-Researcher`. `scope.md` lists them read-only.
+"""
 
 
 TRIPWIRE_EXCLUDES = {  # PLAN §T1.6: per-FILE excludes only, exactly these, per file
@@ -611,6 +675,11 @@ TRIPWIRE_EXCLUDES = {  # PLAN §T1.6: per-FILE excludes only, exactly these, per
 TRIPWIRE_SITES = {"tests/test_availability_breaker.py": 1,
                   "tests/test_escalation_availability.py": 1,
                   "tests/test_escalation_notebook.py": 1, "tests/test_hunter_toolbelt.py": 3}
+T110_MARKER = "# T1.10 (PLAN §T1.10(E)): README.md compensated by I688 (exact block)"
+TRIPWIRE_SITES_T110 = {"tests/test_escalation_availability.py": 1,
+                       "tests/test_availability_breaker.py": 1,
+                       "tests/test_hunter_toolbelt.py": 1,
+                       "tests/test_escalation_notebook.py": 0}
 
 
 def test_i688_tripwire_touches_are_per_file_excludes_only() -> None:
@@ -630,3 +699,314 @@ def test_i688_tripwire_touches_are_per_file_excludes_only() -> None:
         assert excludes(removed) - excludes(added) == Counter(), rel
         assert sum("# T1 (PLAN §T1.6): per-FILE, compensated by I688" in ln
                    for ln in added) == TRIPWIRE_SITES[rel], rel
+        assert sum(T110_MARKER in ln for ln in added) == TRIPWIRE_SITES_T110[rel], rel
+    assert set(TRIPWIRE_SITES_T110) == set(TRIPWIRE_EXCLUDES)
+
+
+# === I689 reserved names extended (T1.10(A)) ==================================================
+
+DENIED_MESSAGE_T110 = (
+    "scope.json 'identity.headers' must not set User-Agent (use 'user_agent'), a credential, "
+    "a framing, routing, forwarding or client-IP header, a conditional If-* header, a "
+    "per-request header or a reserved X-Bughunter-* header")
+# LITERAL names (never derived from the live set: removing one from the set must turn this red)
+T110_NEW_NAMES = ["X-Client-IP", "True-Client-IP", "CF-Connecting-IP", "Fastly-Client-IP",
+                  "X-Forwarded", "X-Original-Host", "Via", "Max-Forwards"]
+
+
+def test_i689_denied_message_is_the_frozen_text() -> None:
+    assert SCOPE_IDENTITY_DENIED_ERROR == DENIED_MESSAGE_T110
+
+
+@pytest.mark.parametrize("name", T110_NEW_NAMES)
+@pytest.mark.parametrize("casing", ["original", "upper", "title"])
+def test_i689_new_reserved_names_are_refused_in_any_casing(name: str, casing: str) -> None:
+    spelled = {"original": name, "upper": name.upper(), "title": name.title()}[casing]
+    message = refused(headers_doc({"X-Test-Researcher": "alice-test", spelled: SECRET}))
+    assert message == DENIED_MESSAGE_T110
+    assert SECRET not in message
+
+
+@pytest.mark.parametrize("name", ["If-Match", "If-None-Match", "If-Modified-Since",
+                                  "If-Unmodified-Since", "If-Range", "IF-MATCH", "if-none-match"])
+def test_i689_conditional_if_headers_are_refused(name: str) -> None:
+    message = refused(headers_doc({name: SECRET}))
+    assert message == DENIED_MESSAGE_T110
+    assert SECRET not in message
+
+
+@pytest.mark.parametrize("name", ["X-Forwarded", "x-forwarded", "X-Forwarded-For",
+                                  "Forwarded", "X-Real-IP", "Via", "Max-Forwards"])
+def test_i689_forwarding_and_routing_family_is_refused(name: str) -> None:
+    message = refused(headers_doc({"X-Test-Researcher": "alice-test", name: SECRET}))
+    assert message == DENIED_MESSAGE_T110
+    assert SECRET not in message
+
+
+@pytest.mark.parametrize("name", ["X-If-Test", "Iffy-Test", "X-Test-Via", "X-Client-IP-Test"])
+def test_i689_near_misses_are_accepted(name: str) -> None:
+    """Names compare EXACTLY; only the five prefixes are prefixes: no over-blocking."""
+    assert parse_identity(headers_doc({name: "alice-test"})) == ScopeIdentity(
+        headers=((name, "alice-test"),))
+
+
+# === I690 a literal User-Agent is refused (N1) ================================================
+
+LITERAL_UAS = ["User-Agent", "user-agent", "USER-AGENT", "uSeR-aGeNt"]
+
+
+@pytest.mark.parametrize("name", LITERAL_UAS)
+@pytest.mark.parametrize("alongside", [False, True], ids=["alone", "with-valid-header"])
+def test_i690_literal_user_agent_is_refused_by_parse_and_load(
+        tmp_path: Path, name: str, alongside: bool) -> None:
+    headers = {"X-Test-Researcher": "alice-test"} if alongside else {}
+    headers[name] = SECRET
+    text = doc(headers_doc(headers))
+    with pytest.raises(ScopeError) as parsed:
+        parse_scope(text)
+    path = tmp_path / "scope.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ScopeError) as loaded:
+        load_scope(path)
+    for info in (parsed, loaded):
+        assert str(info.value) == SCOPE_IDENTITY_DENIED_ERROR
+        assert SECRET not in str(info.value) and SECRET not in repr(info.value)
+
+
+def test_i690_valid_identity_keeps_the_resolved_s9_user_agent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    scope = a_scope({"headers": {"X-Test-Researcher": "alice-test"}}, user_agent=SCOPE_UA)
+    policy = config.build_policy(scope)
+    assert policy.required_user_agent == SCOPE_UA == config.resolve_user_agent(scope)[0]
+    assert all(n.lower() != "user-agent" for n, _ in policy.required_headers)
+    monkeypatch.setenv(UA_ENV, ENV_UA)
+    scope = a_scope({"headers": {"X-Test-Researcher": "alice-test"}})
+    assert config.build_policy(scope).required_user_agent == ENV_UA
+
+
+# === I691 $BUGHUNTER_HUNTER_USERNAME validated fail-closed (hyp. 865) =========================
+
+USERNAME_LINE = ("error: invalid config file $BUGHUNTER_HUNTER_USERNAME: environment variable "
+                 "must be 1 to 256 printable ASCII characters without leading or trailing space\n")
+CANARY = "UNCANARY4k"
+USERNAME_INVALID = {
+    **{f"{sid}-{where}": value
+       for bad, sid in zip(SPLITTERS, SPLIT_IDS, strict=True)
+       for where, value in (("middle", f"{CANARY}{bad}X-Injected: 1"),
+                            ("end", f"{CANARY}{bad}"),
+                            ("start", f"{bad}{CANARY}"))},
+    "htab": f"{CANARY}\tz",
+    "us-0x1f": f"{CANARY}\x1fz",
+    "del-0x7f": f"{CANARY}\x7fz",
+    "non-ascii": f"{CANARY}\u00e9",
+    "leading-space": f" {CANARY}",
+    "trailing-space": f"{CANARY} ",
+    "257": (CANARY * 26)[:IDENTITY_HEADER_VALUE_MAX + 1],
+}
+USERNAME_VALID = {"alice-test": "alice-test", "1": "Z",
+                  "256": (CANARY * 26)[:IDENTITY_HEADER_VALUE_MAX], "inner-space": "alice test"}
+
+
+def set_username(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """``os.environ`` refuses an embedded NUL (``ValueError``): for that value only, the process
+    environment is replaced by a dict copy for the test (build_policy reads ``os.environ``)."""
+    if "\x00" in value:
+        monkeypatch.setattr(os, "environ", {**os.environ, USERNAME_ENV: value})
+    else:
+        monkeypatch.setenv(USERNAME_ENV, value)
+
+
+def test_i691_the_frozen_contract() -> None:
+    assert Path("$BUGHUNTER_HUNTER_USERNAME") == config.HUNTER_USERNAME_ENV_PATH
+    assert config.HUNTER_USERNAME_ENV_REASON == (
+        "environment variable must be 1 to 256 printable ASCII characters without leading or "
+        "trailing space")
+    assert issubclass(config.HunterUsernameEnvError, config.ConfigFileError)
+    assert list(inspect.signature(config.HunterUsernameEnvError).parameters) == []
+    with pytest.raises(TypeError):
+        config.HunterUsernameEnvError("value")  # type: ignore[call-arg]
+    exc = config.HunterUsernameEnvError()
+    assert vars(exc) == {"path": config.HUNTER_USERNAME_ENV_PATH,
+                         "reason": config.HUNTER_USERNAME_ENV_REASON}
+    assert f"error: {exc}\n" == USERNAME_LINE
+    assert len(USERNAME_INVALID["257"]) == IDENTITY_HEADER_VALUE_MAX + 1
+    assert len(USERNAME_VALID["256"]) == IDENTITY_HEADER_VALUE_MAX
+    assert len(USERNAME_INVALID) == 12 + 7
+
+
+def test_i691_the_rule_is_the_identity_value_rule() -> None:
+    for value in [*USERNAME_INVALID.values(), *USERNAME_VALID.values(), "", 1, None]:
+        assert is_valid_identity_value(value) is _identity_value_ok(value)
+    assert "is_valid_identity_value(username)" in inspect.getsource(config.build_policy)
+
+
+@pytest.mark.parametrize("value", list(USERNAME_INVALID.values()), ids=list(USERNAME_INVALID))
+def test_i691_an_invalid_username_is_refused_without_its_value(
+        monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    set_username(monkeypatch, value)
+    assert os.environ.get(USERNAME_ENV) == value
+    scopes = [None, a_scope(with_identity=False),
+              a_scope({"headers": {"X-Test-Researcher": "alice-test"}}),
+              # the scope OVERRIDES the env header: the env value is validated all the same
+              a_scope({"headers": {"X-Bughunter-Researcher": "bob-test"}})]
+    for scope in scopes:
+        with pytest.raises(config.HunterUsernameEnvError) as info:
+            config.build_policy(scope)
+        exc = info.value
+        assert isinstance(exc, config.ConfigFileError)
+        for text in (str(exc), repr(exc), str(exc.path), exc.reason, *map(str, exc.args)):
+            assert CANARY not in text and value not in text
+        assert vars(exc) == {"path": config.HUNTER_USERNAME_ENV_PATH,
+                             "reason": config.HUNTER_USERNAME_ENV_REASON}
+
+
+@pytest.mark.parametrize("value", list(USERNAME_VALID.values()), ids=list(USERNAME_VALID))
+def test_i691_a_valid_username_becomes_the_researcher_header(
+        monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv(USERNAME_ENV, value)
+    assert config.build_policy(None).required_headers == [("X-Bughunter-Researcher", value)]
+    assert config.build_policy(a_scope(with_identity=False)) == hand_built(
+        [("X-Bughunter-Researcher", value)])
+
+
+@pytest.mark.parametrize("env", ["", None], ids=["empty", "unset"])
+def test_i691_empty_or_unset_username_adds_nothing(monkeypatch: pytest.MonkeyPatch,
+                                                    env: str | None) -> None:
+    if env is not None:
+        monkeypatch.setenv(USERNAME_ENV, env)
+    assert config.build_policy(None).required_headers == []
+    assert config.build_policy(a_scope(with_identity=False)) == hand_built([])
+
+
+@pytest.fixture
+def cli_ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A virgin CWD and a workspace whose scope.json exists; the username env is invalid."""
+    monkeypatch.chdir(tmp_path)
+    write_ws_scope({"assets": [TARGET], "exclusions": []})
+    monkeypatch.setenv(USERNAME_ENV, USERNAME_INVALID["CRLF-middle"])
+    return tmp_path
+
+
+def test_i691_main_recon_exits_2_at_the_exact_line(
+        cli_ws: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    def refuse(*_a: object, **_k: object) -> None:
+        raise OSError("network disabled in tests")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    capsys.readouterr()
+    assert main(["recon", TARGET]) == 2
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", USERNAME_LINE)
+    assert list(cli_ws.rglob("endpoints.jsonl")) == []
+
+
+def test_i691_mcp_serve_exits_2_before_any_json_rpc(
+        cli_ws: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    srv.settimeout(0.2)
+    try:
+        port = srv.getsockname()[1]
+        write_ws_scope({"assets": [TARGET, f"http://127.0.0.1:{port}/"], "exclusions": []})
+        monkeypatch.setattr("sys.stdin", None)               # never read: no JSON-RPC at all
+        capsys.readouterr()
+        assert main(["mcp", "serve", TARGET]) == 2
+        out = capsys.readouterr()
+        assert (out.out, out.err) == ("", USERNAME_LINE)
+        with pytest.raises(TimeoutError):
+            srv.accept()                                     # zero connection received
+    finally:
+        srv.close()
+
+
+# === I692 scope.md lists identity read-only, ONLY when set (T1.10(C)) =========================
+
+RESOLVED_UA: tuple[str, config.UaSource] = (SCOPE_UA, "scope")
+IDENTITY_SECTION = [
+    "",
+    "## Identity headers (2, read-only)",
+    "~~~text",
+    '"X-Test-Researcher": "alice-test"',
+    '"x-test-program": "say \\"hi\\" \\\\ bye"',
+    "~~~",
+    "set in scope.json `identity.headers` (editing this file has no effect)",
+]
+WITHOUT_IDENTITY_MD = (
+    "<!-- Generated from scope.json by bughunter. Do not edit: scope.json is authoritative. -->\n"
+    "# Scope\n"
+    "\n"
+    "## Assets (1)\n"
+    "~~~text\n"
+    'DOMAIN "shop.example"\n'
+    "~~~\n"
+    "\n"
+    "## Exclusions (2)\n"
+    "~~~text\n"
+    '"admin.shop.example"\n'
+    '"https://shop.example/private"\n'
+    "~~~\n"
+    "\n"
+    "## Time windows (1)\n"
+    "~~~text\n"
+    "09:00-18:00 UTC\n"
+    "~~~\n"
+    "\n"
+    "## User-Agent (read-only)\n"
+    "~~~text\n"
+    '"scope-ua/1.0 (+test)"\n'
+    "~~~\n"
+    "source: scope\n"
+    "set with `bughunter user-agent <target> --set <UA>` (stored in scope.json; editing this "
+    "file has no effect)\n")
+
+
+def identity_scope() -> Scope:
+    return a_scope({"headers": {"X-Test-Researcher": "alice-test",
+                                "x-test-program": 'say "hi" \\ bye'}})
+
+
+def test_i692_section_is_exact_and_placed_before_the_user_agent() -> None:
+    lines = config.render_scope_md(identity_scope(), RESOLVED_UA).split("\n")
+    start = lines.index("## Identity headers (2, read-only)") - 1
+    assert lines[start:start + len(IDENTITY_SECTION)] == IDENTITY_SECTION
+    assert lines.index("## Time windows (1)") < start
+    assert lines.index("## Exclusions (2)") < start
+    assert start + len(IDENTITY_SECTION) == lines.index("## User-Agent (read-only)") - 1
+    assert sum(ln.startswith("## ") for ln in lines[lines.index("## User-Agent (read-only)"):]
+               ) == 1  # the User-Agent stays LAST
+
+
+def test_i692_render_is_pure_and_backward_compatible() -> None:
+    scope = identity_scope()
+    with_md = config.render_scope_md(scope, RESOLVED_UA)
+    assert with_md == config.render_scope_md(scope, RESOLVED_UA)
+    without = dataclasses.replace(scope, identity=None)
+    assert with_md.count("\n".join(IDENTITY_SECTION) + "\n") == 1
+    assert with_md.replace("\n".join(IDENTITY_SECTION) + "\n", "", 1) == config.render_scope_md(
+        without, RESOLVED_UA)
+    assert config.render_scope_md(without, RESOLVED_UA) == WITHOUT_IDENTITY_MD
+    assert config.render_scope_md(a_scope(with_identity=False), RESOLVED_UA) == (
+        WITHOUT_IDENTITY_MD)
+    assert "Identity" not in WITHOUT_IDENTITY_MD
+
+
+@pytest.mark.parametrize("identity", [None, {}, {"headers": {}}], ids=["null", "{}", "empty"])
+def test_i692_empty_identity_renders_no_section(identity: Any) -> None:
+    assert config.render_scope_md(a_scope(identity), RESOLVED_UA) == WITHOUT_IDENTITY_MD
+
+
+def test_i692_write_scope_view_writes_the_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(USERNAME_ENV, "alice-env")  # the env header is NOT part of the view
+    block = {"headers": {"X-Test-Researcher": "alice-test"}}
+    write_ws_scope({"assets": [TARGET], "exclusions": [], "identity": block})
+    scope = load_scope(config.scope_path(TARGET))
+    assert config.write_scope_view(TARGET, scope) is True
+    text = config.scope_view_path(TARGET).read_text(encoding="utf-8")
+    assert "\n## Identity headers (1, read-only)\n~~~text\n" \
+           '"X-Test-Researcher": "alice-test"\n~~~\n' \
+           "set in scope.json `identity.headers` (editing this file has no effect)\n" in text
+    assert "alice-env" not in text
+    assert text.index("## Identity headers") < text.index("## User-Agent (read-only)")

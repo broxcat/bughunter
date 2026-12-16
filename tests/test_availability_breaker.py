@@ -2144,8 +2144,9 @@ def test_i653_b_only_the_frozen_doc_lines_changed_since_the_base() -> None:
             now = now.replace(after, before)
         assert now.count(SHARED_AFTER) == 1, name
         assert now.replace(SHARED_AFTER, SHARED_BEFORE) == _show(rel), name
+    # T1.10 (PLAN §T1.10(E)): README.md compensated by I688 (exact block)
     diff = _git("diff", "--quiet", BASE, "--", ".claude/README.md", ".claude/agents",
-                "README.md", "packaging")
+                "packaging")
     assert diff is not None and diff.returncode == 0
 
 
