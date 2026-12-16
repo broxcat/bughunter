@@ -9,6 +9,7 @@ signal kinds. The agent provides the proof; this code verifies it. It never read
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,28 @@ from typing import Final
 MARKER_MAX: Final = 256  # bound on a declared marker's length (bytes)
 _HEAD_SEP: Final = b"\r\n\r\n"
 _ELAPSED_HEADER: Final = "X-Bughunter-Elapsed-Ms"  # http_fetch's synthetic HEAD line (timing)
+
+# --- POST request-metadata (shared contract with tools.recon.http_fetch; PLAN §S19B.3) --------
+# These three head-line NAMES are MIRRORED (not imported) from http_fetch, to keep this module's
+# import surface (no bughunter.tools.recon.http_fetch dependency). A test proves equality by
+# importing http_fetch only there (the I631(f) precedent). A POST artefact carries these synthetic
+# head lines; a GET artefact has NONE of them, so the request-aware branch stays INACTIVE for GET.
+_REQ_METHOD_HEADER: Final = "X-Bughunter-Req-Method"
+_REQ_CTYPE_HEADER: Final = "X-Bughunter-Req-Content-Type"
+_REQ_INPUTS_HEADER: Final = "X-Bughunter-Req-Inputs"
+_INPUTS_TRUNCATED: Final = "(truncated)"  # the literal written when inputs exceed REQ_INPUTS_MAX
+
+# Frozen refusal reasons for the conditional (POST-only) attributability check (PLAN §S19B.4).
+_REASON_CTYPE: Final = "content-type differs between the two POST artefacts"
+_REASON_INPUTS: Final = "POST inputs missing or unattributable (truncated/unparsable)"
+_REASON_FIELDSET: Final = "POST requests differ in their field set, not in one injected field"
+_REASON_MARKER: Final = "the marker is not carried by the single differing POST field"
+_REASON_TRIAL: Final = (
+    "a trial's TRUE/FALSE POST requests are not attributable to one injected field"
+)
+# Appended to ``diff`` on success when the attributability branch was ACTIVE (anti-leak: NO field
+# name, NO value — only this fixed label).
+_ATTR_SUFFIX: Final = "; request attributable (same POST, one input field differs)"
 
 
 @dataclass(frozen=True)
@@ -77,6 +100,93 @@ def _elapsed_ms(path: Path) -> int | None:
     return None
 
 
+def _head_value(path: Path, header: str) -> str | None:
+    """The stripped value on the first ``<header>:`` HEAD line (before ``\\r\\n\\r\\n``), or
+    ``None`` when absent. Only ``partition`` on the FIRST ``:`` so a JSON value that itself
+    contains ``:`` (the inputs line) is returned whole. Pure (reads only ``path``)."""
+    data = path.read_bytes()
+    idx = data.find(_HEAD_SEP)
+    head = data if idx == -1 else data[:idx]
+    for line in head.decode("utf-8", errors="replace").splitlines():
+        name, sep, value = line.partition(":")
+        if sep and name.strip() == header:
+            return value.strip()
+    return None
+
+
+def request_method(path: Path) -> str:
+    """The POST artefact's ``X-Bughunter-Req-Method`` value, or ``"GET"`` when the line is absent
+    (a GET artefact, v1.78.1-exact). Exposed for ``emit_finding`` (records ``Endpoint.method``)."""
+    value = _head_value(path, _REQ_METHOD_HEADER)
+    return value if value is not None else "GET"
+
+
+def request_content_type(path: Path) -> str | None:
+    """The ``X-Bughunter-Req-Content-Type`` value (``form``/``json``), or ``None`` when absent."""
+    return _head_value(path, _REQ_CTYPE_HEADER)
+
+
+def request_inputs(path: Path) -> dict[str, object] | None:
+    """The ``X-Bughunter-Req-Inputs`` line parsed as a JSON object, or ``None`` when absent, the
+    exact literal ``(truncated)``, not valid JSON, or not a JSON object at the root."""
+    raw = _head_value(path, _REQ_INPUTS_HEADER)
+    if raw is None or raw == _INPUTS_TRUNCATED:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _attributable(a: Path, b: Path) -> tuple[bool, str, str | None]:
+    """Conditional (POST-only) attributability of a differential between two artefacts.
+
+    Returns ``(ok, reason, key)``:
+
+    - **INACTIVE** — either artefact is NOT a POST (``request_method != "POST"``): ``(True, "",
+      None)``; the caller behaves EXACTLY as v1.78.1 (GET / no-metadata unchanged).
+    - **structural refusal** — both POST but content-type differs, inputs is ``None`` on either,
+      or the input field-SETS differ: ``(False, <frozen reason>, None)``.
+    - **active, EXACTLY one field differs**: ``(True, "", <the one differing key>)``.
+    - **active, 0 or >1 fields differ**: ``(False, "", None)`` — the caller supplies its own
+      count-failure reason (marker vs trial).
+
+    Pure: reads only the two head-metadata lines of ``a`` and ``b``."""
+    if request_method(a) != "POST" or request_method(b) != "POST":
+        return (True, "", None)
+    if request_content_type(a) != request_content_type(b):
+        return (False, _REASON_CTYPE, None)
+    ia, ib = request_inputs(a), request_inputs(b)
+    if ia is None or ib is None:
+        return (False, _REASON_INPUTS, None)
+    if set(ia) != set(ib):
+        return (False, _REASON_FIELDSET, None)
+    diff_keys = [k for k in ia if ia[k] != ib[k]]
+    if len(diff_keys) == 1:
+        return (True, "", diff_keys[0])
+    return (False, "", None)
+
+
+def _attributable_pairs(
+    pairs: tuple[tuple[Path, Path], ...], count_reason: str
+) -> tuple[bool, VerifyResult | None]:
+    """Run ``_attributable`` over each ``(a, b)`` pair (boolean/timing trials). Returns
+    ``(active_any, refusal)``: ``refusal`` is a ``_refuse(...)`` ``VerifyResult`` as soon as a POST
+    pair fails (structural reason, or ``count_reason`` when 0/>1 fields differ), else ``None``;
+    ``active_any`` is True when at least one pair was an ACTIVE (POST) attributable check."""
+    active_any = False
+    for a, b in pairs:
+        ok, reason, key = _attributable(a, b)
+        if reason:
+            return (active_any, _refuse(reason))
+        if not (ok and key is None):  # this trial is an ACTIVE (POST) check
+            active_any = True
+            if key is None:  # both POST but 0 or >1 fields differ
+                return (active_any, _refuse(count_reason))
+    return (active_any, None)
+
+
 def _sign(n: int) -> int:
     return (n > 0) - (n < 0)
 
@@ -98,10 +208,28 @@ def _verify_marker(signal: Mapping[str, object], raw_dir: Path) -> VerifyResult:
         return _refuse("marker not present raw in the response body")
     if needle in _response_body(base):
         return _refuse("marker already present in the baseline (not attacker-introduced)")
+    # ADDITIVE (PLAN §S19B.4): after the v1.78.1 checks, prove — for a POST pair ONLY — that the
+    # baseline and the marker-bearing response are the SAME request bar one injected field, and
+    # that the marker is carried by THAT field. GET / no-metadata => INACTIVE => unchanged.
+    ok, reason, key = _attributable(base, resp)
+    if reason:
+        return _refuse(reason)
+    active = not (ok and key is None)
+    if active:
+        if key is None:  # both POST but 0 or >1 fields differ
+            return _refuse(_REASON_MARKER)
+        ir, ib = request_inputs(resp), request_inputs(base)
+        if (
+            ir is None
+            or ib is None
+            or marker not in str(ir[key])
+            or marker in str(ib[key])
+        ):
+            return _refuse(_REASON_MARKER)
     diff = (
         f"marker_raw_reflection: marker present raw in {resp.name}, "
         f"absent from baseline {base.name}"
-    )
+    ) + (_ATTR_SUFFIX if active else "")
     return VerifyResult(
         ok=True, request_ref=str(resp), response_ref=str(resp), diff=diff, reason=""
     )
@@ -124,10 +252,15 @@ def _verify_boolean(signal: Mapping[str, object], raw_dir: Path) -> VerifyResult
         return _refuse("length delta is zero (direction undefined)")
     if d1 != d2:
         return _refuse("direction inconsistent across the two trials")
+    # ADDITIVE (PLAN §S19B.4): for any POST trial, the TRUE/FALSE pair must differ in EXACTLY one
+    # injected field (NoSQLi $ne/$eq, body markers). GET trials are INACTIVE (v1.78.1 exact).
+    active, refusal = _attributable_pairs(((f1, t1), (f2, t2)), _REASON_TRIAL)
+    if refusal is not None:
+        return refusal
     diff = (
         "boolean_differential: TRUE vs FALSE differ reproducibly over 2 trials "
         f"(dir={'+' if d1 > 0 else '-'})"
-    )
+    ) + (_ATTR_SUFFIX if active else "")
     return VerifyResult(ok=True, request_ref=str(t1), response_ref=str(t1), diff=diff, reason="")
 
 
@@ -147,7 +280,13 @@ def _verify_timing(signal: Mapping[str, object], raw_dir: Path) -> VerifyResult:
         return _refuse("timing requires http_fetch-captured elapsed (X-Bughunter-Elapsed-Ms)")
     if es1 - ef1 < min_delta or es2 - ef2 < min_delta:
         return _refuse(f"slow-fast below {min_delta} ms in at least one trial")
-    diff = f"timing_differential: slow-fast >= {min_delta} ms reproduced over 2 trials"
+    # ADDITIVE (PLAN §S19B.4): uniform POST-only attributability on each (fast, slow) trial.
+    active, refusal = _attributable_pairs(((fast1, slow1), (fast2, slow2)), _REASON_TRIAL)
+    if refusal is not None:
+        return refusal
+    diff = (
+        f"timing_differential: slow-fast >= {min_delta} ms reproduced over 2 trials"
+    ) + (_ATTR_SUFFIX if active else "")
     return VerifyResult(
         ok=True, request_ref=str(slow1), response_ref=str(slow1), diff=diff, reason=""
     )

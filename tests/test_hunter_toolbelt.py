@@ -663,6 +663,10 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/cli.py", "tests/test_hunter_toolbelt.py",
         "tests/test_escalation_notebook.py", "tests/test_escalation_availability.py",
         "tests/test_availability_breaker.py", "src/bughunter/AGENTS.md",
+        # S19-B-BENIGN-POST (PLAN §S19B.7): cmd_hunt's lazy escalation imports made I601 (the
+        # escalation-caller enumeration in test_escalation_emit.py) stale; the eval-engineer
+        # updated it to add cmd_hunt (set stays exact). Ripple un-enumerated in §S19B.9.
+        "tests/test_escalation_emit.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -959,11 +963,14 @@ FIX_BASE = "7b9358b"  # the S19-FIX-EVIDENCE-HANDLE base (S19-HUNTER-TOOLBELT as
 
 
 def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
-    """The anti-FP verifier, HttpProbe (shared with MCP), react's observation gate, the MCP
-    surface, tools/vuln and the escalation/security packages are byte-identical to the fix base."""
+    """HttpProbe (shared with MCP), react's observation gate, the MCP surface, tools/vuln and the
+    escalation/security packages are byte-identical to the fix base. finding_verifier.py is NO
+    LONGER frozen here: Step-1b (PLAN §S19B.4) makes the PURE verifier request-aware (head readers
+    + conditional POST attributability), so it is excluded per-FILE exactly like §S19.13(2) excludes
+    it from the S19 import perimeter; its Step-1b additions are proven by I678 above."""
     if _git_show(FIX_BASE, "src/bughunter/cli.py") is None:
         pytest.skip("git history unavailable")
-    frozen = ["src/bughunter/tools/finding_verifier.py", "src/bughunter/tools/recon/http_probe.py",
+    frozen = ["src/bughunter/tools/recon/http_probe.py",
               "src/bughunter/orchestrator/react.py", "src/bughunter/orchestrator/autohunt.py",
               "src/bughunter/orchestrator/pipeline.py", "src/bughunter/orchestrator/verticals.py",
               "src/bughunter/mcp", "src/bughunter/tools/vuln", "src/bughunter/escalation",
@@ -1073,8 +1080,12 @@ class E2ERun:
 
 
 def run_free_hunt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, mode: str = "raw",
-                  brain: HandleReadingBrain | None = None) -> E2ERun:
-    """``bughunter --model <offline card> hunt shop.example --goal …`` — the real CLI path."""
+                  brain: Any | None = None,
+                  handler: Callable[[httpx.Request], httpx.Response] | None = None,
+                  max_steps: int = 5) -> E2ERun:
+    """``bughunter --model <offline card> hunt shop.example --goal …`` — the real CLI path.
+    ``handler``/``max_steps`` (additive; defaults keep the S19-FIX callers byte-identical) let a
+    S19B test drive a POST brain against a bespoke mock server over more steps."""
     def no_net(*_a: object, **_k: object) -> None:
         raise AssertionError("network access in an S19-FIX end-to-end test")
 
@@ -1082,11 +1093,11 @@ def run_free_hunt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, mode: str 
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
     brain = brain or HandleReadingBrain()
     served: list[str] = []
-    handler = attr_target(mode)
+    the_handler = handler or attr_target(mode)
 
     def capture(req: httpx.Request) -> httpx.Response:
         served.append(str(req.url))
-        return handler(req)
+        return the_handler(req)
 
     transport = httpx.MockTransport(capture)
     shared_tools: list[dict[str, Any]] = []
@@ -1109,7 +1120,7 @@ def run_free_hunt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, mode: str 
     (tdir / "scope.json").write_text(json.dumps({"assets": [E2E_TARGET], "exclusions": []}),
                                      encoding="utf-8")
     code = _cli.main(["--model", E2E_CARD, "hunt", E2E_TARGET, "--goal",
-                      "find a reflected XSS on /item", "--max-steps", "5"])
+                      "find a reflected XSS on /item", "--max-steps", str(max_steps)])
     return E2ERun(code, brain, served, shared_tools)
 
 
@@ -1381,3 +1392,624 @@ def test_i671_wrapper_recaps_and_keeps_the_handle_first(tmp_path: Path) -> None:
     assert first_line_handle(res.summary) == "raw/http_probe/1_000001-abcdef01.http"
     assert first_line_handle(_observation(res.summary, ctx)) == res.facts["evidence_ref"]
     assert res.truncated is True
+
+
+# === S19-B-BENIGN-POST (Step-1b, PLAN §S19B, invariants I675–I683) ============================
+# http_fetch gains a BENIGN POST (form/json) reaching inputs behind a POST / a JSON API; the pure
+# verifier becomes "request-aware" CONDITIONALLY (POST only) by re-reading the synthetic
+# X-Bughunter-Req-* head lines and proving the differential is attributable to ONE injected field;
+# a manifestly mutating POST is REFUSED unsent and recorded for human review by cmd_hunt. GET stays
+# v1.78.1 byte-exact (the attributability branch is INACTIVE without the metadata lines).
+
+from bughunter.escalation.record import (  # noqa: E402
+    ReasonCode as _ReasonCode,
+)
+from bughunter.escalation.record import (  # noqa: E402
+    Subject as _Subject,
+)
+from bughunter.escalation.record import (  # noqa: E402
+    Trigger as _Trigger,
+)
+from bughunter.escalation.record import (  # noqa: E402
+    TriggerSource as _TriggerSource,
+)
+from bughunter.escalation.record import (  # noqa: E402
+    make_record as _make_record,
+)
+from bughunter.escalation.store import load as _load_escalations  # noqa: E402
+from bughunter.escalation.store import upsert_many as _upsert_many  # noqa: E402
+from bughunter.tools import finding_verifier as _fv  # noqa: E402
+from bughunter.tools.finding_verifier import (  # noqa: E402
+    request_content_type,
+    request_inputs,
+    request_method,
+)
+from bughunter.tools.recon import http_fetch as _hf  # noqa: E402
+
+SEARCH = f"{TARGET}/search"  # a benign (non-action, non-auth) in-scope path for POST probes
+
+
+def write_post_art(raw_dir: Path, name: str, body: bytes, *, content_type: str,
+                   inputs: dict[str, Any] | str, method: str = "POST",
+                   elapsed: int | None = 7) -> str:
+    """Write a raw artefact EXACTLY as http_fetch writes a POST artefact: the elapsed line, then
+    the three synthetic X-Bughunter-Req-* head lines, a response header, ONE ``\\r\\n\\r\\n`` and
+    the FULL body. ``inputs`` is a dict (serialized compact ASCII, as http_fetch does) or the
+    literal string ``"(truncated)"``. ``method="GET"`` / ``content_type=""`` are used to forge
+    a NON-POST head for the inactive-branch regression."""
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    lines = ["HTTP 200 OK"]
+    if elapsed is not None:
+        lines.append(f"{ELAPSED_HEADER}: {elapsed}")
+    lines.append(f"{_hf.REQ_METHOD_HEADER}: {method}")
+    lines.append(f"{_hf.REQ_CTYPE_HEADER}: {content_type}")
+    inputs_line = inputs if isinstance(inputs, str) else json.dumps(
+        inputs, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    lines.append(f"{_hf.REQ_INPUTS_HEADER}: {inputs_line}")
+    lines.append("content-type: text/html")
+    data = "\r\n".join(lines).encode("utf-8") + b"\r\n\r\n" + body
+    path = raw_dir / name
+    path.write_bytes(data)
+    return str(path)
+
+
+# --- shared-contract: the verifier's MIRRORED head names equal http_fetch's constants ---------
+
+def test_s19b_mirrored_head_names_equal_http_fetch_constants() -> None:
+    """I631(f) precedent: finding_verifier MIRRORS the three head NAMES as literals (no import of
+    http_fetch, to keep its import surface); this test — the ONLY place that imports http_fetch's
+    constants — proves the mirror is faithful, so a drift on either side turns this RED."""
+    assert _fv._REQ_METHOD_HEADER == _hf.REQ_METHOD_HEADER
+    assert _fv._REQ_CTYPE_HEADER == _hf.REQ_CTYPE_HEADER
+    assert _fv._REQ_INPUTS_HEADER == _hf.REQ_INPUTS_HEADER
+    # the truncation sentinel the writer emits is the exact literal the reader treats as None
+    assert _fv._INPUTS_TRUNCATED == "(truncated)"
+
+
+# --- head readers (request_method / request_content_type / request_inputs), PLAN §S19B.4 ------
+
+def test_s19b_request_method_defaults_get_when_absent(tmp_path: Path) -> None:
+    get_art = write_art(tmp_path / "r", "g.http", b"x", elapsed=7)  # no X-Bughunter-Req-* lines
+    assert request_method(Path(get_art)) == "GET"
+    assert request_content_type(Path(get_art)) is None
+    assert request_inputs(Path(get_art)) is None
+
+
+def test_s19b_request_method_reads_post_metadata(tmp_path: Path) -> None:
+    post = write_post_art(tmp_path / "r", "p.http", b"x", content_type="json",
+                          inputs={"b:q": "v"})
+    assert request_method(Path(post)) == "POST"
+    assert request_content_type(Path(post)) == "json"
+    assert request_inputs(Path(post)) == {"b:q": "v"}
+
+
+def test_s19b_request_inputs_truncated_and_unparsable_are_none(tmp_path: Path) -> None:
+    trunc = write_post_art(tmp_path / "r", "t.http", b"x", content_type="form",
+                           inputs="(truncated)")
+    assert request_inputs(Path(trunc)) is None
+    bad = write_post_art(tmp_path / "r", "b.http", b"x", content_type="form", inputs="not json{")
+    assert request_inputs(Path(bad)) is None
+    # a JSON value that is NOT an object at the root -> None (defensive)
+    arr = write_post_art(tmp_path / "r", "a.http", b"x", content_type="json", inputs="[1,2,3]")
+    assert request_inputs(Path(arr)) is None
+
+
+def test_s19b_request_inputs_parses_a_json_value_bearing_colons(tmp_path: Path) -> None:
+    """The inputs line's JSON value contains ``:`` (e.g. a nested ``$ne`` operator); the reader
+    partitions only on the FIRST ``:`` so the whole JSON object is returned."""
+    post = write_post_art(tmp_path / "r", "n.http", b"x", content_type="json",
+                          inputs={"b:name": {"$ne": "zzz"}})
+    assert request_inputs(Path(post)) == {"b:name": {"$ne": "zzz"}}
+
+
+# --- I675 http_fetch benign POST: argument contract, transport shape, mutating=False ----------
+
+def _fetch_rig(tmp_path: Path,
+               handler: Callable[[httpx.Request], httpx.Response] | None = None,
+               *, assets: tuple[str, ...] = (HOST,)
+               ) -> tuple[HttpFetch, RunCtx, list[httpx.Request], list[bool | None]]:
+    reqs: list[httpx.Request] = []
+
+    def h(req: httpx.Request) -> httpx.Response:
+        reqs.append(req)
+        return (handler(req) if handler is not None
+                else httpx.Response(200, headers={"content-type": "text/html"},
+                                    content=b"<html>ok</html>"))
+
+    client, _ = make_client(h, assets=assets)
+    muts: list[bool | None] = []
+    orig = client.request
+
+    def spy(method: str, url: str, category: Any, **kw: Any) -> Any:
+        muts.append(kw.get("mutating"))
+        return orig(method, url, category, **kw)
+
+    client.request = spy  # type: ignore[method-assign]
+    return HttpFetch(client), make_ctx(tmp_path), reqs, muts
+
+
+@pytest.mark.parametrize("method", ["PUT", "delete", "", 3, "get"])
+def test_i675_a_bad_method_raises_valueerror(method: Any, tmp_path: Path) -> None:
+    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path)
+    with pytest.raises(ValueError, match="method"):
+        fetch.run({"url": SEARCH, "method": method}, make_guard(), ctx)
+
+
+def test_i675_a_get_with_body_or_content_type_raises(tmp_path: Path) -> None:
+    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path)
+    with pytest.raises(ValueError, match="require method=POST"):
+        fetch.run({"url": SEARCH, "body": {"q": "1"}}, make_guard(), ctx)
+    with pytest.raises(ValueError, match="require method=POST"):
+        fetch.run({"url": SEARCH, "content_type": "json"}, make_guard(), ctx)
+
+
+def test_i675_a_get_only_artefact_has_no_request_head_lines(tmp_path: Path) -> None:
+    fetch, ctx, reqs, muts = _fetch_rig(tmp_path)
+    res = fetch.run({"url": f"{TARGET}/x"}, make_guard(), ctx)
+    raw = Path(res.raw_ref).read_bytes()
+    assert _hf.REQ_METHOD_HEADER.encode() not in raw
+    assert _hf.REQ_CTYPE_HEADER.encode() not in raw
+    assert _hf.REQ_INPUTS_HEADER.encode() not in raw
+    assert reqs[0].method == "GET" and muts == [False]
+    assert request_method(Path(res.raw_ref)) == "GET"  # the reader agrees: GET
+
+
+def test_i675_b_post_form_sends_urlencoded_with_the_right_content_type(tmp_path: Path) -> None:
+    fetch, ctx, reqs, muts = _fetch_rig(tmp_path)
+    res = fetch.run({"url": SEARCH, "method": "POST", "content_type": "form",
+                     "body": {"b": "2", "a": "1"}}, make_guard(), ctx)
+    assert reqs[0].method == "POST"
+    assert reqs[0].headers["content-type"] == "application/x-www-form-urlencoded"
+    assert reqs[0].content == b"a=1&b=2"  # sorted, urlencoded
+    assert muts == [False]  # I675(c): every POST sent is mutating=False
+    assert res.facts["method"] == "POST" and res.facts["request_content_type"] == "form"
+
+
+def test_i675_b_post_json_sends_compact_json_with_the_right_content_type(tmp_path: Path) -> None:
+    fetch, ctx, reqs, muts = _fetch_rig(tmp_path)
+    fetch.run({"url": SEARCH, "method": "POST", "content_type": "json",
+               "body": {"name": {"$ne": "zzz"}}}, make_guard(), ctx)
+    assert reqs[0].headers["content-type"] == "application/json"
+    assert reqs[0].content == b'{"name":{"$ne":"zzz"}}'
+    assert muts == [False]
+
+
+def test_i675_b_post_accepts_a_json_string_body(tmp_path: Path) -> None:
+    fetch, ctx, reqs, _muts = _fetch_rig(tmp_path)
+    fetch.run({"url": SEARCH, "method": "POST", "content_type": "json",
+               "body": '{"q": "v"}'}, make_guard(), ctx)
+    assert reqs[0].content == b'{"q":"v"}'
+
+
+def test_i675_b_form_rejects_nested_values(tmp_path: Path) -> None:
+    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path)
+    with pytest.raises(ValueError, match="form"):
+        fetch.run({"url": SEARCH, "method": "POST", "content_type": "form",
+                   "body": {"q": {"$ne": "x"}}}, make_guard(), ctx)
+
+
+def test_i675_d_post_body_bounded_and_scrubbed_raw_complete(tmp_path: Path) -> None:
+    big = (b"A" * (FETCH_BODY_MAX + 500)) + AWS.encode()
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=big)
+
+    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path, handler)
+    res = fetch.run({"url": SEARCH, "method": "POST", "content_type": "json",
+                     "body": {"q": "v"}}, make_guard(), ctx)
+    assert res.truncated is True
+    assert AWS not in res.summary  # scrubbed out of the RENDERED body
+    assert len(_fv._response_body(Path(res.raw_ref))) == len(big)  # raw body COMPLETE
+    assert first_line_handle(res.summary).startswith("raw/http_fetch/")
+
+
+def test_i675_e_post_out_of_scope_is_refused_by_the_guard(tmp_path: Path) -> None:
+    fetch, ctx, reqs, _muts = _fetch_rig(tmp_path)
+    with pytest.raises(ScopeViolation):
+        fetch.run({"url": "https://evil.test/search", "method": "POST",
+                   "content_type": "json", "body": {"q": "v"}}, make_guard(), ctx)
+    assert reqs == []  # scope refusal: nothing reached the transport
+
+
+# --- I676 request head lines: contract shape, single separator, truncation --------------------
+
+def test_i676_post_artefact_carries_exactly_the_three_head_lines(tmp_path: Path) -> None:
+    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path)
+    res = fetch.run({"url": f"{SEARCH}?page=2", "method": "POST", "content_type": "json",
+                     "body": {"name": "v"}}, make_guard(), ctx)
+    raw = Path(res.raw_ref).read_bytes()
+    assert raw.count(_hf.REQ_METHOD_HEADER.encode()) == 1
+    assert raw.count(b"\r\n\r\n") == 1  # exactly ONE head/body separator preserved
+    assert request_method(Path(res.raw_ref)) == "POST"
+    assert request_content_type(Path(res.raw_ref)) == "json"
+    # inputs mix query (q:) and body (b:) prefixes
+    assert request_inputs(Path(res.raw_ref)) == {"q:page": "2", "b:name": "v"}
+    assert _fv._elapsed_ms(Path(res.raw_ref)) is not None  # timing still readable
+
+
+def test_i676_oversized_inputs_line_is_truncated_and_reads_as_none(tmp_path: Path) -> None:
+    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path)
+    res = fetch.run({"url": SEARCH, "method": "POST", "content_type": "json",
+                     "body": {"q": "Z" * (_hf.REQ_INPUTS_MAX + 100)}}, make_guard(), ctx)
+    raw = Path(res.raw_ref).read_text(encoding="utf-8", errors="replace")
+    assert f"{_hf.REQ_INPUTS_HEADER}: (truncated)" in raw
+    assert request_inputs(Path(res.raw_ref)) is None
+
+
+def test_i676_a_crlf_bearing_body_value_does_not_break_the_separator(tmp_path: Path) -> None:
+    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path)
+    res = fetch.run({"url": SEARCH, "method": "POST", "content_type": "json",
+                     "body": {"q": "a\r\n\r\nb"}}, make_guard(), ctx)
+    raw = Path(res.raw_ref).read_bytes()
+    # ensure_ascii escapes the CRLFs in the inputs JSON => still ONE real separator in the HEAD
+    head = raw.split(b"\r\n\r\n", 1)[0]
+    assert _hf.REQ_INPUTS_HEADER.encode() in head
+    assert request_inputs(Path(res.raw_ref)) == {"b:q": "a\r\n\r\nb"}
+
+
+# --- I677 (DUO) manifestly mutating POST REFUSED unsent + classified --------------------------
+
+@pytest.mark.parametrize(("path", "body", "kind"), [
+    ("/login", {"user": "x", "password": "y"}, "destructive"),
+    ("/account/delete", {"id": "1"}, "destructive"),
+    ("/items", {"action": "delete", "id": "1"}, "destructive"),
+    ("/checkout", {"amount": "10"}, "financial"),
+    ("/cart", {"action": "pay", "amount": "5"}, "financial"),
+], ids=["auth-login", "destructive-path", "destructive-body", "financial-path", "financial-body"])
+def test_i677_mutating_post_is_refused_unsent_and_classified(
+        path: str, body: dict[str, Any], kind: str, tmp_path: Path) -> None:
+    fetch, ctx, reqs, muts = _fetch_rig(tmp_path)
+    res = fetch.run({"url": f"{TARGET}{path}", "method": "POST", "content_type": "form",
+                     "body": body}, make_guard(), ctx)
+    assert reqs == [] and muts == []  # NOTHING reached the transport (never mutating=True)
+    assert res.facts["mutating_refused"] is True
+    assert res.facts["mutating_kind"] == kind
+    assert res.facts["origin"] == HOST  # netloc ONLY, no path/param/body
+    assert res.raw_ref == ""
+    assert "refused" in res.summary and "not sent" in res.summary
+
+
+def test_i677_http_fetch_source_has_no_escalation_coupling() -> None:
+    src = (SRC / "tools" / "recon" / "http_fetch.py").read_text(encoding="utf-8")
+    assert "escalat" not in src  # no escalat* substring anywhere (summary, names, comments)
+    assert "bughunter.escalation" not in src
+
+
+# --- I678 (DUO) verifier request-aware (POST attributability), CONDITIONAL --------------------
+
+def _marker_sig(resp: str, base: str) -> dict[str, Any]:
+    return {"kind": "marker_raw_reflection", "marker": MARKER,
+            "response_ref": resp, "baseline_ref": base}
+
+
+def _reflecting_body(marker: str = "") -> bytes:
+    return f'<html><input value="{marker}"></html>'.encode()
+
+
+# MANDATORY case 1: marker injected in the POST BODY, reflected RAW -> attributable ACCEPT.
+def test_i678_mandatory_case1_marker_in_post_body_attributable_accept(tmp_path: Path) -> None:
+    r = tmp_path / "raw"
+    base = write_post_art(r, "base.http", _reflecting_body(), content_type="json",
+                          inputs={"b:q": "baseline"})
+    resp = write_post_art(r, "resp.http", _reflecting_body(MARKER), content_type="json",
+                          inputs={"b:q": MARKER})
+    vr = verify_finding_signal(_marker_sig(resp, base), r)
+    assert vr.ok is True
+    assert vr.diff.endswith("; request attributable (same POST, one input field differs)")
+    assert MARKER not in vr.diff and "b:q" not in vr.diff  # anti-leak: no field name/value
+
+
+@pytest.mark.parametrize(("variant", "reason"), [
+    ("two_fields", "the marker is not carried by the single differing POST field"),
+    ("ctype", "content-type differs between the two POST artefacts"),
+    ("truncated", "POST inputs missing or unattributable (truncated/unparsable)"),
+    ("fieldset", "POST requests differ in their field set, not in one injected field"),
+    ("not_carried", "the marker is not carried by the single differing POST field"),
+], ids=["two-fields", "content-type", "truncated", "field-set", "marker-not-in-field"])
+def test_i678_mandatory_case1_non_attributable_post_marker_refused(
+        variant: str, reason: str, tmp_path: Path) -> None:
+    r = tmp_path / "raw"
+    # the RAW reflection always holds (v1.78.1 checks pass); the refusal is attributability.
+    resp_body = _reflecting_body(MARKER)
+    if variant == "two_fields":
+        base_in, resp_in, ctype = {"b:q": "base", "b:x": "s"}, {"b:q": MARKER, "b:x": "t"}, "json"
+    elif variant == "ctype":
+        base_in, resp_in, ctype = {"b:q": "base"}, {"b:q": MARKER}, "form"  # base json, resp form
+    elif variant == "truncated":
+        base_in, resp_in, ctype = {"b:q": "base"}, "(truncated)", "json"
+    elif variant == "fieldset":
+        base_in, resp_in, ctype = {"b:q": "base"}, {"b:z": MARKER}, "json"
+    else:  # not_carried: the single differing field does NOT carry the marker (another does)
+        resp_body = f'<html><p>{MARKER}</p><input value="x"></html>'.encode()
+        base_in, resp_in, ctype = {"b:q": "base"}, {"b:q": "other"}, "json"
+    base = write_post_art(r, "base.http", _reflecting_body(), content_type="json", inputs=base_in)
+    resp = write_post_art(r, "resp.http", resp_body, content_type=ctype, inputs=resp_in)
+    vr = verify_finding_signal(_marker_sig(resp, base), r)
+    assert vr.ok is False and vr.reason == reason
+
+
+def test_i678_zero_differing_fields_in_a_post_pair_is_refused(tmp_path: Path) -> None:
+    """A POST pair with IDENTICAL inputs (0 fields differ) but the marker raw in the response and
+    absent from the baseline: the differential is attributable to NO injected field => REFUSE
+    (number of differing fields must be EXACTLY one, not zero)."""
+    r = tmp_path / "raw"
+    base = write_post_art(r, "base.http", _reflecting_body(), content_type="json",
+                          inputs={"b:q": "same"})
+    resp = write_post_art(r, "resp.http", _reflecting_body(MARKER), content_type="json",
+                          inputs={"b:q": "same"})
+    vr = verify_finding_signal(_marker_sig(resp, base), r)
+    assert vr.ok is False
+    assert vr.reason == "the marker is not carried by the single differing POST field"
+
+
+def _bool_sig(t1: str, f1: str, t2: str, f2: str) -> dict[str, Any]:
+    return {"kind": "boolean_differential", "true_ref": t1, "false_ref": f1,
+            "true_ref_2": t2, "false_ref_2": f2}
+
+
+# MANDATORY case 2: boolean differential on a POST body FIELD.
+def test_i678_mandatory_case2_boolean_on_post_field_attributable_accept(tmp_path: Path) -> None:
+    r = tmp_path / "raw"
+    long_b, short_b = b"<ul><li>a</li><li>b</li></ul>", b"<ul></ul>"
+    t1 = write_post_art(r, "t1.http", long_b, content_type="json", inputs={"b:q": "TRUE"})
+    f1 = write_post_art(r, "f1.http", short_b, content_type="json", inputs={"b:q": "FALSE"})
+    t2 = write_post_art(r, "t2.http", long_b, content_type="json", inputs={"b:q": "TRUE"})
+    f2 = write_post_art(r, "f2.http", short_b, content_type="json", inputs={"b:q": "FALSE"})
+    vr = verify_finding_signal(_bool_sig(t1, f1, t2, f2), r)
+    assert vr.ok is True
+    assert vr.diff.endswith("; request attributable (same POST, one input field differs)")
+
+
+def test_i678_mandatory_case2_boolean_extra_field_refused(tmp_path: Path) -> None:
+    r = tmp_path / "raw"
+    long_b, short_b = b"<ul><li>a</li><li>b</li></ul>", b"<ul></ul>"
+    t1 = write_post_art(r, "t1.http", long_b, content_type="json", inputs={"b:q": "TRUE"})
+    f1 = write_post_art(r, "f1.http", short_b, content_type="json", inputs={"b:q": "FALSE"})
+    # the SECOND trial's TRUE/FALSE differ in TWO fields (q AND an extra z) -> not attributable
+    t2 = write_post_art(r, "t2.http", long_b, content_type="json",
+                        inputs={"b:q": "TRUE", "b:z": "p"})
+    f2 = write_post_art(r, "f2.http", short_b, content_type="json",
+                        inputs={"b:q": "FALSE", "b:z": "r"})
+    vr = verify_finding_signal(_bool_sig(t1, f1, t2, f2), r)
+    assert vr.ok is False
+    assert vr.reason == (
+        "a trial's TRUE/FALSE POST requests are not attributable to one injected field")
+
+
+def test_i678_d_get_regression_branch_inactive_byte_exact(tmp_path: Path) -> None:
+    """A marker / boolean signal over GET (no metadata) artefacts behaves EXACTLY as v1.78.1: the
+    attributability branch is INACTIVE and the diff carries NO suffix."""
+    r = tmp_path / "raw"
+    base = write_art(r, "base.http", b"<html>clean</html>", elapsed=7)
+    resp = write_art(r, "resp.http", _reflecting_body(MARKER), elapsed=7)
+    vr = verify_finding_signal(_marker_sig(resp, base), r)
+    assert vr.ok is True
+    assert "request attributable" not in vr.diff  # INACTIVE: v1.78.1 diff, no suffix
+
+
+def test_i678_d_one_post_one_get_is_inactive(tmp_path: Path) -> None:
+    """EITHER artefact not POST => INACTIVE (v1.78.1). A POST response vs a GET baseline accepts
+    with NO suffix even though their field sets are incomparable."""
+    r = tmp_path / "raw"
+    base = write_art(r, "base.http", b"<html>clean</html>", elapsed=7)  # GET, no metadata
+    resp = write_post_art(r, "resp.http", _reflecting_body(MARKER), content_type="json",
+                          inputs={"b:q": MARKER})
+    vr = verify_finding_signal(_marker_sig(resp, base), r)
+    assert vr.ok is True and "request attributable" not in vr.diff
+
+
+def test_i678_e_verifier_stays_pure_no_read_outside_raw_dir(tmp_path: Path) -> None:
+    """The POST readers never widen the anti-exfil guard: a ref outside raw_dir is still refused
+    before any head is read."""
+    r = tmp_path / "raw"
+    r.mkdir()
+    outside = tmp_path / "secret.http"
+    outside.write_bytes(b"HTTP 200 OK\r\n\r\n" + MARKER.encode())
+    base = write_post_art(r, "base.http", _reflecting_body(), content_type="json",
+                          inputs={"b:q": "base"})
+    vr = verify_finding_signal(_marker_sig(str(outside), base), r)
+    assert vr.ok is False and "raw_dir" in vr.reason
+
+
+# --- I679 emit_finding records the real Endpoint.method -----------------------------------------
+
+def test_i679_emit_records_post_method_from_a_post_artefact(tmp_path: Path) -> None:
+    emit, memory, guard, ctx = emit_env(tmp_path)
+    base = write_post_art(ctx.raw_dir, "base.http", _reflecting_body(), content_type="json",
+                          inputs={"b:q": "base"})
+    resp = write_post_art(ctx.raw_dir, "resp.http", _reflecting_body(MARKER), content_type="json",
+                          inputs={"b:q": MARKER})
+    res = emit.run(base_args(url=SEARCH, signal=_marker_sig(resp, base)), guard, ctx)
+    assert res.facts["accepted"] is True
+    (ep,) = memory.endpoints()
+    assert ep.method == "POST"
+
+
+def test_i679_emit_records_get_method_from_a_get_artefact(tmp_path: Path) -> None:
+    emit, memory, guard, ctx = emit_env(tmp_path)
+    base = write_art(ctx.raw_dir, "base.http", b"clean", elapsed=7)
+    resp = write_art(ctx.raw_dir, "resp.http", _reflecting_body(MARKER), elapsed=7)
+    emit.run(base_args(url=SEARCH, signal=_marker_sig(resp, base)), guard, ctx)
+    (ep,) = memory.endpoints()
+    assert ep.method == "GET"  # v1.78.1 byte-exact
+
+
+# --- I680 MCP surface / catalogue unchanged; _HTTP_FETCH params enriched ----------------------
+
+def test_i680_http_fetch_spec_params_and_surface() -> None:
+    (fetch_spec,) = [s for s in hunter_tool_specs() if s.name == "http_fetch"]
+    assert set(fetch_spec.parameters) == {"url", "method", "body", "content_type"}
+    assert _names(tool_specs()) == ["http_probe"]  # MCP surface unchanged
+    assert "http_fetch" not in _names(all_tool_specs())
+    assert _names(hunter_tool_specs()) == ["http_probe", "http_fetch", "emit_finding"]
+
+
+# --- I681 / MANDATORY case 4 (part 2): cmd_hunt escalates a refused mutating POST -------------
+
+class _PostBrain:
+    """A scripted model whose steps are an explicit list of actions (one per step), ending in
+    final. It only reads how many OBSERVATION blocks it has seen to pick the next action."""
+
+    def __init__(self, actions: list[dict[str, Any]]) -> None:
+        self.actions = actions
+        self.observations: list[str] = []
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        obs = [m.content.removeprefix(OBS_PREFIX) for m in req.messages
+               if m.role == "user" and m.content.startswith(OBS_PREFIX)]
+        self.observations = obs
+        action = (self.actions[len(obs)] if len(obs) < len(self.actions)
+                  else {"tool": "final", "args": {"summary": "done"}})
+        return CompletionResult(text=json.dumps({"thought": "t", "action": action}),
+                                prompt_tokens=5, completion_tokens=5, finish_reason="stop",
+                                tool_calls=None)
+
+
+def _post_action(path: str, body: dict[str, Any], *, content_type: str = "form") -> dict[str, Any]:
+    return {"tool": "http_fetch", "args": {"url": f"https://{E2E_TARGET}{path}",
+                                           "method": "POST", "content_type": content_type,
+                                           "body": body}}
+
+
+def test_i681_mandatory_case4_mutating_posts_are_escalated_for_human_review(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    brain = _PostBrain([
+        _post_action("/checkout", {"amount": "10"}),        # financial -> refused unsent
+        _post_action("/account/delete", {"id": "1"}),       # destructive -> refused unsent
+    ])
+    run = run_free_hunt(tmp_path, monkeypatch, brain=brain,
+                        handler=lambda req: httpx.Response(200, content=b"never"), max_steps=4)
+    assert run.code == 0
+    assert run.served == []  # BOTH mutating POSTs refused before any network call
+    # cmd_hunt recorded exactly two human-review escalations on the EXISTING S18 reason codes
+    records = _load_escalations(run.tdir)
+    assert len(records) == 2
+    by_kind = {r.reason_code: r for r in records.values()}
+    assert set(by_kind) == {_ReasonCode.RISK_FINANCIAL_TRANSACTION,
+                            _ReasonCode.RISK_DESTRUCTIVE_OR_SHARED_WRITE}
+    for kind, rec in (("financial", by_kind[_ReasonCode.RISK_FINANCIAL_TRANSACTION]),
+                      ("destructive", by_kind[_ReasonCode.RISK_DESTRUCTIVE_OR_SHARED_WRITE])):
+        assert rec.subject.origin == E2E_TARGET  # netloc ONLY
+        assert rec.subject.host is None and rec.subject.endpoint_id is None  # no path/param
+        assert rec.dedup_key == f"mutpost:{rec.target}:{E2E_TARGET}:{kind}"
+        assert rec.pending_behavior.value == "SKIP_LEAD"
+    # idempotent on re-run: the SAME dedup_keys upsert to nothing new
+    again = [_make_record(r.reason_code, target=r.target,
+                          subject=_Subject(origin=r.subject.origin),
+                          trigger=_Trigger(source=_TriggerSource.probe),
+                          dedup_key=r.dedup_key, ts=r.ts) for r in records.values()]
+    assert _upsert_many(run.tdir, again) == (0, 2)
+
+
+def test_i681_no_record_when_no_mutating_post(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A plain benign GET hunt writes NO escalation (no clock, no store, no file)."""
+    run = run_free_hunt(tmp_path, monkeypatch)  # the marker HandleReadingBrain, benign GETs
+    assert run.code == 0
+    assert not (run.tdir / "escalations.jsonl").exists()
+    assert _load_escalations(run.tdir) == {}
+
+
+# --- I682 / MANDATORY case 3: NoSQLi $ne/$eq DETECTION end-to-end via run_react ---------------
+
+def _nosqli_server(req: httpx.Request) -> httpx.Response:
+    """A filter that returns MANY rows for a non-matching ``$ne`` (TRUE widens the set) and NONE
+    for an equality to the reserved marker (FALSE empties it). DETECTION only: the server merely
+    honours the operator — nothing is extracted."""
+    widened = b'"$ne"' in req.content
+    body = (b"<ul><li>a</li><li>b</li><li>c</li></ul>" if widened else b"<ul></ul>")
+    return httpx.Response(200, headers={"content-type": "text/html"}, content=body)
+
+
+class _NoSqliBrain:
+    """Drives http_fetch POST(json) {name:{$ne:marker}} (TRUE) vs {name:marker} (FALSE) twice,
+    then emit_finding(boolean_differential) citing the four handles — CWE-943 by overlap."""
+
+    def __init__(self) -> None:
+        self.observations: list[str] = []
+        self.handles: list[str] = []
+        self.emitted_signal = ""
+        self.field = "name"
+
+    def _probe(self, true: bool) -> dict[str, Any]:
+        value: Any = {"$ne": MARKER} if true else MARKER
+        return {"tool": "http_fetch", "args": {
+            "url": f"https://{E2E_TARGET}/search", "method": "POST", "content_type": "json",
+            "body": {self.field: value}}}
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        obs = [m.content.removeprefix(OBS_PREFIX) for m in req.messages
+               if m.role == "user" and m.content.startswith(OBS_PREFIX)]
+        self.observations = obs
+        if len(obs) in (0, 2):
+            action: dict[str, Any] = self._probe(True)
+        elif len(obs) in (1, 3):
+            action = self._probe(False)
+        elif len(obs) == 4:
+            self.handles = [first_line_handle(o) for o in obs]
+            sig = _bool_sig(self.handles[0], self.handles[1], self.handles[2], self.handles[3])
+            self.emitted_signal = json.dumps(sig)
+            action = {"tool": "emit_finding", "args": base_args(
+                url=f"https://{E2E_TARGET}/search", title="NoSQL operator injection",
+                family="nosqli", severity="HIGH", cwe=["CWE-943"], wstg=["WSTG-INPV-05"],
+                signal=self.emitted_signal)}
+        else:
+            action = {"tool": "final", "args": {"summary": "done"}}
+        return CompletionResult(text=json.dumps({"thought": "t", "action": action}),
+                                prompt_tokens=5, completion_tokens=5, finish_reason="stop",
+                                tool_calls=None)
+
+
+def test_i682_mandatory_case3_nosqli_detection_yields_one_draft(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    brain = _NoSqliBrain()
+    run = run_free_hunt(tmp_path, monkeypatch, brain=brain, handler=_nosqli_server, max_steps=7)
+    assert run.code == 0
+    assert [r["action"]["tool"] for r in run.records] == [
+        "http_fetch", "http_fetch", "http_fetch", "http_fetch", "emit_finding", "final"]
+    assert len(run.served) == 4  # four POSTs; emit_finding sent nothing
+    (finding,) = run.memory.findings()
+    assert finding.status == "draft" and finding.validator is None
+    assert finding.cwe == ["CWE-943"]
+    assert finding.evidence.diff.endswith(
+        "; request attributable (same POST, one input field differs)")
+    # DETECTION only: every sent request varied ONLY the operator on the single field (b:name),
+    # no projection / $where / regex dump. Re-read the four artefacts' recorded inputs.
+    tdir = run.tdir
+    for rec in run.records[:4]:
+        inputs = request_inputs(Path(rec["observation_raw_ref"]))
+        assert inputs is not None and set(inputs) == {"b:name"}
+    assert request_method(Path(run.records[0]["observation_raw_ref"])) == "POST"
+    assert tdir.exists()
+
+
+# --- I683 perimeter / re-pin: escalation + tools/vuln intact, no stray src file ---------------
+# Step-1b's own base is 084e7a9 (acc3c0d is the wider S19 base); Step-1b edits only existing src
+# files and must add NONE.
+STEP1B_BASE = "084e7a9"
+
+
+def _git_ok() -> bool:
+    try:
+        return subprocess.run(["git", "rev-parse", "--verify", STEP1B_BASE], cwd=REPO,
+                              capture_output=True, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def test_i683_escalation_and_vuln_trees_are_untouched_since_base() -> None:
+    if not _git_ok():
+        pytest.skip("git base unavailable")
+    for tree in ("src/bughunter/escalation", "src/bughunter/tools/vuln", "src/bughunter/security"):
+        res = subprocess.run(["git", "diff", "--quiet", STEP1B_BASE, "--", tree], cwd=REPO,
+                             capture_output=True, check=False)
+        assert res.returncode == 0, f"{tree} changed since {STEP1B_BASE}"
+
+
+def test_i683_no_new_source_file_since_base() -> None:
+    if not _git_ok():
+        pytest.skip("git base unavailable")
+    out = subprocess.run(["git", "diff", "--name-status", "--diff-filter=A", STEP1B_BASE, "--",
+                          "src/bughunter"], cwd=REPO, capture_output=True, check=False)
+    added = [ln for ln in out.stdout.decode().splitlines() if ln.strip()]
+    assert added == [], f"unexpected new src files: {added}"

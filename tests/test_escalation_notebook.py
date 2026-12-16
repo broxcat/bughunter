@@ -1033,7 +1033,11 @@ CLI_PINS = {
     # S19-FIX-EVIDENCE-HANDLE (PLAN v1.78.1, §S19.13 discipline): RECALCULATED LIVE again — the
     # free-hunt tools dict now serves http_probe wrapped by HttpFetch.with_evidence_ref
     # (was 3f36fbad440bc4b0bb4dea5284ccaabe82d305b14869a6cb71ace8c858db25c2 at 7b9358b).
-    "cmd_hunt": "90a4d85f30fd11667091f4c5bacd64f82a28178e7b7e1a9f5353156ca617bce9",
+    # S19-B-BENIGN-POST (PLAN §S19B.9, hyp. 856): RECALCULATED LIVE — cmd_hunt now collects the
+    # refused mutating POSTs and upserts human-review escalation records via the record/store API
+    # (lazy imports inside the function); cmd_hunt stays in S18D_AMENDED (was
+    # 90a4d85f30fd11667091f4c5bacd64f82a28178e7b7e1a9f5353156ca617bce9 at 084e7a9).
+    "cmd_hunt": "eb6203a4583a727b1d7d20340814dacbf56b04d5918f301265c9ebac6971b1f0",
     "_run_pure_autohunt": "3ede1044dff56cdc1eab2b5187938d1fff0f46e2a798425f13d4095f8b27e7a8",
     "_run_pure_autovalidate": "de91b36a455b7f094e9b801aaebfe1c0987237baf1e3d229358aeb06bc518565",
     "_emit_auto_escalations": "9ec170ae49686ef226bf86944d8690995bce75414fa70449b5522328ad529fa4",

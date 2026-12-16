@@ -1920,7 +1920,13 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # S19 is the FIRST tranche to diverge cli.py imports from the 73e4d50 base (identical through
 # acc3c0d), so the base-provenance check keeps its own exact pin CLI_IMPORTS_SHA_BASE (the
 # untouched base value); both remain exact pins — no guard weakened.
-CLI_IMPORTS_SHA = "1cf6d936155254baebea4c3fd9c78a3772b27405fb373283951c9f9a1de5ced6"
+# S19-B-BENIGN-POST (PLAN §S19B.9, hyp. 856): RECALCULATED LIVE again — _all_imports does an
+# ast.walk, so the SIX lazy escalation-emission imports added inside cmd_hunt (record.ReasonCode /
+# Subject / Trigger / TriggerSource / make_record + store.upsert_many — the only names in the
+# live↔084e7a9 delta) move the LIVE pin. CLI_IMPORTS_SHA_BASE (base cli.py untouched) + the
+# CLI_NAMES_SHA above (no module-level name added) stay IMMOBILE. Was
+# 1cf6d936155254baebea4c3fd9c78a3772b27405fb373283951c9f9a1de5ced6 (v1.78.1).
+CLI_IMPORTS_SHA = "d86aabec1e47a03ee7a6da662df099045ac2de8054127ea36992b1984c8fb153"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
