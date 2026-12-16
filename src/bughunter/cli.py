@@ -1202,6 +1202,10 @@ def _print_auto_summary(mode: str, result: AutoResult) -> None:
     # S18-E (§S18E.6): a THIRD line, only when leads were skipped for a quarantined origin.
     if result.skipped_quarantined > 0:
         print(f"{mode}: availability breaker skipped_quarantined={result.skipped_quarantined}")
+    # MH1 (§MH1.5): a FOURTH line, only when a budget cap actually dropped leads.
+    if result.skipped_no_config_room > 0:
+        print(f"{mode}: cap truncation: {result.skipped_no_config_room} lead(s) on "
+              f"{result.capped_hosts} host(s) not probed (--max-leads / --max-per-class)")
 
 
 def _print_auto_drafts(result: AutoResult, memory: Memory) -> None:
@@ -1778,10 +1782,26 @@ def cmd_report(args: argparse.Namespace) -> int:
     if not findings:
         print("no findings yet.")
         return 0
+    # MH1 (§MH1.6): the host is DERIVED at render time (Finding -> Hypothesis -> Endpoint.url);
+    # the Finding schema carries no host (BH-24). Unresolvable => the fixed marker "?".
+    hyps = {h.id: h for h in memory.hypotheses()}
+    eps = {e.id: e for e in memory.endpoints()}
     for f in findings:
         verdict = f.validator.verdict if f.validator else "unvalidated"
         cwes = ", ".join(f.cwe)
-        print(f"[{f.severity}] {f.title} ({cwes}) status={f.status} validator={verdict}")
+        host = "?"
+        hyp = hyps.get(f.hypothesis_id)
+        ep = eps.get(hyp.endpoint_id) if hyp is not None else None
+        if ep is not None:
+            try:
+                split = urlsplit(ep.url)
+                name, port = split.hostname, split.port
+            except ValueError:
+                name, port = None, None
+            if name:
+                shown = f"[{name}]" if ":" in name else name
+                host = shown if port is None else f"{shown}:{port}"
+        print(f"[{f.severity}] {host} {f.title} ({cwes}) status={f.status} validator={verdict}")
     return 0
 
 

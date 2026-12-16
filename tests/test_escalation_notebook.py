@@ -1045,7 +1045,9 @@ CLI_PINS = {
     "_outside_window": "c95a4efac5d51850e35f0a03c709da07f275fc4bef0d8bc1f5b4f277f7ab7e2b",
     "_load_accounts": "2040d37f41913b5babbdaf7267204a95b13ea8e95fc4dc01dda1a1a9f2a44410",
     "cmd_validate": "75435168a692a527ed61296844e14140d83eedac7b8f5e8829883c213d3b0809",
-    "cmd_report": "fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef",
+    # MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
+    # fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef at 746662f).
+    "cmd_report": "bbf70a50d674a45ff6efe9be234ec88ccf8771b807f4f8a1b58f7089f7215fdc",
     "cmd_escalations": "2591ff271767c10fb00ff1f903b794e7aae556eebd2521ef1f85d5712f78a907",
 }
 EMIT_PINS = {
@@ -1083,8 +1085,10 @@ EMIT_PINS = {
     "emit_auto_escalations": "e721dc57316f7ba9513bc7d6efe8d8807d3c719ce4a4578bba591d59e589a3b4",
     "human_resolution": "ceb745548ff8e2a347be095ff8c97a9c24fd2e6714798047f2cd38c9f502d0d2",
 }
+# MH1 (PLAN §MH1.8): + cmd_report, per-FILE, compensated by I715.
 S18D_AMENDED = frozenset({"cmd_hunt", "_run_pure_autohunt", "_run_pure_autovalidate",
-                          "_emit_auto_escalations", "cmd_validate", "emit_auto_escalations"})
+                          "_emit_auto_escalations", "cmd_validate", "emit_auto_escalations",
+                          "cmd_report"})
 FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bughunter/tools",
                 "src/bughunter/campaign", "src/bughunter/runner", "src/bughunter/memory",
                 "src/bughunter/security", "src/bughunter/escalation/record.py",
@@ -1101,7 +1105,10 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/tools/emit_finding.py",
                 ":(exclude)src/bughunter/orchestrator/tools_registry.py",
                 # T1 (PLAN §T1.6): per-FILE, compensated by I688
-                ":(exclude)src/bughunter/security/scope.py"]
+                ":(exclude)src/bughunter/security/scope.py",
+                # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+                ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
+                ":(exclude)src/bughunter/tools/recon/external.py"]
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:

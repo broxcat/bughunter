@@ -603,7 +603,9 @@ def test_i667_auto_hunt_deterministic_path_is_byte_for_byte_the_base() -> None:
         pytest.skip("git history unavailable")
     paths = [f"src/bughunter/orchestrator/{m}.py"
              for m in ("autohunt", "pipeline", "react", "verticals")]
-    paths += ["tests/golden", "tests/fixtures", "tests/conftest.py"]
+    paths += ["tests/golden", "tests/fixtures", "tests/conftest.py",
+              # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+              ":(exclude)src/bughunter/orchestrator/autohunt.py"]
     diff = subprocess.run(["git", "diff", "--quiet", BASE, "--", *paths], cwd=REPO,
                           capture_output=True, check=False)
     assert diff.returncode == 0
@@ -674,6 +676,10 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "README.md",
         # T2 (PLAN §T2.8): per-FILE, compensated by I701
         "tests/test_scope_asset_types.py",
+        # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+        "src/bughunter/tools/recon/external.py", "src/bughunter/orchestrator/recon_pipeline.py",
+        "src/bughunter/orchestrator/autohunt.py", "tests/test_multihost_fanout.py",
+        "tests/test_recon_orchestration.py", "tests/test_escalation_wiring.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -983,7 +989,9 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               "src/bughunter/mcp", "src/bughunter/tools/vuln", "src/bughunter/escalation",
               "src/bughunter/security", "tests/golden", "tests/fixtures", "tests/conftest.py",
               # T1 (PLAN §T1.6): per-FILE, compensated by I688
-              ":(exclude)src/bughunter/security/scope.py"]
+              ":(exclude)src/bughunter/security/scope.py",
+              # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+              ":(exclude)src/bughunter/orchestrator/autohunt.py"]
     diff = subprocess.run(["git", "diff", "--quiet", FIX_BASE, "--", *frozen], cwd=REPO,
                           capture_output=True, check=False)
     assert diff.returncode == 0

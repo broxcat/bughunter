@@ -111,6 +111,9 @@ _MAX_CIDR_HOSTS = 256
 _MAX_CRAWL_TARGETS = 25
 _MAX_FUZZ_TARGETS = 10
 _MAX_FAVICONS = 25
+# MH1 (PLAN §MH1.5): a cap that drops >= 1 item leaves ONE synthetic, never-persisted step.
+CAP_STEP_TOOL: Final = "cap"
+CAP_NOTE: Final = "{phase}: {dropped} of {total} {item} dropped by cap {cap}"
 NUCLEI_DISCOVERY_TAGS: Final = "tech,panel,login,exposure,swagger,misconfig"
 # One counter per phase, in pipeline order (S6-2.4, S10-PD.5): 0 for a phase that did not run.
 OOS_KEYS: Final = ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana", "gau",
@@ -499,6 +502,15 @@ class _Oos:
         return step
 
 
+def _cap_note(steps: list[ReconStep], phase: str, item: str, total: int, cap: int) -> None:
+    """MH1 (PLAN §MH1.5): append ``ReconStep(tool=CAP_STEP_TOOL, ran=False, note=CAP_NOTE...)``
+    to ``steps`` iff ``total > cap`` (``dropped = total - cap``). Appended DIRECTLY — never via
+    ``_Oos.close``: no ``[oos: …]`` suffix, ``oos_drops`` / ``OOS_KEYS`` untouched."""
+    if total > cap:
+        steps.append(ReconStep(tool=CAP_STEP_TOOL, ran=False, note=CAP_NOTE.format(
+            phase=phase, dropped=total - cap, total=total, item=item, cap=cap)))
+
+
 def _refilter_hosts(guard: ScopeGuard, step: ReconStep) -> int:
     """subfinder: a discovered host is kept only through the pass-1 gate (S6-2.12(1))."""
     refused = {h for h in step.hosts if not _pass1_host_ok(guard, h)}
@@ -589,17 +601,20 @@ def _fetch_favicon(http: HttpClient, url: str) -> str | None:
 
 
 def _favicons(http: HttpClient | None, guard: ScopeGuard,
-              primaries: Mapping[str, Mapping[str, object]]) -> dict[str, str | None]:
+              primaries: Mapping[str, Mapping[str, object]],
+              ) -> tuple[dict[str, str | None], int]:
     """Host -> hash of ``<origin of its primary>/favicon.ico``, fetched ONLY through the
     guarded ``HttpClient`` (never httpx ``-favicon``, never a page ``href``, F2). Candidates
-    kept by ``covers_url``, unique, sorted, THEN capped. ``http is None`` => no request."""
+    kept by ``covers_url``, unique, sorted, THEN capped. ``http is None`` => no request.
+    MH1 (PLAN §MH1.5): also returns the UNCAPPED candidate count (``0`` if ``http is None``)."""
     if http is None:
-        return dict.fromkeys(primaries, None)
+        return dict.fromkeys(primaries, None), 0
     icon_of = {h: f"{_origin(str(rec.get('url', '')))}/favicon.ico"
                for h, rec in primaries.items()}
-    candidates = sorted({c for c in icon_of.values() if guard.covers_url(c)})[:_MAX_FAVICONS]
+    covered = sorted({c for c in icon_of.values() if guard.covers_url(c)})
+    candidates = covered[:_MAX_FAVICONS]
     hashes = {c: _fetch_favicon(http, c) for c in candidates}
-    return {h: hashes.get(icon) for h, icon in icon_of.items()}
+    return {h: hashes.get(icon) for h, icon in icon_of.items()}, len(covered)
 
 
 # --- OpenAPI / Swagger specs (S10-PD.5(3)) --------------------------------------------------
@@ -1150,7 +1165,8 @@ def run_recon_pipeline(
 
     # (3) favicon through the guarded HttpClient, (4) clone clustering.
     primaries = {h: recs[0] for h, recs in _by_host(pass1).items()}
-    favicons = _favicons(http, guard, primaries)
+    favicons, favicon_total = _favicons(http, guard, primaries)
+    _cap_note(steps, "favicon", "favicon URL(s)", favicon_total, _MAX_FAVICONS)  # MH1
     clusters = _cluster(primaries, favicons)
 
     # (5) nmap: Phase-0 IPs + the in-scope IPv4 resolved by pass 1, minus CDN-fronted ones.
@@ -1191,13 +1207,16 @@ def run_recon_pipeline(
         if not pass1:  # no live URL known (httpx absent / silent): the pre-S6-2 host roots
             fallback = [f"https://{h}/" for h in candidate_hosts]
             crawl_live = sorted({*(u for u in fallback if guard.covers_url(u)), *live})
-        for url in _dedupe([*seeds.httpx_urls, *crawl_live])[:_MAX_CRAWL_TARGETS]:
+        crawl_targets = _dedupe([*seeds.httpx_urls, *crawl_live])
+        for url in crawl_targets[:_MAX_CRAWL_TARGETS]:
             katana_step = run_katana(runner, guard, ctx, url, identity, jsluice=jsluice)
             oos.close("katana", katana_step, _refilter_urls(guard, katana_step))
             for item in katana_step.endpoints:  # S10-PD.5(2): JS endpoints + forms, with params
                 method, item_url = str(item.get("method", "GET")), str(item.get("url", ""))
                 _record(_endpoint_record(item_url, method=method))
                 found.setdefault((method, item_url), []).extend(_params_of(item))
+        _cap_note(steps, "katana", "crawl target(s)", len(crawl_targets),  # MH1
+                  _MAX_CRAWL_TARGETS)
         for apex in seeds.subfinder:
             gau_step = run_gau(runner, guard, ctx, apex)
             oos.close("gau", gau_step, _refilter_urls(guard, gau_step))
@@ -1212,10 +1231,12 @@ def run_recon_pipeline(
             oos.close("ffuf", ffuf_step, _refilter_urls(guard, ffuf_step))
             for hit in ffuf_step.endpoints:
                 _record(_endpoint_record(str(hit["url"]), status=_status(hit.get("status"))))
+        _cap_note(steps, "ffuf", "live URL(s)", len(live), _MAX_FUZZ_TARGETS)  # MH1
 
         # (7b) OpenAPI / Swagger specs of the live origins (S10-PD.5(3)): only through the
         # guarded client, only with >= 1 live origin (hyp. 585) — else no step, no request.
-        origins = sorted({_origin(u) for u in live})[:MAX_SPEC_ORIGINS]
+        live_origin_list = sorted({_origin(u) for u in live})
+        origins = live_origin_list[:MAX_SPEC_ORIGINS]
         if http is not None and origins:
             specs = _fetch_specs(http, guard, origins)
             refused, ops, unmatched = specs.refused, 0, 0
@@ -1245,6 +1266,8 @@ def run_recon_pipeline(
             oos.close("openapi", ReconStep(tool="openapi", ran=True,
                                            note=_spec_note(specs, len(origins), ops, unmatched)),
                       refused)
+            _cap_note(steps, "openapi", "live origin(s)", len(live_origin_list),  # MH1
+                      MAX_SPEC_ORIGINS)
 
         # (7c) passive extraction from the .js ALREADY recorded (S17.5): GET records on a LIVE
         # origin, status absent or < 400, sorted — else no step, no request (hyp. 736). Each
@@ -1262,6 +1285,7 @@ def run_recon_pipeline(
                     js_targets.append(js_url)
                 else:
                     tally.refused += 1  # never requested
+            js_total = len(js_targets)  # MH1: after covers_url, before the cap
             js_targets = js_targets[:MAX_JS_FILES]
             for js_url in js_targets:
                 extract = _js_extract(http, js_url, tally)
@@ -1284,6 +1308,7 @@ def run_recon_pipeline(
             oos.close("katana", ReconStep(tool="js-extract", ran=True,
                                           note=tally.note(len(js_targets))),
                       tally.refused)
+            _cap_note(steps, "js-extract", "in-scope JS file(s)", js_total, MAX_JS_FILES)  # MH1
 
     # (8) optional light discovery sweep — recon signals, NEVER findings (PLAN §9).
     if light_nuclei:

@@ -190,6 +190,7 @@ class AutoResult:
     skipped_rate_limited: int = 0  # S16: leads whose probe exhausted the RATE_LIMITED waits
     rate_limit_waits: int = 0  # S16: delta of ``http.rate_limit_waits`` over the pass
     skipped_quarantined: int = 0  # S18-E: leads skipped because their origin is quarantined
+    capped_hosts: int = 0  # MH1: distinct hosts with >= 1 item dropped by a budget cap
 
 
 # --- the ONE read: leads.json (fail closed) --------------------------------------------------
@@ -309,6 +310,35 @@ def eligible_leads(
         _confidence_rank(lead), lead.host, lead.path or "", lead.param or "", lead.family,
     ))
     return leads
+
+
+# --- MH1 (PLAN §MH1.4): host-fair order of a capped pass -------------------------------------
+
+def round_robin_order(hosts: Sequence[str]) -> list[int]:
+    """MH1 (PLAN §MH1.4): a permutation of ``range(len(hosts))`` — STABLE sort by (rank of the
+    item within ITS host's group, original index). Round r takes the r-th item of every host,
+    in the original (priority) order. PURE. One distinct host => the identity."""
+    seen: dict[str, int] = {}
+    ranks: list[int] = []
+    for host in hosts:
+        rank = seen.get(host, 0)
+        ranks.append(rank)
+        seen[host] = rank + 1
+    return sorted(range(len(hosts)), key=lambda i: (ranks[i], i))
+
+
+def cap_fair_order(hosts: Sequence[str], families: Sequence[str], *, max_leads: int,
+                   max_per_class: int) -> list[int]:
+    """MH1: the identity ``list(range(n))`` when NO cap can truncate — ``n <= max_leads`` AND
+    every family occurs at most ``max_per_class`` times in ``families`` — else
+    ``round_robin_order(hosts)``. PURE. ``len(hosts) == len(families)``."""
+    n = len(hosts)
+    counts: dict[str, int] = {}
+    for family in families:
+        counts[family] = counts.get(family, 0) + 1
+    if n <= max_leads and all(c <= max_per_class for c in counts.values()):
+        return list(range(n))
+    return round_robin_order(hosts)
 
 
 # --- URL reconstruction (candidate origin from the LEAD's host, I302) ------------------------
@@ -742,9 +772,19 @@ def run_autohunt(
     (``OriginQuarantined``, caught BEFORE any other ``ScopeViolation``) SKIPS only that lead
     (``skipped_quarantined``; not probed, not seeded, no decide, outside the budget caps,
     ``on_unreachable`` never called); the pass goes on with the other leads and never aborts.
+
+    MH1 (§MH1.4): when a budget cap CAN truncate (:func:`cap_fair_order`), the eligible leads
+    are taken in ROUND-ROBIN by host (the priority order still ranks each host's leads and
+    breaks ties within a round), so no host is starved by the alphabetical order; otherwise the
+    order is unchanged. ``capped_hosts`` counts the distinct hosts with >= 1 capped lead.
     """
     raw = load_leads(target)
     eligibles = eligible_leads(raw, configured_families=configured_families)
+    eligibles = [eligibles[i] for i in cap_fair_order(  # MH1 (§MH1.4): host-fair when capped
+        [ld.host for ld in eligibles], [ld.family for ld in eligibles],
+        max_leads=max_leads, max_per_class=max_per_class,
+    )]
+    capped: set[str] = set()
     findings: list[Finding] = []
     by_family: dict[Family, int] = {}
     probed = 0
@@ -762,6 +802,7 @@ def run_autohunt(
             family = lead.family
             if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
                 skipped_no_config_room += 1
+                capped.add(lead.host)
                 continue
             url = reconstruct_url(scope, lead.host, lead.path, known=known)
             if url is None:
@@ -813,6 +854,7 @@ def run_autohunt(
         skipped_rate_limited=skipped_rate_limited,
         rate_limit_waits=http.rate_limit_waits - waits_before,
         skipped_quarantined=skipped_quarantined,
+        capped_hosts=len(capped),
     )
 
 
@@ -868,6 +910,10 @@ def run_autovalidate(
     S18-E (§S18E.5): a re-test refused because its origin is quarantined by an armed client
     (``OriginQuarantined``) SKIPS only that draft (``skipped_quarantined``; no decide, the draft
     is left as is, never retracted); the pass goes on and never aborts.
+
+    MH1 (§MH1.4): the DRAFTS are iterated host-fair (round-robin by their endpoint's host,
+    :func:`cap_fair_order`) when a budget cap can truncate, else in ``draft_findings`` order;
+    ``capped_hosts`` counts the distinct lead hosts with >= 1 capped draft.
     """
     eligibles = eligible_leads(load_leads(target), configured_families=configured_families)
     endpoints = {e.id: e for e in memory.endpoints()}
@@ -882,9 +928,20 @@ def run_autovalidate(
     skipped_rate_limited = 0
     skipped_quarantined = 0
     known = known_origins(memory)  # ONE snapshot per pass (S15.2)
+    drafts = draft_findings(memory)
+    # MH1 (§MH1.4): drafts re-ordered host-fair (endpoint host; "" when unresolvable) when a cap
+    # can truncate; ``eligibles`` is untouched, so the lead <-> draft pairing is unchanged.
+    draft_hyps = [hypotheses.get(f.hypothesis_id) for f in drafts]
+    draft_eps = [None if h is None else endpoints.get(h.endpoint_id) for h in draft_hyps]
+    drafts = [drafts[i] for i in cap_fair_order(
+        ["" if e is None else e.host for e in draft_eps],
+        ["" if h is None else h.family for h in draft_hyps],
+        max_leads=max_leads, max_per_class=max_per_class,
+    )]
+    capped: set[str] = set()
     waits_before = http.rate_limit_waits
     with http.rate_limit_waiting(AUTO_RATE_LIMIT_MAX_WAITS):  # S16: scoped to the lead loop
-        for finding in draft_findings(memory):
+        for finding in drafts:
             hyp = hypotheses.get(finding.hypothesis_id)
             if hyp is None:
                 continue
@@ -904,6 +961,7 @@ def run_autovalidate(
                 continue
             if probed >= max_leads or by_family.get(family, 0) >= max_per_class:
                 skipped_no_config_room += 1
+                capped.add(lead.host)
                 continue
             url = reconstruct_url(scope, lead.host, lead.path, known=known)
             if url is None:
@@ -955,4 +1013,5 @@ def run_autovalidate(
         skipped_rate_limited=skipped_rate_limited,
         rate_limit_waits=http.rate_limit_waits - waits_before,
         skipped_quarantined=skipped_quarantined,
+        capped_hosts=len(capped),
     )

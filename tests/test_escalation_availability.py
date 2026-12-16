@@ -1859,7 +1859,9 @@ def _definition_hashes(source: str) -> dict[str, str]:
 S18D_CLI_PINS = {
     "cmd_notebook": "ad531191dc9c46ffb8a06ce7b594be75505bc9b255577b69817388366d027be7",
     "cmd_escalations": "2591ff271767c10fb00ff1f903b794e7aae556eebd2521ef1f85d5712f78a907",
-    "cmd_report": "fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef",
+    # MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
+    # fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef at 746662f).
+    "cmd_report": "bbf70a50d674a45ff6efe9be234ec88ccf8771b807f4f8a1b58f7089f7215fdc",
     "cmd_recon": "3f967d0adc24d7e1e3992fcd741f5c725f37857039c34d3db3fd978631f68bfa",
     "cmd_surface": "dc54df8a16e276343b859f153a3f5db6ea46f9d2cc4314be38cc3d6d78bea968",
     "_shared_runtime": "8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11",
@@ -1870,7 +1872,9 @@ S18D_CLI_PINS = {
     "_unreachable_reporter": "12d925993c9af586b38f2f5163951a109f47bca30ea18a7172239fcb3ca26744",
     "_load_accounts": "2040d37f41913b5babbdaf7267204a95b13ea8e95fc4dc01dda1a1a9f2a44410",
     # S18-E (PLAN §S18E.11(A)4): RECALCULATED on the S18-E definition (third summary line).
-    "_print_auto_summary": "d4a9c1f5cc5b7d37df54750ae3ed8186f73b78270ca9488933d908b09a46db0a",
+    # MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
+    # d4a9c1f5cc5b7d37df54750ae3ed8186f73b78270ca9488933d908b09a46db0a at 746662f).
+    "_print_auto_summary": "ea06a54e7968c4f2b6d97ec0fe2158a7a029f40555a5e9dd58c012aa15813bf9",
     "_print_auto_drafts": "3fb6b211fba421e901df9d9b6eba896584bd6b817a0dabf9059f4e5977109fe6",
     "_fail": "530ce14109348d77d2515d1b584c7038c82f6aa98a940714a62d77a1d0303464",
 }
@@ -1912,7 +1916,8 @@ S18D_EMIT_PINS = {
 }
 # S18-E (PLAN §S18E.11(A)4): the S18D_CLI_PINS amended since 73e4d50 (compared to the base by
 # "differs", never by equality).
-S18E_AMENDED = frozenset({"_print_auto_summary"})
+# MH1 (PLAN §MH1.8): + cmd_report, per-FILE, compensated by I715.
+S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report"})
 CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d33202"
 # S19 (PLAN §S19.13(1)): CLI_IMPORTS_SHA RECALCULATED on the live cli.py — the free-hunt wiring
 # adds the HttpFetch / EmitFinding / hunter_tool_specs imports and drops the now-unused
@@ -1948,7 +1953,10 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/orchestrator/tools_registry.py",
                 # T1 (PLAN §T1.6): per-FILE, compensated by I688
                 ":(exclude)src/bughunter/security/scope.py",
-                ":(exclude)src/bughunter/config.py"]
+                ":(exclude)src/bughunter/config.py",
+                # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+                ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
+                ":(exclude)src/bughunter/tools/recon/external.py"]
 
 
 def _all_imports(source: str) -> list[str]:

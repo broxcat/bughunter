@@ -313,7 +313,11 @@ def test_tool_order_and_stdin(world: World) -> None:
                          *["ffuf"] * 6, "nuclei"]
     assert [s.tool for s in world.report.steps] == [
         "phase0", "subfinder", "httpx", "nmap", "httpx", *["katana"] * 8, "gau",
-        *["ffuf"] * 6, "openapi", "nuclei"]  # S10-PD: openapi (no runner launch) after ffuf
+        *["ffuf"] * 6, "openapi", "cap", "nuclei"]  # S10-PD: openapi (no launch) after ffuf
+    # MH1 (PLAN §MH1.8, hyp. 903): DELIBERATE — the fixture has 6 live origins, the 6th was
+    # dropped SILENTLY by MAX_SPEC_ORIGINS; it is now noted right after the openapi step.
+    (cap,) = [s for s in world.report.steps if s.tool == "cap"]
+    assert cap.note == "openapi: 1 of 6 live origin(s) dropped by cap 5"
     assert r.of("subfinder")[0].argv[-2:] == ["-d", "ex.com"]
     assert r.of("httpx")[0].stdin == "\n".join([
         "a.ex.com", "b.ex.com", "c.ex.com", "cdn.ex.com", "ex.org",

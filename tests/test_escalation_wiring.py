@@ -87,6 +87,10 @@ AUTOHUNT = REPO / "src" / "bughunter" / "orchestrator" / "autohunt.py"
 AUTOHUNT_SHA256_AT_BASE = "445a85f838e1e9e5b1c5534fc4a9412b5de88d98c3ac9efa4604d1cc147a9688"
 # S18-E (PLAN §S18E.11(C)): the S18-E content of autohunt.py (OriginQuarantined per-lead skip).
 AUTOHUNT_SHA256_S18E = "66f958444fa5dce790f6f1e7bae17e6391743eb74993b52f36cf3dd13b7b9617"
+# MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
+# 66f958444fa5dce790f6f1e7bae17e6391743eb74993b52f36cf3dd13b7b9617 at 746662f) — host-fair caps.
+AUTOHUNT_SHA256_MH1 = "cc98001e8493ed5499053d5d805570d8357be00868261c06c80f2e2f8aabf0b8"
+MH1_BASE = "746662f"
 BASE = "3b99b8f"
 CARD = str(REPO / "tests" / "fixtures" / "offline-card.yaml")
 
@@ -1098,9 +1102,13 @@ def test_i611_autohunt_is_untouched() -> None:
 
     S18-E (PLAN §S18E.11(C)): amended — the content is pinned EXACTLY at
     ``AUTOHUNT_SHA256_S18E``, and the provenance is proven: ``git show 3b99b8f`` still hashes to
-    ``AUTOHUNT_SHA256_AT_BASE`` (kept), which differs from the S18-E value."""
+    ``AUTOHUNT_SHA256_AT_BASE`` (kept), which differs from the S18-E value.
+
+    MH1 (PLAN §MH1.8): amended — the content is pinned EXACTLY at ``AUTOHUNT_SHA256_MH1``; the
+    provenance chain gains ``git show 746662f`` == ``AUTOHUNT_SHA256_S18E``, and the three values
+    differ pairwise."""
     data = AUTOHUNT.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_S18E
+    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_MH1
     assert b"escalation" not in data
     try:
         known = subprocess.run(["git", "cat-file", "-e", f"{BASE}^{{commit}}"], cwd=REPO,
@@ -1114,7 +1122,14 @@ def test_i611_autohunt_is_untouched() -> None:
                            cwd=REPO, capture_output=True, check=False)
     assert shown.returncode == 0
     assert hashlib.sha256(shown.stdout).hexdigest() == AUTOHUNT_SHA256_AT_BASE
-    assert AUTOHUNT_SHA256_AT_BASE != AUTOHUNT_SHA256_S18E
+    # MH1 (PLAN §MH1.8): the S18-E content is exactly autohunt.py at 746662f.
+    shown_mh1 = subprocess.run(
+        ["git", "show", f"{MH1_BASE}:src/bughunter/orchestrator/autohunt.py"],
+        cwd=REPO, capture_output=True, check=False)
+    assert shown_mh1.returncode == 0
+    assert hashlib.sha256(shown_mh1.stdout).hexdigest() == AUTOHUNT_SHA256_S18E
+    assert AUTOHUNT_SHA256_AT_BASE != AUTOHUNT_SHA256_S18E != AUTOHUNT_SHA256_MH1
+    assert AUTOHUNT_SHA256_AT_BASE != AUTOHUNT_SHA256_MH1
 
 
 # --- I615 benign (emitter side) --------------------------------------------------------------

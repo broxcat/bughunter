@@ -719,6 +719,8 @@ IDENTITY_AMENDED = frozenset({
 TOOLBELT_TESTS = "tests/test_hunter_toolbelt.py"
 TOOLBELT_ADDED = ["# T2 (PLAN §T2.8): per-FILE, compensated by I701",
                   '"tests/test_scope_asset_types.py",']
+# MH1 (PLAN §MH1.8): I701 re-bounded to the delivered T2 range, compensated by I715
+T2_HEAD = "746662f"
 
 
 def _names(*argv: str) -> set[str]:
@@ -759,11 +761,14 @@ def _imports(source: str) -> list[str]:
 
 def test_i701_changed_files_are_the_declared_set() -> None:
     _require_base()
-    changed = _names("diff", "--name-only", BASE)
+    # MH1 (PLAN §MH1.8): re-bounded to the delivered T2 range (the untracked check moved to
+    # I715), compensated by I715
+    probe = _git("cat-file", "-e", f"{T2_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T2 head is absent")
+    changed = _names("diff", "--name-only", BASE, T2_HEAD)
     assert changed <= ALLOWED_DIFF, changed - ALLOWED_DIFF
     assert SCOPE_PY in changed  # never stale
-    untracked = _names("ls-files", "--others", "--exclude-standard", "--", "src/", "tests/")
-    assert untracked <= {"tests/test_scope_asset_types.py"}, untracked
     quiet = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
                  "tests/conftest.py", "packaging", "README.md", ".claude")
     assert quiet is not None and quiet.returncode == 0
@@ -785,8 +790,12 @@ def test_i701_scope_py_amends_three_definitions_and_adds_the_frozen_names() -> N
 
 def test_i701_identity_tests_touch_only_the_three_repins() -> None:
     _require_base()
+    # MH1 (PLAN §MH1.8): re-bounded to the delivered T2 range, compensated by I715
+    probe = _git("cat-file", "-e", f"{T2_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T2 head is absent")
     base_src = _show(IDENTITY_TESTS)
-    now_src = (REPO / IDENTITY_TESTS).read_text(encoding="utf-8")
+    now_src = _show(IDENTITY_TESTS, T2_HEAD)
     base, now = _definition_hashes(base_src), _definition_hashes(now_src)
     assert set(now) - set(base) == {"T1_HEAD"}
     assert set(base) <= set(now)
@@ -798,7 +807,11 @@ def test_i701_identity_tests_touch_only_the_three_repins() -> None:
 
 def test_i701_toolbelt_touch_is_the_two_declared_lines() -> None:
     _require_base()
-    diff = _git("diff", "-U0", BASE, "--", TOOLBELT_TESTS)
+    # MH1 (PLAN §MH1.8): re-bounded to the delivered T2 range, compensated by I715
+    probe = _git("cat-file", "-e", f"{T2_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T2 head is absent")
+    diff = _git("diff", "-U0", BASE, T2_HEAD, "--", TOOLBELT_TESTS)
     assert diff is not None and diff.returncode == 0
     lines = diff.stdout.decode("utf-8").splitlines()
     added = [ln[1:].strip() for ln in lines if ln.startswith("+") and not ln.startswith("+++")]

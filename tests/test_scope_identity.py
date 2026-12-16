@@ -588,7 +588,11 @@ def _imports(source: str) -> list[str]:
 
 def test_i688_only_scope_and_config_changed_under_src() -> None:
     _require_base()
-    assert _names("diff", "--name-only", BASE, "--", "src/") <= {SCOPE_PY, CONFIG_PY}
+    # MH1 (PLAN §MH1.8): re-bounded to the delivered T1 range, compensated by I715
+    probe = _git("cat-file", "-e", f"{T1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T1 head is absent")
+    assert _names("diff", "--name-only", BASE, T1_HEAD, "--", "src/") <= {SCOPE_PY, CONFIG_PY}
     assert _names("diff", "--name-only", "--diff-filter=AR", BASE, "--", "src/") == set()
     assert _names("ls-files", "--others", "--exclude-standard", "--", "src/") == set()
 
@@ -685,7 +689,8 @@ def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> 
     assert readme_base.count(README_ANCHOR) == 1
     readme_now = (REPO / "README.md").read_text(encoding="utf-8")
     assert readme_now == readme_base.replace(README_ANCHOR, README_ANCHOR + README_T110_BLOCK, 1)
-    assert _names("diff", "--name-only", BASE, "--", "src/") <= {SCOPE_PY, CONFIG_PY}
+    # MH1 (PLAN §MH1.8): re-bounded to the delivered T1 range, compensated by I715
+    assert _names("diff", "--name-only", BASE, T1_HEAD, "--", "src/") <= {SCOPE_PY, CONFIG_PY}
 
 
 README_ANCHOR = "`time_windows`, and `user_agent` (set with `bughunter user-agent`, see above).\n"
@@ -730,8 +735,12 @@ TRIPWIRE_SITES_T110 = {"tests/test_escalation_availability.py": 1,
 
 def test_i688_tripwire_touches_are_per_file_excludes_only() -> None:
     _require_base()
+    # MH1 (PLAN §MH1.8): re-bounded to the delivered T1 range, compensated by I715
+    probe = _git("cat-file", "-e", f"{T1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T1 head is absent")
     for rel, expected in TRIPWIRE_EXCLUDES.items():
-        diff = _git("diff", "-U0", BASE, "--", rel)
+        diff = _git("diff", "-U0", BASE, T1_HEAD, "--", rel)
         assert diff is not None and diff.returncode == 0, rel
         lines = diff.stdout.decode("utf-8").splitlines()
         added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]

@@ -1204,10 +1204,12 @@ def test_i645_a_hunt_skips_only_the_quarantined_leads_and_completes(
     assert f"next: bughunter validate {TARGET}" in out and out[-1] == esc_line(1, 0)
 
 
-@pytest.mark.parametrize(("flags", "b_extra"), [(["--max-leads", "3"], 2),
-                                                (["--max-per-class", "1"], 1)])
+# MH1 (PLAN §MH1.8, hyp. 903): DELIBERATE — `b_witness` = what B gets WITHOUT the breaker; the
+# round-robin now gives B its share under --max-leads 3 (the old `== []` encoded the starvation).
+@pytest.mark.parametrize(("flags", "b_extra", "b_witness"), [(["--max-leads", "3"], 2, {"/page"}),
+                                                             (["--max-per-class", "1"], 1, set())])
 def test_i645_b_a_skipped_lead_consumes_no_budget_cap(
-        flags: list[str], b_extra: int, monkeypatch: pytest.MonkeyPatch,
+        flags: list[str], b_extra: int, b_witness: set[str], monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str], autos: list[AutoResult]) -> None:
     net = Net(status={ORIGIN_A: 429})
     clients = wire(monkeypatch, net)
@@ -1216,9 +1218,11 @@ def test_i645_b_a_skipped_lead_consumes_no_budget_cap(
     armed, _, _ = play("armed", build, argv, capsys, monkeypatch, autos, net, clients)
     optout, _, _ = play("optout", build, argv, capsys, monkeypatch, autos, net, clients)
     assert armed.code == optout.code == 0
-    assert a_calls(optout, ORIGIN_B) == []  # without the breaker, B is beyond the cap
+    # without the breaker, B gets only its round-robin share (MH1) — or nothing
+    assert {httpx.URL(c[1]).path for c in a_calls(optout, ORIGIN_B)} == b_witness
     b_leads = {httpx.URL(c[1]).path for c in a_calls(armed, ORIGIN_B)}
     assert len(b_leads) == b_extra  # with it, B's leads take the slots A never used
+    assert b_witness < b_leads  # the breaker ALWAYS frees more slots for B
     assert armed.autos[0][V_QUARANTINED] > 0
     # DECLARED by I645: the freed slots go to the HEALTHY origin, so the pass may send more in
     # total than the witness; the spiking origin itself never gets one request more.
@@ -2165,6 +2169,11 @@ AUTOHUNT_IMPORTS_D78 = "ac75b3b9bab21ea458368608dc11716e8415fd5646ee36a667232acb
 SCOPE_GUARD_DEFS_D78 = "56fe1e580fa16a5407756c3268ae7ceea36a3c5b353b6eda3695d2c0d311e6ab"
 CLI_DEFS_D78 = "7006bded8281eb033e49911a28497137be6548bb1ea0f65f2ea427ff898926ce"
 ADDED_IMPORT = "bughunter.tools.http.OriginQuarantined"
+# MH1 (PLAN §MH1.8): per-FILE, compensated by I715 — the 2 autohunt names MH1 adds and the ONE
+# cli definition it amends outside CLI_AMENDED (pinned at its 746662f value).
+MH1_AUTOHUNT_ADDED = frozenset({"round_robin_order", "cap_fair_order"})
+MH1_CLI_AMENDED = frozenset({"cmd_report"})
+MH1_CLI_PRE = {"cmd_report": "fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef"}
 
 
 def _definition_hashes(source: str) -> dict[str, str]:
@@ -2207,15 +2216,20 @@ def _sha_lines(lines: Iterable[str]) -> str:
 def test_i654_a_tranche_pins() -> None:
     autohunt = AUTOHUNT_PY.read_text(encoding="utf-8")
     defs = _definition_hashes(autohunt)
-    assert _digest(defs, AUTOHUNT_AMENDED) == AUTOHUNT_DEFS_D78
-    assert _sha_lines(sorted(defs)) == AUTOHUNT_NAMES_D78  # no module-level name added
+    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+    assert set(defs) >= MH1_AUTOHUNT_ADDED
+    ah = {k: v for k, v in defs.items() if k not in MH1_AUTOHUNT_ADDED}
+    assert _digest(ah, AUTOHUNT_AMENDED) == AUTOHUNT_DEFS_D78
+    assert _sha_lines(sorted(ah)) == AUTOHUNT_NAMES_D78  # no OTHER module-level name added
     now = _imports(autohunt)
     assert now.count(ADDED_IMPORT) == 1
     assert _sha_lines(sorted(i for i in now if i != ADDED_IMPORT)) == AUTOHUNT_IMPORTS_D78
     guard = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
     assert _digest(guard, frozenset({"DecisionReason"})) == SCOPE_GUARD_DEFS_D78
-    assert _digest(_definition_hashes(CLI_PY.read_text(encoding="utf-8")),
-                   CLI_AMENDED) == CLI_DEFS_D78
+    cli = _definition_hashes(CLI_PY.read_text(encoding="utf-8"))
+    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+    assert cli["cmd_report"] != MH1_CLI_PRE["cmd_report"]
+    assert _digest({**cli, **MH1_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:
@@ -2244,10 +2258,12 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     now_ah = AUTOHUNT_PY.read_text(encoding="utf-8")
     base_defs, now_defs = _definition_hashes(base_ah), _definition_hashes(now_ah)
     assert _digest(base_defs, AUTOHUNT_AMENDED) == AUTOHUNT_DEFS_D78
-    assert {k: v for k, v in now_defs.items() if k not in AUTOHUNT_AMENDED} == {
-        k: v for k, v in base_defs.items() if k not in AUTOHUNT_AMENDED}
+    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+    ah_skip = AUTOHUNT_AMENDED | MH1_AUTOHUNT_ADDED
+    assert {k: v for k, v in now_defs.items() if k not in ah_skip} == {
+        k: v for k, v in base_defs.items() if k not in ah_skip}
     assert all(now_defs[k] != base_defs[k] for k in AUTOHUNT_AMENDED)  # never stale
-    assert sorted(now_defs) == sorted(base_defs)
+    assert sorted(now_defs) == sorted([*base_defs, *MH1_AUTOHUNT_ADDED])
     assert _imports(now_ah) == sorted([*_imports(base_ah), ADDED_IMPORT])
     base_g = _definition_hashes(_show("src/bughunter/security/scope_guard.py"))
     now_g = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
@@ -2263,9 +2279,12 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     base_cli = _definition_hashes(_show("src/bughunter/cli.py"))
     now_cli = _definition_hashes(CLI_PY.read_text(encoding="utf-8"))
     assert _digest(base_cli, CLI_AMENDED) == CLI_DEFS_D78
-    assert {k: v for k, v in now_cli.items() if k not in CLI_AMENDED} == {
-        k: v for k, v in base_cli.items() if k not in CLI_AMENDED}
+    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+    cli_skip = CLI_AMENDED | MH1_CLI_AMENDED
+    assert {k: v for k, v in now_cli.items() if k not in cli_skip} == {
+        k: v for k, v in base_cli.items() if k not in cli_skip}
     assert all(now_cli[k] != base_cli[k] for k in CLI_AMENDED)
+    assert base_cli["cmd_report"] == MH1_CLI_PRE["cmd_report"] != now_cli["cmd_report"]
     frozen = [f"src/bughunter/{d}" for d in (
         "notebook", "campaign", "runner", "memory", "agents", "mcp", "llm", "skills", "eval",
         "integrations", "escalation")]
@@ -2283,7 +2302,10 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                "src/bughunter/config.py", "tests/golden", "tests/fixtures", "tests/conftest.py",
                # T1 (PLAN §T1.6): per-FILE, compensated by I688
                ":(exclude)src/bughunter/security/scope.py",
-               ":(exclude)src/bughunter/config.py"]
+               ":(exclude)src/bughunter/config.py",
+               # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
+               ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
+               ":(exclude)src/bughunter/tools/recon/external.py"]
     quiet = _git("diff", "--quiet", BASE, "--", *frozen)
     assert quiet is not None and quiet.returncode == 0
 

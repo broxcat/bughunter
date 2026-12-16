@@ -95,6 +95,9 @@ class CommandResult:
     returncode: int
     stdout: str
     stderr: str
+    # MH1 (PLAN §MH1.3): True ONLY when SubprocessRunner killed the tool at its timeout
+    # (stdout == "", the partial output is discarded). Every other runner / outcome: False.
+    timed_out: bool = False
 
 
 class CommandRunner(Protocol):
@@ -180,6 +183,9 @@ class SubprocessRunner:
                     argv, input=stdin, capture_output=True, text=True,
                     timeout=timeout, check=False, env=child_env, cwd=cwd,
                 )
+        except subprocess.TimeoutExpired as exc:  # MH1 (PLAN §MH1.3): typed, visible timeout
+            return CommandResult(present=True, returncode=1, stdout="", stderr=str(exc),
+                                 timed_out=True)
         except (OSError, subprocess.SubprocessError) as exc:  # pragma: no cover - env dep
             return CommandResult(present=True, returncode=1, stdout="", stderr=str(exc))
         return CommandResult(
@@ -926,6 +932,26 @@ def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]
     return endpoints, dropped
 
 
+# MH1 (PLAN §MH1.3): httpx is fed in sequential batches of at most this many stdin targets,
+# each batch with its OWN timeout, so one timed-out batch no longer erases the others. Same
+# argv (same -rl), one launch at a time: the throughput is unchanged.
+HTTPX_BATCH_SIZE: Final = 50
+HTTPX_BATCH_NOTE: Final = ("; batches: {batches}, timed out: {timed_out}, targets probed: "
+                           "{probed}/{total}, not probed (timeout): {unprobed}")
+
+
+def _join_outputs(chunks: list[str]) -> str:
+    """Concatenate the batch outputs IN ORDER; a "\n" is inserted between two chunks only when
+    the text so far is non-empty, does not end with "\n" and the next chunk is non-empty.
+    PURE. ``_join_outputs([s]) == s`` (verbatim), ``_join_outputs([]) == ""``."""
+    text = ""
+    for chunk in chunks:
+        if text and chunk and not text.endswith("\n"):
+            text += "\n"
+        text += chunk
+    return text
+
+
 def run_httpx(
     runner: CommandRunner,
     guard: ScopeGuard,
@@ -939,7 +965,14 @@ def run_httpx(
     """Probe which of the in-scope ``hosts`` are live; keep only in-scope results.
 
     The hosts go on stdin ONLY (no -u/-l): httpx's three inputs are additive. Isolated launch
-    (:func:`launch_isolated`, allowlist from ``env``/``os.environ``), ``-duc`` pinned."""
+    (:func:`launch_isolated`, allowlist from ``env``/``os.environ``), ``-duc`` pinned.
+
+    MH1 (PLAN §MH1.3): ``hosts`` is cut into consecutive batches of :data:`HTTPX_BATCH_SIZE`
+    launched SEQUENTIALLY with the same argv; ``timeout`` applies PER BATCH. A timed-out batch
+    (``CommandResult.timed_out``) has its output ignored and its targets counted as not
+    probed; every other batch is kept. A private HOME that cannot be created for ANY batch
+    fails the whole step closed. The batch summary is appended to the note only when there
+    is more than one batch or at least one timeout."""
     if not runner.available(HTTPX):
         return _skipped(HTTPX, "httpx not installed")
     if not hosts:
@@ -950,18 +983,34 @@ def run_httpx(
         *identity.header_args(),
     ]
     source = os.environ if env is None else env
-    res = launch_isolated(runner, HTTPX, argv, source=source, stdin="\n".join(hosts),
-                          timeout=timeout)
-    if res is None:
-        return _home_unavailable(HTTPX)
-    raw_ref = write_raw(ctx, HTTPX, res.stdout, "jsonl")
-    endpoints, dropped = _parse_httpx(res.stdout, guard)
+    batches = [hosts[i:i + HTTPX_BATCH_SIZE] for i in range(0, len(hosts), HTTPX_BATCH_SIZE)]
+    outputs: list[str] = []
+    timed_out = 0
+    unprobed = 0
+    for batch in batches:
+        res = launch_isolated(runner, HTTPX, argv, source=source, stdin="\n".join(batch),
+                              timeout=timeout)
+        if res is None:
+            return _home_unavailable(HTTPX)
+        if res.timed_out:
+            timed_out += 1
+            unprobed += len(batch)
+            continue
+        outputs.append(res.stdout)
+    stdout = _join_outputs(outputs)
+    raw_ref = write_raw(ctx, HTTPX, stdout, "jsonl")
+    endpoints, dropped = _parse_httpx(stdout, guard)
     live_hosts = sorted({str(e["host"]) for e in endpoints if e["host"]})
     live_urls = _dedupe(str(e["url"]) for e in endpoints)
+    note = f"{len(live_urls)} live in-scope URL(s), {dropped} dropped out of scope"
+    if len(batches) > 1 or timed_out > 0:
+        note += HTTPX_BATCH_NOTE.format(
+            batches=len(batches), timed_out=timed_out, probed=len(hosts) - unprobed,
+            total=len(hosts), unprobed=unprobed,
+        )
     return ReconStep(
         tool=HTTPX, ran=True, hosts=live_hosts, urls=live_urls, endpoints=endpoints,
-        raw_ref=raw_ref, dropped_out_of_scope=dropped,
-        note=f"{len(live_urls)} live in-scope URL(s), {dropped} dropped out of scope",
+        raw_ref=raw_ref, dropped_out_of_scope=dropped, note=note,
     )
 
 
