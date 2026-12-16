@@ -2273,6 +2273,12 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                "src/bughunter/tools", ":(exclude)src/bughunter/tools/http.py",
                # S18-E (PLAN §S18E.15.4): per FILE, never per directory; compensated by I659
                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
+               # S19 (PLAN §S19.13(2)): per-FILE excludes of the model-path toolbelt — the 3 new
+               # tools files (under src/bughunter/tools) + tools_registry.py (under orchestrator).
+               ":(exclude)src/bughunter/tools/recon/http_fetch.py",
+               ":(exclude)src/bughunter/tools/finding_verifier.py",
+               ":(exclude)src/bughunter/tools/emit_finding.py",
+               ":(exclude)src/bughunter/orchestrator/tools_registry.py",
                "src/bughunter/config.py", "tests/golden", "tests/fixtures", "tests/conftest.py"]
     quiet = _git("diff", "--quiet", BASE, "--", *frozen)
     assert quiet is not None and quiet.returncode == 0

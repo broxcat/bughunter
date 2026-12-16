@@ -272,6 +272,45 @@ _CSRF_PROBE = ToolSpec(
         "identity": "label of the authenticated identity whose session is being forged",
     },
 )
+_HTTP_FETCH = ToolSpec(
+    name="http_fetch",
+    description=(
+        "GET one in-scope http(s) URL and RETURN the response body (status + safe headers + "
+        "body), bounded to 64 KiB and scrubbed of secrets. Read-only; action-shaped URLs are "
+        'rejected. Craft your INERT marker into the URL (e.g. ?q=zqx"zqx<zqx>) and read where '
+        "it lands and whether a quote/angle-bracket survives RAW. Writes raw evidence and "
+        "returns its ref for emit_finding. No mutation, no armed payload."
+    ),
+    parameters={
+        "url": "absolute in-scope http(s) URL to GET, with your inert marker crafted into it"
+    },
+)
+_EMIT_FINDING = ToolSpec(
+    name="emit_finding",
+    description=(
+        "Submit a candidate finding. A DETERMINISTIC non-AI verifier re-checks your DECLARED, "
+        "machine-re-verifiable signal against the raw artefacts you captured (the raw_ref paths "
+        "returned by http_fetch/http_probe in THIS run) plus a baseline; it writes a draft ONLY "
+        "if the signal holds, else it REFUSES with a reason and writes nothing. You can never "
+        "assert without reproducible deterministic proof; you never self-confirm (an independent "
+        "validate confirms later)."
+    ),
+    parameters={
+        "title": "short human-readable title of the candidate finding",
+        "family": "vulnerability family tag (e.g. xss), free string",
+        "severity": "CRITICAL|HIGH|MEDIUM|LOW|INFO (default INFO)",
+        "cwe": 'optional list of CWE ids, e.g. ["CWE-79"]',
+        "wstg": 'optional list of WSTG ids, e.g. ["WSTG-INPV-01"]',
+        "url": "the in-scope endpoint URL the finding is about",
+        "repro_steps": "optional ordered list of tool-level, re-runnable steps",
+        "signal": (
+            "{kind, …refs}. kind=marker_raw_reflection{marker,response_ref,baseline_ref} | "
+            "boolean_differential{true_ref,false_ref,true_ref_2,false_ref_2} | "
+            "timing_differential{slow_ref,fast_ref,slow_ref_2,fast_ref_2,min_delta_ms}. "
+            "Refs = raw_ref paths from http_fetch/http_probe in this run."
+        ),
+    },
+)
 
 
 def build_tools(http: HttpClient) -> dict[str, Tool]:
@@ -283,6 +322,13 @@ def build_tools(http: HttpClient) -> dict[str, Tool]:
 def tool_specs() -> list[ToolSpec]:
     """P0 catalog."""
     return [_HTTP_PROBE]
+
+
+def hunter_tool_specs() -> list[ToolSpec]:
+    """Advertised catalog of the model-path FREE hunter (cli.py cmd_hunt free fallback ONLY).
+
+    http_probe + the S19 deterministic eyes/emit tools. NEVER reaches the MCP surface."""
+    return [_HTTP_PROBE, _HTTP_FETCH, _EMIT_FINDING]
 
 
 def all_tool_specs() -> list[ToolSpec]:

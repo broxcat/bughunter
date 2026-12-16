@@ -185,7 +185,7 @@ from bughunter.orchestrator.recon_pipeline import (
     refresh_parameters_view,
     run_recon_pipeline,
 )
-from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_specs
+from bughunter.orchestrator.tools_registry import build_runtime_tools, hunter_tool_specs
 from bughunter.orchestrator.verticals import (
     Vertical,
     _cmdi_config,
@@ -283,7 +283,9 @@ from bughunter.security.halt import flag_label
 from bughunter.security.policy import is_valid_user_agent
 from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, ScopeViolation, SessionStore
+from bughunter.tools.emit_finding import EmitFinding
 from bughunter.tools.http import HttpClient
+from bughunter.tools.recon.http_fetch import HttpFetch
 from bughunter.tools.requestlog import (
     REQUEST_LAST_MAX,
     RequestJournal,
@@ -1542,7 +1544,10 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         with http, deps.logger:
             steps = run_react(
                 task, card=card, provider=deps.provider, template=deps.template,
-                budget=deps.budget, guard=deps.guard, tools=deps.tools, tool_specs=tool_specs(),
+                budget=deps.budget, guard=deps.guard,
+                tools={**deps.tools, "http_fetch": HttpFetch(http),
+                       "emit_finding": EmitFinding(deps.memory)},
+                tool_specs=hunter_tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
                 skill_md=load_skill_md(skills, task.skill), reasoning=card.reasoning,
                 skills_root=skills, sent_count=deps.sent_count,

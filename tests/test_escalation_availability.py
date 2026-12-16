@@ -1914,7 +1914,14 @@ S18D_EMIT_PINS = {
 # "differs", never by equality).
 S18E_AMENDED = frozenset({"_print_auto_summary"})
 CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d33202"
-CLI_IMPORTS_SHA = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
+# S19 (PLAN §S19.13(1)): CLI_IMPORTS_SHA RECALCULATED on the live cli.py — the free-hunt wiring
+# adds the HttpFetch / EmitFinding / hunter_tool_specs imports and drops the now-unused
+# tool_specs import; no module-level NAME is added, so CLI_NAMES_SHA above is UNCHANGED (live).
+# S19 is the FIRST tranche to diverge cli.py imports from the 73e4d50 base (identical through
+# acc3c0d), so the base-provenance check keeps its own exact pin CLI_IMPORTS_SHA_BASE (the
+# untouched base value); both remain exact pins — no guard weakened.
+CLI_IMPORTS_SHA = "1cf6d936155254baebea4c3fd9c78a3772b27405fb373283951c9f9a1de5ced6"
+CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
     "llm", "skills", "eval", "integrations")]
@@ -1926,7 +1933,13 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/orchestrator/autohunt.py",
                 ":(exclude)src/bughunter/security/scope_guard.py",
                 # S18-E (PLAN §S18E.15.4): per-FILE exclusion of the csrf restore edit (I659).
-                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py"]
+                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
+                # S19 (PLAN §S19.13(2)): per-FILE excludes of the model-path toolbelt — the 3 new
+                # tools files (under src/bughunter/tools) + tools_registry.py (under orchestrator).
+                ":(exclude)src/bughunter/tools/recon/http_fetch.py",
+                ":(exclude)src/bughunter/tools/finding_verifier.py",
+                ":(exclude)src/bughunter/tools/emit_finding.py",
+                ":(exclude)src/bughunter/orchestrator/tools_registry.py"]
 
 
 def _all_imports(source: str) -> list[str]:
@@ -1948,7 +1961,7 @@ def test_i636_tranche_pins_and_no_new_cli_name() -> None:
     cli_now = _definition_hashes(cli_src)
     assert {n: cli_now.get(n) for n in S18D_CLI_PINS} == S18D_CLI_PINS
     assert _sha_lines(sorted(cli_now)) == CLI_NAMES_SHA  # no module-level name added
-    assert _sha_lines(_all_imports(cli_src)) == CLI_IMPORTS_SHA  # no import added
+    assert _sha_lines(_all_imports(cli_src)) == CLI_IMPORTS_SHA  # S19 toolbelt imports, re-pinned
     emit_now = _definition_hashes(EMIT_PY.read_text(encoding="utf-8"))
     assert {n: emit_now.get(n) for n in S18D_EMIT_PINS} == S18D_EMIT_PINS
     assert set(emit_now) - set(S18D_EMIT_PINS) == {
@@ -1966,7 +1979,9 @@ def test_i636_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     assert all(cli_base[n] != S18D_CLI_PINS[n] for n in S18E_AMENDED)  # never stale
     assert set(S18D_CLI_PINS) >= S18E_AMENDED
     assert _sha_lines(sorted(cli_base)) == CLI_NAMES_SHA
-    assert _sha_lines(_all_imports(cli_src)) == CLI_IMPORTS_SHA
+    # S19 (PLAN §S19.13(1)): the base's imports are UNTOUCHED (491f15b…) — the live divergence is
+    # exactly the toolbelt re-pin above; this provenance check keeps the base's own exact pin.
+    assert _sha_lines(_all_imports(cli_src)) == CLI_IMPORTS_SHA_BASE
     emit_base = _definition_hashes(_show("src/bughunter/escalation/emit.py"))
     assert set(emit_base) == set(S18D_EMIT_PINS) | {"emit_auto_escalations"}
     assert {n: emit_base[n] for n in S18D_EMIT_PINS} == S18D_EMIT_PINS

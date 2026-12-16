@@ -1028,7 +1028,9 @@ def _definition_hashes(source: str) -> dict[str, str]:
 # RECALCULATED on the S18-E definitions (one breaker-arming statement each); S18D_AMENDED now
 # reads "amended since 819e1fc".
 CLI_PINS = {
-    "cmd_hunt": "bde423502be6cedc5d661be4a7b0f8f2ac0579a745f99545522d150e68aa239e",
+    # S19 (PLAN §S19.13(1)): RECALCULATED on the live cli.py (free-hunt now serves http_fetch/
+    # emit_finding and advertises hunter_tool_specs()); cmd_hunt stays in S18D_AMENDED.
+    "cmd_hunt": "3f36fbad440bc4b0bb4dea5284ccaabe82d305b14869a6cb71ace8c858db25c2",
     "_run_pure_autohunt": "3ede1044dff56cdc1eab2b5187938d1fff0f46e2a798425f13d4095f8b27e7a8",
     "_run_pure_autovalidate": "de91b36a455b7f094e9b801aaebfe1c0987237baf1e3d229358aeb06bc518565",
     "_emit_auto_escalations": "9ec170ae49686ef226bf86944d8690995bce75414fa70449b5522328ad529fa4",
@@ -1084,7 +1086,13 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/orchestrator/autohunt.py",
                 ":(exclude)src/bughunter/security/scope_guard.py",
                 # S18-E (PLAN §S18E.15.4): per-FILE exclusion of the csrf restore edit (I659).
-                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py"]
+                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
+                # S19 (PLAN §S19.13(2)): per-FILE excludes of the model-path toolbelt — the 3 new
+                # tools files (under src/bughunter/tools) + tools_registry.py (under orchestrator).
+                ":(exclude)src/bughunter/tools/recon/http_fetch.py",
+                ":(exclude)src/bughunter/tools/finding_verifier.py",
+                ":(exclude)src/bughunter/tools/emit_finding.py",
+                ":(exclude)src/bughunter/orchestrator/tools_registry.py"]
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:
