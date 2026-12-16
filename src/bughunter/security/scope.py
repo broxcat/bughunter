@@ -442,6 +442,8 @@ IDENTITY_DENIED_NAMES: Final[frozenset[str]] = frozenset({
     # source-IP spoofing (defeats attribution; T1.10)
     "x-client-ip", "true-client-ip", "cf-connecting-ip", "fastly-client-ip", "x-forwarded",
     "x-original-host",
+    # source-IP spoofing, completed (T1.11)
+    "client-ip", "x-originating-ip", "x-remote-ip", "x-remote-addr", "x-cluster-client-ip",
     # hop-by-hop routing (T1.10)
     "via", "max-forwards",
 })

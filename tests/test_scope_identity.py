@@ -10,6 +10,8 @@ T1-HARDEN (PLAN §T1.10, v1.80.1): reserved names extended to client-IP spoofing
 conditionals and ``Via`` / ``Max-Forwards`` (I689); a literal ``User-Agent`` is refused (I690);
 ``$BUGHUNTER_HUNTER_USERNAME`` follows the identity value rule, fail-closed (I691); ``scope.md``
 lists ``identity`` read-only, only when set (I692).
+
+v1.80.2 (PLAN §T1.11): five more source-IP spoofing names reserved (I689 extended).
 """
 
 from __future__ import annotations
@@ -259,7 +261,7 @@ def test_i685_more_than_sixteen_headers_is_refused() -> None:
 
 def test_i685_denied_names_are_the_frozen_set() -> None:
     """Amended by T1.10(A): the 24 names of §T1.4 + 8 (client-IP spoofing, hop-by-hop routing),
-    and the ``if-`` prefix appended LAST."""
+    and the ``if-`` prefix appended LAST. Amended by T1.11: + 5 source-IP spoofing names."""
     assert frozenset({
         "user-agent", "host", "transfer-encoding", "connection", "keep-alive", "upgrade", "te",
         "trailer", "expect", "cookie", "authorization", "origin", "referer", "accept",
@@ -268,8 +270,10 @@ def test_i685_denied_names_are_the_frozen_set() -> None:
         # T1.10
         "x-client-ip", "true-client-ip", "cf-connecting-ip", "fastly-client-ip", "x-forwarded",
         "x-original-host", "via", "max-forwards",
+        # T1.11
+        "client-ip", "x-originating-ip", "x-remote-ip", "x-remote-addr", "x-cluster-client-ip",
     }) == IDENTITY_DENIED_NAMES
-    assert len(IDENTITY_DENIED_NAMES) == 32
+    assert len(IDENTITY_DENIED_NAMES) == 37
     assert IDENTITY_DENIED_PREFIXES == ("content-", "proxy-", "x-forwarded-", "x-bughunter-",
                                         "if-")
     assert frozenset({"x-bughunter-researcher"}) == IDENTITY_PREFIX_EXCEPTIONS
@@ -511,6 +515,10 @@ SCOPE_ADDED = frozenset({
 T1_COMMIT = "3439083"  # the T1 commit (v1.80): base of the T1.10 hardening pass
 T110_SCOPE_CHANGED = frozenset({
     "IDENTITY_DENIED_NAMES", "IDENTITY_DENIED_PREFIXES", "SCOPE_IDENTITY_DENIED_ERROR"})
+T110_COMMIT = "96dc265"  # the T1.10 commit (v1.80.1): base of the T1.11 pass
+T111_SCOPE_CHANGED = frozenset({"IDENTITY_DENIED_NAMES"})
+T111_ADDED_NAMES = frozenset({
+    "client-ip", "x-originating-ip", "x-remote-ip", "x-remote-addr", "x-cluster-client-ip"})
 CONFIG_AMENDED = frozenset({"build_policy", "render_scope_md"})  # T1 + T1.10(B)(C)
 CONFIG_ADDED = frozenset({  # T1.10(B)
     "HUNTER_USERNAME_ENV_PATH", "HUNTER_USERNAME_ENV_REASON", "HunterUsernameEnvError"})
@@ -606,6 +614,37 @@ def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_name
         k: now[k] for k in t1 if k not in T110_SCOPE_CHANGED}
     assert all(now[k] != t1[k] for k in T110_SCOPE_CHANGED)  # never stale
     assert _imports(now_src) == _imports(t1_src)
+    # T1.11 sub-check vs the T1.10 commit: only the denylist set moved, by exactly 5 additions
+    probe = _git("cat-file", "-e", f"{T110_COMMIT}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T1.10 commit is absent")
+    t110_src = _show(SCOPE_PY, T110_COMMIT)
+    t110 = _definition_hashes(t110_src)
+    assert set(now) == set(t110)
+    assert {k: v for k, v in t110.items() if k not in T111_SCOPE_CHANGED} == {
+        k: now[k] for k in t110 if k not in T111_SCOPE_CHANGED}
+    assert all(now[k] != t110[k] for k in T111_SCOPE_CHANGED)  # never stale
+    assert _imports(now_src) == _imports(t110_src)
+    before = _denied_names_literal(t110_src)
+    after = _denied_names_literal(now_src)
+    assert before < after and after - before == T111_ADDED_NAMES
+    assert after == IDENTITY_DENIED_NAMES
+
+
+def _denied_names_literal(source: str) -> frozenset[str]:
+    """The string literals of ``IDENTITY_DENIED_NAMES = frozenset({...})`` (no import, no eval)."""
+    for node in ast.parse(source).body:
+        if (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+                and node.target.id == "IDENTITY_DENIED_NAMES"):
+            call = node.value
+            assert isinstance(call, ast.Call) and len(call.args) == 1
+            literal = call.args[0]
+            assert isinstance(literal, ast.Set)
+            names = [e.value for e in literal.elts if isinstance(e, ast.Constant)]
+            assert len(names) == len(literal.elts) == len(set(names))
+            assert all(isinstance(n, str) for n in names)
+            return frozenset(str(n) for n in names)
+    raise AssertionError("IDENTITY_DENIED_NAMES not found")
 
 
 def test_i688_config_py_amends_only_build_policy() -> None:
@@ -746,6 +785,30 @@ def test_i689_forwarding_and_routing_family_is_refused(name: str) -> None:
 @pytest.mark.parametrize("name", ["X-If-Test", "Iffy-Test", "X-Test-Via", "X-Client-IP-Test"])
 def test_i689_near_misses_are_accepted(name: str) -> None:
     """Names compare EXACTLY; only the five prefixes are prefixes: no over-blocking."""
+    assert parse_identity(headers_doc({name: "alice-test"})) == ScopeIdentity(
+        headers=((name, "alice-test"),))
+
+
+# --- T1.11 (v1.80.2): source-IP spoofing completed -------------------------------------------
+# LITERAL names (never derived from the live set: removing one from the set must turn this red)
+T111_NEW_NAMES = ["Client-IP", "X-Originating-IP", "X-Remote-IP", "X-Remote-Addr",
+                  "X-Cluster-Client-IP"]
+
+
+@pytest.mark.parametrize("name", T111_NEW_NAMES)
+@pytest.mark.parametrize("casing", ["original", "upper", "lower"])
+def test_i689_t111_source_ip_names_are_refused_in_any_casing(name: str, casing: str) -> None:
+    spelled = {"original": name, "upper": name.upper(), "lower": name.lower()}[casing]
+    message = refused(headers_doc({"X-Test-Researcher": "alice-test", spelled: SECRET}))
+    assert message == DENIED_MESSAGE_T110 == SCOPE_IDENTITY_DENIED_ERROR
+    assert SECRET not in message
+
+
+@pytest.mark.parametrize("name", ["X-Remote-IP-Test", "X-Test-Client-IP", "Client-IP-Test",
+                                  "X-Originating-IP-Test", "X-Remote-Addr-Test",
+                                  "X-Test-Cluster-Client-IP"])
+def test_i689_t111_near_misses_are_accepted(name: str) -> None:
+    """The five T1.11 names compare EXACTLY (no prefix added): neighbours stay accepted."""
     assert parse_identity(headers_doc({name: "alice-test"})) == ScopeIdentity(
         headers=((name, "alice-test"),))
 
