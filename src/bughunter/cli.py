@@ -1564,6 +1564,53 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         tag = "final" if step.done and step.action.tool == "final" else step.action.tool
         print(f"  step {step.step}: {tag}")
     print(f"trajectory: {config.trajectories_path(args.target)}")
+    # S19B.7: a manifestly mutating POST the hunter REFUSED UNSENT (http_fetch flagged it in its
+    # own facts, with no escalation coupling of its own) is recorded for human review HERE, via
+    # the EXISTING escalation record API (lazy imports INSIDE the function: no new module-level
+    # name; escalation/* byte-identical). Free-hunt path only; mirrors the availability emission.
+    mutating: list[tuple[str, str]] = []
+    for step in steps:
+        obs = step.observation
+        if obs is None:
+            continue
+        if obs.facts.get("mutating_refused") is True:
+            origin, kind = obs.facts.get("origin"), obs.facts.get("mutating_kind")
+            if (isinstance(origin, str) and isinstance(kind, str)
+                    and (origin, kind) not in mutating):
+                mutating.append((origin, kind))
+    if mutating:
+        from bughunter.escalation.record import (
+            ReasonCode,
+            Subject,
+            Trigger,
+            TriggerSource,
+            make_record,
+        )
+        from bughunter.escalation.store import upsert_many
+
+        tdir = config.target_dir(args.target)
+        name = tdir.resolve().name.removeprefix(config.WORKSPACE_PREFIX)
+        ts = (datetime.fromtimestamp(time.time(), tz=UTC)
+              .isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+        records = [
+            make_record(
+                (ReasonCode.RISK_FINANCIAL_TRANSACTION if kind == "financial"
+                 else ReasonCode.RISK_DESTRUCTIVE_OR_SHARED_WRITE),
+                target=name,
+                subject=Subject(origin=origin),
+                trigger=Trigger(source=TriggerSource.probe),
+                dedup_key=f"mutpost:{name}:{origin}:{kind}",
+                ts=ts,
+            )
+            for origin, kind in mutating
+        ]
+        try:
+            created, unchanged = upsert_many(tdir, records)
+        except (ValueError, OSError):
+            pass
+        else:
+            print(f"escalations: {created} recorded, {unchanged} already present "
+                  "-> escalations.jsonl")
     if http.availability_signals:
         _emit_auto_escalations(args.target, origins=(), availability=http.availability_signals)
     return 0
