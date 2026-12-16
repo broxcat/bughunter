@@ -29,7 +29,7 @@ from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from .base import RunCtx, ToolResult
-from .finding_verifier import verify_finding_signal
+from .finding_verifier import request_method, verify_finding_signal
 from .safety import redact_observation_text
 
 _SIGNAL_KINDS: Final = frozenset(
@@ -162,7 +162,7 @@ class EmitFinding:
             Endpoint(
                 id=self._memory.new_id("ep"),
                 ts="",
-                method="GET",
+                method=request_method(Path(primary)),
                 url=url,
                 host=split.hostname or "",
                 path=split.path or "",

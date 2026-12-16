@@ -1,11 +1,22 @@
 """http_fetch — the model-path hunter's "eyes".
 
-A BENIGN GET through the scope-guarded client that RETURNS the response body (status +
+A BENIGN request through the scope-guarded client that RETURNS the response body (status +
 safe headers + body) to the agent, bounded to ``FETCH_BODY_MAX`` bytes and scrubbed of
 secrets. The full, unbounded response is written to disk (the evidence ``emit_finding``
-re-reads); only the RENDERED body is bounded + scrubbed. GET-only, no mutation, no armed
-payload: the agent crafts its own INERT marker into the URL and reads where it lands and
-whether a quote/angle-bracket survives RAW. Implements ``Tool``.
+re-reads); only the RENDERED body is bounded + scrubbed. No armed payload: the agent crafts
+its own INERT marker into the URL (GET) or into ONE body field (POST) and reads where it
+lands and whether a quote/angle-bracket survives RAW. Implements ``Tool``.
+
+GET (default) is unchanged from v1.78.1 — artefact BYTE-IDENTICAL, no request-metadata head
+lines. method=POST (content_type ``form`` = x-www-form-urlencoded or ``json`` =
+application/json, PLAN §S19B.3) reaches inputs behind a POST / a JSON API; every POST that is
+actually sent passes ``mutating=False`` (benign by construction — a detection probe, not a
+declared state change; the guard still applies ``is_safe_read_url`` as it does for GET). A
+manifestly mutating POST (login / create / delete / payment) is REFUSED WITHOUT a network call
+and flagged for human review via ``facts`` only; this module stays autonomous (it never maps a
+refusal to a reason code — the CLI does that). The POST artefact carries synthetic
+``X-Bughunter-Req-*`` head lines (ASCII JSON, CRLF-free) so the pure verifier can prove the
+differential is attributable to the single injected field.
 
 S19-FIX-EVIDENCE-HANDLE (PLAN v1.78.1): the agent only ever sees ``ToolResult.summary``, so the
 FIRST summary line is ``evidence_ref: raw/<tool>/<file>`` — a workspace-relative, POSIX handle
@@ -17,10 +28,13 @@ touching that tool (shared with the MCP surface).
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from bughunter.security import ScopeGuard
+from bughunter.security import ScopeGuard, is_safe_read_url
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, Tool, ToolResult, cap_summary, write_raw
@@ -34,6 +48,28 @@ FETCH_BODY_MAX: Final = 64 * 1024
 ELAPSED_HEADER: Final = "X-Bughunter-Elapsed-Ms"
 # Prefix of the agent-visible evidence handle line (FIRST line of the summary).
 EVIDENCE_REF_PREFIX: Final = "evidence_ref: "
+
+# --- POST request-metadata (shared contract with finding_verifier; PLAN §S19B.3) ------------
+# Synthetic tool-origin head lines written ONLY for a POST artefact (never a target header).
+# The pure verifier re-reads these to prove attributability; the names MUST match its reader.
+REQ_METHOD_HEADER: Final = "X-Bughunter-Req-Method"
+REQ_CTYPE_HEADER: Final = "X-Bughunter-Req-Content-Type"
+REQ_INPUTS_HEADER: Final = "X-Bughunter-Req-Inputs"
+REQ_INPUTS_MAX: Final = 4096  # bound of the serialized inputs head line
+ALLOWED_METHODS: Final = frozenset({"GET", "POST"})
+CONTENT_TYPES: Final = {"form": "application/x-www-form-urlencoded", "json": "application/json"}
+
+# A manifestly mutating POST is REFUSED unsent (guardrail): general, PUBLISHED technique only,
+# no host / path / param / credential hardcoded.
+# Auth endpoints: a POST here mints/forges a session (login-as-attack).
+_AUTH_PATH_RE: Final = re.compile(
+    r"login|log-in|signin|sign-in|authenticate|session|sso", re.IGNORECASE
+)
+# Financial verbs split the refusal into financial vs destructive (for the human-review mapping).
+_FINANCIAL_RE: Final = re.compile(
+    r"pay|payment|charge|refund|withdraw|transfer|checkout|purchase|redeem|billing|invoice",
+    re.IGNORECASE,
+)
 
 
 def evidence_handle(raw_ref: str, raw_dir: Path) -> str:
@@ -54,19 +90,41 @@ def _with_handle_line(summary: str, handle: str) -> str:
     return f"{EVIDENCE_REF_PREFIX}{handle}\n{summary}"
 
 
-def _dump_raw_fetch(resp: HttpResponse) -> bytes:
+def _dump_raw_fetch(resp: HttpResponse, req_head: tuple[str, ...] = ()) -> bytes:
     """``http_probe`` raw format (head + ``\\r\\n\\r\\n`` + FULL body) with a synthetic
     ``X-Bughunter-Elapsed-Ms`` line inserted into the HEAD so ``emit_finding``'s timing
-    verifier can re-read the elapsed time. The body written is COMPLETE (evidence integrity)."""
+    verifier can re-read the elapsed time. ``req_head`` (POST only) adds the synthetic
+    ``X-Bughunter-Req-*`` lines right after the elapsed line and before the response headers;
+    it is EMPTY for GET, so a GET artefact stays BYTE-IDENTICAL to v1.78.1. The body written is
+    COMPLETE (evidence integrity)."""
     head = f"HTTP {resp.status} {resp.reason}\r\n"
-    lines = [f"{ELAPSED_HEADER}: {resp.elapsed_ms}"]
+    lines = [f"{ELAPSED_HEADER}: {resp.elapsed_ms}", *req_head]
     lines += [f"{k}: {v}" for k, v in resp.headers.items()]
     head += "\r\n".join(lines)
     return head.encode("utf-8", errors="replace") + b"\r\n\r\n" + resp.body
 
 
+def _parse_body(value: object) -> dict[str, Any]:
+    """POST ``body`` as given (object OR its JSON string) -> a dict of fields. ``ValueError``
+    when it is not valid JSON or does not parse to an object at the root."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError) as exc:
+            raise ValueError("http_fetch 'body' is not valid JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("http_fetch 'body' must be a JSON object of fields (for method=POST)")
+    return {str(k): v for k, v in value.items()}
+
+
+def _origin(split: Any) -> str:
+    """netloc only: host[:port], NEVER userinfo / path / query (bound into facts + the record)."""
+    host = split.hostname or ""
+    return f"{host}:{split.port}" if split.port else host
+
+
 class HttpFetch:
-    """GET one in-scope URL and RETURN its (bounded, scrubbed) body to the agent."""
+    """GET (or benign POST) one in-scope URL and RETURN its (bounded, scrubbed) body."""
 
     name = "http_fetch"
     category: TestCategory = "ACTIVE_SCANNING"
@@ -79,9 +137,103 @@ class HttpFetch:
         url = args.get("url")
         if not isinstance(url, str) or not url:
             raise ValueError("http_fetch requires a non-empty 'url' argument")
-        # GET-only, inert: no method/body/payload argument reaches the client (benign by design).
-        resp = self._http.get(url, self.category)
-        raw_ref = write_raw(ctx, self.name, _dump_raw_fetch(resp), "http")
+        method = args.get("method", "GET")
+        if not isinstance(method, str) or method not in ALLOWED_METHODS:
+            raise ValueError("http_fetch 'method' must be GET or POST")
+        if method == "GET":
+            if args.get("body") is not None or args.get("content_type") is not None:
+                raise ValueError("http_fetch 'body'/'content_type' require method=POST")
+            # GET-only, inert: no body/payload reaches the client; artefact byte-identical v1.78.1.
+            resp = self._http.get(url, self.category)
+            return self._render(ctx, url, resp, _dump_raw_fetch(resp), extra_facts={})
+        return self._post(args, ctx, url)
+
+    def _post(self, args: dict[str, Any], ctx: RunCtx, url: str) -> ToolResult:
+        content_type = args.get("content_type")
+        if content_type not in CONTENT_TYPES:
+            raise ValueError("http_fetch 'content_type' must be 'form' or 'json' for method=POST")
+        fields = _parse_body(args.get("body"))
+        if content_type == "form" and any(
+            isinstance(v, (dict, list)) for v in fields.values()
+        ):
+            raise ValueError("http_fetch 'form' body values must be strings or numbers")
+
+        split = urlsplit(url)
+        query_items = parse_qsl(split.query, keep_blank_values=True)
+        body_pairs = [(k, str(v)) for k, v in fields.items()]
+        # Synthetic URL (URL + body folded into the query) so the EXISTING url-only guard verb
+        # list inspects the body too; the body + auth endpoints are what the guard cannot see.
+        synthetic = (
+            f"{split.scheme}://{split.netloc}{split.path}"
+            f"?{urlencode(query_items + body_pairs)}"
+        )
+        if not is_safe_read_url(synthetic) or _AUTH_PATH_RE.search(split.path):
+            haystack = split.path + " " + " ".join(v for _, v in body_pairs)
+            kind = "financial" if _FINANCIAL_RE.search(haystack) else "destructive"
+            origin = _origin(split)
+            return ToolResult(
+                tool=self.name,
+                summary=(
+                    "http_fetch: manifestly mutating POST refused and flagged for human "
+                    f"review (not sent) — {kind} action on {origin}"
+                ),
+                facts={
+                    "refused": True,
+                    "mutating_refused": True,
+                    "mutating_kind": kind,
+                    "origin": origin,
+                },
+                raw_ref="",
+                truncated=False,
+            )
+
+        if content_type == "form":
+            content = urlencode(sorted((k, str(v)) for k, v in fields.items())).encode()
+        else:
+            content = json.dumps(
+                fields, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+            ).encode()
+        resp = self._http.request(
+            "POST",
+            url,
+            self.category,
+            headers={"Content-Type": CONTENT_TYPES[content_type]},
+            mutating=False,
+            content=content,
+        )
+        req_head = (
+            f"{REQ_METHOD_HEADER}: POST",
+            f"{REQ_CTYPE_HEADER}: {content_type}",
+            f"{REQ_INPUTS_HEADER}: {self._inputs_line(query_items, fields)}",
+        )
+        return self._render(
+            ctx,
+            url,
+            resp,
+            _dump_raw_fetch(resp, req_head),
+            extra_facts={"method": "POST", "request_content_type": content_type},
+        )
+
+    @staticmethod
+    def _inputs_line(query_items: list[tuple[str, str]], fields: dict[str, Any]) -> str:
+        """Canonical ASCII JSON of the request inputs (``q:<name>`` query, ``b:<name>`` body).
+        ``ensure_ascii=True`` => no CRLF in the value => the single ``\\r\\n\\r\\n`` head/body
+        split is preserved. Over ``REQ_INPUTS_MAX`` bytes => exactly ``(truncated)``."""
+        inputs: dict[str, Any] = {f"q:{k}": v for k, v in query_items}
+        inputs.update({f"b:{k}": v for k, v in fields.items()})
+        serialized = json.dumps(inputs, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+        return serialized if len(serialized.encode()) <= REQ_INPUTS_MAX else "(truncated)"
+
+    def _render(
+        self,
+        ctx: RunCtx,
+        url: str,
+        resp: HttpResponse,
+        raw_bytes: bytes,
+        *,
+        extra_facts: dict[str, Any],
+    ) -> ToolResult:
+        raw_ref = write_raw(ctx, self.name, raw_bytes, "http")
         facts = parse_http_response(
             status=resp.status,
             reason=resp.reason,
@@ -101,6 +253,7 @@ class HttpFetch:
         facts["body_truncated"] = truncated_body
         facts["raw_ref"] = raw_ref
         facts["evidence_ref"] = handle
+        facts.update(extra_facts)
         return ToolResult(
             tool=self.name,
             summary=summary,

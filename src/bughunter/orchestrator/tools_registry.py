@@ -275,16 +275,20 @@ _CSRF_PROBE = ToolSpec(
 _HTTP_FETCH = ToolSpec(
     name="http_fetch",
     description=(
-        "GET one in-scope http(s) URL and RETURN the response body (status + safe headers + "
-        "body), bounded to 64 KiB and scrubbed of secrets. Read-only; action-shaped URLs are "
-        'rejected. Craft your INERT marker into the URL (e.g. ?q=zqx"zqx<zqx>) and read where '
-        "it lands and whether a quote/angle-bracket survives RAW. Writes raw evidence; the FIRST "
-        "line of the output is `evidence_ref: raw/http_fetch/<file>.http` — cite that handle "
-        "in emit_finding (http_probe output starts with the same line). No mutation, no armed "
-        "payload."
+        "GET or POST one in-scope http(s) URL and RETURN the response body (status + safe "
+        "headers + body), bounded to 64 KiB and scrubbed. method=POST with content_type form "
+        "(urlencoded) or json reaches inputs behind a POST / JSON API; craft your INERT "
+        "marker/operator into ONE field and VARY ONLY that field between your baseline and "
+        "probe calls. Read-only detection ONLY: send NO armed payload. A manifestly mutating "
+        "POST (login/create/delete/payment) is REFUSED unsent and flagged for human review — "
+        "do not attempt it. Writes raw evidence; first output line is "
+        "`evidence_ref: raw/http_fetch/<file>.http`."
     ),
     parameters={
-        "url": "absolute in-scope http(s) URL to GET, with your inert marker crafted into it"
+        "url": "absolute in-scope http(s) URL, with your inert marker crafted into it",
+        "method": "GET (default) or POST",
+        "body": "object (or its JSON string) of fields, for POST only",
+        "content_type": "form (x-www-form-urlencoded) or json (application/json), for POST only",
     },
 )
 _EMIT_FINDING = ToolSpec(
