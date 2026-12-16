@@ -1545,7 +1545,9 @@ def cmd_hunt(args: argparse.Namespace) -> int:
             steps = run_react(
                 task, card=card, provider=deps.provider, template=deps.template,
                 budget=deps.budget, guard=deps.guard,
-                tools={**deps.tools, "http_fetch": HttpFetch(http),
+                tools={**deps.tools,
+                       "http_probe": HttpFetch.with_evidence_ref(deps.tools["http_probe"]),
+                       "http_fetch": HttpFetch(http),
                        "emit_finding": EmitFinding(deps.memory)},
                 tool_specs=hunter_tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),

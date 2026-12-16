@@ -454,16 +454,28 @@ def test_i663_emit_refuses_when_marker_is_in_the_baseline(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("over", [
-    {"title": ""}, {"title": "   "}, {"url": ""}, {"url": "   "},
-    {"signal": {"kind": "nope"}}, {"signal": {}}, {"signal": "notamapping"}, {"signal": 5}],
-    ids=["blank-title", "ws-title", "blank-url", "ws-url", "bad-kind", "no-kind",
-         "signal-str", "signal-int"])
+    {"title": ""}, {"title": "   "}, {"url": ""}, {"url": "   "}],
+    ids=["blank-title", "ws-title", "blank-url", "ws-url"])
 def test_i664_emit_raises_valueerror_on_missing_or_malformed_structure(
         over: dict[str, Any], tmp_path: Path) -> None:
     emit, memory, guard, ctx = emit_env(tmp_path)
     with pytest.raises(ValueError):
         emit.run(base_args(**over), guard, ctx)
     assert memory.findings() == []  # structural refusal => no draft
+
+
+# S19-FIX-EVIDENCE-HANDLE (PLAN v1.78.1, I672): the 4 malformed-`signal` cases formerly RAISED
+# (their guidance was cut to 160 chars by react's _ERROR_EXCERPT); they now return a REFUSED
+# result carrying the full guidance — still NO draft, NO ledger write.
+@pytest.mark.parametrize("over", [
+    {"signal": {"kind": "nope"}}, {"signal": {}}, {"signal": "notamapping"}, {"signal": 5}],
+    ids=["bad-kind", "no-kind", "signal-str", "signal-int"])
+def test_i664_emit_refuses_on_malformed_signal_and_writes_no_draft(
+        over: dict[str, Any], tmp_path: Path) -> None:
+    emit, memory, guard, ctx = emit_env(tmp_path)
+    res = emit.run(base_args(**over), guard, ctx)
+    assert res.facts["accepted"] is False and res.raw_ref == "" and res.facts["reason"]
+    assert memory.findings() == [] and not memory.findings_path.exists()
 
 
 def test_i664_emit_scrubs_secrets_in_title_and_repro_steps(tmp_path: Path) -> None:
@@ -552,10 +564,18 @@ def test_i666_free_fallback_serves_both_tools_and_advertises_hunter_catalog() ->
     assert isinstance(tools, ast.Dict)
     served = {ast.literal_eval(k): v for k, v in zip(tools.keys, tools.values, strict=True)
               if isinstance(k, ast.Constant)}
-    assert set(served) == {"http_fetch", "emit_finding"}
+    # S19-FIX-EVIDENCE-HANDLE (PLAN v1.78.1, I671): http_probe is ALSO served, wrapped by
+    # HttpFetch.with_evidence_ref around the shared deps.tools["http_probe"] (HttpProbe itself is
+    # untouched; the MCP surface keeps the bare tool).
+    assert set(served) == {"http_probe", "http_fetch", "emit_finding"}
     ctors = {name: v.func.id for name, v in served.items()
              if isinstance(v, ast.Call) and isinstance(v.func, ast.Name)}
     assert ctors == {"http_fetch": "HttpFetch", "emit_finding": "EmitFinding"}
+    wrap = served["http_probe"]
+    assert isinstance(wrap, ast.Call) and isinstance(wrap.func, ast.Attribute)
+    assert isinstance(wrap.func.value, ast.Name) and wrap.func.value.id == "HttpFetch"
+    assert wrap.func.attr == "with_evidence_ref"
+    assert ast.unparse(wrap.args[0]) == "deps.tools['http_probe']" and len(wrap.args) == 1
 
 
 def _all_imports(source: str) -> list[str]:
@@ -665,3 +685,699 @@ def test_i669_toolbelt_symbols_are_defined_in_exactly_one_place() -> None:
     # class HttpFetch / EmitFinding live each in their own module
     assert files_defining("HttpFetch") == {"tools/recon/http_fetch.py"}
     assert files_defining("EmitFinding") == {"tools/emit_finding.py"}
+
+
+# === S19-FIX-EVIDENCE-HANDLE (PLAN v1.78.1, I670–I674) ========================================
+# Field evidence: the agent only sees ToolResult.summary (react feeds it alone into history), so it
+# had no valid ref to cite; and a JSON-string `signal` raised. The handle is now the FIRST summary
+# line, emit_finding maps it under raw_dir and accepts a JSON-string signal; the UNCHANGED
+# verifier stays the authority (these tests never weaken a refusal).
+
+import json  # noqa: E402 - appended tranche section keeps its own imports local
+import re  # noqa: E402
+
+from bughunter.orchestrator.react import _observation  # noqa: E402
+from bughunter.tools.base import ToolResult  # noqa: E402
+from bughunter.tools.emit_finding import FIELDS_HINT, REF_HINT  # noqa: E402
+from bughunter.tools.recon.http_fetch import (  # noqa: E402
+    EVIDENCE_REF_PREFIX,
+    EvidenceRefTool,
+    evidence_handle,
+)
+from bughunter.tools.recon.http_probe import HttpProbe  # noqa: E402
+
+HANDLE_RE = re.compile(r"^raw/(http_fetch|http_probe)/\d+_\d{6}-[0-9a-f]{8}\.http$")
+
+
+def reflecting(req: httpx.Request) -> httpx.Response:
+    """Reflect the ``q`` query value RAW into an attribute (the field case), else a clean page."""
+    q = req.url.params.get("q", "")
+    return httpx.Response(200, headers={"content-type": "text/html"},
+                          content=f"<html><a title={q}>x</a></html>".encode())
+
+
+def first_line_handle(observation: str) -> str:
+    first, _, _ = observation.partition("\n")
+    assert first.startswith(EVIDENCE_REF_PREFIX), first
+    return first[len(EVIDENCE_REF_PREFIX):]
+
+
+def _runner(tool: str, client: HttpClient) -> HttpFetch | EvidenceRefTool:
+    """http_fetch, or http_probe wrapped exactly as the free-hunt wiring does."""
+    return HttpFetch(client) if tool == "fetch" else HttpFetch.with_evidence_ref(HttpProbe(client))
+
+
+def hunt_env(tmp_path: Path, *, max_tokens: int = 4096) -> tuple[RunCtx, Memory, EmitFinding]:
+    ws = tmp_path / "bughunter_t"
+    ctx = RunCtx(target=TARGET, raw_dir=ws / "raw", tool_output_max_tokens=max_tokens,
+                 count_tokens=whitespace_token_count)
+    ctx.raw_dir.mkdir(parents=True, exist_ok=True)
+    memory = Memory(ws)
+    return ctx, memory, EmitFinding(memory)
+
+
+def test_i670_evidence_handle_is_workspace_relative_posix(tmp_path: Path) -> None:
+    raw = tmp_path / "bughunter_t" / "raw"
+    ref = str(raw / "http_fetch" / "1734_123456-ab12cd34.http")
+    assert evidence_handle(ref, raw) == "raw/http_fetch/1734_123456-ab12cd34.http"
+    with pytest.raises(ValueError):
+        evidence_handle(str(tmp_path / "elsewhere.http"), raw)
+
+
+@pytest.mark.parametrize("tool", ["fetch", "probe"])
+def test_i670_handle_is_first_observation_line_and_resolves_via_emit_finding(
+        tool: str, tmp_path: Path) -> None:
+    """The exact handle the AGENT sees (first line of the summary AFTER react's _observation gate)
+    is cited in emit_finding and resolves to the captured raw file — for http_fetch and for the
+    free-hunt-wrapped http_probe alike."""
+    ctx, memory, emit = hunt_env(tmp_path)
+    client, _ = make_client(reflecting)
+    runner = _runner(tool, client)
+    name = "http_fetch" if tool == "fetch" else "http_probe"
+    hit = runner.run({"url": f"{TARGET}/p?q={MARKER}"}, make_guard(), ctx)
+    base = runner.run({"url": f"{TARGET}/p?q=clean"}, make_guard(), ctx)
+    handles = []
+    for res in (hit, base):
+        obs = _observation(res.summary, ctx)
+        handle = first_line_handle(obs)
+        assert HANDLE_RE.match(handle) and handle.startswith(f"raw/{name}/"), handle
+        assert handle == res.facts["evidence_ref"] == evidence_handle(res.raw_ref, ctx.raw_dir)
+        assert obs.split("\n", 1)[0] == res.summary.split("\n", 1)[0]  # byte-identical line
+        handles.append(handle)
+    out = emit.run(base_args(signal={"kind": "marker_raw_reflection", "marker": MARKER,
+                                     "response_ref": handles[0], "baseline_ref": handles[1]}),
+                   make_guard(), ctx)
+    assert out.facts["accepted"] is True, out.facts
+    (finding,) = memory.findings()
+    resolved = str(Path(hit.raw_ref).resolve())
+    assert finding.evidence.response_ref == resolved == hit.raw_ref == out.raw_ref
+    if tool == "fetch":
+        assert hit.facts["raw_ref"] == hit.raw_ref  # facts.raw_ref kept
+
+
+@pytest.mark.parametrize("tool", ["fetch", "probe"])
+def test_i670_huge_body_never_cuts_the_handle_line(tool: str, tmp_path: Path) -> None:
+    ctx, _, _ = hunt_env(tmp_path, max_tokens=64)
+    body = b"word " * (FETCH_BODY_MAX // 2)  # > 64 KiB and far over the 64-token cap
+    client, _ = make_client(body_response(body, headers={"server": "x " * 500}))
+    runner = _runner(tool, client)
+    res = runner.run({"url": f"{TARGET}/big"}, make_guard(), ctx)
+    obs = _observation(res.summary, ctx)
+    assert first_line_handle(obs) == res.facts["evidence_ref"]
+    assert Path(ctx.raw_dir.parent, res.facts["evidence_ref"]).is_file()
+
+
+@pytest.mark.parametrize("handle", [
+    "raw/http_fetch/1734000000_123456-ab12cd34.http",
+    "raw/http_fetch/1734000000_000000-deadbeef.http",
+    "raw/http_probe/9999999999_999999-0000aaaa.http",
+    "raw/http_fetch/1_000001-abcdef01.http",
+])
+def test_i670_redaction_net_leaves_any_handle_shape_byte_identical(handle: str,
+                                                                   tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path, max_tokens=32)
+    text = f"{EVIDENCE_REF_PREFIX}{handle}\nHTTP 200 OK\n" + "body " * 200
+    assert _observation(text, ctx).split("\n", 1)[0] == f"{EVIDENCE_REF_PREFIX}{handle}"
+
+
+def test_i671_wrapper_is_transparent_and_adds_nothing_without_raw(tmp_path: Path) -> None:
+    ctx = make_ctx(tmp_path)
+
+    class NoRaw:
+        name = "http_probe"
+        category = "ACTIVE_SCANNING"
+        result = ToolResult(tool="http_probe", summary="s", facts={"a": 1}, raw_ref="",
+                            truncated=False)
+
+        def run(self, args: dict[str, Any], guard: ScopeGuard, c: RunCtx) -> ToolResult:
+            return self.result
+
+    inner = NoRaw()
+    wrapped = HttpFetch.with_evidence_ref(inner)  # type: ignore[arg-type]
+    assert isinstance(wrapped, EvidenceRefTool)
+    assert wrapped.name == "http_probe" and wrapped.category == "ACTIVE_SCANNING"
+    assert wrapped.run({}, make_guard(), ctx) is inner.result
+    # the MCP / runtime factories still serve the BARE HttpProbe (never the wrapper)
+    client, _ = make_client(body_response(b"ok"))
+    tools, _ = build_runtime_tools(client, SessionStore())
+    assert type(tools["http_probe"]) is HttpProbe
+    assert type(build_tools(client)["http_probe"]) is HttpProbe
+
+
+def _art(ctx: RunCtx, name: str, body: bytes) -> str:
+    write_art(ctx.raw_dir / "http_fetch", name, body, elapsed=10)
+    return f"raw/http_fetch/{name}"
+
+
+def _strip_ids(res: ToolResult) -> tuple[dict[str, Any], str]:
+    facts = {k: v for k, v in res.facts.items()
+             if k not in ("finding_id", "hypothesis_id", "endpoint_id")}
+    summary = res.summary.replace(str(res.facts.get("finding_id", "")), "<id>")
+    return facts, summary
+
+
+@pytest.mark.parametrize("accept", [True, False], ids=["accept", "refuse"])
+def test_i672_signal_object_and_json_string_give_identical_results(accept: bool,
+                                                                    tmp_path: Path) -> None:
+    ctx, memory, emit = hunt_env(tmp_path)
+    resp = _art(ctx, "resp.http", f"<a title={MARKER}>x</a>".encode() if accept else b"escaped")
+    sig = {"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": resp,
+           "baseline_ref": _art(ctx, "base.http", b"clean")}
+    as_obj = emit.run(base_args(signal=dict(sig)), make_guard(), ctx)
+    as_str = emit.run(base_args(signal=json.dumps(sig)), make_guard(), ctx)
+    assert as_obj.facts["accepted"] is accept and as_str.facts["accepted"] is accept
+    assert _strip_ids(as_obj) == _strip_ids(as_str) and as_obj.raw_ref == as_str.raw_ref
+    findings = memory.findings()
+    assert len(findings) == (2 if accept else 0)
+    if accept:
+        assert findings[0].evidence == findings[1].evidence
+
+
+def test_i672_relative_and_absolute_refs_map_under_raw_dir_not_cwd(tmp_path: Path) -> None:
+    ctx, memory, emit = hunt_env(tmp_path)
+    resp, base = _art(ctx, "r.http", f"<a title={MARKER}>".encode()), _art(ctx, "b.http", b"c")
+    for r, b in ((resp, base),                                            # raw/<tool>/<file>
+                 (resp.removeprefix("raw/"), base.removeprefix("raw/")),  # relative to raw_dir
+                 (str(ctx.raw_dir / resp.removeprefix("raw/")),           # absolute (S19 compat)
+                  str(ctx.raw_dir / base.removeprefix("raw/")))):
+        sig = {"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": r,
+               "baseline_ref": b}
+        assert emit.run(base_args(signal=sig), make_guard(), ctx).facts["accepted"] is True
+    # a CWD decoy (cwd == tmp_path) at the same relative path is NEVER what a handle names
+    (tmp_path / "raw" / "http_fetch").mkdir(parents=True)
+    (tmp_path / "raw" / "http_fetch" / "decoy.http").write_bytes(b"H\r\n\r\n" + MARKER.encode())
+    sig = {"kind": "marker_raw_reflection", "marker": MARKER,
+           "response_ref": "raw/http_fetch/decoy.http", "baseline_ref": base}
+    assert emit.run(base_args(signal=sig), make_guard(), ctx).facts["accepted"] is False
+    assert len(memory.findings()) == 3
+
+
+def _escape_refs(tmp_path: Path, ctx: RunCtx) -> list[str]:
+    outside = tmp_path / "bughunter_t" / "outside.http"
+    outside.write_bytes(b"H\r\n\r\n" + MARKER.encode())
+    link = ctx.raw_dir / "http_fetch" / "link.http"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside)
+    return ["raw/../outside.http", "raw/../../bughunter_t/outside.http", "../outside.http",
+            str(outside), "raw/http_fetch/link.http", "raw/../../../../../../etc/passwd",
+            "raw//etc/passwd", "raw/", "raw/http_fetch"]
+
+
+def test_i673_handles_never_widen_the_verifier_escape_still_refused(tmp_path: Path) -> None:
+    ctx, memory, emit = hunt_env(tmp_path)
+    base = _art(ctx, "base.http", b"clean")
+    for ref in _escape_refs(tmp_path, ctx):
+        sig = {"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": ref,
+               "baseline_ref": base}
+        res = emit.run(base_args(signal=json.dumps(sig)), make_guard(), ctx)
+        assert res.facts["accepted"] is False, ref
+        assert res.facts["reason"].startswith("response_ref missing, not a file, or outside")
+        assert res.facts["reason"].endswith(REF_HINT), ref  # verifier reason + handle hint
+    assert memory.findings() == [] and not memory.findings_path.exists()
+
+
+def test_i673_verifier_non_ref_refusals_carry_no_handle_hint(tmp_path: Path) -> None:
+    ctx, _, emit = hunt_env(tmp_path)
+    sig = {"kind": "marker_raw_reflection", "marker": MARKER,
+           "response_ref": _art(ctx, "r.http", b"escaped"),
+           "baseline_ref": _art(ctx, "b.http", b"c")}
+    res = emit.run(base_args(signal=sig), make_guard(), ctx)
+    assert res.facts["reason"] == "marker not present raw in the response body"
+
+
+@pytest.mark.parametrize(("signal", "needles"), [
+    ('{"kind": "marker_raw_reflection", ', ["not valid JSON", FIELDS_HINT, REF_HINT]),
+    ("[1, 2]", [FIELDS_HINT, REF_HINT]),
+    ('"marker_raw_reflection"', [FIELDS_HINT, REF_HINT]),
+    ("null", [FIELDS_HINT, REF_HINT]),
+    (5, [FIELDS_HINT, REF_HINT]),
+    ({"kind": "nope"}, ["unknown or missing signal kind", FIELDS_HINT, REF_HINT]),
+    ({"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": "raw/http_fetch/a.http"},
+     ["missing baseline_ref", "marker_raw_reflection = kind, marker, response_ref, baseline_ref",
+      REF_HINT]),
+    ({"kind": "boolean_differential", "true_ref": "raw/x"},
+     ["missing false_ref, true_ref_2, false_ref_2",
+      "boolean_differential = kind, true_ref, false_ref, true_ref_2, false_ref_2"]),
+    ({"kind": "timing_differential", "slow_ref": "a", "fast_ref": "b", "slow_ref_2": "c",
+      "fast_ref_2": "d"},
+     ["missing min_delta_ms",
+      "timing_differential = kind, slow_ref, fast_ref, slow_ref_2, fast_ref_2, min_delta_ms"]),
+    ({"kind": "marker_raw_reflection", "marker": MARKER,
+      "response_ref": f"{TARGET}/p?q=x", "baseline_ref": "raw/http_fetch/b.http"},
+     ["response_ref is a URL", REF_HINT]),
+    ({"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": "raw/http_fetch/a.http",
+      "baseline_ref": 7}, ["baseline_ref must be a non-empty string", REF_HINT]),
+    ({"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": "  ",
+      "baseline_ref": "raw/b"}, ["response_ref must be a non-empty string", REF_HINT]),
+], ids=["bad-json", "json-list", "json-str", "json-null", "int", "bad-kind", "missing-baseline",
+        "bool-missing", "timing-missing", "url-ref", "nonstr-ref", "blank-ref"])
+def test_i674_contract_failures_refuse_with_full_untruncated_guidance(
+        signal: object, needles: list[str], tmp_path: Path) -> None:
+    ctx, memory, emit = hunt_env(tmp_path)
+    for given in ([signal, json.dumps(signal)] if isinstance(signal, dict) else [signal]):
+        res = emit.run(base_args(signal=given), make_guard(), ctx)
+        assert res.facts["accepted"] is False and res.raw_ref == "" and res.truncated is False
+        reason = res.facts["reason"]
+        for needle in needles:
+            assert needle in reason, (needle, reason)
+        # the full guidance survives react's observation gate (no 160-char exception excerpt)
+        assert reason in _observation(res.summary, ctx)
+    assert memory.findings() == [] and not memory.findings_path.exists()
+
+
+def test_i674_guidance_names_the_handle_shape_and_forbids_urls() -> None:
+    assert "evidence_ref" in REF_HINT and "raw/http_fetch/<file>.http" in REF_HINT
+    assert "http_probe" in REF_HINT and "NOT URLs" in REF_HINT and "://" not in REF_HINT
+    specs = {s.name: s for s in hunter_tool_specs()}
+    assert "evidence_ref: raw/http_fetch/" in specs["http_fetch"].description
+    sig_doc = specs["emit_finding"].parameters["signal"]
+    assert "JSON string" in sig_doc and "evidence_ref" in sig_doc and "NOT a URL" in sig_doc
+    assert specs["http_probe"] == _HTTP_PROBE and tool_specs() == [_HTTP_PROBE]
+
+
+FIX_BASE = "7b9358b"  # the S19-FIX-EVIDENCE-HANDLE base (S19-HUNTER-TOOLBELT as delivered)
+
+
+def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
+    """The anti-FP verifier, HttpProbe (shared with MCP), react's observation gate, the MCP
+    surface, tools/vuln and the escalation/security packages are byte-identical to the fix base."""
+    if _git_show(FIX_BASE, "src/bughunter/cli.py") is None:
+        pytest.skip("git history unavailable")
+    frozen = ["src/bughunter/tools/finding_verifier.py", "src/bughunter/tools/recon/http_probe.py",
+              "src/bughunter/orchestrator/react.py", "src/bughunter/orchestrator/autohunt.py",
+              "src/bughunter/orchestrator/pipeline.py", "src/bughunter/orchestrator/verticals.py",
+              "src/bughunter/mcp", "src/bughunter/tools/vuln", "src/bughunter/escalation",
+              "src/bughunter/security", "tests/golden", "tests/fixtures", "tests/conftest.py"]
+    diff = subprocess.run(["git", "diff", "--quiet", FIX_BASE, "--", *frozen], cwd=REPO,
+                          capture_output=True, check=False)
+    assert diff.returncode == 0
+
+
+# === S19-FIX-EVIDENCE-HANDLE — eval-engineer (PLAN §S19F.7): END TO END on the model path =====
+# The REAL `bughunter hunt <t> --goal …` free fallback (cmd_hunt -> run_react with the live
+# tools dict: wrapped http_probe + HttpFetch + EmitFinding), a scripted provider that knows ONLY
+# what the model is shown (the OBSERVATION blocks of its request messages) and a REAL HttpClient
+# on httpx.MockTransport. Step 1 fetches the inert marker (reflected RAW in an attribute), step 2
+# fetches a baseline, step 3 emit_finding cites the two handles PARSED from those observations,
+# with `signal` sent as a JSON STRING (the field model's shape). Then `final`. No network, no
+# model, no weight: the anti-FP verdict is the unchanged deterministic verifier's.
+
+import html as _html  # noqa: E402
+import socket as _socket  # noqa: E402
+
+from bughunter import cli as _cli  # noqa: E402
+from bughunter import config as _config  # noqa: E402
+from bughunter.llm import CompletionRequest, CompletionResult  # noqa: E402
+
+E2E_TARGET = "shop.example"
+E2E_PAGE = f"https://{E2E_TARGET}/item"
+E2E_CARD = str(REPO / "tests" / "fixtures" / "offline-card.yaml")
+OBS_PREFIX = "OBSERVATION:\n"
+
+SignalBuilder = Callable[[list[str]], dict[str, Any]]
+
+
+def _marker_signal(handles: list[str]) -> dict[str, Any]:
+    return {"kind": "marker_raw_reflection", "marker": MARKER,
+            "response_ref": handles[0], "baseline_ref": handles[1]}
+
+
+class HandleReadingBrain:
+    """A scripted model that sees ONLY its request messages. The number of OBSERVATION blocks
+    picks the step; at the emit step the refs are the ``evidence_ref`` handles parsed from the
+    FIRST line of the two previous observations (never facts, never raw_ref)."""
+
+    def __init__(self, *, baseline_tool: str = "http_fetch",
+                 build_signal: SignalBuilder = _marker_signal) -> None:
+        self.baseline_tool = baseline_tool
+        self.build_signal = build_signal
+        self.observations: list[str] = []
+        self.handles: list[str] = []
+        self.emitted_signal: str = ""
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        obs = [m.content.removeprefix(OBS_PREFIX) for m in req.messages
+               if m.role == "user" and m.content.startswith(OBS_PREFIX)]
+        self.observations = obs
+        action: dict[str, Any]
+        if len(obs) == 0:
+            action = {"tool": "http_fetch", "args": {"url": f"{E2E_PAGE}?q={MARKER}"}}
+        elif len(obs) == 1:
+            action = {"tool": self.baseline_tool, "args": {"url": f"{E2E_PAGE}?q=baseline"}}
+        elif len(obs) == 2:
+            self.handles = [first_line_handle(o) for o in obs]
+            self.emitted_signal = json.dumps(self.build_signal(self.handles))
+            action = {"tool": "emit_finding", "args": base_args(
+                url=E2E_PAGE, signal=self.emitted_signal)}
+        else:
+            action = {"tool": "final", "args": {"summary": "done"}}
+        return CompletionResult(text=json.dumps({"thought": "t", "action": action}),
+                                prompt_tokens=5, completion_tokens=5, finish_reason="stop",
+                                tool_calls=None)
+
+
+class _E2ETokens:
+    source = "server"
+
+    def count(self, text: str) -> int:
+        return len(text.split())
+
+
+def attr_target(mode: str) -> Callable[[httpx.Request], httpx.Response]:
+    """``q`` lands in an ATTRIBUTE value. ``raw``: reflected RAW (the true positive);
+    ``escaped``: HTML-escaped (marker never raw); ``sticky``: raw, AND the page always already
+    carries the marker (the baseline has it too: not attacker-introduced)."""
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        q = req.url.params.get("q", "")
+        value = _html.escape(q, quote=True) if mode == "escaped" else q
+        extra = f"<p>{MARKER}</p>" if mode == "sticky" else ""
+        body = f'<html><body>{extra}<input name="q" value="{value}"></body></html>'
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=body.encode())
+
+    return handler
+
+
+class E2ERun:
+    def __init__(self, code: int, brain: HandleReadingBrain, served: list[str],
+                 shared_tools: list[dict[str, Any]]) -> None:
+        self.code, self.brain, self.served, self.shared_tools = code, brain, served, shared_tools
+        self.tdir = _config.target_dir(E2E_TARGET)
+        self.memory = Memory(self.tdir)
+        lines = _config.trajectories_path(E2E_TARGET).read_text(encoding="utf-8").splitlines()
+        self.records = [json.loads(line) for line in lines]
+
+    @property
+    def emit_observation(self) -> str:
+        return self.brain.observations[2]
+
+
+def run_free_hunt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, mode: str = "raw",
+                  brain: HandleReadingBrain | None = None) -> E2ERun:
+    """``bughunter --model <offline card> hunt shop.example --goal …`` — the real CLI path."""
+    def no_net(*_a: object, **_k: object) -> None:
+        raise AssertionError("network access in an S19-FIX end-to-end test")
+
+    monkeypatch.setattr(_socket.socket, "connect", no_net)
+    monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
+    brain = brain or HandleReadingBrain()
+    served: list[str] = []
+    handler = attr_target(mode)
+
+    def capture(req: httpx.Request) -> httpx.Response:
+        served.append(str(req.url))
+        return handler(req)
+
+    transport = httpx.MockTransport(capture)
+    shared_tools: list[dict[str, Any]] = []
+    real_build = build_runtime_tools  # the very function cli imported
+
+    def spy_build(*a: Any, **k: Any) -> Any:
+        tools, specs = real_build(*a, **k)
+        shared_tools.append(tools)
+        return tools, specs
+
+    monkeypatch.setattr(_cli, "build_runtime_tools", spy_build)
+    monkeypatch.setattr(_cli, "make_provider", lambda card: brain)
+    monkeypatch.setattr(_cli, "make_counter", lambda card, provider=None: _E2ETokens())
+    monkeypatch.setattr(_cli, "HttpClient", lambda guard, **_k: HttpClient(
+        guard, client=httpx.Client(transport=transport, follow_redirects=False)))
+    monkeypatch.setattr(_config, "build_guard", lambda scope, target: ScopeGuard(
+        scope.assets, ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=1000)))
+    tdir = _config.target_dir(E2E_TARGET)
+    tdir.mkdir(parents=True)
+    (tdir / "scope.json").write_text(json.dumps({"assets": [E2E_TARGET], "exclusions": []}),
+                                     encoding="utf-8")
+    code = _cli.main(["--model", E2E_CARD, "hunt", E2E_TARGET, "--goal",
+                      "find a reflected XSS on /item", "--max-steps", "5"])
+    return E2ERun(code, brain, served, shared_tools)
+
+
+@pytest.mark.parametrize("baseline_tool", ["http_fetch", "http_probe"])
+def test_i670_e2e_free_hunt_handles_from_observations_yield_exactly_one_draft(
+        baseline_tool: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The field trajectory, fixed: http_fetch(marker) -> baseline (http_fetch, or the
+    free-hunt-WRAPPED http_probe) -> emit_finding(signal = JSON STRING citing the two handles
+    read in the observations) => the verifier ACCEPTS => exactly ONE draft, never confirmed,
+    whose evidence is the step-1 raw file."""
+    run = run_free_hunt(tmp_path, monkeypatch, brain=HandleReadingBrain(
+        baseline_tool=baseline_tool))
+    assert run.code == 0
+    assert [r["action"]["tool"] for r in run.records] == [
+        "http_fetch", baseline_tool, "emit_finding", "final"]
+    assert [r["outcome"] for r in run.records] == ["observed", "observed", "observed", "done"]
+    assert len(run.served) == 2  # two GETs, emit_finding sent nothing
+    # the handles came from what the model was SHOWN, and name the two captured raw files
+    resp_h, base_h = run.brain.handles
+    assert resp_h.startswith("raw/http_fetch/") and base_h.startswith(f"raw/{baseline_tool}/")
+    assert HANDLE_RE.match(resp_h) and HANDLE_RE.match(base_h)
+    step1_raw, step2_raw = (r["observation_raw_ref"] for r in run.records[:2])
+    assert (run.tdir / resp_h).resolve() == Path(step1_raw).resolve()
+    assert (run.tdir / base_h).resolve() == Path(step2_raw).resolve()
+    assert isinstance(json.loads(run.brain.emitted_signal), dict)  # sent as a JSON STRING
+    assert run.emit_observation.startswith("emit_finding: ACCEPTED draft ")
+    (finding,) = run.memory.findings()
+    assert finding.status == "draft" and finding.validator is None  # NEVER self-confirmed
+    assert finding.evidence.captured is True
+    assert finding.evidence.response_ref == finding.evidence.request_ref
+    assert finding.evidence.response_ref == str(Path(step1_raw).resolve())
+    assert MARKER.encode() in Path(finding.evidence.response_ref).read_bytes()
+    assert run.records[2]["observation_raw_ref"] == finding.evidence.response_ref
+    # the shared deps.tools (verticals / auto / MCP) still hold the BARE HttpProbe (I671)
+    (shared,) = run.shared_tools
+    assert type(shared["http_probe"]) is HttpProbe
+
+
+def _assert_refused_no_draft(run: E2ERun, *needles: str) -> None:
+    assert run.code == 0
+    assert [r["action"]["tool"] for r in run.records][2] == "emit_finding"
+    assert run.records[2]["observation_raw_ref"] == ""
+    assert run.emit_observation.startswith("emit_finding: REFUSED — ")
+    for needle in needles:
+        assert needle in run.emit_observation, (needle, run.emit_observation)
+    assert run.memory.findings() == [] and not run.memory.findings_path.exists()
+    assert run.memory.hypotheses() == []
+
+
+@pytest.mark.parametrize(("mode", "reason"), [
+    ("sticky", "marker already present in the baseline"),
+    ("escaped", "marker not present raw in the response body"),
+], ids=["marker-in-baseline", "marker-not-raw"])
+def test_i663_e2e_free_hunt_hallucinated_reflection_is_refused_without_draft(
+        mode: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Same flow, same VALID handles — but the reflection is not attacker-introduced (the marker
+    is in the baseline too) or never raw (escaped): the verifier REFUSES, nothing is written."""
+    run = run_free_hunt(tmp_path, monkeypatch, mode=mode)
+    assert all(HANDLE_RE.match(h) for h in run.brain.handles)  # the plumbing worked
+    _assert_refused_no_draft(run, reason)
+    assert REF_HINT not in run.emit_observation  # a proof refusal, not a handle problem
+
+
+OTHER_TARGET = "other.example"
+OTHER_FILE = "1734000000_000000-0badc0de.http"
+
+
+def _other_ws_artefact() -> Path:
+    """A REAL raw file (marker raw inside) in ANOTHER workspace's raw dir."""
+    path = _config.raw_dir(OTHER_TARGET) / "http_fetch" / OTHER_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"HTTP 200 OK\r\ncontent-type: text/html\r\n\r\n" + MARKER.encode())
+    return path
+
+
+def _bad_response_ref(kind: str) -> Callable[[list[str]], str]:
+    def bad(_handles: list[str]) -> str:
+        if kind == "nonexistent":
+            return "raw/http_fetch/1734000000_000000-deadbeef.http"
+        if kind == "etc-passwd":
+            return "raw/../../etc/passwd"
+        if kind == "deep-escape":
+            return "raw/../../../../../../../../etc/passwd"
+        if kind == "url":
+            return f"{E2E_PAGE}?q={MARKER}"
+        other = _other_ws_artefact()
+        if kind == "other-ws-handle":
+            return f"raw/http_fetch/{OTHER_FILE}"  # valid SHAPE, but not this workspace's
+        if kind == "other-ws-abs":
+            return str(other)
+        rel = os.path.relpath(other, _config.raw_dir(E2E_TARGET))
+        return "raw/" + Path(rel).as_posix()  # other-ws-traversal: raw/../../bughunter_o…/…
+    return bad
+
+
+@pytest.mark.parametrize("kind", ["nonexistent", "etc-passwd", "deep-escape", "url",
+                                  "other-ws-handle", "other-ws-abs", "other-ws-traversal"])
+def test_i673_e2e_free_hunt_invalid_handle_is_refused_without_draft(
+        kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A TRUE reflection was captured, but the model cites a ref that is not this run's
+    evidence: a missing file, a path escape, a URL, or another workspace's artefact (which DOES
+    carry the marker raw). The barrier is not widened: REFUSED, no draft."""
+    bad = _bad_response_ref(kind)
+
+    def build(handles: list[str]) -> dict[str, Any]:
+        return {**_marker_signal(handles), "response_ref": bad(handles)}
+
+    run = run_free_hunt(tmp_path, monkeypatch, brain=HandleReadingBrain(build_signal=build))
+    if kind == "url":
+        _assert_refused_no_draft(run, "response_ref is a URL", REF_HINT)
+    else:
+        _assert_refused_no_draft(run, "response_ref missing, not a file, or outside raw_dir",
+                                 REF_HINT)
+    if kind.startswith("other-ws"):
+        assert MARKER.encode() in _other_ws_artefact().read_bytes()  # the decoy was real
+
+
+def test_i673_e2e_baseline_ref_reusing_the_response_is_refused(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model cites the marker response as its own baseline: the marker IS in the
+    'baseline', so it cannot be attacker-introduced — REFUSED (no self-baselining)."""
+    def build(handles: list[str]) -> dict[str, Any]:
+        return {**_marker_signal(handles), "baseline_ref": handles[0]}
+
+    run = run_free_hunt(tmp_path, monkeypatch, brain=HandleReadingBrain(build_signal=build))
+    _assert_refused_no_draft(run, "marker already present in the baseline")
+
+
+# --- (e) the deterministic / MCP observation is byte-identical: no handle line, ever ----------
+
+def test_i671_runtime_http_probe_summary_has_no_handle_and_wrapper_only_prepends(
+        tmp_path: Path) -> None:
+    """``build_runtime_tools`` / ``build_tools`` serve the bare HttpProbe: its summary and facts
+    carry NO ``evidence_ref`` (MCP / auto / verticals observation unchanged); the free-hunt
+    wrapper's summary is EXACTLY ``evidence_ref: <handle>\\n`` + that same bare summary."""
+    ctx = make_ctx(tmp_path)
+    client, _ = make_client(attr_target("raw"))
+    url = f"{TARGET}/item?q={MARKER}"
+    rt_tools, _ = build_runtime_tools(client, SessionStore())
+    bare_results = [rt_tools["http_probe"].run({"url": url}, make_guard(), ctx),
+                    build_tools(client)["http_probe"].run({"url": url}, make_guard(), ctx),
+                    HttpProbe(client).run({"url": url}, make_guard(), ctx)]
+    for res in bare_results:
+        assert "evidence_ref" not in res.summary and "evidence_ref" not in res.facts
+        assert not res.summary.startswith(EVIDENCE_REF_PREFIX)
+        assert res.summary == bare_results[0].summary  # byte-identical across factories
+    wrapped = HttpFetch.with_evidence_ref(HttpProbe(client)).run({"url": url}, make_guard(), ctx)
+    head, sep, rest = wrapped.summary.partition("\n")
+    assert sep and head == f"{EVIDENCE_REF_PREFIX}{wrapped.facts['evidence_ref']}"
+    assert rest == bare_results[0].summary
+    assert {k: v for k, v in wrapped.facts.items() if k != "evidence_ref"} == \
+        bare_results[0].facts
+
+
+def test_i664_emit_scrubs_the_verifier_diff_even_when_a_cited_basename_is_secret_shaped(
+        tmp_path: Path) -> None:
+    """Kills M7c (``evidence.diff = vr.diff`` unscrubbed): the verifier accepts ANY regular file
+    under raw_dir, and its diff quotes the cited basenames. A secret-shaped basename (AWS key /
+    JWT) must never reach the ledger, the facts or the agent-visible summary."""
+    ctx, memory, emit = hunt_env(tmp_path)
+    resp = _art(ctx, f"{AWS}.http", f"<a title={MARKER}>x</a>".encode())
+    base = _art(ctx, f"{JWT}.http", b"clean")
+    sig = {"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": resp,
+           "baseline_ref": base}
+    res = emit.run(base_args(signal=json.dumps(sig)), make_guard(), ctx)
+    assert res.facts["accepted"] is True
+    (finding,) = memory.findings()
+    (hyp,) = memory.hypotheses()
+    (record,) = [json.loads(line) for line in
+                 memory.findings_path.read_text(encoding="utf-8").splitlines()]
+    # the refs are the artefact PATHS (by design, unscrubbed); the verifier PROSE is scrubbed
+    for text in (finding.evidence.diff, record["evidence"]["diff"], hyp.rationale,
+                 res.facts["diff"], res.summary):
+        assert AWS not in text and JWT not in text, text
+    assert finding.evidence.diff.startswith("marker_raw_reflection:")
+
+
+# --- S19-FIX gate follow-ups (reviewer BLOCK: G1, G2, G9, G10a, G10b) -------------------------
+
+import copy as _copy  # noqa: E402
+
+from bughunter.tools.base import cap_summary as _cap_summary  # noqa: E402
+
+
+def _h(ctx: RunCtx, name: str, body: bytes, elapsed: int | None = None) -> str:
+    """Write an artefact under raw_dir/http_fetch and return its ``raw/http_fetch/<f>`` HANDLE."""
+    write_art(ctx.raw_dir / "http_fetch", name, body, elapsed=elapsed)
+    return f"raw/http_fetch/{name}"
+
+
+@pytest.mark.parametrize("kind", ["boolean_differential", "timing_differential"])
+def test_i672_boolean_and_timing_accept_with_all_four_refs_as_handles(
+        kind: str, tmp_path: Path) -> None:
+    """Kills G10a / G10b: EVERY ref of the kind (``*_ref_2`` included) is a ``raw/…`` HANDLE,
+    so each one must be mapped under raw_dir — an unmapped ``*_ref_2`` resolves against the CWD
+    and the verifier refuses."""
+    ctx, memory, emit = hunt_env(tmp_path)
+    sig: dict[str, Any]
+    if kind == "boolean_differential":
+        sig = {"kind": kind,
+               "true_ref": _h(ctx, "t1.http", b"T" * 30), "false_ref": _h(ctx, "f1.http", b"F"),
+               "true_ref_2": _h(ctx, "t2.http", b"T" * 40),
+               "false_ref_2": _h(ctx, "f2.http", b"F" * 2)}
+    else:  # http_fetch-shaped artefacts: the X-Bughunter-Elapsed-Ms head line is present
+        sig = {"kind": kind, "min_delta_ms": 500,
+               "slow_ref": _h(ctx, "s1.http", b"x", 900), "fast_ref": _h(ctx, "q1.http", b"x", 10),
+               "slow_ref_2": _h(ctx, "s2.http", b"x", 950),
+               "fast_ref_2": _h(ctx, "q2.http", b"x", 20)}
+    assert all(v.startswith("raw/http_fetch/") for k, v in sig.items() if k.endswith(
+        ("_ref", "_ref_2")))
+    for given in (sig, json.dumps(sig)):
+        res = emit.run(base_args(signal=given), make_guard(), ctx)
+        assert res.facts["accepted"] is True, res.facts
+    assert len(memory.findings()) == 2
+
+
+@pytest.mark.parametrize("accept", [True, False], ids=["accept", "refuse"])
+def test_i672_object_signal_is_never_normalized_in_place(accept: bool, tmp_path: Path) -> None:
+    """Kills G1: refs are mapped on a COPY. react logs ``redact_args(call.args)`` AFTER
+    ``tool.run``, so an in-place rewrite would leak absolute host paths into the trajectory."""
+    ctx, memory, emit = hunt_env(tmp_path)
+    sig = {"kind": "marker_raw_reflection", "marker": MARKER,
+           "response_ref": _h(ctx, "r.http",
+                              f"<a title={MARKER}>".encode() if accept else b"escaped"),
+           "baseline_ref": _h(ctx, "b.http", b"clean")}
+    args = base_args(signal=sig)
+    before = _copy.deepcopy(args)
+    res = emit.run(args, make_guard(), ctx)
+    assert res.facts["accepted"] is accept
+    assert args == before and args["signal"] is sig and sig == before["signal"]
+    assert str(ctx.raw_dir) not in json.dumps(args)
+    assert len(memory.findings()) == (1 if accept else 0)
+
+
+def test_i674_json_list_wrapping_a_valid_signal_is_refused(tmp_path: Path) -> None:
+    """Kills G2: a list (JSON string or raw) is NOT unwrapped to its first element, even when
+    that element is a fully valid, verifiable signal."""
+    ctx, memory, emit = hunt_env(tmp_path)
+    sig = {"kind": "marker_raw_reflection", "marker": MARKER,
+           "response_ref": _h(ctx, "r.http", f"<a title={MARKER}>".encode()),
+           "baseline_ref": _h(ctx, "b.http", b"clean")}
+    assert emit.run(base_args(signal=sig), make_guard(), ctx).facts["accepted"] is True
+    memory.findings_path.unlink()  # the control accepted; now the wrapped forms must not
+    for given in (json.dumps([sig]), [sig]):
+        res = emit.run(base_args(signal=given), make_guard(), ctx)
+        assert res.facts["accepted"] is False and res.raw_ref == "", given
+        assert FIELDS_HINT in res.facts["reason"] and REF_HINT in res.facts["reason"]
+    assert memory.findings() == [] and not memory.findings_path.exists()
+
+
+def test_i671_wrapper_recaps_and_keeps_the_handle_first(tmp_path: Path) -> None:
+    """Kills G9: the inner summary is already AT the cap; prepending the handle line must be
+    re-capped (never over ``tool_output_max_tokens``) and the handle stays the FIRST line."""
+    ctx = make_ctx(tmp_path, max_tokens=20)
+    raw = write_art(ctx.raw_dir / "http_probe", "1_000001-abcdef01.http", b"x")
+
+    class AtCap:
+        name = "http_probe"
+        category = "ACTIVE_SCANNING"
+
+        def run(self, args: dict[str, Any], guard: ScopeGuard, c: RunCtx) -> ToolResult:
+            s, t = _cap_summary("w " * 500, c)
+            return ToolResult(tool="http_probe", summary=s, facts={}, raw_ref=raw, truncated=t)
+
+    inner = AtCap()
+    assert ctx.count_tokens(inner.run({}, make_guard(), ctx).summary) <= 20
+    res = HttpFetch.with_evidence_ref(inner).run({}, make_guard(), ctx)  # type: ignore[arg-type]
+    assert ctx.count_tokens(res.summary) <= ctx.tool_output_max_tokens
+    assert first_line_handle(res.summary) == "raw/http_probe/1_000001-abcdef01.http"
+    assert first_line_handle(_observation(res.summary, ctx)) == res.facts["evidence_ref"]
+    assert res.truncated is True

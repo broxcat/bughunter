@@ -278,8 +278,10 @@ _HTTP_FETCH = ToolSpec(
         "GET one in-scope http(s) URL and RETURN the response body (status + safe headers + "
         "body), bounded to 64 KiB and scrubbed of secrets. Read-only; action-shaped URLs are "
         'rejected. Craft your INERT marker into the URL (e.g. ?q=zqx"zqx<zqx>) and read where '
-        "it lands and whether a quote/angle-bracket survives RAW. Writes raw evidence and "
-        "returns its ref for emit_finding. No mutation, no armed payload."
+        "it lands and whether a quote/angle-bracket survives RAW. Writes raw evidence; the FIRST "
+        "line of the output is `evidence_ref: raw/http_fetch/<file>.http` — cite that handle "
+        "in emit_finding (http_probe output starts with the same line). No mutation, no armed "
+        "payload."
     ),
     parameters={
         "url": "absolute in-scope http(s) URL to GET, with your inert marker crafted into it"
@@ -289,11 +291,11 @@ _EMIT_FINDING = ToolSpec(
     name="emit_finding",
     description=(
         "Submit a candidate finding. A DETERMINISTIC non-AI verifier re-checks your DECLARED, "
-        "machine-re-verifiable signal against the raw artefacts you captured (the raw_ref paths "
-        "returned by http_fetch/http_probe in THIS run) plus a baseline; it writes a draft ONLY "
-        "if the signal holds, else it REFUSES with a reason and writes nothing. You can never "
-        "assert without reproducible deterministic proof; you never self-confirm (an independent "
-        "validate confirms later)."
+        "machine-re-verifiable signal against the raw artefacts you captured (the evidence_ref "
+        "handles returned by http_fetch/http_probe in THIS run) plus a baseline; it writes a "
+        "draft ONLY if the signal holds, else it REFUSES with a reason and writes nothing. You "
+        "can never assert without reproducible deterministic proof; you never self-confirm (an "
+        "independent validate confirms later)."
     ),
     parameters={
         "title": "short human-readable title of the candidate finding",
@@ -304,10 +306,13 @@ _EMIT_FINDING = ToolSpec(
         "url": "the in-scope endpoint URL the finding is about",
         "repro_steps": "optional ordered list of tool-level, re-runnable steps",
         "signal": (
-            "{kind, …refs}. kind=marker_raw_reflection{marker,response_ref,baseline_ref} | "
-            "boolean_differential{true_ref,false_ref,true_ref_2,false_ref_2} | "
-            "timing_differential{slow_ref,fast_ref,slow_ref_2,fast_ref_2,min_delta_ms}. "
-            "Refs = raw_ref paths from http_fetch/http_probe in this run."
+            "an object (or its JSON string) {kind, …}. Required fields per kind: "
+            "marker_raw_reflection = kind, marker, response_ref, baseline_ref | "
+            "boolean_differential = kind, true_ref, false_ref, true_ref_2, false_ref_2 | "
+            "timing_differential = kind, slow_ref, fast_ref, slow_ref_2, fast_ref_2, "
+            "min_delta_ms. Every *_ref = an evidence_ref handle (e.g. "
+            "raw/http_fetch/<file>.http) from the FIRST line of a previous http_fetch/http_probe "
+            "output in this run — NOT a URL."
         ),
     },
 )
