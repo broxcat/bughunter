@@ -13,7 +13,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, get_args
 from urllib.parse import unquote, unquote_to_bytes, urlsplit
@@ -43,13 +43,16 @@ class ScopeError(ValueError):
 
 @dataclass(frozen=True)
 class ScopeAsset:
-    """A single authorised scope entry, after deterministic classification."""
+    """A single authorised scope entry, after deterministic classification (+ T2: the
+    scope.json ``type`` / ``value`` of a typed entry; ``None`` for a bare string)."""
 
     original: str
     normalized: str
     fmt: AssetFormat
     hostname: str | None
     executable: bool
+    asset_type: str | None = field(default=None, repr=False)
+    value: str | None = field(default=None, repr=False)
 
 
 def _detect_ip(value: str) -> str | None:
@@ -466,6 +469,39 @@ SCOPE_IDENTITY_DUPLICATE_ERROR: Final = (
     "scope.json 'identity.headers' names must be unique, case-insensitively")
 
 
+# --- T2 (PLAN §T2): typed assets. Fixed messages, never the value. ----------------------
+ASSET_TYPES_SCANNABLE: Final[frozenset[str]] = frozenset({"web", "api"})
+ASSET_TYPES_NOT_SCANNABLE: Final[frozenset[str]] = frozenset({"mobile-ios", "mobile-android"})
+ASSET_VALUES: Final[tuple[str, ...]] = ("critical", "high", "medium", "low")  # highest first
+ASSET_TEXT_MAX: Final = 2048
+_ASSET_TYPE_RE: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")  # FULLMATCH only
+_ASSET_KEYS: Final[frozenset[str]] = frozenset({"asset", "type", "value"})
+DROP_TYPE_NOT_SCANNABLE: Final = "type-not-scannable"
+DROP_TYPE_UNKNOWN: Final = "type-unknown"
+SCOPE_ASSET_ENTRY_ERROR: Final = "scope.json 'assets' entries must be strings or objects"
+SCOPE_ASSET_OBJECT_ERROR: Final = (
+    "scope.json 'assets' objects must have the keys 'asset' and 'type', optionally 'value', "
+    "and nothing else; 'asset' must be a non-blank printable string of at most 2048 characters")
+SCOPE_ASSET_TYPE_ERROR: Final = (
+    "scope.json 'assets' object 'type' must be a lower-case token of 1 to 32 characters "
+    "(a-z, 0-9, '-', starting with a letter); only 'web' and 'api' are scanned")
+SCOPE_ASSET_VALUE_ERROR: Final = (
+    "scope.json 'assets' object 'value' must be 'critical', 'high', 'medium' or 'low' when set")
+
+
+@dataclass(frozen=True)
+class DroppedAsset:
+    """A typed ``scope.json`` asset that is NOT scannable (T2: default-deny by type): kept for
+    traceability only, NEVER classified as a host nor passed to :func:`detect_scope_asset`.
+    ``asset`` exactly as written; ``reason`` is ``DROP_TYPE_NOT_SCANNABLE`` or
+    ``DROP_TYPE_UNKNOWN``."""
+
+    asset: str
+    asset_type: str
+    value: str | None
+    reason: str
+
+
 @dataclass(frozen=True)
 class ScopeIdentity:
     """Per-program attribution headers (T1). ``headers``: (name, value) in scope.json order,
@@ -479,13 +515,15 @@ class Scope:
     """A loaded ``scope.json``: authorised assets + deny-wins exclusions (+ the program's
     optional authorised hours, S4-2) (+ the workspace's own User-Agent, S9: authoritative
     when set, ``None`` => ``config.toml`` / env / fallback) (+ the program's identity
-    headers, T1: ``identity.headers``, ``None`` when absent / ``null`` / empty)."""
+    headers, T1: ``identity.headers``, ``None`` when absent / ``null`` / empty) (+ the typed
+    assets dropped at load, T2: ``dropped``, ``()`` for an all-bare scope)."""
 
     assets: list[ScopeAsset]
     exclusions: list[str]
     time_windows: tuple[TimeWindow, ...] = ()
     user_agent: str | None = None
     identity: ScopeIdentity | None = None
+    dropped: tuple[DroppedAsset, ...] = field(default=(), repr=False)
 
     def allows_host(self, host: str) -> bool:
         return any(asset_allows_host(a, host) for a in self.assets)
@@ -504,7 +542,10 @@ def load_scope(path: str | Path) -> Scope:
 
 def parse_scope(raw: str) -> Scope:
     """The FULL validation of :func:`load_scope` on a ``scope.json`` text (a candidate is
-    checked by it before it is ever written, S9.4(3)). Invalid JSON => ``ValueError``."""
+    checked by it before it is ever written, S9.4(3)). Invalid JSON => ``ValueError``.
+    Each ``assets`` entry is a bare string (scanned as before) or an object
+    ``{"asset": str, "type": str, "value"?: "critical"|"high"|"medium"|"low"}`` of which only
+    the types ``web`` / ``api`` are scanned, every other type being recorded in ``dropped`` (T2)."""
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ScopeError("scope.json must be a JSON object")
@@ -512,7 +553,12 @@ def parse_scope(raw: str) -> Scope:
     exclusions_raw = data.get("exclusions", [])
     if not isinstance(assets_raw, list) or not isinstance(exclusions_raw, list):
         raise ScopeError("scope.json 'assets' and 'exclusions' must be arrays")
-    assets = [detect_scope_asset(str(a)) for a in assets_raw]
+    # T2 (PLAN §T2.4): a bare string is scanned as before; an object is typed and ONLY 'web' /
+    # 'api' reach Scope.assets: every other type is recorded in Scope.dropped and is NEVER
+    # classified as a host (default-deny by type, at load, before recon / admission).
+    loaded = [_load_asset_entry(a) for a in assets_raw]
+    assets = [a for a in loaded if isinstance(a, ScopeAsset)]
+    dropped = tuple(a for a in loaded if isinstance(a, DroppedAsset))
     exclusions = [str(e) for e in exclusions_raw]
     user_agent = data.get("user_agent")
     if user_agent is not None and not is_valid_user_agent(user_agent):
@@ -520,7 +566,35 @@ def parse_scope(raw: str) -> Scope:
     identity = _load_identity(data.get("identity"))  # T1: after the UA check, before windows
     return Scope(assets=assets, exclusions=exclusions,
                  time_windows=_load_time_windows(data.get("time_windows", [])),
-                 user_agent=user_agent, identity=identity)
+                 user_agent=user_agent, identity=identity, dropped=dropped)
+
+
+def _load_asset_entry(raw: object) -> ScopeAsset | DroppedAsset:
+    """One ``scope.json`` ``assets`` entry (T2, PLAN §T2.4, order FROZEN). A bare string =>
+    :func:`detect_scope_asset` unchanged; an object is FULLY validated (keys, ``asset``,
+    ``type``, ``value``) whatever its type, THEN only ``web`` / ``api`` are classified, every
+    other type is a :class:`DroppedAsset` (never classified). Fixed messages, never the value."""
+    if isinstance(raw, str):
+        return detect_scope_asset(raw)
+    if not isinstance(raw, dict):
+        raise ScopeError(SCOPE_ASSET_ENTRY_ERROR)
+    if not {"asset", "type"} <= set(raw) <= _ASSET_KEYS:
+        raise ScopeError(SCOPE_ASSET_OBJECT_ERROR)
+    asset = raw["asset"]
+    if (not isinstance(asset, str) or not asset.strip() or len(asset) > ASSET_TEXT_MAX
+            or not asset.isprintable()):
+        raise ScopeError(SCOPE_ASSET_OBJECT_ERROR)
+    kind = raw["type"]
+    if not isinstance(kind, str) or _ASSET_TYPE_RE.fullmatch(kind) is None:
+        raise ScopeError(SCOPE_ASSET_TYPE_ERROR)
+    value = raw.get("value")
+    if value is not None and (not isinstance(value, str) or value not in ASSET_VALUES):
+        raise ScopeError(SCOPE_ASSET_VALUE_ERROR)
+    if kind in ASSET_TYPES_SCANNABLE:
+        return replace(detect_scope_asset(asset), asset_type=kind, value=value)
+    return DroppedAsset(asset, kind, value,
+                        DROP_TYPE_NOT_SCANNABLE if kind in ASSET_TYPES_NOT_SCANNABLE
+                        else DROP_TYPE_UNKNOWN)
 
 
 _WINDOW_KEYS = frozenset({"start", "end", "tz"})

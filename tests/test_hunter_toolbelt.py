@@ -672,6 +672,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_scope_identity.py",
         # T1.10 (PLAN §T1.10(E)): README.md compensated by I688 (exact block)
         "README.md",
+        # T2 (PLAN §T2.8): per-FILE, compensated by I701
+        "tests/test_scope_asset_types.py",
     }
     assert changed <= allowed, changed - allowed
 

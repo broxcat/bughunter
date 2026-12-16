@@ -129,7 +129,8 @@ def test_i684_scope_without_identity_stays_constructible() -> None:
     assert scope == parse_scope(doc(with_identity=False))
     positional = Scope([detect_scope_asset(TARGET)], [], (), None)
     assert positional.identity is None
-    assert [f.name for f in dataclasses.fields(Scope)][-1] == "identity"
+    # T2 (PLAN §T2.8): dropped appended after identity
+    assert [f.name for f in dataclasses.fields(Scope)][-2:] == ["identity", "dropped"]
 
 
 def test_i684_load_scope_file_equals_parse_scope_text(tmp_path: Path) -> None:
@@ -519,6 +520,7 @@ T110_COMMIT = "96dc265"  # the T1.10 commit (v1.80.1): base of the T1.11 pass
 T111_SCOPE_CHANGED = frozenset({"IDENTITY_DENIED_NAMES"})
 T111_ADDED_NAMES = frozenset({
     "client-ip", "x-originating-ip", "x-remote-ip", "x-remote-addr", "x-cluster-client-ip"})
+T1_HEAD = "fa63c4a"  # T2 (PLAN §T2.8): I688 pinned to the T1 range; T2 delta pinned by I701
 CONFIG_AMENDED = frozenset({"build_policy", "render_scope_md"})  # T1 + T1.10(B)(C)
 CONFIG_ADDED = frozenset({  # T1.10(B)
     "HUNTER_USERNAME_ENV_PATH", "HUNTER_USERNAME_ENV_REASON", "HunterUsernameEnvError"})
@@ -593,8 +595,11 @@ def test_i688_only_scope_and_config_changed_under_src() -> None:
 
 def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_names() -> None:
     _require_base()
+    probe = _git("cat-file", "-e", f"{T1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T1 head is absent")
     base_src = _show(SCOPE_PY)
-    now_src = (REPO / SCOPE_PY).read_text(encoding="utf-8")
+    now_src = _show(SCOPE_PY, T1_HEAD)
     base, now = _definition_hashes(base_src), _definition_hashes(now_src)
     assert set(now) - set(base) == SCOPE_ADDED
     assert set(base) <= set(now)
@@ -665,9 +670,11 @@ def test_i688_config_py_amends_only_build_policy() -> None:
 
 def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> None:
     _require_base()
-    changed = _names("diff", "--name-only", BASE, "--", "tests/")
-    untracked = _names("ls-files", "--others", "--exclude-standard", "--", "tests/")
-    assert changed | untracked <= TESTS_ALLOWED, (changed | untracked) - TESTS_ALLOWED
+    probe = _git("cat-file", "-e", f"{T1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable: the T1 head is absent")
+    changed = _names("diff", "--name-only", BASE, T1_HEAD, "--", "tests/")
+    assert changed <= TESTS_ALLOWED, changed - TESTS_ALLOWED
     quiet = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
                  "tests/conftest.py", "packaging")
     assert quiet is not None and quiet.returncode == 0
