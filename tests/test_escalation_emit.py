@@ -668,10 +668,13 @@ def test_i601_escalation_callers_are_the_three_cli_sites() -> None:
     # S19-B-BENIGN-POST (PLAN §S19B.7): cmd_hunt is now a FOURTH escalation emitter — it collects
     # the manifestly-mutating POSTs http_fetch refused UNSENT and upserts human-review records via
     # the PUBLIC record/store API (lazy imports INSIDE the function; escalation/* byte-identical,
-    # @1 intact). The caller set stays EXACT and CLOSED (unique functions; cmd_hunt has two import
-    # statements — record + store). Ripple un-enumerated in §S19B.9; see eval-engineer report.
-    assert sorted(set(callers["cli.py"])) == ["_emit_auto_escalations", "cmd_escalations",
-                                              "cmd_hunt", "cmd_notebook"]
+    # @1 intact). The caller list stays an EXACT, CLOSED MULTISET: cmd_hunt has two import
+    # statements (record + store) so it appears TWICE — a multiset compare (NOT set()) still
+    # catches any function that imports the substrate an unexpected extra time. Enumerated as the
+    # prescribed non-weakening form in §S19B.9(i) / hyp.857.
+    assert sorted(callers["cli.py"]) == [
+        "_emit_auto_escalations", "cmd_escalations", "cmd_hunt", "cmd_hunt", "cmd_notebook",
+    ]
 
 
 def test_i601_autohunt_and_notebook_do_not_import_the_substrate() -> None:
