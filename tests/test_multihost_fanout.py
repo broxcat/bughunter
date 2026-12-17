@@ -13,9 +13,11 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import types
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -978,6 +980,26 @@ TEST_FILES = {
     "tests/test_recon_orchestration.py": (frozenset({"test_tool_order_and_stdin"}), frozenset()),
 }
 NEW_TEST = "tests/test_multihost_fanout.py"
+# MH1-FIX (PLAN v1.82.1): net ":(exclude)" pathspecs MH1 added per touched test file, pinned as
+# an exact MULTISET (the I688 pattern). LITERAL strings, never derived from the live files.
+MH1_TRIPWIRE_EXCLUDES: dict[str, list[str]] = {
+    "tests/test_availability_breaker.py": [
+        ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
+        ":(exclude)src/bughunter/tools/recon/external.py"],
+    "tests/test_escalation_availability.py": [
+        ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
+        ":(exclude)src/bughunter/tools/recon/external.py"],
+    "tests/test_escalation_notebook.py": [
+        ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
+        ":(exclude)src/bughunter/tools/recon/external.py"],
+    "tests/test_escalation_wiring.py": [],
+    "tests/test_hunter_toolbelt.py": [
+        ":(exclude)src/bughunter/orchestrator/autohunt.py",
+        ":(exclude)src/bughunter/orchestrator/autohunt.py"],
+    "tests/test_scope_identity.py": [],
+    "tests/test_scope_asset_types.py": [],
+    "tests/test_recon_orchestration.py": [],
+}
 QUIET_PATHS = [
     "tests/golden", "tests/fixtures", "tests/conftest.py", "packaging", "README.md", ".claude",
     "models", "src/bughunter/memory", "src/bughunter/campaign", "src/bughunter/notebook",
@@ -1031,7 +1053,9 @@ def test_i715_perimeter_definitions_and_test_touches_are_exact() -> None:
     if not _base_available():
         pytest.skip("git history unavailable: 746662f is absent")
     changed = _names("diff", "--name-only", MH1_BASE)
-    allowed = {"PLAN.md", *SRC_FILES, *TEST_FILES}
+    # MH1-FIX (PLAN v1.82.1): the new test file is committed now (it was green before the MH1
+    # commit only because it was untracked); NEW_TEST has no 746662f blob, so not a TEST_FILES row
+    allowed = {"PLAN.md", NEW_TEST, *SRC_FILES, *TEST_FILES}
     assert changed <= allowed, changed - allowed
     assert set(SRC_FILES) <= changed  # never stale
     untracked = _names("ls-files", "--others", "--exclude-standard", "--", "src/", "tests/")
@@ -1048,3 +1072,23 @@ def test_i715_perimeter_definitions_and_test_touches_are_exact() -> None:
             k: now[k] for k in base if k not in amended}, rel
         assert all(now[k] != base[k] for k in amended), rel  # never stale
         assert _imports(now_src) == _imports(base_src), rel
+
+
+def test_i715_tripwire_excludes_are_the_declared_multiset() -> None:
+    # MH1-FIX (PLAN v1.82.1): reviewer nit #1 / hyp. 904 (I715 side) - pin WHAT was added
+    if not _base_available():
+        pytest.skip("git history unavailable: 746662f is absent")
+    assert set(MH1_TRIPWIRE_EXCLUDES) == set(TEST_FILES)  # never stale
+    for rel, expected in MH1_TRIPWIRE_EXCLUDES.items():
+        diff = _git("diff", "-U0", MH1_BASE, "--", rel)  # base vs the WORKING TREE
+        assert diff is not None and diff.returncode == 0, rel
+        lines = diff.stdout.decode("utf-8").splitlines()
+        added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]
+        removed = [ln[1:] for ln in lines if ln.startswith("-") and not ln.startswith("---")]
+
+        def excludes(chunk: list[str]) -> Counter[str]:
+            return Counter(m for ln in chunk for m in re.findall(r'"(:\(exclude\)[^"]*)"', ln))
+
+        # a re-punctuated existing line ("]" -> ",") shows as -/+: compare as multisets
+        assert excludes(added) - excludes(removed) == Counter(expected), rel
+        assert excludes(removed) - excludes(added) == Counter(), rel
