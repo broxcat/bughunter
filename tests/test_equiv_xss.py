@@ -75,8 +75,9 @@ def _hyp(hid: str, endpoint_id: str, family: str = "xss") -> Hypothesis:
 
 
 def _draft(fid: str, hypothesis_id: str, *, status: str = "draft") -> Finding:
+    # BH25 (PLAN §BH25.9): a distinct title per fixture draft = its own class (never merged).
     return Finding(
-        id=fid, ts="", hypothesis_id=hypothesis_id, title="t", severity="LOW", cwe=[],
+        id=fid, ts="", hypothesis_id=hypothesis_id, title=f"t [{fid}]", severity="LOW", cwe=[],
         wstg=[], repro_steps=[], evidence=Evidence(request_ref="r1", response_ref="r2",
                                                    captured=True),
         validator=None, status=status,

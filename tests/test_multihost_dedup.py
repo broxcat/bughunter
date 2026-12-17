@@ -81,6 +81,8 @@ from bughunter.tools.emit_finding import EmitFinding
 
 REPO = Path(__file__).resolve().parent.parent
 BASE = "f5463f8"
+# BH25 (PLAN §BH25.9): the delivered BH24 head — I743 / I743_b are RE-BOUNDED to BASE..BH24_HEAD
+BH24_HEAD = "d0bb99b"
 TARGET = "host-a.test"
 TS = "2023-11-14T22:13:20.000Z"
 V1_KEYS = ["id", "ts", "hypothesis_id", "title", "severity", "cwe", "wstg", "repro_steps",
@@ -544,7 +546,8 @@ def test_i735_emission_populates_and_emitted_equals_recomputed(
     assert _disk(memory)[-1]["dedup_key"] == "bh24:" + "0" * 24
     # a NEW finding does read the two ledgers (hypotheses, then endpoints)
     memory.add_finding(_finding("fd_f", "hy_1", "Reflected XSS on /x [z]"))
-    assert spy.calls == ["hypotheses.jsonl", "endpoints.jsonl"]
+    # BH25 (PLAN §BH25.9): the BH25 idempotence lookup (findings) FOLLOWS the derivation
+    assert spy.calls == ["hypotheses.jsonl", "endpoints.jsonl", "findings.jsonl"]
 
 
 # === I736 emission fail-soft + solo ===========================================================
@@ -871,14 +874,22 @@ def test_i739_cli_report_renders_one_entry_per_class(
     ws = config.target_dir(TARGET)
     Memory(ws)
     assert _report_lines(capsys) == ["no findings yet."]
-    _disk_scene(ws, [
+    memory = _disk_scene(ws, [
         (1, "https://a.mirror.test/search?q=1", "xss", "Reflected XSS on /search [q]", "LOW"),
         (2, "https://b.mirror.test:8443/search", "xss", "Reflected XSS on /search [q]", "HIGH"),
         (3, "https://a.mirror.test/other", "xss", "Reflected XSS on /other [q]", "MEDIUM"),
         (4, "https://a.mirror.test/same", "sqli", "SQL injection on /same [id]", "LOW"),
-        (5, "https://a.mirror.test/same", "sqli", "SQL injection on /same [id]", "INFO"),
-        (6, None, "xss", "Orphan", "LOW"),
     ])
+    # BH25 (PLAN §BH25.9): f_5 (same class, same origin as f_4) is a LEGACY duplicate: a RAW
+    # JSONL line (BH25 makes that pair unreachable through add_finding); the view is unchanged
+    memory.add_endpoint(_endpoint(5, "https://a.mirror.test/same"))
+    memory.add_hypothesis(Hypothesis(id="hy_5", ts="", endpoint_id="ep_5", family="sqli"))
+    f_4 = _disk(memory)[-1]
+    legacy = _finding("f_5", "hy_5", "SQL injection on /same [id]", "INFO",
+                      origin=f_4["origin"], dedup_key=f_4["dedup_key"]).to_record()
+    with memory.findings_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(legacy, ensure_ascii=False, sort_keys=True) + "\n")
+    _disk_scene(ws, [(6, None, "xss", "Orphan", "LOW")])
     before = _ledger_shas(ws)
     assert _report_lines(capsys) == [
         "[HIGH] Reflected XSS on /search [q] (CWE-79) hosts=2: https://a.mirror.test, "
@@ -1259,21 +1270,22 @@ def test_i743_perimeter_definitions_imports_and_test_touches_are_exact() -> None
     if not _base_available():
         pytest.skip("git history unavailable: f5463f8 is absent")
     allowed = {"PLAN.md", *S3, CLI, *G5, NEW_TEST, *TEST_TOUCHES}
-    changed = _names("diff", "--name-only", BASE)  # base vs the WORKING TREE (tracked files)
+    # BH25 (PLAN §BH25.9): RE-BOUNDED to the delivered range BASE..BH24_HEAD (was the working
+    # tree), compensated by I755; the untracked check moved to I755
+    changed = _names("diff", "--name-only", BASE, BH24_HEAD)
     assert changed <= allowed, changed - allowed
     assert {*S3, CLI, *G5} <= changed  # never stale
-    assert _names("diff", "--name-only", BASE, "--", "src/") == {*S3, CLI}
-    assert _names("diff", "--name-only", "--diff-filter=AR", BASE, "--", "src/") == set()
-    untracked = _names("ls-files", "--others", "--exclude-standard", "--", "src/", "tests/")
-    assert untracked <= {NEW_TEST}, untracked  # before the commit: the new file only
+    assert _names("diff", "--name-only", BASE, BH24_HEAD, "--", "src/") == {*S3, CLI}
+    assert _names("diff", "--name-only", "--diff-filter=AR", BASE, BH24_HEAD, "--",
+                  "src/") == set()
     exclude = ":(" + "exclude)"
-    quiet = _git("diff", "--quiet", BASE, "--", "tests/fixtures", "tests/conftest.py",
+    quiet = _git("diff", "--quiet", BASE, BH24_HEAD, "--", "tests/fixtures", "tests/conftest.py",
                  "packaging", "README.md", ".claude", "models", "src/bughunter/AGENTS.md",
                  "tests/golden", *[f"{exclude}{g}" for g in G5])
     assert quiet is not None and quiet.returncode == 0
     for rel, amended, added, imports in _touched():
         base_src = _show(rel)
-        now_src = (REPO / rel).read_text(encoding="utf-8")
+        now_src = _show(rel, BH24_HEAD)  # BH25 (PLAN §BH25.9): the delivered BH24 state
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added, rel
         assert set(base) <= set(now), rel
@@ -1289,7 +1301,7 @@ def test_i743_b_tripwire_excludes_are_the_declared_multiset() -> None:
     assert set(BH24_TRIPWIRE_EXCLUDES) == set(TEST_TOUCHES)  # never stale
     pattern = re.compile(r'"(:\(' + r'exclude\)[^"]*)"')
     for rel, expected in BH24_TRIPWIRE_EXCLUDES.items():
-        diff = _git("diff", "-U0", BASE, "--", rel)  # base vs the WORKING TREE
+        diff = _git("diff", "-U0", BASE, BH24_HEAD, "--", rel)  # BH25 (PLAN §BH25.9): re-bound
         assert diff is not None and diff.returncode == 0, rel
         lines = diff.stdout.decode("utf-8").splitlines()
         added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]

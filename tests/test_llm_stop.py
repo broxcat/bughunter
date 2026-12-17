@@ -1269,7 +1269,8 @@ def test_a_stop_during_an_mcp_validate_keeps_the_judged_drafts(
     calls: list[int] = []
     runtime, _ = mcp_world(tmp_path, monkeypatch, Brain(), Target())
     mem = Memory(config.target_dir(HOST))
-    add_draft(mem, mem.endpoints()[0].id, "idor")
+    # BH25 (PLAN §BH25.9): a distinct title = its own class, so it is not merged (a 2nd draft).
+    add_draft(mem, mem.endpoints()[0].id, "idor", title="Fake idor finding [second]")
     assert len(mem.findings()) == drafts
 
     def on_call(n: int) -> None:

@@ -12,6 +12,9 @@ Durability (PLAN §S1.5.1): reads tolerate a torn LAST line (``durable.read_json
 interrupted append is ignored, a corrupt middle line raises ``ValueError``); every append is
 fsync-ed under the dedicated ``<target_dir>/.ledger.lock`` and repairs a torn tail first
 (without ``fcntl``: no lock, so no repair — a concurrent writer could be mid-line).
+
+Idempotence (PLAN §BH25): ``add_finding`` writes a re-emitted class of the same origin under
+the existing finding id (an append, never a rewrite), so a re-run adds no duplicate finding.
 """
 
 from __future__ import annotations
@@ -433,15 +436,20 @@ class Memory:
         # fcntl (held=False) the tail is never repaired: truncating without the lock could
         # cut a concurrent writer's line.
         with ledger_lock(self._dir) as held:
-            result = append_jsonl(path, record, repair=held)
-            if result != "clean":
-                _LOG.warning("%s: interrupted append repaired (%s)", path.name, result)
-            if self._rotate_max_bytes and path.stat().st_size >= self._rotate_max_bytes:
-                # Correctness-preserving: folds superseded records only (last-wins), so the
-                # current state is unchanged. See memory/rotation.py.
-                from .rotation import compact_ledger
+            self._append_locked(path, record, held)
 
-                compact_ledger(path, backups=self._rotate_backups)
+    def _append_locked(self, path: Path, record: dict[str, Any], held: bool) -> None:
+        # The body of ``_append``; MUST be called with ``ledger_lock`` held (BH25: shared by
+        # ``add_finding`` so its lookup and its append take ONE lock — it is not re-entrant).
+        result = append_jsonl(path, record, repair=held)
+        if result != "clean":
+            _LOG.warning("%s: interrupted append repaired (%s)", path.name, result)
+        if self._rotate_max_bytes and path.stat().st_size >= self._rotate_max_bytes:
+            # Correctness-preserving: folds superseded records only (last-wins), so the
+            # current state is unchanged. See memory/rotation.py.
+            from .rotation import compact_ledger
+
+            compact_ledger(path, backups=self._rotate_backups)
 
     def compact(self) -> dict[str, Any]:
         """Fold every ledger now (manual maintenance). Returns per-ledger drop counts."""
@@ -489,6 +497,9 @@ class Memory:
 
         BH24 (PLAN §BH24.5): a finding without ``dedup_key`` gets its ``origin`` /
         ``dedup_key`` here (the single write point); fail-soft — never a new exception.
+        BH25 (PLAN §BH25.3): an EMISSION (new id, draft, no verdict, resolved origin, non-solo
+        key) of a class already in the ledger for the SAME origin is written under that
+        record's id (an append, last-wins) and the written finding is returned.
         """
         ev = f.evidence
         if not ev.captured or not ev.request_ref or not ev.response_ref:
@@ -500,8 +511,53 @@ class Memory:
             ident = self._finding_identity(f)
             f = replace(f, origin=ident.origin, dedup_key=ident.dedup_key)
         f = replace(f, ts=self._stamp(f.ts))
-        self._append(self.findings_path, f.to_record())
+        # Eligibility is decided WITHOUT any read: a transition by id never reads the ledger.
+        mergeable = (
+            f.status == "draft"
+            and f.validator is None
+            and isinstance(f.origin, str)
+            and bool(f.origin)
+            and is_dedup_key(f.dedup_key)
+            and f.dedup_key != solo_dedup_key(f.id)
+        )
+        with ledger_lock(self._dir) as held:
+            if mergeable:
+                target = self._idempotent_target(f)
+                if target is not None:
+                    f = replace(f, id=target)
+            self._append_locked(self.findings_path, f.to_record(), held)
         return f
+
+    def _idempotent_target(self, f: Finding) -> str | None:
+        """PLAN §BH25.3 step 5: the id an eligible emission is written under, else ``None``.
+
+        Called with ``ledger_lock`` held. Folded state (last line per id): ``None`` when
+        ``f.id`` is already present (a plain update); else the candidate with the same stored
+        ``origin`` AND current-format, non-solo ``dedup_key`` whose last line is the latest.
+        The target's status never filters. Any read / decode error => ``None`` (never raises).
+        """
+        try:
+            last: dict[str, tuple[int, dict[str, Any]]] = {}
+            for index, record in enumerate(self._read(self.findings_path)):
+                rid = record.get("id")
+                if isinstance(rid, str):
+                    last[rid] = (index, record)
+            if f.id in last:
+                return None
+            best: tuple[int, str] | None = None
+            for rid, (index, record) in last.items():
+                key = record.get("dedup_key")
+                if (
+                    record.get("origin") == f.origin
+                    and key == f.dedup_key
+                    and is_dedup_key(key)
+                    and key != solo_dedup_key(rid)
+                    and (best is None or index > best[0])
+                ):
+                    best = (index, rid)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            return None
+        return None if best is None else best[1]
 
     def _finding_identity(self, f: Finding) -> FindingIdentity:
         """``derive_identity`` over the hypothesis / endpoint ledgers (last record wins);

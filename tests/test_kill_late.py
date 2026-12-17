@@ -1430,7 +1430,8 @@ def test_outside_the_loop_an_mcp_handler_keeps_its_error(
     counter, factory = counting()
     runtime.counter_factory = factory
     memory = Memory(config.target_dir(HOST))
-    add_draft(memory, memory.endpoints()[0].id, "idor")          # a second draft
+    # BH25 (PLAN §BH25.9): a distinct title = its own class, so it is not merged (a 2nd draft).
+    add_draft(memory, memory.endpoints()[0].id, "idor", title="Fake idor finding [second]")
 
     def counters() -> tuple[int, ...]:
         return (len(brain.requests), len(target.seen), counter.calls, len(runner.runs))

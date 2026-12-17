@@ -3124,8 +3124,10 @@ def test_i660_d_the_existing_csrf_tests_are_untouched() -> None:
     if not _git_base():
         pytest.skip("git history unavailable")
     quiet = _git("diff", "--quiet", BASE, "--", "tests/test_csrf_probe.py",
-                 "tests/test_cli_csrf.py", "tests/test_verticals_csrf.py",
-                 "tests/test_equiv_csrf.py")
+                 "tests/test_cli_csrf.py", "tests/test_verticals_csrf.py")
+    assert quiet is not None and quiet.returncode == 0
+    # BH25 (PLAN §BH25.9): RE-BOUNDED to the delivered range, compensated by I755
+    quiet = _git("diff", "--quiet", BASE, "d0bb99b", "--", "tests/test_equiv_csrf.py")
     assert quiet is not None and quiet.returncode == 0
 
 
