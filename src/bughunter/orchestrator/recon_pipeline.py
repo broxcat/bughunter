@@ -10,7 +10,10 @@ origins through the guarded ``HttpClient``; every record carries parameter NAMES
 value) merged from the katana JS/forms, its own query string, the spec and the legacy path
 id. S17: a ``js-extract`` step (after ``openapi``) fetches the in-scope ``.js`` the recon already
 recorded on a live origin, once each through the same client, and merges the endpoint + param
-NAMES a pure extraction finds (never a JS body nor a value persisted). After EVERY step the
+NAMES a pure extraction finds (never a JS body nor a value persisted). RF1: before the crawl, a
+3xx of a live httpx record is followed ONLY to a same-origin, in-scope, safe, new target
+(bounded hops, no loop; hops >= 2 through the same guarded client), which becomes one more
+crawl seed and endpoint — katana itself still follows nothing. After EVERY step the
 pipeline re-filters what it keeps against the guard and counts each
 refusal per phase (``oos_drops``); the structured result is written to ``endpoints.jsonl``
 and, when ``views_dir`` is given, to ``assets.json`` (+ its human view ``recon.md``). It
@@ -56,6 +59,7 @@ from bughunter.security import (
     ScopeAsset,
     ScopeGuard,
     halt_for,
+    is_safe_read_url,
 )
 from bughunter.security.scope import asset_allows_host
 from bughunter.tools.base import RunCtx
@@ -74,6 +78,7 @@ from bughunter.tools.recon.external import (
     run_nmap,
     run_nuclei,
     run_subfinder,
+    scrub_header_value,
 )
 from bughunter.tools.recon.fingerprint import favicon_hash
 from bughunter.tools.recon.jsextract import (
@@ -1087,6 +1092,174 @@ def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint]) -> b
     return True
 
 
+# --- bounded, same-origin, in-scope 3xx follow (RF1) ---------------------------------------
+
+# RF1 (PLAN §RF1.3): bounded, same-origin, in-scope 3xx follow at recon.
+REDIRECT_STATUSES: Final = frozenset({301, 302, 303, 307, 308})
+MAX_REDIRECT_HOPS: Final = 5          # followed targets per chain (hop 1 = the httpx record)
+MAX_REDIRECT_REQUESTS: Final = 25     # guarded GETs for hops >= 2, per pipeline run
+REDIRECT_STEP_TOOL: Final = "redirects"
+REDIRECT_NOTE: Final = (
+    "{followed} followed, {ignored} ignored (out-of-scope: {out_of_scope}, cross-origin: "
+    "{cross_origin}, loop: {loop}, cap: {cap}, known: {known}, unsafe: {unsafe}, unusable: "
+    "{unusable}); {requests} hop request(s)")
+# Placeholders of the scrub (requestlog.REDACTED / TRUNCATED_SUFFIX): never a seed.
+_REDIRECT_UNUSABLE_MARKS: Final = ("[REDACTED", "[TRUNCATED]")
+
+
+def origin_key(url: str) -> tuple[str, str, int] | None:
+    """(scheme lower, hostname lower, port) with the DEFAULT port made explicit (http 80,
+    https 443) — for COMPARISON only, never written back. None unless scheme in {http, https},
+    a hostname, and a valid port (``ValueError`` => None). PURE."""
+    try:
+        split = urlsplit(url)
+        port = split.port
+    except ValueError:
+        return None
+    scheme = split.scheme.lower()
+    default = {"http": 80, "https": 443}.get(scheme)
+    host = (split.hostname or "").lower()
+    if default is None or not host:
+        return None
+    return scheme, host, default if port is None else port
+
+
+def _redirect_key(url: str) -> tuple[tuple[str, str, int] | None, str, str]:
+    """(origin_key(url), path or "/", query) — the seen/chain identity; fragment ignored;
+    total (a ``ValueError`` of urlsplit => ``(None, url, "")``). PURE."""
+    try:
+        split = urlsplit(url)
+    except ValueError:
+        return None, url, ""
+    return origin_key(url), split.path or "/", split.query
+
+
+def redirect_target(location: object, base_url: str) -> str | None:
+    """The crawl seed a 3xx ``Location`` designates, or None (= unusable). FIXED order:
+    1. the SAME scrub as the httpx signal (``scrub_header_value("location", …)``: non-str /
+       empty => None; a RELATIVE Location resolved against ``base_url``; credentials and
+       fragment stripped; query VALUES masked; 512 cap);
+    2. None or truncated => None;
+    3. ``scheme://netloc`` + (path or ``/``) — query and fragment DROPPED;
+    4. a scrub placeholder in it, or no http(s) origin => None.
+    PURE (no I/O). Idempotent on an already scrubbed httpx ``location``. A non-``str``
+    Location (``None``, a number, a list…) is unusable BEFORE the scrub, which would
+    otherwise join a list of ``str``."""
+    if not isinstance(location, str):
+        return None
+    v = scrub_header_value("location", location, base_url)
+    if v is None or v.endswith("[TRUNCATED]"):
+        return None
+    try:
+        split = urlsplit(v)
+    except ValueError:
+        return None
+    target = f"{split.scheme}://{split.netloc}{split.path or '/'}"
+    if any(mark in target for mark in _REDIRECT_UNUSABLE_MARKS) or origin_key(target) is None:
+        return None
+    return target
+
+
+@dataclass
+class RedirectTally:
+    """What :func:`follow_redirects` did: the new seeds (follow order), one ignore bucket per
+    reason (§RF1.4) and the hop GETs presented to the client."""
+
+    followed: list[str] = field(default_factory=list)  # new seeds, in follow order
+    out_of_scope: int = 0
+    cross_origin: int = 0
+    loop: int = 0
+    cap: int = 0
+    known: int = 0
+    unsafe: int = 0
+    unusable: int = 0
+    requests: int = 0          # hop GETs PRESENTED to the client (raised ones included)
+
+    @property
+    def ignored(self) -> int:
+        """The sum of the 7 ignore buckets (``requests`` excluded)."""
+        return (self.out_of_scope + self.cross_origin + self.loop + self.cap + self.known
+                + self.unsafe + self.unusable)
+
+    def note(self) -> str:
+        return REDIRECT_NOTE.format(
+            followed=len(self.followed), ignored=self.ignored, out_of_scope=self.out_of_scope,
+            cross_origin=self.cross_origin, loop=self.loop, cap=self.cap, known=self.known,
+            unsafe=self.unsafe, unusable=self.unusable, requests=self.requests)
+
+
+def follow_redirects(
+    sources: Sequence[tuple[str, int | None, object]],
+    known: Iterable[str],
+    covers: Callable[[str], bool],
+    fetch: Callable[[str], tuple[int, str | None] | None] | None,
+    *, max_hops: int = MAX_REDIRECT_HOPS, max_requests: int = MAX_REDIRECT_REQUESTS,
+) -> RedirectTally:
+    """Follow each 3xx source (``(url, status, location)`` of an httpx record) to its
+    same-origin, in-scope (``covers``, non-consuming), safe, NEW targets, at most ``max_hops``
+    per chain, without a loop. Hop 1 is the record's own Location (no request); a hop >= 2 is
+    ONE ``fetch`` of the last followed target (``None`` => hop 1 only), at most
+    ``max_requests`` per call. Each Location counts ONCE, in the FIXED order unusable ->
+    cross-origin -> out-of-scope -> unsafe -> loop -> known -> cap; an ignored target is never
+    fetched nor followed. PURE given its callables (no clock, no I/O of its own)."""
+    tally = RedirectTally()
+    seen = {_redirect_key(u) for u in known}
+    for src, status, first_location in sources:
+        if status not in REDIRECT_STATUSES:
+            continue  # not a redirect: nothing counted
+        chain = [_redirect_key(src)]
+        base: str = src
+        location: object = first_location
+        while True:
+            target = redirect_target(location, base)
+            if target is None:
+                tally.unusable += 1
+                break
+            if origin_key(target) != origin_key(base):
+                tally.cross_origin += 1
+                break
+            if not covers(target):
+                tally.out_of_scope += 1
+                break
+            if not is_safe_read_url(target):
+                tally.unsafe += 1
+                break
+            key = _redirect_key(target)
+            if key in chain:
+                tally.loop += 1
+                break
+            if key in seen:
+                tally.known += 1
+                break
+            if len(chain) > max_hops:
+                tally.cap += 1
+                break
+            tally.followed.append(target)
+            seen.add(key)
+            chain.append(key)
+            if fetch is None or tally.requests >= max_requests:
+                break  # followed, no longer resolved: nothing counted
+            tally.requests += 1
+            hop = fetch(target)
+            if hop is None or hop[0] not in REDIRECT_STATUSES:
+                break  # no 3xx observed: nothing to ignore
+            base, location = target, hop[1]
+    return tally
+
+
+def _fetch_redirect(http: HttpClient, url: str) -> tuple[int, str | None] | None:
+    """ONE ``http.get(url, "ACTIVE_SCANNING")`` (no-follow by construction) => ``(status,
+    response.location)`` (RAW Location, in memory only — it goes through
+    :func:`redirect_target`); any ``Exception`` (guard refusal incl. ``RATE_LIMITED`` /
+    ``UNSAFE_ACTION`` / quarantine, transport error) => None. ``Halt`` (a BaseException)
+    propagates UNCHANGED. Mirrors :func:`_fetch_favicon`."""
+    try:
+        response = http.get(url, "ACTIVE_SCANNING")
+    except Exception:  # noqa: BLE001 - a hop is a hint, never a failure (hyp. 914)
+        return None
+    return response.status, response.location
+
+
 # --- the pipeline (S6-2.3) ------------------------------------------------------------------
 
 def run_recon_pipeline(
@@ -1208,6 +1381,24 @@ def run_recon_pipeline(
             fallback = [f"https://{h}/" for h in candidate_hosts]
             crawl_live = sorted({*(u for u in fallback if guard.covers_url(u)), *live})
         crawl_targets = _dedupe([*seeds.httpx_urls, *crawl_live])
+        # RF1 (PLAN §RF1.5): the 3xx of the live (non-clone) httpx records, first record per
+        # URL, sorted by URL, followed same-origin + in scope; the new seeds are APPENDED.
+        live_set = set(crawl_live)
+        first: dict[str, tuple[str, int | None, object]] = {}
+        for rec in [*pass1, *pass2]:  # pass1 first; FIRST record per URL wins
+            rec_url = str(rec["url"])
+            if rec_url in live_set and rec_url not in first:
+                first[rec_url] = (rec_url, _status(rec.get("status")),
+                                  _asset_headers(rec).get("location"))
+        client = http
+        redirects = follow_redirects(
+            [first[u] for u in sorted(first)], crawl_targets, guard.covers_url,
+            None if client is None else (lambda u: _fetch_redirect(client, u)))
+        if redirects.followed or redirects.ignored:  # <=> >= 1 source in REDIRECT_STATUSES
+            steps.append(ReconStep(tool=REDIRECT_STEP_TOOL, ran=True, note=redirects.note()))
+        for target in redirects.followed:
+            _record(_endpoint_record(target))  # GET, status None, source "recon"
+        crawl_targets = _dedupe([*crawl_targets, *redirects.followed])  # APPENDED at the end
         for url in crawl_targets[:_MAX_CRAWL_TARGETS]:
             katana_step = run_katana(runner, guard, ctx, url, identity, jsluice=jsluice)
             oos.close("katana", katana_step, _refilter_urls(guard, katana_step))

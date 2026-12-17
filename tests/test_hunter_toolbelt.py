@@ -680,6 +680,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/tools/recon/external.py", "src/bughunter/orchestrator/recon_pipeline.py",
         "src/bughunter/orchestrator/autohunt.py", "tests/test_multihost_fanout.py",
         "tests/test_recon_orchestration.py", "tests/test_escalation_wiring.py",
+        # RF1 (PLAN §RF1.8): per-FILE, compensated by I729
+        "tests/test_recon_follow_redirects.py", "tests/test_recon_signals_e2e.py",
     }
     assert changed <= allowed, changed - allowed
 

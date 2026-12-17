@@ -71,6 +71,8 @@ from bughunter.tools.recon.openapi import MAX_SPEC_ORIGINS
 
 REPO = Path(__file__).resolve().parent.parent
 MH1_BASE = "746662f"
+# RF1 (PLAN §RF1.8): I715 re-bounded to the DELIVERED MH1 range, compensated by I729
+MH1_HEAD = "95893e7"
 
 
 # === shared git helpers (I705 / I710 base comparisons, I715) ==================================
@@ -1052,19 +1054,21 @@ def _declared(table: Mapping[str, tuple[frozenset[str], frozenset[str]]]) -> Ite
 def test_i715_perimeter_definitions_and_test_touches_are_exact() -> None:
     if not _base_available():
         pytest.skip("git history unavailable: 746662f is absent")
-    changed = _names("diff", "--name-only", MH1_BASE)
+    # RF1 (PLAN §RF1.8): the MH1 range is 746662f..95893e7 (immutable), compensated by I729
+    head = _git("cat-file", "-e", f"{MH1_HEAD}^{{commit}}")
+    if head is None or head.returncode != 0:
+        pytest.skip("git history unavailable: 95893e7 is absent")
+    changed = _names("diff", "--name-only", MH1_BASE, MH1_HEAD)
     # MH1-FIX (PLAN v1.82.1): the new test file is committed now (it was green before the MH1
     # commit only because it was untracked); NEW_TEST has no 746662f blob, so not a TEST_FILES row
     allowed = {"PLAN.md", NEW_TEST, *SRC_FILES, *TEST_FILES}
     assert changed <= allowed, changed - allowed
     assert set(SRC_FILES) <= changed  # never stale
-    untracked = _names("ls-files", "--others", "--exclude-standard", "--", "src/", "tests/")
-    assert untracked <= {NEW_TEST}, untracked
-    quiet = _git("diff", "--quiet", MH1_BASE, "--", *QUIET_PATHS)
+    quiet = _git("diff", "--quiet", MH1_BASE, MH1_HEAD, "--", *QUIET_PATHS)
     assert quiet is not None and quiet.returncode == 0
     for rel, amended, added in [*_declared(SRC_FILES), *_declared(TEST_FILES)]:
         base_src = _show(rel)
-        now_src = (REPO / rel).read_text(encoding="utf-8")
+        now_src = _show(rel, MH1_HEAD)
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added, rel
         assert set(base) <= set(now), rel

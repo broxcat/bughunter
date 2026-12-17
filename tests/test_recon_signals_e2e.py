@@ -307,17 +307,44 @@ def _actions(r: Run) -> list[tuple[list[str], str | None]]:
 
 def test_i275_signals_open_no_new_action_surface(tmp_path: Path,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    # RF1 (PLAN §RF1.8): T-3, hyp. 916 - the same-origin, in-scope, safe Location of
+    # app.example/ is now FOLLOWED: the delta vs quiet is pinned EXACT, compensated by I729
+    cb = "https://app.example/cb"
     loud = _run(tmp_path / "loud", monkeypatch)
     quiet = _run(tmp_path / "quiet", monkeypatch, signals=False)
     assert OOS_KEYS == ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana",
                         "gau", "ffuf", "openapi", "nuclei")
-    assert [s.tool for s in loud.report.steps] == [s.tool for s in quiet.report.steps]
-    assert _actions(loud) == _actions(quiet)              # same argv, same stdin, same order
+    lt = [s.tool for s in loud.report.steps]
+    qt = [s.tool for s in quiet.report.steps]
+    k = 1 + max(i for i, tool in enumerate(qt) if tool == "katana")
+    assert lt == qt[:k] + ["katana"] + qt[k:]
+    assert "redirects" in qt and lt.index("redirects") == qt.index("redirects")
+    assert [s.note for s in loud.report.steps if s.tool == "redirects"] == [
+        "1 followed, 0 ignored (out-of-scope: 0, cross-origin: 0, loop: 0, cap: 0, known: 0, "
+        "unsafe: 0, unusable: 0); 1 hop request(s)"]
+    assert [s.note for s in quiet.report.steps if s.tool == "redirects"] == [
+        "0 followed, 1 ignored (out-of-scope: 0, cross-origin: 0, loop: 0, cap: 0, known: 0, "
+        "unsafe: 0, unusable: 1); 0 hop request(s)"]
+    qa = _actions(quiet)
+    j = 1 + max(i for i, (argv, _) in enumerate(qa) if argv[0] == "katana")
+    app_argv, app_stdin = next((argv, stdin) for argv, stdin in qa
+                               if argv[0] == "katana" and "https://app.example/" in argv)
+    cb_launch = ([cb if a == "https://app.example/" else a for a in app_argv], app_stdin)
+    assert cb_launch[1] is None and "-dr" in cb_launch[0]
+    expected = qa[:j] + [cb_launch] + qa[j:]
+    la = _actions(loud)
+    n = next(i for i, (argv, _) in enumerate(expected) if argv[0] == "nuclei")
+    assert la[:n] + la[n + 1:] == expected[:n] + expected[n + 1:]
+    # the followed seed is a recorded endpoint: the light sweep's stdin gains EXACTLY it
+    assert la[n][0] == expected[n][0]
+    assert sorted((la[n][1] or "").split("\n")) == sorted([*(expected[n][1] or "").split("\n"),
+                                                           cb])
     assert loud.runner.tools().count("httpx") == 2
     assert loud.report.hosts == quiet.report.hosts
-    assert loud.icons.seen == quiet.icons.seen
+    assert [u for u in loud.icons.seen if u != cb] == quiet.icons.seen
+    assert loud.icons.seen.count(cb) == 1
     assert loud.report.oos_drops == quiet.report.oos_drops
-    assert sorted(loud.endpoints()) == sorted(quiet.endpoints())
+    assert sorted(loud.endpoints()) == sorted([*quiet.endpoints(), cb])
     forbidden = (*CNAMES, SSO, SECRET.lower(), "herokudns", "cdn.test")
     surfaces: list[str] = [*loud.report.hosts, *loud.icons.seen]
     surfaces += [str(v) for e in loud.report.endpoints for v in (e.url, e.host)]
