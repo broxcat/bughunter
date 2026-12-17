@@ -770,7 +770,13 @@ def test_i701_changed_files_are_the_declared_set() -> None:
     assert changed <= ALLOWED_DIFF, changed - ALLOWED_DIFF
     assert SCOPE_PY in changed  # never stale
     quiet = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
-                 "tests/conftest.py", "packaging", "README.md", ".claude")
+                 "tests/conftest.py", "packaging", "README.md", ".claude",
+                 # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+                 ":(exclude)tests/golden/routing_single_card.json",
+                 ":(exclude)tests/golden/burp_off.json",
+                 ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+                 ":(exclude)tests/golden/campaign_report.md",
+                 ":(exclude)tests/golden/campaign_report.json")
     assert quiet is not None and quiet.returncode == 0
 
 

@@ -1861,7 +1861,9 @@ S18D_CLI_PINS = {
     "cmd_escalations": "2591ff271767c10fb00ff1f903b794e7aae556eebd2521ef1f85d5712f78a907",
     # MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
     # fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef at 746662f).
-    "cmd_report": "bbf70a50d674a45ff6efe9be234ec88ccf8771b807f4f8a1b58f7089f7215fdc",
+    # BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
+    # bbf70a50d674a45ff6efe9be234ec88ccf8771b807f4f8a1b58f7089f7215fdc at f5463f8).
+    "cmd_report": "65b1772807b97128be81d8011397bf746b7b343ce83d733067e53ed88bcdd406",
     "cmd_recon": "3f967d0adc24d7e1e3992fcd741f5c725f37857039c34d3db3fd978631f68bfa",
     "cmd_surface": "dc54df8a16e276343b859f153a3f5db6ea46f9d2cc4314be38cc3d6d78bea968",
     "_shared_runtime": "8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11",
@@ -1931,7 +1933,10 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # live↔084e7a9 delta) move the LIVE pin. CLI_IMPORTS_SHA_BASE (base cli.py untouched) + the
 # CLI_NAMES_SHA above (no module-level name added) stay IMMOBILE. Was
 # 1cf6d936155254baebea4c3fd9c78a3772b27405fb373283951c9f9a1de5ced6 (v1.78.1).
-CLI_IMPORTS_SHA = "d86aabec1e47a03ee7a6da662df099045ac2de8054127ea36992b1984c8fb153"
+# BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
+# d86aabec1e47a03ee7a6da662df099045ac2de8054127ea36992b1984c8fb153) — the 2 lazy
+# memory.views imports of cmd_report (ast.walk); CLI_NAMES_SHA / CLI_IMPORTS_SHA_BASE IMMOBILE.
+CLI_IMPORTS_SHA = "7c9c453e1d8ce98686ba963b0819dcea2e74399e23dd81a8bb1c1bfc41465ea5"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
@@ -1956,7 +1961,16 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/config.py",
                 # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
                 ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
-                ":(exclude)src/bughunter/tools/recon/external.py"]
+                ":(exclude)src/bughunter/tools/recon/external.py",
+                # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+                ":(exclude)src/bughunter/memory/ledger.py",
+                ":(exclude)src/bughunter/memory/views.py",
+                ":(exclude)src/bughunter/campaign/report.py",
+                ":(exclude)tests/golden/routing_single_card.json",
+                ":(exclude)tests/golden/burp_off.json",
+                ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+                ":(exclude)tests/golden/campaign_report.md",
+                ":(exclude)tests/golden/campaign_report.json"]
 
 
 def _all_imports(source: str) -> list[str]:

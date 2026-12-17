@@ -16,14 +16,18 @@ fsync-ed under the dedicated ``<target_dir>/.ledger.lock`` and repairs a torn ta
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
+from urllib.parse import urlsplit
 
 from .durable import append_jsonl, ledger_lock, read_jsonl
 
@@ -163,9 +167,17 @@ class ValidatorVerdict:
         )
 
 
+FINDING_SCHEMA: Final = "bughunter/finding@2"  # v1 = implicit (a record without "schema")
+
+
 @dataclass(frozen=True)
 class Finding:
-    """A validated/draft finding (PLAN §7 ``findings.jsonl``)."""
+    """A validated/draft finding (PLAN §7 ``findings.jsonl``).
+
+    BH24 (PLAN §BH24.3): ``origin`` / ``dedup_key`` are computed by ``Memory.add_finding`` at
+    emission (never by a caller). A finding without them serialises to the 11 v1 keys, byte
+    for byte; with either one set, the record also carries ``"schema": FINDING_SCHEMA``.
+    """
 
     id: str
     ts: str
@@ -178,9 +190,11 @@ class Finding:
     evidence: Evidence
     validator: ValidatorVerdict | None
     status: str
+    origin: str | None = None  # BH24: "scheme://host[:port]" of the target (§BH24.4.1)
+    dedup_key: str | None = None  # BH24: host-free class key "bh24:<24 hex>" (§BH24.4.2)
 
     def to_record(self) -> dict[str, Any]:
-        return {
+        record: dict[str, Any] = {
             "id": self.id,
             "ts": self.ts,
             "hypothesis_id": self.hypothesis_id,
@@ -193,6 +207,11 @@ class Finding:
             "validator": self.validator.to_record() if self.validator else None,
             "status": self.status,
         }
+        if self.origin is not None or self.dedup_key is not None:
+            record["schema"] = FINDING_SCHEMA
+            record["origin"] = self.origin
+            record["dedup_key"] = self.dedup_key
+        return record
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> Finding:
@@ -213,7 +232,159 @@ class Finding:
                 else None
             ),
             status=record["status"],
+            origin=_opt_str(record.get("origin")),
+            dedup_key=_opt_str(record.get("dedup_key")),
         )
+
+
+# === BH24 (PLAN §BH24.4): origin + host-free dedup_key — pure, TOTAL functions ==============
+#
+# dedup_key = "bh24:" + sha256(canonical JSON ["bh24", 1, "key", family, templated_path,
+#             param, signal])[:24]. The host, scheme, port, query and finding id are NOT in it:
+# the same class on two mirrors yields the same key. Any future change of the algorithm MUST
+# change DEDUP_KEY_PREFIX / DEDUP_KEY_VERSION (a stored key in another format is recomputed).
+
+DEDUP_KEY_PREFIX: Final = "bh24:"
+DEDUP_KEY_VERSION: Final = 1
+ID_PLACEHOLDER: Final = "{id}"
+_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+_DEDUP_KEY_RE: Final = re.compile(r"bh24:[0-9a-f]{24}")
+_PARAM_RE: Final = re.compile(r"\s\[([^\[\]]{1,256})\]\s*$")
+_SIGNAL_RE: Final = re.compile(r"\b(boolean|error|timing) signal\b")
+_DIFF_SIGNAL_KINDS: Final = ("marker_raw_reflection", "boolean_differential", "timing_differential")
+_UUID_RE: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_HEX_RE: Final = re.compile(r"[0-9a-f]{8,}")
+_TEMPLATE_RE: Final = re.compile(r"\{[^{}/]*\}")
+
+
+@dataclass(frozen=True)
+class FindingIdentity:
+    """The BH24 identity of a finding: its origin (``None`` = unresolvable) and class key."""
+
+    origin: str | None
+    dedup_key: str
+
+
+def _str(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _opt_str(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def finding_origin(url: object) -> str | None:
+    """RFC 6454 serialisation of ``url``: ``scheme://host`` or ``scheme://host:port``.
+
+    Only http/https; the host is lower-cased (IPv6 rendered ``[addr]``); the default port
+    (http 80, https 443) is omitted, any other one kept; an invalid port => ``None``.
+    """
+    if not isinstance(url, str):
+        return None
+    try:
+        split = urlsplit(url)
+        scheme = split.scheme.lower()
+        host = split.hostname
+        port = split.port
+    except ValueError:
+        return None
+    if scheme not in _DEFAULT_PORTS or not host:
+        return None
+    shown = f"[{host}]" if ":" in host else host
+    if port is None or port == _DEFAULT_PORTS[scheme]:
+        return f"{scheme}://{shown}"
+    return f"{scheme}://{shown}:{port}"
+
+
+def _path_segment(segment: str) -> str:
+    """One lower-cased path segment, templated (``""`` = dropped)."""
+    segment = segment.split(";", 1)[0]
+    if not segment:
+        return ""
+    if (
+        (segment.isascii() and segment.isdigit())
+        or _UUID_RE.fullmatch(segment)
+        or _TEMPLATE_RE.fullmatch(segment)
+        or (_HEX_RE.fullmatch(segment) and any(c.isdigit() for c in segment))
+    ):
+        return ID_PLACEHOLDER
+    return segment
+
+
+def templated_path(path: object) -> str:
+    """``/Users/42/Orders/7/`` => ``/users/{id}/orders/{id}`` (PLAN §BH24.4.2(2))."""
+    raw = _str(path).split("?", 1)[0].split("#", 1)[0].lower()
+    segments = [s for s in (_path_segment(seg) for seg in raw.split("/")) if s]
+    return "/" + "/".join(segments)
+
+
+def title_param(title: object) -> str:
+    """The injected parameter: the trailing `` [param]`` of the title, else ``""``."""
+    match = _PARAM_RE.search(_str(title))
+    return match.group(1).strip() if match else ""
+
+
+def signal_type(title: object, repro_steps: object, diff: object) -> str:
+    """The signal type, from a CLOSED rule set over persisted fields (PLAN §BH24.4.2(4))."""
+    stripped = _str(diff).lstrip()
+    kind = next((k for k in _DIFF_SIGNAL_KINDS if stripped.startswith(k + ":")), "")
+    if not kind and isinstance(repro_steps, list) and repro_steps:
+        match = _SIGNAL_RE.search(_str(repro_steps[0]))
+        kind = match.group(1) if match else ""
+    if _str(title).lstrip().lower().startswith("second-order "):
+        return "second_order:" + kind
+    return kind
+
+
+def family_token(family: object, cwe: object) -> str:
+    """The normalised hypothesis family, else a sorted ``cwe:`` fallback, else ``""``."""
+    token = _str(family).strip().lower().replace("-", "_")
+    if token:
+        return token
+    items = cwe if isinstance(cwe, list) else []
+    cwes = sorted({c.strip().upper() for c in items if isinstance(c, str) and c.strip()})
+    return "cwe:" + "+".join(cwes) if cwes else ""
+
+
+def _key_hash(parts: list[str]) -> str:
+    payload = json.dumps(["bh24", DEDUP_KEY_VERSION, *parts], ensure_ascii=True,
+                         separators=(",", ":"))
+    return DEDUP_KEY_PREFIX + hashlib.sha256(payload.encode("ascii")).hexdigest()[:24]
+
+
+def dedup_key_of(family: str, path: str, param: str, signal: str) -> str:
+    return _key_hash(["key", family, path, param, signal])
+
+
+def solo_dedup_key(finding_id: object) -> str:
+    """A key that merges with nothing (insufficient data: never a merge without proof)."""
+    return _key_hash(["solo", str(finding_id)])
+
+
+def is_dedup_key(value: object) -> bool:
+    return isinstance(value, str) and _DEDUP_KEY_RE.fullmatch(value) is not None
+
+
+def derive_identity(f: Finding, hyp: Hypothesis | None, ep: Endpoint | None) -> FindingIdentity:
+    """THE single derivation (emission AND read). Solo when hyp/ep missing or mismatched;
+    else origin = finding_origin(ep.url) and the key of PLAN §BH24.4.2 (1)-(5)."""
+    if hyp is None or ep is None or hyp.endpoint_id != ep.id:
+        return FindingIdentity(origin=None, dedup_key=solo_dedup_key(f.id))
+    url = _str(ep.url)
+    try:
+        raw = urlsplit(url).path
+    except ValueError:
+        raw = ""
+    if not raw:
+        raw = _str(ep.path)
+    evidence = f.evidence
+    key = dedup_key_of(
+        family_token(hyp.family, f.cwe),
+        templated_path(raw),
+        title_param(f.title),
+        signal_type(f.title, f.repro_steps, getattr(evidence, "diff", "")),
+    )
+    return FindingIdentity(origin=finding_origin(url), dedup_key=key)
 
 
 def _fold_last_wins(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -314,16 +485,45 @@ class Memory:
     # -- findings ----------------------------------------------------------
 
     def add_finding(self, f: Finding) -> Finding:
-        """Persist a finding. Refuses one without captured raw evidence (PLAN §9)."""
+        """Persist a finding. Refuses one without captured raw evidence (PLAN §9).
+
+        BH24 (PLAN §BH24.5): a finding without ``dedup_key`` gets its ``origin`` /
+        ``dedup_key`` here (the single write point); fail-soft — never a new exception.
+        """
         ev = f.evidence
         if not ev.captured or not ev.request_ref or not ev.response_ref:
             raise NoEvidence(
                 "no captured evidence => no finding: "
                 "evidence.captured must be true with non-empty request_ref/response_ref"
             )
+        if f.dedup_key is None:
+            ident = self._finding_identity(f)
+            f = replace(f, origin=ident.origin, dedup_key=ident.dedup_key)
         f = replace(f, ts=self._stamp(f.ts))
         self._append(self.findings_path, f.to_record())
         return f
+
+    def _finding_identity(self, f: Finding) -> FindingIdentity:
+        """``derive_identity`` over the hypothesis / endpoint ledgers (last record wins);
+        any read / decode error => both unknown => a SOLO key (never raises)."""
+        hyp: Hypothesis | None = None
+        ep: Endpoint | None = None
+        try:
+            hyp_record: dict[str, Any] | None = None
+            for record in self._read(self.hypotheses_path):
+                if record.get("id") == f.hypothesis_id:
+                    hyp_record = record
+            if hyp_record is not None:
+                hyp = Hypothesis.from_record(hyp_record)
+                ep_record: dict[str, Any] | None = None
+                for record in self._read(self.endpoints_path):
+                    if record.get("id") == hyp.endpoint_id:
+                        ep_record = record
+                if ep_record is not None:
+                    ep = Endpoint.from_record(ep_record)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            hyp, ep = None, None
+        return derive_identity(f, hyp, ep)
 
     def findings(self) -> list[Finding]:
         folded = _fold_last_wins(self._read(self.findings_path))

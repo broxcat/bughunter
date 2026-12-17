@@ -605,7 +605,13 @@ def test_i667_auto_hunt_deterministic_path_is_byte_for_byte_the_base() -> None:
              for m in ("autohunt", "pipeline", "react", "verticals")]
     paths += ["tests/golden", "tests/fixtures", "tests/conftest.py",
               # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
-              ":(exclude)src/bughunter/orchestrator/autohunt.py"]
+              ":(exclude)src/bughunter/orchestrator/autohunt.py",
+              # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+              ":(exclude)tests/golden/routing_single_card.json",
+              ":(exclude)tests/golden/burp_off.json",
+              ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+              ":(exclude)tests/golden/campaign_report.md",
+              ":(exclude)tests/golden/campaign_report.json"]
     diff = subprocess.run(["git", "diff", "--quiet", BASE, "--", *paths], cwd=REPO,
                           capture_output=True, check=False)
     assert diff.returncode == 0
@@ -682,6 +688,12 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_recon_orchestration.py", "tests/test_escalation_wiring.py",
         # RF1 (PLAN §RF1.8): per-FILE, compensated by I729
         "tests/test_recon_follow_redirects.py", "tests/test_recon_signals_e2e.py",
+        # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+        "src/bughunter/memory/ledger.py", "src/bughunter/memory/views.py",
+        "src/bughunter/campaign/report.py", "tests/test_multihost_dedup.py",
+        "tests/test_notebook.py", "tests/golden/routing_single_card.json",
+        "tests/golden/burp_off.json", "tests/golden/pipeline_idor_orchestration.json",
+        "tests/golden/campaign_report.md", "tests/golden/campaign_report.json",
     }
     assert changed <= allowed, changed - allowed
 
@@ -993,7 +1005,13 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               # T1 (PLAN §T1.6): per-FILE, compensated by I688
               ":(exclude)src/bughunter/security/scope.py",
               # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
-              ":(exclude)src/bughunter/orchestrator/autohunt.py"]
+              ":(exclude)src/bughunter/orchestrator/autohunt.py",
+              # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+              ":(exclude)tests/golden/routing_single_card.json",
+              ":(exclude)tests/golden/burp_off.json",
+              ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+              ":(exclude)tests/golden/campaign_report.md",
+              ":(exclude)tests/golden/campaign_report.json"]
     diff = subprocess.run(["git", "diff", "--quiet", FIX_BASE, "--", *frozen], cwd=REPO,
                           capture_output=True, check=False)
     assert diff.returncode == 0

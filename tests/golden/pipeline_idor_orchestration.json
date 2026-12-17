@@ -49,6 +49,7 @@
      "cwe": [
       "CWE-639"
      ],
+     "dedup_key": "bh24:115d949a73316f9f761a2633",
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -57,11 +58,13 @@
      },
      "hypothesis_id": "<hy_1>",
      "id": "<fd_1>",
+     "origin": "https://shop.test",
      "repro_steps": [
       "Authenticate as two users (alice, bob).",
       "As alice, GET https://shop.test/api/notes/11 (bob's object).",
       "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
      ],
+     "schema": "bughunter/finding@2",
      "severity": "HIGH",
      "status": "draft",
      "title": "IDOR on /api/notes/{id}",
@@ -159,6 +162,7 @@
      "cwe": [
       "CWE-639"
      ],
+     "dedup_key": "bh24:f7c0ea298012ab6bc9dcff73",
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -167,11 +171,13 @@
      },
      "hypothesis_id": "<hy_3>",
      "id": "<fd_2>",
+     "origin": "https://shop.test",
      "repro_steps": [
       "Authenticate as two users (alice, bob).",
       "As alice, GET https://shop.test/api/orders/31 (bob's object).",
       "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
      ],
+     "schema": "bughunter/finding@2",
      "severity": "HIGH",
      "status": "draft",
      "title": "IDOR on /api/orders/{id}",
@@ -228,6 +234,7 @@
      "cwe": [
       "CWE-639"
      ],
+     "dedup_key": "bh24:3b1209aa2bd532eae46e3c41",
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -236,11 +243,13 @@
      },
      "hypothesis_id": "<hy_4>",
      "id": "<fd_3>",
+     "origin": "https://shop.test",
      "repro_steps": [
       "Authenticate as two users (alice, bob).",
       "As alice, GET https://shop.test/api/files/41 (bob's object).",
       "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
      ],
+     "schema": "bughunter/finding@2",
      "severity": "HIGH",
      "status": "draft",
      "title": "IDOR on /api/files/{id}",
@@ -528,6 +537,7 @@
     "cwe": [
      "CWE-639"
     ],
+    "dedup_key": "bh24:115d949a73316f9f761a2633",
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -536,11 +546,13 @@
     },
     "hypothesis_id": "<hy_1>",
     "id": "<fd_1>",
+    "origin": "https://shop.test",
     "repro_steps": [
      "Authenticate as two users (alice, bob).",
      "As alice, GET https://shop.test/api/notes/11 (bob's object).",
      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
     ],
+    "schema": "bughunter/finding@2",
     "severity": "HIGH",
     "status": "draft",
     "title": "IDOR on /api/notes/{id}",
@@ -553,6 +565,7 @@
     "cwe": [
      "CWE-639"
     ],
+    "dedup_key": "bh24:f7c0ea298012ab6bc9dcff73",
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -561,11 +574,13 @@
     },
     "hypothesis_id": "<hy_3>",
     "id": "<fd_2>",
+    "origin": "https://shop.test",
     "repro_steps": [
      "Authenticate as two users (alice, bob).",
      "As alice, GET https://shop.test/api/orders/31 (bob's object).",
      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
     ],
+    "schema": "bughunter/finding@2",
     "severity": "HIGH",
     "status": "draft",
     "title": "IDOR on /api/orders/{id}",
@@ -578,6 +593,7 @@
     "cwe": [
      "CWE-639"
     ],
+    "dedup_key": "bh24:3b1209aa2bd532eae46e3c41",
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -586,11 +602,13 @@
     },
     "hypothesis_id": "<hy_4>",
     "id": "<fd_3>",
+    "origin": "https://shop.test",
     "repro_steps": [
      "Authenticate as two users (alice, bob).",
      "As alice, GET https://shop.test/api/files/41 (bob's object).",
      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
     ],
+    "schema": "bughunter/finding@2",
     "severity": "HIGH",
     "status": "draft",
     "title": "IDOR on /api/files/{id}",
@@ -768,6 +786,7 @@
      "cwe": [
       "CWE-639"
      ],
+     "dedup_key": "bh24:115d949a73316f9f761a2633",
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -776,11 +795,13 @@
      },
      "hypothesis_id": "<hy_1>",
      "id": "<fd_1>",
+     "origin": "https://shop.test",
      "repro_steps": [
       "Authenticate as two users (alice, bob).",
       "As alice, GET https://shop.test/api/notes/11 (bob's object).",
       "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
      ],
+     "schema": "bughunter/finding@2",
      "severity": "HIGH",
      "status": "validated",
      "title": "IDOR on /api/notes/{id}",
@@ -801,6 +822,7 @@
      "cwe": [
       "CWE-639"
      ],
+     "dedup_key": "bh24:f7c0ea298012ab6bc9dcff73",
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -809,11 +831,13 @@
      },
      "hypothesis_id": "<hy_3>",
      "id": "<fd_2>",
+     "origin": "https://shop.test",
      "repro_steps": [
       "Authenticate as two users (alice, bob).",
       "As alice, GET https://shop.test/api/orders/31 (bob's object).",
       "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
      ],
+     "schema": "bughunter/finding@2",
      "severity": "HIGH",
      "status": "retracted",
      "title": "IDOR on /api/orders/{id}",
@@ -834,6 +858,7 @@
      "cwe": [
       "CWE-639"
      ],
+     "dedup_key": "bh24:3b1209aa2bd532eae46e3c41",
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -842,11 +867,13 @@
      },
      "hypothesis_id": "<hy_4>",
      "id": "<fd_3>",
+     "origin": "https://shop.test",
      "repro_steps": [
       "Authenticate as two users (alice, bob).",
       "As alice, GET https://shop.test/api/files/41 (bob's object).",
       "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
      ],
+     "schema": "bughunter/finding@2",
      "severity": "HIGH",
      "status": "retracted",
      "title": "IDOR on /api/files/{id}",
@@ -1031,6 +1058,7 @@
     "cwe": [
      "CWE-639"
     ],
+    "dedup_key": "bh24:115d949a73316f9f761a2633",
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -1039,11 +1067,13 @@
     },
     "hypothesis_id": "<hy_1>",
     "id": "<fd_1>",
+    "origin": "https://shop.test",
     "repro_steps": [
      "Authenticate as two users (alice, bob).",
      "As alice, GET https://shop.test/api/notes/11 (bob's object).",
      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
     ],
+    "schema": "bughunter/finding@2",
     "severity": "HIGH",
     "status": "validated",
     "title": "IDOR on /api/notes/{id}",
@@ -1061,6 +1091,7 @@
     "cwe": [
      "CWE-639"
     ],
+    "dedup_key": "bh24:f7c0ea298012ab6bc9dcff73",
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -1069,11 +1100,13 @@
     },
     "hypothesis_id": "<hy_3>",
     "id": "<fd_2>",
+    "origin": "https://shop.test",
     "repro_steps": [
      "Authenticate as two users (alice, bob).",
      "As alice, GET https://shop.test/api/orders/31 (bob's object).",
      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
     ],
+    "schema": "bughunter/finding@2",
     "severity": "HIGH",
     "status": "retracted",
     "title": "IDOR on /api/orders/{id}",
@@ -1091,6 +1124,7 @@
     "cwe": [
      "CWE-639"
     ],
+    "dedup_key": "bh24:3b1209aa2bd532eae46e3c41",
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
@@ -1099,11 +1133,13 @@
     },
     "hypothesis_id": "<hy_4>",
     "id": "<fd_3>",
+    "origin": "https://shop.test",
     "repro_steps": [
      "Authenticate as two users (alice, bob).",
      "As alice, GET https://shop.test/api/files/41 (bob's object).",
      "Observe HTTP 200: the response equals bob's own view of the object (cross-user read)."
     ],
+    "schema": "bughunter/finding@2",
     "severity": "HIGH",
     "status": "retracted",
     "title": "IDOR on /api/files/{id}",

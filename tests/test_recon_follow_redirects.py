@@ -71,6 +71,8 @@ from test_recon_orchestration import (
 
 REPO = Path(__file__).resolve().parent.parent
 BASE = "95893e7"
+# BH24 (PLAN §BH24.9): I729 re-bounded to the DELIVERED RF1 range, compensated by I743
+RF1_HEAD = "f5463f8"
 ROOT = "https://h.test/"
 DASH = "https://h.test/dashboard"
 CLOCK = 1_700_000_000.0
@@ -800,17 +802,16 @@ def _touched() -> Iterator[tuple[str, frozenset[str], frozenset[str]]]:
 def test_i729_perimeter_definitions_imports_and_test_touches_are_exact() -> None:
     if not _base_available():
         pytest.skip("git history unavailable: 95893e7 is absent")
-    changed = _names("diff", "--name-only", BASE)  # base vs the WORKING TREE (tracked files)
+    # BH24 (PLAN §BH24.9): the RF1 range BASE..RF1_HEAD (immutable); untracked check -> I743
+    changed = _names("diff", "--name-only", BASE, RF1_HEAD)
     assert changed <= ALLOWED, changed - ALLOWED
     assert SRC_REL in changed  # never stale
-    assert _names("diff", "--name-only", BASE, "--", "src/") == {SRC_REL}
-    untracked = _names("ls-files", "--others", "--exclude-standard", "--", "src/", "tests/")
-    assert untracked <= {NEW_TEST}, untracked  # before the commit: the new file only
-    quiet = _git("diff", "--quiet", BASE, "--", *QUIET_PATHS)
+    assert _names("diff", "--name-only", BASE, RF1_HEAD, "--", "src/") == {SRC_REL}
+    quiet = _git("diff", "--quiet", BASE, RF1_HEAD, "--", *QUIET_PATHS)
     assert quiet is not None and quiet.returncode == 0
     for rel, amended, added in _touched():
         base_src = _show(rel)
-        now_src = (REPO / rel).read_text(encoding="utf-8")
+        now_src = _show(rel, RF1_HEAD)
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added, rel
         assert set(base) <= set(now), rel
@@ -823,7 +824,7 @@ def test_i729_perimeter_definitions_imports_and_test_touches_are_exact() -> None
 
 
 def _diff_lines(rel: str) -> tuple[list[str], list[str]]:
-    diff = _git("diff", "-U0", BASE, "--", rel)  # base vs the WORKING TREE
+    diff = _git("diff", "-U0", BASE, RF1_HEAD, "--", rel)  # BH24 (PLAN §BH24.9): RF1 range
     assert diff is not None and diff.returncode == 0, rel
     lines = diff.stdout.decode("utf-8").splitlines()
     added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]

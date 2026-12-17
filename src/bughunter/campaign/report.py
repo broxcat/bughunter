@@ -10,6 +10,10 @@ non-empty ``evidence_ref``), otherwise it is excluded with a warning.
 
 Every free-text field (title, repro steps, diff, URLs) is scrubbed; raw evidence is only
 ever referenced by its path, relative to the target state directory.
+
+BH24 (PLAN §BH24.7(b)): the per-item entries are unchanged; a ``groups`` summary (one object
+per vulnerability class, from the SHARED ``memory.views.group_findings`` — affected hosts,
+severity = MAX, ``clone_of`` mirrors as an annotation only) is added to the JSON and the MD.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from typing import Any
 
 from bughunter.memory import Endpoint, Finding, Hypothesis, Memory
 from bughunter.memory.durable import atomic_write_text
+from bughunter.memory.views import group_findings, load_clone_map
 from bughunter.tools.safety import redact_observation_text, safe_observation_url
 
 from .model import CampaignMeta, WorkItem
@@ -99,10 +104,27 @@ def _entry(
 
 
 def _render_md(meta: CampaignMeta, seq: int, entries: list[dict[str, Any]],
-               excluded: list[dict[str, str]]) -> str:
+               excluded: list[dict[str, str]], groups: list[dict[str, Any]]) -> str:
     lines = [f"# bughunter campaign report {meta.id}-{seq:02d}", "", f"> **{BANNER}**", "",
              f"- campaign: `{meta.id}`", f"- target: `{_scrub(meta.target)}`",
-             f"- findings: {len(entries)}", ""]
+             f"- findings: {len(entries)}", f"- vulnerability classes: {len(groups)}", ""]
+    if groups:  # BH24 (PLAN §BH24.7(b)): the class summary, before the unchanged blocks
+        number = {e["item_id"]: n for n, e in enumerate(entries, 1)}
+        lines += ["## Vulnerability classes (one entry per class, affected hosts listed)", ""]
+        for c, g in enumerate(groups, 1):
+            members = ", ".join(
+                f"{number[m['item_id']]} (`{m['item_id']}` / `{m['finding_id']}`, "
+                f"`{m['origin']}`)" for m in g["members"])
+            lines += [
+                f"### C{c}. [{g['severity']}] {g['title']} — {len(g['origins'])} host(s)", "",
+                f"- dedup_key: `{g['dedup_key']}`",
+                f"- affected hosts: {', '.join(f'`{o}`' for o in g['origins'])}",
+                f"- findings: {members}",
+                *[f"- known mirrors (clone_of, annotation only): "
+                  f"{', '.join(f'`{h}`' for h in note['hosts'])} = clone_of `{note['clone_of']}`"
+                  for note in g["mirrors"]],
+                "",
+            ]
     for n, e in enumerate(entries, 1):
         lines += [
             f"## {n}. [{e['severity']}] {e['title']}", "",
@@ -168,16 +190,32 @@ def write_report(
             ep = endpoints.get(hyp.endpoint_id if hyp is not None else item.ref_id)
             entries.append(_entry(item, finding, hyp, ep, meta, base))
     entries.sort(key=lambda e: (_SEVERITY_ORDER[e["severity"]], e["item_id"]))
+    # BH24 (PLAN §BH24.7(b)): the SHARED class view over the RETAINED entries' findings
+    classes = group_findings([findings[e["finding_id"]] for e in entries], hyps, endpoints,
+                             clone_map=load_clone_map(memory.findings_path.parent))
+    groups: list[dict[str, Any]] = []
+    for g in classes:
+        rep_entry = next(e for e in entries if e["finding_id"] == g.representative.id)
+        groups.append({
+            "dedup_key": g.dedup_key, "severity": rep_entry["severity"],
+            "title": rep_entry["title"], "family": rep_entry["family"],
+            "origins": list(g.origins),
+            "members": [{"item_id": e["item_id"], "finding_id": e["finding_id"],
+                         "origin": m.origin}
+                        for m in g.members for e in entries
+                        if e["finding_id"] == m.finding.id],
+            "mirrors": [{"clone_of": n.clone_of, "hosts": list(n.hosts)} for n in g.mirrors],
+        })
 
     allowed.mkdir(parents=True, exist_ok=True)
     stem = f"{meta.id}-{seq:02d}"
     md_path, json_path = allowed / f"{stem}.md", allowed / f"{stem}.json"
     payload = {
         "banner": BANNER, "campaign_id": meta.id, "seq": seq, "findings": entries,
-        "excluded": excluded,
+        "excluded": excluded, "groups": groups,
         "requested_ids": [i if i in items else _scrub(i) for i in requested],
     }
-    atomic_write_text(md_path, _render_md(meta, seq, entries, excluded))
+    atomic_write_text(md_path, _render_md(meta, seq, entries, excluded, groups))
     atomic_write_text(json_path, json.dumps(payload, ensure_ascii=False, sort_keys=True,
                                             indent=2) + "\n")
     return md_path, json_path

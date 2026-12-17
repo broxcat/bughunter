@@ -1772,21 +1772,41 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    """Print validated/draft findings sorted by severity (full triage is P3)."""
+    """Print validated/draft findings sorted by severity (full triage is P3).
+
+    BH24 (PLAN §BH24.7(a)): ONE entry per vulnerability class (``memory.views.group_findings``,
+    shared with ``campaign report``): a class of 1 finding is the MH1 line byte for byte; a
+    class of >= 2 findings is a block listing the affected hosts (severity = MAX) and one line
+    per finding (id + evidence), plus ``clone_of`` mirror notes (annotation only)."""
+    from bughunter.memory.views import group_findings, load_clone_map
+
     config.load_dotenv()
     memory = _memory(args.target)
-    order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
-    findings = sorted(
-        memory.findings(), key=lambda f: (order.get(f.severity, 9), f.id)
-    )
+    findings = memory.findings()
     if not findings:
         print("no findings yet.")
         return 0
     # MH1 (§MH1.6): the host is DERIVED at render time (Finding -> Hypothesis -> Endpoint.url);
-    # the Finding schema carries no host (BH-24). Unresolvable => the fixed marker "?".
+    # BH24: the class key / origin are read from the record, or derived for a v1 record.
     hyps = {h.id: h for h in memory.hypotheses()}
     eps = {e.id: e for e in memory.endpoints()}
-    for f in findings:
+    groups = group_findings(findings, hyps, eps,
+                            clone_map=load_clone_map(memory.findings_path.parent))
+    for g in groups:
+        if len(g.members) >= 2:
+            rep = g.representative
+            print(f"[{g.severity}] {rep.title} ({', '.join(rep.cwe)}) "
+                  f"hosts={len(g.origins)}: {', '.join(g.origins)}")
+            for m in g.members:
+                f = m.finding
+                verdict = f.validator.verdict if f.validator else "unvalidated"
+                print(f"  - {m.origin} {f.id} [{f.severity}] status={f.status} "
+                      f"validator={verdict} evidence={f.evidence.response_ref}")
+            for note in g.mirrors:
+                print(f"  mirrors: {', '.join(note.hosts)} = known mirrors "
+                      f"(clone_of {note.clone_of})")
+            continue
+        f = g.representative
         verdict = f.validator.verdict if f.validator else "unvalidated"
         cwes = ", ".join(f.cwe)
         host = "?"

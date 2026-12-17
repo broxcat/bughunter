@@ -1540,7 +1540,13 @@ def test_i648_goldens_and_fixtures_are_untouched() -> None:
     if not _git_base():
         pytest.skip("git history unavailable: the byte-for-byte scenes above are the guard")
     diff = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
-                "tests/conftest.py")
+                "tests/conftest.py",
+                # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+                ":(exclude)tests/golden/routing_single_card.json",
+                ":(exclude)tests/golden/burp_off.json",
+                ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+                ":(exclude)tests/golden/campaign_report.md",
+                ":(exclude)tests/golden/campaign_report.json")
     assert diff is not None and diff.returncode == 0
 
 
@@ -2305,7 +2311,16 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                ":(exclude)src/bughunter/config.py",
                # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
                ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
-               ":(exclude)src/bughunter/tools/recon/external.py"]
+               ":(exclude)src/bughunter/tools/recon/external.py",
+               # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+               ":(exclude)src/bughunter/memory/ledger.py",
+               ":(exclude)src/bughunter/memory/views.py",
+               ":(exclude)src/bughunter/campaign/report.py",
+               ":(exclude)tests/golden/routing_single_card.json",
+               ":(exclude)tests/golden/burp_off.json",
+               ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+               ":(exclude)tests/golden/campaign_report.md",
+               ":(exclude)tests/golden/campaign_report.json"]
     quiet = _git("diff", "--quiet", BASE, "--", *frozen)
     assert quiet is not None and quiet.returncode == 0
 

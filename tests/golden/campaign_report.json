@@ -83,6 +83,30 @@
       ]
     }
   ],
+  "groups": [
+    {
+      "dedup_key": "bh24:82146ed5e6297bc65595041f",
+      "family": "idor",
+      "members": [
+        {
+          "finding_id": "fd_2",
+          "item_id": "wi_2",
+          "origin": "https://shop.example"
+        },
+        {
+          "finding_id": "fd_1",
+          "item_id": "wi_1",
+          "origin": "https://shop.example"
+        }
+      ],
+      "mirrors": [],
+      "origins": [
+        "https://shop.example"
+      ],
+      "severity": "CRITICAL",
+      "title": "IDOR on /items/2"
+    }
+  ],
   "requested_ids": [
     "wi_1",
     "wi_2",

@@ -916,16 +916,22 @@ def test_i714_report_line_carries_the_endpoint_host(
         "[MEDIUM] [2001:db8::1]:8080 SSTI (CWE-1336, CWE-94) status=draft "
         "validator=unvalidated",
         "[LOW] ? No hypothesis (CWE-1) status=draft validator=unvalidated",
-        "[LOW] host-c.test:443 Explicit port (CWE-3) status=draft validator=unvalidated",
+        # BH24 (PLAN §BH24.9, hyp. 938): "Bad port" and "Explicit port" share the class
+        # (xss, "/", "", "") => ONE block listing both origins, severity = MAX (deliberate)
+        "[LOW] Explicit port (CWE-3) hosts=2: https://host-c.test, ?",
+        "  - https://host-c.test f_6 [LOW] status=draft validator=unvalidated "
+        "evidence=raw/resp_6",
+        "  - ? f_5 [INFO] status=draft validator=unvalidated evidence=raw/resp_5",
         "[INFO] ? No endpoint () status=draft validator=unvalidated",
-        "[INFO] ? Bad port (CWE-2) status=draft validator=unvalidated",
     ]
 
 
 def test_i714_b_finding_schema_is_unchanged() -> None:
+    # BH24 (PLAN §BH24.9): STRENGTHENED — the 11 v1 fields + the 2 optional BH24 ones; a finding
+    # built without them still serialises to the 11 v1 keys (backward compatibility, byte level)
     assert [f.name for f in fields(Finding)] == [
         "id", "ts", "hypothesis_id", "title", "severity", "cwe", "wstg", "repro_steps",
-        "evidence", "validator", "status"]
+        "evidence", "validator", "status", "origin", "dedup_key"]
     assert [f.name for f in fields(Evidence)] == [
         "request_ref", "response_ref", "diff", "captured"]
     finding = Finding(id="f", ts="t", hypothesis_id="h", title="x", severity="LOW", cwe=[],
@@ -934,6 +940,12 @@ def test_i714_b_finding_schema_is_unchanged() -> None:
     assert list(finding.to_record()) == [
         "id", "ts", "hypothesis_id", "title", "severity", "cwe", "wstg", "repro_steps",
         "evidence", "validator", "status"]
+    keyed = Finding(id="f", ts="t", hypothesis_id="h", title="x", severity="LOW", cwe=[],
+                    wstg=[], repro_steps=[], evidence=Evidence("a", "b"), validator=None,
+                    status="draft", dedup_key="bh24:" + "0" * 24)
+    assert list(keyed.to_record()) == [
+        "id", "ts", "hypothesis_id", "title", "severity", "cwe", "wstg", "repro_steps",
+        "evidence", "validator", "status", "schema", "origin", "dedup_key"]
 
 
 # === I715 perimeter / compensation (git; skipped without 746662f) =============================
@@ -1084,7 +1096,8 @@ def test_i715_tripwire_excludes_are_the_declared_multiset() -> None:
         pytest.skip("git history unavailable: 746662f is absent")
     assert set(MH1_TRIPWIRE_EXCLUDES) == set(TEST_FILES)  # never stale
     for rel, expected in MH1_TRIPWIRE_EXCLUDES.items():
-        diff = _git("diff", "-U0", MH1_BASE, "--", rel)  # base vs the WORKING TREE
+        # BH24 (PLAN §BH24.9): re-bounded to the DELIVERED MH1 range, compensated by I743
+        diff = _git("diff", "-U0", MH1_BASE, MH1_HEAD, "--", rel)
         assert diff is not None and diff.returncode == 0, rel
         lines = diff.stdout.decode("utf-8").splitlines()
         added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]

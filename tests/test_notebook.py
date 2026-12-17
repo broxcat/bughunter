@@ -907,7 +907,9 @@ def test_i209_fixture_raw_is_inert() -> None:
 
 # --- I210 sharing with campaign/report.py ----------------------------------------------------
 
-REPORT_SHA256 = "6b0dd9064c17f739e7c99aa8d575e202c595ed4fb8ac424d52f79ca0f135de0d"
+# BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
+# 6b0dd9064c17f739e7c99aa8d575e202c595ed4fb8ac424d52f79ca0f135de0d).
+REPORT_SHA256 = "9baf63d729d8fac39b0e2528c0eff60d61d747c3632dbc00827babaf72f441c8"
 
 
 def _imports(path: Path) -> Iterator[tuple[str, list[str], ast.stmt]]:

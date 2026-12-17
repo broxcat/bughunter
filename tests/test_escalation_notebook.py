@@ -1047,7 +1047,9 @@ CLI_PINS = {
     "cmd_validate": "75435168a692a527ed61296844e14140d83eedac7b8f5e8829883c213d3b0809",
     # MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
     # fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef at 746662f).
-    "cmd_report": "bbf70a50d674a45ff6efe9be234ec88ccf8771b807f4f8a1b58f7089f7215fdc",
+    # BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
+    # bbf70a50d674a45ff6efe9be234ec88ccf8771b807f4f8a1b58f7089f7215fdc at f5463f8).
+    "cmd_report": "65b1772807b97128be81d8011397bf746b7b343ce83d733067e53ed88bcdd406",
     "cmd_escalations": "2591ff271767c10fb00ff1f903b794e7aae556eebd2521ef1f85d5712f78a907",
 }
 EMIT_PINS = {
@@ -1108,7 +1110,16 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/security/scope.py",
                 # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
                 ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
-                ":(exclude)src/bughunter/tools/recon/external.py"]
+                ":(exclude)src/bughunter/tools/recon/external.py",
+                # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+                ":(exclude)src/bughunter/memory/ledger.py",
+                ":(exclude)src/bughunter/memory/views.py",
+                ":(exclude)src/bughunter/campaign/report.py",
+                ":(exclude)tests/golden/routing_single_card.json",
+                ":(exclude)tests/golden/burp_off.json",
+                ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+                ":(exclude)tests/golden/campaign_report.md",
+                ":(exclude)tests/golden/campaign_report.json"]
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:

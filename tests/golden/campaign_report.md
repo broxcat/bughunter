@@ -5,6 +5,15 @@
 - campaign: `cp_report`
 - target: `t`
 - findings: 2
+- vulnerability classes: 1
+
+## Vulnerability classes (one entry per class, affected hosts listed)
+
+### C1. [CRITICAL] IDOR on /items/2 — 1 host(s)
+
+- dedup_key: `bh24:82146ed5e6297bc65595041f`
+- affected hosts: `https://shop.example`
+- findings: 1 (`wi_2` / `fd_2`, `https://shop.example`), 2 (`wi_1` / `fd_1`, `https://shop.example`)
 
 ## 1. [CRITICAL] IDOR on /items/2
 

@@ -680,7 +680,13 @@ def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> 
     changed = _names("diff", "--name-only", BASE, T1_HEAD, "--", "tests/")
     assert changed <= TESTS_ALLOWED, changed - TESTS_ALLOWED
     quiet = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
-                 "tests/conftest.py", "packaging")
+                 "tests/conftest.py", "packaging",
+                 # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
+                 ":(exclude)tests/golden/routing_single_card.json",
+                 ":(exclude)tests/golden/burp_off.json",
+                 ":(exclude)tests/golden/pipeline_idor_orchestration.json",
+                 ":(exclude)tests/golden/campaign_report.md",
+                 ":(exclude)tests/golden/campaign_report.json")
     assert quiet is not None and quiet.returncode == 0
     assert _names("ls-files", "--others", "--exclude-standard", "--", "tests/golden",
                   "tests/fixtures", "packaging") == set()
