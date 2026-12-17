@@ -883,37 +883,28 @@ def test_i672_signal_object_and_json_string_give_identical_results(accept: bool,
     assert as_obj.facts["accepted"] is accept and as_str.facts["accepted"] is accept
     assert _strip_ids(as_obj) == _strip_ids(as_str) and as_obj.raw_ref == as_str.raw_ref
     findings = memory.findings()
-    # BH25 (PLAN §BH25.9): two IDENTICAL emissions are ONE finding (the 2nd updates the 1st)
-    assert len(findings) == (1 if accept else 0)
+    assert len(findings) == (2 if accept else 0)
     if accept:
-        assert as_obj.facts["finding_id"] == as_str.facts["finding_id"] == findings[0].id
-        lines = [json.loads(ln) for ln in memory.findings_path.read_text().splitlines()]
-        assert [ln["id"] for ln in lines] == [findings[0].id] * 2
-        assert lines[0]["evidence"] == lines[1]["evidence"] == findings[0].evidence.to_record()
+        assert findings[0].evidence == findings[1].evidence
 
 
 def test_i672_relative_and_absolute_refs_map_under_raw_dir_not_cwd(tmp_path: Path) -> None:
     ctx, memory, emit = hunt_env(tmp_path)
     resp, base = _art(ctx, "r.http", f"<a title={MARKER}>".encode()), _art(ctx, "b.http", b"c")
-    ids: list[str] = []
     for r, b in ((resp, base),                                            # raw/<tool>/<file>
                  (resp.removeprefix("raw/"), base.removeprefix("raw/")),  # relative to raw_dir
                  (str(ctx.raw_dir / resp.removeprefix("raw/")),           # absolute (S19 compat)
                   str(ctx.raw_dir / base.removeprefix("raw/")))):
         sig = {"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": r,
                "baseline_ref": b}
-        res = emit.run(base_args(signal=sig), make_guard(), ctx)
-        assert res.facts["accepted"] is True
-        ids.append(res.facts["finding_id"])
+        assert emit.run(base_args(signal=sig), make_guard(), ctx).facts["accepted"] is True
     # a CWD decoy (cwd == tmp_path) at the same relative path is NEVER what a handle names
     (tmp_path / "raw" / "http_fetch").mkdir(parents=True)
     (tmp_path / "raw" / "http_fetch" / "decoy.http").write_bytes(b"H\r\n\r\n" + MARKER.encode())
     sig = {"kind": "marker_raw_reflection", "marker": MARKER,
            "response_ref": "raw/http_fetch/decoy.http", "baseline_ref": base}
     assert emit.run(base_args(signal=sig), make_guard(), ctx).facts["accepted"] is False
-    # BH25 (PLAN §BH25.9): 3 IDENTICAL accepted emissions are ONE finding, under ONE id
-    assert len(memory.findings()) == 1
-    assert ids == [memory.findings()[0].id] * 3
+    assert len(memory.findings()) == 3
 
 
 def _escape_refs(tmp_path: Path, ctx: RunCtx) -> list[str]:
@@ -1381,14 +1372,10 @@ def test_i672_boolean_and_timing_accept_with_all_four_refs_as_handles(
                "fast_ref_2": _h(ctx, "q2.http", b"x", 20)}
     assert all(v.startswith("raw/http_fetch/") for k, v in sig.items() if k.endswith(
         ("_ref", "_ref_2")))
-    ids: list[str] = []
     for given in (sig, json.dumps(sig)):
         res = emit.run(base_args(signal=given), make_guard(), ctx)
         assert res.facts["accepted"] is True, res.facts
-        ids.append(res.facts["finding_id"])
-    # BH25 (PLAN §BH25.9): 2 IDENTICAL accepted emissions are ONE finding, under ONE id
-    assert len(memory.findings()) == 1
-    assert ids == [memory.findings()[0].id] * 2
+    assert len(memory.findings()) == 2
 
 
 @pytest.mark.parametrize("accept", [True, False], ids=["accept", "refuse"])

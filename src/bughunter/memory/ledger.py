@@ -13,8 +13,9 @@ interrupted append is ignored, a corrupt middle line raises ``ValueError``); eve
 fsync-ed under the dedicated ``<target_dir>/.ledger.lock`` and repairs a torn tail first
 (without ``fcntl``: no lock, so no repair — a concurrent writer could be mid-line).
 
-Idempotence (PLAN §BH25): ``add_finding`` writes a re-emitted class of the same origin under
-the existing finding id (an append, never a rewrite), so a re-run adds no duplicate finding.
+Idempotence (PLAN §BH25, §BH25.13): ``add_finding`` writes a re-emitted concrete instance
+(same origin, class, concrete path and method) under the existing finding id (an append, never
+a rewrite), so a re-run adds no duplicate finding.
 """
 
 from __future__ import annotations
@@ -500,6 +501,7 @@ class Memory:
         BH25 (PLAN §BH25.3): an EMISSION (new id, draft, no verdict, resolved origin, non-solo
         key) of a class already in the ledger for the SAME origin is written under that
         record's id (an append, last-wins) and the written finding is returned.
+        BH25.1 (PLAN §BH25.14): only when that record is the SAME concrete instance too.
         """
         ev = f.evidence
         if not ev.captured or not ev.request_ref or not ev.response_ref:
@@ -529,12 +531,15 @@ class Memory:
         return f
 
     def _idempotent_target(self, f: Finding) -> str | None:
-        """PLAN §BH25.3 step 5: the id an eligible emission is written under, else ``None``.
+        """PLAN §BH25.3 step 5, §BH25.14: the id an eligible emission is written under, else
+        ``None``.
 
         Called with ``ledger_lock`` held. Folded state (last line per id): ``None`` when
-        ``f.id`` is already present (a plain update); else the candidate with the same stored
-        ``origin`` AND current-format, non-solo ``dedup_key`` whose last line is the latest.
-        The target's status never filters. Any read / decode error => ``None`` (never raises).
+        ``f.id`` is already present (a plain update); else, among the PRE-candidates (same
+        stored ``origin`` AND current-format, non-solo ``dedup_key``), the one of the SAME
+        concrete instance (``_instance_of``) whose last line is the latest. The hypothesis /
+        endpoint ledgers are read only when a pre-candidate exists. The target's status never
+        filters. Any read / decode error => ``None`` (never raises).
         """
         try:
             last: dict[str, tuple[int, dict[str, Any]]] = {}
@@ -544,7 +549,7 @@ class Memory:
                     last[rid] = (index, record)
             if f.id in last:
                 return None
-            best: tuple[int, str] | None = None
+            pre: list[tuple[int, str, dict[str, Any]]] = []
             for rid, (index, record) in last.items():
                 key = record.get("dedup_key")
                 if (
@@ -552,12 +557,58 @@ class Memory:
                     and key == f.dedup_key
                     and is_dedup_key(key)
                     and key != solo_dedup_key(rid)
-                    and (best is None or index > best[0])
                 ):
+                    pre.append((index, rid, record))
+            if not pre:
+                return None
+            hyps = self._last_by_id(self.hypotheses_path)
+            eps = self._last_by_id(self.endpoints_path)
+            mine = self._instance_of(f.hypothesis_id, f.title, hyps, eps)
+            if mine is None:
+                return None
+            best: tuple[int, str] | None = None
+            for index, rid, record in pre:
+                theirs = self._instance_of(record.get("hypothesis_id"), record.get("title"),
+                                           hyps, eps)
+                if theirs == mine and (best is None or index > best[0]):
                     best = (index, rid)
         except (ValueError, OSError, KeyError, TypeError, AttributeError):
             return None
         return None if best is None else best[1]
+
+    def _last_by_id(self, path: Path) -> dict[str, dict[str, Any]]:
+        """``self._read(path)`` folded to the LAST record per str id (non-str ids skipped)."""
+        last: dict[str, dict[str, Any]] = {}
+        for record in self._read(path):
+            rid = record.get("id")
+            if isinstance(rid, str):
+                last[rid] = record
+        return last
+
+    @staticmethod
+    def _instance_of(hyp_id: object, title: object, hyps: dict[str, dict[str, Any]],
+                     eps: dict[str, dict[str, Any]]) -> tuple[str, str] | None:
+        """PLAN §BH25.13 ``I(hyp_id, title)``: the concrete instance ``(path, method)`` via the
+        hypothesis -> endpoint (last records), EXACT (no case / template / slash folding; query
+        and fragment dropped); ``None`` = not provable (a missing hypothesis / endpoint, an
+        empty or non-str method, a model-path emission without `` [param]``) => never merged."""
+        hyp = hyps.get(hyp_id) if isinstance(hyp_id, str) else None
+        ep_id = hyp.get("endpoint_id") if hyp is not None else None
+        ep = eps.get(ep_id) if isinstance(ep_id, str) else None
+        if ep is None:
+            return None
+        method = ep.get("method")
+        if not isinstance(method, str) or not method:
+            return None
+        if title_param(title) == "" and ep.get("source") == "emit_finding":
+            return None
+        try:
+            raw = urlsplit(_str(ep.get("url"))).path
+        except ValueError:
+            raw = ""
+        if not raw:
+            raw = _str(ep.get("path"))
+        return raw.split("?", 1)[0].split("#", 1)[0], method
 
     def _finding_identity(self, f: Finding) -> FindingIdentity:
         """``derive_identity`` over the hypothesis / endpoint ledgers (last record wins);
