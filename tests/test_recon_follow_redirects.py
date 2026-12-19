@@ -727,7 +727,10 @@ def test_i728_katana_keeps_dr_and_tools_are_untouched(tmp_path: Path) -> None:
         assert not {"-fr", "-fhr", "-follow-redirects", "-follow-host-redirects"} & set(call.argv)
     if not _base_available():
         pytest.skip("git history unavailable: 95893e7 is absent")
-    quiet = _git("diff", "--quiet", BASE, "--", "src/bughunter/tools", "src/bughunter/security")
+    # HL1 (PLAN §HL1.6): the delivered RF1 range BASE..RF1_HEAD (immutable), then I743 / I755 /
+    # I770 (was the working tree)
+    quiet = _git("diff", "--quiet", BASE, RF1_HEAD, "--", "src/bughunter/tools",
+                 "src/bughunter/security")
     assert quiet is not None and quiet.returncode == 0
 
 

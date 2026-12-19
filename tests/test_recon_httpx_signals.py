@@ -94,10 +94,12 @@ def test_i264_httpx_argv_signal_flags_exact(tmp_path: Path) -> None:
               env={})
     (argv,) = runner.calls  # pass 1 and pass 2 share this single run_httpx argv
     assert argv == ["httpx", "-duc", "-json", "-silent", "-rl", "7", "-nfs",
-                    "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS]
+                    "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS,
+                    "-H", "Accept: */*"]  # HL1 (PLAN §HL1.6): last, after the identity
     # right after the fingerprint flags, right before the identity headers
     i = argv.index(HTTPX_FINGERPRINT_FLAGS[-1]) + 1
-    assert argv[i:i + 3] == list(HTTPX_SIGNAL_FLAGS) and argv[i + 3:] == HEADERS
+    assert argv[i:i + 3] == list(HTTPX_SIGNAL_FLAGS)
+    assert argv[i + 3:] == [*HEADERS, "-H", "Accept: */*"]  # HL1 (PLAN §HL1.6)
     assert not [arg for arg in argv if arg.startswith(FORBIDDEN_PREFIXES)]
     assert runner.stdins == ["\n".join(hosts)] and not set(hosts) & set(argv)
 

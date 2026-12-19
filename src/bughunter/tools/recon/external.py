@@ -681,6 +681,9 @@ HTTPX_FINGERPRINT_FLAGS = ("-cdn", "-title", "-cl", "-td")
 # identity headers included), -sr / -srd (write outside the workspace), -fr / -fhr (follow a
 # 3xx to ANY host), -favicon (F2), -bp (body preview).
 HTTPX_SIGNAL_FLAGS: Final = ("-irh", "-ct", "-cname")
+# HL1 (PLAN §HL1.3): httpx sends no Accept header of its own; a server that drops such a
+# request looks dead while any normal client reaches it. ``*/*`` = what curl sends.
+HTTPX_ACCEPT: Final = "Accept: */*"
 _HTTPX_PORT_RE = re.compile(r"[0-9]{1,5}")  # fullmatch
 
 
@@ -952,6 +955,13 @@ def _join_outputs(chunks: list[str]) -> str:
     return text
 
 
+def _httpx_accept_args(identity: ReconIdentity) -> list[str]:
+    """``-H 'Accept: */*'``, or ``[]`` when the operator declares an Accept header."""
+    if any(name.lower() == "accept" for name, _ in identity.extra_headers):
+        return []
+    return ["-H", HTTPX_ACCEPT]
+
+
 def run_httpx(
     runner: CommandRunner,
     guard: ScopeGuard,
@@ -972,7 +982,9 @@ def run_httpx(
     (``CommandResult.timed_out``) has its output ignored and its targets counted as not
     probed; every other batch is kept. A private HOME that cannot be created for ANY batch
     fails the whole step closed. The batch summary is appended to the note only when there
-    is more than one batch or at least one timeout."""
+    is more than one batch or at least one timeout.
+
+    HL1 (PLAN §HL1.3): the argv ends with :func:`_httpx_accept_args`."""
     if not runner.available(HTTPX):
         return _skipped(HTTPX, "httpx not installed")
     if not hosts:
@@ -980,7 +992,7 @@ def run_httpx(
     argv = [
         HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(identity.rate_per_second),
         *HTTPX_SCHEME_FLAGS, *HTTPX_FINGERPRINT_FLAGS, *HTTPX_SIGNAL_FLAGS,
-        *identity.header_args(),
+        *identity.header_args(), *_httpx_accept_args(identity),
     ]
     source = os.environ if env is None else env
     batches = [hosts[i:i + HTTPX_BATCH_SIZE] for i in range(0, len(hosts), HTTPX_BATCH_SIZE)]

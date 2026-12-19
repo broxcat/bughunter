@@ -1143,7 +1143,8 @@ def test_i742_no_new_finding_semantics_elsewhere() -> None:
     if not _base_available():
         pytest.skip("git history unavailable: f5463f8 is absent (the AST leg above holds)")
     exclude = ":(" + "exclude)"  # split: this file never carries the pathspec literally
-    quiet = _git("diff", "--quiet", BASE, "--", *[f"src/bughunter/{p}" for p in (
+    # HL1 (PLAN §HL1.6): the delivered BH24 range BASE..BH24_HEAD (immutable), then I755 / I770
+    quiet = _git("diff", "--quiet", BASE, BH24_HEAD, "--", *[f"src/bughunter/{p}" for p in (
         "orchestrator", "tools", "security", "escalation", "notebook", "mcp", "training",
         "runner", "memory/__init__.py", "memory/durable.py", "memory/rotation.py", "campaign")],
         f"{exclude}src/bughunter/campaign/report.py")

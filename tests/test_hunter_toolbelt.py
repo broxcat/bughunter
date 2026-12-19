@@ -698,6 +698,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_finding_idempotency.py", "tests/test_equiv_cmdi.py",
         "tests/test_equiv_csrf.py", "tests/test_equiv_sqli.py", "tests/test_equiv_xss.py",
         "tests/test_kill_late.py", "tests/test_llm_stop.py",
+        # HL1 (PLAN §HL1.6): per-FILE, compensated by I770
+        "tests/test_recon_httpx_accept.py", "tests/test_recon_httpx_signals.py",
+        "tests/test_recon_isolation.py", "tests/test_recon_s6_2_tooling.py",
     }
     assert changed <= allowed, changed - allowed
 

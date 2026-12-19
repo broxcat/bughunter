@@ -170,10 +170,11 @@ def _hx_ctx(root: Path) -> RunCtx:
 
 
 def _expected_argv(identity: ReconIdentity) -> list[str]:
-    """The 746662f httpx argv, rebuilt from the (unchanged) constants."""
+    """The 746662f httpx argv, rebuilt from the (unchanged) constants, + the HL1 Accept."""
     return [HTTPX, *HTTPX_PINS, "-json", "-silent", "-rl", str(identity.rate_per_second),
             *HTTPX_SCHEME_FLAGS, *HTTPX_FINGERPRINT_FLAGS, *HTTPX_SIGNAL_FLAGS,
-            *identity.header_args()]
+            *identity.header_args(),
+            "-H", "Accept: */*"]  # HL1 (PLAN §HL1.6)
 
 
 def test_i702_httpx_splits_inputs_into_ordered_batches_with_the_same_argv(
@@ -187,6 +188,7 @@ def test_i702_httpx_splits_inputs_into_ordered_batches_with_the_same_argv(
     assert [ln.stdin for ln in runner.launches] == [
         "\n".join(hosts[0:50]), "\n".join(hosts[50:100]), "\n".join(hosts[100:120])]
     # every batch: the SAME argv, == the argv of a 50-target call, == 746662f's (-rl unchanged)
+    # + HL1 (PLAN §HL1.6): EXACTLY the two Accept elements, at the end
     one = BatchRunner()
     run_httpx(one, guard, _hx_ctx(tmp_path / "one"), hosts[:50], identity)
     assert len(one.launches) == 1
@@ -199,10 +201,10 @@ def test_i702_httpx_splits_inputs_into_ordered_batches_with_the_same_argv(
     assert [ln.cwd for ln in runner.launches] == homes
     assert step.ran and len(step.urls) == 120
     base = _base_external(monkeypatch)
-    if base is not None:  # the same argv as the 746662f wrapper for the same identity
+    if base is not None:  # the 746662f wrapper's argv for the same identity + the HL1 Accept
         old = BatchRunner()
         base.run_httpx(old, guard, _hx_ctx(tmp_path / "old"), hosts[:50], identity)
-        assert old.launches[0].argv == runner.launches[0].argv
+        assert [*old.launches[0].argv, "-H", "Accept: */*"] == runner.launches[0].argv
 
 
 def _raw(step: ReconStep) -> str:
@@ -328,7 +330,9 @@ def test_i705_one_batch_without_timeout_is_byte_identical(
         new = run_httpx(new_r, guard, _hx_ctx(tmp_path / f"n{n}"), _hosts(n), identity)
         old = base.run_httpx(old_r, guard, _hx_ctx(tmp_path / f"o{n}"), _hosts(n), identity)
         assert _step_view(new) == _step_view(old)
-        assert [ln.argv for ln in new_r.launches] == [ln.argv for ln in old_r.launches]
+        # HL1 (PLAN §HL1.6): the old argv + EXACTLY the two Accept elements, at the end
+        assert [ln.argv for ln in new_r.launches] == [
+            [*ln.argv, "-H", "Accept: */*"] for ln in old_r.launches]
         assert [ln.stdin for ln in new_r.launches] == [ln.stdin for ln in old_r.launches]
 
 

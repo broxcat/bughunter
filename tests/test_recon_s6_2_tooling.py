@@ -88,7 +88,8 @@ def test_httpx_argv_is_exact_with_nfs_and_never_favicon(tmp_path: Path) -> None:
     run_httpx(runner, _guard(), _ctx(tmp_path), hosts, _identity(), env={})
     (argv,) = runner.calls
     assert argv == ["httpx", "-duc", "-json", "-silent", "-rl", "7", "-nfs",
-                    "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS]  # S10-C1
+                    "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS,  # S10-C1
+                    "-H", "Accept: */*"]  # HL1 (PLAN §HL1.6): last, after the identity
     assert "-nfs" in argv
     assert not any(arg.startswith("-favicon") for arg in argv)  # F2 anti-regression
     assert runner.stdins == ["\n".join(hosts)]  # inputs on stdin ONLY

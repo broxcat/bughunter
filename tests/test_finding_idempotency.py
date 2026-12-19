@@ -57,6 +57,8 @@ from bughunter.tools.emit_finding import EmitFinding
 
 REPO = Path(__file__).resolve().parent.parent
 BH24_HEAD = "d0bb99b"  # the BH25 base (the delivered BH24 head)
+# HL1 (PLAN §HL1.6): the delivered head of BH25 + BH25.1 — I754 / I755 / I762 are RE-BOUNDED to it
+BH25_1_HEAD = "c8dc52d"
 O_A = "https://a.mirror.test"
 O_B = "https://b.mirror.test:8443"
 # the FROZEN BH24 reference vector (PLAN §BH24.4.2): xss, /search, [q], no signal
@@ -828,10 +830,11 @@ def test_i754_no_new_semantics_elsewhere() -> None:
     assert list(sig.parameters) == ["self", "f"]
     assert sig.parameters["f"].annotation in ("Finding", Finding)
     assert sig.return_annotation in ("Finding", Finding)
-    if not _base_available():
-        pytest.skip("git history unavailable: d0bb99b is absent (the AST leg above holds)")
+    if not (_base_available() and _head_available(BH25_1_HEAD)):
+        pytest.skip("git history unavailable: d0bb99b or c8dc52d is absent (the AST leg holds)")
     exclude = ":(" + "exclude)"  # split: this file never carries the pathspec literally
-    quiet = _git("diff", "--quiet", BH24_HEAD, "--", "src/",
+    # HL1 (PLAN §HL1.6): the delivered range BH24_HEAD..BH25_1_HEAD (immutable), then I770
+    quiet = _git("diff", "--quiet", BH24_HEAD, BH25_1_HEAD, "--", "src/",
                  f"{exclude}src/bughunter/memory/ledger.py")
     assert quiet is not None and quiet.returncode == 0
 
@@ -908,23 +911,24 @@ def _touched() -> Iterator[tuple[str, frozenset[str], frozenset[str]]]:
 
 
 def test_i755_perimeter_definitions_imports_and_test_touches_are_exact() -> None:
-    if not _base_available():
-        pytest.skip("git history unavailable: d0bb99b is absent")
+    if not (_base_available() and _head_available(BH25_1_HEAD)):
+        pytest.skip("git history unavailable: d0bb99b or c8dc52d is absent")
     allowed = {"PLAN.md", LEDGER, NEW_TEST, *TEST_TOUCHES}
-    changed = _names("diff", "--name-only", BH24_HEAD)  # base vs the WORKING TREE
+    # HL1 (PLAN §HL1.6): the delivered range BH24_HEAD..BH25_1_HEAD (immutable, was the working
+    # tree); the working tree and the untracked check -> I770
+    changed = _names("diff", "--name-only", BH24_HEAD, BH25_1_HEAD)
     assert changed <= allowed, changed - allowed
     assert LEDGER in changed  # never stale
-    assert _names("diff", "--name-only", BH24_HEAD, "--", "src/") == {LEDGER}
-    assert _names("diff", "--name-only", "--diff-filter=AR", BH24_HEAD, "--", "src/") == set()
-    untracked = _names("ls-files", "--others", "--exclude-standard", "--", "src/", "tests/")
-    assert untracked <= {NEW_TEST}, untracked  # before the commit: the new file only
-    quiet = _git("diff", "--quiet", BH24_HEAD, "--", "tests/golden", "tests/fixtures",
-                 "tests/conftest.py", "tests/_campaign_fakes.py", "packaging", "README.md",
-                 ".claude", "models", "src/bughunter/AGENTS.md")
+    assert _names("diff", "--name-only", BH24_HEAD, BH25_1_HEAD, "--", "src/") == {LEDGER}
+    assert _names("diff", "--name-only", "--diff-filter=AR", BH24_HEAD, BH25_1_HEAD, "--",
+                  "src/") == set()
+    quiet = _git("diff", "--quiet", BH24_HEAD, BH25_1_HEAD, "--", "tests/golden",
+                 "tests/fixtures", "tests/conftest.py", "tests/_campaign_fakes.py", "packaging",
+                 "README.md", ".claude", "models", "src/bughunter/AGENTS.md")
     assert quiet is not None and quiet.returncode == 0
     for rel, amended, added in _touched():
         base_src = _show(rel)
-        now_src = (REPO / rel).read_text(encoding="utf-8")
+        now_src = _show(rel, BH25_1_HEAD)  # HL1 (PLAN §HL1.6): the delivered state
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added, rel
         assert set(base) <= set(now), rel
@@ -935,11 +939,12 @@ def test_i755_perimeter_definitions_imports_and_test_touches_are_exact() -> None
 
 
 def test_i755_b_tripwire_touches_are_commented_and_add_no_exclude() -> None:
-    if not _base_available():
-        pytest.skip("git history unavailable: d0bb99b is absent")
+    if not (_base_available() and _head_available(BH25_1_HEAD)):
+        pytest.skip("git history unavailable: d0bb99b or c8dc52d is absent")
     pattern = re.compile(r'"(:\(' + r'exclude\)[^"]*)"')
     for rel in TEST_TOUCHES:
-        diff = _git("diff", "-U0", BH24_HEAD, "--", rel)  # base vs the WORKING TREE
+        # HL1 (PLAN §HL1.6): the delivered range BH24_HEAD..BH25_1_HEAD (immutable)
+        diff = _git("diff", "-U0", BH24_HEAD, BH25_1_HEAD, "--", rel)
         assert diff is not None and diff.returncode == 0, rel
         lines = diff.stdout.decode("utf-8").splitlines()
         added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]
@@ -1464,17 +1469,18 @@ def _member_hashes(source: str, cls: str) -> dict[str, str]:
 
 
 def test_i762_bh25_1_perimeter_is_exact() -> None:
-    if not _head_available(BH25_HEAD):
-        pytest.skip(f"git history unavailable: {BH25_HEAD} is absent")
-    changed = _names("diff", "--name-only", BH25_HEAD)  # base vs the WORKING TREE
+    if not (_head_available(BH25_HEAD) and _head_available(BH25_1_HEAD)):
+        pytest.skip(f"git history unavailable: {BH25_HEAD} or {BH25_1_HEAD} is absent")
+    # HL1 (PLAN §HL1.6): the delivered range BH25_HEAD..BH25_1_HEAD (immutable), then I770
+    changed = _names("diff", "--name-only", BH25_HEAD, BH25_1_HEAD)
     allowed = {"PLAN.md", LEDGER, NEW_TEST, TOOLBELT}
     assert changed <= allowed, changed - allowed
     assert LEDGER in changed  # never stale
-    assert _names("diff", "--name-only", BH25_HEAD, "--", "src/") == {LEDGER}
-    assert _names("diff", "--name-only", "--diff-filter=AR", BH25_HEAD, "--", "src/",
-                  "tests/") == set()
+    assert _names("diff", "--name-only", BH25_HEAD, BH25_1_HEAD, "--", "src/") == {LEDGER}
+    assert _names("diff", "--name-only", "--diff-filter=AR", BH25_HEAD, BH25_1_HEAD, "--",
+                  "src/", "tests/") == set()
     # ledger.py: module definitions / imports of 00ed670 byte for byte except Memory
-    base_src, now_src = _show(LEDGER, BH25_HEAD), (REPO / LEDGER).read_text("utf-8")
+    base_src, now_src = _show(LEDGER, BH25_HEAD), _show(LEDGER, BH25_1_HEAD)
     base, now = _definition_hashes(base_src), _definition_hashes(now_src)
     assert set(now) == set(base)  # no module name added nor removed
     assert {k: v for k, v in base.items() if k != "Memory"} == {
@@ -1489,7 +1495,7 @@ def test_i762_bh25_1_perimeter_is_exact() -> None:
         k: now_m[k] for k in base_m if k not in amended}
     assert all(now_m[k] != base_m[k] for k in amended)  # never stale
     # the toolbelt: the 3 I672 functions are d0bb99b's bytes, everything else is 00ed670's
-    tb_base_src, tb_now_src = _show(TOOLBELT, BH25_HEAD), (REPO / TOOLBELT).read_text("utf-8")
+    tb_base_src, tb_now_src = _show(TOOLBELT, BH25_HEAD), _show(TOOLBELT, BH25_1_HEAD)
     tb_d0 = _definition_hashes(_show(TOOLBELT, BH24_HEAD))
     tb_base, tb_now = _definition_hashes(tb_base_src), _definition_hashes(tb_now_src)
     assert set(tb_now) == set(tb_base)
@@ -1498,8 +1504,9 @@ def test_i762_bh25_1_perimeter_is_exact() -> None:
     assert {k: v for k, v in tb_now.items() if k not in I672_RESTORED} == {
         k: v for k, v in tb_base.items() if k not in I672_RESTORED}
     assert _imports(tb_now_src) == _imports(tb_base_src)
-    quiet = _git("diff", "--quiet", BH25_HEAD, "--", "tests/golden", "tests/fixtures",
-                 "tests/conftest.py", "tests/_campaign_fakes.py", "tests/test_multihost_dedup.py",
+    quiet = _git("diff", "--quiet", BH25_HEAD, BH25_1_HEAD, "--", "tests/golden",
+                 "tests/fixtures", "tests/conftest.py", "tests/_campaign_fakes.py",
+                 "tests/test_multihost_dedup.py",
                  "tests/test_availability_breaker.py", "tests/test_equiv_cmdi.py",
                  "tests/test_equiv_csrf.py", "tests/test_equiv_sqli.py",
                  "tests/test_equiv_xss.py", "tests/test_kill_late.py", "tests/test_llm_stop.py",

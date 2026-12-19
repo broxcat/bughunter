@@ -747,11 +747,14 @@ def _content_length(rec: Mapping[str, object] | None) -> int | None:
     return value if type(value) is int else None
 
 
-def cluster_id(fav: str | None, title: str, content_length: int | None) -> str | None:
-    """S6-2.5(4): hash of the KEY (never of the members, hyp. 394); null key => None."""
+def cluster_id(fav: str | None, title: str, content_length: int | None,
+               target: str | None = None) -> str | None:
+    """S6-2.5(4): hash of the KEY (never of the members, hyp. 394); null key => None, with or
+    without ``target`` (HL1: the resolved redirect target of a 3xx, added to its key)."""
     if (fav, title, content_length) == (None, "", None):
         return None
-    payload = json.dumps([fav, title, content_length]).encode("utf-8")
+    key = [fav, title, content_length, *([] if target is None else [target])]
+    payload = json.dumps(key).encode("utf-8")
     return "c" + hashlib.sha256(payload).hexdigest()[:10]
 
 
@@ -768,7 +771,14 @@ def _cluster(primaries: Mapping[str, Mapping[str, object]],
     keys: dict[str, tuple[str | None, str, int | None]] = {}
     for host, rec in primaries.items():
         key = (favicons.get(host), _title(rec), _content_length(rec))
-        ids[host] = cid = cluster_id(*key)
+        cid = cluster_id(*key)
+        # HL1 (PLAN §HL1.3): an empty-body 3xx has no title and length 0, which proves no
+        # likeness: two 3xx are clones only if they ALSO lead to the same absolute URL
+        # (compared, never requested here); no usable target => never a clone.
+        if _status(rec.get("status")) in REDIRECT_STATUSES:
+            target = redirect_target(_asset_headers(rec).get("location"), str(rec.get("url", "")))
+            cid = None if target is None else cluster_id(*key, target)
+        ids[host] = cid
         if cid is not None:
             keys[cid] = key
     members: dict[str, list[str]] = {}

@@ -360,7 +360,8 @@ def _expected_argv(tool: str) -> list[str]:
         # fingerprint flags + S10-C1.2 passive signal flags.
         "subfinder": ["subfinder", "-duc", "-all", "-recursive", "-oJ", "-silent", "-d", APEX],
         "httpx": ["httpx", "-duc", "-json", "-silent", "-rl", "7", "-nfs",
-                  "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS],
+                  "-cdn", "-title", "-cl", "-td", "-irh", "-ct", "-cname", *HEADERS,
+                  "-H", "Accept: */*"],  # HL1 (PLAN §HL1.6): httpx ONLY, last
         # S10-PD.3: -jc -fx -j -or -ob after -silent; -jsl absent by default.
         "katana": ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent", "-jc", "-fx", "-j", "-or",
                    "-ob", "-u", URL, "-depth", "2", "-rate-limit", "7", *HEADERS],
