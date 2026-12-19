@@ -25,11 +25,15 @@ temperature: 1.0
 top_p: 1.0
 stop: []
 request_timeout_s: 600
-# Cost-cap tariff (USD per 1 000 000 tokens). Live Anthropic list price for claude-opus-5-5
-# on 2026-12-09: input 4.00 / output 20.00 (cache reads 0.20). Verify at
-# https://platform.claude.com/docs/en/about-claude/pricing before relying on budget.cost_per_24h;
-# cache-write surcharges are not modelled, so keep the bound at/above list.
+# Cost tariff (USD per 1 000 000 tokens). Anthropic list prices for claude-opus-5-5 on
+# 2026-12-19, prompt cache included (a read costs 0.05x the input). Verify at
+# https://platform.claude.com/docs/en/about-claude/pricing before relying on
+# budget.cost_per_24h or `hunt --max-cost`.
 tariff:
   currency: USD
   input_per_mtok: "4.00"
   output_per_mtok: "20.00"
+  cache_read_per_mtok: "0.20"
+  cache_write_per_mtok: "5.00"       # 5-minute entry, the one bughunter asks for
+  cache_write_1h_per_mtok: "8.00"
+  region_multiplier: "1.1"           # every price, if inference is pinned to the US

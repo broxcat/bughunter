@@ -185,6 +185,12 @@ from bughunter.orchestrator.recon_pipeline import (
     refresh_parameters_view,
     run_recon_pipeline,
 )
+from bughunter.orchestrator.run_control import (
+    DEFAULT_STALL_CALLS,
+    DEFAULT_STALL_COST,
+    DEFAULT_STALL_SECONDS,
+    RunControl,
+)
 from bughunter.orchestrator.tools_registry import build_runtime_tools, hunter_tool_specs
 from bughunter.orchestrator.verticals import (
     Vertical,
@@ -1353,8 +1359,27 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     scope = _resolve_scope(args.target, create=False)
     if scope is None:
         return 2
+    try:  # CC1 (§CC1.4): the flags are checked before the runtime exists
+        control = RunControl.for_card(
+            card, max_cost=getattr(args, "max_cost", None),
+            stall_calls=getattr(args, "stall_calls", DEFAULT_STALL_CALLS),
+            stall_cost=getattr(args, "stall_cost", None),
+            stall_seconds=getattr(args, "stall_seconds", DEFAULT_STALL_SECONDS))
+    except ValueError as exc:
+        return _fail(str(exc), EXIT_USAGE)
     deps, http = _build_deps(args, scope, card)
     http.arm_availability_breaker()  # S18-E (§S18E.6): ONE client for every hunt path
+    if control.cost is not None:
+        if isinstance(deps.provider, HaltingProvider):
+            deps.provider.count_run(control.cost, deps.budget.count_messages
+                                    if card.tokenizer == "anthropic" else None)
+        elif control.cost.cap is not None:  # never a cap that counts nothing
+            http.close()
+            deps.logger.close()
+            return _fail("--max-cost cannot be enforced on this model provider", EXIT_USAGE)
+        else:
+            control.cost = None
+    deps.control = control
     if (
         sqli is not None and not enable_second_order
         and any(p.setter is not None for p in sqli[1])
@@ -1521,6 +1546,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         print(f"draft findings: {len(findings)} -> {deps.memory.findings_path}")
         if auto is not None:
             _print_auto_summary("auto-hunt", auto)
+        for line in control.summary():
+            print(line)
         if _given_routing_flags(args):
             print(f"next: bughunter {_card_flags_for(args, 'validate', routing)} "
                   f"validate {args.target}")
@@ -1532,7 +1559,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         elif http.availability_signals:
             _emit_auto_escalations(args.target, origins=(),
                                    availability=http.availability_signals)
-        return 0
+        return HALT_EXIT["COST_BUDGET"] if control.capped else 0
     seeds = config.seed_urls(scope)[:10]
     goal = args.goal or (
         "Probe each in-scope seed URL with http_probe and report status, server and "
@@ -1556,7 +1583,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                 tool_specs=hunter_tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
                 skill_md=load_skill_md(skills, task.skill), reasoning=card.reasoning,
-                skills_root=skills, sent_count=deps.sent_count,
+                skills_root=skills, sent_count=deps.sent_count, control=control,
             )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"error: hunt aborted: {type(exc).__name__}: {exc}", file=sys.stderr)
@@ -1568,6 +1595,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         tag = "final" if step.done and step.action.tool == "final" else step.action.tool
         print(f"  step {step.step}: {tag}")
     print(f"trajectory: {config.trajectories_path(args.target)}")
+    for line in control.summary():
+        print(line)
     # S19B.7: a manifestly mutating POST the hunter REFUSED UNSENT (http_fetch flagged it in its
     # own facts, with no escalation coupling of its own) is recorded for human review HERE, via
     # the EXISTING escalation record API (lazy imports INSIDE the function: no new module-level
@@ -1617,7 +1646,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
                   "-> escalations.jsonl")
     if http.availability_signals:
         _emit_auto_escalations(args.target, origins=(), availability=http.availability_signals)
-    return 0
+    return HALT_EXIT["COST_BUDGET"] if control.capped else 0
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -4819,6 +4848,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_hunt.add_argument("--max-steps", type=int, default=6, dest="max_steps",
                         help=f"ReAct steps of the generic probe loop (default 6, at most "
                              f"{MAX_STEPS_CAP})")
+    p_hunt.add_argument(
+        "--max-cost", default=None, dest="max_cost", metavar="AMOUNT",
+        help="HARD cap on what the model may cost in this run, in the currency of the card's "
+             "tariff, e.g. 2.00 (default: none); reached: everything is saved, exit 20")
+    p_hunt.add_argument(
+        "--stall-calls", type=int, default=DEFAULT_STALL_CALLS, dest="stall_calls", metavar="N",
+        help="early stop of a track after N tool calls without anything new "
+             f"(default {DEFAULT_STALL_CALLS}; 0 = off)")
+    p_hunt.add_argument(
+        "--stall-cost", default=None, dest="stall_cost", metavar="AMOUNT",
+        help=f"same, after AMOUNT spent without anything new (default {DEFAULT_STALL_COST}; "
+             "0 = off)")
+    p_hunt.add_argument(
+        "--stall-seconds", type=int, default=DEFAULT_STALL_SECONDS, dest="stall_seconds",
+        metavar="N", help="same, after N seconds without anything new "
+                          f"(default {DEFAULT_STALL_SECONDS}; 0 = off)")
     p_hunt.add_argument(
         "--enable-mutation", action="store_true", dest="enable_mutation",
         help="enable MUTATING verticals (CSRF: benign, reversible state change); off by default",

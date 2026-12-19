@@ -42,6 +42,7 @@ from bughunter.tools.recon.params import config_params
 
 from .context import build_validator_context, load_agents_md, load_skill_md
 from .react import SentCounter, StepResult, run_react
+from .run_control import RunControl
 
 
 @dataclass(frozen=True)
@@ -369,8 +370,11 @@ class RuntimeDeps:
     pkg_root: Path
     skills_root: Path
     # S2.5-2 (§H.2(b)): the shared HttpClient's emission counter, passed to run_react by
-    # _subtask. FINAL field; None => every scope refusal stays "scope_denied" (as before).
+    # _subtask. None => every scope refusal stays "scope_denied" (as before).
     sent_count: SentCounter | None = None
+    # CC1: the cost control of the command, passed to run_react by _subtask. FINAL field;
+    # None => no cap, no early stop (as before). Only ``bughunter hunt`` sets it.
+    control: RunControl | None = None
 
 
 def _step_budget(max_steps: int | None) -> int:
@@ -466,6 +470,7 @@ def _subtask(
         skills_root=deps.skills_root,
         base_messages=base_messages,
         sent_count=deps.sent_count,
+        control=deps.control,
     )
 
 

@@ -22,10 +22,18 @@ temperature: 1.0
 top_p: 1.0
 stop: []
 request_timeout_s: 600
-# Cost-cap tariff (USD per 1 000 000 tokens). Live Anthropic list price for claude-haiku-5-5
-# (prompts up to 100K tokens) on 2026-12-09: input 0.10 / output 0.50. Verify at
-# https://platform.claude.com/docs/en/about-claude/pricing before relying on budget.cost_per_24h.
+# Cost tariff (USD per 1 000 000 tokens). Anthropic list prices for claude-haiku-5-5 on
+# 2026-12-19, prompt cache included (a read costs 0.1x the input); a prompt over 100 000
+# tokens pays 5x every price. Verify at
+# https://platform.claude.com/docs/en/about-claude/pricing before relying on
+# budget.cost_per_24h or `hunt --max-cost`.
 tariff:
   currency: USD
   input_per_mtok: "0.10"
   output_per_mtok: "0.50"
+  cache_read_per_mtok: "0.01"
+  cache_write_per_mtok: "0.125"      # 5-minute entry, the one bughunter asks for
+  cache_write_1h_per_mtok: "0.20"
+  region_multiplier: "1.1"           # every price, if inference is pinned to the US
+  long_prompt_over_tokens: 100000    # of the whole prompt, cache included
+  long_prompt_multiplier: 5          # every price, above it

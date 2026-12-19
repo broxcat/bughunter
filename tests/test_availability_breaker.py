@@ -2156,7 +2156,9 @@ def test_i653_b_only_the_frozen_doc_lines_changed_since_the_base() -> None:
         assert now.replace(SHARED_AFTER, SHARED_BEFORE) == _show(rel), name
     # T1.10 (PLAN §T1.10(E)): README.md compensated by I688 (exact block)
     diff = _git("diff", "--quiet", BASE, "--", ".claude/README.md", ".claude/agents",
-                "packaging")
+                "packaging",
+                # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+                ":(exclude)packaging/systemd/README.md")
     assert diff is not None and diff.returncode == 0
 
 
@@ -2219,6 +2221,10 @@ def _sha_lines(lines: Iterable[str]) -> str:
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
+CC1_CLI_PRE = {"build_parser":
+               "c52e92b4228ab4c7697010c9432fbb0f95cefc15c92e85000452ae7c73f5dade"}
+
+
 def test_i654_a_tranche_pins() -> None:
     autohunt = AUTOHUNT_PY.read_text(encoding="utf-8")
     defs = _definition_hashes(autohunt)
@@ -2235,7 +2241,8 @@ def test_i654_a_tranche_pins() -> None:
     cli = _definition_hashes(CLI_PY.read_text(encoding="utf-8"))
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
     assert cli["cmd_report"] != MH1_CLI_PRE["cmd_report"]
-    assert _digest({**cli, **MH1_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
+    # CC1 (PLAN §CC1.8): build_parser gained the hunt flags, compensated by I798
+    assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:
@@ -2286,7 +2293,7 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     now_cli = _definition_hashes(CLI_PY.read_text(encoding="utf-8"))
     assert _digest(base_cli, CLI_AMENDED) == CLI_DEFS_D78
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
-    cli_skip = CLI_AMENDED | MH1_CLI_AMENDED
+    cli_skip = CLI_AMENDED | MH1_CLI_AMENDED | set(CC1_CLI_PRE)      # CC1 (PLAN §CC1.8)
     assert {k: v for k, v in now_cli.items() if k not in cli_skip} == {
         k: v for k, v in base_cli.items() if k not in cli_skip}
     assert all(now_cli[k] != base_cli[k] for k in CLI_AMENDED)
@@ -2317,6 +2324,12 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                ":(exclude)src/bughunter/llm/anthropic_provider.py",
                ":(exclude)src/bughunter/llm/provider.py",
                ":(exclude)src/bughunter/orchestrator/react.py",
+               # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+               ":(exclude)src/bughunter/llm/cost.py",
+               ":(exclude)src/bughunter/llm/halting.py",
+               ":(exclude)src/bughunter/llm/model_card.py",
+               ":(exclude)src/bughunter/orchestrator/pipeline.py",
+               ":(exclude)src/bughunter/orchestrator/run_control.py",
                # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                ":(exclude)src/bughunter/memory/ledger.py",
                ":(exclude)src/bughunter/memory/views.py",

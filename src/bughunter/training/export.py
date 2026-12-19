@@ -100,7 +100,9 @@ DENIED_OUTCOMES = frozenset({DENIED, "partial_refused"})
 MALFORMED_OUTCOMES = frozenset({"tool_error", "unknown_tool", "parse_failed", "budget_exceeded"})
 # The model's raw output is not logged for these: there is no completion to show KTO.
 _NO_COMPLETION_OUTCOMES = frozenset({"parse_failed", "budget_exceeded"})
-TERMINAL_OUTCOMES = frozenset({DONE, "parse_failed", "budget_exceeded"})
+# CC1: the run was cut (cost cap, early stop): says nothing about the model's last action.
+CUT_OUTCOMES = frozenset({"cost_cap", "early_stop"})
+TERMINAL_OUTCOMES = frozenset({DONE, "parse_failed", "budget_exceeded"}) | CUT_OUTCOMES
 
 # A probe summary's FIRST line is "<tool> <url>[ [<param>]]: <verdict>". A positive verdict
 # is the probe's own "<FAMILY> CONFIRMED" token right after ": " — anchored there so a URL or
@@ -515,7 +517,8 @@ def label_episode(
     *,
     strict: bool = False,
 ) -> Verdict:
-    """The deterministic label of one episode. First matching rule wins:
+    """The deterministic label of one episode. First matching rule wins (an episode CUT by the
+    cost cap or the early stop comes first: UNLABELED ``run_cut``, CC1):
 
     1. a malformed call (``unknown_tool``, ``parse_failed``, ``budget_exceeded``, or a
        ``tool_error`` whose tool rejected the args — ValueError) -> BAD (blame = that call;
@@ -537,6 +540,8 @@ def label_episode(
     """
     steps = ep.steps
     last = len(steps) - 1
+    if steps[-1].outcome in CUT_OUTCOMES:
+        return Verdict("unlabeled", "run_cut", None)
     for i, st in enumerate(steps):
         if st.outcome == "tool_error" and not _MODEL_TOOL_ERROR.match(st.observation_summary):
             if strict:

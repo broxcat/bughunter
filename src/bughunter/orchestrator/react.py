@@ -34,11 +34,13 @@ from bughunter.llm import (
     parse_with_repair,
     strip_reasoning,
 )
+from bughunter.llm.cost import RunCostReached
 from bughunter.security import ScopeGuard
 from bughunter.tools import RunCtx, ScopeViolation, Tool, ToolResult, cap_summary
 from bughunter.tools.safety import redact_args, redact_observation_text
 
 from .context import Task, build_context
+from .run_control import STOPPED_TOOL, RunControl
 
 # S2.5-2 (PLAN §H.2(b)): reads the MONOTONIC number of requests handed to the transport by the
 # HttpClient the tools share (``HttpClient.sent_count``). The seam is a callable so ``react``
@@ -55,8 +57,8 @@ class StepResult:
     done: bool
     # S2-6 (PLAN §S2.7): the ``outcome`` already logged for this step ("observed",
     # "scope_denied", "partial_refused" (S2.5-2, §H.2), "unknown_tool", "tool_error", "done",
-    # "parse_failed", "budget_exceeded"). FINAL and defaulted: positional construction is
-    # unchanged.
+    # "parse_failed", "budget_exceeded", "cost_cap", "early_stop" (CC1)). FINAL and defaulted:
+    # positional construction is unchanged.
     outcome: str = ""
 
 
@@ -262,11 +264,30 @@ def run_react(
     skills_root: Path | None = None,
     base_messages: list[ChatMessage] | None = None,
     sent_count: SentCounter | None = None,
+    control: RunControl | None = None,
 ) -> list[StepResult]:
     """Run the loop. ``sent_count`` (S2.5-2, §H.2(b)) reads the shared HttpClient's emission
     counter: a scope refusal AFTER >= 1 request of the same tool call is ``partial_refused``;
-    ``None`` => every ScopeViolation stays ``scope_denied`` (byte-identical to before)."""
+    ``None`` => every ScopeViolation stays ``scope_denied`` (byte-identical to before).
+    ``control`` (CC1): the cost cap of the run and the early stop of this track, checked
+    before every model call; both END the loop like a ``final`` does — the steps taken are
+    returned and one last step logs the reason. ``None`` => neither (as before)."""
     try:
+        track = None
+        if control is not None:  # named by what it tests: ``task.skill`` is the agent's default
+            point = task.state_slice.get("endpoint")
+            track = control.track(
+                f"{task.agent}/{task.state_slice.get('family', task.skill)}"
+                + (f" {point.get('path', '')}" if isinstance(point, dict) else ""))
+
+        def stopped(step: int, outcome: str, reason: str) -> StepResult:
+            logger.log_step(
+                agent=task.agent, action=Action(tool=STOPPED_TOOL, args={}),
+                observation_summary=reason, observation_raw_ref="", result=outcome,
+                tokens=TokenUsage(prompt=0, completion=0), latency_ms=0, outcome=outcome)
+            return StepResult(step, ToolCall(STOPPED_TOOL, {}), None, reason, True,
+                              outcome=outcome)
+
         results: list[StepResult] = []
         history: list[tuple[str, str]] = []
         native = card.tool_calling == "native"
@@ -274,6 +295,10 @@ def run_react(
 
         for step in range(1, task.max_steps + 1):
             _check_llm_stop(guard)  # P1 (S4-9c): before the tokenizer, the budget and the model
+            stop = track.stop() if track is not None else None
+            if stop is not None:
+                results.append(stopped(step, *stop))
+                break
             messages = _assemble(
                 task,
                 template=template,
@@ -288,14 +313,19 @@ def run_react(
                 base_messages=base_messages,
             )
             started = time.monotonic()
-            result = provider.complete(_request(card, messages, native_tools))
+            try:
+                result = provider.complete(_request(card, messages, native_tools))
+            except RunCostReached as exc:  # nothing was sent
+                results.append(stopped(step, "cost_cap", str(exc)))
+                break
             regenerate = _Regenerator(provider, card, template, budget, messages, result.text,
                                       lambda: _check_llm_stop(guard))
             try:
                 call = _parse_completion(result, regenerate, template, native=native)
-            except (RepairExhausted, BudgetExceeded) as exc:
+            except (RepairExhausted, BudgetExceeded, RunCostReached) as exc:
                 _check_llm_stop(guard)  # P3b (S4-9c): no failed step because of the stop
-                failure = "budget_exceeded" if isinstance(exc, BudgetExceeded) else "parse_failed"
+                failure = ("budget_exceeded" if isinstance(exc, BudgetExceeded)
+                           else "cost_cap" if isinstance(exc, RunCostReached) else "parse_failed")
                 # The step's cost includes every repair turn, not just the first completion.
                 tokens = _step_tokens(result, regenerate)
                 latency = int((time.monotonic() - started) * 1000)
@@ -376,6 +406,8 @@ def run_react(
             # never reasoning, and after a repair it is the CORRECTED action.
             history.append((canonical_action_json(call), summary))
             results.append(StepResult(step, call, observation, None, False, outcome=outcome))
+            if track is not None:
+                track.observe(call, summary, None if observation is None else observation.facts)
 
         return results
     except Exception:  # P8 (S4-9c): stopped => Halt, never a failure; else the SAME exception

@@ -593,8 +593,10 @@ def test_i688_only_scope_and_config_changed_under_src() -> None:
     if probe is None or probe.returncode != 0:
         pytest.skip("git history unavailable: the T1 head is absent")
     assert _names("diff", "--name-only", BASE, T1_HEAD, "--", "src/") <= {SCOPE_PY, CONFIG_PY}
-    assert _names("diff", "--name-only", "--diff-filter=AR", BASE, "--", "src/") == set()
-    assert _names("ls-files", "--others", "--exclude-standard", "--", "src/") == set()
+    # CC1 (PLAN §CC1.8): the one module added since, compensated by I798
+    new = _names("diff", "--name-only", "--diff-filter=AR", BASE, "--", "src/") | _names(
+        "ls-files", "--others", "--exclude-standard", "--", "src/")
+    assert new <= {"src/bughunter/orchestrator/run_control.py"}
 
 
 def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_names() -> None:
@@ -681,6 +683,8 @@ def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> 
     assert changed <= TESTS_ALLOWED, changed - TESTS_ALLOWED
     quiet = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
                  "tests/conftest.py", "packaging",
+                 # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+                 ":(exclude)packaging/systemd/README.md",
                  # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                  ":(exclude)tests/golden/routing_single_card.json",
                  ":(exclude)tests/golden/burp_off.json",
@@ -693,7 +697,8 @@ def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> 
     # T1.10(D)(E): README.md left the --quiet list for this EXACT check (anchor + block only)
     readme_base = _show("README.md")
     assert readme_base.count(README_ANCHOR) == 1
-    readme_now = (REPO / "README.md").read_text(encoding="utf-8")
+    # CC1 (PLAN §CC1.8): read at the CC1 base, compensated by I798
+    readme_now = _show("README.md", "f0e7a4a")
     assert readme_now == readme_base.replace(README_ANCHOR, README_ANCHOR + README_T110_BLOCK, 1)
     # MH1 (PLAN §MH1.8): re-bounded to the delivered T1 range, compensated by I715
     assert _names("diff", "--name-only", BASE, T1_HEAD, "--", "src/") <= {SCOPE_PY, CONFIG_PY}

@@ -133,11 +133,14 @@ def test_vocabulary_and_unchanged_table() -> None:
 
 
 def test_seams_are_final_defaulted_none() -> None:
+    # CC1 (PLAN §CC1.8): `control` comes after it, with the same discipline (I798)
     params = list(inspect.signature(run_react).parameters.values())
-    assert params[-1].name == "sent_count" and params[-1].default is None
-    assert params[-1].kind is inspect.Parameter.KEYWORD_ONLY
-    assert list(RuntimeDeps.__dataclass_fields__)[-1] == "sent_count"
-    assert RuntimeDeps.__dataclass_fields__["sent_count"].default is None
+    assert [p.name for p in params[-2:]] == ["sent_count", "control"]
+    assert all(p.default is None and p.kind is inspect.Parameter.KEYWORD_ONLY
+               for p in params[-2:])
+    assert list(RuntimeDeps.__dataclass_fields__)[-2:] == ["sent_count", "control"]
+    assert all(RuntimeDeps.__dataclass_fields__[n].default is None
+               for n in ("sent_count", "control"))
 
 
 # --- I54: the REAL idor_probe, a REAL guard at rate limit 2, a frozen clock --------------------

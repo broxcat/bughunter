@@ -40,6 +40,27 @@ class Tariff:
     currency: str
     input_micro: int
     output_micro: int
+    # CC1 (PLAN §CC1.3), OPTIONAL: prompt-cache prices. None = not declared: read
+    # ``cache_prices``, which then falls back UPWARD, never to a discount.
+    cache_read_micro: int | None = None
+    cache_write_micro: int | None = None      # 5-minute entry
+    cache_write_1h_micro: int | None = None   # 1-hour entry
+    # Every price is multiplied by ``long_prompt_factor`` for a request whose WHOLE prompt
+    # (cache included) is over ``long_prompt_tokens``; None = one price whatever the length.
+    long_prompt_tokens: int | None = None
+    long_prompt_factor: int = 1
+    # Largest regional multiplier the provider may apply, in millionths (1_100_000 = 1.1).
+    region_micro: int = 1_000_000
+
+    @property
+    def cache_prices(self) -> tuple[int, int, int]:
+        """``(read, 5-minute write, 1-hour write)``; an undeclared price is an upper bound."""
+        read = self.input_micro if self.cache_read_micro is None else self.cache_read_micro
+        write = (-(-self.input_micro * 5 // 4) if self.cache_write_micro is None
+                 else self.cache_write_micro)
+        hour = (max(2 * self.input_micro, write) if self.cache_write_1h_micro is None
+                else self.cache_write_1h_micro)
+        return read, write, hour
 
 
 @dataclass(frozen=True)
@@ -77,9 +98,10 @@ class ModelCard:
     # stable prefix (system + tool catalog) with cache_control {"type": "ephemeral"} so
     # successive ReAct steps hit the prompt cache. No effect on the generic provider.
     prompt_caching: bool = False
-    # OPTIONAL (S4-9a): None = NO tariff, which is never a zero one. Only read under a cost
-    # cap (``budget.cost_per_24h`` of the runner config); no default. Every shipped cloud card
-    # declares a PLACEHOLDER upper bound, to be checked against live prices.
+    # OPTIONAL (S4-9a): None = NO tariff, which is never a zero one. Read by the 24 h cost cap
+    # (``budget.cost_per_24h`` of the runner config) and by ``bughunter hunt`` (CC1: its
+    # ``--max-cost``, its early stop, the cost it prints); no default. Every shipped cloud card
+    # declares the published prices of the day it names: check them before relying on a cap.
     tariff: Tariff | None = None
 
 
@@ -126,6 +148,12 @@ def _optional_bool(data: dict[str, Any], key: str, default: bool) -> bool:
 
 
 _TARIFF_KEYS = ("currency", "input_per_mtok", "output_per_mtok")
+_TARIFF_PRICES = {"cache_read_per_mtok": "cache_read_micro",
+                  "cache_write_per_mtok": "cache_write_micro",
+                  "cache_write_1h_per_mtok": "cache_write_1h_micro",
+                  "region_multiplier": "region_micro"}                 # CC1: optional amounts
+_TARIFF_INTS = {"long_prompt_over_tokens": "long_prompt_tokens",
+                "long_prompt_multiplier": "long_prompt_factor"}        # CC1: both or neither
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -170,16 +198,28 @@ def _optional_tariff(data: dict[str, Any], raw: str) -> Tariff | None:
     if not isinstance(tariff, dict):
         raise ModelCardError("'tariff' must be a mapping")
     for key in tariff:
-        if key not in _TARIFF_KEYS:
+        if key not in (*_TARIFF_KEYS, *_TARIFF_PRICES, *_TARIFF_INTS):
             raise ModelCardError(f"'tariff': unknown key {_key_hint(key)}")
     for key in _TARIFF_KEYS:
         if key not in tariff:
             raise ModelCardError(f"'tariff.{key}' is required")
     if not valid_currency(tariff["currency"]):
         raise ModelCardError("'tariff.currency' must match [A-Z]{3}")
+    extra = {name: _tariff_amount(tariff, key)
+             for key, name in _TARIFF_PRICES.items() if key in tariff}
+    if extra.get("region_micro", 1_000_000) < 1_000_000:
+        raise ModelCardError("'tariff.region_multiplier' must be at least \"1\"")
+    given = [key for key in _TARIFF_INTS if key in tariff]
+    if given:
+        for key, name in _TARIFF_INTS.items():
+            value = tariff.get(key)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ModelCardError(f"'tariff.{key}' must be a whole number >= 1 "
+                                     "(long_prompt_* keys go together)")
+            extra[name] = value
     return Tariff(currency=tariff["currency"],
                   input_micro=_tariff_amount(tariff, "input_per_mtok"),
-                  output_micro=_tariff_amount(tariff, "output_per_mtok"))
+                  output_micro=_tariff_amount(tariff, "output_per_mtok"), **extra)
 
 
 def _tariff_amount(tariff: dict[str, Any], key: str) -> int:

@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.87 — PC1 (prompt-caching-dialogue, §PC1, CONTRAT ; base 9fd0ace) : « le prompt caching est transparent pour les décisions du modèle ; il ne modifie que la facturation ». `AnthropicProvider` ne marquait que le préfixe system + tools ; avec `prompt_caching: true`, il marque aussi le goal (premier message) et le dernier message, soit au plus 3 `cache_control` ephemeral au TTL par défaut. Les messages texte partent en blocs, même texte et même ordre ; `prompt_caching: false` ⇒ payload octet pour octet inchangé. Les compteurs de lecture / écriture de cache sont tracés à chaque étape dans `tokens.cache_read` / `tokens.cache_creation`, omis si le fournisseur ne les rapporte pas. Simulé sur 6 étapes : 77 % de hit contre 49 %, entrée facturée −37 % par rapport à 9fd0ace ; AUCUNE mesure réelle à ce stade. `src/` touché : `llm/anthropic_provider.py`, `llm/provider.py`, `eval/logger.py`, `orchestrator/react.py`. Scope, UA, débit, logique de hunt, `cli.py`, plafond de coût INCHANGÉS ; celui-ci reste sûr mais ne voit pas l'économie (§PC1.6). I774–I783, hyp. 987–995 ; I770 re-borné, I623 / I636 / I654_b / I667 / I669 / I673 étendus par fichier (§PC1.7).**
+> **Statut : v1.88 — CC1 (cost-control, §CC1, CONTRAT ; base f0e7a4a) : contrôle du coût d'un hunt piloté par modèle. (1) `hunt --max-cost` : cap $ DUR par run ; un appel dont le pire coût ne tient pas n'est pas envoyé, la boucle finit proprement, tout est sauvegardé, exit 20. (2) Early-stop d'une piste sans observation nouvelle depuis 40 appels, 0,30 $ ou 300 s (réglables, 0 = éteint). (3) hyp. 991 CLOSE : l'usage Anthropic est réglé à son prix réel (lecture et écriture de cache), pour le cap par run et pour `budget.cost_per_24h` ; tout doute est compté au plus cher. Hors périmètre : choix du modèle (BH-53). I784–I798, hyp. 996–1007.**
+>
+> **Historique — v1.87 — PC1 (prompt-caching-dialogue, §PC1, CONTRAT ; base 9fd0ace) : « le prompt caching est transparent pour les décisions du modèle ; il ne modifie que la facturation ». `AnthropicProvider` ne marquait que le préfixe system + tools ; avec `prompt_caching: true`, il marque aussi le goal (premier message) et le dernier message, soit au plus 3 `cache_control` ephemeral au TTL par défaut. Les messages texte partent en blocs, même texte et même ordre ; `prompt_caching: false` ⇒ payload octet pour octet inchangé. Les compteurs de lecture / écriture de cache sont tracés à chaque étape dans `tokens.cache_read` / `tokens.cache_creation`, omis si le fournisseur ne les rapporte pas. Simulé sur 6 étapes : 77 % de hit contre 49 %, entrée facturée −37 % par rapport à 9fd0ace ; AUCUNE mesure réelle à ce stade. `src/` touché : `llm/anthropic_provider.py`, `llm/provider.py`, `eval/logger.py`, `orchestrator/react.py`. Scope, UA, débit, logique de hunt, `cli.py`, plafond de coût INCHANGÉS ; celui-ci reste sûr mais ne voit pas l'économie (§PC1.6). I774–I783, hyp. 987–995 ; I770 re-borné, I623 / I636 / I654_b / I667 / I669 / I673 étendus par fichier (§PC1.7).**
 >
 > **Historique — v1.86 — HL1 (recon-httpx-liveness, §HL1, CONTRAT ; base c8dc52d) : deux corrections pour qu'un hôte joignable soit détecté puis éligible au crawl. (1) Sonde httpx : `run_httpx` ajoute `-H "Accept: */*"` EN FIN d'argv, SAUF si l'opérateur déclare déjà un en-tête Accept (casse ignorée). (2) Clonage : pour une 3xx (`REDIRECT_STATUSES`), la clé de cluster inclut la cible de redirection absolue ; une 3xx sans cible exploitable n'est JAMAIS un clone ; toute autre réponse garde exactement la même clé. Avant HL1, des redirections sans rapport (titre vide, taille 0) formaient un seul groupe et un seul hôte était crawlé. `src/` touché : `tools/recon/external.py` et `orchestrator/recon_pipeline.py` (`cluster_id`, `_cluster`). `header_args`, katana / nuclei / ffuf, `-rl`, scope, UA, RF1, caps, schéma `assets.json` INCHANGÉS. Limites : pages d'erreur identiques toujours regroupées ; katana n'envoie pas d'`Accept` (§HL1.5). NON prouvé, et même douteux, que l'`Accept` explique les hôtes perdus sur la cible réelle (§HL1.1). I763–I773, hyp. 971–986 ; I728 / I742 / I754 / I755 / I762 re-bornés, I669 étendu (§HL1.6).**
 >
@@ -680,6 +682,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.88 (2026-12-19, CC1 cost-control — cap $ dur par run, early-stop d'une piste sans progrès, coût qui crédite le prompt caching)** : contrat architect, base f0e7a4a, branche `feat/cost-control`. Voir §CC1 (fin du fichier). Étape 0 : les trois volets manquaient ; l'usage Anthropic était toujours « estimé », soit 10 à 18 fois le coût réel en simulation. Contrat : clés de tarif optionnelles (cache, région, prompt long) sur les 3 cartes ; `split_usage`, `call_bound`, `RunCost`, `RunCostReached` (`llm/cost.py`) ; `HaltingProvider.count_run` ; `orchestrator/run_control.py` NEUF ; `run_react(control=)`, `RuntimeDeps.control` ; `cmd_hunt` et 4 drapeaux ; `training/export.py`. §10, §S4.18.2 et I783 amendés ; hyp. 991 CLOSE. Écartés : `Halt` pour le cap par run, compteur persisté, cap sur `validate` et `campaign` (hyp. 1003). Fils-pièges MESURÉS (§CC1.8). I784–I798, hyp. 996–1007. Débloque : core-engineer (§CC1.9), puis reviewer.
 - **v1.87 (2026-12-19, PC1 prompt-caching-dialogue — le goal et le dialogue de la boucle modèle sont mis en cache ; les compteurs de cache sont tracés à chaque étape)** : contrat architect, base 9fd0ace, branche `feat/prompt-caching-dialogue`. Voir §PC1 (fin du fichier). Étape 0 : `cache_control` était déjà posé sur system + tools, pas sur le goal ni le dialogue, et les compteurs n'étaient jamais lus. Contrat : `_cached_messages`, `_reported` (`anthropic_provider.py`) ; deux champs optionnels sur `CompletionResult` et sur `TokenUsage` ; `_reported_sum`, `_step_tokens` (`react.py`). §10 amendé. Écartés : `tools` dans l'appel de réparation et élagage par paliers (changent ce que le modèle voit), affichage CLI. Fils-pièges MESURÉS : 7 rouges, tous git, aucun golden (§PC1.7). I774–I783, hyp. 987–995. Débloque : core-engineer (§PC1.8), puis reviewer.
 - **v1.86 (2026-12-19, HL1 recon-httpx-liveness — la sonde httpx envoie `Accept: */*`, sauf Accept déclaré par l'opérateur ; une 3xx est regroupée avec une autre seulement si leur cible de redirection absolue est la même)** : contrat architect, base c8dc52d, branche `fix/recon-httpx-liveness-transport`. Voir §HL1 (fin du fichier). Étape 0 : deux causes. Cause (b) : httpx sans `Accept` n'obtient rien là où curl obtient une 302. Cause (a), sous forme de post-filtrage : aucun filtre de statut, mais le regroupement de clones écartait du crawl les 3xx à corps vide (trouvé en revue). Contrat : `HTTPX_ACCEPT`, `_httpx_accept_args`, `run_httpx` amendé (`external.py`) ; `cluster_id`, `_cluster` amendés (`recon_pipeline.py`). Écartés : `-retries` (contourne `-rl`), `-fr` / `-fhr`, modification de `header_args`. Fils-pièges MESURÉS (§HL1.6). §S6-2.5 et I159 amendés. I763–I773, hyp. 971–986. Débloque : core-engineer (§HL1.7), puis reviewer.
 - **v1.85.1 (2026-12-17, BH25.1 finding-idempotency « clé d'instance » — révision de la tête BH25 LIVRÉE 00ed670 (alias utilisateur « BH-40 ») : la clé d'idempotence de `add_finding` devient l'INSTANCE CONCRÈTE `(origin, dedup_key, chemin concret, méthode)` ; `dedup_key` BH24 reste la clé de GROUPEMENT du rapport)** : contrat architect, base 00ed670 (commit par-dessus, même branche `feat/finding-idempotency`). Voir §BH25.12–§BH25.19 (fin du fichier). Prémisse vérifiée (§BH25.12) : `_idempotent_target` (`ledger.py:531–560`) compare `origin` + `dedup_key` PERSISTÉS (l.549–554) ; `dedup_key` = `dedup_key_of(famille, templated_path(chemin), title_param(titre), signal)` (l.358–359, l.384–389) — chemin TEMPLATÉ, AUCUNE méthode ⇒ `/items/1` + `/items/2` (et GET + POST) fusionnent, la remise validated→draft (§BH25.4) puis un rejet de `/items/2` rétracte le vrai positif `/items/1`. Chemin concret / méthode / param DISPONIBLES à l'émission sur les 12 sites (tableau §BH25.12), param seulement via le suffixe ` [p]` du titre (libre sur le chemin modèle `emit_finding`, `Endpoint.params` vide — emit_finding.py:161–171) ⇒ pas de STOP. Contrat FIGÉ (§BH25.13–§BH25.15) : clé d'instance, replis fail-safe, dérivation à la lecture sous le verrou (aucun champ persistant, aucun nom de module ni import ajouté). Tests (§BH25.16) : I756–I762 neufs ; I744 / I746 / I747 / I748 / I749 / I751 / I752 / I755 amendés dans `tests/test_finding_idempotency.py` ; les 3 fonctions I672 de `tests/test_hunter_toolbelt.py` REVIENNENT octet pour octet à d0bb99b (leurs émissions modèle sans ` [param]` ne fusionnent plus) ; T-1…T-6 et I669 / i660_d / I735 / I739 / I743 GARDÉS (mesuré : encore nécessaires). Fils-pièges MESURÉS (worktree jetable détaché sur 00ed670, patch d'essai conforme, suite complète) : SEULES rougeurs = les 6 tests BH25 dont l'attente reposait sur la fusion templatée / des lignes brutes sans hypothèse résolue, I672 ×4 (avant retour à d0bb99b) et I755 (ensemble AMENDÉ d'I672 périmé après ce retour) ; I743 / I743_b / I754 / I669 / i660_d / `CLI_IMPORTS_SHA` / I683 / I688 / goldens VERTS ⇒ AUCUN re-bornage. Suivis : param persistant pour le chemin modèle (hyp. 962), cas résiduel validated→draft (hyp. 966). I756–I762, hyp. 958–970. Débloque : core-engineer (§BH25.18), puis reviewer.
@@ -2895,6 +2898,8 @@ Pas de méthodologie (elle est dans les SKILL.md).
   latency_ms, outcome}`. Taggé `model_id` (base debug + futur fine-tune).
   **(v1.87, §PC1.3)** `tokens` gagne `cache_read` et `cache_creation`, OPTIONNELS : omis quand le
   fournisseur ne les rapporte pas ; `prompt` reste le total à valeur faciale.
+  **(v1.88, §CC1.4)** nouvelles valeurs d'`outcome`/`result` `cost_cap` et `early_stop` (outil
+  `<stopped>`, raison dans `observation_summary`) : dernier pas d'une piste coupée ; schéma inchangé.
   **(v1.18.1, S2.5-1, §H.1 ; LIVRÉ 867552a, dérive §H.8)** chaque append sous `flock(LOCK_EX)`
   du fichier lui-même (aucun nouveau fichier), descripteur `"ab"` non tamponné, fsync par append ;
   queue déchirée réparée (`durable.repair_tail`) avant chaque append ;
@@ -13290,7 +13295,9 @@ tariff:                     # OPTIONNEL ; absent ou null => carte NON TARIFÉE (
   Clés EXACTES ; clé inconnue, manquante ou en double ⇒ erreur : dès que la clé `tariff` est PRÉSENTE
   (même `null`), la carte ENTIÈRE est relue par un `SafeLoader` à clés uniques ; clé absente ⇒
   chargement inchangé.
-- Tokens en cache, frais par appel, remises : NON modélisés ; le prix d'entrée plein s'applique ; le
+- **[AMENDÉ v1.88, §CC1.3 : clés OPTIONNELLES de prix de cache, de région et de prompt long ; l'usage
+  `input_tokens`/`output_tokens` est réglé à ces prix ; la réservation compte le prompt au prix
+  d'écriture quand la carte met en cache]** Tokens en cache, frais par appel, remises : NON modélisés ; le prix d'entrée plein s'applique ; le
   tokenizer de la carte est APPROCHÉ pour un modèle payant (v1.25.3) ;
   l'opérateur déclare une borne HAUTE (une surtaxe d'écriture de cache doit y être incluse).
 ```python
@@ -13379,7 +13386,7 @@ class CostMeter:
   inférieur à une réserve par appel n'admet jamais aucun appel — viser ≥ 10 réserves.
 - **Lecture de coût de l'usage** *(v1.25.3)* — `llm/cost.py`, PURE, sans lever sur aucun JSON :
   `settled_cost(tariff, *, reserve, prompt_bytes=M, result) -> tuple[int, bool]` (montant, `estimated`).
-  `reported_usage` et `TokenMeter` INCHANGÉS. « entier » = `int` non `bool` ≥ 0 ; `cher` = max(prix
+  `reported_usage` et `TokenMeter` INCHANGÉS *(v1.88 : `reported_usage` lit aussi le dialecte Anthropic, §CC1.3)*. « entier » = `int` non `bool` ≥ 0 ; `cher` = max(prix
   d'entrée, prix de sortie). Soit `u = raw["usage"]` :
   | # | Condition | Effet |
   |---|---|---|
@@ -24432,7 +24439,7 @@ Le facteur d'écriture 1,25 vaut pour le TTL 5 min. Le facteur de lecture 0,1 es
 - **I780 compteurs** — rapportés ⇒ écrits, 0 compris ; absents ou invalides (`null`, `true`, négatif, flottant, chaîne) ⇒ clé omise et AUCUNE exception ; chaque clé est indépendante ; `tokens.prompt` toujours égal à la somme des trois compteurs. Étape avec réparation ⇒ somme des appels, y compris si la réparation échoue (`parse_failed`). `TokenUsage` refuse un négatif ou un `bool`. Fournisseur sans compteur ⇒ `tokens == {"prompt", "completion"}`.
 - **I781 consommateurs** — `campaign.usage.read_token_usage`, `xbow_solver._read_trajectory` et `training.read_steps` donnent le même résultat avec et sans les deux clés.
 - **I782 thinking et outils** — aucune clé `thinking`, `temperature`, `top_p` ni `tool_choice` dans le payload ; une réponse `thinking` + `tool_use` donne le même `CompletionResult` (texte, `tool_calls`, `finish_reason`, `raw`) que l'analyseur de 9fd0ace.
-- **I783 périmètre** (git ; saut si 9fd0ace absent) — 9fd0ace..arbre de travail : fichiers ⊆ {`PLAN.md`, les 4 fichiers de §PC1.3, le fichier neuf, les 5 tests de §PC1.7} ; `src/` == les 4 fichiers ; non suivis sous `src/` et `tests/` ⊆ {le fichier neuf} ; définitions amendées / ajoutées == le tableau ci-dessous et celui de §PC1.7, toute autre définition octet pour octet ; imports identiques sauf `CompletionResult` dans `react.py` ; marque `PC1 (PLAN §PC1.7)` dans chaque test touché ; `:(exclude)` ajoutés == MULTISET exact de §PC1.7 ; `tests/golden`, `tests/fixtures`, `tests/conftest.py`, `packaging`, `README.md`, `.claude`, `models` intacts.
+- **I783 périmètre** **[AMENDÉ v1.88, §CC1.8 : plage bornée à la tête livrée f0e7a4a ; l'arbre de travail est repris par I798]** (git ; saut si 9fd0ace absent) — 9fd0ace..arbre de travail : fichiers ⊆ {`PLAN.md`, les 4 fichiers de §PC1.3, le fichier neuf, les 5 tests de §PC1.7} ; `src/` == les 4 fichiers ; non suivis sous `src/` et `tests/` ⊆ {le fichier neuf} ; définitions amendées / ajoutées == le tableau ci-dessous et celui de §PC1.7, toute autre définition octet pour octet ; imports identiques sauf `CompletionResult` dans `react.py` ; marque `PC1 (PLAN §PC1.7)` dans chaque test touché ; `:(exclude)` ajoutés == MULTISET exact de §PC1.7 ; `tests/golden`, `tests/fixtures`, `tests/conftest.py`, `packaging`, `README.md`, `.claude`, `models` intacts.
 
 | Fichier `src/bughunter/` | Définitions amendées | Ajoutées |
 |---|---|---|
@@ -24447,7 +24454,7 @@ Limite des tests : I778 MODÉLISE les règles de cache. Seul un run réel avec u
 **Plafond de coût (`cost.py`, `halting.py`) : reste SÛR, aucun changement requis.**
 - Réservation : une écriture coûte 1,25× et `call_reserve` ne le modélise pas. Il faudrait, pour la dépasser, un prompt de plus de 51 200 tokens (64 000 / 1,25) ET moins de 1,25 octet par token : irréaliste.
 - Règlement : l'usage Anthropic n'a pas de `prompt_tokens`, donc `settled_cost` prend toujours la voie « estimé » : au moins la réservation, et chaque compteur déclaré au prix le plus cher (la sortie, 5× l'entrée sur les 3 cartes livrées). Mesuré sur 20 étapes : coût réel ≤ réservation ≤ montant inscrit, à chaque appel.
-- Conséquence : le plafond ne voit pas l'économie. Il peut même inscrire davantage, car une écriture est comptée deux fois (compteur à plat et objet `cache_creation`). Mesuré, cartes Opus : < 0,1 % de plus sur 6 étapes, 27 % sur 20 étapes élaguées. Un run NON SURVEILLÉ sous `budget.cost_per_24h` peut donc s'arrêter un peu plus tôt ; c'est la seule exception à l'invariant de tranche, et elle va dans le sens prudent.
+- **[CORRIGÉ v1.88, §CC1]** Conséquence : le plafond ne voit pas l'économie. Il peut même inscrire davantage, car une écriture est comptée deux fois (compteur à plat et objet `cache_creation`). Mesuré, cartes Opus : < 0,1 % de plus sur 6 étapes, 27 % sur 20 étapes élaguées. Un run NON SURVEILLÉ sous `budget.cost_per_24h` peut donc s'arrêter un peu plus tôt ; c'est la seule exception à l'invariant de tranche, et elle va dans le sens prudent.
 
 Écartées :
 - Marquer seulement le dernier message : après un élagage, le goal ne serait retrouvé que s'il est à moins de 20 blocs.
@@ -24488,8 +24495,246 @@ Marque `# PC1 (PLAN §PC1.7): …` dans chaque fichier ; aucune assertion suppri
 - **hyp. 988** breakpoint explicite sur le goal : `_assemble` retire l'historique le plus ancien ; tools + system + goal restent alors lisibles.
 - **hyp. 989** `None` (non rapporté) distinct de 0 (rapporté, aucun hit), et clé omise dans le JSONL : les records des autres fournisseurs ne changent pas.
 - **hyp. 990** un compteur invalide est ignoré, jamais une erreur : une donnée de facturation ne doit pas arrêter un hunt.
-- **hyp. 991** SUIVI : `settled_cost` et `reported_usage` ne connaissent pas les noms d'usage d'Anthropic, donc tout appel est « estimé » et le plafond surestime la dépense. À traiter dans une tranche dédiée, avec le tarif d'écriture 1,25× et de lecture.
+- **hyp. 991** **CLOSE (v1.88, §CC1.3)** — était SUIVI : `settled_cost` et `reported_usage` ne connaissent pas les noms d'usage d'Anthropic, donc tout appel est « estimé » et le plafond surestime la dépense. À traiter dans une tranche dédiée, avec le tarif d'écriture 1,25× et de lecture.
 - **hyp. 992** SUIVI : l'appel de réparation sans `tools` (L2). L'aligner changerait l'entrée du modèle.
 - **hyp. 993** L1 accepté : un drapeau « historique élagué » dans `CompletionRequest` éviterait le surcoût, mais le cas demande un run long à observations maximales.
 - **hyp. 994** les commentaires « system + tools » de `model_card.py` et des cartes deviennent incomplets, pas faux ; laissés tels quels pour ne pas élargir le périmètre.
 - **hyp. 995** version v1.87 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I774–I783, hyp. 987–995.
+
+## Incrément CC1 (cost-control) — cap $ dur par run, early-stop d'une piste sans progrès, coût qui crédite le prompt caching (FIGÉ v1.88, 2026-12-19 ; base f0e7a4a)
+
+**Invariants de tranche :**
+1. **Le cap $ par run n'est jamais dépassé.**
+2. **Un arrêt par cap ou par early-stop préserve tous les artefacts.**
+3. **L'accounting crédite le prompt caching** (cap par run ET `budget.cost_per_24h`).
+
+### CC1.1 Prémisse (Étape 0) — **Verdict : les trois volets manquent**
+- Aucun cap par run, aucun early-stop : la seule borne d'un hunt est `--max-steps` (défaut 6, maximum 20).
+- `budget.cost_per_24h` n'existe que pour le runner non surveillé (`CostMeter`, réservé puis réglé par `HaltingProvider`). Une commande attendue n'a pas de compteur (I76, I99).
+- Tout fournisseur de modèle passe déjà par `HaltingProvider`. `Halt` est une `BaseException` : levé dans `run_react`, il saute tout ce que `cmd_hunt` fait après la boucle (pas affichés, escalations).
+- hyp. 991 confirmée : l'usage Anthropic n'a pas de `prompt_tokens`, donc chaque appel est réglé « estimé », au moins à sa réservation. **L'écart avec le coût RÉEL est bien plus grand que les 27 % de §PC1.6**, qui comparaient à la réservation.
+
+**Mesuré (SIMULÉ)** : vrais `run_react`, `AnthropicProvider` et `settled_cost` ; faux serveur qui applique les règles de cache ; tokens ≈ caractères / 4 ; carte Opus, 400 tokens de sortie par appel. Aucun appel réel.
+
+| Run | coût réel | inscrit, f0e7a4a | inscrit, CC1 |
+|---|---|---|---|
+| 6 étapes, observations de 8 000 caractères | 0,1446 $ | 2,6771 $ (18,5×) | 0,1446 $ |
+| 20 étapes, 8 000 caractères | 0,7991 $ | 13,8174 $ (17,3×) | 0,7991 $ |
+| 20 étapes, 16 000 caractères (historique élagué) | 2,1869 $ | 21,2325 $ (9,7×) | 2,1869 $ |
+
+### CC1.2 Garde-fous
+Scope, User-Agent imposé, débit, pacer, kill-switch, prompts, `_assemble`, requêtes envoyées au modèle : INCHANGÉS. `MAX_STEPS_CAP` n'est pas relevé. `security/*`, `campaign/*`, `runner/*`, `mcp/*`, `eval/*`, `escalation/*`, `autohunt.py`, `verticals.py`, `_card_deps`, `_build_deps` : pas touchés. Le choix du modèle (BH-53) est hors périmètre. Aucun fichier persistant nouveau : le budget d'un run vit en mémoire.
+
+### CC1.3 Contrat — tarif et coût
+**Cartes** (`models/claude-*.yaml` et `src/bughunter/models/claude-*.yaml`, identiques octet pour octet). Prix relevés le 2026-12-19 sur platform.claude.com/docs/en/about-claude/pricing, USD par million :
+
+| Clé de `tariff` (toutes OPTIONNELLES) | Opus 5.5 | Sonnet 5.5 | Haiku 5.5 | Absente |
+|---|---|---|---|---|
+| `cache_read_per_mtok` | "0.20" | "0.10" | "0.01" | prix d'entrée plein |
+| `cache_write_per_mtok` (entrée de 5 min) | "5.00" | "2.50" | "0.125" | 1,25 × entrée, arrondi vers le haut |
+| `cache_write_1h_per_mtok` | "8.00" | "4.00" | "0.20" | max(2 × entrée, écriture 5 min) |
+| `region_multiplier` | "1.1" | "1.1" | "1.1" | 1 |
+| `long_prompt_over_tokens` / `long_prompt_multiplier` | — | — | 100000 / 5 | un seul prix |
+
+- La lecture vaut 0,05× l'entrée sur Opus et Sonnet, 0,1× sur Haiku : c'est une DONNÉE de carte, jamais un ratio dans le code. Un prix non déclaré ne donne jamais de remise.
+- `region_multiplier` : Anthropic facture 1,1× toutes les catégories quand l'inférence est épinglée aux États-Unis, ce qu'un réglage de workspace peut imposer sans que la requête le dise.
+- `long_prompt_*` : deux entiers YAML ≥ 1, ensemble ou pas du tout ; au-dessus du seuil (prompt ENTIER, cache compris), tous les prix sont multipliés. Inatteignable avec le budget livré de 64 000 tokens, mais un budget relevé à la main serait sinon compté 5× trop bas.
+- Montants : grammaire `micro_units` existante ; clé inconnue ou en double refusée comme avant ; `region_multiplier` < 1 refusé. Commentaires des cartes : date et prix à jour, retirer « cache-write surcharges are not modelled ».
+
+**`llm/model_card.py`**
+```python
+@dataclass(frozen=True)
+class Tariff:
+    currency: str; input_micro: int; output_micro: int          # inchangés
+    cache_read_micro: int | None = None
+    cache_write_micro: int | None = None
+    cache_write_1h_micro: int | None = None
+    long_prompt_tokens: int | None = None
+    long_prompt_factor: int = 1
+    region_micro: int = 1_000_000                                # 1_100_000 = 1.1
+    @property
+    def cache_prices(self) -> tuple[int, int, int]: ...          # (lecture, 5 min, 1 h), replis inclus
+_TARIFF_PRICES: dict[str, str]; _TARIFF_INTS: dict[str, str]     # NEUFS : clé YAML -> champ
+def _optional_tariff(...)                                        # amendé
+```
+**`llm/cost.py`** (PUR, entiers seuls, aucune division vraie ; `security/cost.py` n'est pas touché)
+```python
+class SplitUsage(NamedTuple):      # plain, read, write, write_1h, output: int ; coherent: bool ; .prompt
+def split_usage(usage: dict[str, Any]) -> SplitUsage | None: ...
+def call_bound(card, req, counted: int | None = None) -> int: ...
+def money(picos: int) -> str: ...  # 4 décimales, arrondi vers le HAUT
+class RunCostReached(RuntimeError): ...
+class RunCost:                     # EN MÉMOIRE : currency, cap|None, spent, calls, estimated_calls, refused|None
+    def fits(self, amount: int) -> bool: ...
+    def refuse(self, amount: int) -> RunCostReached: ...   # verrou : un refus est définitif
+    def reason(self) -> str: ...
+    def book(self, amount: int, *, estimated: bool) -> None: ...
+def _billed(...), _worst_cost(...), _call_size(...)        # internes ; _DEFAULT_REGIONS
+```
+- `split_usage` : `None` si `prompt_tokens` ou `completion_tokens` est présent (dialecte actuel : lecture INCHANGÉE, y compris les remises non créditées, L5), ou si `input_tokens` / `output_tokens` n'est pas un entier ≥ 0. Sinon entrée + lecture + écriture 5 min + écriture 1 h + sortie ; `null` = 0. **[AMENDÉ, revue N1]** Clé `cache_read_input_tokens` ou `cache_creation_input_tokens` ABSENTE ⇒ incohérent, donc « estimé » : l'API les rapporte toujours, leur absence est un doute.
+- **Ambigu ⇒ plus cher** : ventilation `cache_creation` absente ou `null` ⇒ toute l'écriture au prix 1 h, sans être « estimé ». Ventilation ≠ compteur à plat, ventilation illisible, ou compteur de cache invalide ⇒ incohérent, donc « estimé » : au moins la réservation, et jamais moins que le déclaré.
+- `settled_cost` garde U0–U11, D1–D6 et N de §S4.18.2 ; avec un `SplitUsage`, `p0` = prompt total, `c0` = sortie, et la base est la somme des cinq compteurs à leur prix. `inference_geo` hors `None` / `"global"` / `"not_available"` ⇒ × `region_micro` (non déclaré ⇒ estimé). `speed` autre que `"standard"` ⇒ estimé.
+- `_worst_cost` (appel pas encore envoyé) : avec `prompt_caching`, tout le prompt au prix d'écriture 5 min s'il dépasse l'entrée ; × région ; × prompt long. `reserve_cost` et `call_reserve` l'utilisent : la réservation 24 h d'Opus passe de 0,42 à 0,53 $. Carte sans cache ni multiplicateur ⇒ montants identiques à f0e7a4a.
+- `call_bound` = `call_reserve` SANS le plancher de 64 000 tokens : min(octets des messages, `counted`) + schéma des outils + cadrage + plafond de sortie.
+
+**`llm/halting.py`**
+```python
+class HaltingProvider:
+    run: RunCost | None = None
+    def count_run(self, run: RunCost, count: Callable[[list[ChatMessage]], int] | None = None) -> None: ...
+```
+- Ordre : `halts.check()`, `halts.check_llm()`, admission du run, puis le chemin actuel inchangé (jetons, réservation 24 h, appel, règlement). Un refus du run n'écrit et n'envoie rien.
+- Admission : `call_bound` en octets ; s'il ne tient pas et que `count` existe, nouvelle borne avec le compte EXACT du fournisseur (`TokenizerUnavailable` ⇒ on garde la première) ; si elle ne tient pas non plus, `raise run.refuse(borne)`. Les appels de réparation passent par là aussi.
+- Après l'appel, `book` TOUJOURS, dans un `finally` : le montant de `settled_cost(reserve=borne)` ; la borne, « estimée », si l'appel a levé ou si l'usage est illisible ou absurde (≥ `PICO_BOUND`).
+- `reported_usage` lit aussi ce dialecte : `(prompt total à valeur faciale, sortie)`. Incohérent ou prompt nul ⇒ `None` (réserve), comme avant. Conséquence : le budget de jetons 24 h compte désormais les jetons réels, plus 72 192 par appel.
+- Sans `count_run` : comportement de f0e7a4a, octet pour octet.
+
+### CC1.4 Contrat — cap par run et arrêt propre
+**`orchestrator/react.py`** — `run_react(..., control: RunControl | None = None)`, EN DERNIER. `None` ⇒ rien ne change (MCP, campaign, validate, surface, xbow, bench).
+- Avant chaque étape, juste après `_check_llm_stop`, donc avant le tokenizer : `track.stop()`. `RunCostReached` est attrapé au premier appel ET dans la réparation. Dans les trois cas la boucle finit comme après un `final` : elle REND les pas déjà faits.
+- Le dernier pas journalise la raison : outil `<stopped>` (réparation : `<unparsed>`, avec les tokens déjà payés), `result` = `outcome` = `cost_cap` ou `early_stop`, `observation_summary` = la raison, `done=True`. `log_step` fait un fsync.
+- Conséquences : un draft déjà émis est sur disque ; une sonde de verticale qui a répondu avant l'arrêt donne son hypothèse et son finding ; un point non sondé n'est PAS marqué testé, donc un run suivant le reprend.
+
+**`orchestrator/pipeline.py`** — `RuntimeDeps.control: RunControl | None = None`, DERNIER champ ; `_subtask` le passe. Rien d'autre.
+
+**`cli.py`** — `cmd_hunt` et `build_parser` seuls, aucun nom de module ajouté.
+- `--max-cost MONTANT` : défaut AUCUN. Grammaire `micro_units` (`2`, `0.50`), dans la devise du tarif de la carte. Invalide, nul, ou carte sans tarif ⇒ message et **exit 2** avant tout runtime.
+- `RunControl.for_card(...)` après la résolution du scope, avant `_build_deps`. Puis `http.arm_availability_breaker()` reste l'instruction qui SUIT la liaison de `http` (I652) ; ensuite `deps.control = control` et `deps.provider.count_run(control.cost, deps.budget.count_messages si card.tokenizer == "anthropic" sinon None)`. Un cap demandé sur un fournisseur qui n'est pas un `HaltingProvider` ⇒ message et **exit 2**, aucun appel, jamais un cap muet. Sans cap sur un tel fournisseur : le run a lieu, aucune ligne `model cost`, et le seuil $ de l'early-stop est inactif (rien n'est compté).
+- Plusieurs verticales : un early-stop laisse passer la suivante ; un cap atteint finit le travail du modèle (chaque sous-tâche restante journalise un pas `cost_cap`, sans aucun appel), et la passe auto, sans modèle, tourne quand même.
+- Fin de commande (deux chemins), avant `next:` et avant la ligne `escalations:` qui reste la dernière : `control.summary()`, soit `early stop: …` par piste coupée, puis, avec un tarif et un fournisseur comptable, `model cost: 0.0711 USD, 6 call(s), 0 estimated`, puis `stopped: …` si le cap est atteint. Carte sans tarif et sans arrêt ⇒ sortie inchangée.
+- **Exit 20** (`HALT_EXIT["COST_BUDGET"]`) si le cap a arrêté le run, APRÈS toutes les écritures ; early-stop ⇒ 0.
+
+**`training/export.py`** — `cost_cap` et `early_stop` sont terminaux (`CUT_OUTCOMES` ⊂ `TERMINAL_OUTCOMES`) et l'épisode est `unlabeled` / `run_cut`. Sans cela, deux sous-tâches fusionneraient et une coupe de budget serait étiquetée « mauvais » modèle.
+
+**De combien un run s'arrête avant le cap.** Un cap dur exige que le PIRE coût du prochain appel tienne : l'arrêt survient donc au plus un « pire appel » sous le cap. Simulé, carte Opus, observations de 8 000 caractères :
+
+| `--max-cost` | dépensé, octets seuls | dépensé, CC1 (compte exact) |
+|---|---|---|
+| 0.10 | 0 (aucun appel) | 0 (aucun appel) |
+| 0.30 | 0 (aucun appel) | 0,04 $ |
+| 0.50 | 0,08 $ | 0,19 $ |
+| 1 | 0,23 $ | 0,62 $ |
+| 2 | 0,98 $ | 1,72 $ |
+
+- Pire appel d'Opus : 0,25 $ au début, environ 0,55 $ à 64 000 tokens, dont 0,18 $ de plafond de sortie. Sonnet : la moitié. Haiku : environ 0,014 $.
+- Cap plus petit qu'un appel ⇒ rien n'est envoyé au modèle, exit 20, et la raison donne la somme nécessaire. Conseil du README : au moins 1 $ sur Opus.
+
+### CC1.5 Contrat — early-stop (`orchestrator/run_control.py`, NEUF)
+```python
+StopKind = Literal["cost_cap", "early_stop"]; STOPPED_TOOL = "<stopped>"
+DEFAULT_STALL_CALLS = 40; DEFAULT_STALL_COST = "0.30"; DEFAULT_STALL_SECONDS = 300
+MAX_NOVEL_PER_ACTION = 3
+@dataclass(frozen=True)
+class TrackLimits: tool_calls: int | None; cost: int | None; seconds: int | None      # None = éteint
+def fingerprint(call: ToolCall, summary: str, facts: dict[str, Any]) -> tuple[object, ...]: ...
+class Track:
+    def observe(self, call, summary, facts: dict[str, Any] | None) -> None: ...
+    def stop(self) -> tuple[StopKind, str] | None: ...
+@dataclass
+class RunControl:                  # limits, cost: RunCost | None, clock=time.monotonic, stops: list[str]
+    @classmethod
+    def for_card(cls, card, *, max_cost=None, stall_calls=40, stall_cost=None, stall_seconds=300) -> RunControl: ...
+    def spent(self) -> int: ...
+    def track(self, label: str) -> Track: ...
+    capped: bool                   # propriété
+    def summary(self) -> list[str]: ...
+```
+- **Piste** = un appel de `run_react` : un goal, ou un point d'une verticale.
+- **Seuils** : `--stall-calls 40`, `--stall-cost 0.30`, `--stall-seconds 300`, mesurés DEPUIS LE DERNIER PROGRÈS, pas depuis le début. Le premier atteint (≥) arrête la piste. `0` éteint un seuil ; négatif ⇒ exit 2. `--stall-cost` donné sans tarif ⇒ exit 2 ; par défaut sans tarif, ce seuil est inactif. Actifs par défaut pour `hunt` seulement.
+- Contrôle ENTRE deux appels : un dépassement du seuil $ est borné par le cap, pas par l'early-stop.
+- **Progrès** = un pas dont l'outil a rendu une observation (`facts` non `None`) dont l'empreinte est nouvelle dans la piste. Refus de scope, erreur d'outil, outil inconnu : jamais un progrès.
+- **Empreinte** = (outil, `facts["status"]`, `facts["finding_id"]` si `facts["accepted"] is True` sinon `None`, résumé masqué). Sont masqués : les valeurs que le modèle a lui-même envoyées (≥ 4 caractères ; pour une URL, aussi chemin, query et valeurs, formes décodées comprises), puis tout mot contenant un chiffre (heure, compteur, id, nonce, fichier de preuve) ou de 24 caractères opaques et plus. La même page 404 sous dix URL n'est donc un progrès qu'une fois.
+- **Un finding nouvellement enregistré est un progrès** : sans son id, deux drafts acceptés du même genre sur deux URL auraient le même résumé masqué. BH25 rend l'id existant quand la même instance est ré-émise : la répéter n'est pas un progrès. Un draft que BH25 ne peut pas fusionner reçoit un id neuf à chaque fois ; `MAX_NOVEL_PER_ACTION` borne alors le même appel.
+- **Prédicat de gating** : aucun code ne porte ce nom. Le verrou réel est `emit_finding`, dont le vérificateur refuse avec une RAISON. Une raison NOUVELLE est une observation nouvelle, donc un progrès ; la même raison répétée n'est ni un échec ni un progrès. Tout prédicat de sonde ou réponse HTTP suit la même règle, sans cas spécial.
+- `MAX_NOVEL_PER_ACTION` : le MÊME appel (outil et arguments canoniques) ne compte comme progrès que 3 fois, sinon une page au texte aléatoire relue en boucle ne serait jamais coupée.
+- Le seuil de 40 appels est INATTEIGNABLE aujourd'hui (`MAX_STEPS_CAP` = 20) ; $ et temps agissent déjà. Il prendra effet si ce maximum est relevé.
+
+### CC1.6 INVARIANTS (binaires ; fichier NEUF `tests/test_cost_control.py` ; `httpx.MockTransport`, horloge injectée, aucun réseau, aucun vrai modèle)
+- **I784 cap dur** — fournisseur qui facture à chaque appel jusqu'à sa borne, sur une grille de caps, de cartes et de tailles ⇒ la somme facturée ≤ cap ; l'appel refusé n'atteint jamais `inner.complete` ; un refus est définitif, même pour un appel plus petit ; réparations comprises.
+- **I785 arrêt propre** — vrai `cli.main(["hunt", …, "--max-cost"])`, chemin libre : draft émis avant le cap ⇒ `findings.jsonl` le contient, la trajectoire contient tous les pas et la raison en dernier, l'escalation d'un POST mutant refusé avant le cap est enregistrée, les pas et `stopped:` sont affichés, exit 20, aucune trace d'exception. Cap < un appel ⇒ 0 appel, même sortie propre.
+- **I786 cap et verticales** — deux verticales : sonde répondue puis cap ⇒ le finding est persisté ; la seconde ne fait AUCUN appel et son endpoint reste non testé ; la passe auto tourne ; exit 20. Early-stop dans la première ⇒ la seconde tourne ; exit 0.
+- **I787 coût Anthropic exact** — vecteurs calculés à la main sur les 3 cartes : entrée, lecture, écriture 5 min et 1 h, sortie, chacun à SON prix ; `null` = 0 ; `inference_geo: "us"` ⇒ × 1,1 ; Haiku 100 000 / 100 001 tokens ⇒ × 1 / × 5 ; `thinking_tokens` non compté en plus ; `estimated` faux.
+- **I788 doute ⇒ plus cher** — ventilation absente ⇒ prix 1 h ; clé de compteur de cache absente ⇒ `(≥ réserve, True)` ; ventilation ≠ total, compteur négatif, flottant ou chaîne, `speed: "fast"`, région sans multiplicateur, chiffre non couvert ⇒ `(≥ réserve, True)`. Jamais sous le coût réel calculé par un oracle indépendant, sur un tirage aléatoire ; jamais d'exception.
+- **I789 cartes** — les 3 cartes livrées portent les valeurs de §CC1.3 ; copies identiques ; clés absentes ⇒ replis vers le haut ; `long_prompt_*` seul, nul, booléen ou quoté ⇒ `ModelCardError` qui nomme la clé, jamais la valeur ; `region_multiplier` < 1 refusé.
+- **I790 borne d'un appel** — `call_bound` ≥ coût réel pour tout usage dont le prompt ≤ octets et la sortie ≤ `max_tokens`, tout en écriture et région US compris ; `counted` ne fait que baisser la borne ; le compteur du fournisseur n'est appelé QUE si la borne en octets ne tient pas ; sa panne garde la première borne.
+- **I791 les deux budgets** — même appel, `CostMeter` et `RunCost` armés ⇒ le même montant est inscrit dans les deux ; refus du run ⇒ `cost.json` absent ou intact ; `TokenMeter` inscrit (prompt total, sortie), non estimé. Sans `count_run`, aucun `RunCost` ; une commande attendue ne crée aucun fichier sous `.runner/` (I76, I99).
+- **I792 appel qui échoue** — exception, `KeyboardInterrupt`, usage absent ou absurde ⇒ la borne est inscrite, l'exception d'origine est relevée.
+- **I793 long run caché** — `CacheServer` de §PC1.5, carte Opus, 20 étapes : le total de `RunCost` == le coût réel calculé par le serveur ; un cap à ce total + un pire appel laisse finir les 20 étapes, alors que le règlement de f0e7a4a inscrit plus de 10× le réel.
+- **I794 early-stop déclenché** — la même page d'erreur sous des URL différentes, avec heure et id variables ; la même raison de refus répétée ; le même draft ré-émis (même `finding_id`) ; scope refusé et erreurs d'outil : arrêt au seuil exact, pour chacun des trois seuils ; raison dans la trajectoire et sur stdout.
+- **I795 early-stop NON déclenché** — `emit_finding` refusé avec des raisons successives différentes, deux drafts acceptés du même genre sur des URL différentes (chacun remet les compteurs à zéro), sondage `pending` puis `ready`, objets au contenu différent : compteurs remis à zéro à chaque nouveauté, piste menée au bout au-delà de chaque seuil cumulé depuis le début. Seuil − 1 ⇒ pas d'arrêt. Page au texte aléatoire relue par le même appel ⇒ coupée (3 nouveautés au plus).
+- **I796 drapeaux** — montants et entiers invalides, carte sans tarif ⇒ exit 2, rien écrit ni envoyé ; sans aucun drapeau, défauts de §CC1.5 et aucun cap ; `0` éteint un seuil.
+- **I797 appelants intacts** — arguments d'outil imbriqués sur ≥ 3000 niveaux ⇒ même fin de `hunt` qu'à f0e7a4a (exit, escalations) : l'observation du progrès ne lève jamais (revue B1) ; sans `control`, `run_react` rend les mêmes `StepResult` et les mêmes records que f0e7a4a ; validate, surface, campaign, MCP, xbow ne passent aucun `control` (AST) ; export : `run_cut` non étiqueté, épisodes non fusionnés.
+- **I798 périmètre** (git ; saut si f0e7a4a absent) — f0e7a4a..arbre de travail : fichiers ⊆ la liste close de §CC1.9 ; `src/` == celle-ci ; non suivis sous `src/` et `tests/` ⊆ {`run_control.py`, le fichier neuf} ; définitions amendées / ajoutées == tableaux ci-dessous et de §CC1.8, toute autre octet pour octet ; imports ajoutés == liste exacte ; marque `CC1 (PLAN §CC1.8)` dans chaque test touché ; `:(exclude)` ajoutés == MULTISET exact ; `tests/golden`, `tests/fixtures`, `tests/conftest.py`, `.claude`, `configs` intacts.
+
+| Fichier `src/bughunter/` | Définitions amendées | Ajoutées |
+|---|---|---|
+| `llm/model_card.py` | `Tariff`, `_optional_tariff`, `ModelCard` (commentaire de `tariff`) | `_TARIFF_PRICES`, `_TARIFF_INTS` |
+| `llm/cost.py` | `call_cost`, `reserve_cost`, `call_reserve`, `settled_cost`, `__all__` | les noms de §CC1.3 |
+| `llm/halting.py` | `reported_usage`, `HaltingProvider` | — |
+| `orchestrator/react.py` | `StepResult` (commentaire), `run_react` | — |
+| `orchestrator/pipeline.py` | `RuntimeDeps`, `_subtask` | — |
+| `orchestrator/run_control.py` | — | NEUF |
+| `training/export.py` | `TERMINAL_OUTCOMES`, `label_episode` | `CUT_OUTCOMES` |
+| `cli.py` | `cmd_hunt`, `build_parser` | — (4 imports de `run_control`) |
+
+### CC1.7 Alternatives écartées, limites connues
+Écartées :
+- `Halt` pour le cap par run : saute l'affichage, les escalations et le finding d'une sonde déjà répondue.
+- Contrôle APRÈS l'appel seulement : le dernier appel dépasserait le cap.
+- `call_reserve` comme borne : 0,53 $ dès le premier appel d'Opus.
+- Réduire `max_tokens` près du cap : change ce que le modèle produit.
+- Compteur persisté pour une commande attendue : contredit I76 / I99, et un run n'a pas de fenêtre.
+- Nombre de faits ou jugement du modèle comme mesure de progrès : l'un varie sans rien apprendre, l'autre n'est pas déterministe.
+
+Limites connues :
+- **L1 garantie** : elle vaut pour ce que le fournisseur DÉCLARE et pour un prix de carte exact. Non bornés, comme en §S4.18.2 : frais hors tokens, prix changé, facturation au-delà de `max_tokens`. La limite de dépense de la clé reste le vrai filet.
+- **L2 périmètre du cap** : `hunt` seul. `validate` écrirait `retracted` pour un finding non sondé : un cap y exige un autre arrêt. `campaign run|resume` mettrait la campagne en pause 20 avec des textes et un état (`last_exit`) qui renvoient à `runner release --budget` (hyp. 1003).
+- **L3 contenus purement numériques** : deux réponses qui ne diffèrent que par des nombres ont la même empreinte. Sans effet avant 0,30 $ ou 300 s sans autre nouveauté ; `--stall-* 0` l'éteint.
+- **L4 hasard en lettres** : une page au texte aléatoire lue sous des URL différentes compte comme progrès ; `--max-steps` et le cap bornent le run.
+- **L5 autres fournisseurs** : `prompt_tokens_details.cached_tokens` reste au plein tarif (surestimé, jamais sous-estimé).
+- **L6 chemin sans modèle** : un hunt purement auto ignore les quatre drapeaux, valeur invalide comprise : aucun modèle, coût nul.
+- **L7 run interrompu** : kill-switch, Ctrl-C ou erreur d'API gardent leur sortie d'avant, sans la ligne `model cost`. Les artefacts sont sur disque.
+- **L8 montant INSCRIT au-dessus du cap** : `call_bound` suppose l'écriture au prix 5 min, seule durée que bughunter demande ; une écriture sans ventilation est inscrite au prix 1 h, et un usage contradictoire au prix le plus cher. Si une réponse omettait la ventilation, le total INSCRIT pourrait dépasser le cap alors que la facture, elle, ne le dépasserait pas. Un seul appel est concerné : le suivant est refusé. Borner au prix 1 h arrêterait tous les runs plus tôt pour un cas que l'API documentée ne produit pas.
+- **L9 draft non fusionnable réémis** : BH25 ne fusionne un draft du modèle que si son titre finit par le paramètre (`… [q]`). Sans lui, chaque réémission reçoit un nouvel id et compte comme progrès : le même appel est borné à 3, un appel reformulé ou aux captures différentes ne l'est que par `--max-steps` et le cap. Accepté : le doute profite à la piste.
+
+### CC1.8 Tests et fils-pièges à amender — MESURÉS (correctif d'essai complet dans un worktree jetable, `uv run pytest` entier)
+Premier passage : 16 rouges sur 16995, tous des épingles de périmètre ou de signature. AUCUN test de comportement, aucun golden, aucun vecteur de coût existant. Le câblage placé APRÈS l'armement du disjoncteur évite I652 ; les retouches de documentation en ajoutent 4. Après les amendements ci-dessous : suite entière VERTE (0 rouge), ruff et mypy verts (166 fichiers), hors `tests/test_cost_control.py`. Marque `CC1 (PLAN §CC1.8)` partout.
+
+| Test (`tests/`) | Retouche |
+|---|---|
+| `test_availability_breaker.py` (I653_b, I654_a, I654_b) | `CC1_CLI_PRE` = valeur f0e7a4a de `build_parser`, ajoutée au digest et à `cli_skip` ; excludes `llm/{cost,halting,model_card}.py`, `orchestrator/{pipeline,run_control}.py`, `packaging/systemd/README.md` |
+| `test_escalation_availability.py` (I636 ×2, I637) | `CLI_IMPORTS_SHA` recalculé EN DIRECT (`CLI_NAMES_SHA` inchangé) ; les 6 mêmes excludes |
+| `test_escalation_notebook.py` (I623 ×2) | `CLI_PINS["cmd_hunt"]` recalculé EN DIRECT ; excludes `orchestrator/{pipeline,run_control}.py` |
+| `test_hunter_toolbelt.py` (I665, I667, I669, I673, I683) | I665 : `training/export.py` retiré du `--quiet` ; I667 et I673 : exclude `orchestrator/pipeline.py` ; I669 : `allowed` += les fichiers de §CC1.9, dont `tests/test_cost_control.py` et `tests/test_partial_refused.py` ; I683 : l'ajout de `run_control.py` est le SEUL admis |
+| `test_partial_refused.py` (`test_seams_are_final_defaulted_none`) | les DEUX derniers paramètres et champs sont `sent_count`, `control` ; même discipline |
+| `test_prompt_caching.py` (I783 ×2) | `PC1_HEAD = "f0e7a4a"`, `_need_head` ; comparaisons `BASE..PC1_HEAD`, sources lues par `git show` ; contrôle des non-suivis repris par I798 |
+| `test_scope_asset_types.py` (I701) | excludes `README.md`, `packaging/systemd/README.md` |
+| `test_scope_identity.py` (I688 ×2) | nouveau fichier `src/` admis : `run_control.py` seul ; exclude `packaging/systemd/README.md` ; bloc exact du README lu à f0e7a4a |
+
+- Le second test I683 (`…_escalation_and_vuln_trees…`), rouge au premier passage, n'est PAS à retoucher : `security/cost.py` n'est finalement pas modifié.
+- I715 (bornée à 95893e7), I729, I743, I755, I762, I770 : rien à faire. `CLI_IMPORTS_SHA` et `cmd_hunt` : recalculer, ne pas recopier du contrat.
+- Le comptage de §CC1.1 et le tableau de §CC1.4 viennent du même correctif d'essai. Vérifié de plus par de vrais `cli.main(["hunt", …])` hors ligne : cap 0.30 ⇒ 6 appels, draft sur disque, exit 20 ; cap 0.05 ⇒ 0 appel, exit 20 ; `--stall-calls 4` ⇒ arrêt, exit 0.
+
+### CC1.9 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : les 8 fichiers `src/` du tableau de §CC1.6 ; les 6 cartes ; `README.md` (section « Cost cap » : clés de cache, 0,53 $, retirer « not modelled », `hunt --max-cost` et les trois `--stall-*`, exit 20, conseil ≥ 1 $ sur Opus) ; `packaging/systemd/README.md` (mêmes corrections) ; `tests/test_cost_control.py` (NEUF, I784–I798) ; les 8 tests de §CC1.8. Docstrings de `cost.py`, `halting.py` et commentaire `tariff` de `ModelCard` à jour. Gate `./scripts/check.sh` VERTE, jamais `--no-verify` ; compte en HAUSSE vs 16995. Ni merge, ni push.
+- **reviewer** — cap réellement dur, arrêt propre, early-stop non abusif, coût du cache, non-régression, périmètre. Mutants (chacun ⇒ ≥ 1 test rouge) :
+  - coût : lecture au prix d'entrée ; lecture à 0,1× codé en dur ; écriture au prix d'entrée ; 5 min et 1 h inversés ; ventilation absente ⇒ prix 5 min ; ventilation ≠ total acceptée ; compteur invalide lu 0 et « cohérent » ; repli de lecture à 0 ; multiplicateur de région ou de prompt long ignoré ; `>` ⇒ `>=` au seuil de 100 000 ;
+  - cap : `<=` ⇒ `<` et `<=` ⇒ toujours vrai dans `fits` ; admission après l'appel ; borne sans prix d'écriture, sans outils, ou sans sortie ; refus non verrouillé ; `book` oublié sur exception ; réparation non comptée ; `counted` pris sans `min` ; compteur exact appelé à chaque étape ; admission APRÈS la réservation 24 h ;
+  - arrêt : `RunCostReached` non attrapé dans la réparation ; raison non journalisée ; `Halt` levé à la place ; exit 0 sur cap ; exit 20 sur early-stop ; passe auto sautée après un cap ; `control` non passé par `_subtask` ;
+  - progrès : mesure depuis le début de la piste ; toute observation compte ; aucun masquage ; valeurs envoyées non masquées ; statut HTTP absent de l'empreinte ; `finding_id` absent de l'empreinte ; `finding_id` lu sans `accepted` ; refus de scope compté ; pas de plafond par appel identique ; `0` ⇒ arrêt immédiat ; un seuil ignoré.
+- Mesure réelle : demande une clé et un run facturé. Comparer `model cost:` à la console Anthropic. Décision de l'utilisateur.
+
+### CC1.10 Hypothèses prises (CC1)
+- **hyp. 996** le cap est un retour normal de `run_react`, pas une exception qui traverse la CLI : c'est ce qui garantit l'invariant 2 sans dupliquer la fin de `cmd_hunt`.
+- **hyp. 997** pas de cap par défaut : un défaut couperait des runs existants ; l'early-stop, lui, est actif par défaut comme demandé.
+- **hyp. 998** exit 20 pour un cap, 0 pour un early-stop : un script peu surveillé doit distinguer un run incomplet d'un run fini.
+- **hyp. 999** compte exact demandé au fournisseur seulement près du cap : `count_tokens` n'est pas facturé, mais coûte un aller-retour par message.
+- **hyp. 1000** la borne compte TOUT le prompt en écriture, même quand il sera lu : le cache peut avoir expiré.
+- **hyp. 1001** `region_multiplier` et `long_prompt_*` ajoutés hors du brief : sans eux, « jamais sous-estimer » serait faux pour un workspace épinglé aux États-Unis ou un budget de contexte relevé.
+- **hyp. 1002** empreinte sur l'observation masquée plutôt que sur les `facts` : les outils n'ont pas de schéma commun, et le résumé est exactement ce que le modèle apprend. Deux exceptions, exactes et stables : le statut HTTP et l'id d'un finding accepté.
+- **hyp. 1003** SUIVI : `--max-cost` pour `campaign run|resume` (`Halt(COST_BUDGET)` ⇒ pause sans tentative perdue ; demande ses propres textes) et pour `validate` (demande de ne pas écrire `retracted` sans sonde), puis MCP et bench.
+- **hyp. 1004** SUIVI : relever `MAX_STEPS_CAP` rendrait le seuil de 40 appels effectif ; à décider avec une mesure, pas ici.
+- **hyp. 1005** SUIVI : `.claude/commands/bh-hunt.md` ne mentionne ni les nouveaux drapeaux ni l'exit 20.
+- **hyp. 1006** SUIVI : créditer `cached_tokens` pour un fournisseur compatible OpenAI (L5).
+- **hyp. 991 CLOSE** par §CC1.3.
+- **hyp. 1007** version v1.88 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I784–I798, hyp. 996–1007.

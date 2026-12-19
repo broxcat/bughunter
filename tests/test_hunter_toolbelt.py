@@ -536,7 +536,7 @@ def test_i665_mcp_and_xbow_untouched() -> None:
     if _git_show(BASE, "src/bughunter/cli.py") is None:
         pytest.skip("git history unavailable")
     diff = subprocess.run(["git", "diff", "--quiet", BASE, "--", "src/bughunter/mcp",
-                           "src/bughunter/eval/xbow_solver.py", "src/bughunter/training/export.py"],
+                           "src/bughunter/eval/xbow_solver.py"],  # CC1 (PLAN §CC1.8): I798
                           cwd=REPO, capture_output=True, check=False)
     assert diff.returncode == 0
 
@@ -608,6 +608,8 @@ def test_i667_auto_hunt_deterministic_path_is_byte_for_byte_the_base() -> None:
               ":(exclude)src/bughunter/orchestrator/autohunt.py",
               # PC1 (PLAN §PC1.7): per-FILE, compensated by I783
               ":(exclude)src/bughunter/orchestrator/react.py",
+              # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+              ":(exclude)src/bughunter/orchestrator/pipeline.py",
               # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
               ":(exclude)tests/golden/routing_single_card.json",
               ":(exclude)tests/golden/burp_off.json",
@@ -707,6 +709,14 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/eval/logger.py", "src/bughunter/llm/anthropic_provider.py",
         "src/bughunter/llm/provider.py", "src/bughunter/orchestrator/react.py",
         "tests/test_prompt_caching.py",
+        # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+        "src/bughunter/llm/cost.py", "src/bughunter/llm/halting.py",
+        "src/bughunter/llm/model_card.py", "src/bughunter/orchestrator/pipeline.py",
+        "src/bughunter/orchestrator/run_control.py", "src/bughunter/training/export.py",
+        *(f"{d}/claude-{n}.yaml" for d in ("models", "src/bughunter/models")
+          for n in ("haiku", "opus", "sonnet")),
+        "packaging/systemd/README.md", "tests/test_partial_refused.py",
+        "tests/test_cost_control.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -1021,6 +1031,8 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               ":(exclude)src/bughunter/orchestrator/autohunt.py",
               # PC1 (PLAN §PC1.7): per-FILE, compensated by I783
               ":(exclude)src/bughunter/orchestrator/react.py",
+              # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+              ":(exclude)src/bughunter/orchestrator/pipeline.py",
               # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
               ":(exclude)tests/golden/routing_single_card.json",
               ":(exclude)tests/golden/burp_off.json",
@@ -2066,4 +2078,7 @@ def test_i683_no_new_source_file_since_base() -> None:
     out = subprocess.run(["git", "diff", "--name-status", "--diff-filter=A", STEP1B_BASE, "--",
                           "src/bughunter"], cwd=REPO, capture_output=True, check=False)
     added = [ln for ln in out.stdout.decode().splitlines() if ln.strip()]
-    assert added == [], f"unexpected new src files: {added}"
+    # CC1 (PLAN §CC1.8): run_control.py is the ONLY admitted addition, compensated by I798
+    # (absent from this list as long as it is untracked)
+    assert set(added) <= {"A\tsrc/bughunter/orchestrator/run_control.py"}, (
+        f"unexpected new src files: {added}")

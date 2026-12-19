@@ -22,19 +22,27 @@ disk BEFORE the call and settled after it: at what the provider coherently decla
 (``cost.settled_cost``), at the reservation or more otherwise (absent or contradictory usage,
 exception); a crash leaves the reservation, still counted. Refused, unwritable or unreadable,
 or a card without a tariff in the cap's currency => ``Halt(COST_BUDGET)`` and no call.
+
+With a :class:`~.cost.RunCost` (CC1: ``count_run``, set by ``bughunter hunt`` only), the worst
+case of the call (``cost.call_bound``) must first fit in the cap of THIS run, before any
+admission above: else ``RunCostReached`` — an ordinary exception, nothing sent nor written.
+Once admitted, the call is always booked: at its settled cost, at its worst case when it raised
+or declared nothing usable. Without ``count_run`` nothing of this happens.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from typing import NamedTuple
 
-from bughunter.security.cost import CostMeter
+from bughunter.security.cost import PICO_BOUND, CostMeter
 from bughunter.security.halt import Halt, HaltSource
 
-from .cost import call_reserve, prompt_bytes, settled_cost
+from .budget import TokenizerUnavailable
+from .cost import RunCost, call_bound, call_reserve, prompt_bytes, settled_cost, split_usage
 from .model_card import ModelCard, Tariff
-from .provider import CompletionRequest, CompletionResult, Provider
+from .provider import ChatMessage, CompletionRequest, CompletionResult, Provider
 
 
 def reserve_tokens(card: ModelCard) -> int:
@@ -50,6 +58,9 @@ def reported_usage(result: CompletionResult) -> tuple[int, int] | None:
     usage = result.raw.get("usage") if isinstance(result.raw, dict) else None
     if not isinstance(usage, dict):
         return None
+    split = split_usage(usage)
+    if split is not None:      # CC1: the other dialect, cache included at face value
+        return (split.prompt, split.output) if split.coherent and split.prompt > 0 else None
     prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
     if (not isinstance(prompt, int) or isinstance(prompt, bool) or prompt <= 0
             or not isinstance(completion, int) or isinstance(completion, bool)
@@ -75,10 +86,49 @@ class HaltingProvider:
         self.inner = inner
         self.halts = halts
         self.card = card
+        self.run: RunCost | None = None      # CC1: set by ``count_run`` only
+        self._count: Callable[[list[ChatMessage]], int] | None = None
+
+    def count_run(self, run: RunCost,
+                  count: Callable[[list[ChatMessage]], int] | None = None) -> None:
+        """Count every later call in ``run`` and refuse (``RunCostReached``, nothing sent) the
+        first one whose worst case does not fit. ``count``: the BILLER's own token counter,
+        asked only when the byte bound does not fit."""
+        self.run, self._count = run, count
 
     def complete(self, req: CompletionRequest) -> CompletionResult:
         self.halts.check()  # BEFORE the call: a halt means no model call at all
         self.halts.check_llm()  # S4-9c: before any admission, reservation or write
+        run = self.run
+        if run is None:
+            return self._complete(req)
+        bound = self._admit(run, req)
+        tariff = self.card.tariff
+        assert tariff is not None            # _admit: call_bound needs one
+        settled: tuple[int, bool] | None = None
+        try:
+            result = self._complete(req)
+            with suppress(Exception):
+                settled = settled_cost(tariff, reserve=bound, result=result,
+                                       prompt_bytes=prompt_bytes(self.card, req))
+                if settled[0] >= PICO_BOUND:     # an absurd usage tells nothing
+                    settled = None
+            return result
+        finally:     # whatever was raised once admitted: the call may have gone out
+            amount, estimated = (bound, True) if settled is None else settled
+            run.book(amount, estimated=estimated)
+
+    def _admit(self, run: RunCost, req: CompletionRequest) -> int:
+        """The worst case of ``req``, once it fits in ``run``; ``RunCostReached`` otherwise."""
+        bound = call_bound(self.card, req)
+        if not run.fits(bound) and self._count is not None and run.refused is None:
+            with suppress(TokenizerUnavailable, ValueError):     # no usable count: the byte bound
+                bound = call_bound(self.card, req, self._count(req.messages))
+        if not run.fits(bound):
+            raise run.refuse(bound)
+        return bound
+
+    def _complete(self, req: CompletionRequest) -> CompletionResult:
         meter, cost = self.halts.meter, self.halts.cost
         if meter is None and cost is None:
             return self.inner.complete(req)

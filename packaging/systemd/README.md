@@ -580,8 +580,10 @@ bh runner release --budget                # removes state/.runner/HALT
     depend on the card's tokenizer, **approximate** for a paid model. **Not bounded**: text the
     provider adds beyond the allowance, a tokenizer producing more than one token per byte,
     output billed beyond `max_tokens`, fees or surcharges not in the tariff; a coherent but
-    false usage is believed. Declared usage is the provider's claim: set a spending limit at the
-    provider, it is the real backstop.
+    false usage is believed. Prompt-cache reads and writes are counted at the card's own prices
+    (`cache_*_per_mtok`; a price left out is counted higher, never as a discount). One
+    `claude-opus` reservation is about **$0.53**. Declared usage is the provider's claim: set a
+    spending limit at the provider, it is the real backstop.
   - `runner status`: `cost (24 h): used/cap CUR (estimated N, reserved N)` — `used` includes
     the reservations (calls in flight, or lost by a crash: kept until they leave the window),
     `estimated` counts calls whose usage was absent or contradictory. The notification
@@ -598,7 +600,8 @@ bh runner release --budget                # removes state/.runner/HALT
   - The cap relies on the wall clock: keep the VPS time-synchronised (`timedatectl`).
   - **Accepted limit**: the cap covers the unattended children only. A paid model used by
     `hunt`, `validate`, `surface`, attended `campaign run|resume`, `mcp serve` or `bench` is
-    **neither counted nor capped**. The amounts are what the card declares and the provider
+    **neither counted nor capped** by it; an attended `hunt` has its own per-run cap,
+    `--max-cost` (exit 20). The amounts are what the card declares and the provider
     reports: they are not an invoice.
 - **`HALTED IN MEMORY`** (`runner status`, `memory_halt`): `HALT` could not be written
   (disk full, permissions) — the runner launches nothing more until it is **restarted**:

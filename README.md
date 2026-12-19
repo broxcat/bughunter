@@ -710,29 +710,37 @@ is really another stop's flag (a variable aliasing it, links and `..` resolved) 
 nothing; `kill` always engages the default path. The runner stays up,
 launches approved recon only, and `mcp serve` answers `refused [LLM_STOP]` until the lift.
 
-#### Cost cap (optional, unattended only)
+#### Cost cap (optional)
 
-Off by default. To cap what the unattended runner may spend on a paid model, declare what the
-model costs in its **card**. Every shipped `models/claude-*.yaml` card carries a USD `tariff`
+Two caps, both off by default: a rolling 24 h cap of the unattended runner, and a cap of ONE
+attended `hunt` (`--max-cost`, below). Both need what the model costs, declared in its
+**card**. Every shipped `models/claude-*.yaml` card carries a USD `tariff`
 with Anthropic's published per-1M-token prices (Opus 5.5 $4.00 / $20.00, Sonnet 5.5
-$2.00 / $10.00, Haiku 5.5 $0.10 / $0.50): verify the live prices and adjust before relying on
-the cap. No price is ever fetched at run time:
+$2.00 / $10.00, Haiku 5.5 $0.10 / $0.50) and its prompt-cache prices: verify the live prices
+and adjust before relying on a cap. No price is ever fetched at run time:
 
 ```yaml
 tariff:                     # optional; absent or null = NO tariff (never 0)
   currency: USD
   input_per_mtok: "4.00"    # per 1 000 000 prompt tokens — quoted decimal (Opus 5.5)
   output_per_mtok: "20.00"  # per 1 000 000 generated tokens (reasoning included)
+  # every key below is optional; a price left out is billed HIGHER, never as a discount
+  cache_read_per_mtok: "0.20"      # absent: the full input price
+  cache_write_per_mtok: "5.00"     # 5-minute cache entry; absent: 1.25 × input
+  cache_write_1h_per_mtok: "8.00"  # 1-hour cache entry; absent: at least 2 × input
+  region_multiplier: "1.1"         # every price, if inference is pinned to a region; absent: 1
+  # long_prompt_over_tokens / long_prompt_multiplier: two whole numbers, together or not at
+  # all — above that many prompt tokens (cache included) every price is multiplied (Haiku 5.5)
 ```
 
-and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "10.00"` and
+and the 24 h cap in the runner config (both keys or neither): `budget.cost_per_24h: "10.00"` and
 `budget.cost_currency: USD` — global (all targets, all cards), rolling 24 h.
 
 - Quote the amounts: anything unquoted (a YAML integer included) is refused; no leading zero
   (YAML reads an unquoted `010` as 8). An unknown, missing or duplicate key is refused too (a
   card with a `tariff` key is read as strict YAML).
-- Declare an **upper bound**: cached-token discounts, per-call fees and surcharges are not
-  modelled (a cache-write surcharge must be included in the input price). The cap never relies
+- Declare an **upper bound**: per-call fees and surcharges outside these keys are not modelled,
+  nor is the cached-token discount of an OpenAI-compatible provider. The 24 h cap never relies
   on the card's tokenizer, which (`approx`/`hf`) is **approximate** for a paid model: it uses
   a byte bound (below) instead.
 - Every routed card needs a tariff in that currency, else the child exits 2 with nothing
@@ -757,11 +765,12 @@ and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "
   coherent but false usage is believed.
 - Set the cap to **at least 10 reservations**: below one reservation no call is ever admitted.
   Order of magnitude with the shipped prices: one `claude-opus` reservation is about
-  64 000 prompt tokens × $4/Mtok + 8 192 output tokens × $20/Mtok ≈ **$0.42**, so a cap below
-  ~$5 admits fewer than 10 calls.
+  (64 000 prompt tokens × $5/Mtok, all written to the cache, + 8 192 output tokens × $20/Mtok)
+  × 1.1 ≈ **$0.53**, so a cap below ~$5.50 admits fewer than 10 calls.
 - **How Anthropic bills**: per token, at the card's model price, metered from the response's
   `usage` block. Reasoning tokens are billed as output and are part of the declared completion
-  tokens. Cache discounts and cache-write surcharges are not modelled.
+  tokens. Cached tokens are counted at their own price: reads, 5-minute writes and 1-hour
+  writes; a write whose lifetime is not stated is counted at the 1-hour price.
 - **No provider-supplied cost**: the Anthropic response reports token `usage`, not a dollar
   amount, so the cap computes cost itself as declared tokens × the card's tariff. Set a
   spending limit on the Anthropic key in the console: that is the real backstop.
@@ -770,9 +779,31 @@ and the cap in the runner config (both keys or neither): `budget.cost_per_24h: "
   Nothing resumes by itself.
 - `runner status` shows `cost (24 h): used/cap CUR` (used includes the reservations).
 
-**Not covered, by design**: `hunt`, `validate`, `surface`, attended `campaign run|resume`,
-`mcp serve` and `bench` are outside the cap, like the token budget: a paid model used there is
-**neither counted nor capped**.
+**One `hunt`: `--max-cost` and the early stop.** With a tariff, an attended `hunt` counts its own
+model calls, in memory, and prints `model cost: …` at its end:
+
+```bash
+bughunter hunt target.com --max-cost 2.00     # HARD cap of this run, in the tariff's currency
+```
+
+- **Hard**: before each model call, its worst case (whole prompt written to the cache, full
+  output) must fit in what is left; otherwise the call is not sent. The run therefore stops a
+  little BELOW the cap. On Opus a worst case is $0.25 to $0.55: give **at least $1**. A cap
+  smaller than one call sends nothing to the model.
+- **Clean stop**: findings, escalations and the trajectory are already saved, the reason is
+  the last step of the trajectory and the `stopped: …` line, and the **exit code is 20**. The
+  deterministic auto-hunt pass, which calls no model, still runs. No default cap.
+- **Early stop** of a track (one goal, or one point of a vertical) that learns nothing new:
+  `--stall-calls 40`, `--stall-cost 0.30`, `--stall-seconds 300` (the defaults), each counted
+  **since the last new observation**, `0` = off. A newly recorded finding is progress, and so
+  is one refused for a NEW reason; the same refusal, the same draft or the same error page
+  again is not. The next vertical still runs; the exit code stays 0. `--max-steps` (at most 20) is reached before 40 calls.
+- An invalid amount, or `--max-cost` / `--stall-cost` with a card without a tariff: exit 2,
+  nothing sent. A hunt that uses no model (auto-hunt only) ignores these flags.
+
+**Not covered, by design**: `validate`, `surface`, attended `campaign run|resume`,
+`mcp serve` and `bench` are outside both caps, like the token budget: a paid model used there is
+**neither counted nor capped**. `hunt` is outside the 24 h cap: only `--max-cost` limits it.
 
 Deployment on an Ubuntu 24.04 VPS without Docker — dedicated user, `/opt/bughunter`
 (`uv sync --frozen --no-dev`), `/etc/bughunter/runner.{yaml,env}` (`root:bughunter 0640`),

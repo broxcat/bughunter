@@ -1936,7 +1936,8 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
 # d86aabec1e47a03ee7a6da662df099045ac2de8054127ea36992b1984c8fb153) — the 2 lazy
 # memory.views imports of cmd_report (ast.walk); CLI_NAMES_SHA / CLI_IMPORTS_SHA_BASE IMMOBILE.
-CLI_IMPORTS_SHA = "7c9c453e1d8ce98686ba963b0819dcea2e74399e23dd81a8bb1c1bfc41465ea5"
+# CC1 (PLAN §CC1.8): RECALCULATED LIVE, compensated by I798
+CLI_IMPORTS_SHA = "9a633d9aeacbadc2e068028a449184e8d0dcae870eb8f2d9a7df8806c0cc73ad"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
@@ -1967,6 +1968,12 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/llm/anthropic_provider.py",
                 ":(exclude)src/bughunter/llm/provider.py",
                 ":(exclude)src/bughunter/orchestrator/react.py",
+                # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+                ":(exclude)src/bughunter/llm/cost.py",
+                ":(exclude)src/bughunter/llm/halting.py",
+                ":(exclude)src/bughunter/llm/model_card.py",
+                ":(exclude)src/bughunter/orchestrator/pipeline.py",
+                ":(exclude)src/bughunter/orchestrator/run_control.py",
                 # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",
@@ -2142,5 +2149,7 @@ def test_i637_only_the_frozen_doc_lines_changed_since_the_base() -> None:
         readme = readme.replace(new, old)
     assert readme == _show(".claude/README.md")
     # T1.10 (PLAN §T1.10(E)): README.md compensated by I688 (exact block)
-    diff = _git("diff", "--quiet", BASE, "--", "packaging")
+    diff = _git("diff", "--quiet", BASE, "--", "packaging",
+                # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+                ":(exclude)packaging/systemd/README.md")
     assert diff is not None and diff.returncode == 0

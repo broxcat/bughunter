@@ -1037,7 +1037,8 @@ CLI_PINS = {
     # refused mutating POSTs and upserts human-review escalation records via the record/store API
     # (lazy imports inside the function); cmd_hunt stays in S18D_AMENDED (was
     # 90a4d85f30fd11667091f4c5bacd64f82a28178e7b7e1a9f5353156ca617bce9 at 084e7a9).
-    "cmd_hunt": "eb6203a4583a727b1d7d20340814dacbf56b04d5918f301265c9ebac6971b1f0",
+    # CC1 (PLAN §CC1.8): RECALCULATED LIVE, compensated by I798
+    "cmd_hunt": "1b887b90db73127490f5ca0ee4ac0430d191cae1aaaff774cc868a8dd347e073",
     "_run_pure_autohunt": "3ede1044dff56cdc1eab2b5187938d1fff0f46e2a798425f13d4095f8b27e7a8",
     "_run_pure_autovalidate": "de91b36a455b7f094e9b801aaebfe1c0987237baf1e3d229358aeb06bc518565",
     "_emit_auto_escalations": "9ec170ae49686ef226bf86944d8690995bce75414fa70449b5522328ad529fa4",
@@ -1113,6 +1114,9 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/tools/recon/external.py",
                 # PC1 (PLAN §PC1.7): per-FILE, compensated by I783
                 ":(exclude)src/bughunter/orchestrator/react.py",
+                # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
+                ":(exclude)src/bughunter/orchestrator/pipeline.py",
+                ":(exclude)src/bughunter/orchestrator/run_control.py",
                 # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",
