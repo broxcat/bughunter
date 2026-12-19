@@ -50,6 +50,9 @@ class CompletionResult:
     billed cost (as ``raw["usage"]["cost"]``) leaves it in ``raw`` as-is; read it with
     :func:`usage_cost`. It is informational only: the token accounting and the cost cap do
     not consume it.
+
+    ``cache_read_tokens`` / ``cache_creation_tokens`` are already counted in
+    ``prompt_tokens``; ``None`` = not reported by the provider, distinct from 0.
     """
 
     text: str
@@ -58,6 +61,8 @@ class CompletionResult:
     finish_reason: str
     tool_calls: list[dict[str, Any]] | None
     raw: dict[str, Any] = field(default_factory=dict)
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
 
 
 def usage_cost(result: CompletionResult) -> float | None:

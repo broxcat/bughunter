@@ -2312,6 +2312,11 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
                ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
                ":(exclude)src/bughunter/tools/recon/external.py",
+               # PC1 (PLAN §PC1.7): per-FILE, compensated by I783
+               ":(exclude)src/bughunter/eval/logger.py",
+               ":(exclude)src/bughunter/llm/anthropic_provider.py",
+               ":(exclude)src/bughunter/llm/provider.py",
+               ":(exclude)src/bughunter/orchestrator/react.py",
                # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                ":(exclude)src/bughunter/memory/ledger.py",
                ":(exclude)src/bughunter/memory/views.py",

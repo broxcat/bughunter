@@ -14,18 +14,24 @@ Request translation
     * ``temperature`` / ``top_p`` are deliberately NOT forwarded: current Claude models
       (5.x) reject sampling params (adaptive thinking owns sampling; sending them is a 400).
 
-Prompt caching (THE cost lever): when ``card.prompt_caching`` is set, a single
-``cache_control: {"type": "ephemeral"}`` breakpoint is placed on the stable prefix (the
-``system`` block, which in Anthropic's ``tools -> system -> messages`` render order also
-caches the tool catalog before it; if there is no system text, on the last tool). Successive
-ReAct steps keep that prefix byte-identical, so each step reads the cache.
+Prompt caching (THE cost lever): when ``card.prompt_caching`` is set, at most three
+``cache_control: {"type": "ephemeral"}`` breakpoints (the API allows four) are placed:
+    * the stable prefix: the ``system`` block, which in Anthropic's ``tools -> system ->
+      messages`` render order also caches the tool catalog before it; if there is no system
+      text, the last tool;
+    * the first message (the goal), still readable once the oldest history is trimmed;
+    * the last message, so the next ReAct step reads the whole dialogue sent so far.
+Text messages are then sent as text blocks: same text, same order. Caching changes the
+billing only, never what the model sees (PLAN §PC1).
 
 Response parsing
     * ``text``        <- concatenated ``text`` blocks;
     * ``tool_calls``  <- ``tool_use`` blocks, re-emitted in the OpenAI ``function`` shape so
                          the shared ``parse_native_tool_calls`` consumes them unchanged;
     * ``prompt_tokens``     <- ``input_tokens`` + ``cache_read_input_tokens`` +
-                               ``cache_creation_input_tokens`` (the full billed input);
+                               ``cache_creation_input_tokens`` (total input at face value);
+    * ``cache_read_tokens`` / ``cache_creation_tokens`` <- the same two cache counters,
+                               ``None`` when absent or invalid;
     * ``completion_tokens`` <- ``output_tokens``; ``raw`` is the whole decoded body.
 """
 
@@ -100,6 +106,26 @@ def _split_system(messages: list[ChatMessage]) -> tuple[str | None, list[dict[st
     return system, out
 
 
+def _cached_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A NEW list with the cache breakpoints on the first and last messages (last block).
+
+    EVERY non-blank text becomes a text block, marked or not, so that two successive payloads
+    differ only by ``cache_control`` and the appended messages. A blank text is left as is
+    and never marked (the API refuses it). The argument is never mutated."""
+    out: list[dict[str, Any]] = []
+    for i, msg in enumerate(messages):
+        blocks = msg["content"]
+        if isinstance(blocks, str):
+            if not blocks.strip():
+                out.append(msg)
+                continue
+            blocks = [{"type": "text", "text": blocks}]
+        if i in (0, len(messages) - 1):
+            blocks = [*blocks[:-1], {**blocks[-1], "cache_control": _EPHEMERAL}]
+        out.append({**msg, "content": blocks})
+    return out
+
+
 def _anthropic_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """OpenAI function schemas -> Anthropic tools (``name`` / ``description`` /
     ``input_schema``). A tool already in Anthropic shape (``input_schema`` present) is
@@ -140,6 +166,8 @@ class AnthropicProvider:
 
     def build_payload(self, req: CompletionRequest) -> dict[str, Any]:
         system, messages = _split_system(req.messages)
+        if self.card.prompt_caching:
+            messages = _cached_messages(messages)
         payload: dict[str, Any] = {"max_tokens": req.max_tokens, "messages": messages}
         if self.card.model is not None:
             payload["model"] = self.card.model
@@ -190,6 +218,15 @@ class AnthropicProvider:
         self.close()
 
 
+def _reported(usage: dict[str, Any], key: str) -> int | None:
+    """A usage counter as reported (0 included); ``None`` when absent or invalid. Never
+    raises: billing data must not stop a run."""
+    value = usage.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def _parse_response(data: dict[str, Any]) -> CompletionResult:
     blocks = data.get("content") or []
     text_parts: list[str] = []
@@ -226,4 +263,6 @@ def _parse_response(data: dict[str, Any]) -> CompletionResult:
         finish_reason=str(data.get("stop_reason") or ""),
         tool_calls=tool_calls or None,
         raw=data,
+        cache_read_tokens=_reported(usage, "cache_read_input_tokens"),
+        cache_creation_tokens=_reported(usage, "cache_creation_input_tokens"),
     )

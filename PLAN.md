@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.86 — HL1 (recon-httpx-liveness, §HL1, CONTRAT ; base c8dc52d) : deux corrections pour qu'un hôte joignable soit détecté puis éligible au crawl. (1) Sonde httpx : `run_httpx` ajoute `-H "Accept: */*"` EN FIN d'argv, SAUF si l'opérateur déclare déjà un en-tête Accept (casse ignorée). (2) Clonage : pour une 3xx (`REDIRECT_STATUSES`), la clé de cluster inclut la cible de redirection absolue ; une 3xx sans cible exploitable n'est JAMAIS un clone ; toute autre réponse garde exactement la même clé. Avant HL1, des redirections sans rapport (titre vide, taille 0) formaient un seul groupe et un seul hôte était crawlé. `src/` touché : `tools/recon/external.py` et `orchestrator/recon_pipeline.py` (`cluster_id`, `_cluster`). `header_args`, katana / nuclei / ffuf, `-rl`, scope, UA, RF1, caps, schéma `assets.json` INCHANGÉS. Limites : pages d'erreur identiques toujours regroupées ; katana n'envoie pas d'`Accept` (§HL1.5). NON prouvé, et même douteux, que l'`Accept` explique les hôtes perdus sur la cible réelle (§HL1.1). I763–I773, hyp. 971–986 ; I728 / I742 / I754 / I755 / I762 re-bornés, I669 étendu (§HL1.6).**
+> **Statut : v1.87 — PC1 (prompt-caching-dialogue, §PC1, CONTRAT ; base 9fd0ace) : « le prompt caching est transparent pour les décisions du modèle ; il ne modifie que la facturation ». `AnthropicProvider` ne marquait que le préfixe system + tools ; avec `prompt_caching: true`, il marque aussi le goal (premier message) et le dernier message, soit au plus 3 `cache_control` ephemeral au TTL par défaut. Les messages texte partent en blocs, même texte et même ordre ; `prompt_caching: false` ⇒ payload octet pour octet inchangé. Les compteurs de lecture / écriture de cache sont tracés à chaque étape dans `tokens.cache_read` / `tokens.cache_creation`, omis si le fournisseur ne les rapporte pas. Simulé sur 6 étapes : 77 % de hit contre 49 %, entrée facturée −37 % par rapport à 9fd0ace ; AUCUNE mesure réelle à ce stade. `src/` touché : `llm/anthropic_provider.py`, `llm/provider.py`, `eval/logger.py`, `orchestrator/react.py`. Scope, UA, débit, logique de hunt, `cli.py`, plafond de coût INCHANGÉS ; celui-ci reste sûr mais ne voit pas l'économie (§PC1.6). I774–I783, hyp. 987–995 ; I770 re-borné, I623 / I636 / I654_b / I667 / I669 / I673 étendus par fichier (§PC1.7).**
+>
+> **Historique — v1.86 — HL1 (recon-httpx-liveness, §HL1, CONTRAT ; base c8dc52d) : deux corrections pour qu'un hôte joignable soit détecté puis éligible au crawl. (1) Sonde httpx : `run_httpx` ajoute `-H "Accept: */*"` EN FIN d'argv, SAUF si l'opérateur déclare déjà un en-tête Accept (casse ignorée). (2) Clonage : pour une 3xx (`REDIRECT_STATUSES`), la clé de cluster inclut la cible de redirection absolue ; une 3xx sans cible exploitable n'est JAMAIS un clone ; toute autre réponse garde exactement la même clé. Avant HL1, des redirections sans rapport (titre vide, taille 0) formaient un seul groupe et un seul hôte était crawlé. `src/` touché : `tools/recon/external.py` et `orchestrator/recon_pipeline.py` (`cluster_id`, `_cluster`). `header_args`, katana / nuclei / ffuf, `-rl`, scope, UA, RF1, caps, schéma `assets.json` INCHANGÉS. Limites : pages d'erreur identiques toujours regroupées ; katana n'envoie pas d'`Accept` (§HL1.5). NON prouvé, et même douteux, que l'`Accept` explique les hôtes perdus sur la cible réelle (§HL1.1). I763–I773, hyp. 971–986 ; I728 / I742 / I754 / I755 / I762 re-bornés, I669 étendu (§HL1.6).**
 >
 > **Historique — v1.85.1 — BH25.1 (finding-idempotency, révision « clé d'instance », §BH25.12–§BH25.19, CONTRAT ; base 00ed670 = tête BH25 LIVRÉE, alias utilisateur « BH-40 ») : la clé d'IDEMPOTENCE de `Memory.add_finding` (`_idempotent_target`) n'est plus la clé de GROUPEMENT BH24 `(origin, dedup_key)` (sans hôte, chemin TEMPLATÉ, SANS méthode — elle fusionnait à tort `/items/1` (vrai positif) et `/items/2` (faux positif), ou GET et POST du même param, et un rejet ultérieur de l'un rétractait l'autre) mais une clé d'INSTANCE CONCRÈTE `(origin, dedup_key, chemin CONCRET, méthode HTTP)` — `dedup_key` apportant famille + param injecté + type de signal ; chemin concret = chemin de `Endpoint.url` (sans query ni fragment, NON templaté, NON normalisé) ; méthode = `Endpoint.method` exacte ; valeur injectée / marqueur JAMAIS dans la clé (un ré-run se dédoublonne toujours). Stockage : AUCUN champ persistant (finding@2 OCTET POUR OCTET) — chemin + méthode RE-DÉRIVÉS sous le verrou, pour l'entrant ET pour chaque candidate `(origin, dedup_key)`, depuis `hypotheses.jsonl` / `endpoints.jsonl` (dernier record par id), lus UNE fois chacun et SEULEMENT s'il existe au moins une candidate. Replis FAIL-SAFE (composant non prouvable ⇒ AUCUNE fusion, insertion simple) : hypothèse / endpoint introuvable (entrant ou candidate), méthode vide / non-`str`, émission du chemin MODÈLE (`Endpoint.source == "emit_finding"`) sans suffixe ` [param]` dans le titre. `dedup_key` / `derive_identity` / `templated_path` / `group_findings` / rapport BH24 INCHANGÉS (deux clés, deux usages) ; tout le reste de BH25 INCHANGÉ (verrou unique, exclusions solo / origine, append-only, même-id, éligibilité, fail-soft, dernière ligne la plus tardive, validated→draft à la ré-émission). Rétrocompat : ledgers v1 et ledgers écrits sous la clé 00ed670 chargent ; AUCUNE réécriture, AUCUNE dé-fusion rétroactive. SEUL `src/bughunter/memory/ledger.py` change (classe `Memory` seule, aucun nom de module ni import ajouté) ; tests : `tests/test_finding_idempotency.py` + RETOUR à d0bb99b des 3 fonctions I672 de `tests/test_hunter_toolbelt.py` ; AUCUN fil-piège à re-borner (MESURÉ). I756–I762, hyp. 958–970.**
 >
@@ -678,6 +680,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.87 (2026-12-19, PC1 prompt-caching-dialogue — le goal et le dialogue de la boucle modèle sont mis en cache ; les compteurs de cache sont tracés à chaque étape)** : contrat architect, base 9fd0ace, branche `feat/prompt-caching-dialogue`. Voir §PC1 (fin du fichier). Étape 0 : `cache_control` était déjà posé sur system + tools, pas sur le goal ni le dialogue, et les compteurs n'étaient jamais lus. Contrat : `_cached_messages`, `_reported` (`anthropic_provider.py`) ; deux champs optionnels sur `CompletionResult` et sur `TokenUsage` ; `_reported_sum`, `_step_tokens` (`react.py`). §10 amendé. Écartés : `tools` dans l'appel de réparation et élagage par paliers (changent ce que le modèle voit), affichage CLI. Fils-pièges MESURÉS : 7 rouges, tous git, aucun golden (§PC1.7). I774–I783, hyp. 987–995. Débloque : core-engineer (§PC1.8), puis reviewer.
 - **v1.86 (2026-12-19, HL1 recon-httpx-liveness — la sonde httpx envoie `Accept: */*`, sauf Accept déclaré par l'opérateur ; une 3xx est regroupée avec une autre seulement si leur cible de redirection absolue est la même)** : contrat architect, base c8dc52d, branche `fix/recon-httpx-liveness-transport`. Voir §HL1 (fin du fichier). Étape 0 : deux causes. Cause (b) : httpx sans `Accept` n'obtient rien là où curl obtient une 302. Cause (a), sous forme de post-filtrage : aucun filtre de statut, mais le regroupement de clones écartait du crawl les 3xx à corps vide (trouvé en revue). Contrat : `HTTPX_ACCEPT`, `_httpx_accept_args`, `run_httpx` amendé (`external.py`) ; `cluster_id`, `_cluster` amendés (`recon_pipeline.py`). Écartés : `-retries` (contourne `-rl`), `-fr` / `-fhr`, modification de `header_args`. Fils-pièges MESURÉS (§HL1.6). §S6-2.5 et I159 amendés. I763–I773, hyp. 971–986. Débloque : core-engineer (§HL1.7), puis reviewer.
 - **v1.85.1 (2026-12-17, BH25.1 finding-idempotency « clé d'instance » — révision de la tête BH25 LIVRÉE 00ed670 (alias utilisateur « BH-40 ») : la clé d'idempotence de `add_finding` devient l'INSTANCE CONCRÈTE `(origin, dedup_key, chemin concret, méthode)` ; `dedup_key` BH24 reste la clé de GROUPEMENT du rapport)** : contrat architect, base 00ed670 (commit par-dessus, même branche `feat/finding-idempotency`). Voir §BH25.12–§BH25.19 (fin du fichier). Prémisse vérifiée (§BH25.12) : `_idempotent_target` (`ledger.py:531–560`) compare `origin` + `dedup_key` PERSISTÉS (l.549–554) ; `dedup_key` = `dedup_key_of(famille, templated_path(chemin), title_param(titre), signal)` (l.358–359, l.384–389) — chemin TEMPLATÉ, AUCUNE méthode ⇒ `/items/1` + `/items/2` (et GET + POST) fusionnent, la remise validated→draft (§BH25.4) puis un rejet de `/items/2` rétracte le vrai positif `/items/1`. Chemin concret / méthode / param DISPONIBLES à l'émission sur les 12 sites (tableau §BH25.12), param seulement via le suffixe ` [p]` du titre (libre sur le chemin modèle `emit_finding`, `Endpoint.params` vide — emit_finding.py:161–171) ⇒ pas de STOP. Contrat FIGÉ (§BH25.13–§BH25.15) : clé d'instance, replis fail-safe, dérivation à la lecture sous le verrou (aucun champ persistant, aucun nom de module ni import ajouté). Tests (§BH25.16) : I756–I762 neufs ; I744 / I746 / I747 / I748 / I749 / I751 / I752 / I755 amendés dans `tests/test_finding_idempotency.py` ; les 3 fonctions I672 de `tests/test_hunter_toolbelt.py` REVIENNENT octet pour octet à d0bb99b (leurs émissions modèle sans ` [param]` ne fusionnent plus) ; T-1…T-6 et I669 / i660_d / I735 / I739 / I743 GARDÉS (mesuré : encore nécessaires). Fils-pièges MESURÉS (worktree jetable détaché sur 00ed670, patch d'essai conforme, suite complète) : SEULES rougeurs = les 6 tests BH25 dont l'attente reposait sur la fusion templatée / des lignes brutes sans hypothèse résolue, I672 ×4 (avant retour à d0bb99b) et I755 (ensemble AMENDÉ d'I672 périmé après ce retour) ; I743 / I743_b / I754 / I669 / i660_d / `CLI_IMPORTS_SHA` / I683 / I688 / goldens VERTS ⇒ AUCUN re-bornage. Suivis : param persistant pour le chemin modèle (hyp. 962), cas résiduel validated→draft (hyp. 966). I756–I762, hyp. 958–970. Débloque : core-engineer (§BH25.18), puis reviewer.
 - **v1.85 (2026-12-17, BH25 finding-idempotency — `Memory.add_finding` idempotente par `(origin, dedup_key)` BH24 : une émission draft d'une classe déjà présente sur la même origine met à jour CE record (append sous l'id existant, repli last-wins) au lieu d'en ajouter un ; solo jamais fusionné ; transitions par id inchangées)** : contrat architect, base d0bb99b. Voir « Incrément BH25 » (fin du fichier), §BH25.1–§BH25.11. Prémisse vérifiée (§BH25.1) : `add_finding` (`ledger.py:487–504`) dérive l'identité puis APPEND sans aucune recherche ⇒ N ré-émissions = N records ; `origin` / `dedup_key` disponibles à ce point (`_finding_identity` → `derive_identity`) ; solo = `solo_dedup_key(f.id)` + `origin None` ; `origin None` possible AUSSI avec une clé non-solo (URL d'endpoint non http(s) / port invalide) ⇒ pas de STOP. Règle FIGÉE (§BH25.3–§BH25.6) : émission = id absent + `draft` + `validator None` ; éligible SSI `origin` non vide ET `is_dedup_key` ET clé ≠ `solo_dedup_key(f.id)` ; cible = record REPLIÉ de même `origin` + même `dedup_key` PERSISTÉS (format courant), ≠ sa propre clé solo, l'id dont la DERNIÈRE ligne est la plus tardive ; écriture = `replace(émission, id=cible)` (statut draft sans verdict : validated ⇒ re-confirmation, retracted ⇒ ravivé) ; lecture `findings.jsonl` via `self._read` + append sous UNE prise de `ledger_lock` (corps d'`_append` factorisé en méthode privée, verrou non ré-entrant) ; fail-soft. Analyse des consommateurs (§BH25.5) : campagne (lignes 3/6/7, `_belongs`, reconcile), `run_validate*` / `run_autovalidate` (`draft_findings`), training (`memory.findings()` replié), `group_findings`, rotation : aucun cassé. Fils-pièges MESURÉS (worktree jetable, 3 passes) : 53 rougeurs de fixtures (`test_equiv_{cmdi,csrf,sqli,xss}` `_draft`, `test_kill_late`, `test_llm_stop` : titre distinct) + délibérées (I672 ×4 compte → 1, I735 lecture `findings.jsonl`, I739 doublon écrit en ligne brute) + 3 fils-pièges (I743 → BH24_HEAD, i660_d scindé, I669 `allowed`) ; goldens INCHANGÉS. Hors périmètre : compactage des doublons hérités (non destructif ; les ré-runs futurs n'en créent plus). I744–I755, hyp. 941–957. Débloque : core-engineer (§BH25.10), puis reviewer.
@@ -2890,6 +2893,8 @@ Pas de méthodologie (elle est dans les SKILL.md).
   `{run_id, step, ts, agent, model_id, state_slice_ref, action{tool,args},
   observation_summary, observation_raw_ref, result, tokens{prompt,completion},
   latency_ms, outcome}`. Taggé `model_id` (base debug + futur fine-tune).
+  **(v1.87, §PC1.3)** `tokens` gagne `cache_read` et `cache_creation`, OPTIONNELS : omis quand le
+  fournisseur ne les rapporte pas ; `prompt` reste le total à valeur faciale.
   **(v1.18.1, S2.5-1, §H.1 ; LIVRÉ 867552a, dérive §H.8)** chaque append sous `flock(LOCK_EX)`
   du fichier lui-même (aucun nouveau fichier), descripteur `"ab"` non tamponné, fsync par append ;
   queue déchirée réparée (`durable.repair_tail`) avant chaque append ;
@@ -24284,7 +24289,7 @@ Effets sur les consommateurs de `clone_of`, limités aux hôtes en 3xx :
 - **I767 serveur exigeant** — runner FAUX qui n'émet le record 302 que si l'argv contient un `Accept` : `run_httpx` ⇒ hôte live, et cible de crawl dans le pipeline. Contrôle : le `run_httpx` de c8dc52d (`git show`, module jetable, motif `_base_external` de MH1 ; saut propre si absent) avec le même runner ⇒ aucun record.
 - **I768 redirection hors scope** — hôte en 302 vers un hôte hors scope ⇒ live et cible de crawl ; la destination n'est ni cible katana, ni requête, ni endpoint ; note `redirects` avec `cross-origin: 1` et `out-of-scope: 0` (ordre de classement FIGÉ par RF1, INCHANGÉ : cross-origin est testé avant out-of-scope, et un autre hôte est toujours une autre origine).
 - **I769 non-régression** — même stdout httpx ⇒ `ReconStep` égal à celui de c8dc52d hors `raw_ref` (hôtes, URL, endpoints, drops, note) ; `header_args()` sans `Accept` ajouté ; argv de katana et ffuf sans `Accept`.
-- **I770 périmètre** (git ; saut si c8dc52d absent) — c8dc52d..arbre de travail : fichiers ⊆ {`PLAN.md`, `external.py`, `recon_pipeline.py`, le fichier neuf, les 8 tests de §HL1.6} ; `src/` == {`external.py`, `recon_pipeline.py`} ; non suivis sous `src/` et `tests/` ⊆ {le fichier neuf} ; `external.py` : ajoutés == {`HTTPX_ACCEPT`, `_httpx_accept_args`}, amendé == {`run_httpx`} ; `recon_pipeline.py` : ajoutés == ∅, amendés == {`cluster_id`, `_cluster`} ; autres définitions et imports octet pour octet ; dans chaque test touché : définitions amendées / ajoutées == le tableau de §HL1.6, marque `HL1 (PLAN §HL1.6)` présente, aucun `:(exclude)` ajouté ; `tests/golden`, `tests/fixtures`, `tests/conftest.py`, `packaging`, `README.md`, `.claude`, `models` intacts.
+- **I770 périmètre** **[AMENDÉ v1.87, §PC1.7 : plage bornée à la tête livrée 9fd0ace ; l'arbre de travail est repris par I783]** (git ; saut si c8dc52d absent) — c8dc52d..arbre de travail : fichiers ⊆ {`PLAN.md`, `external.py`, `recon_pipeline.py`, le fichier neuf, les 8 tests de §HL1.6} ; `src/` == {`external.py`, `recon_pipeline.py`} ; non suivis sous `src/` et `tests/` ⊆ {le fichier neuf} ; `external.py` : ajoutés == {`HTTPX_ACCEPT`, `_httpx_accept_args`}, amendé == {`run_httpx`} ; `recon_pipeline.py` : ajoutés == ∅, amendés == {`cluster_id`, `_cluster`} ; autres définitions et imports octet pour octet ; dans chaque test touché : définitions amendées / ajoutées == le tableau de §HL1.6, marque `HL1 (PLAN §HL1.6)` présente, aucun `:(exclude)` ajouté ; `tests/golden`, `tests/fixtures`, `tests/conftest.py`, `packaging`, `README.md`, `.claude`, `models` intacts.
 - **I771 clonage des 3xx** — records de forme réelle (corps vide) via `run_recon_pipeline` :
   - pour chaque statut de `REDIRECT_STATUSES`, 3 hôtes vers des chemins différents de leur origine ⇒ 3 crawlés, 3 cibles suivies par RF1 ; même résultat avec la MÊME Location relative `/login`, et avec un titre et une taille non vides identiques (`302 Found`) ;
   - 3 hôtes vers une même URL absolue ⇒ un seul représentant crawlé, 2 `clone_of`, même si les queries diffèrent ;
@@ -24351,3 +24356,140 @@ Marque `# HL1 (PLAN §HL1.6): …` dans chaque fichier ; aucune assertion suppri
 - **hyp. 984** 4e paramètre optionnel de `cluster_id` plutôt qu'une nouvelle fonction : l'appel à 3 arguments garde ses ids, donc I159 reste vert sans touche.
 - **hyp. 985** la cible n'est pas écrite dans `clusters[]` d'`assets.json` : le schéma reste figé, et la Location est déjà dans `headers` de chaque asset. Deux groupes peuvent donc montrer le même titre et la même taille avec des ids différents.
 - **hyp. 986** les pages d'erreur identiques restent regroupées (S6-2.5) : changer cette règle multiplierait les crawls sans preuve de gain. À trancher dans une tranche séparée.
+
+## Incrément PC1 (prompt-caching-dialogue) — le goal et le dialogue de la boucle modèle sont mis en cache, et les compteurs de cache sont tracés à chaque étape (FIGÉ v1.87, 2026-12-19 ; base 9fd0ace)
+
+**Invariant de tranche : le prompt caching est transparent pour les décisions du modèle ; il ne modifie que la facturation.**
+
+### PC1.1 Prémisse (Étape 0, vérifiée par l'orchestrateur) — **Verdict : `cache_control` est PARTIELLEMENT posé ; il manque le goal, le dialogue et la lecture des compteurs**
+- Un seul constructeur de requête : `AnthropicProvider.build_payload`. Une seule boucle : `run_react` (hunt, pipeline, mcp, xbow) et son `_Regenerator`. `kv_cache_budget_tokens` est un plafond interne de contexte, sans rapport avec le cache facturé.
+- Déjà en place quand `card.prompt_caching` : UN breakpoint, sur le bloc `system` (il couvre aussi `tools`, rendus avant lui), ou sur le dernier tool s'il n'y a pas de system.
+- Manquent : le goal (premier message), le dialogue qui grossit, et toute lecture des compteurs. `_parse_response` les additionne dans `prompt_tokens`, puis rien ne les lit.
+- Conséquence pour les « ~85 k tokens » observés : `tokens.prompt` additionne entrée, lecture et écriture de cache à leur valeur faciale. Une partie était donc sans doute déjà facturée au tarif de lecture. Le taux de hit passé est inconnaissable.
+
+**Avant / après, SIMULÉ** — vrais `run_react`, `AnthropicProvider`, `AGENTS.md`, skill et outils du chasseur ; faux serveur qui applique les règles de cache documentées ; tokens ≈ caractères / 4 ; « facturé » selon §PC1.4. Aucun appel réel.
+
+| Run | `prompt` total | hit, 9fd0ace | hit, PC1 | facturé, sans cache | facturé, 9fd0ace | facturé, PC1 |
+|---|---|---|---|---|---|---|
+| 6 étapes, observations de 8 000 caractères | 75 694 | 49 % | 77 % | 75 694 | 44 172 | 27 960 (−37 % vs 9fd0ace) |
+| 6 étapes, observations de 16 000 caractères | 93 904 | 39 % | 75 % | 93 904 | 62 382 | 36 762 (−41 %) |
+| 20 étapes, 8 000 caractères | 538 817 | 26 % | 91 % | 538 817 | 413 841 | 107 223 (−74 %) |
+| 20 étapes, 16 000 caractères (historique élagué sur les 4 dernières) | 736 874 | 19 % | 66 % | 736 874 | 611 898 | 363 532 (−41 %) |
+
+### PC1.2 Garde-fous
+Scope, User-Agent imposé, débit, pacer, caps, skills, prompts, `_assemble`, ordre et texte des messages, thinking et tool-calling natif : INCHANGÉS. `cli.py`, `cost.py`, `halting.py`, `model_card.py`, les cartes et les consommateurs de trajectoires ne sont pas touchés. TTL par défaut (5 min), aucun champ `ttl`.
+
+### PC1.3 Contrat — 4 fichiers `src/`
+**`llm/anthropic_provider.py`**
+```python
+def _cached_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]: ...   # NEUF
+def _reported(usage: dict[str, Any], key: str) -> int | None: ...                    # NEUF
+```
+- `build_payload` : si `card.prompt_caching`, `messages = _cached_messages(messages)` juste après `_split_system`. Branches `system` et `tools` INCHANGÉES. Sinon le payload reste octet pour octet celui de 9fd0ace.
+- `_cached_messages` rend une NOUVELLE liste et ne mute ni son argument, ni ses blocs :
+  1. un contenu `str` non blanc devient `[{"type": "text", "text": <même chaîne>}]`, pour TOUS les messages. Deux payloads successifs ne diffèrent ainsi que par `cache_control` et les messages ajoutés ;
+  2. un contenu `str` vide ou blanc reste tel quel et n'est jamais marqué ;
+  3. le DERNIER bloc du premier message (le goal) et celui du dernier message reçoivent `"cache_control": {"type": "ephemeral"}`, sur une copie. Premier == dernier ⇒ un seul marqueur. Liste vide ⇒ liste vide. Un message `tool` (bloc `tool_result`) se marque de la même façon.
+- Total : au plus 3 breakpoints (system ou dernier tool, goal, dernier message), sous la limite de 4.
+- `_reported` : la valeur si c'est un `int` ≥ 0 et non un `bool` ; sinon `None` (clé absente, `null`, négatif, flottant, chaîne). Ne lève jamais.
+- `_parse_response` : `prompt_tokens` INCHANGÉ (total à valeur faciale) ; ajoute `cache_read_tokens=_reported(usage, "cache_read_input_tokens")` et `cache_creation_tokens=_reported(usage, "cache_creation_input_tokens")`.
+- Docstring du module : décrire les 3 breakpoints ; remplacer « the full billed input » par « total input at face value ».
+
+**`llm/provider.py`** — `CompletionResult` gagne, EN DERNIER, deux champs à défaut : `cache_read_tokens: int | None = None` et `cache_creation_tokens: int | None = None`. `None` = non rapporté par le fournisseur, distinct de 0. Le fournisseur générique ne les remplit pas.
+
+**`eval/logger.py`**
+- `_CACHE_COUNTERS = ("cache_read", "cache_creation")` (NEUF).
+- `TokenUsage` gagne, EN DERNIER, `cache_read: int | None = None` et `cache_creation: int | None = None` ; `validated()` exige un `int` ≥ 0 quand la valeur n'est pas `None`.
+- `TrajectoryStep.to_record` OMET de `tokens` chaque clé de cache à `None`. Un record sans compteur reste octet pour octet celui d'avant. Un 0 rapporté est ÉCRIT.
+
+**`orchestrator/react.py`** (seul import ajouté : `CompletionResult`)
+```python
+def _reported_sum(*counts: int | None) -> int | None: ...   # somme des non-None ; None si tous None
+def _step_tokens(result: CompletionResult, regenerate: _Regenerator) -> TokenUsage: ...
+```
+- `_Regenerator` accumule `cache_read_tokens` / `cache_creation_tokens` (init `None`) via `_reported_sum`, comme ses deux autres compteurs.
+- `_step_tokens` remplace les DEUX constructions identiques de `TokenUsage` dans `run_react` (échec d'analyse et cas normal) : le coût de cache des réparations est compté dans l'étape. Rien d'autre ne change dans `run_react`.
+
+### PC1.4 Lire le gain dans une trajectoire
+`trajectories.jsonl` est append-only : filtrer d'abord sur le `run_id` du run. Puis, sur la somme des étapes, avec `read = tokens.cache_read` et `write = tokens.cache_creation` (absents = non rapporté) :
+- taux de hit = `read / prompt` ;
+- entrée non cachée = `prompt − read − write` ;
+- entrée facturée, en équivalent tokens d'entrée = `(prompt − read − write) + 1,25 × write + 0,1 × read` ;
+- sans cache, la même entrée aurait été facturée `prompt`.
+```sh
+jq -s --arg r RUN_ID 'map(select(.run_id==$r).tokens) | {prompt: (map(.prompt)|add), read: (map(.cache_read//0)|add), write: (map(.cache_creation//0)|add)} | . + {hit: (.read/.prompt), billed: (.prompt - .read - .write + 1.25*.write + 0.1*.read)}' trajectories.jsonl
+```
+
+Le facteur d'écriture 1,25 vaut pour le TTL 5 min. Le facteur de lecture 0,1 est celui du brief ; sur Opus 5.5 et Sonnet 5.5 la lecture est facturée 0,05× (0,20 / 4,00 et 0,10 / 2,00 USD par million), donc 0,1 SOUS-ESTIME le gain sur ces cartes. Vérifier le tarif du modèle avant de convertir en argent.
+
+### PC1.5 INVARIANTS (binaires ; fichier NEUF `tests/test_prompt_caching.py` ; `httpx.MockTransport`, aucun réseau, aucun vrai modèle)
+- **I774 emplacement** — system + goal + dialogue ⇒ marqueurs exactement sur : bloc system, dernier bloc du premier message, dernier bloc du dernier message. Un seul message ⇒ system + 1. Sans system, avec tools ⇒ dernier tool + messages ; avec system, AUCUN tool marqué. Contenu en blocs (`tool`) ⇒ marqueur sur le dernier bloc. Message vide ou blanc ⇒ jamais marqué. Toujours ≤ 4 marqueurs, tous égaux à `{"type": "ephemeral"}` sans `ttl`.
+- **I775 transparence** — payload avec cache, marqueurs retirés et blocs texte uniques ramenés à leur chaîne, == payload avec `prompt_caching: false` : mêmes clés, ordre, rôles, textes, tools, stop. `CompletionRequest` égal avant et après l'appel. Même run via `run_react` avec et sans cache (mêmes réponses scriptées, dont une réparation et un tool inconnu) ⇒ mêmes `StepResult` et mêmes records, hors `ts`, `latency_ms` et clés de cache.
+- **I776 cache désactivé** — `build_payload` sérialisé == celui de 9fd0ace (module jetable, motif `_base_module` de HL1 ; saut propre si absent) sur une matrice avec / sans system, tools, messages `tool`, stop.
+- **I777 préfixe stable** — corps HTTP réels d'un run ≥ 4 étapes : entre t et t+1, `tools` et `system` sont identiques octet pour octet ; marqueurs retirés, les messages de t sont un préfixe STRICT de ceux de t+1, sur le JSON sérialisé (pas seulement par égalité d'objets), avec exactement 2 messages de plus.
+- **I778 lecture de cache dès l'étape 2** — faux serveur qui CALCULE ses compteurs à partir des corps reçus (préfixes écrits aux marqueurs, recherche sur 20 blocs), jamais des valeurs scriptées. Étape 1 : `cache_read == 0`, `cache_creation > 0`. Étape t ≥ 2 : `cache_read` == taille de TOUT le prompt de t−1, donc croissant. Les compteurs apparaissent dans `trajectories.jsonl`. Contrôle : le fournisseur de 9fd0ace sur le même serveur ⇒ lecture constante, limitée à tools + system.
+- **I779 historique élagué** — budget qui force `_assemble` à retirer l'observation la plus ancienne ⇒ l'étape lit encore au moins tools + system + goal ; les messages envoyés sont ceux du même run sans cache.
+- **I780 compteurs** — rapportés ⇒ écrits, 0 compris ; absents ou invalides (`null`, `true`, négatif, flottant, chaîne) ⇒ clé omise et AUCUNE exception ; chaque clé est indépendante ; `tokens.prompt` toujours égal à la somme des trois compteurs. Étape avec réparation ⇒ somme des appels, y compris si la réparation échoue (`parse_failed`). `TokenUsage` refuse un négatif ou un `bool`. Fournisseur sans compteur ⇒ `tokens == {"prompt", "completion"}`.
+- **I781 consommateurs** — `campaign.usage.read_token_usage`, `xbow_solver._read_trajectory` et `training.read_steps` donnent le même résultat avec et sans les deux clés.
+- **I782 thinking et outils** — aucune clé `thinking`, `temperature`, `top_p` ni `tool_choice` dans le payload ; une réponse `thinking` + `tool_use` donne le même `CompletionResult` (texte, `tool_calls`, `finish_reason`, `raw`) que l'analyseur de 9fd0ace.
+- **I783 périmètre** (git ; saut si 9fd0ace absent) — 9fd0ace..arbre de travail : fichiers ⊆ {`PLAN.md`, les 4 fichiers de §PC1.3, le fichier neuf, les 5 tests de §PC1.7} ; `src/` == les 4 fichiers ; non suivis sous `src/` et `tests/` ⊆ {le fichier neuf} ; définitions amendées / ajoutées == le tableau ci-dessous et celui de §PC1.7, toute autre définition octet pour octet ; imports identiques sauf `CompletionResult` dans `react.py` ; marque `PC1 (PLAN §PC1.7)` dans chaque test touché ; `:(exclude)` ajoutés == MULTISET exact de §PC1.7 ; `tests/golden`, `tests/fixtures`, `tests/conftest.py`, `packaging`, `README.md`, `.claude`, `models` intacts.
+
+| Fichier `src/bughunter/` | Définitions amendées | Ajoutées |
+|---|---|---|
+| `llm/anthropic_provider.py` | `AnthropicProvider`, `_parse_response` | `_cached_messages`, `_reported` |
+| `llm/provider.py` | `CompletionResult` | — |
+| `eval/logger.py` | `TokenUsage`, `TrajectoryStep` | `_CACHE_COUNTERS` |
+| `orchestrator/react.py` | `_Regenerator`, `run_react` | `_reported_sum`, `_step_tokens` |
+
+Limite des tests : I778 MODÉLISE les règles de cache. Seul un run réel avec une clé prouve le hit ; il se lit avec §PC1.4.
+
+### PC1.6 Plafond de coût, alternatives écartées, limites connues
+**Plafond de coût (`cost.py`, `halting.py`) : reste SÛR, aucun changement requis.**
+- Réservation : une écriture coûte 1,25× et `call_reserve` ne le modélise pas. Il faudrait, pour la dépasser, un prompt de plus de 51 200 tokens (64 000 / 1,25) ET moins de 1,25 octet par token : irréaliste.
+- Règlement : l'usage Anthropic n'a pas de `prompt_tokens`, donc `settled_cost` prend toujours la voie « estimé » : au moins la réservation, et chaque compteur déclaré au prix le plus cher (la sortie, 5× l'entrée sur les 3 cartes livrées). Mesuré sur 20 étapes : coût réel ≤ réservation ≤ montant inscrit, à chaque appel.
+- Conséquence : le plafond ne voit pas l'économie. Il peut même inscrire davantage, car une écriture est comptée deux fois (compteur à plat et objet `cache_creation`). Mesuré, cartes Opus : < 0,1 % de plus sur 6 étapes, 27 % sur 20 étapes élaguées. Un run NON SURVEILLÉ sous `budget.cost_per_24h` peut donc s'arrêter un peu plus tôt ; c'est la seule exception à l'invariant de tranche, et elle va dans le sens prudent.
+
+Écartées :
+- Marquer seulement le dernier message : après un élagage, le goal ne serait retrouvé que s'il est à moins de 20 blocs.
+- Ajouter `tools` à l'appel de réparation pour partager le cache : change ce que le modèle voit.
+- Élaguer l'historique par paliers pour garder le préfixe : change ce que le modèle voit.
+- Afficher le taux de hit dans la CLI : `cli.py` est très épinglé ; les champs de trajectoire suffisent.
+
+Limites connues :
+- **L1 élagage** : quand `_assemble` retire une observation à CHAQUE étape, le dialogue est réécrit sans être relu, soit +25 % sur cette partie pour ces étapes. Atteint à partir de l'étape 17 avec des observations de 16 000 caractères (défaut : 6 étapes, maximum : 20) ; le run complet reste gagnant (dernière ligne du tableau).
+- **L2 réparation** : l'appel de réparation n'envoie pas `tools`, donc ne lit rien du cache de l'étape et écrit son prompt à 1,25×. Au plus 2 réparations par étape ; la seconde relit la première.
+- **L3 dernière étape** : son écriture n'est jamais relue (surcoût de 0,25× sur le dernier échange). Un run d'une seule étape coûte donc un peu plus qu'avant.
+- **L4 hors cache** : plus de 5 min entre deux étapes, ou un prompt sous la taille minimale du modèle ⇒ pas de hit. Aucune erreur, les compteurs le montrent.
+
+### PC1.7 Tests existants à amender et fils-pièges — MESURÉS (worktree jetable, suite complète)
+- 9fd0ace : 16942 passed, 2 skipped. Avec le patch d'essai de §PC1.3 : 7 rouges, tous des fils-pièges git ; AUCUN test de comportement, AUCUN golden.
+- Avec les touches ci-dessous en plus : 0 rouge, 2 skipped, 16942 tests existants verts ; ruff et mypy verts.
+
+Marque `# PC1 (PLAN §PC1.7): …` dans chaque fichier ; aucune assertion supprimée, sauf la ligne `untracked` d'I770, reprise par I783.
+
+| Fichier | Définitions amendées | Touche |
+|---|---|---|
+| `tests/test_availability_breaker.py` | `test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths` | 4 `:(exclude)` : `eval/logger.py`, `llm/anthropic_provider.py`, `llm/provider.py`, `orchestrator/react.py` |
+| `tests/test_escalation_availability.py` | `FROZEN_PATHS` | les mêmes 4 |
+| `tests/test_escalation_notebook.py` | `FROZEN_PATHS` | 1 : `orchestrator/react.py` |
+| `tests/test_hunter_toolbelt.py` | `test_i667_auto_hunt_deterministic_path_is_byte_for_byte_the_base`, `test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched`, `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | I667 et I673 : 1 chacun (`orchestrator/react.py`) ; I669 : `allowed` += les 4 fichiers `src/` et `tests/test_prompt_caching.py` |
+| `tests/test_recon_httpx_accept.py` | `_show`, `test_i770_perimeter_definitions_and_imports_are_exact`, `test_i770_every_test_touch_is_marked_and_adds_no_exclude` ; AJOUTÉS `HL1_HEAD = "9fd0ace"`, `_need_head` | `_show(rel, rev=BASE)` ; les deux I770 comparent la plage `BASE`..`HL1_HEAD`, état livré lu par `_show(rel, HL1_HEAD)`, saut propre si 9fd0ace absent |
+
+- I667 et I673 gelaient `react.py` ; I783 reprend cette garde définition par définition (`_observation`, `_assemble`, `_request`, `_parse_completion` restent octet pour octet).
+- **I715 : aucun enregistrement nécessaire**, il compare une plage fixe. Le fichier de test neuf se déclare dans `allowed` d'I669 et dans `NEW_TEST` d'I783. I701, I729, I743, I755 et I762 restent verts sans touche.
+
+### PC1.8 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : les 4 fichiers `src/` de §PC1.3, `tests/test_prompt_caching.py` (NEUF, I774–I783), les 5 tests de §PC1.7. Gate `./scripts/check.sh` VERTE, jamais `--no-verify` ; compte en HAUSSE vs 16942. Ni merge, ni push.
+- **reviewer** — cause partielle traitée, emplacements, transparence, instrumentation, non-régression. Mutants (chacun ⇒ ≥ 1 test rouge) : marqueur du goal retiré ; marqueur du dernier message retiré ; marqueur sur l'avant-dernier message ; marqueur sur le premier bloc au lieu du dernier ; marqueur sur CHAQUE message ; contenu marqué en bloc mais les autres laissés en chaîne ; `ttl: "1h"` ajouté ; texte modifié (`strip()`) à la conversion ; message blanc marqué ; mutation en place des blocs ; cache appliqué avec `prompt_caching: false` ; compteurs lecture / écriture inversés ; absent ⇒ 0 ; 0 rapporté omis ; compteurs de réparation ignorés ; `tools` ajouté à la réparation ; `prompt_tokens` réduit à `input_tokens`.
+- Mesure réelle avant / après : demande une clé et un run facturé. Décision de l'utilisateur, hors de la suite de tests.
+
+### PC1.9 Hypothèses prises (PC1)
+- **hyp. 987** tous les messages texte passent en blocs, pas seulement les marqués : la preuve de stabilité est une égalité d'octets, sans dépendre de l'équivalence chaîne / bloc entre deux étapes. L'API documente une chaîne comme l'abréviation d'un bloc texte unique.
+- **hyp. 988** breakpoint explicite sur le goal : `_assemble` retire l'historique le plus ancien ; tools + system + goal restent alors lisibles.
+- **hyp. 989** `None` (non rapporté) distinct de 0 (rapporté, aucun hit), et clé omise dans le JSONL : les records des autres fournisseurs ne changent pas.
+- **hyp. 990** un compteur invalide est ignoré, jamais une erreur : une donnée de facturation ne doit pas arrêter un hunt.
+- **hyp. 991** SUIVI : `settled_cost` et `reported_usage` ne connaissent pas les noms d'usage d'Anthropic, donc tout appel est « estimé » et le plafond surestime la dépense. À traiter dans une tranche dédiée, avec le tarif d'écriture 1,25× et de lecture.
+- **hyp. 992** SUIVI : l'appel de réparation sans `tools` (L2). L'aligner changerait l'entrée du modèle.
+- **hyp. 993** L1 accepté : un drapeau « historique élagué » dans `CompletionRequest` éviterait le surcoût, mais le cas demande un run long à observations maximales.
+- **hyp. 994** les commentaires « system + tools » de `model_card.py` et des cartes deviennent incomplets, pas faux ; laissés tels quels pour ne pas élargir le périmètre.
+- **hyp. 995** version v1.87 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I774–I783, hyp. 987–995.

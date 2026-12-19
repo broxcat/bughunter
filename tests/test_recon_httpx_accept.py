@@ -207,8 +207,8 @@ def _need_base() -> None:
         pytest.skip(f"git history unavailable: {BASE} is absent")
 
 
-def _show(rel: str) -> str:
-    shown = _git("show", f"{BASE}:{rel}")
+def _show(rel: str, rev: str = BASE) -> str:
+    shown = _git("show", f"{rev}:{rel}")
     assert shown is not None and shown.returncode == 0, rel
     return shown.stdout.decode("utf-8")
 
@@ -599,6 +599,10 @@ def test_i773_limit_identical_error_pages_still_collapse(tmp_path: Path) -> None
 
 # === I770 perimeter (git; skipped without c8dc52d) ============================================
 
+# PC1 (PLAN §PC1.7): I770 compares BASE..HL1_HEAD, the delivered HL1 state; the working tree is
+# taken over by I783
+HL1_HEAD = "9fd0ace"
+
 NEW_TEST = "tests/test_recon_httpx_accept.py"
 MARK = "HL1 (PLAN §HL1.6)"
 # per touched src file: (AMENDED definitions, ADDED definitions)
@@ -672,23 +676,26 @@ def _touched() -> Iterator[tuple[str, frozenset[str], frozenset[str]]]:
         yield rel, amended, added
 
 
+def _need_head() -> None:
+    probe = _git("cat-file", "-e", f"{HL1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip(f"git history unavailable: {HL1_HEAD} is absent")
+
+
 def test_i770_perimeter_definitions_and_imports_are_exact() -> None:
     _need_base()
-    # base vs the WORKING TREE: the same verdict before the commit (NEW_TEST untracked) and
-    # after it (NEW_TEST in the diff)
-    changed = _names("diff", "--name-only", BASE)
+    _need_head()
+    changed = _names("diff", "--name-only", BASE, HL1_HEAD)
     allowed = {"PLAN.md", NEW_TEST, *SRC_TOUCHES, *TEST_TOUCHES}
     assert changed <= allowed, changed - allowed
-    assert _names("diff", "--name-only", BASE, "--", "src/") == set(SRC_TOUCHES)
-    untracked = _names("ls-files", "--others", "--exclude-standard", "--", "src/", "tests/")
-    assert untracked <= {NEW_TEST}, untracked
-    assert NEW_TEST in changed | untracked  # never stale
-    quiet = _git("diff", "--quiet", BASE, "--", "tests/golden", "tests/fixtures",
+    assert _names("diff", "--name-only", BASE, HL1_HEAD, "--", "src/") == set(SRC_TOUCHES)
+    assert NEW_TEST in changed  # never stale
+    quiet = _git("diff", "--quiet", BASE, HL1_HEAD, "--", "tests/golden", "tests/fixtures",
                  "tests/conftest.py", "packaging", "README.md", ".claude", "models")
     assert quiet is not None and quiet.returncode == 0
     for rel, amended, added in _touched():
         base_src = _show(rel)
-        now_src = (REPO / rel).read_text(encoding="utf-8")
+        now_src = _show(rel, HL1_HEAD)
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added, rel
         assert set(base) <= set(now), rel
@@ -698,9 +705,10 @@ def test_i770_perimeter_definitions_and_imports_are_exact() -> None:
 
 def test_i770_every_test_touch_is_marked_and_adds_no_exclude() -> None:
     _need_base()
+    _need_head()
     exclude = ":(" + "exclude)"  # split: this file never carries the pathspec literally
     for rel in TEST_TOUCHES:
-        diff = _git("diff", "-U0", BASE, "--", rel)
+        diff = _git("diff", "-U0", BASE, HL1_HEAD, "--", rel)
         assert diff is not None and diff.returncode == 0, rel
         added = [ln[1:] for ln in diff.stdout.decode("utf-8").splitlines()
                  if ln.startswith("+") and not ln.startswith("+++")]

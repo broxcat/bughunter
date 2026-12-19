@@ -1111,6 +1111,8 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
                 ":(exclude)src/bughunter/orchestrator/recon_pipeline.py",
                 ":(exclude)src/bughunter/tools/recon/external.py",
+                # PC1 (PLAN §PC1.7): per-FILE, compensated by I783
+                ":(exclude)src/bughunter/orchestrator/react.py",
                 # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",

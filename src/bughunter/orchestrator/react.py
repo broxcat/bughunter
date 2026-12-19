@@ -22,6 +22,7 @@ from bughunter.llm import (
     ChatMessage,
     ChatTemplate,
     CompletionRequest,
+    CompletionResult,
     ModelCard,
     Provider,
     RepairExhausted,
@@ -91,6 +92,12 @@ def _request(
     )
 
 
+def _reported_sum(*counts: int | None) -> int | None:
+    """Sum of the reported counters; ``None`` when none is reported."""
+    known = [c for c in counts if c is not None]
+    return sum(known) if known else None
+
+
 class _Regenerator:
     """Callable[[str], str] for parse_with_repair: re-asks the model with a repair prompt.
 
@@ -117,6 +124,8 @@ class _Regenerator:
         self._check = check
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self.cache_read_tokens: int | None = None
+        self.cache_creation_tokens: int | None = None
 
     def __call__(self, prompt: str) -> str:
         if self._check is not None:
@@ -138,8 +147,22 @@ class _Regenerator:
         retry = self._provider.complete(_request(self._card, repair_msgs))
         self.prompt_tokens += retry.prompt_tokens
         self.completion_tokens += retry.completion_tokens
+        self.cache_read_tokens = _reported_sum(self.cache_read_tokens, retry.cache_read_tokens)
+        self.cache_creation_tokens = _reported_sum(self.cache_creation_tokens,
+                                                   retry.cache_creation_tokens)
         self.last_text = retry.text
         return retry.text
+
+
+def _step_tokens(result: CompletionResult, regenerate: _Regenerator) -> TokenUsage:
+    """The usage of one step: its completion plus every repair turn."""
+    return TokenUsage(
+        prompt=result.prompt_tokens + regenerate.prompt_tokens,
+        completion=result.completion_tokens + regenerate.completion_tokens,
+        cache_read=_reported_sum(result.cache_read_tokens, regenerate.cache_read_tokens),
+        cache_creation=_reported_sum(result.cache_creation_tokens,
+                                     regenerate.cache_creation_tokens),
+    )
 
 
 def _parse_completion(
@@ -274,10 +297,7 @@ def run_react(
                 _check_llm_stop(guard)  # P3b (S4-9c): no failed step because of the stop
                 failure = "budget_exceeded" if isinstance(exc, BudgetExceeded) else "parse_failed"
                 # The step's cost includes every repair turn, not just the first completion.
-                tokens = TokenUsage(
-                    prompt=result.prompt_tokens + regenerate.prompt_tokens,
-                    completion=result.completion_tokens + regenerate.completion_tokens,
-                )
+                tokens = _step_tokens(result, regenerate)
                 latency = int((time.monotonic() - started) * 1000)
                 logger.log_step(
                     agent=task.agent,
@@ -293,10 +313,7 @@ def run_react(
                                           outcome=failure))
                 break
 
-            tokens = TokenUsage(
-                prompt=result.prompt_tokens + regenerate.prompt_tokens,
-                completion=result.completion_tokens + regenerate.completion_tokens,
-            )
+            tokens = _step_tokens(result, regenerate)
             latency = int((time.monotonic() - started) * 1000)
 
             if call.tool == "final":

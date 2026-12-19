@@ -128,16 +128,28 @@ class Action:
         return self
 
 
+# The optional keys of ``tokens``: left out of the record when not reported.
+_CACHE_COUNTERS = ("cache_read", "cache_creation")
+
+
 @dataclass(frozen=True)
 class TokenUsage:
-    """Token accounting for a step: ``{prompt, completion}``."""
+    """Token accounting for a step: ``{prompt, completion}``, plus the prompt-cache counters
+    when the provider reports them. ``prompt`` is the total input at face value: it already
+    includes both (PLAN §PC1.4)."""
 
     prompt: int
     completion: int
+    cache_read: int | None = None
+    cache_creation: int | None = None
 
     def validated(self) -> TokenUsage:
         _require_int("tokens.prompt", self.prompt, minimum=0)
         _require_int("tokens.completion", self.completion, minimum=0)
+        for name in _CACHE_COUNTERS:
+            value = getattr(self, name)
+            if value is not None:
+                _require_int(f"tokens.{name}", value, minimum=0)
         return self
 
 
@@ -187,9 +199,14 @@ class TrajectoryStep:
         return self
 
     def to_record(self) -> dict[str, Any]:
-        """Return the ordered dict serialized to one JSONL line."""
+        """Return the ordered dict serialized to one JSONL line (an unreported cache
+        counter is omitted, a reported 0 is kept)."""
 
-        return asdict(self)
+        record = asdict(self)
+        for name in _CACHE_COUNTERS:
+            if record["tokens"][name] is None:
+                del record["tokens"][name]
+        return record
 
     def to_json_line(self) -> str:
         # One compact line; ensure_ascii=False keeps unicode summaries readable.
