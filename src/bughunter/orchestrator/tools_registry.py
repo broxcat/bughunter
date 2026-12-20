@@ -287,8 +287,11 @@ _HTTP_FETCH = ToolSpec(
     parameters={
         "url": "absolute in-scope http(s) URL, with your inert marker crafted into it",
         "method": "GET (default) or POST",
-        "body": "object (or its JSON string) of fields, for POST only",
-        "content_type": "form (x-www-form-urlencoded) or json (application/json), for POST only",
+        "body": "object (or its JSON string) of fields; for POST ONLY - OMIT it entirely for a GET",
+        "content_type": (
+            "form (x-www-form-urlencoded) or json (application/json); for POST ONLY - "
+            "OMIT it entirely for a GET"
+        ),
     },
 )
 _EMIT_FINDING = ToolSpec(

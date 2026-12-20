@@ -238,6 +238,10 @@ def test_i820_synth_tuple_is_identical_to_a_hand_written_idor_inputs() -> None:
 # === GUIDE1 perimeter guard (base cfa1bc2) — PLAN §GUIDE1.7 last bullet ========================
 
 GUIDE1_BASE = "cfa1bc2"
+# HF1 (PLAN §HF1.7): I824 freezes to GUIDE1's own delivered delta GUIDE1_BASE..GUIDE1_HEAD (not
+# the working tree), so the guard stays inert for the stacked HF1 tranche — exactly as GUIDE1
+# froze RE1's I814 to RE1_BASE..RE1_HEAD. See I830.
+GUIDE1_HEAD = "af31dc1"
 MARK = "GUIDE1"
 NEW_TEST = "tests/test_hunt_guidance.py"
 PLAN = "PLAN.md"
@@ -304,6 +308,12 @@ def _need_base() -> None:
         pytest.skip(f"git history unavailable: {GUIDE1_BASE} is absent")
 
 
+def _need_head() -> None:  # HF1 (PLAN §HF1.7)
+    probe = _git("cat-file", "-e", f"{GUIDE1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip(f"git history unavailable: {GUIDE1_HEAD} is absent")
+
+
 def _out(*argv: str) -> str:
     out = _git(*argv)
     assert out is not None and out.returncode == 0, argv
@@ -339,7 +349,9 @@ def _imports(source: str) -> Counter[str]:
 
 def test_i824_changed_files_are_exactly_the_declared_set() -> None:
     _need_base()
-    changed = set(_out("diff", "--name-only", GUIDE1_BASE).splitlines())
+    _need_head()  # HF1 (PLAN §HF1.7)
+    # HF1 (PLAN §HF1.7): GUIDE1_BASE..GUIDE1_HEAD (GUIDE1's delivered delta), not the working tree.
+    changed = set(_out("diff", "--name-only", GUIDE1_BASE, GUIDE1_HEAD).splitlines())
     untracked = set(_out("ls-files", "--others", "--exclude-standard", "--", "src/",
                          "tests/").splitlines())
     assert untracked <= {NEW_TEST}, untracked  # the SOLE new file is this test
@@ -348,8 +360,11 @@ def test_i824_changed_files_are_exactly_the_declared_set() -> None:
 
 def test_i824_src_definitions_and_imports_are_exact() -> None:
     _need_base()
+    _need_head()  # HF1 (PLAN §HF1.7)
     for rel, (amended, added) in SRC_TOUCHES.items():
-        base_src, now_src = _out("show", f"{GUIDE1_BASE}:{rel}"), (REPO / rel).read_text("utf-8")
+        # HF1 (PLAN §HF1.7): compare BASE..HEAD show, not the working tree.
+        base_src = _out("show", f"{GUIDE1_BASE}:{rel}")
+        now_src = _out("show", f"{GUIDE1_HEAD}:{rel}")
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added, rel          # ADDED names
         assert set(base) <= set(now), rel                  # nothing removed
@@ -361,8 +376,10 @@ def test_i824_src_definitions_and_imports_are_exact() -> None:
 
 def test_i824_test_touches_are_marked_and_the_excludes_are_the_declared_multiset() -> None:
     _need_base()
+    _need_head()  # HF1 (PLAN §HF1.7)
     for rel, excludes in TEST_TOUCHES.items():
-        added = [ln for ln in _out("diff", "-U0", GUIDE1_BASE, "--", rel).splitlines()
+        # HF1 (PLAN §HF1.7): diff the frozen BASE..HEAD range, not the working tree.
+        added = [ln for ln in _out("diff", "-U0", GUIDE1_BASE, GUIDE1_HEAD, "--", rel).splitlines()
                  if ln.startswith("+") and not ln.startswith("+++")]
         assert any(MARK in ln for ln in added), rel        # each touched test carries the mark
         found = re.findall(r":\(exclude\)([^\"]*)", "\n".join(added))
@@ -371,11 +388,13 @@ def test_i824_test_touches_are_marked_and_the_excludes_are_the_declared_multiset
 
 def test_i824_no_new_source_file_since_base() -> None:
     _need_base()
+    _need_head()  # HF1 (PLAN §HF1.7)
     # I669/I683 discipline: GUIDE1 adds NO new source module (the loader/scorer/synth all live
     # in existing files); the only new file is this test.
     untracked_src = _out("ls-files", "--others", "--exclude-standard", "--", "src/").splitlines()
     assert untracked_src == []
     # I817: the operator context is defined and read in EXACTLY one module (the loader), so it
     # cannot leak into a finding/evidence/lead/escalation source path.
-    defs = {rel for rel in SRC_TOUCHES if "CONTEXT_FILE" in (REPO / rel).read_text("utf-8")}
+    # HF1 (PLAN §HF1.7): read the frozen HEAD blob, not the working tree.
+    defs = {rel for rel in SRC_TOUCHES if "CONTEXT_FILE" in _out("show", f"{GUIDE1_HEAD}:{rel}")}
     assert defs == {"src/bughunter/orchestrator/context.py"}

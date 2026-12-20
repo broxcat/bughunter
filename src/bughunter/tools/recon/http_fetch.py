@@ -142,8 +142,11 @@ class HttpFetch:
         if not isinstance(method, str) or method not in ALLOWED_METHODS:
             raise ValueError("http_fetch 'method' must be GET or POST")
         if method == "GET":
-            if args.get("body") is not None or args.get("content_type") is not None:
-                raise ValueError("http_fetch 'body'/'content_type' require method=POST")
+            if args.get("body") or args.get("content_type"):  # NON-empty (truthy) only
+                raise ValueError(
+                    "http_fetch: a GET sends no body - omit 'body'/'content_type' for a GET, "
+                    "or set method=POST to send a body"
+                )
             # GET-only, inert: no body/payload reaches the client; artefact byte-identical v1.78.1.
             resp = self._http.get(url, self.category)
             return self._render(ctx, url, resp, _dump_raw_fetch(resp), extra_facts={})

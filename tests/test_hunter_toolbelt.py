@@ -1649,12 +1649,69 @@ def test_i675_a_bad_method_raises_valueerror(method: Any, tmp_path: Path) -> Non
         fetch.run({"url": SEARCH, "method": method}, make_guard(), ctx)
 
 
-def test_i675_a_get_with_body_or_content_type_raises(tmp_path: Path) -> None:
-    fetch, ctx, _reqs, _muts = _fetch_rig(tmp_path)
-    with pytest.raises(ValueError, match="require method=POST"):
+def test_i675_a_get_rejects_only_nonempty_body_or_content_type(tmp_path: Path) -> None:
+    # HF1 I825/I826 (FLIP of test_i675_a_get_with_body_or_content_type_raises): a GET tolerates
+    # EMPTY body/content_type (the natural model args that capped run .126), and rejects ONLY a
+    # NON-empty value — with an AUTO-CORRECTIVE message that names the fix so the model stops
+    # looping. Empty/absent => valid GET, request goes out, no body sent.
+    fetch, ctx, reqs, muts = _fetch_rig(tmp_path)
+    res_empty = fetch.run({"url": SEARCH, "body": "", "content_type": ""}, make_guard(), ctx)
+    assert isinstance(res_empty, ToolResult)
+    res_ct = fetch.run({"url": SEARCH, "content_type": ""}, make_guard(), ctx)
+    assert isinstance(res_ct, ToolResult)
+    assert [r.method for r in reqs] == ["GET", "GET"] and muts == [False, False]
+    # NON-empty body / content_type on a body-less method is STILL refused, auto-correctively.
+    for bad in ({"url": SEARCH, "body": {"q": "1"}}, {"url": SEARCH, "content_type": "json"}):
+        with pytest.raises(ValueError, match="a GET sends no body"):
+            fetch.run(bad, make_guard(), ctx)
+    # the refusal names BOTH corrective actions (omit the args, OR method=POST)
+    try:
         fetch.run({"url": SEARCH, "body": {"q": "1"}}, make_guard(), ctx)
-    with pytest.raises(ValueError, match="require method=POST"):
-        fetch.run({"url": SEARCH, "content_type": "json"}, make_guard(), ctx)
+    except ValueError as exc:
+        msg = str(exc)
+        assert "omit 'body'/'content_type'" in msg and "method=POST" in msg
+
+
+def test_i827_empty_body_get_artefact_is_byte_identical_to_a_clean_get(tmp_path: Path) -> None:
+    # HF1 I827: a GET carrying EMPTY body/content_type sends NO body and writes the SAME raw
+    # artefact as a clean GET (no body/content_type keys) — modulo the synthetic elapsed line —
+    # with no synthetic request-head lines. Nothing about the network request changes.
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html"},
+                              content=b"<html>ok</html>")
+
+    fetch, ctx, reqs, muts = _fetch_rig(tmp_path, handler)
+    clean = fetch.run({"url": f"{TARGET}/x"}, make_guard(), ctx)
+    empty = fetch.run({"url": f"{TARGET}/x", "body": "", "content_type": ""}, make_guard(), ctx)
+    elapsed = re.compile(rb"^X-Bughunter-Elapsed-Ms:.*$", re.MULTILINE)
+    raw_clean = elapsed.sub(b"", Path(clean.raw_ref).read_bytes())
+    raw_empty = elapsed.sub(b"", Path(empty.raw_ref).read_bytes())
+    assert raw_empty == raw_clean  # byte-identical artefact (sans the timing line)
+    assert _hf.REQ_METHOD_HEADER.encode() not in raw_empty  # no synthetic request-head lines
+    assert [r.method for r in reqs] == ["GET", "GET"] and muts == [False, False]
+    assert reqs[1].content == b""  # the empty-arg GET sent NO body
+
+
+def test_i829_dot126_empty_body_get_sequence_progresses(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # HF1 I829: replay the run .126 pattern that used to tool_error on (almost) every first call
+    # — a natural GET carrying EMPTY body/content_type. It now runs cleanly (no error loop).
+    get_empty = {"tool": "http_fetch",
+                 "args": {"url": f"https://{E2E_TARGET}/item", "method": "GET",
+                          "body": "", "content_type": ""}}
+    brain = _PostBrain([get_empty])
+    run = run_free_hunt(tmp_path, monkeypatch, brain=brain,
+                        handler=lambda req: httpx.Response(
+                            200, headers={"content-type": "text/html"},
+                            content=b"<html>ok</html>"),
+                        max_steps=3)
+    assert run.code == 0
+    first = run.records[0]
+    assert first["action"]["tool"] == "http_fetch"
+    assert first["outcome"] == "observed"  # no longer "error"
+    assert len(run.served) == 1  # the GET actually went out on the wire
+    assert "require method=POST" not in brain.observations[0]  # not the old guard error
+    assert "a GET sends no body" not in brain.observations[0]  # not the new guard error either
 
 
 def test_i675_a_get_only_artefact_has_no_request_head_lines(tmp_path: Path) -> None:
