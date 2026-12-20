@@ -94,6 +94,11 @@ MH1_BASE = "746662f"
 # RE1 (PLAN §RE1.9): RECALCULATED LIVE, compensated by I814 — one line of run_autohunt
 AUTOHUNT_SHA256_RE1 = "c21ec4a5d5daa582b5af8a0b318af67b990140d9b201ff5cc9e9a10ce73dabb4"
 RE1_BASE = "24993be"
+# GUIDE1 (PLAN §GUIDE1.7): RECALCULATED LIVE, compensated by I824 — eligible_leads sorts by
+# lead_priority, run_autohunt/run_autovalidate build host_scores from score_assets, new
+# load_assets_doc + the notebook.scoring import.
+AUTOHUNT_SHA256_GUIDE1 = "7dbb59f2935c90afdf42caa35bd2e36935449a6369b0e654a000e75aba186981"
+GUIDE1_BASE = "cfa1bc2"
 BASE = "3b99b8f"
 CARD = str(REPO / "tests" / "fixtures" / "offline-card.yaml")
 
@@ -1111,7 +1116,7 @@ def test_i611_autohunt_is_untouched() -> None:
     provenance chain gains ``git show 746662f`` == ``AUTOHUNT_SHA256_S18E``, and the three values
     differ pairwise."""
     data = AUTOHUNT.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_RE1  # RE1 (PLAN §RE1.9)
+    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_GUIDE1  # GUIDE1 (PLAN §GUIDE1.7)
     assert b"escalation" not in data
     try:
         known = subprocess.run(["git", "cat-file", "-e", f"{BASE}^{{commit}}"], cwd=REPO,
@@ -1137,6 +1142,15 @@ def test_i611_autohunt_is_untouched() -> None:
         cwd=REPO, capture_output=True, check=False)
     assert shown_re1.returncode == 0
     assert hashlib.sha256(shown_re1.stdout).hexdigest() == AUTOHUNT_SHA256_MH1
+    # GUIDE1 (PLAN §GUIDE1.7): the RE1 content is exactly autohunt.py at cfa1bc2 (this tranche's
+    # base); the live hash is AUTOHUNT_SHA256_GUIDE1, and all four historical values differ.
+    shown_guide1 = subprocess.run(
+        ["git", "show", f"{GUIDE1_BASE}:src/bughunter/orchestrator/autohunt.py"],
+        cwd=REPO, capture_output=True, check=False)
+    assert shown_guide1.returncode == 0
+    assert hashlib.sha256(shown_guide1.stdout).hexdigest() == AUTOHUNT_SHA256_RE1
+    assert AUTOHUNT_SHA256_GUIDE1 not in {AUTOHUNT_SHA256_AT_BASE, AUTOHUNT_SHA256_S18E,
+                                          AUTOHUNT_SHA256_MH1, AUTOHUNT_SHA256_RE1}
     assert AUTOHUNT_SHA256_RE1 not in {AUTOHUNT_SHA256_AT_BASE, AUTOHUNT_SHA256_S18E,
                                        AUTOHUNT_SHA256_MH1}
     assert AUTOHUNT_SHA256_AT_BASE != AUTOHUNT_SHA256_S18E != AUTOHUNT_SHA256_MH1

@@ -1209,8 +1209,11 @@ def scene(site: str, monkeypatch: pytest.MonkeyPatch, net: Net, clients: list[Ht
         hosts_then = [HOST_B]
     else:
         hosts_then = []
-    if site == "hunt_pure":  # 6 + 6 requests per host (ssti + xss probes)
-        leads = [x for h in hosts for x in (lead("ssti", h), lead("xss", h, "/search", "q"))]
+    if site == "hunt_pure":  # 6 + 6 requests per host (two ssti probes)
+        # GUIDE1 (PLAN §GUIDE1.9): both A leads are ssti so that under the score-descending order
+        # a host's two leads keep sorting before the other host's lead (host tie-break) — the
+        # spike-on-A-THEN-abort/halt-on-B intent survives the reorder. Request count is unchanged.
+        leads = [x for h in hosts for x in (lead("ssti", h), lead("ssti", h, "/search", "q"))]
         leads += [lead("ssti", h) for h in hosts_then]
         argv = ["hunt", TARGET]
     elif site == "validate_pure":  # 2 ssti drafts per host: 12 re-test requests per host
@@ -1881,7 +1884,9 @@ S18D_CLI_PINS = {
     "cmd_surface": "dc54df8a16e276343b859f153a3f5db6ea46f9d2cc4314be38cc3d6d78bea968",
     "_shared_runtime": "8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11",
     "_build_deps": "fc3301283cebd7fd8a590638f25f2d8dc774ffcb06b71ab1cc886e272113f441",
-    "_card_deps": "d01e0cb37e6733ef83681a43a32b1721a5fcbb330215a5a5f8c8dc9d1cc62029",
+    # GUIDE1 (PLAN §GUIDE1.7): RECALCULATED LIVE (compensated by I824) — _card_deps now sets
+    # operator_context=load_operator_context(config.target_dir(target)) on the RuntimeDeps.
+    "_card_deps": "0886109a2f2fb734846133ecdd4513551829fe576909896439fc03131e2fc8aa",
     "_collecting_reporter": "a812981ef5d5622f050866db4360f2ea9e3e6a5ef03b7340194e65cf44f3f26f",
     "_outside_window": "c95a4efac5d51850e35f0a03c709da07f275fc4bef0d8bc1f5b4f277f7ab7e2b",
     "_unreachable_reporter": "12d925993c9af586b38f2f5163951a109f47bca30ea18a7172239fcb3ca26744",
@@ -1932,7 +1937,8 @@ S18D_EMIT_PINS = {
 # S18-E (PLAN §S18E.11(A)4): the S18D_CLI_PINS amended since 73e4d50 (compared to the base by
 # "differs", never by equality).
 # MH1 (PLAN §MH1.8): + cmd_report, per-FILE, compensated by I715.
-S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report"})
+# GUIDE1 (PLAN §GUIDE1.7): + _card_deps (operator_context wiring) differs from the base now.
+S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report", "_card_deps"})
 CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d33202"
 # S19 (PLAN §S19.13(1)): CLI_IMPORTS_SHA RECALCULATED on the live cli.py — the free-hunt wiring
 # adds the HttpFetch / EmitFinding / hunter_tool_specs imports and drops the now-unused
@@ -1950,7 +1956,12 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # d86aabec1e47a03ee7a6da662df099045ac2de8054127ea36992b1984c8fb153) — the 2 lazy
 # memory.views imports of cmd_report (ast.walk); CLI_NAMES_SHA / CLI_IMPORTS_SHA_BASE IMMOBILE.
 # CC1 (PLAN §CC1.8): RECALCULATED LIVE, compensated by I798
-CLI_IMPORTS_SHA = "9a633d9aeacbadc2e068028a449184e8d0dcae870eb8f2d9a7df8806c0cc73ad"
+# GUIDE1 (PLAN §GUIDE1.7): RECALCULATED LIVE, compensated by I824 — cli.py gains the imports
+# load_operator_context (orchestrator.context) + synth_idor_inputs / _identity_labels
+# (orchestrator.verticals). No module-level NAME added, so CLI_NAMES_SHA is UNCHANGED; the base
+# imports are untouched, so CLI_IMPORTS_SHA_BASE stays its exact pin. Was
+# 9a633d9aeacbadc2e068028a449184e8d0dcae870eb8f2d9a7df8806c0cc73ad (v1.89).
+CLI_IMPORTS_SHA = "840613720598af0224ebe00d1de4b642e3967e02f83ed26ab3ad2f8734a95b72"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
@@ -2007,6 +2018,11 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",
                 ":(exclude)src/bughunter/campaign/report.py",
+                # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (the tranche's own guard)
+                ":(exclude)src/bughunter/orchestrator/context.py",
+                ":(exclude)src/bughunter/orchestrator/verticals.py",
+                ":(exclude)src/bughunter/notebook/scoring.py",
+                ":(exclude)src/bughunter/agents/base.py",
                 ":(exclude)tests/golden/routing_single_card.json",
                 ":(exclude)tests/golden/burp_off.json",
                 ":(exclude)tests/golden/pipeline_idor_orchestration.json",

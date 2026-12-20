@@ -151,7 +151,11 @@ from bughunter.orchestrator.autohunt import (
     run_autohunt,
     run_autovalidate,
 )
-from bughunter.orchestrator.context import load_agents_md, load_skill_md
+from bughunter.orchestrator.context import (
+    load_agents_md,
+    load_operator_context,
+    load_skill_md,
+)
 from bughunter.orchestrator.pipeline import (
     Family,
     RuntimeDeps,
@@ -197,6 +201,7 @@ from bughunter.orchestrator.verticals import (
     _cmdi_config,
     _cors_config,
     _csrf_config,
+    _identity_labels,
     _idor_inputs,
     _jwt_config,
     _nosqli_config,
@@ -218,6 +223,7 @@ from bughunter.orchestrator.verticals import (
     _ssti_config,
     _xss_config,
     build_verticals,
+    synth_idor_inputs,
 )
 from bughunter.provider_setup import SetupError, SetupRequest
 from bughunter.runner import egress
@@ -491,6 +497,10 @@ def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeD
         ctx=ctx, memory=shared.memory, logger=logger, tools=shared.tools,
         tool_specs=shared.tool_specs, pkg_root=_PKG_ROOT, skills_root=assets.skills_root(),
         sent_count=lambda: shared.http.sent_count,
+        # GUIDE1 (PLAN §GUIDE1.3): the ONE wiring point — surface AND hunt (model path) get the
+        # operator steering of ``context.md``; "" when absent/defective (fail-closed). The
+        # independent validator (build_validator_context) is untouched (§9).
+        operator_context=load_operator_context(config.target_dir(target)),
     )
 
 
@@ -1313,6 +1323,13 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     config.load_dotenv()
     accounts = None if args.goal else _load_accounts(args.target)
     idor = _idor_inputs(accounts) if accounts is not None else None
+    # GUIDE1 (PLAN §GUIDE1.5): Volet 3 — with NO hand-written id_map but >= 2 operator identities,
+    # synthesise a cross-account READ differential from the ledger's object-id endpoints. On
+    # success it flows through the EXISTING model IDOR path (card required); < 2 identities OR no
+    # object-id endpoint ⇒ None ⇒ NO cross-account test (no false signal). Never auto-piloted.
+    if (idor is None and accounts is not None and not args.goal
+            and len(_identity_labels(accounts)) >= 2):
+        idor = synth_idor_inputs(accounts, _memory(args.target).endpoints())
     cmdi = _cmdi_config(accounts) if accounts is not None else None
     xss = _xss_config(accounts) if accounts is not None else None
     sqli = _sqli_config(accounts) if accounts is not None else None

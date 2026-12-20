@@ -97,6 +97,97 @@ def _idor_inputs(
     return str(accounts["attacker"]), str(accounts["victim"]), id_map
 
 
+# --- GUIDE1 (PLAN §GUIDE1.5): Volet 3 — 2nd-account IDOR synthesised from the ledger ----------
+
+
+def _identity_labels(accounts: Mapping[str, object] | None) -> list[str]:
+    """Operator-PROVIDED identity labels (keys of ``accounts['identities']``), in FILE order,
+    de-duplicated, non-empty ``str`` only. ``[]`` when absent/malformed. NEVER fabricates one
+    (GUIDE1, §GUIDE1.5). These are the ``SessionStore`` labels the operator configured; the 2nd
+    account is given, never minted."""
+    if not isinstance(accounts, Mapping):
+        return []
+    identities = accounts.get("identities")
+    if not isinstance(identities, Mapping):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for key in identities:
+        if isinstance(key, str) and key and key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def _is_object_id_segment(segment: str) -> bool:
+    """A path segment that is a plain non-negative integer object id (ASCII digits only)."""
+    return bool(segment) and segment.isascii() and segment.isdigit()
+
+
+def _templatise_last_int(path: str) -> tuple[str, int] | None:
+    """``(templated_path, observed_id)`` where the LAST integer path segment is replaced by
+    ``{id}`` (one ``{id}`` per template), or ``None`` when no segment is an integer. PURE; the
+    query string (ids there are out of scope, hyp. 1027) is dropped before templatising."""
+    bare = path.split("?", 1)[0]
+    segments = bare.split("/")
+    last_idx = None
+    for i, seg in enumerate(segments):
+        if _is_object_id_segment(seg):
+            last_idx = i
+    if last_idx is None:
+        return None
+    observed = int(segments[last_idx])
+    segments[last_idx] = "{id}"
+    return "/".join(segments), observed
+
+
+def object_id_pairs(endpoints: Sequence[Endpoint]) -> dict[str, tuple[int, int]]:
+    """``{templated_path: (id_self, id_other)}`` for each ledger path whose LAST integer segment
+    was OBSERVED with >= 2 DISTINCT integer ids (GUIDE1, §GUIDE1.5). The templated path replaces
+    that one segment with ``{id}``. The two SMALLEST distinct ids, ascending (deterministic).
+
+    PURE; NEVER fabricates an id — a path seen with a single id is DROPPED (anti-hallucination,
+    benign-by-construction). Query-string ids are out of scope (hyp. 1027).
+    """
+    observed: dict[str, set[int]] = {}
+    for ep in endpoints:
+        if not isinstance(ep.path, str) or not ep.path:
+            continue
+        templated = _templatise_last_int(ep.path)
+        if templated is None:
+            continue
+        template, obs_id = templated
+        observed.setdefault(template, set()).add(obs_id)
+    out: dict[str, tuple[int, int]] = {}
+    for template in sorted(observed):
+        ids = sorted(observed[template])
+        if len(ids) >= 2:
+            out[template] = (ids[0], ids[1])
+    return out
+
+
+def synth_idor_inputs(
+    accounts: Mapping[str, object] | None, endpoints: Sequence[Endpoint],
+) -> tuple[str, str, dict[str, tuple[int, int]]] | None:
+    """Volet 3 (GUIDE1, §GUIDE1.5): ``(attacker, victim, id_map)`` synthesised for a BENIGN
+    cross-account READ differential, or ``None``.
+
+    ``None`` UNLESS the operator provided >= 2 identities (attacker = ``labels[0]``,
+    victim = ``labels[1]``, file order — hyp. 1029) AND :func:`object_id_pairs` yields >= 1
+    template. NEVER fabricates an identity or an id. The id_map keys are the templated paths
+    (each holds ``{id}`` so ``_seed_id_map_endpoints``/``_IdorVertical`` rewrite them), so the
+    tuple is the SAME shape as a hand-written ``_idor_inputs`` and the whole IDOR downstream
+    (seed → ``run_hunt`` → ``validate`` → escalation) is reused byte-for-byte.
+    """
+    labels = _identity_labels(accounts)
+    if len(labels) < 2:
+        return None
+    id_map = object_id_pairs(endpoints)
+    if not id_map:
+        return None
+    return labels[0], labels[1], id_map
+
+
 def _seed_id_map_endpoints(
     memory: Memory, scope: Scope, id_map: dict[str, tuple[int, int]]
 ) -> int:

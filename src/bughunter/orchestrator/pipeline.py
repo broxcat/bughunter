@@ -374,9 +374,13 @@ class RuntimeDeps:
     # S2.5-2 (§H.2(b)): the shared HttpClient's emission counter, passed to run_react by
     # _subtask. None => every scope refusal stays "scope_denied" (as before).
     sent_count: SentCounter | None = None
-    # CC1: the cost control of the command, passed to run_react by _subtask. FINAL field;
+    # CC1: the cost control of the command, passed to run_react by _subtask.
     # None => no cap, no early stop (as before). Only ``bughunter hunt`` sets it.
     control: RunControl | None = None
+    # GUIDE1 (PLAN §GUIDE1.3): operator steering (``context.md``), threaded onto every
+    # recon/surface/hunter Task by ``_subtask``. FINAL field; default "" ⇒ byte-identical Task
+    # and no change to the validator (it builds its independent context, §9).
+    operator_context: str = ""
 
 
 def _step_budget(max_steps: int | None) -> int:
@@ -453,8 +457,12 @@ def _subtask(
     agent_obj = {"recon": RECON, "surface": SURFACE, "hunter": HUNTER,
                  "validator": VALIDATOR}[agent]
     # None => EXACTLY today's call (same Task); an int => that budget (PLAN §S1.5.3).
-    task = (agent_obj.make_task(goal, state) if max_steps is None
-            else agent_obj.make_task(goal, state, max_steps=_step_budget(max_steps)))
+    # GUIDE1 (PLAN §GUIDE1.3): the operator context rides on both branches; default "" keeps the
+    # Task byte-identical.
+    task = (agent_obj.make_task(goal, state, operator_context=deps.operator_context)
+            if max_steps is None
+            else agent_obj.make_task(goal, state, max_steps=_step_budget(max_steps),
+                                     operator_context=deps.operator_context))
     return run_react(
         task,
         card=deps.card,

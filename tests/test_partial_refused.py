@@ -134,13 +134,20 @@ def test_vocabulary_and_unchanged_table() -> None:
 
 def test_seams_are_final_defaulted_none() -> None:
     # CC1 (PLAN §CC1.8): `control` comes after it, with the same discipline (I798)
+    # GUIDE1 (PLAN §GUIDE1.9): run_react is UNCHANGED (operator_context rides on the Task via
+    # _subtask, never a run_react param); its last two params stay sent_count/control.
     params = list(inspect.signature(run_react).parameters.values())
     assert [p.name for p in params[-2:]] == ["sent_count", "control"]
     assert all(p.default is None and p.kind is inspect.Parameter.KEYWORD_ONLY
                for p in params[-2:])
-    assert list(RuntimeDeps.__dataclass_fields__)[-2:] == ["sent_count", "control"]
+    # GUIDE1 (PLAN §GUIDE1.3): RuntimeDeps gains operator_context as the LAST optional field;
+    # control becomes second-to-last. operator_context defaults to "" (byte-identical Task),
+    # sent_count/control keep their None default.
+    assert list(RuntimeDeps.__dataclass_fields__)[-3:] == [
+        "sent_count", "control", "operator_context"]
     assert all(RuntimeDeps.__dataclass_fields__[n].default is None
                for n in ("sent_count", "control"))
+    assert RuntimeDeps.__dataclass_fields__["operator_context"].default == ""
 
 
 # --- I54: the REAL idor_probe, a REAL guard at rate limit 2, a frozen clock --------------------

@@ -1038,7 +1038,11 @@ CLI_PINS = {
     # (lazy imports inside the function); cmd_hunt stays in S18D_AMENDED (was
     # 90a4d85f30fd11667091f4c5bacd64f82a28178e7b7e1a9f5353156ca617bce9 at 084e7a9).
     # CC1 (PLAN §CC1.8): RECALCULATED LIVE, compensated by I798
-    "cmd_hunt": "1b887b90db73127490f5ca0ee4ac0430d191cae1aaaff774cc868a8dd347e073",
+    # GUIDE1 (PLAN §GUIDE1.7): RECALCULATED LIVE, compensated by I824 — cmd_hunt gains the
+    # 2nd-account IDOR synthesis block (synth_idor_inputs when >= 2 identities and no id_map);
+    # cmd_hunt stays in S18D_AMENDED (was
+    # 1b887b90db73127490f5ca0ee4ac0430d191cae1aaaff774cc868a8dd347e073 at 24993be).
+    "cmd_hunt": "3c08b74a80ae5ad4fabfec583a5f278b21dce14bceff9956b7e8624bea90a164",
     "_run_pure_autohunt": "3ede1044dff56cdc1eab2b5187938d1fff0f46e2a798425f13d4095f8b27e7a8",
     "_run_pure_autovalidate": "de91b36a455b7f094e9b801aaebfe1c0987237baf1e3d229358aeb06bc518565",
     "_emit_auto_escalations": "9ec170ae49686ef226bf86944d8690995bce75414fa70449b5522328ad529fa4",
@@ -1137,6 +1141,10 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",
                 ":(exclude)src/bughunter/campaign/report.py",
+                # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (the tranche's own guard)
+                ":(exclude)src/bughunter/orchestrator/context.py",
+                ":(exclude)src/bughunter/orchestrator/verticals.py",
+                ":(exclude)src/bughunter/notebook/scoring.py",
                 ":(exclude)tests/golden/routing_single_card.json",
                 ":(exclude)tests/golden/burp_off.json",
                 ":(exclude)tests/golden/pipeline_idor_orchestration.json",

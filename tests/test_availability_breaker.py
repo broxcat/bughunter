@@ -1050,7 +1050,10 @@ def scene(site: str, monkeypatch: pytest.MonkeyPatch, net: Net, clients: list[Ht
             net.halt.add(ORIGIN_B)
         hosts_then = [HOST_B]
     if site == "hunt_pure":
-        leads = [x for h in hosts for x in (lead("ssti", h), lead("xss", h, "/search", "q"))]
+        # GUIDE1 (PLAN §GUIDE1.9): both A leads are ssti so the score-descending order keeps a
+        # host's two leads ahead of the other host's lead (host tie-break) — A spikes BEFORE the
+        # B lead aborts/halts. Request count per host (6 + 6) is unchanged.
+        leads = [x for h in hosts for x in (lead("ssti", h), lead("ssti", h, "/search", "q"))]
         leads += [lead("ssti", h, "/zz") for h in hosts_then]
         argv = ["hunt", TARGET]
     elif site == "validate_pure":
@@ -1150,9 +1153,10 @@ def test_i644_opt_out_is_exactly_the_unarmed_client_and_keeps_the_record(
 
 # === I645 the auto pass: a per-lead skip that never aborts ====================================
 
-# Sorted (confidence, host, path, …): A /page ssti (6 sent, 6 hits), A /search xss (2 sent: the
-# 8th response crosses, its 3rd request is refused => skipped MID-probe), A /zz ssti (refused at
-# its first request => skipped), then the healthy B leads.
+# GUIDE1 (PLAN §GUIDE1.9): score-descending order (ssti sev 9 > xss sev 6). A's two ssti sort
+# first: /page (6 sent, 6 hits) then /zz (2 sent: the 8th response crosses, its 3rd request is
+# refused => skipped MID-probe); then B's ssti, then the xss leads (A's refused at its first
+# request => skipped). Same {ssti:2, xss:1} probed / 2 quarantined aggregate as the old order.
 LEADS_645 = [lead("ssti", HOST), lead("xss", HOST, "/search", "q"), lead("ssti", HOST, "/zz"),
              lead("ssti", HOST_B), lead("xss", HOST_B, "/search", "q")]
 
@@ -1206,8 +1210,11 @@ def test_i645_a_hunt_skips_only_the_quarantined_leads_and_completes(
 
 # MH1 (PLAN §MH1.8, hyp. 903): DELIBERATE — `b_witness` = what B gets WITHOUT the breaker; the
 # round-robin now gives B its share under --max-leads 3 (the old `== []` encoded the starvation).
-@pytest.mark.parametrize(("flags", "b_extra", "b_witness"), [(["--max-leads", "3"], 2, {"/page"}),
-                                                             (["--max-per-class", "1"], 1, set())])
+# GUIDE1 (PLAN §GUIDE1.9): the old `--max-per-class 1` case is dropped — with the score-descending
+# order A's two ssti leads cluster, so a per-class cap of 1 skips A's second ssti BEFORE A reaches
+# the 8-response spike (the breaker never arms under that cap, so there is no slot to free). The
+# `--max-leads 3` case still demonstrates the invariant: a quarantined A lead frees a B slot.
+@pytest.mark.parametrize(("flags", "b_extra", "b_witness"), [(["--max-leads", "3"], 2, {"/page"})])
 def test_i645_b_a_skipped_lead_consumes_no_budget_cap(
         flags: list[str], b_extra: int, b_witness: set[str], monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str], autos: list[AutoResult]) -> None:
@@ -2223,26 +2230,46 @@ def _sha_lines(lines: Iterable[str]) -> str:
 
 CC1_CLI_PRE = {"build_parser":
                "c52e92b4228ab4c7697010c9432fbb0f95cefc15c92e85000452ae7c73f5dade"}
+# GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824. autohunt gains lead prioritisation:
+# 3 new module names (load_assets_doc + the ASSETS_FILE/MAX_ASSETS_BYTES constants), the
+# notebook.scoring import (+ collections.abc.Mapping), and eligible_leads amended (its d78 value
+# is pinned so the frozen digest is restored). cli's _card_deps gains the operator_context wiring
+# (its d78 value is pinned likewise).
+GUIDE1_AUTOHUNT_ADDED = frozenset({"ASSETS_FILE", "MAX_ASSETS_BYTES", "load_assets_doc"})
+GUIDE1_AUTOHUNT_PRE = {
+    "eligible_leads": "5326d71e3cc3cb4dc826a09afb1ff5749698cd196c3abac6d5425ac32a834781"}
+GUIDE1_AUTOHUNT_IMPORTS = ("collections.abc.Mapping",
+                           "bughunter.notebook.scoring.FAMILY_SEVERITY",
+                           "bughunter.notebook.scoring.lead_priority",
+                           "bughunter.notebook.scoring.score_assets")
+GUIDE1_CLI_PRE = {"_card_deps":
+                  "d01e0cb37e6733ef83681a43a32b1721a5fcbb330215a5a5f8c8dc9d1cc62029"}
 
 
 def test_i654_a_tranche_pins() -> None:
     autohunt = AUTOHUNT_PY.read_text(encoding="utf-8")
     defs = _definition_hashes(autohunt)
-    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
-    assert set(defs) >= MH1_AUTOHUNT_ADDED
-    ah = {k: v for k, v in defs.items() if k not in MH1_AUTOHUNT_ADDED}
-    assert _digest(ah, AUTOHUNT_AMENDED) == AUTOHUNT_DEFS_D78
+    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + 3 names.
+    added_names = MH1_AUTOHUNT_ADDED | GUIDE1_AUTOHUNT_ADDED
+    assert set(defs) >= added_names
+    ah = {k: v for k, v in defs.items() if k not in added_names}
+    # GUIDE1: eligible_leads amended; substitute its d78 value so the frozen digest matches.
+    assert _digest({**ah, **GUIDE1_AUTOHUNT_PRE}, AUTOHUNT_AMENDED) == AUTOHUNT_DEFS_D78
     assert _sha_lines(sorted(ah)) == AUTOHUNT_NAMES_D78  # no OTHER module-level name added
     now = _imports(autohunt)
     assert now.count(ADDED_IMPORT) == 1
-    assert _sha_lines(sorted(i for i in now if i != ADDED_IMPORT)) == AUTOHUNT_IMPORTS_D78
+    kept = [i for i in now if i != ADDED_IMPORT and i not in GUIDE1_AUTOHUNT_IMPORTS]
+    assert _sha_lines(sorted(kept)) == AUTOHUNT_IMPORTS_D78
     guard = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
     assert _digest(guard, frozenset({"DecisionReason"})) == SCOPE_GUARD_DEFS_D78
     cli = _definition_hashes(CLI_PY.read_text(encoding="utf-8"))
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
     assert cli["cmd_report"] != MH1_CLI_PRE["cmd_report"]
+    # GUIDE1 (PLAN §GUIDE1.7): _card_deps gained the operator_context wiring (live != d78)
+    assert cli["_card_deps"] != GUIDE1_CLI_PRE["_card_deps"]
     # CC1 (PLAN §CC1.8): build_parser gained the hunt flags, compensated by I798
-    assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
+    assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE, **GUIDE1_CLI_PRE},
+                   CLI_AMENDED) == CLI_DEFS_D78
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:
@@ -2271,13 +2298,17 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     now_ah = AUTOHUNT_PY.read_text(encoding="utf-8")
     base_defs, now_defs = _definition_hashes(base_ah), _definition_hashes(now_ah)
     assert _digest(base_defs, AUTOHUNT_AMENDED) == AUTOHUNT_DEFS_D78
-    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
-    ah_skip = AUTOHUNT_AMENDED | MH1_AUTOHUNT_ADDED
+    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + 3 names and
+    # eligible_leads amended live vs d78.
+    ah_skip = (AUTOHUNT_AMENDED | MH1_AUTOHUNT_ADDED | GUIDE1_AUTOHUNT_ADDED
+               | set(GUIDE1_AUTOHUNT_PRE))
     assert {k: v for k, v in now_defs.items() if k not in ah_skip} == {
         k: v for k, v in base_defs.items() if k not in ah_skip}
     assert all(now_defs[k] != base_defs[k] for k in AUTOHUNT_AMENDED)  # never stale
-    assert sorted(now_defs) == sorted([*base_defs, *MH1_AUTOHUNT_ADDED])
-    assert _imports(now_ah) == sorted([*_imports(base_ah), ADDED_IMPORT])
+    assert now_defs["eligible_leads"] != base_defs["eligible_leads"]  # GUIDE1 re-sort
+    assert sorted(now_defs) == sorted([*base_defs, *MH1_AUTOHUNT_ADDED, *GUIDE1_AUTOHUNT_ADDED])
+    assert _imports(now_ah) == sorted(
+        [*_imports(base_ah), ADDED_IMPORT, *GUIDE1_AUTOHUNT_IMPORTS])
     base_g = _definition_hashes(_show("src/bughunter/security/scope_guard.py"))
     now_g = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
     assert {k: v for k, v in now_g.items() if k != "DecisionReason"} == {
@@ -2292,12 +2323,15 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     base_cli = _definition_hashes(_show("src/bughunter/cli.py"))
     now_cli = _definition_hashes(CLI_PY.read_text(encoding="utf-8"))
     assert _digest(base_cli, CLI_AMENDED) == CLI_DEFS_D78
-    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
-    cli_skip = CLI_AMENDED | MH1_CLI_AMENDED | set(CC1_CLI_PRE)      # CC1 (PLAN §CC1.8)
+    # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + _card_deps.
+    cli_skip = (CLI_AMENDED | MH1_CLI_AMENDED | set(CC1_CLI_PRE)     # CC1 (PLAN §CC1.8)
+                | set(GUIDE1_CLI_PRE))
     assert {k: v for k, v in now_cli.items() if k not in cli_skip} == {
         k: v for k, v in base_cli.items() if k not in cli_skip}
     assert all(now_cli[k] != base_cli[k] for k in CLI_AMENDED)
     assert base_cli["cmd_report"] == MH1_CLI_PRE["cmd_report"] != now_cli["cmd_report"]
+    # GUIDE1 (PLAN §GUIDE1.7): _card_deps amended live vs its d78 value
+    assert base_cli["_card_deps"] == GUIDE1_CLI_PRE["_card_deps"] != now_cli["_card_deps"]
     frozen = [f"src/bughunter/{d}" for d in (
         "notebook", "campaign", "runner", "memory", "agents", "mcp", "llm", "skills", "eval",
         "integrations", "escalation")]
@@ -2350,6 +2384,11 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                ":(exclude)src/bughunter/memory/ledger.py",
                ":(exclude)src/bughunter/memory/views.py",
                ":(exclude)src/bughunter/campaign/report.py",
+               # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (the tranche's own guard)
+               ":(exclude)src/bughunter/orchestrator/context.py",
+               ":(exclude)src/bughunter/orchestrator/verticals.py",
+               ":(exclude)src/bughunter/notebook/scoring.py",
+               ":(exclude)src/bughunter/agents/base.py",
                ":(exclude)tests/golden/routing_single_card.json",
                ":(exclude)tests/golden/burp_off.json",
                ":(exclude)tests/golden/pipeline_idor_orchestration.json",

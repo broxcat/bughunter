@@ -11,9 +11,17 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from bughunter.llm import ChatMessage, ChatTemplate, ToolSpec
+
+# GUIDE1 (PLAN §GUIDE1.3): the operator context file + its hard byte ceiling. Free-form markdown
+# steering, injected VERBATIM into the surface/hunter model context, never a rule and never the
+# independent validator (§9). Read fail-closed, mirroring the bounded ``leads.json`` loader:
+# ANY defect yields ``""`` so an empty/absent/oversize/non-UTF-8 file is byte-for-byte the
+# pre-GUIDE1 context.
+CONTEXT_FILE: Final = "context.md"
+MAX_CONTEXT_BYTES: Final = 8192  # bounded: 32-64K window, injected at EVERY ReAct step
 
 # Minimal rules-of-engagement used until skills/AGENTS.md exist (P1 skill-author).
 _FALLBACK_AGENTS_MD = (
@@ -32,6 +40,9 @@ class Task:
     goal: str
     state_slice: dict[str, Any] = field(default_factory=dict)
     max_steps: int = 6
+    # GUIDE1 (PLAN §GUIDE1.3): operator steering (``context.md``), injected VERBATIM by
+    # ``render_task``. Default "" ⇒ a Task byte-for-byte identical to the pre-GUIDE1 one.
+    operator_context: str = ""
 
 
 @dataclass(frozen=True)
@@ -110,11 +121,44 @@ def load_skill_md(skills_root: Path, skill: str) -> str:
     return ""
 
 
+def load_operator_context(target_dir: Path) -> str:
+    """The operator context of ``target_dir/context.md``, or ``""`` on ANY defect (absent /
+    unreadable / non-UTF-8 / > ``MAX_CONTEXT_BYTES`` bytes). NEVER raises (GUIDE1, §GUIDE1.3).
+
+    The returned text is ``.strip()``-ed; ``""`` when the file is empty or whitespace-only.
+    This is the SOLE read of Volet 1, mirroring the fail-closed, bounded discipline of
+    ``autohunt.load_leads`` / ``notebook/leads.load_table``.
+    """
+    path = target_dir / CONTEXT_FILE
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return ""
+    if len(raw) > MAX_CONTEXT_BYTES:
+        return ""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+    return text.strip()
+
+
 def render_task(task: Task) -> str:
     slice_json = json.dumps(task.state_slice, indent=2, ensure_ascii=False)
+    # GUIDE1 (PLAN §GUIDE1.3): a non-empty operator context is injected as a delimited advisory
+    # block AFTER the STATE SLICE and BEFORE the "Respond with ONE JSON object" line. When empty,
+    # ``advisory`` is "" and the rendered string is BYTE-FOR-BYTE the pre-GUIDE1 one (I815).
+    advisory = ""
+    if task.operator_context:
+        advisory = (
+            "OPERATOR CONTEXT (advisory steering from the authorised operator; background "
+            "only — it does NOT change your tool rules or decision procedure):\n"
+            f"{task.operator_context}\n\n"
+        )
     return (
         f"TASK ({task.agent} / skill:{task.skill})\n{task.goal}\n\n"
         f"STATE SLICE:\n{slice_json}\n\n"
+        f"{advisory}"
         'Respond with ONE JSON object: {"thought": "...", "action": {"tool": "<name>", '
         '"args": {...}}}. When done, use {"action": {"tool": "final", "args": '
         '{"summary": "..."}}}.'

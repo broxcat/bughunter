@@ -21,7 +21,7 @@ reasonable in-scope candidate origin, it does NOT duplicate the guard.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import urlsplit
@@ -30,6 +30,7 @@ import httpx
 
 from bughunter import config
 from bughunter.memory import Endpoint, Finding, Memory, draft_findings
+from bughunter.notebook.scoring import FAMILY_SEVERITY, lead_priority, score_assets  # noqa: F401
 from bughunter.orchestrator.pipeline import (
     CmdiPoint,
     CorsPoint,
@@ -97,6 +98,11 @@ AUTO_SIBLING_VALUE: Final[str] = "test"
 LEADS_FILE: Final[str] = "leads.json"
 LEADS_SCHEMA: Final[str] = "bughunter/leads@1"
 MAX_LEADS_BYTES: Final[int] = 262_144
+
+# GUIDE1 (PLAN §GUIDE1.4): the host-importance input of ``lead_priority`` is reused from
+# ``score_assets``, which reads ``assets.json`` (fail-closed, bounded — mirror of ``load_leads``).
+ASSETS_FILE: Final[str] = "assets.json"
+MAX_ASSETS_BYTES: Final[int] = 262_144
 
 # The ONLY auto table: hyphenated lead vuln_class -> underscore Family. Everything else
 # (jwt, csrf, idor, ssrf, subdomain-takeover, xxe, unknown) is NON-PILOTABLE and dropped.
@@ -235,6 +241,32 @@ def load_leads(target: str) -> list[dict[str, object]]:
     return out
 
 
+def load_assets_doc(target: str) -> object | None:
+    """The raw ``assets.json`` doc of ``target`` or ``None`` on ANY defect (GUIDE1, §GUIDE1.4).
+
+    Fail-closed, bounded, never raises (mirror of :func:`load_leads`): absent / unreadable /
+    non-UTF-8 / oversize / invalid JSON all yield ``None``. The returned doc is handed to
+    :func:`score_assets`, which already validates its own schema; this loader only guards the
+    read itself.
+    """
+    path = config.target_dir(target) / ASSETS_FILE
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if len(raw) > MAX_ASSETS_BYTES:
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    try:
+        doc: object = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    return doc
+
+
 # --- eligibility (PURE; no scope, no I/O) ----------------------------------------------------
 
 def _str_or_none(value: object) -> str | None:
@@ -263,7 +295,8 @@ def _confidence_rank(lead: AutoLead) -> int:
 
 
 def eligible_leads(
-    raw: list[dict[str, object]], *, configured_families: frozenset[Family]
+    raw: list[dict[str, object]], *, configured_families: frozenset[Family],
+    host_scores: Mapping[str, int] | None = None,
 ) -> list[AutoLead]:
     """Project the raw leads to the auto-pilotable :class:`AutoLead` set (PLAN §S10-C3.2(c)).
 
@@ -272,8 +305,15 @@ def eligible_leads(
     drop if the family already has an ``accounts.json`` config (``configured_families``);
     enforce the probe's required inputs (param-families need ``param``; ``cors`` needs
     ``path``). The scope re-check (§.3(d)) and the budget caps are applied by core at probe
-    time, NOT here. Sorted by confidence rank then ``(host, path, param, family)``.
+    time, NOT here.
+
+    GUIDE1 (PLAN §GUIDE1.4): consumed by ``lead_priority`` DESCENDING first (importance ×
+    expected severity, a DERIVED score — ``leads.json`` stays ``@1``), then the ORIGINAL
+    deterministic key (``confidence`` → ``(host, path, param, family)``) as a stable tie-break.
+    ``host_scores`` maps a host to its ``score_assets`` importance (default ``{}`` ⇒ 0 for
+    every host); it is the ONLY new input and never touches the operator context (I817).
     """
+    scores: Mapping[str, int] = {} if host_scores is None else host_scores
     leads: list[AutoLead] = []
     for entry in raw:
         vuln_class = entry.get("vuln_class")
@@ -306,8 +346,10 @@ def eligible_leads(
             confidence=_str_or_none(entry.get("confidence")) or "",
             endpoint_ids=_endpoint_ids(entry.get("endpoint_ids")),
         ))
-    leads.sort(key=lambda lead: (
-        _confidence_rank(lead), lead.host, lead.path or "", lead.param or "", lead.family,
+    leads.sort(key=lambda ld: (
+        -lead_priority(vuln_class=ld.vuln_class, path=ld.path, param=ld.param,
+                       confidence=ld.confidence, host_score=scores.get(ld.host, 0)),
+        _confidence_rank(ld), ld.host, ld.path or "", ld.param or "", ld.family,
     ))
     return leads
 
@@ -779,7 +821,12 @@ def run_autohunt(
     order is unchanged. ``capped_hosts`` counts the distinct hosts with >= 1 capped lead.
     """
     raw = load_leads(target)
-    eligibles = eligible_leads(raw, configured_families=configured_families)
+    # GUIDE1 (§GUIDE1.4): the host-importance map is computed ONCE per pass from assets.json
+    # (reused from score_assets) and fed to eligible_leads so the leads are consumed by score.
+    host_scores = {s.host: s.score for s in score_assets(load_assets_doc(target),
+                                                          memory.endpoints())}
+    eligibles = eligible_leads(raw, configured_families=configured_families,
+                               host_scores=host_scores)
     eligibles = [eligibles[i] for i in cap_fair_order(  # MH1 (§MH1.4): host-fair when capped
         [ld.host for ld in eligibles], [ld.family for ld in eligibles],
         max_leads=max_leads, max_per_class=max_per_class,
@@ -915,7 +962,12 @@ def run_autovalidate(
     :func:`cap_fair_order`) when a budget cap can truncate, else in ``draft_findings`` order;
     ``capped_hosts`` counts the distinct lead hosts with >= 1 capped draft.
     """
-    eligibles = eligible_leads(load_leads(target), configured_families=configured_families)
+    # GUIDE1 (§GUIDE1.4): same per-pass host-importance map as run_autohunt, so a draft is re-
+    # tested in the same score-descending order it was hunted.
+    host_scores = {s.host: s.score for s in score_assets(load_assets_doc(target),
+                                                         memory.endpoints())}
+    eligibles = eligible_leads(load_leads(target), configured_families=configured_families,
+                               host_scores=host_scores)
     endpoints = {e.id: e for e in memory.endpoints()}
     hypotheses = {h.id: h for h in memory.hypotheses()}
     findings: list[Finding] = []

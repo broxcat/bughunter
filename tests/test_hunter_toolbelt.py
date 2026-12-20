@@ -610,6 +610,8 @@ def test_i667_auto_hunt_deterministic_path_is_byte_for_byte_the_base() -> None:
               ":(exclude)src/bughunter/orchestrator/react.py",
               # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
               ":(exclude)src/bughunter/orchestrator/pipeline.py",
+              # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (2nd-account IDOR synthesis)
+              ":(exclude)src/bughunter/orchestrator/verticals.py",
               # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
               ":(exclude)tests/golden/routing_single_card.json",
               ":(exclude)tests/golden/burp_off.json",
@@ -747,6 +749,10 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/tools/vuln/xss_probe.py",
         "src/bughunter/tools/http.py",
         "tests/test_replayable_evidence.py",
+        # GUIDE1 (PLAN §GUIDE1.7/.8): operator context + lead prioritisation + 2nd-account IDOR.
+        "src/bughunter/orchestrator/context.py", "src/bughunter/orchestrator/verticals.py",
+        "src/bughunter/notebook/scoring.py", "src/bughunter/agents/base.py",
+        "tests/test_hunt_guidance.py", "tests/test_step_budget.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -1075,6 +1081,8 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               ":(exclude)src/bughunter/orchestrator/react.py",
               # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
               ":(exclude)src/bughunter/orchestrator/pipeline.py",
+              # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (2nd-account IDOR synthesis)
+              ":(exclude)src/bughunter/orchestrator/verticals.py",
               # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
               ":(exclude)tests/golden/routing_single_card.json",
               ":(exclude)tests/golden/burp_off.json",

@@ -2368,6 +2368,10 @@ def test_i813_a_proof_this_version_cannot_read_does_not_hide_the_finding(rig: Ri
 # === I814 perimeter (24993be..work) ============================================================
 
 RE1_BASE = "24993be"
+# GUIDE1 (PLAN §GUIDE1.7): I814 compares RE1_BASE..RE1_HEAD, the delivered RE1 state; the working
+# tree is taken over by the GUIDE1 tranche (its own perimeter guard, test_hunt_guidance.py). This
+# freezes RE1 exactly as RE1 froze CC1 via CC1_HEAD/_need_head.
+RE1_HEAD = "cfa1bc2"
 MARK_RE1 = "RE1 (PLAN §RE1.9)"
 NEW_TEST = "tests/test_replayable_evidence.py"
 V = "src/bughunter/tools/vuln/"
@@ -2483,6 +2487,12 @@ def _need_base() -> None:
         pytest.skip(f"git history unavailable: {RE1_BASE} is absent")
 
 
+def _need_head() -> None:
+    probe = _git("cat-file", "-e", f"{RE1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip(f"git history unavailable: {RE1_HEAD} is absent")
+
+
 def _out(*argv: str) -> str:
     out = _git(*argv)
     assert out is not None and out.returncode == 0, argv
@@ -2519,17 +2529,15 @@ def _imports(source: str) -> Counter[str]:
 
 def test_i814_perimeter_definitions_and_imports_are_exact() -> None:
     _need_base()
-    # base vs the WORKING TREE: the same verdict before and after the commit
-    changed = set(_out("diff", "--name-only", RE1_BASE).splitlines())
-    untracked = set(_out("ls-files", "--others", "--exclude-standard", "--", "src/",
-                         "tests/").splitlines())
-    assert untracked <= {*NEW_SRC, NEW_TEST}, untracked
-    assert changed | untracked | {"PLAN.md"} == {
+    _need_head()
+    # GUIDE1 (PLAN §GUIDE1.7): RE1_BASE..RE1_HEAD (the delivered RE1 state), not the working tree.
+    changed = set(_out("diff", "--name-only", RE1_BASE, RE1_HEAD).splitlines())
+    assert changed | {"PLAN.md"} == {
         "PLAN.md", NEW_TEST, *NEW_SRC, *SRC_TOUCHES, *TEST_TOUCHES, *GOLDENS}   # never stale
     assert len(NEW_SRC) + len(SRC_TOUCHES) == 21
     assert V + "csrf_probe.py" not in changed
     for rel, (amended, added) in {**SRC_TOUCHES, **TEST_TOUCHES}.items():
-        base_src, now_src = _out("show", f"{RE1_BASE}:{rel}"), (REPO / rel).read_text("utf-8")
+        base_src, now_src = _out("show", f"{RE1_BASE}:{rel}"), _out("show", f"{RE1_HEAD}:{rel}")
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added and set(base) <= set(now), rel
         assert {k for k in base if now[k] != base[k]} == amended, rel
@@ -2539,8 +2547,9 @@ def test_i814_perimeter_definitions_and_imports_are_exact() -> None:
 
 def test_i814_every_test_touch_is_marked_and_the_excludes_are_exact() -> None:
     _need_base()
+    _need_head()
     for rel in TEST_TOUCHES:
-        added = [ln for ln in _out("diff", "-U0", RE1_BASE, "--", rel).splitlines()
+        added = [ln for ln in _out("diff", "-U0", RE1_BASE, RE1_HEAD, "--", rel).splitlines()
                  if ln.startswith("+") and not ln.startswith("+++")]
         assert any(MARK_RE1 in ln for ln in added), rel
         found = re.findall(r":\(exclude\)([^\"]*)", "\n".join(added))
@@ -2567,8 +2576,10 @@ def _without_replay(node: Any) -> Any:
 @pytest.mark.parametrize("rel", GOLDENS)
 def test_i814_a_golden_changed_by_the_replay_key_only(rel: str) -> None:
     _need_base()
+    _need_head()
+    # GUIDE1 (PLAN §GUIDE1.7): RE1_HEAD, not the working tree (the GUIDE1 tranche owns it now).
     base, now = json.loads(_out("show", f"{RE1_BASE}:{rel}")), json.loads(
-        (REPO / rel).read_text("utf-8"))
+        _out("show", f"{RE1_HEAD}:{rel}"))
     assert base != now and _without_replay(now) == base
 
 

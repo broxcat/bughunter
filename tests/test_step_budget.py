@@ -304,7 +304,10 @@ def test_none_calls_make_task_exactly_as_before_and_an_int_is_passed(
     monkeypatch.setattr(RuntimeAgent, "make_task", spy)
     run(tmp_path / "a", kind, family, [FINAL])
     run(tmp_path / "b", kind, family, [FINAL], max_steps=4)
-    assert seen == [(2, (), DEFAULT_MAX_STEPS), (2, ("max_steps",), 4)]
+    # GUIDE1 (PLAN §GUIDE1.3): _subtask now threads operator_context=deps.operator_context on
+    # both branches (default "" ⇒ byte-identical Task); max_steps is still positional-vs-kw.
+    assert seen == [(2, ("operator_context",), DEFAULT_MAX_STEPS),
+                    (2, ("max_steps", "operator_context"), 4)]
 
 
 # --- pure detection ----------------------------------------------------------------------

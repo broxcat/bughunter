@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.89 — RE1 (replayable-evidence, §RE1, CONTRAT ; base 24993be) : tout finding émis, par une sonde ou par le modèle, porte une preuve TYPÉE : requêtes envoyées (méthode, URL complète, corps), param injecté, valeur inerte, baseline, signal attendu. Elle est rejouable, ou déclare pourquoi elle ne l'est pas. hyp. 962 CLOSE : le param PROUVÉ entre dans l'identité, donc deux params ne se confondent plus et un ré-run du modèle fusionne. hyp. 966 CLOSE : une ré-émission non rejouable ne rétrograde plus un `validated`. Aucun secret reconnu n'est écrit : dans le doute la valeur est masquée et la preuve non rejouable ; les sessions figurent par leur nom. `replay_proof` rejoue et re-décide par les fonctions des sondes ; aucune commande ne l'appelle encore (BH-42, débloqué). I799–I814, hyp. 1008–1022.**
+> **Statut : v1.90 — GUIDE1 (hunt-guidance « Assessment Guidance », §GUIDE1, CONTRAT ; base cfa1bc2) : trois leviers pour ORIENTER le hunt au lieu de le laisser survoler. (1) CONTEXTE opérateur : un fichier `context.md` (texte libre, borné à 8 KiB) chargé FAIL-CLOSED et INJECTÉ VERBATIM dans le contexte modèle de surface ET de hunt (JAMAIS le validateur indépendant §9, JAMAIS un finding/evidence/requête/escalade/service externe hors le modèle) — du STEERING, pas une règle : la logique ReAct est inchangée. (2) PRIORISATION des leads : `lead_priority` (signaux GÉNÉRAUX seulement — sévérité attendue de la classe, importance des tokens de chemin, présence de paramètre, score d'hôte RÉUTILISÉ de `score_assets`) fait consommer la liste du hunt auto PAR SCORE DÉCROISSANT (tie-break = l'ordre déterministe actuel `confidence`→`(host,path,param,family)`), caps `--max-leads`/`--max-per-class` et round-robin MH1 respectés ; `leads.json` reste `@1` (le score est DÉRIVÉ à la consommation, non persisté). (3) 2e COMPTE (IDOR/BOLA) : `synth_idor_inputs` SYNTHÉTISE un id_map à partir des endpoints à identifiant-objet déjà au ledger quand accounts.json fournit ≥2 identités et AUCUN id_map manuel ; le différentiel cross-user BÉNIN en LECTURE d'`idor_probe` (4 GET, preuve, escalade, re-test par `validate`) est RÉUTILISÉ octet pour octet. Invariants : « le contexte opérateur oriente sans altérer la logique ReAct » ; « les leads sont consommés par score décroissant » ; « le test IDOR inter-comptes est bénin et exige 2 identités fournies ». Zéro box-tuning (aucun hôte/endpoint de cible en dur). I815–I824, hyp. 1023–1032.**
+>
+> **Historique — v1.89 — RE1 (replayable-evidence, §RE1, CONTRAT ; base 24993be) : tout finding émis, par une sonde ou par le modèle, porte une preuve TYPÉE : requêtes envoyées (méthode, URL complète, corps), param injecté, valeur inerte, baseline, signal attendu. Elle est rejouable, ou déclare pourquoi elle ne l'est pas. hyp. 962 CLOSE : le param PROUVÉ entre dans l'identité, donc deux params ne se confondent plus et un ré-run du modèle fusionne. hyp. 966 CLOSE : une ré-émission non rejouable ne rétrograde plus un `validated`. Aucun secret reconnu n'est écrit : dans le doute la valeur est masquée et la preuve non rejouable ; les sessions figurent par leur nom. `replay_proof` rejoue et re-décide par les fonctions des sondes ; aucune commande ne l'appelle encore (BH-42, débloqué). I799–I814, hyp. 1008–1022.**
 >
 > **Historique — v1.88 — CC1 (cost-control, §CC1, CONTRAT ; base f0e7a4a) : contrôle du coût d'un hunt piloté par modèle. (1) `hunt --max-cost` : cap $ DUR par run ; un appel dont le pire coût ne tient pas n'est pas envoyé, la boucle finit proprement, tout est sauvegardé, exit 20. (2) Early-stop d'une piste sans observation nouvelle depuis 40 appels, 0,30 $ ou 300 s (réglables, 0 = éteint). (3) hyp. 991 CLOSE : l'usage Anthropic est réglé à son prix réel (lecture et écriture de cache), pour le cap par run et pour `budget.cost_per_24h` ; tout doute est compté au plus cher. Hors périmètre : choix du modèle (BH-53). I784–I798, hyp. 996–1007.**
 >
@@ -684,6 +686,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.90 (2026-12-20, GUIDE1 hunt-guidance — contexte opérateur injecté comme steering, priorisation des leads par importance×sévérité, 2e compte IDOR auto-synthétisé)** : contrat architect, base cfa1bc2, branche `feat/hunt-guidance`. Voir §GUIDE1 (fin du fichier). Étape 0 : volet 3 DÉJÀ présent (BH-34 : accounts.json `identities`/`attacker`/`victim`/`id_map` → `idor_probe` cross-user READ, preuve, escalade `AUTH_SECOND_ACCOUNT_NEEDED`, re-test par `validate` ; SEUL trou = l'id_map écrit à la main) ; volet 2 PARTIEL (`leads.json@1` + `eligible_leads` ordonnent par `confidence` = précision de ciblage, PAS importance×sévérité ; `score_assets` note les HÔTES, non câblé aux leads) ; volet 1 ABSENT (aucun fichier/champ de contexte opérateur, `build_context` sans slot de steering, `--goal` DÉSACTIVE l'auto donc n'est pas la réponse). Contrat : `load_operator_context` + `Task.operator_context` + `render_task` (context.py), `RuntimeDeps.operator_context`, `make_task`/`_subtask` ; `lead_priority` + `FAMILY_SEVERITY`/tokens généraux (notebook/scoring.py) consommé par `eligible_leads(host_scores=)` (autohunt.py) ; `synth_idor_inputs` + `object_id_pairs` + `_identity_labels` (verticals.py) câblés dans `cmd_hunt`. `leads.json@1`, scope, UA imposée, rate limit, `http_fetch`, validateur indépendant INCHANGÉS ; 2e compte FOURNI, jamais fabriqué. Re-pins obligatoires (§GUIDE1.7) : RE1 `test_i814` (base..worktree → base..RE1_HEAD=cfa1bc2), `AUTOHUNT_SHA256`/`test_i611`, `CLI_IMPORTS_SHA`, `CLI_PINS`/`S18D_CLI_PINS` ; fichier de test NEUF `tests/test_hunt_guidance.py` déclaré en I669. I815–I824, hyp. 1023–1032. Débloque : core-engineer (§GUIDE1.8), puis reviewer.
 - **v1.89 (2026-12-19, RE1 replayable-evidence — tout finding émis porte une preuve typée, rejouable ou déclarée non rejouable ; une ré-émission non rejouable ne régresse pas un `validated`)** : contrat architect, base 24993be, branche `feat/replayable-evidence`. Voir §RE1 (fin du fichier). Étape 0 : aucune preuve n'était rejouable (ni marqueur, ni baseline, ni URL sur GET). Contrat : `memory/replay.py`, `tools/proof.py`, `tools/replay.py` NEUFS ; `Evidence.replay` optionnel, schéma `finding@2` conservé ; échanges gardés en mémoire (`RunCtx.exchanges`) ; instance = (origine, `dedup_key`, chemin, méthode, param, emplacement du param hors GET) ; 10 sondes, `emit_finding`, `pipeline.py`. §BH25.4, §BH25.13 et §BH25.14 amendés ; hyp. 962 et 966 CLOSES ; BH-42 débloqué, BH-47 à venir. Écartés : fichiers compagnons, URL dans les artefacts GET, nouvel id à chaque cycle, `finding@3`. Fils-pièges MESURÉS : 23 rouges, dont 7 par 3 goldens inévitables (§RE1.9). Amendé le même jour après revue (BLOCK) : §RE1.12. I799–I814, hyp. 1008–1022. Débloque : core-engineer (§RE1.10), puis reviewer.
 - **v1.88 (2026-12-19, CC1 cost-control — cap $ dur par run, early-stop d'une piste sans progrès, coût qui crédite le prompt caching)** : contrat architect, base f0e7a4a, branche `feat/cost-control`. Voir §CC1 (fin du fichier). Étape 0 : les trois volets manquaient ; l'usage Anthropic était toujours « estimé », soit 10 à 18 fois le coût réel en simulation. Contrat : clés de tarif optionnelles (cache, région, prompt long) sur les 3 cartes ; `split_usage`, `call_bound`, `RunCost`, `RunCostReached` (`llm/cost.py`) ; `HaltingProvider.count_run` ; `orchestrator/run_control.py` NEUF ; `run_react(control=)`, `RuntimeDeps.control` ; `cmd_hunt` et 4 drapeaux ; `training/export.py`. §10, §S4.18.2 et I783 amendés ; hyp. 991 CLOSE. Écartés : `Halt` pour le cap par run, compteur persisté, cap sur `validate` et `campaign` (hyp. 1003). Fils-pièges MESURÉS (§CC1.8). I784–I798, hyp. 996–1007. Débloque : core-engineer (§CC1.9), puis reviewer.
 - **v1.87 (2026-12-19, PC1 prompt-caching-dialogue — le goal et le dialogue de la boucle modèle sont mis en cache ; les compteurs de cache sont tracés à chaque étape)** : contrat architect, base 9fd0ace, branche `feat/prompt-caching-dialogue`. Voir §PC1 (fin du fichier). Étape 0 : `cache_control` était déjà posé sur system + tools, pas sur le goal ni le dialogue, et les compteurs n'étaient jamais lus. Contrat : `_cached_messages`, `_reported` (`anthropic_provider.py`) ; deux champs optionnels sur `CompletionResult` et sur `TokenUsage` ; `_reported_sum`, `_step_tokens` (`react.py`). §10 amendé. Écartés : `tools` dans l'appel de réparation et élagage par paliers (changent ce que le modèle voit), affichage CLI. Fils-pièges MESURÉS : 7 rouges, tous git, aucun golden (§PC1.7). I774–I783, hyp. 987–995. Débloque : core-engineer (§PC1.8), puis reviewer.
@@ -25012,3 +25015,161 @@ Limites connues :
 - **F1, F2** épuration locale (§RE1.4) ; **F3** contrôles modèle (§RE1.6) ; **F4** GET et POST seuls (§RE1.4, §RE1.6) ; **F5** emplacement dans l'instance (§RE1.5).
 - Fichiers à retoucher, tous déjà dans la liste close : `memory/{ledger,replay}.py`, `tools/{proof,replay}.py`, `tests/test_replayable_evidence.py`. Attentes existantes à changer dans ce dernier : I803 (cas JSON `$ne` : valeur `1`), I808, tables d'I814 (`_unprovable_path` ; imports `unquote`, `proven_location`).
 - **Seconde revue (BLOCK, 2026-12-19)** : **N1** champs numérotés (`password2`) écrits en clair ⇒ chiffres ignorés dans les noms, composés ajoutés (§RE1.4) ; **N2** changement de type JSON invisible ⇒ comparaison typée (§RE1.4). Cas à ajouter : I804 (N1, composés, CDATA), I802 / I806_b (N2), I807 (un `validated` ancien suivi d'un `draft` ⇒ l'émission modèle va au `draft`, elle n'est pas perdue), I801_b (marqueur présent dans la charge) et I811 (200 → 204 sur un contrôle n'est PAS `control_changed`).
+
+## Incrément GUIDE1 (hunt-guidance « Assessment Guidance ») — orienter et prioriser le hunt : contexte opérateur, priorisation des leads, 2e compte IDOR auto-synthétisé (FIGÉ v1.90, 2026-12-20 ; base cfa1bc2)
+
+> Constat réel qui motive la tranche : un hunt modèle sur `.126` a SURVOLÉ `/`, `/dashboard`, `/api/me`, `/preview`, `/link-check` puis a abandonné à 6 étapes. On ne change PAS la boucle ReAct ni les sondes ; on lui donne (1) du contexte opérateur, (2) un ordre de leads par importance×sévérité et (3) un lead inter-comptes bénin synthétisé — façon « Assessment Guidance » de XBOW.
+
+### GUIDE1.1 Prémisse (Étape 0) — **cartographiée par l'orchestrateur, NON re-découverte ; on ne bâtit que les trous**
+- **Volet 3 — NOYAU DÉJÀ LIVRÉ (BH-34), SEUL TROU = l'id_map manuel.** `accounts.json` porte `identities` {label→en-têtes} préchargés comme labels `SessionStore` (`cli.py` `_shared_runtime`, ~l.425) ET `attacker`/`victim`/`id_map` via `_idor_inputs` (`orchestrator/verticals.py:72`). `tools/vuln/idor_probe.py` fait le différentiel cross-user READ BÉNIN (4 GET : self@self, other@self = la tentative, other@other = contrôle, anon@other = contrôle authz ; AUCUN changement d'état), écrit la preuve au disque, `cross_user_read()` décide ; l'escalade `AUTH_SECOND_ACCOUNT_NEEDED` est câblée ; `validate` re-teste. `Scope.identity` (T1) = en-têtes d'ATTRIBUTION de l'opérateur, concept DIFFÉRENT, NON touché. Trou unique : rien ne synthétise un lead inter-comptes à partir de 2 identités + endpoints à identifiant-objet ; il faut un id_map écrit à la main.
+- **Volet 2 — PARTIEL.** `leads.json` (`bughunter/leads@1`, `notebook/leads.py`) ; `eligible_leads` (`orchestrator/autohunt.py`) consomme déjà les leads dans un ordre DÉTERMINISTE mais trié par `confidence` (param=high/path=medium/host=low = PRÉCISION de ciblage), PAS par importance×sévérité. `notebook/scoring.py::score_assets` calcule déjà un score d'importance entier (signaux live/auth/id/nuclei/stack/surface/ports → P1/P2/P3) mais note des HÔTES et n'est PAS câblé à l'ordre des leads. Trou : un score de lead GÉNÉRAL (réutilisant le vocabulaire de signaux de `score_assets`) appliqué par lead, la liste consommée triée par lui, caps respectés.
+- **Volet 1 — ABSENT.** Aucun fichier/champ de contexte opérateur. Seules entrées opérateur : `scope.json`, `accounts.json`, `--goal` (et `--goal` DÉSACTIVE l'auto, donc PAS la réponse). Le contexte modèle est assemblé par `orchestrator/context.py::build_context` (système = préambule template + AGENTS.md + manifest + skill_md + catalogue d'outils ; user = `render_task`). Aucun slot de steering opérateur. Trou : charger un fichier de contexte opérateur + l'injecter dans le contexte modèle de surface et/ou hunt, en pur CONTEXTE.
+
+### GUIDE1.2 Garde-fous (verbatim des contraintes dures)
+- **Benign-by-construction** : le contexte = STEERING, aucune capacité d'attaque nouvelle ; le test IDOR reste LECTURE/différentiel, jamais state-changing ; escalade à l'humain inchangée.
+- **Général, ZÉRO box-tuning** : scoring et contexte sont des mécanismes génériques ; AUCUN hôte/endpoint de cible codé en dur, nulle part. Les tokens d'importance et les sévérités de classe sont des mots GÉNÉRIQUES (anglais), jamais un nom de cible.
+- **Scope, UA imposée, rate limit : INCHANGÉS.** Le 2e compte est FOURNI par l'opérateur, jamais fabriqué. `http_fetch` (ergonomie) NON touché.
+- **Le contexte opérateur ne sort JAMAIS vers un finding/evidence/`leads.json`/escalade/requête vers la cible ni aucun service externe autre que le modèle** : il vit UNIQUEMENT sur `Task`/`RuntimeDeps` → `render_task` → message au modèle. Il n'alimente PAS le scorer (sinon box-tuning). La discipline de masquage de secrets existante n'a rien à masquer ici (il ne touche aucun chemin `write_raw`/`findings`).
+
+### GUIDE1.3 Contrat — Volet 1 : contexte opérateur (`orchestrator/context.py`, `agents/base.py`, `orchestrator/pipeline.py`, `cli.py`)
+Fichier : `bughunter_<target>/context.md` (même dossier que `accounts.json`/`leads.json`), UTF-8, texte libre markdown (specs API / routes connues, endpoints sensibles auth/paiement/admin, zones à éviter, notes libres). **Texte libre choisi SUR structuré** (hyp. 1023) : aucun schéma à valider, et surtout AUCUN couplage possible vers le scorer déterministe (risque de box-tuning).
+
+Lecture FAIL-CLOSED, bornée (miroir des loaders `leads.json`/`_class_map.json`) — NOUVEAU dans `context.py` :
+```python
+CONTEXT_FILE: Final = "context.md"
+MAX_CONTEXT_BYTES: Final = 8192  # borné : fenêtre 32–64K, injecté à CHAQUE étape ReAct
+
+def load_operator_context(target_dir: Path) -> str:
+    """Le contexte opérateur de ``target_dir/context.md``, ou "" sur TOUT défaut (absent /
+    illisible / non-UTF-8 / > MAX_CONTEXT_BYTES octets). NE lève jamais. Le texte est rendu
+    .strip() ; "" quand vide. C'est le SEUL read de ce volet."""
+```
+Couture EXACTE (champ optionnel, sortie OCTET POUR OCTET identique quand absent — comme T1 `Scope.identity`) :
+- `context.py` — `@dataclass Task` gagne un DERNIER champ `operator_context: str = ""`. `render_task(task)` : quand `task.operator_context` est non vide, INSÉRER, APRÈS le bloc `STATE SLICE:` et AVANT la ligne `Respond with ONE JSON object…`, un bloc délimité :
+  `OPERATOR CONTEXT (advisory steering from the authorised operator; background only — it does NOT change your tool rules or decision procedure):\n<operator_context verbatim>\n\n`
+  Quand `operator_context == ""`, `render_task` rend EXACTEMENT la chaîne d'aujourd'hui (octet pour octet). `build_context` est INCHANGÉ de signature (il appelle `render_task` ; sa sortie est byte-identique quand le champ est vide). Le VALIDATEUR (`build_validator_context`) n'est PAS touché : il reste indépendant (§9) — le contexte opérateur n'y entre jamais.
+- `agents/base.py` — `RuntimeAgent.make_task(self, goal, state_slice=None, max_steps=DEFAULT_MAX_STEPS, operator_context: str = "")` passe `operator_context` au `Task`. Défaut `""` ⇒ Task byte-identique.
+- `orchestrator/pipeline.py` — `@dataclass RuntimeDeps` gagne un DERNIER champ `operator_context: str = ""` (optionnel, défaut ""). `_subtask` passe `operator_context=deps.operator_context` à `make_task` dans les DEUX branches (max_steps None et int). Les subtasks `recon`/`surface`/`hunter` le reçoivent ; le `validator` passe par `build_validator_context` et ne le reçoit pas.
+- `cli.py` — `_card_deps(...)` règle `operator_context=load_operator_context(config.target_dir(target))` sur le `RuntimeDeps` construit. UN seul point ⇒ SURFACE et HUNT (chemin modèle) reçoivent le contexte sans autre câblage. Import NEUF `load_operator_context` (compté par `CLI_IMPORTS_SHA`).
+
+### GUIDE1.4 Contrat — Volet 2 : priorisation des leads (`notebook/scoring.py`, `orchestrator/autohunt.py`)
+Le score est DÉRIVÉ À LA CONSOMMATION, jamais persisté : **`leads.json` reste `bughunter/leads@1` INCHANGÉ** (hyp. 1024 ; pas de migration, `notebook/leads.py` et son golden intacts). Signaux GÉNÉRAUX SEULEMENT.
+
+NOUVEAU dans `notebook/scoring.py` (co-localisé avec `score_assets`, maison des signaux généraux) :
+```python
+# Sévérité ATTENDUE d'une classe (GÉNÉRAL ; clé = vuln_class HYPHÉNÉE de leads.json). Plus = pire.
+FAMILY_SEVERITY: Final[dict[str, int]] = {
+    "cmdi": 10, "sqli": 9, "ssti": 9, "ssrf": 9, "xxe": 8, "idor": 8,
+    "path-traversal": 7, "nosqli": 7, "jwt": 7, "xss": 6, "csrf": 6,
+    "subdomain-takeover": 6, "open-redirect": 4, "cors": 4,
+}
+DEFAULT_FAMILY_SEVERITY: Final = 3
+# Tokens d'importance GÉNÉRIQUES d'un chemin/param (jamais un hôte/endpoint de cible).
+MONEY_PII_WORDS: Final = frozenset({"pay", "payment", "checkout", "billing", "invoice",
+    "card", "order", "account", "profile", "user", "customer", "wallet", "balance"})
+UPLOAD_WORDS: Final = frozenset({"upload", "import", "attachment", "avatar", "file", "media"})
+
+def lead_priority(
+    *, vuln_class: str, path: str | None, param: str | None,
+    confidence: str, host_score: int = 0,
+) -> int:
+    """Score ENTIER d'un lead = importance × sévérité attendue, signaux GÉNÉRAUX seulement, PUR.
+    Champs PRIMITIFS (PAS ``AutoLead`` : éviter un cycle d'import notebook↔orchestrator).
+    = FAMILY_SEVERITY[vuln_class] (défaut DEFAULT_FAMILY_SEVERITY ; vuln_class HYPHÉNÉE)
+      + importance des tokens de chemin+param (chaque catégorie comptée UNE fois) :
+        +3 si un AUTH_WORDS, +2 si un API_SEGMENTS / segment `vN`, +2 si un MONEY_PII_WORDS,
+        +2 si un UPLOAD_WORDS, +1 si param is not None (présence de paramètre)
+      + {"high":2,"medium":1,"low":0}.get(confidence, 0)   # la précision en booster mineur
+      + host_score                                          # réutilisé de score_assets
+    JAMAIS un nom de cible en dur."""
+```
+`autohunt.py` importe `from bughunter.notebook.scoring import FAMILY_SEVERITY, lead_priority, score_assets` — `notebook.scoring` n'importe QUE `bughunter.memory`, donc AUCUN cycle (ni `AutoLead` ni `autohunt` ne sont importés dans scoring).
+
+`orchestrator/autohunt.py` :
+- `eligible_leads(raw, *, configured_families, host_scores: Mapping[str, int] = {})` — NOUVEAU kwarg optionnel, défaut `{}` (host_score 0 partout). La projection est inchangée ; SEULE la clé de tri change :
+  ```python
+  leads.sort(key=lambda ld: (
+      -lead_priority(vuln_class=ld.vuln_class, path=ld.path, param=ld.param,
+                     confidence=ld.confidence, host_score=host_scores.get(ld.host, 0)),
+      _confidence_rank(ld), ld.host, ld.path or "", ld.param or "", ld.family,
+  ))
+  ```
+  Score DÉCROISSANT d'abord, puis l'ANCIENNE clé déterministe comme TIE-BREAK (ordre stable, reproductible). **Conséquence attendue (le but de la tranche)** : l'ordre de consommation change même sans `assets.json` ; les goldens/tests d'ordre de `run_autohunt`/`eligible_leads` ONDULENT et sont régénérés (MESURÉ par core). Le comptage de `_count_non_pilotable` est indépendant de l'ordre (inchangé). Les caps `max_leads`/`max_per_class` et `cap_fair_order` (round-robin MH1) consomment la liste DÉJÀ triée par score ⇒ du haut vers le bas, invariant respecté.
+- `run_autohunt`/`run_autovalidate` calculent le `host_scores` UNE fois par passe et le passent à `eligible_leads` : NOUVEAU read fail-closed de `assets.json` (miroir de `load_leads`, borné) puis `{s.host: s.score for s in score_assets(assets_doc, memory.endpoints())}`. Gel du helper :
+  ```python
+  ASSETS_FILE: Final = "assets.json"; MAX_ASSETS_BYTES: Final = 262_144
+  def load_assets_doc(target: str) -> object | None:
+      """Le doc brut d'``assets.json`` ou None sur TOUT défaut (fail-closed, borné). Ne lève pas."""
+  ```
+- `cmd_hunt` l.1343 (`auto_eligibles = eligible_leads(raw_leads, configured_families=...)`, pour le COMPTE d'escalade) : laissé tel quel, `host_scores` par défaut `{}` (le compte est indépendant de l'ordre). Seul `run_autohunt`/`run_autovalidate` câblent le vrai `host_scores`.
+
+### GUIDE1.5 Contrat — Volet 3 : 2e compte IDOR auto-synthétisé (`orchestrator/verticals.py`, `cli.py`)
+La synthèse produit la MÊME forme qu'un `_idor_inputs` écrit à la main ⇒ `_seed_id_map_endpoints`, `_IdorVertical`, `run_hunt`, `validate` sont RÉUTILISÉS octet pour octet (aucun nouveau chemin de probe). NOUVEAU dans `orchestrator/verticals.py` :
+```python
+def _identity_labels(accounts: Mapping[str, object] | None) -> list[str]:
+    """Labels d'identité FOURNIS par l'opérateur (clés de accounts['identities']), en ordre de
+    fichier, dé-dupliqués, str non vides seulement. [] si absent/malformé. NE fabrique jamais."""
+
+def object_id_pairs(endpoints: Sequence[Endpoint]) -> dict[str, tuple[int, int]]:
+    """{chemin_templaté: (id_self, id_other)} pour chaque chemin du ledger dont le DERNIER
+    segment ENTIER a été OBSERVÉ avec >= 2 ids ENTIERS DISTINCTS. Le chemin templaté remplace
+    ce seul segment par '{id}' (un {id} par template). Les deux PLUS PETITS ids distincts,
+    croissants (déterministe). PUR ; ne fabrique JAMAIS d'id (un chemin vu avec un seul id est
+    ÉCARTÉ — anti-hallucination, benign-by-construction). Les ids en query-string sont HORS
+    PÉRIMÈTRE v1.90 (hyp. 1027)."""
+
+def synth_idor_inputs(
+    accounts: Mapping[str, object] | None, endpoints: Sequence[Endpoint],
+) -> tuple[str, str, dict[str, tuple[int, int]]] | None:
+    """Volet 3 : (attacker, victim, id_map) synthétisé pour un test cross-account READ BÉNIN,
+    ou None. None SAUF si >= 2 identités opérateur (attacker=labels[0], victim=labels[1]) ET
+    object_id_pairs() rend >= 1 template. NE fabrique JAMAIS d'identité. Clé d'id_map = le chemin
+    templaté '<...>/{id}' (contient '{id}' pour que _seed_id_map_endpoints/_IdorVertical le
+    réécrivent). Même tuple que _idor_inputs : tout l'aval IDOR est réutilisé tel quel."""
+```
+Câblage `cli.py::cmd_hunt`, JUSTE après `idor = _idor_inputs(accounts) if accounts is not None else None` (l.1315), AVANT la décision `has_configured`/auto :
+```python
+if idor is None and accounts is not None and not args.goal:
+    if len(_identity_labels(accounts)) >= 2:
+        idor = synth_idor_inputs(accounts, _memory(args.target).endpoints())
+```
+Quand la synthèse réussit, `idor` (synthétisé) alimente `has_configured` et le CHEMIN MODÈLE (carte requise) : `_seed_id_map_endpoints` + `run_hunt` EXACTEMENT comme un id_map manuel ; draft → `validate` re-teste ; escalade inchangée. Quand elle rend None (< 2 identités OU aucun endpoint à id-objet), comportement INCHANGÉ : « sans 2e identité → PAS de test IDOR inter-comptes, aucun faux signal ». `idor` n'est PAS dans `LEAD_FAMILY_MAP` (l'auto déterministe l'écarte) ⇒ le volet 3 ne passe QUE par le chemin modèle du hunt. Imports NEUFS en `cli.py` : `synth_idor_inputs`, `_identity_labels` (comptés par `CLI_IMPORTS_SHA`). `build_verticals`/campagne NON touchés en v1.90 (auto-synthèse câblée dans `cmd_hunt` seul ; campagne = suivi, hyp. 1028).
+
+### GUIDE1.6 INVARIANTS (binaires ; fichier NEUF `tests/test_hunt_guidance.py` ; aucun réseau, aucun vrai modèle)
+- **I815 — « le contexte opérateur oriente sans altérer la logique ReAct ».** `operator_context == ""` ⇒ `render_task(task)` et `make_task(...)` sont OCTET POUR OCTET l'actuel ; un contexte non vide apparaît VERBATIM, délimité, dans le message user de `build_context`, pour surface ET hunter, à CHAQUE étape, sans changer parse/décision/choix d'outil ; le validateur (`build_validator_context`) ne le contient JAMAIS.
+- **I816 — chargement fail-closed borné.** `context.md` absent/illisible/non-UTF-8/> `MAX_CONTEXT_BYTES` ⇒ `""` et aucune exception ; un fichier valide ⇒ texte `.strip()`.
+- **I817 — hors-bande.** Le contexte opérateur n'apparaît dans AUCUN `findings.jsonl`, evidence disque, `leads.json`, `escalations.jsonl`, requête HTTP vers la cible ; il n'alimente PAS `lead_priority`/`score_assets`.
+- **I818 — leads par score décroissant.** Deux leads de scores DIFFÉRENTS ⇒ le plus fort D'ABORD dans la liste rendue par `eligible_leads` et consommée par `run_autohunt`/`run_autovalidate` ; à score égal, l'ANCIENNE clé déterministe tranche ; `leads.json` reste `@1` (schéma inchangé) ; caps et round-robin MH1 consomment la liste déjà triée.
+- **I819 — scoring général.** `lead_priority` n'utilise QUE sévérité de classe + tokens génériques + présence de param + `confidence` + `host_score` ; aucun hôte/endpoint de cible ; `host_score` vient de `score_assets` (read fail-closed d'`assets.json`).
+- **I820 — 2e compte requis et bénin.** ≥ 2 identités FOURNIES + ≥ 1 endpoint à id-objet ⇒ `synth_idor_inputs` rend un tuple et un lead IDOR inter-comptes est généré ET exécutable (4 GET, lecture seule, preuve, escalade, re-test) ; < 2 identités OU aucun id-objet ⇒ None et AUCUN test IDOR inter-comptes (pas de faux signal) ; `synth_idor_inputs` ne fabrique NI identité NI id.
+- **I821 — non-régression déterministe.** `recon`/`notebook`/`hunt`/`validate` déterministes inchangés hors l'ordre des leads (ondulation MESURÉE et régénérée) et le câblage ci-dessus.
+
+### GUIDE1.7 Re-pins de périmètre et discipline S18 (le core-engineer DOIT honorer cette liste)
+La tranche édite `context.py`, `agents/base.py`, `pipeline.py`, `autohunt.py`, `notebook/scoring.py`, `verticals.py`, `cli.py`. Les gardes de périmètre figées des tranches précédentes s'appuient sur des SHAs / jeux de définitions / imports ; elles DOIVENT être re-bornées (MESURÉ dans un worktree jetable, suite ENTIÈRE, comme RE1/CC1/S19) :
+- **`tests/test_replayable_evidence.py` — `test_i814_perimeter_*` (RE1_BASE = 24993be, base..WORKTREE, SEULE garde LIVE)** : nos changements ajoutent des fichiers hors son jeu figé ⇒ elle casse. RE-PINNER à `RE1_BASE..RE1_HEAD` en introduisant `RE1_HEAD = "cfa1bc2"` + un garde `_need_head` (EXACTEMENT comme RE1 a figé CC1 via `CC1_HEAD`/`_need_head`, §PC1.7/§CC1.8). Neutralise la garde pour la nouvelle tranche sans la supprimer.
+- **`tests/test_escalation_wiring.py` — `test_i611_autohunt_is_untouched` + `AUTOHUNT_SHA256_RE1`/`RE1_BASE`** : on modifie `autohunt.py` (`eligible_leads`, `run_autohunt`, `run_autovalidate`, nouveau `load_assets_doc`) ⇒ ajouter `AUTOHUNT_SHA256_GUIDE1` + la base de cette tranche et re-borner comme la chaîne `…_AT_BASE/_S18E/_MH1/_RE1`.
+- **`CLI_IMPORTS_SHA` (`tests/test_escalation_availability.py`:~1953)** : `cli.py` gagne les imports `load_operator_context`, `synth_idor_inputs`, `_identity_labels` ⇒ recalculer le SHA de l'ensemble d'imports de `cli.py` (ast.walk de `_all_imports`).
+- **`CLI_PINS` (`tests/test_escalation_notebook.py`:~1030) et `S18D_CLI_PINS` (`tests/test_escalation_availability.py`:~1872)** : les définitions `cli.py` touchées (`_card_deps`, `cmd_hunt`) ⇒ mettre à jour les pins concernés.
+- **`tests/test_hunter_toolbelt.py` — I669** : le fichier de test NEUF `tests/test_hunt_guidance.py` est déclaré via le mécanisme NEW_TEST (pas `TEST_FILES`) dans la liste `allowed` d'I669. AUCUN fichier source NEUF n'est créé (le loader vit dans `context.py`, le scorer dans `notebook/scoring.py`, la synthèse dans `verticals.py`) ⇒ I683 (« no new source file since base ») n'a RIEN à admettre.
+- **Autres gardes** (`test_cost_control`:I798, `test_multihost_fanout`:I714, `test_finding_idempotency`, `test_recon_*`, `test_scope_*`) : déjà figées `base..HEAD` par les tranches antérieures ⇒ ne devraient PAS casser ; VÉRIFIER quand même par la suite complète.
+- La garde de périmètre PROPRE à cette tranche (dans `tests/test_hunt_guidance.py`) est épinglée à `base = cfa1bc2` (défs amendées/ajoutées par fichier, imports ajoutés, excludes `:(exclude)` en MULTISET, marque `GUIDE1 (PLAN §GUIDE1.9)` dans chaque test touché) — valeurs MESURÉES par core.
+
+### GUIDE1.8 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : `src/bughunter/orchestrator/context.py`, `agents/base.py`, `orchestrator/pipeline.py`, `orchestrator/autohunt.py`, `notebook/scoring.py`, `orchestrator/verticals.py`, `cli.py` ; `tests/test_hunt_guidance.py` (NEUF, I815–I824 ; le déclarer en I669) ; les tests/goldens d'ordre de leads à régénérer (§GUIDE1.9) + les re-pins de §GUIDE1.7. `config.example.toml`/`README.md` : documenter `context.md` (optionnel, 8 KiB, steering). Interdits : PLAN.md et tout autre fichier source. Gate `./scripts/check.sh` VERTE (ruff → mypy --strict → pytest), JAMAIS `--no-verify` ; compte de tests en HAUSSE. Ni merge, ni push. Mutation testing sur le code touché si applicable.
+- **reviewer** — PASS requis : contexte RÉELLEMENT injecté (surface + hunt, pas le validateur) ; ordre PAR SCORE effectif (deux leads de scores différents → ordre attendu) ; 2e compte bénin ET opérateur-fourni (jamais fabriqué, < 2 identités → aucun test) ; ZÉRO box-tuning ; non-régression déterministe ; re-pins corrects.
+
+### GUIDE1.9 Tests (obligations du brief) — fichier NEUF `tests/test_hunt_guidance.py`
+1. **Contexte → modèle** : un `context.md` fourni se retrouve verbatim dans le message user de `build_context` pour surface ET hunt ; absent/vide ⇒ `render_task`/`make_task` octet-identiques (I815/I816) ; jamais dans le validateur (I815) ni dans findings/evidence/leads/escalade (I817).
+2. **Ordre par score** : deux leads de scores différents → l'ordre attendu (fort d'abord) dans la liste rendue par `eligible_leads` et consommée par `run_autohunt` ; tie-break déterministe ; caps + round-robin respectés (I818) ; `lead_priority` n'utilise que des signaux généraux (I819).
+3. **2e compte** : une 2e identité configurée + endpoints à id-objet → un lead inter-comptes bénin généré ET exécutable ; SANS 2e identité → PAS de test (I820) ; `object_id_pairs` écarte un chemin à id unique.
+4. **Non-régression** : `recon`/`notebook`/`hunt`/`validate` déterministes (I821), ondulation d'ordre des leads MESURÉE et goldens régénérés.
+5. Fichier de test NEUF ⇒ DÉCLARÉ (I669 / NEW_TEST) pour la garde `test_i715`/I669.
+
+### GUIDE1.10 Hypothèses prises (GUIDE1)
+- **hyp. 1023** — contexte opérateur en TEXTE LIBRE (`context.md`) plutôt que YAML structuré : zéro schéma, et surtout aucun couplage possible vers le scorer (un champ « endpoints sensibles » qui nourrirait `lead_priority` serait du box-tuning). Injecté dans le message USER (pas système) : c'est du contexte de tâche, distinct des règles d'engagement (AGENTS.md) ; présent à chaque étape via le `base` re-matérialisé.
+- **hyp. 1024** — `leads.json` reste `@1` : le score est dérivé À LA CONSOMMATION dans `eligible_leads`, non persisté ; `notebook/leads.py` et son golden intacts (pas de migration @2).
+- **hyp. 1025** — `lead_priority` vit dans `notebook/scoring.py` et prend des champs PRIMITIFS (pas `AutoLead`) pour éviter un cycle d'import notebook↔orchestrator ; `autohunt.py` importe `notebook.scoring` (acyclique : scoring n'importe que `memory`).
+- **hyp. 1026** — `host_score` réutilise `score_assets` (read fail-closed d'`assets.json` dans `run_autohunt`/`run_autovalidate`) ; l'appel de comptage d'escalade (`cmd_hunt` l.1343) garde `host_scores={}` (compte indépendant de l'ordre).
+- **hyp. 1027** — `object_id_pairs` v1.90 : SEGMENTS de chemin entiers seulement (convention `has_id` = `in:path`), exige ≥ 2 ids DISTINCTS observés (jamais de voisin fabriqué) ; les deux plus petits, croissants, pour le déterminisme. Ids en query-string = suivi.
+- **hyp. 1028** — auto-synthèse IDOR câblée dans `cmd_hunt` seul (chemin modèle, carte requise, car `idor` n'est pas auto-pilotable) ; `build_verticals`/campagne inchangés (suivi).
+- **hyp. 1029** — attacker = `labels[0]`, victim = `labels[1]` en ordre de fichier `accounts.json` (intention opérateur : première identité = attaquant). Un appariement erroné (les deux ids à A) ne produit AUCUN faux positif : le contrôle `other_own` (B lit id_other) et `cross_user_read` filtrent.

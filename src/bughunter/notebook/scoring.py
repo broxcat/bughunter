@@ -41,6 +41,24 @@ WRITE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 FREE_SURFACES: Final = frozenset({"url-path", "header"})
 _VERSION: Final = re.compile(r"v[0-9]+")
 
+# GUIDE1 (PLAN §GUIDE1.4): the GENERAL lead-priority signals, co-located with ``score_assets``
+# (the home of the general signal vocabulary). NO target host/endpoint anywhere — every token is
+# a generic English word and every severity is a vuln-class expectation.
+# Expected severity of a vuln class (GENERAL; key = HYPHENATED ``vuln_class`` of leads.json).
+# Higher = worse.
+FAMILY_SEVERITY: Final[dict[str, int]] = {
+    "cmdi": 10, "sqli": 9, "ssti": 9, "ssrf": 9, "xxe": 8, "idor": 8,
+    "path-traversal": 7, "nosqli": 7, "jwt": 7, "xss": 6, "csrf": 6,
+    "subdomain-takeover": 6, "open-redirect": 4, "cors": 4,
+}
+DEFAULT_FAMILY_SEVERITY: Final = 3
+# Generic importance tokens of a path/param (never a target host/endpoint).
+MONEY_PII_WORDS: Final = frozenset({"pay", "payment", "checkout", "billing", "invoice",
+    "card", "order", "account", "profile", "user", "customer", "wallet", "balance"})
+UPLOAD_WORDS: Final = frozenset({"upload", "import", "attachment", "avatar", "file", "media"})
+# confidence (targeting precision) as a minor booster on top of the severity/importance signal.
+_CONFIDENCE_BOOST: Final[dict[str, int]] = {"high": 2, "medium": 1, "low": 0}
+
 
 @dataclass(frozen=True)
 class AssetScore:
@@ -161,6 +179,41 @@ def nuclei_tokens(ep: Endpoint) -> set[str]:
 
 def priority_of(score: int) -> str:
     return "P1" if score >= 12 else "P2" if score >= 6 else "P3"
+
+
+def lead_priority(
+    *, vuln_class: str, path: str | None, param: str | None,
+    confidence: str, host_score: int = 0,
+) -> int:
+    """Integer priority of a lead = importance × expected severity (GUIDE1, PLAN §GUIDE1.4).
+
+    PURE; GENERAL signals only (never a target host/endpoint). Primitive params (NOT
+    ``AutoLead``) to avoid a notebook↔orchestrator import cycle. Higher = probe sooner::
+
+        FAMILY_SEVERITY[vuln_class]  (default DEFAULT_FAMILY_SEVERITY; vuln_class HYPHENATED)
+      + importance of the path+param tokens (EACH category counted ONCE):
+          +3 an AUTH_WORDS token, +2 an API_SEGMENTS / ``vN`` segment, +2 a MONEY_PII_WORDS
+          token, +2 an UPLOAD_WORDS token, +1 iff ``param is not None`` (a parameter exists)
+      + {"high":2,"medium":1,"low":0}.get(confidence, 0)   # precision as a minor booster
+      + host_score                                          # reused from ``score_assets``
+    """
+    tokens = [seg.lower() for seg in (path or "").split("/") if seg]
+    if param:
+        tokens.append(param.lower())
+    score = FAMILY_SEVERITY.get(vuln_class, DEFAULT_FAMILY_SEVERITY)
+    if any(word in tok for tok in tokens for word in AUTH_WORDS):
+        score += 3
+    if any(tok in API_SEGMENTS or _VERSION.fullmatch(tok) for tok in tokens):
+        score += 2
+    if any(word in tok for tok in tokens for word in MONEY_PII_WORDS):
+        score += 2
+    if any(word in tok for tok in tokens for word in UPLOAD_WORDS):
+        score += 2
+    if param is not None:
+        score += 1
+    score += _CONFIDENCE_BOOST.get(confidence, 0)
+    score += host_score
+    return score
 
 
 def score_assets(assets_doc: object | None, endpoints: Sequence[Endpoint]) -> list[AssetScore]:
