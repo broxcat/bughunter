@@ -937,7 +937,9 @@ def test_i714_b_finding_schema_is_unchanged() -> None:
         "id", "ts", "hypothesis_id", "title", "severity", "cwe", "wstg", "repro_steps",
         "evidence", "validator", "status", "origin", "dedup_key"]
     assert [f.name for f in fields(Evidence)] == [
-        "request_ref", "response_ref", "diff", "captured"]
+        "request_ref", "response_ref", "diff", "captured", "replay"]  # RE1 (PLAN §RE1.9)
+    assert list(Evidence("a", "b").to_record()) == [
+        "request_ref", "response_ref", "diff", "captured"]  # absent => the v1 / v2 bytes
     finding = Finding(id="f", ts="t", hypothesis_id="h", title="x", severity="LOW", cwe=[],
                       wstg=[], repro_steps=[], evidence=Evidence("a", "b"), validator=None,
                       status="draft")

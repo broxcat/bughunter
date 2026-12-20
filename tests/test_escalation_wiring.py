@@ -91,6 +91,9 @@ AUTOHUNT_SHA256_S18E = "66f958444fa5dce790f6f1e7bae17e6391743eb74993b52f36cf3dd1
 # 66f958444fa5dce790f6f1e7bae17e6391743eb74993b52f36cf3dd13b7b9617 at 746662f) — host-fair caps.
 AUTOHUNT_SHA256_MH1 = "cc98001e8493ed5499053d5d805570d8357be00868261c06c80f2e2f8aabf0b8"
 MH1_BASE = "746662f"
+# RE1 (PLAN §RE1.9): RECALCULATED LIVE, compensated by I814 — one line of run_autohunt
+AUTOHUNT_SHA256_RE1 = "c21ec4a5d5daa582b5af8a0b318af67b990140d9b201ff5cc9e9a10ce73dabb4"
+RE1_BASE = "24993be"
 BASE = "3b99b8f"
 CARD = str(REPO / "tests" / "fixtures" / "offline-card.yaml")
 
@@ -1108,7 +1111,7 @@ def test_i611_autohunt_is_untouched() -> None:
     provenance chain gains ``git show 746662f`` == ``AUTOHUNT_SHA256_S18E``, and the three values
     differ pairwise."""
     data = AUTOHUNT.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_MH1
+    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_RE1  # RE1 (PLAN §RE1.9)
     assert b"escalation" not in data
     try:
         known = subprocess.run(["git", "cat-file", "-e", f"{BASE}^{{commit}}"], cwd=REPO,
@@ -1128,6 +1131,14 @@ def test_i611_autohunt_is_untouched() -> None:
         cwd=REPO, capture_output=True, check=False)
     assert shown_mh1.returncode == 0
     assert hashlib.sha256(shown_mh1.stdout).hexdigest() == AUTOHUNT_SHA256_S18E
+    # RE1 (PLAN §RE1.9): the MH1 content is exactly autohunt.py at 24993be
+    shown_re1 = subprocess.run(
+        ["git", "show", f"{RE1_BASE}:src/bughunter/orchestrator/autohunt.py"],
+        cwd=REPO, capture_output=True, check=False)
+    assert shown_re1.returncode == 0
+    assert hashlib.sha256(shown_re1.stdout).hexdigest() == AUTOHUNT_SHA256_MH1
+    assert AUTOHUNT_SHA256_RE1 not in {AUTOHUNT_SHA256_AT_BASE, AUTOHUNT_SHA256_S18E,
+                                       AUTOHUNT_SHA256_MH1}
     assert AUTOHUNT_SHA256_AT_BASE != AUTOHUNT_SHA256_S18E != AUTOHUNT_SHA256_MH1
     assert AUTOHUNT_SHA256_AT_BASE != AUTOHUNT_SHA256_MH1
 

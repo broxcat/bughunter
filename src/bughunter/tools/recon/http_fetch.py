@@ -40,6 +40,7 @@ from bughunter.security.policy import TestCategory
 from ..base import RunCtx, Tool, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
 from ..parsers.http_response import parse_http_response, render_probe_summary
+from ..proof import record_exchange
 from ..safety import redact_observation_text
 
 # 65536 — bytes of body RENDERED to the model (the raw transcript on disk stays FULL).
@@ -234,6 +235,7 @@ class HttpFetch:
         extra_facts: dict[str, Any],
     ) -> ToolResult:
         raw_ref = write_raw(ctx, self.name, raw_bytes, "http")
+        record_exchange(ctx, raw_ref, resp)
         facts = parse_http_response(
             status=resp.status,
             reason=resp.reason,

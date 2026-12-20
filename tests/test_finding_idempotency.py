@@ -40,6 +40,7 @@ from bughunter.campaign import Transition, WorkItem, transition
 from bughunter.campaign.transitions import is_confirmable
 from bughunter.memory import Endpoint, Evidence, Finding, Hypothesis, Memory, ValidatorVerdict
 from bughunter.memory.ledger import NoEvidence, dedup_key_of, solo_dedup_key
+from bughunter.memory.replay import ReplayProof
 from bughunter.memory.views import draft_findings, group_findings
 from bughunter.orchestrator.autohunt import synth_point
 from bughunter.orchestrator.pipeline import (
@@ -65,6 +66,8 @@ O_B = "https://b.mirror.test:8443"
 KEY_XSS_SEARCH_Q = "bh24:48348bc4f35eb429e70757ad"
 CONFIRMED = ValidatorVerdict(verdict="CONFIRMED", independent=True, model_id="v",
                              evidence_ref="raw/verdict")
+# RE1 (PLAN §RE1.9): only a REPLAYABLE emission may send a validated record back to draft
+PROOF = ReplayProof("markup_reflection")
 REJECTED = ValidatorVerdict(verdict="REJECTED", independent=True, model_id="v",
                             evidence_ref="raw/verdict")
 
@@ -112,12 +115,13 @@ def _seed(memory: Memory, n: int | str, url: str, family: str) -> str:
 def _emission(fid: str, hyp_id: str, title: str, *, ref: str = "", repro: list[str] | None = None,
               status: str = "draft", validator: ValidatorVerdict | None = None,
               severity: str = "MEDIUM", origin: str | None = None,
-              dedup_key: str | None = None) -> Finding:
+              dedup_key: str | None = None, replay: ReplayProof | None = None) -> Finding:
     ref = ref or fid
     return Finding(id=fid, ts="", hypothesis_id=hyp_id, title=title, severity=severity,
                    cwe=["CWE-79"], wstg=["WSTG-INPV-01"],
                    repro_steps=list(repro if repro is not None else [f"replay {ref}"]),
-                   evidence=Evidence(f"raw/req_{ref}", f"raw/{ref}", diff="", captured=True),
+                   evidence=Evidence(f"raw/req_{ref}", f"raw/{ref}", diff="", captured=True,
+                                     replay=replay),
                    validator=validator, status=status, origin=origin, dedup_key=dedup_key)
 
 
@@ -395,7 +399,7 @@ def test_i748_status_policy_draft_refresh_validated_reconfirm_retracted_revive(
                                                 status=target_status))
             assert judged.id == "fd_1" and judged.status == target_status
         prior = _lines(memory)
-        saved = _emit(memory, 2, url, "xss", title, ref="r2")
+        saved = _emit(memory, 2, url, "xss", title, ref="r2", replay=PROOF)
         (folded,) = memory.findings()
         assert saved == folded and saved.id == "fd_1", target_status
         assert saved.status == "draft" and saved.validator is None, target_status
@@ -561,7 +565,7 @@ def test_i751_legacy_and_polluted_ledgers_load_and_are_never_rewritten(
         _keyed("fd_a"), _keyed("fd_b"), _keyed("fd_c"),
         _keyed("fd_b", "validated", validator=CONFIRMED, ts="2023-11-14T22:13:21.000Z")])
     got = mid.add_finding(_emission("fd_e", "hy_1", title, origin=O_A,
-                                    dedup_key=KEY_XSS_SEARCH_Q))
+                                    dedup_key=KEY_XSS_SEARCH_Q, replay=PROOF))
     assert got.id == "fd_b" and sorted(f.id for f in mid.findings()) == ["fd_a", "fd_b", "fd_c"]
     # (c) out-of-format keys / non-str origins are never targets; the FOLDED state decides
     odd = _mem(tmp_path / "odd")
@@ -1105,7 +1109,8 @@ def test_i757_distinct_instances_stay_separate_and_a_sibling_retraction_keeps_th
     again2 = _emit(memory, 3, f"{O_A}/items/2", "xss", "Reflected XSS on /items/2 [q]")
     assert again2.id == "fd_2" and again2.status == "draft" and again2.validator is None
     assert {f.id: f for f in memory.findings()}["fd_1"] == v1
-    again1 = _emit(memory, 4, f"{O_A}/items/1", "xss", "Reflected XSS on /items/1 [q]")
+    again1 = _emit(memory, 4, f"{O_A}/items/1", "xss", "Reflected XSS on /items/1 [q]",
+                   replay=PROOF)
     assert again1.id == "fd_1" and again1.status == "draft" and again1.validator is None
     assert sorted(f.id for f in memory.findings()) == ["fd_1", "fd_2"]
     # the same story through the REAL xss vertical (hunt + independent validation tails)

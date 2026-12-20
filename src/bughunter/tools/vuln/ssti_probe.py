@@ -28,11 +28,13 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof, computed_marker, param_location
 from ..safety import redact_observation_text
 
 # A benign, non-injecting baseline value (no template delimiters). The computed MARKER must
@@ -192,19 +194,19 @@ class SstiProbe:
             last_status = resp.status
             body = _body_text(resp)
             marker_in_body = MARKER in body
-            marker_in_payload = MARKER in payload  # structurally always False; verified
             attempts.append(f"{label}:{resp.status}:{'Y' if marker_in_body else 'n'}")
             dumps.append(_dump(f"inject [{label}]", method, url, param, payload, extra, resp))
             # Proven evaluation: the engine COMPUTED the arithmetic (product in the body),
             # the product was NOT in what we sent (so it is not reflection), and it was not
             # already present in the baseline (so it is not pre-existing content).
-            if marker_in_body and not marker_in_payload and not baseline_has_marker:
+            if computed_marker(body, _body_text(r_base), MARKER, payload):
                 evaluated = True
                 variant_used = label
                 break
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
+        who = str(identity) if identity else None
         co_fields = ",".join(sorted(extra)) or "(none)"
         request_ref = write_raw(
             ctx, self.name,
@@ -234,12 +236,18 @@ class SstiProbe:
             if evaluated
             else "no template evaluation proven"
         )
+        proof = build_proof(
+            "computed_marker",
+            [Sent("baseline", r_base, who), Sent("test", resp, who)],
+            param=InjectedParam(param, param_location(method, json_body), payload),
+            expect={"marker": MARKER},
+        ) if evaluated else None
         summary, truncated = cap_summary(
             redact_observation_text(f"ssti_probe {url} [{param}]: {verdict}\n{diff}"), ctx
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 

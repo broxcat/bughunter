@@ -26,11 +26,13 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof
 from ..safety import redact_observation_text
 
 # A benign literal baseline value (a plain string, no operator) and a reserved marker that is
@@ -41,6 +43,10 @@ _MARKER = "bhx-nomatch"
 # Independent repetitions of the true/false couple. Confirmation requires the differential to
 # hold on EVERY trial; kept small to respect the RPS budget.
 _TRIALS = 2
+
+
+def operator_widened(true_body: bytes, false_body: bytes) -> bool:
+    return true_body != false_body and len(true_body) > len(false_body)
 
 
 def _inject_url(
@@ -154,6 +160,7 @@ class NosqliProbe:
 
         dumps = [_dump(f"baseline ({method}/{location})", method, url, param, r_base)]
         trials: list[str] = []
+        pairs: list[tuple[str, HttpResponse]] = []
         confirmed = True
         last_status = r_base.status
 
@@ -161,7 +168,8 @@ class NosqliProbe:
             r_true = send_true()
             r_false = send_false()
             last_status = r_true.status
-            widened = r_true.body != r_false.body and len(r_true.body) > len(r_false.body)
+            widened = operator_widened(r_true.body, r_false.body)
+            pairs += [("true", r_true), ("false", r_false)]
             confirmed = confirmed and widened
             trials.append(
                 f"t{i}:ne={r_true.status}/{len(r_true.body)}B "
@@ -172,6 +180,7 @@ class NosqliProbe:
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
+        who = str(identity) if identity else None
         co_fields = ",".join(sorted(extra)) or "(none)"
         request_ref = write_raw(
             ctx, self.name,
@@ -202,12 +211,18 @@ class NosqliProbe:
             if confirmed
             else "no reproducible NoSQL differential"
         )
+        proof = build_proof(
+            "operator_differential",
+            [Sent("baseline", r_base, who),
+             *(Sent(role, r, who) for role, r in pairs)],
+            param=InjectedParam(param, "json" if template is not None else "query", _MARKER),
+        ) if confirmed else None
         summary, truncated = cap_summary(
             redact_observation_text(f"nosqli_probe {url} [{param}]: {verdict}\n{diff}"), ctx
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 

@@ -53,6 +53,55 @@
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "replay": {
+       "expect": {},
+       "kind": "cross_user_read",
+       "param": {
+        "location": "path",
+        "name": "id",
+        "value": "11"
+       },
+       "reason": "",
+       "replayable": true,
+       "schema": "bughunter/replay@1",
+       "steps": [
+        {
+         "identity": "alice",
+         "length": 40,
+         "method": "GET",
+         "role": "self_own",
+         "sha256": "abaea28c7ac6134c765dbaaef8a48270bb317c59e11298fb63b6af9d9878116c",
+         "status": 200,
+         "url": "https://shop.test/api/notes/10"
+        },
+        {
+         "identity": "alice",
+         "length": 38,
+         "method": "GET",
+         "role": "self_other",
+         "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+         "status": 200,
+         "url": "https://shop.test/api/notes/11"
+        },
+        {
+         "identity": "bob",
+         "length": 38,
+         "method": "GET",
+         "role": "other_own",
+         "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+         "status": 200,
+         "url": "https://shop.test/api/notes/11"
+        },
+        {
+         "length": 26,
+         "method": "GET",
+         "role": "anon_other",
+         "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+         "status": 401,
+         "url": "https://shop.test/api/notes/11"
+        }
+       ]
+      },
       "request_ref": "<raw_1.txt>",
       "response_ref": "<raw_2.http>"
      },
@@ -166,6 +215,55 @@
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "replay": {
+       "expect": {},
+       "kind": "cross_user_read",
+       "param": {
+        "location": "path",
+        "name": "id",
+        "value": "31"
+       },
+       "reason": "",
+       "replayable": true,
+       "schema": "bughunter/replay@1",
+       "steps": [
+        {
+         "identity": "alice",
+         "length": 41,
+         "method": "GET",
+         "role": "self_own",
+         "sha256": "0b7db3089c9fc406e7f1d6ea22161e9256d86e767a4fd2107a3e176ea380f7de",
+         "status": 200,
+         "url": "https://shop.test/api/orders/30"
+        },
+        {
+         "identity": "alice",
+         "length": 39,
+         "method": "GET",
+         "role": "self_other",
+         "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+         "status": 200,
+         "url": "https://shop.test/api/orders/31"
+        },
+        {
+         "identity": "bob",
+         "length": 39,
+         "method": "GET",
+         "role": "other_own",
+         "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+         "status": 200,
+         "url": "https://shop.test/api/orders/31"
+        },
+        {
+         "length": 26,
+         "method": "GET",
+         "role": "anon_other",
+         "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+         "status": 401,
+         "url": "https://shop.test/api/orders/31"
+        }
+       ]
+      },
       "request_ref": "<raw_3.txt>",
       "response_ref": "<raw_4.http>"
      },
@@ -238,6 +336,55 @@
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "replay": {
+       "expect": {},
+       "kind": "cross_user_read",
+       "param": {
+        "location": "path",
+        "name": "id",
+        "value": "41"
+       },
+       "reason": "",
+       "replayable": true,
+       "schema": "bughunter/replay@1",
+       "steps": [
+        {
+         "identity": "alice",
+         "length": 40,
+         "method": "GET",
+         "role": "self_own",
+         "sha256": "356e30c1eb1cf547726995fe5bd4b75d1abee1f14083226699c7a2b754a4eddb",
+         "status": 200,
+         "url": "https://shop.test/api/files/40"
+        },
+        {
+         "identity": "alice",
+         "length": 38,
+         "method": "GET",
+         "role": "self_other",
+         "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+         "status": 200,
+         "url": "https://shop.test/api/files/41"
+        },
+        {
+         "identity": "bob",
+         "length": 38,
+         "method": "GET",
+         "role": "other_own",
+         "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+         "status": 200,
+         "url": "https://shop.test/api/files/41"
+        },
+        {
+         "length": 26,
+         "method": "GET",
+         "role": "anon_other",
+         "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+         "status": 401,
+         "url": "https://shop.test/api/files/41"
+        }
+       ]
+      },
       "request_ref": "<raw_5.txt>",
       "response_ref": "<raw_6.http>"
      },
@@ -541,6 +688,55 @@
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "replay": {
+      "expect": {},
+      "kind": "cross_user_read",
+      "param": {
+       "location": "path",
+       "name": "id",
+       "value": "11"
+      },
+      "reason": "",
+      "replayable": true,
+      "schema": "bughunter/replay@1",
+      "steps": [
+       {
+        "identity": "alice",
+        "length": 40,
+        "method": "GET",
+        "role": "self_own",
+        "sha256": "abaea28c7ac6134c765dbaaef8a48270bb317c59e11298fb63b6af9d9878116c",
+        "status": 200,
+        "url": "https://shop.test/api/notes/10"
+       },
+       {
+        "identity": "alice",
+        "length": 38,
+        "method": "GET",
+        "role": "self_other",
+        "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+        "status": 200,
+        "url": "https://shop.test/api/notes/11"
+       },
+       {
+        "identity": "bob",
+        "length": 38,
+        "method": "GET",
+        "role": "other_own",
+        "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+        "status": 200,
+        "url": "https://shop.test/api/notes/11"
+       },
+       {
+        "length": 26,
+        "method": "GET",
+        "role": "anon_other",
+        "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+        "status": 401,
+        "url": "https://shop.test/api/notes/11"
+       }
+      ]
+     },
      "request_ref": "<raw_1.txt>",
      "response_ref": "<raw_2.http>"
     },
@@ -569,6 +765,55 @@
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "replay": {
+      "expect": {},
+      "kind": "cross_user_read",
+      "param": {
+       "location": "path",
+       "name": "id",
+       "value": "31"
+      },
+      "reason": "",
+      "replayable": true,
+      "schema": "bughunter/replay@1",
+      "steps": [
+       {
+        "identity": "alice",
+        "length": 41,
+        "method": "GET",
+        "role": "self_own",
+        "sha256": "0b7db3089c9fc406e7f1d6ea22161e9256d86e767a4fd2107a3e176ea380f7de",
+        "status": 200,
+        "url": "https://shop.test/api/orders/30"
+       },
+       {
+        "identity": "alice",
+        "length": 39,
+        "method": "GET",
+        "role": "self_other",
+        "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+        "status": 200,
+        "url": "https://shop.test/api/orders/31"
+       },
+       {
+        "identity": "bob",
+        "length": 39,
+        "method": "GET",
+        "role": "other_own",
+        "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+        "status": 200,
+        "url": "https://shop.test/api/orders/31"
+       },
+       {
+        "length": 26,
+        "method": "GET",
+        "role": "anon_other",
+        "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+        "status": 401,
+        "url": "https://shop.test/api/orders/31"
+       }
+      ]
+     },
      "request_ref": "<raw_3.txt>",
      "response_ref": "<raw_4.http>"
     },
@@ -597,6 +842,55 @@
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "replay": {
+      "expect": {},
+      "kind": "cross_user_read",
+      "param": {
+       "location": "path",
+       "name": "id",
+       "value": "41"
+      },
+      "reason": "",
+      "replayable": true,
+      "schema": "bughunter/replay@1",
+      "steps": [
+       {
+        "identity": "alice",
+        "length": 40,
+        "method": "GET",
+        "role": "self_own",
+        "sha256": "356e30c1eb1cf547726995fe5bd4b75d1abee1f14083226699c7a2b754a4eddb",
+        "status": 200,
+        "url": "https://shop.test/api/files/40"
+       },
+       {
+        "identity": "alice",
+        "length": 38,
+        "method": "GET",
+        "role": "self_other",
+        "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+        "status": 200,
+        "url": "https://shop.test/api/files/41"
+       },
+       {
+        "identity": "bob",
+        "length": 38,
+        "method": "GET",
+        "role": "other_own",
+        "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+        "status": 200,
+        "url": "https://shop.test/api/files/41"
+       },
+       {
+        "length": 26,
+        "method": "GET",
+        "role": "anon_other",
+        "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+        "status": 401,
+        "url": "https://shop.test/api/files/41"
+       }
+      ]
+     },
      "request_ref": "<raw_5.txt>",
      "response_ref": "<raw_6.http>"
     },
@@ -790,6 +1084,55 @@
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "replay": {
+       "expect": {},
+       "kind": "cross_user_read",
+       "param": {
+        "location": "path",
+        "name": "id",
+        "value": "11"
+       },
+       "reason": "",
+       "replayable": true,
+       "schema": "bughunter/replay@1",
+       "steps": [
+        {
+         "identity": "alice",
+         "length": 40,
+         "method": "GET",
+         "role": "self_own",
+         "sha256": "abaea28c7ac6134c765dbaaef8a48270bb317c59e11298fb63b6af9d9878116c",
+         "status": 200,
+         "url": "https://shop.test/api/notes/10"
+        },
+        {
+         "identity": "alice",
+         "length": 38,
+         "method": "GET",
+         "role": "self_other",
+         "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+         "status": 200,
+         "url": "https://shop.test/api/notes/11"
+        },
+        {
+         "identity": "bob",
+         "length": 38,
+         "method": "GET",
+         "role": "other_own",
+         "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+         "status": 200,
+         "url": "https://shop.test/api/notes/11"
+        },
+        {
+         "length": 26,
+         "method": "GET",
+         "role": "anon_other",
+         "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+         "status": 401,
+         "url": "https://shop.test/api/notes/11"
+        }
+       ]
+      },
       "request_ref": "<raw_1.txt>",
       "response_ref": "<raw_2.http>"
      },
@@ -826,6 +1169,55 @@
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "replay": {
+       "expect": {},
+       "kind": "cross_user_read",
+       "param": {
+        "location": "path",
+        "name": "id",
+        "value": "31"
+       },
+       "reason": "",
+       "replayable": true,
+       "schema": "bughunter/replay@1",
+       "steps": [
+        {
+         "identity": "alice",
+         "length": 41,
+         "method": "GET",
+         "role": "self_own",
+         "sha256": "0b7db3089c9fc406e7f1d6ea22161e9256d86e767a4fd2107a3e176ea380f7de",
+         "status": 200,
+         "url": "https://shop.test/api/orders/30"
+        },
+        {
+         "identity": "alice",
+         "length": 39,
+         "method": "GET",
+         "role": "self_other",
+         "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+         "status": 200,
+         "url": "https://shop.test/api/orders/31"
+        },
+        {
+         "identity": "bob",
+         "length": 39,
+         "method": "GET",
+         "role": "other_own",
+         "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+         "status": 200,
+         "url": "https://shop.test/api/orders/31"
+        },
+        {
+         "length": 26,
+         "method": "GET",
+         "role": "anon_other",
+         "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+         "status": 401,
+         "url": "https://shop.test/api/orders/31"
+        }
+       ]
+      },
       "request_ref": "<raw_3.txt>",
       "response_ref": "<raw_4.http>"
      },
@@ -862,6 +1254,55 @@
      "evidence": {
       "captured": true,
       "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+      "replay": {
+       "expect": {},
+       "kind": "cross_user_read",
+       "param": {
+        "location": "path",
+        "name": "id",
+        "value": "41"
+       },
+       "reason": "",
+       "replayable": true,
+       "schema": "bughunter/replay@1",
+       "steps": [
+        {
+         "identity": "alice",
+         "length": 40,
+         "method": "GET",
+         "role": "self_own",
+         "sha256": "356e30c1eb1cf547726995fe5bd4b75d1abee1f14083226699c7a2b754a4eddb",
+         "status": 200,
+         "url": "https://shop.test/api/files/40"
+        },
+        {
+         "identity": "alice",
+         "length": 38,
+         "method": "GET",
+         "role": "self_other",
+         "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+         "status": 200,
+         "url": "https://shop.test/api/files/41"
+        },
+        {
+         "identity": "bob",
+         "length": 38,
+         "method": "GET",
+         "role": "other_own",
+         "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+         "status": 200,
+         "url": "https://shop.test/api/files/41"
+        },
+        {
+         "length": 26,
+         "method": "GET",
+         "role": "anon_other",
+         "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+         "status": 401,
+         "url": "https://shop.test/api/files/41"
+        }
+       ]
+      },
       "request_ref": "<raw_5.txt>",
       "response_ref": "<raw_6.http>"
      },
@@ -1062,6 +1503,55 @@
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "replay": {
+      "expect": {},
+      "kind": "cross_user_read",
+      "param": {
+       "location": "path",
+       "name": "id",
+       "value": "11"
+      },
+      "reason": "",
+      "replayable": true,
+      "schema": "bughunter/replay@1",
+      "steps": [
+       {
+        "identity": "alice",
+        "length": 40,
+        "method": "GET",
+        "role": "self_own",
+        "sha256": "abaea28c7ac6134c765dbaaef8a48270bb317c59e11298fb63b6af9d9878116c",
+        "status": 200,
+        "url": "https://shop.test/api/notes/10"
+       },
+       {
+        "identity": "alice",
+        "length": 38,
+        "method": "GET",
+        "role": "self_other",
+        "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+        "status": 200,
+        "url": "https://shop.test/api/notes/11"
+       },
+       {
+        "identity": "bob",
+        "length": 38,
+        "method": "GET",
+        "role": "other_own",
+        "sha256": "4c0c221f3fd09ea23956fcc258287b13fd16c1ca1d6cef50b2a1280aa4ec1e50",
+        "status": 200,
+        "url": "https://shop.test/api/notes/11"
+       },
+       {
+        "length": 26,
+        "method": "GET",
+        "role": "anon_other",
+        "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+        "status": 401,
+        "url": "https://shop.test/api/notes/11"
+       }
+      ]
+     },
      "request_ref": "<raw_1.txt>",
      "response_ref": "<raw_2.http>"
     },
@@ -1095,6 +1585,55 @@
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "replay": {
+      "expect": {},
+      "kind": "cross_user_read",
+      "param": {
+       "location": "path",
+       "name": "id",
+       "value": "31"
+      },
+      "reason": "",
+      "replayable": true,
+      "schema": "bughunter/replay@1",
+      "steps": [
+       {
+        "identity": "alice",
+        "length": 41,
+        "method": "GET",
+        "role": "self_own",
+        "sha256": "0b7db3089c9fc406e7f1d6ea22161e9256d86e767a4fd2107a3e176ea380f7de",
+        "status": 200,
+        "url": "https://shop.test/api/orders/30"
+       },
+       {
+        "identity": "alice",
+        "length": 39,
+        "method": "GET",
+        "role": "self_other",
+        "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+        "status": 200,
+        "url": "https://shop.test/api/orders/31"
+       },
+       {
+        "identity": "bob",
+        "length": 39,
+        "method": "GET",
+        "role": "other_own",
+        "sha256": "5e79c2f87b568668aca41abb1f69287b81cf972bd48925882a7d50ad6233280a",
+        "status": 200,
+        "url": "https://shop.test/api/orders/31"
+       },
+       {
+        "length": 26,
+        "method": "GET",
+        "role": "anon_other",
+        "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+        "status": 401,
+        "url": "https://shop.test/api/orders/31"
+       }
+      ]
+     },
      "request_ref": "<raw_3.txt>",
      "response_ref": "<raw_4.http>"
     },
@@ -1128,6 +1667,55 @@
     "evidence": {
      "captured": true,
      "diff": "attacker@own=200 attacker@victim=200 victim@own=200; attacker_got_victim_data=True",
+     "replay": {
+      "expect": {},
+      "kind": "cross_user_read",
+      "param": {
+       "location": "path",
+       "name": "id",
+       "value": "41"
+      },
+      "reason": "",
+      "replayable": true,
+      "schema": "bughunter/replay@1",
+      "steps": [
+       {
+        "identity": "alice",
+        "length": 40,
+        "method": "GET",
+        "role": "self_own",
+        "sha256": "356e30c1eb1cf547726995fe5bd4b75d1abee1f14083226699c7a2b754a4eddb",
+        "status": 200,
+        "url": "https://shop.test/api/files/40"
+       },
+       {
+        "identity": "alice",
+        "length": 38,
+        "method": "GET",
+        "role": "self_other",
+        "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+        "status": 200,
+        "url": "https://shop.test/api/files/41"
+       },
+       {
+        "identity": "bob",
+        "length": 38,
+        "method": "GET",
+        "role": "other_own",
+        "sha256": "4c5de6ae3e0dc48a055671a8972ba161fef6817de4b56c10623888303218d80a",
+        "status": 200,
+        "url": "https://shop.test/api/files/41"
+       },
+       {
+        "length": 26,
+        "method": "GET",
+        "role": "anon_other",
+        "sha256": "8d1d7d31b53797a492020d450ca977e3a3373fafb4cf73eac16d064904c67d36",
+        "status": 401,
+        "url": "https://shop.test/api/files/41"
+       }
+      ]
+     },
      "request_ref": "<raw_5.txt>",
      "response_ref": "<raw_6.http>"
     },

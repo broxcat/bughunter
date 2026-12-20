@@ -603,6 +603,7 @@ OBSERVER_INIT = "self._availability = AvailabilityObserver()"
 # S18-E (PLAN §S18E.11(A)1): the breaker's additions to http.py — its gate is the FIRST statement
 # of ``request`` (taken out before hashing: the 73e4d50 pins above stay UNCHANGED), plus two
 # module-level names, two imports and three ``HttpClient`` members.
+SENT_FIELD = "sent: SentRequest | None = field(default=None, repr=False)"  # RE1 (PLAN §RE1.9)
 BREAKER_GATE = "self._quarantine_gate(method, url, category, mutating)"
 S18E_HTTP_NAMES = {"AVAIL_BREAKER_ENV", "OriginQuarantined"}
 S18E_HTTP_IMPORTS = {"os", "bughunter.security.Decision"}
@@ -661,11 +662,22 @@ def _stripped_http(source: str) -> dict[str, str]:
     # S18-E (PLAN §S18E.11(A)1): the gate is request.body[0]; taken out like the observation.
     assert _dump(request.body[0]) == _dump(ast.parse(BREAKER_GATE).body[0])
     del request.body[0]
+    # RE1 (PLAN §RE1.9): ``sent`` is the LAST keyword of the response built in ``request`` and the
+    # LAST field of ``HttpResponse``; both taken out, the pins stay UNCHANGED (I814)
+    (built,) = [n for n in ast.walk(request) if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name) and n.func.id == "HttpResponse"]
+    assert built.keywords[-1].arg == "sent" and _dump(built.keywords[-1].value) == _dump(
+        _expr("SentRequest(method, url, dict(headers or {}), content)"))
+    del built.keywords[-1]
+    record = copy.deepcopy(defs["HttpResponse"])
+    assert _dump(record.body[-1]) == _dump(ast.parse(SENT_FIELD).body[0])
+    del record.body[-1]
     init = copy.deepcopy(defs["HttpClient.__init__"])
     assert isinstance(init, ast.FunctionDef)
     assert _dump(init.body[-1]) == _dump(ast.parse(OBSERVER_INIT).body[0])
     del init.body[-1]
     out = {name: _sha(defs[name]) for name in HTTP_AST_PINS}
+    out["HttpResponse"] = _sha(record)
     out["HttpClient.request"], out["HttpClient.__init__"] = _sha(request), _sha(init)
     return out
 
@@ -696,7 +708,8 @@ def test_i629_d_http_py_is_the_base_plus_the_three_additions() -> None:
     defs, names, imports = _http_parts(source)
     # S18-E (PLAN §S18E.11(A)1): + exactly the S18-E names, imports and methods.
     assert names == BASE_HTTP_NAMES | ADDED_HTTP_NAMES | S18E_HTTP_NAMES
-    assert imports == BASE_HTTP_IMPORTS | ADDED_HTTP_IMPORTS | S18E_HTTP_IMPORTS
+    assert imports == BASE_HTTP_IMPORTS | ADDED_HTTP_IMPORTS | S18E_HTTP_IMPORTS | {
+        ".base.SentRequest"}  # RE1 (PLAN §RE1.9)
     methods = {n.split(".", 1)[1] for n in defs if n.startswith("HttpClient.")}
     base_methods = {n.split(".", 1)[1] for n in HTTP_AST_PINS if n.startswith("HttpClient.")}
     assert methods == base_methods | {"availability_signals"} | S18E_HTTP_METHODS
@@ -1974,6 +1987,22 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/llm/model_card.py",
                 ":(exclude)src/bughunter/orchestrator/pipeline.py",
                 ":(exclude)src/bughunter/orchestrator/run_control.py",
+                # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
+                ":(exclude)src/bughunter/memory/replay.py",
+                ":(exclude)src/bughunter/tools/proof.py",
+                ":(exclude)src/bughunter/tools/replay.py",
+                ":(exclude)src/bughunter/tools/base.py",
+                ":(exclude)src/bughunter/tools/recon/http_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/cmdi_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/cors_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/idor_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/jwt_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/nosqli_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/open_redirect_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/path_traversal_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
                 # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",
@@ -2030,7 +2059,19 @@ def test_i636_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     assert {n: emit_base[n] for n in S18D_EMIT_PINS} == S18D_EMIT_PINS
     # S18-E (PLAN §S18E.11(A)4): autohunt.py is pinned by I611 (amended) and I654 instead.
     # S18-E (PLAN §S18E.15.4): csrf_probe.py excluded per FILE (pinned by I659 instead).
-    for paths in (["src/bughunter/tools/vuln", ":(exclude)src/bughunter/tools/vuln/csrf_probe.py"],
+    # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
+    for paths in (["src/bughunter/tools/vuln", ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/cmdi_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/cors_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/idor_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/jwt_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/nosqli_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/open_redirect_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/path_traversal_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
+                   ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
+                   ],
                   FROZEN_PATHS):
         diff = _git("diff", "--quiet", BASE, "--", *paths)
         assert diff is not None and diff.returncode == 0, paths

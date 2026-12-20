@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from bughunter.memory.replay import ReplayProof
 from bughunter.security import Decision, ScopeGuard
 from bughunter.security.policy import TestCategory
 
@@ -65,6 +66,32 @@ class ToolResult:
     facts: dict[str, Any]
     raw_ref: str
     truncated: bool
+    # RE1: the replayable proof of a POSITIVE probe. Never in ``facts`` (MCP output unchanged).
+    replay: ReplayProof | None = None
+
+    def facts_with_proof(self) -> dict[str, Any]:
+        return self.facts if self.replay is None else {**self.facts, "replay": self.replay}
+
+
+@dataclass(frozen=True)
+class SentRequest:
+    """What the caller handed to ``HttpClient.request`` (IN MEMORY only: may hold secrets)."""
+
+    method: str
+    url: str
+    headers: Mapping[str, str] = field(repr=False)
+    content: bytes | None = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """A sent request + the compact reference of its response (no body kept)."""
+
+    sent: SentRequest
+    status: int
+    length: int
+    sha256: str
+    elapsed_ms: int
 
 
 @dataclass
@@ -76,6 +103,8 @@ class RunCtx:
     tool_output_max_tokens: int
     count_tokens: Callable[[str], int]
     clock: Callable[[], float] = time.time
+    # RE1: resolved artefact path -> its exchange, for THIS run (in memory, never persisted).
+    exchanges: dict[str, Exchange] = field(default_factory=dict, repr=False)
 
 
 @runtime_checkable

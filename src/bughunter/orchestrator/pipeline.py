@@ -36,8 +36,10 @@ from bughunter.memory import (
     untested_endpoints,
 )
 from bughunter.memory.durable import atomic_write_text
+from bughunter.memory.replay import ReplayProof
 from bughunter.security import ScopeGuard
 from bughunter.tools.base import RunCtx, Tool
+from bughunter.tools.proof import unsent_proof
 from bughunter.tools.recon.params import config_params
 
 from .context import build_validator_context, load_agents_md, load_skill_md
@@ -477,8 +479,18 @@ def _subtask(
 def _last_facts(steps: list[StepResult], tool: str) -> dict[str, Any] | None:
     for step in reversed(steps):
         if step.action.tool == tool and step.observation is not None:
-            return step.observation.facts
+            return step.observation.facts_with_proof()
     return None
+
+
+def _evidence(facts: Mapping[str, Any]) -> Evidence:
+    """The evidence of a probe finding, with its replayable proof (PLAN §RE1)."""
+    replay = facts.get("replay")
+    return Evidence(
+        request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
+        diff=str(facts.get("diff", "")), captured=True,
+        replay=replay if isinstance(replay, ReplayProof) else None,
+    )
 
 
 def run_recon(deps: RuntimeDeps, base: str) -> list[Endpoint]:
@@ -609,10 +621,7 @@ def hunt_idor_one(
             f"Observe HTTP {facts.get('status_self_other')}: the response equals "
             f"{victim}'s own view of the object (cross-user read).",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = deps.memory.add_finding(finding)
@@ -774,10 +783,7 @@ def decide_hunt_cmdi(
             "rather than merely reflecting the input.",
             f"Confirmed via separator '{sep}' with a captured request/response pair.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)
@@ -982,10 +988,7 @@ def decide_hunt_xss(
             "EXECUTION was not verified (bughunter has no DOM). Replay in a browser to "
             "confirm script execution.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)
@@ -1190,10 +1193,7 @@ def decide_hunt_ssti(
             "Note: this proves TEMPLATE EVALUATION with benign integer arithmetic only (no "
             "code-execution gadget was sent). Escalation to RCE is left to a human, in scope.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)
@@ -1403,10 +1403,7 @@ def decide_hunt_open_redirect(
             "Note: the redirect was NOT followed (read-only confirmation). Escalation "
             "(phishing / OAuth token theft) is left to a human, in scope.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)
@@ -1609,10 +1606,7 @@ def decide_hunt_cors(
             "Note: no credentialed cross-origin request was issued (read-only). A bare '*' "
             "without credentials would NOT be a finding.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)
@@ -1819,10 +1813,7 @@ def decide_hunt_path_traversal(
             "path was read and nothing was extracted (read-only confirmation). Escalation to a "
             "sensitive file is left to a human, in scope.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)
@@ -2032,10 +2023,7 @@ def decide_hunt_nosqli(
             "no data was extracted (no projection, $where, regex dump or auth bypass). "
             "Escalation is left to a human, in scope.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)
@@ -2253,10 +2241,7 @@ def hunt_jwt_one(
             "confirmation). Escalation (forging a privileged claim) is left to a human, in "
             "scope.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = deps.memory.add_finding(finding)
@@ -2438,10 +2423,8 @@ def hunt_csrf_one(
             f"attacker could forge it.",
             restore_step,
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence({**facts, "replay": unsent_proof(
+            "csrf_state_change", point.method, ep.url, identity)}),
         validator=None, status="draft",
     )
     saved = deps.memory.add_finding(finding)
@@ -2649,10 +2632,7 @@ def decide_hunt_sqli(
             "was extracted (no UNION, no information_schema). Escalation to data impact is "
             "left to a human, in scope.",
         ],
-        evidence=Evidence(
-            request_ref=str(facts["request_ref"]), response_ref=str(facts["response_ref"]),
-            diff=str(facts.get("diff", "")), captured=True,
-        ),
+        evidence=_evidence(facts),
         validator=None, status="draft",
     )
     saved = memory.add_finding(finding)

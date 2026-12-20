@@ -27,11 +27,13 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof
 from ..safety import redact_observation_text
 
 _BEARER_RE = re.compile(r"\s*Bearer\s+(\S+)", re.IGNORECASE)
@@ -99,6 +101,12 @@ def build_variants(header_b64: str, payload_b64: str, sig_b64: str) -> list[tupl
 
 def _is_2xx(status: int) -> bool:
     return 200 <= status < 300
+
+
+def signature_ignored(
+    valid: HttpResponse, notoken: HttpResponse, broken: HttpResponse
+) -> bool:
+    return _is_2xx(valid.status) and not _is_2xx(notoken.status) and _is_2xx(broken.status)
 
 
 class JwtProbe:
@@ -187,7 +195,7 @@ class JwtProbe:
 
         # Accepted iff the endpoint requires+checks a token (valid accepted, none rejected) AND
         # a signature-broken variant still passes.
-        accepted = valid_ok and notoken_rejected and variant_used is not None
+        accepted = variant_used is not None and signature_ignored(r_valid, r_notoken, resp)
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
@@ -219,12 +227,19 @@ class JwtProbe:
             if accepted
             else "JWT signature appears verified"
         )
+        proof = build_proof(
+            "jwt_unverified",
+            [Sent("valid", r_valid, identity, "original"),
+             Sent("no_token", r_notoken),
+             Sent("broken", resp, identity, variant_used)],
+            param=InjectedParam("Authorization", "header", str(variant_used)),
+        ) if accepted else None
         summary, truncated = cap_summary(
             redact_observation_text(f"jwt_probe {url}: {verdict}\n{diff}"), ctx
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 

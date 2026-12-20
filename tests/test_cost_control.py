@@ -1788,6 +1788,9 @@ def test_i797_the_canonical_action_is_what_bounds_a_repeated_call() -> None:
 
 # === git helpers, I798 perimeter (skipped without f0e7a4a) ====================================
 
+# RE1 (PLAN §RE1.9): I798 compares BASE..CC1_HEAD, the delivered CC1 state; the working tree is
+# taken over by I814
+CC1_HEAD = "24993be"
 NEW_TEST = "tests/test_cost_control.py"
 CONTROL = "src/bughunter/orchestrator/run_control.py"
 MARK = "CC1 (PLAN §CC1.8)"
@@ -1880,6 +1883,12 @@ def _need_base() -> None:
         pytest.skip(f"git history unavailable: {BASE} is absent")
 
 
+def _need_head() -> None:
+    probe = _git("cat-file", "-e", f"{CC1_HEAD}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip(f"git history unavailable: {CC1_HEAD} is absent")
+
+
 def _out(*argv: str) -> str:
     out = _git(*argv)
     assert out is not None and out.returncode == 0, argv
@@ -1928,21 +1937,19 @@ def _imports(source: str) -> Counter[str]:
 
 def test_i798_perimeter_definitions_and_imports_are_exact() -> None:
     _need_base()
-    # base vs the WORKING TREE: the same verdict before and after the commit
-    changed = set(_out("diff", "--name-only", BASE).splitlines())
+    _need_head()
+    changed = set(_out("diff", "--name-only", BASE, CC1_HEAD).splitlines())
     allowed = {"PLAN.md", "README.md", RUNBOOK, NEW_TEST, CONTROL, *CARDS, *SRC_TOUCHES,
                *TEST_TOUCHES}
     assert changed <= allowed, changed - allowed
-    untracked = set(_out("ls-files", "--others", "--exclude-standard", "--", "src/",
-                         "tests/").splitlines())
-    assert untracked <= {CONTROL, NEW_TEST}, untracked
-    assert {f for f in changed | untracked if f.startswith("src/")} == {
+    assert {f for f in changed if f.startswith("src/")} == {
         *SRC_TOUCHES, CONTROL, *(c for c in CARDS if c.startswith("src/"))}
-    assert NEW_TEST in changed | untracked and changed >= {*CARDS, *TEST_TOUCHES}   # never stale
-    assert not _out("diff", "--name-only", BASE, "--", "tests/golden", "tests/fixtures",
+    assert NEW_TEST in changed and changed >= {*CARDS, *TEST_TOUCHES}   # never stale
+    assert not _out("diff", "--name-only", BASE, CC1_HEAD, "--", "tests/golden", "tests/fixtures",
                     "tests/conftest.py", ".claude", "configs")
     for rel, (amended, added) in {**SRC_TOUCHES, **TEST_TOUCHES}.items():
-        base_src, now_src = _out("show", f"{BASE}:{rel}"), (REPO / rel).read_text(encoding="utf-8")
+        base_src = _out("show", f"{BASE}:{rel}")
+        now_src = _out("show", f"{CC1_HEAD}:{rel}")
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added and set(base) <= set(now), rel
         assert {k for k in base if now[k] != base[k]} == amended, rel  # exact, never stale
@@ -1952,9 +1959,10 @@ def test_i798_perimeter_definitions_and_imports_are_exact() -> None:
 
 def test_i798_every_test_touch_is_marked_and_the_excludes_are_exact() -> None:
     _need_base()
+    _need_head()
     assert set(EXCLUDES) == set(TEST_TOUCHES)
     for rel, expected in EXCLUDES.items():
-        added = [ln for ln in _out("diff", "-U0", BASE, "--", rel).splitlines()
+        added = [ln for ln in _out("diff", "-U0", BASE, CC1_HEAD, "--", rel).splitlines()
                  if ln.startswith("+") and not ln.startswith("+++")]
         assert any(MARK in ln for ln in added), rel
         found = re.findall(r":\(exclude\)([^\"]*)", "\n".join(added))

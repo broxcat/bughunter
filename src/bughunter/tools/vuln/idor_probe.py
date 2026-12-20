@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof
 from ..safety import redact_observation_text
 
 
@@ -22,6 +24,19 @@ def _dump(label: str, url: str, resp: HttpResponse) -> str:
     head += "\n".join(f"{k}: {v}" for k, v in resp.headers.items())
     body = resp.body.decode("utf-8", errors="replace")
     return redact_observation_text(f"{head}\n\n{body}")
+
+
+def cross_user_read(
+    self_own: HttpResponse, self_other: HttpResponse, other_own: HttpResponse,
+    anon_other: HttpResponse,
+) -> bool:
+    return (
+        anon_other.status in (401, 403)
+        and self_other.status == 200
+        and other_own.status == 200
+        and self_other.body == other_own.body
+        and self_own.body != self_other.body
+    )
 
 
 class IdorProbe:
@@ -57,13 +72,7 @@ class IdorProbe:
         #  - the victim can legitimately read it (200);
         #  - what the attacker got equals the victim's own view (it IS the victim's data);
         #  - it is not merely the attacker's own object again (excludes shared/empties).
-        cross = (
-            r_anon_other.status in (401, 403)
-            and r_self_other.status == 200
-            and r_other_own.status == 200
-            and r_self_other.body == r_other_own.body
-            and r_self_own.body != r_self_other.body
-        )
+        cross = cross_user_read(r_self_own, r_self_other, r_other_own, r_anon_other)
 
         evidence = (
             _dump("attacker reads own object", url_self, r_self_own)
@@ -94,9 +103,19 @@ class IdorProbe:
             "diff": diff,
         }
         verdict = "IDOR CONFIRMED" if cross else "no cross-user access"
+        in_query = "{id}" in str(template).partition("?")[2]
+        proof = build_proof(
+            "cross_user_read",
+            [Sent("self_own", r_self_own, actor.label),
+             Sent("self_other", r_self_other, actor.label),
+             Sent("other_own", r_other_own, victim.label),
+             Sent("anon_other", r_anon_other)],
+            param=InjectedParam("id", "query" if in_query else "path", str(id_other)),
+        ) if cross else None
         summary, truncated = cap_summary(
             redact_observation_text(f"idor_probe {url_other}: {verdict}\n{diff}"), ctx
         )
         return ToolResult(
-            tool=self.name, summary=summary, facts=facts, raw_ref=response_ref, truncated=truncated
+            tool=self.name, summary=summary, facts=facts, raw_ref=response_ref, truncated=truncated,
+            replay=proof
         )

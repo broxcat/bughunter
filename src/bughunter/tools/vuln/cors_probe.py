@@ -23,11 +23,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof
 from ..safety import redact_observation_text
 
 # Two reserved, benign, DISTINCT arbitrary origins. If the server reflects BOTH, it echoes
@@ -46,6 +48,12 @@ def _header(resp: HttpResponse, name: str) -> str | None:
         if k.lower() == low:
             return v
     return None
+
+
+def reflected_origins(r1: HttpResponse, r2: HttpResponse) -> tuple[bool, bool]:
+    """(both arbitrary origins reflected, credentials allowed on the first)."""
+    return (_header(r1, _ACAO) == ORIGIN_1 and _header(r2, _ACAO) == ORIGIN_2,
+            (_header(r1, _ACAC) or "").strip().lower() == "true")
 
 
 class CorsProbe:
@@ -97,14 +105,12 @@ class CorsProbe:
 
         acao1 = _header(r1, _ACAO)
         acao2 = _header(r2, _ACAO)
-        acac1 = (_header(r1, _ACAC) or "").strip().lower()
 
         # Each arbitrary origin is reflected back verbatim: proves the server echoes ANY
         # origin (a fixed allow-list would never equal a reserved arbitrary host; ``*``
         # never equals the sent origin, so the wildcard is correctly excluded).
-        acao_reflected = acao1 == ORIGIN_1 and acao2 == ORIGIN_2
+        acao_reflected, acac_true = reflected_origins(r1, r2)
         # Credentials allowed on the SAME reflected response.
-        acac_true = acac1 == "true"
         # The decisive, browser-exploitable combination.
         reflected_with_credentials = acao_reflected and acac_true
 
@@ -115,6 +121,7 @@ class CorsProbe:
         ]
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
+        who = str(identity) if identity else None
         request_ref = write_raw(
             ctx, self.name,
             f"{method} {url} as {identity or '(anonymous)'}: read-only CORS header analysis "
@@ -149,12 +156,18 @@ class CorsProbe:
                 else "no arbitrary-origin reflection"
             )
         )
+        proof = build_proof(
+            "cors_reflection",
+            [Sent("baseline", r_base, who), Sent("origin_1", r1, who),
+             Sent("origin_2", r2, who)],
+            param=InjectedParam("Origin", "header", ORIGIN_1),
+        ) if reflected_with_credentials else None
         summary, truncated = cap_summary(
             redact_observation_text(f"cors_probe {url}: {verdict}\n{diff}"), ctx
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 

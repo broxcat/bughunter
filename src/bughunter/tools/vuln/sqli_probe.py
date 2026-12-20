@@ -85,11 +85,13 @@ from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
+from bughunter.memory.replay import InjectedParam, Scalar
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof, param_location
 from ..safety import redact_observation_text
 
 # A benign, non-injecting base value that returns a normal row on a typical id sink. The
@@ -578,6 +580,10 @@ class SqliProbe:
         jar = _CookieJar(_cookie_header_of(headers)) if second_order else None
 
         dumps: list[str] = []
+        sent: list[tuple[str, HttpResponse]] = []  # RE1: (role, response) of the last signal
+        setters: dict[str, HttpResponse] = {}  # RE1: payload -> its setter exchange
+        injected = ""
+        expect: dict[str, Scalar] = {}
         attempts: list[str] = []
         # Redaction-safe self-verification: the NAMES (never the values) of the cookies actually
         # sent on the setter POST and the reader GET of the last setter→reader pair. A run shows
@@ -598,6 +604,7 @@ class SqliProbe:
                     setter["method"], setter["url"], setter["param"], payload,
                     s_headers, setter["extra"],
                 )
+                setters[payload] = sresp
                 # Continuity: carry any session cookie the setter set onto the reader GET.
                 jar.update_from_response(sresp)
                 r_headers = _headers_with_jar(headers, jar)
@@ -665,16 +672,19 @@ class SqliProbe:
                 attempts.append(f"{variant.label}/err({epayload}):{resp.status}:{sig or 'n'}")
                 if sig is not None:
                     confirmed, signal_type, variant_used, engine = True, "error", variant.label, sig
+                    sent, injected, expect = [("test", resp)], epayload, {"engine": sig}
                     break
             if confirmed:
                 break
 
             # Boolean signal: the mode's differential, reproduced over N trials.
             all_trials_ok = _BOOLEAN_TRIALS > 0
+            sent = []
             for _trial in range(_BOOLEAN_TRIALS):
                 rt = _do_payload(f"{variant.label}/true#{_trial}", variant.true_payload)
                 rf = _do_payload(f"{variant.label}/false#{_trial}", variant.false_payload)
                 last_status = rf.status
+                sent += [("true", rt), ("false", rf)]
                 t_norm = _normalize(_body_text(rt), variant.true_payload)
                 f_norm = _normalize(_body_text(rf), variant.false_payload)
                 ok = trial(t_norm, f_norm, base_norm)
@@ -686,6 +696,9 @@ class SqliProbe:
                     break
             if all_trials_ok:
                 confirmed, signal_type, variant_used = True, "boolean", variant.label
+                injected = variant.true_payload
+                expect = {"base_value": base_value, "true_value": variant.true_payload,
+                          "false_value": variant.false_payload}
 
         # --- time-based signal (optional, gated, ONE bounded sleep) ----------------------
         # Single-request only: a second-order flow spans two requests, so response latency is not
@@ -713,6 +726,8 @@ class SqliProbe:
             if timing_signal(base_ms, ctrl_ms, sleep_ms, n):
                 confirmed, signal_type = True, "timing"
                 variant_used, engine = "timing", "time-based"
+                sent, injected = [("control", r_ctrl), ("slow", r_sleep)], sleep_payload
+                expect = {"sleep_seconds": n}
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
@@ -771,12 +786,22 @@ class SqliProbe:
             if confirmed
             else "no injectability proven (no reproducible differential, no SQL error signature)"
         )
+        who = str(identity) if identity else None
+        stored = [("setter", setters[injected])] if injected in setters else []
+        proof = build_proof(
+            "sql_second_order" if second_order else f"sql_{signal_type}",
+            [Sent(role, r, who) for role, r in [("baseline", r_base), *stored, *sent]],
+            param=InjectedParam(param, param_location(method, json_body), injected)
+            if setter is None
+            else InjectedParam(setter["param"], param_location(setter["method"], False), injected),
+            expect=expect,
+        ) if confirmed else None
         summary, truncated = cap_summary(
             redact_observation_text(f"sqli_probe {url} [{param}]: {verdict}\n{diff}"), ctx
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 

@@ -1117,6 +1117,22 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
                 ":(exclude)src/bughunter/orchestrator/pipeline.py",
                 ":(exclude)src/bughunter/orchestrator/run_control.py",
+                # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
+                ":(exclude)src/bughunter/memory/replay.py",
+                ":(exclude)src/bughunter/tools/proof.py",
+                ":(exclude)src/bughunter/tools/replay.py",
+                ":(exclude)src/bughunter/tools/base.py",
+                ":(exclude)src/bughunter/tools/recon/http_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/cmdi_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/cors_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/idor_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/jwt_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/nosqli_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/open_redirect_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/path_traversal_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
+                ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
                 # BH24 (PLAN §BH24.9): per-FILE, compensated by I743
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",

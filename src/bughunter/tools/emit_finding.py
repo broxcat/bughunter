@@ -24,12 +24,21 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlsplit
 
-from bughunter.memory.ledger import Endpoint, Evidence, Finding, Hypothesis, Memory
+from bughunter.memory.ledger import (
+    Endpoint,
+    Evidence,
+    Finding,
+    Hypothesis,
+    Memory,
+    finding_origin,
+)
+from bughunter.memory.replay import ReplayProof
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from .base import RunCtx, ToolResult
 from .finding_verifier import request_method, verify_finding_signal
+from .proof import masked_url, model_proof, sensitive_url
 from .safety import redact_observation_text
 
 _SIGNAL_KINDS: Final = frozenset(
@@ -116,6 +125,22 @@ def _normalize_signal(
     return signal, ""
 
 
+def _proven_url(declared: str, proof: ReplayProof) -> str:
+    """The declared URL when the proof request hit that very (origin, path); else the URL really
+    requested (no query): the finding is recorded where its proof is."""
+    tested = next((r for r in proof.steps if r.role in ("test", "true", "slow")), None)
+    safe = masked_url(declared) if sensitive_url(declared) else declared
+    if tested is None:
+        return safe
+    t = urlsplit(tested.url)  # scrubbed by build_proof: always parsable
+    try:
+        same = (finding_origin(declared) == finding_origin(tested.url)
+                and (urlsplit(declared).path or "/") == (t.path or "/"))
+    except ValueError:
+        same = False
+    return safe if same or not t.netloc else f"{t.scheme}://{t.netloc}{t.path}"
+
+
 class EmitFinding:
     """Submit a candidate finding; a deterministic verifier decides ACCEPT (draft) or REFUSE."""
 
@@ -157,6 +182,8 @@ class EmitFinding:
             return self._refused(kind, vr.reason + hint)
 
         primary = vr.response_ref
+        proof = model_proof(signal, ctx)
+        url = _proven_url(url, proof)
         split = urlsplit(url)
         ep = self._memory.add_endpoint(
             Endpoint(
@@ -187,6 +214,7 @@ class EmitFinding:
             response_ref=primary,
             diff=redact_observation_text(vr.diff),
             captured=True,
+            replay=proof,
         )
         f = self._memory.add_finding(
             Finding(
@@ -203,9 +231,21 @@ class EmitFinding:
                 status="draft",
             )
         )
+        if f.status != "draft":
+            return ToolResult(
+                tool=self.name,
+                summary=(f"emit_finding: signal verified, but finding {f.id} is ALREADY "
+                         f"{f.status}: it was left unchanged and no draft was recorded"),
+                facts={"accepted": True, "already": f.status, "finding_id": f.id,
+                       "hypothesis_id": f.hypothesis_id, "kind": kind, "diff": ev.diff},
+                raw_ref=primary,
+                truncated=False,
+            )
+        replay_note = "replayable" if proof.replayable else f"not replayable: {proof.reason}"
         return ToolResult(
             tool=self.name,
-            summary=f"emit_finding: ACCEPTED draft {f.id} [{family}] — {ev.diff}",
+            summary=f"emit_finding: ACCEPTED draft {f.id} [{family}] — {ev.diff} "
+                    f"(proof {replay_note})",
             facts={
                 "accepted": True,
                 "finding_id": f.id,

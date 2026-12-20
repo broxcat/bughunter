@@ -663,7 +663,19 @@ def test_i669_registry_adds_no_new_escalat_substring() -> None:
 def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> None:
     if _git_show(BASE, "src/bughunter/cli.py") is None:
         pytest.skip("git history unavailable")
-    vuln = subprocess.run(["git", "diff", "--quiet", BASE, "--", "src/bughunter/tools/vuln"],
+    vuln = subprocess.run(["git", "diff", "--quiet", BASE, "--", "src/bughunter/tools/vuln",
+                           # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
+                           ":(exclude)src/bughunter/tools/vuln/cmdi_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/cors_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/idor_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/jwt_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/nosqli_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/open_redirect_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/path_traversal_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
+                           ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
+                           ],
                           cwd=REPO, capture_output=True, check=False)
     assert vuln.returncode == 0
     names = subprocess.run(["git", "diff", "--name-only", BASE], cwd=REPO, capture_output=True,
@@ -717,6 +729,24 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
           for n in ("haiku", "opus", "sonnet")),
         "packaging/systemd/README.md", "tests/test_partial_refused.py",
         "tests/test_cost_control.py",
+        # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
+        "src/bughunter/memory/replay.py",
+        "src/bughunter/tools/proof.py",
+        "src/bughunter/tools/replay.py",
+        "src/bughunter/tools/base.py",
+        "src/bughunter/tools/recon/http_probe.py",
+        "src/bughunter/tools/vuln/cmdi_probe.py",
+        "src/bughunter/tools/vuln/cors_probe.py",
+        "src/bughunter/tools/vuln/idor_probe.py",
+        "src/bughunter/tools/vuln/jwt_probe.py",
+        "src/bughunter/tools/vuln/nosqli_probe.py",
+        "src/bughunter/tools/vuln/open_redirect_probe.py",
+        "src/bughunter/tools/vuln/path_traversal_probe.py",
+        "src/bughunter/tools/vuln/sqli_probe.py",
+        "src/bughunter/tools/vuln/ssti_probe.py",
+        "src/bughunter/tools/vuln/xss_probe.py",
+        "src/bughunter/tools/http.py",
+        "tests/test_replayable_evidence.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -1027,6 +1057,18 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               "src/bughunter/security", "tests/golden", "tests/fixtures", "tests/conftest.py",
               # T1 (PLAN §T1.6): per-FILE, compensated by I688
               ":(exclude)src/bughunter/security/scope.py",
+              # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
+              ":(exclude)src/bughunter/tools/recon/http_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/cmdi_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/cors_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/idor_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/jwt_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/nosqli_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/open_redirect_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/path_traversal_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
+              ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
               # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
               ":(exclude)src/bughunter/orchestrator/autohunt.py",
               # PC1 (PLAN §PC1.7): per-FILE, compensated by I783
@@ -2064,7 +2106,19 @@ def _git_ok() -> bool:
 def test_i683_escalation_and_vuln_trees_are_untouched_since_base() -> None:
     if not _git_ok():
         pytest.skip("git base unavailable")
-    for tree in (("src/bughunter/escalation",), ("src/bughunter/tools/vuln",),
+    for tree in (("src/bughunter/escalation",), ("src/bughunter/tools/vuln",
+                 # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
+                  ":(exclude)src/bughunter/tools/vuln/cmdi_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/cors_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/idor_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/jwt_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/nosqli_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/open_redirect_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/path_traversal_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
+                  ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
+                  ),
                  # T1 (PLAN §T1.6): per-FILE, compensated by I688
                  ("src/bughunter/security", ":(exclude)src/bughunter/security/scope.py")):
         res = subprocess.run(["git", "diff", "--quiet", STEP1B_BASE, "--", *tree], cwd=REPO,
@@ -2080,5 +2134,9 @@ def test_i683_no_new_source_file_since_base() -> None:
     added = [ln for ln in out.stdout.decode().splitlines() if ln.strip()]
     # CC1 (PLAN §CC1.8): run_control.py is the ONLY admitted addition, compensated by I798
     # (absent from this list as long as it is untracked)
-    assert set(added) <= {"A\tsrc/bughunter/orchestrator/run_control.py"}, (
+    # RE1 (PLAN §RE1.9): + exactly three modules, compensated by I814
+    assert set(added) <= {"A\tsrc/bughunter/orchestrator/run_control.py",
+                          "A\tsrc/bughunter/memory/replay.py",
+                          "A\tsrc/bughunter/tools/proof.py",
+                          "A\tsrc/bughunter/tools/replay.py"}, (
         f"unexpected new src files: {added}")

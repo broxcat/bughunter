@@ -30,11 +30,13 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof, param_location
 from ..safety import redact_observation_text
 
 # A benign, non-injecting baseline value (no HTML metacharacters). The marker's angle
@@ -78,6 +80,11 @@ def contains_unescaped(body: str, needle: str) -> bool:
     a finding — the test suite pins exactly that.)
     """
     return needle in body
+
+
+def markup_reflected(resp: HttpResponse, base: HttpResponse, needle: str) -> bool:
+    return (contains_unescaped(_body_text(resp), needle) and needle not in _body_text(base)
+            and _is_html(resp))
 
 
 def _is_html(resp: HttpResponse) -> bool:
@@ -229,13 +236,14 @@ class XssProbe:
             dumps.append(_dump(f"inject [{label}]", method, url, param, payload, extra, resp))
             # Positive: the angle-bracketed needle is present VERBATIM (un-escaped), it was
             # NOT already in the baseline, and the response is a rendered-HTML context.
-            if unescaped and html:
+            if markup_reflected(resp, r_base, needle):
                 reflected_unescaped = True
                 variant_used = label
                 break
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
+        who = str(identity) if identity else None
         co_fields = ",".join(sorted(extra)) or "(none)"
         request_ref = write_raw(
             ctx, self.name,
@@ -272,12 +280,18 @@ class XssProbe:
                 else "no un-escaped reflection"
             )
         )
+        proof = build_proof(
+            "markup_reflection",
+            [Sent("baseline", r_base, who), Sent("test", resp, who)],
+            param=InjectedParam(param, param_location(method, json_body), payload),
+            expect={"needle": needle},
+        ) if reflected_unescaped else None
         summary, truncated = cap_summary(
             redact_observation_text(f"xss_probe {url} [{param}]: {verdict}\n{diff}"), ctx
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 

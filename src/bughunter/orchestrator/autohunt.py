@@ -837,7 +837,7 @@ def run_autohunt(
                 memory, url=url, path=ep_path, param=lead.param, method=point.method,
                 resolved_in=resolved_in, family=family,
             )
-            outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, run.facts)
+            outcome = _DECIDE_HUNT[family](memory, AUTO_MODEL_ID, ep, point, run.facts_with_proof())
             probed += 1
             by_family[family] = by_family.get(family, 0) + 1
             if outcome.finding is not None:

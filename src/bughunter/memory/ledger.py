@@ -31,9 +31,10 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from .durable import append_jsonl, ledger_lock, read_jsonl
+from .replay import ReplayProof, proven_location, proven_param
 
 _LOG = logging.getLogger("bughunter.memory")
 
@@ -135,9 +136,16 @@ class Evidence:
     response_ref: str
     diff: str = ""
     captured: bool = False
+    replay: ReplayProof | None = None  # RE1: omitted from the record when None
 
     def to_record(self) -> dict[str, Any]:
-        return asdict(self)
+        record: dict[str, Any] = {
+            "request_ref": self.request_ref, "response_ref": self.response_ref,
+            "diff": self.diff, "captured": self.captured,
+        }
+        if self.replay is not None:
+            record["replay"] = self.replay.to_record()
+        return record
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> Evidence:
@@ -146,6 +154,7 @@ class Evidence:
             response_ref=record.get("response_ref", ""),
             diff=record.get("diff", ""),
             captured=bool(record.get("captured", False)),
+            replay=ReplayProof.from_record(record.get("replay")),
         )
 
 
@@ -328,6 +337,16 @@ def title_param(title: object) -> str:
     return match.group(1).strip() if match else ""
 
 
+def _unprovable_path(ep_source: object, path: str) -> bool:
+    """RE1: ``emit_finding`` masked the path: two such paths may be two resources."""
+    return ep_source == "emit_finding" and "[REDACTED" in unquote(path)
+
+
+def identity_param(title: object, replay: ReplayProof | None) -> str:
+    """RE1: the PROVEN param of a model finding wins over the free title; else the title."""
+    return proven_param(replay) or title_param(title)
+
+
 def signal_type(title: object, repro_steps: object, diff: object) -> str:
     """The signal type, from a CLOSED rule set over persisted fields (PLAN §BH24.4.2(4))."""
     stripped = _str(diff).lstrip()
@@ -381,11 +400,13 @@ def derive_identity(f: Finding, hyp: Hypothesis | None, ep: Endpoint | None) -> 
         raw = ""
     if not raw:
         raw = _str(ep.path)
+    if _unprovable_path(ep.source, raw):
+        return FindingIdentity(origin=finding_origin(url), dedup_key=solo_dedup_key(f.id))
     evidence = f.evidence
     key = dedup_key_of(
         family_token(hyp.family, f.cwe),
         templated_path(raw),
-        title_param(f.title),
+        identity_param(f.title, getattr(evidence, "replay", None)),
         signal_type(f.title, f.repro_steps, getattr(evidence, "diff", "")),
     )
     return FindingIdentity(origin=finding_origin(url), dedup_key=key)
@@ -525,12 +546,14 @@ class Memory:
         with ledger_lock(self._dir) as held:
             if mergeable:
                 target = self._idempotent_target(f)
+                if isinstance(target, Finding):
+                    return target  # RE1: a validated finding is left INTACT, nothing written
                 if target is not None:
                     f = replace(f, id=target)
             self._append_locked(self.findings_path, f.to_record(), held)
         return f
 
-    def _idempotent_target(self, f: Finding) -> str | None:
+    def _idempotent_target(self, f: Finding) -> str | Finding | None:
         """PLAN §BH25.3 step 5, §BH25.14: the id an eligible emission is written under, else
         ``None``.
 
@@ -563,18 +586,29 @@ class Memory:
                 return None
             hyps = self._last_by_id(self.hypotheses_path)
             eps = self._last_by_id(self.endpoints_path)
-            mine = self._instance_of(f.hypothesis_id, f.title, hyps, eps)
+            mine = self._instance_of(f.hypothesis_id, f.title, f.evidence.replay, hyps, eps)
             if mine is None:
                 return None
-            best: tuple[int, str] | None = None
+            same: list[tuple[int, str, dict[str, Any]]] = []
             for index, rid, record in pre:
-                theirs = self._instance_of(record.get("hypothesis_id"), record.get("title"),
-                                           hyps, eps)
-                if theirs == mine and (best is None or index > best[0]):
-                    best = (index, rid)
+                ev = record.get("evidence")
+                theirs = self._instance_of(
+                    record.get("hypothesis_id"), record.get("title"),
+                    ReplayProof.from_record(ev.get("replay")) if isinstance(ev, dict) else None,
+                    hyps, eps)
+                if theirs == mine:
+                    same.append((index, rid, record))
+            same.sort(key=lambda c: c[0])
+            if not same:
+                return None
+            if same[-1][2].get("status") == "validated" and self._is_model_path(
+                    f.hypothesis_id, hyps, eps):
+                return Finding.from_record(same[-1][2])
+            if f.evidence.replay is None or not f.evidence.replay.replayable:
+                same = [c for c in same if c[2].get("status") != "validated"]
+            return same[-1][1] if same else None
         except (ValueError, OSError, KeyError, TypeError, AttributeError):
             return None
-        return None if best is None else best[1]
 
     def _last_by_id(self, path: Path) -> dict[str, dict[str, Any]]:
         """``self._read(path)`` folded to the LAST record per str id (non-str ids skipped)."""
@@ -586,12 +620,20 @@ class Memory:
         return last
 
     @staticmethod
-    def _instance_of(hyp_id: object, title: object, hyps: dict[str, dict[str, Any]],
-                     eps: dict[str, dict[str, Any]]) -> tuple[str, str] | None:
-        """PLAN §BH25.13 ``I(hyp_id, title)``: the concrete instance ``(path, method)`` via the
-        hypothesis -> endpoint (last records), EXACT (no case / template / slash folding; query
-        and fragment dropped); ``None`` = not provable (a missing hypothesis / endpoint, an
-        empty or non-str method, a model-path emission without `` [param]``) => never merged."""
+    def _is_model_path(hyp_id: str, hyps: dict[str, dict[str, Any]],
+                       eps: dict[str, dict[str, Any]]) -> bool:
+        ep = eps.get(str(hyps.get(hyp_id, {}).get("endpoint_id")), {})
+        return ep.get("source") == "emit_finding"
+
+    @staticmethod
+    def _instance_of(hyp_id: object, title: object, replay: ReplayProof | None,
+                     hyps: dict[str, dict[str, Any]],
+                     eps: dict[str, dict[str, Any]]) -> tuple[str, ...] | None:
+        """PLAN §BH25.13 ``I(hyp_id, title)``: the concrete instance ``(path, method, param,
+        location)`` (RE1) via the hypothesis -> endpoint (last records), EXACT (no case /
+        template / slash folding; query and fragment dropped); ``None`` = not provable (a missing
+        hypothesis / endpoint, an empty or non-str method, a model-path emission without
+        `` [param]`` nor proven param, or with a masked path) => never merged."""
         hyp = hyps.get(hyp_id) if isinstance(hyp_id, str) else None
         ep_id = hyp.get("endpoint_id") if hyp is not None else None
         ep = eps.get(ep_id) if isinstance(ep_id, str) else None
@@ -600,7 +642,8 @@ class Memory:
         method = ep.get("method")
         if not isinstance(method, str) or not method:
             return None
-        if title_param(title) == "" and ep.get("source") == "emit_finding":
+        param = identity_param(title, replay)
+        if param == "" and ep.get("source") == "emit_finding":
             return None
         try:
             raw = urlsplit(_str(ep.get("url"))).path
@@ -608,7 +651,10 @@ class Memory:
             raw = ""
         if not raw:
             raw = _str(ep.get("path"))
-        return raw.split("?", 1)[0].split("#", 1)[0], method
+        path = raw.split("?", 1)[0].split("#", 1)[0]
+        if _unprovable_path(ep.get("source"), path):
+            return None
+        return path, method, param, "" if method == "GET" else proven_location(replay)
 
     def _finding_identity(self, f: Finding) -> FindingIdentity:
         """``derive_identity`` over the hypothesis / endpoint ledgers (last record wins);

@@ -49,7 +49,7 @@ from bughunter.security import Decision, ScopeGuard, halt_for
 from bughunter.security.policy import TestCategory
 from bughunter.security.scope_guard import RateLimiter
 
-from .base import ScopeViolation
+from .base import ScopeViolation, SentRequest
 
 
 @dataclass
@@ -65,6 +65,8 @@ class HttpResponse:
     # last value for a repeated name). Needed to carry session continuity across a request pair —
     # e.g. a second-order setter that establishes/regenerates the session the reader must reuse.
     set_cookies: list[str] = field(default_factory=list)
+    # RE1: the request as the caller asked for it (before ``identify``); in memory only.
+    sent: SentRequest | None = field(default=None, repr=False)
 
 
 def _elapsed_ms(started: float) -> int:
@@ -395,6 +397,7 @@ class HttpClient:
                 # split_commas defaults False so a cookie with a comma'd Expires date stays
                 # intact.
                 set_cookies=list(resp.headers.get_list("set-cookie")),
+                sent=SentRequest(method, url, dict(headers or {}), content),
             )
         except BaseException as exc:  # journaled (type name only), then re-raised UNCHANGED
             if audit is not None:

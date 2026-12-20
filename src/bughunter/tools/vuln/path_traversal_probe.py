@@ -27,11 +27,13 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof, param_location
 from ..safety import redact_observation_text
 
 # A benign, non-traversing baseline value (no ``../`` and not the known file's basename, so a
@@ -178,6 +180,7 @@ class PathTraversalProbe:
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
+        who = str(identity) if identity else None
         co_fields = ",".join(sorted(extra)) or "(none)"
         request_ref = write_raw(
             ctx, self.name,
@@ -208,13 +211,18 @@ class PathTraversalProbe:
             if traversed
             else "no traversal proven"
         )
+        proof = build_proof(
+            "file_equality",
+            [Sent("reference", r_ref, who), Sent("baseline", r_base, who), Sent("test", resp, who)],
+            param=InjectedParam(param, param_location(method, json_body), value),
+        ) if traversed else None
         summary, truncated = cap_summary(
             redact_observation_text(f"path_traversal_probe {url} [{param}]: {verdict}\n{diff}"),
             ctx,
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 

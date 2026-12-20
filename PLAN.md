@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.88 — CC1 (cost-control, §CC1, CONTRAT ; base f0e7a4a) : contrôle du coût d'un hunt piloté par modèle. (1) `hunt --max-cost` : cap $ DUR par run ; un appel dont le pire coût ne tient pas n'est pas envoyé, la boucle finit proprement, tout est sauvegardé, exit 20. (2) Early-stop d'une piste sans observation nouvelle depuis 40 appels, 0,30 $ ou 300 s (réglables, 0 = éteint). (3) hyp. 991 CLOSE : l'usage Anthropic est réglé à son prix réel (lecture et écriture de cache), pour le cap par run et pour `budget.cost_per_24h` ; tout doute est compté au plus cher. Hors périmètre : choix du modèle (BH-53). I784–I798, hyp. 996–1007.**
+> **Statut : v1.89 — RE1 (replayable-evidence, §RE1, CONTRAT ; base 24993be) : tout finding émis, par une sonde ou par le modèle, porte une preuve TYPÉE : requêtes envoyées (méthode, URL complète, corps), param injecté, valeur inerte, baseline, signal attendu. Elle est rejouable, ou déclare pourquoi elle ne l'est pas. hyp. 962 CLOSE : le param PROUVÉ entre dans l'identité, donc deux params ne se confondent plus et un ré-run du modèle fusionne. hyp. 966 CLOSE : une ré-émission non rejouable ne rétrograde plus un `validated`. Aucun secret reconnu n'est écrit : dans le doute la valeur est masquée et la preuve non rejouable ; les sessions figurent par leur nom. `replay_proof` rejoue et re-décide par les fonctions des sondes ; aucune commande ne l'appelle encore (BH-42, débloqué). I799–I814, hyp. 1008–1022.**
+>
+> **Historique — v1.88 — CC1 (cost-control, §CC1, CONTRAT ; base f0e7a4a) : contrôle du coût d'un hunt piloté par modèle. (1) `hunt --max-cost` : cap $ DUR par run ; un appel dont le pire coût ne tient pas n'est pas envoyé, la boucle finit proprement, tout est sauvegardé, exit 20. (2) Early-stop d'une piste sans observation nouvelle depuis 40 appels, 0,30 $ ou 300 s (réglables, 0 = éteint). (3) hyp. 991 CLOSE : l'usage Anthropic est réglé à son prix réel (lecture et écriture de cache), pour le cap par run et pour `budget.cost_per_24h` ; tout doute est compté au plus cher. Hors périmètre : choix du modèle (BH-53). I784–I798, hyp. 996–1007.**
 >
 > **Historique — v1.87 — PC1 (prompt-caching-dialogue, §PC1, CONTRAT ; base 9fd0ace) : « le prompt caching est transparent pour les décisions du modèle ; il ne modifie que la facturation ». `AnthropicProvider` ne marquait que le préfixe system + tools ; avec `prompt_caching: true`, il marque aussi le goal (premier message) et le dernier message, soit au plus 3 `cache_control` ephemeral au TTL par défaut. Les messages texte partent en blocs, même texte et même ordre ; `prompt_caching: false` ⇒ payload octet pour octet inchangé. Les compteurs de lecture / écriture de cache sont tracés à chaque étape dans `tokens.cache_read` / `tokens.cache_creation`, omis si le fournisseur ne les rapporte pas. Simulé sur 6 étapes : 77 % de hit contre 49 %, entrée facturée −37 % par rapport à 9fd0ace ; AUCUNE mesure réelle à ce stade. `src/` touché : `llm/anthropic_provider.py`, `llm/provider.py`, `eval/logger.py`, `orchestrator/react.py`. Scope, UA, débit, logique de hunt, `cli.py`, plafond de coût INCHANGÉS ; celui-ci reste sûr mais ne voit pas l'économie (§PC1.6). I774–I783, hyp. 987–995 ; I770 re-borné, I623 / I636 / I654_b / I667 / I669 / I673 étendus par fichier (§PC1.7).**
 >
@@ -682,6 +684,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.89 (2026-12-19, RE1 replayable-evidence — tout finding émis porte une preuve typée, rejouable ou déclarée non rejouable ; une ré-émission non rejouable ne régresse pas un `validated`)** : contrat architect, base 24993be, branche `feat/replayable-evidence`. Voir §RE1 (fin du fichier). Étape 0 : aucune preuve n'était rejouable (ni marqueur, ni baseline, ni URL sur GET). Contrat : `memory/replay.py`, `tools/proof.py`, `tools/replay.py` NEUFS ; `Evidence.replay` optionnel, schéma `finding@2` conservé ; échanges gardés en mémoire (`RunCtx.exchanges`) ; instance = (origine, `dedup_key`, chemin, méthode, param, emplacement du param hors GET) ; 10 sondes, `emit_finding`, `pipeline.py`. §BH25.4, §BH25.13 et §BH25.14 amendés ; hyp. 962 et 966 CLOSES ; BH-42 débloqué, BH-47 à venir. Écartés : fichiers compagnons, URL dans les artefacts GET, nouvel id à chaque cycle, `finding@3`. Fils-pièges MESURÉS : 23 rouges, dont 7 par 3 goldens inévitables (§RE1.9). Amendé le même jour après revue (BLOCK) : §RE1.12. I799–I814, hyp. 1008–1022. Débloque : core-engineer (§RE1.10), puis reviewer.
 - **v1.88 (2026-12-19, CC1 cost-control — cap $ dur par run, early-stop d'une piste sans progrès, coût qui crédite le prompt caching)** : contrat architect, base f0e7a4a, branche `feat/cost-control`. Voir §CC1 (fin du fichier). Étape 0 : les trois volets manquaient ; l'usage Anthropic était toujours « estimé », soit 10 à 18 fois le coût réel en simulation. Contrat : clés de tarif optionnelles (cache, région, prompt long) sur les 3 cartes ; `split_usage`, `call_bound`, `RunCost`, `RunCostReached` (`llm/cost.py`) ; `HaltingProvider.count_run` ; `orchestrator/run_control.py` NEUF ; `run_react(control=)`, `RuntimeDeps.control` ; `cmd_hunt` et 4 drapeaux ; `training/export.py`. §10, §S4.18.2 et I783 amendés ; hyp. 991 CLOSE. Écartés : `Halt` pour le cap par run, compteur persisté, cap sur `validate` et `campaign` (hyp. 1003). Fils-pièges MESURÉS (§CC1.8). I784–I798, hyp. 996–1007. Débloque : core-engineer (§CC1.9), puis reviewer.
 - **v1.87 (2026-12-19, PC1 prompt-caching-dialogue — le goal et le dialogue de la boucle modèle sont mis en cache ; les compteurs de cache sont tracés à chaque étape)** : contrat architect, base 9fd0ace, branche `feat/prompt-caching-dialogue`. Voir §PC1 (fin du fichier). Étape 0 : `cache_control` était déjà posé sur system + tools, pas sur le goal ni le dialogue, et les compteurs n'étaient jamais lus. Contrat : `_cached_messages`, `_reported` (`anthropic_provider.py`) ; deux champs optionnels sur `CompletionResult` et sur `TokenUsage` ; `_reported_sum`, `_step_tokens` (`react.py`). §10 amendé. Écartés : `tools` dans l'appel de réparation et élagage par paliers (changent ce que le modèle voit), affichage CLI. Fils-pièges MESURÉS : 7 rouges, tous git, aucun golden (§PC1.7). I774–I783, hyp. 987–995. Débloque : core-engineer (§PC1.8), puis reviewer.
 - **v1.86 (2026-12-19, HL1 recon-httpx-liveness — la sonde httpx envoie `Accept: */*`, sauf Accept déclaré par l'opérateur ; une 3xx est regroupée avec une autre seulement si leur cible de redirection absolue est la même)** : contrat architect, base c8dc52d, branche `fix/recon-httpx-liveness-transport`. Voir §HL1 (fin du fichier). Étape 0 : deux causes. Cause (b) : httpx sans `Accept` n'obtient rien là où curl obtient une 302. Cause (a), sous forme de post-filtrage : aucun filtre de statut, mais le regroupement de clones écartait du crawl les 3xx à corps vide (trouvé en revue). Contrat : `HTTPX_ACCEPT`, `_httpx_accept_args`, `run_httpx` amendé (`external.py`) ; `cluster_id`, `_cluster` amendés (`recon_pipeline.py`). Écartés : `-retries` (contourne `-rl`), `-fr` / `-fhr`, modification de `header_args`. Fils-pièges MESURÉS (§HL1.6). §S6-2.5 et I159 amendés. I763–I773, hyp. 971–986. Débloque : core-engineer (§HL1.7), puis reviewer.
@@ -24011,6 +24014,7 @@ Ordre EXACT (les étapes 1–3 sont celles de d0bb99b, inchangées) :
 7. **Retour** : le `Finding` ÉCRIT (id de la cible en cas de fusion). Les appelants qui gardent `saved` valident donc le BON id (pipeline `HuntOutcome.finding`, campagne `HUNT_POSITIVE`, `emit_finding` `facts["finding_id"]`).
 
 ### BH25.4 Politique de statut FIGÉE (cible existante × nouvelle émission) — UNIFORME
+**[AMENDÉ v1.89, §RE1.5] : le cas « cible `validated` » ne vaut plus que pour une ré-émission REJOUABLE d'une sonde. Une ré-émission du modèle, ou sans preuve rejouable, laisse TOUT `validated` intact ; l'alternative « insérer un nouvel id », rejetée plus bas, est retenue pour ce seul cas, au prix d'un record par cycle de validation confirmé.**
 Le record fusionné est TOUJOURS le draft de l'émission sous l'id existant ; la cible ne fait que prêter son id :
 - **cible `draft`** ⇒ draft RAFRAÎCHI (preuve, repro, ts, hypothèse les plus récentes). C'est le cas « ré-run avant validation ».
 - **cible `retracted`** ⇒ RAVIVÉE en `draft`, `validator` EFFACÉ (`None`) : le re-trouvé est re-soumis au validateur indépendant (conforme à l'exemple du brief).
@@ -24123,6 +24127,7 @@ Non-affaiblissement : chaque fil garde EXACTEMENT ce qu'il vérifiait — I660_d
 
 ### BH25.13 Clé d'INSTANCE FIGÉE (deux clés, deux usages)
 - **Clé de GROUPEMENT (rapport) = `dedup_key` BH24, INCHANGÉE** : `derive_identity`, `dedup_key_of`, `templated_path`, `title_param`, `signal_type`, `family_token`, `solo_dedup_key`, `is_dedup_key`, `group_findings` / `cmd_report` / `campaign report` : OCTET POUR OCTET (sorties ET code). `/items/1` + `/items/2` = MÊME `dedup_key` = UNE entrée de classe dans la vue, deux membres.
+- **[AMENDÉ v1.89, §RE1.5] : l'instance devient `(P, M, param, emplacement)`, où `param` est le param prouvé par la preuve du modèle, sinon `title_param(title)` ; l'emplacement est vide en GET, pour une sonde, ou sans param prouvé. `⊥` sur le chemin modèle si le param est vide ou si le chemin est masqué ; dans ce dernier cas `dedup_key` est aussi une clé solo.**
 - **Clé d'IDEMPOTENCE (ledger) = instance concrète** `K(x) = (origin, dedup_key, P(x), M(x))` où `origin` / `dedup_key` sont les champs PERSISTÉS (comme v1.85) et `(P, M)` est l'INSTANCE re-dérivée :
   ```
   I(hyp_id, title) — pure, totale ; ⊥ = « non prouvable » :
@@ -24143,7 +24148,7 @@ Non-affaiblissement : chaque fil garde EXACTEMENT ce qu'il vérifiait — I660_d
 2. **PRÉ-candidates** = exactement les candidates de v1.85 (même `origin`, même `dedup_key` au format courant, ≠ `solo_dedup_key(id)`, statut non filtrant). Aucune ⇒ `None` IMMÉDIATEMENT (AUCUNE autre lecture : séquence de lectures de v1.85 exacte, I752 / I735).
 3. Sinon, UNE lecture de `hypotheses.jsonl` puis UNE de `endpoints.jsonl` (via `self._read`, sous le MÊME verrou, dans cet ordre), repliées « dernier record par id `str` ».
 4. `mine = I(f.hypothesis_id, f.title)` ; `mine is ⊥` ⇒ `None` (insertion simple).
-5. Cibles = pré-candidates `r` avec `I(r["hypothesis_id"], r["title"]) == mine` (dérivé de la DERNIÈRE ligne de `r`, donc de son état replié) ; `⊥` n'égale jamais rien. Aucune ⇒ `None`. Sinon l'id dont la DERNIÈRE ligne a le PLUS GRAND index (règle v1.85, hyp. 948).
+5. **[AMENDÉ v1.89, §RE1.5 : choix parmi les cibles selon la preuve et le chemin d'émission]** Cibles = pré-candidates `r` avec `I(r["hypothesis_id"], r["title"]) == mine` (dérivé de la DERNIÈRE ligne de `r`, donc de son état replié) ; `⊥` n'égale jamais rien. Aucune ⇒ `None`. Sinon l'id dont la DERNIÈRE ligne a le PLUS GRAND index (règle v1.85, hyp. 948).
 6. Fail-soft INCHANGÉ : toute `ValueError` / `OSError` / `KeyError` / `TypeError` / `AttributeError` pendant 1–5 ⇒ `None` (insertion), aucune exception, aucun log nouveau.
 - Replis fail-safe (« jamais de fusion sans preuve ») : hypothèse ou endpoint introuvable (entrant OU candidate : ledger copié sans `hypotheses.jsonl`, ligne brute, édition à la main) ; méthode vide / non-`str` ; émission MODÈLE sans ` [param]`. Le seul `""` ADMIS comme composant est le param d'un site déterministe (titre généré en code : idor / cors / jwt / csrf n'ont PAS de param — la valeur est vraie, pas inconnue).
 - Statut de la cible, écriture, retour, verrou, append-only : §BH25.3–§BH25.6 INCHANGÉS ; **validated → draft à la ré-émission de la MÊME instance CONSERVÉ** (§BH25.4 ; plus de fausse fusion ⇒ aucune tranche « campaign-transitions »).
@@ -24187,7 +24192,7 @@ AMENDÉS (chaque touche commentée `# BH25.1 (PLAN §BH25.16): …` ; jamais d'a
 - **`tests/test_hunter_toolbelt.py`** : `test_i672_signal_object_and_json_string_give_identical_results`, `test_i672_relative_and_absolute_refs_map_under_raw_dir_not_cwd`, `test_i672_boolean_and_timing_accept_with_all_four_refs_as_handles` RESTAURÉES octet pour octet depuis `git show d0bb99b:tests/test_hunter_toolbelt.py` (comptes 2 / 3 / 2 : titre libre ⇒ chemin modèle jamais fusionné — MESURÉ vert) ; bloc I669 INCHANGÉ ; rien d'autre.
 GARDÉS tels quels (MESURÉ : encore nécessaires ou toujours verts) : T-1…T-4 `_draft` titre `t [fid]` (revenir à `"t"` rougit `test_equiv_*` — même chemin `/c`, même méthode ⇒ même instance), T-5 / T-6 (même endpoint ⇒ même instance ; revenir rougit 16 + 1 tests), T-8 i660_d, T-9 (I735 vert : une seule émission par scène ⇒ aucune pré-candidate ; I739 ligne brute ; I743 / I743_b bornés à BH24_HEAD), I745, I750, I753, I754 (I749 passé aux AMENDÉS, revue 1).
 
-### BH25.17 Cas résiduel NOTÉ (suivi, NON traité ici)
+### BH25.17 Cas résiduel NOTÉ (suivi, NON traité ici) — **CLOS v1.89, §RE1.5**
 - La règle validated→draft (§BH25.4) reste telle quelle. Avec la clé d'instance, elle ne s'applique plus qu'à une ré-émission de la MÊME instance (même origine, famille, chemin concret, méthode, param, signal) — le danger de fausse fusion a disparu.
 - Résidu étroit : un brouillon du chemin MODÈLE (`emit_finding`, titre ` [p]`) NON rejouable par `validate` (S20 : hors `AUTO_FAMILIES` ou `_lead_matches_endpoint` faux, `Endpoint.params` vide) ré-émis sur EXACTEMENT l'instance d'un record `validated` le rétrograde en `draft` ; aucune re-validation automatique ne suivra ⇒ la classe quitte la vue « validée » jusqu'à une revalidation humaine. Atteignabilité réduite : les signaux du chemin modèle (`marker_raw_reflection` / `boolean_differential` / `timing_differential`) diffèrent de ceux des verticales (`""` / `boolean` / `error` / `timing`) ⇒ `dedup_key` différent ⇒ un draft modèle ne fusionne JAMAIS avec un record auto / config ; la cible `validated` doit donc elle-même être un record du chemin modèle validé hors pipeline (main humaine, future re-confirmation S20). Suivi hyp. 966.
 
@@ -24201,11 +24206,11 @@ GARDÉS tels quels (MESURÉ : encore nécessaires ou toujours verts) : T-1…T-4
 - **hyp. 959** stockage = dérivation à la LECTURE (option b) : aucun champ persistant ⇒ `finding@2` et ses octets INCHANGÉS, goldens / sérialisation / `Finding` intouchés, ledgers existants comparables sans migration ; l'option (a) (champ `instance_key`) ondulerait `to_record` / goldens / I753 et resterait vide pour les records 00ed670.
 - **hyp. 960** chemin concret EXACT (`urlsplit(Endpoint.url).path`, repli `Endpoint.path`, query / fragment coupés) sans AUCUNE normalisation (casse, `/` final, `;…`, vide) : deux représentations d'une même ressource ⇒ au pire un DOUBLON (sens sûr), jamais une fausse fusion ; un même site d'émission produit la même représentation d'un ré-run à l'autre.
 - **hyp. 961** méthode = `Endpoint.method` EXACTE (HTTP : jeton sensible à la casse, RFC 9110 §9.1) ; sources : auto = méthode sondée (`seed_endpoint`), `emit_finding` = méthode de l'artefact, config = méthode du point au semis. Résidu documenté : un point de config dont la méthode est éditée entre deux runs garde la méthode SEMÉE de son endpoint — sans effet pratique (`tested_for` gèle l'endpoint ; `verticals` / `run_hunt_*` indexent les points par `(chemin, param)` seulement ⇒ GET et POST du même param ne coexistent pas sur ce chemin).
-- **hyp. 962** param : `title_param(titre)` ; `""` admis SEULEMENT hors chemin modèle (titres générés en code : `""` ⇔ classe sans param) ; chemin modèle (`Endpoint.source == "emit_finding"`) sans ` [p]` ⇒ ⊥ ⇒ JAMAIS fusionné (le param injecté peut être n'importe lequel ; l'ensemble des noms de query ne le prouve pas). Conséquence assumée : les ré-runs du chemin modèle à titre libre redeviennent N records (comportement d0bb99b ; I672 restaurées). Suivi : faire persister par `emit_finding` le nom du param injecté (argument dédié ou suffixe normalisé) — tranche `emit_finding`, HORS périmètre.
+- **hyp. 962** **[CLOSE v1.89, §RE1.5 : `emit_finding` enregistre le param prouvé]** param : `title_param(titre)` ; `""` admis SEULEMENT hors chemin modèle (titres générés en code : `""` ⇔ classe sans param) ; chemin modèle (`Endpoint.source == "emit_finding"`) sans ` [p]` ⇒ ⊥ ⇒ JAMAIS fusionné (le param injecté peut être n'importe lequel ; l'ensemble des noms de query ne le prouve pas). Conséquence assumée : les ré-runs du chemin modèle à titre libre redeviennent N records (comportement d0bb99b ; I672 restaurées). Suivi : faire persister par `emit_finding` le nom du param injecté (argument dédié ou suffixe normalisé) — tranche `emit_finding`, HORS périmètre.
 - **hyp. 963** hypothèse / endpoint introuvable (entrant OU candidate) ⇒ ⊥ ⇒ aucune fusion ; jamais de lecture des artefacts `raw/` depuis le ledger.
 - **hyp. 964** coût : `hypotheses.jsonl` + `endpoints.jsonl` lus UNE fois chacun, SOUS le verrou, SEULEMENT si ≥ 1 pré-candidate `(origin, dedup_key)` (rare : une classe déjà trouvée sur l'origine) ; sinon séquence v1.85 exacte. `endpoints.jsonl` peut être gros (recon) ; borné par la rotation existante.
 - **hyp. 965** rétrocompat : ledgers v1 et ledgers écrits sous la clé 00ed670 chargent sans erreur (`findings()` inchangé) ; AUCUNE réécriture, AUCUNE dé-fusion rétroactive : un id fusionné sous v1.85 reste fusionné et son instance est celle de sa DERNIÈRE ligne ; l'instance perdue réapparaît comme NOUVEL id à sa prochaine émission. Un espace de travail neuf est correct dès la 1re émission.
-- **hyp. 966** validated→draft à la ré-émission INCHANGÉ ; cas résiduel §BH25.17 (draft modèle non rejouable sur la même instance qu'un validated) = SUIVI, à traiter avec la tranche de re-confirmation des drafts modèle (S20) ou une politique de transitions de campagne — décision utilisateur.
+- **hyp. 966** **[CLOSE v1.89, §RE1.5]** validated→draft à la ré-émission INCHANGÉ ; cas résiduel §BH25.17 (draft modèle non rejouable sur la même instance qu'un validated) = SUIVI, à traiter avec la tranche de re-confirmation des drafts modèle (S20) ou une politique de transitions de campagne — décision utilisateur.
 - **hyp. 967** aucun nom de module, aucun import ajouté dans `ledger.py` (2 membres privés de `Memory`, littéral `"emit_finding"` interne) ⇒ I755 reste valide sans re-bornage ; I762 épingle le delta 00ed670..travail.
 - **hyp. 968** touches de tests : I672 ×3 RESTAURÉES à d0bb99b (minimal et exact : leurs attentes d'origine SONT le nouveau comportement) plutôt que ré-amendées ; T-1…T-6 GARDÉES (MESURÉ : encore nécessaires) ; I735 / I739 / I743 / i660_d / I669 GARDÉES (vertes, sans objet à revenir).
 - **hyp. 969** fils-pièges MESURÉS sur le patch d'essai (worktree jetable détaché sur 00ed670, supprimé ensuite ; suite complète) : patch `ledger.py` + retour I672 ⇒ 16860 passed, 7 failed, 2 skipped (total 16869 = gate 00ed670) — les 7 = I744, I746, I747, I748, I751, I752, I755, TOUS dans `tests/test_finding_idempotency.py` et TOUS prévus (§BH25.16) ; ruff + `mypy --strict` VERTS ; I743 / I743_b, I754, I669, i660_d, `CLI_IMPORTS_SHA` (I636), I683, I688, goldens : VERTS ⇒ AUCUN re-bornage ; I755 : seul son ensemble AMENDÉ change (§BH25.16). La prochaine tranche touchant `ledger.py` / ces tests re-bornera I755 ET I762 (motif I743 → BH24_HEAD).
@@ -24738,3 +24743,272 @@ Premier passage : 16 rouges sur 16995, tous des épingles de périmètre ou de s
 - **hyp. 1006** SUIVI : créditer `cached_tokens` pour un fournisseur compatible OpenAI (L5).
 - **hyp. 991 CLOSE** par §CC1.3.
 - **hyp. 1007** version v1.88 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I784–I798, hyp. 996–1007.
+
+## Incrément RE1 (replayable-evidence) — tout finding émis porte une preuve typée, rejouable ou déclarée non rejouable ; une ré-émission non rejouable ne rétrograde plus un validated (FIGÉ v1.89, 2026-12-19, amendé le même jour après revue ; base 24993be)
+
+**Invariants de tranche :**
+1. **Tout finding émis porte une preuve rejouable** : soit complète (`replayable: true`), soit explicitement `replayable: false` avec une raison d'un ensemble FERMÉ. Jamais d'absence silencieuse.
+2. **Une ré-émission non rejouable ne régresse JAMAIS un `validated`**, quel que soit leur nombre.
+3. **Aucun secret RECONNU dans la preuve** (limites : L10) : une identité y figure par son NOM, jamais par ses en-têtes.
+
+### RE1.1 Prémisse (Étape 0) — **Verdict : aucune preuve n'est rejouable aujourd'hui**
+- `Evidence` = `request_ref`, `response_ref`, `diff`, `captured` (`memory/ledger.py:131`). Ni marqueur, ni baseline, ni requête.
+- Artefact GET de `http_fetch` / `http_probe` : pas d'URL. Artefact POST : `X-Bughunter-Req-*`, sans URL. Le marqueur déclaré à `emit_finding` n'est écrit nulle part. Les sondes écrivent une description en prose.
+- **hyp. 962, écart avec le brief** : le code ne fusionne PAS à tort les findings modèle sans ` [param]` ; il ne les fusionne JAMAIS (§BH25.13, instance ⊥), donc chaque ré-run ajoute un record. Deux params différents au même titre libre ont en revanche le même `dedup_key` et se confondent dans la vue groupée. Enregistrer le param PROUVÉ ferme les deux défauts.
+- hyp. 966 confirmée : un `validated` redevient `draft` à toute ré-émission de la même instance.
+
+### RE1.2 Garde-fous
+- Valeurs enregistrées : celles déjà envoyées par les sondes ou déclarées au vérificateur S19, toutes inertes. Aucune charge neuve.
+- Rejeu par le `HttpClient` gardé seulement : scope, UA imposée, en-têtes d'identité de programme, débit, kill-switch et disjoncteur inchangés. `ledger.py` ne lit toujours pas `raw/`.
+- Schéma `bughunter/finding@2` CONSERVÉ : le champ est optionnel et omis s'il est absent.
+- Non touchés : `finding_verifier.py`, `csrf_probe.py` (épinglé par I659), `mcp/*`, `campaign/*`, `cli.py`, `security/*`, catalogues d'outils, prompts. Artefacts `raw/` de `http_fetch` / `http_probe` octet pour octet identiques.
+- Aucune commande ne rejoue dans cette tranche : `replay_proof` est l'API que BH-42 branchera dans `validate`.
+
+### RE1.3 Contrat — données pures (`src/bughunter/memory/replay.py`, NEUF)
+```python
+REPLAY_SCHEMA = "bughunter/replay@1"
+MODEL_KINDS = {marker_raw_reflection, boolean_differential, timing_differential}
+PROBE_KINDS = {cross_user_read, computed_marker, markup_reflection, sql_error, sql_boolean, sql_timing,
+               offsite_redirect, file_equality, operator_differential, cors_reflection, jwt_unverified}
+STATE_KINDS = {csrf_state_change, sql_second_order}          # jamais rejoués
+REASONS     = {sensitive_value, state_change, request_not_recorded, too_large}
+Scalar = str | int | float | bool
+
+@dataclass(frozen=True)
+class ReplayStep:      # une requête telle qu'ENVOYÉE (épurée) + la référence compacte de sa réponse
+    role: str; method: str; url: str                          # URL concrète complète, sans fragment
+    headers: Mapping[str, str] = {}; body: str | None = None
+    identity: str | None = None                               # NOM dans SessionStore
+    token: str | None = None                                  # jwt : original | alg-none | sig-stripped | sig-altered
+    ref: str = ""                                             # chemin modèle : raw/<outil>/<fichier>
+    status: int | None = None; length: int | None = None; sha256: str = ""
+    elapsed_ms: int | None = None                             # kinds temporels seulement
+
+@dataclass(frozen=True)
+class InjectedParam: name: str; location: str; value: str     # location : query | form | json | header | path
+
+@dataclass(frozen=True)
+class ReplayProof:
+    kind: str; steps: tuple[ReplayStep, ...] = (); param: InjectedParam | None = None
+    expect: Mapping[str, Scalar] = {}; replayable: bool = True; reason: str = ""
+def proven_param(replay: ReplayProof | None) -> str           # nom du param si kind ∈ MODEL_KINDS, sinon ""
+def proven_location(replay: ReplayProof | None) -> str        # son emplacement, mêmes conditions, sinon ""
+```
+- `ReplayProof.to_record` : clés `schema, kind, replayable, reason, param, expect, steps`. `ReplayStep.to_record` : `role`, `method`, `url` toujours ; tout autre champ seulement s'il est renseigné. `body` n'est omis que s'il vaut `None` : un corps vide est gardé.
+- `ReplayProof.from_record(object) -> ReplayProof | None` est TOLÉRANT : absent, schéma inconnu ou malformé ⇒ `None`, jamais d'exception.
+- La clé s'appelle `steps`, pas « requests » : un test du journal interdit ce littéral dans `src/`.
+
+### RE1.4 Contrat — capture et construction
+**Capture, en mémoire seulement.**
+- `tools/base.py` : `SentRequest(method, url, headers, content)` (les deux derniers hors `repr`), `Exchange(sent, status, length, sha256, elapsed_ms)`, `RunCtx.exchanges: dict[str, Exchange]` (clé = chemin d'artefact résolu), `ToolResult.replay: ReplayProof | None = None` et `facts_with_proof()`. La preuve n'est JAMAIS dans `ToolResult.facts`, que MCP expose tel quel.
+- `tools/http.py` : `HttpResponse.sent: SentRequest | None = field(default=None, repr=False)`, dernier champ, rempli dans `HttpClient.request` avec les en-têtes de l'appelant, AVANT `identify`.
+- `http_fetch` et `http_probe` : un import et un appel `record_exchange(ctx, raw_ref, resp)` juste après `write_raw`.
+
+**`src/bughunter/tools/proof.py`, NEUF.** Signatures :
+```python
+URL_MAX = 8192; BODY_MAX = 16384; TIMED_KINDS = {sql_timing, timing_differential}
+RECORDED_HEADERS = {content-type, origin, referer}            # tout autre en-tête vient de l'identité
+REPLAY_METHODS = {GET, POST}
+@dataclass(frozen=True)
+class Sent: role: str; sent: HttpResponse | Exchange; identity: str | None = None; token: str | None = None; ref: str = ""
+def record_exchange(ctx, raw_ref, resp) -> None
+def build_proof(kind, steps: Sequence[Sent], *, param, expect=None, probe=True, reason="") -> ReplayProof
+def unsent_proof(kind, method, url, identity) -> ReplayProof                    # csrf
+def differing_param(base: SentRequest, test: SentRequest) -> InjectedParam | None
+def model_proof(signal: Mapping[str, object], ctx: RunCtx) -> ReplayProof
+def base_name(name) -> str ; secret_name(name) -> bool
+def carries_secret(text) -> bool ; sensitive_url(url, own=()) -> bool ; masked_url(url) -> str
+def computed_marker(body, baseline, marker, payload) -> bool                    # décision cmdi / ssti
+```
+**Épuration.** Deux règles cumulées ; `safety.py` et `requestlog.py` restent intouchés. Dans le doute : masqué, `replayable: false`, `sensitive_value`.
+- **Règle existante** : ce que `redact_observation_text` ou `safe_observation_url` modifierait, et les clés `is_sensitive_key`.
+- **Règle locale à `proof.py`** (fermée, générale) :
+  - *noms* (`secret_name`, décodés) : `code`, `key`, `state`, `sig`, `tok`, `pin`, `nonce`, `ticket`, `assertion`, `hmac` comme nom ENTIER ou composant entre crochets (`country_code` et `sort_key` restent bénins) ; ou un morceau parmi `sig`, `tok`, `pin`, `hmac`, `otp`, `oauth`, `sso`, `mfa`, `cvv`, `cred`, `creds`, `sess` ; les chiffres d'un morceau ne comptent pas, pour `is_sensitive_key` non plus (`password1`, `newPassword2`, `apikey2`) ; plus les composés `authcode`, `reset_code`, `verification_code`, `access_code`, `app_key`, `subscription_key`, `login_ticket`, `client_assertion`, `userpass`, `passwordconfirm`, quels que soient casse et séparateurs ;
+  - *valeurs* : préfixes connus (`ghp_`, `xoxb-`, `sk-`, `glpat-`, `AIza`…), `-----BEGIN `, suite alphanumérique d'au moins 20 caractères mêlant lettre et chiffre, suite d'au moins 16 (32 avec `+_-`) mêlant minuscule, majuscule et chiffre. Bénins : UUID, ObjectId (24 hex minuscules), slugs à tirets ;
+  - *paires dans une valeur* : tout `nom=valeur` dont le nom est secret, donc aussi la query d'une URL contenue dans une valeur, absolue ou relative (`next=/cb?code=…`) ; balise XML au nom secret (`<password>x`, CDATA compris), sauf `<code>` ;
+  - *nom en donnée* : un objet ou un formulaire ayant une clé `value`, `val`, `content` ou `data` et une valeur qui est un nom secret (`{"name":"password","value":…}`) ;
+  - *chemin* : le segment après `otp`, `totp`, `pin`, `tok`, `sig`, `signature`, `jwt`, `apikey`, `accesskey`, `secretkey`, `privatekey`, `passwd`, `pwd`, `passcode`, `sid`, `sessionid`, `ticket`, `credentials` ; et, s'il contient un chiffre, après un mot de `CAPABILITY_WORDS` (importé de `requestlog.py`).
+- Toute valeur est jugée telle quelle et sous 3 couches de percent-encoding ; encore encodée après, ou illisible ⇒ sensible.
+- Portée : chemin, userinfo, fragment, noms ET valeurs de query, formulaire, clés et valeurs JSON à toute profondeur, en-têtes, `param`, `expect`.
+- **Masquage en bloc** : un secret dans la query la fait tomber entière ; dans le corps, le corps devient `[REDACTED]` ; dans le chemin, le segment est masqué, ou tout le chemin si la règle d'URL existante en laisse un. Aucun masquage partiel d'un corps.
+- Seule exemption : le NOM du param injecté par une SONDE (`probe=True`), à son emplacement, seul ou avec un opérateur. Sa valeur reste jugée ; aucune charge de sonde n'est sensible (I804). Pas d'exemption pour le modèle.
+- URL ou corps trop long ⇒ `too_large`. Méthode hors `REPLAY_METHODS` (un point de config peut dire `PUT`) ⇒ `state_change`.
+- Construction TOTALE : une exception ⇒ preuve non rejouable, jamais un finding perdu.
+
+**Chemin modèle.** `model_proof` relit les échanges de CE run par les refs que le vérificateur vient d'accepter ; un échange absent ⇒ `request_not_recorded`, et le finding est quand même accepté.
+- Param = la SEULE entrée qui diffère entre baseline et test, à requête autrement identique, et la même dans les deux essais.
+- **Nom du param, sans ambiguïté** :
+  - query et formulaire : nom EXACT, crochets compris. Seuls les suffixes d'opérateur de comparaison sont repliés : `[$eq] [$ne] [$gt] [$gte] [$lt] [$lte] [$in] [$nin] [$regex] [$exists] [$not]`. `q[$ne]` ⇒ `q` ; `user[name]` ≠ `user[email]` ; `ids[0]` ≠ `ids[1]` ≠ `ids[]` ;
+  - JSON : chemin de la feuille (scalaire ou conteneur vide) qui diffère, les mêmes opérateurs repliés sous un champ. Clé de premier niveau ⇒ la clé (`q`) ; sinon le chemin en tableau JSON compact : `["user","name"]`, index en nombre : `["a",0]` ≠ `["a","0"]`. Une clé littérale `a.b` reste `a.b` ; une clé commençant par `[` prend aussi la forme tableau ;
+  - les valeurs JSON sont comparées AVEC leur type : `1` ≠ `"1"`, `true` ≠ `"true"`, `null` ≠ `"null"` ; un changement de type seul désigne sa feuille ;
+  - aucune feuille unique (plusieurs feuilles, ou scalaire remplacé par un conteneur) ⇒ `param=None`.
+- Pour un marqueur, cette entrée doit le porter ; sinon, la seule entrée du test qui le porte. Sinon `param=None` : la preuve reste rejouable et l'identité retombe sur le titre.
+- Rôles : `baseline, test` ; `false, true, false, true` ; `fast, slow, fast, slow`. `expect` : `marker` ; rien ; `min_delta_ms`.
+- `emit_finding` pose `replay=` sur `Evidence` ; `_proven_url` garde l'URL déclarée (masquée si sensible) quand elle a la même origine et le même chemin que la requête prouvée, sinon enregistre l'URL réellement requêtée, sans query. Le résumé finit par « (proof replayable) » ou « (proof not replayable: <raison>) ».
+
+**Sondes.** Seulement sur un positif : baseline et tentative gagnante, pas les essais perdants. La décision en ligne est extraite en fonction pure, appelée par la sonde ET par le rejeu. sqli réutilise ses fonctions (`boolean_trial`, `error_signal`, `timing_signal`) ; path_traversal garde son égalité d'octets, réécrite dans `EVALUATORS`. `pipeline.py` : `_evidence(facts)` remplace les 11 blocs `Evidence(...)` identiques ; `_last_facts` et `run_autohunt` passent `facts_with_proof()`.
+
+| Sonde | kind | Rôles enregistrés | `param` / `expect` | Rejouable |
+|---|---|---|---|---|
+| idor | `cross_user_read` | self_own, self_other, other_own, anon_other | `id` (path ou query) | oui, avec les deux sessions |
+| cmdi, ssti | `computed_marker` | baseline, test | param / `marker` | oui |
+| xss | `markup_reflection` | baseline, test | param / `needle` | oui |
+| sqli erreur | `sql_error` | baseline, test | param / `engine` | oui |
+| sqli booléen | `sql_boolean` | baseline, true, false, true, false | param / `base_value`, `true_value`, `false_value` | oui |
+| sqli temps | `sql_timing` | baseline, control, slow | param / `sleep_seconds` | oui |
+| sqli 2nd ordre | `sql_second_order` | baseline, setter (celui de la charge gagnante), puis lecteurs | param du setter | NON, `state_change` |
+| open_redirect | `offsite_redirect` | baseline, test | param / `host` | oui |
+| path_traversal | `file_equality` | reference, baseline, test | param | oui |
+| nosqli | `operator_differential` | baseline, true, false, true, false | param | oui |
+| cors | `cors_reflection` | baseline, origin_1, origin_2 | `Origin` (header) | oui |
+| jwt | `jwt_unverified` | valid, no_token, broken | `Authorization` (header), valeur = étiquette | oui ; jeton redérivé de la session |
+| csrf | `csrf_state_change` | test (non envoyé tel quel) | aucun | NON, `state_change` ; ni valeurs de formulaire ni jetons |
+
+Toute sonde dont un co-champ est sensible ⇒ NON, `sensitive_value` ; dont la méthode n'est ni GET ni POST ⇒ NON, `state_change`. Les deux à la fois ⇒ `sensitive_value`. Chemin modèle : quand la requête est masquée, `param.value` et `expect` le sont aussi (le marqueur déclaré peut porter le secret) ; les marqueurs des sondes, inertes, sont gardés.
+
+### RE1.5 Contrat — identité et statut (`memory/ledger.py`)
+- `Evidence.replay: ReplayProof | None = None`, omis de `to_record` s'il est `None` : les octets v1 / v2 ne bougent pas.
+- `identity_param(title, replay) -> str` = `proven_param(replay)` sinon `title_param(title)`. Utilisé par `derive_identity` et par l'instance, qui devient `(chemin, méthode, param, emplacement)`. Le param prouvé l'emporte sur un suffixe de titre faux. Les titres des sondes gardent leur clé : `dedup_key` inchangé pour elles.
+- **Emplacement** : `proven_location(replay)` si la méthode n'est pas GET, sinon `""`. `q` en query et `q` en formulaire d'un même POST sont deux records. En GET, un param ne peut voyager qu'en query : l'omettre garde la fusion avec une émission sans preuve au titre ` [q]`. `dedup_key` ne change PAS : les deux records restent deux membres d'une même classe dans la vue groupée, comme GET et POST.
+- **Chemin masqué, non prouvable** : endpoint `source == "emit_finding"` dont le chemin décodé contient `[REDACTED` (`_unprovable_path`) ⇒ instance ⊥ ET `dedup_key` solo, origine conservée. Deux URL masquées à l'identique ne fusionnent donc ni dans le ledger ni dans la vue. Pas de hachage : sans sel, un secret court se retrouverait par essais. Les endpoints des sondes ne sont pas concernés : leurs clés ne bougent pas.
+- `_idempotent_target(f) -> str | Finding | None`. Parmi les candidates de même instance, triées par dernière ligne :
+  1. la dernière est `validated` et l'émission vient du chemin MODÈLE (`Endpoint.source == "emit_finding"`) ⇒ ce `Finding` est rendu INTACT, rien n'est écrit dans `findings.jsonl`, que la preuve soit rejouable ou non ;
+  2. sinon, preuve absente ou non rejouable ⇒ TOUTES les candidates `validated` sont écartées ; cible = la dernière des autres, ou `None` (nouvel id) ;
+  3. sinon, §BH25.4 inchangé : la dernière, même `validated`, redevient `draft` sous le même id, re-confirmée par `validate`.
+- **Coût du cas 2, sans borne fixe** : au plus UN record de plus par cycle où le validateur confirme le dernier `draft`. Sans confirmation, le même `draft` est rafraîchi. Il rend toujours un `draft` à la campagne, qui lèverait `IllegalTransition` sur un `validated` rendu (§BH25.4).
+- `emit_finding` sur le cas 1 : résumé « signal verified, but finding <id> is ALREADY validated: it was left unchanged and no draft was recorded », `facts["already"] = "validated"`.
+
+### RE1.6 Contrat — rejeu (`src/bughunter/tools/replay.py`, NEUF)
+```python
+ReplayStatus = Literal["reproduced", "not_reproduced", "not_replayable", "inconclusive"]
+@dataclass(frozen=True)
+class ReplayOutcome: status: ReplayStatus; reason: str = ""; evidence_ref: str = ""
+CONTROL_ROLES = {baseline, reference, self_own, other_own, valid}; TRANSIENT_STATUSES = {429, 503}
+MODEL_CONTROL_ROLES = {baseline, false, true, fast}            # un différentiel modèle n'a pas de baseline
+EVALUATORS: Mapping[kind, (rôles, catégorie, décision)]       # décisions = fonctions des sondes
+def replay_proof(proof: ReplayProof | None, http: HttpClient, guard: ScopeGuard, ctx: RunCtx,
+                 sessions: SessionStore | None = None) -> ReplayOutcome
+```
+- Envoie les requêtes dans l'ordre, catégorie dérivée du kind EN CODE. Dérogation `mutating` identique à celle des sondes : ni idor, ni le rôle `reference`. Écrit `raw/replay/…`, épuré.
+- Kinds modèle : re-capture par `HttpFetch.run`, puis `verify_finding_signal` INCHANGÉ. Pour le booléen, le sens de l'écart de longueur doit être celui enregistré.
+- **`inconclusive` n'est JAMAIS une réfutation** (BH-42 ne doit rien rétrograder dessus) : `control_changed` (classe de statut d'un rôle de contrôle changée, ou 429 / 503 neuf ; pour les kinds modèle, `false`, `true` et `fast` sont des contrôles : le vérificateur ne lit que les corps, un `true` désormais bloqué en 403 passerait sinon pour `reproduced`), `timing_noise` (sql : baseline ou control ≥ la moitié de `sleep_seconds` ; modèle : un `fast` rejoué ≥ `fast` enregistré maximal + `min_delta_ms`), `refused:<raison>` (scope), `refused:mutating`, `transport:<Type>`, `identity_unavailable`.
+- `not_replayable` : preuve absente (`no_proof`), `replayable: false`, kind de `STATE_KINDS` quel que soit le drapeau, kind inconnu, rôles ou `expect` inattendus, une étape hors `REPLAY_METHODS` (`malformed_proof`). Tout est vérifié AVANT la première requête : 0 envoi.
+- `Halt` se propage.
+
+### RE1.7 INVARIANTS (binaires ; fichier NEUF `tests/test_replayable_evidence.py` ; `httpx.MockTransport`, aucun réseau, aucun modèle)
+- **I799** : aller-retour `to_record` / `from_record` exact pour chaque kind, corps vide compris ; record absent, d'un autre schéma ou malformé ⇒ `None` sans exception.
+- **I800** (une ligne du tableau par cas, GET, formulaire et JSON) : un positif porte la preuve du tableau ; chaque étape égale méthode, URL, corps et en-têtes enregistrables d'une requête REÇUE par le serveur ; un négatif ⇒ `replay is None`.
+- **I801** : rejouer chaque preuve rejouable relue DEPUIS `findings.jsonl` ⇒ `reproduced`, requêtes identiques à celles d'origine, UA imposée comprise ; serveur corrigé ⇒ `not_reproduced`.
+- **I801_b, un cas négatif par conjonction de chaque décision** (contrôles inchangés, donc `not_reproduced`) :
+  - `computed_marker` : marqueur absent ; présent aussi dans la baseline ;
+  - `markup_reflection` : échappé ; aussi dans la baseline ; réponse non HTML ;
+  - `sql_error` : aucune erreur ; aussi dans la baseline ; autre moteur ;
+  - `sql_boolean`, `operator_differential` : seul le 1er essai tient ; seul le 2nd ; `false` plus long que `true` (nosqli) ;
+  - `offsite_redirect` : cible locale ; baseline déjà hors site ;
+  - `file_equality` : test ≠ référence ; baseline = référence ;
+  - `cors_reflection` : une seule origine reflétée (chacune) ; credentials absents ;
+  - `cross_user_read` : anonyme 200 ; `self_other` 403 ; corps ≠ `other_own` ; `self_own` = `self_other` ;
+  - `jwt_unverified` : `no_token` 200 ; `broken` 401.
+- **I802** : chemin modèle par la vraie boucle d'outils, GET, formulaire et JSON : URL, param, emplacement, marqueur, baseline et refs enregistrés ; booléen et temps aussi.
+- **I803** : artefact d'un autre run ⇒ accepté, `request_not_recorded`, y compris quand UNE SEULE des refs manque (chaque position) ; noms de param : table de §RE1.4, chaque exemple ; deux entrées qui diffèrent ⇒ `param=None` ; URL déclarée ≠ URL prouvée ⇒ endpoint à l'URL prouvée.
+- **I804** : secret placé tour à tour dans chaque emplacement de §RE1.4 ⇒ absent de `findings.jsonl` et de l'endpoint écrit par `emit_finding`, preuve `sensitive_value` ; sessions : seul le nom est écrit. Chaque forme de la règle locale a son cas (URL contenue absolue, relative et encodée ; nom doublement encodé ; nom en donnée, JSON et formulaire ; XML ; préfixes ; PEM ; base64 ; `/otp/<v>`). Les faux secrets des tests sont assemblés à l'exécution. Contrôles : aucune charge ni marqueur de sonde n'est sensible ; ni UUID, ObjectId, slug à tirets, `country_code`, `sort_key`, `/auth/login`, `/api/key/list`.
+- **I805** : `ToolResult.facts` et la sortie MCP d'`idor_probe` n'ont pas de clé `replay`.
+- **I806** (hyp. 962) : même endpoint, même titre, params différents ⇒ 2 records, 2 `dedup_key` ; même param, titres différents ⇒ 1 record ; suffixe de titre faux ⇒ param prouvé ; ligne brute au même `dedup_key` mais d'un autre param ⇒ pas de fusion ; `user[name]` / `user[email]` en query, formulaire et JSON imbriqué ⇒ 2 records, premier `validated` ou non ; `q` en query puis en formulaire du même POST ⇒ 2 records, 1 `dedup_key`, chaque ré-run fusionne ; GET prouvé puis GET sans preuve au titre ` [q]` ⇒ 1 record.
+- **I806_b** (chemin masqué) : `/blog/<slug de plus de 48>` ×2, `/code/python` et `/code/rust`, `/session/agenda` et `/session/notes` ⇒ 2 records, 2 `dedup_key` solo, 2 groupes dans la vue ; ré-run ⇒ 1 record de plus, un `validated` intact ; un endpoint de sonde au chemin `[REDACTED]` fusionne comme avant.
+- **I807** (hyp. 966, modèle) : ré-émission rejouable puis non rejouable sur un `validated` ⇒ `findings.jsonl` octet pour octet inchangé, record rendu, message exact.
+- **I808** (hyp. 966, sondes) : preuve absente ou non rejouable ⇒ AUCUN `validated` modifié, jumeaux compris : sur rejouable, validé, puis 4 × (non rejouable, validé), chaque cycle ajoute exactement 1 record et toutes les lignes `validated` restent. Sans validation entre deux, le même `draft` est rafraîchi. Le `draft` rendu est accepté par `HUNT_POSITIVE`.
+- **I809** : sonde rejouable sur un `validated` ⇒ `draft` sous le même id, 1 record (I748 inchangée au fond).
+- **I810** : `csrf_state_change` et `sql_second_order` ⇒ `not_replayable` et 0 requête, même avec `replayable: true` forgé ; le 2nd ordre enregistre le setter ; csrf n'enregistre ni valeur ni jeton.
+- **I811** : chaque raison `inconclusive` de §RE1.6 atteinte, jamais rendue `not_reproduced` ; booléen et temps modèle face à 500, 403 ou 302 partout ⇒ `control_changed` ; `true` seul à 403 ou 500, page d'erreur plus longue que `false` ⇒ `control_changed`, jamais `reproduced` ; `slow` seul à 504 : le vérificateur décide.
+- **I812** : cible sortie du scope ⇒ `refused:…`, 0 requête ; POST modèle mutant refusé ⇒ `refused:mutating` ; preuve forgée en DELETE, PUT ou PATCH, à n'importe quelle étape ⇒ `malformed_proof`, 0 requête ; sonde configurée en PUT ⇒ finding émis, preuve `state_change` ; kill-switch ⇒ `Halt` propagé.
+- **I813** : ledgers v1 et v2 d'avant RE1 chargent ; `Evidence` sans preuve se réécrit aux mêmes octets.
+- **I814** : périmètre 24993be..travail : fichiers = §RE1.10 ; définitions amendées et ajoutées = tableau ci-dessous ; imports et multiset d'excludes exacts ; marque `RE1 (PLAN §RE1.9)` dans chaque test touché.
+
+| Fichier `src/bughunter/` | Définitions amendées | Ajoutées |
+|---|---|---|
+| `memory/replay.py`, `tools/proof.py`, `tools/replay.py` | — | NEUFS |
+| `memory/ledger.py` | `Evidence`, `Memory`, `derive_identity` | `identity_param`, `_unprovable_path` |
+| `tools/base.py` | `RunCtx`, `ToolResult` | `SentRequest`, `Exchange` |
+| `tools/http.py` | `HttpResponse`, `HttpClient` | — |
+| `tools/emit_finding.py` | `EmitFinding` | `_proven_url` |
+| `tools/recon/http_fetch.py`, `tools/recon/http_probe.py` | `HttpFetch`, `HttpProbe` | — |
+| `orchestrator/pipeline.py` | `_last_facts`, les 8 `decide_hunt_*`, `hunt_{idor,jwt,csrf}_one` | `_evidence` |
+| `orchestrator/autohunt.py` | `run_autohunt` (une ligne) | — |
+| `tools/vuln/{cmdi,ssti,sqli,path_traversal}_probe.py` | la classe de la sonde | — |
+| `tools/vuln/{idor,xss,open_redirect,nosqli,cors,jwt}_probe.py` | la classe de la sonde | `cross_user_read`, `markup_reflected`, `offsite_vector`, `operator_widened`, `reflected_origins`, `signature_ignored` |
+
+### RE1.8 Alternatives écartées, limites connues
+Écartées :
+- Fichier compagnon à côté de l'artefact : citable ou falsifiable par le modèle, et les requêtes brutes (donc les secrets) iraient sur disque.
+- Ajouter l'URL aux artefacts GET : change des octets que le vérificateur lit.
+- Borner à 2 records (ancre + jumeau) : rétrograde le jumeau une fois validé. Rendre le `validated` intact à une sonde : fait planter la campagne.
+- Repli de tout crochet ou de toute clé `$…` : fusionne `user[name]` et `user[email]`, ou `$filter` et `$select`.
+- Reprendre `looks_secret` de `requestlog.py` : masque les slugs à chiffres et les ObjectId, donc supprime fusion et rejeu sur des chemins courants.
+- Schéma `finding@3` : inutile pour un champ optionnel.
+
+Limites connues :
+- **L1** : deux index d'un même tableau sont deux instances : au pire un doublon, jamais une fusion abusive. Sur un POST, une émission prouvée et une autre sans preuve au même titre ` [q]` ne fusionnent pas.
+- **L2** : une ré-émission non rejouable sur un `draft` remplace sa preuve (règle « draft rafraîchi »).
+- **L3** : un `validated` d'avant RE1 reste sans preuve ; un record modèle d'avant RE1 sans ` [param]` reçoit UN doublon à sa prochaine émission.
+- **L4** : injection dans le chemin : param non dérivable côté modèle, repli sur le titre.
+- **L5** : faux positifs assumés : segment de plus de 48 caractères, `/code/<x>`, `/session/<x>`, champs nommés `code`, `key` ou `state`, segment à chiffre après un mot de capacité (`/share/12`, `/verify/2`, `/login/step2`), jetons opaques bénins (MD5, longs `utm_campaign`). Preuve non rejouable ; si c'est le CHEMIN, chaque ré-run du modèle ajoute un record, à fusionner à la main, et compte comme progrès pour l'early-stop (§CC1.7 L9).
+- **L10** : secrets NON reconnus, donc écrits s'ils sont envoyés : nom ET forme ordinaires (mot de passe court sous `x`, code à 6 chiffres sous `id`), nom dans une autre langue (`mdp`), nom en donnée sous d'autres clés que celles de §RE1.4 (`{"k":"password","v":…}`), ObjectId ou UUID servant de secret, valeur sans nom de moins de 16 caractères, sous-domaine secret, segment après un mot numéroté ou composé (`/token2/<v>`, `/reset_code/<v>`), `nom: valeur` en texte libre sous un tel nom (`password2: x`). La règle réduit le risque, elle ne le supprime pas.
+- **L11** : un correctif qui change le statut de `false`, `true` ou `fast` (400, 403) rend le rejeu modèle `inconclusive`, pas `not_reproduced`. `operator_differential` garde la règle de sa sonde, qui ne lit pas le statut : un `true` bloqué par une page plus longue y reste positif, à l'émission comme au rejeu.
+- **L6** : les artefacts POST sous `raw/` portent déjà les entrées brutes (`X-Bughunter-Req-Inputs`, S19-B) : préexistant, non traité.
+- **L7** : un `replay@2` futur relu par cette version est ignoré, puis perdu à la réécriture du record.
+- **L8** : après le cas 1 de §RE1.5, l'endpoint et l'hypothèse de l'émission restent dans leurs ledgers.
+- **L9** : un finding modèle qui cite l'artefact d'un run ANTÉRIEUR n'est pas rejouable (`request_not_recorded`).
+
+### RE1.9 Tests et fils-pièges à amender — MESURÉS (correctif d'essai complet dans un worktree jetable, fichiers neufs en `git add -N`, `uv run pytest` entier)
+23 rouges sur 17231. Les amendements de §RE1.12 n'ajoutent AUCUN fichier ni fil-piège (correctif d'essai : suite entière verte, ruff et mypy verts, après les seules retouches de `tests/test_replayable_evidence.py` listées en §RE1.12). Ruff et mypy verts (169 fichiers). Après les amendements ci-dessous : suite entière VERTE (0 rouge) ; seul `tests/test_replayable_evidence.py` restait à écrire. Marque `RE1 (PLAN §RE1.9): per-FILE, compensated by I814`.
+
+« Les 10 » = les 10 sondes du tableau de §RE1.7. « Les 15 » = les 10, les 3 modules neufs, `tools/base.py` et `tools/recon/http_probe.py`.
+
+| Test (`tests/`) | Retouche |
+|---|---|
+| `test_availability_breaker.py` (I654_b, I659_b) | I654_b : excludes des 15 ; I659_b : excludes des 10. Le contrôle exact de `csrf_probe.py` reste entier |
+| `test_escalation_availability.py` (I629_d, I636) | `FROZEN_PATHS` : excludes des 15 ; I636 : excludes des 10 ; I629_d : `_stripped_http` retire EXACTEMENT le dernier champ `sent` de `HttpResponse` et le dernier mot-clé `sent=` dans `request`, vérifiés par AST, épingles inchangées ; import `.base.SentRequest` admis |
+| `test_escalation_notebook.py` (I623) | `FROZEN_PATHS` : excludes des 15 |
+| `test_escalation_wiring.py` (I611) | `AUTOHUNT_SHA256_RE1` recalculé EN DIRECT ; chaîne de provenance : `git show 24993be:…/autohunt.py` == `AUTOHUNT_SHA256_MH1` |
+| `test_hunter_toolbelt.py` (I669, I673, I683 ×2) | I669 : excludes des 10, `allowed` += les 15, `tools/http.py` et `tests/test_replayable_evidence.py` ; I673 : excludes de `http_probe.py` et des 10 ; I683 : excludes des 10, et les 3 modules neufs SEULS ajouts admis |
+| `test_scope_identity.py` (I688) | les 3 modules neufs admis |
+| `test_cost_control.py` (I798 ×2) | `CC1_HEAD = "24993be"`, `_need_head` ; comparaisons `BASE..CC1_HEAD`, sources par `git show` ; contrôle des non-suivis repris par I814 |
+| `test_multihost_fanout.py` (I714_b) | liste des champs += `"replay"`, PLUS : `Evidence("a", "b").to_record()` garde ses 4 clés |
+| `test_finding_idempotency.py` (I748, I751, I757) | `_emission(replay=None)` ; la ré-émission qui doit faire `validated` → `draft` reçoit `PROOF = ReplayProof("markup_reflection")`. Aucune assertion modifiée ; le cas sans preuve va en I808 |
+| `golden/{burp_off,routing_single_card,pipeline_idor_orchestration}.json` (7 rouges : leurs 3 tests, `test_cli_routing.py` ×4) | régénérés par `BUGHUNTER_REGEN_GOLDEN=1` |
+
+- Goldens INÉVITABLES : ils figent le `findings.jsonl` écrit par la vraie sonde idor. La seule différence doit être la clé `replay` ajoutée à `evidence` ; le reviewer la retire et compare à 24993be.
+- Ondulations évitées, à ne pas réintroduire : `csrf_probe.py` intouché ; pas d'import d'`AVAIL_STATUSES` (I633_c) ; pas de littéral « requests » ; `elapsed_ms` hors kinds temporels et `ref` côté sondes rendraient les goldens instables.
+
+### RE1.10 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : les 21 fichiers `src/` du tableau de §RE1.7 ; `tests/test_replayable_evidence.py` (NEUF, I799–I814 ; le déclarer dans I669) ; les 9 tests et 3 goldens de §RE1.9. Interdits : PLAN.md et tout autre fichier. Gate `./scripts/check.sh` VERTE, jamais `--no-verify` ; compte en HAUSSE vs 17231 collectés (17662 passés à la revue). Ni merge, ni push.
+- **reviewer** — preuve réellement rejouable, hyp. 962 / 966, rétrocompat, aucun secret, non-régression, périmètre. Mutants (chacun ⇒ ≥ 1 test rouge) :
+  - identité : tout crochet replié ; toute clé `$…` repliée ; JSON comparé par clé de premier niveau ; index ignoré ; `["a","b"]` confondu avec `a.b` ; emplacement retiré, ou exigé aussi en GET ; chemin masqué prouvable dans l'instance, ou dans `dedup_key` ; règle du chemin masqué étendue aux sondes ; param retiré de l'instance ; titre avant param prouvé ; `proven_param` étendu aux sondes ;
+  - statut : `validated` rétrogradé par une preuve non rejouable, ou absente ; une seule `validated` écartée (la première, ou la dernière) ; nouvel id même quand un `draft` existe ; cas 1 appliqué aux sondes ; cas 1 réservé aux preuves non rejouables ;
+  - construction : échange absent marqué rejouable, ou simplement sauté ; deux entrées différentes acceptées ; marqueur non exigé dans l'entrée ; param différent entre essais accepté ; essai perdant enregistré ; preuve posée sur un négatif ; URL déclarée gardée malgré un autre chemin ;
+  - secrets : chaque emplacement et chaque sous-règle locale de §RE1.4 retirés, un par un ; une seule couche décodée ; corps masqué partiellement ; en-têtes d'identité enregistrés ; exemption de nom donnée au modèle ; `replay` mis dans `facts` ; `"replay": null` écrit ;
+  - rejeu : chaque conjonction d'une décision retirée (I801_b) ; `all` ⇒ `any` sur les essais ; `false`, `true` ou `fast` retiré des contrôles modèle, ou ajouté à ceux des sondes ; DELETE envoyé ; méthode vérifiée à la 1re étape seulement ; kind d'état rejoué ; `control_changed` ou `timing_noise` rendu `not_reproduced` ; 429 ignoré ; sens du booléen ignoré ; décision divergente de la sonde ; garde contournée ; rôle `reference` ou idor dérogé ; jeton non redérivé.
+- **BH-42 DÉBLOQUÉ** : brancher `replay_proof` dans `validate`, en respectant `inconclusive`. **BH-47** (durcissement du vérificateur) reste à faire.
+
+### RE1.11 Hypothèses prises (RE1)
+- **hyp. 1008** « tout finding porte une preuve rejouable » = preuve TYPÉE toujours présente, la non-rejouabilité étant déclarée. csrf, sqli du 2nd ordre et les requêtes à secret ne peuvent pas être rejoués sans écrire d'état ou de secret.
+- **hyp. 1009** une ré-émission non rejouable par une SONDE n'a pour cible qu'un record non `validated`, sinon crée un nouvel id : seule issue qui garde TOUS les `validated` ET la campagne. Règle sans exception (décision du lead) ; coût : un record par validation confirmée.
+- **hyp. 1010** une ré-émission MODÈLE ne rétrograde jamais, même rejouable : aucun chemin ne re-valide automatiquement un draft modèle avant BH-42.
+- **hyp. 1011** échanges en mémoire, par run : `hunt` est un seul processus ; plus simple et plus sûr que des fichiers.
+- **hyp. 1012** le param prouvé n'entre dans l'identité que pour les kinds modèle : les clés des sondes et leurs ledgers restent stables.
+- **hyp. 1013** `sha256` et `length` servent à l'audit et au sens du booléen ; une page dynamique ne rend pas un rejeu négatif, sauf là où la sonde elle-même exige l'égalité.
+- **hyp. 1014** aucune expiration : une session renouvelée sous le même nom rejoue ; une session absente donne `identity_unavailable`.
+- **hyp. 1015** aucun câblage CLI ni changement de prompt : le modèle voit seulement le suffixe du résumé d'`emit_finding`.
+- **hyp. 1016** version v1.89 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I799–I814, hyp. 1008–1022 ; la prochaine tranche re-borne I814 à la tête livrée.
+- **hyp. 1017** seuls les opérateurs de comparaison sont repliés : `$filter` et `$select` (OData), `$or` et `$where` désignent une autre entrée, pas le champ qui les porte.
+- **hyp. 1018** la règle du chemin masqué ne vise que le chemin modèle : recon peut déjà écrire des chemins `[REDACTED]`, et l'appliquer aux sondes ferait perdre leur idempotence BH25.
+- **hyp. 1019** l'emplacement n'entre pas dans `dedup_key` : la vue groupe par classe, le ledger sépare les instances, comme pour la méthode.
+- **hyp. 1020** `code`, `key`, `state` ne sont secrets que comme nom entier : le code OAuth prime, au prix du rejeu pour ces noms.
+- **hyp. 1021** `false`, `true` et `fast` ne sont contrôles que pour les kinds modèle : les sondes ont une `baseline`, et un correctif par validation (400 sur la charge) doit y rester `not_reproduced`.
+- **hyp. 1022** rejeu limité à GET et POST : les sondes envoient la méthode de leur point de config, mais rejouer PUT, PATCH ou DELETE depuis un fichier éditable sous dérogation `mutating` n'est pas sûr.
+
+### RE1.12 Amendement après revue (2026-12-19) — BLOCK du reviewer, corrigé dans les sous-sections ci-dessus
+- **B1** noms de param (§RE1.4) ; **B2** chemin masqué non prouvable (§RE1.5) ; **B3** aucun `validated` rétrogradé, borne de 2 records RETIRÉE (§RE1.5) ; **B4** I801_b et échange partiel (I803).
+- **F1, F2** épuration locale (§RE1.4) ; **F3** contrôles modèle (§RE1.6) ; **F4** GET et POST seuls (§RE1.4, §RE1.6) ; **F5** emplacement dans l'instance (§RE1.5).
+- Fichiers à retoucher, tous déjà dans la liste close : `memory/{ledger,replay}.py`, `tools/{proof,replay}.py`, `tests/test_replayable_evidence.py`. Attentes existantes à changer dans ce dernier : I803 (cas JSON `$ne` : valeur `1`), I808, tables d'I814 (`_unprovable_path` ; imports `unquote`, `proven_location`).
+- **Seconde revue (BLOCK, 2026-12-19)** : **N1** champs numérotés (`password2`) écrits en clair ⇒ chiffres ignorés dans les noms, composés ajoutés (§RE1.4) ; **N2** changement de type JSON invisible ⇒ comparaison typée (§RE1.4). Cas à ajouter : I804 (N1, composés, CDATA), I802 / I806_b (N2), I807 (un `validated` ancien suivi d'un `draft` ⇒ l'émission modèle va au `draft`, elle n'est pas perdue), I801_b (marqueur présent dans la charge) et I811 (200 → 204 sur un contrôle n'est PAS `control_changed`).

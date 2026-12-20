@@ -596,7 +596,9 @@ def test_i688_only_scope_and_config_changed_under_src() -> None:
     # CC1 (PLAN §CC1.8): the one module added since, compensated by I798
     new = _names("diff", "--name-only", "--diff-filter=AR", BASE, "--", "src/") | _names(
         "ls-files", "--others", "--exclude-standard", "--", "src/")
-    assert new <= {"src/bughunter/orchestrator/run_control.py"}
+    # RE1 (PLAN §RE1.9): + exactly three modules, compensated by I814
+    assert new <= {"src/bughunter/orchestrator/run_control.py", "src/bughunter/memory/replay.py",
+                   "src/bughunter/tools/proof.py", "src/bughunter/tools/replay.py"}
 
 
 def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_names() -> None:

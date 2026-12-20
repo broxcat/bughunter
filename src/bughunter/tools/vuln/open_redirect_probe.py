@@ -27,11 +27,13 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
+from bughunter.memory.replay import InjectedParam
 from bughunter.security import ScopeGuard
 from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..proof import Sent, build_proof, param_location
 from ..safety import redact_observation_text
 
 # RFC-2606 reserved, benign, off-target host. Resolves nowhere; never contacted (redirects
@@ -102,6 +104,14 @@ def _target_host(value: str) -> str | None:
     except ValueError:
         return None
     return host.lower() if host else None
+
+
+def offsite_vector(resp: HttpResponse, own_host: str) -> str | None:
+    for vec, target in extract_targets(resp):
+        host = _target_host(target)
+        if host == FOREIGN_HOST and host != own_host:
+            return vec
+    return None
 
 
 def _names_foreign(resp: HttpResponse) -> bool:
@@ -208,14 +218,7 @@ class OpenRedirectProbe:
         for label, value in variants:
             resp = self._send(method, url, param, value, headers, extra, json_body=json_body)
             last_status = resp.status
-            hit_vector: str | None = None
-            for vec, target in extract_targets(resp):
-                host = _target_host(target)
-                # Off-domain iff the target's HOST equals the foreign host and differs from
-                # the target's own host. Host compare (urlsplit), never substring.
-                if host == FOREIGN_HOST and host != own_host:
-                    hit_vector = vec
-                    break
+            hit_vector = offsite_vector(resp, own_host)
             attempts.append(f"{label}:{resp.status}:{hit_vector or 'n'}")
             dumps.append(_dump(f"inject [{label}]", method, url, param, value, extra, resp))
             # Positive: an off-domain target to the foreign host, NOT present in the baseline
@@ -228,6 +231,7 @@ class OpenRedirectProbe:
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
+        who = str(identity) if identity else None
         co_fields = ",".join(sorted(extra)) or "(none)"
         request_ref = write_raw(
             ctx, self.name,
@@ -258,13 +262,19 @@ class OpenRedirectProbe:
             if redirected_offsite
             else "no off-domain redirect proven"
         )
+        proof = build_proof(
+            "offsite_redirect",
+            [Sent("baseline", r_base, who), Sent("test", resp, who)],
+            param=InjectedParam(param, param_location(method, json_body), value),
+            expect={"host": FOREIGN_HOST},
+        ) if redirected_offsite else None
         summary, truncated = cap_summary(
             redact_observation_text(f"open_redirect_probe {url} [{param}]: {verdict}\n{diff}"),
             ctx,
         )
         return ToolResult(
             tool=self.name, summary=summary, facts=facts, raw_ref=response_ref,
-            truncated=truncated,
+            truncated=truncated, replay=proof,
         )
 
 
