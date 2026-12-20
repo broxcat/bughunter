@@ -129,6 +129,36 @@ class Hypothesis:
 
 
 @dataclass(frozen=True)
+class SignalVerdict:
+    """VA1: attribution of a model signal, judged on the requests as SENT, before any scrub.
+    Holds no target or model text: two flags and two fixed labels."""
+
+    attributable: bool
+    comparable: bool
+    marker_source: str  # "input" | "coincidental" | "" (not established: never persisted)
+    reason: str         # one of the fixed labels of tools/proof.py
+
+    @property
+    def accepted(self) -> bool:
+        return self.attributable and self.comparable and self.marker_source == "input"
+
+    def to_record(self) -> dict[str, Any]:
+        return {"attributable": self.attributable, "comparable": self.comparable,
+                "marker_source": self.marker_source, "reason": self.reason}
+
+    @classmethod
+    def from_record(cls, record: object) -> SignalVerdict | None:
+        """TOLERANT: a malformed record => ``None``; a flag is True only when ``is True``."""
+        if not isinstance(record, dict):
+            return None
+        source, reason = record.get("marker_source"), record.get("reason")
+        if source not in ("input", "coincidental", "") or not isinstance(reason, str):
+            return None
+        return cls(record.get("attributable") is True, record.get("comparable") is True,
+                   source, reason)
+
+
+@dataclass(frozen=True)
 class Evidence:
     """Captured raw evidence refs + a deterministic diff (PLAN §7/§9)."""
 
@@ -137,6 +167,7 @@ class Evidence:
     diff: str = ""
     captured: bool = False
     replay: ReplayProof | None = None  # RE1: omitted from the record when None
+    verifier: SignalVerdict | None = None  # VA1: model path only, omitted when None
 
     def to_record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -145,6 +176,8 @@ class Evidence:
         }
         if self.replay is not None:
             record["replay"] = self.replay.to_record()
+        if self.verifier is not None:
+            record["verifier"] = self.verifier.to_record()
         return record
 
     @classmethod
@@ -155,6 +188,7 @@ class Evidence:
             diff=record.get("diff", ""),
             captured=bool(record.get("captured", False)),
             replay=ReplayProof.from_record(record.get("replay")),
+            verifier=SignalVerdict.from_record(record.get("verifier")),
         )
 
 

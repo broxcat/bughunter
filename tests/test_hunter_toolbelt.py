@@ -18,11 +18,15 @@ free-hunt wiring and the MCP-surface preservation checked by AST + (when git is 
 from __future__ import annotations
 
 import ast
+import hashlib
+import itertools
+import json
 import os
 import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 import pytest
@@ -38,7 +42,14 @@ from bughunter.orchestrator.tools_registry import (
 )
 from bughunter.security import ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
-from bughunter.tools.base import RunCtx, ScopeViolation, SessionStore, whitespace_token_count
+from bughunter.tools.base import (
+    Exchange,
+    RunCtx,
+    ScopeViolation,
+    SentRequest,
+    SessionStore,
+    whitespace_token_count,
+)
 from bughunter.tools.emit_finding import EmitFinding
 from bughunter.tools.finding_verifier import MARKER_MAX, VerifyResult, verify_finding_signal
 from bughunter.tools.http import HttpClient, OriginQuarantined
@@ -131,6 +142,28 @@ def write_art(raw_dir: Path, name: str, body: bytes, *, elapsed: int | None = No
     path = raw_dir / name
     path.write_bytes(data)
     return str(path)
+
+
+def refs_of(signal: dict[str, Any]) -> list[str]:
+    """The cited refs, in the order of the signal: (test, baseline) of each trial."""
+    return [v for k, v in signal.items() if k.endswith(("_ref", "_ref_2"))]
+
+
+def record_pair(ctx: RunCtx, url: str, *refs: str, values: tuple[str, str] = ("b", "a"),
+                json_body: bool = False) -> None:
+    """VA1: the exchanges of hand-written artefacts, as ``http_fetch`` records them. ``refs``
+    alternate (test, baseline) and take ``values`` in turn in the ONE input ``q``. The default
+    test value does not carry the marker: the proof then names no param (BH24 / BH25 identities
+    stay those of the title)."""
+    url = url.split("?", 1)[0]
+    for ref, value in zip(refs, itertools.cycle(values), strict=False):
+        sent = (SentRequest("POST", url, {"Content-Type": "application/json"},
+                            json.dumps({"q": value}).encode()) if json_body
+                else SentRequest("GET", f"{url}?{urlencode({'q': value})}", {}, None))
+        path = ctx.raw_dir / ref.removeprefix("raw/")     # an absolute ref stays itself
+        body = path.read_bytes().split(b"\r\n\r\n", 1)[1]
+        ctx.exchanges[str(path.resolve())] = Exchange(
+            sent, 200, len(body), hashlib.sha256(body).hexdigest(), 1)
 
 
 # === I661 http_fetch: benign, bounded, scrubbed, scope-guarded ================================
@@ -398,6 +431,7 @@ def test_i662_emit_accepts_a_verified_marker_and_writes_exactly_one_draft(
     emit, memory, guard, ctx = emit_env(tmp_path)
     sig = _refl_signal(ctx.raw_dir, resp_body=f"<a title={MARKER}>x</a>".encode(),
                        base_body=b"clean")
+    record_pair(ctx, f"{TARGET}/page", *refs_of(sig))
     # a DISTINCT, recognizable agent-supplied title: it must NEVER leak into evidence.diff
     title = "ZZTITLEMARK agent supplied prose"
     res = emit.run(base_args(title=title, signal=sig), guard, ctx)
@@ -431,6 +465,7 @@ def test_i662_emit_accepts_each_verified_signal_kind(kind: str, tmp_path: Path) 
         sig = _bool_signal(raw, (30, 10, 40, 12))
     else:
         sig = _timing_signal(raw, (700, 50, 900, 120), 500)
+    record_pair(ctx, f"{TARGET}/page", *refs_of(sig))
     assert emit.run(base_args(signal=sig), guard, ctx).facts["accepted"] is True
     assert len(memory.findings()) == 1
 
@@ -482,6 +517,7 @@ def test_i664_emit_scrubs_secrets_in_title_and_repro_steps(tmp_path: Path) -> No
     emit, memory, guard, ctx = emit_env(tmp_path)
     sig = _refl_signal(ctx.raw_dir, resp_body=f"<a title={MARKER}>x</a>".encode(),
                        base_body=b"clean")
+    record_pair(ctx, f"{TARGET}/page", *refs_of(sig))
     args = base_args(title=f"leak {AWS}", repro_steps=[f"send password=hunter2secret and {JWT}"],
                      signal=sig)
     assert emit.run(args, guard, ctx).facts["accepted"] is True
@@ -753,6 +789,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/orchestrator/context.py", "src/bughunter/orchestrator/verticals.py",
         "src/bughunter/notebook/scoring.py", "src/bughunter/agents/base.py",
         "tests/test_hunt_guidance.py", "tests/test_step_budget.py",
+        # VA1 (PLAN §VA1.7), compensated by I838
+        "tests/test_verifier_attribution.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -783,8 +821,7 @@ def test_i669_toolbelt_symbols_are_defined_in_exactly_one_place() -> None:
 # line, emit_finding maps it under raw_dir and accepts a JSON-string signal; the UNCHANGED
 # verifier stays the authority (these tests never weaken a refusal).
 
-import json  # noqa: E402 - appended tranche section keeps its own imports local
-import re  # noqa: E402
+import re  # noqa: E402 - appended tranche section keeps its own imports local
 
 from bughunter.orchestrator.react import _observation  # noqa: E402
 from bughunter.tools.base import ToolResult  # noqa: E402
@@ -933,6 +970,7 @@ def test_i672_signal_object_and_json_string_give_identical_results(accept: bool,
     resp = _art(ctx, "resp.http", f"<a title={MARKER}>x</a>".encode() if accept else b"escaped")
     sig = {"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": resp,
            "baseline_ref": _art(ctx, "base.http", b"clean")}
+    record_pair(ctx, f"{TARGET}/page", *refs_of(sig))
     as_obj = emit.run(base_args(signal=dict(sig)), make_guard(), ctx)
     as_str = emit.run(base_args(signal=json.dumps(sig)), make_guard(), ctx)
     assert as_obj.facts["accepted"] is accept and as_str.facts["accepted"] is accept
@@ -946,6 +984,7 @@ def test_i672_signal_object_and_json_string_give_identical_results(accept: bool,
 def test_i672_relative_and_absolute_refs_map_under_raw_dir_not_cwd(tmp_path: Path) -> None:
     ctx, memory, emit = hunt_env(tmp_path)
     resp, base = _art(ctx, "r.http", f"<a title={MARKER}>".encode()), _art(ctx, "b.http", b"c")
+    record_pair(ctx, f"{TARGET}/page", resp, base)
     for r, b in ((resp, base),                                            # raw/<tool>/<file>
                  (resp.removeprefix("raw/"), base.removeprefix("raw/")),  # relative to raw_dir
                  (str(ctx.raw_dir / resp.removeprefix("raw/")),           # absolute (S19 compat)
@@ -1399,6 +1438,7 @@ def test_i664_emit_scrubs_the_verifier_diff_even_when_a_cited_basename_is_secret
     base = _art(ctx, f"{JWT}.http", b"clean")
     sig = {"kind": "marker_raw_reflection", "marker": MARKER, "response_ref": resp,
            "baseline_ref": base}
+    record_pair(ctx, f"{TARGET}/page", resp, base)
     res = emit.run(base_args(signal=json.dumps(sig)), make_guard(), ctx)
     assert res.facts["accepted"] is True
     (finding,) = memory.findings()
@@ -1445,8 +1485,10 @@ def test_i672_boolean_and_timing_accept_with_all_four_refs_as_handles(
                "fast_ref_2": _h(ctx, "q2.http", b"x", 20)}
     assert all(v.startswith("raw/http_fetch/") for k, v in sig.items() if k.endswith(
         ("_ref", "_ref_2")))
-    for given in (sig, json.dumps(sig)):
-        res = emit.run(base_args(signal=given), make_guard(), ctx)
+    # VA1: such a proof NAMES its input, so one page would be one instance (BH25): one page each
+    for page, given in ((f"{TARGET}/object", sig), (f"{TARGET}/string", json.dumps(sig))):
+        record_pair(ctx, page, *refs_of(sig))
+        res = emit.run(base_args(signal=given, url=page), make_guard(), ctx)
         assert res.facts["accepted"] is True, res.facts
     assert len(memory.findings()) == 2
 
@@ -1460,6 +1502,7 @@ def test_i672_object_signal_is_never_normalized_in_place(accept: bool, tmp_path:
            "response_ref": _h(ctx, "r.http",
                               f"<a title={MARKER}>".encode() if accept else b"escaped"),
            "baseline_ref": _h(ctx, "b.http", b"clean")}
+    record_pair(ctx, f"{TARGET}/page", *refs_of(sig))
     args = base_args(signal=sig)
     before = _copy.deepcopy(args)
     res = emit.run(args, make_guard(), ctx)
@@ -1476,6 +1519,7 @@ def test_i674_json_list_wrapping_a_valid_signal_is_refused(tmp_path: Path) -> No
     sig = {"kind": "marker_raw_reflection", "marker": MARKER,
            "response_ref": _h(ctx, "r.http", f"<a title={MARKER}>".encode()),
            "baseline_ref": _h(ctx, "b.http", b"clean")}
+    record_pair(ctx, f"{TARGET}/page", *refs_of(sig))
     assert emit.run(base_args(signal=sig), make_guard(), ctx).facts["accepted"] is True
     memory.findings_path.unlink()  # the control accepted; now the wrapped forms must not
     for given in (json.dumps([sig]), [sig]):
@@ -1990,6 +2034,7 @@ def test_i679_emit_records_post_method_from_a_post_artefact(tmp_path: Path) -> N
                           inputs={"b:q": "base"})
     resp = write_post_art(ctx.raw_dir, "resp.http", _reflecting_body(MARKER), content_type="json",
                           inputs={"b:q": MARKER})
+    record_pair(ctx, SEARCH, resp, base, values=(MARKER, "base"), json_body=True)
     res = emit.run(base_args(url=SEARCH, signal=_marker_sig(resp, base)), guard, ctx)
     assert res.facts["accepted"] is True
     (ep,) = memory.endpoints()
@@ -2000,6 +2045,7 @@ def test_i679_emit_records_get_method_from_a_get_artefact(tmp_path: Path) -> Non
     emit, memory, guard, ctx = emit_env(tmp_path)
     base = write_art(ctx.raw_dir, "base.http", b"clean", elapsed=7)
     resp = write_art(ctx.raw_dir, "resp.http", _reflecting_body(MARKER), elapsed=7)
+    record_pair(ctx, SEARCH, resp, base)
     emit.run(base_args(url=SEARCH, signal=_marker_sig(resp, base)), guard, ctx)
     (ep,) = memory.endpoints()
     assert ep.method == "GET"  # v1.78.1 byte-exact

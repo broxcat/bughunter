@@ -55,6 +55,7 @@ from bughunter.security import ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.base import RunCtx, whitespace_token_count
 from bughunter.tools.emit_finding import EmitFinding
+from test_hunter_toolbelt import record_pair
 
 REPO = Path(__file__).resolve().parent.parent
 BH24_HEAD = "d0bb99b"  # the BH25 base (the delivered BH24 head)
@@ -357,6 +358,7 @@ def test_i747_rerun_n_emissions_yield_one_finding(tmp_path: Path) -> None:
     guard = ScopeGuard([detect_scope_asset("host-a.test")],
                        ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=1000))
     emit = EmitFinding(emit_mem)
+    record_pair(ctx, "https://host-a.test/page", "raw/resp.http", "raw/base.http")
     emitted: list[str] = []
     for _ in range(n_passes):
         res = emit.run({
@@ -1012,6 +1014,7 @@ class _EmitEnv:
         self.emit = EmitFinding(self.memory)
 
     def run(self, title: str, url: str) -> str:
+        record_pair(self.ctx, url, "raw/resp.http", "raw/base.http")
         res = self.emit.run({
             "title": title, "url": url, "family": "xss", "severity": "MEDIUM",
             "wstg": ["WSTG-INPV-01"], "cwe": ["CWE-79"], "repro_steps": ["fetch the marker"],

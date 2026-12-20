@@ -77,12 +77,13 @@ from bughunter.security.cost import PICO_BOUND, CostMeter
 from bughunter.security.halt import Halt, HaltSource, KillSwitch, TokenMeter
 from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools import RunCtx, ToolResult
+from bughunter.tools.base import Exchange
 from bughunter.tools.emit_finding import EmitFinding
 from bughunter.tools.http import HttpClient
 from bughunter.tools.vuln.cmdi_probe import compute_markers
 from bughunter.training.export import Ledger, label_episode, read_steps, segment_episodes
 from test_cost_tariff import card_file
-from test_hunter_toolbelt import MARKER, base_args, write_art
+from test_hunter_toolbelt import MARKER, base_args, record_pair, write_art
 from test_prompt_caching import CacheServer, _rendered
 
 REPO = Path(__file__).resolve().parent.parent
@@ -346,13 +347,15 @@ def observed(summary: str, tool: str = "http_fetch", **facts: Any) -> ToolResult
 
 
 def _loop(root: Path, card: ModelCard, provider: Any, tools: dict[str, Any], *,
-          module: Any = None, steps: int = 20, **kw: Any,
+          module: Any = None, steps: int = 20, exchanges: dict[str, Exchange] | None = None,
+          **kw: Any,
           ) -> tuple[list[StepResult], list[dict[str, Any]]]:
     root.mkdir(parents=True, exist_ok=True)
     guard = ScopeGuard([detect_scope_asset("example.com")],
                        ExecutionPolicy(required_user_agent="t/1.0"))
     ctx = RunCtx(target="t", raw_dir=root / "raw", tool_output_max_tokens=10_000,
-                 count_tokens=lambda s: len(s) // 4)
+                 count_tokens=lambda s: len(s) // 4,
+                 exchanges={} if exchanges is None else exchanges)
     loop = run_react if module is None else module.run_react
     with TrajectoryLogger(root / "t.jsonl", run_id="r", model_id=card.id) as logger:
         out = loop(HUNTER.make_task("Hunt", {}, max_steps=steps), card=card, provider=provider,
@@ -382,14 +385,15 @@ class Acting:
 
 
 def stalled(root: Path, provider: Acting, tool: Any, *, limits: TrackLimits,
-            clock: Clock | None = None,
+            clock: Clock | None = None, exchanges: dict[str, Exchange] | None = None,
             ) -> tuple[list[StepResult], list[dict[str, Any]], RunControl]:
     card = dataclasses.replace(shipped("opus"), tokenizer="approx")
     control = RunControl(limits, RunCost(currency="USD"), clock or Clock())
     halting = HaltingProvider(provider, halts(root), card=card)
     assert control.cost is not None
     halting.count_run(control.cost)
-    steps, records = _loop(root, card, halting, {tool.name: tool}, control=control)
+    steps, records = _loop(root, card, halting, {tool.name: tool}, control=control,
+                           exchanges=exchanges)
     return steps, records, control
 
 
@@ -1369,24 +1373,30 @@ def test_i794_the_command_prints_and_logs_the_reason(
     assert not any(ln.startswith("stopped: ") for ln in out)
 
 
-def _emission(root: Path, url: str, title: str) -> tuple[str, dict[str, Any]]:
-    """A draft the REAL verifier accepts: its two captures are on disk, named as tools do."""
+def _emission(root: Path, url: str, title: str,
+              exchanges: dict[str, Exchange]) -> tuple[str, dict[str, Any]]:
+    """A draft the REAL verifier accepts: its two captures are on disk, named as tools do, and
+    ``exchanges`` (the dict of the loop's ``RunCtx``) holds the requests that brought them."""
     n = len(list((root / "raw").glob("*"))) if (root / "raw").exists() else 0
     write_art(root / "raw", f"17000{n}_8f.http", f"<a title={MARKER}>x</a>".encode())
     write_art(root / "raw", f"17000{n}_9f.http", b"clean")
+    refs = f"raw/17000{n}_8f.http", f"raw/17000{n}_9f.http"
+    record_pair(RunCtx(target="t", raw_dir=root / "raw", tool_output_max_tokens=1,
+                       count_tokens=len, exchanges=exchanges), url, *refs)
     return "emit_finding", base_args(url=url, title=title, signal={
         "kind": "marker_raw_reflection", "marker": MARKER,
-        "response_ref": f"raw/17000{n}_8f.http", "baseline_ref": f"raw/17000{n}_9f.http"})
+        "response_ref": refs[0], "baseline_ref": refs[1]})
 
 
 def test_i794_the_same_draft_again_teaches_nothing(tmp_path: Path) -> None:
     """Re-emitted with other words and other captures, the draft keeps its id (BH25.1: the
     title names the parameter)."""
     memory = Memory(tmp_path / "ledger")
+    sent: dict[str, Exchange] = {}
     model = Acting(lambda n: _emission(
-        tmp_path, f"https://example.com/item?q={WORDS[n]}", f"XSS, take {n} [q]"))
+        tmp_path, f"https://example.com/item?q={WORDS[n]}", f"XSS, take {n} [q]", sent))
     steps, records, control = stalled(tmp_path, model, EmitFinding(memory),
-                                      limits=TrackLimits(5, None, None))
+                                      limits=TrackLimits(5, None, None), exchanges=sent)
     assert model.calls == 1 + 5                     # one new draft, then five re-emissions
     facts = [s.observation.facts for s in steps[:-1] if s.observation is not None]
     assert [f["accepted"] for f in facts] == [True] * 6
@@ -1398,9 +1408,11 @@ def test_i794_an_unmerged_draft_repeated_by_the_same_call_is_cut(tmp_path: Path)
     """Without ``[param]`` in its title BH25.1 gives every emission a new id: the per-call limit
     is then what ends a track that repeats itself."""
     memory = Memory(tmp_path / "ledger")
-    same = _emission(tmp_path, "https://example.com/item", "XSS")
+    sent: dict[str, Exchange] = {}
+    same = _emission(tmp_path, "https://example.com/item", "XSS", sent)
     model = Acting(lambda _n: same)
-    steps, _, _ = stalled(tmp_path, model, EmitFinding(memory), limits=TrackLimits(5, None, None))
+    steps, _, _ = stalled(tmp_path, model, EmitFinding(memory), limits=TrackLimits(5, None, None),
+                          exchanges=sent)
     assert len(memory.findings()) == model.calls == MAX_NOVEL_PER_ACTION + 5
     assert steps[-1].outcome == "early_stop"
 
@@ -1469,12 +1481,13 @@ def test_i795_each_newly_recorded_finding_resets_the_counters(tmp_path: Path) ->
             return super().complete(req)
 
     memory, total = Memory(tmp_path / "ledger"), 6
-    model = Slow(lambda n: _emission(tmp_path, f"https://example.com/{WORDS[n]}", "XSS")
+    sent: dict[str, Exchange] = {}
+    model = Slow(lambda n: _emission(tmp_path, f"https://example.com/{WORDS[n]}", "XSS", sent)
                  if n <= total else None)
     each = int(bill("opus", 10, 1000, 100, output=10))
     # every threshold is worth ONE call: a single emission that does not count stops the track
     steps, _, control = stalled(tmp_path, model, EmitFinding(memory), clock=clock,
-                                limits=TrackLimits(1, each, 10))
+                                limits=TrackLimits(1, each, 10), exchanges=sent)
     assert [s.outcome for s in steps] == ["observed"] * total + ["done"]
     assert control.stops == []
     seen = [fingerprint(s.action, s.observation.summary, s.observation.facts)

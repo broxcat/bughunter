@@ -2,7 +2,9 @@
 
 The agent provides the proof (a declared, machine-re-verifiable signal + the raw_ref paths
 it captured this run); :func:`verify_finding_signal` (deterministic, non-AI) re-checks the
-signal against those artefacts + a baseline. ACCEPT => synthesize an endpoint + hypothesis +
+signal against those artefacts + a baseline; then :func:`signal_verdict` (VA1, every method)
+checks on the requests as SENT, before the scrub, that only the injected input explains it. That
+verdict is stored in the evidence. ACCEPT => synthesize an endpoint + hypothesis +
 a DRAFT finding (``validator=None``, ``status="draft"``) for the independent ``validate``.
 REFUSE => write NOTHING, return a clear reason. The hunter NEVER self-confirms. Implements
 ``Tool``. No network egress: this tool only reads artefacts and appends to the ledger.
@@ -38,7 +40,7 @@ from bughunter.security.policy import TestCategory
 
 from .base import RunCtx, ToolResult
 from .finding_verifier import request_method, verify_finding_signal
-from .proof import masked_url, model_proof, sensitive_url
+from .proof import masked_url, model_proof, sensitive_url, signal_verdict
 from .safety import redact_observation_text
 
 _SIGNAL_KINDS: Final = frozenset(
@@ -180,6 +182,9 @@ class EmitFinding:
             # the verifier's reason stays the PREFIX, the handle hint is appended.
             hint = f"; {REF_HINT}" if "raw_dir" in vr.reason else ""
             return self._refused(kind, vr.reason + hint)
+        verdict = signal_verdict(signal, ctx)
+        if not verdict.accepted:
+            return self._refused(kind, verdict.reason)
 
         primary = vr.response_ref
         proof = model_proof(signal, ctx)
@@ -215,6 +220,7 @@ class EmitFinding:
             diff=redact_observation_text(vr.diff),
             captured=True,
             replay=proof,
+            verifier=verdict,
         )
         f = self._memory.add_finding(
             Finding(

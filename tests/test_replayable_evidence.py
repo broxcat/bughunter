@@ -71,14 +71,19 @@ from bughunter.tools.base import (
     ToolResult,
     whitespace_token_count,
 )
-from bughunter.tools.emit_finding import EmitFinding
+from bughunter.tools.emit_finding import EmitFinding, _proven_url
 from bughunter.tools.http import HttpClient
 from bughunter.tools.proof import (
+    MANY_INPUTS,
+    NOT_RECORDED,
+    OTHER_TARGET,
+    OTHER_TRIAL,
     Sent,
     build_proof,
     carries_secret,
     differing_param,
     masked_url,
+    model_proof,
     record_exchange,
     sensitive_url,
     unsent_proof,
@@ -939,33 +944,46 @@ def test_i802_raw_artefacts_carry_nothing_new(rig: Rig) -> None:
 
 # === I803 attribution, missing exchanges, the proven URL =======================================
 
-def test_i803_an_artefact_of_another_run_is_accepted_but_not_replayable(rig: Rig) -> None:
+def direct_proof(rig: Rig, signal: dict[str, Any], ctx: RunCtx | None = None) -> ReplayProof:
+    """``model_proof`` on its own (VA1 refuses the signal before it is asked for a proof)."""
+    return model_proof({k: str(rig.ctx.raw_dir.parent / v) if k.endswith(("_ref", "_ref_2"))
+                        else v for k, v in signal.items()}, ctx or rig.ctx)
+
+
+def assert_refused(rig: Rig, result: ToolResult, reason: str, ledger: str = "") -> None:
+    """VA1 (PLAN §VA1.4): refused for THAT reason, the ledger left as it was."""
+    assert result.facts["accepted"] is False and result.facts["reason"] == reason
+    assert result.summary == f"emit_finding: REFUSED — {reason}"
+    assert rig.ledger_bytes() == ledger
+
+
+def test_i803_an_artefact_of_another_run_is_refused(rig: Rig) -> None:
     signal = marker_signal(rig.fetch(f"{BASE}/xss?q={MARK}"), rig.fetch(BASE + "/xss?q=a"))
-    result = rig.emit(BASE + "/xss?keep=1", signal, ctx=rig.new_ctx())
-    assert result.facts["accepted"] is True
-    assert result.summary.endswith("(proof not replayable: request_not_recorded)")
-    (finding,) = rig.findings()
-    assert proof_of(finding) == ReplayProof("marker_raw_reflection", replayable=False,
-                                            reason="request_not_recorded")
-    assert rig.memory.endpoints()[-1].url == BASE + "/xss?keep=1"     # nothing proves better
+    other = rig.new_ctx()
+    assert_refused(rig, rig.emit(BASE + "/xss?keep=1", signal, ctx=other), NOT_RECORDED)
+    proof = direct_proof(rig, signal, other)
+    assert proof == ReplayProof("marker_raw_reflection", replayable=False,
+                                reason="request_not_recorded")
+    assert _proven_url(BASE + "/xss?keep=1", proof) == BASE + "/xss?keep=1"  # nothing proves better
 
 
 @pytest.mark.parametrize("row", MODEL_CASES, ids=[r[0] for r in MODEL_CASES])
-def test_i803_any_missing_exchange_is_enough_whatever_its_place(row: Any, rig: Rig) -> None:
+def test_i803_any_missing_exchange_is_refused_whatever_its_place(row: Any, rig: Rig) -> None:
     kind, path, values, names, _, signal, _ = row
     refs = [rig.fetch(f"{BASE}{path}?q={v}") for v in values]
     full = {"kind": kind, **signal, **dict(zip(names, refs, strict=True))}
     assert rig.emit(BASE + path, full).summary.endswith("(proof replayable)")
+    before = rig.ledger_bytes()
     subsets = [c for size in range(1, len(refs)) for c in itertools.combinations(refs, size)]
     for n, missing in enumerate(subsets):                             # one alone, then several
         ctx = rig.new_ctx()
         gone = {str((rig.ctx.raw_dir.parent / ref).resolve()) for ref in missing}
         ctx.exchanges.update({k: v for k, v in rig.ctx.exchanges.items() if k not in gone})
         assert len(ctx.exchanges) == len(refs) - len(missing)
-        result = rig.emit(BASE + path, full, ctx=ctx, title=f"t{n}")
-        assert result.summary.endswith("(proof not replayable: request_not_recorded)"), n
-        assert proof_of(rig.found(result)) == ReplayProof(kind, replayable=False,
-                                                          reason="request_not_recorded")
+        assert_refused(rig, rig.emit(BASE + path, full, ctx=ctx, title=f"t{n}"), NOT_RECORDED,
+                       before)
+        assert direct_proof(rig, full, ctx) == ReplayProof(kind, replayable=False,
+                                                           reason="request_not_recorded")
 
 
 def _sent(url: str, body: bytes | None = None, ctype: str = "", method: str = "") -> SentRequest:
@@ -1080,12 +1098,13 @@ def test_i803_the_param_is_the_single_differing_input(
     assert differing_param(base, test) == expected
 
 
-def test_i803_two_differing_inputs_give_no_param_but_a_replayable_proof(rig: Rig) -> None:
-    result = rig.emit(BASE + "/xss", marker_signal(
-        rig.fetch(f"{BASE}/xss?q={MARK}&z={MARK}"), rig.fetch(BASE + "/xss?q=a&z=b")))
-    assert result.summary.endswith("(proof replayable)")
-    proof = proof_of(rig.findings()[0])
-    assert proof.param is None and rig.replay(proof).status == "reproduced"
+def test_i803_two_differing_inputs_are_refused(rig: Rig) -> None:
+    signal = marker_signal(rig.fetch(f"{BASE}/xss?q={MARK}&z={MARK}"),
+                           rig.fetch(BASE + "/xss?q=a&z=b"))
+    assert_refused(rig, rig.emit(BASE + "/xss", signal), MANY_INPUTS)
+    proof = direct_proof(rig, signal)
+    assert proof.replayable and proof.param is None
+    assert rig.replay(proof).status == "reproduced"
 
 
 def test_i803_a_marker_is_attributed_to_the_input_that_carries_it(rig: Rig) -> None:
@@ -1093,25 +1112,30 @@ def test_i803_a_marker_is_attributed_to_the_input_that_carries_it(rig: Rig) -> N
     rig.emit(BASE + "/gate", marker_signal(rig.fetch(f"{BASE}/gate?q={MARK}&z=1"),
                                            rig.fetch(f"{BASE}/gate?q={MARK}&z=2")))
     assert proof_of(rig.findings()[0]).param == InjectedParam("q", "query", MARK)
-    rig.emit(BASE + "/xss", marker_signal(rig.fetch(f"{BASE}/xss?q={MARK}&z=1"),
-                                          rig.fetch(f"{BASE}/toggle?q={MARK}&z=2")))
-    proof = proof_of(rig.findings()[1])
-    assert proof.param == InjectedParam("q", "query", MARK)
-    # the differing input does not carry it and two others do: not attributable
-    rig.emit(BASE + "/xss", marker_signal(rig.fetch(f"{BASE}/xss?q={MARK}&y={MARK}&z=1"),
-                                          rig.fetch(f"{BASE}/toggle?q={MARK}&y={MARK}&z=2")))
-    assert proof_of(rig.findings()[-1]).param is None
+    # the differing input does not carry it and two others do: the param is not named
+    rig.emit(BASE + "/gate", marker_signal(rig.fetch(f"{BASE}/gate?q={MARK}&y={MARK}&z=1"),
+                                           rig.fetch(f"{BASE}/gate?q={MARK}&y={MARK}&z=2")))
+    assert len(rig.findings()) == 2 and proof_of(rig.findings()[-1]).param is None
+    # a baseline taken on ANOTHER page compares nothing, whoever carries the marker
+    before = rig.ledger_bytes()
+    for query, param in ((f"q={MARK}", InjectedParam("q", "query", MARK)),
+                         (f"q={MARK}&y={MARK}", None)):
+        signal = marker_signal(rig.fetch(f"{BASE}/xss?{query}&z=1"),
+                               rig.fetch(f"{BASE}/toggle?{query}&z=2"))
+        assert_refused(rig, rig.emit(BASE + "/xss", signal), OTHER_TARGET, before)
+        assert direct_proof(rig, signal).param == param
 
 
-def test_i803_trials_injecting_different_params_give_no_param(rig: Rig) -> None:
+def test_i803_trials_injecting_different_params_are_refused(rig: Rig) -> None:
     def run(query: str) -> str:
         return rig.fetch(f"{BASE}/toggle?{query}")
 
-    rig.emit(BASE + "/toggle", {
+    signal = {
         "kind": "boolean_differential", "false_ref": run("q=off&z=1"),
         "true_ref": run("q=on&z=1"), "false_ref_2": run("password=off&z=1"),
-        "true_ref_2": run("password=on&z=1")})
-    assert proof_of(rig.findings()[0]).param is None
+        "true_ref_2": run("password=on&z=1")}
+    assert_refused(rig, rig.emit(BASE + "/toggle", signal), OTHER_TRIAL)
+    assert direct_proof(rig, signal).param is None
 
 
 @pytest.mark.parametrize(("declared", "recorded"), [
@@ -1816,15 +1840,17 @@ def test_i807_a_model_re_emission_leaves_a_validated_record_byte_for_byte(rig: R
     rig.reflected()
     validated = rig.validate(rig.findings()[0])
     before = rig.memory.findings_path.read_bytes()
-    replayable = rig.reflected(title="again")
+    again = rig.reflected(title="again")
+    assert again.summary == (
+        f"emit_finding: signal verified, but finding {validated.id} is ALREADY validated: "
+        "it was left unchanged and no draft was recorded")
+    assert again.facts["already"] == "validated" and again.facts["accepted"] is True
+    assert again.facts["finding_id"] == validated.id
+    # VA1 (PLAN §VA1.7): from another run it is not even a verified signal
     signal = marker_signal(rig.fetch(f"{BASE}/xss?q={MARK}"), rig.fetch(BASE + "/xss?q=a"))
-    unproven = rig.emit(BASE + "/xss", signal, ctx=rig.new_ctx(), title="XSS [q]")
-    message = (f"emit_finding: signal verified, but finding {validated.id} is ALREADY validated: "
-               "it was left unchanged and no draft was recorded")
-    for result in (replayable, unproven):
-        assert result.summary == message
-        assert result.facts["already"] == "validated" and result.facts["accepted"] is True
-        assert result.facts["finding_id"] == validated.id
+    ledger = rig.ledger_bytes()
+    assert_refused(rig, rig.emit(BASE + "/xss", signal, ctx=rig.new_ctx(), title="XSS [q]"),
+                   NOT_RECORDED, ledger)
     assert rig.memory.findings_path.read_bytes() == before
     assert rig.findings() == [validated]
 

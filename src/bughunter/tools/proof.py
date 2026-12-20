@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 
+from bughunter.memory.ledger import SignalVerdict
 from bughunter.memory.replay import (
     STATE_KINDS,
     InjectedParam,
@@ -27,6 +28,7 @@ from bughunter.memory.replay import (
 )
 
 from .base import Exchange, RunCtx, SentRequest
+from .finding_verifier import _response_body
 from .http import HttpResponse
 from .requestlog import CAPABILITY_WORDS
 from .safety import is_sensitive_key, redact_observation_text, safe_observation_url
@@ -475,11 +477,14 @@ def _inputs(sent: SentRequest) -> Inputs | None:
     return out
 
 
+def _target(sent: SentRequest) -> tuple[str, ...]:
+    p = urlsplit(sent.url)
+    return sent.method, p.scheme, p.netloc, p.path, _content_type(sent)
+
+
 def differing_param(base: SentRequest, test: SentRequest) -> InjectedParam | None:
     """The ONE input that differs between two otherwise identical requests, else ``None``."""
-    a, b = urlsplit(base.url), urlsplit(test.url)
-    if (base.method, a.scheme, a.netloc, a.path, _content_type(base)) != (
-            test.method, b.scheme, b.netloc, b.path, _content_type(test)):
+    if _target(base) != _target(test):
         return None
     ia, ib = _inputs(base), _inputs(test)
     if ia is None or ib is None:
@@ -533,3 +538,98 @@ def model_proof(signal: Mapping[str, object], ctx: RunCtx) -> ReplayProof:
         return _model_proof(kind, signal, ctx)
     except Exception:  # untrusted content: the verified finding must survive its proof
         return _unbuilt(kind)
+
+
+# -- VA1: attribution of a model signal (PLAN §VA1) --------------------------------------------
+
+# The ONLY reasons of a verdict: no param name, no value, no URL.
+ATTRIBUTED: Final = "only the injected input differs between baseline and test"
+NOT_RECORDED: Final = (
+    "attribution not checkable: a cited request was not sent in this run; fetch the baseline and "
+    "the test again with http_fetch, then cite the new evidence_ref handles")
+OTHER_TARGET: Final = (
+    "not comparable: baseline and test differ by method, origin, path or content type")
+UNREADABLE: Final = "not comparable: the inputs of a cited request cannot be read"
+NO_INPUT: Final = "no injected input: the test request carries no value its baseline does not"
+OTHER_INPUTS: Final = (
+    "not comparable: baseline and test do not send the same inputs; keep every input in the "
+    "baseline, with a harmless value in the injected one")
+MANY_INPUTS: Final = "not comparable: more than one input differs between baseline and test"
+OTHER_TRIAL: Final = "not attributable: the two trials do not inject the same input"
+COINCIDENTAL: Final = (
+    "coincidental marker: a request of this run without the injected value shows it too")
+# Refusals of one (baseline, test) pair, in the order of the decision table.
+_PAIR_REFUSALS: Final = (OTHER_TARGET, UNREADABLE, NO_INPUT, OTHER_INPUTS, MANY_INPUTS)
+
+
+def _fields(sent: SentRequest) -> Inputs | None:
+    """``_inputs`` by FIELD: a nested JSON leaf belongs to its top-level field."""
+    inputs = _inputs(sent)
+    if inputs is None:
+        return None
+    out: Inputs = {}
+    for (location, name), values in inputs.items():
+        if location == "json" and name.startswith("["):  # see ``_json_name``
+            name = str(json.loads(name)[0])
+        out.setdefault((location, name), []).extend(values)
+    return out
+
+
+def _injected(base: SentRequest, test: SentRequest) -> tuple[tuple[str, str] | None, str]:
+    """(location, name) of the ONLY input whose value differs, else ``None`` + the reason."""
+    if _target(base) != _target(test):
+        return None, OTHER_TARGET
+    before, after = _fields(base), _fields(test)
+    if before is None or after is None:
+        return None, UNREADABLE
+    if all(v in before.get(key, []) for key, values in after.items() for v in values):
+        return None, NO_INPUT
+    if before.keys() != after.keys():
+        return None, OTHER_INPUTS
+    changed = [key for key in after if before[key] != after[key]]
+    return (changed[0], "") if len(changed) == 1 else (None, MANY_INPUTS)
+
+
+def _coincidental(marker: str, base: SentRequest, injected: tuple[str, str], ctx: RunCtx) -> bool:
+    """True iff a request of THIS run sent without the injected value (the baseline again, or
+    the baseline minus the injected input) shows the marker. Reads artefacts, sends nothing."""
+    fields = _fields(base) or {}
+    controls = (fields, {key: v for key, v in fields.items() if key != injected})
+    for path, ex in ctx.exchanges.items():  # in sending order
+        sent = _fields(ex.sent)
+        if (sent in controls and _target(ex.sent) == _target(base)
+                and marker.encode() in _response_body(Path(path))):
+            return True
+        if any(marker in value for values in (sent or {}).values() for _, _, value in values):
+            return False  # the marker was SENT: from here on it may be a stored one
+    return False
+
+
+def _signal_verdict(signal: Mapping[str, object], ctx: RunCtx) -> SignalVerdict:
+    kind = str(signal["kind"])
+    cited = [ctx.exchanges.get(str(Path(str(signal[field])).resolve()))
+             for _, field in MODEL_ROLES[kind]]
+    sent = [ex.sent for ex in cited if ex is not None]
+    if len(sent) != len(cited):
+        return SignalVerdict(False, False, "", NOT_RECORDED)
+    trials = [_injected(a, b) for a, b in zip(sent[::2], sent[1::2], strict=True)]
+    for refusal in _PAIR_REFUSALS:
+        if any(reason == refusal for _, reason in trials):
+            return SignalVerdict(False, refusal == NO_INPUT, "", refusal)
+    injected = trials[0][0]
+    if injected is None or any(key != injected for key, _ in trials) or any(
+            _target(s) != _target(sent[0]) for s in sent):
+        return SignalVerdict(False, True, "", OTHER_TRIAL)
+    if kind == "marker_raw_reflection" and _coincidental(
+            str(signal["marker"]), sent[0], injected, ctx):
+        return SignalVerdict(True, True, "coincidental", COINCIDENTAL)
+    return SignalVerdict(True, True, "input", ATTRIBUTED)
+
+
+def signal_verdict(signal: Mapping[str, object], ctx: RunCtx) -> SignalVerdict:
+    """Attribution of an already VERIFIED model signal, on the requests as SENT (the scrub and
+    its ``ReplayProof`` come later and are never read here). FAIL-CLOSED on any error."""
+    try:
+        return _signal_verdict(signal, ctx)
+    except Exception:  # untrusted content: what cannot be judged is refused
+        return SignalVerdict(False, False, "", UNREADABLE)

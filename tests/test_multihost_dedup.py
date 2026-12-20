@@ -78,6 +78,7 @@ from bughunter.security import ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.base import RunCtx, whitespace_token_count
 from bughunter.tools.emit_finding import EmitFinding
+from test_hunter_toolbelt import record_pair
 
 REPO = Path(__file__).resolve().parent.parent
 BASE = "f5463f8"
@@ -512,6 +513,7 @@ def test_i735_emission_populates_and_emitted_equals_recomputed(
     (ctx.raw_dir / "base.http").write_bytes(head + b"clean")
     guard = ScopeGuard([detect_scope_asset("host-a.test")],
                        ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=1000))
+    record_pair(ctx, "https://host-a.test:443/page", "raw/resp.http", "raw/base.http")
     res = EmitFinding(emit_mem).run({
         "title": "Reflected marker survives raw in attribute context",
         "url": "https://host-a.test:443/page", "family": "xss", "severity": "MEDIUM",
