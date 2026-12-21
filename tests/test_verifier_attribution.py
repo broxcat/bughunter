@@ -46,6 +46,7 @@ from test_hunter_toolbelt import TARGET, base_args, hunt_env, make_client, make_
 
 REPO = Path(__file__).resolve().parents[1]
 VA1_BASE = "13da3eb"
+VA1_HEAD = "b1f76c6"  # BH52 (PLAN §BH52.6): the committed VA1 delta, frozen
 MARK = 'zqx"zqx'                        # a quote: its JSON text is not its value
 EFFECT = "HTTP status:"                 # an EFFECT of the payload: no input ever carries it
 ALLOWED, INTERNAL = "partner.test", "10.9.8.7"
@@ -677,7 +678,7 @@ def test_i838_the_pure_verifier_the_replay_and_the_scrub_are_those_of_the_base()
 
 
 def test_i838_only_the_three_declared_source_files_changed() -> None:
-    changed = {*_git("diff", "--name-only", VA1_BASE, "--", "src/").split(),
-               *_git("ls-files", "--others", "--exclude-standard", "--", "src/").split()}
+    # BH52 (PLAN §BH52.6): bounded to VA1_BASE..VA1_HEAD (skip if absent); untracked -> I845
+    changed = set(_git("diff", "--name-only", VA1_BASE, VA1_HEAD, "--", "src/").split())
     assert changed == {"src/bughunter/memory/ledger.py", "src/bughunter/tools/proof.py",
                        "src/bughunter/tools/emit_finding.py"}

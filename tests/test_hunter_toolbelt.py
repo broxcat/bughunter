@@ -791,6 +791,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_hunt_guidance.py", "tests/test_step_budget.py",
         # VA1 (PLAN §VA1.7), compensated by I838
         "tests/test_verifier_attribution.py",
+        # BH52 (PLAN §BH52.6): per-FILE, compensated by I845
+        "tests/test_recon_katana_accept.py", "tests/test_recon_katana_jsonl.py",
     }
     assert changed <= allowed, changed - allowed
 

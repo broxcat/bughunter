@@ -364,7 +364,8 @@ def _expected_argv(tool: str) -> list[str]:
                   "-H", "Accept: */*"],  # HL1 (PLAN §HL1.6): httpx ONLY, last
         # S10-PD.3: -jc -fx -j -or -ob after -silent; -jsl absent by default.
         "katana": ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent", "-jc", "-fx", "-j", "-or",
-                   "-ob", "-u", URL, "-depth", "2", "-rate-limit", "7", *HEADERS],
+                   "-ob", "-u", URL, "-depth", "2", "-rate-limit", "7", *HEADERS,
+                   "-H", "Accept: */*"],  # BH52 (PLAN §BH52.6): katana too, last
         "gau": ["gau", "--subs", APEX],
     }[tool]
 

@@ -408,15 +408,21 @@ def test_i769_the_shared_headers_and_the_other_tools_get_no_accept(tmp_path: Pat
                                       "-H", "X-Test-Researcher: alice"]
     argvs = _other_argvs(_NOW, tmp_path)
     assert [argv[0] for argv in argvs] == ["katana", "ffuf", "nuclei"]
+    # BH52 (PLAN §BH52.6): katana now sends the Accept too; ffuf and nuclei still none
+    accepts = {"katana": ["*/*"], "ffuf": [], "nuclei": []}
     for argv in argvs:
         assert _header_values(argv, "User-Agent") == ["bh/1.0"], argv
-        assert _header_values(argv, "Accept") == [], argv
+        assert _header_values(argv, "Accept") == accepts[argv[0]], argv
 
 
 def test_i769_the_other_tools_argv_is_the_c8dc52d_one(tmp_path: Path,
                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     base = _base_external(monkeypatch)
-    assert _other_argvs(_NOW, tmp_path / "new") == _other_argvs(base, tmp_path / "old")
+    katana, *others = _other_argvs(_NOW, tmp_path / "new")
+    old_katana, *old_others = _other_argvs(base, tmp_path / "old")
+    # BH52 (PLAN §BH52.6): katana == c8dc52d + the Accept, last; ffuf and nuclei unchanged
+    assert katana == [*old_katana, "-H", "Accept: */*"]
+    assert others == old_others
 
 
 # === I771 clones among the 3xx ================================================================

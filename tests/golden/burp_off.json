@@ -156,7 +156,9 @@
      "-rate-limit",
      "100",
      "-H",
-     "User-Agent: t/1.0"
+     "User-Agent: t/1.0",
+     "-H",
+     "Accept: */*"
     ],
     [
      "katana",
@@ -177,7 +179,9 @@
      "-rate-limit",
      "100",
      "-H",
-     "User-Agent: t/1.0"
+     "User-Agent: t/1.0",
+     "-H",
+     "Accept: */*"
     ]
    ],
    "stderr": [],
@@ -288,7 +292,9 @@
      "-rate-limit",
      "100",
      "-H",
-     "User-Agent: t/1.0"
+     "User-Agent: t/1.0",
+     "-H",
+     "Accept: */*"
     ]
    ],
    "stderr": [],
@@ -1127,7 +1133,9 @@
      "-rate-limit",
      "100",
      "-H",
-     "User-Agent: t/1.0"
+     "User-Agent: t/1.0",
+     "-H",
+     "Accept: */*"
     ]
    ],
    "stderr": [],
@@ -1187,7 +1195,9 @@
      "-rate-limit",
      "100",
      "-H",
-     "User-Agent: t/1.0"
+     "User-Agent: t/1.0",
+     "-H",
+     "Accept: */*"
     ]
    ],
    "stderr": [],

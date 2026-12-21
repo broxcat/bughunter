@@ -1185,13 +1185,15 @@ def run_katana(
 
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``; stdin is
     ``/dev/null``, never bughunter's), :data:`KATANA_PINS` right after the binary. The raw
-    stdout is kept as ``.txt``; only :func:`parse_katana_output` reads it."""
+    stdout is kept as ``.txt``; only :func:`parse_katana_output` reads it.
+    BH52 (PLAN §BH52.3): the argv ends with :func:`_httpx_accept_args`, as for httpx."""
     if not runner.available(KATANA):
         return _skipped(KATANA, "katana not installed")
     argv = [
         KATANA, *KATANA_PINS, "-silent", *KATANA_PARAM_FLAGS,
         *([KATANA_JSLUICE_FLAG] if jsluice else []), "-u", url, "-depth", str(depth),
         "-rate-limit", str(identity.rate_per_second), *identity.header_args(),
+        *_httpx_accept_args(identity),
     ]
     source = os.environ if env is None else env
     res = launch_isolated(runner, KATANA, argv, source=source, timeout=timeout)

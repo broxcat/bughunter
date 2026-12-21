@@ -117,7 +117,8 @@ HEADERS = ["-H", "User-Agent: bh/1.0"]
 def test_argv_default_has_param_flags_and_no_jsluice(tmp_path: Path) -> None:
     assert _argv(tmp_path) == ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent",
                                "-jc", "-fx", "-j", "-or", "-ob", "-u", CRAWL, "-depth", "2",
-                               "-rate-limit", "7", *HEADERS]
+                               "-rate-limit", "7", *HEADERS,
+                               "-H", "Accept: */*"]  # BH52 (PLAN §BH52.6): katana Accept, last
 
 
 def test_argv_jsluice_opt_in(tmp_path: Path) -> None:
@@ -125,7 +126,8 @@ def test_argv_jsluice_opt_in(tmp_path: Path) -> None:
     assert argv.count("-jsl") == 1 and argv[argv.index("-ob") + 1] == "-jsl"
     assert argv == ["katana", "-duc", "-fs", "fqdn", "-dr", "-silent",
                     "-jc", "-fx", "-j", "-or", "-ob", "-jsl", "-u", CRAWL, "-depth", "2",
-                    "-rate-limit", "7", *HEADERS]
+                    "-rate-limit", "7", *HEADERS,
+                    "-H", "Accept: */*"]  # BH52 (PLAN §BH52.6): katana Accept, last
     assert "-jsl" not in _argv(tmp_path, jsluice=False)
 
 
