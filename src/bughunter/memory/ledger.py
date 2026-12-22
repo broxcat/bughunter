@@ -381,6 +381,22 @@ def identity_param(title: object, replay: ReplayProof | None) -> str:
     return proven_param(replay) or title_param(title)
 
 
+def _endpoint_param_location(params: object, param: str) -> str:
+    """BH61 (§BH61.3(c)): the ``in`` recorded on ``params`` for the item named ``param``.
+
+    ``""`` when ``param`` is empty, ``params`` is not a list of name/``in`` dicts, or no item
+    matches. READ-ONLY: it only consults the auto-seeded endpoint's own stored param."""
+    if not param or not isinstance(params, list):
+        return ""
+    for item in params:
+        if not isinstance(item, dict) or item.get("name") != param:
+            continue
+        loc = item.get("in")
+        if isinstance(loc, str) and loc:
+            return loc
+    return ""
+
+
 def signal_type(title: object, repro_steps: object, diff: object) -> str:
     """The signal type, from a CLOSED rule set over persisted fields (PLAN §BH24.4.2(4))."""
     stripped = _str(diff).lstrip()
@@ -688,7 +704,22 @@ class Memory:
         path = raw.split("?", 1)[0].split("#", 1)[0]
         if _unprovable_path(ep.get("source"), path):
             return None
-        return path, method, param, "" if method == "GET" else proven_location(replay)
+        # BH61 (PLAN §BH61.3(c)): the 4th component is the LOCATION. A model finding has a
+        # non-empty ``proven_location`` so the ``auto:`` fallback is never consulted (nor for
+        # ``source == "emit_finding"``). For a POST probe finding ``proven_location`` is ``""``
+        # (PROBE_KINDS carry no proven param), so an auto-seeded probe's location is read off
+        # the endpoint's own param as ``auto:<in>`` (disjoint namespace from the model
+        # query/form/json values) — a form (POST urlencoded) and a body (POST JSON) variant of
+        # the SAME param no longer collide. GET short-circuits to ``""`` (unchanged). The key is
+        # NEVER serialised, so existing data (no POST probe body today) ripples nowhere.
+        location = ""
+        if method != "GET":
+            location = proven_location(replay)
+            if not location and str(ep.get("source", "")).endswith("_autohunt"):
+                loc = _endpoint_param_location(ep.get("params"), param)
+                if loc:
+                    location = "auto:" + loc
+        return path, method, param, location
 
     def _finding_identity(self, f: Finding) -> FindingIdentity:
         """``derive_identity`` over the hypothesis / endpoint ledgers (last record wins);

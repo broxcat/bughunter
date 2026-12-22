@@ -793,6 +793,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_verifier_attribution.py",
         # BH52 (PLAN §BH52.6): per-FILE, compensated by I845
         "tests/test_recon_katana_accept.py", "tests/test_recon_katana_jsonl.py",
+        # BH61 (PLAN §BH61.6): the NEW auto-hunt JSON-body-variant test; autohunt.py and
+        # ledger.py are already allowed (MH1/BH24). test_availability_breaker.py is listed above.
+        "tests/test_autohunt_json_body_variant.py",
     }
     assert changed <= allowed, changed - allowed
 

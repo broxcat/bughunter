@@ -2016,9 +2016,13 @@ def test_i652_d_autohunt_two_clauses_each_right_before_scope_violation() -> None
         body = node.handlers[i].body
         assert [ast.unparse(s) for s in body] == ["skipped_quarantined += 1", "continue"]
         clauses += 1
-    assert clauses == 2
+    # BH61 (PLAN §BH61.6): run_autohunt gains a THIRD try/except (the additive body variant,
+    # §BH61.3(b)) with EXACTEMENT the same arms as the primary — the quarantine handler keeps the
+    # byte-identical `skipped_quarantined += 1; continue` body asserted above. Both the auto-hunt
+    # and auto-validate primaries still carry their own clause, so the invariant count is now 3.
+    assert clauses == 3
     names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "OriginQuarantined"]
-    assert len(names) == 2 and b"escalation" not in AUTOHUNT_PY.read_bytes()
+    assert len(names) == 3 and b"escalation" not in AUTOHUNT_PY.read_bytes()
 
 
 def test_i652_e_the_off_site_clients_are_never_armed(
@@ -2244,13 +2248,18 @@ GUIDE1_AUTOHUNT_IMPORTS = ("collections.abc.Mapping",
                            "bughunter.notebook.scoring.score_assets")
 GUIDE1_CLI_PRE = {"_card_deps":
                   "d01e0cb37e6733ef83681a43a32b1721a5fcbb330215a5a5f8c8dc9d1cc62029"}
+# BH61 (PLAN §BH61.6): per the in-code amendment rule above (as MH1/GUIDE1 did), autohunt gains
+# the JSON-body variant — 3 new module-level names (the heuristic + 2 helpers), and
+# run_autohunt/run_autovalidate amended (already in AUTOHUNT_AMENDED). It adds NO import.
+BH61_AUTOHUNT_ADDED = frozenset({"is_json_api_endpoint", "_is_api_path", "_endpoint_param_in"})
 
 
 def test_i654_a_tranche_pins() -> None:
     autohunt = AUTOHUNT_PY.read_text(encoding="utf-8")
     defs = _definition_hashes(autohunt)
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + 3 names.
-    added_names = MH1_AUTOHUNT_ADDED | GUIDE1_AUTOHUNT_ADDED
+    # BH61 (PLAN §BH61.6): + 3 names (is_json_api_endpoint, _is_api_path, _endpoint_param_in).
+    added_names = MH1_AUTOHUNT_ADDED | GUIDE1_AUTOHUNT_ADDED | BH61_AUTOHUNT_ADDED
     assert set(defs) >= added_names
     ah = {k: v for k, v in defs.items() if k not in added_names}
     # GUIDE1: eligible_leads amended; substitute its d78 value so the frozen digest matches.
@@ -2301,13 +2310,14 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + 3 names and
     # eligible_leads amended live vs d78.
     ah_skip = (AUTOHUNT_AMENDED | MH1_AUTOHUNT_ADDED | GUIDE1_AUTOHUNT_ADDED
-               | set(GUIDE1_AUTOHUNT_PRE))
+               | BH61_AUTOHUNT_ADDED | set(GUIDE1_AUTOHUNT_PRE))  # BH61 (PLAN §BH61.6): + 3 names
     assert {k: v for k, v in now_defs.items() if k not in ah_skip} == {
         k: v for k, v in base_defs.items() if k not in ah_skip}
     assert all(now_defs[k] != base_defs[k] for k in AUTOHUNT_AMENDED)  # never stale
     assert now_defs["eligible_leads"] != base_defs["eligible_leads"]  # GUIDE1 re-sort
-    assert sorted(now_defs) == sorted([*base_defs, *MH1_AUTOHUNT_ADDED, *GUIDE1_AUTOHUNT_ADDED])
-    assert _imports(now_ah) == sorted(
+    assert sorted(now_defs) == sorted(
+        [*base_defs, *MH1_AUTOHUNT_ADDED, *GUIDE1_AUTOHUNT_ADDED, *BH61_AUTOHUNT_ADDED])
+    assert _imports(now_ah) == sorted(  # BH61 adds no import
         [*_imports(base_ah), ADDED_IMPORT, *GUIDE1_AUTOHUNT_IMPORTS])
     base_g = _definition_hashes(_show("src/bughunter/security/scope_guard.py"))
     now_g = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))

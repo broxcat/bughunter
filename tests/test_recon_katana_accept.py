@@ -58,6 +58,10 @@ from test_recon_orchestration import Icons, _ctx, _scope
 
 REPO = Path(__file__).resolve().parent.parent
 BASE = "b1f76c6"  # the BH52 base (PLAN v1.92)
+# BH61 (PLAN §BH61.6): this perimeter guard diffed the WORKING TREE, so any stacked tranche
+# tripped it. Re-pinned to BASE..BH52_HEAD (BH52's delivered, immutable delta) — the habitual
+# cross-tranche re-pin (as HF1 did for GUIDE1's test_i824, BH52 for VA1's test_i838).
+BH52_HEAD = "1dbd9d8"
 EXTERNAL = "src/bughunter/tools/recon/external.py"
 NEW_TEST = "tests/test_recon_katana_accept.py"
 GOLDEN = "tests/golden/burp_off.json"
@@ -457,14 +461,14 @@ def _untracked(*paths: str) -> set[str]:
 
 def test_i845_the_changed_files_are_the_declared_set() -> None:
     _need_base()
-    changed = _names("diff", "--name-only", BASE) | _untracked("src", "tests")
+    changed = _names("diff", "--name-only", BASE, BH52_HEAD)  # BH61: committed range, not worktree
     allowed = {"PLAN.md", EXTERNAL, NEW_TEST, GOLDEN, *TEST_TOUCHES}
     assert changed <= allowed, changed - allowed
     assert {EXTERNAL, NEW_TEST} <= changed  # never stale
     assert {p for p in changed if p.startswith("src/")} == {EXTERNAL}
     assert _untracked("src", "tests") <= {NEW_TEST}
-    assert _names("diff", "--name-only", BASE, "--", "tests/golden") <= {GOLDEN}
-    quiet = _git("diff", "--quiet", BASE, "--", *INTACT)
+    assert _names("diff", "--name-only", BASE, BH52_HEAD, "--", "tests/golden") <= {GOLDEN}
+    quiet = _git("diff", "--quiet", BASE, BH52_HEAD, "--", *INTACT)
     assert quiet is not None and quiet.returncode == 0
     assert not _untracked(*INTACT)
 

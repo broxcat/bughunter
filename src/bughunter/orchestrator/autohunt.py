@@ -584,6 +584,59 @@ def resolve_request(
     return resolved, _resolve_siblings(param, resolved, endpoint_ids, by_id)
 
 
+def _is_api_path(path: str) -> bool:
+    """``path`` is under ``/api/`` (``== "/api"`` or ``startswith("/api/")``, casefolded)."""
+    low = path.lower()
+    return low == "/api" or low.startswith("/api/")
+
+
+def is_json_api_endpoint(
+    path: str, endpoint_ids: tuple[str, ...], by_id: dict[str, Endpoint]
+) -> bool:
+    """Heuristique « API JSON » GENERALE et documentee (BH61 ; PURE, TOTALE).
+
+    True ssi AU MOINS un de :
+    (a) le chemin de requete ``path`` est sous ``/api/`` (``== "/api"`` ou
+        ``startswith("/api/")``, compare en minuscules) ;
+    (b) un endpoint reference (``endpoint_ids`` -> ``by_id``) a un ``content_type`` de
+        reponse OBSERVE dont le type media (avant un eventuel ``;``) est, casse ignoree,
+        ``application/json`` ;
+    (c) un endpoint reference a lui-meme un ``path`` sous ``/api/`` (un form HTML dont
+        l'``action`` cible une route ``/api/`` est enregistre comme un tel endpoint — ce
+        signal se replie sur (a) applique au ``path`` de l'endpoint).
+
+    N'inspecte JAMAIS un NOM ou une VALEUR de param, un hote, ni rien de specifique a une
+    cible. Un ``endpoint_ids`` vide / absent de ``by_id`` => seul (a) peut valoir."""
+    if _is_api_path(path):  # (a)
+        return True
+    for ep_id in endpoint_ids:
+        ep = by_id.get(ep_id)
+        if ep is None:
+            continue
+        media = ep.content_type.split(";", 1)[0].strip().lower()
+        if media == "application/json":  # (b)
+            return True
+        if _is_api_path(ep.path):  # (c) folds onto (a) applied to the endpoint's own path
+            return True
+    return False
+
+
+def _endpoint_param_in(ep: Endpoint, param: str | None) -> str:
+    """The ``in`` recorded on ``ep`` for the item named ``param`` (``""`` if absent/param-less).
+
+    BH61 (§BH61.3(b)): run_autovalidate reads the draft's LOCATION off its own auto-seeded
+    endpoint; a ``body`` draft is re-tested in body, everything else keeps ``resolve_request``.
+    """
+    if param is None:
+        return ""
+    for item in ep.params:
+        if _param_item_name(item) == param:
+            loc = _param_item_in(item)
+            if loc:
+                return loc
+    return ""
+
+
 # --- per-family synthesis seam (what to SEND; core calls probe.run) --------------------------
 
 def synth_point(
@@ -889,6 +942,59 @@ def run_autohunt(
             by_family[family] = by_family.get(family, 0) + 1
             if outcome.finding is not None:
                 findings.append(outcome.finding)
+            # BH61 (§BH61.3(b)): for a POST endpoint judged "JSON API" by a GENERAL
+            # endpoint-only heuristic, probe ONE ADDITIONAL body (JSON) variant of the SAME
+            # param in the SAME iteration (2nd Point, 2nd seed, 2nd decide). Additive, benign
+            # (reuses synth_point(resolved_in="body") + probe_args), capped (caps RE-checked
+            # after the primary bumped them). It never replaces the query/form primary, and a
+            # failure of this body probe skips ONLY the body variant — the primary is acquired.
+            if (
+                lead.param is not None
+                and family in PARAM_FAMILIES
+                and resolved_in != "body"
+                and is_json_api_endpoint(ep_path, lead.endpoint_ids, by_id)
+                and probed < max_leads
+                and by_family.get(family, 0) < max_per_class
+            ):
+                body_siblings = _resolve_siblings(
+                    lead.param, "body", lead.endpoint_ids, by_id,
+                )
+                point_body = synth_point(
+                    family, path=ep_path, param=lead.param,
+                    resolved_in="body", siblings=body_siblings,
+                )
+                try:
+                    run_body = probe.run(
+                        probe_args(
+                            family, url=url, point=point_body, json_body=family != "nosqli",
+                        ),
+                        guard, ctx,
+                    )
+                except httpx.TransportError as exc:
+                    # EXACTEMENT the same except arms as the primary (§BH61.3(b)); the body
+                    # variant is the LAST statement of the loop, so ``continue`` skips ONLY it.
+                    _record_unreachable(unreachable, family, url, exc, on_unreachable)
+                    continue
+                except OriginQuarantined:
+                    skipped_quarantined += 1  # S18-E: origin quarantined => skip the body only
+                    continue
+                except ScopeViolation as exc:
+                    if exc.decision.reason != "RATE_LIMITED":
+                        raise  # a real scope refusal stays fatal (fail closed)
+                    skipped_rate_limited += 1  # S16: waits exhausted => skip the body only
+                    continue
+                else:
+                    ep_body = seed_endpoint(
+                        memory, url=url, path=ep_path, param=lead.param,
+                        method=point_body.method, resolved_in="body", family=family,
+                    )
+                    outcome_body = _DECIDE_HUNT[family](
+                        memory, AUTO_MODEL_ID, ep_body, point_body, run_body.facts_with_proof(),
+                    )
+                    probed += 1
+                    by_family[family] = by_family.get(family, 0) + 1
+                    if outcome_body.finding is not None:
+                        findings.append(outcome_body.finding)
     return AutoResult(
         probed=probed,
         findings=findings,
@@ -1023,9 +1129,21 @@ def run_autovalidate(
                 skipped_out_of_scope += 1
                 continue
             ep_path = urlsplit(url).path or "/"
-            resolved_in, siblings = resolve_request(
-                family, lead.param, lead.endpoint_ids, endpoints,
-            )
+            # BH61 (§BH61.3(b)): NO new synthesis here — validate re-tests existing drafts. A
+            # body draft was auto-seeded with an ``in:body`` endpoint, so read the draft's
+            # LOCATION off its own endpoint: ``in:body`` => re-test in body; anything else
+            # (every pre-BH61 draft, always query/form) keeps ``resolve_request`` BYTE-for-BYTE.
+            if (
+                _endpoint_param_in(ep, lead.param) == "body"
+                and family in PARAM_FAMILIES
+                and lead.param is not None
+            ):
+                resolved_in = "body"
+                siblings = _resolve_siblings(lead.param, "body", lead.endpoint_ids, endpoints)
+            else:
+                resolved_in, siblings = resolve_request(
+                    family, lead.param, lead.endpoint_ids, endpoints,
+                )
             point = synth_point(
                 family, path=ep_path, param=lead.param, resolved_in=resolved_in, siblings=siblings,
             )
