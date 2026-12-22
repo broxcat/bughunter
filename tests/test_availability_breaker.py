@@ -2264,6 +2264,11 @@ BH62_AUTOHUNT_ADDED = frozenset({"NOSQLI_GROUP_MIN_PARAMS", "NOSQLI_GROUP_MAX_PA
 BH62_AUTOHUNT_PRE = {
     "synth_point": "6c234ddfaec05e013fa2654bd584a2e8e156c9b0200bc1b99d6aebc357f29d7d",
     "probe_args": "e091300be9d9984b8a1eb963c610a02a29045bb127fe28393ba7de3f52f0ecd5"}
+# BH63 (PLAN §BH63.6): per the in-code amendment rule above (as MH1/GUIDE1/BH61/BH62 did),
+# autohunt gains the unified « body candidate params » accessor — ONE new module-level name
+# (body_candidate_params). The GROUP path in run_autohunt/run_autovalidate switches onto it, but
+# both are already in AUTOHUNT_AMENDED. No new import, no other def changes.
+BH63_AUTOHUNT_ADDED = frozenset({"body_candidate_params"})
 
 
 def test_i654_a_tranche_pins() -> None:
@@ -2272,8 +2277,9 @@ def test_i654_a_tranche_pins() -> None:
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + 3 names.
     # BH61 (PLAN §BH61.6): + 3 names (is_json_api_endpoint, _is_api_path, _endpoint_param_in).
     # BH62 (PLAN §BH62.6): + 2 names (NOSQLI_GROUP_MIN_PARAMS, NOSQLI_GROUP_MAX_PARAMS).
+    # BH63 (PLAN §BH63.6): + 1 name (body_candidate_params).
     added_names = (MH1_AUTOHUNT_ADDED | GUIDE1_AUTOHUNT_ADDED | BH61_AUTOHUNT_ADDED
-                   | BH62_AUTOHUNT_ADDED)
+                   | BH62_AUTOHUNT_ADDED | BH63_AUTOHUNT_ADDED)
     assert set(defs) >= added_names
     ah = {k: v for k, v in defs.items() if k not in added_names}
     # GUIDE1: eligible_leads amended; BH62: synth_point + probe_args amended — substitute their
@@ -2329,7 +2335,7 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     # eligible_leads amended live vs d78.
     # BH62 (PLAN §BH62.6): + 2 names and synth_point/probe_args amended live vs d78.
     ah_skip = (AUTOHUNT_AMENDED | MH1_AUTOHUNT_ADDED | GUIDE1_AUTOHUNT_ADDED
-               | BH61_AUTOHUNT_ADDED | BH62_AUTOHUNT_ADDED
+               | BH61_AUTOHUNT_ADDED | BH62_AUTOHUNT_ADDED | BH63_AUTOHUNT_ADDED
                | set(GUIDE1_AUTOHUNT_PRE) | set(BH62_AUTOHUNT_PRE))
     assert {k: v for k, v in now_defs.items() if k not in ah_skip} == {
         k: v for k, v in base_defs.items() if k not in ah_skip}
@@ -2338,7 +2344,7 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     assert all(now_defs[k] != base_defs[k] for k in BH62_AUTOHUNT_PRE)  # BH62 synth/probe_args
     assert sorted(now_defs) == sorted(
         [*base_defs, *MH1_AUTOHUNT_ADDED, *GUIDE1_AUTOHUNT_ADDED, *BH61_AUTOHUNT_ADDED,
-         *BH62_AUTOHUNT_ADDED])
+         *BH62_AUTOHUNT_ADDED, *BH63_AUTOHUNT_ADDED])
     assert _imports(now_ah) == sorted(  # BH61 adds no import
         [*_imports(base_ah), ADDED_IMPORT, *GUIDE1_AUTOHUNT_IMPORTS])
     base_g = _definition_hashes(_show("src/bughunter/security/scope_guard.py"))

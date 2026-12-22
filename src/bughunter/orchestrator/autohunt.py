@@ -627,6 +627,40 @@ def is_json_api_endpoint(
     return False
 
 
+def body_candidate_params(
+    path: str, param: str, endpoint_ids: tuple[str, ...], by_id: dict[str, Endpoint]
+) -> tuple[str, ...]:
+    """Noms des params « candidats body » freres d'un endpoint JSON-API POST (BH63 ; PURE, TOTALE).
+
+    L'UNIQUE definition des « params candidats body » consommee par le chemin GROUPE nosqli
+    (§BH63.3(2)). Pour un endpoint juge JSON-API par l'EXISTANT ``is_json_api_endpoint`` (BH61 —
+    chemin sous ``/api/``, reponse ``application/json`` observee, ou un endpoint reference sous
+    ``/api/``), renvoie le tuple ORDONNE et dedupe par nom de TOUS les AUTRES params decouverts
+    (``name != param``, nom str valide), QUELLE QUE SOIT leur location declaree (query/form/body).
+    ``param`` est le REPRESENTANT et n'est PAS dans le tuple renvoye (miroir de
+    ``_resolve_siblings`` : ``synth_point(resolved_in="body-group")`` garde
+    ``members = (param, *siblings)``). Ordre DETERMINISTE : endpoints dans l'ordre
+    ``sorted(endpoint_ids)``, puis l'ordre ``ep.params`` de chaque endpoint, 1re occurrence
+    gagnante, dedup globale par nom. Renvoie ``()`` quand l'endpoint n'est PAS JSON-API (aucun
+    candidat promu — anti-sur-sondage, §BH63.2(2)) ou n'a aucun autre param. ZERO inspection de
+    NOM / VALEUR / hote de param — purement STRUCTUREL (§BH63.2(4))."""
+    if not is_json_api_endpoint(path, endpoint_ids, by_id):
+        return ()
+    siblings: list[str] = []
+    seen: set[str] = {param}        # param = representant, exclu + amorce de dedup
+    for ep_id in sorted(endpoint_ids):
+        ep = by_id.get(ep_id)
+        if ep is None:
+            continue
+        for item in ep.params:
+            name = _param_item_name(item)
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            siblings.append(name)
+    return tuple(siblings)
+
+
 def _endpoint_param_in(ep: Endpoint, param: str | None) -> str:
     """The ``in`` recorded on ``ep`` for the item named ``param`` (``""`` if absent/param-less).
 
@@ -1017,12 +1051,15 @@ def run_autohunt(
                     if outcome_body.finding is not None:
                         findings.append(outcome_body.finding)
             # BH62 (§BH62.3(c)): for a NOSQLI lead on a "JSON API" POST endpoint with a SMALL
-            # number of body params (2..4), probe ONE ADDITIONAL "group" variant in the SAME
-            # iteration — the operator hits ALL body params TOGETHER, to catch a multi-field
-            # bypass (typically auth) invisible to the mono/body probes. Additive, benign, capped
-            # (caps RE-checked AFTER the primary AND the BH61 body variant already bumped them);
-            # nosqli-only; INDEPENDENT of the BH61 ``resolved_in != "body"`` gate (primary + BH61
-            # body + group can all three fire, <= 3 probes, all capped). One group per endpoint.
+            # number of CANDIDATE body params (2..4), probe ONE ADDITIONAL "group" variant in the
+            # SAME iteration — the operator hits ALL candidate params TOGETHER, to catch a
+            # multi-field bypass (typically auth) invisible to the mono/body probes. BH63: the
+            # candidates are ``body_candidate_params`` — EVERY discovered param, ANY declared
+            # location (query/form/body) — so the group fires on query/form-declared params too,
+            # not only ``in:body``. Additive, benign, capped (caps RE-checked AFTER the primary
+            # AND the BH61 body variant already bumped them); nosqli-only; INDEPENDENT of the BH61
+            # ``resolved_in != "body"`` gate (primary + BH61 body + group can all three fire,
+            # <= 3 probes, all capped). One group per endpoint.
             if (
                 family == "nosqli"
                 and lead.param is not None
@@ -1030,12 +1067,15 @@ def run_autohunt(
                 and probed < max_leads
                 and by_family.get("nosqli", 0) < max_per_class
             ):
-                group_siblings = _resolve_siblings(lead.param, "body", lead.endpoint_ids, by_id)
-                n = 1 + len(group_siblings)
+                # BH63: replaces _resolve_siblings(…, "body", …) — ALL candidates, ANY location.
+                candidate_siblings = body_candidate_params(
+                    ep_path, lead.param, lead.endpoint_ids, by_id,
+                )
+                n = 1 + len(candidate_siblings)
                 if NOSQLI_GROUP_MIN_PARAMS <= n <= NOSQLI_GROUP_MAX_PARAMS:
                     point_group = synth_point(
                         "nosqli", path=ep_path, param=lead.param,
-                        resolved_in="body-group", siblings=group_siblings,
+                        resolved_in="body-group", siblings=candidate_siblings,  # BH63: candidates
                     )
                     try:
                         run_group = probe.run(
@@ -1207,11 +1247,13 @@ def run_autovalidate(
             # (every pre-BH61 draft, always query/form) keeps ``resolve_request`` BYTE-for-BYTE.
             # BH62 (§BH62.3(c)): a GROUP draft was seeded with ``in:body-group`` (nosqli only) =>
             # re-test the WHOLE group idempotently, deriving the members exactly as on the way
-            # out (``_resolve_siblings(param,"body",…)``), so it re-emits on the SAME id.
+            # out (BH63: ``body_candidate_params(param,…)``), so it re-emits on the SAME id.
             ep_in = _endpoint_param_in(ep, lead.param)
             if ep_in == "body-group" and family == "nosqli" and lead.param is not None:
                 resolved_in = "body-group"
-                siblings = _resolve_siblings(lead.param, "body", lead.endpoint_ids, endpoints)
+                siblings = body_candidate_params(
+                    ep_path, lead.param, lead.endpoint_ids, endpoints,
+                )  # BH63 : MÊME accesseur que le hunt => membres identiques => même id
             elif (
                 ep_in == "body"
                 and family in PARAM_FAMILIES

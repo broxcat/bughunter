@@ -799,6 +799,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         # BH62 (PLAN §BH62.6): the NEW nosqli-group test; nosqli_probe.py/autohunt.py/pipeline.py/
         # verticals.py and test_escalation_wiring.py/test_availability_breaker.py already allowed.
         "tests/test_nosqli_group.py",
+        # BH63 (PLAN §BH63.6): the NEW body-candidate-params test; autohunt.py and
+        # test_escalation_wiring.py/test_availability_breaker.py already allowed.
+        "tests/test_nosqli_body_candidates.py",
     }
     assert changed <= allowed, changed - allowed
 
