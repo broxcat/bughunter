@@ -142,6 +142,14 @@ class NosqliPoint:
     POST (the parser sets ``param`` to ``{"$ne":marker}`` / ``{"$eq":marker}``); without it the
     probe uses query bracket notation. Read-only, benign: a boolean operator differential only,
     never any extraction. ``extra_params`` are co-required fields sent alongside the operator.
+
+    BH62 (§BH62.3(a)): ``params`` is the GROUP-mode member list. ``params == ()`` (default) is
+    the mono-param mode ABOVE, byte-identical. A NON-empty ``params`` makes the probe hit the
+    operator on ALL named params TOGETHER (a multi-field bypass, typically auth): ``param`` is
+    then the REPRESENTATIVE (title/identity/InjectedParam) and is the FIRST member of ``params``
+    by construction. Group mode is BODY-ONLY — ``method == "POST"`` with a non-null JSON ``body``
+    template; ``extra_params`` stays empty (the siblings travel in ``body`` / ``group_params``).
+    ``tuple`` (not ``list``) keeps the frozen dataclass hashable.
     """
 
     endpoint: str  # the endpoint PATH (ledger key), e.g. "/search"
@@ -149,6 +157,7 @@ class NosqliPoint:
     method: str = "GET"
     body: str | None = None
     extra_params: dict[str, str] = field(default_factory=dict)
+    params: tuple[str, ...] = ()  # BH62: GROUP mode member names (empty = mono, unchanged)
 
 
 @dataclass(frozen=True)
@@ -2015,15 +2024,32 @@ def decide_hunt_nosqli(
         return HuntOutcome(ep.id, "nosqli", probed=True, positive=confirmed_signal,
                            hypothesis=hyp, finding=None, digest=digest)
     location = facts.get("location")
+    # BH62 (§BH62 ambiguity (b)): group mode enriches the repro STRICTLY conditionally — the
+    # operator hit ALL members TOGETHER and no single member alone suffices (the whole point of
+    # the multi-field case). The mono path takes NO branch, so its repro stays byte-identical.
+    if facts.get("group"):
+        members = facts.get("params") or []
+        first_step = (
+            f"Send a {point.method} request to {ep.url} with EVERY parameter of {list(members)} "
+            f"carrying, TOGETHER, a benign not-equal comparison operator wrapping a reserved "
+            f"non-matching marker (TRUE, {location} injection) and, separately, an equal "
+            f"operator on the same marker on every one of them (FALSE). The operator hits all "
+            f"group members at once — this is the multi-field case where no single member alone "
+            f"produces the differential."
+        )
+    else:
+        first_step = (
+            f"Send a {point.method} request to {ep.url} with parameter "
+            f"'{point.param}' carrying a benign not-equal comparison operator wrapping a "
+            f"reserved non-matching marker (TRUE, {location} injection) and, separately, an "
+            f"equal operator on the same marker (FALSE)."
+        )
     finding = Finding(
         id=memory.new_id("fd"), ts="", hypothesis_id=hyp.id,
         title=f"NoSQL injection on {ep.path} [{point.param}]",
         severity="HIGH", cwe=["CWE-943"], wstg=["WSTG-INPV-05"],
         repro_steps=[
-            f"Send a {point.method} request to {ep.url} with parameter "
-            f"'{point.param}' carrying a benign not-equal comparison operator wrapping a "
-            f"reserved non-matching marker (TRUE, {location} injection) and, separately, an "
-            f"equal operator on the same marker (FALSE).",
+            first_step,
             "Observe a reproducible boolean differential across independent trials: the TRUE "
             "(not-equal) response differs from and is longer than the FALSE (equal) response — "
             "the parameter changes the query's comparison semantics (operator injection).",
@@ -2045,16 +2071,25 @@ def hunt_nosqli_one(
 ) -> HuntOutcome:
     """Hunt NoSQL injection on ONE configured point (PLAN §S1.2). WSTG-INPV-05 / CWE-943."""
     _step_budget(max_steps)  # ValueError BEFORE any request (PLAN §S1.5.3)
-    state = {
+    state: dict[str, object] = {
         "endpoint": {"id": ep.id, "path": ep.path, "url": ep.url},
         "url": ep.url, "param": point.param, "method": point.method,
         "identity": identity, "body": point.body,
         "extra_params": dict(point.extra_params), "family": "nosqli",
     }
+    # BH62 (§BH62.3(e)): a group point carries its member list; a mono point does NOT add the
+    # key, so the mono-mode ``state`` stays byte-identical (no model golden ripple).
+    if point.params:
+        state["group_params"] = list(point.params)
+    group_clause = (
+        f" The operator must hit ALL of {list(point.params)} TOGETHER (group mode: a "
+        f"multi-field bypass where no single field alone suffices)."
+        if point.params else ""
+    )
     steps = _subtask(
         deps, "hunter", "nosqli",
         f"Test {ep.path} parameter '{point.param}' for NoSQL injection (WSTG-INPV-05) with "
-        f"nosqli_probe (benign boolean operator differential; no data is extracted). "
+        f"nosqli_probe (benign boolean operator differential; no data is extracted).{group_clause} "
         f"Make one test, then finish.",
         _feedback_slice(state, feedback),
         max_steps=max_steps,

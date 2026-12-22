@@ -796,6 +796,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         # BH61 (PLAN §BH61.6): the NEW auto-hunt JSON-body-variant test; autohunt.py and
         # ledger.py are already allowed (MH1/BH24). test_availability_breaker.py is listed above.
         "tests/test_autohunt_json_body_variant.py",
+        # BH62 (PLAN §BH62.6): the NEW nosqli-group test; nosqli_probe.py/autohunt.py/pipeline.py/
+        # verticals.py and test_escalation_wiring.py/test_availability_breaker.py already allowed.
+        "tests/test_nosqli_group.py",
     }
     assert changed <= allowed, changed - allowed
 

@@ -105,6 +105,13 @@ GUIDE1_BASE = "cfa1bc2"
 # untouched), so the provenance chain gains one link: git show 1dbd9d8 == AUTOHUNT_SHA256_GUIDE1.
 AUTOHUNT_SHA256_BH61 = "faf9a5efed93a07c4965feaf90ea3d936e2993797c8e05d4526efc0d09d0648d"
 BH61_BASE = "1dbd9d8"
+# BH62 (PLAN §BH62.6): RECALCULATED LIVE — nosqli GROUP variant (body-group): NOSQLI_GROUP_*
+# constants, synth_point body-group branch, probe_args group_params, a 3rd (group) probe in
+# run_autohunt, a body-group branch in run_autovalidate. autohunt.py at c4b775d is still the
+# BH61 content (this tranche's base), so the provenance chain gains one link:
+# git show c4b775d == AUTOHUNT_SHA256_BH61.
+AUTOHUNT_SHA256_BH62 = "7326607eabd36c5d94953ae8fbdb6c6e0c0e40198108ac5918dfe935a14f6648"
+BH62_BASE = "c4b775d"
 BASE = "3b99b8f"
 CARD = str(REPO / "tests" / "fixtures" / "offline-card.yaml")
 
@@ -1122,7 +1129,7 @@ def test_i611_autohunt_is_untouched() -> None:
     provenance chain gains ``git show 746662f`` == ``AUTOHUNT_SHA256_S18E``, and the three values
     differ pairwise."""
     data = AUTOHUNT.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_BH61  # BH61 (PLAN §BH61.6)
+    assert hashlib.sha256(data).hexdigest() == AUTOHUNT_SHA256_BH62  # BH62 (PLAN §BH62.6)
     assert b"escalation" not in data
     try:
         known = subprocess.run(["git", "cat-file", "-e", f"{BASE}^{{commit}}"], cwd=REPO,
@@ -1163,9 +1170,17 @@ def test_i611_autohunt_is_untouched() -> None:
         cwd=REPO, capture_output=True, check=False)
     assert shown_bh61.returncode == 0
     assert hashlib.sha256(shown_bh61.stdout).hexdigest() == AUTOHUNT_SHA256_GUIDE1
+    # BH62 (PLAN §BH62.6): the BH61 content is exactly autohunt.py at c4b775d (this tranche's
+    # base); the live hash is AUTOHUNT_SHA256_BH62, and all seven historical values differ.
+    shown_bh62 = subprocess.run(
+        ["git", "show", f"{BH62_BASE}:src/bughunter/orchestrator/autohunt.py"],
+        cwd=REPO, capture_output=True, check=False)
+    assert shown_bh62.returncode == 0
+    assert hashlib.sha256(shown_bh62.stdout).hexdigest() == AUTOHUNT_SHA256_BH61
     _historical = [AUTOHUNT_SHA256_AT_BASE, AUTOHUNT_SHA256_S18E, AUTOHUNT_SHA256_MH1,
-                   AUTOHUNT_SHA256_RE1, AUTOHUNT_SHA256_GUIDE1, AUTOHUNT_SHA256_BH61]
-    assert len(set(_historical)) == len(_historical)  # all six differ pairwise
+                   AUTOHUNT_SHA256_RE1, AUTOHUNT_SHA256_GUIDE1, AUTOHUNT_SHA256_BH61,
+                   AUTOHUNT_SHA256_BH62]
+    assert len(set(_historical)) == len(_historical)  # all seven differ pairwise
     assert AUTOHUNT_SHA256_GUIDE1 not in {AUTOHUNT_SHA256_AT_BASE, AUTOHUNT_SHA256_S18E,
                                           AUTOHUNT_SHA256_MH1, AUTOHUNT_SHA256_RE1}
     assert AUTOHUNT_SHA256_RE1 not in {AUTOHUNT_SHA256_AT_BASE, AUTOHUNT_SHA256_S18E,

@@ -17,6 +17,13 @@ A positive requires the differential to be REPRODUCIBLE across independent trial
 trial the ``$ne`` body must both differ from the ``$eq`` body AND be longer than it. One
 flaky trial is enough to reject. Raw evidence (baseline + each trial's true/false pair) is
 written to disk; the summary/facts never carry a payload, operator sigil or credential.
+
+GROUP mode (BH62, body-only): a non-empty ``args["group_params"]`` list makes the probe wrap
+the SAME operator around EVERY named param TOGETHER (TRUE = all ``{"$ne":marker}``, FALSE =
+all ``{"$eq":marker}``, baseline = all literal), to catch a multi-field bypass (typically
+auth) that is invisible when the operator hits only one field at a time. The signal, trials
+and benign-by-construction guarantees are identical to the mono mode; ``facts`` merely gains
+``group:True`` + ``params:[…]`` and ``build_proof`` keeps a single representative param.
 """
 
 from __future__ import annotations
@@ -130,10 +137,30 @@ class NosqliProbe:
         )
         extra.pop(param, None)
 
+        # BH62: GROUP mode iff a non-empty ``group_params`` list is given — the operator hits
+        # ALL named params TOGETHER (body-only), to catch a multi-field bypass invisible to the
+        # mono-param mode. Empty/absent => mono-param mode, byte-identical to before.
+        group = [str(x) for x in (args.get("group_params") or [])]
+
         # Body injection iff POST with a JSON-object template; else query (bracket) injection.
         template: dict[str, Any] | None = None
+        group_template: dict[str, Any] = {}  # non-optional view used only in group mode
         body_arg = args.get("body")
-        if method == "POST" and body_arg:
+        if group:
+            # Group mode is a programming contract with the caller (the synth guarantees a POST
+            # JSON body); a missing/unparseable body here is a caller bug, not a probe outcome.
+            if method != "POST" or not body_arg:
+                raise ValueError("nosqli_probe group mode requires a POST 'body' (JSON object)")
+            try:
+                parsed = json.loads(str(body_arg))
+            except ValueError:
+                parsed = None
+            if not isinstance(parsed, dict):
+                raise ValueError("nosqli_probe group mode requires a JSON-object 'body'")
+            gset = set(group)
+            group_template = {k: v for k, v in parsed.items() if k not in gset}
+            template = group_template
+        elif method == "POST" and body_arg:
             try:
                 parsed = json.loads(str(body_arg))
             except ValueError:
@@ -141,24 +168,35 @@ class NosqliProbe:
             if isinstance(parsed, dict):
                 template = {k: v for k, v in parsed.items() if k != param}
         location = "body" if template is not None else "query"
+        # Evidence label: the whole group when grouped, else the single param (mono-identical).
+        label_param = ",".join(group) if group else param
 
         def send_true() -> HttpResponse:
+            if group:
+                obj = {**group_template, **{p: {"$ne": _MARKER} for p in group}}
+                return self._send_body(method, url, obj, headers)
             if template is not None:
                 return self._send_body(method, url, {**template, param: {"$ne": _MARKER}}, headers)
             return self._send_query(method, url, f"{param}[$ne]", _MARKER, extra, param, headers)
 
         def send_false() -> HttpResponse:
+            if group:
+                obj = {**group_template, **{p: {"$eq": _MARKER} for p in group}}
+                return self._send_body(method, url, obj, headers)
             if template is not None:
                 return self._send_body(method, url, {**template, param: {"$eq": _MARKER}}, headers)
             return self._send_query(method, url, f"{param}[$eq]", _MARKER, extra, param, headers)
 
         # Baseline: a benign literal (no operator) — evidence the differential is operator-driven.
-        if template is not None:
+        if group:
+            base_obj = {**group_template, **{p: _BASE_VALUE for p in group}}
+            r_base = self._send_body(method, url, base_obj, headers)
+        elif template is not None:
             r_base = self._send_body(method, url, {**template, param: _BASE_VALUE}, headers)
         else:
             r_base = self._send_query(method, url, param, _BASE_VALUE, extra, param, headers)
 
-        dumps = [_dump(f"baseline ({method}/{location})", method, url, param, r_base)]
+        dumps = [_dump(f"baseline ({method}/{location})", method, url, label_param, r_base)]
         trials: list[str] = []
         pairs: list[tuple[str, HttpResponse]] = []
         confirmed = True
@@ -175,16 +213,18 @@ class NosqliProbe:
                 f"t{i}:ne={r_true.status}/{len(r_true.body)}B "
                 f"eq={r_false.status}/{len(r_false.body)}B widened={'Y' if widened else 'n'}"
             )
-            dumps.append(_dump(f"trial {i} TRUE [$ne]", method, url, param, r_true))
-            dumps.append(_dump(f"trial {i} FALSE [$eq]", method, url, param, r_false))
+            dumps.append(_dump(f"trial {i} TRUE [$ne]", method, url, label_param, r_true))
+            dumps.append(_dump(f"trial {i} FALSE [$eq]", method, url, label_param, r_false))
 
         evidence = "\n\n".join(dumps)
         response_ref = write_raw(ctx, self.name, evidence, "http")
         who = str(identity) if identity else None
         co_fields = ",".join(sorted(extra)) or "(none)"
+        # BH62: in group mode the evidence names the whole group of params hit TOGETHER.
+        target_desc = f"params=[{','.join(group)}]" if group else f"param={param}"
         request_ref = write_raw(
             ctx, self.name,
-            f"{method} {url} param={param} as {identity or '(anonymous)'} "
+            f"{method} {url} {target_desc} as {identity or '(anonymous)'} "
             f"co-fields=[{co_fields}] location={location}: benign NoSQL operator-injection "
             f"probe. A reserved marker is wrapped in a not-equal operator (TRUE, should widen "
             f"the result set) vs an equal operator (FALSE, should empty it), repeated over "
@@ -206,6 +246,9 @@ class NosqliProbe:
             "request_ref": request_ref,
             "response_ref": response_ref,
         }
+        if group:  # BH62: ONLY the group mode adds these keys (mono facts stay byte-identical)
+            facts["group"] = True
+            facts["params"] = group
         verdict = (
             f"NOSQL INJECTION CONFIRMED (reproducible boolean differential, {location})"
             if confirmed

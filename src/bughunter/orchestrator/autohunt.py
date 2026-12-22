@@ -94,6 +94,12 @@ AUTO_KNOWN_FILE: Final[str] = "/robots.txt"
 # co-field of a form/body probe request. Never an observed value, never a payload — the co-field
 # only needs to EXIST so the server-side handler runs (like ``{"Submit": "Submit"}``).
 AUTO_SIBLING_VALUE: Final[str] = "test"
+# BH62 (§BH62.4): the nosqli GROUP variant ("all body params hit by the operator together") is
+# synthesised ONLY when the member count n = 1 + len(body_siblings) is in [MIN, MAX]. n < 2 means
+# no body sibling => the group degenerates to mono (useless); n > 4 is a wide form (noise/heavy
+# body). STRICT bounds = anti-explosion (garde-fou 1); general (count only, never param names).
+NOSQLI_GROUP_MIN_PARAMS: Final[int] = 2
+NOSQLI_GROUP_MAX_PARAMS: Final[int] = 4
 
 LEADS_FILE: Final[str] = "leads.json"
 LEADS_SCHEMA: Final[str] = "bughunter/leads@1"
@@ -663,6 +669,17 @@ def synth_point(
     sibling_fields = {name: AUTO_SIBLING_VALUE for name in siblings}
 
     if family == "nosqli":
+        if resolved_in == "body-group":
+            # BH62: the GROUP point — the operator will hit ALL members together. ``param`` is
+            # the representative (title/identity) AND the first member; siblings follow in order
+            # (``_resolve_siblings`` already excludes ``param``, so no duplicate). Body template
+            # names every member at a benign literal; ``extra_params`` stays empty.
+            members = (param, *siblings)
+            body = json.dumps({name: AUTO_SIBLING_VALUE for name in members})
+            return NosqliPoint(
+                endpoint=path, param=param, method="POST", body=body, extra_params={},
+                params=members,
+            )
         if resolved_in == "body":
             body = json.dumps({param: AUTO_SIBLING_VALUE, **sibling_fields})
             return NosqliPoint(
@@ -718,6 +735,8 @@ def probe_args(
     off by default). S11-B: ``json_body`` is set to ``True`` ONLY for an ``in:body`` target of
     a non-nosqli family (the key is OMITTED otherwise, so query/form args stay byte-identical);
     it is NOT a Point field — it only travels through the auto pass's ``probe_args``.
+    BH62: a GROUP nosqli point (``point.params`` non-empty) adds ``group_params``; the key is
+    OMITTED for a mono point, so mono args stay byte-identical.
     """
     args: dict[str, object] = {"url": url, "method": point.method, "identity": None}
     if isinstance(point, CorsPoint):
@@ -728,6 +747,8 @@ def probe_args(
         args["known_file"] = point.known_file
     elif isinstance(point, NosqliPoint):
         args["body"] = point.body
+        if point.params:  # BH62: group mode — OMITTED when empty so mono args stay byte-identical
+            args["group_params"] = list(point.params)
     if json_body:
         args["json_body"] = True
     return args
@@ -995,6 +1016,57 @@ def run_autohunt(
                     by_family[family] = by_family.get(family, 0) + 1
                     if outcome_body.finding is not None:
                         findings.append(outcome_body.finding)
+            # BH62 (§BH62.3(c)): for a NOSQLI lead on a "JSON API" POST endpoint with a SMALL
+            # number of body params (2..4), probe ONE ADDITIONAL "group" variant in the SAME
+            # iteration — the operator hits ALL body params TOGETHER, to catch a multi-field
+            # bypass (typically auth) invisible to the mono/body probes. Additive, benign, capped
+            # (caps RE-checked AFTER the primary AND the BH61 body variant already bumped them);
+            # nosqli-only; INDEPENDENT of the BH61 ``resolved_in != "body"`` gate (primary + BH61
+            # body + group can all three fire, <= 3 probes, all capped). One group per endpoint.
+            if (
+                family == "nosqli"
+                and lead.param is not None
+                and is_json_api_endpoint(ep_path, lead.endpoint_ids, by_id)
+                and probed < max_leads
+                and by_family.get("nosqli", 0) < max_per_class
+            ):
+                group_siblings = _resolve_siblings(lead.param, "body", lead.endpoint_ids, by_id)
+                n = 1 + len(group_siblings)
+                if NOSQLI_GROUP_MIN_PARAMS <= n <= NOSQLI_GROUP_MAX_PARAMS:
+                    point_group = synth_point(
+                        "nosqli", path=ep_path, param=lead.param,
+                        resolved_in="body-group", siblings=group_siblings,
+                    )
+                    try:
+                        run_group = probe.run(
+                            probe_args("nosqli", url=url, point=point_group), guard, ctx,
+                        )
+                    except httpx.TransportError as exc:
+                        # SAME except arms as the primary; the group variant is the LAST
+                        # statement of the loop, so ``continue`` skips ONLY it.
+                        _record_unreachable(unreachable, family, url, exc, on_unreachable)
+                        continue
+                    except OriginQuarantined:
+                        skipped_quarantined += 1  # origin quarantined => skip the group only
+                        continue
+                    except ScopeViolation as exc:
+                        if exc.decision.reason != "RATE_LIMITED":
+                            raise  # a real scope refusal stays fatal (fail closed)
+                        skipped_rate_limited += 1  # waits exhausted => skip the group only
+                        continue
+                    else:
+                        ep_group = seed_endpoint(
+                            memory, url=url, path=ep_path, param=lead.param, method="POST",
+                            resolved_in="body-group", family="nosqli",
+                        )
+                        outcome_group = _DECIDE_HUNT["nosqli"](
+                            memory, AUTO_MODEL_ID, ep_group, point_group,
+                            run_group.facts_with_proof(),
+                        )
+                        probed += 1
+                        by_family["nosqli"] = by_family.get("nosqli", 0) + 1
+                        if outcome_group.finding is not None:
+                            findings.append(outcome_group.finding)
     return AutoResult(
         probed=probed,
         findings=findings,
@@ -1133,8 +1205,15 @@ def run_autovalidate(
             # body draft was auto-seeded with an ``in:body`` endpoint, so read the draft's
             # LOCATION off its own endpoint: ``in:body`` => re-test in body; anything else
             # (every pre-BH61 draft, always query/form) keeps ``resolve_request`` BYTE-for-BYTE.
-            if (
-                _endpoint_param_in(ep, lead.param) == "body"
+            # BH62 (§BH62.3(c)): a GROUP draft was seeded with ``in:body-group`` (nosqli only) =>
+            # re-test the WHOLE group idempotently, deriving the members exactly as on the way
+            # out (``_resolve_siblings(param,"body",…)``), so it re-emits on the SAME id.
+            ep_in = _endpoint_param_in(ep, lead.param)
+            if ep_in == "body-group" and family == "nosqli" and lead.param is not None:
+                resolved_in = "body-group"
+                siblings = _resolve_siblings(lead.param, "body", lead.endpoint_ids, endpoints)
+            elif (
+                ep_in == "body"
                 and family in PARAM_FAMILIES
                 and lead.param is not None
             ):

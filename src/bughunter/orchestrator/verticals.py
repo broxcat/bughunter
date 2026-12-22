@@ -980,6 +980,11 @@ def _nosqli_config(
     Returns None when absent/malformed (the caller then skips the nosqli vertical). A valid
     point has non-empty ``endpoint`` and ``param``; ``method`` defaults to GET; ``body`` is an
     optional JSON-object template string (body injection on a POST). ``identity`` is optional.
+
+    BH62 (§BH62.3(e)): an optional ``params`` list selects GROUP mode (the operator hits ALL
+    listed params together). Absent/empty => mono (``params=()``, unchanged). Present => a
+    non-empty list of non-empty strings with ``method == "POST"``, a non-null ``body`` and
+    ``param`` among the members (the representative); any violation yields None (skip).
     """
     if not isinstance(accounts, dict):
         return None
@@ -1008,9 +1013,23 @@ def _nosqli_config(
         if not isinstance(raw_extra, dict):
             return None
         extra = {str(k): str(v) for k, v in raw_extra.items()}
+        # BH62 (§BH62.3(e)): optional ``params`` list => GROUP mode. Absent/empty => mono (``()``,
+        # unchanged). Present => non-empty strings only, and the point MUST be a POST with a
+        # non-null ``body`` whose ``param`` is one of the members (the representative); any
+        # violation => return None (same strict "absent/malformed => skip" policy as the rest).
+        raw_params = entry.get("params")
+        group: tuple[str, ...] = ()
+        if raw_params is not None:
+            if not isinstance(raw_params, list) or not raw_params:
+                return None
+            if any(not isinstance(p, str) or not p for p in raw_params):
+                return None
+            if method != "POST" or body is None or param not in raw_params:
+                return None
+            group = tuple(str(p) for p in raw_params)
         points.append(
             NosqliPoint(endpoint=endpoint, param=param, method=method, body=body,
-                        extra_params=extra)
+                        extra_params=extra, params=group)
         )
     identity_raw = raw.get("identity")
     identity = str(identity_raw) if isinstance(identity_raw, str) and identity_raw else None
