@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.96 — BH63 (unify-body-candidates, §BH63, CONTRAT ; base 5a91346) : la variante GROUPE NoSQLi de BH62 (`autohunt.py` l.1033-1035) base son éligibilité ET ses membres sur `_resolve_siblings(lead.param, "body", …)` + `n = 1 + len(group_siblings)` — donc UNIQUEMENT les params déjà déclarés `in:body`, PAS l'ensemble promu par BH61 (query/form → variante body). Fait MESURÉ : sur un endpoint JSON-API POST dont les params sont déclarés `query` (ex. `/api/auth/login` sous `/api/`), BH61 crée des variantes body mono-param mais `_resolve_siblings(…, "body", …)` rend `()` ⇒ `n=1` ⇒ AUCUNE variante groupe (`probed` inchangé). Prémisse CONFIRMÉE VRAIE (§BH63.1, indépendamment, sur code vivant). Correctif, DÉTECTION SEULE, AUCUNE sonde ni signal neuf : (1) NOUVEL accesseur pur et total `body_candidate_params(path, param, endpoint_ids, by_id) -> tuple[str,...]` = SEULE définition des « params candidats body » d'un endpoint POST jugé JSON-API par le MÊME `is_json_api_endpoint` (BH61) : TOUS les AUTRES params découverts (`name != param`, toute location query/form/body), dédupés par nom, en ordre DÉTERMINISTE (`sorted(endpoint_ids)`, puis ordre `ep.params`, 1re occurrence) ; `param` = représentant, EXCLU du tuple (miroir de `_resolve_siblings` ⇒ `synth_point` garde `members=(param,*siblings)`) ; non-JSON ⇒ `()` ; ZÉRO inspection de nom/valeur/hôte. (2) Le chemin GROUPE (BH62) consomme cet accesseur : `n = 1 + len(candidate_siblings)`, seuil `NOSQLI_GROUP_MIN_PARAMS=2 ≤ n ≤ NOSQLI_GROUP_MAX_PARAMS=4` compté sur les CANDIDATS, `synth_point("nosqli", resolved_in="body-group", siblings=candidate_siblings)` ; UNE seule variante groupe par endpoint, INCHANGÉE. (3) `run_autovalidate` dérive les membres d'un draft `body-group` par le MÊME accesseur ⇒ re-test IDEMPOTENT. (4) BH61 mono-param body INCHANGÉ OCTET POUR OCTET : il garde `_resolve_siblings(…, "body", …)` ; la consommation littérale de l'ensemble candidat par le mono est ÉCARTÉE car elle violerait le garde-fou « sans changer le comportement observable » + le critère d'acceptation #3 (§BH63.3(3)) ; l'« unification » est que l'accesseur est la SEULE définition consommée par le GROUPE, les frères body du mono en étant un SOUS-ENSEMBLE documenté. Additif et borné : +1 sonde groupe par endpoint éligible, caps `max_leads`/`max_per_class` RE-vérifiés après le primaire ET la variante body BH61 ; rate/UA/scope/exclusions/breaker/round-robin INCHANGÉS ; seuil 2-4 sur candidats ⇒ pas d'explosion ; opérateurs inertes `$ne`/`$eq`, réponse « vraie » JAMAIS réutilisée, aucune action authentifiée, aucune extraction ; GÉNÉRAL (heuristique endpoint + params découverts SEULEMENT, ZÉRO référence login/username/password/.124). Dédup : le groupe garde `auto:body-group` (code générique `"auto:"+loc` BH61), DISJOINT de `auto:body`/`auto:form`/query ⇒ ni écrasement ni double-compte d'un mono. Zone GELÉE (BH-43/BH-59/RE1/VA1) : `emit_finding`/`Evidence`/`tools/proof.py`/scrub/`memory/replay.py`/`memory/ledger.py` INTOUCHÉS ; diff `src/` = {`orchestrator/autohunt.py`} EXACTEMENT. Re-pin : I611 (`AUTOHUNT_SHA256_BH63` + `BH63_BASE=5a91346`). Goldens régénérés = SEUL le delta de variante groupe (nouvelle sur scénarios query/form JSON-API ; membres élargis / éventuel retrait si > seuil) justifié. I866–I875, hyp. 1081–1090.**
+> **Statut : v1.97 — BH65 (surface-triage, §BH65, CONTRAT ; base d0eb847) : `recon.md` liste les hôtes par ordre alphabétique, sans score ni verdict de surface (`_build_assets` l.873, `render_recon_md` l.981) ; le score de GUIDE1 (« BH-48 ») n'est lu que par `hunt.md` et le hunt auto. Prémisse CONFIRMÉE VRAIE (§BH65.1). Contrat : (1) `notebook/scoring.py` gagne `triage_hosts` / `classify_host` / `surface_kinds`, purs et totaux, AU-DESSUS de `score_assets` inchangé ; verdicts `surface: …`, `unknown: …`, `dup-of X`, `skip: redirect-only|waf-wall` (`skip: static`, demandé au brief, est RETIRÉ et devient `unknown: only-files-seen` : confirmé par l'utilisateur, 2026-12-23, §BH65.8). (2) `recon_pipeline.py` mémorise les réponses DÉJÀ reçues (clé `evidence` par asset de `assets.json`, `@2` inchangé) et rend la section `## Surface triage`, recalculée aussi par `burp import`. `skip` exige une preuve positive ; tout manque de preuve (non crawlé, muet, 403 à la racine seule, SSO) donne `unknown`. Aucune requête, aucun argv, aucun cap changé. Limite : le nombre de `skip` est borné par les caps de recon existants (§BH65.8). Règle générale INVERSÉE (3e révision) : `skip` seulement si CHAQUE observation reçue sur l'hôte entre dans une description FERMÉE d'un mur ou d'un redirecteur nu (`_plain`, `_uniform`) ; tout le reste donne `unknown`. Diff `src/` = {`cli.py`, `integrations/burp_mcp/importer.py`, `notebook/scoring.py`, `orchestrator/recon_pipeline.py`}. I876–I893, hyp. 1091–1144.**
+>
+> **Historique — v1.96 — BH63 (unify-body-candidates, §BH63, CONTRAT ; base 5a91346) : la variante GROUPE NoSQLi de BH62 (`autohunt.py` l.1033-1035) base son éligibilité ET ses membres sur `_resolve_siblings(lead.param, "body", …)` + `n = 1 + len(group_siblings)` — donc UNIQUEMENT les params déjà déclarés `in:body`, PAS l'ensemble promu par BH61 (query/form → variante body). Fait MESURÉ : sur un endpoint JSON-API POST dont les params sont déclarés `query` (ex. `/api/auth/login` sous `/api/`), BH61 crée des variantes body mono-param mais `_resolve_siblings(…, "body", …)` rend `()` ⇒ `n=1` ⇒ AUCUNE variante groupe (`probed` inchangé). Prémisse CONFIRMÉE VRAIE (§BH63.1, indépendamment, sur code vivant). Correctif, DÉTECTION SEULE, AUCUNE sonde ni signal neuf : (1) NOUVEL accesseur pur et total `body_candidate_params(path, param, endpoint_ids, by_id) -> tuple[str,...]` = SEULE définition des « params candidats body » d'un endpoint POST jugé JSON-API par le MÊME `is_json_api_endpoint` (BH61) : TOUS les AUTRES params découverts (`name != param`, toute location query/form/body), dédupés par nom, en ordre DÉTERMINISTE (`sorted(endpoint_ids)`, puis ordre `ep.params`, 1re occurrence) ; `param` = représentant, EXCLU du tuple (miroir de `_resolve_siblings` ⇒ `synth_point` garde `members=(param,*siblings)`) ; non-JSON ⇒ `()` ; ZÉRO inspection de nom/valeur/hôte. (2) Le chemin GROUPE (BH62) consomme cet accesseur : `n = 1 + len(candidate_siblings)`, seuil `NOSQLI_GROUP_MIN_PARAMS=2 ≤ n ≤ NOSQLI_GROUP_MAX_PARAMS=4` compté sur les CANDIDATS, `synth_point("nosqli", resolved_in="body-group", siblings=candidate_siblings)` ; UNE seule variante groupe par endpoint, INCHANGÉE. (3) `run_autovalidate` dérive les membres d'un draft `body-group` par le MÊME accesseur ⇒ re-test IDEMPOTENT. (4) BH61 mono-param body INCHANGÉ OCTET POUR OCTET : il garde `_resolve_siblings(…, "body", …)` ; la consommation littérale de l'ensemble candidat par le mono est ÉCARTÉE car elle violerait le garde-fou « sans changer le comportement observable » + le critère d'acceptation #3 (§BH63.3(3)) ; l'« unification » est que l'accesseur est la SEULE définition consommée par le GROUPE, les frères body du mono en étant un SOUS-ENSEMBLE documenté. Additif et borné : +1 sonde groupe par endpoint éligible, caps `max_leads`/`max_per_class` RE-vérifiés après le primaire ET la variante body BH61 ; rate/UA/scope/exclusions/breaker/round-robin INCHANGÉS ; seuil 2-4 sur candidats ⇒ pas d'explosion ; opérateurs inertes `$ne`/`$eq`, réponse « vraie » JAMAIS réutilisée, aucune action authentifiée, aucune extraction ; GÉNÉRAL (heuristique endpoint + params découverts SEULEMENT, ZÉRO référence login/username/password/.124). Dédup : le groupe garde `auto:body-group` (code générique `"auto:"+loc` BH61), DISJOINT de `auto:body`/`auto:form`/query ⇒ ni écrasement ni double-compte d'un mono. Zone GELÉE (BH-43/BH-59/RE1/VA1) : `emit_finding`/`Evidence`/`tools/proof.py`/scrub/`memory/replay.py`/`memory/ledger.py` INTOUCHÉS ; diff `src/` = {`orchestrator/autohunt.py`} EXACTEMENT. Re-pin : I611 (`AUTOHUNT_SHA256_BH63` + `BH63_BASE=5a91346`). Goldens régénérés = SEUL le delta de variante groupe (nouvelle sur scénarios query/form JSON-API ; membres élargis / éventuel retrait si > seuil) justifié. I866–I875, hyp. 1081–1090.**
 >
 > **Historique — v1.95 — BH62 (nosqli-multifield-group, §BH62, CONTRAT ; base c4b775d) : la sonde NoSQLi n'injecte l'opérateur que sur UN SEUL param à la fois (mode body `nosqli_probe.py` l.134-157 : `template = {k:v for k,v in parsed.items() if k != param}`, seul `param` emballé en `{"$ne"/"$eq":_MARKER}`, frères littéraux ; mode query l.148 idem, une seule clé bracket). Un bypass qui exige l'opérateur sur 2+ champs ENSEMBLE (ex. login `{username:{$ne},password:{$ne}}`=200 mais chaque mono=401) est donc STRUCTURELLEMENT invisible. Aucun mode groupe n'existe (probe, `NosqliPoint`, synthèse auto). Prémisse CONFIRMÉE VRAIE (§BH62.1, Étape 0 orchestrateur sur code vivant). Correctif, DÉTECTION SEULE : (1) la sonde gagne un mode « groupe » body-only — vrai = TOUS les params du groupe `{"$ne":_MARKER}`, faux = TOUS `{"$eq":_MARKER}`, baseline = tous littéraux `_BASE_VALUE` ; même signal `operator_differential`, même `operator_widened` ; `facts` gagne `group:True` + `params:[…]` (mono INCHANGÉ octet pour octet) ; `build_proof` garde un `InjectedParam` REPRÉSENTANT (proof.py INTOUCHÉ) ; entrée via `args["group_params"]` (liste). (2) `NosqliPoint` gagne `params: tuple[str,...] = ()` À CÔTÉ de `param` : vide = mono ACTUEL byte-for-byte, non-vide = groupe (`param` = représentant titre/identité, l'opérateur frappe TOUS les noms de `params`) ; parser accounts.json étendu (`verticals.py`). (3) Pour un endpoint POST jugé « API JSON » (MÊME `is_json_api_endpoint` BH61) ET à PETIT nombre de params body (`NOSQLI_GROUP_MIN_PARAMS=2 ≤ n ≤ NOSQLI_GROUP_MAX_PARAMS=4`, n = 1 + `len(body_siblings)`), le hunt auto SYNTHÉTISE EN PLUS UNE variante groupe = tous les params body ensemble (group = `(lead.param, *body_siblings)` via `_resolve_siblings(param, "body", …)`), via `synth_point(resolved_in="body-group")` + `probe_args` qui pose `group_params=point.params` ; UNE seule par endpoint ; symétrique `run_autohunt` ET `run_autovalidate`. (4) Dédup : le point groupe est seedé avec `in="body-group"` ⇒ la clé d'instance BH25 gagne `auto:body-group` (via le code GÉNÉRIQUE `"auto:" + loc` de BH61, ledger.py INTOUCHÉ), DISJOINT de `auto:body`/`auto:form` ⇒ groupe et mono ne collisionnent jamais, aucun ripple de données (aucune sonde body-group aujourd'hui). Additif et borné : +1 sonde groupe par endpoint éligible, comptée dans `max_leads`/`max_per_class` RE-vérifiés après le primaire ET après la variante body BH61 ; rate-limit, UA, scope, exclusions, breaker, round-robin INCHANGÉS ; opérateurs inertes `$ne`/`$eq` seulement ; la réponse « vraie » n'est JAMAIS réutilisée, aucune action authentifiée, aucune extraction ; GÉNÉRAL (heuristique endpoint + nombre de params SEULEMENT, ZÉRO inspection de login/username/password, zéro hôte/endpoint de cible en dur). Zone GELÉE (BH-43/BH-59/RE1/VA1) : `emit_finding`/`Evidence`/`tools/proof.py`/scrub/`memory/replay.py`/`memory/ledger.py` INTOUCHÉS. Re-pin : I611 (`AUTOHUNT_SHA256_BH62` + `BH62_BASE=c4b775d`) ; goldens régénérés = SEUL le +1 finding groupe attendu. I856–I865, hyp. 1071–1080.**
 >
@@ -698,6 +700,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.97 (2026-12-22, BH65 surface-triage — `recon.md` montre un verdict de surface par hôte, trié par le score existant ; classification + affichage, aucun changement de scan)** : contrat architect, base d0eb847, branche `feat/bh65-surface-triage`. Voir §BH65 (fin du fichier). `recon.md` liste les hôtes par ordre alphabétique, sans score ni verdict de surface (`_build_assets` l.873, `render_recon_md` l.981) ; le score de GUIDE1 (« BH-48 ») n'est lu que par `hunt.md` et le hunt auto. Prémisse CONFIRMÉE VRAIE (§BH65.1). Contrat : (1) `notebook/scoring.py` gagne `triage_hosts` / `classify_host` / `surface_kinds`, purs et totaux, AU-DESSUS de `score_assets` inchangé ; verdicts `surface: …`, `unknown: …`, `dup-of X`, `skip: redirect-only|waf-wall` (`skip: static`, demandé au brief, est RETIRÉ et devient `unknown: only-files-seen` : confirmé par l'utilisateur, 2026-12-23, §BH65.8). (2) `recon_pipeline.py` mémorise les réponses DÉJÀ reçues (clé `evidence` par asset de `assets.json`, `@2` inchangé) et rend la section `## Surface triage`, recalculée aussi par `burp import`. `skip` exige une preuve positive ; tout manque de preuve (non crawlé, muet, 403 à la racine seule, SSO) donne `unknown`. Aucune requête, aucun argv, aucun cap changé. Limite : le nombre de `skip` est borné par les caps de recon existants (§BH65.8). CONTRATS CHANGÉS : `assets.json` (clé additive `evidence`), `render_recon_md` (4e paramètre optionnel `triage`), `refresh_parameters_view` (rafraîchit aussi le triage ; `memory` et `guard` optionnels, passés par `cmd_burp_import`), `_build_assets` et `_write_views` (paramètres internes). INCHANGÉS : `score_assets`, `splice_parameters_section`, `leads.json`, `hunt.md`, `tools/`, tous les argv et caps. Révision du 2026-12-22 avant commit : quatre `skip` à tort reproduits par le core-engineer (port ignoré, crawl vide, import partiel, gabarits perdus) et leur famille, fermés par UNE règle (§BH65.2(1), I888–I890). Amendements MESURÉS (§BH65.6) : I654, I669, quatre points de `test_recon_orchestration`, I269, I724, I845 (un test), deux goldens. 3e révision du 2026-12-22, avant commit : la règle est INVERSÉE. Au lieu de lister ce qui contredit un `skip`, elle décrit en FERMÉ ce qu'un mur ou un redirecteur nu a le droit de répondre (§BH65.3(2), I891) ; `named_hosts` compare des noms normalisés au lieu d'une liste d'échappements ; `burp import` laisse UNE trace (`notes: burp:seen`) sur un hôte que l'historique nomme et que la fusion oublierait (I892), et rafraîchit la vue à chaque import réussi. `skip: static` est RETIRÉ (hyp. 1114). CONTRATS CHANGÉS en plus : `run_import` (trace hors compteurs), `evidence.*.plain` remplace `html`, `UNKNOWN_ORDER` gagne `only-files-seen`, `_named` devient public (`named_hosts`). Gardes de plus : I636, I654 (b), I669 (importer.py). Critère de clôture : §BH65.7. 4e révision du 2026-12-23, avant commit : AUDIT des champs reçus (tableau de §BH65.3(2)) ; chacun est fermé, borné, ou ignoré avec sa raison. Fermés : nom propre ôté tel qu'écrit, IP en littéraux, XML nmap, `tag`/`attribute`/`source` de katana, phrase de statut HTTP, toutes les lignes de ffuf, tailles, clés JSON doublées, valeurs d'en-têtes libres. Seul `recon_pipeline.py` change. 5e révision du 2026-12-23, avant commit : `named_hosts` cherche dans le texte tel qu'écrit ET dans chaque étape de décodage (défaire un échappement abîmait un nom écrit en clair, ou perdait une majuscule) ; `_nmap_plain` devient une table fermée parent/élément → attributs ; `%u00XX` ajouté. Seul `recon_pipeline.py` change. 6e révision du 2026-12-23, avant commit, après FAIL du reviewer (quatre défauts reproduits : entité numérique de 5000 chiffres, deux motifs à retour arrière exponentiel, nom coupé par un `\n` écrit en deux caractères, URL illisible de httpx) : la CLASSE est fermée par une frontière unique, `_judge` (§BH65.2(8), I893) ; motifs sans ambiguïté et textes bornés avant tout motif ; codes lus entiers ; une recherche de noms par hôte et non par ligne. Seul `recon_pipeline.py` change. 7e révision du 2026-12-23, avant commit, après un second FAIL du reviewer (échappement octal qui prend un chiffre du nom ; 1,5 Gio de mémoire pour une réponse de 28 ko compressés) : octal borné à `\377` comme en JavaScript ; UNE étape de décodage en mémoire à la fois ; un texte de plus de 4 Mi caractères n'est pas jugé et marque tous les hôtes ; ni la sortie des outils ni l'historique Burp ne sont gardés en double. `recon_pipeline.py` et `importer.py` changent. Débloqués : core-engineer (§BH65.7), puis reviewer, puis verifier. I876–I893, hyp. 1091–1144. 8e révision du 2026-12-23, avant commit, après le FAIL du verifier (hôte écrit avec un point final pris pour un autre hôte) : hôtes comparés comme la garde les replie ; preuve de `skip` exigée sur CHAQUE port qui répond ; redirection vers une adresse interne ⇒ `unknown: redirect`. `scoring.py` et `recon_pipeline.py` changent.
 - **v1.96 (2026-12-22, BH63 unify-body-candidates — un SEUL ensemble « params candidats body » pour les sondes JSON-API, consommé par le chemin GROUPE NoSQLi (BH62) pour qu'il se déclenche aussi sur des params découverts en query/form, pas seulement `in:body`)** : contrat architect, base 5a91346, branche `feat/bh63-unify-body-candidates` (NON créée, NON mergée, NON push). Voir §BH63 (fin du fichier). Étape 0 CONFIRMÉE INDÉPENDAMMENT sur le code vivant (§BH63.1) : la variante groupe BH62 (`autohunt.py` l.1033-1035) base éligibilité ET membres sur `_resolve_siblings(lead.param, "body", …)` + `n = 1 + len(group_siblings)` ⇒ UNIQUEMENT les params déclarés `in:body` ; un endpoint JSON-API POST à params déclarés `query` donne `_resolve_siblings(…, "body", …)=()` ⇒ `n=1` ⇒ pas de groupe (alors que BH61 crée bien des variantes body mono). Prémisse VRAIE, concordante avec l'orchestrateur. CONTRAT CHANGÉ (`orchestrator/autohunt.py` SEUL) : (1) NOUVEL accesseur pur/total `body_candidate_params(path, param, endpoint_ids, by_id) -> tuple[str,...]` (gate `is_json_api_endpoint` BH61 ; TOUS les autres params découverts, toute location, dédupés, ordre `sorted(endpoint_ids)` puis `ep.params` ; `param` exclu ; non-JSON ⇒ `()`) ; (2) le chemin GROUPE l.1033-1038 (hunt) consomme l'accesseur pour `n` ET les membres ; (3) la branche `body-group` de `run_autovalidate` l.1214 dérive ses membres par le MÊME accesseur (idempotence). BH61 mono (`_resolve_siblings(…, "body", …)`), le primaire query/form, la synthèse body BH61, `NosqliPoint`, `synth_point`, `probe_args`, les sondes INCHANGÉS. GELÉ (BH-43/BH-59/RE1/VA1) : `emit_finding`/`Evidence`/`tools/proof.py`/scrub/`memory/replay.py`/`memory/ledger.py`. Re-pins : I611 (chaîne SHA autohunt amendée, `AUTOHUNT_SHA256_BH63` + `BH63_BASE=5a91346`, §BH63.6) ; I754/I755 (BH25) INERTES (plage committée, `ledger.py` intouché). Goldens régénérés = SEUL le delta de variante groupe (nouvelle sur scénarios query/form JSON-API ; membres élargis ; retrait éventuel si candidats > seuil) justifié §BH63.6. Débloqués : core-engineer (§BH63.7), puis reviewer/verifier. I866–I875, hyp. 1081–1090.
 - **v1.94 (2026-12-21, BH61 autohunt-json-body-variant — une variante `in:body` (corps JSON) EN PLUS pour les endpoints POST jugés « API JSON » par une heuristique générale, pour que les sondes body-aware (NoSQLi d'abord) se déclenchent sans pré-tag body)** : contrat architect, base 1dbd9d8, branche `feat/bh61-autohunt-json-body-variant` (NON créée, NON mergée, NON push). Voir §BH61 (fin du fichier). Étape 0 CONFIRMÉE sur le code vivant (§BH61.1) : `resolve_request` (l.570) rend UN `resolved_in` (priorité query>form>body, nosqli `form`→`query` l.582-583), `synth_point` (l.589) est appelé exactement UNE fois par lead (l.863 hunt, l.1029 validate) ⇒ un param tagué query/form n'atteint jamais `resolved_in="body"` (l.612-620), donc la sonde `operator_differential` body existe mais reste inatteignable. CONTRAT CHANGÉ : (1) `orchestrator/autohunt.py` — NOUVELLE fonction pure `is_json_api_endpoint(path, endpoint_ids, by_id)` ; point d'insertion ADDITIF dans `run_autohunt` (après le probe/seed/decide primaire) qui sonde EN PLUS une variante body (2e Point, 2e seed, 2e decide, dans la MÊME itération), re-vérif des caps avant envoi ; et dans `run_autovalidate` la localisation d'un draft est lue sur l'endpoint auto-seedé (`in:body` ⇒ re-test body ; sinon `resolve_request` INCHANGÉ). (2) `memory/ledger.py` — `_instance_of` : 4e composant de localisation `"auto:<in>"` pour les findings de sonde POST auto-seedés (gated `source endswith "_autohunt"`, non sérialisé). RÉUTILISÉS INCHANGÉS : `synth_point`, `resolve_request`, `_resolve_siblings`, `probe_args`, `seed_endpoint`, `build_probe`, `proven_location`, les 8 sondes, `AUTO_SIBLING_VALUE`. GELÉ (BH-43/BH-59) : `emit_finding`/`Evidence`/`tools/proof.py`/scrub/`replay.py`. Re-pins : I611 (chaîne SHA autohunt, §BH61.6) ; I754/I755 (BH25) INERTES car bornés à `BH24_HEAD..BH25_1_HEAD` (plage committée immuable, pas l'arbre de travail). Goldens régénérés = SEUL le +1 body attendu (justifié §BH61.6). Débloqués : core-engineer (§BH61.7), puis reviewer. I846–I855, hyp. 1061–1070.
 - **v1.93 (2026-12-21, BH52 recon-katana-accept — katana envoie `Accept: */*` par défaut, l'`Accept` déclaré par l'opérateur est respecté)** : contrat architect, base b1f76c6, branche `fix/bh52-katana-accept` (alias utilisateur : le brief appelle HL1 « BH-44 »). Voir §BH52 (fin du fichier). Étape 0 CONFIRMÉE (code + vrai binaire katana v1.8.0 en boucle locale, §BH52.1) : l'argv de `run_katana` ne porte aucun `Accept` ; serveur exigeant ⇒ 406, lien jamais crawlé ; avec l'en-tête ⇒ 200, lien crawlé ; katana garde le DERNIER de deux `-H Accept`. CONTRAT CHANGÉ : `run_katana` seul (argv + `*_httpx_accept_args(identity)` en dernier ; docstring + une ligne `BH52`). RÉUTILISÉS INCHANGÉS : `HTTPX_ACCEPT`, `_httpx_accept_args` (nom historique conservé, hyp. 1049). INCHANGÉS : `run_httpx`, `header_args`, ffuf / nuclei, pins, RF1, débit, scope, UA, caps. Golden `tests/golden/burp_off.json` régénéré délibérément (diff MESURÉ = 5 argv katana gagnant `"-H", "Accept: */*"`). Re-pins (§BH52.6) : `test_recon_isolation._expected_argv`, deux tests d'argv de `test_recon_katana_jsonl`, deux tests I769 de `test_recon_httpx_accept` (attente INVERSÉE pour katana), I838 de `test_verifier_attribution` borné à `VA1_HEAD = "b1f76c6"`, I669 `allowed` += 2 fichiers. Fichier de test NEUF `tests/test_recon_katana_accept.py`. hyp. 977 et §HL1.5 L1 CLOSES. Baseline MESURÉE à b1f76c6 : 18114 passed, 2 skipped. Débloqués : core-engineer (§BH52.7), puis reviewer. I839–I845, hyp. 1049–1060.
@@ -25967,3 +25970,1616 @@ else:
 - **hyp. 1088** — périmètre `src/` = {`orchestrator/autohunt.py`} EXACTEMENT ; NI `nosqli_probe.py` NI `pipeline.py` NI `verticals.py` NI `ledger.py` (on ne change QUE l'ensemble de params fourni aux chemins body existants — sonde, point, parser restent BH62).
 - **hyp. 1089** — goldens : delta attendu = variante groupe UNIQUEMENT (nouvelle sur query/form JSON-API ; membres élargis si frères query/form ; retrait si candidats > 4) ; mono/primaire/familles non-nosqli byte-identiques ; un changement ailleurs = régression ⇒ STOP.
 - **hyp. 1090** — version v1.96 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I866-I875, hyp. 1081-1090 ; base 5a91346 ; branche `feat/bh63-unify-body-candidates` NON créée/NON push par l'architecte ; re-pin I611 (`AUTOHUNT_SHA256_BH63` + `BH63_BASE=5a91346`).
+
+## Incrément BH65 (surface-triage) — `recon.md` montre, par hôte, un verdict de surface à chasser (`surface: …` / `unknown: …` / `dup-of X` / `skip: …`), trié par le score EXISTANT de `score_assets` ; classification + affichage seulement, aucune requête ni argv de plus ; `skip` exige une preuve POSITIVE, tout manque de preuve donne `unknown` (FIGÉ v1.97, 2026-12-22 ; base d0eb847)
+
+### BH65.1 Prémisse (Étape 0, menée par l'architecte sur le code vivant) — **Verdict : prémisse VRAIE ; `recon.md` ne trie NI n'étiquette les hôtes par surface ⇒ on CONSTRUIT**
+1. **`recon.md` est alphabétique et sans verdict.** `_build_assets` (`orchestrator/recon_pipeline.py` l.873) parcourt `for host in sorted(hosts)` ; `render_recon_md` (l.981-1034) écrit la table `## Assets in scope` dans cet ordre, colonnes `host | status | title | tech | cdn | cluster | ports`. Ni score, ni priorité, ni surface. `## Clone clusters` liste les groupes sans conclure, `## Parameters` liste des endpoints, pas des hôtes.
+2. **Le score existe, mais ailleurs.** `score_assets` (`notebook/scoring.py` l.217-260) trie par `(-score, host)` et n'est consommé que par `hunt.md` (`notebook/writer.py::_render_assets`, plafonné à 50 lignes, sans notion de « rien à chasser ») et par le hunt auto (`autohunt.py` l.934 et l.1185, `host_scores`). `recon_pipeline.py` n'importe rien de `bughunter.notebook`. « BH-48 » du brief = §GUIDE1 de ce fichier.
+3. **Le score ne peut PAS servir de verdict.** `ep.auth` est VRAI pour un 401 ET un 403 (`tools/recon/external.py`, `_parse_httpx` / `_parse_ffuf`) : un mur 403 reçoit `auth+3` et les surfaces `auth-flow, cookie, form-body`. Le score ORDONNE les hôtes ; il ne dit pas s'il y a une surface.
+
+### BH65.2 Garde-fous (NON négociables — chacun porté par un I-number, §BH65.5)
+1. **`skip` est une affirmation positive** (I877-I880, I888-I893) : quelque chose a REGARDÉ l'hôte et n'a rien vu. **Règle générale : `skip` seulement si CHAQUE observation reçue sur l'hôte (enregistrement httpx, enregistrement katana, réponse à nos probes, endpoint du ledger, historique Burp) entre dans une description FERMÉE** d'un mur ou d'un redirecteur nu. Tout statut, en-tête, valeur, type de média, techno, balise, phrase ou champ INCONNU donne `unknown` : on n'énumère jamais ce qui est suspect, seulement ce qui est banal. C'est la clause contraignante du brief (« aucun hôte réellement sondable classé skip à tort »).
+2. **Aucun changement de scan** (I882) : mêmes lancements (argv, stdin, ordre), mêmes requêtes HTTP (URL, ordre), mêmes caps, mêmes `endpoints.jsonl`, `steps`, `oos_drops`. BH65 mémorise seulement des réponses DÉJÀ reçues.
+3. **S'appuie sur le score** (I881) : `score_assets` INTOUCHÉ, seul ordre à l'intérieur d'un groupe ; aucun second score.
+4. **Général** (I886) : aucun nom d'hôte, de domaine, de fournisseur d'identité ou de cible ; seulement statuts, redirections, types de média, emplacements de paramètres et le vocabulaire générique existant.
+5. **Vue jamais périmée en silence** (I884, I892) : après CHAQUE `burp import` réussi, même s'il n'apporte que des doublons, le triage est recalculé avec `## Parameters`, dans la même écriture atomique ; des octets identiques ne sont pas réécrits.
+6. **Rien de tronqué** (I883) : chaque hôte classé apparaît exactement une fois ; `_md_clean` sur tout texte d'hôte ou de verdict.
+7. **Zone gelée intouchée** : `emit_finding`, `tools/`, `memory/`, `autohunt.py`, `merge_entries` et `ingest.py` (l'import Burp ne change que dans `run_import`), `cli.py` sauf l'étape (5) de `cmd_burp_import`, `skills/recon/SKILL.md`, `AGENTS.md`. Si un classifieur bloque un agent : respecter, AUCUN contournement, reformulation ni re-routing, ARRÊTER et rapporter.
+8. **Juger ce qui est reçu n'arrête, ne bloque ni n'épuise la mémoire d'un recon ou d'un import que d0eb847 termine** (I893) : aucun blocage, un temps qui croît avec ce qui est reçu, une mémoire bornée par texte (hyp. 1141). Une seule frontière, `_judge(least, juge, …)` : toute `Exception` d'un juge vaut le résultat qui PROUVE LE MOINS, donc coûte un `skip`, jamais un hôte ni le run. `Halt` (une `BaseException`) la traverse. Une réponse qu'on ne sait pas juger marque TOUS les hôtes connus : un nom perdu n'est jamais tu. Aucun texte n'atteint un motif de description sans être borné (moins de 2000 caractères), et chaque motif n'a qu'une façon de lire un texte. Aucun texte de plus de `_MAX_JUDGED` (4 Mi caractères) n'est cherché : il compte comme injugeable, par le même défaut. Hors de la frontière : l'écriture de NOS fichiers (disque plein), qui échoue comme avant.
+
+### BH65.3 Contrat — interface figée
+
+**(1) Verdicts — chaînes EXACTES, quatre niveaux, dans l'ordre d'affichage.**
+
+| niveau | verdict | sens pour l'opérateur |
+|---|---|---|
+| `surface` | `surface: <kinds>` — sous-ensemble non vide de `params,forms,api,auth,write`, dans CET ordre, joint par `,` | à chasser |
+| `unknown` | `unknown: login-redirect` / `not-crawled` / `no-surface-seen` / `redirect` / `only-files-seen` / `forbidden` / `http-<statut>` / `no-status` / `no-response` | preuve insuffisante : à regarder, PAS mort. `only-files-seen` = crawlé, seulement des pages et des fichiers vus : probablement statique, à chasser en dernier |
+| `dup-of` | `dup-of <hôte>` | même page racine que `<hôte>`, lui-même non examiné : chasser `<hôte>` d'abord |
+| `skip` | `skip: redirect-only` / `skip: waf-wall` | regardé, rien à chasser vu |
+
+**(2) Preuve persistée — clé `evidence` par asset de `assets.json`** (additive, optionnelle pour tout lecteur ; schéma `bughunter/assets@2` INCHANGÉ, hyp. 1096) :
+```json
+"evidence": {
+  "answers": [{"path": "/", "port": 443, "status": 301, "redirect": "cross-host", "plain": true}],
+  "probes":  [{"path": "/favicon.ico", "port": 443, "status": 403, "redirect": null, "plain": true}],
+  "crawled": false,
+  "openapi": false,
+  "partial": false
+}
+```
+- `answers` : un élément par enregistrement httpx de l'hôte (passes 1 et 2), trié par URL. `probes` : les réponses DÉJÀ obtenues par `_favicons` et `_fetch_specs` (chemins FIXES du code, jamais un chemin de la cible) sur une origine de l'hôte ; un chemin REÇU (saut RF1, `.js`) n'est jamais persisté. Une probe demandée et restée SANS réponse (délai, refus, erreur de transport) est gardée avec `status: null` : elle interdit tout `skip`.
+- **`plain`** (`_plain`) : la réponse n'est QUE « refusé » ou « va sur un autre hôte ». Description FERMÉE, donc chaque élément inconnu donne FAUX :
+  - statut 403 sans Location et avec un type de média, ou redirection `cross-host` / `upgrade` ; Location réduite à schéma, hôte, port et chemin simple (ni identifiants, ni query, ni fragment, ni `%`, ni `;`), et dont le chemin ne nomme pas l'hôte ;
+  - CHAQUE nom d'en-tête est dans `_PLAIN_HEADERS` et sa valeur entière correspond à son motif (`Set-Cookie`, CSP, `Link`, CORS, `WWW-Authenticate`, `X-Powered-By`, `Alt-Svc`, tout nom inconnu ⇒ FAUX) ; `Server` ∈ une liste de serveurs frontaux avec version et OS seulement (`gunicorn`, `Werkzeug`, `nginx PHP/8` ⇒ FAUX) ; un nom donné deux fois ⇒ FAUX ;
+  - CHAQUE techno est, au nom EXACT hors version, dans `_PLAIN_TECH` ;
+  - titre, phrase de statut HTTP et corps, balises de `_PLAIN_TAG` ôtées (sans attribut, sauf le lien vers la Location exacte) et entités décodées, ne contiennent que les phrases par défaut de `_PLAIN_TEXT` ; corps vide admis ;
+  - httpx : de plus, toutes les clés de l'enregistrement sont dans `_HTTPX_KEYS`, `failed` absent ou faux, `GET`, `PageType` vide / `error` / `nonerror`, les champs de tête disent la même chose que `header`, et `port`, `scheme`, `path` disent la même chose que `url` ; tailles bornées (`_PLAIN_SIZE`, `_PLAIN_COUNT`) ;
+  - katana (`_katana_plain`) : l'écho de la graine (sans `#` ni `@`), ou un enregistrement sur la graine, en `GET`, aux seules clés de `_KATANA_KEYS`, sans `tag`, `attribute` ni `source` (sinon une PAGE l'a cité), dont la réponse est elle-même `plain`. Toute autre ligne ⇒ l'hôte crawlé est `partial`.
+- `redirect` : `null` hors 3xx, sinon, par `redirect_class` : `unusable` (Location absente/tronquée/masquée, ou vers un hôte INTERNE, `_internal` : adresse non publique, nom sans point, suffixe réservé à l'usage privé `localhost` / `local` / `internal` ; c'est une application mal réglée, pas un redirecteur), `upgrade` (même hôte, autre origine, même chemin, ET cette origine a elle-même répondu ; sinon `same-host`), `same-host`, `login` (autre hôte ET (la Location porte une query OU un mot d'`AUTH_WORDS` dans hôte/chemin)), `cross-host` (autre hôte, rien de cela). Les hôtes sont comparés comme le fait la garde : en minuscules, sans point final (`https://h./` est `h`).
+- `crawled` : VRAI seulement si CHAQUE URL de `answers` non-`upgrade` a été donnée à katana et que ce crawl a GARDÉ au moins une URL dans le scope AUTRE que la graine. Une ligne écartée (hors scope, illisible) ne compte PAS : `panic: could not start` n'est pas un crawl. Katana absent, refusé, expiré, muet, ou qui ne fait que répéter la graine ⇒ FAUX.
+- `openapi` : une spec a été ACCEPTÉE sur une origine de l'hôte.
+- `partial` : recon a REÇU, au sujet de l'hôte, quelque chose qu'aucun fait `plain` ne porte. Absent ou non booléen ⇒ lu VRAI. Un booléen seul est persisté, jamais le texte. Sources, toutes déjà en mémoire :
+  - katana, pour l'hôte crawlé : toute ligne non `plain` ; ffuf, pour l'hôte visé : toute sortie autre qu'UN rapport aux clés connues et à `results` vide (`_ffuf_plain`, TOUTES les lignes) ;
+  - nmap (`_nmap_plain`) : le document doit être entier et entrer dans la table FERMÉE `_NMAP` (couple parent/élément → attributs admis, valeur imposée après `=`), sans aucun texte ; chaque IP lancée y a UN `<host>` à UNE adresse ; chaque port y est dit une fois, avec un seul état. Sinon il marque les IP lancées et chaque hôte qui résout vers l'une d'elles ;
+  - httpx : une réponse non `plain` qu'aucun asset ne porte (URL refusée par le scope) marque son propre hôte ;
+  - pour les AUTRES hôtes, tout ce qui les NOMME (`named_hosts`) : lignes httpx (champs DNS exclus : un CNAME n'est pas une réponse), katana, ffuf, gau, nuclei ; en-têtes, phrase de statut et corps de TOUTES les réponses de notre client (favicon, specs, sauts RF1, `.js`). Une ligne httpx illisible, une ligne gau non gardée ou une ligne nuclei marque aussi l'hôte lui-même. Les lignes gau d'un même hôte sont cherchées en UNE fois. La sortie d'un outil est cherchée par blocs de lignes ENTIÈRES d'au plus `_MAX_JUDGED` (`_named_in`) : longue mais faite de lignes courtes, elle reste jugée ; une seule ligne plus longue marque tous les hôtes.
+- **`named_hosts(text, hosts, own)`** : règle GROSSIÈRE, sans liste d'écritures. Les échappements (`%XX`, `%uXXXX`, `\xXX`, `\uXXXX`, `\u{…}`, octal, entités HTML nommées ou numériques, et `\n \r \t \b \f \v` écrits en deux caractères, comme dans le JSON de Burp : lus comme une espace) sont défaits par tours, en trois passes de 6 tours au plus, de la moins destructrice à la plus destructrice (`_undo`) : ceux d'un point, d'un tiret ou d'un signe d'échappement ; ceux de tout caractère ASCII qui n'est ni lettre ni chiffre ; tous. Un code numérique est lu ENTIER, zéros de tête ôtés, 7 chiffres au plus : aucune longueur ne fait échouer la conversion. CHAQUE étape est cherchée dès qu'elle est produite, à commencer par le texte tel qu'écrit, puis oubliée : minuscules APRÈS décodage, réduction à `[a-z0-9]`, comparaison. Un nom trouvé à une étape reste trouvé : une étape qui en abîme un autre (`100%ad.x`, `a&notify.x`) ne l'efface pas. Un octal s'arrête à `\377`, comme en JavaScript (`\564` = `.` puis `4`). **Non couvert (§BH65.8)** : un nom dont le DÉBUT en clair se lit aussi comme un échappement (`?a=1&amp%2Ex%2Eexample`, `100%25h%2Ex%2Eexample`) et qui est par ailleurs échappé ou coupé ; les cas `100%ad%2Ex` et `&notify%2Ex` sont trouvés, parce que leur faux échappement ne donne pas un signe. Donc ni `\x2F`, `%252F`, `\u002D`, ni `"a." + "example"` ne cachent un nom. Elle peut nommer trop : elle coûte alors un `skip`, jamais l'inverse. Les IP suivent la même règle. Un hôte dont les lettres sont contenues dans celles de l'hôte qui parle (`ab.x` / `a-b.x`, `app.x` / `webapp.x`, l'apex) est cherché là où le nom de ce dernier, TEL QU'ÉCRIT, a été ôté AVANT la réduction ; tout autre hôte est cherché dans le texte entier.
+
+- **Résultat le moins probant, par juge** (`_judge`) :
+
+| juge | à défaut |
+|---|---|
+| `_names` (dans `named_hosts`), texte trop long compris | tous les hôtes connus sauf celui qui parle |
+| `_ProbeLog._hear` (réponse de notre client ; corps trop long, refusé AVANT toute copie) | tous les hôtes connus ET celui qui répond sont `partial` ; fait sans statut, non `plain` |
+| `_hear_httpx` (une ligne) | tous les hôtes connus `partial` ; ligne non `plain` |
+| `_katana_plain`, `_ffuf_plain`, `_nmap_plain` | FAUX : hôte crawlé, hôte visé, IP lancées `partial` |
+| `_host_evidence` | `evidence: null`, lu comme un inventaire sans preuve : jamais `skip` |
+| `triage_hosts`, `_ledger_view`, `_md_triage` | ligne `_MD_TRIAGE_STALE` |
+| `splice_parameters_section` (au rafraîchissement) | section laissée telle quelle ; le triage est refait quand même |
+
+**Audit des champs reçus (complet ; le reviewer et le verifier contrôlent CE tableau, un champ absent est un défaut).** « Reçu » = stdout des outils, réponses rendues par notre client, texte rendu par Burp. F = fermé sur une valeur ou un motif entier ; B = borné ; N = noms d'autres hôtes cherchés ; I = ignoré, raison donnée.
+
+| source | champ | traitement |
+|---|---|---|
+| httpx | toute clé inconnue, clé doublée, ligne illisible | F : non `plain` (ligne illisible : hôtes nommés) |
+| httpx | `url` | F : http(s), sert de référence à `scheme`, `port`, `path` |
+| httpx | `method`, `failed`, `status_code`, `title`, `webserver`, `tech`, `content_type`, `location`, `header` | F, N |
+| httpx | `knowledgebase` | F : `PageType` ∈ {vide, `error`, `nonerror`}, `pHash` nul, aucune autre clé |
+| httpx | `content_length` ; `words`, `lines` | B : < 2000 octets ; < 200 |
+| httpx | `input` | I, N : notre propre stdin |
+| httpx | `timestamp`, `time` | I : horloge de l'outil |
+| httpx | `a`, `aaaa`, `cname`, `resolvers`, `host`, `host_ip` | I : DNS, pas une réponse de l'hôte (les IP servent aux ports) |
+| httpx | `cdn`, `cdn_name`, `cdn_type` | I, N : déduits de l'IP ou du CNAME par la table interne de httpx |
+| katana | clé inconnue ou doublée, `error`, `forms`, autre URL, autre méthode, ligne illisible | F : hôte crawlé `partial`, N |
+| katana | `tag`, `attribute`, `source` | F : vides |
+| katana | `status_code`, `headers`, `technologies` ; `content_length` | F ; B |
+| katana | `timestamp` | I : horloge |
+| ffuf | toutes les lignes ; `results` ; clés | F : une ligne, `[]`, clés connues ; N |
+| ffuf | `commandline`, `time`, `config` | I, N : écho de notre lancement |
+| gau | ligne gardée ; non gardée | F par le ledger (`_known`) ; N, hôte propre compris |
+| nuclei | toute ligne | N, hôte propre compris ; un signal rattaché va au ledger (`notes`, F) |
+| nmap | place et nom de chaque élément, NOMS d'attributs, texte libre | F : table `_NMAP`, aucun texte |
+| nmap | `address` (`addr`, `addrtype`), `status`, `protocol`, `portid`, `state` (port et `extraports`), `finished exit` | F : une adresse `ipv4` par `<host>`, les `<host>` = les IP lancées, une fois chacune ; `up` ; `tcp` ; port demandé ; `open`, `closed`, `filtered` (`extraports` : pas `open`) ; `success`, sans `errormsg` ; un port `open` doit avoir répondu |
+| nmap | même port dit deux fois, deux `state`, aucun `state` ; adresse MAC | F : refusés |
+| nmap | VALEURS de `service` (`name`, `method`, `conf`), `reason`, `reason_ttl`, `count`, `ports` d'`extrareasons`, `summary`, dates, durées, versions, `args`, `hosts up/down` ; commentaires et doctype | I : table de ports de nmap (pas de `-sV`), mesures, notre lancement |
+| subfinder | ligne | I : dit qu'un nom existe, pas ce que l'hôte répond |
+| notre client | `status`, `reason`, `headers` (`Set-Cookie`, `Location` compris), `body` | F, N |
+| notre client | exception ou délai | F : `status: null`, jamais `plain` |
+| notre client | `url`, `sent`, `elapsed_ms` | I : notre requête (redirections non suivies), mesure |
+| en-têtes | valeur de chaque nom admis | F ; `cf-ray`, `x-amz-cf-id`, `via`, `Reference #` : identifiants opaques, F par leur forme |
+| Burp | texte brut entier de chaque page | N, hôte propre compris (`mark_seen`) |
+| Burp | `ignored_blocks` (blocs MCP non textuels) ; `is_error`, `op`, `offset`, `nbytes` | I : le client gelé COMPTE ces blocs sans en garder le contenu, aucun nom à y lire (§BH65.8) ; état et mesures de notre lecture |
+| ledger | tout champ d'`Endpoint` sauf `id`, `ts` | F (`_known`) ; `id`, `ts` : I, posés par nous |
+| tous | stderr, code de retour, délai dépassé | I : dit comment l'OUTIL s'est terminé ; ce qu'il avait imprimé est jugé comme le reste |
+
+**(3) Précédence — première ligne vraie.** « vivantes » = `answers` moins `upgrade` (toutes, si toutes le sont). « **uniforme** » (`_uniform`), condition COMMUNE à tout `skip` = `partial` faux ; CHAQUE réponse (`answers` et `probes`) est `plain` ET un 403, `cross-host` ou `upgrade` ; tout port ouvert connu a répondu ; et CHAQUE endpoint du ledger sur l'hôte est « connu » (`_known`) : lisible, source EXACTEMENT `recon`, `GET`, ni param, ni `tested_for`, ni `notes`, type vide ou `text/html`, `auth` seulement avec 403, URL sans `?`, `#` ni `@`, au port et au chemin d'une réponse observée, de statut absent ou égal au sien. Tout enregistrement de source `burp` interdit donc `skip`.
+
+| # | condition | verdict |
+|---|---|---|
+| 1 | un endpoint du ledger donne un kind, ou `openapi` | `surface: …` |
+| 2 | `answers` vide | `unknown: no-response` |
+| 3 | `clone_of` = X ≠ soi, X listé, et statut 2xx + titre non vide + longueur > 0 + favicon + tech + type de média tous ÉGAUX | `dup-of X` |
+| 4 | une vivante est `login` | `unknown: login-redirect` |
+| 5 | toutes les vivantes sont 403 | `skip: waf-wall` si uniforme ET aucune probe `cross-host` ET, sur le port de CHAQUE vivante, ≥ `MIN_DENIED_PROBES` (3) chemins de probes en 403 ; sinon `unknown: forbidden` |
+| 6 | toutes les vivantes sont des redirections | `skip: redirect-only` si uniforme ET toutes `cross-host` ET, sur le port de CHAQUE vivante, (≥ 1 probe `cross-host` OU ≥ 3 chemins 403) ; sinon `unknown: redirect` |
+| 7 | une vivante est 2xx, `crawled` faux | `unknown: not-crawled` |
+| 8 | une vivante est 2xx, `crawled` vrai | `unknown: only-files-seen` si toutes les vivantes sont 200 et que le ledger n'a que des `GET` sans query sur la racine, une page `.html`/`.htm` ou un fichier HORS JavaScript ; sinon `unknown: no-surface-seen`. JAMAIS `skip` (hyp. 1114) |
+| 9 | sinon | `unknown: http-<premier statut non 3xx>`, ou `unknown: no-status` |
+
+Kinds (`surface_kinds`, par endpoint) : `params` = param `query`/`path` ou query dans l'URL ; `forms` = param d'emplacement ou de source `form` ; `api` = type de média JSON (QUEL QUE SOIT le statut), param `body`, source `openapi`, ou chemin d'API au sens de `surfaces_of` ; `auth` = 401, ou mot d'`AUTH_WORDS` dans le chemin ; `write` = méthode d'écriture sans `forms` ni `api`. Un chemin SEUL (`api`, `auth`) ne compte pas sur un statut 403/404/410. Un fichier statique en `GET` ne donne aucun kind (`app.css?v=3` n'est pas une surface, mais interdit `only-files-seen`). `ep.auth` ne donne JAMAIS un kind (§BH65.1(3)) ; hors 401/403 il interdit seulement `skip`.
+
+**(4) Code de référence `notebook/scoring.py`** (AJOUT en fin de module + `Mapping` dans l'import `collections.abc` et `replace` dans celui de `dataclasses` ; aucune définition existante modifiée). Exécuté par l'architecte dans un clone jetable (`ruff`, `mypy --strict`, table §BH65.4). Docstrings comprises : le bloc REMPLACE tel quel celui de l'arbre de travail :
+```python
+# --- BH65 (PLAN §BH65.3): surface triage ------------------------------------------------------
+# One PURE, TOTAL, deterministic verdict per host, on top of :func:`score_assets` (never a second
+# score). ``skip`` is a POSITIVE claim: something looked at the host and saw nothing to hunt.
+# Missing, malformed or contradictory evidence yields ``unknown``, never ``skip``.
+
+TIERS: Final = ("surface", "unknown", "dup-of", "skip")  # display order
+UNKNOWN_ORDER: Final = ("login-redirect", "not-crawled", "no-surface-seen", "redirect",
+                        "only-files-seen", "forbidden", "http-", "no-status",
+                        "no-response")  # display order
+KINDS: Final = ("params", "forms", "api", "auth", "write")  # order inside a surface verdict
+REDIRECT_CLASSES: Final = ("upgrade", "same-host", "cross-host", "login", "unusable")
+MIN_DENIED_PROBES: Final = 3
+_DEAD: Final = frozenset({403, 404, 410})
+_FILE_SUFFIXES: Final = tuple(s for s in STATIC_SUFFIXES if s not in (".js", ".mjs", ".map")) + (
+    ".html", ".htm", ".pdf", ".webp", ".ttf", ".otf", ".eot")
+
+
+@dataclass(frozen=True)
+class HostTriage:
+    """The triage of one host: its tier, the EXACT verdict string, and the existing score."""
+
+    host: str
+    tier: str
+    verdict: str
+    score: int
+    priority: str
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """One answer recon already received from the host, ``redirect`` being ``None`` or one of
+    :data:`REDIRECT_CLASSES`."""
+
+    path: str
+    port: int | None
+    status: int | None
+    redirect: str | None
+    plain: bool
+
+
+@dataclass(frozen=True)
+class _Evidence:
+    """The ``evidence`` key of an ``assets.json`` entry, every invalid field at the value that
+    proves the LEAST (§BH65.3(2))."""
+
+    answers: tuple[_Seen, ...]
+    probes: tuple[_Seen, ...]
+    crawled: bool
+    openapi: bool
+    partial: bool
+
+
+def _int(value: object) -> int | None:
+    """``value`` when it is an ``int`` (never a ``bool``), else ``None``: always hashable."""
+    return value if type(value) is int else None
+
+
+def _maps(value: object) -> list[Mapping[str, object]]:
+    """The mappings of a list; ``[]`` for anything else."""
+    return [v for v in value if isinstance(v, Mapping)] if isinstance(value, list) else []
+
+
+def _seen(item: Mapping[str, object]) -> _Seen:
+    """Total reader of one ``answers`` / ``probes`` item; an unknown redirect is ``unusable``."""
+    redirect = item.get("redirect")
+    path = item.get("path")
+    return _Seen(
+        path=path if isinstance(path, str) and path else "/", port=_int(item.get("port")),
+        status=_int(item.get("status")),
+        redirect=None if redirect is None else
+        redirect if isinstance(redirect, str) and redirect in REDIRECT_CLASSES else "unusable",
+        plain=item.get("plain") is True)
+
+
+def _evidence(entry: Mapping[str, object]) -> _Evidence:
+    """The host's evidence. Without the key (older inventory) the ``status`` alone is kept as one
+    not plain answer, which can never support a ``skip``."""
+    raw = entry.get("evidence")
+    if isinstance(raw, Mapping):
+        return _Evidence(tuple(_seen(i) for i in _maps(raw.get("answers"))),
+                         tuple(_seen(i) for i in _maps(raw.get("probes"))),
+                         raw.get("crawled") is True, raw.get("openapi") is True,
+                         raw.get("partial") is not False)
+    status = _int(entry.get("status"))
+    if status is None:
+        return _Evidence((), (), False, False, True)
+    redirect = "unusable" if 300 <= status < 400 else None
+    return _Evidence((_Seen("/", None, status, redirect, False),), (), False, False, True)
+
+
+def _path(ep: Endpoint) -> str:
+    """The endpoint path without its query, ``/`` when empty."""
+    return ep.path.split("?", 1)[0] or "/"
+
+
+def surface_kinds(ep: Endpoint) -> frozenset[str]:
+    """The :data:`KINDS` one ledger endpoint proves (§BH65.3(3)); empty when it proves none.
+
+    A path ALONE (``api``, ``auth``) does not count on a 403 / 404 / 410, and a static file read
+    with ``GET`` gives nothing. ``ep.auth`` is NEVER read: recon sets it on a 403 too, so a wall
+    would look like a login (§BH65.1(3))."""
+    path = _path(ep).lower()
+    if path.endswith(STATIC_SUFFIXES) and ep.method.upper() not in WRITE_METHODS:
+        return frozenset()
+    params = [p for p in ep.params if isinstance(p, dict)] if isinstance(ep.params, list) else []
+    where = {str(p.get("in")) for p in params}
+    sources = {str(p.get("source")) for p in params}
+    surfaces = surfaces_of(ep, frozenset())
+    json_type = isinstance(ep.content_type, str) and "json" in ep.content_type.lower()
+    status = _int(ep.status)
+    alive = status not in _DEAD
+    kinds: set[str] = set()
+    if where & {"query", "path"} or "query-param" in surfaces:
+        kinds.add("params")
+    if "form" in where or "form" in sources:
+        kinds.add("forms")
+    if json_type or "body" in where or "openapi" in sources or ("api" in surfaces and alive):
+        kinds.add("api")
+    if status == 401 or (alive and any(w in path for w in AUTH_WORDS)):
+        kinds.add("auth")
+    if ep.method.upper() in WRITE_METHODS and not kinds & {"forms", "api"}:
+        kinds.add("write")
+    return frozenset(kinds)
+
+
+def _same_page(entry: Mapping[str, object], other: Mapping[str, object] | None) -> bool:
+    """Whether ``entry`` serves the same REAL root page (2xx, titled, non-empty) as ``other``,
+    another listed host: identical error pages are not a duplicate."""
+    if other is None or other is entry:
+        return False
+    status, length, title = (_int(entry.get("status")), _int(entry.get("content_length")),
+                             entry.get("title"))
+    return (status is not None and 200 <= status < 300 and length is not None and length > 0
+            and isinstance(title, str) and bool(title.strip())
+            and all(entry.get(k) == other.get(k) for k in
+                    ("status", "content_length", "title", "favicon_hash", "tech",
+                     "content_type")))
+
+
+def _known(ep: Endpoint, facts: Sequence[_Seen]) -> bool:
+    """Whether a ledger record says nothing more than ``facts``: written by recon, never touched
+    since, a bare ``GET`` of a URL that answered, with the status it answered."""
+    if not endpoint_usable(ep):
+        return False
+    try:
+        split = urlsplit(ep.url)
+        port = split.port or {"http": 80, "https": 443}.get(split.scheme.lower())
+    except ValueError:
+        return False
+    status = _int(ep.status)
+    return (not set("?#@") & set(ep.url)
+            and (split.hostname, split.path or "/") == (ep.host.lower(), _path(ep))
+            and (ep.source, ep.method, ep.params, ep.tested_for, ep.notes) == (
+                "recon", "GET", [], [], "")
+            and ep.content_type in ("", "text/html") and (ep.auth is False or status == 403)
+            and any((s.port, s.path) == (port, split.path or "/")
+                    and (ep.status is None or status == s.status) for s in facts))
+
+
+def _uniform(entry: Mapping[str, object], ev: _Evidence, eps: Sequence[Endpoint]) -> bool:
+    """The precondition of EVERY ``skip`` (§BH65.3(3)): all that was received about the host is
+    plain — a 403 or a redirect elsewhere — every open port answered, and the ledger knows
+    nothing more."""
+    facts, ports = (*ev.answers, *ev.probes), entry.get("ports")
+    answered = {s.port for s in ev.answers} - {None}
+    return (not ev.partial and isinstance(ports, list)
+            and all(s.plain and (s.status == 403 or s.redirect in ("cross-host", "upgrade"))
+                    for s in facts)
+            and all(_int(p) in answered for p in ports) and all(_known(ep, facts) for ep in eps))
+
+
+def _only_files(ev: _Evidence, live: Sequence[_Seen], eps: Sequence[Endpoint]) -> bool:
+    """Whether a crawled host showed pages and files only. NEVER a ``skip``: no tool hands recon
+    the content of a page, so nothing says what its scripts do."""
+    return all(s.status == 200 for s in live) and all(
+        endpoint_usable(ep) and ep.method.upper() == "GET" and "?" not in ep.url
+        and (_path(ep) == "/" or _path(ep).lower().endswith(_FILE_SUFFIXES)) for ep in eps)
+
+
+def classify_host(entry: Mapping[str, object], eps: Sequence[Endpoint],
+                  others: Mapping[str, Mapping[str, object]]) -> tuple[str, str]:
+    """``(tier, verdict)`` — first matching row of §BH65.3(3). PURE and TOTAL.
+
+    ``entry`` is the host's ``assets.json`` entry, ``eps`` its usable ledger endpoints, ``others``
+    every triaged entry by lowercase host. Each ``skip`` needs a complete set of POSITIVE
+    evidence; whatever is missing falls back to the ``unknown`` of the same row."""
+    ev = _evidence(entry)
+    kinds: set[str] = {"api"} if ev.openapi else set()
+    for ep in filter(endpoint_usable, eps):
+        kinds |= surface_kinds(ep)
+    if kinds:
+        return "surface", "surface: " + ",".join(k for k in KINDS if k in kinds)
+    if not ev.answers:
+        return "unknown", "unknown: no-response"
+    rep = entry.get("clone_of")
+    if isinstance(rep, str) and _same_page(entry, others.get(rep.lower())):
+        return "dup-of", f"dup-of {rep.lower()}"
+    live = [s for s in ev.answers if s.redirect != "upgrade"] or list(ev.answers)
+    uniform = _uniform(entry, ev, eps)
+    if any(s.redirect == "login" for s in live):
+        return "unknown", "unknown: login-redirect"
+    away = {p.port for p in ev.probes if p.redirect == "cross-host"}
+    # Each answering port is judged on its OWN probes: another port may serve something else.
+    walled = {s.port for s in live if len(
+        {p.path for p in ev.probes if p.status == 403 and p.port == s.port}) >= MIN_DENIED_PROBES}
+    if all(s.status == 403 for s in live):
+        wall = uniform and not away and all(s.port in walled for s in live)
+        return ("skip", "skip: waf-wall") if wall else ("unknown", "unknown: forbidden")
+    if all(s.redirect is not None for s in live):
+        gone = (uniform and all(s.redirect == "cross-host" for s in live)
+                and all(s.port in away | walled for s in live))
+        return ("skip", "skip: redirect-only") if gone else ("unknown", "unknown: redirect")
+    if any(s.status is not None and 200 <= s.status < 300 for s in live):
+        if not ev.crawled:
+            return "unknown", "unknown: not-crawled"
+        return "unknown", ("unknown: only-files-seen" if _only_files(ev, live, eps)
+                           else "unknown: no-surface-seen")
+    status = next((s.status for s in live if s.status is not None and s.redirect is None), None)
+    return "unknown", "unknown: no-status" if status is None else f"unknown: http-{status}"
+
+
+def _unknown_rank(row: HostTriage) -> int:
+    """The position of an ``unknown`` reason in :data:`UNKNOWN_ORDER`; 0 for any other tier."""
+    reason = row.verdict.removeprefix("unknown: ")
+    return next((i for i, r in enumerate(UNKNOWN_ORDER)
+                 if row.tier == "unknown" and reason.startswith(r)), 0)
+
+
+def triage_hosts(assets_doc: object | None,
+                 endpoints: Sequence[Endpoint]) -> list[HostTriage] | None:
+    """One :class:`HostTriage` per in-scope host, sorted by (tier, verdict group, -score, host);
+    ``None`` when ``assets_doc`` is not a usable inventory. PURE, TOTAL, independent of the order
+    of the assets. A host only the ledger knows (gau, Burp) is triaged too. A final dot names the
+    same host, as for the guard: one row, never a ``skip``."""
+    if not isinstance(assets_doc, Mapping) or usable_assets(assets_doc) is None:
+        return None
+    endpoints = [replace(ep, host=ep.host.rstrip(".")) if isinstance(ep.host, str)
+                 and ep.host.endswith(".") else ep for ep in endpoints]
+    by_host: dict[str, list[Endpoint]] = {}
+    for ep in endpoints:
+        if isinstance(ep.host, str) and ep.host:  # an unreadable record still forbids a skip
+            by_host.setdefault(ep.host.lower(), []).append(ep)
+    entries: dict[str, Mapping[str, object]] = {}
+    dotted: dict[str, Mapping[str, object]] = {}
+    for entry in _maps(assets_doc.get("assets")):
+        host = entry.get("host")
+        if isinstance(host, str) and (name := host.lower().rstrip(".")):
+            (dotted if host.endswith(".") else entries).setdefault(name, entry)
+    for name, entry in dotted.items():
+        kept = entries.get(name, entry)
+        raw = kept.get("evidence")
+        entries[name] = {**kept, "evidence": {**raw, "partial": True}
+                         if isinstance(raw, Mapping) else None}
+    # A resolved IP that no scope asset admits (fmt "") is not a host of the scope.
+    entries = {h: e for h, e in entries.items() if e.get("fmt") != "" or h in by_host}
+    for host in by_host:
+        entries.setdefault(host, {"host": host})
+    verdicts = {h: classify_host(e, by_host.get(h, []), entries) for h, e in entries.items()}
+    # A clone with a surface of its own is scored as itself.
+    doc = {**assets_doc, "assets": [
+        {**e, "host": h, "clone_of": None if verdicts[h][0] == "surface" else e.get("clone_of")}
+        for h, e in sorted(entries.items())]}
+    scores = {s.host: s for s in score_assets(doc, endpoints)}
+    rows = [HostTriage(h, tier, verdict, scores[h].score, scores[h].priority)
+            for h, (tier, verdict) in verdicts.items()]
+    return sorted(rows, key=lambda r: (TIERS.index(r.tier), _unknown_rank(r),
+                                       "" if r.tier == "surface" else r.verdict,
+                                       -r.score, r.host))
+```
+
+**(5) Modifications de référence `orchestrator/recon_pipeline.py`, `integrations/burp_mcp/importer.py` et `cli.py`** (même statut ; diff COMPLET depuis d0eb847, il remplace l'état actuel de l'arbre ; la docstring et le contrat de `splice_parameters_section` sont à CONSERVER, étendus à `_splice_section`) :
+```diff
+diff --git a/src/bughunter/cli.py b/src/bughunter/cli.py
+index a42756a..4bfc55f 100644
+--- a/src/bughunter/cli.py
++++ b/src/bughunter/cli.py
+@@ -2362,14 +2362,12 @@ def cmd_burp_import(args: argparse.Namespace) -> int:
+     _burp_import_record(record_path, report, memory.now_iso())
+     if not report.ran:
+         return _fail(f"burp import: {report.note}{failure}; endpoints.jsonl unchanged")
+-    # (5) the human view: its parameters section only, and only when the ledger changed.
+-    if report.imported + report.updated > 0:
+-        endpoints = [ep for ep in memory.endpoints() if ep.source in MERGE_SOURCES]
+-        try:
+-            refresh_parameters_view(config.target_dir(args.target), endpoints)
+-        except OSError as exc:
+-            print(f"note: parameters view not refreshed ({type(exc).__name__})",
+-                  file=sys.stderr)
++    # (5) the human view: its parameters and triage sections; the same bytes are not rewritten.
++    endpoints = [ep for ep in memory.endpoints() if ep.source in MERGE_SOURCES]
++    try:
++        refresh_parameters_view(config.target_dir(args.target), endpoints, memory, guard)
++    except OSError as exc:
++        print(f"note: parameters view not refreshed ({type(exc).__name__})", file=sys.stderr)
+     print("\n".join(_burp_import_lines(report, args.target)))
+     return 0
+ 
+diff --git a/src/bughunter/integrations/burp_mcp/importer.py b/src/bughunter/integrations/burp_mcp/importer.py
+index 74b1745..15c2340 100644
+--- a/src/bughunter/integrations/burp_mcp/importer.py
++++ b/src/bughunter/integrations/burp_mcp/importer.py
+@@ -10,20 +10,23 @@ Merge (hyp. 603): an entry whose ``(METHOD, canonical URL)`` matches a ``recon``
+ record (the LAST one of the fold) gets a NEW VERSION of that record (same id, same ts, other
+ fields intact) ONLY when its params change; any other source (``id_map``, ``*_config``,
+ ``*_autohunt``…) is never a candidate nor modified. No match => a new ``source: "burp"``
+-record. A re-import of the same history appends nothing.
++record. A re-import of the same history appends nothing. BH65: a host the raw history names but
++the merge leaves no trace of gets one (:func:`mark_seen`), outside the counters.
+ """
+ 
+ from __future__ import annotations
+ 
+-from collections.abc import Mapping, Sequence
++from collections.abc import Mapping, Sequence, Set
+ from dataclasses import dataclass, replace
+ from typing import Any, Final
+ 
+ from bughunter.memory import Endpoint, Memory
+-from bughunter.orchestrator.recon_pipeline import templated_path
++from bughunter.orchestrator.recon_pipeline import named_hosts, templated_path
+ from bughunter.security import ScopeGuard
+ from bughunter.tools.recon.params import ParamItem, make_param, merge_params, path_id_param
+ 
++from .allowlist import ReadOp
++from .client import ToolPage
+ from .config import BurpMcpConfig
+ from .ingest import (
+     BURP_SOURCE,
+@@ -45,6 +48,7 @@ __all__ = [
+ ]
+ 
+ MERGE_SOURCES: Final = frozenset({"recon", "burp"})
++BURP_SEEN: Final = "burp:seen"  # ``notes`` of a recon record whose host the history names
+ 
+ 
+ @dataclass(frozen=True)
+@@ -123,6 +127,37 @@ def merge_entries(memory: Memory, entries: Sequence[BurpEntry]) -> LedgerMerge:
+     return LedgerMerge(imported=imported, updated=updated, duplicates=duplicates)
+ 
+ 
++class _HistoryTap:
++    """Forwards every page UNCHANGED and keeps which ``hosts`` it names, never its text."""
++
++    def __init__(self, reader: HistoryReader, hosts: Set[str]) -> None:
++        self._reader = reader
++        self._hosts = hosts
++        self.named: set[str] = set()
++
++    def read_page(self, op: ReadOp, *, offset: int, count: int) -> ToolPage:
++        page = self._reader.read_page(op, offset=offset, count=count)
++        for text in page.texts:
++            self.named |= named_hosts(text, self._hosts)
++        return page
++
++
++def mark_seen(memory: Memory, named: Set[str]) -> None:
++    """BH65 (PLAN §BH65.3(5)): leave ONE trace per host ``named`` by the history and of which the
++    ledger holds only bare recon records — else what Burp saw there and the merge does not keep
++    (a duplicate, a dropped item, a header) would be forgotten. A new version of one record, same
++    id, ``notes`` only: no counter and no lead depends on it; the surface agent sees it like any
++    other note. Idempotent."""
++    bare: dict[str, Endpoint | None] = {}
++    for ep in memory.endpoints():
++        host = str(ep.host).lower()
++        plain = ep.source == "recon" and not ep.params and not ep.notes
++        bare[host] = ep if plain and bare.get(host, ep) is not None else None
++    for host in sorted(named):
++        if (quiet := bare.get(host)) is not None:
++            memory.add_endpoint(replace(quiet, notes=BURP_SEEN))
++
++
+ def run_import(reader: HistoryReader, guard: ScopeGuard, memory: Memory, *,
+                config: BurpMcpConfig) -> BurpImportReport:
+     """Read the proxy history (all-or-nothing), filter it by the scope, merge it.
+@@ -130,11 +165,14 @@ def run_import(reader: HistoryReader, guard: ScopeGuard, memory: Memory, *,
+     A :class:`~.errors.BurpError` while reading propagates with NOTHING persisted; a page
+     Burp flagged ``isError`` => ``ran=False`` (``NOTE_REFUSED``), nothing persisted either.
+     Otherwise ``ran=True`` with the counters (``dropped``: the 8 kinds, 0 included)."""
+-    fetch = fetch_history(reader, config.limits)
++    # Only a host already in the ledger can be marked: the merge never makes one bare.
++    tap = _HistoryTap(reader, {str(ep.host).lower() for ep in memory.endpoints()})
++    fetch = fetch_history(tap, config.limits)
+     if fetch.refused:
+         return BurpImportReport.not_run(NOTE_REFUSED)
+     result = ingest_items(fetch, config.item_fields, guard)
+     merge = merge_entries(memory, result.entries)
++    mark_seen(memory, tap.named)
+     return BurpImportReport(
+         ran=True, note="", fetched=result.fetched, imported=merge.imported,
+         updated=merge.updated, duplicates=merge.duplicates,
+diff --git a/src/bughunter/orchestrator/recon_pipeline.py b/src/bughunter/orchestrator/recon_pipeline.py
+index fa93f41..b0e1ed9 100644
+--- a/src/bughunter/orchestrator/recon_pipeline.py
++++ b/src/bughunter/orchestrator/recon_pipeline.py
+@@ -34,6 +34,7 @@ DURABLE ``start`` record BEFORE the tool, then a ``done`` record in every case.
+ from __future__ import annotations
+ 
+ import hashlib
++import html
+ import ipaddress
+ import itertools
+ import json
+@@ -43,11 +44,14 @@ import re
+ import stat
+ import tempfile
+ import time
+-from collections.abc import Callable, Iterable, Mapping, Sequence
++import xml.etree.ElementTree as ET
++from collections import Counter
++from collections.abc import Callable, Iterable, Mapping, Sequence, Set
+ from contextlib import suppress
+ from dataclasses import dataclass, field
++from functools import lru_cache
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Final
++from typing import TYPE_CHECKING, Final, ParamSpec, TypeVar, cast
+ from urllib.parse import urlsplit
+ 
+ from bughunter.memory import Endpoint, Memory
+@@ -58,6 +62,7 @@ from bughunter.security import (
+     Scope,
+     ScopeAsset,
+     ScopeGuard,
++    TestCategory,
+     halt_for,
+     is_safe_read_url,
+ )
+@@ -65,6 +70,7 @@ from bughunter.security.scope import asset_allows_host
+ from bughunter.tools.base import RunCtx
+ from bughunter.tools.recon.external import (
+     MAX_CNAMES,
++    NMAP_DEFAULT_PORTS_SET,
+     RESPONSE_HEADER_ALLOWLIST,
+     CommandResult,
+     CommandRunner,
+@@ -108,7 +114,11 @@ from bughunter.tools.recon.params import (
+ from bughunter.tools.recon.wordlists import select_wordlist
+ 
+ if TYPE_CHECKING:  # I78: no module of orchestrator/ imports the journal at runtime
+-    from bughunter.tools.http import HttpClient
++    from bughunter.notebook.scoring import HostTriage
++    from bughunter.tools.http import HttpClient, HttpResponse
++
++_P = ParamSpec("_P")
++_T = TypeVar("_T")
+ 
+ # Bound the CIDR expansion of Phase 0 (S6-2.2, hyp. 396).
+ _MAX_CIDR_HOSTS = 256
+@@ -136,6 +146,95 @@ _MAX_MD_PARAM_ROWS: Final = 50
+ # same for "js-extract".
+ _MD_OPTIONAL_SOURCES: Final = frozenset({"burp", "js-extract"})
+ _MD_PARAMETERS_TITLE: Final = "## Parameters"
++_MD_TRIAGE_TITLE: Final = "## Surface triage"
++_MD_TRIAGE_TIERS: Final = ("surface", "unknown", "dup-of", "skip")  # == notebook.scoring.TIERS
++_MD_TRIAGE_LEGEND: Final = (
++    "- skip = looked at, nothing to hunt seen; dup-of X = same root page as X, not examined "
++    "itself: hunt X first; unknown = not enough evidence to skip")
++_MD_TRIAGE_STALE: Final = "- unavailable: assets.json or the ledger is unreadable; run recon again"
++# BH65 (PLAN §BH65.3(2)): the CLOSED description of an answer that only says "denied" or "go to
++# another host". Any key, header name, value, technology, title, tag or sentence outside of it
++# makes the answer not plain, and a host with one such answer is never skipped. The table of
++# §BH65.3(2) says, for every field received, whether it is closed, bounded or why it is ignored.
++# Each pattern has ONE way to read a text (no token can end where the next one may start) and only
++# reads texts shorter than _PLAIN_SIZE: a hostile answer cannot hold recon.
++_PLAIN_SERVER: Final = (
++    r"(?:nginx|apache|openresty|caddy|litespeed|varnish|cloudflare|cloudfront|akamaighost|awselb)"
++    r"(?:/\d{1,5}(?:\.\d{1,5}){0,3})?"
++    r"(?: \((?:ubuntu|debian|centos|red hat enterprise linux|amazon linux|unix)\))?")
++_HTTP_DATE: Final = r"[a-z]{3}, \d\d[ -][a-z]{3}[ -]\d{4} \d\d:\d\d:\d\d gmt"
++_PLAIN_HEADERS: Final = {name: re.compile(value, re.ASCII) for name, value in {
++    "date": _HTTP_DATE, "expires": rf"{_HTTP_DATE}|0|-1", "content-length": r"1?\d{1,3}",
++    "connection": "keep-alive|close", "keep-alive": r"timeout=\d+(?:, ?max=\d+)?",
++    "transfer-encoding": "chunked", "vary": "accept-encoding", "pragma": "no-cache",
++    "cache-control": r"(?:(?:private|public|no-cache|no-store|must-revalidate|(?:s-)?max-?age=\d+)"
++                     r"(?:, ?|$))*",
++    "content-type": r"text/html(?:; ?charset=(?:utf-8|iso-8859-1|us-ascii|windows-1252))?",
++    "server": _PLAIN_SERVER,
++    # no credentials, query, fragment nor escape: any of them may carry a way back
++    "location": r"(?:https?:)?//[a-z0-9.-]+(?::\d+)?(?:/[\w./~-]*)?",
++    "strict-transport-security": r"max-age=\d+(?:; ?includesubdomains)?(?:; ?preload)?",
++    "x-frame-options": "deny|sameorigin", "x-content-type-options": "nosniff",
++    "x-xss-protection": "[01](?:; ?mode=block)?",
++    "referrer-policy": "no-referrer(?:-when-downgrade)?|(?:strict-)?origin"
++                       "(?:-when-cross-origin)?|same-origin|unsafe-url",
++    "mime-version": r"1\.0", "cf-ray": "[0-9a-f]{16}-[a-z]{3}",
++    "cf-cache-status": "dynamic|hit|miss|expired|bypass|stale|revalidated|updating|none",
++    "x-amz-cf-id": r"[\w=-]{1,80}", "x-amz-cf-pop": r"[a-z]{3}\d+-[cp]\d+",
++    "x-cache": "(?:hit|refreshhit|miss|error|redirect) from cloudfront",
++    "via": r"[\d.]{1,3} [0-9a-f]{32}\.cloudfront\.net \(cloudfront\)"}.items()}
++_PLAIN_TECH: Final = frozenset({
++    "nginx", "apache http server", "openresty", "caddy", "litespeed", "varnish", "hsts", "http/3",
++    "cloudflare", "amazon cloudfront", "akamai", "amazon web services", "amazon elb", "ubuntu",
++    "debian", "centos", "red hat"})
++_PLAIN_TAG: Final = re.compile(
++    r'<(?:!doctype html(?: public "-//ietf//dtd html 2\.0//en")?'
++    r'|/?(?:html|head|title|body|center|address|pre|h1|h2|hr|br|p|a)'
++    r'|!-- a padding to disable msie and chrome friendly error page --)\s*/?>')
++_PLAIN_TEXT: Final = re.compile(
++    r"(?:(?:(?:403 )?(?:forbidden|access denied)|(?:30[12378] )?(?:moved permanently|found"
++    r"|moved temporarily|see other|temporary redirect|permanent redirect)"
++    r"|you don't have permission to access"
++    r" (?:this resource|\"?@\"?)(?: on this server)?|the document has moved here"
++    r"|(?:reference #|https://errors\.edgesuite\.net/)[0-9a-f]+(?:\.[0-9a-f]+)*|" + _PLAIN_SERVER
++    + r"(?: @)?) ?\.?(?: |$))*")
++_PROBE_PATHS: Final = ("/favicon.ico", *SPEC_CANDIDATE_PATHS)
++_PLAIN_SIZE: Final = range(-1, 2000)  # bytes or characters; -1 = the tool did not know
++_PLAIN_COUNT: Final = range(200)  # words, lines
++_HTTPX_DNS: Final = frozenset({"a", "aaaa", "cname", "resolvers", "host", "host_ip"})
++_HTTPX_KEYS: Final = _HTTPX_DNS | {
++    "url", "input", "timestamp", "time", "port", "scheme", "path", "method", "failed",
++    "status_code", "lines",
++    "words", "content_length", "cdn", "cdn_name", "cdn_type", "title", "webserver", "tech",
++    "header", "content_type", "location", "knowledgebase"}
++_KATANA_KEYS: Final = (frozenset({"timestamp", "request", "response"}),
++                       frozenset({"method", "endpoint", "tag", "attribute", "source"}),
++                       frozenset({"status_code", "headers", "technologies", "content_length"}))
++_FFUF_KEYS: Final = frozenset({"commandline", "time", "results", "config"})
++# Parent/element -> the attributes nmap may give there; ``=`` : required, with that value.
++_NMAP: Final = {
++    "/nmaprun": "scanner args start startstr version xmloutputversion",
++    "nmaprun/scaninfo": "type protocol numservices services",
++    "nmaprun/verbose": "level", "nmaprun/debugging": "level", "nmaprun/hosthint": "",
++    "hosthint/status": "state=up reason reason_ttl", "hosthint/address": "addr addrtype=ipv4",
++    "hosthint/hostnames": "", "nmaprun/host": "starttime endtime",
++    "host/status": "state=up reason reason_ttl", "host/address": "addr addrtype=ipv4",
++    "host/hostnames": "", "host/ports": "", "host/times": "srtt rttvar to",
++    "ports/extraports": "state=closed|filtered count",
++    "extraports/extrareasons": "reason count proto ports",
++    "ports/port": "protocol=tcp portid=" + "|".join(map(str, sorted(NMAP_DEFAULT_PORTS_SET))),
++    "port/state": "state=open|closed|filtered reason reason_ttl",
++    "port/service": "name method conf",  # nmap's own table of ports, never what a port said
++    "nmaprun/runstats": "", "runstats/finished": "time timestr elapsed summary exit=success",
++    "runstats/hosts": "up down total"}
++# One escape, whole: \n and co, a named entity, then a code in base 16 (three forms), 10 and 8.
++_ESCAPE: Final = re.compile(
++    r"\\[nrtbfv]|&[a-z][a-z0-9]{1,31};?|(?:&#x0*|\\u\{0*)([0-9a-f]{1,6})[;}]?"
++    r"|[\\%]u([0-9a-f]{4})|(?:\\x|%)([0-9a-f]{2})|&#0*([0-9]{1,7});?|\\([0-3][0-7]{2}|[0-7]{1,2})",
++    re.IGNORECASE | re.ASCII)
++# The longest text searched for names (characters): what recon already accepts to read of a .js.
++# Longer, it is not judged (:func:`_judge`): one text can then cost some 200 MiB, not gigabytes.
++_MAX_JUDGED: Final = MAX_JS_BYTES
+ _MAX_MD_TITLE = 80
+ _MAX_MD_HEADER: Final = 120
+ # A path segment that is all digits or a UUID is treated as an object id (IDOR candidate).
+@@ -446,6 +545,304 @@ def _asset_seeds(asset: ScopeAsset) -> _AssetSeeds:
+     return _AssetSeeds()
+ 
+ 
++def _judge(least: _T, judge: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
++    """``judge(...)``, or ``least`` when it raises: THE boundary between what a target or a tool
++    wrote and the run (BH65, PLAN §BH65.2(8)). ``least`` must be what proves the LEAST, so a
++    failure costs a ``skip``, never a host nor the recon. ``Halt`` is no ``Exception``: it goes
++    through."""
++    try:
++        return judge(*args, **kwargs)
++    except Exception:
++        return least
++
++
++def _host_of(url: str) -> str:
++    """The host of an http(s) URL as the guard folds it (lowercase, no final dot), ``""`` for
++    anything else. TOTAL."""
++    return (origin_key(url) or ("", "", 0))[1].rstrip(".")
++
++
++def _internal(host: str) -> bool:
++    """Whether ``host`` can only be reached from inside: an address that is not public, a name
++    without a dot or under a suffix reserved for private use (RFC 6761, RFC 6762, ICANN)."""
++    try:
++        return not ipaddress.ip_address(host).is_global
++    except ValueError:
++        last = host.rpartition(".")[2]
++        return last == host or not last[:1].isalpha() or last in ("localhost", "local", "internal")
++
++
++def named_hosts(text: str, hosts: Set[str], own: str = "") -> set[str]:
++    """The ``hosts`` other than ``own`` that ``text`` names (:func:`_names`); ALL of them when
++    that cannot be told. TOTAL."""
++    return _judge({h for h in hosts if h != own}, _names, text, hosts, own)
++
++
++def _named_in(lines: Iterable[str], hosts: Set[str], own: str = "") -> set[str]:
++    """:func:`named_hosts` over the output of a tool, whole lines at a time and never more than
++    ``_MAX_JUDGED`` at once (a line longer than that alone cannot be told)."""
++    found: set[str] = set()
++    block: list[str] = []
++    room = _MAX_JUDGED
++    for line in lines:
++        if block and len(line) >= room:
++            found |= named_hosts("\n".join(block), hosts, own)
++            block, room = [], _MAX_JUDGED
++        block.append(line)
++        room -= len(line) + 1
++    return found | named_hosts("\n".join(block), hosts, own)
++
++
++def _undo(text: str, level: int) -> str:
++    """``text`` with each escape replaced by its character, by what that is: 0, a dot, a dash or
++    an escape sign; 1, any ASCII character but a letter or a digit; 2, anything."""
++    def one(match: re.Match[str]) -> str:
++        if match.lastindex:
++            code = int(match[match.lastindex], (16, 16, 16, 10, 8)[match.lastindex - 1])
++            done = chr(min(code, 0x10FFFF))
++        else:
++            done = html.unescape(match[0]) if match[0][0] == "&" else " "
++        known = done.isascii() and not done.isalnum() if level else done in ".-%\\&#;"
++        return done if known or level == 2 else match[0]
++
++    return _ESCAPE.sub(one, text)
++
++
++@lru_cache(maxsize=1 << 16)
++def _reduced(name: str) -> str:
++    """The letters and digits of a host name: computed once, not once per text."""
++    return re.sub(r"[^a-z0-9]+", "", name.lower())
++
++
++def _named_as_written(text: str, hosts: Set[str], own: str) -> set[str]:
++    """One stage of :func:`_names`."""
++    flat = text.lower()
++    whole, mine = re.sub(r"[^a-z0-9]+", "", flat), _reduced(own)
++    found = {h for h in hosts if h != own and _reduced(h) in whole}
++    if own and (inside := {h for h in found if _reduced(h) in mine}):
++        rest = re.sub(r"[^a-z0-9]+", "", flat.replace(own.lower(), " "))
++        found -= {h for h in inside if _reduced(h) not in rest}
++    return found
++
++
++def _names(text: str, hosts: Set[str], own: str) -> set[str]:
++    """COARSE on purpose: only letters and digits are compared, IPs included, so quotes, slashes,
++    dots written apart or literals side by side never hide a name. ``text`` is searched as written
++    AND after each undoing of its escapes (nested too), the least destructive first (:func:`_undo`):
++    undoing one may damage a name written in clear. A host whose letters are part of ``own``'s is
++    searched where ``own``, as WRITTEN, has been taken out."""
++    if len(text) > _MAX_JUDGED:
++        raise ValueError("too long to be judged")
++    found = _named_as_written(text, hosts, own)
++    for level in range(3):
++        for _ in range(6):
++            if (done := _undo(text, level)) == text:
++                break
++            text = done  # one stage in memory at a time
++            found |= _named_as_written(text, hosts - found, own)
++    return found
++
++
++def _head_names(headers: Mapping[object, object]) -> dict[str, object]:
++    """``headers`` by normalised name; shorter than ``headers`` when one is given twice."""
++    return {str(k).strip().lower().replace("_", "-"): v for k, v in headers.items()}
++
++
++def _plain(url: str, status: object, headers: object, *, tech: object = (), title: object = "",
++           size: object = 0, body: str = "") -> bool:
++    """Whether an answer of ``url`` matches the CLOSED description: a 403 or a redirect to another
++    host (or to the same path of another origin of this one) and nothing else. TOTAL; fails
++    closed on whatever is unknown, malformed or unexpected."""
++    if (not isinstance(headers, Mapping) or not isinstance(tech, list | tuple)
++            or not isinstance(title, str) or type(size) is not int or size not in _PLAIN_SIZE
++            or len(title) + len(body) not in _PLAIN_SIZE or (key := origin_key(url)) is None):
++        return False
++    heads = _head_names(headers)
++    location = heads.get("location")
++    away = redirect_class(status if type(status) is int else None, location, url)
++    if away not in ("cross-host", "upgrade") and (
++            status != 403 or location is not None or "content-type" not in heads):
++        return False
++    if len(heads) != len(headers) or not all(k in _PLAIN_HEADERS and isinstance(v, str)
++               and len(v) in _PLAIN_SIZE and _PLAIN_HEADERS[k].fullmatch(v.strip().lower())
++               for k, v in heads.items()):
++        return False
++    if not all(isinstance(t, str) and re.sub(r":[\d.]+$", "", t.lower()) in _PLAIN_TECH
++               for t in tech):
++        return False
++    if named_hosts(urlsplit(str(location or "")).path, {key[1]}):
++        return False
++    text = html.unescape(f"{title} {body}").lower().replace(f'<a href="{location}">'.lower(), "<a>")
++    host, path = re.escape(key[1]), re.escape(urlsplit(url).path or "/")
++    asked = rf"(?:https?://{host})?{path}(?=\"| on )|server at {host} port {key[2]}\b"
++    text = re.sub(asked, "@", " ".join(_PLAIN_TAG.sub(" ", text).split()))
++    return _PLAIN_TEXT.fullmatch(text) is not None
++
++
++def _json(line: str) -> dict[str, object]:
++    """``line`` as a JSON object; ``{}`` for anything else, a key given twice or a line longer
++    than ``_MAX_JUDGED`` included."""
++    if len(line) > _MAX_JUDGED:
++        return {}
++
++    def once(pairs: list[tuple[str, object]]) -> dict[str, object]:
++        if len(record := dict(pairs)) != len(pairs):
++            raise ValueError("duplicate key")
++        return record
++
++    try:
++        parsed: object = json.loads(line, object_pairs_hook=once)
++    except (ValueError, RecursionError):
++        return {}
++    return parsed if isinstance(parsed, dict) else {}
++
++
++def _httpx_plain(rec: Mapping[str, object]) -> bool:
++    """:func:`_plain` on one raw httpx record, whose keys must ALL be known and which must speak
++    of its own ``url``."""
++    base, header, url = rec.get("knowledgebase", {}), rec.get("header", {}), str(rec.get("url"))
++    key = origin_key(url)
++    if (key is None or set(rec) - _HTTPX_KEYS or rec.get("failed")
++            or not isinstance(header, Mapping) or not isinstance(base, Mapping)
++            or set(base) - {"PageType", "pHash"} or base.get("pHash")
++            or base.get("PageType", "") not in ("", "error", "nonerror")
++            or any(str(rec.get(k, v)) != v for k, v in (
++                ("method", "GET"), ("scheme", key[0]), ("port", str(key[2])),
++                ("path", urlsplit(url).path or "/")))
++            or any(type(n := rec.get(k, 0)) is not int or n not in _PLAIN_COUNT
++                   for k in ("words", "lines"))):
++        return False
++    extra = {"content-type": rec.get("content_type"), "server": rec.get("webserver"),
++             "location": rec.get("location")}
++    extra = {k: v for k, v in extra.items() if v}
++    heads = _head_names(header)
++    return len(heads) == len(header) and all(
++        _plain(url, rec.get("status_code"), both, tech=rec.get("tech", []),
++               title=rec.get("title", ""), size=rec.get("content_length", 0))
++        for both in ({**extra, **heads}, {**heads, **extra}))  # they must agree
++
++
++def _katana_plain(line: str, seed: str) -> bool:
++    """Whether a katana line only repeats ``seed``: its bare URL, or a record with known keys,
++    found in no page (``tag``, ``attribute``, ``source``) and with a :func:`_plain` answer."""
++    def echo(url: str) -> bool:
++        return not set("#@") & set(url) and _redirect_key(url) == _redirect_key(seed)
++
++    rec = _json(line)
++    if not rec:
++        return echo(line)
++    request, response = rec.get("request"), rec.get("response")
++    if not isinstance(request, dict) or not isinstance(response, dict):
++        return False
++    url = request.get("endpoint")
++    return (not any(set(d) - keys for d, keys in zip((rec, request, response), _KATANA_KEYS,
++                                                     strict=True))
++            and isinstance(url, str) and echo(url)
++            and request.get("method") == "GET"
++            and not any(request.get(k) for k in ("tag", "attribute", "source"))
++            and _plain(url, response.get("status_code"), response.get("headers"),
++                       tech=response.get("technologies", []),
++                       size=response.get("content_length", 0)))
++
++
++def _ffuf_plain(lines: Sequence[str]) -> bool:
++    """Whether ffuf printed nothing but ONE report without any result."""
++    rec = _json(lines[0]) if len(lines) == 1 else {}
++    return rec.get("results") == [] and not set(rec) - _FFUF_KEYS
++
++
++def _nmap_plain(text: str, launched: Set[str]) -> bool:
++    """Whether ``ports`` carries all that nmap said: a whole document of :data:`_NMAP` elements,
++    without text, on each ``launched`` IP once, each port told once with its state."""
++    try:
++        root = ET.fromstring(text)
++    except ET.ParseError:
++        return False
++    for path, e in [("/nmaprun", root),
++                    *((f"{up.tag}/{e.tag}", e) for up in root.iter() for e in up)]:
++        rule = dict(word.partition("=")[::2] for word in _NMAP.get(path, "").split())
++        if (path not in _NMAP or set(e.keys()) - set(rule) or (e.text or "").strip()
++                or (e.tail or "").strip()
++                or any(v and e.get(k) not in v.split("|") for k, v in rule.items())):
++            return False
++    hosts = root.findall("host")
++    ports = [[p.get("portid") for p in h.iter("port")] for h in hosts]
++    return (sorted([a.get("addr", "") for a in h.findall("address")] for h in hosts)
++            == [[ip] for ip in sorted(launched)]
++            and all(len(set(ids)) == len(ids) for ids in ports)
++            and all(len(p.findall("state")) == 1 for p in root.iter("port")))
++
++
++class _OutputTap:
++    """Forwards every launch UNCHANGED and keeps the raw outputs, by tool, until :meth:`take`.
++    In memory only, and no copy: lines are only cut when they are taken."""
++
++    def __init__(self, runner: CommandRunner) -> None:
++        self._runner = runner
++        self._outputs: dict[str, list[str]] = {}
++
++    def available(self, tool: str) -> bool:
++        return self._runner.available(tool)
++
++    def run(self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
++            env: Mapping[str, str] | None = None, cwd: str | None = None) -> CommandResult:
++        result = self._runner.run(argv, stdin=stdin, timeout=timeout, env=env, cwd=cwd)
++        self._outputs.setdefault(_tool_name(argv), []).append(result.stdout)
++        return result
++
++    def take(self, tool: str) -> list[str]:
++        """The lines ``tool`` printed since the last call, which are then forgotten."""
++        return [ln.strip() for out in self._outputs.pop(tool, []) for ln in out.splitlines()
++                if ln.strip()]
++
++
++class _ProbeLog:
++    """Forwards ``get`` UNCHANGED to the guarded client and remembers what each answer was.
++
++    BH65 (PLAN §BH65.3(5)): wraps EVERY request of the pipeline (favicon, OpenAPI, redirect hops,
++    ``.js``). ``seen``: one fact per request, status None when nothing came back. ``named``: the
++    ``hosts`` the headers or the body of ANOTHER host name; every host, the answering one included,
++    when an answer cannot be judged. Every exception and ``Halt`` of the client propagates;
++    judging an answer never raises (:func:`_judge`) nor changes it."""
++
++    def __init__(self, http: HttpClient, hosts: Set[str] = frozenset()) -> None:
++        self._http = http
++        self._hosts = hosts
++        self.seen: list[tuple[str, dict[str, object]]] = []
++        self.named: set[str] = set()
++
++    def get(self, url: str, category: TestCategory) -> HttpResponse:
++        fact = _judge({}, _seen_fact, url, None, None, False)
++        try:
++            response = self._http.get(url, category)
++            named, fact = _judge(({*self._hosts, _host_of(url)}, fact), self._hear, url, response)
++            self.named |= named
++            return response
++        finally:
++            self.seen.append((url, fact))
++
++    def _hear(self, url: str, response: HttpResponse) -> tuple[set[str], dict[str, object]]:
++        """The hosts ``response`` names and the fact it is."""
++        if len(response.body) > _MAX_JUDGED:  # before any copy of it
++            raise ValueError("too long to be judged")
++        body = response.body.decode("utf-8", "replace")
++        heads = "\n".join(f"{k}: {v}" for k, v in response.headers.items())
++        named = named_hosts(f"{heads}\n{response.reason}\n{body}", self._hosts, _host_of(url))
++        return named, _seen_fact(url, response.status, response.location, _plain(
++            url, response.status, response.headers, title=response.reason, body=body))
++
++
++def _hear_httpx(line: str, known: Set[str]) -> tuple[str, str, set[str], bool]:
++    """One raw httpx line: its URL, the host it is about (``""`` when it says none), the hosts it
++    names, and whether it is :func:`_httpx_plain`."""
++    raw = _json(line)
++    url = str(raw.get("url", ""))
++    own = _host_of(url)
++    said = {k: v for k, v in raw.items() if k not in _HTTPX_DNS}
++    named = named_hosts(json.dumps(said, ensure_ascii=False) if own else line, known, own)
++    return url, own, named, _httpx_plain(raw)
++
++
+ def _pass1_host_ok(guard: ScopeGuard, host: str) -> bool:
+     """S6-2.12(1) (hyp. 399): a BARE host enters httpx pass 1 only if the guard admits it AND
+     covers both scheme roots — httpx probes https then http (F8) and ``check_host`` ignores the
+@@ -857,6 +1254,8 @@ def _build_assets(
+     candidate_hosts: Sequence[str], pass1: Sequence[dict[str, object]],
+     pass2: Sequence[dict[str, object]], services: Sequence[Mapping[str, object]],
+     favicons: Mapping[str, str | None], clusters: _Clusters,
++    plain: Mapping[str, bool], probed: Sequence[tuple[str, dict[str, object]]],
++    crawled: set[str], specs: set[str], partial: set[str],
+ ) -> list[dict[str, object]]:
+     recs1, recs2 = _by_host(pass1), _by_host(pass2)
+     open_ports: dict[str, set[int]] = {}
+@@ -908,6 +1307,9 @@ def _build_assets(
+             "cluster_id": clusters.ids.get(host), "clone_of": clusters.clone_of.get(host),
+             "ports": ports, "urls": sorted({str(r.get("url", "")) for r in records}),
+             "headers": headers, "content_type": content_type, "cname": cname,
++            # None (it could not be computed) reads as an inventory without evidence: no skip
++            "evidence": _judge(None, _host_evidence, host, records, plain, probed, crawled, specs,
++                               bool(partial & {host, *ips})),
+         })
+     return assets
+ 
+@@ -978,12 +1380,49 @@ def _md_parameters(parameters: Sequence[Endpoint]) -> list[str]:
+     return lines
+ 
+ 
++def _triage(assets: object, endpoints: Sequence[Endpoint] | None) -> list[HostTriage] | None:
++    """``triage_hosts`` behind a function-local import: a module-level one is a cycle (notebook ->
++    writer -> campaign -> engine -> this module)."""
++    from bughunter.notebook.scoring import triage_hosts  # local: notebook imports campaign
++
++    return None if endpoints is None else _judge(None, triage_hosts, assets, endpoints)
++
++
++def _md_triage(triage: Sequence[HostTriage] | None) -> list[str]:
++    """BH65 (PLAN §BH65.3(6)): the counts, the legend, one line per host with a surface, then one
++    line per other verdict with ALL its hosts (no cap). ``None`` => the stale line, never an old
++    verdict."""
++    if triage is None:
++        return [_MD_TRIAGE_STALE]
++    counts = Counter(t.tier for t in triage)
++    lines = [f"- hosts: {len(triage)} ("
++             + ", ".join(f"{tier} {counts[tier]}" for tier in _MD_TRIAGE_TIERS) + ")",
++             _MD_TRIAGE_LEGEND]
++    for t in triage:
++        if t.tier == "surface":
++            lines.append(f"- {_md_clean(t.host)}: {_md_clean(t.verdict)} "
++                         f"({t.priority}, score {t.score})")
++    for verdict, group in itertools.groupby((t for t in triage if t.tier != "surface"),
++                                            key=lambda t: t.verdict):
++        hosts = [_md_clean(t.host) for t in group]
++        lines.append(f"- {_md_clean(verdict)} ({len(hosts)}): {', '.join(hosts)}")
++    return lines
++
++
++def _triage_lines(triage: Sequence[HostTriage] | None) -> list[str]:
++    """:func:`_md_triage` as text a file can hold, the stale line when it cannot be rendered."""
++    lines = _judge([_MD_TRIAGE_STALE], _md_triage, triage)
++    return [ln.encode("utf-8", "replace").decode("utf-8") for ln in lines]
++
++
+ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
+-                    parameters: Sequence[Endpoint] = ()) -> str:
++                    parameters: Sequence[Endpoint] = (),
++                    triage: Sequence[HostTriage] | None = None) -> str:
+     """The HUMAN view of ``assets.json`` (S6-2.7) and of the persisted endpoints' parameter
+     names (S10-PD.6): pure, byte-deterministic, never read back as data (not authoritative,
+     like the scope view) — :func:`refresh_parameters_view` only re-renders its ``## Parameters``
+-    section in place (S11.6)."""
++    section in place (S11.6), and its ``## Surface triage`` one when it has it. BH65: without
++    ``triage`` the output is the one from before that section, byte for byte."""
+     phase = _md_map(assets.get("phase0"))
+     entries = _md_maps(assets.get("assets"))
+     table: list[str] = []
+@@ -1020,6 +1459,7 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
+     sections = [
+         RECON_MD_HEADER,
+         "# Recon",
++        *([] if triage is None else [_md_section(_MD_TRIAGE_TITLE, _triage_lines(triage))]),
+         _md_section("## Phase 0", [f"- {k}: {_md_value(phase.get(k))}"
+                                    for k in ("subfinder", "httpx", "nmap")]),
+         _md_section("## Assets in scope", table),
+@@ -1049,39 +1489,65 @@ def _write_atomic(path: Path, data: bytes) -> None:
+ 
+ 
+ def _write_views(views_dir: Path, obj: Mapping[str, object], candidates: Sequence[str],
+-                 parameters: Sequence[Endpoint]) -> None:
++                 parameters: Sequence[Endpoint], triage: Sequence[HostTriage] | None) -> None:
+     views_dir.mkdir(parents=True, exist_ok=True)
+     data = json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+     _write_atomic(views_dir / ASSETS_FILE, data.encode("ascii"))
+-    view = render_recon_md(obj, candidates, parameters)
++    view = render_recon_md(obj, candidates, parameters, triage or [])
++    if triage is None:  # an unreadable ledger is SAID, never a partial triage
++        view = splice_triage_section(view, None) or view
+     _write_atomic(views_dir / RECON_MD_FILE, view.encode("utf-8"))
+ 
+ 
+-def splice_parameters_section(text: str, endpoints: Sequence[Endpoint]) -> str | None:
+-    """``text`` with its ``## Parameters`` section re-rendered from ``endpoints`` (S11.6), or
+-    None when no line is exactly that title. Pure. The section runs from its title up to the
+-    blank line preceding the next ``## `` title (or the end of the text); everything else is
+-    kept byte for byte, so ``splice(render_recon_md(a, c, P), Q) == render_recon_md(a, c, Q)``.
+-    """
++def _splice_section(text: str, title: str, body: list[str]) -> str | None:
++    """``text`` with the section ``title`` re-rendered as ``body``, or None when no line is exactly
++    that title. Pure. The section runs from its title up to the blank line preceding the next
++    ``## `` title (or the end of the text); everything else is kept byte for byte."""
+     lines = text.split("\n")
+     try:
+-        start = lines.index(_MD_PARAMETERS_TITLE)
++        start = lines.index(title)
+     except ValueError:
+         return None
+     end = next((i for i in range(start + 1, len(lines) - 1)
+                 if lines[i] == "" and lines[i + 1].startswith("## ")), None)
+     if end is None:  # the last section: up to the end, its final newline kept
+         end = len(lines) - 1 if lines[-1] == "" else len(lines)
+-    section = _md_section(_MD_PARAMETERS_TITLE, _md_parameters(endpoints)).split("\n")
+-    return "\n".join([*lines[:start], *section, *lines[end:]])
++    return "\n".join([*lines[:start], *_md_section(title, body).split("\n"), *lines[end:]])
++
++
++def splice_parameters_section(text: str, endpoints: Sequence[Endpoint]) -> str | None:
++    """``text`` with its ``## Parameters`` section re-rendered from ``endpoints`` (S11.6), or
++    None when no line is exactly that title. Pure (:func:`_splice_section`): everything else is
++    kept byte for byte, so ``splice(render_recon_md(a, c, P), Q) == render_recon_md(a, c, Q)``.
++    """
++    return _splice_section(text, _MD_PARAMETERS_TITLE, _md_parameters(endpoints))
++
++
++def splice_triage_section(text: str, triage: Sequence[HostTriage] | None) -> str | None:
++    """``text`` with its ``## Surface triage`` section re-rendered (BH65); None when the view has
++    none — it is never added."""
++    return _splice_section(text, _MD_TRIAGE_TITLE, _triage_lines(triage))
++
++
++def _load_inventory(views_dir: Path) -> object | None:
++    """The parsed ``assets.json`` of ``views_dir``, or None when absent or unreadable."""
++    try:
++        doc: object = json.loads((views_dir / ASSETS_FILE).read_bytes().decode("utf-8"))
++    except (OSError, ValueError, RecursionError):
++        return None
++    return doc
+ 
+ 
+-def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint]) -> bool:
++def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint],
++                            memory: Memory | None = None, guard: ScopeGuard | None = None) -> bool:
+     """Splice the ``## Parameters`` section of the EXISTING human view in ``views_dir`` (S11.6,
+     hyp. 605): the rest of the view (candidates, assets…) is not re-rendered — what it was
+     rendered from is not persisted. Absent, not a regular file, not UTF-8 or without the
+     section => ``False`` and NOTHING is created nor written. Otherwise ``True``; the file is
+-    replaced atomically only when its bytes change. Any other ``OSError`` propagates."""
++    replaced atomically only when its bytes change. Any other ``OSError`` propagates.
++    BH65: an existing ``## Surface triage`` is recomputed from ``assets.json`` and the WHOLE
++    ledger of ``memory`` (never the partial ``endpoints``) in the SAME write; any of them missing
++    or unusable leaves the stale line, never an old ``skip``."""
+     path = views_dir / RECON_MD_FILE
+     try:
+         if not stat.S_ISREG(path.lstat().st_mode):
+@@ -1093,9 +1559,12 @@ def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint]) -> b
+         text = current.decode("utf-8")
+     except UnicodeDecodeError:
+         return False
+-    spliced = splice_parameters_section(text, endpoints)
++    spliced = _judge(text, splice_parameters_section, text, endpoints)
+     if spliced is None:
+         return False
++    if _MD_TRIAGE_TITLE in spliced.split("\n"):
++        triage = _triage(_load_inventory(views_dir), _ledger_view(memory, guard))
++        spliced = splice_triage_section(spliced, triage) or spliced
+     data = spliced.encode("utf-8")
+     if data != current:
+         _write_atomic(path, data)
+@@ -1170,6 +1639,69 @@ def redirect_target(location: object, base_url: str) -> str | None:
+     return target
+ 
+ 
++def redirect_class(status: int | None, location: object, url: str) -> str | None:
++    """What the ``Location`` of a 3xx answer of ``url`` says (BH65, PLAN §BH65.3(2)). PURE.
++
++    None outside :data:`REDIRECT_STATUSES`; else ``unusable`` (absent, truncated, masked, or to an
++    :func:`_internal` host: a live application behind a wrong setting), ``upgrade`` (same host,
++    other origin, same path), ``same-host``, ``login`` (other host, with a query — OAuth / OIDC /
++    SAML / CAS carry their state there — or an auth word in the host or path) or ``cross-host``.
++    Host names are only compared, as the guard folds them, never recognised."""
++    if status not in REDIRECT_STATUSES:
++        return None
++    target = redirect_target(location, url)
++    here = origin_key(url)
++    there = None if target is None else origin_key(target)
++    if target is None or here is None or there is None:
++        return "unusable"
++    if (away := _host_of(target)) == _host_of(url):
++        same_path = (urlsplit(target).path or "/") == (urlsplit(url).path or "/")
++        return "upgrade" if there[::2] != here[::2] and same_path else "same-host"
++    from bughunter.notebook.scoring import AUTH_WORDS  # local: notebook imports campaign
++
++    full = urlsplit(scrub_header_value("location", location, url) or "")
++    named = f"{full.netloc}{full.path}".lower()
++    if full.query or any(w in named for w in AUTH_WORDS):
++        return "login"
++    return "unusable" if _internal(away) else "cross-host"
++
++
++def _seen_fact(url: str, status: object, location: object, plain: bool) -> dict[str, object]:
++    """One observed answer as ``assets.json`` persists it: path, port, status, redirect class and
++    whether it is :func:`_plain` — never a Location, a query, a header or a body."""
++    key = origin_key(url)
++    code = status if type(status) is int else None
++    return {"path": (urlsplit(url).path if key else "") or "/",
++            "port": None if key is None else key[2], "status": code,
++            "redirect": redirect_class(code, location, url), "plain": plain}
++
++
++def _host_evidence(host: str, records: Sequence[Mapping[str, object]], plain: Mapping[str, bool],
++                   probed: Sequence[tuple[str, dict[str, object]]], crawled: set[str],
++                   specs: set[str], partial: bool) -> dict[str, object]:
++    """The ``evidence`` key of one asset (PLAN §BH65.3(2)), from answers ALREADY received.
++
++    An ``upgrade`` stands only if the origin it names answered itself. ``crawled`` needs EVERY
++    other answering URL to be in ``crawled`` (the seeds whose crawl went beyond the seed)."""
++    ordered = sorted(records, key=lambda r: str(r.get("url", "")))
++    origins = {origin_key(str(r.get("url", ""))) for r in ordered}
++    answers: list[dict[str, object]] = []
++    for rec in ordered:
++        url = str(rec.get("url", ""))
++        location = _asset_headers(rec).get("location")
++        fact = _seen_fact(url, rec.get("status"), location, plain.get(url, False))
++        if fact["redirect"] == "upgrade" and origin_key(
++                redirect_target(location, url) or "") not in origins:
++            fact["redirect"] = "same-host"
++        answers.append(fact)
++    probes = [f for u, f in sorted(probed, key=lambda p: p[0])  # any other path (a hop, a .js)
++              if _host_of(u) == host and f["path"] in _PROBE_PATHS]  # was RECEIVED
++    need = {str(r.get("url", "")) for r, a in zip(ordered, answers, strict=True)
++            if a["redirect"] != "upgrade"}
++    return {"answers": answers, "probes": probes, "crawled": bool(need) and need <= crawled,
++            "openapi": any(_host_of(o) == host for o in specs), "partial": partial}
++
++
+ @dataclass
+ class RedirectTally:
+     """What :func:`follow_redirects` did: the new seeds (follow order), one ignore bucket per
+@@ -1270,6 +1802,17 @@ def _fetch_redirect(http: HttpClient, url: str) -> tuple[int, str | None] | None
+     return response.status, response.location
+ 
+ 
++def _ledger_view(memory: Memory | None, guard: ScopeGuard | None) -> list[Endpoint] | None:
++    """The WHOLE ledger (every source, every run) still covered by the scope, read without
++    consuming a token; None when it is absent or unreadable: no triage from a partial one."""
++    if memory is None or guard is None:
++        return None
++    try:
++        return [ep for ep in memory.endpoints() if guard.covers_url(ep.url)]
++    except Exception:  # whatever a hand-edited record makes the scope check raise
++        return None
++
++
+ # --- the pipeline (S6-2.3) ------------------------------------------------------------------
+ 
+ def run_recon_pipeline(
+@@ -1288,7 +1831,8 @@ def run_recon_pipeline(
+ ) -> ReconReport:
+     identity = identity or ReconIdentity.from_guard(guard)
+     # Installed HERE, on any runner (injected or default): no launch escapes the guard.
+-    runner = _GuardedRunner(runner or SubprocessRunner(), guard, identity.rate_per_second)
++    runner = tap = _OutputTap(
++        _GuardedRunner(runner or SubprocessRunner(), guard, identity.rate_per_second))
+     steps: list[ReconStep] = []
+     oos = _Oos(steps)
+ 
+@@ -1348,7 +1892,15 @@ def run_recon_pipeline(
+ 
+     # (3) favicon through the guarded HttpClient, (4) clone clustering.
+     primaries = {h: recs[0] for h, recs in _by_host(pass1).items()}
+-    favicons, favicon_total = _favicons(http, guard, primaries)
++    known = frozenset({*candidate_hosts, *seeds.nmap_ips,
++                       *map(_host_of, seeds.httpx_urls)})
++    probe_log = None if http is None else _ProbeLog(http, known)
++    watched = cast("HttpClient | None", probe_log)
++    # Hosts recon was told something about that no plain fact carries.
++    partial: set[str] = set()
++    crawled: set[str] = set()
++    spec_origins: set[str] = set()
++    favicons, favicon_total = _favicons(watched, guard, primaries)
+     _cap_note(steps, "favicon", "favicon URL(s)", favicon_total, _MAX_FAVICONS)  # MH1
+     clusters = _cluster(primaries, favicons)
+ 
+@@ -1362,8 +1914,11 @@ def run_recon_pipeline(
+             if rec.get("cdn") is True:
+                 fronted.add(ip)  # ANY record listing it with cdn => excluded
+     excluded = fronted - seed_ips  # a Phase-0 IP is never excluded (pass 1 never probes it)
+-    nmap_step = run_nmap(runner, guard, ctx, sorted(seed_ips | (resolved - excluded),
+-                                                     key=_ipv4_int), identity)
++    scanned = seed_ips | (resolved - excluded)
++    nmap_step = run_nmap(runner, guard, ctx, sorted(scanned, key=_ipv4_int), identity)
++    if (heard := tap.take("nmap")) and not _judge(
++            False, _nmap_plain, "\n".join(heard), scanned):
++        partial |= scanned  # and, in _build_assets, every host that resolves to one of them
+     oos.close("nmap", nmap_step, _refilter_nmap(guard, nmap_step))
+ 
+     # (6) httpx pass 2 on the HTTP ports nmap found (present iff >= 1 http service).
+@@ -1400,7 +1955,7 @@ def run_recon_pipeline(
+             if rec_url in live_set and rec_url not in first:
+                 first[rec_url] = (rec_url, _status(rec.get("status")),
+                                   _asset_headers(rec).get("location"))
+-        client = http
++        client = watched
+         redirects = follow_redirects(
+             [first[u] for u in sorted(first)], crawl_targets, guard.covers_url,
+             None if client is None else (lambda u: _fetch_redirect(client, u)))
+@@ -1411,6 +1966,13 @@ def run_recon_pipeline(
+         crawl_targets = _dedupe([*crawl_targets, *redirects.followed])  # APPENDED at the end
+         for url in crawl_targets[:_MAX_CRAWL_TARGETS]:
+             katana_step = run_katana(runner, guard, ctx, url, identity, jsluice=jsluice)
++            if any(_redirect_key(u) != _redirect_key(url) for u in katana_step.urls):
++                crawled.add(url)
++            own = _host_of(url)
++            heard = tap.take("katana")
++            partial |= _named_in(heard, known, own)
++            if not all(_judge(False, _katana_plain, line, url) for line in heard):
++                partial.add(own)
+             oos.close("katana", katana_step, _refilter_urls(guard, katana_step))
+             for item in katana_step.endpoints:  # S10-PD.5(2): JS endpoints + forms, with params
+                 method, item_url = str(item.get("method", "GET")), str(item.get("url", ""))
+@@ -1421,6 +1983,12 @@ def run_recon_pipeline(
+         for apex in seeds.subfinder:
+             gau_step = run_gau(runner, guard, ctx, apex)
+             oos.close("gau", gau_step, _refilter_urls(guard, gau_step))
++            gau_urls = set(gau_step.urls)
++            said: dict[str, list[str]] = {}  # own host -> its lines: ONE search per host
++            for line in tap.take("gau"):  # a line the ledger keeps names its own host there
++                said.setdefault(_host_of(line) if line in gau_urls else "", []).append(line)
++            for own, heard in said.items():
++                partial |= _named_in(heard, known, own)
+             for gau_url in gau_step.urls:
+                 _record(_endpoint_record(gau_url))
+         wordlists: dict[str, list[str]] = {}
+@@ -1430,6 +1998,10 @@ def run_recon_pipeline(
+                 wordlists[host] = select_wordlist(sorted(tech_of.get(host, set())))[1]
+             ffuf_step = run_ffuf(runner, guard, ctx, url, identity, wordlists[host])
+             oos.close("ffuf", ffuf_step, _refilter_urls(guard, ffuf_step))
++            report = tap.take("ffuf")
++            partial |= _named_in(report, known, host)
++            if report and not _judge(False, _ffuf_plain, report):
++                partial.add(host)
+             for hit in ffuf_step.endpoints:
+                 _record(_endpoint_record(str(hit["url"]), status=_status(hit.get("status"))))
+         _cap_note(steps, "ffuf", "live URL(s)", len(live), _MAX_FUZZ_TARGETS)  # MH1
+@@ -1438,8 +2010,9 @@ def run_recon_pipeline(
+         # guarded client, only with >= 1 live origin (hyp. 585) — else no step, no request.
+         live_origin_list = sorted({_origin(u) for u in live})
+         origins = live_origin_list[:MAX_SPEC_ORIGINS]
+-        if http is not None and origins:
+-            specs = _fetch_specs(http, guard, origins)
++        if watched is not None and origins:
++            specs = _fetch_specs(watched, guard, origins)
++            spec_origins = {origin for origin, _spec in specs.accepted}
+             refused, ops, unmatched = specs.refused, 0, 0
+             templated: list[tuple[str, SpecOperation]] = []
+             concrete: set[tuple[str, str]] = set()  # (origin, path) declared untemplated
+@@ -1489,7 +2062,7 @@ def run_recon_pipeline(
+             js_total = len(js_targets)  # MH1: after covers_url, before the cap
+             js_targets = js_targets[:MAX_JS_FILES]
+             for js_url in js_targets:
+-                extract = _js_extract(http, js_url, tally)
++                extract = _js_extract(cast("HttpClient", probe_log), js_url, tally)
+                 if extract is None:
+                     continue
+                 tally.dynamic += extract.dynamic_skipped
+@@ -1520,6 +2093,7 @@ def run_recon_pipeline(
+         nuclei_step = run_nuclei(runner, guard, ctx, sweep_urls, identity,
+                                  tags=NUCLEI_DISCOVERY_TAGS)
+         oos.close("nuclei", nuclei_step, _refilter_signals(guard, nuclei_step) + unswept)
++        partial |= _named_in(tap.take("nuclei"), known)
+         for signal in nuclei_step.endpoints:
+             matched = str(signal.get("matched_at", ""))
+             if not matched:
+@@ -1551,9 +2125,20 @@ def run_recon_pipeline(
+         persisted.append(memory.add_endpoint(endpoint))
+ 
+     # (10) the consolidated inventory (+ its human view) — only when a folder is given.
++    plain: dict[str, bool] = {}
++    answered = {str(rec["url"]) for rec in [*pass1, *pass2]}
++    for line in tap.take("httpx"):  # both passes
++        url, own, named, bare = _judge(("", "", set(known), False), _hear_httpx, line, known)
++        partial |= named
++        plain[url] = plain.get(url, True) and bare
++        if url not in answered and not plain[url]:
++            partial.add(own)  # an answer that no asset carries
++    if probe_log is not None:
++        partial |= probe_log.named
+     assets = _build_assets(
+         scope, seeds, _scope_fmts(scope, guard, seeds), subfinder_hosts, candidate_hosts,
+         pass1, pass2, nmap_step.services, favicons, clusters,
++        plain, [] if probe_log is None else probe_log.seen, crawled, spec_origins, partial,
+     )
+     drops = dict(oos.drops)
+     if views_dir is not None:
+@@ -1567,7 +2152,8 @@ def run_recon_pipeline(
+         }
+         candidates = sorted({str(r["host"]) + str(r["templated_path"])
+                              for r in records.values() if r.get("has_id")})
+-        _write_views(views_dir, inventory, candidates[:_MAX_MD_CANDIDATES], persisted)
++        _write_views(views_dir, inventory, candidates[:_MAX_MD_CANDIDATES], persisted,
++                     _triage(inventory, _ledger_view(memory, guard)))
+ 
+     return ReconReport(
+         steps=steps, endpoints=persisted, hosts=candidate_hosts, scope_assets=len(scope.assets),
+```
+Points figés : imports de `bughunter.notebook.scoring` LOCAUX aux fonctions (un import de module crée un cycle MESURÉ : notebook → writer → campaign → engine → recon_pipeline) ; `_OutputTap` et `_ProbeLog` ne changent NI argv, NI stdin, NI requête, NI résultat ; UN seul `_ProbeLog` pour toutes les requêtes du pipeline ; ses faits s'ajoutent, aucun n'en écrase un autre ; chaque ligne httpx des DEUX passes est lue directement (l'ordre des passes ne compte plus) ; `_ProbeLog` relaie l'appel à l'identique, laisse passer toute exception et `Halt` DU CLIENT ; son propre jugement est derrière `_judge`, qui ne tait pas un nom perdu (il marque tous les hôtes) ; `render_recon_md(..., triage=None)` ⇒ sortie d'AVANT à l'octet ; `splice_parameters_section` garde signature et comportement ; une vue sans section `## Surface triage` n'en reçoit pas à l'import ; `refresh_parameters_view(views, endpoints, memory, guard)` : `endpoints` ne sert qu'à `## Parameters`, le triage lit TOUT le ledger filtré par `covers_url` (`_ledger_view`), au recon comme à l'import ; `assets.json` ou ledger illisible, ou `memory`/`guard` non fournis ⇒ la section devient la ligne `_MD_TRIAGE_STALE`, jamais un ancien `skip`. **Import Burp** : `_HistoryTap` relaie chaque page à l'identique et ne garde que les NOMS qu'elle contient (`named_hosts`, parmi les hôtes déjà au ledger), jamais son texte ; après `merge_entries` INCHANGÉ, `mark_seen(memory, named)` ajoute, pour chaque hôte nommé et dont TOUS les endpoints sont encore des `recon` nus, une nouvelle version d'UN endpoint, même `id` et même `ts`, `notes: "burp:seen"`. Aucun compteur (`imported`, `updated`, `duplicates`, `dropped`) ne change ; un second import n'ajoute rien ; aucun lead, score ni hunt auto ne lit cette note. Seul effet hors du triage : `surface_candidates` (`memory/views.py`) donne `notes` à l'agent de surface, qui verra cette constante sur l'endpoint marqué.
+
+**(6) Rendu — section `## Surface triage`, juste après `# Recon`** (exemple) :
+```
+## Surface triage
+- hosts: 300 (surface 12, unknown 206, dup-of 74, skip 8)
+- skip = looked at, nothing to hunt seen; dup-of X = same root page as X, not examined itself: hunt X first; unknown = not enough evidence to skip
+- app.example: surface: params,forms,api (P1, score 14)
+- unknown: not-crawled (41): a.example, b.example
+- dup-of h000.example (74): h004.example, h008.example
+- skip: redirect-only (8): h002.example, h006.example
+```
+Une ligne par hôte à surface ; une ligne par verdict pour les autres, avec compte et TOUS les hôtes. Ordre : niveau, puis `UNKNOWN_ORDER` ou verdict, puis `-score`, puis hôte. `## Assets in scope` reste inchangée. Une IP seulement résolue, qu'aucun asset du scope n'admet (`fmt == ""`) et sans endpoint, n'est pas un hôte du scope : non classée, toujours visible dans `## Assets in scope`. Un hôte connu du ledger mais absent des assets (gau, Burp) EST classé.
+
+**(7) Périmètre.** `src/` = {`cli.py` (l'étape (5) de `cmd_burp_import`), `integrations/burp_mcp/importer.py` (`run_import`, `mark_seen`, `_HistoryTap`, `BURP_SEEN`), `notebook/scoring.py`, `orchestrator/recon_pipeline.py`} EXACTEMENT ; `tools/`, `ingest.py` et `merge_entries` restent intouchés. L'importer y entre parce que lui seul voit ce que la fusion oublie (hyp. 1118). Hors `src/` : `README.md` (les trois phrases déjà écrites, plus une : un import laisse la note `burp:seen` sur un endpoint d'un hôte que l'historique nomme sans rien y ajouter), les tests de §BH65.6, deux goldens. INCHANGÉS : `ASSETS_SCHEMAS`, `leads.json`, `hunt.md`, `packaging/`, `.claude/`, `SKILL.md`.
+
+### BH65.4 Table de vérité (cas adverses ; tous EXÉCUTÉS par l'architecte sur le prototype, de bout en bout par `run_recon_pipeline`, scan et réseau factices)
+
+| cas | verdict |
+|---|---|
+| racine 301 vers un autre hôte, favicon et specs idem | `skip: redirect-only` |
+| racine 301 vers un autre hôte, tout le reste 403 par défaut | `skip: redirect-only` |
+| racine 301 vers un autre hôte, le reste 404, y compris 404 `text/html` (API vivante dont la racine mène à sa doc) | `unknown: redirect` |
+| idem, sans client HTTP (aucune probe) | `unknown: redirect` |
+| racine 302 vers un IdP avec query (`client_id`, `SAMLRequest`…) | `unknown: login-redirect` |
+| racine 302 vers `login.…`, sans query | `unknown: login-redirect` |
+| redirecteur avec une URL à paramètre connue du ledger | `surface: params` |
+| http 301 → https même hôte, https 200 crawlé | `unknown: no-surface-seen` (le http est ignoré) |
+| http 301 → https même hôte, https muet | `unknown: redirect` |
+| idem + mur 403 sur 8080 | `unknown: http-403` (l'https jamais vu interdit `skip`) |
+| racine et chemins fixes en 403, page par défaut du serveur (`403 Forbidden`, `Access Denied`…) | `skip: waf-wall` |
+| le même, page 403 au texte libre ou maison | `unknown: forbidden` |
+| racine 403 seule (aucune probe), ou 404 ailleurs, y compris 404 `text/html` | `unknown: forbidden` |
+| 403 JSON (passerelle d'API) | `surface: api` |
+| 403 XML (bucket) | `unknown: forbidden` |
+| 403 partout + un hit ffuf 200, ou un hit ffuf 403 distinct du calibrage | `unknown: forbidden` |
+| mur 443 + port 8443 ouvert sans réponse | `unknown: forbidden` |
+| mur 443 + application 200 sur 8080 | `unknown: not-crawled` |
+| 401 / 429 / 503 | `surface: auth` / `unknown: http-429` / `unknown: http-503` |
+| httpx muet | `unknown: no-response` |
+| 200 html crawlé, liens `.html` et images seulement | `unknown: only-files-seen` |
+| le même : `crawl=False`, katana absent, expiré, muet, ou répétant la graine | `unknown: not-crawled` |
+| le même + un `.js` ou `style.css?v=1` | `unknown: no-surface-seen` |
+| le même + PHP détecté, ou 200 sur tout chemin | `unknown: only-files-seen` |
+| spec OpenAPI acceptée, aucun paramètre | `surface: api` |
+| 200, même titre / longueur / favicon / tech que X | `dup-of X` |
+| clone de X, mais param propre dans le ledger | `surface: params` |
+| pages d'erreur identiques (403) groupées en clones | `unknown: forbidden`, jamais `dup-of` |
+| `unknown: only-files-seen`, puis `burp import` d'une URL à paramètre | `surface: params` dans le fichier |
+| **2e passe : cas qui donnaient `skip` à tort, tous rejoués sur le code avant (47 `skip`) puis après (0)** | |
+| mur, redirecteur ou statique + `https://h:8443/`, `http://h:8080/`, `http://h/` ou `https://h:8443/favicon.ico` venu de gau (ou de katana pour le statique) | `forbidden` / `redirect` / `only-files-seen` |
+| seul http répond (mur), https muet ; ou nmap voit 443 ouvert et seul 80 répond | `unknown: forbidden` |
+| katana : une seule ligne illisible | `unknown: not-crawled` |
+| katana : une page `.html`, puis une ligne illisible, `/users/{id}`, un record sans endpoint, une page en `error` ou en 401, un formulaire sans champ ou aux noms inutilisables | `unknown: only-files-seen` |
+| 200 html, seulement `style.css` (coquille dont les scripts sont sur un autre hôte) | `unknown: only-files-seen` |
+| mur `b` nommé par l'hôte `a` : gabarit katana, JS (URL dynamique, `baseURL`, `\u002F` échappé, `//b/…`), CSP, Location, 2e saut de redirection, `servers` d'une spec | `unknown: forbidden` |
+| mur + une probe sans réponse ; tech `PHP` ; `x-powered-by` sur la 2e réponse ; ligne httpx tronquée ; ligne gau `h:8443/app` sans schéma ; signal nuclei `h:443` | `unknown: forbidden` |
+| mur + endpoint `/` de source `emit_finding`, à param `header`, ou illisible | `unknown: forbidden` |
+| redirecteur + `/` vu authentifié par Burp | `unknown: redirect` |
+| statique + formulaire de source `cmdi_config` au ledger, puis `burp import` | `surface: forms` avant ET après |
+| témoins : http 301 → https devant un mur / un redirecteur | `skip: …` dans les deux cas |
+| témoin : `https://h/` en 301 dans un run passé, en 403 aujourd'hui | `unknown: forbidden` |
+| **3e passe : règle inversée** | |
+| `a` (mur) : ligne httpx tronquée de la 2e passe nommant `b` (mur) | `b` : `unknown: forbidden` |
+| mur ou redirecteur + UN élément inattendu, pour chacun des canaux (httpx, probe, katana) : en-tête inconnu, `x-powered-by`, `set-cookie`, `link`, CSP, CORS, `server: gunicorn` / `Werkzeug`, `vary: Cookie`, type JSON | `unknown` |
+| idem, dans le corps d'une probe : formulaire, lien vers `/app` ou `:8443/app`, script, `meta refresh`, commentaire, texte libre, JSON | `unknown` |
+| idem, statut d'une probe 200, 204, 302 `/app`, 401, 404, 405, 429, 5xx | `unknown` |
+| redirecteur dont la Location porte une query, un fragment, ou le nom de l'hôte dans son chemin | `unknown: login-redirect` ou `redirect` |
+| page `.html` vue par katana en 302 vers un SSO, avec `x-powered-by`, PHP ou JSON | jamais `skip` |
+| mur `b` nommé en `\x2F`, `%252F`, `\u002e`, `\u002D`, `&#46;`, `"b." + "example"`, dans un en-tête `Link` ou une CSP d'une probe, ou dans `redirectlocation` de ffuf | `unknown: forbidden` |
+| mur ou redirecteur, puis VRAI `burp import` : `/` en 200 authentifié (doublon), 200 puis 403, 403 avec `x-powered-by`, item écarté (`TRACE`, secret dans l'URL, illisible, trop gros), hôte nommé dans la réponse d'un autre | `unknown` ; compteurs inchangés ; un second import n'ajoute rien |
+| idem, historique vide ou qui ne nomme pas l'hôte | `skip` conservé, ledger intact |
+| **4e passe : audit des champs** | |
+| `a-b.x` nomme `ab.x` (et l'inverse) ; `webapp.x` sert `{"web":"app.x"}` ; `v1.app.x` nomme `app.x` ; `"web" + "app.x"` dit par `app.x` nomme `webapp.x` | hôte nommé : `unknown: forbidden` |
+| IP en deux littéraux (`"203.0." + "113.20"`) dans un `.js` | IP nommée : `unknown: forbidden` |
+| mur + XML nmap tronqué montrant 8443 ouvert, `open\|filtered`, port non demandé ou `udp`, IP non lancée, élément ou attribut inconnu | l'IP ET l'hôte qui y résout : `unknown: forbidden` |
+| mur + enregistrement katana de la graine avec `tag`, `attribute` ou `source`, ou 50 000 octets | `unknown: forbidden` |
+| mur dont la phrase de statut est `Login required` ; `see b.x` | lui-même ; `b.x` : `unknown: forbidden` |
+| mur + ffuf : `app` puis `{"results":[]}`, l'inverse, deux rapports, clé inconnue | `unknown: forbidden` |
+| mur + httpx : `words: 5000`, `lines: 900`, `path: "/app"`, port ou schéma autre que l'URL, `status_code` donné deux fois | jamais `skip` |
+| mur + `cdn_name` inconnu ; gau répète la racine en majuscules | `skip` conservé (rien de reçu ne contredit) |
+| redirecteur vers `https://u:p@autre/` ou `https://autre/%3Fnext` | `unknown: redirect` |
+| page 301 par défaut d'Apache, 302 de nginx (`Moved Temporarily`) | `plain` |
+| **5e passe : ce que lire peut détruire** | |
+| nom en clair qu'un décodage abîme (`100%ad.x`, `1%25ad.x`, `a&notify.x`, `?to&region.x`, `\xcafe.x`, `\075.x`), points en clair ou échappés | hôte nommé : `unknown: forbidden` |
+| majuscule échappée (`%42.x`, `\x42.x`, `\u0042.\u0058`, `&#66;.x`) ; `b%u002ex` ; `b&#46x` | `b` : `unknown: forbidden` |
+| les mêmes formes dans un `burp import` réel | `burp:seen`, `unknown` |
+| mur + XML nmap : 8443 ouvert dans un `<host>` sans adresse `ipv4`, hors de `<host>` ou dans `<hosthint>` ; deux `<host>` pour une IP ; IP lancée absente | l'IP ET l'hôte : `unknown: forbidden` |
+| idem : attribut inconnu sur n'importe quel élément, texte libre, `status` autre que `up`, `finished` en erreur, port dit deux fois, deux états | `unknown: forbidden` |
+| document nmap réel, avec ou sans `<hosthint>`, `extraports closed` | `skip` conservé |
+| **6e passe : juger n'arrête rien** | |
+| entité ou code de 5000 chiffres, puis `b`, sur chacun des douze canaux et par `burp import` réel | run terminé ; `b` : `unknown: forbidden` (nmap ne nomme pas : run terminé) |
+| `nginx/1. ` répété, `Reference #18.4d8c. ` répété, et treize autres textes hostiles, sur chaque canal | run terminé, sans délai |
+| `"b." +⏎ "x.example"`, avec `\n`, `\t`, `\r\n`, `\f`, `\v`, U+2028, brut, en JSON ou en JSON dans du JSON | `b` : `unknown: forbidden` |
+| `100%cfg."+\n"shop.example` dans un body Burp | `burp:seen`, `unknown` |
+| httpx, katana ou gau : `http://[bad`, port 99999, `℀` dans l'hôte, hôte non UTF-8, vide | run terminé, même ledger que d0eb847 |
+| un juge quelconque lève `ValueError`, `RecursionError`, `KeyError` ou `MemoryError` | mêmes commandes, mêmes requêtes, même ledger ; aucun `skip` sur l'hôte jugé |
+| un juge quelconque lève `Halt` | le run s'arrête |
+| **7e passe : octal et mémoire** | |
+| `api\564u\56x\56example`, `\0564u`, IP en octal, dans un `.js` | hôte ou IP nommé : `unknown: forbidden` |
+| réponse de 28 ko compressés, 8 Mio décodés | run terminé, mémoire de d0eb847 ; tous les hôtes `partial` |
+| texte ou ligne de plus de `_MAX_JUDGED`, sur chaque canal qui nomme, item Burp compris | tous les hôtes connus : jamais `skip` |
+| sortie katana ou gau de plusieurs fois `_MAX_JUDGED`, en lignes courtes | jugée : `skip` conservé, sauf pour un hôte nommé |
+| neuf murs, specs demandées à cinq origines | cinq `skip: waf-wall`, quatre `unknown: forbidden` |
+| **8e passe : vérification indépendante** | |
+| mur ou redirecteur + `https://h./app` (point final) venu de gau | `unknown: forbidden` / `redirect`, UNE ligne pour l'hôte |
+| idem, `https://h./app?id=1` | `surface: params`, UNE ligne |
+| hôte dont chaque réponse est `301 Location: https://h./` | `unknown: redirect` (il se redirige vers lui-même) |
+| hôte écrit deux fois dans les assets, avec et sans point final | une ligne, jamais `skip` |
+| cinq hôtes murés en http ET https, specs épuisées par les origines http | `unknown: forbidden` ; un seul port répond et est sondé : `skip: waf-wall` |
+| tout redirige vers `localhost`, `127.0.0.1`, `10.0.0.12`, `[::1]`, `srv-web01`, `srv.corp.local`, `127.1` | `unknown: redirect` |
+
+### BH65.5 INVARIANTS (I-numbers ; binaires ; runner et transport FACTICES, hôtes `*.test` / `*.example`, aucun réseau)
+- **I876** — totalité, pureté, déterminisme : `triage_hosts` ne lève sur AUCUN document ni endpoint malformé (valeurs non hachables comprises), rend `None` ssi l'inventaire est inutilisable, et ne dépend pas de l'ordre des assets (mutant : `p in covered` sans `_int` → lève sur `ports=[[1]]` → rouge).
+- **I877** — jamais `skip` sans preuve : `evidence` absente ou malformée, ou `ports` absent ⇒ aucun `skip` ; pour chaque cas `skip` de §BH65.4, retirer UNE preuve requise donne `unknown` ; un hôte statique n'est JAMAIS `skip` (mutant : toute conjonction de `_uniform` ou des lignes 5 et 6 supprimée → rouge ; `only-files-seen` rendu `skip` → rouge).
+- **I878** — `waf-wall` : lignes 403 de §BH65.4 ; un 401, 404, 429, 5xx ou un 403 non `plain` n'est jamais un mur (mutants : `plain` seul jugé, sans le statut ; deux probes suffisent ; probes d'un hôte comptées pour un autre, test à neuf murs ; probes d'un PORT comptées pour un autre → rouges).
+- **I879** — `redirect-only` : `redirect_class` rend les cinq classes attendues ; SSO et http→https ne sont jamais `skip` (mutant : ignorer la query de la Location → rouge ; mutant : `upgrade` sans vérifier que l'origine cible a répondu → rouge, par le cas « https muet + mur sur 8080 » uniquement ; mutants : point final comparé tel quel ; hôte interne admis → rouges).
+- **I880** — `crawled` est FAUX pour katana absent, refusé, expiré, muet, plafonné, répétant la graine ou n'ayant rendu que des lignes écartées, `https://h` et `https://h/` étant la MÊME graine ; VRAI seulement si CHAQUE URL vivante a été crawlée (mutant : `crawled` = « lancé », ou une seule URL sur deux → rouge).
+- **I881** — surface d'abord, score réutilisé : toute surface du ledger l'emporte sur `dup-of` et `skip` ; `score_assets` inchangé à l'octet ; un clone ayant sa propre surface est noté pour lui-même ; ordre `(-score, hôte)` dans un groupe (mutant : lire `ep.auth` → un mur devient `surface: auth` → rouge).
+- **I882** — aucun changement de scan : sur le monde de `test_recon_orchestration` et sur 60 hôtes, lancements, stdin, URL demandées au client, `steps`, `endpoints.jsonl` et `oos_drops` ÉGAUX à ceux du pipeline de d0eb847 exécuté à côté (mutant : une requête de plus → rouge). `_ProbeLog` propage `Halt` et toute exception, et une réponse factice sans `headers` ne change pas le résultat.
+- **I883** — rendu : à 300 hôtes, chacun apparaît une fois, les comptes de la ligne `hosts:` égalent les niveaux, aucun hôte n'est tronqué ; `|`, CR et LF neutralisés ; `_MD_TRIAGE_TIERS == TIERS`.
+- **I884** — fraîcheur : avec L = le ledger ENTIER couvert par le scope, après `refresh_parameters_view(views, Q, memory, guard)`, le fichier égale `render_recon_md(a, c, Q, triage_hosts(a, L))` ; `assets.json` ou ledger absent ou invalide, ou appel à deux arguments, ⇒ ligne `_MD_TRIAGE_STALE` et aucun `skip` ; vue sans section ⇒ comportement d'avant à l'octet (mutant : ne splicer que `## Parameters` → rouge).
+- **I885** — rétrocompat mono-hôte : `render_recon_md` sans `triage` = d0eb847 à l'octet ; un run réel ne diffère de d0eb847 que par la clé `evidence` et la section `## Surface triage` ; les deux goldens ne diffèrent de d0eb847 que par le contenu de `assets.json` et de `recon.md` ; le contrat `splice(render(a,c,P),Q) == render(a,c,Q)` tient toujours.
+- **I886** — général : aucun nom d'hôte, de domaine ni de cible dans le bloc BH65 ; renommer tous les hôtes d'un inventaire (hors mots d'`AUTH_WORDS`) renomme les lignes et ne change aucun verdict.
+- **I887** — périmètre : diff `src/` depuis d0eb847 = les quatre fichiers de §BH65.3(7), `cli.py` pour +6/-8 lignes ; dans `scoring.py`, aucune définition existante modifiée ni retirée ; aucun import de `bughunter.notebook` au niveau module de `recon_pipeline.py`. Borner cette garde à `BH65_BASE..BH65_HEAD` dès la tranche suivante.
+- **I888** — le ledger ne sait rien de plus (`_known`) : pour chacun des deux `skip`, un endpoint sur un port ou un chemin sans réponse, d'un autre statut, d'une source autre que `recon` (`burp` comprise), illisible, à param, `notes` ou `tested_for`, d'une autre méthode, d'un type autre que `text/html`, `auth` hors 403, ou dont l'URL porte `?`, `#` ou `@`, donne `unknown` ; un port ouvert sans réponse aussi. Un point final désigne le MÊME hôte : une seule ligne, jamais `skip`, `endpoints.jsonl` inchangé (mutants : chaque comparaison retirée ; ledger ou asset au point final non replié ; endpoint illisible filtré avant le jugement → rouges).
+- **I889** — rien de reçu n'est perdu (`partial`, `named_hosts`) : chaque source de §BH65.3(2) mène à `unknown`, de bout en bout, 2e passe httpx comprise ; un hôte ne se nomme pas lui-même ; un nom est trouvé quelle que soit son écriture, IP comprise, et même si ses lettres sont dans celles de l'hôte qui parle (sept paires, quatre écritures) ; un nom en clair survit au décodage de ce qui l'entoure, une majuscule échappée est lue, et les étapes gardées ne font pas nommer l'hôte contenu dans le nom de celui qui parle ; un XML nmap que `ports` ne porte pas marque IP et hôtes ; aucun texte reçu n'est persisté ni ajouté à une note (mutants : chaque source débranchée ; `partial` absent lu FAUX ; échappements non défaits, ou un seul tour ; pas de réduction ; probe sans réponse oubliée ; nom propre ôté après réduction, jamais ôté, ou ôté pour tous les hôtes ; IP comparée telle quelle ; dernière étape seule gardée, texte d'origine oublié, minuscules avant décodage, une des deux passes retirée ou élargie, `%u00` ou casse oubliés ; nmap non lu, lu pour l'IP seule, ou chacun de ses contrôles et chaque valeur imposée de `_NMAP` retirés → rouges).
+- **I890** — ledger entier : `cmd_burp_import` donne `memory` et `guard` au rafraîchissement ; un endpoint hors `MERGE_SOURCES` garde sa surface ; un endpoint hors scope n'apparaît pas ; ledger illisible ⇒ ligne `_MD_TRIAGE_STALE`, au recon comme à l'import (mutants : `cli.py` sans les deux arguments ; ledger illisible lu vide ; `covers_url` retiré ; triage sur `endpoints` → rouges).
+- **I891** — description FERMÉE : une page par défaut complète est `skip` sur chaque canal ; UN élément inattendu de n'importe quelle sorte (clé, en-tête, valeur, techno, titre, balise, phrase, statut, ligne d'outil) sur n'importe quel canal donne `unknown`. Écrire ces tests avec des noms INVENTÉS (`zz_unknown`) autant qu'avec des noms connus : c'est l'inconnu qui doit fermer. Le temps de `named_hosts` croît comme la taille du texte (0,2 s par Mio ordinaire, 0,3 à 2,3 s par Mio hostile selon l'écriture, pour 300 hôtes et machine au repos ; 2,5 s mesurées par le reviewer sur une machine chargée ; borne de test 10 s) ; `_plain` ne lit aucun motif sur plus de 2000 caractères (I893). Le tableau d'audit de §BH65.3(2) est EXÉCUTÉ : chaque clé de `_HTTPX_KEYS`, `_KATANA_KEYS`, `_FFUF_KEYS` et `_PLAIN_HEADERS` reçoit une valeur inconnue ; elle ferme, sauf les clés déclarées I, listées dans le test (mutants : `tag`, `attribute`, `source`, `words`, `lines`, taille, `pHash`, `port`, `scheme`, `path`, clé ou en-tête doublé, suffixe de techno, phrase de statut non jugée ou non lue, dernière ligne de ffuf seule, date / Location / doctype / commentaire libres, réponse sans asset oubliée → rouges ; en-tête inconnu admis ; techno, balise, texte, clé httpx ou katana, `PageType`, Location ignorés → rouges).
+- **I892** — ce que Burp a vu n'est jamais perdu, par la VRAIE commande `burp import` et un serveur Burp factice : cas Burp de §BH65.4 (formes échappées et abîmées de la 5e passe comprises), compteurs identiques à d0eb847, ledger en ajout seul (UNE ligne, même `id`, `notes` seul changé), second import sans effet, vue rafraîchie sur doublons seuls ; `merge_entries` et toute définition de `importer.py` sauf `run_import` ÉGALES à d0eb847 (mutants : `mark_seen` non appelé ; endpoints non nus marqués ; vue rafraîchie seulement si `imported + updated > 0` → rouges).
+- **I893** — juger ce qui est reçu n'arrête ni ne retarde rien (§BH65.2(8)). (a) Chacun des 17 juges, forcé à lever quatre sortes d'exception, laisse les commandes, les requêtes et le ledger égaux à ceux de d0eb847, et aucun `skip` sur l'hôte jugé ; forcé à lever `Halt`, il arrête le run ; `burp import` rend 0 et ne laisse aucun `skip`. (b) Codes trop longs, URL illisibles et textes à retour arrière passent sur chaque canal. (c) Chaque motif de BH65 lit en un temps borné toute paire de ses propres jetons répétée jusqu'à 2000 caractères. (d) Une recherche de noms par hôte, pas par ligne. (e) Mémoire : pic de `named_hosts` sous 60 fois la taille d'un texte hostile ; recon d'une réponse de moins de 32 ko, 8 Mio décodés, sous 80 Mio ; un texte trop long n'est ni copié ni lu, sur chaque canal ; les deux relais ne gardent aucune copie (`tracemalloc`, donc indépendant de la machine) (mutants : étapes gardées ; chaque limite retirée ou muette ; sortie jugée d'un bloc ; bloc oublié ; octal à trois chiffres libres ; frontière retirée, limitée à `ValueError`, ou avalant `Halt` ; chaque appel hors de la frontière ; chaque résultat par défaut rendu favorable ou vide ; chaque motif rendu ambigu ; borne de taille du texte ou de l'en-tête retirée ; `\t` ou codes à quatre chiffres oubliés ; hôte lu par `urlsplit` ; gau ligne à ligne → rouges).
+
+### BH65.6 Tests existants à amender — MESURÉS par l'architecte (suites complètes sur des prototypes committés dans un clone jetable ; d0eb847 : 0 échec)
+Un module `src/` NEUF aurait déclenché cinq gardes de plus (I623, I636, I654 : exclusions ; I683, I688 : ajouts). Le placer dans `scoring.py`, déjà exclu par fichier, les laisse INTACTES. Reste, sans supprimer une assertion (3e révision comprise ; `importer.py` déclenche I636, I654 (b) et I669) :
+- **I654 (`tests/test_availability_breaker.py`, `test_i654_a…` et `test_i654_b…`)** : seules gardes que la ligne de `cli.py` déclenche. Suivre le motif GUIDE1 : `BH65_CLI_PRE = {"cmd_burp_import": "608a709badb72173d7d5c46d0a1b557f474f6d928a53673f1beed3f184c7ed06"}` ; (a) `cli["cmd_burp_import"] != BH65_CLI_PRE[…]` puis `**BH65_CLI_PRE` dans le `_digest` ; (b) `| set(BH65_CLI_PRE)` dans `cli_skip`, plus `base_cli[…] == BH65_CLI_PRE[…] != now_cli[…]` ; (b) encore : `":(exclude)src/bughunter/integrations/burp_mcp/importer.py"` dans `frozen`, commentaire `BH65 (PLAN §BH65.6): per-FILE, compensated by I892`.
+- **I636 (`tests/test_escalation_availability.py`)** : la même exclusion, même commentaire, dans `FROZEN_PATHS`.
+- **Dans le fichier neuf déjà écrit** : `_fact(…, html=…)` devient `plain=…` ; les murs factices répondent une page par défaut (`Access Denied`), plus `denied` ; les `skip: static` attendus deviennent `unknown: only-files-seen` ; `APP_HEADERS`, `PLAIN_TECH`, `RECON_SOURCES` et `_uncarried` n'existent plus : leurs tests deviennent ceux de `plain`, de `_katana_plain` et de `named_hosts` ; `_ProbeLog.seen` est une LISTE `(url, fait)` ; les endpoints témoins d'un `skip` sont de source `recon` ; I887 attend `[cli.py, importer.py, scoring.py, recon_pipeline.py]` et `cli.py` +6/-8.
+- **I669 (`tests/test_hunter_toolbelt.py`)** : `allowed` += `"tests/test_recon_surface_triage.py"` et `"src/bughunter/integrations/burp_mcp/importer.py"`, commentaire `BH65 (PLAN §BH65.6)`.
+- **`tests/test_recon_orchestration.py`** : `ASSET_KEYS` += `"evidence"` ; `SECTIONS` += `"## Surface triage"` après `"# Recon"` ; `test_recon_md_sections_escaping_and_determinism` passe `triage_hosts(world.inventory(), world.memory.endpoints())` en 4e argument ; `test_zero_model_imports` : `guarded == {"bughunter.tools.http", "bughunter.notebook.scoring"}` (l'ensemble reste EXACT).
+- **`tests/test_recon_signals_e2e.py`** (I269) : `new` += `"evidence"`.
+- **I724 (`tests/test_recon_follow_redirects.py`)** : la comparaison à 95893e7 devient `_without_triage(now) == old`, où `_without_triage` retire EXACTEMENT la clé `evidence` de chaque asset et la section `## Surface triage`, plus `assert _without_triage(now) != now` (jamais périmé).
+- **I845 (`tests/test_recon_katana_accept.py::test_i845_the_golden_differs_only_by_the_five_katana_accepts`)** : il compare le golden VIVANT à celui de b1f76c6, donc casse dès la régénération. Garder sur le golden vivant l'assertion des 5 argv katana finissant par `ACCEPT_ARGS`, et lire le DELTA sur le blob immuable `BH52_HEAD` (`git show 1dbd9d8:tests/golden/burp_off.json`), avec les mêmes assertions.
+- **Goldens** `tests/golden/burp_off.json` et `tests/golden/routing_single_card.json`, régénérés par `BUGHUNTER_REGEN_GOLDEN=1` : delta = `assets.json` (clé `evidence`, `partial` compris) et `recon.md` (section) UNIQUEMENT ; tout autre octet = STOP. Dans `burp_off.json`, `recon.md` du 2e run devient une entrée « fichier changé » (son score passe de 5 à 7 avec le ledger cumulé). `tests/test_cli_routing.py` rejoue `routing_single_card.json` sans amendement ; dans celui-ci, la 3e révision ne change qu'un mot (`partial` passe à `true`). `s4_state_files.json` ne bouge pas.
+- **Fichier NEUF non suivi** : I824 et I845 refusent un fichier non suivi sous `src/` ou `tests/` ; faire `git add` du test neuf AVANT de lancer le gate, ne pas amender ces gardes.
+- **Inertes (vérifié)** : I611 (`autohunt.py` intouché), I623, I683, I688, I715, I729, I743, I755, I770, I783, I798, I814, I823/I824, I838, le reste d'I845 ; `test_burp_importer`, `test_cli_burp_import`, `test_burp_ingest`, `test_burp_architecture` (compteurs, ré-import à l'octet et ajout seul INCHANGÉS), `test_recon_js_pipeline`, `test_recon_param_discovery`.
+- **4e révision, même fichier neuf** : `test_i889_named_hosts` attendait qu'une IP sans ses points NE soit PAS trouvée ; l'assertion devient « IP en deux littéraux trouvée » (§BH65.3(2)). `test_i882_probe_log…` : la réponse factice gagne `reason="Forbidden"` et `charset=UTF-8`. Aucune autre assertion existante, aucun golden et aucune garde de plus ne change.
+- **5e révision, même fichier neuf** : ajouts seulement (`SPELLINGS`, `DAMAGED`, `BURP_CASES`, `ODD_NMAP`, document réel avec `<hosthint>`) ; aucune assertion existante, aucun golden, aucune garde ne change.
+- **6e révision, même fichier neuf** : ajouts seulement (I893, `BURP_CASES`, textes hostiles du test de temps) ; aucune assertion existante, aucun golden, aucune garde ne change.
+- **7e révision, même fichier neuf** : deux appels de `mark_seen` passent des noms au lieu de textes, assertions inchangées ; le reste est ajouté.
+- **NEUF** `tests/test_recon_surface_triage.py` : I876-I893, la table §BH65.4 paramétrée (2e à 8e passes comprises), et les mutants.
+
+### BH65.7 Rôles, fichiers, gate, DoD
+- **core-engineer** — §BH65.3 (4) et (5), docstrings, README, §BH65.6, fichier de test neuf. Ne touche à rien d'autre.
+- **Critère de clôture (tranche tout désaccord sur un `skip`)** — un `skip` est un défaut BLOQUANT s'il contredit quelque chose que recon, ou un `burp import` RÉUSSI lancé après ce recon, a réellement REÇU et qui se rattache à l'hôte : réponse de l'hôte lui-même, ou texte qui le nomme en clair, échappé (`%`, `\x`, `\u`, octal, entité HTML, même imbriqués) ou en littéraux concaténés (séparés seulement par de la ponctuation et des espaces). « Reçu » a le sens du tableau d'audit de §BH65.3(2) ; un champ qui y manque est lui-même un défaut. Il n'est PAS bloquant s'il faudrait pour le voir une donnée jamais reçue, ou un décodage par calcul (base64, codes de caractères, `.concat(…)`, `join`, variables, forme Unicode d'un nom IDN), ou une analyse du langage (littéraux séparés par un commentaire, nom dont le début en clair se lit aussi comme un échappement et qui est par ailleurs échappé, lettres, points ou sauts de ligne compris : choisir entre texte clair et échappement demande la langue qui l'entoure) : c'est du risque résiduel, listé en §BH65.8. Un cas de ce second type non listé se corrige dans §BH65.8, pas dans le code. Un `unknown` de trop n'est jamais bloquant.
+- **reviewer** — I876-I893, avec DEUX gates durs : clause « jamais `skip` à tort » (I877-I880, I888-I893, mutants exécutés, critère de clôture ci-dessus) et « aucun changement de scan » (I882 et I893, comparaison réelle à d0eb847).
+- **verifier** (indépendant, ne lit pas le raisonnement d'implémentation) — refait l'Étape 0 en aveugle ; rejoue le gate ; écrit ses PROPRES cas adverses en cherchant un hôte sondable classé `skip` ; vérifie l'AC sur la branche livrée ; vérifie la fraîcheur après `burp import` ; tranche par le critère de clôture.
+- **Gate / DoD** — `./scripts/check.sh` VERT (ruff, mypy --strict, pytest), compte de tests en HAUSSE ; reviewer PASS puis verifier PASS ; branche `feat/bh65-surface-triage` ; NI merge, NI push. Aucune lecture de `workspaces/` ni `state/`.
+
+### BH65.8 Limites assumées (à dire à l'utilisateur)
+- **Le nombre de `skip` est borné par ce que recon regarde déjà** : favicon sur 25 origines, specs sur 5, crawl sur 25 URL. Donc par run : `waf-wall` ≤ 5 origines environ, `redirect-only` ≤ 25. Mesure sur 300 hôtes synthétiques (75 clones 200, 75 en 403, 75 redirecteurs, 75 muets) : 10 `skip`, 74 `dup-of`, 216 `unknown`. Le poids mort restant est REGROUPÉ par raison sur quelques lignes, pas écarté. Aller plus loin exige des requêtes ou un argv de plus, interdits ici.
+- **`skip: static` RETIRÉ — confirmé par l'utilisateur, 2026-12-23** : le brief le citait. Il n'est pas démontrable ici : ni httpx ni katana (`-or -ob`) ne donnent le CORPS des pages, donc les scripts et le balisage qui trancheraient ne sont jamais lus. Remplacé par `unknown: only-files-seen`, groupe à part de la vue, à chasser en dernier. Le rétablir demanderait de lire ces pages : une requête par page ou un changement d'argv, donc un changement de scan.
+- **Description fermée ⇒ faux `unknown`** : un mur à page maison, un pare-feu dont l'en-tête `Server` ou la phrase n'est pas dans les tables, ou un redirecteur qui pose un cookie, reste `unknown`. Les tables viennent des pages par défaut connues ; elles n'ont PAS été confrontées à une sortie httpx/katana réelle (pas de réseau) : si un champ banal manque, le seul effet est un `skip` de moins.
+- **Pas de hash de contenu** : httpx n'est pas lancé avec un drapeau de hash. `dup-of` repose sur statut, titre, longueur, favicon, tech et type de média ; il ORDONNE (« X d'abord »), il n'écarte pas : deux pages de login identiques peuvent cacher deux applications.
+- **Résidu de `skip`** : une route vivante que ni le crawl à profondeur 2, ni les probes fixes, ni ffuf, ni le ledger n'ont vue reste invisible. Aucun classifieur sans requête ne peut l'exclure.
+- **Ce qui n'a jamais été REÇU ne peut pas interdire `skip`** : port jamais scanné (nmap absent ou hôte derrière un CDN), fichier `.js` au-delà des caps ou en échec, spec non demandée au-delà de 5 origines, corps de la page racine (httpx ne le rend pas), stderr des outils (non lu), nom caché par un calcul (base64, codes de caractères, `.concat(…)`, `join`, variables, forme Unicode d'un IDN). De même deux littéraux séparés par un COMMENTAIRE (`"b.x.exa"/*c*/+"mple"`) : ôter les commentaires sans analyser le JavaScript effacerait des noms qui s'y trouvent. De même un nom dont le début en clair se lit aussi comme un échappement ET dont une lettre, un point ou une coupure de ligne est échappé (`&not%69fy.x` ; `?a=1&amp%2Ex%2Eexample` cache `amp.x.example` ; `100%25h%2Ex%2Eexample` cache `25h.x.example`) : `&amp` est-il une entité ou un paramètre `amp` ? Seule la langue du texte le dit. Un bloc MCP non textuel de Burp (`ignored_blocks`) est compté, jamais gardé, par le client gelé : son contenu n'est pas reçu par l'import. Une ligne tronquée AVANT tout nom d'hôte (httpx, gau, nuclei) ne se rattache à personne et ne marque personne.
+- **Un juge qui échoue ne dit pas pourquoi** : l'hôte passe à `unknown` avec sa raison habituelle, et `evidence.partial` vaut `true` (ou `evidence` vaut `null`) dans `assets.json` ; ni `recon.md`, ni le journal ne citent l'échec ou le texte trop long. Un run sans aucun `skip` alors que des murs sont visibles en est le seul signe.
+- **Un seul texte trop long, ou injugeable, coûte tous les `skip` du run** : réponse, ligne d'outil ou item Burp de plus de 4 Mi caractères. Voulu : on ne sait pas qui il nomme.
+- **Ordre des commandes Burp** : un import fait AVANT le premier recon ne peut marquer que les hôtes déjà au ledger ; les requêtes gardées comptent, mais un item écarté ou un hôte seulement nommé ailleurs est oublié. Relancer `burp import` après le recon suffit (il relit tout l'historique). Un historique plus long que les caps, ou un import en échec, ne marque rien de ce qui manque.
+- **`recon.md` est daté** : le triage est refait par `recon` et `burp import`, pas après un hunt ; une surface trouvée par un hunt n'y paraît qu'au prochain des deux.
+- **Coût de la règle** : un hôte qui ne répond qu'en http, ou que nomme n'importe quel texte reçu du même scope, ne sera jamais `skip` ; un nom très court se retrouve partout et ne l'est donc jamais. Sur les 300 hôtes synthétiques, le compte reste de 8 `skip` (redirecteurs, pages vides).
+- **Redirection interne** : un nom interne sous un suffixe non réservé (`srv.corp`, `srv.lan`) ou l'adresse publique de l'hôte lui-même passe pour un autre site, donc peut rester `skip: redirect-only`. De même `home.arpa` (RFC 8375, réservé mais pas dans `_internal`), `localdomain`, les adresses multicast et les formes NAT64 : suivi possible.
+- **Port `upgrade` sans preuve propre** : la preuve par port (hyp. 1146) ne porte que sur les réponses « vivantes ». Un port dont la racine redirige vers une autre origine du MÊME hôte (`https://h:8443/` → `https://h/`) en est exempté, comme http:80 → https:443 ; ses autres chemins peuvent n'avoir jamais été demandés.
+- **Point final dans le scope ou les assets** : un hôte que le scope écrit `h.` peut perdre `surface: api` tirée d'une spec (`unknown: not-crawled`), jamais devenir `skip`. Deux assets ne différant que par la casse (inventaire modifié à la main) : le premier gagne.
+- **« Parqué »** n'est pas détecté : cela demanderait des motifs de texte de page.
+
+### BH65.9 Hypothèses prises (BH65)
+- **hyp. 1091** — un niveau `unknown` s'ajoute aux exemples du brief : sans lui, un hôte non regardé devrait être `skip` (interdit) ou `surface` (faux).
+- **hyp. 1092** — « pas de réponse vivante » ⇒ `unknown: no-response`, PAS `skip` : le brief en fait un signal faible, mais httpx muet a déjà été observé sur des hôtes répondant 200/302 à notre client ; la clause contraignante prime.
+- **hyp. 1093** — une redirection vers un autre hôte portant une query est traitée comme un login : OAuth, OIDC, SAML et CAS transmettent leur état par query ; critère de protocole, sans nom de fournisseur.
+- **hyp. 1094** — `redirect-only` accepte UNE probe `cross-host` (l'hôte entier redirige) mais exige TROIS 403 (un 403 isolé ne prouve rien) ; `waf-wall` exige trois chemins hors racine.
+- **hyp. 1095** — zéro hit ffuf n'est PAS une preuve : le calibrage filtre un mur uniforme, et une cible coupée rend aussi un rapport vide.
+- **hyp. 1096** — `evidence` s'ajoute à `assets@2` sans passer à `@3` : clé optionnelle, son absence ne donne jamais `skip` ; un `@3` toucherait deux listes de lecteurs et leurs tests sans rien protéger de plus.
+- **hyp. 1097** — au recon, le triage lit TOUT le ledger filtré par `covers_url` (runs précédents et Burp compris) ; un ledger illisible ⇒ aucun triage, ligne `_MD_TRIAGE_STALE` (hyp. 1108). `## Parameters` garde sa source actuelle. À l'import, même règle (hyp. 1107).
+- **hyp. 1098** — REMPLACÉE par hyp. 1114 (`skip: static` retiré).
+- **hyp. 1099** — REMPLACÉE par hyp. 1114.
+- **hyp. 1100** — tout signal nuclei, même `info`, interdit `skip` : un panneau détecté est souvent classé `info`.
+- **hyp. 1101** — le verdict n'est PAS persisté dans `assets.json` : dérivé à la lecture, il ne peut pas se périmer ; seules les observations le sont.
+- **hyp. 1102** — `hunt.md` et le hunt auto n'utilisent pas encore le verdict : suivi possible, hors brief (« classification + affichage »).
+- **hyp. 1103** — import du notebook local aux fonctions, au prix du chargement (sans appel) de `campaign` pendant un recon ; `autohunt.py` a déjà cette dépendance.
+- **hyp. 1104** — version v1.97 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I876-I893, hyp. 1091-1147 ; base d0eb847 ; branche `feat/bh65-surface-triage` créée par l'orchestrateur, ni merge ni push.
+- **hyp. 1105** — un port compte comme vu seulement s'il a RÉPONDU ; 80 et 443 perdent leur exemption : https muet pendant que http répond peut être un certificat client ou un délai, donc pas une preuve (même raison que hyp. 1092).
+- **hyp. 1106** — ce qui est reçu est lu sur la SORTIE BRUTE vue par le runner du pipeline, pas par un champ typé de `tools/recon/external.py` : ce champ, prototypé, casse sept tests gelés (I705, I725, I769, I842, I844, I845, dernier champ de `ReconStep`) et ne verrait que ce que le parseur déclare.
+- **hyp. 1107** — `burp import` : passer `memory` et `guard` depuis `cli.py` (deux gardes I654) plutôt que relire le ledger depuis `views_dir` (couplage caché, pas de scope).
+- **hyp. 1108** — ledger illisible, au recon comme à l'import ⇒ le dire, jamais un triage partiel.
+- **hyp. 1109** — être NOMMÉ par un autre hôte suffit à interdire `skip`, sans juger le chemin : `baseURL: "https://b"` ne se distingue pas d'un lien. Il n'en fait pas une surface.
+- **hyp. 1110** — REMPLACÉE par hyp. 1113 (`_PLAIN_TECH`, noms exacts).
+- **hyp. 1111** — REMPLACÉE par hyp. 1114.
+- **hyp. 1112** — `dup-of` n'est pas durci : ce n'est pas un `skip`, il dit déjà « non examiné ».
+- **hyp. 1113** — trois listes de contradictions n'ont pas suffi : on n'énumère plus l'anormal, on décrit le banal. Un oubli dans la table coûte un `skip` ; un oubli dans une liste d'anomalies coûtait un hôte.
+- **hyp. 1114** — `skip: static` retiré plutôt que gardé peu sûr : aucun outil ne donne le corps des pages (§BH65.8). Changement d'un verdict du brief, confirmé par l'utilisateur, 2026-12-23.
+- **hyp. 1115** — `plain` est calculé à la RÉCEPTION, où tout est encore en mémoire, et persisté en un booléen ; le classifieur ne connaît ni en-tête ni techno. `PLAIN_TECH`, `APP_HEADERS`, `_uncarried` disparaissent.
+- **hyp. 1116** — les noms sont comparés réduits à `[a-z0-9]` : décoder est borné à 6 tours par passe (hyp. 1130, 1137) ; la grossièreté va toujours du côté `unknown`.
+- **hyp. 1117** — une Location avec query, fragment, ou nommant l'hôte dans son chemin porte une adresse de retour : pas un redirecteur nu.
+- **hyp. 1118** — la trace Burp est posée à l'IMPORT, pas dans `merge_entries` : le changer toucherait les compteurs et la déduplication ; la relire au recon n'est pas possible, l'historique n'est pas gardé.
+- **hyp. 1119** — la trace est une note sur un endpoint existant, pas un nouveau fichier ni un nouveau champ : aucun schéma ne change ; seul l'agent de surface la voit, comme toute note (une constante, jamais un texte de la cible).
+- **hyp. 1120** — tout hôte NOMMÉ par l'historique est marqué, même par une réponse conforme (un 403 nu en doublon) : relire statut et en-têtes d'items bruts dupliquerait `ingest.py` pour gagner quelques `skip`.
+- **hyp. 1121** — la vue est rafraîchie à chaque import réussi : un import de doublons peut contredire un `skip`, et l'ancien test `imported + updated > 0` laissait aussi périmée une vue dont le rafraîchissement précédent avait échoué.
+- **hyp. 1122** — le code de `src/` GROSSIT (934 lignes ajoutées contre 571, 8e révision comprise) malgré la suppression des anciens contrôles : les tables de la description fermée et la trace Burp pèsent plus que ce qu'elles remplacent.
+- **hyp. 1123** — le nom de l'hôte qui parle est ôté tel qu'écrit, avant la réduction, et seulement pour chercher un nom dont les lettres sont contenues dans les siennes. Écrit autrement (concaténé), il n'est pas ôté : il peut alors nommer trop, jamais trop peu. Aucune borne de mot n'est nécessaire : un nom plus long que lui est cherché dans le texte entier.
+- **hyp. 1124** — une IP est réduite comme un nom : `"10.0." + "0.1"` se lit comme `"a." + "example"`. Une suite de chiffres peut la nommer par hasard : un `skip` de moins.
+- **hyp. 1125** — nmap est jugé sur tout son document, pas par IP : tronqué, on ne sait pas quelles IP manquent. Le parseur gelé de `external.py` ignore en silence ce qu'il ne comprend pas ; `_nmap_plain` relit donc le XML sans y toucher.
+- **hyp. 1126** — bornes de taille : une page par défaut connue fait moins de 1 ko, 100 mots et 20 lignes ; 2000 / 200 / 200 laissent de la marge. `-1` (taille inconnue de l'outil) est admis : il ne contredit rien.
+- **hyp. 1127** — `cdn_name` / `cdn_type` ignorés : ils décrivent l'adresse, pas la réponse. Les fermer sur une liste de CDN perdrait des `skip` sans rien prouver.
+- **hyp. 1128** — une clé JSON doublée rend l'enregistrement illisible : garder la dernière valeur cacherait la première.
+- **hyp. 1129** — un hôte de redirection dont le nom CONTIENT celui de l'hôte (`a.x.autre.test`, `www.` + apex) reste un redirecteur nu : c'est un autre hôte, jugé pour lui-même s'il est dans le scope.
+- **hyp. 1130** — décoder est destructif, donc on ne remplace plus : on ajoute. Chercher dans chaque étape ne peut que nommer plus (une seule en mémoire à la fois depuis hyp. 1141). La passe « point, tiret, signe d'échappement » d'abord règle le jeton mixte (`100%ad%2Ex`), qu'aucune étape complète ne montre intact ; `=`, `/` ou un espace échappés n'ont pas besoin d'elle, car ce qui PRÉCÈDE un nom ne le cache pas.
+- **hyp. 1131** — l'hôte qui parle, écrit avec ses lettres échappées, peut faire nommer un hôte contenu dans son nom (`%77ebapp.x` → `app.x`) : un `skip` de moins, accepté.
+- **hyp. 1132** — nmap : table fermée plutôt que compte des « open » du texte brut. Le compte attrapait un port mal placé, mais pas un attribut inconnu, un `status down` ni un port dit ouvert puis fermé, que §BH65.4 ferme. La table remplace la liste d'éléments et les contrôles par élément.
+- **hyp. 1133** — `finished` ABSENT est admis (en erreur, non) : un document coupé n'a pas sa balise fermante et ne se lit pas ; une absence ne contredit rien. L'exiger obligerait à modifier le document factice partagé de `test_recon_orchestration.py` sans fermer un cas de plus.
+- **hyp. 1134** — adresse MAC désormais refusée : nmap n'en donne que lancé en root sur le même réseau local ; elle cachait une IP dans `addrtype`. Coût : un `skip` de moins dans ce seul cas.
+- **hyp. 1135** — la frontière est posée aux points d'APPEL, pas dans les juges : un juge remplacé ou modifié plus tard reste contenu. Elle attrape `Exception` et non une liste de types : c'est l'exception imprévue qui a fait tomber le recon.
+- **hyp. 1136** — à défaut, une réponse non jugée marque TOUS les hôtes, pas le seul hôte qui répond : le nom perdu peut être n'importe lequel. Un seul texte illisible peut donc coûter tous les `skip` d'un run ; accepté, et rare (aucun texte connu ne fait plus lever un juge).
+- **hyp. 1137** — trois passes au lieu de deux : la passe du milieu (ponctuation, espaces) lit un nom à la fois abîmé en clair et coupé entre deux lignes (`100%ad."+\n"x`), qu'aucune des deux autres ne montre.
+- **hyp. 1138** — borne de 2000 caractères AVANT les motifs, en plus de motifs sans ambiguïté : la première protège d'un motif mal écrit demain, la seconde du retour arrière exponentiel, qui n'a besoin que de 360 caractères. Une page par défaut connue fait moins de 1 ko (hyp. 1126).
+- **hyp. 1139** — `_ProbeLog.seen` garde aussi les faits des sauts et des `.js`, filtrés plus tard par `_host_evidence` : un petit dictionnaire par requête, déjà bornées. Les écarter à l'enregistrement cacherait à un test qu'une requête a eu lieu.
+- **hyp. 1140** — coût mesuré, 300 hôtes et 20 000 URL gau : 1,7 s à d0eb847, 11,1 s avant, 3,1 s maintenant, dont l'essentiel est la lecture du ledger et le triage. Le reste vient du texte lu une fois de plus : proportionnel à ce qui est reçu.
+- **hyp. 1141** — `_MAX_JUDGED` = `MAX_JS_BYTES` (4 Mi) : la plus longue réponse que recon accepte déjà de lire. Plus bas, un bundle `.js` ordinaire de 1 à 4 Mio coûterait tous les `skip` ; plus haut, le coût d'un texte hostile (jusqu'à 182 Mio et une dizaine de secondes à cette taille) grandit sans rien apporter. Compté en caractères, donc pire cas à 4 octets par caractère compris dans la mesure.
+- **hyp. 1142** — une étape à la fois : les propriétés tiennent étape par étape. Une jonction entre deux étapes ne pouvait qu'ajouter un faux nom : elle n'existe plus. Le nom de l'hôte qui parle était déjà ôté dans chaque étape séparément, et l'est encore.
+- **hyp. 1143** — relais sans copie : `_OutputTap` garde la chaîne que l'outil a rendue et ne la coupe en lignes qu'à la lecture ; `_HistoryTap` cherche les noms page par page. Garder les pages doublait la mémoire d'un gros import (jusqu'à 100 pages de 8 Mio), y compris pour des items que l'import écarte. Seuls les hôtes déjà au ledger sont cherchés : la fusion n'en rend aucun « nu ».
+- **hyp. 1144** — la mémoire que d0eb847 prend lui-même (corps décodé par le client, sortie d'outil entière, un `json.loads` par ligne) n'est pas bornée ici : la borner changerait le scan. BH65 n'y ajoute qu'un texte à la fois.
+- **hyp. 1145** — le point final est replié à la LECTURE (`triage_hosts`, `_host_of`), comme `security/scope.py`, jamais à l'écriture : `endpoints.jsonl`, les requêtes et `origin_key` (dont RF1 dépend) ne bougent pas. Un endpoint ainsi replié n'est jamais « connu » : il coûte un `skip`, jamais l'inverse.
+- **hyp. 1146** — preuve par PORT : un second port muré à la racine n'est pas un mur tant que ses propres chemins fixes n'ont pas été demandés. Coût : un hôte à deux ports au-delà du cap de 5 origines reste `unknown`. Le port suffit : deux schémas ne répondent pas sur le même.
+- **hyp. 1147** — hôte interne : règle de FORME (adresse non publique, pas de point, dernier label non alphabétique) plus les trois suffixes réservés par les normes. `corp`, `lan` ou `home` ne sont pas réservés : non traités, résidu assumé (§BH65.8).

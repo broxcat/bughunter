@@ -34,6 +34,7 @@ DURABLE ``start`` record BEFORE the tool, then a ``done`` record in every case.
 from __future__ import annotations
 
 import hashlib
+import html
 import ipaddress
 import itertools
 import json
@@ -43,11 +44,14 @@ import re
 import stat
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit
 
 from bughunter.memory import Endpoint, Memory
@@ -58,6 +62,7 @@ from bughunter.security import (
     Scope,
     ScopeAsset,
     ScopeGuard,
+    TestCategory,
     halt_for,
     is_safe_read_url,
 )
@@ -65,6 +70,7 @@ from bughunter.security.scope import asset_allows_host
 from bughunter.tools.base import RunCtx
 from bughunter.tools.recon.external import (
     MAX_CNAMES,
+    NMAP_DEFAULT_PORTS_SET,
     RESPONSE_HEADER_ALLOWLIST,
     CommandResult,
     CommandRunner,
@@ -108,7 +114,11 @@ from bughunter.tools.recon.params import (
 from bughunter.tools.recon.wordlists import select_wordlist
 
 if TYPE_CHECKING:  # I78: no module of orchestrator/ imports the journal at runtime
-    from bughunter.tools.http import HttpClient
+    from bughunter.notebook.scoring import HostTriage
+    from bughunter.tools.http import HttpClient, HttpResponse
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
 
 # Bound the CIDR expansion of Phase 0 (S6-2.2, hyp. 396).
 _MAX_CIDR_HOSTS = 256
@@ -136,6 +146,95 @@ _MAX_MD_PARAM_ROWS: Final = 50
 # same for "js-extract".
 _MD_OPTIONAL_SOURCES: Final = frozenset({"burp", "js-extract"})
 _MD_PARAMETERS_TITLE: Final = "## Parameters"
+_MD_TRIAGE_TITLE: Final = "## Surface triage"
+_MD_TRIAGE_TIERS: Final = ("surface", "unknown", "dup-of", "skip")  # == notebook.scoring.TIERS
+_MD_TRIAGE_LEGEND: Final = (
+    "- skip = looked at, nothing to hunt seen; dup-of X = same root page as X, not examined "
+    "itself: hunt X first; unknown = not enough evidence to skip")
+_MD_TRIAGE_STALE: Final = "- unavailable: assets.json or the ledger is unreadable; run recon again"
+# BH65 (PLAN §BH65.3(2)): the CLOSED description of an answer that only says "denied" or "go to
+# another host". Any key, header name, value, technology, title, tag or sentence outside of it
+# makes the answer not plain, and a host with one such answer is never skipped. The table of
+# §BH65.3(2) says, for every field received, whether it is closed, bounded or why it is ignored.
+# Each pattern has ONE way to read a text (no token can end where the next one may start) and only
+# reads texts shorter than _PLAIN_SIZE: a hostile answer cannot hold recon.
+_PLAIN_SERVER: Final = (
+    r"(?:nginx|apache|openresty|caddy|litespeed|varnish|cloudflare|cloudfront|akamaighost|awselb)"
+    r"(?:/\d{1,5}(?:\.\d{1,5}){0,3})?"
+    r"(?: \((?:ubuntu|debian|centos|red hat enterprise linux|amazon linux|unix)\))?")
+_HTTP_DATE: Final = r"[a-z]{3}, \d\d[ -][a-z]{3}[ -]\d{4} \d\d:\d\d:\d\d gmt"
+_PLAIN_HEADERS: Final = {name: re.compile(value, re.ASCII) for name, value in {
+    "date": _HTTP_DATE, "expires": rf"{_HTTP_DATE}|0|-1", "content-length": r"1?\d{1,3}",
+    "connection": "keep-alive|close", "keep-alive": r"timeout=\d+(?:, ?max=\d+)?",
+    "transfer-encoding": "chunked", "vary": "accept-encoding", "pragma": "no-cache",
+    "cache-control": r"(?:(?:private|public|no-cache|no-store|must-revalidate|(?:s-)?max-?age=\d+)"
+                     r"(?:, ?|$))*",
+    "content-type": r"text/html(?:; ?charset=(?:utf-8|iso-8859-1|us-ascii|windows-1252))?",
+    "server": _PLAIN_SERVER,
+    # no credentials, query, fragment nor escape: any of them may carry a way back
+    "location": r"(?:https?:)?//[a-z0-9.-]+(?::\d+)?(?:/[\w./~-]*)?",
+    "strict-transport-security": r"max-age=\d+(?:; ?includesubdomains)?(?:; ?preload)?",
+    "x-frame-options": "deny|sameorigin", "x-content-type-options": "nosniff",
+    "x-xss-protection": "[01](?:; ?mode=block)?",
+    "referrer-policy": "no-referrer(?:-when-downgrade)?|(?:strict-)?origin"
+                       "(?:-when-cross-origin)?|same-origin|unsafe-url",
+    "mime-version": r"1\.0", "cf-ray": "[0-9a-f]{16}-[a-z]{3}",
+    "cf-cache-status": "dynamic|hit|miss|expired|bypass|stale|revalidated|updating|none",
+    "x-amz-cf-id": r"[\w=-]{1,80}", "x-amz-cf-pop": r"[a-z]{3}\d+-[cp]\d+",
+    "x-cache": "(?:hit|refreshhit|miss|error|redirect) from cloudfront",
+    "via": r"[\d.]{1,3} [0-9a-f]{32}\.cloudfront\.net \(cloudfront\)"}.items()}
+_PLAIN_TECH: Final = frozenset({
+    "nginx", "apache http server", "openresty", "caddy", "litespeed", "varnish", "hsts", "http/3",
+    "cloudflare", "amazon cloudfront", "akamai", "amazon web services", "amazon elb", "ubuntu",
+    "debian", "centos", "red hat"})
+_PLAIN_TAG: Final = re.compile(
+    r'<(?:!doctype html(?: public "-//ietf//dtd html 2\.0//en")?'
+    r'|/?(?:html|head|title|body|center|address|pre|h1|h2|hr|br|p|a)'
+    r'|!-- a padding to disable msie and chrome friendly error page --)\s*/?>')
+_PLAIN_TEXT: Final = re.compile(
+    r"(?:(?:(?:403 )?(?:forbidden|access denied)|(?:30[12378] )?(?:moved permanently|found"
+    r"|moved temporarily|see other|temporary redirect|permanent redirect)"
+    r"|you don't have permission to access"
+    r" (?:this resource|\"?@\"?)(?: on this server)?|the document has moved here"
+    r"|(?:reference #|https://errors\.edgesuite\.net/)[0-9a-f]+(?:\.[0-9a-f]+)*|" + _PLAIN_SERVER
+    + r"(?: @)?) ?\.?(?: |$))*")
+_PROBE_PATHS: Final = ("/favicon.ico", *SPEC_CANDIDATE_PATHS)
+_PLAIN_SIZE: Final = range(-1, 2000)  # bytes or characters; -1 = the tool did not know
+_PLAIN_COUNT: Final = range(200)  # words, lines
+_HTTPX_DNS: Final = frozenset({"a", "aaaa", "cname", "resolvers", "host", "host_ip"})
+_HTTPX_KEYS: Final = _HTTPX_DNS | {
+    "url", "input", "timestamp", "time", "port", "scheme", "path", "method", "failed",
+    "status_code", "lines",
+    "words", "content_length", "cdn", "cdn_name", "cdn_type", "title", "webserver", "tech",
+    "header", "content_type", "location", "knowledgebase"}
+_KATANA_KEYS: Final = (frozenset({"timestamp", "request", "response"}),
+                       frozenset({"method", "endpoint", "tag", "attribute", "source"}),
+                       frozenset({"status_code", "headers", "technologies", "content_length"}))
+_FFUF_KEYS: Final = frozenset({"commandline", "time", "results", "config"})
+# Parent/element -> the attributes nmap may give there; ``=`` : required, with that value.
+_NMAP: Final = {
+    "/nmaprun": "scanner args start startstr version xmloutputversion",
+    "nmaprun/scaninfo": "type protocol numservices services",
+    "nmaprun/verbose": "level", "nmaprun/debugging": "level", "nmaprun/hosthint": "",
+    "hosthint/status": "state=up reason reason_ttl", "hosthint/address": "addr addrtype=ipv4",
+    "hosthint/hostnames": "", "nmaprun/host": "starttime endtime",
+    "host/status": "state=up reason reason_ttl", "host/address": "addr addrtype=ipv4",
+    "host/hostnames": "", "host/ports": "", "host/times": "srtt rttvar to",
+    "ports/extraports": "state=closed|filtered count",
+    "extraports/extrareasons": "reason count proto ports",
+    "ports/port": "protocol=tcp portid=" + "|".join(map(str, sorted(NMAP_DEFAULT_PORTS_SET))),
+    "port/state": "state=open|closed|filtered reason reason_ttl",
+    "port/service": "name method conf",  # nmap's own table of ports, never what a port said
+    "nmaprun/runstats": "", "runstats/finished": "time timestr elapsed summary exit=success",
+    "runstats/hosts": "up down total"}
+# One escape, whole: \n and co, a named entity, then a code in base 16 (three forms), 10 and 8.
+_ESCAPE: Final = re.compile(
+    r"\\[nrtbfv]|&[a-z][a-z0-9]{1,31};?|(?:&#x0*|\\u\{0*)([0-9a-f]{1,6})[;}]?"
+    r"|[\\%]u([0-9a-f]{4})|(?:\\x|%)([0-9a-f]{2})|&#0*([0-9]{1,7});?|\\([0-3][0-7]{2}|[0-7]{1,2})",
+    re.IGNORECASE | re.ASCII)
+# The longest text searched for names (characters): what recon already accepts to read of a .js.
+# Longer, it is not judged (:func:`_judge`): one text can then cost some 200 MiB, not gigabytes.
+_MAX_JUDGED: Final = MAX_JS_BYTES
 _MAX_MD_TITLE = 80
 _MAX_MD_HEADER: Final = 120
 # A path segment that is all digits or a UUID is treated as an object id (IDOR candidate).
@@ -444,6 +543,304 @@ def _asset_seeds(asset: ScopeAsset) -> _AssetSeeds:
             )
         return _AssetSeeds(ips=tuple(hosts))
     return _AssetSeeds()
+
+
+def _judge(least: _T, judge: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
+    """``judge(...)``, or ``least`` when it raises: THE boundary between what a target or a tool
+    wrote and the run (BH65, PLAN §BH65.2(8)). ``least`` must be what proves the LEAST, so a
+    failure costs a ``skip``, never a host nor the recon. ``Halt`` is no ``Exception``: it goes
+    through."""
+    try:
+        return judge(*args, **kwargs)
+    except Exception:
+        return least
+
+
+def _host_of(url: str) -> str:
+    """The host of an http(s) URL as the guard folds it (lowercase, no final dot), ``""`` for
+    anything else. TOTAL."""
+    return (origin_key(url) or ("", "", 0))[1].rstrip(".")
+
+
+def _internal(host: str) -> bool:
+    """Whether ``host`` can only be reached from inside: an address that is not public, a name
+    without a dot or under a suffix reserved for private use (RFC 6761, RFC 6762, ICANN)."""
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        last = host.rpartition(".")[2]
+        return last == host or not last[:1].isalpha() or last in ("localhost", "local", "internal")
+
+
+def named_hosts(text: str, hosts: Set[str], own: str = "") -> set[str]:
+    """The ``hosts`` other than ``own`` that ``text`` names (:func:`_names`); ALL of them when
+    that cannot be told. TOTAL."""
+    return _judge({h for h in hosts if h != own}, _names, text, hosts, own)
+
+
+def _named_in(lines: Iterable[str], hosts: Set[str], own: str = "") -> set[str]:
+    """:func:`named_hosts` over the output of a tool, whole lines at a time and never more than
+    ``_MAX_JUDGED`` at once (a line longer than that alone cannot be told)."""
+    found: set[str] = set()
+    block: list[str] = []
+    room = _MAX_JUDGED
+    for line in lines:
+        if block and len(line) >= room:
+            found |= named_hosts("\n".join(block), hosts, own)
+            block, room = [], _MAX_JUDGED
+        block.append(line)
+        room -= len(line) + 1
+    return found | named_hosts("\n".join(block), hosts, own)
+
+
+def _undo(text: str, level: int) -> str:
+    """``text`` with each escape replaced by its character, by what that is: 0, a dot, a dash or
+    an escape sign; 1, any ASCII character but a letter or a digit; 2, anything."""
+    def one(match: re.Match[str]) -> str:
+        if match.lastindex:
+            code = int(match[match.lastindex], (16, 16, 16, 10, 8)[match.lastindex - 1])
+            done = chr(min(code, 0x10FFFF))
+        else:
+            done = html.unescape(match[0]) if match[0][0] == "&" else " "
+        known = done.isascii() and not done.isalnum() if level else done in ".-%\\&#;"
+        return done if known or level == 2 else match[0]
+
+    return _ESCAPE.sub(one, text)
+
+
+@lru_cache(maxsize=1 << 16)
+def _reduced(name: str) -> str:
+    """The letters and digits of a host name: computed once, not once per text."""
+    return re.sub(r"[^a-z0-9]+", "", name.lower())
+
+
+def _named_as_written(text: str, hosts: Set[str], own: str) -> set[str]:
+    """One stage of :func:`_names`."""
+    flat = text.lower()
+    whole, mine = re.sub(r"[^a-z0-9]+", "", flat), _reduced(own)
+    found = {h for h in hosts if h != own and _reduced(h) in whole}
+    if own and (inside := {h for h in found if _reduced(h) in mine}):
+        rest = re.sub(r"[^a-z0-9]+", "", flat.replace(own.lower(), " "))
+        found -= {h for h in inside if _reduced(h) not in rest}
+    return found
+
+
+def _names(text: str, hosts: Set[str], own: str) -> set[str]:
+    """COARSE on purpose: only letters and digits are compared, IPs included, so quotes, slashes,
+    dots written apart or literals side by side never hide a name. ``text`` is searched as written
+    AND after each undoing of its escapes (nested too), the least destructive first (:func:`_undo`):
+    undoing one may damage a name written in clear. A host whose letters are part of ``own``'s is
+    searched where ``own``, as WRITTEN, has been taken out."""
+    if len(text) > _MAX_JUDGED:
+        raise ValueError("too long to be judged")
+    found = _named_as_written(text, hosts, own)
+    for level in range(3):
+        for _ in range(6):
+            if (done := _undo(text, level)) == text:
+                break
+            text = done  # one stage in memory at a time
+            found |= _named_as_written(text, hosts - found, own)
+    return found
+
+
+def _head_names(headers: Mapping[object, object]) -> dict[str, object]:
+    """``headers`` by normalised name; shorter than ``headers`` when one is given twice."""
+    return {str(k).strip().lower().replace("_", "-"): v for k, v in headers.items()}
+
+
+def _plain(url: str, status: object, headers: object, *, tech: object = (), title: object = "",
+           size: object = 0, body: str = "") -> bool:
+    """Whether an answer of ``url`` matches the CLOSED description: a 403 or a redirect to another
+    host (or to the same path of another origin of this one) and nothing else. TOTAL; fails
+    closed on whatever is unknown, malformed or unexpected."""
+    if (not isinstance(headers, Mapping) or not isinstance(tech, list | tuple)
+            or not isinstance(title, str) or type(size) is not int or size not in _PLAIN_SIZE
+            or len(title) + len(body) not in _PLAIN_SIZE or (key := origin_key(url)) is None):
+        return False
+    heads = _head_names(headers)
+    location = heads.get("location")
+    away = redirect_class(status if type(status) is int else None, location, url)
+    if away not in ("cross-host", "upgrade") and (
+            status != 403 or location is not None or "content-type" not in heads):
+        return False
+    if len(heads) != len(headers) or not all(k in _PLAIN_HEADERS and isinstance(v, str)
+               and len(v) in _PLAIN_SIZE and _PLAIN_HEADERS[k].fullmatch(v.strip().lower())
+               for k, v in heads.items()):
+        return False
+    if not all(isinstance(t, str) and re.sub(r":[\d.]+$", "", t.lower()) in _PLAIN_TECH
+               for t in tech):
+        return False
+    if named_hosts(urlsplit(str(location or "")).path, {key[1]}):
+        return False
+    text = html.unescape(f"{title} {body}").lower().replace(f'<a href="{location}">'.lower(), "<a>")
+    host, path = re.escape(key[1]), re.escape(urlsplit(url).path or "/")
+    asked = rf"(?:https?://{host})?{path}(?=\"| on )|server at {host} port {key[2]}\b"
+    text = re.sub(asked, "@", " ".join(_PLAIN_TAG.sub(" ", text).split()))
+    return _PLAIN_TEXT.fullmatch(text) is not None
+
+
+def _json(line: str) -> dict[str, object]:
+    """``line`` as a JSON object; ``{}`` for anything else, a key given twice or a line longer
+    than ``_MAX_JUDGED`` included."""
+    if len(line) > _MAX_JUDGED:
+        return {}
+
+    def once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        if len(record := dict(pairs)) != len(pairs):
+            raise ValueError("duplicate key")
+        return record
+
+    try:
+        parsed: object = json.loads(line, object_pairs_hook=once)
+    except (ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _httpx_plain(rec: Mapping[str, object]) -> bool:
+    """:func:`_plain` on one raw httpx record, whose keys must ALL be known and which must speak
+    of its own ``url``."""
+    base, header, url = rec.get("knowledgebase", {}), rec.get("header", {}), str(rec.get("url"))
+    key = origin_key(url)
+    if (key is None or set(rec) - _HTTPX_KEYS or rec.get("failed")
+            or not isinstance(header, Mapping) or not isinstance(base, Mapping)
+            or set(base) - {"PageType", "pHash"} or base.get("pHash")
+            or base.get("PageType", "") not in ("", "error", "nonerror")
+            or any(str(rec.get(k, v)) != v for k, v in (
+                ("method", "GET"), ("scheme", key[0]), ("port", str(key[2])),
+                ("path", urlsplit(url).path or "/")))
+            or any(type(n := rec.get(k, 0)) is not int or n not in _PLAIN_COUNT
+                   for k in ("words", "lines"))):
+        return False
+    extra = {"content-type": rec.get("content_type"), "server": rec.get("webserver"),
+             "location": rec.get("location")}
+    extra = {k: v for k, v in extra.items() if v}
+    heads = _head_names(header)
+    return len(heads) == len(header) and all(
+        _plain(url, rec.get("status_code"), both, tech=rec.get("tech", []),
+               title=rec.get("title", ""), size=rec.get("content_length", 0))
+        for both in ({**extra, **heads}, {**heads, **extra}))  # they must agree
+
+
+def _katana_plain(line: str, seed: str) -> bool:
+    """Whether a katana line only repeats ``seed``: its bare URL, or a record with known keys,
+    found in no page (``tag``, ``attribute``, ``source``) and with a :func:`_plain` answer."""
+    def echo(url: str) -> bool:
+        return not set("#@") & set(url) and _redirect_key(url) == _redirect_key(seed)
+
+    rec = _json(line)
+    if not rec:
+        return echo(line)
+    request, response = rec.get("request"), rec.get("response")
+    if not isinstance(request, dict) or not isinstance(response, dict):
+        return False
+    url = request.get("endpoint")
+    return (not any(set(d) - keys for d, keys in zip((rec, request, response), _KATANA_KEYS,
+                                                     strict=True))
+            and isinstance(url, str) and echo(url)
+            and request.get("method") == "GET"
+            and not any(request.get(k) for k in ("tag", "attribute", "source"))
+            and _plain(url, response.get("status_code"), response.get("headers"),
+                       tech=response.get("technologies", []),
+                       size=response.get("content_length", 0)))
+
+
+def _ffuf_plain(lines: Sequence[str]) -> bool:
+    """Whether ffuf printed nothing but ONE report without any result."""
+    rec = _json(lines[0]) if len(lines) == 1 else {}
+    return rec.get("results") == [] and not set(rec) - _FFUF_KEYS
+
+
+def _nmap_plain(text: str, launched: Set[str]) -> bool:
+    """Whether ``ports`` carries all that nmap said: a whole document of :data:`_NMAP` elements,
+    without text, on each ``launched`` IP once, each port told once with its state."""
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return False
+    for path, e in [("/nmaprun", root),
+                    *((f"{up.tag}/{e.tag}", e) for up in root.iter() for e in up)]:
+        rule = dict(word.partition("=")[::2] for word in _NMAP.get(path, "").split())
+        if (path not in _NMAP or set(e.keys()) - set(rule) or (e.text or "").strip()
+                or (e.tail or "").strip()
+                or any(v and e.get(k) not in v.split("|") for k, v in rule.items())):
+            return False
+    hosts = root.findall("host")
+    ports = [[p.get("portid") for p in h.iter("port")] for h in hosts]
+    return (sorted([a.get("addr", "") for a in h.findall("address")] for h in hosts)
+            == [[ip] for ip in sorted(launched)]
+            and all(len(set(ids)) == len(ids) for ids in ports)
+            and all(len(p.findall("state")) == 1 for p in root.iter("port")))
+
+
+class _OutputTap:
+    """Forwards every launch UNCHANGED and keeps the raw outputs, by tool, until :meth:`take`.
+    In memory only, and no copy: lines are only cut when they are taken."""
+
+    def __init__(self, runner: CommandRunner) -> None:
+        self._runner = runner
+        self._outputs: dict[str, list[str]] = {}
+
+    def available(self, tool: str) -> bool:
+        return self._runner.available(tool)
+
+    def run(self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
+            env: Mapping[str, str] | None = None, cwd: str | None = None) -> CommandResult:
+        result = self._runner.run(argv, stdin=stdin, timeout=timeout, env=env, cwd=cwd)
+        self._outputs.setdefault(_tool_name(argv), []).append(result.stdout)
+        return result
+
+    def take(self, tool: str) -> list[str]:
+        """The lines ``tool`` printed since the last call, which are then forgotten."""
+        return [ln.strip() for out in self._outputs.pop(tool, []) for ln in out.splitlines()
+                if ln.strip()]
+
+
+class _ProbeLog:
+    """Forwards ``get`` UNCHANGED to the guarded client and remembers what each answer was.
+
+    BH65 (PLAN §BH65.3(5)): wraps EVERY request of the pipeline (favicon, OpenAPI, redirect hops,
+    ``.js``). ``seen``: one fact per request, status None when nothing came back. ``named``: the
+    ``hosts`` the headers or the body of ANOTHER host name; every host, the answering one included,
+    when an answer cannot be judged. Every exception and ``Halt`` of the client propagates;
+    judging an answer never raises (:func:`_judge`) nor changes it."""
+
+    def __init__(self, http: HttpClient, hosts: Set[str] = frozenset()) -> None:
+        self._http = http
+        self._hosts = hosts
+        self.seen: list[tuple[str, dict[str, object]]] = []
+        self.named: set[str] = set()
+
+    def get(self, url: str, category: TestCategory) -> HttpResponse:
+        fact = _judge({}, _seen_fact, url, None, None, False)
+        try:
+            response = self._http.get(url, category)
+            named, fact = _judge(({*self._hosts, _host_of(url)}, fact), self._hear, url, response)
+            self.named |= named
+            return response
+        finally:
+            self.seen.append((url, fact))
+
+    def _hear(self, url: str, response: HttpResponse) -> tuple[set[str], dict[str, object]]:
+        """The hosts ``response`` names and the fact it is."""
+        if len(response.body) > _MAX_JUDGED:  # before any copy of it
+            raise ValueError("too long to be judged")
+        body = response.body.decode("utf-8", "replace")
+        heads = "\n".join(f"{k}: {v}" for k, v in response.headers.items())
+        named = named_hosts(f"{heads}\n{response.reason}\n{body}", self._hosts, _host_of(url))
+        return named, _seen_fact(url, response.status, response.location, _plain(
+            url, response.status, response.headers, title=response.reason, body=body))
+
+
+def _hear_httpx(line: str, known: Set[str]) -> tuple[str, str, set[str], bool]:
+    """One raw httpx line: its URL, the host it is about (``""`` when it says none), the hosts it
+    names, and whether it is :func:`_httpx_plain`."""
+    raw = _json(line)
+    url = str(raw.get("url", ""))
+    own = _host_of(url)
+    said = {k: v for k, v in raw.items() if k not in _HTTPX_DNS}
+    named = named_hosts(json.dumps(said, ensure_ascii=False) if own else line, known, own)
+    return url, own, named, _httpx_plain(raw)
 
 
 def _pass1_host_ok(guard: ScopeGuard, host: str) -> bool:
@@ -857,6 +1254,8 @@ def _build_assets(
     candidate_hosts: Sequence[str], pass1: Sequence[dict[str, object]],
     pass2: Sequence[dict[str, object]], services: Sequence[Mapping[str, object]],
     favicons: Mapping[str, str | None], clusters: _Clusters,
+    plain: Mapping[str, bool], probed: Sequence[tuple[str, dict[str, object]]],
+    crawled: set[str], specs: set[str], partial: set[str],
 ) -> list[dict[str, object]]:
     recs1, recs2 = _by_host(pass1), _by_host(pass2)
     open_ports: dict[str, set[int]] = {}
@@ -908,6 +1307,9 @@ def _build_assets(
             "cluster_id": clusters.ids.get(host), "clone_of": clusters.clone_of.get(host),
             "ports": ports, "urls": sorted({str(r.get("url", "")) for r in records}),
             "headers": headers, "content_type": content_type, "cname": cname,
+            # None (it could not be computed) reads as an inventory without evidence: no skip
+            "evidence": _judge(None, _host_evidence, host, records, plain, probed, crawled, specs,
+                               bool(partial & {host, *ips})),
         })
     return assets
 
@@ -978,12 +1380,49 @@ def _md_parameters(parameters: Sequence[Endpoint]) -> list[str]:
     return lines
 
 
+def _triage(assets: object, endpoints: Sequence[Endpoint] | None) -> list[HostTriage] | None:
+    """``triage_hosts`` behind a function-local import: a module-level one is a cycle (notebook ->
+    writer -> campaign -> engine -> this module)."""
+    from bughunter.notebook.scoring import triage_hosts  # local: notebook imports campaign
+
+    return None if endpoints is None else _judge(None, triage_hosts, assets, endpoints)
+
+
+def _md_triage(triage: Sequence[HostTriage] | None) -> list[str]:
+    """BH65 (PLAN §BH65.3(6)): the counts, the legend, one line per host with a surface, then one
+    line per other verdict with ALL its hosts (no cap). ``None`` => the stale line, never an old
+    verdict."""
+    if triage is None:
+        return [_MD_TRIAGE_STALE]
+    counts = Counter(t.tier for t in triage)
+    lines = [f"- hosts: {len(triage)} ("
+             + ", ".join(f"{tier} {counts[tier]}" for tier in _MD_TRIAGE_TIERS) + ")",
+             _MD_TRIAGE_LEGEND]
+    for t in triage:
+        if t.tier == "surface":
+            lines.append(f"- {_md_clean(t.host)}: {_md_clean(t.verdict)} "
+                         f"({t.priority}, score {t.score})")
+    for verdict, group in itertools.groupby((t for t in triage if t.tier != "surface"),
+                                            key=lambda t: t.verdict):
+        hosts = [_md_clean(t.host) for t in group]
+        lines.append(f"- {_md_clean(verdict)} ({len(hosts)}): {', '.join(hosts)}")
+    return lines
+
+
+def _triage_lines(triage: Sequence[HostTriage] | None) -> list[str]:
+    """:func:`_md_triage` as text a file can hold, the stale line when it cannot be rendered."""
+    lines = _judge([_MD_TRIAGE_STALE], _md_triage, triage)
+    return [ln.encode("utf-8", "replace").decode("utf-8") for ln in lines]
+
+
 def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
-                    parameters: Sequence[Endpoint] = ()) -> str:
+                    parameters: Sequence[Endpoint] = (),
+                    triage: Sequence[HostTriage] | None = None) -> str:
     """The HUMAN view of ``assets.json`` (S6-2.7) and of the persisted endpoints' parameter
     names (S10-PD.6): pure, byte-deterministic, never read back as data (not authoritative,
     like the scope view) — :func:`refresh_parameters_view` only re-renders its ``## Parameters``
-    section in place (S11.6)."""
+    section in place (S11.6), and its ``## Surface triage`` one when it has it. BH65: without
+    ``triage`` the output is the one from before that section, byte for byte."""
     phase = _md_map(assets.get("phase0"))
     entries = _md_maps(assets.get("assets"))
     table: list[str] = []
@@ -1020,6 +1459,7 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
     sections = [
         RECON_MD_HEADER,
         "# Recon",
+        *([] if triage is None else [_md_section(_MD_TRIAGE_TITLE, _triage_lines(triage))]),
         _md_section("## Phase 0", [f"- {k}: {_md_value(phase.get(k))}"
                                    for k in ("subfinder", "httpx", "nmap")]),
         _md_section("## Assets in scope", table),
@@ -1049,39 +1489,65 @@ def _write_atomic(path: Path, data: bytes) -> None:
 
 
 def _write_views(views_dir: Path, obj: Mapping[str, object], candidates: Sequence[str],
-                 parameters: Sequence[Endpoint]) -> None:
+                 parameters: Sequence[Endpoint], triage: Sequence[HostTriage] | None) -> None:
     views_dir.mkdir(parents=True, exist_ok=True)
     data = json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
     _write_atomic(views_dir / ASSETS_FILE, data.encode("ascii"))
-    view = render_recon_md(obj, candidates, parameters)
+    view = render_recon_md(obj, candidates, parameters, triage or [])
+    if triage is None:  # an unreadable ledger is SAID, never a partial triage
+        view = splice_triage_section(view, None) or view
     _write_atomic(views_dir / RECON_MD_FILE, view.encode("utf-8"))
 
 
-def splice_parameters_section(text: str, endpoints: Sequence[Endpoint]) -> str | None:
-    """``text`` with its ``## Parameters`` section re-rendered from ``endpoints`` (S11.6), or
-    None when no line is exactly that title. Pure. The section runs from its title up to the
-    blank line preceding the next ``## `` title (or the end of the text); everything else is
-    kept byte for byte, so ``splice(render_recon_md(a, c, P), Q) == render_recon_md(a, c, Q)``.
-    """
+def _splice_section(text: str, title: str, body: list[str]) -> str | None:
+    """``text`` with the section ``title`` re-rendered as ``body``, or None when no line is exactly
+    that title. Pure. The section runs from its title up to the blank line preceding the next
+    ``## `` title (or the end of the text); everything else is kept byte for byte."""
     lines = text.split("\n")
     try:
-        start = lines.index(_MD_PARAMETERS_TITLE)
+        start = lines.index(title)
     except ValueError:
         return None
     end = next((i for i in range(start + 1, len(lines) - 1)
                 if lines[i] == "" and lines[i + 1].startswith("## ")), None)
     if end is None:  # the last section: up to the end, its final newline kept
         end = len(lines) - 1 if lines[-1] == "" else len(lines)
-    section = _md_section(_MD_PARAMETERS_TITLE, _md_parameters(endpoints)).split("\n")
-    return "\n".join([*lines[:start], *section, *lines[end:]])
+    return "\n".join([*lines[:start], *_md_section(title, body).split("\n"), *lines[end:]])
 
 
-def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint]) -> bool:
+def splice_parameters_section(text: str, endpoints: Sequence[Endpoint]) -> str | None:
+    """``text`` with its ``## Parameters`` section re-rendered from ``endpoints`` (S11.6), or
+    None when no line is exactly that title. Pure (:func:`_splice_section`): everything else is
+    kept byte for byte, so ``splice(render_recon_md(a, c, P), Q) == render_recon_md(a, c, Q)``.
+    """
+    return _splice_section(text, _MD_PARAMETERS_TITLE, _md_parameters(endpoints))
+
+
+def splice_triage_section(text: str, triage: Sequence[HostTriage] | None) -> str | None:
+    """``text`` with its ``## Surface triage`` section re-rendered (BH65); None when the view has
+    none — it is never added."""
+    return _splice_section(text, _MD_TRIAGE_TITLE, _triage_lines(triage))
+
+
+def _load_inventory(views_dir: Path) -> object | None:
+    """The parsed ``assets.json`` of ``views_dir``, or None when absent or unreadable."""
+    try:
+        doc: object = json.loads((views_dir / ASSETS_FILE).read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return doc
+
+
+def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint],
+                            memory: Memory | None = None, guard: ScopeGuard | None = None) -> bool:
     """Splice the ``## Parameters`` section of the EXISTING human view in ``views_dir`` (S11.6,
     hyp. 605): the rest of the view (candidates, assets…) is not re-rendered — what it was
     rendered from is not persisted. Absent, not a regular file, not UTF-8 or without the
     section => ``False`` and NOTHING is created nor written. Otherwise ``True``; the file is
-    replaced atomically only when its bytes change. Any other ``OSError`` propagates."""
+    replaced atomically only when its bytes change. Any other ``OSError`` propagates.
+    BH65: an existing ``## Surface triage`` is recomputed from ``assets.json`` and the WHOLE
+    ledger of ``memory`` (never the partial ``endpoints``) in the SAME write; any of them missing
+    or unusable leaves the stale line, never an old ``skip``."""
     path = views_dir / RECON_MD_FILE
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
@@ -1093,9 +1559,12 @@ def refresh_parameters_view(views_dir: Path, endpoints: Sequence[Endpoint]) -> b
         text = current.decode("utf-8")
     except UnicodeDecodeError:
         return False
-    spliced = splice_parameters_section(text, endpoints)
+    spliced = _judge(text, splice_parameters_section, text, endpoints)
     if spliced is None:
         return False
+    if _MD_TRIAGE_TITLE in spliced.split("\n"):
+        triage = _triage(_load_inventory(views_dir), _ledger_view(memory, guard))
+        spliced = splice_triage_section(spliced, triage) or spliced
     data = spliced.encode("utf-8")
     if data != current:
         _write_atomic(path, data)
@@ -1168,6 +1637,69 @@ def redirect_target(location: object, base_url: str) -> str | None:
     if any(mark in target for mark in _REDIRECT_UNUSABLE_MARKS) or origin_key(target) is None:
         return None
     return target
+
+
+def redirect_class(status: int | None, location: object, url: str) -> str | None:
+    """What the ``Location`` of a 3xx answer of ``url`` says (BH65, PLAN §BH65.3(2)). PURE.
+
+    None outside :data:`REDIRECT_STATUSES`; else ``unusable`` (absent, truncated, masked, or to an
+    :func:`_internal` host: a live application behind a wrong setting), ``upgrade`` (same host,
+    other origin, same path), ``same-host``, ``login`` (other host, with a query — OAuth / OIDC /
+    SAML / CAS carry their state there — or an auth word in the host or path) or ``cross-host``.
+    Host names are only compared, as the guard folds them, never recognised."""
+    if status not in REDIRECT_STATUSES:
+        return None
+    target = redirect_target(location, url)
+    here = origin_key(url)
+    there = None if target is None else origin_key(target)
+    if target is None or here is None or there is None:
+        return "unusable"
+    if (away := _host_of(target)) == _host_of(url):
+        same_path = (urlsplit(target).path or "/") == (urlsplit(url).path or "/")
+        return "upgrade" if there[::2] != here[::2] and same_path else "same-host"
+    from bughunter.notebook.scoring import AUTH_WORDS  # local: notebook imports campaign
+
+    full = urlsplit(scrub_header_value("location", location, url) or "")
+    named = f"{full.netloc}{full.path}".lower()
+    if full.query or any(w in named for w in AUTH_WORDS):
+        return "login"
+    return "unusable" if _internal(away) else "cross-host"
+
+
+def _seen_fact(url: str, status: object, location: object, plain: bool) -> dict[str, object]:
+    """One observed answer as ``assets.json`` persists it: path, port, status, redirect class and
+    whether it is :func:`_plain` — never a Location, a query, a header or a body."""
+    key = origin_key(url)
+    code = status if type(status) is int else None
+    return {"path": (urlsplit(url).path if key else "") or "/",
+            "port": None if key is None else key[2], "status": code,
+            "redirect": redirect_class(code, location, url), "plain": plain}
+
+
+def _host_evidence(host: str, records: Sequence[Mapping[str, object]], plain: Mapping[str, bool],
+                   probed: Sequence[tuple[str, dict[str, object]]], crawled: set[str],
+                   specs: set[str], partial: bool) -> dict[str, object]:
+    """The ``evidence`` key of one asset (PLAN §BH65.3(2)), from answers ALREADY received.
+
+    An ``upgrade`` stands only if the origin it names answered itself. ``crawled`` needs EVERY
+    other answering URL to be in ``crawled`` (the seeds whose crawl went beyond the seed)."""
+    ordered = sorted(records, key=lambda r: str(r.get("url", "")))
+    origins = {origin_key(str(r.get("url", ""))) for r in ordered}
+    answers: list[dict[str, object]] = []
+    for rec in ordered:
+        url = str(rec.get("url", ""))
+        location = _asset_headers(rec).get("location")
+        fact = _seen_fact(url, rec.get("status"), location, plain.get(url, False))
+        if fact["redirect"] == "upgrade" and origin_key(
+                redirect_target(location, url) or "") not in origins:
+            fact["redirect"] = "same-host"
+        answers.append(fact)
+    probes = [f for u, f in sorted(probed, key=lambda p: p[0])  # any other path (a hop, a .js)
+              if _host_of(u) == host and f["path"] in _PROBE_PATHS]  # was RECEIVED
+    need = {str(r.get("url", "")) for r, a in zip(ordered, answers, strict=True)
+            if a["redirect"] != "upgrade"}
+    return {"answers": answers, "probes": probes, "crawled": bool(need) and need <= crawled,
+            "openapi": any(_host_of(o) == host for o in specs), "partial": partial}
 
 
 @dataclass
@@ -1270,6 +1802,17 @@ def _fetch_redirect(http: HttpClient, url: str) -> tuple[int, str | None] | None
     return response.status, response.location
 
 
+def _ledger_view(memory: Memory | None, guard: ScopeGuard | None) -> list[Endpoint] | None:
+    """The WHOLE ledger (every source, every run) still covered by the scope, read without
+    consuming a token; None when it is absent or unreadable: no triage from a partial one."""
+    if memory is None or guard is None:
+        return None
+    try:
+        return [ep for ep in memory.endpoints() if guard.covers_url(ep.url)]
+    except Exception:  # whatever a hand-edited record makes the scope check raise
+        return None
+
+
 # --- the pipeline (S6-2.3) ------------------------------------------------------------------
 
 def run_recon_pipeline(
@@ -1288,7 +1831,8 @@ def run_recon_pipeline(
 ) -> ReconReport:
     identity = identity or ReconIdentity.from_guard(guard)
     # Installed HERE, on any runner (injected or default): no launch escapes the guard.
-    runner = _GuardedRunner(runner or SubprocessRunner(), guard, identity.rate_per_second)
+    runner = tap = _OutputTap(
+        _GuardedRunner(runner or SubprocessRunner(), guard, identity.rate_per_second))
     steps: list[ReconStep] = []
     oos = _Oos(steps)
 
@@ -1348,7 +1892,15 @@ def run_recon_pipeline(
 
     # (3) favicon through the guarded HttpClient, (4) clone clustering.
     primaries = {h: recs[0] for h, recs in _by_host(pass1).items()}
-    favicons, favicon_total = _favicons(http, guard, primaries)
+    known = frozenset({*candidate_hosts, *seeds.nmap_ips,
+                       *map(_host_of, seeds.httpx_urls)})
+    probe_log = None if http is None else _ProbeLog(http, known)
+    watched = cast("HttpClient | None", probe_log)
+    # Hosts recon was told something about that no plain fact carries.
+    partial: set[str] = set()
+    crawled: set[str] = set()
+    spec_origins: set[str] = set()
+    favicons, favicon_total = _favicons(watched, guard, primaries)
     _cap_note(steps, "favicon", "favicon URL(s)", favicon_total, _MAX_FAVICONS)  # MH1
     clusters = _cluster(primaries, favicons)
 
@@ -1362,8 +1914,11 @@ def run_recon_pipeline(
             if rec.get("cdn") is True:
                 fronted.add(ip)  # ANY record listing it with cdn => excluded
     excluded = fronted - seed_ips  # a Phase-0 IP is never excluded (pass 1 never probes it)
-    nmap_step = run_nmap(runner, guard, ctx, sorted(seed_ips | (resolved - excluded),
-                                                     key=_ipv4_int), identity)
+    scanned = seed_ips | (resolved - excluded)
+    nmap_step = run_nmap(runner, guard, ctx, sorted(scanned, key=_ipv4_int), identity)
+    if (heard := tap.take("nmap")) and not _judge(
+            False, _nmap_plain, "\n".join(heard), scanned):
+        partial |= scanned  # and, in _build_assets, every host that resolves to one of them
     oos.close("nmap", nmap_step, _refilter_nmap(guard, nmap_step))
 
     # (6) httpx pass 2 on the HTTP ports nmap found (present iff >= 1 http service).
@@ -1400,7 +1955,7 @@ def run_recon_pipeline(
             if rec_url in live_set and rec_url not in first:
                 first[rec_url] = (rec_url, _status(rec.get("status")),
                                   _asset_headers(rec).get("location"))
-        client = http
+        client = watched
         redirects = follow_redirects(
             [first[u] for u in sorted(first)], crawl_targets, guard.covers_url,
             None if client is None else (lambda u: _fetch_redirect(client, u)))
@@ -1411,6 +1966,13 @@ def run_recon_pipeline(
         crawl_targets = _dedupe([*crawl_targets, *redirects.followed])  # APPENDED at the end
         for url in crawl_targets[:_MAX_CRAWL_TARGETS]:
             katana_step = run_katana(runner, guard, ctx, url, identity, jsluice=jsluice)
+            if any(_redirect_key(u) != _redirect_key(url) for u in katana_step.urls):
+                crawled.add(url)
+            own = _host_of(url)
+            heard = tap.take("katana")
+            partial |= _named_in(heard, known, own)
+            if not all(_judge(False, _katana_plain, line, url) for line in heard):
+                partial.add(own)
             oos.close("katana", katana_step, _refilter_urls(guard, katana_step))
             for item in katana_step.endpoints:  # S10-PD.5(2): JS endpoints + forms, with params
                 method, item_url = str(item.get("method", "GET")), str(item.get("url", ""))
@@ -1421,6 +1983,12 @@ def run_recon_pipeline(
         for apex in seeds.subfinder:
             gau_step = run_gau(runner, guard, ctx, apex)
             oos.close("gau", gau_step, _refilter_urls(guard, gau_step))
+            gau_urls = set(gau_step.urls)
+            said: dict[str, list[str]] = {}  # own host -> its lines: ONE search per host
+            for line in tap.take("gau"):  # a line the ledger keeps names its own host there
+                said.setdefault(_host_of(line) if line in gau_urls else "", []).append(line)
+            for own, heard in said.items():
+                partial |= _named_in(heard, known, own)
             for gau_url in gau_step.urls:
                 _record(_endpoint_record(gau_url))
         wordlists: dict[str, list[str]] = {}
@@ -1430,6 +1998,10 @@ def run_recon_pipeline(
                 wordlists[host] = select_wordlist(sorted(tech_of.get(host, set())))[1]
             ffuf_step = run_ffuf(runner, guard, ctx, url, identity, wordlists[host])
             oos.close("ffuf", ffuf_step, _refilter_urls(guard, ffuf_step))
+            report = tap.take("ffuf")
+            partial |= _named_in(report, known, host)
+            if report and not _judge(False, _ffuf_plain, report):
+                partial.add(host)
             for hit in ffuf_step.endpoints:
                 _record(_endpoint_record(str(hit["url"]), status=_status(hit.get("status"))))
         _cap_note(steps, "ffuf", "live URL(s)", len(live), _MAX_FUZZ_TARGETS)  # MH1
@@ -1438,8 +2010,9 @@ def run_recon_pipeline(
         # guarded client, only with >= 1 live origin (hyp. 585) — else no step, no request.
         live_origin_list = sorted({_origin(u) for u in live})
         origins = live_origin_list[:MAX_SPEC_ORIGINS]
-        if http is not None and origins:
-            specs = _fetch_specs(http, guard, origins)
+        if watched is not None and origins:
+            specs = _fetch_specs(watched, guard, origins)
+            spec_origins = {origin for origin, _spec in specs.accepted}
             refused, ops, unmatched = specs.refused, 0, 0
             templated: list[tuple[str, SpecOperation]] = []
             concrete: set[tuple[str, str]] = set()  # (origin, path) declared untemplated
@@ -1489,7 +2062,7 @@ def run_recon_pipeline(
             js_total = len(js_targets)  # MH1: after covers_url, before the cap
             js_targets = js_targets[:MAX_JS_FILES]
             for js_url in js_targets:
-                extract = _js_extract(http, js_url, tally)
+                extract = _js_extract(cast("HttpClient", probe_log), js_url, tally)
                 if extract is None:
                     continue
                 tally.dynamic += extract.dynamic_skipped
@@ -1520,6 +2093,7 @@ def run_recon_pipeline(
         nuclei_step = run_nuclei(runner, guard, ctx, sweep_urls, identity,
                                  tags=NUCLEI_DISCOVERY_TAGS)
         oos.close("nuclei", nuclei_step, _refilter_signals(guard, nuclei_step) + unswept)
+        partial |= _named_in(tap.take("nuclei"), known)
         for signal in nuclei_step.endpoints:
             matched = str(signal.get("matched_at", ""))
             if not matched:
@@ -1551,9 +2125,20 @@ def run_recon_pipeline(
         persisted.append(memory.add_endpoint(endpoint))
 
     # (10) the consolidated inventory (+ its human view) — only when a folder is given.
+    plain: dict[str, bool] = {}
+    answered = {str(rec["url"]) for rec in [*pass1, *pass2]}
+    for line in tap.take("httpx"):  # both passes
+        url, own, named, bare = _judge(("", "", set(known), False), _hear_httpx, line, known)
+        partial |= named
+        plain[url] = plain.get(url, True) and bare
+        if url not in answered and not plain[url]:
+            partial.add(own)  # an answer that no asset carries
+    if probe_log is not None:
+        partial |= probe_log.named
     assets = _build_assets(
         scope, seeds, _scope_fmts(scope, guard, seeds), subfinder_hosts, candidate_hosts,
         pass1, pass2, nmap_step.services, favicons, clusters,
+        plain, [] if probe_log is None else probe_log.seen, crawled, spec_origins, partial,
     )
     drops = dict(oos.drops)
     if views_dir is not None:
@@ -1567,7 +2152,8 @@ def run_recon_pipeline(
         }
         candidates = sorted({str(r["host"]) + str(r["templated_path"])
                              for r in records.values() if r.get("has_id")})
-        _write_views(views_dir, inventory, candidates[:_MAX_MD_CANDIDATES], persisted)
+        _write_views(views_dir, inventory, candidates[:_MAX_MD_CANDIDATES], persisted,
+                     _triage(inventory, _ledger_view(memory, guard)))
 
     return ReconReport(
         steps=steps, endpoints=persisted, hosts=candidate_hosts, scope_assets=len(scope.assets),

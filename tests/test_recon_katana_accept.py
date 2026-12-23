@@ -529,7 +529,12 @@ def _katana_argvs(node: object) -> list[list[str]]:
 
 def test_i845_the_golden_differs_only_by_the_five_katana_accepts() -> None:
     _need_base()
-    now = json.loads((REPO / GOLDEN).read_text("utf-8"))
+    live = _katana_argvs(json.loads((REPO / GOLDEN).read_text("utf-8")))
+    assert len(live) == 5 and all(argv[-2:] == ACCEPT_ARGS for argv in live)
+    # BH65 (PLAN §BH65.6): the DELTA is read on BH52's immutable blob, not the working tree
+    shown = _git("show", f"{BH52_HEAD}:{GOLDEN}")
+    assert shown is not None and shown.returncode == 0
+    now = json.loads(shown.stdout.decode("utf-8"))
     argvs = _katana_argvs(now)
     assert len(argvs) == 5
     assert all(argv[-2:] == ACCEPT_ARGS for argv in argvs)

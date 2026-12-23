@@ -203,7 +203,7 @@ def test_i267_no_secret_reaches_assets_recon_md_or_endpoints(run: Run) -> None:
 def test_i269_assets_v2_is_a_strict_superset_of_v1(run: Run) -> None:
     inv = run.inventory()
     assert inv["schema"] == "bughunter/assets@2"
-    new = {"headers", "content_type", "cname"}
+    new = {"headers", "content_type", "cname", "evidence"}  # BH65: + evidence
     assert not new & ASSET_KEYS_V1
     hosts = [a["host"] for a in inv["assets"]]
     assert hosts == sorted(hosts) == [SCAN_IP, "api.example", "app.example", "plain.example"]

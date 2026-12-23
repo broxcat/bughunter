@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Final
 from urllib.parse import parse_qsl, urlsplit
 
@@ -258,3 +258,273 @@ def score_assets(assets_doc: object | None, endpoints: Sequence[Endpoint]) -> li
         out.append(AssetScore(asset.host, score, priority_of(score), tuple(sorted(stacks)),
                               tuple(sorted(surfaces)), signals, clone_counts[asset.host]))
     return sorted(out, key=lambda s: (-s.score, s.host))
+
+
+# --- BH65 (PLAN §BH65.3): surface triage ------------------------------------------------------
+# One PURE, TOTAL, deterministic verdict per host, on top of :func:`score_assets` (never a second
+# score). ``skip`` is a POSITIVE claim: something looked at the host and saw nothing to hunt.
+# Missing, malformed or contradictory evidence yields ``unknown``, never ``skip``.
+
+TIERS: Final = ("surface", "unknown", "dup-of", "skip")  # display order
+UNKNOWN_ORDER: Final = ("login-redirect", "not-crawled", "no-surface-seen", "redirect",
+                        "only-files-seen", "forbidden", "http-", "no-status",
+                        "no-response")  # display order
+KINDS: Final = ("params", "forms", "api", "auth", "write")  # order inside a surface verdict
+REDIRECT_CLASSES: Final = ("upgrade", "same-host", "cross-host", "login", "unusable")
+MIN_DENIED_PROBES: Final = 3
+_DEAD: Final = frozenset({403, 404, 410})
+_FILE_SUFFIXES: Final = tuple(s for s in STATIC_SUFFIXES if s not in (".js", ".mjs", ".map")) + (
+    ".html", ".htm", ".pdf", ".webp", ".ttf", ".otf", ".eot")
+
+
+@dataclass(frozen=True)
+class HostTriage:
+    """The triage of one host: its tier, the EXACT verdict string, and the existing score."""
+
+    host: str
+    tier: str
+    verdict: str
+    score: int
+    priority: str
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """One answer recon already received from the host, ``redirect`` being ``None`` or one of
+    :data:`REDIRECT_CLASSES`."""
+
+    path: str
+    port: int | None
+    status: int | None
+    redirect: str | None
+    plain: bool
+
+
+@dataclass(frozen=True)
+class _Evidence:
+    """The ``evidence`` key of an ``assets.json`` entry, every invalid field at the value that
+    proves the LEAST (§BH65.3(2))."""
+
+    answers: tuple[_Seen, ...]
+    probes: tuple[_Seen, ...]
+    crawled: bool
+    openapi: bool
+    partial: bool
+
+
+def _int(value: object) -> int | None:
+    """``value`` when it is an ``int`` (never a ``bool``), else ``None``: always hashable."""
+    return value if type(value) is int else None
+
+
+def _maps(value: object) -> list[Mapping[str, object]]:
+    """The mappings of a list; ``[]`` for anything else."""
+    return [v for v in value if isinstance(v, Mapping)] if isinstance(value, list) else []
+
+
+def _seen(item: Mapping[str, object]) -> _Seen:
+    """Total reader of one ``answers`` / ``probes`` item; an unknown redirect is ``unusable``."""
+    redirect = item.get("redirect")
+    path = item.get("path")
+    return _Seen(
+        path=path if isinstance(path, str) and path else "/", port=_int(item.get("port")),
+        status=_int(item.get("status")),
+        redirect=None if redirect is None else
+        redirect if isinstance(redirect, str) and redirect in REDIRECT_CLASSES else "unusable",
+        plain=item.get("plain") is True)
+
+
+def _evidence(entry: Mapping[str, object]) -> _Evidence:
+    """The host's evidence. Without the key (older inventory) the ``status`` alone is kept as one
+    not plain answer, which can never support a ``skip``."""
+    raw = entry.get("evidence")
+    if isinstance(raw, Mapping):
+        return _Evidence(tuple(_seen(i) for i in _maps(raw.get("answers"))),
+                         tuple(_seen(i) for i in _maps(raw.get("probes"))),
+                         raw.get("crawled") is True, raw.get("openapi") is True,
+                         raw.get("partial") is not False)
+    status = _int(entry.get("status"))
+    if status is None:
+        return _Evidence((), (), False, False, True)
+    redirect = "unusable" if 300 <= status < 400 else None
+    return _Evidence((_Seen("/", None, status, redirect, False),), (), False, False, True)
+
+
+def _path(ep: Endpoint) -> str:
+    """The endpoint path without its query, ``/`` when empty."""
+    return ep.path.split("?", 1)[0] or "/"
+
+
+def surface_kinds(ep: Endpoint) -> frozenset[str]:
+    """The :data:`KINDS` one ledger endpoint proves (§BH65.3(3)); empty when it proves none.
+
+    A path ALONE (``api``, ``auth``) does not count on a 403 / 404 / 410, and a static file read
+    with ``GET`` gives nothing. ``ep.auth`` is NEVER read: recon sets it on a 403 too, so a wall
+    would look like a login (§BH65.1(3))."""
+    path = _path(ep).lower()
+    if path.endswith(STATIC_SUFFIXES) and ep.method.upper() not in WRITE_METHODS:
+        return frozenset()
+    params = [p for p in ep.params if isinstance(p, dict)] if isinstance(ep.params, list) else []
+    where = {str(p.get("in")) for p in params}
+    sources = {str(p.get("source")) for p in params}
+    surfaces = surfaces_of(ep, frozenset())
+    json_type = isinstance(ep.content_type, str) and "json" in ep.content_type.lower()
+    status = _int(ep.status)
+    alive = status not in _DEAD
+    kinds: set[str] = set()
+    if where & {"query", "path"} or "query-param" in surfaces:
+        kinds.add("params")
+    if "form" in where or "form" in sources:
+        kinds.add("forms")
+    if json_type or "body" in where or "openapi" in sources or ("api" in surfaces and alive):
+        kinds.add("api")
+    if status == 401 or (alive and any(w in path for w in AUTH_WORDS)):
+        kinds.add("auth")
+    if ep.method.upper() in WRITE_METHODS and not kinds & {"forms", "api"}:
+        kinds.add("write")
+    return frozenset(kinds)
+
+
+def _same_page(entry: Mapping[str, object], other: Mapping[str, object] | None) -> bool:
+    """Whether ``entry`` serves the same REAL root page (2xx, titled, non-empty) as ``other``,
+    another listed host: identical error pages are not a duplicate."""
+    if other is None or other is entry:
+        return False
+    status, length, title = (_int(entry.get("status")), _int(entry.get("content_length")),
+                             entry.get("title"))
+    return (status is not None and 200 <= status < 300 and length is not None and length > 0
+            and isinstance(title, str) and bool(title.strip())
+            and all(entry.get(k) == other.get(k) for k in
+                    ("status", "content_length", "title", "favicon_hash", "tech",
+                     "content_type")))
+
+
+def _known(ep: Endpoint, facts: Sequence[_Seen]) -> bool:
+    """Whether a ledger record says nothing more than ``facts``: written by recon, never touched
+    since, a bare ``GET`` of a URL that answered, with the status it answered."""
+    if not endpoint_usable(ep):
+        return False
+    try:
+        split = urlsplit(ep.url)
+        port = split.port or {"http": 80, "https": 443}.get(split.scheme.lower())
+    except ValueError:
+        return False
+    status = _int(ep.status)
+    return (not set("?#@") & set(ep.url)
+            and (split.hostname, split.path or "/") == (ep.host.lower(), _path(ep))
+            and (ep.source, ep.method, ep.params, ep.tested_for, ep.notes) == (
+                "recon", "GET", [], [], "")
+            and ep.content_type in ("", "text/html") and (ep.auth is False or status == 403)
+            and any((s.port, s.path) == (port, split.path or "/")
+                    and (ep.status is None or status == s.status) for s in facts))
+
+
+def _uniform(entry: Mapping[str, object], ev: _Evidence, eps: Sequence[Endpoint]) -> bool:
+    """The precondition of EVERY ``skip`` (§BH65.3(3)): all that was received about the host is
+    plain — a 403 or a redirect elsewhere — every open port answered, and the ledger knows
+    nothing more."""
+    facts, ports = (*ev.answers, *ev.probes), entry.get("ports")
+    answered = {s.port for s in ev.answers} - {None}
+    return (not ev.partial and isinstance(ports, list)
+            and all(s.plain and (s.status == 403 or s.redirect in ("cross-host", "upgrade"))
+                    for s in facts)
+            and all(_int(p) in answered for p in ports) and all(_known(ep, facts) for ep in eps))
+
+
+def _only_files(ev: _Evidence, live: Sequence[_Seen], eps: Sequence[Endpoint]) -> bool:
+    """Whether a crawled host showed pages and files only. NEVER a ``skip``: no tool hands recon
+    the content of a page, so nothing says what its scripts do."""
+    return all(s.status == 200 for s in live) and all(
+        endpoint_usable(ep) and ep.method.upper() == "GET" and "?" not in ep.url
+        and (_path(ep) == "/" or _path(ep).lower().endswith(_FILE_SUFFIXES)) for ep in eps)
+
+
+def classify_host(entry: Mapping[str, object], eps: Sequence[Endpoint],
+                  others: Mapping[str, Mapping[str, object]]) -> tuple[str, str]:
+    """``(tier, verdict)`` — first matching row of §BH65.3(3). PURE and TOTAL.
+
+    ``entry`` is the host's ``assets.json`` entry, ``eps`` its usable ledger endpoints, ``others``
+    every triaged entry by lowercase host. Each ``skip`` needs a complete set of POSITIVE
+    evidence; whatever is missing falls back to the ``unknown`` of the same row."""
+    ev = _evidence(entry)
+    kinds: set[str] = {"api"} if ev.openapi else set()
+    for ep in filter(endpoint_usable, eps):
+        kinds |= surface_kinds(ep)
+    if kinds:
+        return "surface", "surface: " + ",".join(k for k in KINDS if k in kinds)
+    if not ev.answers:
+        return "unknown", "unknown: no-response"
+    rep = entry.get("clone_of")
+    if isinstance(rep, str) and _same_page(entry, others.get(rep.lower())):
+        return "dup-of", f"dup-of {rep.lower()}"
+    live = [s for s in ev.answers if s.redirect != "upgrade"] or list(ev.answers)
+    uniform = _uniform(entry, ev, eps)
+    if any(s.redirect == "login" for s in live):
+        return "unknown", "unknown: login-redirect"
+    away = {p.port for p in ev.probes if p.redirect == "cross-host"}
+    # Each answering port is judged on its OWN probes: another port may serve something else.
+    walled = {s.port for s in live if len(
+        {p.path for p in ev.probes if p.status == 403 and p.port == s.port}) >= MIN_DENIED_PROBES}
+    if all(s.status == 403 for s in live):
+        wall = uniform and not away and all(s.port in walled for s in live)
+        return ("skip", "skip: waf-wall") if wall else ("unknown", "unknown: forbidden")
+    if all(s.redirect is not None for s in live):
+        gone = (uniform and all(s.redirect == "cross-host" for s in live)
+                and all(s.port in away | walled for s in live))
+        return ("skip", "skip: redirect-only") if gone else ("unknown", "unknown: redirect")
+    if any(s.status is not None and 200 <= s.status < 300 for s in live):
+        if not ev.crawled:
+            return "unknown", "unknown: not-crawled"
+        return "unknown", ("unknown: only-files-seen" if _only_files(ev, live, eps)
+                           else "unknown: no-surface-seen")
+    status = next((s.status for s in live if s.status is not None and s.redirect is None), None)
+    return "unknown", "unknown: no-status" if status is None else f"unknown: http-{status}"
+
+
+def _unknown_rank(row: HostTriage) -> int:
+    """The position of an ``unknown`` reason in :data:`UNKNOWN_ORDER`; 0 for any other tier."""
+    reason = row.verdict.removeprefix("unknown: ")
+    return next((i for i, r in enumerate(UNKNOWN_ORDER)
+                 if row.tier == "unknown" and reason.startswith(r)), 0)
+
+
+def triage_hosts(assets_doc: object | None,
+                 endpoints: Sequence[Endpoint]) -> list[HostTriage] | None:
+    """One :class:`HostTriage` per in-scope host, sorted by (tier, verdict group, -score, host);
+    ``None`` when ``assets_doc`` is not a usable inventory. PURE, TOTAL, independent of the order
+    of the assets. A host only the ledger knows (gau, Burp) is triaged too. A final dot names the
+    same host, as for the guard: one row, never a ``skip``."""
+    if not isinstance(assets_doc, Mapping) or usable_assets(assets_doc) is None:
+        return None
+    endpoints = [replace(ep, host=ep.host.rstrip(".")) if isinstance(ep.host, str)
+                 and ep.host.endswith(".") else ep for ep in endpoints]
+    by_host: dict[str, list[Endpoint]] = {}
+    for ep in endpoints:
+        if isinstance(ep.host, str) and ep.host:  # an unreadable record still forbids a skip
+            by_host.setdefault(ep.host.lower(), []).append(ep)
+    entries: dict[str, Mapping[str, object]] = {}
+    dotted: dict[str, Mapping[str, object]] = {}
+    for entry in _maps(assets_doc.get("assets")):
+        host = entry.get("host")
+        if isinstance(host, str) and (name := host.lower().rstrip(".")):
+            (dotted if host.endswith(".") else entries).setdefault(name, entry)
+    for name, entry in dotted.items():
+        kept = entries.get(name, entry)
+        raw = kept.get("evidence")
+        entries[name] = {**kept, "evidence": {**raw, "partial": True}
+                         if isinstance(raw, Mapping) else None}
+    # A resolved IP that no scope asset admits (fmt "") is not a host of the scope.
+    entries = {h: e for h, e in entries.items() if e.get("fmt") != "" or h in by_host}
+    for host in by_host:
+        entries.setdefault(host, {"host": host})
+    verdicts = {h: classify_host(e, by_host.get(h, []), entries) for h, e in entries.items()}
+    # A clone with a surface of its own is scored as itself.
+    doc = {**assets_doc, "assets": [
+        {**e, "host": h, "clone_of": None if verdicts[h][0] == "surface" else e.get("clone_of")}
+        for h, e in sorted(entries.items())]}
+    scores = {s.host: s for s in score_assets(doc, endpoints)}
+    rows = [HostTriage(h, tier, verdict, scores[h].score, scores[h].priority)
+            for h, (tier, verdict) in verdicts.items()]
+    return sorted(rows, key=lambda r: (TIERS.index(r.tier), _unknown_rank(r),
+                                       "" if r.tier == "surface" else r.verdict,
+                                       -r.score, r.host))

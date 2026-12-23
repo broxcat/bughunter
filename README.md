@@ -211,12 +211,15 @@ Outputs, in `workspaces/bughunter_<target>/`:
 - `assets.json`: the asset inventory (`bughunter/assets@2`). Per host: IPs, status, title,
   technologies, favicon hash, CDN, clone cluster, open ports, live URLs and the response
   signals: `headers` (an allow-list of 7 response headers, values scrubbed), `content_type`
-  (the bare response media type) and `cname` (the DNS CNAMEs of the host); plus the phase-0
-  lists, the clusters and the out-of-scope counters. It is byte-deterministic: the same tool
+  (the bare response media type) and `cname` (the DNS CNAMEs of the host), and `evidence`
+  (what recon observed: root answers, fixed-path probes, crawled or not, and whether it
+  received anything about the host that no file keeps whole); plus the phase-0 lists, the
+  clusters and the out-of-scope counters. It is byte-deterministic: the same tool
   output gives the same bytes.
-- `recon.md`: the human view of `assets.json` (phase 0, assets, clone clusters, CDN, open
-  ports, response signals, IDOR candidates, out-of-scope counters). It is rewritten on every
-  recon and never read by the code, so do not edit it.
+- `recon.md`: the human view of `assets.json` (surface triage: one verdict per host,
+  `surface: …` / `unknown: …` / `dup-of X` / `skip: …`; phase 0, assets, clone clusters, CDN,
+  open ports, response signals, IDOR candidates, out-of-scope counters). It is rewritten on
+  every recon and never read by the code, so do not edit it.
 - `raw/`: the raw tool output, cited by ref and never sent to a model.
 
 Next, `bughunter notebook <target>` turns these files into the ranked `hunt.md` (see
@@ -224,7 +227,9 @@ Next, `bughunter notebook <target>` turns these files into the ranked `hunt.md` 
 writes neither `assets.json` nor `recon.md` (open follow-up): run `bughunter recon` for them.
 Optional, read-only: `bughunter burp import <target> [--burp-config <f>]` adds the in-scope Burp
 proxy history (method, URL, parameter NAMES, `source: burp`, never a value) to `endpoints.jsonl`
-and refreshes the `## Parameters` of `recon.md`; then run `bughunter notebook <target>` again.
+and refreshes the `## Surface triage` and `## Parameters` of `recon.md`; then run
+`bughunter notebook <target>` again. When the history names a host without adding anything to its
+endpoints, the import leaves the note `burp:seen` on one of them.
 
 ### External recon tools (optional — skipped if absent)
 

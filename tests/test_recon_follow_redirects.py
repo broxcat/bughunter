@@ -540,6 +540,18 @@ def _world_view(root: Path, runner: Scripted, icons: Icons, report: Any,
     }
 
 
+def _without_triage(view: dict[str, Any]) -> dict[str, Any]:
+    """BH65 (PLAN §BH65.6): the view minus EXACTLY the ``evidence`` key of each asset and the
+    ``## Surface triage`` section."""
+    inv = json.loads(view["assets.json"])
+    for asset in inv["assets"]:
+        del asset["evidence"]
+    head, _, rest = view["recon.md"].partition(b"## Surface triage\n")
+    return {**view, "recon.md": head + rest[rest.index(b"## Phase 0\n"):],
+            "assets.json": (json.dumps(inv, sort_keys=True, indent=2, ensure_ascii=True)
+                            + "\n").encode("ascii")}
+
+
 def test_i724_no_3xx_is_byte_identical_and_sends_nothing_more(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     now = _world_view(tmp_path / "n", *_world(tmp_path / "n", monkeypatch, run_recon_pipeline))
@@ -549,7 +561,8 @@ def test_i724_no_3xx_is_byte_identical_and_sends_nothing_more(
     if base is not None:
         old_root = tmp_path / "o"
         old = _world_view(old_root, *_world(old_root, monkeypatch, base.run_recon_pipeline))
-        assert now == old
+        assert _without_triage(now) == old  # BH65: the ONLY delta since 95893e7
+        assert _without_triage(now) != now  # never stale
     # --no-crawl WITH a 3xx: no step, no hop request, no followed endpoint
     nc = _itdash(tmp_path / "nc", crawl=False)
     assert nc.notes() == [] and REDIRECT_STEP_TOOL not in nc.tools()

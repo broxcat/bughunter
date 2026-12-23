@@ -20,6 +20,7 @@ import pytest
 
 import bughunter.orchestrator.recon_pipeline as rp
 from bughunter.memory import Memory
+from bughunter.notebook.scoring import triage_hosts
 from bughunter.orchestrator.recon_pipeline import (
     NUCLEI_DISCOVERY_TAGS,
     OOS_KEYS,
@@ -61,11 +62,12 @@ ASSETS = ["*.ex.com", "ex.org", "https://app.ex.io/app/", f"https://{CDN_IP}/",
 TOP_KEYS = {"schema", "phase0", "assets", "clusters", "oos_drops", "cdn_excluded", "exclusions"}
 ASSET_KEYS_V1 = {"host", "ips", "fmt", "source", "status", "title", "tech", "favicon_hash",
                  "content_length", "cdn", "cdn_name", "cluster_id", "clone_of", "ports", "urls"}
-ASSET_KEYS = ASSET_KEYS_V1 | {"headers", "content_type", "cname"}  # S10-C1.5: @2 superset
+ASSET_KEYS = ASSET_KEYS_V1 | {"headers", "content_type", "cname",  # S10-C1.5: @2 superset
+                              "evidence"}  # BH65: additive, optional for the readers
 CLUSTER_KEYS = {"id", "favicon_hash", "title", "content_length", "members"}
-SECTIONS = ["# Recon", "## Phase 0", "## Assets in scope", "## Clone clusters", "## CDN",
-            "## Open ports", "## Response signals", "## Candidates", "## Parameters",
-            "## Out-of-Scope"]
+SECTIONS = ["# Recon", "## Surface triage", "## Phase 0", "## Assets in scope",
+            "## Clone clusters", "## CDN", "## Open ports", "## Response signals",
+            "## Candidates", "## Parameters", "## Out-of-Scope"]
 
 
 # --- scripted runner -------------------------------------------------------------------------
@@ -706,7 +708,8 @@ def test_recon_md_sections_escaping_and_determinism(world: World) -> None:
     for pos in positions:
         assert lines[pos - 1] == ""                        # sections separated by a blank line
     assert text == render_recon_md(world.inventory(), [
-        "a.ex.com/orders/{id}", "a.ex.com/users/{id}"], world.report.endpoints)
+        "a.ex.com/orders/{id}", "a.ex.com/users/{id}"], world.report.endpoints,
+        triage_hosts(world.inventory(), world.memory.endpoints()))  # BH65
     row = next(ln for ln in lines if ln.startswith("| cdn.ex.com |"))
     title_cell = row.split(" | ")[2]
     assert title_cell.startswith("Edge \\| xxx") and len(title_cell) == 80
@@ -994,7 +997,8 @@ def test_zero_model_imports(rel: str) -> None:
         assert not mod.startswith(("bughunter.llm", "bughunter.agents", "anthropic", "openai",
                                    ".llm", ".agents")), mod
     if rel.startswith("orchestrator"):
-        assert guarded == {"bughunter.tools.http"}
+        # BH65: types only; the classifier itself is imported inside the functions (cycle)
+        assert guarded == {"bughunter.tools.http", "bughunter.notebook.scoring"}
         assert "bughunter.tools.http" not in runtime
 
 

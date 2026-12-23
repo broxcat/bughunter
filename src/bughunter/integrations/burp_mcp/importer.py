@@ -10,20 +10,23 @@ Merge (hyp. 603): an entry whose ``(METHOD, canonical URL)`` matches a ``recon``
 record (the LAST one of the fold) gets a NEW VERSION of that record (same id, same ts, other
 fields intact) ONLY when its params change; any other source (``id_map``, ``*_config``,
 ``*_autohunt``…) is never a candidate nor modified. No match => a new ``source: "burp"``
-record. A re-import of the same history appends nothing.
+record. A re-import of the same history appends nothing. BH65: a host the raw history names but
+the merge leaves no trace of gets one (:func:`mark_seen`), outside the counters.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
 from bughunter.memory import Endpoint, Memory
-from bughunter.orchestrator.recon_pipeline import templated_path
+from bughunter.orchestrator.recon_pipeline import named_hosts, templated_path
 from bughunter.security import ScopeGuard
 from bughunter.tools.recon.params import ParamItem, make_param, merge_params, path_id_param
 
+from .allowlist import ReadOp
+from .client import ToolPage
 from .config import BurpMcpConfig
 from .ingest import (
     BURP_SOURCE,
@@ -45,6 +48,7 @@ __all__ = [
 ]
 
 MERGE_SOURCES: Final = frozenset({"recon", "burp"})
+BURP_SEEN: Final = "burp:seen"  # ``notes`` of a recon record whose host the history names
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,37 @@ def merge_entries(memory: Memory, entries: Sequence[BurpEntry]) -> LedgerMerge:
     return LedgerMerge(imported=imported, updated=updated, duplicates=duplicates)
 
 
+class _HistoryTap:
+    """Forwards every page UNCHANGED and keeps which ``hosts`` it names, never its text."""
+
+    def __init__(self, reader: HistoryReader, hosts: Set[str]) -> None:
+        self._reader = reader
+        self._hosts = hosts
+        self.named: set[str] = set()
+
+    def read_page(self, op: ReadOp, *, offset: int, count: int) -> ToolPage:
+        page = self._reader.read_page(op, offset=offset, count=count)
+        for text in page.texts:
+            self.named |= named_hosts(text, self._hosts)
+        return page
+
+
+def mark_seen(memory: Memory, named: Set[str]) -> None:
+    """BH65 (PLAN §BH65.3(5)): leave ONE trace per host ``named`` by the history and of which the
+    ledger holds only bare recon records — else what Burp saw there and the merge does not keep
+    (a duplicate, a dropped item, a header) would be forgotten. A new version of one record, same
+    id, ``notes`` only: no counter and no lead depends on it; the surface agent sees it like any
+    other note. Idempotent."""
+    bare: dict[str, Endpoint | None] = {}
+    for ep in memory.endpoints():
+        host = str(ep.host).lower()
+        plain = ep.source == "recon" and not ep.params and not ep.notes
+        bare[host] = ep if plain and bare.get(host, ep) is not None else None
+    for host in sorted(named):
+        if (quiet := bare.get(host)) is not None:
+            memory.add_endpoint(replace(quiet, notes=BURP_SEEN))
+
+
 def run_import(reader: HistoryReader, guard: ScopeGuard, memory: Memory, *,
                config: BurpMcpConfig) -> BurpImportReport:
     """Read the proxy history (all-or-nothing), filter it by the scope, merge it.
@@ -130,11 +165,14 @@ def run_import(reader: HistoryReader, guard: ScopeGuard, memory: Memory, *,
     A :class:`~.errors.BurpError` while reading propagates with NOTHING persisted; a page
     Burp flagged ``isError`` => ``ran=False`` (``NOTE_REFUSED``), nothing persisted either.
     Otherwise ``ran=True`` with the counters (``dropped``: the 8 kinds, 0 included)."""
-    fetch = fetch_history(reader, config.limits)
+    # Only a host already in the ledger can be marked: the merge never makes one bare.
+    tap = _HistoryTap(reader, {str(ep.host).lower() for ep in memory.endpoints()})
+    fetch = fetch_history(tap, config.limits)
     if fetch.refused:
         return BurpImportReport.not_run(NOTE_REFUSED)
     result = ingest_items(fetch, config.item_fields, guard)
     merge = merge_entries(memory, result.entries)
+    mark_seen(memory, tap.named)
     return BurpImportReport(
         ran=True, note="", fetched=result.fetched, imported=merge.imported,
         updated=merge.updated, duplicates=merge.duplicates,

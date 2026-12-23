@@ -2362,14 +2362,12 @@ def cmd_burp_import(args: argparse.Namespace) -> int:
     _burp_import_record(record_path, report, memory.now_iso())
     if not report.ran:
         return _fail(f"burp import: {report.note}{failure}; endpoints.jsonl unchanged")
-    # (5) the human view: its parameters section only, and only when the ledger changed.
-    if report.imported + report.updated > 0:
-        endpoints = [ep for ep in memory.endpoints() if ep.source in MERGE_SOURCES]
-        try:
-            refresh_parameters_view(config.target_dir(args.target), endpoints)
-        except OSError as exc:
-            print(f"note: parameters view not refreshed ({type(exc).__name__})",
-                  file=sys.stderr)
+    # (5) the human view: its parameters and triage sections; the same bytes are not rewritten.
+    endpoints = [ep for ep in memory.endpoints() if ep.source in MERGE_SOURCES]
+    try:
+        refresh_parameters_view(config.target_dir(args.target), endpoints, memory, guard)
+    except OSError as exc:
+        print(f"note: parameters view not refreshed ({type(exc).__name__})", file=sys.stderr)
     print("\n".join(_burp_import_lines(report, args.target)))
     return 0
 

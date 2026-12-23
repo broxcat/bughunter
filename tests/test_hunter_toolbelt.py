@@ -802,6 +802,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         # BH63 (PLAN §BH63.6): the NEW body-candidate-params test; autohunt.py and
         # test_escalation_wiring.py/test_availability_breaker.py already allowed.
         "tests/test_nosqli_body_candidates.py",
+        # BH65 (PLAN §BH65.6): the NEW surface-triage test, and the importer (compensated by I892)
+        "src/bughunter/integrations/burp_mcp/importer.py",
+        "tests/test_recon_surface_triage.py",
     }
     assert changed <= allowed, changed - allowed
 
