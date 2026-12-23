@@ -13,6 +13,7 @@ import ast
 import json
 import os
 import shutil
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -41,6 +42,7 @@ from bughunter.notebook.leads import (
 )
 from bughunter.notebook.markers import MARKER_RE
 from bughunter.notebook.writer import ABSENT_NOTES
+from bughunter.orchestrator.autohunt import eligible_leads
 from bughunter.security.scope import Scope, parse_scope
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -1005,3 +1007,286 @@ def test_i288_unwritable_leads_json_is_refused(ws: Path, monkeypatch: pytest.Mon
     assert "leads.json: REFUSED (cannot be written); file left unchanged" in res.notes
     assert dict(res.statuses) == {"hunt.md": "created", DRAFT: "created"}
     assert not (ws / "leads.json").exists()
+
+
+# === BH26 — the host scope check is aware of the observed port (PLAN §BH26.7, I920-I930) =======
+
+BH26_BASE = "2152df2"
+H = "h.demo.example"
+PORT = 44514  # any non-standard port: nothing in src/ knows it
+ROOT = f"http://{H}:{PORT}/"
+HOST_SIGNALS = {"cors-acao", "nosqli-tech", "sto-cname"}
+
+
+def host_entry(urls: object, *, host: str = H) -> dict[str, Any]:
+    """An ``assets.json`` entry whose three signals all route a HOST lead."""
+    return {"host": host, "tech": ["MongoDB"], "cname": ["x.github.io"],
+            "headers": {"access-control-allow-origin": "*"}, "urls": urls}
+
+
+def host_route(sc: Scope, *entries: dict[str, Any]) -> LeadsReport:
+    return route([], assets_v2(*entries), sc=sc)
+
+
+def assert_kept(report: LeadsReport, host: str = H) -> None:
+    assert {(x.host, x.path, x.param) for x in report.leads} == {(host, None, None)}
+    assert {x.signal for x in report.leads} == HOST_SIGNALS
+    assert (report.dropped_out_of_scope, report.ambiguous_hosts) == (0, ())
+
+
+def assert_refused(report: LeadsReport, *, ambiguous: tuple[str, ...] = (H,)) -> None:
+    assert report.leads == ()
+    assert report.dropped_out_of_scope == len(HOST_SIGNALS)
+    assert report.ambiguous_hosts == ambiguous
+
+
+def write_recon(tdir: Path, assets: list[str], *entries: dict[str, Any]) -> None:
+    (tdir / "scope.json").write_text(json.dumps({"assets": assets, "exclusions": []}),
+                                     encoding="utf-8")
+    (tdir / "assets.json").write_text(json.dumps(assets_v2(*entries)), encoding="utf-8")
+    (tdir / "endpoints.jsonl").write_text("", encoding="utf-8")
+
+
+def ambiguous_escalations(tdir: Path) -> list[str]:
+    path = tdir / "escalations.jsonl"
+    rows = [json.loads(x) for x in read(path).splitlines()] if path.exists() else []
+    return [r["subject"]["host"] for r in rows if r["reason_code"] == "SCOPE_AMBIGUOUS_ASSET"]
+
+
+# --- I920 / I930: in scope on a non-standard port ----------------------------------------------
+
+@pytest.mark.parametrize("origin", [f"http://{H}:{PORT}", f"https://{H}:{PORT}",
+                                    f"http://{H}:8081", f"https://{H}:9443"])
+@pytest.mark.parametrize("path", ["", "/", "/login?next=/x#f"])
+def test_i920_in_scope_non_standard_port_end_to_end(
+        ws: Path, capsys: pytest.CaptureFixture[str], origin: str, path: str) -> None:
+    entry = host_entry([origin + path])
+    write_recon(ws, [f"{origin}/"], entry)
+    code, _, _ = cli_run(capsys)
+    assert code == 0
+    doc = leads_doc(ws)
+    _assert_schema(doc)
+    assert {x["signal"] for x in doc["leads"]} == HOST_SIGNALS
+    assert {x["target"]["host"] for x in doc["leads"]} == {H}
+    assert doc["dropped_out_of_scope"] == 0
+    assert ambiguous_escalations(ws) == []
+    assert_kept(host_route(scope(f"{origin}/"), entry))
+    # I930: the restored host leads (path and param null) are never probed
+    assert eligible_leads(doc["leads"], configured_families=frozenset()) == []
+
+
+# --- I921-I925: nothing out of scope gets in ---------------------------------------------------
+
+def test_i921_out_of_scope_host_on_the_same_port_stays_ambiguous(
+        ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    other = "other.example"
+    foreign = host_entry([f"http://{other}:{PORT}/"], host=other)
+    assert_refused(host_route(scope(ROOT), foreign), ambiguous=(other,))
+    # an in-scope URL listed on a foreign host proves nothing about that host
+    assert_refused(host_route(scope(ROOT), host_entry([ROOT], host=other)), ambiguous=(other,))
+    write_recon(ws, [ROOT], host_entry([ROOT]), foreign)
+    code, _, _ = cli_run(capsys)
+    assert code == 0
+    assert {x["target"]["host"] for x in leads_doc(ws)["leads"]} == {H}
+    assert ambiguous_escalations(ws) == [other]
+
+
+@pytest.mark.parametrize("urls", [
+    [f"http://{H}:{PORT + 1}/"], [f"http://{H}/"], [f"https://{H}/"], [f"http://{H}:80/"],
+    [f"https://{H}:443/"], [f"http://{H}:80/", f"https://{H}:443/", f"http://{H}:8081/"], [],
+])
+def test_i922_out_of_scope_port_is_refused(urls: list[str]) -> None:
+    assert_refused(host_route(scope(ROOT), host_entry(urls)))
+
+
+@pytest.mark.parametrize(("asset", "seen"), [("http", "https"), ("https", "http")])
+def test_i923_same_host_and_port_other_scheme_is_refused(asset: str, seen: str) -> None:
+    sc = scope(f"{asset}://{H}:{PORT}/")
+    assert_refused(host_route(sc, host_entry([f"{seen}://{H}:{PORT}/"])))
+    assert_kept(host_route(sc, host_entry([f"{asset}://{H}:{PORT}/"])))
+
+
+@pytest.mark.parametrize("rule", [H, "*.demo.example"])
+def test_i924_an_exclusion_wins_over_the_asset_carrying_the_port(rule: str) -> None:
+    entry = host_entry([ROOT])
+    assert_refused(host_route(scope(ROOT, exclusions=(rule,)), entry), ambiguous=())
+    assert_kept(host_route(scope(ROOT, exclusions=("legacy.demo.example",)), entry))
+
+
+@pytest.mark.parametrize("seen", ["app", "app/", "app/x?y=1", ""])
+def test_i925_a_path_prefix_asset_does_not_authorise_the_host(seen: str) -> None:
+    assert_refused(host_route(scope(f"{ROOT}app"), host_entry([ROOT + seen])))
+
+
+# --- I926: 80/443 unchanged, never narrower than the base --------------------------------------
+
+def _base_host_in_scope(scope: Scope, host: str) -> bool:
+    """Copy of ``_host_in_scope`` as of BH26_BASE: the reference verdict."""
+    from bughunter.notebook.leads import _url_in_scope
+
+    shown = f"[{host}]" if ":" in host else host
+    for scheme in ("https", "http"):
+        url = f"{scheme}://{shown}/"
+        try:
+            bound = urlsplit(url).hostname == host
+        except ValueError:
+            bound = False
+        if bound and _url_in_scope(scope, url):
+            return True
+    return False
+
+
+I926_SCOPES = {
+    "http": scope(f"http://{H}/"), "https": scope(f"https://{H}/"),
+    "http-80": scope(f"http://{H}:80/"), "https-443": scope(f"https://{H}:443/"),
+    "http-443": scope(f"http://{H}:443/"), "https-80": scope(f"https://{H}:80/"),
+    "http-port": scope(ROOT), "https-port": scope(f"https://{H}:{PORT}/"),
+    "prefix": scope(f"https://{H}/app"), "domain": scope(H), "apex": scope("demo.example"),
+    "wildcard": scope("*.demo.example"), "ip": scope("192.0.2.7"), "cidr": scope("192.0.2.0/24"),
+    "ip-url": scope(f"http://192.0.2.7:{PORT}/"), "ipv6": scope("2001:db8::7"),
+    "excluded": scope("*.demo.example", exclusions=(H,)),
+    "excluded-url": scope(f"https://{H}/", ROOT, exclusions=(H,)),
+    "empty": scope("other.example"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(I926_SCOPES))
+@pytest.mark.parametrize("host", [H, "demo.example", "192.0.2.7", "2001:db8::7"])
+def test_i926_standard_ports_are_identical_to_the_base(name: str, host: str) -> None:
+    from bughunter.notebook.leads import _host_in_scope
+
+    sc = I926_SCOPES[name]
+    shown = f"[{host}]" if ":" in host else host
+    before = _base_host_in_scope(sc, host)
+    standard = [f"http://{shown}/", f"http://{shown}:80/x", f"https://{shown}/",
+                f"https://{shown}:443/x?y=1"]
+    for urls in ([], *([u] for u in standard), standard):
+        assert _host_in_scope(sc, host, urls) is before, urls
+    odd = [f"http://{shown}:{PORT}/", f"https://{shown}:{PORT}/", f"http://{shown}:443/",
+           f"https://{shown}:80/", "http://[::1", ""]
+    for urls in (*([u] for u in odd), odd):  # never narrower than the base
+        assert _host_in_scope(sc, host, urls) or not before, urls
+
+
+def test_i926_the_matrix_is_not_vacuous() -> None:
+    verdicts = {name: _base_host_in_scope(sc, H) for name, sc in I926_SCOPES.items()}
+    assert {name for name, ok in verdicts.items() if ok} == {
+        "http", "https", "http-80", "https-443", "domain", "wildcard"}
+
+
+# --- I927: malformed input ---------------------------------------------------------------------
+
+_ABSENT = object()
+
+
+@pytest.mark.parametrize("urls", [_ABSENT, None, ROOT, {"url": ROOT}, {ROOT: ROOT}, 7, True])
+def test_i927_urls_that_is_not_a_list_keeps_the_former_verdict(urls: object) -> None:
+    entry = host_entry(urls)
+    if urls is _ABSENT:
+        del entry["urls"]
+    assert_refused(host_route(scope(ROOT), entry))
+    assert_kept(host_route(scope(H), entry))
+
+
+MALFORMED: dict[str, object] = {
+    "none": None, "int": 7, "list": [ROOT], "object": {"url": ROOT},
+    "open-bracket": f"http://[{H}:{PORT}/", "open-bracket-v6": "http://[::1", "empty": "",
+    "no-scheme": f"//{H}:{PORT}/", "bare": f"{H}:{PORT}",
+    "other-host": f"http://other.example:{PORT}/",
+    "suffix-host": f"http://{H}.evil.example:{PORT}/",
+    "port-not-numeric": f"http://{H}:{PORT}x/", "port-too-big": f"http://{H}:65536/",
+    "credentials": f"http://u:p@{H}:{PORT}/", "user-only": f"http://u@{H}:{PORT}/",
+    "backslash": f"http://{H}:{PORT}\\/", "space": f"http://{H}:{PORT} /",
+    "ftp": f"ftp://{H}:{PORT}/", "ws": f"ws://{H}:{PORT}/",
+    "trailing-dot": f"http://{H}.:{PORT}/",
+}
+
+
+@pytest.mark.parametrize("case", sorted(MALFORMED))
+def test_i927_malformed_element_is_refused_and_does_not_hide_the_next(case: str) -> None:
+    sc = scope(ROOT)
+    assert_refused(host_route(sc, host_entry([MALFORMED[case]])))
+    assert_kept(host_route(sc, host_entry([MALFORMED[case], ROOT])))
+
+
+def test_i927_all_malformed_elements_then_a_valid_one() -> None:
+    sc = scope(ROOT)
+    assert_refused(host_route(sc, host_entry(list(MALFORMED.values()))))
+    assert_kept(host_route(sc, host_entry([*MALFORMED.values(), ROOT])))
+
+
+def test_i927_case_trailing_dot_and_ipv6() -> None:
+    sc = scope(ROOT)
+    assert_kept(host_route(sc, host_entry([ROOT.upper()])))
+    assert_kept(host_route(sc, host_entry([ROOT], host=H.upper())))
+    assert_refused(host_route(sc, host_entry([ROOT], host=f"{H}.")), ambiguous=(f"{H}.",))
+    v6 = "2001:db8::7"
+    entry = host_entry([f"http://[{v6}]:{PORT}/"], host=v6)
+    assert_kept(host_route(scope(v6), entry), v6)
+    # known limit (hyp. 1168): an IPv6 literal URL asset authorises nothing, on any port
+    assert_refused(host_route(scope(f"http://[{v6}]:{PORT}/"), entry), ambiguous=(v6,))
+
+
+# --- I928: merged entries ----------------------------------------------------------------------
+
+def test_i928_one_in_scope_origin_of_a_merged_entry_is_enough() -> None:
+    others = [f"http://{H}/", f"https://{H}:9443/", f"http://{H}:8081/"]
+    for urls in ([ROOT, *others], [*others, ROOT], [*others[:1], ROOT, *others[1:]]):
+        assert_kept(host_route(scope(ROOT), host_entry(urls)))
+    assert_refused(host_route(scope(ROOT), host_entry(others)))
+
+
+def test_i928_only_the_urls_of_the_first_entry_of_a_host_count() -> None:
+    first, second = host_entry([f"http://{H}:8081/"]), host_entry([ROOT], host=H.upper())
+    assert_refused(host_route(scope(ROOT), first, second))
+    assert_kept(host_route(scope(ROOT), second, first))
+
+
+# --- I929: perimeter of leads.py ---------------------------------------------------------------
+
+def _module_parts(source: str) -> tuple[dict[str, str], list[str]]:
+    """(name -> AST dump of each module-level definition, AST dumps of the imports)."""
+    defs: dict[str, str] = {}
+    imports: list[str] = []
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            imports.append(ast.dump(node))
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            defs[node.name] = ast.dump(node)
+        elif isinstance(node, ast.AnnAssign):
+            defs[ast.unparse(node.target)] = ast.dump(node)
+        elif isinstance(node, ast.Assign):
+            defs[", ".join(map(ast.unparse, node.targets))] = ast.dump(node)
+        else:
+            defs[f"<{type(node).__name__}@{len(defs)}>"] = ast.dump(node)
+    return defs, imports
+
+
+def test_i929_leads_py_changes_exactly_three_definitions() -> None:
+    # To be bounded to BH26_BASE..BH26_HEAD by the next tranche touching leads.py (hyp. 1171).
+    try:
+        shown = subprocess.run(["git", "show", f"{BH26_BASE}:src/bughunter/notebook/leads.py"],
+                               cwd=_REPO, capture_output=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("git unavailable")
+    if shown.returncode != 0:
+        pytest.skip(f"git history unavailable: {BH26_BASE} is absent")
+    old, old_imports = _module_parts(shown.stdout.decode("utf-8"))
+    new, new_imports = _module_parts(read(LEADS_PY))
+    assert list(new) == list(old)
+    assert {name for name in old if new[name] != old[name]} == {
+        "_host_in_scope", "_host_subjects", "route_leads"}
+    assert new_imports == old_imports
+
+
+# --- I930: no extra probe ----------------------------------------------------------------------
+
+def test_i930_restored_host_leads_are_never_eligible() -> None:
+    report = host_route(scope(ROOT), host_entry([ROOT]))
+    assert_kept(report)
+    raw = json.loads(leads_json(report))["leads"]
+    assert eligible_leads(raw, configured_families=frozenset()) == []
+    # control: the same classes WITH a path and a parameter are eligible
+    pointed = [{**x, "target": {"host": H, "path": "/x", "param": "q"}} for x in raw]
+    assert {x.vuln_class for x in eligible_leads(
+        pointed, configured_families=frozenset())} == {"cors", "nosqli"}

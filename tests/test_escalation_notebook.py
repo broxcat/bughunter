@@ -1141,6 +1141,8 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/memory/ledger.py",
                 ":(exclude)src/bughunter/memory/views.py",
                 ":(exclude)src/bughunter/campaign/report.py",
+                # BH26 (PLAN §BH26.6): per-FILE, compensated by I929
+                ":(exclude)src/bughunter/notebook/leads.py",
                 # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (the tranche's own guard)
                 ":(exclude)src/bughunter/orchestrator/context.py",
                 ":(exclude)src/bughunter/orchestrator/verticals.py",

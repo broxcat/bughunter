@@ -208,12 +208,20 @@ def _url_in_scope(scope: Scope, url: str) -> bool:
     return scope.allows_url(url)
 
 
-def _host_in_scope(scope: Scope, host: str) -> bool:
-    """A host is targetable when its ``https://`` or ``http://`` root is in scope (a ``URL``
-    asset restricted to a path prefix does not authorise the whole host)."""
+def _host_in_scope(scope: Scope, host: str, urls: Sequence[str]) -> bool:
+    """A host is targetable when its ``https://`` or ``http://`` root, or the root of one of
+    the ``urls`` observed on it (non-standard port), is in scope. The observed path is dropped:
+    a ``URL`` asset restricted to a path prefix does not authorise the whole host."""
     shown = f"[{host}]" if ":" in host else host
-    for scheme in ("https", "http"):
-        url = f"{scheme}://{shown}/"
+    roots = [f"https://{shown}/", f"http://{shown}/"]
+    for observed in urls:
+        try:
+            split = urlsplit(observed)
+        except ValueError:
+            continue
+        # netloc AS IS, never rebuilt: credentials or a bad port stay visible and are refused
+        roots.append(f"{split.scheme}://{split.netloc}/")
+    for url in roots:
         try:
             bound = urlsplit(url).hostname == host
         except ValueError:
@@ -266,11 +274,13 @@ def _endpoint_keys(rules: Sequence[Rule], scope: Scope,
     return keys, kept
 
 
-def _host_subjects(assets_doc: object) -> dict[str, tuple[dict[str, list[str]], dict[str, str]]]:
-    """host -> (values per kind, lower-cased headers); the first entry of a host wins."""
+def _host_subjects(
+        assets_doc: object) -> dict[str, tuple[dict[str, list[str]], dict[str, str], list[str]]]:
+    """host -> (values per kind, lower-cased headers, observed URLs); the first entry of a
+    host wins."""
     if usable_assets(assets_doc) is None or not isinstance(assets_doc, dict):
         return {}
-    out: dict[str, tuple[dict[str, list[str]], dict[str, str]]] = {}
+    out: dict[str, tuple[dict[str, list[str]], dict[str, str], list[str]]] = {}
     for entry in _entries(assets_doc.get("assets")):
         host = entry.get("host")
         if not isinstance(host, str) or not host or host.lower() in out:
@@ -280,7 +290,7 @@ def _host_subjects(assets_doc: object) -> dict[str, tuple[dict[str, list[str]], 
                     if isinstance(k, str) and isinstance(v, str)}
                    if isinstance(raw_headers, dict) else {})
         values = {"tech": _strs(entry.get("tech")), "dns_cname": _strs(entry.get("cname"))}
-        out[host.lower()] = (values, headers)
+        out[host.lower()] = (values, headers, _strs(entry.get("urls")))
     return out
 
 
@@ -335,9 +345,9 @@ def route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object
             ids = kept.setdefault(key, set())
             if isinstance(ep.id, str) and ep.id:
                 ids.add(ep.id)
-    for host, (values, headers) in _host_subjects(assets_doc).items():
+    for host, (values, headers, urls) in _host_subjects(assets_doc).items():
         keys = _host_keys(rules, host, values, headers)
-        if not _host_in_scope(scope, host):
+        if not _host_in_scope(scope, host, urls):
             dropped |= keys
             continue
         for key in keys:
