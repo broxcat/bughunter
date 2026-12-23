@@ -547,12 +547,17 @@ def test_i845_every_test_touch_is_the_table_marked_and_adds_no_exclude() -> None
     _need_base()
     exclude = ":(" + "exclude)"  # split: this file never carries the pathspec literally
     for rel, (amended, added) in TEST_TOUCHES.items():
-        base_src, now_src = _show(rel), (REPO / rel).read_text("utf-8")
+        # BH58: read the committed head blob and diff BASE..BH52_HEAD, not the working tree, so a
+        # later stacked tranche's own additions to a touched file are out of range (cf. the sibling
+        # test_i845_the_changed_files_are_the_declared_set, "BH61: committed range, not worktree").
+        shown = _git("show", f"{BH52_HEAD}:{rel}")
+        assert shown is not None and shown.returncode == 0, rel
+        base_src, now_src = _show(rel), shown.stdout.decode("utf-8")
         base, now = _definition_hashes(base_src), _definition_hashes(now_src)
         assert set(now) - set(base) == added, rel
         assert set(base) <= set(now), rel
         assert {k for k in base if now[k] != base[k]} == amended, rel  # exact, never stale
-        diff = _git("diff", "-U0", BASE, "--", rel)
+        diff = _git("diff", "-U0", BASE, BH52_HEAD, "--", rel)
         assert diff is not None and diff.returncode == 0, rel
         lines = [ln[1:] for ln in diff.stdout.decode("utf-8").splitlines()
                  if ln.startswith("+") and not ln.startswith("+++")]

@@ -558,6 +558,9 @@ MANY_INPUTS: Final = "not comparable: more than one input differs between baseli
 OTHER_TRIAL: Final = "not attributable: the two trials do not inject the same input"
 COINCIDENTAL: Final = (
     "coincidental marker: a request of this run without the injected value shows it too")
+# BH58: the test reads back a marker an EARLIER request of this run sent as an input VALUE.
+STORED: Final = (
+    "stored/second-order: the marker was injected by an input of an earlier request of this run")
 # Refusals of one (baseline, test) pair, in the order of the decision table.
 _PAIR_REFUSALS: Final = (OTHER_TARGET, UNREADABLE, NO_INPUT, OTHER_INPUTS, MANY_INPUTS)
 
@@ -605,6 +608,18 @@ def _coincidental(marker: str, base: SentRequest, injected: tuple[str, str], ctx
     return False
 
 
+def _stored_origin(marker: str, reader: SentRequest, ctx: RunCtx) -> bool:
+    """True iff a request sent BEFORE ``reader`` in THIS run carries the marker as an input
+    VALUE (never a param NAME, never a URL path). Reads recorded exchanges, sends nothing."""
+    for ex in ctx.exchanges.values():            # ``dict`` in sending order
+        if ex.sent is reader:
+            return False                         # the reader is reached: no EARLIER origin
+        fields = _fields(ex.sent)
+        if any(marker in value for values in (fields or {}).values() for _, _, value in values):
+            return True
+    return False                                 # reader never met => fail-closed, no attribution
+
+
 def _signal_verdict(signal: Mapping[str, object], ctx: RunCtx) -> SignalVerdict:
     kind = str(signal["kind"])
     cited = [ctx.exchanges.get(str(Path(str(signal[field])).resolve()))
@@ -613,6 +628,9 @@ def _signal_verdict(signal: Mapping[str, object], ctx: RunCtx) -> SignalVerdict:
     if len(sent) != len(cited):
         return SignalVerdict(False, False, "", NOT_RECORDED)
     trials = [_injected(a, b) for a, b in zip(sent[::2], sent[1::2], strict=True)]
+    if (kind == "marker_raw_reflection" and len(trials) == 1 and trials[0][1] == NO_INPUT
+            and _stored_origin(str(signal["marker"]), sent[1], ctx)):
+        return SignalVerdict(True, True, "input", STORED)
     for refusal in _PAIR_REFUSALS:
         if any(reason == refusal for _, reason in trials):
             return SignalVerdict(False, refusal == NO_INPUT, "", refusal)

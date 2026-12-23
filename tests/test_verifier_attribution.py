@@ -37,6 +37,7 @@ from bughunter.tools.proof import (
     OTHER_INPUTS,
     OTHER_TARGET,
     OTHER_TRIAL,
+    STORED,
     UNREADABLE,
     signal_verdict,
 )
@@ -682,3 +683,131 @@ def test_i838_only_the_three_declared_source_files_changed() -> None:
     changed = set(_git("diff", "--name-only", VA1_BASE, VA1_HEAD, "--", "src/").split())
     assert changed == {"src/bughunter/memory/ledger.py", "src/bughunter/tools/proof.py",
                        "src/bughunter/tools/emit_finding.py"}
+
+
+# === BH58 stored / second-order attribution (PLAN §BH58, I894–I901) ===========================
+
+BH58_BASE = "2152df2"                               # the base this tranche is cut from
+WRITER = post(json.dumps({"note": MARK}), JSON, path="/store")   # carries MARK as an input VALUE
+MARK58 = "qzxmark58qzx"                              # a quote-free marker: shows raw in a URL too
+STORED_GOOD = {"attributable": True, "comparable": True, "marker_source": "input", "reason": STORED}
+
+
+def read_back(env: Env, text: str = MARK, inputs: str = "q=1"
+              ) -> tuple[dict[str, Any], SentRequest]:
+    """A baseline GET and a test GET with IDENTICAL inputs (so ``_injected`` => NO_INPUT): the
+    reader carries no injection of its OWN. The test response shows ``text`` (read back), the
+    baseline does not. Returns the signal + the reader request."""
+    base_req, test_req = get(inputs), get(inputs)    # distinct objects, equal content
+    base = env.shot(base_req)                        # body "clean": no marker
+    test = env.shot(test_req, text)                  # body carries the stored marker
+    return marker(test, base, text), test_req
+
+
+def test_i894_a_stored_marker_of_this_run_is_attributed_the_rest_unchanged(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.shot(WRITER)                                 # request A: writes the marker as an input
+    signal, _reader = read_back(env)                 # baseline + test (reads it back): NO_INPUT
+    assert env.verdict(signal) == SignalVerdict(True, True, "input", STORED)
+    # no request of this run ever sent the marker as an input => the NO_INPUT refusal is untouched
+    none = Env(tmp_path / "none")
+    orphan, _ = read_back(none)
+    assert none.verdict(orphan) == SignalVerdict(False, True, "", NO_INPUT)
+
+
+def test_i895_a_stored_marker_written_earlier_is_accepted_end_to_end(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.shot(WRITER)                                 # POST writes the marker (request A)
+    signal, _ = read_back(env)                       # GET baseline (absent) + GET test (present)
+    res = env.emit(signal)
+    assert res.facts["accepted"] is True, res.summary
+    evidence = env.records()[-1]["evidence"]
+    assert evidence["verifier"] == STORED_GOOD and list(evidence["verifier"]) == list(STORED_GOOD)
+    # re-read off disk by a fresh reader: the verdict persists intact
+    (finding,) = Memory(env.ctx.raw_dir.parent).findings()
+    assert finding.evidence.verifier == SignalVerdict(True, True, "input", STORED)
+
+
+def test_i896_a_marker_from_another_run_or_never_sent_is_refused(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.shot(post(json.dumps({"note": "another-run-value"}), JSON, path="/store"))
+    signal, _ = read_back(env)                       # MARK read back, never sent this run
+    assert env.verdict(signal) == SignalVerdict(False, True, "", NO_INPUT)
+    env.assert_refused(signal, NO_INPUT)             # and not one ledger file is written
+
+
+def test_i897_a_marker_only_in_a_name_or_a_path_segment_is_refused(tmp_path: Path) -> None:
+    for n, writer in enumerate((get(f"{MARK58}=1"),                 # the marker is a param NAME
+                                get("", path=f"/view/{MARK58}"))):  # ... or a URL path SEGMENT
+        env = Env(tmp_path / str(n))
+        env.shot(writer)                             # the marker travels, but never as a VALUE
+        signal, _ = read_back(env, text=MARK58)
+        assert env.verdict(signal) == SignalVerdict(False, True, "", NO_INPUT)
+        env.assert_refused(signal, NO_INPUT)
+
+
+def test_i898_an_origin_sent_after_the_reader_is_not_an_origin(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    signal, _reader = read_back(env)                 # baseline + test shot FIRST
+    env.shot(WRITER)                                 # the marker is written only AFTER the read
+    assert env.verdict(signal) == SignalVerdict(False, True, "", NO_INPUT)
+    env.assert_refused(signal, NO_INPUT)
+
+
+def test_i899_a_stored_marker_reread_in_a_later_control_stays_accepted(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.shot(WRITER)                                 # the write
+    signal, _ = read_back(env)                       # baseline + test
+    env.shot(get("q=9"), MARK)                       # a control read AFTER the write shows MARK too
+    # a _coincidental-style control would wrongly refuse this; the STORED branch runs none
+    assert env.verdict(signal) == SignalVerdict(True, True, "input", STORED)
+    res = env.emit(signal)
+    assert res.facts["accepted"] is True, res.summary
+    assert env.records()[-1]["evidence"]["verifier"] == STORED_GOOD
+    # the branch is marker-only: a differential whose exchanges hold the write never becomes STORED
+    bench = Env(tmp_path / "bool")
+    bench.shot(WRITER)
+    bsig = shoot(bench, "boolean_differential", [get("q=1"), get("q=1")] * 2)
+    assert bench.verdict(bsig).reason != STORED
+
+
+def test_i900_va1_reflected_coincidental_boolean_timing_are_unchanged(tmp_path: Path) -> None:
+    # reflected: the test injects the marker as a NEW value (not NO_INPUT) -> ATTRIBUTED, not STORED
+    refl = Env(tmp_path / "refl", lambda f: f"<p>{f['q']}</p>")
+    base, test = (refl.fetch({"q": v, "z": "1"}) for v in ("a", MARK))
+    assert refl.verdict(marker(test, base)) == SignalVerdict(True, True, "input", ATTRIBUTED)
+    refl.assert_accepted(marker(test, base))
+    # coincidental: a run request without the injected value shows the marker -> COINCIDENTAL
+    coin = Env(tmp_path / "coin")
+    coin.shot(BASE_REQ, f"<p>{EFFECT}</p>")          # a control shows the marker, no payload
+    sig = marker(coin.shot(TEST_REQ, f"<p>{EFFECT}</p>"), coin.shot(BASE_REQ), EFFECT)
+    assert coin.verdict(sig) == SignalVerdict(True, True, "coincidental", COINCIDENTAL)
+    # boolean + timing still accepted
+    bt = Env(tmp_path / "bt")
+    bt.assert_accepted(shoot(bt, "boolean_differential", [BASE_REQ, TEST_REQ] * 2))
+    bt.assert_accepted(shoot(bt, "timing_differential", [BASE_REQ, TEST_REQ] * 2))
+    # a deterministic probe (xss) still drafts WITHOUT a verifier key (it never reaches VA1)
+    det = Env(tmp_path / "xss", lambda f: f"<p>{f['msg']}</p>")
+    ep = det.memory.add_endpoint(Endpoint(det.memory.new_id("ep"), "", "GET", TARGET + "/p",
+                                          "host-a.test", "/p", source="test"))
+    point = synth_point("xss", path="/p", param="msg")
+    probe = build_probe("xss", det.client, SessionStore()).run(
+        {"url": TARGET + "/p", "param": "msg"}, make_guard(), det.ctx)
+    draft = _DECIDE_HUNT["xss"](  # type: ignore[index]
+        det.memory, "m", ep, point, dict(probe.facts_with_proof())).finding
+    assert isinstance(draft, Finding) and draft.status == "draft"
+    assert "verifier" not in det.records()[-1]["evidence"]
+
+
+def test_i901_bh58_perimeter_only_proof_py_changed() -> None:
+    # No head SHA yet (cf I838): the next tranche touching proof.py re-bounds to 2152df2..BH58_HEAD.
+    for name in ("safety", "finding_verifier", "replay"):
+        rel = f"src/bughunter/tools/{name}.py"
+        assert (REPO / rel).read_text("utf-8") == _git("show", f"{VA1_BASE}:{rel}"), rel
+    for rel in ("src/bughunter/memory/ledger.py", "src/bughunter/tools/emit_finding.py"):
+        assert (REPO / rel).read_text("utf-8") == _git("show", f"{BH58_BASE}:{rel}"), rel
+    rel = "src/bughunter/tools/proof.py"
+    base = _definitions(_git("show", f"{BH58_BASE}:{rel}"))
+    now = _definitions((REPO / rel).read_text("utf-8"))
+    assert set(now) - set(base) == {"STORED", "_stored_origin"}
+    assert {name for name in base if now[name] != base[name]} == {"_signal_verdict"}
