@@ -2020,6 +2020,8 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/campaign/report.py",
                 # BH65 (PLAN §BH65.6): per-FILE, compensated by I892
                 ":(exclude)src/bughunter/integrations/burp_mcp/importer.py",
+                # BH26 (PLAN §BH26.6): per-FILE, compensated by I929
+                ":(exclude)src/bughunter/notebook/leads.py",
                 # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (the tranche's own guard)
                 ":(exclude)src/bughunter/orchestrator/context.py",
                 ":(exclude)src/bughunter/orchestrator/verticals.py",
