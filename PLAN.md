@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.100 — BH26 (scope-port-aware, §BH26, CONTRAT ; base 2152df2) : `_host_in_scope` (`notebook/leads.py` l.211) ne teste que `https://<hôte>/` et `http://<hôte>/`, donc les ports 443 et 80 : un hôte dont l'asset de scope est `http://<hôte>:<port>/` perd ses leads de granularité hôte et tombe dans `ambiguous_hosts`, d'où une fausse `SCOPE_AMBIGUOUS_ASSET`. Prémisse VÉRIFIÉE VRAIE (§BH26.1). Contrat : après les deux racines par défaut, essayer la racine de chaque URL OBSERVÉE de l'hôte (clé `urls`, déjà dans `assets.json` `@1` et `@2`), jugée par `_url_in_scope` INCHANGÉ. L'observation propose, le scope seul décide : hôte, port ou schéma hors scope, exclusion et asset restreint à un chemin restent refusés. Aucune requête, aucun changement de scan, aucun schéma changé. Diff `src/` = {`notebook/leads.py`}. CINQ gardes de périmètre à re-lier, énumérées au §BH26.6. I920–I930, hyp. 1165–1172.**
+> **Statut : v1.101 — BH68 (scope-exclusion-port, §BH68, CONTRAT ; base 1fb6a16) : deux formes d'exclusion à port explicite n'écartaient pas le couple hôte:port. `h:44514` était IGNORÉE par `ScopeGuard` et par le notebook ; `http://h:44514/` était ignorée par le notebook mais, dans `ScopeGuard`, bloquait TOUT le scope (seul le chemin `/` était gardé). `h:80` et `h:443` nues étaient ignorées aussi, contrairement au brief (§BH68.1). Contrat : un seul analyseur, `host_port_rule` / `is_port_excluded` dans `security/scope.py`, partagé par le garde et le notebook ; une règle hôte:port exclut ce couple et lui seul, quel que soit le schéma. RELÂCHEMENT unique et délibéré : `http://h:<port non standard>/` ne bloque plus que ce couple. Hôte seul, joker, IP, CIDR, URL sans port ou au port par défaut, URL à chemin et `check_host` : inchangés. Un hôte dont toutes les URL observées sont exclues par port est écarté sans fausse `SCOPE_AMBIGUOUS_ASSET`. Aucun argv de scan changé ; limite : `h:80` ou `h:443` retire l'hôte nu du recon (§BH68.6). Diff `src/` = {`security/scope.py`, `security/scope_guard.py`, `config.py`, `notebook/leads.py`, `notebook/writer.py`}. ONZE tests de garde à re-lier, texte exact au §BH68.7. I931–I943, hyp. 1173–1178.**
+>
+> **Historique — v1.100 — BH26 (scope-port-aware, §BH26, CONTRAT ; base 2152df2) : `_host_in_scope` (`notebook/leads.py` l.211) ne teste que `https://<hôte>/` et `http://<hôte>/`, donc les ports 443 et 80 : un hôte dont l'asset de scope est `http://<hôte>:<port>/` perd ses leads de granularité hôte et tombe dans `ambiguous_hosts`, d'où une fausse `SCOPE_AMBIGUOUS_ASSET`. Prémisse VÉRIFIÉE VRAIE (§BH26.1). Contrat : après les deux racines par défaut, essayer la racine de chaque URL OBSERVÉE de l'hôte (clé `urls`, déjà dans `assets.json` `@1` et `@2`), jugée par `_url_in_scope` INCHANGÉ. L'observation propose, le scope seul décide : hôte, port ou schéma hors scope, exclusion et asset restreint à un chemin restent refusés. Aucune requête, aucun changement de scan, aucun schéma changé. Diff `src/` = {`notebook/leads.py`}. CINQ gardes de périmètre à re-lier, énumérées au §BH26.6. I920–I930, hyp. 1165–1172.**
 >
 > **Historique — v1.97 — BH65 (surface-triage, §BH65, CONTRAT ; base d0eb847) : `recon.md` liste les hôtes par ordre alphabétique, sans score ni verdict de surface (`_build_assets` l.873, `render_recon_md` l.981) ; le score de GUIDE1 (« BH-48 ») n'est lu que par `hunt.md` et le hunt auto. Prémisse CONFIRMÉE VRAIE (§BH65.1). Contrat : (1) `notebook/scoring.py` gagne `triage_hosts` / `classify_host` / `surface_kinds`, purs et totaux, AU-DESSUS de `score_assets` inchangé ; verdicts `surface: …`, `unknown: …`, `dup-of X`, `skip: redirect-only|waf-wall` (`skip: static`, demandé au brief, est RETIRÉ et devient `unknown: only-files-seen` : confirmé par l'utilisateur, 2026-12-23, §BH65.8). (2) `recon_pipeline.py` mémorise les réponses DÉJÀ reçues (clé `evidence` par asset de `assets.json`, `@2` inchangé) et rend la section `## Surface triage`, recalculée aussi par `burp import`. `skip` exige une preuve positive ; tout manque de preuve (non crawlé, muet, 403 à la racine seule, SSO) donne `unknown`. Aucune requête, aucun argv, aucun cap changé. Limite : le nombre de `skip` est borné par les caps de recon existants (§BH65.8). Règle générale INVERSÉE (3e révision) : `skip` seulement si CHAQUE observation reçue sur l'hôte entre dans une description FERMÉE d'un mur ou d'un redirecteur nu (`_plain`, `_uniform`) ; tout le reste donne `unknown`. Diff `src/` = {`cli.py`, `integrations/burp_mcp/importer.py`, `notebook/scoring.py`, `orchestrator/recon_pipeline.py`}. I876–I893, hyp. 1091–1144.**
 >
@@ -702,6 +704,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.101 (2026-12-24, BH68 scope-exclusion-port — une exclusion à port explicite écarte ce couple hôte:port, et lui seul, dans `ScopeGuard` et dans le notebook)** : contrat architect, base 1fb6a16, branche `feat/bh68-scope-exclusion-port` (ni mergée, ni push). Voir §BH68 (fin du fichier). Deux formes d'exclusion à port explicite n'écartaient pas le couple hôte:port. `h:44514` était IGNORÉE par `ScopeGuard` et par le notebook ; `http://h:44514/` était ignorée par le notebook mais, dans `ScopeGuard`, bloquait TOUT le scope (seul le chemin `/` était gardé). `h:80` et `h:443` nues étaient ignorées aussi, contrairement au brief (§BH68.1). Contrat : un seul analyseur, `host_port_rule` / `is_port_excluded` dans `security/scope.py`, partagé par le garde et le notebook ; une règle hôte:port exclut ce couple et lui seul, quel que soit le schéma. RELÂCHEMENT unique et délibéré : `http://h:<port non standard>/` ne bloque plus que ce couple. Hôte seul, joker, IP, CIDR, URL sans port ou au port par défaut, URL à chemin et `check_host` : inchangés. Un hôte dont toutes les URL observées sont exclues par port est écarté sans fausse `SCOPE_AMBIGUOUS_ASSET`. Aucun argv de scan changé ; limite : `h:80` ou `h:443` retire l'hôte nu du recon (§BH68.6). Diff `src/` = {`security/scope.py`, `security/scope_guard.py`, `config.py`, `notebook/leads.py`, `notebook/writer.py`}. ONZE tests de garde à re-lier, texte exact au §BH68.7. I931–I943, hyp. 1173–1178. Débloqués : core-engineer, puis reviewer et verifier.
 - **v1.100 (2026-12-23, BH26 scope-port-aware — un hôte en scope sur un port non standard garde ses leads hôte et n'est plus déclaré ambigu ; aucun élargissement du scope)** : contrat architect, base 2152df2, branche `feat/bh26-scope-port-aware` (ni mergée, ni push). Voir §BH26 (fin du fichier). v1.98 (BH58) et v1.99 (BH28) sont sur des branches sœurs non mergées. `_host_in_scope` (`notebook/leads.py` l.211) ne teste que `https://<hôte>/` et `http://<hôte>/`, donc les ports 443 et 80 : un hôte dont l'asset de scope est `http://<hôte>:<port>/` perd ses leads de granularité hôte et tombe dans `ambiguous_hosts`, d'où une fausse `SCOPE_AMBIGUOUS_ASSET`. Prémisse VÉRIFIÉE VRAIE (§BH26.1). Contrat : après les deux racines par défaut, essayer la racine de chaque URL OBSERVÉE de l'hôte (clé `urls`, déjà dans `assets.json` `@1` et `@2`), jugée par `_url_in_scope` INCHANGÉ. L'observation propose, le scope seul décide : hôte, port ou schéma hors scope, exclusion et asset restreint à un chemin restent refusés. Aucune requête, aucun changement de scan, aucun schéma changé. Diff `src/` = {`notebook/leads.py`}. CINQ gardes de périmètre à re-lier, énumérées au §BH26.6. I920–I930, hyp. 1165–1172.
 - **v1.97 (2026-12-22, BH65 surface-triage — `recon.md` montre un verdict de surface par hôte, trié par le score existant ; classification + affichage, aucun changement de scan)** : contrat architect, base d0eb847, branche `feat/bh65-surface-triage`. Voir §BH65 (fin du fichier). `recon.md` liste les hôtes par ordre alphabétique, sans score ni verdict de surface (`_build_assets` l.873, `render_recon_md` l.981) ; le score de GUIDE1 (« BH-48 ») n'est lu que par `hunt.md` et le hunt auto. Prémisse CONFIRMÉE VRAIE (§BH65.1). Contrat : (1) `notebook/scoring.py` gagne `triage_hosts` / `classify_host` / `surface_kinds`, purs et totaux, AU-DESSUS de `score_assets` inchangé ; verdicts `surface: …`, `unknown: …`, `dup-of X`, `skip: redirect-only|waf-wall` (`skip: static`, demandé au brief, est RETIRÉ et devient `unknown: only-files-seen` : confirmé par l'utilisateur, 2026-12-23, §BH65.8). (2) `recon_pipeline.py` mémorise les réponses DÉJÀ reçues (clé `evidence` par asset de `assets.json`, `@2` inchangé) et rend la section `## Surface triage`, recalculée aussi par `burp import`. `skip` exige une preuve positive ; tout manque de preuve (non crawlé, muet, 403 à la racine seule, SSO) donne `unknown`. Aucune requête, aucun argv, aucun cap changé. Limite : le nombre de `skip` est borné par les caps de recon existants (§BH65.8). CONTRATS CHANGÉS : `assets.json` (clé additive `evidence`), `render_recon_md` (4e paramètre optionnel `triage`), `refresh_parameters_view` (rafraîchit aussi le triage ; `memory` et `guard` optionnels, passés par `cmd_burp_import`), `_build_assets` et `_write_views` (paramètres internes). INCHANGÉS : `score_assets`, `splice_parameters_section`, `leads.json`, `hunt.md`, `tools/`, tous les argv et caps. Révision du 2026-12-22 avant commit : quatre `skip` à tort reproduits par le core-engineer (port ignoré, crawl vide, import partiel, gabarits perdus) et leur famille, fermés par UNE règle (§BH65.2(1), I888–I890). Amendements MESURÉS (§BH65.6) : I654, I669, quatre points de `test_recon_orchestration`, I269, I724, I845 (un test), deux goldens. 3e révision du 2026-12-22, avant commit : la règle est INVERSÉE. Au lieu de lister ce qui contredit un `skip`, elle décrit en FERMÉ ce qu'un mur ou un redirecteur nu a le droit de répondre (§BH65.3(2), I891) ; `named_hosts` compare des noms normalisés au lieu d'une liste d'échappements ; `burp import` laisse UNE trace (`notes: burp:seen`) sur un hôte que l'historique nomme et que la fusion oublierait (I892), et rafraîchit la vue à chaque import réussi. `skip: static` est RETIRÉ (hyp. 1114). CONTRATS CHANGÉS en plus : `run_import` (trace hors compteurs), `evidence.*.plain` remplace `html`, `UNKNOWN_ORDER` gagne `only-files-seen`, `_named` devient public (`named_hosts`). Gardes de plus : I636, I654 (b), I669 (importer.py). Critère de clôture : §BH65.7. 4e révision du 2026-12-23, avant commit : AUDIT des champs reçus (tableau de §BH65.3(2)) ; chacun est fermé, borné, ou ignoré avec sa raison. Fermés : nom propre ôté tel qu'écrit, IP en littéraux, XML nmap, `tag`/`attribute`/`source` de katana, phrase de statut HTTP, toutes les lignes de ffuf, tailles, clés JSON doublées, valeurs d'en-têtes libres. Seul `recon_pipeline.py` change. 5e révision du 2026-12-23, avant commit : `named_hosts` cherche dans le texte tel qu'écrit ET dans chaque étape de décodage (défaire un échappement abîmait un nom écrit en clair, ou perdait une majuscule) ; `_nmap_plain` devient une table fermée parent/élément → attributs ; `%u00XX` ajouté. Seul `recon_pipeline.py` change. 6e révision du 2026-12-23, avant commit, après FAIL du reviewer (quatre défauts reproduits : entité numérique de 5000 chiffres, deux motifs à retour arrière exponentiel, nom coupé par un `\n` écrit en deux caractères, URL illisible de httpx) : la CLASSE est fermée par une frontière unique, `_judge` (§BH65.2(8), I893) ; motifs sans ambiguïté et textes bornés avant tout motif ; codes lus entiers ; une recherche de noms par hôte et non par ligne. Seul `recon_pipeline.py` change. 7e révision du 2026-12-23, avant commit, après un second FAIL du reviewer (échappement octal qui prend un chiffre du nom ; 1,5 Gio de mémoire pour une réponse de 28 ko compressés) : octal borné à `\377` comme en JavaScript ; UNE étape de décodage en mémoire à la fois ; un texte de plus de 4 Mi caractères n'est pas jugé et marque tous les hôtes ; ni la sortie des outils ni l'historique Burp ne sont gardés en double. `recon_pipeline.py` et `importer.py` changent. Débloqués : core-engineer (§BH65.7), puis reviewer, puis verifier. I876–I893, hyp. 1091–1144. 8e révision du 2026-12-23, avant commit, après le FAIL du verifier (hôte écrit avec un point final pris pour un autre hôte) : hôtes comparés comme la garde les replie ; preuve de `skip` exigée sur CHAQUE port qui répond ; redirection vers une adresse interne ⇒ `unknown: redirect`. `scoring.py` et `recon_pipeline.py` changent.
 - **v1.96 (2026-12-22, BH63 unify-body-candidates — un SEUL ensemble « params candidats body » pour les sondes JSON-API, consommé par le chemin GROUPE NoSQLi (BH62) pour qu'il se déclenche aussi sur des params découverts en query/form, pas seulement `in:body`)** : contrat architect, base 5a91346, branche `feat/bh63-unify-body-candidates` (NON créée, NON mergée, NON push). Voir §BH63 (fin du fichier). Étape 0 CONFIRMÉE INDÉPENDAMMENT sur le code vivant (§BH63.1) : la variante groupe BH62 (`autohunt.py` l.1033-1035) base éligibilité ET membres sur `_resolve_siblings(lead.param, "body", …)` + `n = 1 + len(group_siblings)` ⇒ UNIQUEMENT les params déclarés `in:body` ; un endpoint JSON-API POST à params déclarés `query` donne `_resolve_siblings(…, "body", …)=()` ⇒ `n=1` ⇒ pas de groupe (alors que BH61 crée bien des variantes body mono). Prémisse VRAIE, concordante avec l'orchestrateur. CONTRAT CHANGÉ (`orchestrator/autohunt.py` SEUL) : (1) NOUVEL accesseur pur/total `body_candidate_params(path, param, endpoint_ids, by_id) -> tuple[str,...]` (gate `is_json_api_endpoint` BH61 ; TOUS les autres params découverts, toute location, dédupés, ordre `sorted(endpoint_ids)` puis `ep.params` ; `param` exclu ; non-JSON ⇒ `()`) ; (2) le chemin GROUPE l.1033-1038 (hunt) consomme l'accesseur pour `n` ET les membres ; (3) la branche `body-group` de `run_autovalidate` l.1214 dérive ses membres par le MÊME accesseur (idempotence). BH61 mono (`_resolve_siblings(…, "body", …)`), le primaire query/form, la synthèse body BH61, `NosqliPoint`, `synth_point`, `probe_args`, les sondes INCHANGÉS. GELÉ (BH-43/BH-59/RE1/VA1) : `emit_finding`/`Evidence`/`tools/proof.py`/scrub/`memory/replay.py`/`memory/ledger.py`. Re-pins : I611 (chaîne SHA autohunt amendée, `AUTOHUNT_SHA256_BH63` + `BH63_BASE=5a91346`, §BH63.6) ; I754/I755 (BH25) INERTES (plage committée, `ledger.py` intouché). Goldens régénérés = SEUL le delta de variante groupe (nouvelle sur scénarios query/form JSON-API ; membres élargis ; retrait éventuel si candidats > seuil) justifié §BH63.6. Débloqués : core-engineer (§BH63.7), puis reviewer/verifier. I866–I875, hyp. 1081–1090.
@@ -27682,3 +27685,271 @@ def _host_subjects(
 - **hyp. 1170** — `urls` existe depuis la première version d'`assets.json` (`@1`, S6-2) : `bughunter notebook` corrige aussi un ancien workspace, sans nouveau recon.
 - **hyp. 1171** — I929 porte sur les DÉFINITIONS de `leads.py`, pas sur la liste des fichiers de `src/` : une liste exacte lue sur le worktree rougirait dès le merge de BH58 ou BH28. La liste exacte est contrôlée à la gate et par le reviewer.
 - **hyp. 1172** — `urlsplit` retire les tabulations et sauts de ligne d'une URL observée ; le candidat jugé est la forme nettoyée. Sans risque : c'est cette origine, et elle seule, que le scope doit autoriser.
+
+## Incrément BH68 (scope-exclusion-port) — une exclusion à port explicite (`h:44514`, `http://h:44514/`) écarte ce couple hôte:port, et lui seul, dans `ScopeGuard` ET dans le notebook (CONTRAT v1.101, 2026-12-24 ; base 1fb6a16)
+
+> Périmètre `src/` : `security/scope.py`, `security/scope_guard.py`, `config.py` (`_split_exclusions`), `notebook/leads.py`, `notebook/writer.py`. GELÉS, jamais modifiés : `tools/` (dont `proof.py`, `emit_finding.py`, `replay.py`, `http.py`), `memory/` (dont `ledger.py`, `replay.py`), `orchestrator/`, `escalation/`, Evidence, scrub. Aucun hôte ni port de lab dans `src/`. `h` = un hôte quelconque.
+
+### BH68.1 Constat (Étape 0, par exécution sur 1fb6a16)
+| Exclusion | `ScopeGuard` | Notebook |
+|---|---|---|
+| `h:44514` | IGNORÉE : `config._split_exclusions` la range telle quelle dans `host_exclusions`, qui n'est comparée qu'à un nom d'hôte | IGNORÉE : `is_excluded` ne compare que l'hôte |
+| `http://h:44514/` | **PAS ignorée, trop large** : seul le chemin est gardé, donc `url_exclusions == ["/"]`, qui exclut TOUTE URL de TOUT hôte et port | IGNORÉE |
+| `h:80`, `h:443` | IGNORÉES | IGNORÉES |
+
+- **Écarts avec le brief** : (a) la forme URL n'était pas ignorée par le garde, elle bloquait tout le scope ; (b) `h:80` et `h:443`, supposées fonctionner, étaient ignorées. Le défaut visé (couple hôte:port non honoré) est réel : on continue.
+- Le notebook ne lit que des règles d'hôte : il ignore TOUTE exclusion de chemin, avant comme après (suivi S2).
+
+### BH68.2 Règle
+1. **Règle hôte:port**, deux formes : `hôte:port` nu ; ou URL `http(s)` valide, à port explicite DIFFÉRENT de celui de son schéma, dont le chemin est vide, `/` ou `/*`. Elle exclut ce couple quel que soit le schéma de l'URL jugée.
+2. **Port effectif** d'une URL jugée : son port explicite, sinon 80 (`http`) ou 443 (`https`).
+3. L'hôte de la règle est comparé par `is_excluded` INCHANGÉ : casse, point final, joker `*.`, écritures équivalentes d'une IP suivent les mêmes lois qu'une exclusion d'hôte.
+4. **Toute autre forme garde son traitement actuel**, à l'identique : hôte seul, joker, IP, CIDR, URL sans port ou au port par défaut, URL à vrai chemin.
+5. `check_host` ne connaît pas de port : INCHANGÉ. Une règle hôte:port n'exclut jamais l'hôte entier.
+
+**RELÂCHEMENT DE GARDE, délibéré et unique** : une URL à port non standard et chemin racine (`http://h:44514/`) bloquait tout le scope ; elle ne bloque plus que `h:44514`. L'AC « aucune sur-exclusion » l'exige. Toutes les autres règles ne font qu'ajouter du refus.
+
+### BH68.3 Interface figée
+```python
+# security/scope.py : LE seul analyseur, partagé par le garde et le notebook
+def host_port_rule(rule: str) -> tuple[str, int] | None: ...
+    # (hôte en minuscules, sans point final ni crochets ; port 1..65535), sinon None. Ne lève jamais.
+def is_port_excluded(url: str, exclusions: list[str]) -> bool: ...
+    # True ssi une règle hôte:port nomme l'hôte ET le port effectif de url. Ne lève jamais.
+
+# notebook/leads.py
+def _host_ports_excluded(scope: Scope, host: str, urls: Sequence[str]) -> bool: ...
+```
+- **`host_port_rule`** : applique d'abord `strip()` et `_ESCAPE_RE`, comme `detect_scope_asset`. Forme URL : valide ssi `detect_scope_asset(rule)` l'accepte ; hôte et port lus par `urlsplit` sur le texte brut (la forme normalisée perd les crochets IPv6). Forme nue : `fullmatch` ; hôte sans `:` ni `/ ? # @ \`, ni blanc, sauf une IPv6 ENTRE CROCHETS ; port = 1 à 5 chiffres ASCII.
+- **`is_port_excluded`** : lit l'autorité par `urlsplit`, ne juge JAMAIS le chemin (une URL au chemin refusé reste reconnue comme exclue par port). Autorité illisible : `False`, les appelants refusent déjà ces URL.
+- Constantes privées admises dans `scope.py` : `_HOST_PORT_RE`, `_DEFAULT_PORTS`. `is_excluded`, `Scope`, `parse_scope`, `ExecutionPolicy` : INCHANGÉS.
+- **`_split_exclusions`** (`config.py`) : une URL qui est une règle hôte:port va TELLE QUELLE dans la 1re liste (`host_exclusions`), au lieu de `["/"]` dans la 2e. Rien d'autre ne change. Ce fichier est dans le périmètre par nécessité : c'est lui qui jette l'hôte et le port avant que `ScopeGuard` ne les voie.
+- **`ScopeGuard`** : `_check_url` (donc `check_url` et `check_redirect`) rend `EXCLUDED` et `covers_url` rend `False` si `is_port_excluded(url, self.policy.host_exclusions)`, au même rang que l'exclusion d'hôte : après la couverture par un asset, avant la catégorie et le rate limit.
+
+### BH68.4 Verdicts par forme
+| Exclusion | Règle | Effet |
+|---|---|---|
+| `h:44514`, `H.:44514`, ` h:44514 ` | `(h, 44514)` | ce couple, en `http` et `https` |
+| `http://h:44514`, `http://h:44514/`, `http://h:44514/*` | `(h, 44514)` | idem (relâchement du §BH68.2) |
+| `h:80`, `h:443` | `(h, 80)`, `(h, 443)` | honorées : `http://h/` ou `https://h/` refusée. Effet sur le recon : §BH68.6 |
+| `http://h:443/`, `https://h:80/` | `(h, 443)`, `(h, 80)` | port non standard POUR CE SCHÉMA, même règle |
+| `*.x.example:8443`, `http://*.x.example:8443/` | `(*.x.example, 8443)` | sous-domaines sur 8443, jamais l'apex |
+| `192.0.2.7:8080`, `[::1]:8443`, `http://[::1]:8443/` | l'IP et le port | ce couple |
+| `::1`, `2001:db8::1:8443` | `None` | IPv6 nue = une ADRESSE : hôte entier, inchangé |
+| `h`, `*.x.example`, IP, CIDR | `None` | hôte entier, inchangé |
+| `https://h/`, `https://h:443/`, `http://h:80/` | `None` | garde inchangé : préfixe `/`, donc TOUT refusé (suivi S1) |
+| `https://h/admin/*`, `http://h:44514/admin`, `http://h:44514//` | `None` | garde inchangé : préfixe de chemin sur tous les hôtes |
+| `h:99999`, `h:0`, `h:abc`, `h:`, `:8080`, `h:8443/admin`, `10.0.0.0/8:80` | `None` | ignorée, comme aujourd'hui (suivi S5) |
+| `http://h:0/` | `None` | inchangé : tout refusé |
+| `http://h:44514/?q=1`, `http://u:p@h:44514/`, `ftp://h:8443/` | `None` | ignorée, comme aujourd'hui (suivi S5) |
+| `http://h:99999/`, `http://h:abc/`, `http://[::1/` | `None` | `_split_exclusions` lève DÉJÀ `ValueError` : inchangé. Le notebook ne lève pas |
+
+Avec `h` en scope et l'exclusion `h:44514` (ou `http://h:44514/`) : `http` et `https` sur `h:44514` refusées, tous chemins ; `h:9000`, `http://h/`, `https://h/`, `autre:44514` admises ; `check_host("h")` = `ALLOW`.
+
+### BH68.5 Notebook
+- **`_url_in_scope`** (`leads.py`) et **`_asset_in_scope`** (`writer.py`) : refusent aussi si `is_port_excluded(url, scope.exclusions)`.
+- **`_host_ports_excluded`** : URL jugées = celles de `urls` dont `urlsplit` lit sans erreur un hôte ÉGAL à `host` et un port ; s'il n'y en a aucune, les deux racines `https://<hôte>/` et `http://<hôte>/`. Vrai ssi TOUTES sont exclues par port.
+- **`_host_in_scope`** : `False` si `_host_ports_excluded`, sinon l'algorithme de BH26 à l'identique.
+
+| Asset `h`, exclusion `h:44514` ; observé | Hôte |
+|---|---|
+| 44514 seul, en `http` et/ou `https` | écarté |
+| 44514 et 9000 | gardé |
+| rien, ou seulement des URL illisibles ou d'un autre hôte | gardé (comportement actuel) |
+
+- **Ambiguïté** (`route_leads`) : une clé écartée est EXPLIQUÉE si sa cible est exclue par port (`is_port_excluded(ep.url, …)` pour un endpoint, `_host_ports_excluded` pour un hôte). `ambiguous_hosts` ne vient plus que des clés perdues dont au moins un rejet est NON expliqué ; le filtre `is_excluded` reste. Une même clé perdue sur 44514 (exclu) ET sur 9000 (hors scope) reste donc ambiguë : la seconde cause est réelle.
+- `dropped_out_of_scope`, `leads@1` et la note restent inchangés : une clé expliquée est toujours comptée.
+
+### BH68.6 Effets en aval (vérifiés)
+- **Recon** : aucun argv changé ; seul le filtrage du garde change. `h:44514` ou `http://h:44514/` laissent `h` en passe 1 httpx, et la cible `h:44514` de la passe 2 est refusée.
+- **`h:80` ou `h:443` RETIRE l'hôte NU du recon entier** : `_pass1_host_ok` exige les DEUX racines, car httpx essaie 443 puis 80 sur un hôte nu. MESURÉ : asset `h`, exclusion `h:80` ⇒ `phase0().httpx_hosts == []`, `dropped == 1`. C'est le refus prudent (ne pas toucher un port exclu), mais il perd 443. Contournement, mesuré : ajouter l'asset `https://h/`, qui passe seul en `httpx_urls`. Le corriger changerait l'entrée du scan : hors périmètre (suivi S3).
+- **`autohunt._url_in_scope`** (miroir, hors périmètre) : non modifié. Vérifié : `run_autohunt` et `run_autovalidate` repassent par `guard.covers_url`, qui refuse ; le lead est compté hors scope, aucune requête, aucune exception. Reste un masquage (suivi S4).
+
+### BH68.7 Fichiers et gardes de périmètre
+**core-engineer, liste CLOSE** : les cinq fichiers `src/` ci-dessus ; `README.md` (la puce ci-dessous) ; `tests/test_scope_port_exclusion.py` (NEUF, I931–I943) ; les re-liaisons ci-dessous, au texte EXACT.
+
+`README.md`, section Scope, juste avant `- **Path exclusions**` :
+```
+- **Port exclusions** (`acme.com:8443`, `http://acme.com:8443/`) exclude that host on that port
+  only, whatever the scheme.
+```
+
+**Onze tests de garde rougissent**, MESURÉS par un essai à blanc (prototype jetable des cinq fichiers, puce README, fichier de test neuf indexé, suite entière) : dix à cause du code, I845 à cause des re-liaisons elles-mêmes. Tous sont verts avec le bloc ci-dessous. Seule la borne change, jamais la propriété vérifiée. Aucune ne touche la zone gelée.
+
+| Garde | Fichier | Avant | Après |
+|---|---|---|---|
+| I929 `test_i929_…` | `tests/test_notebook_leads.py` | `2152df2` → worktree | `2152df2..1fb6a16` |
+| I701 `test_i701_scope_py_…` | `tests/test_scope_asset_types.py` | `fa63c4a` → worktree | `fa63c4a..1fb6a16` |
+| I688 `test_i688_config_py_…` | `tests/test_scope_identity.py` | `2f1d86f` → worktree | `2f1d86f..1fb6a16` |
+| I654 (a) et (b), `scope_guard.py` | `tests/test_availability_breaker.py` | `d78cf18` → worktree | `d78cf18..1fb6a16` |
+| I654 (b), `frozen` | idem | | une exclusion : `writer.py` |
+| I636 `FROZEN_PATHS` | `tests/test_escalation_availability.py` | | une exclusion : `writer.py` |
+| I623 `FROZEN_PATHS` | `tests/test_escalation_notebook.py` | | une exclusion : `writer.py` |
+| I673, I683 | `tests/test_hunter_toolbelt.py` | | une exclusion chacune : `scope_guard.py` |
+| I669 `allowed` | idem | | trois entrées |
+| I845 `test_i845_every_test_touch_…` | `tests/test_recon_katana_accept.py` | `b1f76c6` → worktree | `b1f76c6..1fb6a16` |
+
+- Les gardes à liste de fichiers reçoivent une exclusion PAR FICHIER, et non une borne commitée : celle-ci cesserait de surveiller les autres fichiers gelés.
+- **Compensation** : `scope_guard.py`, `scope.py`, `config.py` et `leads.py` restent vérifiés jusqu'à 1fb6a16 par I654, I701, I688 et I929 ; tout ce qui suit 1fb6a16, `writer.py` compris (inchangé jusque-là), l'est par I943.
+- **I654 (a)** lisait le worktree sans git ; sa partie `scope_guard.py` passe en FIN de test, pour qu'un historique absent ne saute rien d'autre.
+- **Texte EXACT** : extraire le bloc suivant et `git apply --unidiff-zero`. Toute autre garde qui rougit : STOP, retour à l'architecte, le PLAN d'abord.
+
+```diff
+diff --git a/tests/test_availability_breaker.py b/tests/test_availability_breaker.py
+--- a/tests/test_availability_breaker.py
++++ b/tests/test_availability_breaker.py
+@@ -94 +93,0 @@ AUTOHUNT_PY = SRC / "orchestrator" / "autohunt.py"
+-SCOPE_GUARD_PY = SRC / "security" / "scope_guard.py"
+@@ -96,0 +96,2 @@ BASE = "d78cf18"  # the tranche base (S18-D + follow-ups)
++# BH68 (PLAN §BH68.7): I654 reads scope_guard.py at this commit, compensated by I943
++BH68_BASE = "1fb6a16"
+@@ -2299,2 +2299,0 @@ def test_i654_a_tranche_pins() -> None:
+-    guard = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
+-    assert _digest(guard, frozenset({"DecisionReason"})) == SCOPE_GUARD_DEFS_D78
+@@ -2310,0 +2310,4 @@ def test_i654_a_tranche_pins() -> None:
++    if not _git_base():  # BH68 (PLAN §BH68.7): last, so a missing history skips nothing else
++        pytest.skip("git history unavailable: the tranche base is absent")
++    guard = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
++    assert _digest(guard, frozenset({"DecisionReason"})) == SCOPE_GUARD_DEFS_D78
+@@ -2326,2 +2329,2 @@ def _git_base() -> bool:
+-def _show(rel: str) -> str:
+-    shown = _git("show", f"{BASE}:{rel}")
++def _show(rel: str, rev: str = BASE) -> str:
++    shown = _git("show", f"{rev}:{rel}")
+@@ -2356 +2359 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
+-    now_g = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
++    now_g = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
+@@ -2359 +2362,2 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
+-    numstat = _git("diff", "--numstat", BASE, "--", "src/bughunter/security/scope_guard.py")
++    numstat = _git("diff", "--numstat", BASE, BH68_BASE, "--",
++                   "src/bughunter/security/scope_guard.py")
+@@ -2361 +2365,2 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
+-    diff = _git("diff", "-U0", BASE, "--", "src/bughunter/security/scope_guard.py")
++    diff = _git("diff", "-U0", BASE, BH68_BASE, "--",
++                "src/bughunter/security/scope_guard.py")
+@@ -2436,0 +2442,2 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
++               # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
++               ":(exclude)src/bughunter/notebook/writer.py",
+diff --git a/tests/test_escalation_availability.py b/tests/test_escalation_availability.py
+--- a/tests/test_escalation_availability.py
++++ b/tests/test_escalation_availability.py
+@@ -2024,0 +2025,2 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
++                # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
++                ":(exclude)src/bughunter/notebook/writer.py",
+diff --git a/tests/test_escalation_notebook.py b/tests/test_escalation_notebook.py
+--- a/tests/test_escalation_notebook.py
++++ b/tests/test_escalation_notebook.py
+@@ -1145,0 +1146,2 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
++                # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
++                ":(exclude)src/bughunter/notebook/writer.py",
+diff --git a/tests/test_hunter_toolbelt.py b/tests/test_hunter_toolbelt.py
+--- a/tests/test_hunter_toolbelt.py
++++ b/tests/test_hunter_toolbelt.py
+@@ -809,0 +810,3 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
++        # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
++        "src/bughunter/security/scope_guard.py", "src/bughunter/notebook/writer.py",
++        "tests/test_scope_port_exclusion.py",
+@@ -1120,0 +1124,2 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
++              # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
++              ":(exclude)src/bughunter/security/scope_guard.py",
+@@ -2250 +2255,3 @@ def test_i683_escalation_and_vuln_trees_are_untouched_since_base() -> None:
+-                 ("src/bughunter/security", ":(exclude)src/bughunter/security/scope.py")):
++                 ("src/bughunter/security", ":(exclude)src/bughunter/security/scope.py",
++                  # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
++                  ":(exclude)src/bughunter/security/scope_guard.py")):
+diff --git a/tests/test_notebook_leads.py b/tests/test_notebook_leads.py
+--- a/tests/test_notebook_leads.py
++++ b/tests/test_notebook_leads.py
+@@ -1014,0 +1015 @@ BH26_BASE = "2152df2"
++BH26_HEAD = "1fb6a16"  # BH68 (PLAN §BH68.7): I929 bounded to the committed BH26 range
+@@ -1266,10 +1267,13 @@ def test_i929_leads_py_changes_exactly_three_definitions() -> None:
+-    # To be bounded to BH26_BASE..BH26_HEAD by the next tranche touching leads.py (hyp. 1171).
+-    try:
+-        shown = subprocess.run(["git", "show", f"{BH26_BASE}:src/bughunter/notebook/leads.py"],
+-                               cwd=_REPO, capture_output=True, timeout=60, check=False)
+-    except (OSError, subprocess.SubprocessError):
+-        pytest.skip("git unavailable")
+-    if shown.returncode != 0:
+-        pytest.skip(f"git history unavailable: {BH26_BASE} is absent")
+-    old, old_imports = _module_parts(shown.stdout.decode("utf-8"))
+-    new, new_imports = _module_parts(read(LEADS_PY))
++    # BH68 (PLAN §BH68.7): bounded to BH26_BASE..BH26_HEAD, compensated by I943
++    sources: list[str] = []
++    for rev in (BH26_BASE, BH26_HEAD):
++        try:
++            shown = subprocess.run(["git", "show", f"{rev}:src/bughunter/notebook/leads.py"],
++                                   cwd=_REPO, capture_output=True, timeout=60, check=False)
++        except (OSError, subprocess.SubprocessError):
++            pytest.skip("git unavailable")
++        if shown.returncode != 0:
++            pytest.skip(f"git history unavailable: {rev} is absent")
++        sources.append(shown.stdout.decode("utf-8"))
++    old, old_imports = _module_parts(sources[0])
++    new, new_imports = _module_parts(sources[1])
+diff --git a/tests/test_recon_katana_accept.py b/tests/test_recon_katana_accept.py
+--- a/tests/test_recon_katana_accept.py
++++ b/tests/test_recon_katana_accept.py
+@@ -550 +550,4 @@ def test_i845_every_test_touch_is_the_table_marked_and_adds_no_exclude() -> None
+-        base_src, now_src = _show(rel), (REPO / rel).read_text("utf-8")
++        # BH68 (PLAN §BH68.7): read at the BH68 base, compensated by I943
++        shown = _git("show", f"1fb6a16:{rel}")
++        assert shown is not None and shown.returncode == 0, rel
++        base_src, now_src = _show(rel), shown.stdout.decode("utf-8")
+@@ -555 +558 @@ def test_i845_every_test_touch_is_the_table_marked_and_adds_no_exclude() -> None
+-        diff = _git("diff", "-U0", BASE, "--", rel)
++        diff = _git("diff", "-U0", BASE, "1fb6a16", "--", rel)
+diff --git a/tests/test_scope_asset_types.py b/tests/test_scope_asset_types.py
+--- a/tests/test_scope_asset_types.py
++++ b/tests/test_scope_asset_types.py
+@@ -788 +788,2 @@ def test_i701_scope_py_amends_three_definitions_and_adds_the_frozen_names() -> N
+-    now_src = (REPO / SCOPE_PY).read_text(encoding="utf-8")
++    # BH68 (PLAN §BH68.7): read at the BH68 base, compensated by I943
++    now_src = _show(SCOPE_PY, "1fb6a16")
+diff --git a/tests/test_scope_identity.py b/tests/test_scope_identity.py
+--- a/tests/test_scope_identity.py
++++ b/tests/test_scope_identity.py
+@@ -668 +668,2 @@ def test_i688_config_py_amends_only_build_policy() -> None:
+-    now_src = (REPO / CONFIG_PY).read_text(encoding="utf-8")
++    # BH68 (PLAN §BH68.7): read at the BH68 base, compensated by I943
++    now_src = _show(CONFIG_PY, "1fb6a16")
+```
+
+**Gate** : `./scripts/check.sh` verte, compte de tests en hausse ; `git diff --name-only 1fb6a16 -- src` rend exactement les cinq fichiers. Ni merge, ni push. **reviewer** PASS, puis **verifier** PASS indépendant : refait l'Étape 0 à l'aveugle et reteste un hôte en scope sur un port NON exclu.
+
+### BH68.8 INVARIANTS (dans `tests/test_scope_port_exclusion.py`, hôtes `example`, sans réseau)
+- **I931 `test_i931_host_port_rule_table`** — chaque ligne du §BH68.4, plus zéros en tête et chiffres non ASCII. **MUTANT** : `match` au lieu de `fullmatch` ⇒ rouge.
+- **I932 `test_i932_is_port_excluded_effective_port`** — port implicite et explicite, deux schémas, casse, point final, joker sans apex, IPv6 en écritures équivalentes, chemin `%2f`, URL illisible ⇒ `False`.
+- **I933 `test_i933_guard_honours_the_port_exclusion`** — garde construit par `build_policy`, formes nue et URL : `check_url` et `check_redirect` = `EXCLUDED`, `covers_url` = `False`, aucun jeton de rate limit consommé.
+- **I934 `test_i934_guard_does_not_over_exclude`** — autre port, port par défaut, autre hôte sur le même port : admis par `check_url`, `check_redirect` et `covers_url` ; `check_host(h)` = `ALLOW`. **MUTANT** : `_split_exclusions` de la base ⇒ rouge (forme URL).
+- **I935 `test_i935_other_exclusion_forms_unchanged`** — hôte seul, joker, IP, CIDR, URL sans port ou au port par défaut (`:80`, `:443`), URL à chemin : `_split_exclusions` et verdicts du garde et du notebook égaux à une table LITTÉRALE relevée sur 1fb6a16.
+- **I936 `test_i936_bare_80_443_are_honoured_and_withdraw_the_bare_host_from_pass1`** — `h:80` refuse `http://h/` et admet `https://h/` (et l'inverse) ; `phase0` conforme au §BH68.6, contournement compris.
+- **I937 `test_i937_notebook_endpoint_leads`** — endpoint sur le port exclu : aucun lead ; même hôte sur un autre port : lead gardé.
+- **I938 `test_i938_notebook_host_leads`** — table du §BH68.5, dans tout ordre d'`urls` ; deux ports par défaut exclus sans observation ⇒ écarté. **MUTANT** : garde de tête de `_host_in_scope` retiré ⇒ rouge.
+- **I939 `test_i939_port_exclusion_is_never_ambiguous`** — par l'endpoint et par l'hôte : `ambiguous_hosts == ()`, `dropped_out_of_scope` compté ; perte mixte (port exclu + port hors scope) ⇒ toujours ambigu.
+- **I940 `test_i940_writer_asset_in_scope`** — brouillon sur le port exclu : `NOT_MATCHED` ; autre port : asset affiché.
+- **I941 `test_i941_notebook_end_to_end`** — `bughunter notebook` : `leads.json` sans l'hôte:port exclu, aucune `SCOPE_AMBIGUOUS_ASSET` dans `escalations.jsonl`, l'autre port gardé.
+- **I942 `test_i942_malformed_rules_never_raise_more_than_the_base`** — `route_leads`, writer, `host_port_rule` et `is_port_excluded` ne lèvent sur aucune ligne du §BH68.4 ; `_split_exclusions` ne lève que sur les trois formes qui levaient déjà.
+- **I943 `test_i943_perimeter`** — contre `BH68_BASE = "1fb6a16"`, définitions de module (AST) et imports ; test sauté si l'historique git manque. À re-borner sur `1fb6a16..BH68_HEAD` par la prochaine tranche qui touche un de ces fichiers.
+
+| Fichier | Modifiées | Ajoutées | Import ajouté |
+|---|---|---|---|
+| `security/scope.py` | aucune | `_HOST_PORT_RE`, `_DEFAULT_PORTS`, `host_port_rule`, `is_port_excluded` | aucun |
+| `security/scope_guard.py` | `ScopeGuard` (méthodes `_check_url`, `covers_url` seules) | aucune | `is_port_excluded` |
+| `config.py` | `_split_exclusions` | aucune | `host_port_rule` |
+| `notebook/leads.py` | `_url_in_scope`, `_host_in_scope`, `route_leads` | `_host_ports_excluded` | `is_port_excluded` |
+| `notebook/writer.py` | `_asset_in_scope` | aucune | `is_port_excluded` |
+
+### BH68.9 Hypothèses prises (BH68)
+- **hyp. 1173** — v1.101, I931 et hyp. 1173 : numéros libres toutes branches sœurs confondues.
+- **hyp. 1174** — une règle hôte:port vaut pour les deux schémas : un port est un service, et le doute va au refus.
+- **hyp. 1175** — `h:80` et `h:443` sont honorées, bien que le brief demande « :80/:443 inchangées » : il les croit déjà actives, et les ignorer enverrait des requêtes vers un port exclu. Prix : le retrait du recon nu (§BH68.6). Point signalé à l'utilisateur.
+- **hyp. 1176** — hôte observé sur un port exclu ET sur un port hors scope, asset couvrant une racine par défaut : gardé, comme sans l'exclusion (cf. hyp. 1167). Il n'est écarté que si TOUTES ses observations sont exclues par port.
+- **hyp. 1177** — un signal fusionné ne dit pas de quel port il vient : un hôte gardé grâce à 9000 peut porter un signal lu sur 44514 avant l'exclusion. Un nouveau recon ne le reproduit pas (`covers_url` filtre déjà chaque URL).
+- **hyp. 1178** — les refus par port sont étiquetés `OUT_OF_SCOPE` et non `EXCLUDED` par `campaign/admission.py` et l'import Burp, qui interrogent `check_host` : déjà le cas des exclusions de chemin. Le refus, lui, est exact.
+
+### BH68.10 Suivis ouverts
+- **S1** — `https://h/` ou `http://h:80/` en exclusion bloque TOUT le scope dans le garde (préfixe `/`), et une exclusion de chemin vaut pour tous les hôtes. Documenté et testé (I185, I189) : non desserré ici.
+- **S2** — le notebook ignore les exclusions de chemin, et compare la règle d'hôte BRUTE : une règle en majuscules, normalisée pour le garde, ne l'est pas pour lui.
+- **S3** — `h:80` ou `h:443` retire l'hôte nu du recon (§BH68.6). Par ailleurs, nmap scanne les ports de l'IP sans connaître l'exclusion, et katana borne son crawl à l'hôte (`-fs fqdn`) : un outil externe peut encore toucher `h:44514`. Honorer l'exclusion là demande de changer des argv, ce que le brief interdit.
+- **S4** — `reconstruct_url` prend la 1re origine connue du ledger. Si l'exclusion est ajoutée APRÈS un recon qui a vu `h:44514` en premier, un lead de chemin de `h` est jugé sur 44514, refusé, et jamais essayé sur 9000 en hunt auto. Pas une régression (avant : 44514 était sondé, 9000 déjà jamais essayé). Correctif d'une ligne : `is_port_excluded` dans le miroir `_url_in_scope` d'`autohunt.py`.
+- **S5** — une exclusion malformée (`h:99999`, `h:8443/admin`, URL à query) est ignorée en silence : un avertissement au chargement serait utile.
