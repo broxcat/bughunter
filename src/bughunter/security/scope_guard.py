@@ -40,6 +40,7 @@ from .scope import (
     asset_allows_url,
     canonical_path,
     is_excluded,
+    is_port_excluded,
     parse_http_url,
 )
 
@@ -325,7 +326,9 @@ class ScopeGuard:
         if not any(asset_allows_url(a, url) for a in self.assets):
             reason: DecisionReason = "REDIRECT_OUT_OF_SCOPE" if redirect else "OUT_OF_SCOPE"
             return Decision(False, reason, f"no asset covers {url}")
-        if is_excluded(host, self.policy.host_exclusions) or self._url_excluded(split.path):
+        if (is_excluded(host, self.policy.host_exclusions)
+                or is_port_excluded(url, self.policy.host_exclusions)
+                or self._url_excluded(split.path)):
             return Decision(False, "EXCLUDED", f"excluded: {url}")
         if category in self.policy.forbidden_categories:
             return Decision(False, "DENY_CATEGORY", f"category forbidden: {category}")
@@ -367,6 +370,8 @@ class ScopeGuard:
         if split is None:
             return False
         if is_excluded(split.hostname, self.policy.host_exclusions):
+            return False
+        if is_port_excluded(url, self.policy.host_exclusions):
             return False
         if self._url_excluded(split.path):
             return False

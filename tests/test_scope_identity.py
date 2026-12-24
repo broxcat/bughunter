@@ -665,7 +665,8 @@ def test_i688_config_py_amends_only_build_policy() -> None:
     import added."""
     _require_base()
     base_src = _show(CONFIG_PY)
-    now_src = (REPO / CONFIG_PY).read_text(encoding="utf-8")
+    # BH68 (PLAN §BH68.7): read at the BH68 base, compensated by I943
+    now_src = _show(CONFIG_PY, "1fb6a16")
     base, now = _definition_hashes(base_src), _definition_hashes(now_src)
     assert set(now) - set(base) == CONFIG_ADDED
     assert set(base) <= set(now)

@@ -24,7 +24,13 @@ from bughunter.campaign.transitions import is_confirmable
 from bughunter.config import WORKSPACE_PREFIX
 from bughunter.memory import Endpoint, Finding, Hypothesis
 from bughunter.memory.durable import atomic_write_text, read_jsonl
-from bughunter.security.scope import Scope, asset_allows_url, is_excluded, load_scope
+from bughunter.security.scope import (
+    Scope,
+    asset_allows_url,
+    is_excluded,
+    is_port_excluded,
+    load_scope,
+)
 
 from .checklists import Checklist, ChecklistIndex, load_index
 from .leads import LEADS_FILE, leads_json, load_table, render_leads_block, route_leads
@@ -273,7 +279,7 @@ def _asset_in_scope(scope: Scope | None, url: str) -> str:
         host = urlsplit(url).hostname or ""
     except ValueError:
         return NOT_MATCHED
-    if is_excluded(host, scope.exclusions):
+    if is_excluded(host, scope.exclusions) or is_port_excluded(url, scope.exclusions):
         return NOT_MATCHED
     for asset in scope.assets:
         if asset_allows_url(asset, url):

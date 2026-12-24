@@ -35,6 +35,11 @@ _IPV4_AS_FQDN_RE = re.compile(r"^\d+(\.\d+){3}$")
 _MALFORMED_ESCAPE_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _DECODED_FORBIDDEN_RE = re.compile(r"[%\\\x00-\x1f\x7f-\x9f]")
 _SLASH_RUN_RE = re.compile(r"/{2,}")
+# BH68 (PLAN §BH68.3): a bare ``host:port`` rule, an IPv6 address in brackets only. FULLMATCH
+# only (``match`` would accept ``h:8443/admin``); ``[0-9]``, not ``\d`` (ASCII digits only).
+_HOST_PORT_RE: Final = re.compile(
+    r"(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[^\s:/?#@\\\[\]]+)):(?P<port>[0-9]{1,5})")
+_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
 
 
 class ScopeError(ValueError):
@@ -270,6 +275,59 @@ def _is_excluded_as_is(host: str, exclusions: list[str]) -> bool:
         if address in network or (mapped is not None and mapped in network):
             return True
     return False
+
+
+def host_port_rule(rule: str) -> tuple[str, int] | None:
+    """The (host, port) an exclusion names, else ``None`` (BH68, PLAN §BH68.2): THE one
+    analyser, shared by the guard and the notebook. Never raises.
+
+    Either a bare ``host:port`` (an IPv6 address in brackets only), or a valid http(s) URL with
+    an explicit port that is NOT its scheme's default and a path that is empty, ``/`` or
+    ``/*``. Every other form (host, wildcard, IP, CIDR, URL without a port or with a real path)
+    is not a host:port rule and keeps its own treatment. The host is lower-cased, without
+    trailing dot nor brackets; the port is 1..65535."""
+    cleaned = _ESCAPE_RE.sub(r"\1", rule.strip())
+    host: str | None
+    port: int | None
+    if _SCHEME_RE.match(cleaned):
+        try:
+            detect_scope_asset(rule)
+            split = urlsplit(cleaned)  # the raw text: the normalised form loses the brackets
+            host, port = split.hostname, split.port
+        except ValueError:  # ScopeError included
+            return None
+        if split.path not in ("", "/", "/*") or port == _DEFAULT_PORTS.get(split.scheme):
+            return None
+    else:
+        match = _HOST_PORT_RE.fullmatch(cleaned)
+        if match is None:
+            return None
+        host, port = match["v6"] or match["name"], int(match["port"])
+        if match["v6"] is not None and _ip_literal(host) is None:
+            return None
+    host = (host or "").lower().rstrip(".")
+    if not host or port is None or not 1 <= port <= 65535:
+        return None
+    return host, port
+
+
+def is_port_excluded(url: str, exclusions: list[str]) -> bool:
+    """True iff a host:port rule (:func:`host_port_rule`) names the host of ``url``, compared by
+    :func:`is_excluded` unchanged, AND its effective port: the explicit one, else 80 (http) or
+    443 (https). The scheme and the path are never judged. Unreadable authority => ``False``
+    (the callers refuse such a URL already). Never raises (BH68, PLAN §BH68.3)."""
+    try:
+        split = urlsplit(url)
+        host, port = split.hostname, split.port
+    except ValueError:
+        return False
+    if port is None:
+        port = _DEFAULT_PORTS.get(split.scheme)
+    if not host or port is None:
+        return False
+    named = [rule[0] for rule in map(host_port_rule, exclusions)
+             if rule is not None and rule[1] == port]
+    return is_excluded(host, named)
 
 
 # --- authorisation predicates (port of assetAllowsHost / assetAllowsUrl) -----

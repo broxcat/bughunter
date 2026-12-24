@@ -807,6 +807,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_recon_surface_triage.py",
         # BH26 (PLAN §BH26.6): per-FILE, compensated by I929
         "src/bughunter/notebook/leads.py", "tests/test_notebook_leads.py",
+        # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
+        "src/bughunter/security/scope_guard.py", "src/bughunter/notebook/writer.py",
+        "tests/test_scope_port_exclusion.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -1118,6 +1121,8 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               "src/bughunter/security", "tests/golden", "tests/fixtures", "tests/conftest.py",
               # T1 (PLAN §T1.6): per-FILE, compensated by I688
               ":(exclude)src/bughunter/security/scope.py",
+              # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
+              ":(exclude)src/bughunter/security/scope_guard.py",
               # RE1 (PLAN §RE1.9): per-FILE, compensated by I814
               ":(exclude)src/bughunter/tools/recon/http_probe.py",
               ":(exclude)src/bughunter/tools/vuln/cmdi_probe.py",
@@ -2247,7 +2252,9 @@ def test_i683_escalation_and_vuln_trees_are_untouched_since_base() -> None:
                   ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
                   ),
                  # T1 (PLAN §T1.6): per-FILE, compensated by I688
-                 ("src/bughunter/security", ":(exclude)src/bughunter/security/scope.py")):
+                 ("src/bughunter/security", ":(exclude)src/bughunter/security/scope.py",
+                  # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
+                  ":(exclude)src/bughunter/security/scope_guard.py")):
         res = subprocess.run(["git", "diff", "--quiet", STEP1B_BASE, "--", *tree], cwd=REPO,
                              capture_output=True, check=False)
         assert res.returncode == 0, f"{tree} changed since {STEP1B_BASE}"
