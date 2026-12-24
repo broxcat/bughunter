@@ -1012,6 +1012,7 @@ def test_i288_unwritable_leads_json_is_refused(ws: Path, monkeypatch: pytest.Mon
 # === BH26 — the host scope check is aware of the observed port (PLAN §BH26.7, I920-I930) =======
 
 BH26_BASE = "2152df2"
+BH26_HEAD = "1fb6a16"  # BH68 (PLAN §BH68.7): I929 bounded to the committed BH26 range
 H = "h.demo.example"
 PORT = 44514  # any non-standard port: nothing in src/ knows it
 ROOT = f"http://{H}:{PORT}/"
@@ -1263,16 +1264,19 @@ def _module_parts(source: str) -> tuple[dict[str, str], list[str]]:
 
 
 def test_i929_leads_py_changes_exactly_three_definitions() -> None:
-    # To be bounded to BH26_BASE..BH26_HEAD by the next tranche touching leads.py (hyp. 1171).
-    try:
-        shown = subprocess.run(["git", "show", f"{BH26_BASE}:src/bughunter/notebook/leads.py"],
-                               cwd=_REPO, capture_output=True, timeout=60, check=False)
-    except (OSError, subprocess.SubprocessError):
-        pytest.skip("git unavailable")
-    if shown.returncode != 0:
-        pytest.skip(f"git history unavailable: {BH26_BASE} is absent")
-    old, old_imports = _module_parts(shown.stdout.decode("utf-8"))
-    new, new_imports = _module_parts(read(LEADS_PY))
+    # BH68 (PLAN §BH68.7): bounded to BH26_BASE..BH26_HEAD, compensated by I943
+    sources: list[str] = []
+    for rev in (BH26_BASE, BH26_HEAD):
+        try:
+            shown = subprocess.run(["git", "show", f"{rev}:src/bughunter/notebook/leads.py"],
+                                   cwd=_REPO, capture_output=True, timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pytest.skip("git unavailable")
+        if shown.returncode != 0:
+            pytest.skip(f"git history unavailable: {rev} is absent")
+        sources.append(shown.stdout.decode("utf-8"))
+    old, old_imports = _module_parts(sources[0])
+    new, new_imports = _module_parts(sources[1])
     assert list(new) == list(old)
     assert {name for name in old if new[name] != old[name]} == {
         "_host_in_scope", "_host_subjects", "route_leads"}

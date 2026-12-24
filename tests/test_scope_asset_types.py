@@ -785,7 +785,8 @@ def test_i701_changed_files_are_the_declared_set() -> None:
 def test_i701_scope_py_amends_three_definitions_and_adds_the_frozen_names() -> None:
     _require_base()
     base_src = _show(SCOPE_PY)
-    now_src = (REPO / SCOPE_PY).read_text(encoding="utf-8")
+    # BH68 (PLAN §BH68.7): read at the BH68 base, compensated by I943
+    now_src = _show(SCOPE_PY, "1fb6a16")
     base, now = _definition_hashes(base_src), _definition_hashes(now_src)
     assert set(now) - set(base) == SCOPE_ADDED
     assert set(base) <= set(now)

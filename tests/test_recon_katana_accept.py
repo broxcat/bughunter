@@ -62,6 +62,7 @@ BASE = "b1f76c6"  # the BH52 base (PLAN v1.92)
 # tripped it. Re-pinned to BASE..BH52_HEAD (BH52's delivered, immutable delta) — the habitual
 # cross-tranche re-pin (as HF1 did for GUIDE1's test_i824, BH52 for VA1's test_i838).
 BH52_HEAD = "1dbd9d8"
+BH68_BASE = "1fb6a16"  # BH68 (PLAN §BH68.7): the later committed bound of the I845 test touches
 EXTERNAL = "src/bughunter/tools/recon/external.py"
 NEW_TEST = "tests/test_recon_katana_accept.py"
 GOLDEN = "tests/golden/burp_off.json"
@@ -546,20 +547,23 @@ def test_i845_the_golden_differs_only_by_the_five_katana_accepts() -> None:
 def test_i845_every_test_touch_is_the_table_marked_and_adds_no_exclude() -> None:
     _need_base()
     exclude = ":(" + "exclude)"  # split: this file never carries the pathspec literally
-    for rel, (amended, added) in TEST_TOUCHES.items():
-        # BH58: read the committed head blob and diff BASE..BH52_HEAD, not the working tree, so a
-        # later stacked tranche's own additions to a touched file are out of range (cf. the sibling
-        # test_i845_the_changed_files_are_the_declared_set, "BH61: committed range, not worktree").
-        shown = _git("show", f"{BH52_HEAD}:{rel}")
-        assert shown is not None and shown.returncode == 0, rel
-        base_src, now_src = _show(rel), shown.stdout.decode("utf-8")
-        base, now = _definition_hashes(base_src), _definition_hashes(now_src)
-        assert set(now) - set(base) == added, rel
-        assert set(base) <= set(now), rel
-        assert {k for k in base if now[k] != base[k]} == amended, rel  # exact, never stale
-        diff = _git("diff", "-U0", BASE, BH52_HEAD, "--", rel)
-        assert diff is not None and diff.returncode == 0, rel
-        lines = [ln[1:] for ln in diff.stdout.decode("utf-8").splitlines()
-                 if ln.startswith("+") and not ln.startswith("+++")]
-        assert any(MARK in ln for ln in lines), rel
-        assert not any(exclude in ln for ln in lines), rel
+    # BH58 / BH68 (PLAN §BH58.8, §BH68.7): committed ranges, never the working tree, so a later
+    # stacked tranche's own additions to a touched file are out of range. Every file of the table is
+    # a BH52 touch, so its exact delta is BASE..BH52_HEAD (BH58); BASE..BH68_BASE (BH68, before
+    # I943 takes over) adds that no tranche in between amended or excluded anything else there.
+    for head in (BH52_HEAD, BH68_BASE):
+        for rel, (amended, added) in TEST_TOUCHES.items():
+            shown = _git("show", f"{head}:{rel}")
+            assert shown is not None and shown.returncode == 0, (head, rel)
+            base_src, now_src = _show(rel), shown.stdout.decode("utf-8")
+            base, now = _definition_hashes(base_src), _definition_hashes(now_src)
+            assert set(now) - set(base) == added, (head, rel)
+            assert set(base) <= set(now), (head, rel)
+            # exact, never stale
+            assert {k for k in base if now[k] != base[k]} == amended, (head, rel)
+            diff = _git("diff", "-U0", BASE, head, "--", rel)
+            assert diff is not None and diff.returncode == 0, (head, rel)
+            lines = [ln[1:] for ln in diff.stdout.decode("utf-8").splitlines()
+                     if ln.startswith("+") and not ln.startswith("+++")]
+            assert any(MARK in ln for ln in lines), (head, rel)
+            assert not any(exclude in ln for ln in lines), (head, rel)

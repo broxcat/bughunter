@@ -91,9 +91,10 @@ SRC = REPO / "src" / "bughunter"
 HTTP_PY = SRC / "tools" / "http.py"
 CLI_PY = SRC / "cli.py"
 AUTOHUNT_PY = SRC / "orchestrator" / "autohunt.py"
-SCOPE_GUARD_PY = SRC / "security" / "scope_guard.py"
 COMMANDS = REPO / ".claude" / "commands"
 BASE = "d78cf18"  # the tranche base (S18-D + follow-ups)
+# BH68 (PLAN §BH68.7): I654 reads scope_guard.py at this commit, compensated by I943
+BH68_BASE = "1fb6a16"
 CARD = str(REPO / "tests" / "fixtures" / "offline-card.yaml")
 
 H = "https://h.test/x"
@@ -2296,8 +2297,6 @@ def test_i654_a_tranche_pins() -> None:
     assert now.count(ADDED_IMPORT) == 1
     kept = [i for i in now if i != ADDED_IMPORT and i not in GUIDE1_AUTOHUNT_IMPORTS]
     assert _sha_lines(sorted(kept)) == AUTOHUNT_IMPORTS_D78
-    guard = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
-    assert _digest(guard, frozenset({"DecisionReason"})) == SCOPE_GUARD_DEFS_D78
     cli = _definition_hashes(CLI_PY.read_text(encoding="utf-8"))
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
     assert cli["cmd_report"] != MH1_CLI_PRE["cmd_report"]
@@ -2308,6 +2307,10 @@ def test_i654_a_tranche_pins() -> None:
     # CC1 (PLAN §CC1.8): build_parser gained the hunt flags, compensated by I798
     assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE, **GUIDE1_CLI_PRE, **BH65_CLI_PRE},
                    CLI_AMENDED) == CLI_DEFS_D78
+    if not _git_base():  # BH68 (PLAN §BH68.7): last, so a missing history skips nothing else
+        pytest.skip("git history unavailable: the tranche base is absent")
+    guard = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
+    assert _digest(guard, frozenset({"DecisionReason"})) == SCOPE_GUARD_DEFS_D78
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:
@@ -2323,8 +2326,8 @@ def _git_base() -> bool:
     return probe_ is not None and probe_.returncode == 0
 
 
-def _show(rel: str) -> str:
-    shown = _git("show", f"{BASE}:{rel}")
+def _show(rel: str, rev: str = BASE) -> str:
+    shown = _git("show", f"{rev}:{rel}")
     assert shown is not None and shown.returncode == 0, rel
     return shown.stdout.decode("utf-8")
 
@@ -2353,12 +2356,14 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     assert _imports(now_ah) == sorted(  # BH61 adds no import
         [*_imports(base_ah), ADDED_IMPORT, *GUIDE1_AUTOHUNT_IMPORTS])
     base_g = _definition_hashes(_show("src/bughunter/security/scope_guard.py"))
-    now_g = _definition_hashes(SCOPE_GUARD_PY.read_text(encoding="utf-8"))
+    now_g = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
     assert {k: v for k, v in now_g.items() if k != "DecisionReason"} == {
         k: v for k, v in base_g.items() if k != "DecisionReason"}
-    numstat = _git("diff", "--numstat", BASE, "--", "src/bughunter/security/scope_guard.py")
+    numstat = _git("diff", "--numstat", BASE, BH68_BASE, "--",
+                   "src/bughunter/security/scope_guard.py")
     assert numstat is not None and numstat.stdout.split()[:2] == [b"1", b"0"]
-    diff = _git("diff", "-U0", BASE, "--", "src/bughunter/security/scope_guard.py")
+    diff = _git("diff", "-U0", BASE, BH68_BASE, "--",
+                "src/bughunter/security/scope_guard.py")
     assert diff is not None
     added = [ln for ln in diff.stdout.decode().splitlines()
              if ln.startswith("+") and not ln.startswith("+++")]
@@ -2434,6 +2439,8 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                ":(exclude)src/bughunter/integrations/burp_mcp/importer.py",
                # BH26 (PLAN §BH26.6): per-FILE, compensated by I929
                ":(exclude)src/bughunter/notebook/leads.py",
+               # BH68 (PLAN §BH68.7): per-FILE, compensated by I943
+               ":(exclude)src/bughunter/notebook/writer.py",
                # GUIDE1 (PLAN §GUIDE1.7): per-FILE, compensated by I824 (the tranche's own guard)
                ":(exclude)src/bughunter/orchestrator/context.py",
                ":(exclude)src/bughunter/orchestrator/verticals.py",

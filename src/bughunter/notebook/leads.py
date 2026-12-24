@@ -19,7 +19,7 @@ from typing import Final
 from urllib.parse import parse_qsl, urlsplit
 
 from bughunter.memory import Endpoint
-from bughunter.security.scope import Scope, is_excluded
+from bughunter.security.scope import Scope, is_excluded, is_port_excluded
 
 from .markers import cell
 from .scoring import endpoint_usable, usable_assets
@@ -203,15 +203,36 @@ def _url_in_scope(scope: Scope, url: str) -> bool:
         host = urlsplit(url).hostname or ""
     except ValueError:
         return False
-    if not host or is_excluded(host, scope.exclusions):
+    if (not host or is_excluded(host, scope.exclusions)
+            or is_port_excluded(url, scope.exclusions)):
         return False
     return scope.allows_url(url)
+
+
+def _host_ports_excluded(scope: Scope, host: str, urls: Sequence[str]) -> bool:
+    """Whether EVERY port observed on ``host`` is excluded by a host:port rule (BH68). Judged:
+    the ``urls`` read as being on ``host``; none => its two default roots."""
+    shown = f"[{host}]" if ":" in host else host
+    judged: list[str] = []
+    for observed in urls:
+        try:
+            split = urlsplit(observed)
+            _ = split.port  # an unreadable port raises: not an observation
+        except ValueError:
+            continue
+        if split.hostname == host:
+            judged.append(observed)
+    return all(is_port_excluded(url, scope.exclusions)
+               for url in judged or [f"https://{shown}/", f"http://{shown}/"])
 
 
 def _host_in_scope(scope: Scope, host: str, urls: Sequence[str]) -> bool:
     """A host is targetable when its ``https://`` or ``http://`` root, or the root of one of
     the ``urls`` observed on it (non-standard port), is in scope. The observed path is dropped:
-    a ``URL`` asset restricted to a path prefix does not authorise the whole host."""
+    a ``URL`` asset restricted to a path prefix does not authorise the whole host. A host only
+    seen on ports excluded by a host:port rule is refused first (BH68)."""
+    if _host_ports_excluded(scope, host, urls):
+        return False
     shown = f"[{host}]" if ":" in host else host
     roots = [f"https://{shown}/", f"http://{shown}/"]
     for observed in urls:
@@ -334,12 +355,15 @@ def route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object
     rule_of = {r.id: r for r in rules}
     kept: dict[_Key, set[str]] = {}
     dropped: set[_Key] = set()
+    unexplained: set[_Key] = set()  # dropped at least once for another reason than a port rule
     for ep in endpoints:
         if not endpoint_usable(ep):
             continue
         keys, in_scope = _endpoint_keys(rules, scope, ep)
         if not in_scope:
             dropped |= keys
+            if not is_port_excluded(ep.url, scope.exclusions):
+                unexplained |= keys
             continue
         for key in keys:
             ids = kept.setdefault(key, set())
@@ -349,6 +373,8 @@ def route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object
         keys = _host_keys(rules, host, values, headers)
         if not _host_in_scope(scope, host, urls):
             dropped |= keys
+            if not _host_ports_excluded(scope, host, urls):
+                unexplained |= keys
             continue
         for key in keys:
             kept.setdefault(key, set())
@@ -364,7 +390,7 @@ def route_leads(table: RouteTable | str, scope: Scope | None, assets_doc: object
     gone = dropped - kept.keys()
     count = len(gone)
     notes = (f"leads: {count} candidate lead(s) dropped: target out of scope",) if count else ()
-    ambiguous = tuple(sorted({host for host, *_ in gone
+    ambiguous = tuple(sorted({host for host, *_ in gone & unexplained
                               if not is_excluded(host, scope.exclusions)}))
     return LeadsReport("ok", tuple(sorted(leads, key=_order)), count, notes, None, ambiguous)
 

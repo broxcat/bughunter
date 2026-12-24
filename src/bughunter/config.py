@@ -53,7 +53,7 @@ from bughunter.security.policy import (
     ExecutionPolicy,
     is_valid_user_agent,
 )
-from bughunter.security.scope import is_valid_identity_value
+from bughunter.security.scope import host_port_rule, is_valid_identity_value
 
 # A target name becomes a directory ``bughunter_<name>/``; keep it to a safe charset so a scope
 # like "*.example.com" cannot smuggle path separators or globs into a filesystem path.
@@ -676,7 +676,9 @@ def requests_per_second() -> float:
 
 
 def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
-    """Classify flat scope.json exclusions into (host rules, url path prefixes)."""
+    """Classify flat scope.json exclusions into (host rules, url path prefixes). A URL that is
+    a host:port rule (``http://h:8443/``) stays AS IS among the host rules, where the guard
+    reads its host and port: its path alone (``/``) would exclude everything (BH68)."""
     host_rules: list[str] = []
     url_prefixes: list[str] = []
     for raw in exclusions:
@@ -685,7 +687,9 @@ def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:
         except ScopeError:
             host_rules.append(raw)
             continue
-        if asset.fmt == "URL":
+        if host_port_rule(raw) is not None:
+            host_rules.append(raw)
+        elif asset.fmt == "URL":
             url_prefixes.append(urlsplit(asset.normalized).path or "/")
         else:
             host_rules.append(asset.normalized)
