@@ -125,6 +125,7 @@ from test_recon_orchestration import (
 
 REPO = Path(__file__).resolve().parent.parent
 BH65_BASE = "d0eb847"
+BH65_HEAD = "2152df2"  # BH58 (PLAN §BH65.5 I887): committed head, so the src diff is a fixed range
 SCORING = "src/bughunter/notebook/scoring.py"
 PIPELINE = "src/bughunter/orchestrator/recon_pipeline.py"
 CLI = "src/bughunter/cli.py"
@@ -1612,11 +1613,12 @@ def _definitions(source: str) -> dict[str, str]:
 
 
 def test_i887_src_diff_is_the_four_declared_files() -> None:
-    # To be bounded to BH65_BASE..BH65_HEAD by the next tranche (PLAN §BH65.5 I887).
+    # BH58 (PLAN §BH65.5 I887): bounded to the committed range BH65_BASE..BH65_HEAD, not the
+    # working tree, so a later stacked tranche's own src change is out of range.
     _need_base()
-    changed = _git("diff", "--name-only", BH65_BASE, "--", "src").decode("utf-8").split()
+    changed = _git("diff", "--name-only", BH65_BASE, BH65_HEAD, "--", "src").decode("utf-8").split()
     assert changed == [CLI, IMPORTER, SCORING, PIPELINE]
-    assert _git("diff", "--numstat", BH65_BASE, "--", CLI).split()[:2] == [b"6", b"8"]
+    assert _git("diff", "--numstat", BH65_BASE, BH65_HEAD, "--", CLI).split()[:2] == [b"6", b"8"]
     assert not _git("ls-files", "--others", "--exclude-standard", "--", "src").strip()
 
 
