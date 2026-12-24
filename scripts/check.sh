@@ -24,6 +24,6 @@ echo "==> mypy"
 uv run mypy
 
 echo "==> pytest"
-uv run pytest
+uv run pytest -n auto --dist loadscope
 
 echo "✓ all checks passed"

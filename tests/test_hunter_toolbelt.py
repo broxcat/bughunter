@@ -805,6 +805,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         # BH65 (PLAN §BH65.6): the NEW surface-triage test, and the importer (compensated by I892)
         "src/bughunter/integrations/burp_mcp/importer.py",
         "tests/test_recon_surface_triage.py",
+        # BH69 (PLAN §BH69.3): the parallel gate (dev dependency + check.sh), compensated by I946
+        "pyproject.toml", "uv.lock", "scripts/check.sh",
     }
     assert changed <= allowed, changed - allowed
 
