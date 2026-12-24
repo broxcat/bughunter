@@ -27723,7 +27723,7 @@ Essayé dans un clone jetable : les quatre modules qui lisent ces fichiers ou po
 ### BH69.4 Ce que `--dist loadscope` garantit, et ce qu'il ne garantit pas
 Lu dans `xdist/scheduler/loadscope.py` 3.9.0 : la portée d'un test est `nodeid.rsplit("::", 1)[0]`, et une portée va entière à UN worker, dans l'ordre de collecte.
 - **Garanti** : les fonctions d'un module, ou les méthodes d'une classe, s'exécutent dans le même processus, l'une après l'autre. Cette suite n'a aucune classe `Test*` : portée = module, à l'exception suivante.
-- **Exception, les ids contenant `::`** (IPv6) : `test_x[2001:db8::1]` est coupé au dernier `::` et forme sa propre portée, qui peut partir sur un autre worker. Collecte ciblée des modules concernés : 268 tests dans 16 modules, surtout `test_scope_ip_cidr.py` (151), `test_runner_egress.py` (48), `test_runner_webhook.py` (22), `test_runner_email.py` (20).
+- **Exception, les ids contenant `::`** (IPv6) : `test_x[2001:db8::1]` est coupé au dernier `::` et forme sa propre portée, qui peut partir sur un autre worker. Collecte ciblée des modules concernés : 269 tests dans 17 modules, surtout `test_scope_ip_cidr.py` (151), `test_runner_egress.py` (48), `test_runner_webhook.py` (22), `test_runner_email.py` (20).
 - **NON garanti** : deux portées différentes ne sont pas sérialisées entre elles. `loadscope` ne protège donc PAS un chemin, un port ou un fichier fixe partagé par deux modules. Là, seuls protègent l'isolation de processus (mémoire, environnement, CWD, signaux) et `tmp_path`, dont la base est propre à chaque worker (`…/pytest-N/popen-gwK/`).
 - **Ordre** : les portées partent de la plus grande à la plus petite (`--loadscope-reorder`, actif par défaut), donc dans un autre ordre qu'en série.
 - **Collecte** : chaque worker collecte tout, avec sa propre graine de hachage ; xdist refuse de lancer si les listes diffèrent. Un id tiré d'un `set` non trié échouerait donc bruyamment. Lecture AST des `parametrize` (heuristique, noms de niveau module) : aucun cas trouvé.
@@ -27772,7 +27772,7 @@ Les attentes négatives (`join(0.3)` puis « toujours bloqué », `test_trajecto
 **Couverture d'ordre (C)** : `-n` et le tri par taille font varier l'ordre des modules, leurs voisins et leur simultanéité, mais PAS l'ordre interne d'un module. Celui-ci a été couvert à part, par trois graines de `pytest-randomly`, éphémère et absent du dépôt (§BH69.7). Le gate quotidien ne le couvre pas. Reste non couvert : les autres ordres, et tout entrelacement qui ne s'est pas produit.
 
 ### BH69.7 Mesures (2026-12-24 ; 8 vCPU, 16 Go, swap de 512 Mo inutilisé, Python 3.12)
-Série sur 31d8eca, parallèle sur e34fe31. Toutes les exécutions : code 0, 19 446 passed, 2 skipped.
+Série sur 31d8eca, parallèle sur e34fe31. Toutes les exécutions du tableau : code 0, 19 446 passed, 2 skipped. Deux exécutions sans résultat sont écartées (voir « Incidents »).
 
 | Configuration | Passes | Durée murale (s) | RAM disponible minimale |
 |---|---|---|---|
@@ -27788,8 +27788,8 @@ Série sur 31d8eca, parallèle sur e34fe31. Toutes les exécutions : code 0, 19 
 - **RAM** : 16 239 Mio disponibles au repos, relevé après coup ; échantillon toutes les 0,5 s, un pic plus bref peut échapper. Baisse d'environ 1,4 Gio à 4 workers, 2,2 à 8 et 3,7 à 16.
 - **Ensembles (I948)** : un enregistreur hors dépôt note chaque (phase, résultat, worker, id) réellement exécuté. `-n auto`, `-n 4`, `-n 8`, `-n 16`, ordre aléatoire (19 exécutions) et une exécution sans xdist de e34fe31 en 45 lots, comparées à la série et à la collecte : 19 448 ids partout, 0 manquant, 0 en trop, 0 résultat différent, 0 doublon, même empreinte (`a44b0c4f44586030`). Les 5 passes de `check.sh` n'ont PAS été enregistrées : elles prouvent les comptes, pas l'ensemble. Le verifier a comblé ce point : ids et résultats d'un vrai `check.sh` (`PYTEST_ADDOPTS=-vv`) identiques à la collecte et à sa propre série `-p no:xdist` sur e34fe31 (548 s).
 - **Ordre interne** : différent de la série dans 243, 238 et 241 des 263 portées de plus d'un test selon la graine ; dans aucune avec `-n 8` et `-n 16`.
-- **Incident** : l'utilisateur a interrompu le balayage pendant la 2e passe `-n 16`. Elle n'a donné aucun résultat et a été écartée ; les 4 manquantes ont été faites après reprise, sur le même commit, avec des lectures légères du reviewer pendant une partie d'entre elles.
-- **Arbre fusionné** BH69 + BH26 (1fb6a16), worktree jetable, `-n 4` : 19 584 passed, 2 skipped, le compte exact du brief (hyp. 1188).
+- **Incidents** : (1) une première série enregistrée sur 31d8eca a fini en code 1 à 6 411 tests : l'enregistreur hors dépôt appelait `json.dumps` pendant que `test_fixed_errors.py` le remplaçait. Défaut de l'outil de mesure, corrigé, pas de la suite ; série refaite. (2) L'utilisateur a interrompu le balayage pendant la 2e passe `-n 16`. Elle n'a donné aucun résultat et a été écartée ; les 4 manquantes ont été faites après reprise, sur le même commit, avec des lectures légères du reviewer pendant une partie d'entre elles.
+- **Arbre fusionné** BH69 + BH26 (1fb6a16), worktree jetable, `-n 4`, en même temps que la passe aléatoire 303 : 19 584 passed, 2 skipped, le compte exact du brief (hyp. 1188).
 - **Traces (I950)** : aucun fichier suivi modifié ni fichier neuf non ignoré après chaque passe. Liste avec `--ignored` identique avant et après la partie reprise (4 passes `-n 16`, ordre aléatoire, arbre fusionné). Aucun processus de ces worktrees restant.
 - **Vérification adverse (I949)**, verifier en contexte frais, worktree séparé, e34fe31 : 88 tests temporaires dans 7 modules, sans `sleep` ni détection de xdist. En série, tout est vert (19 534 passed, 2 skipped). Avec eux, `check.sh` est ROUGE 5 fois sur 5 (5, 3, 67, 77 et 38 échecs), toujours sur des ids adverses, le reste restant à 19 446 / 2. Après retrait, `check.sh` est de nouveau vert.
 
@@ -27797,7 +27797,7 @@ Série sur 31d8eca, parallèle sur e34fe31. Toutes les exécutions : code 0, 19 
 |---|---|---|
 | C : registre à chemin fixe partagé par deux modules | 4/5 | manqué au gate 2 : les deux modules sont tombés sur le même worker |
 | O : un module lit un fichier construit par un autre | 5/5 | taux favorisé par la construction : xdist lance les plus gros modules d'abord |
-| F : collision très brève entre deux tests minuscules | **0/5** | NON détectée |
+| F : collision très brève entre deux tests minuscules | **0/5** | NON détectée ; 3 vrais essais seulement, les deux modules étant sur le même worker aux gates 4 et 5 |
 | I : dépendance d'ordre interne à un module | **0/5** | angle mort attendu de `loadscope` |
 
 Le gate détecte donc de vraies régressions xdist, mais PAS toutes, et un seul gate vert n'exclut pas une collision brève. Autre masque possible : un fichier partagé laissé par un run précédent.
