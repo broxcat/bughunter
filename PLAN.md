@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.101.1 — BH68 (scope-exclusion-port, §BH68, CONTRAT ; base 1fb6a16) : amendement de v1.101 après livraison (f116b43), sur deux décisions de l'utilisateur. (1) `h:80` et `h:443` nues restent honorées, dérogation explicite à « :80/:443 inchangées » : l'hôte nu sort du recon, et `*.x:80` en sort tous les sous-domaines découverts (hyp. 1175, §BH68.6). (2) Dans une règle hôte:port, une IPv6 mappée vaut son IPv4 ; une URL dont l'hôte est une IPv4 en écriture numérique non stricte reprend son traitement d'avant BH68 (tout refusé si `detect_scope_asset` l'accepte, sinon ignorée : §BH68.3). CONTRAT CHANGÉ : `host_port_rule` seul ; `is_excluded` inchangé. README précisé. I944, hyp. 1179, suivis S6–S10.**
+> **Statut : v1.102 — BH69 (xdist-gate, §BH69, CONTRAT ; base 31d8eca) : `scripts/check.sh` lance `uv run pytest -n auto --dist loadscope` au lieu de `uv run pytest` ; `pytest-xdist` rejoint `pytest` dans `[dependency-groups] dev` ; `uv.lock` suit. pytest à la main et `make check-all` restent série ; ruff, mypy et `src/` ne bougent pas. L'isolation vient des processus et de `tmp_path`, pas de `loadscope` (§BH69.4). La liste fermée d'I669 gagne les trois fichiers du gate, accord de l'utilisateur (§BH69.3, hyp. 1182). Balayage : 24 exécutions parallèles, dont 3 en ordre aléatoire, toutes vertes ; cela borne le risque d'instabilité sans l'exclure. Vérification adverse : gate rouge 5 fois sur 5 avec des tests xdist-unsafe temporaires, retirés depuis, mais une collision très brève et une dépendance d'ordre interne lui échappent (§BH69.7). Trou v1.99–v1.101.1 / I902–I944 : BH28, BH26 et BH68, non mergés (hyp. 1180). I945–I950, hyp. 1180–1189.**
+>
+> **Historique — v1.101.1 — BH68 (scope-exclusion-port, §BH68, CONTRAT ; base 1fb6a16) : amendement de v1.101 après livraison (f116b43), sur deux décisions de l'utilisateur. (1) `h:80` et `h:443` nues restent honorées, dérogation explicite à « :80/:443 inchangées » : l'hôte nu sort du recon, et `*.x:80` en sort tous les sous-domaines découverts (hyp. 1175, §BH68.6). (2) Dans une règle hôte:port, une IPv6 mappée vaut son IPv4 ; une URL dont l'hôte est une IPv4 en écriture numérique non stricte reprend son traitement d'avant BH68 (tout refusé si `detect_scope_asset` l'accepte, sinon ignorée : §BH68.3). CONTRAT CHANGÉ : `host_port_rule` seul ; `is_excluded` inchangé. README précisé. I944, hyp. 1179, suivis S6–S10.**
 >
 > **Historique — v1.101 — BH68 (scope-exclusion-port, §BH68, CONTRAT ; base 1fb6a16) : deux formes d'exclusion à port explicite n'écartaient pas le couple hôte:port. `h:44514` était IGNORÉE par `ScopeGuard` et par le notebook ; `http://h:44514/` était ignorée par le notebook mais, dans `ScopeGuard`, bloquait TOUT le scope (seul le chemin `/` était gardé). `h:80` et `h:443` nues étaient ignorées aussi, contrairement au brief (§BH68.1). Contrat : un seul analyseur, `host_port_rule` / `is_port_excluded` dans `security/scope.py`, partagé par le garde et le notebook ; une règle hôte:port exclut ce couple et lui seul, quel que soit le schéma. RELÂCHEMENT unique et délibéré : `http://h:<port non standard>/` ne bloque plus que ce couple. Hôte seul, joker, IP, CIDR, URL sans port ou au port par défaut, URL à chemin et `check_host` : inchangés. Un hôte dont toutes les URL observées sont exclues par port est écarté sans fausse `SCOPE_AMBIGUOUS_ASSET`. Aucun argv de scan changé ; limite : `h:80` ou `h:443` retire l'hôte nu du recon (§BH68.6). Diff `src/` = {`security/scope.py`, `security/scope_guard.py`, `config.py`, `notebook/leads.py`, `notebook/writer.py`}. ONZE tests de garde à re-lier, texte exact au §BH68.7. I931–I943, hyp. 1173–1178.**
 >
@@ -708,6 +710,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.102 (2026-12-24, BH69 xdist-gate — le gate local lance pytest en parallèle)** : contrat architect, base 31d8eca, branche `feat/bh69-xdist-gate`. Voir §BH69 (fin du fichier). Diff : `pyproject.toml`, `uv.lock`, `scripts/check.sh`, la liste `allowed` d'I669 (accord de l'utilisateur, hyp. 1182) et PLAN.md. Aucun changement produit, aucun nouveau test.
 - **v1.101.1 (2026-12-24, BH68 — écritures équivalentes d'une IPv4 dans une règle hôte:port, et `:80`/`:443` nues tranchées par l'utilisateur)** : amendement de v1.101 après livraison (f116b43), sur deux décisions de l'utilisateur. (1) `h:80` et `h:443` nues restent honorées, dérogation explicite à « :80/:443 inchangées » : l'hôte nu sort du recon, et `*.x:80` en sort tous les sous-domaines découverts (hyp. 1175, §BH68.6). (2) Dans une règle hôte:port, une IPv6 mappée vaut son IPv4 ; une URL dont l'hôte est une IPv4 en écriture numérique non stricte reprend son traitement d'avant BH68 (tout refusé si `detect_scope_asset` l'accepte, sinon ignorée : §BH68.3). CONTRAT CHANGÉ : `host_port_rule` seul ; `is_excluded` inchangé. README précisé. I944, hyp. 1179, suivis S6–S10. Débloqués : core-engineer (`security/scope.py`, `tests/test_scope_port_exclusion.py`, `README.md`), puis reviewer et verifier.
 - **v1.101 (2026-12-24, BH68 scope-exclusion-port — une exclusion à port explicite écarte ce couple hôte:port, et lui seul, dans `ScopeGuard` et dans le notebook)** : contrat architect, base 1fb6a16, branche `feat/bh68-scope-exclusion-port` (ni mergée, ni push). Voir §BH68 (fin du fichier). Deux formes d'exclusion à port explicite n'écartaient pas le couple hôte:port. `h:44514` était IGNORÉE par `ScopeGuard` et par le notebook ; `http://h:44514/` était ignorée par le notebook mais, dans `ScopeGuard`, bloquait TOUT le scope (seul le chemin `/` était gardé). `h:80` et `h:443` nues étaient ignorées aussi, contrairement au brief (§BH68.1). Contrat : un seul analyseur, `host_port_rule` / `is_port_excluded` dans `security/scope.py`, partagé par le garde et le notebook ; une règle hôte:port exclut ce couple et lui seul, quel que soit le schéma. RELÂCHEMENT unique et délibéré : `http://h:<port non standard>/` ne bloque plus que ce couple. Hôte seul, joker, IP, CIDR, URL sans port ou au port par défaut, URL à chemin et `check_host` : inchangés. Un hôte dont toutes les URL observées sont exclues par port est écarté sans fausse `SCOPE_AMBIGUOUS_ASSET`. Aucun argv de scan changé ; limite : `h:80` ou `h:443` retire l'hôte nu du recon (§BH68.6). Diff `src/` = {`security/scope.py`, `security/scope_guard.py`, `config.py`, `notebook/leads.py`, `notebook/writer.py`}. ONZE tests de garde à re-lier, texte exact au §BH68.7. I931–I943, hyp. 1173–1178. Débloqués : core-engineer, puis reviewer et verifier.
 - **v1.100 (2026-12-23, BH26 scope-port-aware — un hôte en scope sur un port non standard garde ses leads hôte et n'est plus déclaré ambigu ; aucun élargissement du scope)** : contrat architect, base 2152df2, branche `feat/bh26-scope-port-aware` (ni mergée, ni push). Voir §BH26 (fin du fichier). v1.98 (BH58) et v1.99 (BH28) sont sur des branches sœurs non mergées. `_host_in_scope` (`notebook/leads.py` l.211) ne teste que `https://<hôte>/` et `http://<hôte>/`, donc les ports 443 et 80 : un hôte dont l'asset de scope est `http://<hôte>:<port>/` perd ses leads de granularité hôte et tombe dans `ambiguous_hosts`, d'où une fausse `SCOPE_AMBIGUOUS_ASSET`. Prémisse VÉRIFIÉE VRAIE (§BH26.1). Contrat : après les deux racines par défaut, essayer la racine de chaque URL OBSERVÉE de l'hôte (clé `urls`, déjà dans `assets.json` `@1` et `@2`), jugée par `_url_in_scope` INCHANGÉ. L'observation propose, le scope seul décide : hôte, port ou schéma hors scope, exclusion et asset restreint à un chemin restent refusés. Aucune requête, aucun changement de scan, aucun schéma changé. Diff `src/` = {`notebook/leads.py`}. CINQ gardes de périmètre à re-lier, énumérées au §BH26.6. I920–I930, hyp. 1165–1172.
@@ -28088,3 +28091,132 @@ diff --git a/tests/test_scope_identity.py b/tests/test_scope_identity.py
 - **S8** — depuis les re-liaisons, I943 est SEUL à surveiller les cinq fichiers après 1fb6a16, et il se saute sans historique git.
 - **S9** — ASSET écrit en numérique (`0xc0000207`) et exclusion `http://192.0.2.7:8080/` : `http://0xc0000207:8080/` passe, alors que la base refusait tout. L'exclusion d'hôte `192.0.2.7` la laissait déjà passer. Écrire l'asset en IPv4 pointée.
 - **S10** — petits manques : I931 ne fixe aucune URL dont le dernier label commence par un chiffre sans être un nombre (`http://h.1ab:8080/` ⇒ `(h.1ab, 8080)`) ; le README ne dit pas que `*.acme.com:80` retire tous les sous-domaines découverts (§BH68.6).
+
+## Incrément BH69 (xdist-gate) — `scripts/check.sh` lance pytest en parallèle (`-n auto --dist loadscope`) ; tout le reste est inchangé (CONTRAT v1.102, 2026-12-24 ; base 31d8eca)
+
+### BH69.1 Prémisse (Étape 0) — VRAIE sur 31d8eca
+- Aucune occurrence de `xdist` dans le dépôt ; `scripts/check.sh` lance `uv run pytest`, donc en série.
+- **Écart avec le brief** : `pytest` est dans `[dependency-groups] dev`, pas dans `[project.optional-dependencies]` (qui ne contient que `hf`). La règle « même groupe que pytest » donne `dev`.
+
+### BH69.2 Contrat
+- `pyproject.toml` : une ligne `"pytest-xdist>=3.6"` dans `[dependency-groups] dev`. `addopts = "-q"` INCHANGÉ.
+- `uv.lock` : ajouts seuls (`pytest-xdist` 3.9.0, sa dépendance `execnet` 2.1.2, les deux listes `dev`), au format existant ; aucune version existante ne bouge et `uv lock --check` passe. Écrit ainsi à dessein : voir hyp. 1189.
+- `tests/test_hunter_toolbelt.py` : la liste `allowed` d'I669 seulement (§BH69.3).
+- `scripts/check.sh` : `uv run pytest` devient `uv run pytest -n auto --dist loadscope`. Ordre ruff, mypy, pytest inchangé.
+
+| Entrée | Passe par `check.sh` | pytest |
+|---|---|---|
+| `make check`, `./scripts/check.sh` | oui | parallèle |
+| hook pre-push (`.githooks/pre-push` fait `exec scripts/check.sh`) | oui | parallèle |
+| `make check-all` (3.11 / 3.12 / 3.13, commandes propres au Makefile) | non | série |
+| `uv run pytest` à la main | non | série |
+
+### BH69.3 Amendement d'I669 (ACCEPTÉ par l'utilisateur, 2026-12-24)
+`tests/test_hunter_toolbelt.py::test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` (l.701-811) compare `git diff --name-only acc3c0d`, donc l'arbre de travail, à une liste fermée. Sans amendement, il ÉCHOUE, en série comme en parallèle : `{'pyproject.toml', 'scripts/check.sh', 'uv.lock'}` hors liste (exécuté). L'essai de l'utilisateur ne pouvait pas le voir : `uv run --with pytest-xdist` ne modifie aucun fichier suivi.
+
+Le périmètre initial (sans fichier de test) était donc incompatible avec un gate vert. L'utilisateur a accepté l'ajout de ces trois noms, et d'eux seuls, à `allowed`, comme l'ont fait BH52, BH61, BH62, BH63 et BH65 :
+```python
+        # BH69 (PLAN §BH69.3): the parallel gate (dev dependency + check.sh), compensated by I946
+        "pyproject.toml", "uv.lock", "scripts/check.sh",
+```
+Essayé dans un clone jetable : les quatre modules qui lisent ces fichiers ou portent la garde (`test_hunter_toolbelt`, `test_packaging`, `test_systemd_unit`, `test_notebook_templates`) y passent, 450 tests. Aucune assertion ne change, aucun test n'est ajouté. BH26 et BH68 modifient le même fichier : conflit de merge possible, à résoudre par union.
+
+### BH69.4 Ce que `--dist loadscope` garantit, et ce qu'il ne garantit pas
+Lu dans `xdist/scheduler/loadscope.py` 3.9.0 : la portée d'un test est `nodeid.rsplit("::", 1)[0]`, et une portée va entière à UN worker, dans l'ordre de collecte.
+- **Garanti** : les fonctions d'un module, ou les méthodes d'une classe, s'exécutent dans le même processus, l'une après l'autre. Cette suite n'a aucune classe `Test*` : portée = module, à l'exception suivante.
+- **Exception, les ids contenant `::`** (IPv6) : `test_x[2001:db8::1]` est coupé au dernier `::` et forme sa propre portée, qui peut partir sur un autre worker. Collecte ciblée des modules concernés : 269 tests dans 17 modules, surtout `test_scope_ip_cidr.py` (151), `test_runner_egress.py` (48), `test_runner_webhook.py` (22), `test_runner_email.py` (20).
+- **NON garanti** : deux portées différentes ne sont pas sérialisées entre elles. `loadscope` ne protège donc PAS un chemin, un port ou un fichier fixe partagé par deux modules. Là, seuls protègent l'isolation de processus (mémoire, environnement, CWD, signaux) et `tmp_path`, dont la base est propre à chaque worker (`…/pytest-N/popen-gwK/`).
+- **Ordre** : les portées partent de la plus grande à la plus petite (`--loadscope-reorder`, actif par défaut), donc dans un autre ordre qu'en série.
+- **Collecte** : chaque worker collecte tout, avec sa propre graine de hachage ; xdist refuse de lancer si les listes diffèrent. Un id tiré d'un `set` non trié échouerait donc bruyamment. Lecture AST des `parametrize` (heuristique, noms de niveau module) : aucun cas trouvé.
+
+### BH69.5 Analyse de risque (lue sur le code vivant)
+« Le brief dit : `loadscope` les protège » n'est exact que pour la deuxième ligne.
+
+| État partagé | Où | Ce qui protège réellement | Résiduel |
+|---|---|---|---|
+| XDG, `BUGHUNTER_STATE_DIR`, workspaces | `conftest.py:24-31` (autouse) ; `_runner_rig.py:246-248`, `_unattended_rig.py:179-186` | `tmp_path` + `monkeypatch` | un test NEUF qui oublie `chdir(tmp_path)` écrirait `./workspaces` dans le checkout commun : I950 |
+| Fixtures `scope="module"` | `test_s5b_wheel.py:50`, `test_scope_asset_types.py:115` (pose un module dans `sys.modules`), `test_systemd_unit.py:146,151` | `loadscope` : ces trois modules restent une seule portée (vérifié à la collecte) | un id avec `::` ajouté là referait la fixture dans un autre worker : coût, pas erreur (`tmp_path_factory` par worker) |
+| `os.environ` / `os.chdir` directs | `test_kill_dotenv.py:98-104,122-147,233-242,1140` ; `test_s9d_{setup,setup_openai,wizard,model_line,credentials}.py` | processus par worker, un test à la fois ; restauration par fixture | aucun entre workers ; un oubli de restauration fuit vers le module suivant du MÊME worker, dont l'ordre a changé |
+| Singletons, `sys.modules`, `tzset`, `SIGALRM` | cache pur `recon_pipeline.py:611` ; `test_runner_cli.py:258` ; `test_notebook_leads.py:812` ; `test_cost_meter.py:413`, `test_mcp_runner_status.py:96`, `test_recon_surface_triage.py:2005` | processus par worker ; xdist exécute les tests dans le thread principal (`main_thread_only`), requis par `signal.signal` | comme ci-dessus |
+| Dépôt git | une vingtaine de modules, `git show` / `git diff` en lecture (ex. `test_hunter_toolbelt.py:719`) | lecture seule ; `git diff` peut rafraîchir l'index, sous verrou non bloquant | les gardes lisent l'arbre de travail : ne pas éditer le checkout pendant un gate (déjà vrai en série). Skips silencieux : voir plus bas |
+| Build de wheel | `test_s5b_wheel.py:50-69` : `uv build --offline`, puis `os.listdir` de la racine, `src/` et `src/bughunter/` avant / après | sortie dans `tmp_path_factory`, une seule portée. Le cache uv (`~/.cache/uv`, vrai HOME) est COMMUN à tous les checkouts ; seuls les verrous d'uv le protègent | **le test le plus exposé au checkout commun** : toute entrée créée à la racine dans cette fenêtre, par un test ou par un 2e pytest lancé dans le même checkout, le fait échouer |
+| Ports loopback | `test_s9b_nmap_real.py:85`, `test_s9b_ua_env.py:183`, `test_scope_identity.py:1000`, `test_s9b_harness_smoke.py` | port 0, attribué par le noyau | `integration/test_idor_juiceshop.py:33` vise `localhost:3000`, port FIXE : ignoré si absent, partagé si un Juice Shop tourne |
+| `/tmp` | `isolated_home` et `provider_setup.py:443` (`mkdtemp`, noms uniques). Les `/tmp/req`, `/tmp/h`, `/tmp/a.py` des tests sont des chaînes, jamais ouvertes | nom unique | aucun chemin fixe partagé trouvé |
+| systemd | `test_systemd_unit.py:374` : lecture de fichiers ; aucun appel à `systemctl` | sans objet | aucun |
+| nmap réel | `test_s9b_nmap_real.py:93`, boucle locale, délai 60 s | port 0 | charge CPU |
+
+**Un gate vert peut cacher un test sauté.** 15 modules de gardes git attrapent une erreur de `git` ou son délai de 60 s ; si la sonde initiale échoue ainsi, la garde fait `pytest.skip` (ex. `test_scope_asset_types.py:95-106`). La fixture `wheel` saute de même si `uv` ou le backend de build manque (`test_s5b_wheel.py:54,63`). `check.sh` sort alors à 0. Le gate quotidien ne compare PAS le nombre de SKIPPED ; seul le balayage l'a fait. À l'œil : attendre 2 skipped sur cette machine.
+
+**Le vrai risque est la charge CPU**, que ni `loadscope` ni l'isolation ne couvrent. Bornes en temps réel, de la plus serrée à la plus large :
+- `test_safety.py:309,317` : moins de 0,5 s.
+- `test_recon_openapi.py:699` : moins de 1 s.
+- `test_kill_dotenv.py:750,763` et `test_burp_transport_stdio.py:225` : moins de 2 s.
+- 5 s : `test_kill_dotenv.py:314,348`, `test_cost_meter.py:407`, `test_burp_transport_stdio.py:302`, `test_recon_isolation.py:918`, `test_ledger_durable.py:416`, `test_trajectory_torn_tail.py:499`, `test_recon_surface_triage.py:2078`.
+- 10 s : `test_recon_surface_triage.py:1968`, `test_recon_openapi.py:365`, `test_recon_jsextract.py:392`, `test_burp_transport_stdio.py:442`, `test_trajectory_torn_tail.py:549`, `test_mcp_runner_status.py:1662`.
+- 15 à 60 s, dans le processus : `test_s5b_assets.py:498` (15 s), `test_recon_surface_triage.py:2060` (20 s), `test_mcp_runner_status.py:81` (30 s), `test_replayable_evidence.py:1425` (60 s).
+- 20 à 120 s, avec de vrais processus enfants : `test_s9b_harness_smoke.py:79` et `test_burp_transport_stdio.py:433` (20 s), `test_kill_dotenv.py:56` (25 s), `test_llm_stop_runner.py`, `test_kill_late.py`, `test_cost_meter.py:650`.
+
+Les attentes négatives (`join(0.3)` puis « toujours bloqué », `test_trajectory_torn_tail.py:494`, `test_ledger_durable.py:415`) ne deviennent pas rouges sous charge. `-n 16` sur 8 vCPU est le pire cas voulu du balayage. Si une de ces bornes casse, c'est un résultat à rapporter, pas une borne à relever ici.
+
+**RAM.** Hypothèse de l'utilisateur : environ 2 Go par worker. Machine : 8 vCPU, 16 Go, swap de 512 Mo (inutilisé). Mesuré (§BH69.7) : environ 0,25 à 0,35 Go par worker. L'hypothèse est donc très prudente pour la suite actuelle, et reste la marge à garder si des tests plus lourds arrivent. `-n auto` compte les cœurs (`sched_getaffinity`, `psutil` étant absent), jamais la RAM : **ne pas monter les cœurs sans la RAM**. Sur une machine courte en RAM, `PYTEST_XDIST_AUTO_NUM_WORKERS=<n>` borne `auto` sans toucher à `check.sh`. Un worker tué par manque de mémoire est rapporté en échec (« worker crashed »), pas passé sous silence.
+
+### BH69.6 INVARIANTS (vérifiés par commandes ; aucun fichier de test neuf)
+- **I945, gate** — `check.sh` contient exactement une ligne pytest, `uv run pytest -n auto --dist loadscope`, après ruff puis mypy inchangés ; `addopts = "-q"`, `Makefile` et `.githooks/pre-push` identiques à 31d8eca.
+- **I946, périmètre** — `git diff --name-only 31d8eca` = {`PLAN.md`, `pyproject.toml`, `uv.lock`, `scripts/check.sh`, `tests/test_hunter_toolbelt.py`}, ce dernier pour les seules 2 lignes de §BH69.3 (commentaire et trois noms). `src/` vide. `uv.lock` : aucune ligne retirée.
+- **I947, balayage** — `check.sh`, puis pytest `-n 4`, `-n 8`, `-n 16` (tous `--dist loadscope`), chacun au moins 5 fois, un seul gate à la fois sur la machine : code 0, 19 448 tests collectés (hyp. 1188) et mêmes comptes que la référence série à chaque exécution. Un seul écart = échec de l'invariant, sans relance qui l'efface.
+- **I948, ensembles** — l'ensemble des node-ids collectés, celui des PASSED et celui des SKIPPED sont identiques en série et en parallèle (`diff` vide des listes triées), sans doublon. Les ensembles PASSED et SKIPPED viennent d'une exécution RÉELLE : `--collect-only -n auto` ne distribue rien (xdist se désactive), il ne prouve donc rien sur le parallèle.
+  - `--collect-only -q` ne donne PAS les ids ici : avec `addopts = "-q"` il devient `-qq` et n'affiche que des comptes par fichier. Utiliser `uv run pytest --collect-only`, et `-rpsfE` pour les résultats (pour le gate : `PYTEST_ADDOPTS=-rpsfE ./scripts/check.sh`).
+  - SKIPPED s'affiche par `fichier:ligne`, pas par id. Les 2 attendus : `test_idor_juiceshop.py:131` (Juice Shop absent) et `test_s5b_assets.py:540` (exécution en root). Ils dépendent de la machine.
+- **I949, détection adverse** — deux tests temporaires qui partagent un chemin fixe, dans DEUX modules différents, verts en série, donnent au moins un échec sur 5 gates parallèles. L'échec doit porter sur un id ADVERSE, tous les autres tests étant verts ; un rouge venu d'ailleurs ne compte pas. Dans un même module, `loadscope` les sérialise et rien n'est détecté : ce cas est hors de portée du gate. Les fichiers adverses vont dans un dossier ignoré par git (`tests/bughunter_*/`), car I824 et I845 refusent tout fichier non suivi sous `tests/` et rougiraient à leur place. Ils sont ensuite supprimés, jamais commités ; un simple `git status` ne les voyant pas, le retrait se vérifie avec `--ignored` et `find`.
+- **I950, aucune trace** — `git status --porcelain --ignored` identique avant et après, hors `__pycache__` et `*_cache` (pytest, mypy, ruff), et aucun processus restant dont la ligne de commande ou le CWD désigne le worktree. NON couvert : `/tmp`, `~/.cache/uv`, et le contenu d'un dossier déjà ignoré (git n'en liste que le nom, ex. `.venv/`).
+
+**Couverture d'ordre (C)** : `-n` et le tri par taille font varier l'ordre des modules, leurs voisins et leur simultanéité, mais PAS l'ordre interne d'un module. Celui-ci a été couvert à part, par trois graines de `pytest-randomly`, éphémère et absent du dépôt (§BH69.7). Le gate quotidien ne le couvre pas. Reste non couvert : les autres ordres, et tout entrelacement qui ne s'est pas produit.
+
+### BH69.7 Mesures (2026-12-24 ; 8 vCPU, 16 Go, swap de 512 Mo inutilisé, Python 3.12)
+Série sur 31d8eca, parallèle sur e34fe31. Toutes les exécutions du tableau : code 0, 19 446 passed, 2 skipped. Deux exécutions sans résultat sont écartées (voir « Incidents »).
+
+| Configuration | Passes | Durée murale (s) | RAM disponible minimale |
+|---|---|---|---|
+| série (31d8eca) | 1 | 542 | non relevée ; plus gros processus : 540 Mo RSS |
+| `check.sh` (ruff et mypy compris) | 5 | 126,2 / 121,6 / 127,7 / 123,7 / 133,2 | 14 017 Mio |
+| `-n auto` (8 workers) | 1 | 131,2 | 14 041 Mio |
+| `-n 4` | 5 | 177,4 / 179,4 / 177,9 / 174,4 / 185,4 | 14 804 Mio |
+| `-n 8` | 5 | 120,1 / 122,2 / 125,2 / 120,1 / 127,2 | 14 007 Mio |
+| `-n 16` | 5 | 125,4 / 116,3 / 124,9 / 123,8 / 125,9 | 12 428 Mio |
+| ordre aléatoire, `-n 4`, graines 101, 202, 303 | 3 | 208 / 208 / 213 (pytest ; deux suites à la fois) | non relevée |
+
+- **Durée** : un peu plus de 4 fois plus court qu'en série. `-n 16` ne gagne rien sur `-n 8` avec 8 vCPU.
+- **RAM** : 16 239 Mio disponibles au repos, relevé après coup ; échantillon toutes les 0,5 s, un pic plus bref peut échapper. Baisse d'environ 1,4 Gio à 4 workers, 2,2 à 8 et 3,7 à 16.
+- **Ensembles (I948)** : un enregistreur hors dépôt note chaque (phase, résultat, worker, id) réellement exécuté. `-n auto`, `-n 4`, `-n 8`, `-n 16`, ordre aléatoire (19 exécutions) et une exécution sans xdist de e34fe31 en 45 lots, comparées à la série et à la collecte : 19 448 ids partout, 0 manquant, 0 en trop, 0 résultat différent, 0 doublon, même empreinte (`a44b0c4f44586030`). Les 5 passes de `check.sh` n'ont PAS été enregistrées : elles prouvent les comptes, pas l'ensemble. Le verifier a comblé ce point : ids et résultats d'un vrai `check.sh` (`PYTEST_ADDOPTS=-vv`) identiques à la collecte et à sa propre série `-p no:xdist` sur e34fe31 (548 s).
+- **Ordre interne** : différent de la série dans 243, 238 et 241 des 263 portées de plus d'un test selon la graine ; dans aucune avec `-n 8` et `-n 16`.
+- **Incidents** : (1) une première série enregistrée sur 31d8eca a fini en code 1 à 6 411 tests : l'enregistreur hors dépôt appelait `json.dumps` pendant que `test_fixed_errors.py` le remplaçait. Défaut de l'outil de mesure, corrigé, pas de la suite ; série refaite. (2) L'utilisateur a interrompu le balayage pendant la 2e passe `-n 16`. Elle n'a donné aucun résultat et a été écartée ; les 4 manquantes ont été faites après reprise, sur le même commit, avec des lectures légères du reviewer pendant une partie d'entre elles.
+- **Arbre fusionné** BH69 + BH26 (1fb6a16), worktree jetable, `-n 4`, en même temps que la passe aléatoire 303 : 19 584 passed, 2 skipped, le compte exact du brief (hyp. 1188).
+- **Traces (I950)** : aucun fichier suivi modifié ni fichier neuf non ignoré après chaque passe. Liste avec `--ignored` identique avant et après la partie reprise (4 passes `-n 16`, ordre aléatoire, arbre fusionné). Aucun processus de ces worktrees restant.
+- **Vérification adverse (I949)**, verifier en contexte frais, worktree séparé, e34fe31 : 88 tests temporaires dans 7 modules, sans `sleep` ni détection de xdist. En série, tout est vert (19 534 passed, 2 skipped). Avec eux, `check.sh` est ROUGE 5 fois sur 5 (5, 3, 67, 77 et 38 échecs), toujours sur des ids adverses, le reste restant à 19 446 / 2. Après retrait, `check.sh` est de nouveau vert.
+
+| Défaut planté | Détecté | Remarque |
+|---|---|---|
+| C : registre à chemin fixe partagé par deux modules | 4/5 | manqué au gate 2 : les deux modules sont tombés sur le même worker |
+| O : un module lit un fichier construit par un autre | 5/5 | taux favorisé par la construction : xdist lance les plus gros modules d'abord |
+| F : collision très brève entre deux tests minuscules | **0/5** | NON détectée ; 3 vrais essais seulement, les deux modules étant sur le même worker aux gates 4 et 5 |
+| I : dépendance d'ordre interne à un module | **0/5** | angle mort attendu de `loadscope` |
+
+Le gate détecte donc de vraies régressions xdist, mais PAS toutes, et un seul gate vert n'exclut pas une collision brève. Autre masque possible : un fichier partagé laissé par un run précédent.
+
+**Portée** : non couverts, Python 3.11 et 3.13 en parallèle, et le hook pre-push en conditions réelles. Ces passes bornent le risque d'instabilité sur cette machine et à cette charge ; elles ne prouvent pas son absence. Un échec rare, ou propre à une machine plus lente, a pu leur échapper.
+
+### BH69.8 Rôles et DoD
+- **core-engineer** : §BH69.2 et §BH69.3. **reviewer** : I945, I946, exactitude de §BH69.4-5. **verifier**, contexte frais : Étape 0 en aveugle, I947 à I950.
+- **DoD** : I945 à I950 tenus, §BH69.7 rempli, tests adverses retirés, reviewer PASS, verifier PASS (obtenu sur e34fe31, avec les limites de §BH69.7), livré sur `feat/bh69-xdist-gate`. Ni merge, ni push.
+
+### BH69.9 Hypothèses prises (BH69)
+- **hyp. 1180** — v1.102 (PLAN seul, `pyproject.toml` reste `0.0.0`), I945–I950, hyp. 1180–1189. Le trou est voulu, trois branches non mergées l'occupent : `feat/bh28-xss-attribute-context` (v1.99, I902–I912, hyp. 1153–1157), `feat/bh26-scope-port-aware` (v1.100, I920–I930, hyp. 1165–1172), `feat/bh68-scope-exclusion-port` (v1.101 et v1.101.1, I931–I944, hyp. 1173–1179). I913–I919 et hyp. 1158–1164 ne sont pris par aucune branche locale : BH26 les a sautés. L'en-tête de ce fichier sera en conflit à leur merge : garder tous les blocs, par version décroissante.
+- **hyp. 1181** — groupe `dev` de `[dependency-groups]` : c'est là qu'est `pytest`, contrairement au brief.
+- **hyp. 1182** — TRANCHÉE par l'utilisateur (2026-12-24) : la liste `allowed` d'I669 gagne `pyproject.toml`, `uv.lock` et `scripts/check.sh`, rien d'autre (§BH69.3).
+- **hyp. 1183** — `loadscope` est gardé pour les fixtures de module et la localité ; l'isolation entre modules repose sur les processus et `tmp_path`. Les ids à `::` échappent au regroupement : accepté, aucun ne dépend aujourd'hui d'une fixture de module.
+- **hyp. 1184** — environ 2 Go par worker : hypothèse de l'utilisateur. Mesuré : 0,25 à 0,35 Go (§BH69.7). Gardée comme marge ; la règle « pas de cœurs sans RAM » reste.
+- **hyp. 1185** — `make check-all` reste série (décision : `-n` seulement dans `check.sh`). Il ne détecte donc aucun défaut propre à la distribution.
+- **hyp. 1186** — pas de plugin d'ordre aléatoire au dépôt : une dépendance de plus, hors périmètre. L'ordre interne des modules a été éprouvé par trois graines éphémères, pas par le gate quotidien (§BH69.6 (C)).
+- **hyp. 1187** — les bornes de temps des tests ne sont pas relevées d'avance ; elles sont listées en §BH69.5 comme premiers suspects d'un futur échec intermittent.
+- **hyp. 1188** — référence de compte : 31d8eca collecte 19 448 tests. Les « 19 584 passed / 2 skipped » du brief (19 586 collectés) ont été mesurés sur le checkout principal, avec le merge de BH26 (1fb6a16) en cours. Mesuré : l'arbre BH69 + BH26 redonne 19 584 / 2 (§BH69.7). Le critère de BH69 est donc 19 448 collectés sur cette branche, et des ensembles PASSED et SKIPPED identiques en série et en parallèle (I948). Ce compte montera au merge de BH26 et BH68.
+- **hyp. 1189** — uv 0.13.13 réécrit tout `uv.lock` (689 lignes de diffstat : `revision = 5`, `upload-time`, `provides-extras`). Seules les entrées ajoutées ont été gardées, au format existant, pour un diff relisible. Le prochain `uv add` ramènera probablement ce bruit de format : à committer à part.
