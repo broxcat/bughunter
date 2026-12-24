@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.102 — BH69 (xdist-gate, §BH69, CONTRAT ; base 31d8eca) : `scripts/check.sh` lance `uv run pytest -n auto --dist loadscope` au lieu de `uv run pytest` ; `pytest-xdist` rejoint `pytest` dans `[dependency-groups] dev` ; `uv.lock` suit. pytest à la main et `make check-all` restent série ; ruff, mypy et `src/` ne bougent pas. L'isolation vient des processus et de `tmp_path`, pas de `loadscope` (§BH69.4). La liste fermée d'I669 gagne les trois fichiers du gate, accord de l'utilisateur (§BH69.3, hyp. 1182). Balayage : 24 exécutions parallèles, dont 3 en ordre aléatoire, toutes vertes ; cela borne le risque d'instabilité sans l'exclure. Vérification adverse : gate rouge 5 fois sur 5 avec des tests xdist-unsafe temporaires, retirés depuis, mais une collision très brève et une dépendance d'ordre interne lui échappent (§BH69.7). Trou v1.99–v1.101.1 / I902–I944 : BH28, BH26 et BH68, non mergés (hyp. 1180). I945–I950, hyp. 1180–1189.**
+> **Statut : v1.103 — BH60 (recon-ffuf-accept, §BH60, CONTRAT ; base d865666) : `run_ffuf` termine son argv par `*_httpx_accept_args(identity)`, comme `run_httpx` (HL1) et `run_katana` (BH52) : `Accept: */*` par défaut, rien si l'opérateur déclare un `Accept` (casse ignorée), argv alors OCTET POUR OCTET celui de d865666. Sur un serveur exigeant, avec le vrai ffuf et l'argv du pipeline : `/admin` manqué avant, trouvé après (§BH60.1). SEULE définition `src/` amendée : `run_ffuf`. nuclei est EXCLU, décision de l'utilisateur (2026-12-24) : il envoie déjà `Accept: */*` sur ses templates classiques, et un `-H Accept` ÉCRASERAIT l'`Accept` propre à 11 templates du sweep ; `nuclei_argv` reste identique et un test le garde. Scope, UA, `-rate`, exclusions, wordlist, chaînes `-acc` INCHANGÉS ; aucun golden ne bouge. La garde de périmètre I957 se borne seule au commit livré. Suivi constaté, préexistant, non corrigé : `-acc` sans `-ac` n'active pas la calibration du ffuf épinglé (hyp. 1198). I951–I957, hyp. 1190–1199.**
+>
+> **Historique — v1.102 — BH69 (xdist-gate, §BH69, CONTRAT ; base 31d8eca) : `scripts/check.sh` lance `uv run pytest -n auto --dist loadscope` au lieu de `uv run pytest` ; `pytest-xdist` rejoint `pytest` dans `[dependency-groups] dev` ; `uv.lock` suit. pytest à la main et `make check-all` restent série ; ruff, mypy et `src/` ne bougent pas. L'isolation vient des processus et de `tmp_path`, pas de `loadscope` (§BH69.4). La liste fermée d'I669 gagne les trois fichiers du gate, accord de l'utilisateur (§BH69.3, hyp. 1182). Balayage : 24 exécutions parallèles, dont 3 en ordre aléatoire, toutes vertes ; cela borne le risque d'instabilité sans l'exclure. Vérification adverse : gate rouge 5 fois sur 5 avec des tests xdist-unsafe temporaires, retirés depuis, mais une collision très brève et une dépendance d'ordre interne lui échappent (§BH69.7). Trou v1.99–v1.101.1 / I902–I944 : BH28, BH26 et BH68, non mergés (hyp. 1180). I945–I950, hyp. 1180–1189.**
 >
 > **Historique — v1.101.1 — BH68 (scope-exclusion-port, §BH68, CONTRAT ; base 1fb6a16) : amendement de v1.101 après livraison (f116b43), sur deux décisions de l'utilisateur. (1) `h:80` et `h:443` nues restent honorées, dérogation explicite à « :80/:443 inchangées » : l'hôte nu sort du recon, et `*.x:80` en sort tous les sous-domaines découverts (hyp. 1175, §BH68.6). (2) Dans une règle hôte:port, une IPv6 mappée vaut son IPv4 ; une URL dont l'hôte est une IPv4 en écriture numérique non stricte reprend son traitement d'avant BH68 (tout refusé si `detect_scope_asset` l'accepte, sinon ignorée : §BH68.3). CONTRAT CHANGÉ : `host_port_rule` seul ; `is_excluded` inchangé. README précisé. I944, hyp. 1179, suivis S6–S10.**
 >
@@ -710,6 +712,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.103 (2026-12-24, BH60 recon-ffuf-accept — ffuf envoie `Accept: */*` par défaut, l'`Accept` déclaré par l'opérateur est respecté ; nuclei exclu sur décision de l'utilisateur)** : contrat architect, base d865666, branche `feat/bh60-ffuf-nuclei-accept` (nom donné par l'utilisateur, conservé). Voir §BH60 (fin du fichier). CONTRAT CHANGÉ : `run_ffuf` finit par `*_httpx_accept_args(identity)`, rien d'autre dans `src/`. INCHANGÉS : `HTTPX_ACCEPT`, `_httpx_accept_args`, `header_args()`, `run_httpx`, `run_katana`, `nuclei_argv`, `run_nuclei`, goldens. Tests : fichier neuf `tests/test_recon_ffuf_accept.py` (I951–I957) ; 4 fichiers amendés (§BH60.6), dont I844 / I845 bornés au delta BH52 committé. Ferme la part ffuf de hyp. 1058 et de §BH52.5 L1 ; part nuclei TRANCHÉE (non ajouté). Débloque : core-engineer.
 - **v1.102 (2026-12-24, BH69 xdist-gate — le gate local lance pytest en parallèle)** : contrat architect, base 31d8eca, branche `feat/bh69-xdist-gate`. Voir §BH69 (fin du fichier). Diff : `pyproject.toml`, `uv.lock`, `scripts/check.sh`, la liste `allowed` d'I669 (accord de l'utilisateur, hyp. 1182) et PLAN.md. Aucun changement produit, aucun nouveau test.
 - **v1.101.1 (2026-12-24, BH68 — écritures équivalentes d'une IPv4 dans une règle hôte:port, et `:80`/`:443` nues tranchées par l'utilisateur)** : amendement de v1.101 après livraison (f116b43), sur deux décisions de l'utilisateur. (1) `h:80` et `h:443` nues restent honorées, dérogation explicite à « :80/:443 inchangées » : l'hôte nu sort du recon, et `*.x:80` en sort tous les sous-domaines découverts (hyp. 1175, §BH68.6). (2) Dans une règle hôte:port, une IPv6 mappée vaut son IPv4 ; une URL dont l'hôte est une IPv4 en écriture numérique non stricte reprend son traitement d'avant BH68 (tout refusé si `detect_scope_asset` l'accepte, sinon ignorée : §BH68.3). CONTRAT CHANGÉ : `host_port_rule` seul ; `is_excluded` inchangé. README précisé. I944, hyp. 1179, suivis S6–S10. Débloqués : core-engineer (`security/scope.py`, `tests/test_scope_port_exclusion.py`, `README.md`), puis reviewer et verifier.
 - **v1.101 (2026-12-24, BH68 scope-exclusion-port — une exclusion à port explicite écarte ce couple hôte:port, et lui seul, dans `ScopeGuard` et dans le notebook)** : contrat architect, base 1fb6a16, branche `feat/bh68-scope-exclusion-port` (ni mergée, ni push). Voir §BH68 (fin du fichier). Deux formes d'exclusion à port explicite n'écartaient pas le couple hôte:port. `h:44514` était IGNORÉE par `ScopeGuard` et par le notebook ; `http://h:44514/` était ignorée par le notebook mais, dans `ScopeGuard`, bloquait TOUT le scope (seul le chemin `/` était gardé). `h:80` et `h:443` nues étaient ignorées aussi, contrairement au brief (§BH68.1). Contrat : un seul analyseur, `host_port_rule` / `is_port_excluded` dans `security/scope.py`, partagé par le garde et le notebook ; une règle hôte:port exclut ce couple et lui seul, quel que soit le schéma. RELÂCHEMENT unique et délibéré : `http://h:<port non standard>/` ne bloque plus que ce couple. Hôte seul, joker, IP, CIDR, URL sans port ou au port par défaut, URL à chemin et `check_host` : inchangés. Un hôte dont toutes les URL observées sont exclues par port est écarté sans fausse `SCOPE_AMBIGUOUS_ASSET`. Aucun argv de scan changé ; limite : `h:80` ou `h:443` retire l'hôte nu du recon (§BH68.6). Diff `src/` = {`security/scope.py`, `security/scope_guard.py`, `config.py`, `notebook/leads.py`, `notebook/writer.py`}. ONZE tests de garde à re-lier, texte exact au §BH68.7. I931–I943, hyp. 1173–1178. Débloqués : core-engineer, puis reviewer et verifier.
@@ -25490,7 +25493,7 @@ Limite des tests : I842 MODÉLISE le serveur ; la preuve du vrai binaire est la 
 - Nouveau nom neutre (`RECON_ACCEPT`, `_accept_args`) : ajoute / renomme des définitions épinglées par HL1 (I764 / I765 / I770 importent les noms) pour un gain purement cosmétique (hyp. 1049).
 
 Limites, hors tranche :
-- **L1 ffuf / nuclei** : toujours sans `Accept` (non-goal : rien d'autre que katana). Sur un serveur exigeant, ffuf voit des 406 et nuclei peut manquer ses correspondances (hyp. 1058, SUIVI).
+- **L1 ffuf / nuclei** : toujours sans `Accept` (non-goal : rien d'autre que katana). Sur un serveur exigeant, ffuf voit des 406 et nuclei peut manquer ses correspondances (hyp. 1058, SUIVI). **[v1.103, §BH60 : ffuf CLOS ; nuclei TRANCHÉ par l'utilisateur, non ajouté : il envoie déjà `*/*` sur ses templates classiques, et l'ajout écraserait l'`Accept` propre à 11 templates. Reste : 57 templates « raw » sans `Accept`, §BH60.5 L1.]**
 - **L2 pages identiques / cap** : limites §HL1.5 L4 / L5 inchangées ; un hôte désormais crawlé ne change ni le regroupement ni le cap 25.
 - **L3 cible réelle** : la cause des hôtes perdus en §HL1.1 reste ouverte (hyp. 976, inchangée).
 
@@ -25527,7 +25530,7 @@ Marque `# BH52 (PLAN §BH52.6): …` dans chaque fichier ; aucune assertion supp
 - **hyp. 1055** les deux tests I769 GARDENT leur nom (historique HL1) ; seule leur attente katana s'inverse, marquée `BH52`. §HL1.5 L1 et hyp. 977 sont annotées CLOSE en place, sans réécriture.
 - **hyp. 1056** seul le 2e test I838 (diff de l'arbre de travail contre 13da3eb) est re-borné ; le 1er (octets de `safety` / `finding_verifier` / `replay`, définitions de `proof`) reste vrai, BH52 ne touchant pas ces fichiers ; la tranche qui les touchera le figera à son tour.
 - **hyp. 1057** golden régénéré plutôt qu'exclu : il épingle l'argv réel du pipeline ; I845 borne son diff aux 5 argv katana.
-- **hyp. 1058** SUIVI : ffuf et nuclei restent sans `Accept` (§BH52.5 L1) ; même règle applicable, à décider par l'orchestrateur, chacun avec ses propres pins.
+- **hyp. 1058** **CLOSE (v1.103, §BH60)** — ffuf : corrigé (§BH60.3) ; nuclei : TRANCHÉ par l'utilisateur, non ajouté (§BH60.1, §BH60.5 L1). Était SUIVI : ffuf et nuclei restent sans `Accept` (§BH52.5 L1) ; même règle applicable, à décider par l'orchestrateur, chacun avec ses propres pins.
 - **hyp. 1059** piège de mesure consigné : lancer la suite d'un worktree depuis un cwd HORS de sa racine fait échouer 97 tests (chemins relatifs) ; mesurer depuis la racine du worktree avec `PYTHONPATH=<wt>/src`.
 - **hyp. 1060** version v1.93 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I839–I845, hyp. 1049–1060 ; base b1f76c6.
 
@@ -28220,3 +28223,114 @@ Le gate détecte donc de vraies régressions xdist, mais PAS toutes, et un seul 
 - **hyp. 1187** — les bornes de temps des tests ne sont pas relevées d'avance ; elles sont listées en §BH69.5 comme premiers suspects d'un futur échec intermittent.
 - **hyp. 1188** — référence de compte : 31d8eca collecte 19 448 tests. Les « 19 584 passed / 2 skipped » du brief (19 586 collectés) ont été mesurés sur le checkout principal, avec le merge de BH26 (1fb6a16) en cours. Mesuré : l'arbre BH69 + BH26 redonne 19 584 / 2 (§BH69.7). Le critère de BH69 est donc 19 448 collectés sur cette branche, et des ensembles PASSED et SKIPPED identiques en série et en parallèle (I948). Ce compte montera au merge de BH26 et BH68.
 - **hyp. 1189** — uv 0.13.13 réécrit tout `uv.lock` (689 lignes de diffstat : `revision = 5`, `upload-time`, `provides-extras`). Seules les entrées ajoutées ont été gardées, au format existant, pour un diff relisible. Le prochain `uv add` ramènera probablement ce bruit de format : à committer à part.
+
+## Incrément BH60 (recon-ffuf-accept) — ffuf envoie `Accept: */*` par défaut, sauf `Accept` déclaré par l'opérateur, qui est alors respecté sans être écrasé ; nuclei reste inchangé, sur décision de l'utilisateur ; rien d'autre ne change (CONTRAT v1.103, 2026-12-24 ; base d865666)
+
+> Périmètre : `run_ffuf`, et lui seul. Troisième application du correctif de §HL1 (« BH-44 ») et §BH52. Ferme hyp. 1058 et §BH52.5 L1. Tout ce qui est noté MESURÉ l'a été hors dépôt (vrais binaires en boucle locale, worktrees jetables de d865666), puis supprimé.
+
+### BH60.1 Prémisse (Étape 0) — **Verdict : VRAIE pour ffuf, PARTIELLE pour nuclei**
+- **Code (d865666)** : ni `run_ffuf` ni `nuclei_argv` n'ajoute d'`Accept` ; tous deux n'ont que `identity.header_args()` (`User-Agent` + en-têtes de l'opérateur). `run_ffuf` est le seul constructeur d'argv ffuf.
+- **ffuf** (module `ffuf/v2@v2.3.0`, celui de `scripts/install-recon-tools.sh` ; il affiche « 2.1.0-dev »), `Accept` reçus par le serveur :
+
+| Argv | `Accept` reçus |
+|---|---|
+| aucun `-H Accept` | aucun |
+| `-H "Accept: */*"` | `*/*` |
+| opérateur `-H "accept: text/html"`, rien ajouté | `text/html` seul |
+| `-H "Accept: text/html"` PUIS `-H "Accept: */*"` | `*/*` SEUL (le DERNIER gagne) |
+
+- **Effet, même binaire, argv de `run_ffuf`**, serveur qui répond 406 sans `Accept`, sinon 200 sur `/admin` et 404 ailleurs, mots `admin` et `login` : sans `Accept`, 2 requêtes, **0 résultat** ; avec `Accept: */*`, mêmes 2 requêtes, **`/admin` en 200** ; avec `accept: application/json` déclaré, idem. Le 406 n'apparaît jamais au rapport : il n'est pas dans les statuts retenus par défaut (`-mc` : 200-299, 301, 302, 307, 401, 403, 405, 500). La perte est donc SILENCIEUSE.
+- **nuclei v3.11.1**, 4 templates écrits pour la mesure, `Accept` reçus :
+
+| Template | Sans `-H Accept` | Avec `-H "Accept: */*"` |
+|---|---|---|
+| classique, sans `Accept` | `*/*` (posé par nuclei lui-même) | `*/*` |
+| classique, `Accept: application/json` | `application/json` | `*/*` : **écrasé** |
+| raw, sans `Accept` | aucun | `*/*` |
+| raw, `Accept: application/json` | `application/json` | `*/*` : **écrasé** |
+
+- **Portée sur nuclei-templates v10.5.3** (sélection STATIQUE par script : sévérité info/low, `NUCLEI_DISCOVERY_TAGS`, moins `.nuclei-ignore` ; elle approche celle de nuclei, elle n'est pas issue de `nuclei -tl`) : 3549 templates HTTP ; **57** ont une requête raw sans `Accept` et gagneraient ; 13 déclarent un `Accept`, dont **11** différent de `*/*` et le perdraient : `cisco-ucm-version`, `springboot-whitelabel` (exige `text/html`), `chainlit-unauth-access`, `swagger-api`, `sonicwall-sslvpn-config-exposure`, `aem-jcr-querybuilder`, `apache-filename-enum`, `apache-mod-negotiation-listing`, `sharepoint-site-metadata-disclosure`, `graphql-apollo-sandbox`, `cisco-ucm-cluster-enum`.
+- **DÉCISION DE L'UTILISATEUR (2026-12-24, définitive)** : ffuf SEUL. Le brief demandait les deux ; `nuclei_argv` reste octet pour octet celui de d865666, et un test le garde (I953).
+- **NON prouvé** : la perte de détection des 11 templates sur de vraies applications ; un gain sur une cible réelle. BH60 corrige un défaut reproduit et général.
+
+### BH60.2 Garde-fous
+Une seule différence d'argv : 2 éléments en fin, et seulement sans `Accept` déclaré. Mêmes URL demandées, même wordlist, mêmes exclusions et refus, mêmes chaînes `-acc`, mêmes `-rate`, `-maxtime`, UA et environnement isolé, même refiltrage de scope des résultats. Aucun nouvel outil ni drapeau ; aucune valeur propre à une cible ou à un lab ; aucun schéma persistant modifié. Ce qui peut changer dans un rapport : des résultats qu'un serveur exigeant cachait (effet VOULU, hyp. 1194).
+
+### BH60.3 Contrat — 1 fichier `src/`, 1 définition amendée, 0 nom ajouté, imports identiques
+**`src/bughunter/tools/recon/external.py`**, `run_ffuf` seul :
+```python
+        "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args(),
+        *_httpx_accept_args(identity),          # BH60 : DERNIER élément, rien d'autre ne bouge
+    ]
+```
+- Docstring : UNE ligne ajoutée en fin, `BH60 (PLAN §BH60.3): the argv ends with :func:`_httpx_accept_args`, as for httpx.` (référence `BH60 (PLAN §BH60.3)` obligatoire).
+- `HTTPX_ACCEPT` et `_httpx_accept_args` RÉUTILISÉS **INCHANGÉS** : nom comparé en minuscules, égalité stricte avec `accept`, valeur ignorée.
+- `Accept` déclaré (toute casse) : argv == argv d865666, OCTET POUR OCTET. Sinon : argv == argv d865666 + `["-H", "Accept: */*"]`. `Accept-Language` ou `X-Accept` ne supprime PAS l'ajout.
+- INTERDIT : toucher `ReconIdentity.header_args()`, `HTTPX_ACCEPT`, `_httpx_accept_args`, `run_httpx`, `run_katana`, `nuclei_argv`, `run_nuclei`, `FFUF_*`, `_ffuf_*`, `_parse_ffuf`, `recon_pipeline.py`.
+
+### BH60.4 INVARIANTS (binaires ; fichier NEUF `tests/test_recon_ffuf_accept.py` ; hôtes FACTICES `*.test` ; runners FAUX, aucun réseau, aucun vrai binaire)
+Les comparaisons « à d865666 » exécutent `external.py` de d865666 (`git show`) dans un module JETABLE (motif `_base_external` de `tests/test_recon_katana_accept.py`) ; saut propre si d865666 est absent. Le fichier neuf peut importer des aides de tests existants (`_header_values`, `_definition_hashes`, `_imports`, `Server`, `Web`, `CrawlWeb`, `_hit`, `_report`…) sans modifier leurs fichiers au-delà de §BH60.6. `["-H", "Accept: */*"]` y est écrit en toutes lettres, jamais dérivé du code.
+- **I951 argv par défaut** — sans `Accept` déclaré, pour une identité sans `extra_headers` ET avec `X-Test-Researcher`, 2 valeurs de `rate_per_second`, 2 de `timeout` : argv == argv de `run_ffuf` de d865666 + `["-H", "Accept: */*"]`, et == le littéral complet attendu ; un seul en-tête nommé `Accept` (casse ignorée), valeur `*/*`, ce sont les 2 DERNIERS éléments. `Accept-Language`, `accept-encoding`, `X-Accept` déclarés ne suppriment pas l'ajout et restent intacts.
+- **I952 `Accept` déclaré respecté** — noms `Accept`, `accept`, `ACCEPT`, `aCcEpT` × valeurs `application/json`, `text/html`, `*/*` × première OU dernière position parmi les `extra_headers` : argv == argv de d865666, élément par élément ; valeurs des en-têtes `Accept` == `[la valeur déclarée]` : ni écrasé, ni doublé.
+- **I953 nuclei inchangé, à dessein** — `nuclei_argv`, avec et sans `tags`, avec et sans `Accept` déclaré : == celui de d865666 ; sans déclaration, AUCUN en-tête `Accept`. Même constat sur l'argv lancé par `run_nuclei` (dossier de templates factice). Le test porte la raison en commentaire : nuclei envoie déjà `*/*`, un `-H Accept` écraserait celui des templates (§BH60.1). Un échec ici ne se « corrige » pas : il demande de rouvrir la décision de l'utilisateur.
+- **I954 tout le reste identique avant / après** — à identité égale, `run_ffuf` courant et de d865666 comparés : `User-Agent` (une fois, valeur inchangée), `-rate`, `-maxtime`, les deux `-acc`, `timeout`, `stdin`, clés d'environnement transmises ; OCTETS du fichier `wordlist.txt` lus par le runner au lancement ; mots hors scope ou invalides absents du fichier ; pour un même rapport en sortie, `ReconStep` égal hors `raw_ref`, résultats hors scope écartés compris. Chaque motif de `FFUF_URL_REFUSALS`, une chaîne de calibration exclue et une wordlist vide : même `ReconStep`, AUCUN lancement.
+- **I955 serveur exigeant** — runner FAUX qui modélise §BH60.1 : lit la wordlist, donne 406 à tout sans `-H` nommé `Accept`, sinon 200 à `admin` et 404 au reste, et ne met au rapport que les statuts retenus par défaut. `run_ffuf` courant ⇒ `/admin` en 200 dans `urls` et `endpoints` ; CONTRÔLE d865666, même runner ⇒ lancé, rapport lu, 0 résultat (le test échoue s'il trouve `/admin` : jamais vacant). Avec `accept: application/json` déclaré : les deux trouvent `/admin`. Au niveau `run_recon_pipeline` : `/admin` d'un hôte exigeant en scope entre au ledger ; avec le `run_ffuf` de d865666 substitué dans `recon_pipeline`, il n'y est pas.
+- **I956 tous les lancements et parité** — `run_recon_pipeline` avec ≥ 3 hôtes live : au moins 3 lancements ffuf, et CHAQUE lancement httpx, katana ET ffuf finit par `["-H", "Accept: */*"]`, une seule fois ; avec `accept: text/html` déclaré, chacun ne porte que cette valeur. Pour une même identité, `argv[-2:]` identique entre `run_httpx`, `run_katana` et `run_ffuf`.
+- **I957 périmètre, borné au delta COMMITTÉ** (git ; saut si d865666 absent) :
+  - **Borne automatique** : `tête` = le commit qui a AJOUTÉ `tests/test_recon_ffuf_accept.py`, lu par `git log --no-renames --diff-filter=A --format=%H HEAD -- <fichier>` (dernière ligne). AVANT le commit, il n'existe pas : la garde compare d865666 à l'arbre de travail, fichiers non suivis de `src/` et `tests/` compris. APRÈS, elle compare d865666..`tête`, blobs lus par `git show`, et ne regarde plus jamais l'arbre de travail. La tranche suivante n'a donc RIEN à re-borner. MESURÉ sur un prototype jetable : vert avant commit ; rouge avant commit pour une constante ajoutée à `external.py` ou un fichier `src/` non suivi ; vert après commit ; vert avec une tranche empilée (dont `external.py`, un autre fichier `src/`, un test neuf et le fichier de garde lui-même), modifiée puis committée.
+  - fichiers changés, `PLAN.md` mis à part, == {`external.py`, le fichier neuf, les 4 fichiers de §BH60.6} ; donc goldens, `tests/fixtures`, `tests/conftest.py`, `packaging`, `README.md`, `.claude`, `models` intacts ;
+  - `external.py` : définitions de premier niveau ajoutées == retirées == ∅, amendées == {`run_ffuf`} ; imports (multiset) identiques ; docstrings retirées, `run_ffuf` ne diffère que par UN élément ajouté EN DERNIER à la liste `argv` : `*_httpx_accept_args(identity)` ; docstring contenant `BH60 (PLAN §BH60.3)` ;
+  - chaque fichier de test touché : définitions amendées / ajoutées == le tableau de §BH60.6, une ligne ajoutée contient `BH60 (PLAN §BH60.6)`, aucun `:(exclude)` ajouté.
+
+Conséquences de la borne : (1) source et tests partent dans UN SEUL commit `feat` ; une correction de revue l'AMENDE, sinon elle sort de la garde ; le reviewer vérifie aussi `git diff --name-only d865666 HEAD`. (2) Les mutants de PÉRIMÈTRE se jouent AVANT le commit ; ceux de comportement, à tout moment. (3) Un rebase sur une autre base impose de changer la constante de base.
+
+### BH60.5 Alternatives écartées et limites
+Écartées :
+- **nuclei aussi** : §BH60.1, décision de l'utilisateur. 57 templates y gagneraient, 11 perdraient l'`Accept` dont ils dépendent.
+- Ajout inconditionnel : ffuf garde le DERNIER `-H Accept` ⇒ celui de l'opérateur serait écrasé.
+- Ajout AVANT `header_args()` : l'argv d'un scope avec `Accept` ne serait plus celui de d865666.
+- `Accept` dans `header_args()` : toucherait nuclei et doublerait httpx et katana (hyp. 974).
+- Nom neutre pour l'aide partagée : renomme des définitions épinglées par HL1 et BH52 (hyp. 1049).
+
+Limites, hors tranche :
+- **L1 nuclei** : les 57 templates raw sans `Accept` n'en envoient toujours pas. Un correctif juste viserait ces requêtes seules, ce que `-H` ne permet pas. Aucun suivi prévu.
+- **L2 `Accept` déclaré et nuclei** : l'`accept: text/html` de l'opérateur s'ajoute comme 2e valeur à celui du template ou de nuclei (mesuré). Préexistant, non touché.
+- **L3 calibration ffuf inerte, PRÉEXISTANT** (hyp. 1198) : l'aide de ffuf dit que `-acc` implique `-ac` ; MESURÉ sur le binaire épinglé, c'est faux : avec `-acc` seul, les 2 chaînes `bhcal-…` ne sont jamais demandées. Sur un serveur qui répond 200 à tout, chaque mot devient un résultat ; avec `-ac` en plus, les 2 chaînes, et elles seules, sont demandées, et le bruit disparaît. BH60 ne le cause pas, mais peut le RÉVÉLER sur un hôte à la fois exigeant et « 200 à tout », jusque-là muet.
+- **L4** I955 modélise le serveur ; la preuve du vrai binaire est la mesure de §BH60.1.
+
+### BH60.6 Tests existants à amender et fils-pièges — MESURÉS (worktrees jetables de d865666, suite complète, xdist)
+- **Baseline** d865666 (`PYTHONPATH=<wt>/src`, `bughunter.__file__` vérifié dans la copie) : **20151 passed, 2 skipped**.
+- **1re mesure** (+ le patch de §BH60.3 seul) : 20139 passed, 2 skipped, **12 rouges**, soit 7 fonctions : `test_recon_nmap_ffuf::test_ffuf_argv_is_exact` (6 cas), `::test_ffuf_default_timeout_and_user_agent`, `test_recon_httpx_accept::test_i769_the_shared_headers_and_the_other_tools_get_no_accept`, `::test_i769_the_other_tools_argv_is_the_c8dc52d_one`, `test_recon_katana_accept::test_i844_httpx_ffuf_nuclei_argv_are_the_base_ones[no-accept]`, `::test_i844_the_shared_definitions_are_the_base_ones`, `::test_i845_external_only_run_katana_gains_one_last_argv_element`.
+- **2e mesure** (+ les amendements ci-dessous, un prototype du fichier neuf `git add`-é, `PLAN.md` touché) : **20152 passed, 2 skipped, 0 rouge** ; ruff vert. Le seul test de plus est le prototype de garde (I957) ; aucun autre fil-piège.
+- Sans l'amendement d'I669, celui-ci rougit : `tests/test_recon_ffuf_accept.py` et `tests/test_recon_nmap_ffuf.py` hors liste (MESURÉ).
+- **Aucun golden ne bouge** (mesuré : `burp_off.json` et `routing_single_card.json` n'épinglent aucun argv ffuf) ; `test_recon_isolation.py` ne couvre pas ffuf : NE PAS les toucher. I943 n'est pas encore borné, mais ne vise aucun fichier de BH60.
+
+Marque `# BH60 (PLAN §BH60.6): …` dans chaque fichier ; aucune assertion supprimée, aucun test renommé.
+
+| Fichier | Définitions amendées / ajoutées | Touche |
+|---|---|---|
+| `tests/test_recon_nmap_ffuf.py` | `_ffuf_argv`, `test_ffuf_argv_is_exact` | littéral + `"-H", "Accept: */*"` après `*HEADERS` ; `argv[-4:] == HEADERS` devient `argv[-6:] == [*HEADERS, "-H", "Accept: */*"]`. `test_ffuf_default_timeout_and_user_agent` repasse seul : NE PAS le toucher |
+| `tests/test_recon_httpx_accept.py` | les deux `test_i769_…` ci-dessus | attente INVERSÉE pour ffuf seul : `["*/*"]` ; ffuf courant == ffuf c8dc52d + `["-H", "Accept: */*"]` ; nuclei == c8dc52d, toujours `[]` |
+| `tests/test_recon_katana_accept.py` | `test_i844_httpx_ffuf_nuclei_argv_are_the_base_ones`, `test_i844_the_shared_definitions_are_the_base_ones`, `test_i845_external_only_run_katana_gains_one_last_argv_element` ; AJOUTÉ `_delivered` (lit un fichier à `BH52_HEAD`) | 1er : ffuf courant == ffuf b1f76c6 + l'`Accept` sans déclaration, == b1f76c6 avec ; httpx, nuclei, `header_args` toujours == b1f76c6. Les 2 autres lisaient l'ARBRE DE TRAVAIL : ils lisent `external.py` à `BH52_HEAD` (`1dbd9d8`), le delta BH52 committé ; I957 prend le relais. Assertions inchangées. Les autres I845 : NE PAS les toucher |
+| `tests/test_hunter_toolbelt.py` | `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | `allowed` += `"tests/test_recon_ffuf_accept.py"`, `"tests/test_recon_nmap_ffuf.py"`, commentaire `# BH60 (PLAN §BH60.6): per-FILE, compensated by I957` ; les autres fichiers y sont déjà |
+
+- `git add tests/test_recon_ffuf_accept.py` AVANT la gate : I824 et I845 refusent un fichier non suivi sous `tests/`.
+
+### BH60.7 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : `src/bughunter/tools/recon/external.py` (`run_ffuf` SEUL), `tests/test_recon_ffuf_accept.py` (NEUF, I951–I957), les 4 fichiers de §BH60.6. Interdits : `PLAN.md`, `README.md`, goldens, `tests/fixtures`, `tests/conftest.py`, tout autre fichier. S'il faut toucher autre chose : STOP et signaler (contrat à amender ici d'abord). Gate `./scripts/check.sh` VERTE, jamais `--no-verify` ; 2 skipped ; compte en HAUSSE vs **20151 passed**. Commit seulement sur PASS du reviewer ; ni merge, ni push.
+- **reviewer** — prémisse, généralité, rétrocompat octet pour octet avec `Accept` déclaré, nuclei identique, périmètre clos, aucune garde affaiblie (I844 / I845 bornés, pas vidés). Joue les mutants.
+- **verifier**, contexte frais, indépendant — refait l'Étape 0 EN AVEUGLE (sans lire §BH60.1), relance la gate, puis passe ADVERSE : retire le défaut de `run_ffuf`, montre qu'un test de COMPORTEMENT rougit (pas seulement I957 ou un argv épinglé), restaure, vérifie `git status` propre et la gate verte. Même exercice avec un `Accept` ajouté à `nuclei_argv`.
+
+**Mutants** (chacun ⇒ ≥ 1 test rouge) : M1 ajout supprimé ; M2 ajout inconditionnel ; M3 comparaison sensible à la casse ; M4 `startswith("accept")` au lieu de l'égalité ; M5 ajout AVANT `header_args()` ; M6 ajout en tête d'argv ; M7 valeur `text/html` ; M8 ajout doublé ; M9 ajout déplacé dans `header_args()` ; M10 ajout aussi dans `nuclei_argv` ; M11 ajout dans `run_nuclei` après `nuclei_argv` ; M12 `Accept` déclaré remplacé par `*/*` ; M13 `-rate` modifié ; M14 `-ac` ajouté ; M15 mot hors scope laissé dans la wordlist ; M16 ajout retiré de `run_katana` ou de `run_httpx` ; M17 (AVANT commit) constante ajoutée à `external.py` ; M18 (AVANT commit) fichier neuf sous `src/`.
+
+### BH60.8 Hypothèses prises (BH60)
+- **hyp. 1190** — ffuf SEUL : décision de l'utilisateur du 2026-12-24, après mesure. Le nom de branche garde « nuclei » tel que donné ; l'incrément s'appelle `recon-ffuf-accept`.
+- **hyp. 1191** — `HTTPX_ACCEPT` / `_httpx_accept_args` réutilisés tels quels malgré leur préfixe (comme hyp. 1049).
+- **hyp. 1192** — valeur `*/*` (hyp. 971, 1050) : un serveur conforme répond comme sans `Accept`.
+- **hyp. 1193** — un `Accept` déclaré se juge sur le NOM seul, casse ignorée, quelle que soit sa valeur (hyp. 1051).
+- **hyp. 1194** — sur un serveur exigeant, ffuf rapporte désormais des chemins qu'il manquait : effet voulu. Le nombre de requêtes ffuf ne change pas (mesuré : 2 avant, 2 après) ; les étapes suivantes voient ces chemins comme tout autre résultat en scope.
+- **hyp. 1195** — I957 trouve sa borne par `git log` au lieu d'une constante `BH60_HEAD` écrite par la tranche suivante : aucune tranche n'aura à rouvrir cette garde. Coût accepté : un correctif livré dans un commit séparé lui échappe (§BH60.4).
+- **hyp. 1196** — I844 (sources partagées) et I845 (`external.py`) se bornent à `BH52_HEAD`, pas à d865666 : c'est le delta exact de BH52. Les comparaisons d'ARGV d'I769 / I844 restent sur le code vivant : une prochaine tranche qui change un argv devra l'inverser, à dessein.
+- **hyp. 1197** — la sélection des templates nuclei est statique : 57 et 11 sont des ordres de grandeur fiables, pas la liste exacte exécutée par nuclei.
+- **hyp. 1198** — SUIVI, à décider par l'utilisateur : la calibration ffuf est inerte sur le binaire épinglé v2.3.0 (§BH60.5 L3), ce qui contredit §S6-1.7 (« `-acc` implique `-ac` », lu dans le source). Remède probable : ajouter `-ac` à côté des deux `-acc`, seules nos chaînes gardées étant alors demandées (mesuré). Une ligne d'argv, mais 2 requêtes de plus par cible et un drapeau que §S6-1.7 interdit : tranche à part.
+- **hyp. 1199** — version v1.103 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I951–I957, hyp. 1190–1199 ; base d865666, où BH26, BH68 et BH69 sont mergés. v1.99 (BH28, I902–I912) reste hors de cette base.

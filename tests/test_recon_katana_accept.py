@@ -161,6 +161,13 @@ def _show(rel: str) -> str:
     return shown.stdout.decode("utf-8")
 
 
+def _delivered(rel: str) -> str:
+    """``rel`` as BH52 delivered it: its committed delta, never the working tree."""
+    shown = _git("show", f"{BH52_HEAD}:{rel}")
+    assert shown is not None and shown.returncode == 0, rel
+    return shown.stdout.decode("utf-8")
+
+
 def _base_external(monkeypatch: pytest.MonkeyPatch) -> Any:
     """``external.py`` of b1f76c6 executed in a THROWAWAY module (the MH1 / HL1 pattern)."""
     _need_base()
@@ -391,11 +398,16 @@ def test_i844_httpx_ffuf_nuclei_argv_are_the_base_ones(
         headers: Sequence[tuple[str, str]]) -> None:
     base = _base_external(monkeypatch)
     now = _others(_NOW, tmp_path / "new", headers)
-    assert now == _others(base, tmp_path / "old", headers)
+    old = _others(base, tmp_path / "old", headers)
     declared = len(headers) > 1
-    assert [_header_values(a, "Accept") for a in now["httpx"]] == [
-        ["text/html"] if declared else ["*/*"]]
-    for tool in ("ffuf", "nuclei", "header_args"):
+    # BH60 (PLAN §BH60.6): ffuf == b1f76c6 + the Accept, last, unless one is declared; the
+    # others are still the b1f76c6 ones
+    (old_ffuf,) = old["ffuf"]
+    assert now == {**old, "ffuf": [old_ffuf if declared else [*old_ffuf, *ACCEPT_ARGS]]}
+    for tool in ("httpx", "ffuf"):
+        assert [_header_values(a, "Accept") for a in now[tool]] == [
+            ["text/html"] if declared else ["*/*"]], tool
+    for tool in ("nuclei", "header_args"):
         (argv,) = now[tool]
         assert _header_values(argv, "Accept") == (["text/html"] if declared else []), tool
         assert "Accept: */*" not in argv, tool
@@ -421,7 +433,8 @@ def _top_level_segments(source: str) -> dict[str, str]:
 def test_i844_the_shared_definitions_are_the_base_ones() -> None:
     _need_base()
     base = _top_level_segments(_show(EXTERNAL))
-    now = _top_level_segments((REPO / EXTERNAL).read_text("utf-8"))
+    # BH60 (PLAN §BH60.6): the BH52 delta is read as committed; I957 guards the later one
+    now = _top_level_segments(_delivered(EXTERNAL))
     for name in ("HTTPX_ACCEPT", "_httpx_accept_args", "run_httpx", "ReconIdentity",
                  "run_ffuf", "nuclei_argv", "parse_katana_output"):
         assert now[name] == base[name], name
@@ -499,7 +512,8 @@ def _argv_list(fn: ast.FunctionDef) -> ast.List:
 
 def test_i845_external_only_run_katana_gains_one_last_argv_element() -> None:
     _need_base()
-    base_src, now_src = _show(EXTERNAL), (REPO / EXTERNAL).read_text("utf-8")
+    # BH60 (PLAN §BH60.6): the BH52 delta is read as committed; I957 guards the later one
+    base_src, now_src = _show(EXTERNAL), _delivered(EXTERNAL)
     base, now = _definition_hashes(base_src), _definition_hashes(now_src)
     assert set(now) == set(base)  # nothing added, nothing removed
     assert {k for k in base if now[k] != base[k]} == {"run_katana"}

@@ -812,6 +812,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_scope_port_exclusion.py",
         # BH69 (PLAN §BH69.3): the parallel gate (dev dependency + check.sh), compensated by I946
         "pyproject.toml", "uv.lock", "scripts/check.sh",
+        # BH60 (PLAN §BH60.6): per-FILE, compensated by I957
+        "tests/test_recon_ffuf_accept.py", "tests/test_recon_nmap_ffuf.py",
     }
     assert changed <= allowed, changed - allowed
 

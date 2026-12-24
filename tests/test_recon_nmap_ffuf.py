@@ -276,7 +276,8 @@ FFUF_ENDPOINTS = [
 def _ffuf_argv(timeout: str = "115", target: str = TARGET) -> list[str]:
     return [FFUF, "-s", "-noninteractive", "-u", target, "-w", "wordlist.txt",
             "-acc", "bhcal-4f1c9e27", "-acc", "bhcal-a83d06b5e21f7c94", "-of", "json",
-            "-o", "/dev/stdout", "-rate", "7", "-maxtime", timeout, *HEADERS]
+            "-o", "/dev/stdout", "-rate", "7", "-maxtime", timeout, *HEADERS,
+            "-H", "Accept: */*"]  # BH60 (PLAN §BH60.6): the default Accept, last
 
 
 # --- I138: frozen surface --------------------------------------------------------------------
@@ -636,7 +637,8 @@ def test_ffuf_argv_is_exact(tmp_path: Path, timeout: float, maxtime: str) -> Non
     assert argv == _ffuf_argv(maxtime)
     assert argv[1:3] == list(FFUF_PINS)
     assert argv[argv.index("-w") + 1] == "wordlist.txt"
-    assert argv[-4:] == HEADERS
+    # BH60 (PLAN §BH60.6): the default Accept comes last, right after the identity headers
+    assert argv[-6:] == [*HEADERS, "-H", "Accept: */*"]
     assert not set(argv) & set(_FFUF_FORBIDDEN)
     acc = [i for i, a in enumerate(argv) if a == "-acc"]
     assert len(acc) == 2 and [argv[i + 1] for i in acc] == list(FFUF_CALIBRATION_WORDS)

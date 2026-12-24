@@ -1734,7 +1734,8 @@ def run_ffuf(
     scope, else it never reaches the wordlist file (written in the private HOME, never an
     operator path).
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``);
-    ``-maxtime`` stops ffuf (report written) before our timeout; every hit is re-filtered."""
+    ``-maxtime`` stops ffuf (report written) before our timeout; every hit is re-filtered.
+    BH60 (PLAN §BH60.3): the argv ends with :func:`_httpx_accept_args`, as for httpx."""
     if not runner.available(FFUF):
         return _skipped(FFUF, "ffuf not installed")
     reason = _ffuf_url_refusal(guard, url)
@@ -1765,6 +1766,7 @@ def run_ffuf(
         "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],
         "-of", "json", "-o", "/dev/stdout", "-rate", str(identity.rate_per_second),
         "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args(),
+        *_httpx_accept_args(identity),
     ]
     source = os.environ if env is None else env
     res = launch_isolated(runner, FFUF, argv, source=source, timeout=timeout,
