@@ -993,7 +993,9 @@ conditionals (`If-*`), per-request headers and `X-Bughunter-*` other than
   inside them, with no DNS resolution in the guard; a name asset never admits an IP literal.
   IP / CIDR exclusions work the same way, and every exclusion is checked first.
 - **Port exclusions** (`acme.com:8443`, `http://acme.com:8443/`) exclude that host on that port
-  only, whatever the scheme.
+  only, whatever the scheme. `acme.com:80` or `acme.com:443` also takes the bare host out of
+  recon, which probes both ports at once; to keep the other port, add it as a URL asset
+  (`https://acme.com/` or `http://acme.com/`).
 - **Path exclusions** (`https://acme.com/admin/*`) are matched on the canonical, decoded path,
   case-insensitively: `/%61dmin/`, `//admin/` and `/ADMIN/` are excluded too. A URL with a
   `.` / `..` segment is refused.

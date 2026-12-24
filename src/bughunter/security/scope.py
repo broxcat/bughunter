@@ -285,7 +285,9 @@ def host_port_rule(rule: str) -> tuple[str, int] | None:
     an explicit port that is NOT its scheme's default and a path that is empty, ``/`` or
     ``/*``. Every other form (host, wildcard, IP, CIDR, URL without a port or with a real path)
     is not a host:port rule and keeps its own treatment. The host is lower-cased, without
-    trailing dot nor brackets; the port is 1..65535."""
+    trailing dot nor brackets, an IPv4-mapped IPv6 (zone dropped) being ITS IPv4; the port is
+    1..65535. A URL whose host is a number (last label decimal or ``0x…``) without being a
+    strict IP names no host a judged IPv4 URL carries: not a rule either (v1.101.1)."""
     cleaned = _ESCAPE_RE.sub(r"\1", rule.strip())
     host: str | None
     port: int | None
@@ -307,6 +309,12 @@ def host_port_rule(rule: str) -> tuple[str, int] | None:
             return None
     host = (host or "").lower().rstrip(".")
     if not host or port is None or not 1 <= port <= 65535:
+        return None
+    literal = _ip_literal(host.partition("%")[0])
+    if isinstance(literal, ipaddress.IPv6Address) and literal.ipv4_mapped is not None:
+        host = str(literal.ipv4_mapped)
+    if (_SCHEME_RE.match(cleaned) and _ip_literal(host) is None
+            and re.fullmatch(r"[0-9]+|0x[0-9a-f]*", host.rpartition(".")[2])):
         return None
     return host, port
 

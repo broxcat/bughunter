@@ -1,6 +1,6 @@
 """BH68 — an exclusion with an explicit port (``h:44514``, ``http://h:44514/``) withdraws that
 host:port, and only that one, from ``ScopeGuard`` AND from the notebook (PLAN « Incrément
-BH68 », §BH68.8 I931–I943). No network, no model: only ``.example`` hosts and reserved IPs.
+BH68 », §BH68.8 I931–I944). No network, no model: only ``.example`` hosts and reserved IPs.
 """
 
 from __future__ import annotations
@@ -108,6 +108,20 @@ RULES: dict[str, tuple[str, int] | None] = {
     "http://h.example:443/": (H, 443), "https://h.example:80/": (H, 80),
     "http://*.x.example:8443/": ("*.x.example", 8443),
     "http://192.0.2.7:8080/": ("192.0.2.7", 8080), "http://[::1]:8443/": ("::1", 8443),
+    # an IPv4-mapped IPv6 is its IPv4, zone dropped (v1.101.1)
+    "[::ffff:192.0.2.7]:8080": ("192.0.2.7", 8080), "[::ffff:c000:207]:8080": ("192.0.2.7", 8080),
+    "[0:0:0:0:0:ffff:c000:207]:8080": ("192.0.2.7", 8080),
+    "http://[::ffff:192.0.2.7]:8080/": ("192.0.2.7", 8080),
+    "http://[::ffff:c000:207]:8080/": ("192.0.2.7", 8080),
+    "http://[::ffff:192.0.2.7%eth0]:8080/": ("192.0.2.7", 8080),
+    # ... and only that embedding (hyp. 1179)
+    "[::192.0.2.7]:8080": ("::192.0.2.7", 8080),
+    "[64:ff9b::192.0.2.7]:8080": ("64:ff9b::192.0.2.7", 8080),
+    # a number that is not a strict IPv4: never a rule as a URL, this very spelling when bare
+    "http://3221225991:8080/": None, "http://0xc0000207:8080/": None,
+    "http://192.0.519:8080/": None, "http://0XC0000207.:8080/": None,
+    "http://192.0.2.007:8080/": None, "3221225991:8080": ("3221225991", 8080),
+    "http://0xc0000207.example:8080/": ("0xc0000207.example", 8080),
     # a whole host, unchanged
     "::1": None, "2001:db8::1:8443": None, "[::1]": None, "h": None, "h.example": None,
     "*.x.example": None, "192.0.2.7": None, "10.0.0.0/8": None, "2001:db8::/32": None,
@@ -119,6 +133,7 @@ RULES: dict[str, tuple[str, int] | None] = {
     # malformed
     "h.example:99999": None, "h.example:65536": None, "h.example:0": None,
     "h.example:abc": None, "h.example:": None, ":8080": None, ".:8080": None,
+    "h.example:44514/": None, "h.example:44000-45000": None,
     "h.example:8443/admin": None, "h.example:8443x": None, "h.example:445140": None,
     "h.example:008443": None, "10.0.0.0/8:80": None, "h.example:-80": None,
     "h.example:80:90": None, "h.example: 80": None, "h .example:80": None,
@@ -542,6 +557,44 @@ def test_i942_malformed_rules_never_raise_more_than_the_base(rule: str) -> None:
             _split_exclusions([rule])
     else:
         _split_exclusions([rule])
+
+
+# --- I944: the equivalent spellings of an IPv4 (v1.101.1) ----------------------------------------
+
+@pytest.mark.parametrize("rule", [
+    "[::ffff:192.0.2.7]:8080", "[::ffff:c000:207]:8080", "[0:0:0:0:0:ffff:c000:207]:8080",
+    "http://[::ffff:192.0.2.7]:8080/", "http://[::ffff:c000:207]:8080/",
+    "http://[::ffff:192.0.2.7%eth0]:8080/", "192.0.2.7:8080"])
+def test_i944_an_equivalent_ipv4_spelling_opens_no_hole(rule: str) -> None:
+    # an IPv4 asset does not cover the mapped spelling: both are needed
+    assets = ("192.0.2.0/24", "::ffff:192.0.2.7")
+    open_guard = guard_of(scope(*assets))
+    guard = guard_of(scope(*assets, exclusions=(rule,)))
+    for host in ("192.0.2.7", "[::ffff:192.0.2.7]", "[::ffff:c000:207]"):
+        url = f"http://{host}:8080/"
+        assert open_guard.check_url(url, "PASSIVE_RECON").reason == "ALLOW"  # not vacuous
+        assert is_port_excluded(url, [rule])
+        assert guard.check_url(url, "PASSIVE_RECON").reason == "EXCLUDED"
+        assert guard.covers_url(url) is False
+    for url in ("http://192.0.2.7/", "http://192.0.2.7:80/", "http://[::ffff:192.0.2.7]/",
+                "http://192.0.2.8:8080/"):
+        assert not is_port_excluded(url, [rule])
+        assert guard.check_url(url, "PASSIVE_RECON").reason == "ALLOW"
+        assert guard.covers_url(url) is True
+
+
+def test_i944_a_plain_ipv6_rule_is_unchanged() -> None:
+    assert host_port_rule("[2001:DB8::1]:8443") == ("2001:db8::1", 8443)
+
+
+@pytest.mark.parametrize("rule", ["http://3221225991:8080/", "http://0xc0000207:8080/",
+                                  "http://192.0.519:8080/"])
+def test_i944_a_numeric_url_host_keeps_its_former_treatment(rule: str) -> None:
+    assert _split_exclusions([rule]) == ([], ["/"])
+    sc = scope("192.0.2.0/24", exclusions=(rule,))
+    assert guard_of(sc).covers_url("http://192.0.2.7:8080/") is False
+    assert guard_of(sc).covers_url("http://192.0.2.8/") is False  # everything, as before BH68
+    assert _url_in_scope(sc, "http://192.0.2.7:8080/")  # the notebook ignores it, as before
 
 
 # --- I943: perimeter -----------------------------------------------------------------------------
