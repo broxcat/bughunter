@@ -1224,8 +1224,11 @@ def test_i927_case_trailing_dot_and_ipv6() -> None:
     v6 = "2001:db8::7"
     entry = host_entry([f"http://[{v6}]:{PORT}/"], host=v6)
     assert_kept(host_route(scope(v6), entry), v6)
-    # known limit (hyp. 1168): an IPv6 literal URL asset authorises nothing, on any port
-    assert_refused(host_route(scope(f"http://[{v6}]:{PORT}/"), entry), ambiguous=(v6,))
+    # BH67 (PLAN §BH67.6): an IPv6 literal URL asset authorises its exact origin, and only it
+    assert_kept(host_route(scope(f"http://[{v6}]:{PORT}/"), entry), v6)
+    for seen in (f"http://[{v6}]:9000/", f"https://[{v6}]:{PORT}/", f"http://[{v6}]/"):
+        assert_refused(host_route(scope(f"http://[{v6}]:{PORT}/"), host_entry([seen], host=v6)),
+                       ambiguous=(v6,))
 
 
 # --- I928: merged entries ----------------------------------------------------------------------

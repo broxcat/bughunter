@@ -230,6 +230,12 @@ DOT_SEGMENT_CORPUS_URLS = frozenset({
     "https://203.0.113.5/app/..%3b/admin", "https://203.0.113.5/app/.;/x",
     "https://[2001:db8::1]/x/..",
 })
+# BH67 (PLAN §BH67.6): what an IPv6 literal URL asset gains over 1470b0e, written by hand; the
+# OLD_* tables stay as recorded.
+BH67_HOST_GAINS: dict[str, tuple[str, ...]] = {
+    "https://[2001:db8::1]/": ("2001:db8::1", "2001:DB8::1", "2001:0db8:0:0::1")}
+BH67_URL_GAINS: dict[str, tuple[str, ...]] = {
+    "https://[2001:db8::1]/": ("https://[2001:db8::1]/",)}
 
 
 @pytest.mark.parametrize("raw", list(CORPUS_ASSETS))
@@ -237,14 +243,15 @@ def test_i179_host_verdicts_identical_to_1470b0e(raw: str) -> None:
     asset = _a(raw)
     assert asset.fmt == CORPUS_ASSETS[raw]
     got = tuple(h for h in CORPUS_HOSTS if asset_allows_host(asset, h))
-    assert got == OLD_HOST_ADMITS[raw]
+    assert got == OLD_HOST_ADMITS[raw] + BH67_HOST_GAINS.get(raw, ())
 
 
 @pytest.mark.parametrize("raw", list(CORPUS_ASSETS))
 def test_i179_url_verdicts_only_lose_dot_segments_vs_1470b0e(raw: str) -> None:
     asset = _a(raw)
     got = tuple(u for u in CORPUS_URLS if asset_allows_url(asset, u))
-    assert got == tuple(u for u in OLD_URL_ADMITS[raw] if u not in DOT_SEGMENT_CORPUS_URLS)
+    kept = tuple(u for u in OLD_URL_ADMITS[raw] if u not in DOT_SEGMENT_CORPUS_URLS)
+    assert got == kept + BH67_URL_GAINS.get(raw, ())
 
 
 # --- I180 alternate forms refused, never an exception -----------------------------------------

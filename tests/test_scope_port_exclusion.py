@@ -41,6 +41,7 @@ HUNT_ROOT = SRC / "skills" / "hunt"
 FIXTURE = REPO / "tests" / "fixtures" / "notebook_ws" / "demo.example"
 DRAFT = "findings/fd_1a2b3c4d5e6f708192a3b4c5.md"
 BH68_BASE = "1fb6a16"
+BH68_HEAD = "e756378"  # BH67 (PLAN §BH67.6): I943 is bound to the committed BH68 delta
 
 H = "h.example"
 PORT = 44514  # any non-standard port: nothing in src/ knows it
@@ -612,14 +613,14 @@ I943_TABLE: dict[str, tuple[set[str], set[str], list[str]]] = {
 }
 
 
-def _base_source(rel: str) -> str:
+def _base_source(rel: str, rev: str = BH68_BASE) -> str:
     try:
-        shown = subprocess.run(["git", "show", f"{BH68_BASE}:{rel}"], cwd=REPO,
+        shown = subprocess.run(["git", "show", f"{rev}:{rel}"], cwd=REPO,
                                capture_output=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
         pytest.skip("git unavailable")
     if shown.returncode != 0:
-        pytest.skip(f"git history unavailable: {BH68_BASE} is absent")
+        pytest.skip(f"git history unavailable: {rev} is absent")
     return shown.stdout.decode("utf-8")
 
 
@@ -662,10 +663,10 @@ def _changed(old: dict[str, str], new: dict[str, str]) -> set[str]:
 
 @pytest.mark.parametrize("name", list(I943_TABLE))
 def test_i943_perimeter(name: str) -> None:
-    # To be bounded to BH68_BASE..BH68_HEAD by the next tranche touching one of these files.
+    # BH67 (PLAN §BH67.6): BH68_BASE..BH68_HEAD, both by `git show`, never the working tree.
     modified, added, imports = I943_TABLE[name]
     old = ast.parse(_base_source(f"src/bughunter/{name}"))
-    new = ast.parse((SRC / name).read_text(encoding="utf-8"))
+    new = ast.parse(_base_source(f"src/bughunter/{name}", BH68_HEAD))
     was, now = _definitions(old.body), _definitions(new.body)
     assert set(now) - set(was) == added
     assert [k for k in now if k not in added] == list(was)  # nothing removed nor reordered

@@ -40,6 +40,8 @@ _SLASH_RUN_RE = re.compile(r"/{2,}")
 _HOST_PORT_RE: Final = re.compile(
     r"(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[^\s:/?#@\\\[\]]+)):(?P<port>[0-9]{1,5})")
 _DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+# BH67 (PLAN §BH67.3): an exclusion written with a BRACKETED IPv6 literal, alone or as a CIDR.
+_BRACKETED_NET_RE: Final = re.compile(r"\[([^\[\]/]*:[^\[\]/]*)\](/[0-9]{1,3})?")
 
 
 class ScopeError(ValueError):
@@ -257,7 +259,8 @@ def is_excluded(host: str, exclusions: list[str]) -> bool:
 
 
 def _is_excluded_as_is(host: str, exclusions: list[str]) -> bool:
-    """The pre-S6-4 ``is_excluded`` body, unchanged: ``host`` compared exactly as given."""
+    """The pre-S6-4 ``is_excluded`` body: ``host`` compared exactly as given. BH67 (PLAN
+    §BH67.3): an IPv6 rule may be bracketed, ``[2001:db8::1]`` or ``[2001:db8::]/64``."""
     for rule in exclusions:
         if matches_host(host, rule):
             return True
@@ -268,8 +271,10 @@ def _is_excluded_as_is(host: str, exclusions: list[str]) -> bool:
         return False
     mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
     for rule in exclusions:
+        bare = _BRACKETED_NET_RE.fullmatch(rule)  # BH67: read as the guard already reads it
         try:
-            network = ipaddress.ip_network(rule, strict=False)
+            network = ipaddress.ip_network(
+                rule if bare is None else bare[1] + (bare[2] or ""), strict=False)
         except ValueError:
             continue
         if address in network or (mapped is not None and mapped in network):
@@ -397,13 +402,38 @@ def parse_http_url(value: str) -> _ParsedUrl | None:
     )
 
 
+def _asset_url(asset: ScopeAsset) -> _ParsedUrl | None:
+    """The URL a ``URL`` asset authorises, parsed for COMPARISON only (BH67, PLAN §BH67.3).
+
+    ``normalized`` holds an IPv6 host without its brackets, hence unreadable: they are put back
+    here around ``hostname``, whose exact text is known, never guessed from the string.
+    ``normalized`` itself is a recon seed and a campaign key: it must not change. An IPv6 host
+    with a zone id authorises nothing."""
+    host = asset.hostname
+    if host is None or ":" not in host:
+        return parse_http_url(asset.normalized)
+    scheme, _, rest = asset.normalized.partition("://")
+    if _ip_literal(host) is None or not rest.startswith(host):
+        return None
+    return parse_http_url(f"{scheme}://[{host}]{rest[len(host):]}")
+
+
+def _same_host(allowed: str, host: str) -> bool:
+    """Two spellings of ONE IPv6 address are the same host; anything else is compared as text.
+    An IPv4 is never its IPv4-mapped IPv6 (BH67, PLAN §BH67.3)."""
+    address = _ip_literal(allowed)
+    if isinstance(address, ipaddress.IPv6Address):
+        return address == _ip_literal(host)
+    return allowed == host
+
+
 def asset_allows_host(asset: ScopeAsset, hostname: str) -> bool:
     """True if ``asset`` authorises requests to ``hostname``."""
     try:
         host = hostname.lower()
         if asset.fmt == "URL":
-            split = parse_http_url(asset.normalized)
-            return split is not None and split.hostname == host
+            split = _asset_url(asset)
+            return split is not None and _same_host(split.hostname, host)
         if asset.fmt in ("DOMAIN", "SUBDOMAIN", "HOSTNAME", "WILDCARD_DOMAIN"):
             normalized_host = host if asset.fmt == "HOSTNAME" else normalize_fqdn(host)
             return matches_host(normalized_host, asset.normalized)
@@ -475,11 +505,12 @@ def asset_allows_url(asset: ScopeAsset, value: str) -> bool:
         return False
     if asset.fmt != "URL":
         return True
-    allowed = parse_http_url(asset.normalized)
+    allowed = _asset_url(asset)
     if allowed is None:
         return False
     path = allowed.path.rstrip("/")
-    return _origin(split) == _origin(allowed) and (
+    # The host is already judged above: its spelling is levelled, scheme and port decide (BH67).
+    return _origin(replace(split, hostname=allowed.hostname)) == _origin(allowed) and (
         not path or split.path == path or split.path.startswith(f"{path}/")
     )
 

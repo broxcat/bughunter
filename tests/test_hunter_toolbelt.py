@@ -816,6 +816,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_recon_ffuf_accept.py", "tests/test_recon_nmap_ffuf.py",
         # BH70 (PLAN §BH70.6): per-FILE, compensated by I964
         "tests/test_recon_ffuf_calibration.py",
+        # BH67 (PLAN §BH67.6): per-FILE, compensated by I975
+        "tests/test_scope_ip_cidr.py", "tests/test_scope_ipv6.py",
     }
     assert changed <= allowed, changed - allowed
 
