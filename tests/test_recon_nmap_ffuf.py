@@ -275,7 +275,8 @@ FFUF_ENDPOINTS = [
 
 def _ffuf_argv(timeout: str = "115", target: str = TARGET) -> list[str]:
     return [FFUF, "-s", "-noninteractive", "-u", target, "-w", "wordlist.txt",
-            "-acc", "bhcal-4f1c9e27", "-acc", "bhcal-a83d06b5e21f7c94", "-of", "json",
+            # BH70 (PLAN §BH70.6): -ac turns the calibration on, the two -acc feed it
+            "-ac", "-acc", "bhcal-4f1c9e27", "-acc", "bhcal-a83d06b5e21f7c94", "-of", "json",
             "-o", "/dev/stdout", "-rate", "7", "-maxtime", timeout, *HEADERS,
             "-H", "Accept: */*"]  # BH60 (PLAN §BH60.6): the default Accept, last
 
@@ -624,8 +625,9 @@ def test_ffuf_empty_wordlist_launches_nothing(tmp_path: Path, monkeypatch: pytes
 
 # --- I146: ffuf argv -------------------------------------------------------------------------
 
+# BH70 (PLAN §BH70.6): -ac left this list; it is allowed only next to the two guarded -acc
 _FFUF_FORBIDDEN = ("-r", "-x", "-replay-proxy", "-recursion", "-e", "-D", "-request", "-config",
-                   "-ac", "-ach", "-acs", "-mode", "-input-cmd", "-input-shell")
+                   "-ach", "-acs", "-mode", "-input-cmd", "-input-shell")
 
 
 @pytest.mark.parametrize(("timeout", "maxtime"), [(120.0, "115"), (3, "1"), (5.9, "1"),
@@ -642,6 +644,7 @@ def test_ffuf_argv_is_exact(tmp_path: Path, timeout: float, maxtime: str) -> Non
     assert not set(argv) & set(_FFUF_FORBIDDEN)
     acc = [i for i, a in enumerate(argv) if a == "-acc"]
     assert len(acc) == 2 and [argv[i + 1] for i in acc] == list(FFUF_CALIBRATION_WORDS)
+    assert argv.count("-ac") == 1 and argv.index("-ac") == acc[0] - 1  # BH70 (PLAN §BH70.6): once
     assert runner.stdins == [None]
 
 
@@ -672,7 +675,8 @@ def test_calibration_strings_are_covered_by_the_real_guard(tmp_path: Path) -> No
     step = _ffuf(tmp_path, runner, ["login", "admin", "admin-panel", "x"], guard=guard)
     _ffuf(tmp_path, runner, ["login", "admin", "admin-panel", "x"], guard=guard)
     argv = runner.calls[0]
-    assert "-ac" not in argv and runner.calls[0] == runner.calls[1]
+    # BH70 (PLAN §BH70.6): -ac, always with the guarded strings
+    assert argv.count("-ac") == 1 and runner.calls[0] == runner.calls[1]
     values = [argv[i + 1] for i, a in enumerate(argv) if a == "-acc"]
     assert values == list(FFUF_CALIBRATION_WORDS)
     assert all(guard.covers_url(f"{BASE}/{v}") for v in values)

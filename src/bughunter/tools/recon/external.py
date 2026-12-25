@@ -1619,11 +1619,12 @@ FFUF_WORD_MAX = 256
 # fullmatch only; on top of it, no "." / ".." segment: ffuf requests base/<word>, so a
 # traversal, an encoding or a backslash could escape a path-prefix asset or an exclusion.
 FFUF_WORD_RE = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?")
-# Calibration (S6-1.7): ffuf's built-in -ac strategies request base/admin<rand>,
-# base/.htaccess<rand>… that the guard never sees. -acc makes ffuf use ONLY these fixed
-# strings (FUZZ replaced in the same -u template => base/<string>), each checked by the guard
-# before launch; two distinct lengths keep a path-length-dependent response detectable. No
-# randomness => a deterministic argv. A refused string => no launch (fail closed, no -ac).
+# Calibration (S6-1.7, BH70): only -ac turns it on (-acc does not, whatever ffuf's help says).
+# ALONE, -ac requests strings of its own, base/admin<rand>, base/.htaccess<rand>… that the guard
+# never sees. With -acc, ffuf requests ONLY these fixed strings (FUZZ replaced in the same -u
+# template => base/<string>), each checked by the guard before launch; two distinct lengths keep
+# a path-length-dependent response detectable. No randomness => a deterministic argv. A refused
+# string => no launch (fail closed). So: -ac and both -acc, or nothing.
 FFUF_CALIBRATION_WORDS = ("bhcal-4f1c9e27", "bhcal-a83d06b5e21f7c94")
 # Closed, ordered: the first that applies is the reason; the URL itself is NEVER echoed.
 FFUF_URL_REFUSALS = (
@@ -1735,7 +1736,8 @@ def run_ffuf(
     operator path).
     Isolated launch (:func:`launch_isolated`, allowlist from ``env``/``os.environ``);
     ``-maxtime`` stops ffuf (report written) before our timeout; every hit is re-filtered.
-    BH60 (PLAN §BH60.3): the argv ends with :func:`_httpx_accept_args`, as for httpx."""
+    BH60 (PLAN §BH60.3): the argv ends with :func:`_httpx_accept_args`, as for httpx.
+    BH70 (PLAN §BH70.3): ``-ac`` turns the calibration on, never without both ``-acc``."""
     if not runner.available(FFUF):
         return _skipped(FFUF, "ffuf not installed")
     reason = _ffuf_url_refusal(guard, url)
@@ -1763,7 +1765,7 @@ def run_ffuf(
     data = ("\n".join(kept) + "\n").encode("utf-8")  # ASCII by construction
     argv = [
         FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH,
-        "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],
+        "-ac", "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],
         "-of", "json", "-o", "/dev/stdout", "-rate", str(identity.rate_per_second),
         "-maxtime", str(max(1, int(timeout) - 5)), *identity.header_args(),
         *_httpx_accept_args(identity),

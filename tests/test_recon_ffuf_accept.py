@@ -42,6 +42,7 @@ from bughunter.tools.recon.external import (
 from test_recon_httpx_accept import (
     Launch,
     Server,
+    _auto_calibrated,
     _definition_hashes,
     _header_values,
     _imports,
@@ -186,11 +187,12 @@ def test_i951_default_argv_is_the_base_one_plus_the_accept_at_the_end(
     argv = _ffuf_shot(_NOW, tmp_path / "new", headers, rps=rps, timeout=timeout).argv
     old = _ffuf_shot(base, tmp_path / "old", headers, rps=rps, timeout=timeout).argv
     assert _accept_count(old) == 0  # CONTROL: d865666 sends none
-    assert argv == [*old, *ACCEPT_ARGS]
+    # BH70 (PLAN §BH70.6): + -ac, right before the first -acc
+    assert argv == [*_auto_calibrated(old), *ACCEPT_ARGS]
     extra = [x for name, value in headers for x in ("-H", f"{name}: {value}")]
     assert argv == [
         "ffuf", "-s", "-noninteractive", "-u", "https://h.test/FUZZ", "-w", "wordlist.txt",
-        "-acc", "bhcal-4f1c9e27", "-acc", "bhcal-a83d06b5e21f7c94", "-of", "json",
+        "-ac", "-acc", "bhcal-4f1c9e27", "-acc", "bhcal-a83d06b5e21f7c94", "-of", "json",
         "-o", "/dev/stdout", "-rate", str(rps), "-maxtime", maxtime,
         "-H", "User-Agent: bh/1.0", *extra, "-H", "Accept: */*"]
     assert argv[-2:] == ACCEPT_ARGS
@@ -202,7 +204,8 @@ def test_i951_a_neighbour_header_does_not_suppress_the_accept(tmp_path: Path, ba
                                                               name: str) -> None:
     headers = [RESEARCHER, (name, "fr")]
     argv = _ffuf_shot(_NOW, tmp_path / "new", headers).argv
-    assert argv == [*_ffuf_shot(base, tmp_path / "old", headers).argv, *ACCEPT_ARGS]
+    old = _ffuf_shot(base, tmp_path / "old", headers).argv
+    assert argv == [*_auto_calibrated(old), *ACCEPT_ARGS]  # BH70 (PLAN §BH70.6): + -ac
     assert _header_values(argv, "Accept") == ["*/*"]
     assert _header_values(argv, name) == ["fr"]
 
@@ -212,8 +215,8 @@ def test_i951_a_neighbour_header_does_not_suppress_the_accept(tmp_path: Path, ba
 def test_i951_the_scheme_and_the_port_do_not_matter(tmp_path: Path, base: Any, url: str) -> None:
     argv = _ffuf_shot(_NOW, tmp_path / "new", (RESEARCHER,), url=url).argv
     assert argv[argv.index("-u") + 1] == f"{url}FUZZ"
-    assert argv == [*_ffuf_shot(base, tmp_path / "old", (RESEARCHER,), url=url).argv,
-                    *ACCEPT_ARGS]
+    old = _ffuf_shot(base, tmp_path / "old", (RESEARCHER,), url=url).argv
+    assert argv == [*_auto_calibrated(old), *ACCEPT_ARGS]  # BH70 (PLAN §BH70.6): + -ac
 
 
 # === I952 the declared Accept is respected, byte for byte =====================================
@@ -226,7 +229,8 @@ def test_i952_a_declared_accept_leaves_the_base_argv_byte_identical(
     declared = (name, value)
     headers = [declared, RESEARCHER] if first else [RESEARCHER, declared]
     argv = _ffuf_shot(_NOW, tmp_path / "new", headers).argv
-    old = _ffuf_shot(base, tmp_path / "old", headers).argv
+    # BH70 (PLAN §BH70.6): the base argv + -ac, the declared Accept still untouched
+    old = _auto_calibrated(_ffuf_shot(base, tmp_path / "old", headers).argv)
     assert len(argv) == len(old)
     assert all(a == b for a, b in zip(argv, old, strict=True))
     assert _header_values(argv, "Accept") == [value]  # not overwritten...
@@ -326,7 +330,8 @@ def test_i954_the_launch_is_the_base_one_but_for_the_accept(
                              ("-acc", ["bhcal-4f1c9e27", "bhcal-a83d06b5e21f7c94"]),
                              ("-u", [f"{APP}FUZZ"]), ("-w", ["wordlist.txt"])):
             assert [argv[i + 1] for i, a in enumerate(argv) if a == flag] == values, flag
-        assert "-ac" not in argv
+        # BH70 (PLAN §BH70.6): the only other delta
+        assert argv.count("-ac") == (1 if shot is new else 0)
         assert shot.wordlist == KEPT  # the bytes ffuf reads: nothing excluded nor invalid
     assert (new.stdin, new.timeout, new.wordlist) == (old.stdin, old.timeout, old.wordlist)
     assert new.stdin is None and new.timeout == timeout

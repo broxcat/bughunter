@@ -416,6 +416,12 @@ def test_i769_the_shared_headers_and_the_other_tools_get_no_accept(tmp_path: Pat
         assert _header_values(argv, "Accept") == accepts[argv[0]], argv
 
 
+def _auto_calibrated(argv: Sequence[str]) -> list[str]:
+    """BH70 (PLAN §BH70.6): an older ffuf argv + ``-ac``, right before its first ``-acc``."""
+    at = list(argv).index("-acc")
+    return [*argv[:at], "-ac", *argv[at:]]
+
+
 def test_i769_the_other_tools_argv_is_the_c8dc52d_one(tmp_path: Path,
                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     base = _base_external(monkeypatch)
@@ -424,7 +430,8 @@ def test_i769_the_other_tools_argv_is_the_c8dc52d_one(tmp_path: Path,
     # BH52 (PLAN §BH52.6): katana == c8dc52d + the Accept, last
     assert katana == [*old_katana, "-H", "Accept: */*"]
     # BH60 (PLAN §BH60.6): so is ffuf; nuclei unchanged
-    assert ffuf == [*old_ffuf, "-H", "Accept: */*"]
+    # BH70 (PLAN §BH70.6): + -ac, right before the first -acc
+    assert ffuf == [*_auto_calibrated(old_ffuf), "-H", "Accept: */*"]
     assert nuclei == old_nuclei
 
 

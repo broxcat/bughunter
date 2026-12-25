@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.103 — BH60 (recon-ffuf-accept, §BH60, CONTRAT ; base d865666) : `run_ffuf` termine son argv par `*_httpx_accept_args(identity)`, comme `run_httpx` (HL1) et `run_katana` (BH52) : `Accept: */*` par défaut, rien si l'opérateur déclare un `Accept` (casse ignorée), argv alors OCTET POUR OCTET celui de d865666. Sur un serveur exigeant, avec le vrai ffuf et l'argv du pipeline : `/admin` manqué avant, trouvé après (§BH60.1). SEULE définition `src/` amendée : `run_ffuf`. nuclei est EXCLU, décision de l'utilisateur (2026-12-24) : il envoie déjà `Accept: */*` sur ses templates classiques, et un `-H Accept` ÉCRASERAIT l'`Accept` propre à 11 templates du sweep ; `nuclei_argv` reste identique et un test le garde. Scope, UA, `-rate`, exclusions, wordlist, chaînes `-acc` INCHANGÉS ; aucun golden ne bouge. La garde de périmètre I957 se borne seule au commit livré. Suivi constaté, préexistant, non corrigé : `-acc` sans `-ac` n'active pas la calibration du ffuf épinglé (hyp. 1198). I951–I957, hyp. 1190–1199.**
+> **Statut : v1.104 — BH70 (recon-ffuf-autocalibration, §BH70, CONTRAT ; base 3f329ff) : `run_ffuf` passe `-ac` juste avant ses deux `-acc`. Sans `-ac`, le ffuf épinglé ne calibre pas, malgré son aide : sur un hôte qui répond 200 à tout, chaque mot devenait un résultat (24/24). Avec `-ac`, 0/24, et les mêmes vrais chemins sur un hôte normal (5/24 avant et après). Seules nos 2 chaînes gardées sont demandées en plus. `-ac` SEUL reste interdit (MESURÉ : 6 chaînes aléatoires que le guard ne voit pas) : `-ac` avec les deux `-acc`, ou aucun lancement. §S6-1.7 amendé. Limites : une vraie page semblable à la réponse attrape-tout est écartée aussi ; ces 2 requêtes échappent à `-rate`. SEULE définition `src/` amendée : `run_ffuf`. Accept (BH60), scope, UA, `-rate`, exclusions, wordlist INCHANGÉS ; README corrigé ; aucun golden ne bouge. Ferme hyp. 1198. I958–I964, hyp. 1200–1209.**
+>
+> **Historique — v1.103 — BH60 (recon-ffuf-accept, §BH60, CONTRAT ; base d865666) : `run_ffuf` termine son argv par `*_httpx_accept_args(identity)`, comme `run_httpx` (HL1) et `run_katana` (BH52) : `Accept: */*` par défaut, rien si l'opérateur déclare un `Accept` (casse ignorée), argv alors OCTET POUR OCTET celui de d865666. Sur un serveur exigeant, avec le vrai ffuf et l'argv du pipeline : `/admin` manqué avant, trouvé après (§BH60.1). SEULE définition `src/` amendée : `run_ffuf`. nuclei est EXCLU, décision de l'utilisateur (2026-12-24) : il envoie déjà `Accept: */*` sur ses templates classiques, et un `-H Accept` ÉCRASERAIT l'`Accept` propre à 11 templates du sweep ; `nuclei_argv` reste identique et un test le garde. Scope, UA, `-rate`, exclusions, wordlist, chaînes `-acc` INCHANGÉS ; aucun golden ne bouge. La garde de périmètre I957 se borne seule au commit livré. Suivi constaté, préexistant, non corrigé : `-acc` sans `-ac` n'active pas la calibration du ffuf épinglé (hyp. 1198). I951–I957, hyp. 1190–1199.**
 >
 > **Historique — v1.102 — BH69 (xdist-gate, §BH69, CONTRAT ; base 31d8eca) : `scripts/check.sh` lance `uv run pytest -n auto --dist loadscope` au lieu de `uv run pytest` ; `pytest-xdist` rejoint `pytest` dans `[dependency-groups] dev` ; `uv.lock` suit. pytest à la main et `make check-all` restent série ; ruff, mypy et `src/` ne bougent pas. L'isolation vient des processus et de `tmp_path`, pas de `loadscope` (§BH69.4). La liste fermée d'I669 gagne les trois fichiers du gate, accord de l'utilisateur (§BH69.3, hyp. 1182). Balayage : 24 exécutions parallèles, dont 3 en ordre aléatoire, toutes vertes ; cela borne le risque d'instabilité sans l'exclure. Vérification adverse : gate rouge 5 fois sur 5 avec des tests xdist-unsafe temporaires, retirés depuis, mais une collision très brève et une dépendance d'ordre interne lui échappent (§BH69.7). Trou v1.99–v1.101.1 / I902–I944 : BH28, BH26 et BH68, non mergés (hyp. 1180). I945–I950, hyp. 1180–1189.**
 >
@@ -712,6 +714,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.104 (2026-12-25, BH70 recon-ffuf-autocalibration — l'auto-calibration de ffuf est réellement active)** : contrat architect, base 3f329ff, branche `feat/bh70-ffuf-autocalibration`. Voir §BH70 (fin du fichier). CONTRAT CHANGÉ : l'argv de `run_ffuf` gagne `-ac` juste avant le premier `-acc`, rien d'autre dans `src/` hors commentaire et docstring ; §S6-1.7 points 3, 5, 6 et fait (2) amendés, hyp. 374 précisée. INCHANGÉS : `FFUF_CALIBRATION_WORDS`, sa vérification par le guard, `HTTPX_ACCEPT`, `_httpx_accept_args`, `header_args()`, les autres outils, goldens. README : bloc ffuf corrigé. Tests : fichier neuf `tests/test_recon_ffuf_calibration.py` (I958–I964) ; 5 fichiers amendés (§BH70.6). Ferme hyp. 1198 et §BH60.5 L3. Débloque : core-engineer.
 - **v1.103 (2026-12-24, BH60 recon-ffuf-accept — ffuf envoie `Accept: */*` par défaut, l'`Accept` déclaré par l'opérateur est respecté ; nuclei exclu sur décision de l'utilisateur)** : contrat architect, base d865666, branche `feat/bh60-ffuf-nuclei-accept` (nom donné par l'utilisateur, conservé). Voir §BH60 (fin du fichier). CONTRAT CHANGÉ : `run_ffuf` finit par `*_httpx_accept_args(identity)`, rien d'autre dans `src/`. INCHANGÉS : `HTTPX_ACCEPT`, `_httpx_accept_args`, `header_args()`, `run_httpx`, `run_katana`, `nuclei_argv`, `run_nuclei`, goldens. Tests : fichier neuf `tests/test_recon_ffuf_accept.py` (I951–I957) ; 4 fichiers amendés (§BH60.6), dont I844 / I845 bornés au delta BH52 committé. Ferme la part ffuf de hyp. 1058 et de §BH52.5 L1 ; part nuclei TRANCHÉE (non ajouté). Débloque : core-engineer.
 - **v1.102 (2026-12-24, BH69 xdist-gate — le gate local lance pytest en parallèle)** : contrat architect, base 31d8eca, branche `feat/bh69-xdist-gate`. Voir §BH69 (fin du fichier). Diff : `pyproject.toml`, `uv.lock`, `scripts/check.sh`, la liste `allowed` d'I669 (accord de l'utilisateur, hyp. 1182) et PLAN.md. Aucun changement produit, aucun nouveau test.
 - **v1.101.1 (2026-12-24, BH68 — écritures équivalentes d'une IPv4 dans une règle hôte:port, et `:80`/`:443` nues tranchées par l'utilisateur)** : amendement de v1.101 après livraison (f116b43), sur deux décisions de l'utilisateur. (1) `h:80` et `h:443` nues restent honorées, dérogation explicite à « :80/:443 inchangées » : l'hôte nu sort du recon, et `*.x:80` en sort tous les sous-domaines découverts (hyp. 1175, §BH68.6). (2) Dans une règle hôte:port, une IPv6 mappée vaut son IPv4 ; une URL dont l'hôte est une IPv4 en écriture numérique non stricte reprend son traitement d'avant BH68 (tout refusé si `detect_scope_asset` l'accepte, sinon ignorée : §BH68.3). CONTRAT CHANGÉ : `host_port_rule` seul ; `is_excluded` inchangé. README précisé. I944, hyp. 1179, suivis S6–S10. Débloqués : core-engineer (`security/scope.py`, `tests/test_scope_port_exclusion.py`, `README.md`), puis reviewer et verifier.
@@ -4129,7 +4132,8 @@ Les autres défauts (115–120, 122–126, 128–134) sont confirmés tels quels
      journalisées (S4-10b).
 374. **(S6-1, v1.33.1) Calibration ffuf = `-acc` à 2 chaînes FIXES gardées, fail closed** — `-ac` envoie des chaînes de ffuf
      (`admin…`, `.htaccess…`) que le guard ne voit pas ; deux longueurs distinctes gardent la calibration utile ; sans calibration
-     ffuf serait bruyant ⇒ refus plutôt que repli.
+     ffuf serait bruyant ⇒ refus plutôt que repli. *(v1.104, §BH70 : `-acc` ne calibre pas sans `-ac` ; `-ac` est passé AVEC les deux
+     `-acc`, jamais seul.)*
 375. **(S6-1, v1.33.1) Segments `.`/`..` et échappements refusés DANS `run_ffuf`, guard intact** — le guard « couvre » `…/app/../admin`
      que le serveur normalise hors scope ; corriger le guard touche tous les outils ⇒ incrément dédié (suivi §S6-1.7(8)).
      *(v1.35 : le guard rejette AUSSI les segments point, à paramètre compris, pour tous les outils — §S6-3.2(6), hyp. 408 ; le refus
@@ -15379,6 +15383,10 @@ Extension de `tests/test_recon_install_script.py` (I150–I151) :
 ### S6-1.7 Amendement v1.33.1 — BLOCK du relecteur (calibration ffuf) (prévaut sur S6-1.3, S6-1.4(3), S6-1.5, S6-1.6(4) et hyp. 368 pour ces points)
 > PLAN seul, aucun code. Revue S6-1 : BLOCK, contrainte dure n°4 (scope en code). Le guard reste INTACT : `git diff -- src/bughunter/security`
 > doit rester VIDE ; les deux corrections vivent dans `run_ffuf`. Tout ce que S6-1.7 ne cite pas est inchangé.
+> **AMENDÉ v1.104 par §BH70 (qui prévaut)** : le fait (2) « `-acc` implique `-ac` » est FAUX sur le binaire épinglé (mesuré). Le point 3 gagne
+> `"-ac"` juste avant le premier `"-acc"` ; `-ac` sort des drapeaux interdits, mais n'est permis QU'AVEC les deux `-acc` gardés (`-ac` seul,
+> `-ach`, `-acs` restent interdits) ; points 5 (README) et 6 (I146, I152 : « `-ac` absent » devient « `-ac` une fois, suivi des deux `-acc` »).
+> Les points 1, 2 et 4 sont INCHANGÉS, l'échec fermé compris.
 
 **Faits (ffuf v2.3.0 et `security/scope.py`, vérifiés par le coordinateur).** (1) `-ac` seul ⇒ stratégie « basic » lue depuis AUTOCALIBDIR ⇒
 requêtes `base/admin<rand16>`, `base/admin<rand8>`, `base/.htaccess<rand…>`, `base/<rand>`, jamais vues par le guard. `_url_excluded` matche
@@ -15466,7 +15474,8 @@ l'URL de la page et récupère le résultat par `hp.Do` ⇒ n'importe quel hôte
 {`host`, `input`, `source`}. `-all`/`-recursive` = sources PASSIVES (aucune sortie vers la cible).
 (F4) Guard INCHANGÉ : `asset_allows_host` refuse les actifs IP/CIDR (hyp. 376, suivi S6-1.8(3)(b) ouvert, décision utilisateur).
 (F5) Calibration ffuf = `-acc` gardé + `FFUF_CALIBRATION_WORDS` (S6-1.7) ; `-acc` implique l'auto-calibration (`-ac`) ⇒ le « -ac » demandé
-est satisfait ; `-ac` nu reste INTERDIT (ses chaînes aléatoires contournent le guard).
+est satisfait ; `-ac` nu reste INTERDIT (ses chaînes aléatoires contournent le guard). *(v1.104 : l'implication est FAUSSE sur le binaire
+épinglé ; `-ac` est passé AVEC les deux `-acc`, §BH70.)*
 (F6) nuclei accepte `-tags` ; pins `-duc -ni -ept whois` + `-ud <dir>` inchangés et toujours en tête.
 (F7) `asset_allows_host` (scope.py:285) est VRAI pour l'hôte d'un actif URL restreint au chemin : `check_host` ne protège PAS le chemin,
 seul `covers_url` (scope_guard.py:347) le fait. `matches_host` (scope.py:205) : `*.x` ne couvre JAMAIS l'apex `x`.
@@ -28295,7 +28304,7 @@ Conséquences de la borne : (1) source et tests partent dans UN SEUL commit `fea
 Limites, hors tranche :
 - **L1 nuclei** : les 57 templates raw sans `Accept` n'en envoient toujours pas. Un correctif juste viserait ces requêtes seules, ce que `-H` ne permet pas. Aucun suivi prévu.
 - **L2 `Accept` déclaré et nuclei** : l'`accept: text/html` de l'opérateur s'ajoute comme 2e valeur à celui du template ou de nuclei (mesuré). Préexistant, non touché.
-- **L3 calibration ffuf inerte, PRÉEXISTANT** (hyp. 1198) : l'aide de ffuf dit que `-acc` implique `-ac` ; MESURÉ sur le binaire épinglé, c'est faux : avec `-acc` seul, les 2 chaînes `bhcal-…` ne sont jamais demandées. Sur un serveur qui répond 200 à tout, chaque mot devient un résultat ; avec `-ac` en plus, les 2 chaînes, et elles seules, sont demandées, et le bruit disparaît. BH60 ne le cause pas, mais peut le RÉVÉLER sur un hôte à la fois exigeant et « 200 à tout », jusque-là muet.
+- **L3 calibration ffuf inerte, PRÉEXISTANT** (hyp. 1198) *(FERMÉE par BH70, v1.104)* : l'aide de ffuf dit que `-acc` implique `-ac` ; MESURÉ sur le binaire épinglé, c'est faux : avec `-acc` seul, les 2 chaînes `bhcal-…` ne sont jamais demandées. Sur un serveur qui répond 200 à tout, chaque mot devient un résultat ; avec `-ac` en plus, les 2 chaînes, et elles seules, sont demandées, et le bruit disparaît. BH60 ne le cause pas, mais peut le RÉVÉLER sur un hôte à la fois exigeant et « 200 à tout », jusque-là muet.
 - **L4** I955 modélise le serveur ; la preuve du vrai binaire est la mesure de §BH60.1.
 
 ### BH60.6 Tests existants à amender et fils-pièges — MESURÉS (worktrees jetables de d865666, suite complète, xdist)
@@ -28321,7 +28330,7 @@ Marque `# BH60 (PLAN §BH60.6): …` dans chaque fichier ; aucune assertion supp
 - **reviewer** — prémisse, généralité, rétrocompat octet pour octet avec `Accept` déclaré, nuclei identique, périmètre clos, aucune garde affaiblie (I844 / I845 bornés, pas vidés). Joue les mutants.
 - **verifier**, contexte frais, indépendant — refait l'Étape 0 EN AVEUGLE (sans lire §BH60.1), relance la gate, puis passe ADVERSE : retire le défaut de `run_ffuf`, montre qu'un test de COMPORTEMENT rougit (pas seulement I957 ou un argv épinglé), restaure, vérifie `git status` propre et la gate verte. Même exercice avec un `Accept` ajouté à `nuclei_argv`.
 
-**Mutants** (chacun ⇒ ≥ 1 test rouge) : M1 ajout supprimé ; M2 ajout inconditionnel ; M3 comparaison sensible à la casse ; M4 `startswith("accept")` au lieu de l'égalité ; M5 ajout AVANT `header_args()` ; M6 ajout en tête d'argv ; M7 valeur `text/html` ; M8 ajout doublé ; M9 ajout déplacé dans `header_args()` ; M10 ajout aussi dans `nuclei_argv` ; M11 ajout dans `run_nuclei` après `nuclei_argv` ; M12 `Accept` déclaré remplacé par `*/*` ; M13 `-rate` modifié ; M14 `-ac` ajouté ; M15 mot hors scope laissé dans la wordlist ; M16 ajout retiré de `run_katana` ou de `run_httpx` ; M17 (AVANT commit) constante ajoutée à `external.py` ; M18 (AVANT commit) fichier neuf sous `src/`.
+**Mutants** (chacun ⇒ ≥ 1 test rouge) : M1 ajout supprimé ; M2 ajout inconditionnel ; M3 comparaison sensible à la casse ; M4 `startswith("accept")` au lieu de l'égalité ; M5 ajout AVANT `header_args()` ; M6 ajout en tête d'argv ; M7 valeur `text/html` ; M8 ajout doublé ; M9 ajout déplacé dans `header_args()` ; M10 ajout aussi dans `nuclei_argv` ; M11 ajout dans `run_nuclei` après `nuclei_argv` ; M12 `Accept` déclaré remplacé par `*/*` ; M13 `-rate` modifié ; M14 `-ac` ajouté *(caduc depuis BH70 : `-ac` est requis, §BH70.7 M1–M6)* ; M15 mot hors scope laissé dans la wordlist ; M16 ajout retiré de `run_katana` ou de `run_httpx` ; M17 (AVANT commit) constante ajoutée à `external.py` ; M18 (AVANT commit) fichier neuf sous `src/`.
 
 ### BH60.8 Hypothèses prises (BH60)
 - **hyp. 1190** — ffuf SEUL : décision de l'utilisateur du 2026-12-24, après mesure. Le nom de branche garde « nuclei » tel que donné ; l'incrément s'appelle `recon-ffuf-accept`.
@@ -28332,5 +28341,151 @@ Marque `# BH60 (PLAN §BH60.6): …` dans chaque fichier ; aucune assertion supp
 - **hyp. 1195** — I957 trouve sa borne par `git log` au lieu d'une constante `BH60_HEAD` écrite par la tranche suivante : aucune tranche n'aura à rouvrir cette garde. Coût accepté : un correctif livré dans un commit séparé lui échappe (§BH60.4).
 - **hyp. 1196** — I844 (sources partagées) et I845 (`external.py`) se bornent à `BH52_HEAD`, pas à d865666 : c'est le delta exact de BH52. Les comparaisons d'ARGV d'I769 / I844 restent sur le code vivant : une prochaine tranche qui change un argv devra l'inverser, à dessein.
 - **hyp. 1197** — la sélection des templates nuclei est statique : 57 et 11 sont des ordres de grandeur fiables, pas la liste exacte exécutée par nuclei.
-- **hyp. 1198** — SUIVI, à décider par l'utilisateur : la calibration ffuf est inerte sur le binaire épinglé v2.3.0 (§BH60.5 L3), ce qui contredit §S6-1.7 (« `-acc` implique `-ac` », lu dans le source). Remède probable : ajouter `-ac` à côté des deux `-acc`, seules nos chaînes gardées étant alors demandées (mesuré). Une ligne d'argv, mais 2 requêtes de plus par cible et un drapeau que §S6-1.7 interdit : tranche à part.
+- **hyp. 1198** — *(FERMÉE par BH70, v1.104 : remède retenu par l'utilisateur, §BH70)* SUIVI, à décider par l'utilisateur : la calibration ffuf est inerte sur le binaire épinglé v2.3.0 (§BH60.5 L3), ce qui contredit §S6-1.7 (« `-acc` implique `-ac` », lu dans le source). Remède probable : ajouter `-ac` à côté des deux `-acc`, seules nos chaînes gardées étant alors demandées (mesuré). Une ligne d'argv, mais 2 requêtes de plus par cible et un drapeau que §S6-1.7 interdit : tranche à part.
 - **hyp. 1199** — version v1.103 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I951–I957, hyp. 1190–1199 ; base d865666, où BH26, BH68 et BH69 sont mergés. v1.99 (BH28, I902–I912) reste hors de cette base.
+
+## Incrément BH70 (recon-ffuf-autocalibration) — `run_ffuf` passe `-ac` avec ses deux `-acc` : la calibration de ffuf est réellement active, et ne demande que nos deux chaînes gardées ; `-ac` seul reste interdit ; rien d'autre ne change (CONTRAT v1.104, 2026-12-25 ; base 3f329ff)
+
+> Périmètre : `run_ffuf` et le paragraphe ffuf du README. Demande de l'utilisateur ; ferme hyp. 1198 et §BH60.5 L3 ; amende §S6-1.7. Tout ce qui est noté MESURÉ l'a été hors dépôt (vrai `run_ffuf`, vrai binaire, serveurs en 127.0.0.1), puis supprimé.
+
+### BH70.1 Prémisse (Étape 0) — **Verdict : VRAIE**
+- **Code (3f329ff)** : l'argv de `run_ffuf` porte les deux `-acc`, jamais `-ac`. §S6-1.7 l'interdisait, sur la foi du source et de l'aide de ffuf (« `-acc` … Implies -ac »).
+- **Binaire** : `/usr/local/bin/ffuf`, module `ffuf/v2@v2.3.0` (`go version -m`), celui de `scripts/install-recon-tools.sh` ; il affiche « 2.1.0-dev ». L'aide y est FAUSSE : sans `-ac`, aucune chaîne `bhcal-…` n'est demandée.
+- **Mesures**, 24 mots, `-rate 20`. « Vrais chemins » : `/login` 200, `/api` 200, `/dashboard` 302, `/config` 403, `/users` 401. Sans `-ac` : 24 requêtes à chaque ligne ; avec : 26, soit les 2 chaînes `bhcal-…` et elles seules en plus.
+
+| Hôte | Résultats sans `-ac` | Avec `-ac` |
+|---|---|---|
+| 200 à tout, corps constant | 24/24 | **0/24** |
+| 200 à tout, corps qui reflète le chemin | 24/24 | **0/24** |
+| 302 à tout, sauf un vrai `/login` | 24/24 | 1/24 : `/login` |
+| **normal** : 5 vrais chemins, 404 ailleurs | 5/24 | **5/24, les mêmes** |
+| 200 à tout + 5 vrais chemins (constant, puis reflet) | 24/24 | exactement les 5 |
+| 403 constant à tout + 5 vrais chemins | 24/24 | exactement les 5 |
+| 200 à la seule chaîne longue (et à 2 mots), 404 ailleurs, 5 vrais chemins | 7/24 | les 5 vrais |
+| L1 : vraie page de MÊME taille que la réponse attrape-tout | 24/24 | page **écartée** |
+| L1 : tailles variables, même nombre de mots (ou, à défaut, de lignes) ; `/login` pareil, `/api` différent | 24/24 | `/api` seul |
+| L1 : 302 vide à tout + 5 vrais chemins, dont `/dashboard` en 302 vide | 24/24 | 4/24, `/dashboard` **écarté** |
+| L2 : taille, mots et lignes aléatoires | 24/24 | 24/24, sans effet |
+
+- **Règle observée** : ffuf ne retient des 2 réponses de calibration que celles dont le statut serait rapporté (`-mc` par défaut) ; il écarte ensuite tout résultat de même TAILLE si elles l'ont en commun, sinon de même nombre de MOTS, sinon de LIGNES. Sur un hôte normal, les 2 chaînes donnent 404 : aucun filtre, donc aucune perte.
+- **`-ac` SEUL** (les deux `-acc` retirés), même binaire : 30 requêtes, dont 6 chaînes aléatoires de ffuf, p. ex. `/adminKYUskSZV`, `/.htaccessyBSgqAqQ`, `/almVPuPz`. Le guard ne les voit pas : une exclusion `/admin…` serait VIOLÉE. L'interdiction de §S6-1.7 garde donc sa raison ; seule sa forme change.
+- En-têtes des 2 requêtes de calibration : mêmes `User-Agent`, `Accept` et en-têtes de l'opérateur que les autres.
+- **NON prouvé** : le gain sur une cible réelle ; le comportement d'une autre version de ffuf (limite L5).
+
+### BH70.2 Garde-fous
+Une seule différence d'argv : l'élément `-ac`. Mêmes URL de mots, même wordlist, mêmes exclusions et refus, même `-rate`, même `-maxtime`, même UA, même `Accept` de BH60, même environnement isolé, même refiltrage de scope. En plus : 2 requêtes GET par lancement, vers nos 2 chaînes fixes, chacune vérifiée par le guard AVANT le lancement. **Invariant de scope : `-ac` et les deux `-acc` gardés ensemble, ou aucun lancement** ; une chaîne refusée ⇒ `skipped: ffuf calibration refused`, sans repli. Aucune valeur propre à une cible ou à un lab ; aucun schéma persistant modifié.
+
+### BH70.3 Contrat — 1 fichier `src/`, 1 définition amendée, 0 nom ajouté, imports identiques
+**`src/bughunter/tools/recon/external.py`** :
+```python
+        FFUF, *FFUF_PINS, "-u", target, "-w", FFUF_WORDLIST_HOME_PATH,
+        "-ac", "-acc", FFUF_CALIBRATION_WORDS[0], "-acc", FFUF_CALIBRATION_WORDS[1],   # BH70 : "-ac" seul élément ajouté
+```
+- **Place** : juste AVANT le premier `-acc`. Les trois drapeaux forment un bloc lisible, et l'`Accept` de BH60 reste en dernier.
+- Docstring de `run_ffuf`, UNE ligne en fin : ``BH70 (PLAN §BH70.3): ``-ac`` turns the calibration on, never without both ``-acc``.`` (référence `BH70 (PLAN §BH70.3)` obligatoire).
+- Commentaire au-dessus de `FFUF_CALIBRATION_WORDS`, devenu faux, à remplacer par :
+```python
+# Calibration (S6-1.7, BH70): only -ac turns it on (-acc does not, whatever ffuf's help says).
+# ALONE, -ac requests strings of its own, base/admin<rand>, base/.htaccess<rand>… that the guard
+# never sees. With -acc, ffuf requests ONLY these fixed strings (FUZZ replaced in the same -u
+# template => base/<string>), each checked by the guard before launch; two distinct lengths keep
+# a path-length-dependent response detectable. No randomness => a deterministic argv. A refused
+# string => no launch (fail closed). So: -ac and both -acc, or nothing.
+```
+- Le commentaire `# fail closed: never a bare -ac` dans `run_ffuf` reste exact : NE PAS le toucher.
+- INTERDIT : toucher `FFUF_CALIBRATION_WORDS` et sa vérification, `FFUF_PINS`, `_ffuf_*`, `_parse_ffuf`, `_httpx_accept_args`, `header_args()`, tout autre `run_*`, `recon_pipeline.py`.
+
+**`README.md`**, ces 3 lignes seules :
+```
+its calibration: 2 fixed bughunter strings (`-acc`), checked by the guard like every word —
+never ffuf's built-in strategies (`-ac`); a base URL with a `.`/`..` segment or an escape
+(`%2e`, `%2f`, `%5c`, `\`) is refused; httpx, katana and nuclei resolve names through
+```
+deviennent :
+```
+its calibration (`-ac`): 2 fixed bughunter strings (`-acc`), checked by the guard like every
+word — never the random strings `-ac` alone would request. Those 2 requests go right after the
+first answer, outside `-rate`; every result that looks like their answers (same size, else same
+word count, else same line count) is dropped, so on a server that answers every path alike, a
+real page that looks like that answer is dropped too. A base URL with a `.`/`..` segment or an
+escape (`%2e`, `%2f`, `%5c`, `\`) is refused; httpx, katana and nuclei resolve names through
+```
+**`SHAKEDOWN.md` : NE PAS le toucher.** Sa phrase (« the checked words plus its two fixed calibration strings ») était fausse jusqu'ici ; BH70 la rend vraie.
+
+### BH70.4 INVARIANTS (binaires ; fichier NEUF `tests/test_recon_ffuf_calibration.py` ; hôtes FACTICES `*.test` ; runners FAUX, aucun réseau, aucun vrai binaire)
+Les comparaisons « à 3f329ff » exécutent `external.py` de 3f329ff dans un module JETABLE (motif du fixture `base` de `tests/test_recon_ffuf_accept.py`) ; saut propre si 3f329ff est absent. Le fichier neuf réutilise les aides existantes sans modifier leurs fichiers au-delà de §BH70.6. `-ac` et les 2 chaînes y sont écrits en toutes lettres, jamais dérivés du code.
+
+**ffuf factice, commun à I959–I962** : il modélise §BH70.1. Il lit la wordlist au lancement ; ne calibre QUE si `-ac` figure dans l'argv ; demande alors les valeurs des `-acc` ou, sans `-acc`, des chaînes à lui (`adminVpkz…`, `.htaccessyBSg…`, `almVPuPz`) ; ne garde que les réponses de calibration d'un statut rapporté ; filtre sur la taille commune, sinon les mots, sinon les lignes. Il enregistre CHAQUE chaîne demandée.
+
+- **I958 argv** — sans en-tête, avec `X-Test-Researcher`, avec `accept: text/html` déclaré : argv == argv de 3f329ff + UN `-ac` juste avant le premier `-acc` ; `-ac` une fois, suivi de `-acc c1 -acc c2` ; `-ach`, `-acs`, `-ack` absents ; sans `Accept` déclaré, l'argv finit toujours par `["-H", "Accept: */*"]`. CONTRÔLE : pas de `-ac` à 3f329ff.
+- **I959 jamais `-ac` seul** — base `https://h.test/app/`, exclusion `/app/admin` : les chaînes demandées au ffuf factice sont exactement les 2 nôtres puis les mots gardés, et le guard RÉEL couvre chaque URL. CONTRÔLE : au moins une chaîne propre à `-ac` seul n'est pas couverte. C'est l'invariant qui rougit pour un `-ac` sans ses deux `-acc` gardés. Une chaîne exclue ⇒ rien n'est lancé : déjà tenu par I152 et I954, qui restent.
+- **I960 hôte attrape-tout** — corps constant, corps qui reflète le chemin, 403 constant : `run_ffuf` courant ⇒ 0 résultat ; CONTRÔLE 3f329ff, même runner ⇒ TOUS les mots (jamais vacant).
+- **I961 aucune régression** — hôte normal (5 vrais chemins en 200, 200, 302, 403, 401 ; 404 ailleurs) : mêmes chemins avant et après, égaux aux 5 ; chaînes demandées après == les 2 nôtres + celles d'avant. Chacun des 3 attrape-tout de I960 + les 5 vrais chemins : tous les mots à 3f329ff, exactement les 5 après.
+- **I962 pipeline** — `run_recon_pipeline`, 4 hôtes live attrape-tout, chacun avec un vrai `/login` : 4 lancements ffuf, chacun avec le bloc `-ac -acc c1 -acc c2` ; parmi les URL de mots, seul `/login` de chaque hôte entre au ledger. CONTRÔLE : avec le `run_ffuf` de 3f329ff substitué dans `recon_pipeline`, toutes y entrent.
+- **I963 limite connue, épinglée** — un attrape-tout constant et une vraie page de même taille que sa réponse : page écartée (L1) ; un attrape-tout sans taille, mots ni lignes en commun entre les 2 chaînes : tous les mots reviennent (L2). Ce test DÉCRIT ffuf, il ne le juge pas : le commentaire renvoie à §BH70.5.
+- **I964 périmètre, borné au delta COMMITTÉ** (git ; saut si 3f329ff absent) — même borne automatique qu'I957 : `tête` = le commit qui a AJOUTÉ le fichier neuf ; avant lui, 3f329ff contre l'arbre de travail, non suivis de `src/` et `tests/` compris ; après, 3f329ff..`tête`, blobs par `git show`, jamais l'arbre de travail.
+  - fichiers changés, `PLAN.md` mis à part, == {`external.py`, `README.md`, le fichier neuf, les 5 fichiers de §BH70.6} ; donc goldens, `tests/fixtures`, `tests/conftest.py`, `packaging`, `SHAKEDOWN.md`, `.claude`, `models` et tout `src/bughunter/security` intacts ;
+  - `README.md` == celui de 3f329ff où le bloc de 3 lignes de §BH70.3, présent une fois, est remplacé par le nouveau : rien d'autre ;
+  - `external.py` : définitions ajoutées == retirées == ∅, amendées == {`run_ffuf`}, imports (multiset) identiques ; docstrings retirées, `run_ffuf` ne diffère que par UN élément `"-ac"` de la liste `argv`, immédiatement suivi du premier `"-acc"` ; docstring contenant `BH70 (PLAN §BH70.3)` ;
+  - chaque fichier de test touché : définitions amendées / ajoutées == le tableau de §BH70.6, une ligne ajoutée contient `BH70 (PLAN §BH70.6)`, aucun `:(exclude)` ajouté.
+
+`User-Agent`, `-rate`, `-maxtime`, `timeout`, environnement, octets de la wordlist, `ReconStep` et refus restent tenus par I954 contre d865666, amendé pour le seul `-ac` : pas de doublon ici.
+
+MESURÉ sur un prototype, dans un clone jetable : I957 et I964 verts avant commit, verts après, verts avec une tranche empilée (constante dans `external.py`, `README.md`, fichier `src/` neuf, fichier de garde lui-même) modifiée puis committée. Conséquences, comme en §BH60.4 : UN SEUL commit `feat` pour source, README et tests, qu'une correction de revue AMENDE ; mutants de périmètre AVANT le commit ; un rebase impose de changer la constante de base.
+
+**Pas de test au vrai ffuf dans la gate.** Convention du projet : la gate n'a ni réseau ni outil externe. Un tel test sauterait là où ffuf manque (nombre de `skipped` et verdict propres à la machine), dépendrait de la version installée et de l'horloge. La preuve du vrai binaire est la mesure de §BH70.1, REFAITE par le verifier (§BH70.7).
+
+### BH70.5 Alternatives écartées et limites
+Écartées :
+- `-ac` seul : chaînes hors de la vue du guard (MESURÉ).
+- `-ach` (par hôte), `-acs` (stratégies intégrées) : inutiles avec un seul hôte par lancement, ou même défaut que `-ac` seul.
+- Refiltrer nous-mêmes les résultats semblables : un second algorithme à maintenir pour ce que ffuf fait déjà.
+- Une 3e chaîne de calibration : coût en plus, sans effet sur L1.
+
+Limites, à connaître :
+- **L1 page semblable à l'attrape-tout** : sur un hôte qui répond à tout, une vraie page de même taille (à défaut : même nombre de mots, puis de lignes) est écartée, comme un vrai 302 vide sur un hôte qui redirige tout. Avant, elle était rendue, mais noyée dans la wordlist entière. Un hôte normal n'est pas touché SI les 2 chaînes `bhcal-…` y donnent 404. MESURÉ par le verifier : un hôte en 404 ailleurs, mais qui répond à ces chaînes par un 403 (WAF), un 500 ou un 200, perd ses vraies pages semblables à cette réponse. La note du `ReconStep` ne dit pas qu'un filtre a joué : suivi possible, hors tranche.
+- **L2 attrape-tout sans rien de commun** : calibration sans effet, même bruit qu'avant.
+- **L3 hors `-rate`** : ffuf n'applique pas `-rate` aux 2 requêtes de calibration. Elles partent dès la première réponse : à `-rate 1`, 3 requêtes à t≈0, puis 1/s comme avant ; à `-rate 2`, pointe sur 1 s de 5 au lieu de 3. Le débit demandé par le scope peut donc être dépassé de 2 requêtes, une fois par lancement ; ce surplus ne grandit ni avec la wordlist ni avec le débit. Aucune option pour l'éviter n'a été cherchée.
+- **L4 chaînes qui ne répondent pas** : MESURÉ, serveur muet sur ces 2 seuls chemins : les 2 délais de 10 s de ffuf s'ajoutent (20,1 s au lieu de 0,5 s), mêmes vrais chemins, `-maxtime` inchangé. Connexion coupée sur ces chemins : 1 requête de plus que prévu (3 au lieu de 2), mêmes vrais chemins.
+- **L5 autre version de ffuf** : tout est mesuré sur la version épinglée. Un ffuf qui honorerait `-ac` mais ignorerait `-acc` enverrait des chaînes non gardées. Changer l'épingle impose de refaire §BH70.1.
+- **L6** : I959–I963 modélisent ffuf ; ils ne prouvent rien du binaire.
+
+### BH70.6 Tests existants à amender et fils-pièges — MESURÉS (worktree jetable de 3f329ff, suite complète, xdist)
+- **Baseline** 3f329ff (`PYTHONPATH=<wt>/src`, `bughunter.__file__` vérifié dans la copie) : **20222 passed, 2 skipped**.
+- **1re mesure** (+ `-ac` et une retouche du README, rien d'autre) : 20169 passed, 2 skipped, **53 rouges**, soit 10 fonctions : `test_recon_ffuf_accept::test_i951_default_argv_is_the_base_one_plus_the_accept_at_the_end` (8), `::test_i951_a_neighbour_header_does_not_suppress_the_accept` (3), `::test_i951_the_scheme_and_the_port_do_not_matter` (3), `::test_i952_a_declared_accept_leaves_the_base_argv_byte_identical` (24), `::test_i954_the_launch_is_the_base_one_but_for_the_accept` (4), `test_recon_httpx_accept::test_i769_the_other_tools_argv_is_the_c8dc52d_one` (1), `test_recon_katana_accept::test_i844_httpx_ffuf_nuclei_argv_are_the_base_ones` (2), `test_recon_nmap_ffuf::test_ffuf_argv_is_exact` (6), `::test_ffuf_default_timeout_and_user_agent` (1), `::test_calibration_strings_are_covered_by_the_real_guard` (1). Tous comparent l'argv VIVANT, à dessein (hyp. 1196).
+- **2e mesure** (+ les amendements ci-dessous, un prototype du fichier neuf `git add`-é, `PLAN.md` touché) : **20237 passed, 2 skipped, 0 rouge** ; ruff et mypy verts. Les 15 tests de plus sont ceux du prototype (sans I963). Le texte du README a été affiné ensuite : fichier neuf et tests qui lisent le README rejoués seuls, verts.
+- **Livré** : gate `./scripts/check.sh` verte, **20240 passed, 2 skipped** (20222 + les 18 tests du fichier neuf, I963 compris).
+- **Gardes de périmètre** : AUCUNE d'une autre tranche ne rougit, I957, I943, I844 et I845 compris : elles lisent des deltas committés. Seul I669 lit l'arbre courant, avec une liste à étendre. **README.md** : cité par une dizaine de fichiers de garde et déjà dans la liste d'I669 ; le modifier n'a donné AUCUN rouge. `test_recon_install_script.py` et `test_s9d_readme.py` lisent le README vivant et restent verts.
+- **Aucun golden ne bouge.**
+
+Marque `# BH70 (PLAN §BH70.6): …` dans chaque fichier ; aucune assertion supprimée sans son équivalent, aucun test renommé.
+
+| Fichier | Définitions amendées / ajoutées | Touche |
+|---|---|---|
+| `tests/test_recon_nmap_ffuf.py` | `_ffuf_argv`, `_FFUF_FORBIDDEN`, `test_ffuf_argv_is_exact`, `test_calibration_strings_are_covered_by_the_real_guard` | littéral : `"-ac"` avant le premier `"-acc"` ; `"-ac"` sort de la liste interdite, `-ach` et `-acs` y restent ; en échange, `argv.count("-ac") == 1` et `-ac` juste avant le premier `-acc` ; le dernier : `"-ac" not in argv` devient `argv.count("-ac") == 1`. `test_ffuf_default_timeout_and_user_agent` repasse seul : NE PAS le toucher |
+| `tests/test_recon_httpx_accept.py` | `test_i769_the_other_tools_argv_is_the_c8dc52d_one` ; AJOUTÉ `_auto_calibrated(argv)` (un ancien argv ffuf + `-ac` juste avant son premier `-acc`) | ffuf courant == `_auto_calibrated(ffuf c8dc52d)` + l'`Accept` |
+| `tests/test_recon_katana_accept.py` | `test_i844_httpx_ffuf_nuclei_argv_are_the_base_ones` (+ l'import de `_auto_calibrated`) | l'argv ffuf attendu passe par `_auto_calibrated`, `Accept` déclaré ou non |
+| `tests/test_recon_ffuf_accept.py` | les 5 tests I951, I952, I954 ci-dessus (+ le même import) | l'argv de d865666 passe par `_auto_calibrated` ; littéral d'I951 + `"-ac"` ; I954 : `"-ac"` une fois dans l'argv courant, absent de celui de d865666. I953, I955, I956, I957 : NE PAS les toucher |
+| `tests/test_hunter_toolbelt.py` | `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | `allowed` += `"tests/test_recon_ffuf_calibration.py"`, commentaire `# BH70 (PLAN §BH70.6): per-FILE, compensated by I964` ; les autres fichiers y sont déjà |
+
+- `git add tests/test_recon_ffuf_calibration.py` AVANT la gate : I824 et I845 refusent un fichier non suivi sous `tests/`.
+
+### BH70.7 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : `src/bughunter/tools/recon/external.py` (`run_ffuf` et le commentaire de `FFUF_CALIBRATION_WORDS`), `README.md` (le bloc de §BH70.3), `tests/test_recon_ffuf_calibration.py` (NEUF, I958–I964), les 5 fichiers de §BH70.6. Interdits : `PLAN.md`, `SHAKEDOWN.md`, `src/bughunter/security`, `http.py`, goldens, `tests/fixtures`, `tests/conftest.py`, tout autre fichier. S'il faut toucher autre chose : STOP et signaler (contrat à amender ici d'abord). Gate `./scripts/check.sh` VERTE, jamais `--no-verify` ; 2 skipped ; compte en HAUSSE vs **20222 passed**. Commit seulement sur PASS du reviewer ; ni merge, ni push.
+- **reviewer** — `-ac` jamais sans les deux `-acc` gardés, échec fermé intact, reste de l'argv octet pour octet, README exact et sans promesse de trop, périmètre clos, aucune garde affaiblie. Joue les mutants. Vérifie aussi `git diff --name-only 3f329ff HEAD`.
+- **verifier**, contexte frais, indépendant — refait l'Étape 0 EN AVEUGLE (sans lire §BH70.1) au VRAI ffuf : hôte attrape-tout et hôte normal, avant et après, nombre de requêtes et chemins demandés. Relance la gate. Passe ADVERSE : retire `-ac`, montre qu'un test de COMPORTEMENT (I960, I961 ou I962) rougit, pas seulement I964 ou un argv épinglé ; puis garde `-ac` et retire les `-acc`, montre qu'I959 rougit ; restaure ; `git status` propre, gate verte.
+
+**Mutants** (chacun ⇒ ≥ 1 test rouge). Tous joués sur le code livré (core-engineer : M1–M18 ; reviewer : de nouveau), tous rouges ; entre parenthèses, des tests de comportement ou de garde qui rougissent en plus des argv épinglés :
+M1 `-ac` retiré (I959–I962) ; M2 les deux `-acc` retirés, `-ac` gardé (I959) ; M3 une seule `-acc` (I959, I960) ; M4 une chaîne non gardée à la place d'une des nôtres (I959) ; M5 `-ach` au lieu de `-ac` (I960) ; M6 `-ac` doublé ; M7 `-ac` en fin d'argv (I956) ; M8 `Accept` retiré (I955, I956) ; M9 `-rate` changé (I954) ; M10 `User-Agent` retiré (I954) ; M11 mot exclu laissé dans la wordlist (I954) ; M12 vérification de la calibration retirée (I152, I954) ; M13 une seule des 2 chaînes vérifiée (I152, I954) ; M14 (AVANT commit) constante ajoutée à `external.py` (I964) ; M15 (AVANT commit) fichier neuf sous `src/` (I964) ; M16 (AVANT commit) autre ligne du README changée (I964) ; M17 `-ac` ajouté à l'argv de `run_httpx` ou `run_katana` ; M18 (AVANT commit) `SHAKEDOWN.md` ou un golden modifié (I964).
+
+### BH70.8 Hypothèses prises (BH70)
+- **hyp. 1200** — `-ac` est permis, mais seulement avec les deux `-acc` gardés : demande de l'utilisateur. La règle de §S6-1.7 devient « jamais de chaîne que le guard n'a pas vue » au lieu de « jamais `-ac` ».
+- **hyp. 1201** — place : juste avant le premier `-acc`, pour un delta d'un élément et l'`Accept` toujours en dernier (I956 inchangé).
+- **hyp. 1202** — 2 requêtes de plus par lancement (26 au lieu de 24, mesuré) : coût accepté par l'utilisateur.
+- **hyp. 1203** — ces 2 requêtes échappent à `-rate` (L3). L'utilisateur a accepté leur NOMBRE ; leur rafale a été mesurée après et lui est SIGNALÉE. Défaut retenu : l'accepter, car bornée à 2 et unique par lancement.
+- **hyp. 1204** — L1 est acceptée : sur un attrape-tout, une page semblable écartée vaut mieux qu'une wordlist entière de faux positifs.
+- **hyp. 1205** — le README dit L1 et L3 : l'opérateur doit savoir qu'un hôte attrape-tout peut cacher une page, et que 2 requêtes sortent du débit.
+- **hyp. 1206** — pas de test au vrai binaire dans la gate (§BH70.4) ; le verifier refait la mesure.
+- **hyp. 1207** — `_auto_calibrated` vit dans `tests/test_recon_httpx_accept.py`, que les deux autres fichiers importent déjà : une seule aide, aucun cycle.
+- **hyp. 1208** — les argv vivants d'I769, I844, I951, I952 et I954 sont amendés, pas bornés : ils continuent d'épingler le code courant, comme le voulait hyp. 1196.
+- **hyp. 1209** — version v1.104 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I958–I964, hyp. 1200–1209 ; numéros vérifiés libres sur toutes les branches locales et distantes connues. v1.99 (BH28, I902–I912, non mergé) reste réservé.

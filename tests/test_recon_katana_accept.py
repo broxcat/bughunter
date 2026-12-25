@@ -49,6 +49,7 @@ from test_recon_httpx_accept import (
     Launch,
     Server,
     Web,
+    _auto_calibrated,
     _definition_hashes,
     _header_values,
     _imports,
@@ -402,7 +403,8 @@ def test_i844_httpx_ffuf_nuclei_argv_are_the_base_ones(
     declared = len(headers) > 1
     # BH60 (PLAN §BH60.6): ffuf == b1f76c6 + the Accept, last, unless one is declared; the
     # others are still the b1f76c6 ones
-    (old_ffuf,) = old["ffuf"]
+    # BH70 (PLAN §BH70.6): + -ac, declared Accept or not
+    old_ffuf = _auto_calibrated(*old["ffuf"])
     assert now == {**old, "ffuf": [old_ffuf if declared else [*old_ffuf, *ACCEPT_ARGS]]}
     for tool in ("httpx", "ffuf"):
         assert [_header_values(a, "Accept") for a in now[tool]] == [

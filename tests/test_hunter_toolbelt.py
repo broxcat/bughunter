@@ -814,6 +814,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "pyproject.toml", "uv.lock", "scripts/check.sh",
         # BH60 (PLAN §BH60.6): per-FILE, compensated by I957
         "tests/test_recon_ffuf_accept.py", "tests/test_recon_nmap_ffuf.py",
+        # BH70 (PLAN §BH70.6): per-FILE, compensated by I964
+        "tests/test_recon_ffuf_calibration.py",
     }
     assert changed <= allowed, changed - allowed
 
