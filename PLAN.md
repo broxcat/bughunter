@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.104 — BH70 (recon-ffuf-autocalibration, §BH70, CONTRAT ; base 3f329ff) : `run_ffuf` passe `-ac` juste avant ses deux `-acc`. Sans `-ac`, le ffuf épinglé ne calibre pas, malgré son aide : sur un hôte qui répond 200 à tout, chaque mot devenait un résultat (24/24). Avec `-ac`, 0/24, et les mêmes vrais chemins sur un hôte normal (5/24 avant et après). Seules nos 2 chaînes gardées sont demandées en plus. `-ac` SEUL reste interdit (MESURÉ : 6 chaînes aléatoires que le guard ne voit pas) : `-ac` avec les deux `-acc`, ou aucun lancement. §S6-1.7 amendé. Limites : une vraie page semblable à la réponse attrape-tout est écartée aussi ; ces 2 requêtes échappent à `-rate`. SEULE définition `src/` amendée : `run_ffuf`. Accept (BH60), scope, UA, `-rate`, exclusions, wordlist INCHANGÉS ; README corrigé ; aucun golden ne bouge. Ferme hyp. 1198. I958–I964, hyp. 1200–1209.**
+> **Statut : v1.105 — BH67 (scope-ipv6, §BH67, CONTRAT ; base 6560384) : un asset `URL` à hôte IPv6 littéral (`http://[2001:db8::1]/`, avec ou sans port) n'autorisait RIEN, car `normalized` perd les crochets ; le notebook écartait ses leads et levait une fausse `SCOPE_AMBIGUOUS_ASSET`. Il autorise désormais son origine exacte (schéma, ADRESSE, port effectif) et son préfixe de chemin, rien d'autre. `normalized` reste identique octet pour octet : graines de recon et clés de campagne INCHANGÉES, un tel asset n'est toujours pas scanné. Une exclusion écrite `[2001:db8::1]` ou `[2001:db8::]/64` est maintenant honorée par le notebook comme par le garde. SEUL fichier `src/` : `security/scope.py`. Effet assumé : une URL de cette origine, DÉCOUVERTE ailleurs, n'est plus refusée par le garde (§BH67.5). I943 re-bornée à `1fb6a16..e756378`. Ferme hyp. 1168. I965–I975, hyp. 1210–1219.**
+>
+> **Historique — v1.104 — BH70 (recon-ffuf-autocalibration, §BH70, CONTRAT ; base 3f329ff) : `run_ffuf` passe `-ac` juste avant ses deux `-acc`. Sans `-ac`, le ffuf épinglé ne calibre pas, malgré son aide : sur un hôte qui répond 200 à tout, chaque mot devenait un résultat (24/24). Avec `-ac`, 0/24, et les mêmes vrais chemins sur un hôte normal (5/24 avant et après). Seules nos 2 chaînes gardées sont demandées en plus. `-ac` SEUL reste interdit (MESURÉ : 6 chaînes aléatoires que le guard ne voit pas) : `-ac` avec les deux `-acc`, ou aucun lancement. §S6-1.7 amendé. Limites : une vraie page semblable à la réponse attrape-tout est écartée aussi ; ces 2 requêtes échappent à `-rate`. SEULE définition `src/` amendée : `run_ffuf`. Accept (BH60), scope, UA, `-rate`, exclusions, wordlist INCHANGÉS ; README corrigé ; aucun golden ne bouge. Ferme hyp. 1198. I958–I964, hyp. 1200–1209.**
 >
 > **Historique — v1.103 — BH60 (recon-ffuf-accept, §BH60, CONTRAT ; base d865666) : `run_ffuf` termine son argv par `*_httpx_accept_args(identity)`, comme `run_httpx` (HL1) et `run_katana` (BH52) : `Accept: */*` par défaut, rien si l'opérateur déclare un `Accept` (casse ignorée), argv alors OCTET POUR OCTET celui de d865666. Sur un serveur exigeant, avec le vrai ffuf et l'argv du pipeline : `/admin` manqué avant, trouvé après (§BH60.1). SEULE définition `src/` amendée : `run_ffuf`. nuclei est EXCLU, décision de l'utilisateur (2026-12-24) : il envoie déjà `Accept: */*` sur ses templates classiques, et un `-H Accept` ÉCRASERAIT l'`Accept` propre à 11 templates du sweep ; `nuclei_argv` reste identique et un test le garde. Scope, UA, `-rate`, exclusions, wordlist, chaînes `-acc` INCHANGÉS ; aucun golden ne bouge. La garde de périmètre I957 se borne seule au commit livré. Suivi constaté, préexistant, non corrigé : `-acc` sans `-ac` n'active pas la calibration du ffuf épinglé (hyp. 1198). I951–I957, hyp. 1190–1199.**
 >
@@ -714,6 +716,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.105 (2026-12-25, BH67 scope-ipv6 — un asset URL à hôte IPv6 littéral autorise son origine)** : contrat architect, base 6560384, branche `feat/bh67-scope-ipv6`. Voir §BH67 (fin du fichier). CONTRAT CHANGÉ, `security/scope.py` seul : `asset_allows_host` et `asset_allows_url` lisent l'asset par `_asset_url` (crochets remis pour la COMPARAISON) et comparent deux IPv6 par adresse (`_same_host`) ; `is_excluded` lit une règle IPv6 entre crochets, seule ou en CIDR. INCHANGÉS : `detect_scope_asset`, `normalized`, `hostname`, `_origin`, `parse_http_url`, `host_port_rule`, `scope_guard.py`, recon, campagne, IPv4 et noms, goldens. Tests : fichier neuf `tests/test_scope_ipv6.py` (I965–I975) ; 4 fichiers amendés, dont I943 re-bornée (§BH67.6). Ferme hyp. 1168. Débloque : core-engineer.
 - **v1.104 (2026-12-25, BH70 recon-ffuf-autocalibration — l'auto-calibration de ffuf est réellement active)** : contrat architect, base 3f329ff, branche `feat/bh70-ffuf-autocalibration`. Voir §BH70 (fin du fichier). CONTRAT CHANGÉ : l'argv de `run_ffuf` gagne `-ac` juste avant le premier `-acc`, rien d'autre dans `src/` hors commentaire et docstring ; §S6-1.7 points 3, 5, 6 et fait (2) amendés, hyp. 374 précisée. INCHANGÉS : `FFUF_CALIBRATION_WORDS`, sa vérification par le guard, `HTTPX_ACCEPT`, `_httpx_accept_args`, `header_args()`, les autres outils, goldens. README : bloc ffuf corrigé. Tests : fichier neuf `tests/test_recon_ffuf_calibration.py` (I958–I964) ; 5 fichiers amendés (§BH70.6). Ferme hyp. 1198 et §BH60.5 L3. Débloque : core-engineer.
 - **v1.103 (2026-12-24, BH60 recon-ffuf-accept — ffuf envoie `Accept: */*` par défaut, l'`Accept` déclaré par l'opérateur est respecté ; nuclei exclu sur décision de l'utilisateur)** : contrat architect, base d865666, branche `feat/bh60-ffuf-nuclei-accept` (nom donné par l'utilisateur, conservé). Voir §BH60 (fin du fichier). CONTRAT CHANGÉ : `run_ffuf` finit par `*_httpx_accept_args(identity)`, rien d'autre dans `src/`. INCHANGÉS : `HTTPX_ACCEPT`, `_httpx_accept_args`, `header_args()`, `run_httpx`, `run_katana`, `nuclei_argv`, `run_nuclei`, goldens. Tests : fichier neuf `tests/test_recon_ffuf_accept.py` (I951–I957) ; 4 fichiers amendés (§BH60.6), dont I844 / I845 bornés au delta BH52 committé. Ferme la part ffuf de hyp. 1058 et de §BH52.5 L1 ; part nuclei TRANCHÉE (non ajouté). Débloque : core-engineer.
 - **v1.102 (2026-12-24, BH69 xdist-gate — le gate local lance pytest en parallèle)** : contrat architect, base 31d8eca, branche `feat/bh69-xdist-gate`. Voir §BH69 (fin du fichier). Diff : `pyproject.toml`, `uv.lock`, `scripts/check.sh`, la liste `allowed` d'I669 (accord de l'utilisateur, hyp. 1182) et PLAN.md. Aucun changement produit, aucun nouveau test.
@@ -27751,7 +27754,7 @@ def _host_subjects(
 | port non numérique ou > 65535, identifiants, `\`, espace dans l'autorité, schéma non HTTP | refusé par `allows_url` |
 | casse différente | acceptée (`hostname` est en minuscules, comme la clé d'hôte) |
 | point final d'un seul côté | refusé (égalité stricte) |
-| IPv6 | crochets conservés par le `netloc` ; limite hyp. 1168 |
+| IPv6 | crochets conservés par le `netloc` ; limite hyp. 1168 *(fermée, v1.105)* |
 
 ### BH26.5 Effets en aval (vérifiés)
 - **Aucune requête de plus** : un lead hôte a `path` et `param` nuls ; `eligible_leads` (`orchestrator/autohunt.py`) l'écarte pour toute famille (paramètre requis, ou chemin requis pour `cors`).
@@ -27802,7 +27805,7 @@ def _host_subjects(
 - **hyp. 1165** — v1.100, I920 et hyp. 1165 : on saute les numéros déjà pris par BH58 (v1.98) et BH28 (v1.99), sur des branches sœurs non mergées. Seul le PLAN peut entrer en conflit au merge (Statut, Changelog, fin de fichier) : garder toutes les sections.
 - **hyp. 1166** — candidats tirés de l'observation, pas du scope : les signaux d'un hôte viennent tous de réponses httpx, dont l'URL est dans `urls`. Un signal sans URL observée en scope n'a pas de preuve de port, donc reste refusé.
 - **hyp. 1167** — une entrée fusionnée ne dit pas de QUEL port vient un signal. Un hôte gardé par une origine en scope peut donc porter un signal vu sur un autre port, seulement si le scope a été réduit APRÈS le recon (qui filtre déjà chaque URL). C'était déjà vrai pour 80/443 (asset `http://<hôte>/`, observation sur un autre port : hôte gardé, avant comme après) ; le lead ne vise que l'hôte et n'envoie rien.
-- **hyp. 1168** — limite EXISTANTE, non traitée : un asset `URL` IPv6 littéral est normalisé sans crochets par `security/scope.py`, donc n'autorise aucune URL, sur aucun port. Refus prudent. Les assets IP et CIDR IPv6 marchent.
+- **hyp. 1168** — *(FERMÉE par BH67, v1.105)* limite EXISTANTE, non traitée : un asset `URL` IPv6 littéral est normalisé sans crochets par `security/scope.py`, donc n'autorise aucune URL, sur aucun port. Refus prudent. Les assets IP et CIDR IPv6 marchent.
 - **hyp. 1169** — une `SCOPE_AMBIGUOUS_ASSET` déjà enregistrée reste OUVERTE : le registre n'efface rien, la clôture est une décision humaine (`bughunter escalations`). BH26 évite seulement les nouvelles.
 - **hyp. 1170** — `urls` existe depuis la première version d'`assets.json` (`@1`, S6-2) : `bughunter notebook` corrige aussi un ancien workspace, sans nouveau recon.
 - **hyp. 1171** — I929 porte sur les DÉFINITIONS de `leads.py`, pas sur la liste des fichiers de `src/` : une liste exacte lue sur le worktree rougirait dès le merge de BH58 ou BH28. La liste exacte est contrôlée à la gate et par le reviewer.
@@ -28073,7 +28076,7 @@ diff --git a/tests/test_scope_identity.py b/tests/test_scope_identity.py
 - **I941 `test_i941_notebook_end_to_end`** — `bughunter notebook` : `leads.json` sans l'hôte:port exclu, aucune `SCOPE_AMBIGUOUS_ASSET` dans `escalations.jsonl`, l'autre port gardé.
 - **I942 `test_i942_malformed_rules_never_raise_more_than_the_base`** — `route_leads`, writer, `host_port_rule` et `is_port_excluded` ne lèvent sur aucune ligne du §BH68.4 ; `_split_exclusions` ne lève que sur les trois formes qui levaient déjà.
 - **I944 `test_i944_an_equivalent_ipv4_spelling_opens_no_hole`** (v1.101.1) — chaque règle mappée du §BH68.4, plus `[0:0:0:0:0:ffff:c000:207]:8080`, plus `192.0.2.7:8080`, par `is_port_excluded` et par le garde (`check_url`, `covers_url`) avec les assets `192.0.2.0/24` et `::ffff:192.0.2.7` (un asset IPv4 ne couvre pas l'écriture mappée) : exclut `http://192.0.2.7:8080/` et ses deux écritures mappées ; n'exclut ni 192.0.2.7 sur 80, ni 192.0.2.8 sur 8080. `[2001:DB8::1]:8443` reste `(2001:db8::1, 8443)`. Formes numériques en URL : `_split_exclusions` = `([], ["/"])`. Les lignes neuves du §BH68.4 entrent aussi dans la table d'I931, donc dans I942. **MUTANTS** : règle (1) retirée ⇒ rouge ; règle (2) retirée ⇒ rouge.
-- **I943 `test_i943_perimeter`** — contre `BH68_BASE = "1fb6a16"`, définitions de module (AST) et imports ; test sauté si l'historique git manque. À re-borner sur `1fb6a16..BH68_HEAD` par la prochaine tranche qui touche un de ces fichiers. Table INCHANGÉE en v1.101.1 : `host_port_rule` y est déjà « ajoutée ».
+- **I943 `test_i943_perimeter`** — contre `BH68_BASE = "1fb6a16"`, définitions de module (AST) et imports ; test sauté si l'historique git manque. À re-borner sur `1fb6a16..BH68_HEAD` par la prochaine tranche qui touche un de ces fichiers *(fait par BH67, v1.105 : `1fb6a16..e756378`)*. Table INCHANGÉE en v1.101.1 : `host_port_rule` y est déjà « ajoutée ».
 
 | Fichier | Modifiées | Ajoutées | Import ajouté |
 |---|---|---|---|
@@ -28094,7 +28097,7 @@ diff --git a/tests/test_scope_identity.py b/tests/test_scope_identity.py
 
 ### BH68.10 Suivis ouverts
 - **S1** — `https://h/` ou `http://h:80/` en exclusion bloque TOUT le scope dans le garde (préfixe `/`), et une exclusion de chemin vaut pour tous les hôtes. Documenté et testé (I185, I189) : non desserré ici.
-- **S2** — le notebook ignore les exclusions de chemin, et compare la règle d'hôte BRUTE : une règle en majuscules, normalisée pour le garde, ne l'est pas pour lui.
+- **S2** — le notebook ignore les exclusions de chemin, et compare la règle d'hôte BRUTE : une règle en majuscules, normalisée pour le garde, ne l'est pas pour lui. *(v1.105, BH67 : l'IPv6 entre crochets est désormais lue ; le reste demeure.)*
 - **S3** — `h:80` ou `h:443` retire l'hôte nu du recon (§BH68.6). Par ailleurs, nmap scanne les ports de l'IP sans connaître l'exclusion, et katana borne son crawl à l'hôte (`-fs fqdn`) : un outil externe peut encore toucher `h:44514`. Honorer l'exclusion là demande de changer des argv, ce que le brief interdit.
 - **S4** — `reconstruct_url` prend la 1re origine connue du ledger. Si l'exclusion est ajoutée APRÈS un recon qui a vu `h:44514` en premier, un lead de chemin de `h` est jugé sur 44514, refusé, et jamais essayé sur 9000 en hunt auto. Pas une régression (avant : 44514 était sondé, 9000 déjà jamais essayé). Correctif d'une ligne : `is_port_excluded` dans le miroir `_url_in_scope` d'`autohunt.py`.
 - **S5** — une exclusion malformée (`h:99999`, `h:8443/admin`, `h:44514/` sans schéma, plage `h:44000-45000`, URL à query, `http://192.0.2.007:8080/`, `http://0XC0000207.:8080/`), sans effet (`*:8443`, `3221225991:8080`) ou lue autrement qu'écrite (forme nue avec zone, §BH68.3), passe en silence : un avertissement au chargement serait utile.
@@ -28489,3 +28492,150 @@ M1 `-ac` retiré (I959–I962) ; M2 les deux `-acc` retirés, `-ac` gardé (I959
 - **hyp. 1207** — `_auto_calibrated` vit dans `tests/test_recon_httpx_accept.py`, que les deux autres fichiers importent déjà : une seule aide, aucun cycle.
 - **hyp. 1208** — les argv vivants d'I769, I844, I951, I952 et I954 sont amendés, pas bornés : ils continuent d'épingler le code courant, comme le voulait hyp. 1196.
 - **hyp. 1209** — version v1.104 (PLAN seul ; `pyproject.toml` reste `0.0.0`) ; I958–I964, hyp. 1200–1209 ; numéros vérifiés libres sur toutes les branches locales et distantes connues. v1.99 (BH28, I902–I912, non mergé) reste réservé.
+
+## Incrément BH67 (scope-ipv6) — un asset `URL` à hôte IPv6 littéral autorise son origine, et elle seule ; IPv4, noms et graines de recon inchangés (CONTRAT v1.105, 2026-12-25 ; base 6560384)
+
+> Périmètre : la COMPARAISON de scope de `security/scope.py`. Demande de l'utilisateur ; ferme hyp. 1168. Tout ce qui est noté MESURÉ l'a été hors dépôt, sur un prototype du contrat, puis supprimé.
+
+### BH67.1 Prémisse (Étape 0) — **Verdict : VRAIE** (MESURÉ à 6560384)
+- **Cause** : `_normalize_url` recolle `split.hostname`, sans crochets : `http://[2001:db8::1]:8443/` ⇒ `http://2001:db8::1:8443/`, que `parse_http_url` rejette (`None`). `asset_allows_host` et `asset_allows_url` rendent donc `False` pour tout, l'origine exacte comprise.
+
+| Asset | URL observée | `asset_allows_url` | garde | `route_leads` (leads, écartés, ambigus) |
+|---|---|---|---|---|
+| `http://[2001:db8::1]/` | la même | `False` | `OUT_OF_SCOPE` | 0, 3, **`2001:db8::1`** |
+| `http://[2001:db8::1]:8443/` | la même | `False` | `OUT_OF_SCOPE` | 0, 3, **`2001:db8::1`** |
+| `http://192.0.2.7:8443/` (témoin) | la même | `True` | `ALLOW` | 3, 0, aucun |
+| `2001:db8::1`, IP nue (témoin) | `http://[2001:db8::1]:8443/` | `True` | `ALLOW` | 3, 0, aucun |
+
+- **Écart avec le brief** : la garde I943 n'est pas dans `tests/test_recon_katana_accept.py` mais dans `tests/test_scope_port_exclusion.py`. e756378 est bien un ancêtre de HEAD, et les 5 fichiers `src/` d'I943 n'ont pas bougé depuis.
+
+### BH67.2 Règle
+1. **Origine exacte**, comme pour un asset URL IPv4 et comme BH26 : schéma, hôte ET port effectif (80 pour http, 443 pour https si absent). Port non déclaré ⇒ refusé. Préfixe de chemin et refus des segments `..` inchangés.
+2. **Hôte IPv6 = adresse**, pas texte : `[2001:DB8:0::1]` vaut `[2001:db8::1]`, comme déjà pour un asset IP. Une adresse, jamais un préfixe.
+3. **Jamais d'équivalence entre familles** : `[::ffff:192.0.2.7]` ne vaut pas `192.0.2.7`, dans aucun sens ; de même pour IPv4-compatible, NAT64 et 6to4. Deux écritures de la MÊME adresse mappée (`::ffff:192.0.2.7`, `::ffff:c000:207`) sont égales.
+4. **Zone** (`%eth0`) : n'autorise rien, dans l'asset comme dans l'URL jugée.
+5. **`normalized` et `hostname` ne changent pas d'un octet.** Rendre les crochets à `normalized` ferait passer la graine (`phase0`, `seed_urls`) dans `covers_url` : httpx, katana et les sondes viseraient une cible NOUVELLE, et la clé de campagne changerait. Interdit par le brief.
+6. **Une exclusion gagne toujours** : hôte (toute écriture de l'adresse), CIDR, hôte:port (BH68), chemin (garde). L'IPv4 `192.0.2.7` exclut toujours l'hôte `::ffff:192.0.2.7`.
+7. **Exclusion entre crochets** : `[2001:db8::1]` et `[2001:db8::]/64`. Le garde les lisait déjà (normalisées par `_split_exclusions`) ; le notebook les ignorait. PRÉEXISTANT avec un asset IP nu, mais traité ici : sans cela, BH67 garderait des leads d'un hôte exclu, jusqu'ici écartés par accident. Effet sur `is_excluded` : resserrement seul, jamais un hôte de moins exclu.
+
+### BH67.3 Contrat — `src/bughunter/security/scope.py` SEUL ; imports identiques
+**3 noms ajoutés**, après `_DEFAULT_PORTS` pour la regex, juste avant `asset_allows_host` pour les deux fonctions :
+```python
+# BH67 (PLAN §BH67.3): an exclusion written with a BRACKETED IPv6 literal, alone or as a CIDR.
+_BRACKETED_NET_RE: Final = re.compile(r"\[([^\[\]/]*:[^\[\]/]*)\](/[0-9]{1,3})?")
+
+def _asset_url(asset: ScopeAsset) -> _ParsedUrl | None:
+    """The URL a ``URL`` asset authorises, parsed for COMPARISON only (BH67, PLAN §BH67.3).
+
+    ``normalized`` holds an IPv6 host without its brackets, hence unreadable: they are put back
+    here around ``hostname``, whose exact text is known, never guessed from the string.
+    ``normalized`` itself is a recon seed and a campaign key: it must not change. An IPv6 host
+    with a zone id authorises nothing."""
+    host = asset.hostname
+    if host is None or ":" not in host:
+        return parse_http_url(asset.normalized)
+    scheme, _, rest = asset.normalized.partition("://")
+    if _ip_literal(host) is None or not rest.startswith(host):
+        return None
+    return parse_http_url(f"{scheme}://[{host}]{rest[len(host):]}")
+
+
+def _same_host(allowed: str, host: str) -> bool:
+    """Two spellings of ONE IPv6 address are the same host; anything else is compared as text.
+    An IPv4 is never its IPv4-mapped IPv6 (BH67, PLAN §BH67.3)."""
+    address = _ip_literal(allowed)
+    if isinstance(address, ipaddress.IPv6Address):
+        return address == _ip_literal(host)
+    return allowed == host
+```
+**3 définitions amendées** :
+- `asset_allows_host`, branche `URL` : `split = _asset_url(asset)` puis `return split is not None and _same_host(split.hostname, host)`.
+- `asset_allows_url` : `allowed = _asset_url(asset)`, et la comparaison devient :
+```python
+    # The host is already judged above: its spelling is levelled, scheme and port decide (BH67).
+    return _origin(replace(split, hostname=allowed.hostname)) == _origin(allowed) and (
+```
+- `_is_excluded_as_is`, seconde boucle, plus une phrase de docstring (`BH67 (PLAN §BH67.3)`) :
+```python
+        bare = _BRACKETED_NET_RE.fullmatch(rule)  # BH67: read as the guard already reads it
+        try:
+            network = ipaddress.ip_network(
+                rule if bare is None else bare[1] + (bare[2] or ""), strict=False)
+```
+**Piège** : `_origin` écrit une IPv6 SANS crochets. `http://[2001:db8::1]:8443` et `http://[2001:db8::1:8443]` y donnent la même chaîne. L'appel à `asset_allows_host` qui PRÉCÈDE est donc indispensable : ne jamais comparer deux `_origin` brutes d'IPv6.
+
+INTERDIT : toucher `_normalize_url`, `detect_scope_asset`, `_ip_literal`, `_origin`, `parse_http_url`, `host_port_rule`, `is_port_excluded`, `is_excluded` (corps et signature) ; tout autre fichier `src/`.
+
+### BH67.4 Anti-élargissement (MESURÉ sur le prototype)
+- Ancien contre nouveau `scope.py`, 467 assets × 2 923 URL = 1 365 041 paires : **3 168 acceptations nouvelles, toutes prévues par un oracle indépendant**, 0 perdue, 0 écart sur un asset qui n'est pas une URL IPv6.
+- Refusés, vérifié un par un avec l'asset `http://[2001:db8::1]:8443/app` : autre hôte, autre port, autre schéma, `/application`, `[2001:db8::1:8443]`, zone, `[::ffff:192.0.2.7]`, `[2001:db8::1].evil.example`, `[2001:db8::1]:8443.evil.example`, `[2001:db8::1]:8443@evil.example`, forme sans crochets.
+
+### BH67.5 Effets sur le réseau, à connaître
+**Inchangés** : graines (`seed_urls`, `phase0` : `httpx_urls == []`), donc aucun lancement httpx, katana, ffuf ou nmap DE CE FAIT ; portes de passe 1 et 2 ; clé de campagne (`BAD_URL`, voulu) ; argv de tous les outils. Un scope fait du seul asset `http://[…]/` n'est toujours pas scanné.
+
+**Changés, inévitables car `ScopeGuard` partage la comparaison** : l'origine IPv6 DÉCLARÉE est admise quand autre chose la présente au garde, comme elle l'est déjà avec un asset IP `2001:db8::1` :
+- **recon d'un AUTRE asset** : un lien absolu vers cette origine, lu dans un `.js` (js-extract), entre au ledger. MESURÉ : aucune requête de plus par notre client, mais avec `--nuclei` (option, éteinte par défaut) l'URL s'ajoute à l'entrée de nuclei. Avant : écartée ;
+- **hunt** : un lead de chemin sur cette origine n'est plus écarté, donc un hunt automatique peut la sonder ; idem `http_probe` et `http_fetch` demandés par le modèle ou par MCP ;
+- **import Burp**, vue du ledger, cibles de lead de campagne : gardées ;
+- **sans réseau** : `assets.json` peut lister l'adresse si un nom en scope s'y résout ; un webhook ou un SMTP du runner placé sur cette adresse est maintenant REFUSÉ (plus strict) ;
+- `check_callback` partage la règle, mais aucun code de production ne remplit `callback_allowlist`.
+
+C'est l'autorisation de ce que l'opérateur a déclaré, pas une cible nouvelle ; exclusions, débit et halts s'appliquent (hyp. 1213).
+
+### BH67.6 Tests existants à amender et fils-pièges — MESURÉS (worktree jetable, suite complète, xdist)
+Prototype de `scope.py` + fichier neuf `git add`-é : **exactement 5 rouges**, ceux du tableau. Avec les amendements ci-dessous : **0 rouge**, ruff et mypy verts. Aucun golden ne bouge. AUCUNE autre garde ne rougit : `test_availability_breaker`, `test_escalation_*`, `test_scope_identity`, `test_scope_asset_types` excluent déjà `scope.py` ou lisent des blobs committés ; I845, I957 et I964 sont bornées.
+
+| Fichier | Définitions amendées / ajoutées | Touche |
+|---|---|---|
+| `tests/test_scope_port_exclusion.py` | `_base_source`, `test_i943_perimeter` / `BH68_HEAD` | **REBIND I943** : `BH68_HEAD = "e756378"` ; `_base_source(rel, rev=BH68_BASE)` ; les DEUX bornes par `git show`, jamais l'arbre de travail. `I943_TABLE` et toutes les assertions INCHANGÉES |
+| `tests/test_notebook_leads.py` | `test_i927_case_trailing_dot_and_ipv6` / aucune | la limite hyp. 1168 devient : origine exacte GARDÉE ; et trois refus, toujours ambigus : autre port, autre schéma, port par défaut |
+| `tests/test_scope_ip_cidr.py` | les deux `test_i179_*` / `BH67_HOST_GAINS`, `BH67_URL_GAINS` | tables `OLD_*` INTACTES (relevées sur 1470b0e) ; gains écrits à la main pour le seul asset `https://[2001:db8::1]/` : hôtes `2001:db8::1`, `2001:DB8::1`, `2001:0db8:0:0::1` ; URL `https://[2001:db8::1]/`. Attendu == ancien + gains, égalité stricte : `[::1]`, `[2001:db8::1]` en hôte, zone et `/x/..` restent refusés |
+| `tests/test_hunter_toolbelt.py` | `test_i669_…declared_set` / aucune | `allowed` += `"tests/test_scope_ip_cidr.py"`, `"tests/test_scope_ipv6.py"` |
+
+Marque `BH67 (PLAN §BH67.6)` en commentaire dans chacun ; dans `test_hunter_toolbelt.py` : `per-FILE, compensated by I975`. Aucun test renommé, aucun `:(exclude)` ajouté. `git add tests/test_scope_ipv6.py` AVANT la gate (I824, I845).
+
+### BH67.7 INVARIANTS (fichier NEUF `tests/test_scope_ipv6.py` ; adresses de documentation ; aucun réseau)
+« L'ancien » = `scope.py` de 6560384 exécuté dans un module JETABLE (motif du fixture `old` de `tests/test_scope_asset_types.py`) ; saut propre si 6560384 est absent.
+
+- **I965 bout en bout** (a, b) — `bughunter notebook`, asset `http://[2001:db8::1]/` puis `http://[2001:db8::1]:8443/`, leads d'hôte et d'endpoint : présents dans `leads.json`, aucune `SCOPE_AMBIGUOUS_ASSET` dans `escalations.jsonl`.
+- **I966 accepté** (a, b) — `asset_allows_host`, `asset_allows_url`, `check_url`, `check_redirect`, `covers_url` : sans port, `:80` explicite, `https` et 443, `:8443`, chemin sous préfixe, écritures équivalentes de l'adresse dans l'asset ET dans l'URL.
+- **I967 hors scope** (c) — autre adresse, même /64, autre préfixe, `[2001:db8::1:8443]`, nom, IPv4 : refusés par le garde ; dans `route_leads`, 0 lead et hôte TOUJOURS ambigu.
+- **I968 port, schéma, chemin** (d) — port non déclaré, schéma opposé, `/application` pour `/app`, `/app/../x` : refusés ; hôte seulement vu sur un port non déclaré : refusé et ambigu, comme I922.
+- **I969 formes trompeuses** (g) — mappée contre IPv4 dans les DEUX sens, compatible, NAT64, 6to4, zone dans l'asset ou dans l'URL (`%eth0`, `%25eth0`), suffixe ou préfixe collé aux crochets, identifiants, forme sans crochets : refusées, sans exception. CONTRÔLE : deux écritures de la même mappée s'acceptent.
+- **I970 DIFF ancien/nouveau** (f, LE test critique) — produit assets × URL et assets × hôtes : schémas, ports (absent, 80, 443, 8443, 9000), chemins, au moins les adresses d'I967 et I969, IPv4, noms, joker, IP, CIDR ; ≥ 50 000 paires, ≤ 5 s environ. Pour un asset URL IPv6, verdict == ORACLE ; aucun ancien accord perdu. L'oracle est écrit dans le test : sa propre regex d'URL, `int(ipaddress.IPv6Address(…))`, une zone ⇒ aucune adresse, port effectif, préfixe de chemin ; il n'importe NI n'appelle rien de `bughunter`. CONTRÔLE : nombre de gains > 0.
+- **I971 IPv4, noms, IP, CIDR identiques** (e) — même produit : pour tout asset qui n'est pas une URL IPv6, verdict nouveau == ancien. CONTRÔLE : des accords et des refus.
+- **I972 rien de neuf à scanner** (h) — sur tous les assets d'I970 : `original`, `normalized`, `fmt`, `hostname`, `executable` == ancien ; littéraux `http://2001:db8::1/` et `http://2001:db8::1:8443/` ; `seed_urls` et `phase0` égaux à des littéraux, dont `httpx_urls == []` ; `_url_asset_key` ⇒ `BAD_URL`.
+- **I973 exclusions** (i) — asset URL IPv6 et asset IP nu ; règles : adresse (3 écritures), CIDR, `[adresse]`, `[réseau]/64`, `[adresse]:8443`, `http://[adresse]:8443/`, et `192.0.2.7` contre un asset `http://[::ffff:192.0.2.7]/` : garde `EXCLUDED`, `covers_url` faux ; notebook 0 lead, hôte non ambigu. Autre adresse, autre réseau, autre port : non exclus. `is_excluded` ancien ⇒ nouveau : aucune exclusion perdue ; `[192.0.2.7]`, `[2001:db8::1]x`, `[2001:db8::1` : toujours sans effet.
+- **I974 recon** — `run_recon_pipeline`, runner et client factices. Scope = le seul asset IPv6 URL : aucun outil lancé, aucune requête. Scope = un nom + cet asset, un `.js` cite l'origine déclarée, un autre port et une autre adresse : seule la première entre au ledger, le client n'envoie rien vers elle (effet de §BH67.5, épinglé).
+- **I975 périmètre** (j), borné au delta COMMITTÉ comme I964 (`_head()` = commit qui a AJOUTÉ le fichier neuf ; avant lui, l'arbre de travail et les non suivis de `src/` et `tests/`) — fichiers changés, `PLAN.md` mis à part, == {`scope.py`, le fichier neuf, les 4 du tableau} ; `scope.py` : ajoutées == {`_BRACKETED_NET_RE`, `_asset_url`, `_same_host`}, amendées == {`_is_excluded_as_is`, `asset_allows_host`, `asset_allows_url`}, retirées == ∅, imports identiques ; chaque test touché == §BH67.6, marque présente. Vérifie aussi qu'I943 lit `e756378` : `I943_TABLE` identique à celle de 6560384.
+
+MESURÉ dans un clone jetable : I943 et I975 vertes avant commit, après commit, et avec une tranche empilée qui modifie `scope.py`, `scope_guard.py` et un des tests. Conséquence : UN SEUL commit `feat`, qu'une correction AMENDE ; mutants de périmètre AVANT le commit.
+
+**Mutants** (chacun ⇒ ≥ 1 rouge ; M1–M19 joués sur le prototype contre un oracle comme celui d'I970 et une table d'exclusions, tous tués) :
+M1 crochets non remis ; M2 égalité de TEXTE des hôtes ; M3 `_origin(split)` brute ; M4 comparaison d'origine retirée ; M5 schéma seul ; M6 port seul ; M7 mappée == IPv4 ; M8 même /64 suffit ; M9 contrôle d'hôte sauté pour un asset URL ; M10 = M9 + M3 (tué par `[2001:db8::1:8443]`) ; M11 zone de l'asset jetée ; M12 zone de l'URL jetée ; M13 crochets dans `normalized` (I972) ; M14 préfixe de chemin sans `/` ; M15 règle à crochets ignorée (I973) ; M16 `match` au lieu de `fullmatch` ; M17 masque `/n` perdu ; M18 regex qui accepte `[192.0.2.7]` ; M19 égalité approchée des hôtes ; M20 (AVANT commit) constante ou import ajouté à `scope.py` (I975) ; M21 (AVANT commit) autre fichier `src/` touché (I975) ; M22 `BH68_HEAD = "1fb6a16"` (I943) ; M23 égalité à 1 bit près (/127), trouvé SURVIVANT par le reviewer, tué par `2001:db8::` ajoutée au produit d'I970. **Contre-épreuve** : une constante ajoutée à `scope_guard.py` APRÈS commit laisse I943 verte.
+
+### BH67.8 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : `src/bughunter/security/scope.py`, `tests/test_scope_ipv6.py` (NEUF), `tests/test_scope_port_exclusion.py`, `tests/test_notebook_leads.py`, `tests/test_scope_ip_cidr.py`, `tests/test_hunter_toolbelt.py`. Interdits : `PLAN.md`, README, goldens, fixtures, `conftest.py`, tout autre fichier : STOP et signaler. Gate `./scripts/check.sh` VERTE, jamais `--no-verify` ; 2 skipped ; compte en HAUSSE vs **20240 passed** (§BH70.6). Commit seulement sur PASS du reviewer ; ni merge, ni push.
+- **reviewer** — relit le piège de §BH67.3, l'indépendance de l'oracle d'I970, I943 (deux bornes committées, table intacte), les tables `OLD_*` intactes ; rejoue les mutants ; `git diff --name-only 6560384`.
+- **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE sur 6560384, relance la gate, puis passe ADVERSE : cherche à PROVOQUER un élargissement (autre préfixe, autre hôte, port non déclaré, mappée dans les deux sens, zone, exclusion contournée par une autre écriture), avec son propre diff ancien/nouveau, pas celui du dépôt.
+
+### BH67.9 Limites et suivis ouverts (préexistants, non traités)
+- **S1** — un asset URL IPv6 n'est jamais SCANNÉ : graine écartée en silence (compte `phase0`), sondes `hunt` sans lead ⇒ `BAD_URL`. Le corriger changerait le scan : décision de l'utilisateur.
+- **S2** — `ensure_scope_file` : une cible donnée en ligne de commande sous la forme `http://[2001:db8::1]:8443/` écrit dans `scope.json` la forme sans crochets, que `load_scope` ne relit pas (`ValueError`). Écrire `scope.json` à la main.
+- **S3** — le notebook ignore encore, pour TOUT hôte, les exclusions de chemin et `http://hôte/` sans port ou au port par défaut (le garde, lui, refuse tout le scope), et les règles entourées d'espaces ou au crochet dépareillé (BH68 S1, S2). Pour un asset URL IPv6, un lead ainsi exclu, écarté jusqu'ici par accident, est maintenant GARDÉ dans le notebook, comme en IPv4 ; le garde refuse la requête.
+- **S4** — affichage : `scope.md`, brouillons et `leads` montrent `http://2001:db8::1:8443/ (URL)`, sans crochets.
+- **S5** — un hôte écrit différemment dans `assets.json` et dans ses `urls` observées (`2001:DB8:0::1`, `2001:db8::1`) n'est pas rapproché par `_host_in_scope` : refus prudent, ambigu si le port n'est pas standard. httpx écrit les deux d'une même main.
+- **S6** — le refus de `[2001:db8::1].evil.example` vient d'`urlsplit`, vérifié sur 3.11.18, 3.12.3, 3.13.18 et 3.14.10 ; une version corrective plus ancienne, sans ce contrôle, peut l'accepter (simulé par le reviewer), déjà vrai pour un asset IP. Suivi : un contrôle propre au dépôt dans `parse_http_url`. I969 rougirait alors ; notre client httpx refuse cette URL (`InvalidURL`).
+- **S7** — `ScopeGuard.check_redirect` lève `ValueError` sur un `Location` illisible (`http://[::1`, `http://[2001:db8::1].evil.example/`) : `_resolve_location` appelle `urljoin` sans garde. PRÉEXISTANT, aucun appelant dans `src/`, rien n'est émis ; un `BAD_URL` serait préférable. I969 juge donc ces formes sans `check_redirect`.
+
+### BH67.10 Hypothèses prises (BH67)
+- **hyp. 1210** — réparer la comparaison, pas `normalized` : seule voie qui laisse les graines et les clés identiques (§BH67.2, 5).
+- **hyp. 1211** — les crochets sont remis d'après `asset.hostname`, connu, jamais devinés dans la chaîne ; si `hostname` et `normalized` se contredisent, rien n'est autorisé.
+- **hyp. 1212** — égalité d'ADRESSES entre IPv6, comme `_ip_asset_allows` ; une équivalence mappée reste réservée aux EXCLUSIONS (hyp. 1179), où elle resserre.
+- **hyp. 1213** — « aucun changement du scan réseau » est lu : mêmes graines, mêmes argv, aucune cible non déclarée. Admettre un lien découvert vers l'origine DÉCLARÉE en découle (§BH67.5) ; l'éviter demanderait deux règles de scope divergentes, le notebook gardant ce que le garde refuse. SIGNALÉ à l'utilisateur.
+- **hyp. 1214** — la règle entre crochets est corrigée dans `_is_excluded_as_is`, donc aussi pour un asset IP nu et pour le miroir d'`autohunt.py` : resserrement seul, le verdict du garde ne change pas.
+- **hyp. 1215** — `_origin` n'est pas réécrite avec crochets : `replace(split, hostname=…)` suffit et garde IPv4 et noms strictement identiques.
+- **hyp. 1216** — les tables `OLD_*` d'I179 restent figées, les gains sont à part : la preuve historique n'est pas réécrite.
+- **hyp. 1217** — I943 re-bornée, plus aucun test ne fige `scope_guard.py`, `config.py`, `leads.py` ni `writer.py` au-delà de BH67 : c'est voulu, chaque tranche porte sa garde (I975 couvre celle-ci).
+- **hyp. 1218** — README inchangé : il ne promet rien de faux sur ce point.
+- **hyp. 1219** — version v1.105 (PLAN seul) ; I965–I975, hyp. 1210–1219, vérifiés libres sur toutes les branches connues. v1.99 (BH28) reste réservé.
