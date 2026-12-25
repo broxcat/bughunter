@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.106 — BH33 (campaign-recon-parity, §BH33, CONTRAT ; base e30b9ed) : la recon lancée par `campaign` ne recevait ni `http` ni `views_dir` : ni OpenAPI, ni js-extract, ni favicon, ni `assets.json`, ni `recon.md`. Elle les reçoit, avec un client neuf par recon comme `bughunter recon` ; quand la recon couvre tout le scope (scope à un actif), les sorties sont celles de la CLI octet pour octet. Le câblage nu ne suffisait pas, MESURÉ : le moteur lance une recon PAR ACTIF, donc l'inventaire n'aurait gardé que le dernier hôte (les inventaires sont fusionnés, aucun hôte du scope n'est perdu, aucun `skip`) ; et en mode non surveillé, un plafond horaire épuisé par les outils aurait relancé la même recon sans fin (la requête refusée n'est pas envoyée, la recon finit, la campagne s'arrête ensuite). Au plus 105 requêtes de plus par recon d'actif ; graines, débit, options, garde INCHANGÉS ; `campaign/`, `tools/`, `security/` non touchés. Diff `src/` = {`cli.py`, `orchestrator/recon_pipeline.py`}. Trois goldens régénérés, 14 fichiers de test amendés, I885 re-bornée à `d0eb847..2152df2`. Ferme hyp. 384. I976–I985, hyp. 1220–1229.**
+> **Statut : v1.106.1 — BH33 (campaign-recon-parity, §BH33, CONTRAT ; base e30b9ed ; amendé après revue, avant tout commit de code : un inventaire antérieur est rejugé par le scope courant avant la fusion) : la recon lancée par `campaign` ne recevait ni `http` ni `views_dir` : ni OpenAPI, ni js-extract, ni favicon, ni `assets.json`, ni `recon.md`. Elle les reçoit, avec un client neuf par recon comme `bughunter recon` ; quand la recon couvre tout le scope (scope à un actif), les sorties sont celles de la CLI octet pour octet. Le câblage nu ne suffisait pas, MESURÉ : le moteur lance une recon PAR ACTIF, donc l'inventaire n'aurait gardé que le dernier hôte (les inventaires sont fusionnés, aucun hôte du scope n'est perdu, aucun `skip`) ; et en mode non surveillé, un plafond horaire épuisé par les outils aurait relancé la même recon sans fin (la requête refusée n'est pas envoyée, la recon finit, la campagne s'arrête ensuite). Au plus 105 requêtes de plus par recon d'actif ; graines, débit, options, garde INCHANGÉS ; `campaign/`, `tools/`, `security/` non touchés. Diff `src/` = {`cli.py`, `orchestrator/recon_pipeline.py`}. Trois goldens régénérés, 14 fichiers de test amendés, I885 re-bornée à `d0eb847..2152df2`. Ferme hyp. 384. I976–I985, hyp. 1220–1231.**
 >
 > **Historique — v1.105 — BH67 (scope-ipv6, §BH67, CONTRAT ; base 6560384) : un asset `URL` à hôte IPv6 littéral (`http://[2001:db8::1]/`, avec ou sans port) n'autorisait RIEN, car `normalized` perd les crochets ; le notebook écartait ses leads et levait une fausse `SCOPE_AMBIGUOUS_ASSET`. Il autorise désormais son origine exacte (schéma, ADRESSE, port effectif) et son préfixe de chemin, rien d'autre. `normalized` reste identique octet pour octet : graines de recon et clés de campagne INCHANGÉES, un tel asset n'est toujours pas scanné. Une exclusion écrite `[2001:db8::1]` ou `[2001:db8::]/64` est maintenant honorée par le notebook comme par le garde. SEUL fichier `src/` : `security/scope.py`. Effet assumé : une URL de cette origine, DÉCOUVERTE ailleurs, n'est plus refusée par le garde (§BH67.5). I943 re-bornée à `1fb6a16..e756378`. Ferme hyp. 1168. I965–I975, hyp. 1210–1219.**
 >
@@ -718,6 +718,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.106.1 (2026-12-25, BH33 — amendement après revue : rien d'hors scope ne survit ni ne gagne dans un inventaire fusionné)** : base a10a494, avant le commit `feat` unique. CONTRAT CHANGÉ, même liste close de fichiers : `_still_listed` et `_rejudged` ajoutées, `merge_inventory` et `_merge_evidence` amendées ; `_write_views` n'échoue plus sur un demi-codet isolé ; `_campaign_env.recon` attend sa fenêtre même après un échec. I976, I979, I980, I982, I985 précisées ; M31–M49 ; hyp. 1225 tranchée par l'utilisateur, hyp. 1230–1231. Débloque core-engineer, puis reviewer.
 - **v1.106 (2026-12-25, BH33 campaign-recon-parity — la recon de `campaign` produit les mêmes artefacts que `bughunter recon`)** : contrat architect, base e30b9ed, branche `feat/campaign-recon-parity`. Voir §BH33 (fin du fichier). CONTRAT CHANGÉ : `run_recon_pipeline` gagne deux mots-clés, `merge_views` et `skip_over_cap`, faux par défaut et passés par la seule campagne ; `_campaign_env.recon` construit et ferme son client et passe `views_dir` ; `merge_inventory` ajoutée. CLI et MCP inchangés. README corrigé. Trois goldens régénérés délibérément ; I885 re-bornée ; `s4_state_files.json` sorti de 8 gardes antérieures, compensé par I985. Débloque core-engineer, puis reviewer et verifier. À trancher par l'utilisateur : hyp. 1225.
 - **v1.105 (2026-12-25, BH67 scope-ipv6 — un asset URL à hôte IPv6 littéral autorise son origine)** : contrat architect, base 6560384, branche `feat/bh67-scope-ipv6`. Voir §BH67 (fin du fichier). CONTRAT CHANGÉ, `security/scope.py` seul : `asset_allows_host` et `asset_allows_url` lisent l'asset par `_asset_url` (crochets remis pour la COMPARAISON) et comparent deux IPv6 par adresse (`_same_host`) ; `is_excluded` lit une règle IPv6 entre crochets, seule ou en CIDR. INCHANGÉS : `detect_scope_asset`, `normalized`, `hostname`, `_origin`, `parse_http_url`, `host_port_rule`, `scope_guard.py`, recon, campagne, IPv4 et noms, goldens. Tests : fichier neuf `tests/test_scope_ipv6.py` (I965–I975) ; 4 fichiers amendés, dont I943 re-bornée (§BH67.6). Ferme hyp. 1168. Débloque : core-engineer.
 - **v1.104 (2026-12-25, BH70 recon-ffuf-autocalibration — l'auto-calibration de ffuf est réellement active)** : contrat architect, base 3f329ff, branche `feat/bh70-ffuf-autocalibration`. Voir §BH70 (fin du fichier). CONTRAT CHANGÉ : l'argv de `run_ffuf` gagne `-ac` juste avant le premier `-acc`, rien d'autre dans `src/` hors commentaire et docstring ; §S6-1.7 points 3, 5, 6 et fait (2) amendés, hyp. 374 précisée. INCHANGÉS : `FFUF_CALIBRATION_WORDS`, sa vérification par le guard, `HTTPX_ACCEPT`, `_httpx_accept_args`, `header_args()`, les autres outils, goldens. README : bloc ffuf corrigé. Tests : fichier neuf `tests/test_recon_ffuf_calibration.py` (I958–I964) ; 5 fichiers amendés (§BH70.6). Ferme hyp. 1198 et §BH60.5 L3. Débloque : core-engineer.
@@ -28645,6 +28646,8 @@ M1 crochets non remis ; M2 égalité de TEXTE des hôtes ; M3 `_origin(split)` b
 
 ## Incrément BH33 (campaign-recon-parity) — la recon lancée par `campaign` reçoit le client HTTP gardé et le dossier des vues, comme `bughunter recon` : OpenAPI, js-extract, favicon, `assets.json`, `recon.md` ; plusieurs actifs ⇒ inventaires fusionnés, aucun hôte perdu (CONTRAT v1.106, 2026-12-25 ; base e30b9ed)
 
+> **Amendé en v1.106.1**, avant tout commit de code, après le blocage du reviewer (B1) : une entrée antérieure est REJUGÉE par le scope courant avant la fusion (§BH33.2-A8). Aussi : attente finale même après un échec, vue Markdown jamais fatale, M31–M49.
+>
 > Périmètre : le callable `recon` de `_campaign_env` et ce que `run_recon_pipeline` écrit pour lui. Demande de l'utilisateur ; ferme hyp. 384. Tout ce qui est noté MESURÉ l'a été hors dépôt, sur un prototype du contrat, puis supprimé.
 
 ### BH33.1 Prémisse (Étape 0) — **Verdict : VRAIE** (MESURÉ à e30b9ed)
@@ -28669,7 +28672,16 @@ M1 crochets non remis ; M2 égalité de TEXTE des hôtes ; M3 `_origin(split)` b
   5. `partial: true` sur tout hôte fusionné : la recon de `a` ne cherche pas le nom de `b` dans ce qu'elle reçoit. Aucun `skip` ne peut donc venir d'un inventaire fusionné ; il devient `unknown` (règle de §BH65 : preuve incomplète).
   6. `assets.json` absent, illisible, ou d'un schéma autre que `@1`/`@2` : compté pour vide, puis remplacé, comme la CLI.
   7. `## Candidates` et `## Parameters` viennent du ledger entier encore en scope, déjà lu pour le triage.
-- **B. Client NEUF par recon**, fermé en `finally`, comme `cmd_recon`, sur la MÊME instance de garde. Le client du hunt est écarté : son jar garderait les cookies reçus en recon et les enverrait aux sondes, y compris anonymes (MESURÉ : `Cookie: sid=recon`) ; ses `sent_count` et signaux 429/503 compteraient la recon. Débit : `rate_limit_waiting(1)` (S16, existant) pendant la recon ; après une recon qui a émis, attente d'UNE fenêtre du limiteur (1 s dès 1 requête/s), pour que le hunt parte d'une fenêtre vide, comme avant BH33.
+  8. **Une entrée antérieure est rejugée par le scope COURANT** (v1.106.1), avec les règles que la recon applique aux réponses des outils. Sinon, MESURÉ par le reviewer : `h:3000` sorti du scope gardait son URL, et sa page gagnait sur celle de `h:4000`, d'où un faux lead `cors-acao` ; un hôte exclu restait dans `phase0`.
+     - `urls` : `covers_url`. Une URL refusée ⇒ les faits de page partent aussi (`_PRIMARY_KEYS`, `tech`, `evidence`), car rien ne dit de quelle URL ils viennent. L'hôte et ses autres URL restent.
+     - `evidence` vidée, pas `None` : `None` est absorbant, l'hôte perdrait pour toujours les preuves des recons suivantes. Une preuve sans réponse ne compte plus dans le ET de `crawled`.
+     - `ips` : `check_host(ip)`, la règle EXACTE de `_refilter_httpx`. Un hôte autorisé par son seul nom a donc déjà `ips: []` dans la CLI, et rien n'est perdu (MESURÉ : une IP hors actifs, une IP couverte par un CIDR).
+     - `ports` : ils viennent de nmap, par IP. Une IP refusée, ou que nmap ne scanne plus (actif IP devenu actif URL) ⇒ `[]`.
+     - `phase0` : ce que `phase0()` listerait. URL : `covers_url` ; hôte nu : `_pass1_host_ok` ; apex : actif `*.<apex>` ; IP : actif IP ou CIDR. Pour les IP et les apex, les exclusions NE comptent PAS : la CLI liste aussi une IP exclue d'un CIDR, et filtrer rendrait le résultat dépendant de l'ordre des actifs.
+     - `cname`, `cdn` : propriétés du nom, gardées. `clone_of` et `clusters` : toujours recalculés, donc jamais vers un hôte sorti.
+     - `host` en minuscules : un fichier édité à la main ne crée pas de doublon (N4).
+     - Résultat : hors `evidence`, `oos_drops`, `cdn_excluded` et services muets, l'inventaire est celui d'une recon CLI NEUVE du scope courant (oracle d'I980).
+- **B. Client NEUF par recon**, fermé en `finally`, comme `cmd_recon`, sur la MÊME instance de garde. Le client du hunt est écarté : son jar garderait les cookies reçus en recon et les enverrait aux sondes, y compris anonymes (MESURÉ : `Cookie: sid=recon`) ; ses `sent_count` et signaux 429/503 compteraient la recon. Débit : `rate_limit_waiting(1)` (S16, existant) pendant la recon ; après une recon qui a émis, MÊME en échec (v1.106.1 : la campagne continue après un `RECON_FAILED`), attente d'UNE fenêtre du limiteur (1 s dès 1 requête/s), pour que le hunt parte d'une fenêtre vide, comme avant BH33.
 - **C. RF1 vient avec `http`** : §BH33.5.
 - **D. Plafond horaire** : dans la recon de campagne seule, une requête refusée par le plafond n'est PAS envoyée et l'artefact manque ; la recon finit, puis le `halt_check` du dispatch suivant arrête la campagne (15) ; l'heure d'après, elle passe à l'actif suivant (MESURÉ de bout en bout). Le plafond reste exact pour nos requêtes. Kill, stop, fenêtre horaire et journal restent des `Halt` immédiats.
 - **E. `light_nuclei`, `crawl`, `jsluice`** : défauts gardés, non passés.
@@ -28689,18 +28701,17 @@ M1 crochets non remis ; M2 égalité de TEXTE des hôtes ; M3 `_origin(split)` b
         own = HttpClient(guard)
         try:
             with own.rate_limit_waiting(1):
-                report = run_recon_pipeline(
+                return run_recon_pipeline(
                     scope=sub, guard=guard, ctx=recon_ctx, memory=memory, http=own,
                     views_dir=config.target_dir(target),
                     merge_views={a.normalized for a in sub.assets} != whole,
                     skip_over_cap=True)
         finally:
             own.close()
-        if own.sent_count:
-            time.sleep(guard.limiter.window_s)
-        return report
+            if own.sent_count:  # even after a failure: the hunt starts on an empty window
+                time.sleep(guard.limiter.window_s)
 ```
-**`recon_pipeline.py`**, 5 noms ajoutés juste avant `_write_atomic` :
+**`recon_pipeline.py`**, 7 noms ajoutés juste avant `_write_atomic` :
 ```python
 # --- one inventory from several recons (BH33) -----------------------------------------------
 
@@ -28710,15 +28721,45 @@ _PRIMARY_KEYS: Final = ("status", "title", "favicon_hash", "content_length", "cl
                         "headers", "content_type")
 
 
+def _still_listed(guard: ScopeGuard, key: str, value: str) -> bool:
+    """Whether phase 0 of the CURRENT scope may list ``value`` under ``key``: judged as
+    :func:`phase0` does, so an apex and a scanned IP by their asset, never by the exclusions."""
+    if key == "httpx":
+        return guard.covers_url(value) if "://" in value else _pass1_host_ok(guard, value)
+    if key == "subfinder":
+        return any(_asset_seeds(a).apex == value for a in guard.assets)
+    return any(a.fmt in ("IP", "CIDR") and asset_allows_host(a, value) for a in guard.assets)
+
+
+def _rejudged(entry: Mapping[str, object], host: str, guard: ScopeGuard, scanned: Set[str],
+              ) -> dict[str, object]:
+    """A PRIOR entry under the CURRENT scope, which still has its host: a refused URL or IP leaves
+    it. The rest does not say which URL (page facts) or IP (ports) it came from, so it goes too:
+    unknown, until a recon says it again. ``scanned``: the prior IPs nmap no longer scans."""
+    urls, ips = _str_list(entry.get("urls")), _str_list(entry.get("ips"))
+    kept: dict[str, object] = {
+        **entry, "host": host, "urls": [u for u in urls if _judge(False, guard.covers_url, u)],
+        "ips": [ip for ip in ips if guard.check_host(ip).allow]}
+    if kept["urls"] != urls:
+        kept |= {**dict.fromkeys(_PRIMARY_KEYS), "title": "", "headers": {}, "tech": [],
+                 "evidence": {"answers": [], "probes": [], "crawled": False, "openapi": False,
+                              "partial": True}}
+    if kept["ips"] != ips or scanned & set(ips):
+        kept["ports"] = []
+    return kept
+
+
 def _merge_evidence(old: object, new: object) -> dict[str, object] | None:
-    """Every fact of both; None (no evidence, so no ``skip``) when either has none."""
+    """Every fact of both; None (no evidence, so no ``skip``) when either has none. ``crawled``:
+    by each of those that got an answer."""
     if not (isinstance(old, Mapping) and isinstance(new, Mapping)):
         return None
     facts: dict[str, object] = {}
     for key in ("answers", "probes"):
         items = [*_md_maps(old.get(key)), *_md_maps(new.get(key))]
         facts[key] = [f for i, f in enumerate(items) if f not in items[:i]]
-    return {**facts, "crawled": old.get("crawled") is True and new.get("crawled") is True,
+    crawled = {e.get("crawled") is True for e in (old, new) if _md_maps(e.get("answers"))}
+    return {**facts, "crawled": crawled == {True},
             "openapi": old.get("openapi") is True or new.get("openapi") is True, "partial": True}
 
 
@@ -28757,17 +28798,23 @@ def merge_inventory(prior: object, new: Mapping[str, object], guard: ScopeGuard,
                     ) -> dict[str, object]:
     """``new``, the inventory of ONE asset, over ``prior`` (the parsed ``assets.json``). PURE.
 
-    No host of ``prior`` still in scope is lost; an unusable ``prior`` counts for nothing. The
+    No host of ``prior`` still in scope is lost, and nothing of it out of the CURRENT scope is
+    kept (:func:`_rejudged`); an unusable ``prior`` counts for nothing. The
     clusters are regrouped by ``cluster_id``, a hash of the page and never of the members, so
     clones are found across assets. ``partial`` is set on every host: one asset's recon does not
     look for the names of the others' hosts, so no ``skip`` may rest on it. ``oos_drops``,
     ``cdn_excluded`` and ``exclusions`` stay those of ``new``."""
     old = prior if isinstance(prior, Mapping) and prior.get("schema") in _MERGEABLE else {}
+    keys, phase = ("subfinder", "httpx", "nmap"), _md_map(old.get("phase0"))
+    was = {k: [v for v in _str_list(phase.get(k)) if _judge(False, _still_listed, guard, k, v)]
+           for k in keys}
+    scanned = {*_str_list(phase.get("nmap"))} - {*was["nmap"]}
     entries: dict[str, Mapping[str, object]] = {}
     for entry in _md_maps(old.get("assets")):
-        host = entry.get("host")
-        if isinstance(host, str) and host not in entries and guard.check_host(host).allow:
-            entries[host] = entry
+        raw = entry.get("host")
+        host = raw.lower() if isinstance(raw, str) else ""  # a file edited by hand
+        if host not in entries and guard.check_host(host).allow:
+            entries[host] = _rejudged(entry, host, guard, scanned)
     for entry in _md_maps(new.get("assets")):
         host = str(entry.get("host"))
         entries[host] = _merge_entry(entries[host], entry) if host in entries else entry
@@ -28786,13 +28833,12 @@ def merge_inventory(prior: object, new: Mapping[str, object], guard: ScopeGuard,
     clusters = [{"id": cid, **{k: entries[hosts[0]].get(k) for k in
                                ("favicon_hash", "title", "content_length")}, "members": hosts}
                 for cid, hosts in sorted(members.items())]
-    was, now = _md_map(old.get("phase0")), _md_map(new.get("phase0"))
+    now = _md_map(new.get("phase0"))
     return {**new, "assets": assets, "clusters": clusters, "phase0": {
-        k: sorted({*_str_list(was.get(k)), *_str_list(now.get(k))},
-                  key=lambda v: (_ip_key(v) if _is_ip(v) else (0, 0), v))
-        for k in ("subfinder", "httpx", "nmap")}}
+        k: sorted({*was[k], *_str_list(now.get(k))},
+                  key=lambda v: (_ip_key(v) if _is_ip(v) else (0, 0), v)) for k in keys}}
 ```
-**2 définitions amendées** :
+**3 définitions amendées** :
 - `_ProbeLog` : `__init__(self, http, hosts=frozenset(), *, skip_over_cap: bool = False)`, une phrase de docstring (`BH33 (PLAN §BH33.3)`), et dans `get` :
 ```python
             try:
@@ -28815,6 +28861,8 @@ def merge_inventory(prior: object, new: Mapping[str, object], guard: ScopeGuard,
         _write_views(views_dir, inventory, candidates[:_MAX_MD_CANDIDATES], shown,
                      _triage(inventory, ledger))
 ```
+- `_write_views` (v1.106.1), dernière ligne : `view.encode("utf-8", "backslashreplace")`, sous le commentaire `# BH33 (PLAN §BH33.3): a lone surrogate is escaped, as in the JSON just written, never fatal`. Mêmes octets pour tout texte valide ; la CLI, qui LEVAIT dans ce cas, écrit désormais sa vue.
+
 **README**, 2 lignes remplacées, rien d'autre :
 ```
 - [Hunt notebook](#hunt-notebook-huntmd-and-findings)). `campaign` runs the same pipeline but
@@ -28832,7 +28880,7 @@ INTERDIT : `campaign/`, `tools/http.py`, `security/`, `notebook/`, `memory/`, `c
 - **Écrire les vues une seule fois, à la fin** : perdues à la première pause ou au premier kill, et une campagne s'arrête à chaque gate.
 - **Une recon unique du scope entier** : changerait l'unité de travail, la reprise et les cibles.
 - **Garder l'entrée la plus récente d'un hôte** : perd l'autre port, donc ses leads (le notebook juge un hôte sur ses `urls` observées, BH26).
-- **Laisser `Halt(RATE_CAP)` remonter** : la boucle de §BH33.1. **Imputer nos requêtes après coup, comme les outils** : le plafond ne serait plus exact ; choix de l'utilisateur (hyp. 1225).
+- **Laisser `Halt(RATE_CAP)` remonter** : la boucle de §BH33.1. **Imputer nos requêtes après coup, comme les outils** : le plafond ne serait plus exact ; écarté par l'utilisateur (hyp. 1225).
 
 ### BH33.5 Ce qui change dans une campagne, et ce qui diffère encore de la CLI
 **Inchangés** : graines de `phase0`, gardes, exclusions, débit, UA, catégories, options et caps des outils.
@@ -28855,12 +28903,13 @@ INTERDIT : `campaign/`, `tools/http.py`, `security/`, `notebook/`, `memory/`, `c
 | triage | `skip` possible | jamais `skip` ; score plus haut si le ledger a plus d'endpoints |
 | `oos_drops`, `cdn_excluded` | total | dernier actif seulement (les additionner compterait deux fois un actif refait) |
 | `## Candidates`, `## Parameters` | cette recon | ledger entier en scope, y compris Burp et recons passées |
-| hôte ou service disparu | retiré | gardé, avec son dernier état connu |
+| hôte ou service disparu, encore en scope | retiré | gardé, avec son dernier état connu |
+| hôte, URL, IP ou port SORTI du scope | retiré | retiré |
 
 Un scope à UN actif suit la colonne CLI, sauf si la recon y découvre un actif de plus : la recon de celui-ci fusionne.
 
 ### BH33.6 Tests existants à amender — MESURÉS (clone jetable, `./scripts/check.sh`, xdist)
-**1re mesure** (source + fichier neuf `git add`-é) : **20 rouges, 15 fonctions**. **2e mesure** (+ leurs amendements et 3 goldens régénérés) : **10 rouges, 9 fonctions**, dont 8 pour `tests/golden/s4_state_files.json`, figé par des gardes antérieures. **3e mesure** : **0 rouge**, 20377 passed, 2 skipped, ruff et mypy verts.
+**1re mesure** (source + fichier neuf `git add`-é) : **20 rouges, 15 fonctions**. **2e mesure** (+ leurs amendements et 3 goldens régénérés) : **10 rouges, 9 fonctions**, dont 8 pour `tests/golden/s4_state_files.json`, figé par des gardes antérieures. **3e mesure** : **0 rouge**, 20377 passed, 2 skipped, ruff et mypy verts. **v1.106.1**, sur l'arbre indexé du core-engineer amendé : `./scripts/check.sh` vert, 20412 passed, 2 skipped ; aucun autre fichier de test à toucher.
 
 | Fichier | Définitions amendées / ajoutées | Touche |
 |---|---|---|
@@ -28884,34 +28933,42 @@ Un scope à UN actif suit la colonne CLI, sauf si la recon y découvre un actif 
 
 ### BH33.7 INVARIANTS (fichier NEUF `tests/test_campaign_recon_parity.py` ; runner et serveur FACTICES, réponses choisies par CONTENU et non par numéro d'appel ; `time.sleep` neutralisé sauf I982)
 Toujours par les vraies commandes, `cli.main(["recon", …])` et `cli.main([… "campaign", "run", …])`, dans deux dossiers d'état.
-- **I976 parité, un actif** (critique) — hôte, URL, joker à 3 sous-domaines, IP avec port web : `assets.json` et `recon.md` égaux octet pour octet ; ledger égal hors `id`/`ts` ; mêmes requêtes et mêmes argv/stdin d'outils, dans le même ordre. Aussi avec un `assets.json` déjà présent dont un hôte a disparu : la campagne l'écarte comme la CLI. CONTRÔLE : les 4 artefacts non vides.
+- **I976 parité, un actif** (critique) — hôte, URL, joker à 3 sous-domaines, IP avec port web : `assets.json` et `recon.md` égaux octet pour octet ; ledger égal hors `id`/`ts` ; mêmes requêtes et mêmes argv/stdin d'outils, dans le même ordre. Aussi avec un `assets.json` déjà présent dont un hôte a disparu : la campagne l'écarte comme la CLI. CONTRÔLE : les 4 artefacts non vides, sauf le favicon du cas IP nue, absent des DEUX côtés : il n'est demandé qu'aux hôtes de la passe 1 d'httpx.
 - **I977 chaque artefact nommé** — `openapi`, `js-extract`, `favicon`, `assets.json`, quatre cas, message `"<artefact> lost"`. `http` retiré ⇒ les trois premiers rouges ; `views_dir` retiré ⇒ `assets.json` rouge.
 - **I978 plusieurs actifs** — 3 hôtes dont 2 clones : `assets.json` == CLI hors `evidence`, `clone_of` compris ; tous les hôtes dans `## Candidates` et `## Parameters`. Murs 403 : `skip` pour la CLI et pour la campagne à UN actif, jamais `skip` à 3 actifs.
-- **I979 même hôte, plusieurs actifs** — `h:3000` et `h:4000`, dans les deux ordres : quatre sorties égales, CLI comprise, les 2 URL présentes. `merge_inventory` en direct, dans les deux sens : ports, urls, tech, cname, ips unis ; `cdn` OU ; `crawled` ET ; `openapi` OU ; `source`/`fmt` du plus direct ; clone entre deux passes.
+- **I979 même hôte, plusieurs actifs** — `h:3000` et `h:4000`, dans les deux ordres : quatre sorties égales hors `evidence`, CLI comprise, les 2 URL présentes. `merge_inventory` en direct, dans les deux sens : ports, urls, tech, cname, ips unis ; `cdn` OU ; `crawled` ET ; `openapi` OU ; `source`/`fmt` du plus direct ; clone entre deux passes ; `cname` borné à `MAX_CNAMES`, les premiers dans l'ordre.
 - **I980 inventaire antérieur** — recon CLI de `a, b, c`, `b` devenu muet, campagne : `b` gardé avec ses urls ; relance : octets identiques. Hôte ou actif retiré du scope : retiré. `b""`, `{`, `\xff`, `[]`, schéma `@9`, `null` ou liste : compté pour vide, aucun hôte repris ; `@1` et `@2` repris ; champs de tout mauvais type : aucune exception.
+  **v1.106.1**, oracle `== recon CLI neuve du même scope` hors `evidence`, `oos_drops`, `cdn_excluded` :
+  a) `http://h:3000/` + `a`, puis `http://h:4000/` + `a` : ni `:3000`, ni titre, techno ou en-tête de l'ancien service dans `assets.json` et l'inventaire de `recon.md` ; `evidence` de `h` == celle de `:4000`, `crawled` compris ; `bughunter notebook` n'émet aucun `cors-acao`. Exclusion `h:3000` ajoutée après coup : idem ; et si tout est muet, l'hôte et l'URL `:4000` restent, faits de page vides ;
+  b) `a, b, c` puis exclusion de `b` : `b` absent d'`assets`, de `phase0` et de `recon.md`, hors la ligne `exclusions` ; un joker retiré sort de `phase0.subfinder`. `phase0` == CLI avec joker, CIDR, actif URL, et une IP ou un sous-domaine exclu ;
+  c) IP et ports : actif IP retiré, exclu, ou devenu actif URL ⇒ `ports: []` sur les hôtes qui y résolvent ; `ips` selon `check_host` ;
+  d) même URL, page changée : le NOUVEL état gagne ; `*.h` avec `y.h` découvert (`--gates none`) : l'inventaire est fusionné, pas remplacé ; hôte en capitales : une seule entrée ; titre à demi-codet isolé : tous les actifs `done`, `recon.md` écrit avec `\ud800`.
 - **I981 interruption** — `KeyboardInterrupt` juste après chaque écriture des vues : hôtes déjà vus présents, puis `resume` ⇒ `assets.json` identique à celui d'une campagne sans coupure. Kill pendant `/openapi.json` : §BH33.2, puis reprise complète.
-- **I982 client** — un client neuf par recon, même garde, fermé sur succès, `Exception`, `KeyboardInterrupt` et `Halt` ; `sent_count` du client partagé inchangé ; aucun cookie de recon dans la requête de hunt suivante, ni l'inverse ; à 2/s, vraie attente : favicon présent juste après une rafale du hunt, et première requête du hunt acceptée juste après une recon.
+- **I982 client** — un client neuf par recon, même garde, fermé sur succès, `Exception`, `KeyboardInterrupt` et `Halt` ; `sent_count` du client partagé inchangé ; aucun cookie de recon dans la requête de hunt suivante, ni l'inverse ; à 2/s, vraie attente : favicon présent juste après une rafale du hunt, et première requête du hunt acceptée juste après une recon. Une recon qui lève APRÈS avoir émis attend aussi sa fenêtre ; horloge figée à 1/s : chaque requête refusée attend UNE fois, jamais plus (7 attentes pour 7 refus ; `client._sleep` remplacé, car `HttpClient` lie `time.sleep` à sa définition).
 - **I983 plafond horaire** — plafond épuisé par katana : la recon FINIT, rien n'est envoyé au-delà, favicon (obtenu avant) présent ; de bout en bout par `campaign resume --unattended`, 2 actifs : le premier `done`, code 15 avant le second, puis le second une heure après ; aucun actif reconné deux fois. `_ProbeLog` : seul `RATE_CAP` est converti, et seulement avec `skip_over_cap` ; les autres genres remontent toujours. Les tests existants où `Halt("RATE_CAP")` traverse le pipeline restent verts, inchangés.
 - **I984 rien d'autre** — mots-clés reçus par `run_recon_pipeline` == {`scope`, `guard`, `ctx`, `memory`, `http`, `views_dir`, `merge_views`, `skip_over_cap`} ; somme des caps == 105 ; sans redirection ni clone, argv et stdin des outils == ceux d'un appel sans `http`.
-- **I985 périmètre**, auto-borné comme I964 et I975 (`_head()` = commit qui a AJOUTÉ le fichier neuf ; avant lui, l'arbre de travail et les non suivis de `src/` et `tests/`) — fichiers changés, `PLAN.md` mis à part, == {`cli.py`, `recon_pipeline.py`, `README.md`, le fichier neuf, les 3 goldens, les 14 du tableau} ; `cli.py` : amendée == {`_campaign_env`} ; `recon_pipeline.py` : amendées == {`_ProbeLog`, `run_recon_pipeline`}, ajoutées == les 5 noms ; retirées == ∅, imports identiques ; chaque test touché == le tableau, marque présente ; exclusions ajoutées == les 8 ; README == l'ancien au bloc près ; goldens : seules les différences dites au §BH33.6.
+- **I985 périmètre**, auto-borné comme I964 et I975 (`_head()` = commit qui a AJOUTÉ le fichier neuf ; avant lui, l'arbre de travail et les non suivis de `src/` et `tests/`) — fichiers changés, `PLAN.md` mis à part, == {`cli.py`, `recon_pipeline.py`, `README.md`, le fichier neuf, les 3 goldens, les 14 du tableau} ; `cli.py` : amendée == {`_campaign_env`} ; `recon_pipeline.py` : amendées == {`_ProbeLog`, `run_recon_pipeline`, `_write_views`}, ajoutées == les 7 noms ; retirées == ∅, imports identiques ; chaque test touché == le tableau, marque présente ; exclusions ajoutées == les 8 ; README == l'ancien au bloc près ; goldens : seules les différences dites au §BH33.6.
 
 MESURÉ : I985 verte avant commit, après commit, et avec une tranche empilée. Conséquence : UN SEUL commit `feat`, qu'une correction AMENDE ; mutants de périmètre AVANT le commit.
 
 **Mutants** (M1–M27 joués sur le prototype, tous tués ; entre parenthèses, un test qui rougit) :
-M1 `http` retiré (I977 : openapi, js-extract, favicon) ; M2 `views_dir` retiré (I977 : assets.json) ; M3 jamais de fusion (I978) ; M4 toujours fusionner (I976, I978) ; M5 client partagé du hunt (I976) ; M6 client non fermé (I982) ; M7 `rate_limit_waiting(0)` (I982) ; M8 attente finale retirée (I982) ; M9 `skip_over_cap` absent (I983) ; M10 tout `Halt` avalé (I981, I983) ; M11 plafond avalé même pour la CLI (I983) ; M12 la nouvelle entrée remplace l'ancienne (I979) ; M13 dernier passé = primaire (I979) ; M14 hôte sorti du scope gardé (I980) ; M15 `clone_of` non recalculé (I978) ; M16 clusters de la seule passe (I978) ; M17 `partial` non forcé (I978) ; M18 schéma non vérifié (I980) ; M19 `@1` refusé (I980) ; M20 vues Markdown du seul actif (I978) ; M21 `phase0` du seul actif (I978) ; M22 nuclei allumé (I984) ; M23 ports non unis ; M24 `cdn` du dernier ; M25 `source`/`fmt` du dernier ; M26 `crawled` OU (I979 pour ces quatre) ; M27 fermeture hors `finally` (I982). À jouer AVANT commit : M28 constante ajoutée à `cli.py` ; M29 autre fichier `src/` touché ; M30 autre ligne du README (I985).
+M1 `http` retiré (I977 : openapi, js-extract, favicon) ; M2 `views_dir` retiré (I977 : assets.json) ; M3 jamais de fusion (I978) ; M4 toujours fusionner (I976, I978) ; M5 client partagé du hunt (I982) ; M6 client non fermé (I982) ; M7 `rate_limit_waiting(0)` (I982) ; M8 attente finale retirée (I982) ; M9 `skip_over_cap` absent (I983) ; M10 tout `Halt` avalé (I981, I983) ; M11 plafond avalé même pour la CLI (I983) ; M12 la nouvelle entrée remplace l'ancienne (I979) ; M13 dernier passé = primaire (I979) ; M14 hôte sorti du scope gardé (I980) ; M15 `clone_of` non recalculé (I978) ; M16 clusters de la seule passe (I978) ; M17 `partial` non forcé (I978) ; M18 schéma non vérifié (I980) ; M19 `@1` refusé (I980) ; M20 vues Markdown du seul actif (I978) ; M21 `phase0` du seul actif (I978) ; M22 nuclei allumé (I984) ; M23 ports non unis ; M24 `cdn` du dernier ; M25 `source`/`fmt` du dernier ; M26 `crawled` OU (I979 pour ces quatre) ; M27 fermeture hors `finally` (I982). À jouer AVANT commit : M28 constante ajoutée à `cli.py` ; M29 autre fichier `src/` touché ; M30 autre ligne du README (I985).
+**v1.106.1**, M31–M49 joués sur le prototype, tous tués, comme M3–M8, M12–M15, M17, M18, M21, M23–M26 rejoués : M31 `merge_views=len(scope.assets) > 1` (I980 d) ; M32 `primary(old) <= primary(new)` (I980 d) ; M33 `rate_limit_waiting(1000)` (I982) ; M34 `[:MAX_CNAMES]` retiré (I979) ; M35 `urls` non rejugées ; M36 faits de page gardés ; M37 `evidence: None` ; M38 `tech` gardé (I980 a pour ces quatre) ; M39 `ips` non rejugées ; M40 ports gardés malgré une IP refusée ; M41 ports gardés d'une IP qui n'est plus scannée (I980 c pour ces trois) ; M42 `phase0` non filtré (I980 b) ; M43 hôte nu ou URL de `phase0` par `check_host` seul (I980 a) ; M44 apex par `check_host` ; M45 IP de `phase0` par `check_host` (I980 b pour ces deux) ; M46 casse gardée (I980 d) ; M47 `crawled` compté sans réponse (I980 a) ; M48 `backslashreplace` retiré (I980 d) ; M49 pas d'attente après un échec (I982).
 
 ### BH33.8 Rôles, fichiers, gate
 - **core-engineer** — liste CLOSE : `src/bughunter/cli.py`, `src/bughunter/orchestrator/recon_pipeline.py`, `README.md`, `tests/test_campaign_recon_parity.py` (NEUF), les 14 fichiers et les 3 goldens de §BH33.6. Interdits : `PLAN.md`, `campaign/`, `tools/`, `security/`, `tests/fixtures`, `conftest.py`, tout autre fichier : STOP et signaler. Gate `./scripts/check.sh` VERTE, jamais `--no-verify` ; 2 skipped ; compte en HAUSSE vs **20337 passed**. Commit seulement sur PASS du reviewer ; ni merge, ni push.
-- **reviewer** — relit la fusion (aucun hôte ni URL perdu, aucun `skip`), l'unicité du garde, la conversion du seul `RATE_CAP`, le diff des goldens ligne à ligne, les 8 exclusions et I885 ; rejoue les mutants ; `git diff --name-only e30b9ed`.
-- **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE sur e30b9ed ; retire `http` seul, puis `views_dir` seul, et note quel test nomme quel artefact ; compare lui-même les sorties CLI et campagne sur un serveur de boucle locale ; cherche à PROVOQUER une perte d'hôte (ordre, reprise, même hôte sur deux ports), un `skip` abusif, une fuite de cookie, une boucle sous le plafond. Restaure, gate verte.
+- **reviewer** — relit la fusion (aucun hôte ni URL perdu, aucun `skip`), l'unicité du garde, la conversion du seul `RATE_CAP`, le diff des goldens ligne à ligne, les 8 exclusions et I885 ; rejoue les mutants, M31–M49 compris ; `git diff --name-only e30b9ed`.
+- **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE sur e30b9ed ; retire `http` seul, puis `views_dir` seul, et note quel test nomme quel artefact ; compare lui-même les sorties CLI et campagne sur un serveur de boucle locale ; cherche à PROVOQUER une perte d'hôte (ordre, reprise, même hôte sur deux ports), une survivance hors scope (port, IP, joker ou hôte retiré, puis exclu), un `skip` abusif, une fuite de cookie, une boucle sous le plafond. Restaure, gate verte.
 
 ### BH33.9 Limites et suivis ouverts
-- **S1** — plafond épuisé en mode non surveillé : les artefacts d'après katana (OpenAPI, js-extract) manquent pour cet actif, et ne sont pas repris puisqu'il est `done`. Avec 1 200/h et 5/s, 4 minutes d'outils suffisent. Trace : les refus `HOURLY_CAP` du journal (8 lignes dans la mesure), et OpenAPI y paraît « 0 spec(s) ». Remède : relever `requests_per_hour`, ou `bughunter recon` (hyp. 1225).
-- **S2** — un inventaire fusionné garde les hôtes et services morts, avec leur dernier état ; `bughunter recon` le refait à neuf.
-- **S3** — une écriture de vue impossible (disque plein, `recon.md` devenu un dossier) fait échouer la recon de l'actif (`RECON_FAILED`), comme elle fait échouer la CLI ; avant, la campagne n'écrivait pas de vue. Un titre portant un demi-codet UTF-16 isolé a le même effet, PRÉEXISTANT dans la CLI (MESURÉ) ; que httpx puisse en produire n'a pas été vérifié.
+- **S1** — plafond épuisé en mode non surveillé : les artefacts d'après katana (OpenAPI, js-extract) manquent pour cet actif, et ne sont pas repris puisqu'il est `done`. Avec 1 200/h et 5/s, 4 minutes d'outils suffisent. Trace : les refus `HOURLY_CAP` du journal (8 lignes dans la mesure), et OpenAPI y paraît « 0 spec(s) ». Remède : relever `requests_per_hour`, ou `bughunter recon`. Accepté par l'utilisateur (hyp. 1225).
+- **S2** — un inventaire fusionné garde les hôtes et services morts, avec leur dernier état ; `bughunter recon` le refait à neuf. Restent aussi : un hôte dont le seul service est exclu, vidé de tout fait (aucun lead ne passe le contrôle de scope) ; et l'étiquette `source`/`fmt` d'un actif depuis retiré, que rien n'exploite.
+- **S3** — une écriture de vue impossible (disque plein, `recon.md` devenu un dossier) fait échouer la recon de l'actif (`RECON_FAILED`), comme elle fait échouer la CLI ; avant, la campagne n'écrivait pas de vue. Un demi-codet UTF-16 isolé n'a plus cet effet (N1, corrigé en v1.106.1). Le défaut était nouveau en campagne et contagieux : `assets.json`, écrit d'abord, transmettait le titre à tous les actifs suivants. Un tel caractère venu d'une spec OpenAPI est déjà refusé (MESURÉ) ; qu'httpx en produise n'a pas été vu.
 - **S4** — une campagne et un `bughunter recon` simultanés sur la même cible : le dernier qui écrit gagne, sans verrou, comme deux recons CLI.
 - **S5** — une recon refaite ajoute les mêmes endpoints au ledger (PRÉEXISTANT) : le score affiché peut monter, `assets.json` ne change pas.
 - **S6** — clones entre actifs explorés plusieurs fois, `after_recon` ouverte par un hôte cité dans un `.js` : voulus ici, à revoir si la durée gêne.
+- **S7** — N2 : un actif URL à hôte IPv6 échoue en campagne AVANT toute recon, `recon_asset` relisant par `detect_scope_asset` un `normalized` sans crochets. PRÉEXISTANT, dans `campaign/` figé, hors parité : suivi.
+- **S8** — N3 : l'attente finale retarde d'une fenêtre au plus l'arrêt sur `Halt` ou Ctrl-C, sans rien émettre.
 
 ### BH33.10 Hypothèses prises (BH33)
 - **hyp. 1220** — « parité exacte » = mêmes octets quand la recon couvre tout le scope ; au-delà, aucun hôte perdu et écarts énumérés (§BH33.5). L'unité « un actif, une recon » n'est pas remise en cause.
@@ -28919,8 +28976,10 @@ M1 `http` retiré (I977 : openapi, js-extract, favicon) ; M2 `views_dir` retiré
 - **hyp. 1222** — le critère de remplacement est l'égalité des actifs, pas leur nombre : un actif découvert dans un scope à un actif ne doit pas effacer l'inventaire.
 - **hyp. 1223** — garder un hôte mort vaut mieux que perdre un hôte vivant qu'un outil a manqué (httpx muet, HL1).
 - **hyp. 1224** — client neuf, comme `cmd_recon` ; l'attente d'une fenêtre est le prix pour ne changer aucune sonde du hunt.
-- **hyp. 1225** — plafond atteint : ne pas envoyer, finir, s'arrêter au dispatch suivant. L'autre choix, imputer après coup jusqu'à 105 requêtes au-delà du plafond, donnerait tous les artefacts : décision de l'utilisateur, SIGNALÉE.
+- **hyp. 1225** — plafond atteint : ne pas envoyer, finir, s'arrêter au dispatch suivant. L'autre choix, imputer après coup jusqu'à 105 requêtes au-delà du plafond, donnerait tous les artefacts. TRANCHÉ par l'utilisateur : ne pas les envoyer.
 - **hyp. 1226** — le mot-clé `skip_over_cap`, plutôt qu'une détection : le contrat « `Halt` traverse le pipeline » reste vrai pour tout autre appelant, et ses tests ne bougent pas.
 - **hyp. 1227** — README corrigé : sa phrase devient fausse.
 - **hyp. 1228** — I885 re-bornée, `s4_state_files.json` sorti de 8 gardes antérieures : I985 le garde pour cette tranche ; au-delà, son propre test de golden le tient.
 - **hyp. 1229** — version v1.106 (PLAN seul) ; I976–I985, hyp. 1220–1229, vérifiés libres sur toutes les branches connues. v1.99 (BH28) reste réservé.
+- **hyp. 1230** — (v1.106.1) dans le doute sur l'origine d'un fait antérieur, l'effacer : un fait en moins revient à la recon suivante, un fait d'un service hors scope fausse les leads.
+- **hyp. 1231** — (v1.106.1) `_write_views` corrigée pour tous plutôt que dans la fusion seule : une ligne, octets inchangés, et l'actif fautif réussit aussi.
