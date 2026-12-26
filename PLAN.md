@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.109.5 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80 ; amendé quatre fois avant le premier commit de code, une fois après FAIL du verifier : la note OpenAPI ne compte plus comme regardées des origines jamais interrogées, et un hôte que rien n'a contacté avant la coupe n'est plus dit muet, quelle que soit l'écriture de son nom, et d'une recon à la suivante ; une requête native qui goutte est abandonnée) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (≤ 600 s) et une requête native est abandonnée après 30 s plus l'attente de débit (§BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1025, hyp. 1269–1300.**
+> **Statut : v1.109.6 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80 ; amendé quatre fois avant le premier commit de code, une fois après FAIL du verifier, une fois après une mesure de core-engineer : la note OpenAPI ne compte plus comme regardées des origines jamais interrogées, et un hôte que rien n'a contacté avant la coupe n'est plus dit muet, quelle que soit l'écriture de son nom, et d'une recon à la suivante ; une requête native qui goutte est abandonnée, par les délais de httpcore et non plus par un signal) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (≤ 600 s) et une requête native est abandonnée après 30 s plus l'attente de débit (§BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1025, hyp. 1269–1305.**
 >
 > **Historique — v1.108.1 — BH37 (httpx-refused-count, §BH37, CONTRAT ; base 47e86af ; amendé une fois après revue PASS, avant tout commit de code) : dans la note httpx de la recon, un lot REFUSÉ par `check_launch` (code 126, hors fenêtre horaire ou catégorie interdite, sans arrêt) était compté « probed », et un lot unique refusé ne laissait aucune trace. Il est maintenant compté à part (`refused: 2, not probed (refused): 70`), et les totaux tombent juste. Sans refus, la note est identique octet pour octet. COMPTAGE SEUL : lancements, débit, scope, résultats et `check_launch` inchangés. SEUL fichier `src/` : `tools/recon/external.py` (`run_httpx`) ; aucun test existant à amender (MESURÉ). I1004–I1009, hyp. 1261–1267.**
 >
@@ -724,6 +724,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.109.6 (2026-12-26, BH38 — amendement avant commit du correctif : l'alarme de v1.109.5 pouvait casser le client qu'elle interrompait)** : base 974068f (code v1.109.4, non poussé ; le correctif de v1.109.5 n'est pas commité). MESURÉ par core-engineer : une alarme tombée juste après la prise du verrou du pool de httpcore le laisse pris, et `http.close()` ne revient jamais ; 21 713 abandons par vraie minuterie ⇒ 117 requêtes suivantes bloquées, 106 en échec ; un Ctrl-C remplacé pendant le nettoyage. « Le client partagé » (§BH38.3) était donc FAUX. CONTRAT CHANGÉ : (1) plus aucun signal : `_ends_by` borne les ATTENTES réseau de httpcore, qui lève son PROPRE délai ; valeur de la borne et textes INCHANGÉS ; (2) le journal dit `ReadTimeout` (ou `ConnectTimeout`), plus `_Abandoned` ; (3) la condition « fil principal » disparaît ; (4) un httpcore dont les noms ont changé est refusé à la construction du plafond. AUCUN fichier ni re-borne de plus. I1025 et I1023 réécrits en conséquence ; M66, M72–M74 redéfinis, M67, M68, M75 RETIRÉS, M78–M91 neufs ; hyp. 1296, 1300 réécrites, hyp. 1301–1305. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.5 (2026-12-26, BH38 — amendement après FAIL du verifier : une réponse au compte-gouttes rendait la recon sans fin)** : base b65f3fe (code v1.109.4, non poussé). F1, reproduit : `HttpClient` borne chaque LECTURE à 30 s, pas la requête ; 1 octet toutes les 20 s, et une recon plafonnée à 3 s tournait encore à 240 s, sans rien avoir écrit. Le README et cet en-tête promettaient un dépassement borné : c'était faux. CONTRAT CHANGÉ : (1) `_TimeCap.bounded` abandonne une requête native quand le plafond est passé ET qu'elle a duré 30 s plus l'attente de débit, par minuterie système, SEULEMENT si un plafond est configuré ; `tools/http.py` NON touché (§BH38.3) ; (2) l'abandon est une coupe : recon tronquée, hôte listé, note propre (§BH38.4) ; (3) README et §BH38.3 : dépassements remesurés ; (4) N3, légende de `not-reached` au triage. AUCUN fichier ni re-borne de plus. I1025 neuf ; I1011, I1020, I1023, I1024 étendus ; M63–M77 ; hyp. 1293 étendue, hyp. 1295–1300. LIVRAISON : code et tests restent UN SEUL commit, b65f3fe est réécrit (§BH38.7). Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.4 (2026-12-26, BH38 — amendement après BLOCK du reviewer, avant commit de code : « jamais interrogé » était oublié d'une recon à la suivante)** : base 8fa7dec. R1, R2 : `never_asked` ne connaissait que les hôtes de la dernière recon, le triage lit tout le ledger ; un hôte que rien n'a jamais contacté lisait `no-response` après une seconde recon. CONTRAT CHANGÉ : (1) `never_asked` quitte les entrées de `truncated` ; clé `not_asked`, UNIQUE, au premier niveau d'`assets.json`, tenue par UNE règle pour toute recon, coupée ou non, fusionnée ou non (§BH38.5) ; (2) `_TimeCap` retient les hôtes interrogés même sans plafond, toujours sans lire l'horloge ; (3) `bughunter recon` relit l'`assets.json` précédent ; (4) R3 : un hôte sorti du scope ou exclu depuis la coupe quitte `not_reached` et `not_asked` ; (5) R4 : lot expiré = interrogé, désormais testé. « Non configuré = inchangé » reste vrai pour tout espace jamais coupé : octets de e332c80, horloge jamais lue. AUCUN fichier ni re-borne de plus. I1024 neuf ; I1015, I1017, I1020, I1021, I1023 étendus ; M53–M62 ; hyp. 1280 et 1288 réécrites, hyp. 1293–1294. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.3 (2026-12-26, BH38 — amendement avant commit de code : un nom à point final échappait à deux règles)** : base b39de76. Trouvé par core-engineer : `never_asked` et le filtre des clones comparaient un hôte BRUT à un hôte replié ; `https://old.ex.com./x` jamais interrogé lisait `no-response`, et deux jumeaux à point final, favicons coupés, étaient dits clones. CONTRAT CHANGÉ : une seule forme, `_host_label`, des deux côtés de chaque comparaison d'hôtes introduite par BH38 ; liste CLOSE de ces comparaisons en §BH38.3. Sans coupe, sortie identique octet pour octet. AUCUN fichier ni re-borne de plus. I1017, I1018, I1023 étendus ; M50–M52 ; hyp. 1291–1292. Débloque core-engineer, puis reviewer, puis verifier.
@@ -29473,44 +29474,55 @@ cap.asked -= ({_host_label(t) for t in targets}
 - **Un outil lancé n'est jamais interrompu, et son délai n'est jamais réduit** : `SubprocessRunner` jette `stdout` à l'expiration, et ffuf tire `-maxtime` de son délai, donc réduire celui-ci changerait un argument.
 - **Dépassement maximal, dit au README** (corrigé v1.109.5) : la durée de ce qui tourne au moment du plafond.
   - Un outil : son propre délai. Le pire est nmap, 2 lancements de 300 s dans la même étape (relance sans NSE) = 600 s ; nuclei 300 ; katana et gau 180 ; subfinder, UN lot httpx et ffuf 120. MESURÉ avec `SubprocessRunner`, délai 2 s, dix cas : enfant du tué qui garde les tubes, parent sorti en laissant un enfant, enfant dans sa propre session, SIGTERM ignoré, sortie sans fin, avec et sans stdin ⇒ retour en 2,0 s, 2,9 s pour la sortie sans fin, `timed_out` à chaque fois. Un délai d'outil est donc une vraie borne (reste : hyp. 1297).
-  - Une requête native : 30 s + 2 fenêtres du limiteur (1 s chacune dès 1 requête/s), soit 32 s, plus au pire 1 s. MESURÉ avec la vraie CLI et la vraie horloge, 127.0.0.1, 1 octet par seconde, plafond 3 s : **32,6 s en tout**, tous les fichiers écrits. Avant : aucune fin.
-  - Seule exception : la résolution DNS se fait dans la libc, qu'un signal n'interrompt pas ; l'abandon attend son retour, soit les délais propres du résolveur (LU, non mesuré ; hyp. 1296).
+  - Une requête native : 30 s + 2 fenêtres du limiteur (1 s chacune dès 1 requête/s), soit 32 s. **(v1.109.6)** MESURÉ, pipeline entier, vrai client, vraie horloge, 127.0.0.1, 1 octet par seconde sans fin, plafond 3 s : **32,0 s en tout**, tous les fichiers écrits. Avant v1.109.5 : aucune fin.
+  - Seule exception : la résolution DNS se fait dans la libc, que rien n'interrompt ; l'abandon attend son retour, soit les délais propres du résolveur (LU, non mesuré ; hyp. 1296). Derrière un mandataire `https://` seulement, hyp. 1303.
   - Plus l'écriture des résultats.
-- **(v1.109.5) `bounded` : la borne d'une requête native.** Dans `_ProbeLog.get`, autour du seul `self._http.get` :
+- **(v1.109.6, remplace l'alarme de v1.109.5) `bounded` : la borne d'une requête native.** Dans `_ProbeLog.get`, autour du seul `self._http.get`. On ne coupe plus de l'extérieur : on raccourcit les attentes de httpcore, et c'est LUI qui lève son délai.
 ```python
-class _Abandoned(BaseException): ...   # jamais prise pour un échec ordinaire entre la socket et `bounded`
-
-def _on_alarm(_signum: int, frame: FrameType | None) -> None:
-    while frame is not None:           # SEULEMENT pendant que httpx a la main
-        if str(frame.f_globals.get("__name__")).partition(".")[0] == "httpx":
-            raise _Abandoned
-        frame = frame.f_back
-
 @contextmanager
+def _ends_by(limit: float) -> Iterator[None]:      # limit : time.monotonic
+    import httpcore                                # ICI : une recon sans plafond n'en dépend jamais
+    from httpcore._backends.sync import SyncBackend, SyncStream, TLSinTLSStream
+
+    def left(timeout): return min(1e6 if timeout is None else timeout, max(limit - time.monotonic(), 0.001))
+    # read, write (SyncStream et TLSinTLSStream) : limite passée => httpcore.ReadTimeout, sinon own(..., left(timeout))
+    # start_tls : own(..., left(timeout)) ; httpcore ferme la socket sur SON délai
+    # connect_tcp : getaddrinfo une fois, puis own(...) par adresse avec left(timeout), arrêt à la limite ;
+    #               OSError de getaddrinfo => httpcore.ConnectError
+    # originaux lus par vars(cls)[nom] (KeyError si le nom n'est plus DÉFINI là), posés par setattr
+    try: ...; yield
+    finally:
+        limit = math.inf                           # d'abord : un reste éventuel ne borne plus rien
+        ...                                        # originaux rendus
+
 def bounded(self, url: str) -> Iterator[None]:
     if self._end is None:
         yield
         return
-    before = signal.signal(signal.SIGALRM, _on_alarm)
+    limit = time.monotonic() + max(self._end - _monotonic(), self._request_seconds)
     try:
-        signal.setitimer(signal.ITIMER_REAL, min(1e9, max(
-            self._end - _monotonic(), self._request_seconds)), 1.0)   # puis chaque seconde
-        yield
-    except _Abandoned:
+        with _ends_by(limit):
+            yield
+    except httpx.TimeoutException:
+        if time.monotonic() < limit:
+            raise                                  # délai ordinaire, comme sans plafond
         self.abandoned = self._phase
         self.missed.setdefault(self._phase, []).append(_host_label(url))
         raise RuntimeError("recon time cap: request abandoned") from None
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
+
+# _TimeCap.__init__, si `seconds` : with _ends_by(math.inf): pass   # httpcore a changé => refus ici
 ```
-  - **La valeur** : `max(temps restant avant le plafond, 30 s + 2 × guard.limiter.window_s)`. Avant le plafond, rien n'est jamais abandonné : une recon qui finit à temps est celle d'une recon sans plafond (I1012). Une réponse lente mais normale est donc gardée tant qu'elle tient en 30 s, même demandée juste avant le plafond. Seule perte possible : une réponse complète qui aurait pris plus de 30 s ET franchi le plafond.
+  - **La valeur** (inchangée) : `max(temps restant avant le plafond, 30 s + 2 × guard.limiter.window_s)`. Avant le plafond, rien n'est jamais abandonné : une recon qui finit à temps est celle d'une recon sans plafond (I1012). Une réponse lente mais normale est gardée tant qu'elle tient en 30 s, même demandée juste avant le plafond. Seule perte possible : une réponse complète qui aurait pris plus de 30 s ET franchi le plafond.
   - **L'attente de débit est comptée** : au plus une fenêtre pour `_pace`, une pour `RATE_LIMITED` (campagne, `rate_limit_waiting(1)`) ; le plafond horaire n'attend pas, il arrête. D'où les 2 fenêtres : le transport garde toujours ses 30 s. À 0,1 requête/s la borne est donc 50 s.
-  - **Couvre tout ce qui goutte** : ligne de statut, en-têtes, corps, négociation TLS (MESURÉS), et une connexion qui essaie plusieurs adresses muettes (MESURÉ : 5 adresses, 1,0 s pour une borne de 1 s, contre 15 s sans plafond, soit 5 fois le délai).
-  - **Rien d'autre n'est coupé** : hors de httpx (débit, garde, journal, jugement d'une réponse déjà reçue), l'alarme ne fait rien et resonne une seconde plus tard. `Halt` et `KeyboardInterrupt` passent inchangés.
-  - **Le client partagé** : `HttpClient.request` traite `_Abandoned` comme toute exception : une ligne de journal `done`, `error="_Abandoned"`, `sent_count` compté, observateur de disponibilité non nourri. httpx ferme la connexion ; les requêtes suivantes du même client aboutissent (MESURÉ). Aucun fil d'exécution créé.
-  - **Pourquoi pas autrement** : délai plus court par requête : il reste par lecture, il ne borne rien. Lecture en flux avec contrôle entre les morceaux : ne couvre ni la ligne de statut ni les en-têtes, et change `http.py`. Fil auxiliaire qu'on abandonne : il continuerait à recevoir, à journaliser, et pourrait ENVOYER après le plafond s'il attendait le débit. Transport httpx maison : attributs privés de httpx ou `http.py` modifié.
-  - **Condition** : `SIGALRM` n'agit que dans le fil principal. Les trois appelants y sont (aucun autre usage de SIGALRM ni de minuterie dans `src/`). Un plafond hors du fil principal ⇒ `RuntimeError` dès la construction, avant tout lancement, plutôt qu'un plafond qui ne tiendrait pas.
+  - **Le client reste sain, par construction** : l'exception naît là où naît un délai ordinaire, jamais dans la comptabilité de httpcore (verrou du pool, état h11). MESURÉ, bornes réelles de 0 à 4 ms tombant n'importe où dans des requêtes normales, connexions neuves et déjà ouvertes : TCP **22 840** abandons, TLS **8 614** ; toutes les requêtes suivantes et 6 214 `close()` aboutissent, 0 blocage, 0 échec.
+  - **La fin est CERTAINE, pas probable** : la limite est relue avant chaque `read`. Flot sans fin toujours prêt (TCP et TLS, petits et gros morceaux, 16 essais, borne 0,5 s) : 0,501 s à chaque fois. Un `read` rend au plus 64 Kio.
+  - **Couvre tout ce qui goutte** : ligne de statut, en-têtes, corps ; négociation TLS et enregistrement TLS au compte-gouttes (délai TOTAL de CPython, 0,5 s et 1,0 s pour ces bornes) ; tunnel CONNECT d'un mandataire `http://`, comme Burp (0,40 s pour 0,4, requête suivante servie) ; nom à plusieurs adresses muettes (5 adresses : 1,0 s pour une borne de 1 s ; borne lointaine : 5 fois le délai, comme sans plafond).
+  - **Rien d'autre n'est touché** : débit, garde, journal, jugement d'une réponse ne sont pas des attentes de httpcore. `Halt`, `KeyboardInterrupt` et toute autre erreur passent inchangés, même après la limite. Aucun signal, donc aucun Ctrl-C remplacé et aucune minuterie antérieure à rendre ; aucun fil ; vaut hors du fil principal.
+  - **Ctrl-C entre deux lignes de `bounded`** : MESURÉ à chacune des 110 lignes et sorties de ces fonctions, une requête en cours : `KeyboardInterrupt` rendu 110 fois. Des enveloppes restent posées 14 fois ; 13 fois elles ne bornent plus rien. Une fois, à l'instant même de `limit = math.inf`, les requêtes suivantes du processus échouent, délai dit, sans jamais bloquer : hyp. 1301.
+  - **Le client partagé** : `HttpClient.request` voit un délai ordinaire : une ligne de journal, `error="ReadTimeout"` (`ConnectTimeout` à la connexion ou en négociation), `sent_count` compté, observateur de disponibilité non nourri.
+  - **Pourquoi pas autrement** : *alarme large* (v1.109.5) : casse le pool. *Alarme restreinte aux quatre attentes de `httpcore._backends.sync`* (candidat de core-engineer, MESURÉ sain sur près de 13 000 cas) : mêmes noms privés, diff un peu plus court, mais la fin d'un flot rapide n'est que probable (un tiers des essais ont duré une période de plus), un Ctrl-C reste remplaçable dans l'attente même, et il faut le fil principal. *Délai plus court par requête* : il reste par lecture. *Lecture en flux* : ne couvre ni statut ni en-têtes, change `http.py`. *Fil auxiliaire* : pourrait ENVOYER après le plafond. *Transport ou backend httpx maison* : attributs privés de httpx, ne touche pas une connexion déjà ouverte, ou `http.py` modifié.
+  - **Noms privés de httpcore**, liste CLOSE : module `httpcore._backends.sync` ; `connect_tcp` sur `SyncBackend` ; `read`, `write` sur `SyncStream` et `TLSinTLSStream` ; `start_tls` sur `SyncStream`. Un seul qui manque ⇒ `ImportError` ou `KeyError` dès qu'un plafond est créé, avant tout lancement ; sans plafond, aucun effet. Gardés mais plus appelés, ou paramètre renommé : I1025 rougit (vrai serveur, TLS compris).
+  - **Portée** : pendant une requête native plafonnée, la borne vaut pour TOUT usage synchrone de httpcore dans le processus. Aucun autre n'est simultané aujourd'hui (les seuls fils de `src/`, `burp_mcp/transport_stdio.py`, n'envoient pas de HTTP).
 - Le contrôle passe AVANT `check_launch` : rien n'est lancé, donc rien n'est jugé, journalisé ni facturé au plafond horaire. Un kill engagé après le plafond n'interrompt plus la recon : elle n'émet plus rien et écrit ce qu'elle a ; `campaign` relit le kill avant le lancement suivant.
 
 ### BH38.4 Les notes
@@ -29645,7 +29657,7 @@ if left := _not_asked(before, [str(x["host"]) for x in [*assets, *records.values
 | `cli.py` | amendées : `cmd_recon`, `_campaign_env`. AUCUN import ni nom neuf (`CLI_IMPORTS_SHA`, `CLI_NAMES_SHA` immobiles) |
 | `mcp/runtime.py` | amendée : `McpRuntime.run_recon`, UNE ligne `max_seconds=config.recon_max_seconds(),` |
 | `tools/recon/external.py` | ajoutée : `HTTPX_UNREACHED_NOTE` ; amendée : `run_httpx` |
-| `orchestrator/recon_pipeline.py` | ajoutées : `TIME_CAP_STEP_TOOL`, `TIME_CAP_NOTE`, `TIME_CAP_SKIPPED`, `TIME_CAP_REQUESTS`, `_MAX_NOTE_HOSTS`, `_MD_TRUNCATED_TITLE`, `_MD_TRUNCATED_LEGEND`, `_NOT_REACHED`, `_some`, `_TimeCap`, `_host_label` (v1.109.3), `_PASSIVE_PHASES`, `_allows_label`, `_not_asked` (v1.109.4), `TIME_CAP_ABANDONED`, `_REQUEST_SECONDS`, `_MD_TRIAGE_NOT_REACHED`, `_Abandoned`, `_on_alarm` (v1.109.5), `_unasked`, `_md_truncated`, `_merge_truncated` ; amendées : `ReconReport`, `_OutputTap` (v1.109.2), `_ProbeLog`, `_md_triage` (v1.109.5), `_triage`, `render_recon_md`, `run_recon_pipeline` ; imports : `collections.abc.Iterator`, `contextlib.contextmanager`, `signal`, `threading`, `types.FrameType` (v1.109.5), `dataclasses.replace`, `external._launch_refused` (v1.109.2) |
+| `orchestrator/recon_pipeline.py` | ajoutées : `TIME_CAP_STEP_TOOL`, `TIME_CAP_NOTE`, `TIME_CAP_SKIPPED`, `TIME_CAP_REQUESTS`, `_MAX_NOTE_HOSTS`, `_MD_TRUNCATED_TITLE`, `_MD_TRUNCATED_LEGEND`, `_NOT_REACHED`, `_some`, `_TimeCap`, `_host_label` (v1.109.3), `_PASSIVE_PHASES`, `_allows_label`, `_not_asked` (v1.109.4), `TIME_CAP_ABANDONED`, `_REQUEST_SECONDS`, `_MD_TRIAGE_NOT_REACHED` (v1.109.5), `_ends_by` (v1.109.6, remplace `_Abandoned` et `_on_alarm`), `_unasked`, `_md_truncated`, `_merge_truncated` ; amendées : `ReconReport`, `_OutputTap` (v1.109.2), `_ProbeLog`, `_md_triage` (v1.109.5), `_triage`, `render_recon_md`, `run_recon_pipeline` ; imports : `collections.abc.Iterator`, `contextlib.contextmanager` (v1.109.5), `socket`, `typing.Any`, `httpx` et, dans `_ends_by`, `httpcore`, `SyncBackend`, `SyncStream`, `TLSinTLSStream` (v1.109.6 ; `signal`, `threading`, `types.FrameType` retirés), `dataclasses.replace`, `external._launch_refused` (v1.109.2) |
 
 `README.md` : un paragraphe « Time cap » avant « Every step's output is re-filtered » (réglage, une recon = un actif en campagne, dépassement, exit 0, pas de reprise). **(v1.109.2)** Une phrase de plus, dans le même paragraphe : ``A truncated `bughunter recon` also replaces a fuller earlier `assets.json`; `endpoints.jsonl` loses nothing.`` **(v1.109.5)** « a tool or a request already running is left to finish » remplacé : l'outil finit, au plus son délai ; une requête de bughunter est abandonnée après 30 s environ, plus longtemps sous 1 requête/s. Ne pas écrire `recon.md` dans `cli.py` : `test_no_src_code_reads_recon_md` le refuse (MESURÉ).
 
@@ -29661,16 +29673,16 @@ if left := _not_asked(before, [str(x["host"]) for x in [*assets, *records.values
 | idem : `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | + `src/bughunter/mcp/runtime.py`, `tests/test_recon_time_cap.py` |
 | `test_campaign_recon_parity.py` : `test_i984_the_keywords_of_the_recon_and_the_request_bound` | + `max_seconds`, `None` pour tous les appels |
 
-Chaque re-borne porte `# BH38 (PLAN §BH38.7): per-FILE, compensated by I1023`. Avec elles et `PLAN.md` touché, tout commité : **20573 passed, 2 skipped** (20562 + 11 cas du prototype), 0 golden régénéré. I704, I887, I882, I885, I845, I929, I943, I957, I964, I985 ne rougissent pas : déjà bornées à leurs commits. **(v1.109.1)** Mesure de core-engineer sur le code de v1.109, tout commité : **20690 passed, 2 skipped** (20562 + 128 cas), n = 64 pour le monde de référence complet. Ces deux nombres BOUGENT avec cet amendement : la valeur finale est celle mesurée sur le code livré, pas une épingle. Tant que `tests/test_recon_time_cap.py` n'est PAS SUIVI par git, I824 et I845 rougissent, elles listent les fichiers non suivis (MESURÉ) : gate à jouer fichier commité ou indexé, sans rien re-borner. **(v1.109.2)** Prototype de l'amendement sur l'implémentation en cours, tout commité dans un worktree jetable : **20705 passed, 2 skipped**, aucune re-borne de plus. **(v1.109.3)** Idem : **20721 passed, 2 skipped**, aucune re-borne de plus. I1023 lit le commit qui AJOUTE le fichier de test : code et test vont dans UN SEUL commit, sinon elle rougit (MESURÉ). **(v1.109.4)** Idem : **20760 passed, 2 skipped**, aucune re-borne de plus. **(v1.109.5)** Idem : **20792 passed, 2 skipped**, aucune re-borne de plus.
+Chaque re-borne porte `# BH38 (PLAN §BH38.7): per-FILE, compensated by I1023`. Avec elles et `PLAN.md` touché, tout commité : **20573 passed, 2 skipped** (20562 + 11 cas du prototype), 0 golden régénéré. I704, I887, I882, I885, I845, I929, I943, I957, I964, I985 ne rougissent pas : déjà bornées à leurs commits. **(v1.109.1)** Mesure de core-engineer sur le code de v1.109, tout commité : **20690 passed, 2 skipped** (20562 + 128 cas), n = 64 pour le monde de référence complet. Ces deux nombres BOUGENT avec cet amendement : la valeur finale est celle mesurée sur le code livré, pas une épingle. Tant que `tests/test_recon_time_cap.py` n'est PAS SUIVI par git, I824 et I845 rougissent, elles listent les fichiers non suivis (MESURÉ) : gate à jouer fichier commité ou indexé, sans rien re-borner. **(v1.109.2)** Prototype de l'amendement sur l'implémentation en cours, tout commité dans un worktree jetable : **20705 passed, 2 skipped**, aucune re-borne de plus. **(v1.109.3)** Idem : **20721 passed, 2 skipped**, aucune re-borne de plus. I1023 lit le commit qui AJOUTE le fichier de test : code et test vont dans UN SEUL commit, sinon elle rougit (MESURÉ). **(v1.109.4)** Idem : **20760 passed, 2 skipped**, aucune re-borne de plus. **(v1.109.5)** Idem : **20792 passed, 2 skipped**, aucune re-borne de plus. **(v1.109.6)** Idem : **20811 passed, 2 skipped**, aucune re-borne de plus.
 
 **Tests neufs** : `tests/test_recon_time_cap.py`, NOUVEAU. BH37 avait évité un fichier neuf pour ne pas élargir I669 ; ici I669 doit l'être de toute façon (`mcp/runtime.py`).
 
-- **(v1.109.5) Réécrire b65f3fe, pas empiler** : I1023 lit le commit qui AJOUTE `tests/test_recon_time_cap.py` ; un correctif dans un commit suivant la fait rougir (MESURÉ en v1.109.4). La branche n'est pas poussée. Ordre voulu : les commits `docs(plan)` d'abord, puis UN commit `feat`. Arbre propre, HEAD = ce commit de PLAN, `P=$(git rev-parse HEAD)` :
+- **(v1.109.6) Réécrire 974068f, pas empiler** : I1023 lit le commit qui AJOUTE `tests/test_recon_time_cap.py` ; un correctif dans un commit suivant la fait rougir (MESURÉ en v1.109.4). La branche n'est pas poussée. Ordre voulu : les commits `docs(plan)` d'abord, puis UN commit `feat`. Correctif non commité dans l'arbre, HEAD = ce commit de PLAN, `P=$(git rev-parse HEAD)` (recette JOUÉE dans un worktree jetable) :
 ```
-git reset -q --soft f02ab94                      # index = PLAN v1.109.5 + tout le code
+git reset -q --soft 9db3295                      # index = PLAN v1.109.6 + code v1.109.4 ; l'arbre ne bouge pas
 git commit -q -C "$P" -- PLAN.md                 # le PLAN seul, même message
-git commit -q -C b65f3fe                         # le code tel quel, numéro de version du message à jour ensuite
-# puis le correctif : git add <liste close> && git commit --amend
+git commit -q -C 974068f                         # le code tel quel
+# puis le correctif : git add <liste close> && git commit --amend, numéro de version du message à jour
 ```
   Vérifier : `git diff "$P" HEAD` ne montre que le correctif, `git show --stat HEAD~1` que `PLAN.md`.
 - **core-engineer** — liste CLOSE : les 5 fichiers `src/`, `README.md`, les 4 fichiers re-bornés, le fichier neuf. Tout autre fichier, ou un rouge hors des 8 ci-dessus ⇒ STOP et signaler. Commit seulement sur PASS du reviewer ; ni merge, ni push, jamais `--no-verify`.
@@ -29700,13 +29712,18 @@ Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_r
   - Balayage de TROIS recons de campagne, ordres A-B-A et A-B-B, mêmes coupes, au cube.
   - La table des suites du §BH38.5, ligne à ligne. Quatre recons sans plafond ⇒ aucune clé, horloge lue 0 fois.
   - **(v1.109.5)** Groupe `not-reached` sans section de troncature ⇒ la légende le dit, une fois ; elle disparaît avec le groupe.
-- **I1025 — (v1.109.5) une requête native qui ne finit pas** : VRAI serveur sur 127.0.0.1 (seule adresse admise, la connexion réelle est rendue au test), vrai `HttpClient`, `_REQUEST_SECONDS` abaissé pour une borne de 0,4 s. Le serveur goutte 8 s puis finit : sans borne le test ROUGIT, il ne pend pas.
-  - Quatre phases × ligne de statut, en-têtes, corps, plus TLS : fin en moins de 6 s, rien demandé après, `truncated`, hôte listé, note, fichiers et ledger présents, `partial` ; gestionnaire de SIGALRM rendu, minuterie à zéro, aucun fil restant.
+- **I1025 — (v1.109.5, v1.109.6) une requête native qui ne finit pas** : VRAI serveur sur 127.0.0.1 (seule adresse admise, la connexion réelle est rendue au test), vrai `HttpClient`, `_REQUEST_SECONDS` abaissé pour une borne de 0,4 s. Le serveur goutte 8 s puis finit : sans borne le test ROUGIT, il ne pend pas.
+  - Quatre phases × ligne de statut, en-têtes, corps, plus TLS : fin en moins de 6 s, rien demandé après, `truncated`, hôte listé, note, fichiers et ledger présents, `partial` ; httpcore rendu tel quel, aucun fil restant.
   - Ce qui est dit de la requête : `status: null` dans `evidence.probes`, comptes de `redirects` et d'`openapi`, dernière chose à faire ⇒ tronquée.
-  - Client : une ligne de journal `_Abandoned`, `sent_count`, aucun signal de disponibilité, requêtes suivantes servies.
+  - Client : une ligne de journal `ReadTimeout`, `sent_count`, aucun signal de disponibilité, requêtes suivantes servies.
   - Réponse lente mais dans son temps, plafond passé ⇒ gardée, recon NON tronquée.
-  - Valeur de la borne : 32, 50 (fenêtre de 10 s), 900 (plafond lointain), plafond de 1e300 accepté ; la fenêtre vient du limiteur du garde. Attente hors de httpx jamais coupée, puis l'alarme resonne et coupe le transport.
-  - `Halt`, `KeyboardInterrupt`, `ValueError` rendus tels quels. Sans plafond : ni signal ni minuterie. Hors du fil principal : refus.
+  - Valeur de la borne : 32, 50 (fenêtre de 10 s), 900 (plafond lointain), 1e300 ; la fenêtre vient du limiteur du garde. Attente hors du transport jamais coupée ; le transport n'a ensuite plus rien.
+  - `Halt`, `KeyboardInterrupt`, `ValueError`, `httpx.ConnectError` rendus tels quels, avant et après la limite ; un délai ordinaire avant la limite n'est pas un abandon. Sans plafond : `_ends_by` jamais appelé. Hors du fil principal : le plafond tient.
+  - **(v1.109.6) Client sain où que le temps finisse** : la limite tombe à la n-ième lecture de l'horloge, pour tout n d'une requête, connexion neuve ou ouverte ; puis une requête et `close()` aboutissent. Idem quand elle passe pendant que le verrou du pool est pris (1re, 2e, 3e prise) : attente du verrou bornée à 5 s, donc le test ROUGIT, il ne pend pas.
+  - **(v1.109.6) Ctrl-C jamais remplacé** : levé dans `read`, la limite passe pendant que httpx nettoie ⇒ `KeyboardInterrupt`.
+  - **(v1.109.6) Données toujours prêtes** : limite passée ⇒ `read` et `write` lèvent sans toucher la socket ; une enveloppe gardée au-delà du bloc ne borne plus rien. Temps donné à chaque attente, délai absent, nom à 5 adresses, échec DNS : horloge factice, valeurs littérales.
+  - **(v1.109.6) httpcore changé** : `connect_tcp`, `read`, `write`, `start_tls` retirés un à un, module introuvable ⇒ refus avant tout lancement ; sans plafond, la recon passe.
+  - Aucune assertion ne dépend d'une durée serrée : 0,3 s dormies contre 50 ms allouées, 6 s de marge contre 8 s de goutte ; le reste sur horloge factice.
 
 **Mutants à tuer** (M1–M34 MESURÉS par core-engineer sur le code de v1.109, non commité : 52 variantes, toutes tuées ; à rejouer avec M35–M40 sur le code amendé) :
 
@@ -29772,18 +29789,31 @@ Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_r
 | M63 (v1.109.5) `bounded` retiré de `_ProbeLog.get` | I1025, MESURÉ |
 | M64 (v1.109.5) borne sans le temps restant, ou sans les 30 s (2 mutants) | I1025, MESURÉ |
 | M65 (v1.109.5) fenêtre du limiteur non passée, ou une seule comptée (2 mutants) | I1025, MESURÉ |
-| M66 (v1.109.5) alarme qui coupe hors de httpx | I1025, MESURÉ |
-| M67 (v1.109.5) alarme qui ne resonne pas | I1025, MESURÉ |
-| M68 (v1.109.5) `min(1e9, …)` retiré | I1025, MESURÉ |
+| M66 (v1.109.6) abandon jugé à l'heure, même hors du transport | I1025, MESURÉ |
 | M69 (v1.109.5) hôte abandonné non inscrit | I1025, MESURÉ |
 | M70 (v1.109.5) requête abandonnée comptée non envoyée | I1025, MESURÉ |
 | M71 (v1.109.5) abandon tu, ou dit dans toutes les phases suivantes (2 mutants) | I1025, MESURÉ |
-| M72 (v1.109.5) minuterie ou gestionnaire non rendu (2 mutants) | I1025, MESURÉ |
-| M73 (v1.109.5) `_Abandoned` relancée au lieu de `RuntimeError` | I1025, MESURÉ |
-| M74 (v1.109.5) signal posé sans plafond | I1025, MESURÉ |
-| M75 (v1.109.5) fil non vérifié, ou refusé aussi sans plafond (2 mutants) | I1025, MESURÉ |
+| M72 (v1.109.6) originaux de httpcore non rendus | I1025, MESURÉ |
+| M73 (v1.109.6) délai de httpx relancé au lieu de `RuntimeError` | I1025, MESURÉ |
+| M74 (v1.109.6) requête bornée sans plafond | I1025, MESURÉ |
 | M76 (v1.109.5) légende de `not-reached` absente, ou toujours présente (2 mutants) | I1011, I1024, MESURÉ |
 | M77 (v1.109.5, Q9 du reviewer) apex gardé même quand son joker a quitté le scope | I1020, MESURÉ |
+| M78 (v1.109.6) l'alarme large de v1.109.5 remise (fichier entier) | I1025 : journal ; verrou du pool, 1re et 2e prises ; Ctrl-C. MESURÉ |
+| M79 (v1.109.6) limite non relue avant `read` et `write` | I1025, MESURÉ |
+| M80 (v1.109.6) `read`, ou `write`, non borné (2 mutants) | I1025, MESURÉ |
+| M81 (v1.109.6) `start_tls` garde son délai | I1025, MESURÉ |
+| M82 (v1.109.6) `connect_tcp` : délai entier par adresse ; continue après la limite ; première adresse seule (3 mutants) | I1025, MESURÉ |
+| M83 (v1.109.6) échec DNS non traduit en `ConnectError` | I1025, MESURÉ |
+| M84 (v1.109.6) `limit = math.inf` retiré | I1025, MESURÉ |
+| M85 (v1.109.6) vérification à la construction retirée, ou faite aussi sans plafond (2 mutants) | I1025, MESURÉ |
+| M86 (v1.109.6) `getattr` au lieu de `vars(cls)[nom]` : nom hérité accepté | I1025, MESURÉ |
+| M87 (v1.109.6) tout délai compté comme abandon | I1025, MESURÉ |
+| M88 (v1.109.6) toute erreur après la limite comptée comme abandon | I1025, MESURÉ |
+| M89 (v1.109.6) délai demandé ignoré quand il est plus court | I1025, MESURÉ |
+| M90 (v1.109.6) délai zéro (socket non bloquante) au lieu de 1 ms | I1025, MESURÉ |
+| M91 (v1.109.6) délai absent rendu trop grand pour `settimeout` | I1025, MESURÉ |
+
+M67, M68 et M75 sont RETIRÉS (v1.109.6) : il n'y a plus ni sonnerie, ni minuterie, ni condition de fil.
 
 Ne pas compter (équivalent, §BH38.3) : le repli retiré dans la soustraction de la passe 2.
 
@@ -29815,8 +29845,13 @@ Ne pas compter (équivalent, §BH38.3) : le repli retiré dans la soustraction d
 - **hyp. 1293** — (v1.109.4, étendue v1.109.5) un hôte exclu, ou dont l'actif est retiré de la liste, puis réadmis, a quitté `not_asked` entre-temps et peut relire `no-response` jusqu'à la prochaine recon qui le rencontre. Le garder pour ce cas écrirait un hôte hors scope dans l'inventaire, ce que BH33 et R3 refusent.
 - **hyp. 1294** — (v1.109.4) la mémoire vit dans `assets.json` : fichier supprimé ou illisible, ou processus tué entre l'écriture du ledger (9) et celle des vues (10), et ce qu'il savait est perdu ; le ledger seul donne alors `no-response`. Le dire dans `endpoints.jsonl` changerait son format, figé.
 - **hyp. 1295** — (v1.109.5) avant le plafond, un hôte qui goutte peut manger tout le temps restant, et les suivants sont dits non atteints. Le couper à 30 s dès le début sauverait du temps, mais une recon plafonnée qui finit à temps ne serait plus celle d'une recon sans plafond.
-- **hyp. 1296** — (v1.109.5) résolution DNS : `getaddrinfo` n'est interrompu par aucun signal ; ses délais sont ceux du résolveur du système. Un fil auxiliaire l'éviterait, avec les défauts dits en §BH38.3.
+- **hyp. 1296** — (v1.109.5) résolution DNS : `getaddrinfo` ne s'interrompt pas ; ses délais sont ceux du résolveur du système. Un fil auxiliaire l'éviterait, avec les défauts dits en §BH38.3.
 - **hyp. 1297** — (v1.109.5) préexistant : quand un outil est tué à son délai, un processus qu'il aurait lui-même lancé lui survit. La recon n'attend pas, mais ce processus n'est plus sous contrôle. `SubprocessRunner` devrait tuer un groupe ; hors périmètre, SUIVI.
 - **hyp. 1298** — (v1.109.5) préexistant : sans plafond, une réponse qui goutte rend toujours une recon sans fin ; `hunt`, `validate` et les sondes MCP ont le même client. Le corriger demande `tools/http.py`, et changerait la recon non configurée. SUIVI recommandé.
 - **hyp. 1299** — (v1.109.5) F4 du verifier : une variable `BUGHUNTER_RECON_MAX_SECONDS` invalide exportée dans le shell qui lance les tests fait rougir 144 tests et 35 mises en place, dans 22 fichiers (MESURÉ). Rien de faux dans le code : c'est le refus voulu. Le remède est une ligne dans `tests/conftest.py`, à côté de celle de `BUGHUNTER_USER_AGENT` ; ce fichier est hors de la liste close, SUIVI.
-- **hyp. 1300** — (v1.109.5) l'alarme reconnaît httpx au nom du module dans la pile, `httpx` ; un changement de nom la rendrait muette, et I1025 rougirait.
+- **hyp. 1300** — (réécrite v1.109.6) la borne repose sur des noms privés de httpcore 1.0.9 (httpx 0.28 exige `httpcore==1.*`, qui n'est pas déclaré par nous : `pyproject.toml` est hors de la liste close). Mieux vaut un refus au départ qu'un plafond qui ne tient pas ; seule une recon plafonnée en dépend.
+- **hyp. 1301** — (v1.109.6) un Ctrl-C reçu à l'instant exact où `_ends_by` lève la borne peut laisser celle-ci en place : les requêtes suivantes du même processus échouent alors par un délai dit `recon time cap`. Un Ctrl-C met fin au processus chez les trois appelants. Accepté.
+- **hyp. 1302** — (v1.109.6) préexistant, avec ou sans plafond : un Ctrl-C qui tombe dans la comptabilité de httpcore peut laisser son pool verrouillé, et `close()` bloquer (3 cas sur 667 chez core-engineer, Ctrl-C placé à chaque ligne ; 7 autres font échouer la requête suivante). Il faudrait ne plus fermer le client après un Ctrl-C ; hors périmètre, SUIVI.
+- **hyp. 1303** — (v1.109.6) derrière un mandataire lui-même en `https://`, TLS dans TLS : la limite est relue avant chaque `read`, mais la négociation intérieure et UN enregistrement TLS au compte-gouttes gardent un délai par paquet, donc sans borne. LU, non mesuré. Burp est en `http://`, où tout est borné. Le fermer demanderait un nom privé de plus.
+- **hyp. 1304** — (v1.109.6) mémoire, préexistant : un corps sans fin est gardé entier. Sous plafond, il est borné par débit × durée de la requête, PAS en octets : 100 Mbit/s pendant 32 s = 400 Mo, davantage si le plafond est loin ; MESURÉ jusqu'à 1 Gio en 0,5 s sur la boucle locale. Un plafond en octets demande `tools/http.py`. SUIVI recommandé, avec hyp. 1298.
+- **hyp. 1305** — (v1.109.6) sous plafond, `connect_tcp` donne à httpcore chaque adresse déjà résolue : une seule résolution, comme avant. Une IPv6 de lien local y perd sa zone (`%eth0`) ; elle n'est jamais une graine de recon (hyp. 1291).
