@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.107.1 — BH36 (rf1-mutants, §BH36, CONTRAT ; base 093cdb7 ; amendé après revue, avant tout commit de test) : TESTS SEULS, `src/` identique octet pour octet, aucun changement de comportement. Le suivi des 3xx à la recon (RF1) gardait 5 mutants survivants connus, tous fonctionnels, et un 6e trou trouvé ici (M40) : 40/40 = 39 historiques + M40. Le « 40 mutants, 6 survivants » de la revue RF1 était une erreur de comptage : 39 et 5. **La revue de BH36 a trouvé plus grave : le code est correct, mais trois règles de SÛRETÉ (scope, URL dangereuse, masquage de la query) n'étaient testées qu'au PREMIER saut.** Elles le sont maintenant à chaque profondeur, comme toutes les autres. 30 cas de test ajoutés à `tests/test_recon_follow_redirects.py` ; 28 mutants de plus, comptés à part, tous tués. I986–I999, hyp. 1241–1252.**
+> **Statut : v1.107.2 — BH36 (rf1-mutants, §BH36, CONTRAT ; base 093cdb7 ; amendé deux fois après revue, avant tout commit de test) : TESTS SEULS, `src/` identique octet pour octet, aucun changement de comportement. Le suivi des 3xx à la recon (RF1) gardait 5 mutants survivants connus, tous fonctionnels, et un 6e trou trouvé ici (M40) : 40/40 = 39 historiques + M40. Le « 40 mutants, 6 survivants » de la revue RF1 était une erreur de comptage : 39 et 5. **La revue de BH36 a trouvé plus grave : le code est correct, mais trois règles de SÛRETÉ (scope, URL dangereuse, masquage de la query) n'étaient testées qu'au PREMIER saut.** Elles le sont maintenant à chaque profondeur, comme toutes les autres. Le plafond de 25 requêtes n'était pas testé dans la vraie recon ; il l'est (v1.107.2), et aucune règle ne dépend plus, sans qu'un test le voie, de la profondeur, du rang de la source, du budget, du statut, du client ni de la passe d'httpx. 33 cas de test ajoutés à `tests/test_recon_follow_redirects.py` ; 45 mutants de plus, comptés à part, tous tués. I986–I1002, hyp. 1241–1256.**
 >
 > **Historique — v1.106.4 — BH33 (campaign-recon-parity, §BH33, CONTRAT ; base e30b9ed ; amendé quatre fois après revue, avant tout commit de code : un inventaire antérieur est rejugé par le scope courant avant la fusion ; la fusion refait `_build_assets` champ par champ, et ses écarts sont énumérés) : la recon lancée par `campaign` ne recevait ni `http` ni `views_dir` : ni OpenAPI, ni js-extract, ni favicon, ni `assets.json`, ni `recon.md`. Elle les reçoit, avec un client neuf par recon comme `bughunter recon` ; quand la recon couvre tout le scope (scope à un actif), les sorties sont celles de la CLI octet pour octet. Le câblage nu ne suffisait pas, MESURÉ : le moteur lance une recon PAR ACTIF, donc l'inventaire n'aurait gardé que le dernier hôte (les inventaires sont fusionnés, aucun hôte du scope n'est perdu, aucun `skip`) ; et en mode non surveillé, un plafond horaire épuisé par les outils aurait relancé la même recon sans fin (la requête refusée n'est pas envoyée, la recon finit, la campagne s'arrête ensuite). Au plus 105 requêtes de plus par recon d'actif ; graines, débit, options, garde INCHANGÉS ; `campaign/`, `tools/`, `security/` non touchés. Diff `src/` = {`cli.py`, `orchestrator/recon_pipeline.py`}. Trois goldens régénérés, 14 fichiers de test amendés, I885 re-bornée à `d0eb847..2152df2`. Une campagne à plusieurs actifs peut manquer des ports web, et ne lit pas un `.js` que seul un autre actif cite (S9, documenté par décision de l'utilisateur, suivi ouvert). Ferme hyp. 384. I976–I985, hyp. 1220–1240.**
 >
@@ -720,6 +720,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.107.2 (2026-12-26, BH36 — 2e amendement après revue : le budget de requêtes, et la liste close des états dont une règle peut dépendre)** : base 1c98971, avant le commit de test. Aucun contrat de code changé, même fichier unique. I1000–I1002, 3 cas de test ; mutants S01–S05, S09, S25, S26, S28 (2e revue) et X39–X46 (architect). Règle d'arrêt des mutants au §BH36.5. hyp. 1253–1256. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.107.1 (2026-12-26, BH36 — amendement après revue : chaque règle du suivi est testée à CHAQUE saut)** : base 362da47, avant le commit de test. Aucun contrat de code changé, même fichier unique. I994–I999, 18 cas de test ; mutants R15–R17, R46, R47, R49, R50 (revue BH36) et X18–X38 (architect). Corrige « aucun de sûreté », vrai des 5 survivants historiques seulement. hyp. 1248–1252. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.107 (2026-12-26, BH36 rf1-mutants — le chemin RF1 revient à 100 % de mutants tués)** : contrat architect, base 093cdb7, branche `feat/bh36-rf1-mutants`. Aucun contrat de code changé ; UN fichier de test amendé, aucune garde de périmètre à re-lier (MESURÉ). Voir §BH36. I986–I993, hyp. 1241–1247. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.106.4 (2026-12-25, BH33 — 4e amendement après revue : un nom sorti du scope ne garde plus la page de son hôte ; ce qu'une campagne ne lit pas est déclaré)** : base 6b8a834, avant le commit `feat` unique. CONTRAT CHANGÉ, même liste close de fichiers ; seuls `recon_pipeline.py`, le fichier de test neuf et le README changent encore, aucun golden. Une URL sans chemin ne compte comme demandée que si le scope courant peut demander ce nom (B6, régression de v1.106.3). B7, `.js` et chemins à identifiant cités par un autre actif : DÉCLARÉ, pas comblé, tranché par l'utilisateur ; §BH33.5, S9 et README corrigés. I979, I980 précisées ; M63, M66, M67 réécrits, M79–M83 ; hyp. 1238 fermée, hyp. 1239–1240. Débloque core-engineer, puis reviewer.
@@ -29107,9 +29108,11 @@ M1 `http` retiré (I977 : openapi, js-extract, favicon) ; M2 `views_dir` retiré
 - **hyp. 1239** — (v1.106.4) « demandé » se juge sur le scope courant, pas sur la forme de l'URL : un nom retiré ne sera plus jamais rafraîchi. Il garde sa place si un joker le couvre, même si subfinder ne le rend plus : rien ne dit que ce n'est pas un raté (hyp. 1223).
 - **hyp. 1240** — (v1.106.4) les écarts déclarés sont épinglés par des tests : le suivi de S9 devra les faire rougir.
 
-## Incrément BH36 (rf1-mutants) — des tests pour les mutants survivants du suivi des 3xx à la recon (RF1) ; `src/` inchangé (CONTRAT v1.107.1, 2026-12-26 ; base 093cdb7)
+## Incrément BH36 (rf1-mutants) — des tests pour les mutants survivants du suivi des 3xx à la recon (RF1) ; `src/` inchangé (CONTRAT v1.107.2, 2026-12-26 ; base 093cdb7)
 
 > **Amendé en v1.107.1**, avant tout commit de test, après un blocage de la revue. Aucun mutant de v1.107 n'est retiré ; I994–I999 s'ajoutent.
+>
+> **Amendé en v1.107.2**, après un second blocage : I1000–I1002 s'ajoutent, rien n'est retiré.
 
 But : 100 % de mutants tués sur le chemin RF1 de `orchestrator/recon_pipeline.py` (`origin_key`, `_redirect_key`, `redirect_target`, `RedirectTally`, `follow_redirects`, `_fetch_redirect`, câblage dans `run_recon_pipeline`), avec des tests seuls. **Contrainte dure de l'utilisateur** : `git diff 093cdb7 -- src/` VIDE. Un mutant qui exigerait de toucher au produit ⇒ STOP et signaler. Aucun n'est dans ce cas.
 
@@ -29158,12 +29161,28 @@ Les 34 autres mutants historiques et X04–X07, X09, X13, X14 étaient tués et 
 | X34 | architect | `cap` testé avant tout autre motif sauf `unusable` | tué | I993, I995 |
 | X35–X38 | architect | `cap`, `covers`, `is_safe_read_url`, nettoyage de la cible : première source seulement | X36, X37 survivent | I995, I996 |
 
+**v1.107.2 — mutants de plus, hors du 40** (MESURÉ : 17 mutants, dont 15 survivent aux tests de v1.107.1 ; 17/17 tués avec I1000–I1002). `B` = `tally.requests < max_requests` ; `S` = le statut qui a donné cette `Location`, source ou saut, vaut 302.
+| Mutant | Origine | Texte muté | Avec v1.107.1 | Tué par |
+|---|---|---|---|---|
+| **S05** | 2e revue | l'appel de `run_recon_pipeline` reçoit `max_requests=10**6` : plus de plafond dans la vraie recon | survit | I1000 |
+| **S01, S02, S03** | 2e revue | `covers`, `is_safe_read_url`, origine : testés seulement si `B` | survivent, même à la suite complète | I1000, I1001 |
+| **S04** | 2e revue | `redirect_target` seulement si `B`, sinon `urljoin(base, location)` | survit, même à la suite complète | I1000, I1001 |
+| S25, S26 | 2e revue | `loop`, `known` : testés seulement si `B` | survivent | I1000, I1001 |
+| S09 | 2e revue | `sorted(first)` → `sorted(first)[:3]` | survit | I1000 |
+| S28 | 2e revue | budget épuisé ⇒ cible suivie avant toute règle | tué | I722, I1000, I1001 |
+| X39, X40, X41 | architect | `covers`, `is_safe_read_url`, origine : testés seulement si `S` | X39, X40 survivent | I1001 |
+| X42 | architect | `redirect_target` seulement si `S`, sinon `urljoin(base, location)` | survit | I1001 |
+| X43, X44 | architect | `loop`, `known` : testés seulement si `S` | survivent | I1001 |
+| X45 | architect | aucune source quand la passe 1 est vide (`… if pass1`) | survit | I1002 |
+| X46 | architect | `known` vide quand la passe 1 est vide | survit | I1002 |
+
 ### BH36.3 Équivalents, prouvés dans le code
 - **X08** (`origin_key(target) != origin_key(src)` au lieu de `base`) : ÉQUIVALENT. `base` vaut `src` au départ et n'avance vers `target` qu'après le test qui exige la même origine ; l'origine de `base` est donc toujours celle de `src`.
 - **X12** (`live_set = set(live)` au lieu de `crawl_live`) : ÉQUIVALENT. Les deux ne diffèrent que si la passe 1 est vide, et seulement par des racines `https://<hôte>/`. Sans passe 1, il n'y a aucun clone, donc `live` contient déjà l'URL de TOUTE réponse ; une racine ajoutée sans réponse n'est jamais une source.
 - **X10** était soupçonné équivalent, il ne l'est PAS : un statut httpx `302.0` serait suivi (`302.0 == 302`), et un statut liste ferait lever `TypeError` à toute la recon.
 - **(v1.107.1) Équivalents de la revue, relus** : R09 (ajout sans `_dedupe` : une cible suivie n'est jamais déjà connue), R28 (`seen` marque aussi la source : toute source est déjà dans `known` par le câblage), R30 (`src = target` : `src` n'est plus lu ensuite), R32 (`ValueError` relancé : le nettoyage a déjà lu l'URL), R38 (en-têtes lus sans re-filtrage : déjà filtrés par le parseur httpx).
 - **(v1.107.1) R24** (client non surveillé, `client = http`) survit aux deux fichiers RF1 : tué par `test_recon_surface_triage.py` (`test_bh65_truth_table_second_pass`, `test_i889_each_source_sets_partial`), donc sans trou.
+- **(v1.107.2) S15** (`status` réécrit par le statut du saut) : ÉQUIVALENT, `status` n'est lu qu'au début de chaque source, qui le réaffecte.
 
 ### BH36.4 INVARIANTS (binaires ; ajoutés À LA FIN de `tests/test_recon_follow_redirects.py` ; hôtes factices `*.test`, IP de documentation `192.0.2.10` ; aucun réseau)
 Chaque test vérifie un comportement observable : cibles katana dans l'ordre, requêtes de saut, endpoints, note. `_note(n, requests=…, motif=…)` est la note LITTÉRALE déjà en place. `ROOT` = `https://h.test/`. Sauf mention, le dernier saut répond 200.
@@ -29188,10 +29207,30 @@ Chaque test vérifie un comportement observable : cibles katana dans l'ordre, re
 - **I998 — une page atteinte à n'importe quel saut n'est suivie qu'une fois (X26)** : `/a` → `/x` → `/shared`, et `/b` → `/shared` ⇒ suivis == `[/x, /shared]`, `_note(2, requests=2, known=1)`.
 - **I999 — le port 0 n'est pas le port par défaut (R15)** : `origin_key("https://h.test:0/") == ("https", "h.test", 0)`.
 
+**(v1.107.2) Aucun autre état de la recon n'éteint une règle**
+- **I1000 — le budget épuisé arrête les requêtes et aucune règle, par le pipeline (S01–S05, S09, S25, S26, S28)** : `*.h.test` et l'actif `https://s25.h.test/seen` ; 30 hôtes `s00`–`s29`, racine 302. Par défaut vers `/t`, qui répond 302 `/u`, qui répond 200. `s12` : `/t` répond 302 `/cb?code=SECRET`, c'est la 25e requête. `s24` 302 `/` ; `s25` 302 `/seen` ; `s26` 302 `/private/y` (exclu) ; `s27` 302 `/logout` ; `s28` 302 vers son port 8443.
+  - sauts == `/t` et `/u` des 12 premiers hôtes, puis `/t` de `s12` : EXACTEMENT 25, dans l'ordre.
+  - endpoints hors racines == ces 25, plus `/cb` de `s12`, `/t` des 12 hôtes restants, et `/seen`. Rien d'autre.
+  - `_note(38, requests=25, loop=1, known=1, out_of_scope=1, unsafe=1, cross_origin=1)` ; `SECRET` absent partout où I994 le cherche.
+- **I1001 — les règles ne dépendent ni du statut, ni du client, ni du budget (X39–X44 ; aussi S01–S04, S25, S26, S28)** : fonction. Pour chaque statut 301, 302, 303, 307, 308, et chaque cible : port 8443 ⇒ `cross_origin` ; `/private/y` ⇒ `out_of_scope` ; `/logout` ⇒ `unsafe` ; `/` ⇒ `loop` ; `/seen` ⇒ `known` ; `"/p" * 400` ⇒ `unusable` ; `/cb?code=SECRET` ⇒ suivie en `/cb`. Au saut 1 sans `fetch`, au saut 1 avec `max_requests=0` (un `fetch` appelé ferait échouer le test), puis au saut 2 derrière `/x` : liste suivie et note entières.
+- **I1002 — un scope dont la passe 1 d'httpx ne dit rien est suivi aussi (X45, X46)** : c'est le cas d'un scope fait d'IP. Actifs l'IP et `https://192.0.2.10:9443/seen`, muet ; nmap 8443 et 9443 ; passe 2 : 8443 302 `/admin`, 9443 302 `/seen`. katana == `[9443/seen, 8443/, 9443/, 8443/admin]` ; un saut, `8443/admin`, qui est un endpoint ; `_note(1, requests=1, known=1)`.
+
 ### BH36.5 Fichiers, touches, gate
-- **core-engineer** — liste CLOSE : `tests/test_recon_follow_redirects.py`, seul. Touches : UNE ligne d'import (`_nmap_xml`, depuis `test_recon_orchestration`) ; l'aide `_rf` gagne `nmap: str = ""` et `pass2: Sequence[str] = ()`, défauts ⇒ comportement identique ; une constante, une aide et les tests, à la fin du fichier, sous un titre qui cite §BH36. (v1.107.1) La docstring du fichier peut nommer BH36 et I986–I999 ; les tests déjà écrits pour v1.107 restent tels quels, I994–I999 vont après eux. Aucun test existant modifié, renommé ou retiré. Commit seulement sur PASS du reviewer ; ni merge, ni push, jamais `--no-verify`.
+- **(v1.107.2) RÈGLE D'ARRÊT des mutants.** Relu dans la boucle et dans le câblage, l'état dont une règle peut dépendre tient en SEPT éléments, tous couverts :
+  | État | Où | Tests |
+  |---|---|---|
+  | profondeur (`chain`, `base`) | boucle | I986, I993–I996 |
+  | rang de la source et ce que les précédentes ont laissé (`seen`, compteurs, saut raté) | boucle | I722, I723, I727, I995, I998, I1000 |
+  | budget (`tally.requests`, `max_requests`) | boucle et appel | I722, I1000, I1001 |
+  | `fetch` présent ou non (client, `--no-crawl`) | boucle et appel | I718, I724, I1001 |
+  | statut qui a donné la `Location` | boucle | I723, I997, I1001 |
+  | passe d'httpx, passe 1 vide, clone, ordre de sortie | avant l'appel | I987–I992, I1002 |
+  | plafond katana | après l'appel | I726 |
+  - Les quatre états proposés par la revue ne suffisaient pas : manquaient le statut et les deux états du câblage.
+  - **BLOQUANT** : un mutant qui éteint ou déplace une règle selon UN de ces états. **HORS CONTRAT, à signaler sans bloquer** : un mutant conditionné par la FORME de l'entrée (port, schéma, `Location` absolue, longueur…), par une valeur précise d'un compteur, ou par plusieurs états à la fois. Un mutant de sûreté qui retire une règle sans condition reste bloquant.
+- **core-engineer** — liste CLOSE : `tests/test_recon_follow_redirects.py`, seul. Touches : UNE ligne d'import (`_nmap_xml`, depuis `test_recon_orchestration`) ; l'aide `_rf` gagne `nmap: str = ""` et `pass2: Sequence[str] = ()`, défauts ⇒ comportement identique ; (v1.107.2) trois constantes (`IP`, `HOP`, `ORIGINS`), deux aides (`_ports`, `_walk`) et les tests, à la fin du fichier, sous un titre qui cite §BH36. (v1.107.1) La docstring du fichier peut nommer BH36 et I986–I1002 ; les tests déjà écrits restent tels quels, les neufs vont après eux ; I1000–I1002 n'ajoutent ni constante, ni aide, ni import. Aucun test existant modifié, renommé ou retiré. Commit seulement sur PASS du reviewer ; ni merge, ni push, jamais `--no-verify`.
 - **Fils-pièges : AUCUN** (MESURÉ : prototype + PLAN commités dans un clone jetable, 369 tests de périmètre des 27 fichiers qui lisent git, tous verts). Le fichier est déjà dans la liste d'I669, et les plages RF1, BH24 et HL1 sont bornées à des commits. Un rouge inattendu ⇒ STOP et signaler.
-- **Gate** : `./scripts/check.sh` VERTE ; (v1.107.1) **20499 passed**, 2 skipped, soit 30 de plus que 093cdb7 (20469) : 12 de v1.107 (20481, mesuré deux fois) et 18 de v1.107.1 ; `git diff --quiet 093cdb7 -- src/` ; `git diff --name-only 093cdb7` == {`PLAN.md`, `tests/test_recon_follow_redirects.py`} ; M01–M40 : 40/40 ; (v1.107.1) R et X18–X38 du second tableau : 28/28.
+- **Gate** : `./scripts/check.sh` VERTE ; (v1.107.2) **20502 passed**, 2 skipped, soit 33 de plus que 093cdb7 (20469) : 12 de v1.107, 18 de v1.107.1 (20499, mesuré), 3 de v1.107.2 ; `git diff --quiet 093cdb7 -- src/` ; `git diff --name-only 093cdb7` == {`PLAN.md`, `tests/test_recon_follow_redirects.py`} ; M01–M40 : 40/40 ; (v1.107.1) R et X18–X38 du second tableau : 28/28 ; (v1.107.2) S et X39–X46 du troisième : 17/17.
 - **reviewer** — vérifie que chaque test échoue pour la raison annoncée et non par accident ; relit X08 et X12 ; cherche un mutant de plus. (v1.107.1) Relit surtout I995 : un cas y échoue-t-il pour le motif annoncé, à chaque profondeur ?
 - **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE avant de lire §BH36.1 ; écrit ses propres mutants ; confirme 40/40 et le diff `src/` vide.
 
@@ -29208,3 +29247,7 @@ Chaque test vérifie un comportement observable : cibles katana dans l'ordre, re
 - **hyp. 1250** — (v1.107.1) I995 passe par la fonction, I994 par le pipeline : la fonction porte les règles, le pipeline prouve l'effet visible sur les trois règles de sûreté.
 - **hyp. 1251** — (v1.107.1) `javascript:` n'est testé qu'au saut 1, et par `redirect_target` (I716) : au saut 2 la bibliothèque httpx lève en lisant la réponse (MESURÉ), donc la chaîne s'arrête en silence (hyp. 914).
 - **hyp. 1252** — (v1.107.1) I994–I999 et hyp. 1248–1252 vérifiés libres sur toutes les branches connues.
+- **hyp. 1253** — (v1.107.2) la règle d'arrêt porte sur l'ÉTAT de la recon, pas sur l'entrée : les états sont en nombre fini et se lisent dans le code ; les formes d'entrée sont sans fin.
+- **hyp. 1254** — (v1.107.2) les 17 mutants de cet amendement sont comptés à part, comme les 28 précédents ; 40/40 ne bouge pas.
+- **hyp. 1255** — (v1.107.2) trois tests plutôt qu'un : I1000 prouve le plafond réel et l'effet visible ; I1001 croise les états par la fonction, sans réseau factice ; I1002 couvre un scope d'IP, que rien ne testait.
+- **hyp. 1256** — (v1.107.2) I1000–I1002 et hyp. 1253–1256 vérifiés libres sur toutes les branches connues.
