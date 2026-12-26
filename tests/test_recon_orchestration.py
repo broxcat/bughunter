@@ -1058,10 +1058,10 @@ def test_mcp_recon_wires_the_runtime_client_and_the_views(
     assert (config.target_dir("example.com") / "assets.json").is_file()
 
 
-def test_campaign_recon_passes_neither_http_nor_views() -> None:
+def test_campaign_recon_passes_http_and_views() -> None:
+    # BH33 (PLAN §BH33.6): the contract of hyp. 384 is inverted; behaviour: I976, I977
     text = (SRC / "cli.py").read_text(encoding="utf-8")
-    assert ("return run_recon_pipeline(scope=sub, guard=guard, ctx=recon_ctx, memory=memory)"
-            in text)
+    assert text.count("scope=sub, guard=guard, ctx=recon_ctx, memory=memory, http=own,\n") == 1
 
 
 # --- S6-2.12 (v1.34.1): pass-1 bare-host gate, endpoint seed, nuclei sweep, fallback --------

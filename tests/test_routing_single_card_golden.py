@@ -656,10 +656,12 @@ def test_recorded_behaviour_is_the_single_card_baseline(recording: Recording) ->
     llm_steps = [s for s in [*recording.standalone, *recording.campaign]
                  if s.argv[:2] == flags]
     assert len(llm_steps) == 7
-    for s in llm_steps:
-        # one card => ONE provider / counter / guard / http client / logger per command
+    # BH33 (PLAN §BH33.6): one HttpClient per command, plus one per recon (2 assets, then the
+    # discovered one)
+    for s, clients in zip(llm_steps, (1, 1, 1, 3, 2, 1, 1), strict=True):
+        # one card => ONE provider / counter / guard / logger per command
         assert s.built == {f"provider:{CARD_ID}": 1, "make_counter": 1, "build_guard": 1,
-                           "HttpClient": 1, "TrajectoryLogger": 1}, s.argv
+                           "HttpClient": clients, "TrajectoryLogger": 1}, s.argv
         assert {c.card_id for c in s.calls} <= {CARD_ID}
         for c in s.calls:
             (http_call,) = c.http

@@ -1153,7 +1153,9 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)tests/golden/burp_off.json",
                 ":(exclude)tests/golden/pipeline_idor_orchestration.json",
                 ":(exclude)tests/golden/campaign_report.md",
-                ":(exclude)tests/golden/campaign_report.json"]
+                ":(exclude)tests/golden/campaign_report.json",
+                # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+                ":(exclude)tests/golden/s4_state_files.json"]
 
 
 def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:

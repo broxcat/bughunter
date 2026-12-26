@@ -803,10 +803,13 @@ class _ProbeLog:
     ``.js``). ``seen``: one fact per request, status None when nothing came back. ``named``: the
     ``hosts`` the headers or the body of ANOTHER host name; every host, the answering one included,
     when an answer cannot be judged. Every exception and ``Halt`` of the client propagates;
-    judging an answer never raises (:func:`_judge`) nor changes it."""
+    judging an answer never raises (:func:`_judge`) nor changes it. BH33 (PLAN §BH33.3): with
+    ``skip_over_cap``, ``Halt(RATE_CAP)`` alone becomes a plain failure of that request."""
 
-    def __init__(self, http: HttpClient, hosts: Set[str] = frozenset()) -> None:
+    def __init__(self, http: HttpClient, hosts: Set[str] = frozenset(), *,
+                 skip_over_cap: bool = False) -> None:
         self._http = http
+        self._skip_over_cap = skip_over_cap
         self._hosts = hosts
         self.seen: list[tuple[str, dict[str, object]]] = []
         self.named: set[str] = set()
@@ -814,7 +817,13 @@ class _ProbeLog:
     def get(self, url: str, category: TestCategory) -> HttpResponse:
         fact = _judge({}, _seen_fact, url, None, None, False)
         try:
-            response = self._http.get(url, category)
+            try:
+                response = self._http.get(url, category)
+            except Halt as halt:
+                # BH33 (PLAN §BH33.4): not sent; a halt here would redo this recon for ever
+                if not self._skip_over_cap or halt.kind != "RATE_CAP":
+                    raise
+                raise RuntimeError("hourly cap: request not sent") from None
             named, fact = _judge(({*self._hosts, _host_of(url)}, fact), self._hear, url, response)
             self.named |= named
             return response
@@ -1474,6 +1483,160 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
     return "\n\n".join(sections) + "\n"
 
 
+# --- one inventory from several recons (BH33) -----------------------------------------------
+
+# BH33 (PLAN §BH33.3): a campaign runs one recon PER ASSET; their inventories are merged.
+_MERGEABLE: Final = ("bughunter/assets@1", ASSETS_SCHEMA)
+_PRIMARY_KEYS: Final = ("status", "title", "favicon_hash", "content_length", "cluster_id",
+                        "headers", "content_type")
+
+
+def _rejudged(entry: Mapping[str, object], host: str, guard: ScopeGuard, scanned: Set[str],
+              ) -> dict[str, object]:
+    """A PRIOR entry under the CURRENT scope, which still has its host: a refused URL or IP leaves
+    it. The rest does not say which URL (page facts) or IP (ports) it came from, so it goes too:
+    unknown, until a recon says it again. ``scanned``: the prior IPs nmap no longer scans."""
+    urls, ips = _str_list(entry.get("urls")), _str_list(entry.get("ips"))
+    kept: dict[str, object] = {
+        **entry, "host": host, "urls": [u for u in urls if _judge(False, guard.covers_url, u)],
+        "ips": [ip for ip in ips if guard.check_host(ip).allow]}
+    if kept["urls"] != urls:
+        kept |= {**dict.fromkeys(_PRIMARY_KEYS), "title": "", "headers": {}, "tech": [],
+                 "evidence": {"answers": [], "probes": [], "crawled": False, "openapi": False,
+                              "partial": True}}
+    if kept["ips"] != ips or scanned & set(ips):
+        kept["ports"] = []
+    return kept
+
+
+def _merge_evidence(old: object, new: object) -> dict[str, object] | None:
+    """Every fact of both; None (no evidence, so no ``skip``) when either has none. ``crawled``:
+    by each of those that got an answer."""
+    if not (isinstance(old, Mapping) and isinstance(new, Mapping)):
+        return None
+    facts: dict[str, object] = {}
+    for key in ("answers", "probes"):
+        items = [*_md_maps(old.get(key)), *_md_maps(new.get(key))]
+        facts[key] = [f for i, f in enumerate(items) if f not in items[:i]]
+    crawled = {e.get("crawled") is True for e in (old, new) if _md_maps(e.get("answers"))}
+    return {**facts, "crawled": crawled == {True},
+            "openapi": old.get("openapi") is True or new.get("openapi") is True, "partial": True}
+
+
+def _merge_entry(old: Mapping[str, object], new: Mapping[str, object], listed: Set[str],
+                 swept: bool) -> dict[str, object]:
+    """ONE host seen by two recons, as :func:`_build_assets` would have shown it from the records
+    of both. The lists are united; status, title, favicon, headers… come TOGETHER from the page
+    that sorts first there, the new one at equality: an answer to httpx pass 1, then one on a
+    port nmap found; then https first; then the URL as written (:func:`_record_key`). The URL
+    says the pass, since httpx repeats what it was given: ``https://name`` or an asset URL, which
+    always has a path, against ``http://host:port``. Last, a URL the scope does not ask for
+    (``listed``): the one of an asset recon discovered, or ``https://name`` once the name is no
+    longer an asset; but before the ports of an address the scope does not have ``swept``, since
+    only the recon of such a URL looks at them.
+    A page without headers takes those of the first port found: from the entry that shows that
+    port, or from what the same page had."""
+    def found(url: str) -> bool:
+        return url.count("/") == 2 and url.count(":") == 2
+
+    def rank(url: str) -> tuple[int, bool, str]:
+        late = 2 if found(url) else 0 if url in listed else 3 if swept else 1
+        return late, url[:6] != "https:", url
+
+    def page(entry: Mapping[str, object], fresh: bool) -> tuple[int, bool, str]:
+        urls = _str_list(entry.get("urls")) if entry.get("status") is not None else []
+        if fresh:  # the page is the one THIS recon asked for, listed or not
+            urls = sorted(urls, key=lambda u: (found(u), u[:6] != "https:", u))[:1]
+        return min(map(rank, urls), default=(4, True, ""))
+
+    def both(key: str) -> set[str]:
+        return {*_str_list(old.get(key)), *_str_list(new.get(key))}
+
+    first, last = page(old, False), page(new, True)
+    base, other = (old, new) if first < last else (new, old)
+    facts = {k: base[k] for k in _PRIMARY_KEYS if k in base}
+    ports, own = (any(map(found, _str_list(e.get("urls")))) for e in (other, base))
+    if ports and not own and (first == last or max(first, last)[0] == 2):
+        for key in ("headers", "content_type"):  # filled from pass 2, as in _build_assets
+            facts[key] = facts.get(key) or other.get(key)
+    sources = (old.get("source"), new.get("source"))
+    return {
+        **old, **new, **facts,
+        "source": "subfinder" if "subfinder" in sources else new.get("source"),
+        "ips": sorted(filter(_is_ip, both("ips")), key=_ip_key),
+        "tech": sorted(both("tech")), "urls": sorted(both("urls")),
+        "cname": sorted(both("cname"))[:MAX_CNAMES],
+        "ports": sorted({p for e in (old, new) for p in _md_list(e.get("ports"))
+                         if type(p) is int}),
+        "cdn": old.get("cdn") is True or new.get("cdn") is True,
+        "cdn_name": base.get("cdn_name") or other.get("cdn_name"),
+        "evidence": _merge_evidence(old.get("evidence"), new.get("evidence")),
+    }
+
+
+def merge_inventory(prior: object, new: Mapping[str, object], guard: ScopeGuard,
+                    ) -> dict[str, object]:
+    """``new``, the inventory of ONE asset, over ``prior`` (the parsed ``assets.json``). PURE.
+
+    No host of ``prior`` still in scope is lost, and nothing of it out of the CURRENT scope is
+    kept (:func:`_rejudged`); an unusable ``prior`` counts for nothing. What the CLI takes from
+    the whole scope is taken from it again: ``source`` and ``fmt``, and the ports of a host, which
+    are those of its IPs. The clusters are regrouped by ``cluster_id``, a hash of the page and
+    never of the members, so clones are found across assets. ``partial`` is set on every host: one
+    asset's recon does not look for the names of the others' hosts, so no ``skip`` may rest on it.
+    ``phase0``: what the current scope lists AND one of the two had, in the CLI's order.
+    ``oos_drops``, ``cdn_excluded`` and ``exclusions`` stay those of ``new``."""
+    old = prior if isinstance(prior, Mapping) and prior.get("schema") in _MERGEABLE else {}
+    scope = Scope(assets=list(guard.assets), exclusions=[])
+    seeds = phase0(scope, guard)
+    fmts = _scope_fmts(scope, guard, seeds)
+    listed = {"subfinder": seeds.subfinder, "httpx": [*seeds.httpx_hosts, *seeds.httpx_urls],
+              "nmap": seeds.nmap_ips}
+    was, now = ({k: {*_str_list(_md_map(doc.get("phase0")).get(k))} for k in listed}
+                for doc in (old, new))
+    scanned = was["nmap"] - {*listed["nmap"]}
+    entries: dict[str, Mapping[str, object]] = {}
+    for entry in _md_maps(old.get("assets")):
+        raw = entry.get("host")
+        host = raw.lower() if isinstance(raw, str) else ""  # a file edited by hand
+        if host not in entries and guard.check_host(host).allow:
+            entries[host] = _rejudged(entry, host, guard, scanned)
+    for entry in _md_maps(new.get("assets")):
+        host = str(entry.get("host"))
+        named = host in seeds.httpx_hosts or _pass1_host_ok(guard, host) and any(  # by subfinder
+            a.fmt == "WILDCARD_DOMAIN" and asset_allows_host(a, host) for a in scope.assets)
+        roots = (f"https://{host}", f"http://{host}") if named else ()
+        entries[host] = entry if host not in entries else _merge_entry(
+            entries[host], entry, {*seeds.httpx_urls, *roots},
+            not _is_ip(host) or host in listed["nmap"])
+    members: dict[str, list[str]] = {}
+    for host in sorted(entries):
+        if isinstance(cid := entries[host].get("cluster_id"), str):
+            members.setdefault(cid, []).append(host)
+    assets: list[dict[str, object]] = []
+    for host in sorted(entries):
+        entry, cid = entries[host], entries[host].get("cluster_id")
+        first = members[cid][0] if isinstance(cid, str) else host
+        seen = entry.get("evidence")
+        # source, fmt, ports: as _build_assets says them, from the whole scope and every IP
+        source, fmt = "httpx", next((a.fmt for a in scope.assets if asset_allows_host(a, host)), "")
+        if host in fmts:
+            source, fmt = "scope", fmts[host]
+        elif entry.get("source") == "subfinder":
+            source, fmt = "subfinder", "WILDCARD_DOMAIN"
+        ports = {p for h in (host, *_str_list(entry.get("ips"))) if h in entries
+                 for p in _md_list(entries[h].get("ports")) if type(p) is int}
+        assets.append({**entry, "source": source, "fmt": fmt, "ports": sorted(ports),
+                       "clone_of": None if first == host else first,
+                       "evidence": {**seen, "partial": True} if isinstance(seen, Mapping)
+                       else None})
+    clusters = [{"id": cid, **{k: entries[hosts[0]].get(k) for k in
+                               ("favicon_hash", "title", "content_length")}, "members": hosts}
+                for cid, hosts in sorted(members.items())]
+    return {**new, "assets": assets, "clusters": clusters, "phase0": {
+        k: [v for v in values if v in was[k] | now[k]] for k, values in listed.items()}}
+
+
 def _write_atomic(path: Path, data: bytes) -> None:
     """Temporary file IN the target folder, then ``os.replace``: a reader never sees a
     partial view; the temporary is removed on any failure."""
@@ -1496,7 +1659,8 @@ def _write_views(views_dir: Path, obj: Mapping[str, object], candidates: Sequenc
     view = render_recon_md(obj, candidates, parameters, triage or [])
     if triage is None:  # an unreadable ledger is SAID, never a partial triage
         view = splice_triage_section(view, None) or view
-    _write_atomic(views_dir / RECON_MD_FILE, view.encode("utf-8"))
+    # BH33 (PLAN §BH33.3): a lone surrogate is escaped, as in the JSON just written, never fatal
+    _write_atomic(views_dir / RECON_MD_FILE, view.encode("utf-8", "backslashreplace"))
 
 
 def _splice_section(text: str, title: str, body: list[str]) -> str | None:
@@ -1828,6 +1992,8 @@ def run_recon_pipeline(
     http: HttpClient | None = None,
     views_dir: Path | None = None,
     jsluice: bool = False,
+    merge_views: bool = False,
+    skip_over_cap: bool = False,
 ) -> ReconReport:
     identity = identity or ReconIdentity.from_guard(guard)
     # Installed HERE, on any runner (injected or default): no launch escapes the guard.
@@ -1894,7 +2060,7 @@ def run_recon_pipeline(
     primaries = {h: recs[0] for h, recs in _by_host(pass1).items()}
     known = frozenset({*candidate_hosts, *seeds.nmap_ips,
                        *map(_host_of, seeds.httpx_urls)})
-    probe_log = None if http is None else _ProbeLog(http, known)
+    probe_log = None if http is None else _ProbeLog(http, known, skip_over_cap=skip_over_cap)
     watched = cast("HttpClient | None", probe_log)
     # Hosts recon was told something about that no plain fact carries.
     partial: set[str] = set()
@@ -2152,8 +2318,15 @@ def run_recon_pipeline(
         }
         candidates = sorted({str(r["host"]) + str(r["templated_path"])
                              for r in records.values() if r.get("has_id")})
-        _write_views(views_dir, inventory, candidates[:_MAX_MD_CANDIDATES], persisted,
-                     _triage(inventory, _ledger_view(memory, guard)))
+        ledger, shown = _ledger_view(memory, guard), persisted
+        if merge_views:
+            inventory = merge_inventory(_load_inventory(views_dir), inventory, guard)
+            if ledger is not None:
+                shown = ledger
+                candidates = sorted({f"{ep.host}{t}" for ep in ledger
+                                     for t, has_id in [_templated(str(ep.path))] if has_id})
+        _write_views(views_dir, inventory, candidates[:_MAX_MD_CANDIDATES], shown,
+                     _triage(inventory, ledger))
 
     return ReconReport(
         steps=steps, endpoints=persisted, hosts=candidate_hosts, scope_assets=len(scope.assets),

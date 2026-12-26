@@ -693,7 +693,9 @@ def test_i688_test_touches_are_the_declared_set_and_frozen_trees_unchanged() -> 
                  ":(exclude)tests/golden/burp_off.json",
                  ":(exclude)tests/golden/pipeline_idor_orchestration.json",
                  ":(exclude)tests/golden/campaign_report.md",
-                 ":(exclude)tests/golden/campaign_report.json")
+                 ":(exclude)tests/golden/campaign_report.json",
+                 # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+                 ":(exclude)tests/golden/s4_state_files.json")
     assert quiet is not None and quiet.returncode == 0
     assert _names("ls-files", "--others", "--exclude-standard", "--", "tests/golden",
                   "tests/fixtures", "packaging") == set()

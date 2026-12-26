@@ -2863,12 +2863,25 @@ def _campaign_env(
         raise _RuntimeBuildError(f"{type(exc).__name__}: {exc}") from exc
     shared = deps_for("hunt")
     guard, memory, recon_ctx = shared.guard, shared.memory, _recon_ctx(target)
+    whole = {a.normalized for a in scope.assets}
 
     def recon(sub: Scope) -> ReconReport:
         if unattended is not None:  # the asset's recon margin: ONCE, never between tools
             unattended.require_headroom(unattended.recon_reserve)
-        # The SAME guard instance as env.guard (never rebuilt): one scope authority.
-        return run_recon_pipeline(scope=sub, guard=guard, ctx=recon_ctx, memory=memory)
+        # The SAME guard instance as env.guard (never rebuilt): one scope authority. BH33 (PLAN
+        # §BH33.3): the client and the views of `bughunter recon`.
+        own = HttpClient(guard)
+        try:
+            with own.rate_limit_waiting(1):
+                return run_recon_pipeline(
+                    scope=sub, guard=guard, ctx=recon_ctx, memory=memory, http=own,
+                    views_dir=config.target_dir(target),
+                    merge_views={a.normalized for a in sub.assets} != whole,
+                    skip_over_cap=True)
+        finally:
+            own.close()
+            if own.sent_count:  # even after a failure: the hunt starts on an empty window
+                time.sleep(guard.limiter.window_s)
 
     with ExitStack() as cleanup:
         cleanup.callback(http.close)  # e.g. an accounts.json error below

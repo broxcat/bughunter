@@ -1542,8 +1542,9 @@ def _changed(old: Any, new: Any, path: tuple[str, ...] = ()) -> list[tuple[str, 
 
 @pytest.mark.parametrize("rel", GOLDENS)
 def test_i885_the_goldens_moved_only_by_the_two_views(rel: str) -> None:
-    _need_base()
-    moved = _changed(json.loads(_show(rel)), json.loads((REPO / rel).read_text("utf-8")))
+    _need_base()  # BH33 (PLAN §BH33.6): the committed BH65 range, never the working tree
+    after = _git("show", f"{BH65_HEAD}:{rel}").decode("utf-8")
+    moved = _changed(json.loads(_show(rel)), json.loads(after))
     files = [next((p for p in path if p.endswith(("/assets.json", "/recon.md"))), None)
              for path in moved]
     assert len(moved) >= 2 and None not in files, moved

@@ -1554,7 +1554,9 @@ def test_i648_goldens_and_fixtures_are_untouched() -> None:
                 ":(exclude)tests/golden/burp_off.json",
                 ":(exclude)tests/golden/pipeline_idor_orchestration.json",
                 ":(exclude)tests/golden/campaign_report.md",
-                ":(exclude)tests/golden/campaign_report.json")
+                ":(exclude)tests/golden/campaign_report.json",
+                # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+                ":(exclude)tests/golden/s4_state_files.json")
     assert diff is not None and diff.returncode == 0
 
 
@@ -2254,6 +2256,9 @@ GUIDE1_CLI_PRE = {"_card_deps":
 # BH65 (PLAN §BH65.6): cmd_burp_import hands memory + guard to the view refresh, always
 BH65_CLI_PRE = {"cmd_burp_import":
                 "608a709badb72173d7d5c46d0a1b557f474f6d928a53673f1beed3f184c7ed06"}
+# BH33 (PLAN §BH33.6): the campaign's recon gets the client and the views of cmd_recon
+BH33_CLI_PRE = {"_campaign_env":
+                "6219f1f1ec5ed080e65b90991fdb5e64bacc5ff173098913fef97b7dc5c4c854"}
 # BH61 (PLAN §BH61.6): per the in-code amendment rule above (as MH1/GUIDE1 did), autohunt gains
 # the JSON-body variant — 3 new module-level names (the heuristic + 2 helpers), and
 # run_autohunt/run_autovalidate amended (already in AUTOHUNT_AMENDED). It adds NO import.
@@ -2304,9 +2309,11 @@ def test_i654_a_tranche_pins() -> None:
     assert cli["_card_deps"] != GUIDE1_CLI_PRE["_card_deps"]
     # BH65 (PLAN §BH65.6): cmd_burp_import refreshes the triage from the whole ledger
     assert cli["cmd_burp_import"] != BH65_CLI_PRE["cmd_burp_import"]
+    # BH33 (PLAN §BH33.6): _campaign_env, compensated by I985
+    assert cli["_campaign_env"] != BH33_CLI_PRE["_campaign_env"]
     # CC1 (PLAN §CC1.8): build_parser gained the hunt flags, compensated by I798
-    assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE, **GUIDE1_CLI_PRE, **BH65_CLI_PRE},
-                   CLI_AMENDED) == CLI_DEFS_D78
+    assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE, **GUIDE1_CLI_PRE, **BH65_CLI_PRE,
+                    **BH33_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
     if not _git_base():  # BH68 (PLAN §BH68.7): last, so a missing history skips nothing else
         pytest.skip("git history unavailable: the tranche base is absent")
     guard = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
@@ -2373,7 +2380,8 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     assert _digest(base_cli, CLI_AMENDED) == CLI_DEFS_D78
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + _card_deps.
     cli_skip = (CLI_AMENDED | MH1_CLI_AMENDED | set(CC1_CLI_PRE)     # CC1 (PLAN §CC1.8)
-                | set(GUIDE1_CLI_PRE) | set(BH65_CLI_PRE))               # BH65 (PLAN §BH65.6)
+                | set(GUIDE1_CLI_PRE) | set(BH65_CLI_PRE)                # BH65 (PLAN §BH65.6)
+                | set(BH33_CLI_PRE))                                     # BH33 (PLAN §BH33.6)
     assert {k: v for k, v in now_cli.items() if k not in cli_skip} == {
         k: v for k, v in base_cli.items() if k not in cli_skip}
     assert all(now_cli[k] != base_cli[k] for k in CLI_AMENDED)
@@ -2383,6 +2391,9 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     # BH65 (PLAN §BH65.6): cmd_burp_import amended live vs its d78 value
     assert (base_cli["cmd_burp_import"] == BH65_CLI_PRE["cmd_burp_import"]
             != now_cli["cmd_burp_import"])
+    # BH33 (PLAN §BH33.6): _campaign_env amended live vs its d78 value
+    assert (base_cli["_campaign_env"] == BH33_CLI_PRE["_campaign_env"]
+            != now_cli["_campaign_env"])
     frozen = [f"src/bughunter/{d}" for d in (
         "notebook", "campaign", "runner", "memory", "agents", "mcp", "llm", "skills", "eval",
         "integrations", "escalation")]
@@ -2450,7 +2461,9 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                ":(exclude)tests/golden/burp_off.json",
                ":(exclude)tests/golden/pipeline_idor_orchestration.json",
                ":(exclude)tests/golden/campaign_report.md",
-               ":(exclude)tests/golden/campaign_report.json"]
+               ":(exclude)tests/golden/campaign_report.json",
+               # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+               ":(exclude)tests/golden/s4_state_files.json"]
     quiet = _git("diff", "--quiet", BASE, "--", *frozen)
     assert quiet is not None and quiet.returncode == 0
 

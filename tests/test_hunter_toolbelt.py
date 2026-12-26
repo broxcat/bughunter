@@ -653,7 +653,9 @@ def test_i667_auto_hunt_deterministic_path_is_byte_for_byte_the_base() -> None:
               ":(exclude)tests/golden/burp_off.json",
               ":(exclude)tests/golden/pipeline_idor_orchestration.json",
               ":(exclude)tests/golden/campaign_report.md",
-              ":(exclude)tests/golden/campaign_report.json"]
+              ":(exclude)tests/golden/campaign_report.json",
+              # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+              ":(exclude)tests/golden/s4_state_files.json"]
     diff = subprocess.run(["git", "diff", "--quiet", BASE, "--", *paths], cwd=REPO,
                           capture_output=True, check=False)
     assert diff.returncode == 0
@@ -818,6 +820,11 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_recon_ffuf_calibration.py",
         # BH67 (PLAN §BH67.6): per-FILE, compensated by I975
         "tests/test_scope_ip_cidr.py", "tests/test_scope_ipv6.py",
+        # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+        "tests/test_campaign_recon_parity.py", "tests/test_campaign_routing.py",
+        "tests/test_burp_off_golden.py", "tests/test_routing_single_card_golden.py",
+        "tests/test_cli_routing.py", "tests/test_s4_disk_footprint.py",
+        "tests/golden/s4_state_files.json",
     }
     assert changed <= allowed, changed - allowed
 
@@ -1156,7 +1163,9 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               ":(exclude)tests/golden/burp_off.json",
               ":(exclude)tests/golden/pipeline_idor_orchestration.json",
               ":(exclude)tests/golden/campaign_report.md",
-              ":(exclude)tests/golden/campaign_report.json"]
+              ":(exclude)tests/golden/campaign_report.json",
+              # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+              ":(exclude)tests/golden/s4_state_files.json"]
     diff = subprocess.run(["git", "diff", "--quiet", FIX_BASE, "--", *frozen], cwd=REPO,
                           capture_output=True, check=False)
     assert diff.returncode == 0

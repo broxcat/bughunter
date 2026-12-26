@@ -375,10 +375,12 @@ def test_recorded_behaviour_is_the_burp_off_baseline(recording: Recording) -> No
     camp = recording.campaign
     assert camp[0].exit == EXIT_CHECKPOINT and camp[-2].exit == EXIT_DONE
     assert any(c.calls for c in camp)
-    for s in camp:
-        if s.argv[:2] == recording.card_flags:
-            assert s.built == {f"provider:{CARD_ID}": 1, "make_counter": 1, "build_guard": 1,
-                               "HttpClient": 1, "TrajectoryLogger": 1}, s.argv
+    # BH33 (PLAN §BH33.6): one HttpClient per command, plus one per recon (2 assets, then the
+    # discovered one)
+    llm_steps = [s for s in camp if s.argv[:2] == recording.card_flags]
+    for s, clients in zip(llm_steps, (3, 2, 1, 1), strict=True):
+        assert s.built == {f"provider:{CARD_ID}": 1, "make_counter": 1, "build_guard": 1,
+                           "HttpClient": clients, "TrajectoryLogger": 1}, s.argv
     tdir = root / f"bughunter_{CAMPAIGN}"
     meta = json.loads((tdir / "campaign.json").read_text(encoding="utf-8"))
     assert meta["state"] == "done" and meta["card_id"] == CARD_ID

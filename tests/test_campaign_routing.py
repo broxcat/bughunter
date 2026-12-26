@@ -246,6 +246,9 @@ THREE: dict[str, str] = {"surface": "sf-card", "hunt": "hn-card", "validate": "v
 EVERY_CARD_BUILT = {"provider:sf-card": 1, "provider:hn-card": 1, "provider:vd-card": 1,
                     "make_counter": 3, "build_guard": 1, "HttpClient": 1,
                     "TrajectoryLogger": 3}
+# BH33 (PLAN §BH33.6): clients built by the four executions of ``drive``: one per command, plus one
+# per recon (the two scope assets, then the discovered one)
+CLIENTS = (3, 2, 1, 1)
 
 
 # --- I30 / I33 / I36: a multi-card campaign through the three gates ------------------------
@@ -254,8 +257,8 @@ def test_multi_card_campaign_each_phase_on_its_card_through_the_gates(cw: CW) ->
     r = cw.routing("three.yaml", ROUTING_3)
     runs = drive(cw, ["--routing", r])
     executions = runs[0::2]  # run, resume, resume, resume (approvals in between)
-    for run in executions:
-        assert run.built == EVERY_CARD_BUILT, run.built     # eager, one per card
+    for run, clients in zip(executions, CLIENTS, strict=True):
+        assert run.built == {**EVERY_CARD_BUILT, "HttpClient": clients}, run.built  # eager
     for approve in runs[1::2]:
         assert approve.built == {} and approve.calls == []
 
@@ -320,7 +323,7 @@ def test_two_phases_on_one_card_share_one_logger_and_run_id(cw: CW) -> None:
                   "campaign", "run", C])
     assert run.code == EXIT_CHECKPOINT, run.err
     assert run.built == {"provider:sf-card": 1, "provider:hn-card": 1, "make_counter": 2,
-                         "build_guard": 1, "HttpClient": 1, "TrajectoryLogger": 2}
+                         "build_guard": 1, "HttpClient": CLIENTS[0], "TrajectoryLogger": 2}
     (use,) = cw.uses()
     assert dict(use.routing) == {"surface": "sf-card", "hunt": "hn-card", "validate": "hn-card"}
     assert [cid for cid, _ in use.run_ids] == ["sf-card", "hn-card"]
@@ -341,13 +344,13 @@ def test_single_card_campaign_json_unchanged_and_card_use_recorded(cw: CW, how: 
     assert "routing" not in meta and meta["card_id"] == "hn-card"
     uses = cw.uses()
     assert [u.event for u in uses] == ["run", "resume", "resume", "resume"]
-    for use, run in zip(uses, runs[0::2], strict=True):
+    for use, run, clients in zip(uses, runs[0::2], CLIENTS, strict=True):
         assert dict(use.routing) == dict.fromkeys(ROUTABLE_PHASES, "hn-card")
         ((cid, rid),) = use.run_ids
         assert cid == "hn-card" and {t["run_id"] for t in run.traj} <= {rid}
         assert use.sources == (("hn-card", str(cw.paths["hn-card"].resolve())),)
         assert run.built == {"provider:hn-card": 1, "make_counter": 1, "build_guard": 1,
-                             "HttpClient": 1, "TrajectoryLogger": 1}
+                             "HttpClient": clients, "TrajectoryLogger": 1}
     # unchanged single-card output (header, hints, status)
     assert "model=hn-card thinking=on gates=" in runs[0].out
     assert f"bughunter --model <card.yaml> campaign resume {C}" in runs[0].out

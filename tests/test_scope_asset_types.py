@@ -778,7 +778,9 @@ def test_i701_changed_files_are_the_declared_set() -> None:
                  ":(exclude)tests/golden/burp_off.json",
                  ":(exclude)tests/golden/pipeline_idor_orchestration.json",
                  ":(exclude)tests/golden/campaign_report.md",
-                 ":(exclude)tests/golden/campaign_report.json")
+                 ":(exclude)tests/golden/campaign_report.json",
+                 # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
+                 ":(exclude)tests/golden/s4_state_files.json")
     assert quiet is not None and quiet.returncode == 0
 
 

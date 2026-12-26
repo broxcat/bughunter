@@ -327,7 +327,8 @@ def test_runner_dir_appears_only_with_an_unattended_child(
                      "campaign.json", "campaign.jsonl", "campaign_cards.jsonl",
                      "checkpoints.jsonl", "endpoints.jsonl", "findings.jsonl",
                      "hypotheses.jsonl", "raw", "reports", "scope.json", "scope.md",
-                     "surface.json", "trajectories.jsonl"}, names
+                     "surface.json", "trajectories.jsonl",
+                     "assets.json", "recon.md"}, names  # BH33 (PLAN §BH33.6)
     assert not any(k.endswith("/KILL") for k in step.after)
 
 

@@ -2425,4 +2425,6 @@ def test_no_code_catches_a_halt_without_looking_at_its_kind() -> None:
                 sites.add(f"{rel}:{fn.name}")
     assert {s for s in sites if not s.startswith(("cli.py", "security/"))} == {
         "campaign/engine.py:run", "campaign/engine.py:rank_surface",
-        "mcp/server.py:_tools_call"}
+        "mcp/server.py:_tools_call",
+        # BH33 (PLAN §BH33.6): RATE_CAP alone, and only on request (skip_over_cap): I983
+        "orchestrator/recon_pipeline.py:get"}

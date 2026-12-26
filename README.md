@@ -223,8 +223,14 @@ Outputs, in `workspaces/bughunter_<target>/`:
 - `raw/`: the raw tool output, cited by ref and never sent to a model.
 
 Next, `bughunter notebook <target>` turns these files into the ranked `hunt.md` (see
-[Hunt notebook](#hunt-notebook-huntmd-and-findings)). `campaign` runs the same pipeline but
-writes neither `assets.json` nor `recon.md` (open follow-up): run `bughunter recon` for them.
+[Hunt notebook](#hunt-notebook-huntmd-and-findings)). `campaign` runs the same recon
+once per asset and writes the same files. When the asset is not the whole scope, its results are
+MERGED into the existing `assets.json`: no in-scope host is lost, a host that no longer answers
+stays, no verdict is `skip`, and `oos_drops` / `cdn_excluded` are those of the last asset only.
+`bughunter recon` rewrites the inventory from scratch, and may find a few more web ports: a
+campaign misses a port of a name behind a CDN or silent on 80/443, though its IP is in scope too.
+A campaign also does not read a `.js` file, nor attach the parameters of an OpenAPI path with an
+id, when only the pages of another asset link to them.
 Optional, read-only: `bughunter burp import <target> [--burp-config <f>]` adds the in-scope Burp
 proxy history (method, URL, parameter NAMES, `source: burp`, never a value) to `endpoints.jsonl`
 and refreshes the `## Surface triage` and `## Parameters` of `recon.md`; then run

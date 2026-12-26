@@ -602,9 +602,11 @@ def test_single_card_routing_replays_the_golden(
     llm_steps = [s for s in [*rec.standalone, *rec.campaign] if s.argv[:len(rec.card_flags)]
                  == rec.card_flags]
     assert len(llm_steps) == 7
-    for s in llm_steps:
+    # BH33 (PLAN §BH33.6): one HttpClient per command, plus one per recon (2 assets, then the
+    # discovered one)
+    for s, clients in zip(llm_steps, (1, 1, 1, 3, 2, 1, 1), strict=True):
         assert s.built == {f"provider:{CARD_ID}": 1, "make_counter": 1, "build_guard": 1,
-                           "HttpClient": 1, "TrajectoryLogger": 1}, s.argv
+                           "HttpClient": clients, "TrajectoryLogger": 1}, s.argv
         assert {c.card_id for c in s.calls} <= {CARD_ID}
     meta_path = rec.state_root / "bughunter_shop.example" / "campaign.json"
     meta = json.loads(meta_path.read_text("utf-8"))
