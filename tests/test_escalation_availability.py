@@ -1880,7 +1880,9 @@ S18D_CLI_PINS = {
     # BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
     # bbf70a50d674a45ff6efe9be234ec88ccf8771b807f4f8a1b58f7089f7215fdc at f5463f8).
     "cmd_report": "65b1772807b97128be81d8011397bf746b7b343ce83d733067e53ed88bcdd406",
-    "cmd_recon": "3f967d0adc24d7e1e3992fcd741f5c725f37857039c34d3db3fd978631f68bfa",
+    # BH38 (PLAN §BH38.7): RECALCULATED LIVE, compensated by I1023 (was
+    # 3f967d0adc24d7e1e3992fcd741f5c725f37857039c34d3db3fd978631f68bfa at e332c80).
+    "cmd_recon": "363b3cf065af8d7d2b736db4f8d9950300d2c1bfe079da0206cad07a866fca5c",
     "cmd_surface": "dc54df8a16e276343b859f153a3f5db6ea46f9d2cc4314be38cc3d6d78bea968",
     "_shared_runtime": "8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11",
     "_build_deps": "fc3301283cebd7fd8a590638f25f2d8dc774ffcb06b71ab1cc886e272113f441",
@@ -1938,7 +1940,8 @@ S18D_EMIT_PINS = {
 # "differs", never by equality).
 # MH1 (PLAN §MH1.8): + cmd_report, per-FILE, compensated by I715.
 # GUIDE1 (PLAN §GUIDE1.7): + _card_deps (operator_context wiring) differs from the base now.
-S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report", "_card_deps"})
+# BH38 (PLAN §BH38.7): + cmd_recon, per-FILE, compensated by I1023.
+S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report", "_card_deps", "cmd_recon"})
 CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d33202"
 # S19 (PLAN §S19.13(1)): CLI_IMPORTS_SHA RECALCULATED on the live cli.py — the free-hunt wiring
 # adds the HttpFetch / EmitFinding / hunter_tool_specs imports and drops the now-unused
@@ -2035,7 +2038,9 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)tests/golden/campaign_report.md",
                 ":(exclude)tests/golden/campaign_report.json",
                 # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
-                ":(exclude)tests/golden/s4_state_files.json"]
+                ":(exclude)tests/golden/s4_state_files.json",
+                # BH38 (PLAN §BH38.7): per-FILE, compensated by I1023
+                ":(exclude)src/bughunter/mcp/runtime.py"]
 
 
 def _all_imports(source: str) -> list[str]:

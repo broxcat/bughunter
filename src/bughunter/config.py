@@ -372,6 +372,20 @@ class HunterUsernameEnvError(ConfigFileError):
         super().__init__(HUNTER_USERNAME_ENV_PATH, HUNTER_USERNAME_ENV_REASON)
 
 
+RECON_MAX_SECONDS_ENV_PATH: Final = Path("$BUGHUNTER_RECON_MAX_SECONDS")  # NEVER opened
+RECON_MAX_SECONDS_ENV_REASON: Final = (
+    "environment variable must be a finite number of seconds greater than 0")
+
+
+class ReconMaxSecondsEnvError(ConfigFileError):
+    """``$BUGHUNTER_RECON_MAX_SECONDS`` is non-empty and is no usable cap (BH38). A
+    :class:`ConfigFileError` so every existing handler applies unchanged; takes NO argument:
+    the value never reaches an attribute nor a message."""
+
+    def __init__(self) -> None:
+        super().__init__(RECON_MAX_SECONDS_ENV_PATH, RECON_MAX_SECONDS_ENV_REASON)
+
+
 @dataclass(frozen=True)
 class UserConfig:
     """The user config file as read. ``model``/``routing``: a card NAME as written, or an
@@ -673,6 +687,22 @@ def requests_per_second() -> float:
     except ValueError:
         return DEFAULT_REQUESTS_PER_SECOND
     return value if value > 0 else DEFAULT_REQUESTS_PER_SECOND
+
+
+def recon_max_seconds() -> float | None:
+    """The time cap of ONE recon (BH38, PLAN §BH38.2): ``BUGHUNTER_RECON_MAX_SECONDS``; unset or
+    empty => None, no cap. Anything but a finite number of seconds greater than 0 =>
+    :class:`ReconMaxSecondsEnvError`: a mistyped cap never runs an unbounded recon."""
+    raw = os.environ.get("BUGHUNTER_RECON_MAX_SECONDS")
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ReconMaxSecondsEnvError from None
+    if not (math.isfinite(value) and value > 0):
+        raise ReconMaxSecondsEnvError
+    return value
 
 
 def _split_exclusions(exclusions: list[str]) -> tuple[list[str], list[str]]:

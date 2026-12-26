@@ -943,6 +943,8 @@ HTTPX_BATCH_NOTE: Final = ("; batches: {batches}, timed out: {timed_out}, target
                            "{probed}/{total}, not probed (timeout): {unprobed}")
 # BH37 (PLAN §BH37.3): appended after HTTPX_BATCH_NOTE only when a batch was refused.
 HTTPX_REFUSED_NOTE: Final = ", refused: {refused}, not probed (refused): {unlaunched}"
+# BH38 (PLAN §BH38.4): appended last, only when the recon time cap kept a batch from starting.
+HTTPX_UNREACHED_NOTE: Final = ", not probed (recon time cap): {unreached}"
 
 
 def _launch_refused(res: CommandResult) -> bool:
@@ -980,6 +982,7 @@ def run_httpx(
     *,
     timeout: float = 120.0,
     env: Mapping[str, str] | None = None,
+    skip: Callable[[Sequence[str]], bool] | None = None,
 ) -> ReconStep:
     """Probe which of the in-scope ``hosts`` are live; keep only in-scope results.
 
@@ -997,7 +1000,10 @@ def run_httpx(
 
     BH37 (PLAN §BH37.3): a batch refused by the launch gate (:func:`_launch_refused`) was
     never sent: its targets are counted as refused, neither probed nor timed out. Counting
-    only, nothing else changes."""
+    only, nothing else changes.
+
+    BH38 (PLAN §BH38.4): ``skip`` is asked before each batch; True => that batch is not
+    launched, its targets are counted apart, neither probed, timed out nor refused."""
     if not runner.available(HTTPX):
         return _skipped(HTTPX, "httpx not installed")
     if not hosts:
@@ -1014,7 +1020,11 @@ def run_httpx(
     unprobed = 0
     refused = 0
     unlaunched = 0
+    unreached = 0
     for batch in batches:
+        if skip is not None and skip(batch):
+            unreached += len(batch)
+            continue
         res = launch_isolated(runner, HTTPX, argv, source=source, stdin="\n".join(batch),
                               timeout=timeout)
         if res is None:
@@ -1033,13 +1043,16 @@ def run_httpx(
     live_hosts = sorted({str(e["host"]) for e in endpoints if e["host"]})
     live_urls = _dedupe(str(e["url"]) for e in endpoints)
     note = f"{len(live_urls)} live in-scope URL(s), {dropped} dropped out of scope"
-    if len(batches) > 1 or timed_out > 0 or refused > 0:
+    if len(batches) > 1 or timed_out > 0 or refused > 0 or unreached > 0:
         note += HTTPX_BATCH_NOTE.format(
             batches=len(batches), timed_out=timed_out,
-            probed=len(hosts) - unprobed - unlaunched, total=len(hosts), unprobed=unprobed,
+            probed=len(hosts) - unprobed - unlaunched - unreached, total=len(hosts),
+            unprobed=unprobed,
         )
     if refused > 0:
         note += HTTPX_REFUSED_NOTE.format(refused=refused, unlaunched=unlaunched)
+    if unreached > 0:
+        note += HTTPX_UNREACHED_NOTE.format(unreached=unreached)
     return ReconStep(
         tool=HTTPX, ran=True, hosts=live_hosts, urls=live_urls, endpoints=endpoints,
         raw_ref=raw_ref, dropped_out_of_scope=dropped, note=note,

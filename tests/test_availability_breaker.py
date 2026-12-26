@@ -2259,6 +2259,9 @@ BH65_CLI_PRE = {"cmd_burp_import":
 # BH33 (PLAN §BH33.6): the campaign's recon gets the client and the views of cmd_recon
 BH33_CLI_PRE = {"_campaign_env":
                 "6219f1f1ec5ed080e65b90991fdb5e64bacc5ff173098913fef97b7dc5c4c854"}
+# BH38 (PLAN §BH38.7): cmd_recon hands the recon time cap over (_campaign_env already amended)
+BH38_CLI_PRE = {"cmd_recon":
+                "3f967d0adc24d7e1e3992fcd741f5c725f37857039c34d3db3fd978631f68bfa"}
 # BH61 (PLAN §BH61.6): per the in-code amendment rule above (as MH1/GUIDE1 did), autohunt gains
 # the JSON-body variant — 3 new module-level names (the heuristic + 2 helpers), and
 # run_autohunt/run_autovalidate amended (already in AUTOHUNT_AMENDED). It adds NO import.
@@ -2311,9 +2314,11 @@ def test_i654_a_tranche_pins() -> None:
     assert cli["cmd_burp_import"] != BH65_CLI_PRE["cmd_burp_import"]
     # BH33 (PLAN §BH33.6): _campaign_env, compensated by I985
     assert cli["_campaign_env"] != BH33_CLI_PRE["_campaign_env"]
+    # BH38 (PLAN §BH38.7): cmd_recon, compensated by I1023
+    assert cli["cmd_recon"] != BH38_CLI_PRE["cmd_recon"]
     # CC1 (PLAN §CC1.8): build_parser gained the hunt flags, compensated by I798
     assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE, **GUIDE1_CLI_PRE, **BH65_CLI_PRE,
-                    **BH33_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
+                    **BH33_CLI_PRE, **BH38_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
     if not _git_base():  # BH68 (PLAN §BH68.7): last, so a missing history skips nothing else
         pytest.skip("git history unavailable: the tranche base is absent")
     guard = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
@@ -2381,7 +2386,8 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     # MH1 (PLAN §MH1.8): per-FILE, compensated by I715. GUIDE1 (PLAN §GUIDE1.7): + _card_deps.
     cli_skip = (CLI_AMENDED | MH1_CLI_AMENDED | set(CC1_CLI_PRE)     # CC1 (PLAN §CC1.8)
                 | set(GUIDE1_CLI_PRE) | set(BH65_CLI_PRE)                # BH65 (PLAN §BH65.6)
-                | set(BH33_CLI_PRE))                                     # BH33 (PLAN §BH33.6)
+                | set(BH33_CLI_PRE)                                      # BH33 (PLAN §BH33.6)
+                | set(BH38_CLI_PRE))                                     # BH38 (PLAN §BH38.7)
     assert {k: v for k, v in now_cli.items() if k not in cli_skip} == {
         k: v for k, v in base_cli.items() if k not in cli_skip}
     assert all(now_cli[k] != base_cli[k] for k in CLI_AMENDED)
@@ -2394,6 +2400,8 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     # BH33 (PLAN §BH33.6): _campaign_env amended live vs its d78 value
     assert (base_cli["_campaign_env"] == BH33_CLI_PRE["_campaign_env"]
             != now_cli["_campaign_env"])
+    # BH38 (PLAN §BH38.7): cmd_recon amended live vs its d78 value
+    assert base_cli["cmd_recon"] == BH38_CLI_PRE["cmd_recon"] != now_cli["cmd_recon"]
     frozen = [f"src/bughunter/{d}" for d in (
         "notebook", "campaign", "runner", "memory", "agents", "mcp", "llm", "skills", "eval",
         "integrations", "escalation")]
@@ -2463,7 +2471,9 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                ":(exclude)tests/golden/campaign_report.md",
                ":(exclude)tests/golden/campaign_report.json",
                # BH33 (PLAN §BH33.6): per-FILE, compensated by I985
-               ":(exclude)tests/golden/s4_state_files.json"]
+               ":(exclude)tests/golden/s4_state_files.json",
+               # BH38 (PLAN §BH38.7): per-FILE, compensated by I1023
+               ":(exclude)src/bughunter/mcp/runtime.py"]
     quiet = _git("diff", "--quiet", BASE, "--", *frozen)
     assert quiet is not None and quiet.returncode == 0
 

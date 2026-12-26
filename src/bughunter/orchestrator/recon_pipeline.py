@@ -41,18 +41,21 @@ import json
 import math
 import os
 import re
+import socket
 import stat
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from contextlib import suppress
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, ParamSpec, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Final, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit
+
+import httpx
 
 from bughunter.memory import Endpoint, Memory
 from bughunter.security import (
@@ -77,6 +80,7 @@ from bughunter.tools.recon.external import (
     ReconIdentity,
     ReconStep,
     SubprocessRunner,
+    _launch_refused,
     run_ffuf,
     run_gau,
     run_httpx,
@@ -129,6 +133,22 @@ _MAX_FAVICONS = 25
 # MH1 (PLAN §MH1.5): a cap that drops >= 1 item leaves ONE synthetic, never-persisted step.
 CAP_STEP_TOOL: Final = "cap"
 CAP_NOTE: Final = "{phase}: {dropped} of {total} {item} dropped by cap {cap}"
+# BH38 (PLAN §BH38.3): the wall-clock cap of ONE recon; what it cut is never called probed.
+TIME_CAP_STEP_TOOL: Final = "time-cap"
+TIME_CAP_NOTE: Final = "truncated at the recon time cap ({seconds:g} s): not reached = {phases}"
+TIME_CAP_SKIPPED: Final = "not reached (recon time cap)"
+TIME_CAP_REQUESTS: Final = "; not sent (recon time cap): {bound}{count} request(s)"
+TIME_CAP_ABANDONED: Final = "; sent, then abandoned (recon time cap): 1 request(s)"
+_REQUEST_SECONDS: Final = 30.0  # a request running at the cap may last this in all (== HttpClient)
+_MAX_NOTE_HOSTS: Final = 5
+_MD_TRUNCATED_TITLE: Final = "## Truncated at the recon time cap"
+_MD_TRUNCATED_LEGEND: Final = (
+    "- this inventory is INCOMPLETE: nothing was started after the cap. A host was not looked at, "
+    "or only in part, by a phase that lists it; targets not known = they depend on a phase above")
+_NOT_REACHED: Final = "unknown: not-reached"
+_MD_TRIAGE_NOT_REACHED: Final = (
+    "; not-reached = left unasked by a recon cut at its time cap, and not asked since")
+_PASSIVE_PHASES: Final = ("subfinder", "gau")  # they ask third parties, about an apex
 NUCLEI_DISCOVERY_TAGS: Final = "tech,panel,login,exposure,swagger,misconfig"
 # One counter per phase, in pipeline order (S6-2.4, S10-PD.5): 0 for a phase that did not run.
 OOS_KEYS: Final = ("phase0", "subfinder", "httpx", "nmap", "httpx_ports", "katana", "gau",
@@ -253,6 +273,11 @@ class ReconReport:
     assets: list[dict[str, object]] = field(default_factory=list)
     # S6-2.4: exactly OOS_KEYS, in that order, when returned by run_recon_pipeline.
     oos_drops: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def truncated(self) -> bool:
+        """BH38: the recon time cap left something unreached (the time-cap step says what)."""
+        return any(s.tool == TIME_CAP_STEP_TOOL for s in self.steps)
 
     def tool_lines(self) -> list[str]:
         lines = []
@@ -562,6 +587,12 @@ def _host_of(url: str) -> str:
     return (origin_key(url) or ("", "", 0))[1].rstrip(".")
 
 
+def _host_label(item: str) -> str:
+    """BH38: the host of a URL, a ``host:port`` or a bare host, in the ONE form every host set of
+    the time cap holds: lowercase, no final dot, no port, no IPv6 brackets. TOTAL."""
+    return _host_of(item if "://" in item else f"http://{item}") or item.lower()
+
+
 def _internal(host: str) -> bool:
     """Whether ``host`` can only be reached from inside: an address that is not public, a name
     without a dot or under a suffix reserved for private use (RFC 6761, RFC 6762, ICANN)."""
@@ -773,12 +804,159 @@ def _nmap_plain(text: str, launched: Set[str]) -> bool:
             and all(len(p.findall("state")) == 1 for p in root.iter("port")))
 
 
+def _some(items: Sequence[str]) -> str:
+    """The first :data:`_MAX_NOTE_HOSTS` items, and how many more there are."""
+    more = len(items) - _MAX_NOTE_HOSTS
+    return ", ".join(items[:_MAX_NOTE_HOSTS]) + (f", +{more} more" if more > 0 else "")
+
+
+@contextmanager
+def _ends_by(limit: float) -> Iterator[None]:
+    """Inside this block httpcore's waits for the network get at most the time left before
+    ``limit`` (``time.monotonic``) and, past it, its next read or write raises ITS OWN timeout:
+    httpcore and httpx clean up after it as after any other, so the client stays usable. Bounded at
+    the CLASS: a connection already open obeys too. PRIVATE names of httpcore, imported here so that
+    a recon without a cap never needs them."""
+    import httpcore
+    from httpcore._backends.sync import SyncBackend, SyncStream, TLSinTLSStream
+
+    def left(timeout: float | None) -> float:
+        return min(1e6 if timeout is None else timeout, max(limit - time.monotonic(), 0.001))
+
+    def wait(own: Callable[..., Any]) -> Callable[..., Any]:
+        def call(stream: object, *data: Any, **named: Any) -> Any:
+            """httpcore passes the data and the timeout by position or by name (SOCKS)."""
+            if time.monotonic() >= limit:  # data that is always ready never times out
+                raise httpcore.ReadTimeout("recon time cap")
+            named["timeout"] = left(data[1] if len(data) > 1 else named.get("timeout"))
+            return own(stream, *data[:1], **named)
+        return call
+
+    def start_tls(stream: SyncStream, ssl_context: Any, server_hostname: str | None = None,
+                  timeout: float | None = None) -> Any:
+        return tls(stream, ssl_context, server_hostname, left(timeout))
+
+    def connect_tcp(backend: SyncBackend, host: str, port: int, timeout: float | None = None,
+                    **options: Any) -> Any:
+        """httpcore gives its timeout to EACH address of ``host``."""
+        try:
+            found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(str(exc)) from exc
+        for n, (*_, address) in enumerate(found, 1):
+            try:
+                return connect(backend, str(address[0]), port, left(timeout), **options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                if n == len(found):  # every address was tried: its answer, as without a cap
+                    raise
+                if time.monotonic() >= limit:
+                    raise httpcore.ConnectTimeout("recon time cap") from exc
+        raise httpcore.ConnectError("getaddrinfo returned no address")
+
+    tls, connect = SyncStream.start_tls, SyncBackend.connect_tcp
+    bounds: list[tuple[type, str, Callable[..., Any]]] = [
+        (SyncBackend, "connect_tcp", connect_tcp), (SyncStream, "start_tls", start_tls),
+        *((cls, name, wait(vars(cls)[name]))
+          for cls in (SyncStream, TLSinTLSStream) for name in ("read", "write"))]
+    owned = [(cls, name, vars(cls)[name]) for cls, name, _ in bounds]
+    try:
+        for cls, name, bound in bounds:
+            setattr(cls, name, bound)
+        yield
+    finally:
+        limit = math.inf  # first: whatever interrupts the next lines, nothing is bounded any more
+        for cls, name, own in owned:
+            setattr(cls, name, own)
+
+
+class _TimeCap:
+    """BH38 (PLAN §BH38.3): the wall-clock cap of ONE recon. Asked before every launch, httpx batch
+    and native request. A tool that started is never cut, its own timeout bounds it; a native
+    request has none, so :meth:`bounded` is it. Without a cap the clock is never read, httpcore is
+    left alone and nothing is ever skipped. ``window``: the rate limiter's, in seconds."""
+
+    def __init__(self, seconds: float | None, window: float = 0.0) -> None:
+        self.seconds = seconds
+        if seconds is not None:
+            with _ends_by(math.inf):  # httpcore has changed: refused here, before any launch
+                pass
+        # waiting for the rate comes first: the pacer, then one RATE_LIMITED wait (campaign)
+        self._request_seconds = _REQUEST_SECONDS + 2 * window
+        self.abandoned: str | None = None  # the phase whose last request was abandoned
+        self._end = None if seconds is None else _monotonic() + seconds
+        self._phase = ""
+        self.missed: dict[str, list[str]] = {}  # phase -> the host of each thing not started
+        self.asked: set[str] = set()  # the hosts a tool was launched at
+        self._next: list[str] = []  # the hosts of the launch about to start
+
+    def enter(self, phase: str) -> None:
+        """``phase`` starts. After a cut it is listed even without a known target: what it would
+        have looked at depends on what was not reached."""
+        self._phase = phase
+        if self.missed:
+            self.missed.setdefault(phase, [])
+
+    def skip(self, items: Sequence[str]) -> bool:
+        """True when ``items`` must not be started; they are then recorded under the phase."""
+        hosts = [_host_label(i) for i in items]
+        if self._end is None or not (items or self.missed) or _monotonic() < self._end:
+            self._next = hosts
+            return False
+        self.missed.setdefault(self._phase, []).extend(hosts)
+        return True
+
+    def launched(self, result: CommandResult) -> None:
+        """A launch came back: its hosts were asked, unless the gate refused it or its phase only
+        asks third parties. A tool that is absent never gets here."""
+        if self._phase not in _PASSIVE_PHASES and not _launch_refused(result):
+            self.asked.update(self._next)
+
+    @contextmanager
+    def bounded(self, url: str) -> Iterator[None]:
+        """One native request. Past the cap AND past its own time it is abandoned: a plain failure
+        of that request, whose host is then listed under the phase. ``HttpClient``'s timeout is
+        per read, so an answer that drips would never end."""
+        if self._end is None:
+            yield
+            return
+        # the cap is read first: a stall between the two reads may only push the limit later
+        limit = max(self._end - _monotonic(), self._request_seconds) + time.monotonic()
+        try:
+            with _ends_by(limit):
+                yield
+        except httpx.TimeoutException:
+            if time.monotonic() < limit:
+                raise
+            self.abandoned = self._phase
+            self.missed.setdefault(self._phase, []).append(_host_label(url))
+            raise RuntimeError("recon time cap: request abandoned") from None
+
+    def count(self) -> int:
+        """What the CURRENT phase did not start."""
+        return len(self.missed.get(self._phase, [])) - (self.abandoned == self._phase)
+
+    def requests_note(self, bound: str = "") -> str:
+        note = TIME_CAP_REQUESTS.format(bound=bound, count=n) if (n := self.count()) else ""
+        return note + (TIME_CAP_ABANDONED if self.abandoned == self._phase else "")
+
+    def phases(self) -> list[dict[str, object]]:
+        """``not_reached`` of ``assets.json``: pipeline order, distinct hosts in launch order."""
+        return [{"phase": p, "hosts": _dedupe(hosts)} for p, hosts in self.missed.items()]
+
+    def note(self) -> str:
+        parts = [f"{phase}: " + (f"{len(hosts)} host(s) ({_some(hosts)})" if hosts
+                                 else "targets not known")
+                 for phase, hosts in ((p, _dedupe(h)) for p, h in self.missed.items())]
+        return TIME_CAP_NOTE.format(seconds=self.seconds or 0.0, phases="; ".join(parts))
+
+
 class _OutputTap:
     """Forwards every launch UNCHANGED and keeps the raw outputs, by tool, until :meth:`take`.
     In memory only, and no copy: lines are only cut when they are taken."""
 
-    def __init__(self, runner: CommandRunner) -> None:
+    def __init__(self, runner: CommandRunner, time_cap: _TimeCap | None = None) -> None:
         self._runner = runner
+        self._time_cap = time_cap
         self._outputs: dict[str, list[str]] = {}
 
     def available(self, tool: str) -> bool:
@@ -787,6 +965,8 @@ class _OutputTap:
     def run(self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
             env: Mapping[str, str] | None = None, cwd: str | None = None) -> CommandResult:
         result = self._runner.run(argv, stdin=stdin, timeout=timeout, env=env, cwd=cwd)
+        if self._time_cap is not None:
+            self._time_cap.launched(result)
         self._outputs.setdefault(_tool_name(argv), []).append(result.stdout)
         return result
 
@@ -804,21 +984,27 @@ class _ProbeLog:
     ``hosts`` the headers or the body of ANOTHER host name; every host, the answering one included,
     when an answer cannot be judged. Every exception and ``Halt`` of the client propagates;
     judging an answer never raises (:func:`_judge`) nor changes it. BH33 (PLAN §BH33.3): with
-    ``skip_over_cap``, ``Halt(RATE_CAP)`` alone becomes a plain failure of that request."""
+    ``skip_over_cap``, ``Halt(RATE_CAP)`` alone becomes a plain failure of that request. BH38: over
+    ``time_cap`` the request is not sent, fails the same way and leaves NO fact in ``seen``; one
+    abandoned was sent, so its fact stays, without an answer."""
 
     def __init__(self, http: HttpClient, hosts: Set[str] = frozenset(), *,
-                 skip_over_cap: bool = False) -> None:
+                 skip_over_cap: bool = False, time_cap: _TimeCap | None = None) -> None:
         self._http = http
+        self._time_cap = time_cap or _TimeCap(None)
         self._skip_over_cap = skip_over_cap
         self._hosts = hosts
         self.seen: list[tuple[str, dict[str, object]]] = []
         self.named: set[str] = set()
 
     def get(self, url: str, category: TestCategory) -> HttpResponse:
+        if self._time_cap.skip([url]):
+            raise RuntimeError("recon time cap: request not sent")
         fact = _judge({}, _seen_fact, url, None, None, False)
         try:
             try:
-                response = self._http.get(url, category)
+                with self._time_cap.bounded(url):
+                    response = self._http.get(url, category)
             except Halt as halt:
                 # BH33 (PLAN §BH33.4): not sent; a halt here would redo this recon for ever
                 if not self._skip_over_cap or halt.kind != "RATE_CAP":
@@ -1394,7 +1580,30 @@ def _triage(assets: object, endpoints: Sequence[Endpoint] | None) -> list[HostTr
     writer -> campaign -> engine -> this module)."""
     from bughunter.notebook.scoring import triage_hosts  # local: notebook imports campaign
 
-    return None if endpoints is None else _judge(None, triage_hosts, assets, endpoints)
+    triage = None if endpoints is None else _judge(None, triage_hosts, assets, endpoints)
+    return triage and _judge(None, _unasked, triage, assets)
+
+
+def _unasked(triage: list[HostTriage], assets: object) -> list[HostTriage]:
+    """BH38 (PLAN §BH38.5): a host without an answer that a cut left unasked reads
+    :data:`_NOT_REACHED`, last, not ``no-response``."""
+    hosts = {*_str_list(_md_map(assets).get("not_asked"))}
+    return sorted((replace(t, verdict=_NOT_REACHED)
+                   if t.host in hosts and t.verdict == "unknown: no-response" else t
+                   for t in triage), key=lambda t: t.verdict == _NOT_REACHED)
+
+
+def _md_truncated(cuts: Sequence[Mapping[str, object]]) -> list[str]:
+    """BH38: per truncated recon, every phase it did not finish and ALL the hosts not reached."""
+    lines = [_MD_TRUNCATED_LEGEND]
+    for cut in cuts:
+        lines.append(f"- recon of {_md_clean(_some(_str_list(cut.get('assets'))))}, "
+                     f"stopped at its cap of {_md_value(cut.get('cap_seconds'))} s")
+        for item in _md_maps(cut.get("not_reached")):
+            hosts = _md_list(item.get("hosts"))
+            lines.append(f"- not reached, {_md_value(item.get('phase'))}: " + (
+                f"{len(hosts)} host(s): {_md_value(hosts)}" if hosts else "targets not known"))
+    return lines
 
 
 def _md_triage(triage: Sequence[HostTriage] | None) -> list[str]:
@@ -1406,7 +1615,8 @@ def _md_triage(triage: Sequence[HostTriage] | None) -> list[str]:
     counts = Counter(t.tier for t in triage)
     lines = [f"- hosts: {len(triage)} ("
              + ", ".join(f"{tier} {counts[tier]}" for tier in _MD_TRIAGE_TIERS) + ")",
-             _MD_TRIAGE_LEGEND]
+             _MD_TRIAGE_LEGEND + (_MD_TRIAGE_NOT_REACHED if any(
+                 t.verdict == _NOT_REACHED for t in triage) else "")]
     for t in triage:
         if t.tier == "surface":
             lines.append(f"- {_md_clean(t.host)}: {_md_clean(t.verdict)} "
@@ -1461,6 +1671,7 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
         line += "".join(f"; {name}={_md_header(value)}"
                         for name, value in sorted(headers.items()))
         signals.append(line)
+    cuts = _md_maps(assets.get("truncated"))
     drops = _md_map(assets.get("oos_drops"))
     oos = [f"- exclusions: {_md_value(assets.get('exclusions'))}"]
     oos += [f"- {key}: {_md_value(drops.get(key, 0))}" for key in OOS_KEYS]
@@ -1468,6 +1679,7 @@ def render_recon_md(assets: Mapping[str, object], candidates: Sequence[str],
     sections = [
         RECON_MD_HEADER,
         "# Recon",
+        *([_md_section(_MD_TRUNCATED_TITLE, _md_truncated(cuts))] if cuts else []),
         *([] if triage is None else [_md_section(_MD_TRIAGE_TITLE, _triage_lines(triage))]),
         _md_section("## Phase 0", [f"- {k}: {_md_value(phase.get(k))}"
                                    for k in ("subfinder", "httpx", "nmap")]),
@@ -1635,6 +1847,40 @@ def merge_inventory(prior: object, new: Mapping[str, object], guard: ScopeGuard,
                 for cid, hosts in sorted(members.items())]
     return {**new, "assets": assets, "clusters": clusters, "phase0": {
         k: [v for v in values if v in was[k] | now[k]] for k, values in listed.items()}}
+
+
+def _allows_label(guard: ScopeGuard, host: str) -> bool:
+    """Whether the scope allows the host labelled ``host``, written with or without a final dot:
+    a URL asset keeps its own, and an exclusion refuses both."""
+    return any(guard.check_host(host + dot).allow for dot in ("", "."))
+
+
+def _not_asked(prior: object, cut: Iterable[str], asked: Set[str], guard: ScopeGuard) -> list[str]:
+    """BH38 (PLAN §BH38.5): the hosts a cut left unasked and that no recon has asked since: those
+    ``prior`` said, plus those of this recon if it was ``cut``, minus those it ``asked``."""
+    known = {_host_label(h) for h in [*_str_list(_md_map(prior).get("not_asked")), *cut]}
+    return sorted(h for h in known - asked if _allows_label(guard, h))
+
+
+def _merge_truncated(prior: object, new: Mapping[str, object], recon: Set[str],
+                     guard: ScopeGuard) -> list[dict[str, object]]:
+    """BH38 (PLAN §BH38.5): what ``prior`` said was cut stays said until a recon of the same asset
+    replaces it: its assets minus those of THIS ``recon``, and nothing out of the current scope."""
+    left = {a.normalized for a in guard.assets} - recon
+    apexes = phase0(Scope(assets=list(guard.assets), exclusions=[]), guard).subfinder
+
+    def phases(cut: Mapping[str, object]) -> Iterable[dict[str, object]]:
+        for item in _md_maps(cut.get("not_reached")):
+            hosts = _str_list(item.get("hosts"))
+            kept = [h for h in hosts if _allows_label(guard, h)
+                    or item.get("phase") in _PASSIVE_PHASES and h in apexes]
+            if kept or not hosts:  # an emptied list would read "targets not known"
+                yield {**item, "hosts": kept}
+
+    cuts = [{**cut, "assets": kept, "not_reached": [*phases(cut)]}
+            for cut in _md_maps(_md_map(prior).get("truncated"))
+            if (kept := [a for a in _str_list(cut.get("assets")) if a in left])]
+    return [*cuts, *map(dict, _md_maps(new.get("truncated")))]
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
@@ -1994,11 +2240,13 @@ def run_recon_pipeline(
     jsluice: bool = False,
     merge_views: bool = False,
     skip_over_cap: bool = False,
+    max_seconds: float | None = None,
 ) -> ReconReport:
+    cap = _TimeCap(max_seconds, guard.limiter.window_s)  # BH38: first, everything below counts
     identity = identity or ReconIdentity.from_guard(guard)
     # Installed HERE, on any runner (injected or default): no launch escapes the guard.
     runner = tap = _OutputTap(
-        _GuardedRunner(runner or SubprocessRunner(), guard, identity.rate_per_second))
+        _GuardedRunner(runner or SubprocessRunner(), guard, identity.rate_per_second), cap)
     steps: list[ReconStep] = []
     oos = _Oos(steps)
 
@@ -2013,7 +2261,10 @@ def run_recon_pipeline(
 
     # (1) subdomain enumeration of each wildcard apex (passive sources).
     subfinder_hosts: set[str] = set()
+    cap.enter("subfinder")
     for apex in seeds.subfinder:
+        if cap.skip([apex]):
+            continue
         step = run_subfinder(runner, guard, ctx, apex)
         oos.close("subfinder", step, _refilter_hosts(guard, step))
         subfinder_hosts.update(step.hosts)
@@ -2051,7 +2302,11 @@ def run_recon_pipeline(
         _record(_endpoint_record(seed))
 
     # (2) httpx pass 1: hosts, then the URL assets, on stdin (passive fingerprint flags).
-    step1 = run_httpx(runner, guard, ctx, [*candidate_hosts, *seeds.httpx_urls], identity)
+    cap.enter("httpx")
+    targets1 = [*candidate_hosts, *seeds.httpx_urls]
+    step1 = (ReconStep(tool="httpx", ran=False, note=TIME_CAP_SKIPPED)
+             if not targets1 and cap.skip([])  # none KNOWN: subfinder was cut
+             else run_httpx(runner, guard, ctx, targets1, identity, skip=cap.skip))
     oos.close("httpx", step1, _refilter_httpx(guard, step1))
     pass1 = list(step1.endpoints)
     _record_httpx(pass1)
@@ -2060,15 +2315,19 @@ def run_recon_pipeline(
     primaries = {h: recs[0] for h, recs in _by_host(pass1).items()}
     known = frozenset({*candidate_hosts, *seeds.nmap_ips,
                        *map(_host_of, seeds.httpx_urls)})
-    probe_log = None if http is None else _ProbeLog(http, known, skip_over_cap=skip_over_cap)
+    probe_log = None if http is None else _ProbeLog(http, known, skip_over_cap=skip_over_cap,
+                                                    time_cap=cap)
     watched = cast("HttpClient | None", probe_log)
     # Hosts recon was told something about that no plain fact carries.
     partial: set[str] = set()
     crawled: set[str] = set()
     spec_origins: set[str] = set()
+    cap.enter("favicon")
     favicons, favicon_total = _favicons(watched, guard, primaries)
     _cap_note(steps, "favicon", "favicon URL(s)", favicon_total, _MAX_FAVICONS)  # MH1
-    clusters = _cluster(primaries, favicons)
+    # BH38: a host whose favicon was not asked for is no clone, on less evidence than usual.
+    clusters = _cluster({h: r for h, r in primaries.items()
+                         if _host_label(h) not in cap.missed.get("favicon", [])}, favicons)
 
     # (5) nmap: Phase-0 IPs + the in-scope IPv4 resolved by pass 1, minus CDN-fronted ones.
     seed_ips = set(seeds.nmap_ips)
@@ -2081,7 +2340,10 @@ def run_recon_pipeline(
                 fronted.add(ip)  # ANY record listing it with cdn => excluded
     excluded = fronted - seed_ips  # a Phase-0 IP is never excluded (pass 1 never probes it)
     scanned = seed_ips | (resolved - excluded)
-    nmap_step = run_nmap(runner, guard, ctx, sorted(scanned, key=_ipv4_int), identity)
+    cap.enter("nmap")
+    to_scan = sorted(scanned, key=_ipv4_int)
+    nmap_step = (ReconStep(tool="nmap", ran=False, note=TIME_CAP_SKIPPED) if cap.skip(to_scan)
+                 else run_nmap(runner, guard, ctx, to_scan, identity))
     if (heard := tap.take("nmap")) and not _judge(
             False, _nmap_plain, "\n".join(heard), scanned):
         partial |= scanned  # and, in _build_assets, every host that resolves to one of them
@@ -2089,10 +2351,14 @@ def run_recon_pipeline(
 
     # (6) httpx pass 2 on the HTTP ports nmap found (present iff >= 1 http service).
     pass2: list[dict[str, object]] = []
+    cap.enter("httpx_ports")
     if any(s.get("http") is True for s in nmap_step.services):
         targets, r1_refused = _pass2_targets(guard, scope, seeds, candidate_hosts, pass1,
                                              nmap_step.services)
-        step2 = run_httpx(runner, guard, ctx, targets, identity)
+        # BH38: a scanned address that has a web port and no answer yet: only httpx can ask it
+        cap.asked -= ({_host_label(t) for t in targets}
+                      - {_host_label(str(r["host"])) for r in pass1})
+        step2 = run_httpx(runner, guard, ctx, targets, identity, skip=cap.skip)
         oos.close("httpx_ports", step2, _refilter_httpx(guard, step2) + r1_refused)
         pass2 = list(step2.endpoints)
         _record_httpx(pass2)
@@ -2108,7 +2374,8 @@ def run_recon_pipeline(
     # (7) URL/endpoint discovery: katana, gau (passive), ffuf per stack.
     if crawl:
         crawl_live = live
-        if not pass1:  # no live URL known (httpx absent / silent): the pre-S6-2 host roots
+        # no live URL known (httpx absent / silent, not cut): the pre-S6-2 host roots
+        if not pass1 and "httpx" not in cap.missed:
             fallback = [f"https://{h}/" for h in candidate_hosts]
             crawl_live = sorted({*(u for u in fallback if guard.covers_url(u)), *live})
         crawl_targets = _dedupe([*seeds.httpx_urls, *crawl_live])
@@ -2122,15 +2389,21 @@ def run_recon_pipeline(
                 first[rec_url] = (rec_url, _status(rec.get("status")),
                                   _asset_headers(rec).get("location"))
         client = watched
+        cap.enter("redirects")
         redirects = follow_redirects(
             [first[u] for u in sorted(first)], crawl_targets, guard.covers_url,
             None if client is None else (lambda u: _fetch_redirect(client, u)))
         if redirects.followed or redirects.ignored:  # <=> >= 1 source in REDIRECT_STATUSES
-            steps.append(ReconStep(tool=REDIRECT_STEP_TOOL, ran=True, note=redirects.note()))
+            redirects.requests -= cap.count()  # presented to the client, not sent
+            steps.append(ReconStep(tool=REDIRECT_STEP_TOOL, ran=True,
+                                   note=redirects.note() + cap.requests_note()))
         for target in redirects.followed:
             _record(_endpoint_record(target))  # GET, status None, source "recon"
         crawl_targets = _dedupe([*crawl_targets, *redirects.followed])  # APPENDED at the end
+        cap.enter("katana")
         for url in crawl_targets[:_MAX_CRAWL_TARGETS]:
+            if cap.skip([url]):
+                continue
             katana_step = run_katana(runner, guard, ctx, url, identity, jsluice=jsluice)
             if any(_redirect_key(u) != _redirect_key(url) for u in katana_step.urls):
                 crawled.add(url)
@@ -2146,7 +2419,11 @@ def run_recon_pipeline(
                 found.setdefault((method, item_url), []).extend(_params_of(item))
         _cap_note(steps, "katana", "crawl target(s)", len(crawl_targets),  # MH1
                   _MAX_CRAWL_TARGETS)
+        if seeds.subfinder:
+            cap.enter("gau")
         for apex in seeds.subfinder:
+            if cap.skip([apex]):
+                continue
             gau_step = run_gau(runner, guard, ctx, apex)
             oos.close("gau", gau_step, _refilter_urls(guard, gau_step))
             gau_urls = set(gau_step.urls)
@@ -2158,7 +2435,10 @@ def run_recon_pipeline(
             for gau_url in gau_step.urls:
                 _record(_endpoint_record(gau_url))
         wordlists: dict[str, list[str]] = {}
+        cap.enter("ffuf")
         for url in live[:_MAX_FUZZ_TARGETS]:
+            if cap.skip([url]):
+                continue
             host = host_of.get(url, "")
             if host not in wordlists:
                 wordlists[host] = select_wordlist(sorted(tech_of.get(host, set())))[1]
@@ -2176,8 +2456,13 @@ def run_recon_pipeline(
         # guarded client, only with >= 1 live origin (hyp. 585) — else no step, no request.
         live_origin_list = sorted({_origin(u) for u in live})
         origins = live_origin_list[:MAX_SPEC_ORIGINS]
+        cap.enter("openapi")
         if watched is not None and origins:
+            probed = [] if probe_log is None else probe_log.seen
+            sent = len(probed)
             specs = _fetch_specs(watched, guard, origins)
+            # BH38: after a cut, only the origins that got a request are said to be looked at
+            asked = len({_origin(u) for u, _ in probed[sent:]}) if cap.count() else len(origins)
             spec_origins = {origin for origin, _spec in specs.accepted}
             refused, ops, unmatched = specs.refused, 0, 0
             templated: list[tuple[str, SpecOperation]] = []
@@ -2204,7 +2489,8 @@ def run_recon_pipeline(
                     found.setdefault(key, []).extend(op.params)
                 unmatched += 0 if matches else 1
             oos.close("openapi", ReconStep(tool="openapi", ran=True,
-                                           note=_spec_note(specs, len(origins), ops, unmatched)),
+                                           note=_spec_note(specs, asked, ops, unmatched)
+                                           + cap.requests_note("up to ")),
                       refused)
             _cap_note(steps, "openapi", "live origin(s)", len(live_origin_list),  # MH1
                       MAX_SPEC_ORIGINS)
@@ -2217,6 +2503,7 @@ def run_recon_pipeline(
         js_cands = sorted({url for (m, url), rec in records.items()
                            if m == "GET" and is_js_url(url) and _origin(url) in live_origins
                            and not (isinstance(st := rec.get("status"), int) and st >= 400)})
+        cap.enter("js-extract")
         if http is not None and js_cands:
             tally = _JsTally()
             js_targets: list[str] = []
@@ -2246,7 +2533,8 @@ def run_recon_pipeline(
                     tally.kept.add((js_ep.method, ep_url))
                     tally.names += len(js_ep.params)
             oos.close("katana", ReconStep(tool="js-extract", ran=True,
-                                          note=tally.note(len(js_targets))),
+                                          note=tally.note(len(js_targets))
+                                          + cap.requests_note()),
                       tally.refused)
             _cap_note(steps, "js-extract", "in-scope JS file(s)", js_total, MAX_JS_FILES)  # MH1
 
@@ -2256,8 +2544,10 @@ def run_recon_pipeline(
         sweep = _dedupe(str(r["url"]) for r in records.values())
         sweep_urls = [u for u in sweep if guard.covers_url(u)]
         unswept = len(sweep) - len(sweep_urls)
-        nuclei_step = run_nuclei(runner, guard, ctx, sweep_urls, identity,
-                                 tags=NUCLEI_DISCOVERY_TAGS)
+        cap.enter("nuclei")
+        nuclei_step = (
+            ReconStep(tool="nuclei", ran=False, note=TIME_CAP_SKIPPED) if cap.skip(sweep_urls)
+            else run_nuclei(runner, guard, ctx, sweep_urls, identity, tags=NUCLEI_DISCOVERY_TAGS))
         oos.close("nuclei", nuclei_step, _refilter_signals(guard, nuclei_step) + unswept)
         partial |= _named_in(tap.take("nuclei"), known)
         for signal in nuclei_step.endpoints:
@@ -2271,6 +2561,10 @@ def run_recon_pipeline(
             prior = str(existing.get("notes", ""))
             existing["notes"] = f"{prior}; {signal_note}".strip("; ")
             records[key] = existing
+
+    if cap.missed:  # BH38: said last, and no host may be skipped on what was not looked at
+        steps.append(ReconStep(tool=TIME_CAP_STEP_TOOL, ran=False, note=cap.note()))
+        partial |= known
 
     # (9) persist deterministically (stable order by (url, method), hyp. 593). Params: the
     # discovered names + the URL's own query names + the legacy path id, merged (S10-PD.5(4)).
@@ -2316,11 +2610,21 @@ def run_recon_pipeline(
             "assets": assets, "clusters": clusters.entries, "oos_drops": drops,
             "cdn_excluded": len(excluded), "exclusions": sorted(set(scope.exclusions)),
         }
+        own_assets = sorted({a.normalized for a in scope.assets})
+        if cap.missed:
+            inventory["truncated"] = [{"assets": own_assets, "cap_seconds": max_seconds,
+                                       "not_reached": cap.phases()}]
+        before = _load_inventory(views_dir)
+        if left := _not_asked(before, [str(x["host"]) for x in [*assets, *records.values()]]
+                              if cap.missed else [], cap.asked, guard):
+            inventory["not_asked"] = left
         candidates = sorted({str(r["host"]) + str(r["templated_path"])
                              for r in records.values() if r.get("has_id")})
         ledger, shown = _ledger_view(memory, guard), persisted
         if merge_views:
-            inventory = merge_inventory(_load_inventory(views_dir), inventory, guard)
+            cuts = _merge_truncated(before, inventory, {*own_assets}, guard)
+            inventory = merge_inventory(before, inventory, guard) | (
+                {"truncated": cuts} if cuts else {})
             if ledger is not None:
                 shown = ledger
                 candidates = sorted({f"{ep.host}{t}" for ep in ledger

@@ -205,6 +205,7 @@ class McpRuntime:
             light_nuclei=bool(args.get("nuclei", False)),
             crawl=bool(args.get("crawl", True)),
             http=self.http, views_dir=config.target_dir(self.target),
+            max_seconds=config.recon_max_seconds(),
         )
         lines = list(report.tool_lines())
         lines.append(f"endpoints recorded: {len(report.endpoints)}")

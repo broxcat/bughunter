@@ -1308,6 +1308,9 @@ def test_i984_the_keywords_of_the_recon_and_the_request_bound(make: Make) -> Non
     world.campaign()
     common = {"scope", "guard", "ctx", "memory", "http", "views_dir"}
     first, *others = world.calls
+    # BH38 (PLAN §BH38.7): the recon time cap, None unless configured
+    common.add("max_seconds")
+    assert all(kw["max_seconds"] is None for kw in world.calls)
     assert set(first) == common | {"light_nuclei", "crawl", "jsluice"}
     assert len(others) == 3
     for kw in others:

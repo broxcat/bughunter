@@ -200,6 +200,19 @@ previous one:
 8. **nuclei**, only with `--nuclei`: a light signal sweep (tags
    `tech,panel,login,exposure,swagger,misconfig`). Recon signals, never findings.
 
+**Time cap (off by default).** `BUGHUNTER_RECON_MAX_SECONDS=1800` (environment or `./.env`; a number
+of seconds greater than 0, anything else is refused) bounds the wall-clock time of ONE recon:
+`bughunter recon`, the MCP `recon` tool, and each asset's recon in a `campaign` (so N assets may
+take N times the cap). Past it nothing more is started. A tool already running is left to finish, at
+most its own timeout (300 s for nuclei; nmap may be launched twice, 600 s); one of bughunter's own
+requests is abandoned once it has lasted about 30 s (longer below 1 request/s), however slowly the
+server answers; only name resolution, which keeps the system's own delays, and a TLS exchange that
+drips behind an `https://` proxy can make it last longer. What was collected is kept and written,
+the exit code stays 0, and what was not reached is listed, never counted as probed: a `time-cap`
+line, `## Truncated at the recon time cap` in `recon.md`, `truncated` in `assets.json`. The next
+recon starts over, it does not resume. A truncated `bughunter recon` also replaces a fuller earlier
+`assets.json`; `endpoints.jsonl` loses nothing. Rate, scope and tool arguments do not change.
+
 Every step's output is re-filtered through the scope guard, on top of the wrapper's own
 filter. A refused value is dropped and only counted: `[oos: N dropped]` on each step line,
 per phase in `oos_drops` of `assets.json`. It is never written to any file except `raw/`.

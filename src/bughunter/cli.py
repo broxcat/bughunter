@@ -1064,6 +1064,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
 def cmd_recon(args: argparse.Namespace) -> int:
     """Deterministic, NON-LLM recon pipeline → endpoints.jsonl (burns no model tokens)."""
     config.load_dotenv()
+    max_seconds = config.recon_max_seconds()  # BH38: refused before anything is created
     scope = _resolve_scope(args.target, create=True)
     if scope is None:
         return 2
@@ -1080,7 +1081,7 @@ def cmd_recon(args: argparse.Namespace) -> int:
             scope=scope, guard=guard, ctx=ctx, memory=memory,
             light_nuclei=args.nuclei, crawl=not args.no_crawl,
             http=http, views_dir=config.target_dir(args.target),
-            jsluice=args.katana_jsluice,
+            jsluice=args.katana_jsluice, max_seconds=max_seconds,
         )
     except Exception:  # S4-10a: killed => Halt (14), never a failure; else the SAME exception
         _halts_of(guard, args.target).check_kill()
@@ -2854,6 +2855,7 @@ def _campaign_env(
     exactly today's objects. Builds everything BEFORE the caller writes anything.
     ``unattended`` (S4-2): the guard gets ITS halt source (stop, windows, hourly cap, token
     meter) and the dispatch check adds the hourly margin and the token budget."""
+    max_seconds = config.recon_max_seconds()  # BH38: refused here, not once per asset
     ns = argparse.Namespace(target=target, enable_mutation=cfg.enable_mutation)
     if unattended is not None:
         ns.halts = unattended.halts
@@ -2873,11 +2875,16 @@ def _campaign_env(
         own = HttpClient(guard)
         try:
             with own.rate_limit_waiting(1):
-                return run_recon_pipeline(
+                report = run_recon_pipeline(
                     scope=sub, guard=guard, ctx=recon_ctx, memory=memory, http=own,
                     views_dir=config.target_dir(target),
                     merge_views={a.normalized for a in sub.assets} != whole,
-                    skip_over_cap=True)
+                    skip_over_cap=True, max_seconds=max_seconds)
+            if report.truncated:  # BH38: names neither the asset nor a host (S4-10b)
+                logging.getLogger(_CAMPAIGN_LOGGER).warning(
+                    "the recon of an asset was truncated at its time cap: the recon view lists "
+                    "what was not reached")
+            return report
         finally:
             own.close()
             if own.sent_count:  # even after a failure: the hunt starts on an empty window
