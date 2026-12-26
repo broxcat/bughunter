@@ -1,5 +1,7 @@
 """RF1 gate: bounded, same-origin, in-scope 3xx follow at recon (PLAN « Incrément RF1 », I716–I729).
 
+I986–I1003 (PLAN §BH36, end of the file) kill the mutants those tests left alive.
+
 A 3xx of a live httpx record is followed ONLY to a same-origin (scheme + host + effective port),
 in-scope (``guard.covers_url``), safe (``is_safe_read_url``), NEW target, at most
 ``MAX_REDIRECT_HOPS`` per chain and ``MAX_REDIRECT_REQUESTS`` hop GETs per run, never in a loop;
@@ -11,6 +13,7 @@ the target becomes one more crawl seed (katana keeps ``-dr``) and one endpoint. 
 from __future__ import annotations
 
 import ast
+import functools
 import hashlib
 import itertools
 import json
@@ -64,6 +67,7 @@ from test_recon_orchestration import (
     Scripted,
     _ctx,
     _hx,
+    _nmap_xml,
     _raise_connect,
     _scope,
     _world_runner,
@@ -148,11 +152,13 @@ def _rf(root: Path, records: Sequence[str], *, assets: Sequence[str] = ("h.test"
         with_http: bool = True, crawl: bool = True, subfinder: str = "",
         hosts_excluded: Sequence[str] = (), url_exclusions: Sequence[str] = (),
         guard: ScopeGuard | None = None, http: object | None = None,
+        nmap: str = "", pass2: Sequence[str] = (),
         pipeline: Callable[..., Any] = run_recon_pipeline) -> Rf:
     root.mkdir(parents=True, exist_ok=True)
     scope = _scope(list(assets))
     guard = guard or _guard(scope, hosts_excluded=hosts_excluded, url_exclusions=url_exclusions)
-    runner = Scripted(subfinder=subfinder, httpx=["\n".join(records) + "\n"])
+    runner = Scripted(subfinder=subfinder, nmap=nmap, httpx=[
+        "\n".join(records) + "\n", *(["\n".join(pass2) + "\n"] if pass2 else [])])
     icons = Icons(answers)
     client = icons.client(guard) if with_http and http is None else None
     memory = Memory(root / "state")
@@ -862,3 +868,353 @@ def test_i729_b_touch_lines_are_exact() -> None:
         plus, _ = _diff_lines(rel)
         assert not any(exclude in ln for ln in plus), rel  # RF1 adds no exclude pathspec
         assert any("RF1 (PLAN §RF1.8)" in ln for ln in plus), rel  # every touch is commented
+
+
+# === BH36: the mutants that survived RF1 (PLAN §BH36, I986–I993) ==============================
+
+IP = "192.0.2.10"
+
+
+def _ports(*ports: int) -> str:
+    return _nmap_xml({IP: [(p, "http") for p in ports]})
+
+
+def test_i986_a_relative_location_is_resolved_against_the_hop_that_sent_it() -> None:
+    """RFC 3986 §5: the base is the page that answered, at EVERY hop, never the source."""
+    answers = {"https://h.test/a/b": (302, "next"), "https://h.test/a/next": (307, "c/d"),
+               "https://h.test/a/c/d": (301, "../e"), "https://h.test/a/e": (200, None)}
+    asked: list[str] = []
+
+    def fetch(url: str) -> tuple[int, str | None] | None:
+        asked.append(url)
+        return answers.get(url)
+
+    tally = follow_redirects([(ROOT, 302, "/a/b")], [ROOT], lambda u: True, fetch)
+    assert tally.followed == list(answers) == asked
+    assert tally.note() == _note(4, requests=4)
+
+
+def test_i986_b_the_pipeline_crawls_the_page_a_relative_hop_names(tmp_path: Path) -> None:
+    first, second = "https://h.test/a/b", "https://h.test/a/next"
+    run = _rf(tmp_path / "r", [_hx(ROOT, status_code=302, header={"location": "/a/b"})],
+              answers={first: _loc(302, "next"), second: _ok})
+    assert run.katana() == [ROOT, first, second]
+    assert run.hops() == [first, second]
+    assert {first, second} <= set(run.eps())
+    assert run.notes() == [_note(2, requests=2)]
+    wrong = "https://h.test/next"  # what the source as base would give
+    assert wrong not in run.icons.seen and wrong not in run.eps()
+
+
+def test_i987_a_redirect_seen_only_on_a_port_found_by_nmap_is_followed(tmp_path: Path) -> None:
+    root, admin = "https://h.test:8443/", "https://h.test:8443/admin"
+    run = _rf(tmp_path / "r", [_hx(ROOT, status_code=200, a=[IP])], assets=("h.test", IP),
+              nmap=_ports(8443), answers={admin: _ok},
+              pass2=[_hx(root, status_code=302, header={"location": "/admin"})])
+    assert len(run.runner.of("httpx")) == 2  # vacuity: the second pass did run
+    assert run.katana() == [ROOT, root, admin]
+    assert run.hops() == [admin] and admin in run.eps()
+    assert run.notes() == [_note(1, requests=1)]
+
+
+def test_i988_the_first_answer_of_a_url_names_the_target(tmp_path: Path) -> None:
+    """A URL asset on a port nmap finds again is probed twice: the first answer counts."""
+    app, calm = "http://h.test:8080/", "http://h.test:8081/"
+    old, new = f"{app}first", f"{app}second"
+    moved: dict[str, object] = {"status_code": 302, "header": {"location": "/second"}}
+    run = _rf(tmp_path / "r",
+              [_hx(ROOT, status_code=200, a=[IP]), _hx(calm, status_code=200),
+               _hx(app, status_code=302, header={"location": "/first"})],
+              assets=("h.test", app, calm, IP), nmap=_ports(8080, 8081),
+              pass2=[_hx(app, **moved), _hx(calm, **moved)])
+    assert len(run.runner.of("httpx")) == 2
+    assert run.katana() == [app, calm, ROOT, old]
+    assert run.hops() == [old]
+    assert old in run.eps() and not {new, f"{calm}second"} & set(run.eps())
+    assert run.notes() == [_note(1, requests=1)]
+
+
+def test_i989_the_redirect_of_a_clone_costs_no_request(tmp_path: Path) -> None:
+    """b is a clone of a: only a is explored, on the ports nmap found too."""
+    a, b = "https://a.h.test", "https://b.h.test"
+    same: dict[str, object] = {"status_code": 200, "title": "Portal", "content_length": 100,
+                               "a": [IP]}
+    moved: dict[str, object] = {"status_code": 302, "header": {"location": "/admin"}}
+    run = _rf(tmp_path / "r", [_hx(f"{a}/", **same), _hx(f"{b}/", **same)],
+              assets=("*.h.test", IP), subfinder=_subfinder("a.h.test", "b.h.test"),
+              nmap=_ports(8443), pass2=[_hx(f"{a}:8443/", **moved), _hx(f"{b}:8443/", **moved)],
+              answers={f"{a}:8443/admin": _ok, f"{b}:8443/admin": _ok})
+    assert f"{b}:8443/" in run.eps()  # vacuity: the clone's redirect WAS observed
+    assert run.katana() == [f"{a}/", f"{a}:8443/", f"{a}:8443/admin"]
+    assert run.hops() == [f"{a}:8443/admin"]
+    assert run.notes() == [_note(1, requests=1)]
+
+
+def test_i990_the_output_order_of_httpx_changes_nothing(tmp_path: Path) -> None:
+    hosts = ("a.h.test", "b.h.test", "c.h.test")
+    roots = [f"https://{h}/" for h in hosts]
+    seeds = [f"{r}in" for r in roots]
+    for i, order in enumerate(itertools.permutations(roots)):
+        run = _rf(tmp_path / str(i),
+                  [_hx(r, status_code=302, header={"location": "/in"}) for r in order],
+                  assets=("*.h.test",), subfinder=_subfinder(*hosts),
+                  answers={s: _ok for s in seeds})
+        assert run.katana() == [*roots, *seeds], order
+        assert run.hops() == seeds, order
+        assert run.notes() == [_note(3, requests=3)], order
+
+
+def test_i991_a_redirect_to_a_page_already_crawled_costs_nothing(tmp_path: Path) -> None:
+    """The live root comes from httpx, not from the scope; httpx writes it without a slash."""
+    app, bare = "https://h.test/app/", "https://h.test"
+    run = _rf(tmp_path / "r",
+              [_hx(bare, status_code=200), _hx(app, status_code=302, header={"location": "/"})],
+              assets=("h.test", app))
+    assert run.katana() == [app, bare]
+    assert run.hops() == []
+    assert run.notes() == [_note(0, known=1)]
+
+
+@pytest.mark.parametrize("status", [[302], {"code": 302}, "302", 302.0])
+def test_i992_a_status_that_is_not_an_integer_is_no_redirect(status: object,
+                                                            tmp_path: Path) -> None:
+    good, bad = "https://a.h.test/", "https://b.h.test/"
+    run = _rf(tmp_path / "r", [_hx(bad, status_code=status, header={"location": "/x"}),
+                              _hx(good, status_code=302, header={"location": "/x"})],
+              assets=("*.h.test",), subfinder=_subfinder("a.h.test", "b.h.test"),
+              answers={f"{good}x": _ok, f"{bad}x": _ok})
+    assert run.katana() == [good, bad, f"{good}x"]  # the recon completes, b is still crawled
+    assert run.hops() == [f"{good}x"]
+    assert run.notes() == [_note(1, requests=1)]
+
+
+def test_i993_an_ignored_target_is_booked_under_the_first_reason_that_applies() -> None:
+    """The two neighbours of the FIXED order that nothing told apart yet."""
+    out = "https://h.test/logout"  # unsafe AND the source itself
+    tally = follow_redirects([(out, 302, "/logout")], [out], lambda u: True, None)
+    assert tally.note() == _note(0, unsafe=1)
+    chain = {f"https://h.test/{k}": (302, f"/{k + 1}") for k in range(1, 5)}
+    chain["https://h.test/5"] = (302, "/seen")  # past the cap AND already crawled
+    tally = follow_redirects([(ROOT, 302, "/1")], [ROOT, "https://h.test/seen"],
+                             lambda u: True, chain.__getitem__)
+    assert tally.note() == _note(5, requests=5, known=1)
+
+
+# --- v1.107.1: every rule holds at EVERY hop, not only on the answer httpx saw ----------------
+
+HOP = "https://h.test/x"
+
+
+@pytest.mark.parametrize(("location", "target", "kw", "why"), [
+    ("/private/y", "https://h.test/private/y", {"url_exclusions": ("/private",)},
+     {"out_of_scope": 1}),
+    ("/logout", "https://h.test/logout", {}, {"unsafe": 1}),
+    ("/p" * 400, "https://h.test" + "/p" * 400, {}, {"unusable": 1}),
+], ids=["out-of-scope", "unsafe", "unusable"])
+def test_i994_a_second_hop_is_refused_like_the_first(
+        location: str, target: str, kw: dict[str, Any], why: dict[str, int],
+        tmp_path: Path) -> None:
+    run = _rf(tmp_path / "r", [_hx(ROOT, status_code=302, header={"location": "/x"})],
+              answers={HOP: _loc(302, location), target: _ok}, **kw)
+    assert run.katana() == [ROOT, HOP]
+    assert run.hops() == [HOP]
+    assert target not in run.eps()
+    assert run.notes() == [_note(1, requests=1, **why)]
+
+
+def test_i994_b_the_query_of_a_second_hop_goes_nowhere(tmp_path: Path) -> None:
+    clean = "https://h.test/cb"
+    run = _rf(tmp_path / "r", [_hx(ROOT, status_code=302, header={"location": "/x"})],
+              answers={HOP: _loc(302, "/cb?code=SECRET#f"), clean: _ok})
+    assert run.katana() == [ROOT, HOP, clean]
+    assert run.hops() == [HOP, clean] and clean in run.eps()
+    assert "SECRET" not in repr(run.runner.calls) + repr(run.icons.seen) + repr(run.report)
+    files = [p for p in run.root.rglob("*") if p.is_file()]
+    assert files and not [p for p in files if b"SECRET" in p.read_bytes()]
+
+
+ORIGINS = ("https://a.h.test", "https://b.h.test")
+
+
+def _walk(depth: int, location: str | None, source: str = "/") -> tuple[RedirectTally, list[str]]:
+    """On two origins: ``source`` -> /1 -> … -> /<depth-1>, whose ``Location`` is ``location``:
+    the target number ``depth`` of each chain. Returns the tally and the URLs fetched."""
+    pages = [f"/{k}" for k in range(1, depth)]
+    sources: list[tuple[str, int | None, object]] = []
+    answers: dict[str, tuple[int, str | None]] = {}
+    for origin in ORIGINS:
+        last = None if location is None else location.format(
+            host=origin.removeprefix("https://"), here=pages[-1] if pages else source)
+        nexts = [*pages, last]
+        sources.append((origin + source, 302, nexts[0]))
+        answers |= {origin + p: (302, n) for p, n in zip(pages, nexts[1:], strict=True)}
+    asked: list[str] = []
+
+    def fetch(url: str) -> tuple[int, str | None]:
+        asked.append(url)
+        return answers.get(url, (200, None))
+
+    known = [*(s for s, _, _ in sources), *(f"{o}/seen" for o in ORIGINS)]
+    tally = follow_redirects(sources, known, lambda u: ".h.test" in u and "/private" not in u,
+                             fetch)
+    return tally, asked
+
+
+@pytest.mark.parametrize(("location", "source", "why"), [
+    (None, "/", "unusable"),
+    ("/p" * 400, "/", "unusable"),
+    ("https://evil.test/", "/", "cross_origin"),            # out of scope too
+    ("http://{host}/new", "/", "cross_origin"),
+    ("https://{host}:8443/new", "/", "cross_origin"),
+    ("/private/logout", "/", "out_of_scope"),               # unsafe too
+    ("/logout", "/logout", "unsafe"),                       # in the chain and known too
+    ("/", "/", "loop"),                                     # known too
+    ("{here}", "/", "loop"),
+    ("/seen", "/", "known"),
+], ids=["no-location", "too-long", "other-host", "other-scheme", "other-port", "out-of-scope",
+        "unsafe", "back-to-source", "to-itself", "known"])
+def test_i995_a_target_is_refused_for_the_same_reason_at_every_depth(
+        location: str | None, source: str, why: str) -> None:
+    for depth in range(1, MAX_REDIRECT_HOPS + 2):  # the last one is past the cap: same reason
+        tally, asked = _walk(depth, location, source)
+        before = [f"{o}/{k}" for o in ORIGINS for k in range(1, depth)]
+        assert tally.followed == asked == before, depth
+        assert tally.note() == _note(len(before), requests=len(before), **{why: 2}), depth
+
+
+def test_i996_a_target_is_cleaned_at_every_depth_then_capped() -> None:
+    raw = "https://u:p@{host}/cb?code=SECRET#f"
+    for depth in range(1, MAX_REDIRECT_HOPS + 1):
+        tally, asked = _walk(depth, raw)
+        assert tally.followed == asked == [
+            u for o in ORIGINS for u in (*(f"{o}/{k}" for k in range(1, depth)), f"{o}/cb")], depth
+        assert tally.note() == _note(2 * depth, requests=2 * depth), depth
+    tally, asked = _walk(MAX_REDIRECT_HOPS + 1, raw)
+    assert tally.followed == asked and not [u for u in asked if "/cb" in u]
+    assert tally.note() == _note(10, requests=10, cap=2)
+
+
+def test_i997_a_hop_follows_the_same_statuses_as_a_source() -> None:
+    for status in (200, 201, 300, 301, 302, 303, 304, 305, 306, 307, 308, 399, 404, 500):
+        answers: dict[str, tuple[int, str | None]] = {HOP: (status, "/y")}
+        tally = follow_redirects([(ROOT, 302, "/x")], [ROOT], lambda u: True, answers.get)
+        moved = status in (301, 302, 303, 307, 308)
+        assert tally.followed == ([HOP, "https://h.test/y"] if moved else [HOP]), status
+        assert tally.note() == _note(1 + moved, requests=1 + moved), status
+
+
+def test_i998_a_page_reached_at_any_hop_is_followed_once() -> None:
+    """The second source meets a page the first one reached at hop 2."""
+    pages: dict[str, tuple[int, str | None]] = {HOP: (302, "/shared")}
+    sources = [(f"https://h.test/{s}", 302, to) for s, to in (("a", "/x"), ("b", "/shared"))]
+    tally = follow_redirects(sources, [u for u, _, _ in sources], lambda u: True, pages.get)
+    assert tally.followed == [HOP, "https://h.test/shared"]
+    assert tally.note() == _note(2, requests=2, known=1)
+
+
+def test_i999_port_zero_is_not_the_default_port() -> None:
+    assert origin_key("https://h.test:0/") == ("https", "h.test", 0)
+
+
+# --- v1.107.2: no other state of the run turns a rule off -------------------------------------
+
+def test_i1000_a_spent_budget_stops_the_requests_and_no_rule(tmp_path: Path) -> None:
+    """30 redirecting hosts: the first 13 use the 25 requests up, the others are still judged."""
+    hosts = [f"s{i:02d}.h.test" for i in range(30)]
+    seen = f"https://{hosts[25]}/seen"
+    to = {hosts[24]: "/", hosts[25]: "/seen", hosts[26]: "/private/y", hosts[27]: "/logout",
+          hosts[28]: f"https://{hosts[28]}:8443/n"}
+    answers = {f"https://{h}/t": _loc(302, "/u") for h in hosts}
+    answers[f"https://{hosts[12]}/t"] = _loc(302, "/cb?code=SECRET")  # the 25th request
+    answers |= {f"https://{h}/u": _ok for h in hosts}
+    run = _rf(tmp_path / "r", [_hx(f"https://{h}/", status_code=302,
+                                   header={"location": to.get(h, "/t")}) for h in hosts],
+              assets=("*.h.test", seen), subfinder=_subfinder(*hosts), answers=answers,
+              url_exclusions=("/private",))
+    asked = [*(f"https://{h}/{p}" for h in hosts[:12] for p in "tu"), f"https://{hosts[12]}/t"]
+    assert run.hops() == asked and len(asked) == 25
+    unresolved = [f"https://{hosts[12]}/cb", *(f"https://{h}/t" for h in hosts[13:] if h not in to)]
+    assert {u for u in run.eps() if not u.endswith(".test/")} == {*asked, *unresolved, seen}
+    assert run.notes() == [_note(38, requests=25, loop=1, known=1, out_of_scope=1, unsafe=1,
+                                 cross_origin=1)]
+    assert "SECRET" not in repr(run.runner.calls) + repr(run.icons.seen) + repr(run.report)
+    files = [p for p in run.root.rglob("*") if p.is_file()]
+    assert files and not [p for p in files if b"SECRET" in p.read_bytes()]
+
+
+def test_i1001_the_rules_do_not_depend_on_the_status_the_client_or_the_budget() -> None:
+    refused = {"https://h.test:8443/n": "cross_origin", "/private/y": "out_of_scope",
+               "/logout": "unsafe", "/": "loop", "/seen": "known", "/p" * 400: "unusable"}
+    known = [ROOT, "https://h.test/seen"]
+    clean = "https://h.test/cb"
+    asked: list[str] = []
+
+    def covers(url: str) -> bool:
+        return "/private" not in url
+
+    def spy(url: str) -> None:  # with no budget, it must not be called
+        asked.append(url)
+
+    for status in (301, 302, 303, 307, 308):
+        for location, why in (*refused.items(), ("/cb?code=SECRET", "")):
+            ignored = {why: 1} if why else {}
+            last = [] if why else [clean]
+            hops: dict[str, tuple[int, str | None]] = {HOP: (status, location),
+                                                       clean: (200, None)}
+            sources = [(ROOT, status, location)]
+            for tally in (follow_redirects(sources, known, covers, None),
+                          follow_redirects(sources, known, covers, spy, max_requests=0)):
+                assert tally.followed == last, (status, location)
+                assert tally.note() == _note(len(last), **ignored), (status, location)
+            assert asked == [], (status, location)
+            tally = follow_redirects([(ROOT, status, "/x")], known, covers, hops.get)
+            assert tally.followed == [HOP, *last], (status, location)
+            assert tally.note() == _note(1 + len(last), requests=1 + len(last), **ignored), (
+                status, location)
+
+
+def test_i1002_a_scope_httpx_first_pass_says_nothing_about_is_followed_too(
+        tmp_path: Path) -> None:
+    """An IP asset is never in the first pass: only nmap's ports bring its answers."""
+    one, two = f"https://{IP}:8443/", f"https://{IP}:9443/"
+    run = _rf(tmp_path / "r", [], assets=(IP, f"{two}seen"), nmap=_ports(8443, 9443),
+              answers={f"{one}admin": _ok},
+              pass2=[_hx(one, status_code=302, header={"location": "/admin"}),
+                     _hx(two, status_code=302, header={"location": "/seen"})])
+    assert len(run.runner.of("httpx")) == 2  # vacuity: a first pass, silent, then a second
+    assert run.katana() == [f"{two}seen", one, two, f"{one}admin"]
+    assert run.hops() == [f"{one}admin"] and f"{one}admin" in run.eps()
+    assert run.notes() == [_note(1, requests=1, known=1)]
+
+
+@pytest.mark.parametrize("with_http", [True, False], ids=["client", "no-client"])
+@pytest.mark.parametrize("silent", [True, False], ids=["no-first-pass", "clones"])
+def test_i1003_the_call_is_the_same_with_the_options_of_a_real_run(
+        silent: bool, with_http: bool, tmp_path: Path) -> None:
+    """What ``bughunter recon`` and ``campaign`` pass (the views above all) relaxes nothing."""
+    base = f"https://{IP if silent else 'a.h.test'}"
+    same: dict[str, object] = {"status_code": 200, "title": "Portal", "content_length": 100,
+                               "a": [IP]}
+    endless = range(8450, 8456)  # 6 chains without an end: 5 of them use the 25 requests up
+    moved = (301, 302, 303, 307, 308)  # one status per chain: each of the 5 meets the hop cap
+    to = {8440: "/private/y", 8441: "/", **dict.fromkeys(endless, "/1"), 8460: "/seen"}
+    twins = [_hx(f"https://{h}.h.test/", **same) for h in "ab"]
+    found = [_hx(f"{base}:{p}/", status_code=302, header={"location": t}) for p, t in to.items()]
+    # an IP alone: httpx runs once, on nmap's ports; /seen is known only where the scope lists it
+    run = _rf(tmp_path / "r", found if silent else twins, pass2=() if silent else found,
+              assets=(IP,) if silent else ("a.h.test", "b.h.test", IP, f"{base}:8460/seen"),
+              nmap=_ports(*to), url_exclusions=("/private",), with_http=with_http,
+              answers={f"{base}:{p}/{k}": _loc(moved[p % 5], f"/{k + 1}") for p in endless
+                       for k in range(1, 9)},
+              pipeline=functools.partial(
+                  run_recon_pipeline, views_dir=tmp_path / "ws", merge_views=True, jsluice=True,
+                  light_nuclei=True, skip_over_cap=True))
+    assert (tmp_path / "ws" / "assets.json").is_file()  # vacuity: the options are on
+    assert len(run.runner.of("httpx")) == (1 if silent else 2)
+    asked = [f"{base}:{p}/{k}" for p in endless[:5] for k in range(1, 6)] if with_http else []
+    assert run.hops() == asked
+    assert not [u for u in run.eps() if "/private" in u or u.endswith("/6")]
+    ignored = {"out_of_scope": 1, "loop": 1, "known": 0 if silent else 1,
+               "cap": 5 if with_http else 0}
+    assert run.notes() == [_note((26 if with_http else 6) + silent, requests=len(asked),
+                                 **ignored)]
