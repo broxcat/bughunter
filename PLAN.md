@@ -29313,21 +29313,21 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 - **I1008 — le scan est celui de 47e86af, refus compris** (vrai garde) : fenêtre jamais fermée, fermée d'emblée, après le 1er, le 2e, le 3e lot ⇒ mêmes lancements (argv, stdin, timeout, noms des variables d'environnement), 3 `check_launch("ACTIVE_SCANNING")`, `ReconStep` égal hors `note`, mêmes octets bruts. `test_i1008_b_…` : avec `window_halts=True`, `Halt("OUTSIDE_WINDOW")` toujours levé après 1 lancement. **(v1.108.1)** `test_i1008_c_…` : 120 cibles, 1er lot refusé, puis la fenêtre s'ouvre ⇒ 2 lancements, 3 `check_launch`, mêmes lancements et même `ReconStep` (hors `note`) qu'à 47e86af ; note littérale : `targets probed: 70/120, not probed (timeout): 0, refused: 1, not probed (refused): 50`.
 - **I1009 — les deux passes d'une vraie recon le disent** (`run_recon_pipeline`, `h.test` et `192.0.2.10`, nmap 8443) : fenêtre fermée d'emblée ⇒ la ligne httpx entière de `tool_lines()`, avec `refused: 1, not probed (refused): 1` ; fermée après nmap ⇒ 1re ligne sans résumé, 2e ligne avec `targets probed: 0/1` et le refus.
 
-**Mutants** (liste CLOSE, 22 ; MESURÉ sur le prototype : M1–M19 tués avec les tests de v1.108, M20–M22 avec ceux de v1.108.1) :
+**Mutants** (liste CLOSE ; MESURÉ par core-engineer sur le code livré : 22/22 tués ; I1008 sur M1, M2, M3, M6, M11 et M19 vient de `test_i1008_c_…`) :
 
 | Mutant | Tué par |
 |---|---|
-| M1 correctif retiré (`external.py` de 47e86af) | I1004, I1005, I1006, I1009 |
-| M2 refus compté comme expiré | I1004, I1005, I1006, I1009 |
-| M3 `probed` non diminué des cibles refusées | I1004, I1005, I1006, I1009 |
+| M1 correctif retiré (`external.py` de 47e86af) | I1004, I1005, I1006, I1008, I1009 |
+| M2 refus compté comme expiré | I1004, I1005, I1006, I1008, I1009 |
+| M3 `probed` non diminué des cibles refusées | I1004, I1005, I1006, I1008, I1009 |
 | M4 condition `or refused > 0` retirée | I1005, I1009 |
 | M5 suffixe toujours ajouté | I1006, I1007, I703, I705 |
-| M6 suffixe jamais ajouté | I1004, I1005, I1006, I1009 |
+| M6 suffixe jamais ajouté | I1004, I1005, I1006, I1008, I1009 |
 | M7 code 126 seul | I1007 |
 | M8 `stderr` seul | I1007 |
 | M9 `in` au lieu de `startswith` | I1007 |
 | M10 tout code non nul | I1007 |
-| M11 `unlaunched += 1` | I1004, I1005, I1006 |
+| M11 `unlaunched += 1` | I1004, I1005, I1006, I1008 |
 | M12 `unlaunched += HTTPX_BATCH_SIZE` | I1004, I1005, I1006, I1009 |
 | M13 `break` au premier refus | I1004, I1006, I1008 |
 | M14 seul `OUTSIDE_TIME_WINDOW` reconnu | I1005 |
@@ -29335,7 +29335,7 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 | M16 étape « skip » si tout est refusé | I1004, I1005, I1006, I1008, I1009 |
 | M17 lot refusé relancé | I1004, I1006, I1008 |
 | M18 lot expiré compté aussi comme refusé | I1006, I1007, I703, I705 |
-| M19 lots et cibles refusés inversés | I1004, I1005, I1006 |
+| M19 lots et cibles refusés inversés | I1004, I1005, I1006, I1008 |
 | M20 (revue) `returncode == 126 and not res.stdout` | I1007 |
 | M21 (revue) préfixe `refused` sans ` [` | I1007 |
 | M22 (revue) `timeout` changé pour les lots qui suivent un refus | I1008 (`_c_`) |
@@ -29343,10 +29343,10 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 ÉQUIVALENT (mesuré, attendu survivant) : `continue` après le comptage d'un refus ; la sortie d'un refus est toujours vide.
 
 ### BH37.5 Fichiers, fils-pièges, gate
-- **Tests existants à amender : AUCUN.** MESURÉ, tout commité dans le clone, suite complète : patch `src/` seul ⇒ 20506 passed, 2 skipped, comme à 47e86af ; patch + 51 cas ajoutés à `tests/test_multihost_fanout.py` + `PLAN.md` touché ⇒ **20557 passed, 2 skipped, 0 rouge**. **(v1.108.1)** 56 cas au lieu de 51 : **20562 passed, 2 skipped ATTENDUS**. 20557 est la mesure du prototype ; 20562 est un calcul (20506 + 56), tant que la gate ne l'a pas confirmé. Les gardes qui visent `external.py` sont déjà bornées à leurs commits.
+- **Tests existants à amender : AUCUN.** MESURÉ, tout commité dans le clone, suite complète : patch `src/` seul ⇒ 20506 passed, 2 skipped, comme à 47e86af ; patch + 51 cas ajoutés à `tests/test_multihost_fanout.py` + `PLAN.md` touché ⇒ **20557 passed, 2 skipped, 0 rouge**. **(v1.108.1)** 56 cas au lieu de 51 : **20562 passed, 2 skipped, MESURÉ** par core-engineer avec `./scripts/check.sh` (code et tests non commités, sur 882092a) ; 20557 était la mesure du prototype. Les gardes qui visent `external.py` sont déjà bornées à leurs commits.
 - Un fichier de test NEUF ferait rougir I669 (MESURÉ), qu'il faudrait élargir : d'où l'ajout au fichier de MH1, déjà dans sa liste (comme hyp. 1242).
 - **core-engineer** — liste CLOSE : `src/bughunter/tools/recon/external.py` (§BH37.3) et `tests/test_multihost_fanout.py` (imports, aides, I1004–I1009 à la fin ; tests existants intacts). Tout autre fichier, ou un rouge inattendu ⇒ STOP et signaler. Commit seulement sur PASS du reviewer ; ni merge, ni push, jamais `--no-verify`.
-- **Gate** : `./scripts/check.sh` VERTE, 20562 passed attendus (v1.108.1), 2 skipped ; `git diff --name-only 47e86af` == {`PLAN.md`, les deux fichiers ci-dessus}.
+- **Gate** : `./scripts/check.sh` VERTE, 20562 passed, 2 skipped (v1.108.1, mesuré) ; `git diff --name-only 47e86af` == {`PLAN.md`, les deux fichiers ci-dessus}.
 - **reviewer** — comptage, note identique sans refus, aucun changement de scan ; joue les 22 mutants.
 - **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE avant de lire §BH37.1 ; fabrique son propre lot refusé ; retire le correctif et montre qu'un test rougit ; restaure.
 
