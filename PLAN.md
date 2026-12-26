@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.108.1 — BH37 (httpx-refused-count, §BH37, CONTRAT ; base 47e86af ; amendé une fois après revue PASS, avant tout commit de code) : dans la note httpx de la recon, un lot REFUSÉ par `check_launch` (code 126, hors fenêtre horaire ou catégorie interdite, sans arrêt) était compté « probed », et un lot unique refusé ne laissait aucune trace. Il est maintenant compté à part (`refused: 2, not probed (refused): 70`), et les totaux tombent juste. Sans refus, la note est identique octet pour octet. COMPTAGE SEUL : lancements, débit, scope, résultats et `check_launch` inchangés. SEUL fichier `src/` : `tools/recon/external.py` (`run_httpx`) ; aucun test existant à amender (MESURÉ). I1004–I1009, hyp. 1261–1267.**
+> **Statut : v1.109 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (dépassement ≤ 600 s, §BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1023, hyp. 1269–1284.**
+>
+> **Historique — v1.108.1 — BH37 (httpx-refused-count, §BH37, CONTRAT ; base 47e86af ; amendé une fois après revue PASS, avant tout commit de code) : dans la note httpx de la recon, un lot REFUSÉ par `check_launch` (code 126, hors fenêtre horaire ou catégorie interdite, sans arrêt) était compté « probed », et un lot unique refusé ne laissait aucune trace. Il est maintenant compté à part (`refused: 2, not probed (refused): 70`), et les totaux tombent juste. Sans refus, la note est identique octet pour octet. COMPTAGE SEUL : lancements, débit, scope, résultats et `check_launch` inchangés. SEUL fichier `src/` : `tools/recon/external.py` (`run_httpx`) ; aucun test existant à amender (MESURÉ). I1004–I1009, hyp. 1261–1267.**
 >
 > **Historique — v1.107.3 — BH36 (rf1-mutants, §BH36, CONTRAT ; base 093cdb7 ; amendé trois fois après revue, avant tout commit de test) : TESTS SEULS, `src/` identique octet pour octet, aucun changement de comportement. Le suivi des 3xx à la recon (RF1) gardait 5 mutants survivants connus, tous fonctionnels, et un 6e trou trouvé ici (M40) : 40/40 = 39 historiques + M40. Le « 40 mutants, 6 survivants » de la revue RF1 était une erreur de comptage : 39 et 5. **Les revues de BH36 ont trouvé plus grave : le code est correct, mais des règles de SÛRETÉ n'étaient pas testées au-delà du premier saut, budget épuisé, ni avec les options d'une vraie recon (`views_dir`).** Deux campagnes finies, MESURÉES, bornent maintenant ce qui est testé : 8 règles de la boucle × 11 conditions, et 6 arguments de l'appel × 16 états ; 9 survivants sur 184, tous classés au §BH36.5. 37 cas de test ajoutés à `tests/test_recon_follow_redirects.py`. I986–I1003, hyp. 1241–1260.**
 >
@@ -722,6 +724,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.109 (2026-12-26, BH38 recon-time-cap — plafond de durée global de la recon, configurable, avec troncature notée)** : contrat architect, base e332c80, branche `feat/bh38-recon-deadline`. CONTRATS AJOUTÉS : `config.recon_max_seconds()` et `ReconMaxSecondsEnvError` ; `run_recon_pipeline(max_seconds=None)` ; `run_httpx(skip=None)` ; `ReconReport.truncated` ; clé OPTIONNELLE `truncated` de `assets.json` (schéma @2 inchangé, clé absente sans troncature) ; section `## Truncated at the recon time cap` de `recon.md` ; verdict de triage `unknown: not-reached` ; étape synthétique `time-cap`. Voir §BH38 (fin du fichier). Re-bornes : I636, I654, I665, I669, I673, I984. I1010–I1023, hyp. 1269–1284. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.108.1 (2026-12-26, BH37 — amendement après revue : la règle de reconnaissance et les lots qui suivent un refus sont mieux testés)** : base 2ea8f7d, avant le commit `feat`. Revue PASS, rien de bloquant. Aucun contrat de code changé, sauf une phrase de docstring ; mêmes deux fichiers. I1007 passe à 7 faux refus, `test_i1008_c_…` ajouté, mutants M20–M22 ; 51 cas deviennent 56. hyp. 1268. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.108 (2026-12-26, BH37 httpx-refused-count — un lot httpx refusé par le garde n'est plus compté « sondé »)** : contrat architect, base 47e86af, branche `feat/bh37-httpx-refused-count`. CONTRAT CHANGÉ : texte de la note de `run_httpx`, et seulement quand un lot est refusé ; ajout de `HTTPX_REFUSED_NOTE` et `_launch_refused`. Voir §BH37 (fin du fichier). I1004–I1009, hyp. 1261–1267. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.107.3 (2026-12-26, BH36 — 3e amendement après revue : l'appel de `follow_redirects` est testé avec les options d'une vraie recon)** : base 6d6dbb4, avant le commit de test. Aucun contrat de code changé, même fichier unique, un import de plus (`functools`). I1003, 4 cas ; mutant V01 (3e revue). Règle d'arrêt REMPLACÉE par deux campagnes finies et mesurées ; le « tous couverts » de v1.107.2 était faux. §BH36 resserré. hyp. 1257–1260. Débloque core-engineer, puis reviewer, puis verifier.
@@ -29359,3 +29362,208 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 - **hyp. 1266** — SUIVI, MESURÉ : un refus est tout aussi invisible pour les six autres outils. subfinder, katana, gau et nuclei notent `0 …` ; nmap `nmap XML unparsable` ; ffuf `no ffuf JSON report`. Hors périmètre.
 - **hyp. 1267** — version v1.108 (PLAN seul) ; I1004–I1009 et hyp. 1261–1267, libres sur toutes les branches locales et distantes connues.
 - **hyp. 1268** — (v1.108.1) M20–M22 viennent de la revue : le code est correct, seuls les tests laissaient passer ces trois variantes. Aucun nouvel I-number, I1007 et I1008 sont étendus.
+
+## Incrément BH38 (recon-time-cap) — plafond de durée global de la recon, configurable, avec troncature notée (CONTRAT v1.109, 2026-12-26 ; base e332c80)
+
+> Nit n° 3 de l'audit MH1. On borne le TEMPS MURAL, rien d'autre : débit, scope, arguments des outils, délais propres des outils et `check_launch` INCHANGÉS. Ce qui est noté MESURÉ l'a été sur un prototype complet, dans un worktree jetable, retiré depuis.
+
+### BH38.1 Prémisse (Étape 0, faite par l'orchestrateur, relue ici) — **Verdict : VRAIE**
+- `run_recon_pipeline` n'a ni horloge ni échéance ; `_monotonic` ne sert qu'à la charge horaire et au journal. `run_httpx` lance ses lots de 50 l'un après l'autre, 120 s chacun : pire cas ⌈N/50⌉ × 120 s. La boucle subfinder (un lancement par apex) n'est pas bornée non plus.
+- `Halt` (kill, fenêtre) n'est pas une durée, et sort AVANT l'écriture : il ne peut pas servir de plafond.
+
+### BH38.2 Configuration
+**`BUGHUNTER_RECON_MAX_SECONDS`, et elle seule.** `config.recon_max_seconds() -> float | None`, sur le modèle de `requests_per_second()` :
+
+| Valeur | Résultat |
+|---|---|
+| non définie, ou vide | `None` : pas de plafond |
+| nombre fini > 0 (`1800`, `0.5`, `1e3`) | ce nombre de secondes |
+| `0`, négatif, `nan`, `inf`, espace seul, `10s`, texte | `ReconMaxSecondsEnvError` |
+
+- **Désactivé par défaut, pas « défaut généreux ».** Aucune durée ne sépare une recon normale d'une recon trop longue : elle croît avec le nombre d'hôtes et baisse avec le débit. Tout défaut tronquerait un jour un gros scope légitime sans que personne ne l'ait demandé.
+- **Une valeur invalide est refusée**, au contraire de `BUGHUNTER_RPS` : là, le repli (5/s) est le choix prudent ; ici, il serait une recon SANS borne, à l'insu de l'opérateur. `ReconMaxSecondsEnvError` est un `ConfigFileError` sans argument (modèle `UserAgentEnvError`, pseudo-chemin `$BUGHUNTER_RECON_MAX_SECONDS`) : la valeur n'est jamais affichée, `main` rend 2 sans changement.
+- **Ni option de ligne de commande, ni clé `config.toml`** (hyp. 1270). `./.env` rend le réglage durable pour les trois appelants.
+
+**Les trois appelants** passent `max_seconds=` ; le pipeline ne lit jamais l'environnement :
+
+| Appelant | Lecture | Valeur invalide |
+|---|---|---|
+| `cmd_recon` | juste après `load_dotenv()` | exit 2, workspace non créé |
+| `_campaign_env` | PREMIÈRE ligne, donc avant tout client et avant la campagne | exit 2, aucune campagne écrite, 0 recon (MESURÉ). Lue dans `recon()`, l'erreur mettrait chaque actif en `RECON_FAILED` |
+| `McpRuntime.run_recon` | à l'appel | erreur JSON-RPC, rien lancé |
+
+**Ce que « global » veut dire : UNE recon.** Le moteur de `campaign` lance une recon PAR ACTIF, entre lesquelles il chasse et attend des humains : N actifs peuvent prendre N fois le plafond. Le README le dit.
+
+### BH38.3 Où l'on regarde l'heure — `_TimeCap`, privé, dans `recon_pipeline.py`
+```python
+class _TimeCap:
+    def __init__(self, seconds: float | None) -> None: ...  # None => _monotonic JAMAIS lu
+    missed: dict[str, list[str]]                 # phase -> hôte de chaque chose non lancée
+    def enter(self, phase: str) -> None: ...     # phase courante ; inscrite si `missed` non vide
+    def skip(self, items: Sequence[str]) -> bool: ...  # True => ne pas lancer ; items inscrits
+    def count(self) -> int: ...                  # non-lancements de la phase courante
+    def requests_note(self) -> str: ...
+    def phases(self) -> list[dict[str, object]]: ...
+    def note(self) -> str: ...
+```
+- Créé en PREMIÈRE instruction de `run_recon_pipeline` ; horloge = le joint existant `_monotonic`, lu par son nom global à l'appel. Atteint quand `_monotonic() >= départ + max_seconds`. Sans plafond : zéro lecture d'horloge.
+- `skip([])` rend False tant que rien n'a été coupé : une recon dont il ne restait rien à faire n'est PAS tronquée, même finie après le plafond. Une fois quelque chose coupé, toute phase suivante est inscrite, même sans cible connue : ses cibles dépendaient de ce qui manque.
+- Étiquette inscrite : l'HÔTE seul, `_host_of(i if "://" in i else f"http://{i}") or i`. Jamais une URL (une requête peut porter un secret).
+
+**Les points de contrôle** (liste CLOSE) :
+
+| Phase | Contrôle |
+|---|---|
+| `subfinder`, `katana`, `gau`, `ffuf` | `if cap.skip([cible]): continue` en tête de boucle ; `gau` n'est inscrit que s'il y a un apex |
+| `httpx`, `httpx_ports` | `run_httpx(..., skip=cap.skip)` : avant CHAQUE lot |
+| `nmap`, `nuclei` | `cap.skip(...)` avant l'appel ; sinon `ReconStep(tool, ran=False, note="not reached (recon time cap)")` |
+| `favicon`, `redirects`, `openapi`, `js-extract` | `_ProbeLog.get`, par où passent TOUTES les requêtes natives : `RuntimeError` levée avant l'envoi, comme `skip_over_cap` ; AUCUN fait ajouté à `seen` |
+
+- **Un outil lancé n'est jamais interrompu, et son délai n'est jamais réduit** : `SubprocessRunner` jette `stdout` à l'expiration, et ffuf tire `-maxtime` de son délai, donc réduire celui-ci changerait un argument.
+- **Dépassement maximal, dit au README** : la durée de ce qui tourne au moment du plafond. Le pire est nmap, 2 lancements de 300 s dans la même étape (relance sans NSE) = 600 s ; nuclei 300 ; katana et gau 180 ; subfinder, UN lot httpx et ffuf 120 ; une requête native son attente de débit puis 30 s par opération réseau. Plus l'écriture des résultats.
+- Le contrôle passe AVANT `check_launch` : rien n'est lancé, donc rien n'est jugé, journalisé ni facturé au plafond horaire. Un kill engagé après le plafond n'interrompt plus la recon : elle n'émet plus rien et écrit ce qu'elle a ; `campaign` relit le kill avant le lancement suivant.
+
+### BH38.4 Les notes
+`tools/recon/external.py`, `run_httpx(..., skip: Callable[[Sequence[str]], bool] | None = None)` : demandé avant chaque lot ; True ⇒ lot non lancé, `unreached += len(batch)`, `continue`. `HTTPX_BATCH_NOTE` et `HTTPX_REFUSED_NOTE` INCHANGÉES ; `probed` est diminué de `unreached` ; résumé ajouté aussi si `unreached > 0` ; puis, en dernier :
+```python
+HTTPX_UNREACHED_NOTE: Final = ", not probed (recon time cap): {unreached}"
+```
+`probed` + `timeout` + `refused` + `recon time cap` == total, les quatre à la fois. Un lot non atteint ne passe jamais par le runner : il ne peut être pris ni pour un refus (`126` + `refused [`), ni pour une expiration. `CommandResult` est inchangé (I704).
+
+- Phases natives, à la suite de leur note : `; not sent (recon time cap): {count} request(s)`. Pour `redirects`, `requests` est diminué de `count` : ces sauts n'ont pas été envoyés. `favicon` n'a pas d'étape, seulement la ligne finale.
+- **Ligne finale**, ajoutée directement à `steps` (comme `_cap_note` : pas de suffixe `[oos: …]`), dernière de toutes, `tool="time-cap"`, `ran=False` ; au plus 5 hôtes par phase, car le serveur MCP la donne à un modèle (MESURÉ, 120 hôtes, plafond pendant le 1er lot) :
+```
+[ran ] httpx: 1 live in-scope URL(s), 0 dropped out of scope; batches: 3, timed out: 0, targets probed: 50/120, not probed (timeout): 0, not probed (recon time cap): 70 [oos: 0 dropped]
+[skip] nmap: not reached (recon time cap)
+[skip] time-cap: truncated at the recon time cap (1 s): not reached = httpx: 70 host(s) (h050.ex.com, h051.ex.com, h052.ex.com, h053.ex.com, h054.ex.com, +65 more); favicon: 1 host(s) (h000.ex.com); nmap: targets not known; …
+```
+- `ReconReport.truncated` (propriété) : vrai si et seulement si cette étape existe.
+- **`_cap_note` (MH1) INCHANGÉE** : elle dit ce que le plafond de NOMBRE écarte, ce qui reste vrai quand le temps coupe la phase. Les deux listes se complètent : les cibles écartées par le nombre ne sont pas dans `time-cap`.
+
+### BH38.5 Ce qui est écrit
+Au plafond, le pipeline continue tout droit jusqu'à (9) et (10) : ledger, `assets.json`, `recon.md` écrits par les mêmes chemins atomiques, dans le même ordre.
+
+- **`assets.json`** : clé `truncated`, présente UNIQUEMENT si la recon (ou, en campagne, une recon antérieure) a été coupée. Schéma @2 inchangé, lecteurs existants inchangés :
+```json
+"truncated": [{"assets": ["*.ex.com"], "cap_seconds": 900.0,
+               "not_reached": [{"phase": "httpx", "hosts": ["a.ex.com"]}, {"phase": "ffuf", "hosts": []}]}]
+```
+  `assets` : actifs couverts par cette recon (`normalized`, triés). `cap_seconds` : le flottant reçu, donc `900.0 s` dans `recon.md` et `900 s` (`:g`) dans la ligne finale. `not_reached` : ordre du pipeline, hôtes distincts dans l'ordre de lancement.
+- **`recon.md`** : section `## Truncated at the recon time cap`, juste après `# Recon`, avant le triage, rendue depuis cette clé, avec TOUS les hôtes. Liste vide ⇒ `targets not known`. Rien d'autre dans la vue ne bouge.
+- **`refresh_parameters_view`** (notebook, import Burp) ne réécrit que `## Parameters` et `## Surface triage` : la section reste, et le triage relit la clé dans `assets.json`. Fichier identique octet pour octet après un rafraîchissement sans changement (MESURÉ).
+- **Triage** (BH65), deux règles :
+  1. coupée ⇒ TOUS les hôtes de cette recon ont `partial` : aucun `skip` ne peut en sortir ;
+  2. un hôte sans aucune réponse et inscrit sous `httpx`, `nmap` ou `httpx_ports` lit `unknown: not-reached`, plus `unknown: no-response`, qui dirait qu'on l'a interrogé. Calculé dans `_triage` après `triage_hosts`, groupe placé en dernier ; `notebook/scoring.py` NON touché.
+- **Fusion** (`merge_views`, campagne) : `_merge_truncated(prior, new, recon, guard)`. Une entrée antérieure perd les actifs que CETTE recon vient de refaire et ceux sortis du scope ; vide, elle disparaît ; puis celle de `new` s'ajoute. Donc A coupé puis B complet ⇒ A reste dit ; A refait en entier ⇒ il ne l'est plus. Un `truncated` écrit à la main ne lève jamais.
+- `bughunter recon` réécrit l'inventaire en entier, comme aujourd'hui : une recon complète efface la troncature ; une recon coupée remplace un inventaire complet (hyp. 1277).
+
+**Pas de fausse conclusion d'une passe 1 coupée** :
+- repli sur les racines `https://<hôte>/` seulement si `not pass1 and "httpx" not in cap.missed` : une passe coupée n'est pas une passe muette ;
+- un hôte dont le favicon n'a pas été demandé n'entre pas dans les groupes de clones : `None == None` n'est pas une ressemblance, et un clone disparaîtrait des cibles non atteintes ;
+- aucune décision ne relance quoi que ce soit : tout lancement suivant repasse par `skip`.
+
+### BH38.6 Codes de sortie, campagne
+- `bughunter recon` coupée : **exit 0**. Elle a fait ce qu'on lui a demandé ; un code non nul ferait échouer `recon && notebook` alors que les données sont bonnes. La troncature est la dernière ligne avant `endpoints recorded`.
+- `campaign` : l'actif passe à `RECON_DONE`, ses endpoints alimentent la chasse, il n'est PAS relancé (le même plafond couperait au même endroit, sans fin). La campagne n'affichant pas les étapes, `recon()` écrit une note par actif coupé sur le journal `_CAMPAIGN_LOGGER` : `the recon of an asset was truncated at its time cap: the recon view lists what was not reached`. Ni actif ni hôte : la sortie d'erreur d'un run non surveillé ne porte aucune donnée (S4-10b).
+
+### BH38.7 Périmètre GELÉ, fils-pièges
+**`src/`, liste CLOSE** (5 fichiers) :
+
+| Fichier | Définitions |
+|---|---|
+| `config.py` | ajoutées : `RECON_MAX_SECONDS_ENV_PATH`, `RECON_MAX_SECONDS_ENV_REASON`, `ReconMaxSecondsEnvError`, `recon_max_seconds` |
+| `cli.py` | amendées : `cmd_recon`, `_campaign_env`. AUCUN import ni nom neuf (`CLI_IMPORTS_SHA`, `CLI_NAMES_SHA` immobiles) |
+| `mcp/runtime.py` | amendée : `McpRuntime.run_recon`, UNE ligne `max_seconds=config.recon_max_seconds(),` |
+| `tools/recon/external.py` | ajoutée : `HTTPX_UNREACHED_NOTE` ; amendée : `run_httpx` |
+| `orchestrator/recon_pipeline.py` | ajoutées : `TIME_CAP_STEP_TOOL`, `TIME_CAP_NOTE`, `TIME_CAP_SKIPPED`, `TIME_CAP_REQUESTS`, `_MAX_NOTE_HOSTS`, `_MD_TRUNCATED_TITLE`, `_MD_TRUNCATED_LEGEND`, `_NOT_REACHED`, `_some`, `_TimeCap`, `_unasked`, `_md_truncated`, `_merge_truncated` ; amendées : `ReconReport`, `_ProbeLog`, `_triage`, `render_recon_md`, `run_recon_pipeline` ; import : `dataclasses.replace` |
+
+`README.md` : un paragraphe « Time cap » avant « Every step's output is re-filtered » (réglage, une recon = un actif en campagne, dépassement, exit 0, pas de reprise). Ne pas écrire `recon.md` dans `cli.py` : `test_no_src_code_reads_recon_md` le refuse (MESURÉ).
+
+**Re-bornes de tests, liste CLOSE.** MESURÉ : prototype complet, suite entière, ces 8 tests rouges et aucun autre.
+
+| Test | Re-borne |
+|---|---|
+| `test_escalation_availability.py` : `test_i636_tranche_pins_and_no_new_cli_name` | `S18D_CLI_PINS["cmd_recon"]` recalculé sur le code livré |
+| idem : `test_i636_pins_match_git_show_of_the_base_and_frozen_paths` | `S18E_AMENDED` + `cmd_recon` ; `FROZEN_PATHS` + `:(exclude)src/bughunter/mcp/runtime.py` |
+| `test_availability_breaker.py` : `test_i654_a_tranche_pins` | `BH38_CLI_PRE = {"cmd_recon": "3f967d0adc24d7e1e3992fcd741f5c725f37857039c34d3db3fd978631f68bfa"}`, substitué ; assertion « a changé » |
+| idem : `test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths` | `cli_skip` + `BH38_CLI_PRE` ; même exclusion par fichier |
+| `test_hunter_toolbelt.py` : `test_i665_mcp_and_xbow_untouched`, `test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched` | même exclusion par fichier |
+| idem : `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | + `src/bughunter/mcp/runtime.py`, `tests/test_recon_time_cap.py` |
+| `test_campaign_recon_parity.py` : `test_i984_the_keywords_of_the_recon_and_the_request_bound` | + `max_seconds`, `None` pour tous les appels |
+
+Chaque re-borne porte `# BH38 (PLAN §BH38.7): per-FILE, compensated by I1023`. Avec elles et `PLAN.md` touché, tout commité : **20573 passed, 2 skipped** (20562 + 11 cas du prototype), 0 golden régénéré. I704, I887, I882, I885, I845, I929, I943, I957, I964, I985 ne rougissent pas : déjà bornées à leurs commits.
+
+**Tests neufs** : `tests/test_recon_time_cap.py`, NOUVEAU. BH37 avait évité un fichier neuf pour ne pas élargir I669 ; ici I669 doit l'être de toute façon (`mcp/runtime.py`).
+
+- **core-engineer** — liste CLOSE : les 5 fichiers `src/`, `README.md`, les 4 fichiers re-bornés, le fichier neuf. Tout autre fichier, ou un rouge hors des 8 ci-dessus ⇒ STOP et signaler. Commit seulement sur PASS du reviewer ; ni merge, ni push, jamais `--no-verify`.
+- **Gate** : `./scripts/check.sh` VERTE ; `git diff --name-only e332c80` == {`PLAN.md`, cette liste}.
+- **reviewer** — sans plafond, rien ne change ; aucun chemin de sortie hors des points de contrôle ; re-bornes minimales ; joue les mutants.
+- **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE avant de lire §BH38.1 ; fabrique son propre cas au plafond : (i) arrêt propre, (ii) troncature notée, (iii) aucun hôte non atteint présenté comme sondé ; retire le correctif et montre qu'un test rougit ; restaure.
+
+### BH38.8 INVARIANTS (`tests/test_recon_time_cap.py` ; hôtes factices, aucun réseau, horloge factice qui avance à chaque lancement et chaque requête)
+Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_runner` de `test_recon_orchestration.py`, client natif compris, avec un `.js`, un OpenAPI et une chaîne de 3xx, pour que chaque phase ait au moins une cible.
+- **I1010 — configuration** : table du §BH38.2, valeur jamais affichée ; `cmd_recon` invalide ⇒ 2, aucun dossier ; `campaign run` invalide ⇒ 2, aucune campagne, 0 recon ; MCP invalide ⇒ erreur, 0 recon ; valide ⇒ chacun des trois appelants passe la valeur ; `./.env` lu.
+- **I1011 — (a) sans plafond, c'est la recon de e332c80** : `recon_pipeline.py` et `external.py` de e332c80 exécutés par `git show` (saut propre si absent) ⇒ mêmes lancements (argv, stdin, délai), mêmes requêtes, mêmes étapes et notes, mêmes octets de `assets.json` et `recon.md`, même ledger hors `id`/`ts` ; `_monotonic` lu 0 fois par `_TimeCap` ; clé et section absentes.
+- **I1012 — (c) plafond non atteint** : au-delà de la durée totale, et EXACTEMENT égal à elle ⇒ mêmes sorties qu'en I1011, aucune ligne `time-cap`.
+- **I1013 — (b)(d) balayage** : pour CHAQUE k de 1 à n-1 (n = lancements + requêtes de la recon entière), plafond k ⇒ la suite lancements + requêtes est exactement le PRÉFIXE de longueur k de la recon entière (argv, stdin, délais compris), `truncated` vrai, aucun `skip`, ledger, `assets.json` et `recon.md` relisibles, aucun fichier temporaire. MESURÉ sur le prototype (monde sans 3xx, n = 32) : vrai pour tout k.
+- **I1014 — la note httpx tombe juste** : les 64 suites de 3 lots (50, 50, 20) parmi sondé, expiré, refusé, non atteint ⇒ note ENTIÈRE attendue, somme 120. Sans non-atteint, note de e332c80.
+- **I1015 — la ligne finale** : littéral du §BH38.4 ; 5 hôtes puis `+N more` ; `targets not known` ; dernière des étapes ; `oos_drops` inchangé ; exit 0 de `bughunter recon`.
+- **I1016 — non atteint ≠ sondé, phases natives** : coupe au milieu des favicons, des sauts, des specs, des `.js` ⇒ requêtes non envoyées absentes de `evidence.probes`, comptées `not sent`, `redirects` n'annonce que les sauts envoyés.
+- **I1017 — triage** : un mur 403 `skip` sur recon entière ne l'est plus coupé ; hôte jamais interrogé ⇒ `unknown: not-reached` ; hôte interrogé et muet, non inscrit ⇒ `no-response`.
+- **I1018 — pas de fausse conclusion** : passe 1 coupée et vide ⇒ pas de racines de repli sous `katana` ; passe 1 complète et muette, coupée ensuite ⇒ repli conservé ; favicons coupés ⇒ pas de groupe de clones pour ces hôtes, et ils sont inscrits sous les phases suivantes ; notes MH1 inchangées.
+- **I1019 — un outil en cours n'est pas interrompu** : plafond franchi pendant un lancement ⇒ sa sortie est gardée et exploitée ; délais passés à `run` et `-maxtime` identiques à ceux de e332c80 ; nmap sans NSE : la relance a lieu.
+- **I1020 — fusion** : A coupé, B complet, B coupé, A complet, B complet ⇒ `[A]`, `[A]`, `[A, B]`, `[B]`, rien ; entrée à deux actifs réduite ; actif sorti du scope retiré ; `truncated` antérieur invalide (chaîne, nombre, liste de nombres) ⇒ aucune exception.
+- **I1021 — rafraîchissement** : `refresh_parameters_view` garde la section et le verdict `not-reached`.
+- **I1022 — campagne et arrêt** : un plafond NEUF par actif ; actif coupé ⇒ `RECON_DONE`, une seule recon, une note sans actif ni hôte ; après le plafond, 0 appel à `check_launch` ; AVANT, un kill lève toujours `Halt`.
+- **I1023 — périmètre compensé** (borné au commit qui ajoute ce fichier, modèle `_head()` d'I985 ; saut propre sans e332c80) : `mcp/runtime.py` == e332c80 plus sa seule ligne ; dans `cli.py`, seules `cmd_recon` et `_campaign_env` changent, imports égaux ; fichiers `src/` changés == les 5.
+
+**Mutants à tuer** (tueurs ATTENDUS, à mesurer par core-engineer) :
+
+| Mutant | Tué par |
+|---|---|
+| M1 correctif retiré (5 fichiers de e332c80) | I1010, I1013 |
+| M2 plafond franchi à `>` au lieu de `>=` | I1013 |
+| M3 départ de l'horloge après subfinder | I1013 |
+| M4 horloge lue sans plafond | I1011 |
+| M5–M11 un contrôle retiré : subfinder, httpx passe 1, httpx passe 2, nmap, katana, gau, ffuf | I1013 |
+| M12 contrôle de `_ProbeLog.get` retiré | I1013, I1016 |
+| M13 contrôle nuclei retiré | I1013 |
+| M14 `break` au lieu de `continue` dans une boucle | I1015 |
+| M15 lot non atteint compté sondé / expiré / refusé | I1014 |
+| M16 `or unreached > 0` retiré | I1014 |
+| M17 requête non envoyée inscrite dans `seen` | I1016 |
+| M18 `redirects.requests` non diminué | I1016 |
+| M19 `enter` n'inscrit pas les phases sans cible | I1015 |
+| M20 `enter` inscrit toujours la phase | I1011, I1012 |
+| M21 `skip([])` vrai après le plafond sans rien de coupé | I1012 |
+| M22 `partial` non étendu à tous les hôtes | I1017 |
+| M23 `not-reached` appliqué à un hôte non inscrit, ou jamais | I1017 |
+| M24 repli sans la condition `"httpx" not in cap.missed` | I1018 |
+| M25 hôtes sans favicon demandé gardés dans les clones | I1018 |
+| M26 délai de l'outil réduit au temps restant | I1013, I1019 |
+| M27 `Halt` ou exception au plafond, rien d'écrit | I1013 |
+| M28 `_merge_truncated` : `prior` ignoré, ou jamais réduit | I1020 |
+| M29 `truncated: []` écrit sans coupe | I1011 |
+| M30 valeur invalide ⇒ `None` | I1010 |
+| M31 lecture de la variable dans `recon()` au lieu de `_campaign_env` | I1010 |
+| M32 `max_seconds` omis chez un appelant (3 mutants) | I1010 |
+| M33 note de campagne avec l'actif ou un hôte | I1022 |
+| M34 contrôle APRÈS `check_launch` | I1022 |
+
+### BH38.9 Limites et hypothèses prises (BH38)
+- **hyp. 1269** — désactivé par défaut (§BH38.2).
+- **hyp. 1270** — variable d'environnement seule, comme `BUGHUNTER_AVAIL_BREAKER`. Une option sur `recon` ne servirait qu'un appelant sur trois et rendrait fausse la liste close d'options de `/bh-recon` ; une clé `config.toml` toucherait `CONFIG_KEYS`, `provider_setup`, le gabarit et une épingle S5-B. Les deux s'ajouteraient plus tard sans rien casser.
+- **hyp. 1271** — paramètre explicite plutôt que lecture dans le pipeline : la seconde aurait évité l'essentiel des re-bornes, mais une valeur invalide aurait brûlé chaque actif d'une campagne en `RECON_FAILED`.
+- **hyp. 1272** — on ne coupe jamais un outil en cours : dépassement borné et dit, plutôt que résultats perdus.
+- **hyp. 1273** — un plafond par actif en campagne, pas un budget de campagne : celle-ci a déjà `max_iterations`, plafond horaire et fenêtres.
+- **hyp. 1274** — exit 0 (§BH38.6).
+- **hyp. 1275** — clé optionnelle dans `assets.json` @2 plutôt que @3 : additive, et la vue doit pouvoir être re-rendue après une fusion.
+- **hyp. 1276** — `unknown: not-reached` est prudent : une IP d'actif URL interrogée par httpx sans réponse, puis non scannée par nmap, le reçoit aussi.
+- **hyp. 1277** — pas de reprise : la recon suivante repart du début, et avec le même plafond coupe à peu près au même endroit. Une recon CLI coupée remplace un inventaire complet antérieur, comme le fait déjà une recon dont des lots expirent ; le ledger, lui, ne perd rien. SUIVI possible.
+- **hyp. 1278** — un outil absent peut figurer dans `not reached` : après le plafond, on n'a pas cherché s'il était installé. Vrai dans les deux cas.
+- **hyp. 1279** — sans client HTTP (`http=None`, tests seulement), les phases natives sont inscrites quand même après une coupe ; les trois appelants réels passent un client.
+- **hyp. 1280** — une recon CLI à plusieurs actifs coupée, puis `campaign` : l'entrée garde ses listes d'hôtes jusqu'à ce que tous ses actifs soient refaits. Elle peut dire non atteint un hôte qui vient de l'être, jamais l'inverse.
+- **hyp. 1281** — le ledger garde les racines `https://<hôte>/` semées avant httpx, statut vide, comme aujourd'hui : une graine n'est pas une preuve de sonde.
+- **hyp. 1282** — `hunt.md` ne répète pas la troncature ; `recon.md` la porte.
+- **hyp. 1283** — hyp. 1265 et 1266 (échecs et refus des autres outils) restent ouvertes, hors périmètre.
+- **hyp. 1284** — version v1.109 (PLAN seul) ; I1010–I1023 et hyp. 1269–1284 vérifiés libres sur toutes les branches locales et distantes connues.
