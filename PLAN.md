@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.109.8 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80 ; amendé quatre fois avant le premier commit de code, une fois après FAIL du verifier, deux fois après des mesures de core-engineer, une fois après PASS du reviewer : la note OpenAPI ne compte plus comme regardées des origines jamais interrogées, et un hôte que rien n'a contacté avant la coupe n'est plus dit muet, quelle que soit l'écriture de son nom, et d'une recon à la suivante ; une requête native qui goutte est abandonnée, par les délais de httpcore et non plus par un signal) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (≤ 600 s) et une requête native est abandonnée après 30 s plus l'attente de débit (§BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1025, hyp. 1269–1307.**
+> **Statut : v1.110 — BH31 (scope-dropped-visibility, §BH31, CONTRAT ; base 318b596) : les entrées typées de `scope.json` que T2 écarte (mobile, type inconnu) partaient sans un mot dans `Scope.dropped`. Elles sont maintenant AFFICHÉES avec leur raison : une section `## Not scanned: entries dropped by type (N)` dans `scope.md`, et des lignes dans la sortie de `bughunter recon` au chargement du scope. Sans entrée écartée, vue et sortie sont identiques octet pour octet. Le README documente `{asset, type, value}` et le `type` à écrire pour chaque libellé YesWeHack ; le code ne traduit AUCUN libellé. AFFICHAGE ET DOC SEULS : `security/scope.py` non touché ; cibles, débit, scope effectif et refus inchangés. Diff `src/` = `config.py`, `cli.py` ; 3 fichiers de test amendés, un neuf. Ferme hyp. 884, sauf notebook et ré-export. I1026–I1033, hyp. 1308–1315.**
+>
+> **Historique — v1.109.8 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80 ; amendé quatre fois avant le premier commit de code, une fois après FAIL du verifier, deux fois après des mesures de core-engineer, une fois après PASS du reviewer : la note OpenAPI ne compte plus comme regardées des origines jamais interrogées, et un hôte que rien n'a contacté avant la coupe n'est plus dit muet, quelle que soit l'écriture de son nom, et d'une recon à la suivante ; une requête native qui goutte est abandonnée, par les délais de httpcore et non plus par un signal) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (≤ 600 s) et une requête native est abandonnée après 30 s plus l'attente de débit (§BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1025, hyp. 1269–1307.**
 >
 > **Historique — v1.108.1 — BH37 (httpx-refused-count, §BH37, CONTRAT ; base 47e86af ; amendé une fois après revue PASS, avant tout commit de code) : dans la note httpx de la recon, un lot REFUSÉ par `check_launch` (code 126, hors fenêtre horaire ou catégorie interdite, sans arrêt) était compté « probed », et un lot unique refusé ne laissait aucune trace. Il est maintenant compté à part (`refused: 2, not probed (refused): 70`), et les totaux tombent juste. Sans refus, la note est identique octet pour octet. COMPTAGE SEUL : lancements, débit, scope, résultats et `check_launch` inchangés. SEUL fichier `src/` : `tools/recon/external.py` (`run_httpx`) ; aucun test existant à amender (MESURÉ). I1004–I1009, hyp. 1261–1267.**
 >
@@ -724,6 +726,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.110 (2026-12-26, BH31 scope-dropped-visibility — l'opérateur voit les assets écartés et leur raison ; le schéma d'asset typé est documenté)** : contrat architect, base 318b596, branche `feat/bh31-scope-dropped-visibility`. CONTRATS AJOUTÉS : `config.dropped_notes(target, scope)`, section optionnelle de `scope.md`, lignes optionnelles de `bughunter recon`. AUCUN schéma changé, `security/scope.py` intact. Voir §BH31 (fin du fichier). Tests amendés : I696, I700 (×2), I636 (une épingle), I669. I943 n'est PAS réécrite : I1033 prend sa suite, de `e756378` au commit de BH31, sur les mêmes 5 fichiers. I1026–I1033, hyp. 1308–1315. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.8 (2026-12-26, BH38 — amendement après PASS du reviewer sur v1.109.7 : constats N1, N2, N6)** : base d42baa6 (code v1.109.4, non poussé). (1) N1 : l'enveloppe de `read` et `write` transmet les arguments comme ils viennent, par position ou par nom ; httpcore appelle `read(max_bytes=4096)` derrière un mandataire SOCKS, et sous plafond chaque requête y échouait. (2) N2 : la limite passée entre deux adresses refusées sortait en `ConnectError`, un échec ordinaire ; si c'était la dernière requête, la recon passait pour complète. C'est maintenant un délai, donc un abandon. DÉCIDÉ : la DERNIÈRE adresse refusée, même après la limite, reste un refus ordinaire, le nom a été essayé en entier. (3) N6 : le README dit ce qui échappe aux 30 s. N3 et N4 : limites, hyp. 1306 et 1307, sans code. AUCUN fichier ni re-borne de plus. I1025 étendu ; M94–M101 neufs ; aucun résultat attendu ne change, M82 s'écrit sur les nouvelles lignes. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.7 (2026-12-26, BH38 — amendement avant commit du correctif : deux écarts trouvés par core-engineer sur v1.109.6)** : base 3962141 (code v1.109.4, non poussé). (1) `bounded` lisait `time.monotonic()` AVANT le temps restant : un arrêt du processus entre les deux lectures mettait la limite avant le plafond, donc une 2e requête pouvait partir et être abandonnée, contre « jamais plus d'une par recon » (§BH38.4). Ordre inversé. (2) `connect_tcp` rendait `None` pour une résolution vide ; il lève `ConnectError`, comme sans plafond. Une ligne chacun, aucun autre changement de contrat, AUCUN fichier ni re-borne de plus. I1025 étendu ; M92, M93 neufs ; aucun résultat attendu ne change, mais M64 et M74 s'écrivent sur la nouvelle ligne. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.6 (2026-12-26, BH38 — amendement avant commit du correctif : l'alarme de v1.109.5 pouvait casser le client qu'elle interrompait)** : base 974068f (code v1.109.4, non poussé ; le correctif de v1.109.5 n'est pas commité). MESURÉ par core-engineer : une alarme tombée juste après la prise du verrou du pool de httpcore le laisse pris, et `http.close()` ne revient jamais ; 21 713 abandons par vraie minuterie ⇒ 117 requêtes suivantes bloquées, 106 en échec ; un Ctrl-C remplacé pendant le nettoyage. « Le client partagé » (§BH38.3) était donc FAUX. CONTRAT CHANGÉ : (1) plus aucun signal : `_ends_by` borne les ATTENTES réseau de httpcore, qui lève son PROPRE délai ; valeur de la borne et textes INCHANGÉS ; (2) le journal dit `ReadTimeout` (ou `ConnectTimeout`), plus `_Abandoned` ; (3) la condition « fil principal » disparaît ; (4) un httpcore dont les noms ont changé est refusé à la construction du plafond. AUCUN fichier ni re-borne de plus. I1025 et I1023 réécrits en conséquence ; M66, M72–M74 redéfinis, M67, M68, M75 RETIRÉS, M78–M91 neufs ; hyp. 1296, 1300 réécrites, hyp. 1301–1305. Débloque core-engineer, puis reviewer, puis verifier.
@@ -23419,7 +23422,7 @@ Non-affaiblissement : I688 garde EXACTEMENT ce qu'il vérifiait, borné à la pl
 - **hyp. 881** texte d'`asset` d'un OBJET : non blanc, imprimable (`str.isprintable`), ≤ 2048 (plafond de `detect_scope_asset`) — validé AVANT la décision de type, pour TOUT objet ; espaces internes permis (libellés d'apps) ; stocké TEL QU'ÉCRIT dans `DroppedAsset` (jamais normalisé, jamais classé) ; pour `web`/`api`, `detect_scope_asset` reste l'autorité (ses messages existants, sans écho).
 - **hyp. 882** fils-pièges : I688 ÉPINGLÉ à la plage livrée T1 (2f1d86f..fa63c4a) au lieu du fichier de travail, I684 étendu aux deux derniers champs, I669 `allowed` += le fichier de test neuf (PAR FICHIER) ; compensés par I701 (delta fa63c4a..travail exact, définitions octet pour octet, touches de tests exactes) ⇒ non affaiblissant (précédents hyp. 866 / 874). La prochaine tranche qui touche `scope.py` re-bornera I701 de la même façon.
 - **hyp. 883** messages FIXES sans index d'entrée (contrairement à `time_windows[i]`) : consigne du brief (constantes `Final`, style `SCOPE_UA_ERROR` / `SCOPE_IDENTITY_*`) ; un index est sans danger mais rendrait le message non constant — SUIVI possible, non fait.
-- **hyp. 884** SUIVIS hors périmètre (scope.py + tests seulement) : afficher `Scope.dropped` en lecture seule (scope.md, notebook « In scope », ligne CLI `assets:`), documenter le schéma typé dans le README, ré-exporter `DroppedAsset` dans `security/__init__.py`. Effet ACTUEL, sûr : le `/scope` du plugin lit `scope.md` ⇒ un asset mobile y apparaît « hors scope » (rien n'est sondé).
+- **hyp. 884** *(FERMÉE par BH31, v1.110, pour `scope.md`, la ligne CLI de `recon` et le README ; restent ouverts le notebook et le ré-export de `DroppedAsset`, hyp. 1312)* SUIVIS hors périmètre (scope.py + tests seulement) : afficher `Scope.dropped` en lecture seule (scope.md, notebook « In scope », ligne CLI `assets:`), documenter le schéma typé dans le README, ré-exporter `DroppedAsset` dans `security/__init__.py`. Effet ACTUEL, sûr : le `/scope` du plugin lit `scope.md` ⇒ un asset mobile y apparaît « hors scope » (rien n'est sondé).
 - **hyp. 885** pas de déduplication, ordre du document conservé (pré-existant pour les chaînes nues) ; le type fait autorité PAR ENTRÉE : la même chaîne en `web` ET en `mobile-ios` ⇒ l'entrée `web` est scannée, l'entrée mobile écartée ; une entrée `web` dont la chaîne ressemble à un bundle id EST scannée (déclaration de l'humain).
 - **hyp. 886** clés JSON dupliquées DANS un objet d'asset : `json.loads` garde la dernière (hyp. 867, pré-existante, OUVERTE) — non traité ici.
 
@@ -29875,3 +29878,161 @@ Ne pas compter (équivalent, §BH38.3) : le repli retiré dans la soustraction d
 - **hyp. 1305** — (v1.109.6) sous plafond, `connect_tcp` donne à httpcore chaque adresse déjà résolue : une seule résolution, comme avant. Une IPv6 de lien local y perd sa zone (`%eth0`) ; elle n'est jamais une graine de recon (hyp. 1291).
 - **hyp. 1306** — (v1.109.8, N3 du reviewer) sous plafond, une résolution qui échoue par `TimeoutError` donne `ConnectError` au lieu de `ConnectTimeout`. Seuls le journal et le type changent ; la requête échoue dans les deux cas. Accepté.
 - **hyp. 1307** — (v1.109.8, N4 du reviewer) la borne est posée sur les classes de httpcore, donc pour tout le processus : un autre fil qui utiliserait httpcore pendant une requête plafonnée serait borné aussi, et deux recons plafonnées ne doivent pas tourner dans deux fils à la fois. Rien dans `src/` ne le fait. À revoir avant toute recon parallèle.
+
+## Incrément BH31 (scope-dropped-visibility) — les entrées de `scope.json` écartées par leur type sont affichées avec leur raison, et le schéma d'asset typé est documenté ; le scan ne change pas (CONTRAT v1.110, 2026-12-26 ; base 318b596)
+
+> Périmètre : AFFICHAGE et DOC. Ce qui est scanné, écarté, exclu, le débit et le scope effectif restent ceux de 318b596. Aucune valeur propre à un programme. MESURÉ = sur un prototype complet, dans un worktree jetable de 318b596, supprimé ensuite.
+
+### BH31.1 Prémisse (Étape 0) — **Verdict : VRAIE** (318b596)
+- `Scope.dropped` n'a aucun lecteur hors de `security/scope.py` : ni `scope.md`, ni la CLI, ni le notebook. `recon` affiche `assets: N`, N sans les écartés.
+- Le README ne mentionne ni `type`, ni `value`, ni mobile pour un asset.
+- Aucun code ne traduit un libellé YesWeHack : `"Web Application"`, `"API"`, `"Web"`, `"Mobile Application iOS"` lèvent `ScopeError`, et tout le fichier est refusé (MESURÉ).
+
+### BH31.2 Décisions
+1. **Les libellés sont traduits par l'HUMAIN, pas par le code.** Les accepter ferait scanner un scope aujourd'hui refusé : changement de scan, interdit ici. La « normalisation » du brief est donc une table du README, et un test vérifie que la table dit vrai (I1031).
+2. **Vue** : la section n'existe que si `scope.dropped` n'est pas vide (précédent T1.10), après `## Exclusions`, avant `## Time windows`. Son titre commence par « Not scanned » : la commande `/scope` du plugin fait lire `scope.md` à un modèle, qui ne doit pas y voir un asset autorisé. Sa dernière ligne dit que ce n'est pas non plus une exclusion ; elle reste vraie quand la même chaîne est aussi une entrée `web` (hyp. 885).
+3. **CLI** : `bughunter recon` seul, sur stdout, juste après la ligne `target:`, donc avant tout lancement. Au plus 10 entrées, 120 caractères chacune avant échappement ; si quoi que ce soit est masqué, une dernière ligne donne le chemin de la vue, qui montre tout.
+4. **Échappement** : `json.dumps`, comme le reste de la vue ; sortie en ASCII pur, une ligne par entrée. Seul le début d'un texte est coupé, AVANT l'échappement : jamais une séquence `\uXXXX` tronquée.
+5. `value` n'est pas affichée : elle ne l'est pas pour les actifs scannés, et ne sert à rien aujourd'hui (I700).
+
+### BH31.3 Contrat — `src/bughunter/config.py`, `src/bughunter/cli.py` ; imports identiques
+**`config.py`** — 4 noms ajoutés juste avant `render_scope_md` :
+```python
+# BH31 (PLAN §BH31.3): what `bughunter recon` prints of Scope.dropped; the scope view has it all.
+_DROPPED_SHOWN = 10  # entries
+_DROPPED_TEXT_SHOWN = 120  # characters of one entry, before escaping
+
+
+def _dropped_lines(scope: Scope, text_max: int | None = None) -> list[str]:
+    """BH31: one ASCII line per ``scope.dropped`` entry, in file order; its text goes through
+    ``json.dumps`` (as in :func:`render_scope_md`), cut to ``text_max`` characters + ``...``."""
+    lines = []
+    for entry in scope.dropped:
+        shown = entry.asset[:text_max]
+        cut = "..." if len(shown) < len(entry.asset) else ""
+        lines.append(f"{json.dumps(shown)}{cut} type={entry.asset_type} reason={entry.reason}")
+    return lines
+
+
+def dropped_notes(target: str, scope: Scope) -> list[str]:
+    """BH31: the lines ``bughunter recon`` prints at scope load; ``[]`` when nothing was
+    dropped. DISPLAY ONLY, bounded; when it hides anything, the last line names the view."""
+    if not scope.dropped:
+        return []
+    lines = _dropped_lines(scope, _DROPPED_TEXT_SHOWN)[:_DROPPED_SHOWN]
+    notes = [f"not scanned, dropped by type: {len(scope.dropped)}", *(f"  {ln}" for ln in lines)]
+    if lines != _dropped_lines(scope):
+        notes.append(f"  full list: {scope_view_path(target)}")
+    return notes
+```
+`render_scope_md`, seule définition amendée : cette branche entre les exclusions et `if scope.time_windows:`,
+```python
+    if scope.dropped:  # BH31: absent => the view is byte-identical to v1.109.8
+        lines += ["", f"## Not scanned: entries dropped by type ({len(scope.dropped)})",
+                  "~~~text", *_dropped_lines(scope), "~~~",
+                  "a typed entry that is neither `web` nor `api` is dropped: it authorizes no "
+                  "request. It is not an exclusion either: `Assets` and `Exclusions` above alone "
+                  "decide what is in scope"]
+```
+et une phrase de docstring en fin : ``` ``scope.dropped`` entries (BH31) listed with their reason, ONLY when there are any. ```
+
+- Ne PAS écrire `scope.md` ni dans `config.py` ni dans `cli.py`, commentaires compris : I123 compte ce nom (MESURÉ rouge, évité par « the view »). Ne PAS importer `DroppedAsset` : I700.
+
+**`cli.py`** — `cmd_recon` seul, après `print(f"target: …")` :
+```python
+    for line in config.dropped_notes(args.target, scope):  # BH31: display only
+        print(line)
+```
+Sortie, par exemple :
+```
+target: acme.com  assets: 2
+not scanned, dropped by type: 2
+  "com.acme.app" type=mobile-android reason=type-not-scannable
+  "acme desktop client" type=other reason=type-unknown
+```
+
+### BH31.4 README — un bloc, dans `### Scope`, juste avant « Optional key `identity` » ; rien d'autre
+````markdown
+**Typed assets.** An entry of `assets` is a bare string, scanned, or an object
+`{asset, type, value}`:
+
+```json
+{ "assets": [
+    "*.acme.com",
+    { "asset": "https://api.acme.com", "type": "api", "value": "critical" },
+    { "asset": "com.acme.app", "type": "mobile-android", "value": "high" }
+  ],
+  "exclusions": [] }
+```
+
+- `asset` (required): the asset as the program writes it. With the type `web` or `api` it must be
+  a host, a wildcard, a URL, an IP or a CIDR.
+- `type` (required): a lower-case token (`a-z`, `0-9`, `-`, first a letter, at most 32
+  characters). Only `web` and `api` are scanned; any other type is dropped at load.
+- `value` (optional): `critical`, `high`, `medium` or `low`, recorded only: it changes nothing yet.
+
+bughunter does not translate the labels of a program page: write the `type` yourself. For
+YesWeHack labels:
+
+| Label on the program page | `type` to write | Result |
+|---|---|---|
+| `Web Application` | `web` | scanned |
+| `API` | `api` | scanned |
+| `Mobile Application iOS` | `mobile-ios` | dropped: `type-not-scannable` |
+| `Mobile Application Android` | `mobile-android` | dropped: `type-not-scannable` |
+| anything else | a token of your own, such as `other` | dropped: `type-unknown` |
+
+A label copied as is (`"type": "Web Application"`, `"type": "API"`) is refused: the whole file is
+rejected and nothing is scanned. Give a mobile app its type: the bare string `com.acme.app` reads
+as a host name and would be scanned. `scope.md` lists every dropped entry with its reason, and
+`bughunter recon` prints them (the first 10) when it loads the scope. A dropped entry is not an
+exclusion: a host that another entry covers stays in scope.
+````
+
+### BH31.5 Gardes — MESURÉES (suite complète, xdist)
+Avec le code et le README seuls, 5 définitions de test rouges (12 cas), plus I123 (évité, §BH31.3). Aucun golden, aucune épingle d'imports ou de noms de `cli.py`, aucun test du README. Amendements, liste CLOSE, chacun marqué `BH31 (PLAN §BH31.5)` :
+
+| Fichier | Définition | Amendement | Pourquoi ce n'est pas un affaiblissement |
+|---|---|---|---|
+| `tests/test_scope_asset_types.py` | `test_i696_host_like_mobile_is_never_a_host` | « absent de la vue » devient : la ligne écartée exacte y est UNE fois, et le texte nulle part ailleurs | plus strict ; verdicts du garde et graines non touchés |
+| idem | `test_i700_value_is_stored_but_not_wired` | idem ; `"critical"` toujours absent de toute la vue | `value` reste non affichée, les 3 vues restent égales |
+| idem | `test_i700_ast_no_consumer_reads_the_new_fields` | `offenders == ["src/bughunter/config.py: .asset_type"]`, et cette unique lecture est `entry.asset_type` dans `_dropped_lines` ; `import inspect` ajouté | un lecteur exact, nommé ; tout autre rougit encore |
+| `tests/test_escalation_availability.py` | `S18D_CLI_PINS["cmd_recon"]` | recalculée sur le code livré (prototype : `fe6961660731c495cf69b575cbdd12e410af7bde6916d0d29f3d46767f173ba4`), l'ancienne `363b3cf0…` citée en commentaire | reste une épingle exacte ; I1033 borne le delta |
+| `tests/test_hunter_toolbelt.py` | `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | `allowed` += `"tests/test_scope_dropped_visibility.py"` | un fichier, nommé |
+
+**I943** (`tests/test_scope_port_exclusion.py`) n'est PAS touchée. Elle décrit le delta de BH68, entre deux commits fixes ; y mêler BH31 fausserait sa table, qu'I975 épingle. C'est I1033 qui étend la couverture : même technique, mêmes 5 fichiers, de `e756378`, là où I943 s'arrête, au commit de BH31. Aucun intervalle sans garde.
+
+Avec ces amendements et un prototype du fichier neuf (12 cas), tout commité, `PLAN.md` touché : **20825 passed, 2 skipped**, 0 rouge ; ruff et mypy verts. Base : 20813 passed. La valeur finale est celle du code livré.
+
+### BH31.6 INVARIANTS (fichier NEUF `tests/test_scope_dropped_visibility.py` ; hôtes factices, aucun réseau)
+- **I1026 vue** — mobile iOS, mobile Android et type inconnu : section exacte, lignes exactes dans l'ordre du fichier, compte exact, place exacte ; `## User-Agent` reste dernière ; fonction pure ; `config.resolve_scope` l'écrit dans la vue, y compris quand TOUT est écarté (`## Assets (0)`).
+- **I1027 rien d'écarté, rien d'affiché** — chaînes nues, et entrées `web` / `api` : vue identique octet pour octet à celle de `render_scope_md` de 318b596 (`git show`, module jetable) ; `dropped_notes == []` ; sortie de `recon` sans ligne de plus. Avec des écartés, la vue privée de sa section est celle de 318b596.
+- **I1028 CLI** — `main(["recon", …])` : les lignes suivent `target:`, avec type et raison, et précèdent le premier lancement ; 0, 1, 10, 11 entrées ; texte de 120, 121 et 2048 caractères ; `full list:` présente si et seulement si quelque chose est masqué, et le fichier nommé contient toutes les entrées.
+- **I1029 ni l'un pour l'autre** — sur un scope mêlant tout : lignes d'`Assets` + lignes écartées == entrées du fichier, chacune une fois et du bon côté ; aucune entrée nue, `web` ou `api` n'est dite écartée ; même chaîne en `web` et en `mobile-ios` : une ligne de chaque côté, et le garde l'autorise toujours ; une entrée écartée n'apparaît jamais sous `## Exclusions` ni n'exclut quoi que ce soit.
+- **I1030 scan identique** — même scope avec et sans les entrées écartées, dont une couverte par un actif et une chaîne qui ressemble à un hôte : `check_host`, `check_url`, `covers_url`, `seed_urls`, `admit_asset`, `in_scope` égaux ; `recon` ET `campaign` (`World` de `tests/test_campaign_recon_parity.py`) : mêmes lancements (argv et stdin), mêmes requêtes, mêmes `assets.json`, `recon.md` et ledger ; stdout de `recon` égal une fois les lignes BH31 retirées. Contrôle : lancements et requêtes non vides.
+- **I1031 README** — lu dans le fichier vivant : l'exemple JSON passe `parse_scope`, avec le sort attendu de chaque entrée ; chacune des 5 lignes du tableau donne EXACTEMENT le sort écrit ; les 4 premiers jetons sont ceux du brief ; chaque libellé copié tel quel en `type` est refusé, et `recon` sort alors en 2 sans lancement ; les 4 valeurs de `value` passent ; `com.acme.app` nue devient bien un hôte ; le nombre annoncé est `_DROPPED_SHOWN`.
+- **I1032 texte hostile** — `~~~`, `` ` ``, `# Scope`, guillemets, `\`, `é`, un emoji, bidi (construit à la main, le chargement le refuse), 2048 caractères : une seule ligne par entrée, ASCII pur, relisible par `json.loads`, même nombre de lignes `~~~` et de titres ; sur la CLI, coupe sans séquence brisée.
+- **I1033 périmètre** — borne automatique, comme I957 et I1023 : tête = le commit qui AJOUTE le fichier neuf ; avant lui, l'arbre de travail.
+  - fichiers changés depuis 318b596, `PLAN.md` mis à part == {`config.py`, `cli.py`, `README.md`, le fichier neuf, les 3 fichiers de §BH31.5} ;
+  - définitions et imports, par AST (aides d'I943 importées) : 318b596..tête, `config.py` amendée {`render_scope_md`}, ajoutées {`_DROPPED_SHOWN`, `_DROPPED_TEXT_SHOWN`, `_dropped_lines`, `dropped_notes`} ; `cli.py` amendée {`cmd_recon`}, rien d'ajouté ; imports identiques ;
+  - **suite d'I943**, `e756378`..tête : `security/scope.py` == le delta de BH67 (amendées `_is_excluded_as_is`, `asset_allows_host`, `asset_allows_url` ; ajoutées `_BRACKETED_NET_RE`, `_asset_url`, `_same_host`) ; `config.py` == BH38 (`RECON_MAX_SECONDS_ENV_PATH`, `RECON_MAX_SECONDS_ENV_REASON`, `ReconMaxSecondsEnvError`, `recon_max_seconds`) + BH31 ; `scope_guard.py`, `notebook/leads.py`, `notebook/writer.py` : AUCUN delta ;
+  - le README ne gagne que son bloc ; chaque fichier de test ne change que par les définitions de §BH31.5, marque présente, aucun `:(exclude)` ajouté.
+  MESURÉ sur le prototype : vert avant et après commit ; rouge avant commit pour un nom ajouté à `leads.py` ; vert après commit pour une tranche empilée sur `config.py`.
+
+**Mutants** (chacun ⇒ ≥ 1 test de COMPORTEMENT rouge, hors I1033 et épingles) : M1 section retirée ; M2 section toujours présente ; M3 lignes CLI retirées ; M4 `scope.assets` listés au lieu de `dropped` ; M5 raison ou type omis ; M6 `ensure_ascii=False` ; M7 coupe après échappement ; M8 `full list:` toujours, ou jamais ; M9 compte pris sur les lignes montrées ; M10 écartés ajoutés aux exclusions ; M11 écartés scannés (`_load_asset_entry` classe tout) ; M12 lignes CLI imprimées après la recon ; M13 une ligne du tableau README faussée ; M14 `"API"` accepté par `parse_scope`.
+
+### BH31.7 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : `src/bughunter/config.py`, `src/bughunter/cli.py`, `README.md`, `tests/test_scope_dropped_visibility.py` (NEUF), `tests/test_scope_asset_types.py`, `tests/test_escalation_availability.py`, `tests/test_hunter_toolbelt.py`. Tout autre fichier, ou un rouge hors de §BH31.5 ⇒ STOP et signaler. UN SEUL commit `feat`, après le commit de ce PLAN et sur PASS du reviewer ; un correctif l'AMENDE (I1033). `git add` du fichier neuf AVANT la gate (I824, I845). Ni merge, ni push, jamais `--no-verify`.
+- **Gate** : `./scripts/check.sh` VERTE, 2 skipped.
+- **reviewer** — textes exacts, scan identique, amendements non affaiblissants, I943 intacte ; joue les mutants.
+- **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE avant de lire §BH31.1 ; fabrique son propre scope ; vérifie qu'aucun actif en scope n'est dit écarté, ni l'inverse, et que la différence des cibles effectives est vide ; retire le correctif, montre qu'un test de comportement rougit, restaure.
+
+### BH31.8 Limites et hypothèses prises (BH31)
+- **hyp. 1308** — aucune traduction des libellés dans le code (§BH31.2, 1). SUIVI possible, à décider par l'utilisateur : les accepter, ou un importeur de scope YesWeHack ; ce serait un changement de scan, donc une tranche à part.
+- **hyp. 1309** — les 4 libellés du README viennent du brief ; leur orthographe exacte sur YesWeHack n'est pas vérifiée ici, et rien n'en dépend : le code ne lit que le jeton. Tout autre libellé suit la règle générale « un jeton à vous ⇒ `type-unknown` », sans en inventer.
+- **hyp. 1310** — un type mal tapé (`wbe`) était écarté en silence ; il est maintenant visible en `type-unknown`. Il n'est toujours pas scanné.
+- **hyp. 1311** — SUIVI : `campaign`, `hunt`, l'outil `recon` et le `status` du serveur MCP n'annoncent pas les écartés. La vue, elle, est à jour pour toute commande qui passe par `config.resolve_scope` ; les chemins non surveillés ne l'écrivent pas (S5.3).
+- **hyp. 1312** — SUIVIS, reste d'hyp. 884 : le bloc « Scope » de `hunt.md`, et le ré-export de `DroppedAsset` dans `security/__init__.py`, sans utilité tant que `_dropped_lines` est le seul lecteur.
+- **hyp. 1313** — 10 entrées et 120 caractères : un écran lisible, au pire ~15 Ko d'ASCII. Constantes privées, sans réglage.
+- **hyp. 1314** — un espace de travail qui a déjà des entrées écartées voit sa vue réécrite une fois au chargement suivant. Voulu ; `scope.json` n'est jamais touché.
+- **hyp. 1315** — version v1.110 (PLAN seul) ; I1026–I1033 et hyp. 1308–1315 vérifiés libres sur toutes les branches locales et distantes connues.
