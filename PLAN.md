@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.108 — BH37 (httpx-refused-count, §BH37, CONTRAT ; base 47e86af) : dans la note httpx de la recon, un lot REFUSÉ par `check_launch` (code 126, hors fenêtre horaire ou catégorie interdite, sans arrêt) était compté « probed », et un lot unique refusé ne laissait aucune trace. Il est maintenant compté à part (`refused: 2, not probed (refused): 70`), et les totaux tombent juste. Sans refus, la note est identique octet pour octet. COMPTAGE SEUL : lancements, débit, scope, résultats et `check_launch` inchangés. SEUL fichier `src/` : `tools/recon/external.py` (`run_httpx`) ; aucun test existant à amender (MESURÉ). I1004–I1009, hyp. 1261–1267.**
+> **Statut : v1.108.1 — BH37 (httpx-refused-count, §BH37, CONTRAT ; base 47e86af ; amendé une fois après revue PASS, avant tout commit de code) : dans la note httpx de la recon, un lot REFUSÉ par `check_launch` (code 126, hors fenêtre horaire ou catégorie interdite, sans arrêt) était compté « probed », et un lot unique refusé ne laissait aucune trace. Il est maintenant compté à part (`refused: 2, not probed (refused): 70`), et les totaux tombent juste. Sans refus, la note est identique octet pour octet. COMPTAGE SEUL : lancements, débit, scope, résultats et `check_launch` inchangés. SEUL fichier `src/` : `tools/recon/external.py` (`run_httpx`) ; aucun test existant à amender (MESURÉ). I1004–I1009, hyp. 1261–1267.**
 >
 > **Historique — v1.107.3 — BH36 (rf1-mutants, §BH36, CONTRAT ; base 093cdb7 ; amendé trois fois après revue, avant tout commit de test) : TESTS SEULS, `src/` identique octet pour octet, aucun changement de comportement. Le suivi des 3xx à la recon (RF1) gardait 5 mutants survivants connus, tous fonctionnels, et un 6e trou trouvé ici (M40) : 40/40 = 39 historiques + M40. Le « 40 mutants, 6 survivants » de la revue RF1 était une erreur de comptage : 39 et 5. **Les revues de BH36 ont trouvé plus grave : le code est correct, mais des règles de SÛRETÉ n'étaient pas testées au-delà du premier saut, budget épuisé, ni avec les options d'une vraie recon (`views_dir`).** Deux campagnes finies, MESURÉES, bornent maintenant ce qui est testé : 8 règles de la boucle × 11 conditions, et 6 arguments de l'appel × 16 états ; 9 survivants sur 184, tous classés au §BH36.5. 37 cas de test ajoutés à `tests/test_recon_follow_redirects.py`. I986–I1003, hyp. 1241–1260.**
 >
@@ -722,6 +722,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.108.1 (2026-12-26, BH37 — amendement après revue : la règle de reconnaissance et les lots qui suivent un refus sont mieux testés)** : base 2ea8f7d, avant le commit `feat`. Revue PASS, rien de bloquant. Aucun contrat de code changé, sauf une phrase de docstring ; mêmes deux fichiers. I1007 passe à 7 faux refus, `test_i1008_c_…` ajouté, mutants M20–M22 ; 51 cas deviennent 56. hyp. 1268. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.108 (2026-12-26, BH37 httpx-refused-count — un lot httpx refusé par le garde n'est plus compté « sondé »)** : contrat architect, base 47e86af, branche `feat/bh37-httpx-refused-count`. CONTRAT CHANGÉ : texte de la note de `run_httpx`, et seulement quand un lot est refusé ; ajout de `HTTPX_REFUSED_NOTE` et `_launch_refused`. Voir §BH37 (fin du fichier). I1004–I1009, hyp. 1261–1267. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.107.3 (2026-12-26, BH36 — 3e amendement après revue : l'appel de `follow_redirects` est testé avec les options d'une vraie recon)** : base 6d6dbb4, avant le commit de test. Aucun contrat de code changé, même fichier unique, un import de plus (`functools`). I1003, 4 cas ; mutant V01 (3e revue). Règle d'arrêt REMPLACÉE par deux campagnes finies et mesurées ; le « tous couverts » de v1.107.2 était faux. §BH36 resserré. hyp. 1257–1260. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.107.2 (2026-12-26, BH36 — 2e amendement après revue : le budget de requêtes, et la liste close des états dont une règle peut dépendre)** : base 1c98971, avant le commit de test. Aucun contrat de code changé, même fichier unique. I1000–I1002, 3 cas de test ; mutants S01–S05, S09, S25, S26, S28 (2e revue) et X39–X46 (architect). Règle d'arrêt des mutants au §BH36.5. hyp. 1253–1256. Débloque core-engineer, puis reviewer, puis verifier.
@@ -29256,8 +29257,9 @@ Chaque test vérifie un comportement observable : cibles katana dans l'ordre, re
 - **hyp. 1258** — (v1.107.3) toutes les options ensemble dans I1003, pas une par une : un mutant qui dépend d'une seule est tué quand même, et le cas « aucune option » est celui de tous les autres tests.
 - **hyp. 1259** — (v1.107.3) `functools.partial` plutôt qu'un paramètre de plus à `_rf` : l'aide a déjà `pipeline=`.
 
-## Incrément BH37 (httpx-refused-count) — un lot httpx refusé par le garde de lancement est compté « refusé », plus « sondé » (CONTRAT v1.108, 2026-12-26 ; base 47e86af)
+## Incrément BH37 (httpx-refused-count) — un lot httpx refusé par le garde de lancement est compté « refusé », plus « sondé » (CONTRAT v1.108.1, 2026-12-26 ; base 47e86af)
 
+> **Amendé une fois après revue** (PASS), avant tout commit de code, sans rien retirer : v1.108.1 (I1007 à 7 faux refus, `test_i1008_c_…`, M20–M22, docstring).
 > Périmètre : la NOTE de `run_httpx`, et elle seule. Nit n° 2 de l'audit MH1. Comptage uniquement : lancements, débit, scope, résultats et `check_launch` INCHANGÉS. Tout ce qui est noté MESURÉ l'a été sur un prototype, dans un clone jetable.
 
 ### BH37.1 Prémisse (Étape 0) — **Verdict : VRAIE** (MESURÉ à 47e86af, vrai `_GuardedRunner`)
@@ -29290,7 +29292,7 @@ Dans `run_httpx` :
 - deux compteurs, `refused` (lots) et `unlaunched` (cibles), incrémentés APRÈS le test `timed_out` (qui garde son `continue`) : un lot n'a donc qu'une catégorie. Le lot refusé suit ensuite le chemin actuel (`outputs.append(res.stdout)`, vide) : les données analysées sont les mêmes par construction ;
 - `probed = len(hosts) - unprobed - unlaunched` ;
 - résumé ajouté si `len(batches) > 1 or timed_out > 0 or refused > 0` ; puis `HTTPX_REFUSED_NOTE` si `refused > 0` ;
-- docstring : un paragraphe qui cite `BH37 (PLAN §BH37.3)`.
+- docstring : un paragraphe qui cite `BH37 (PLAN §BH37.3)` ; **(v1.108.1)** la phrase de MH1 sur la présence du résumé (« only when there is more than one batch or at least one timeout ») y ajoute le lot refusé : elle ne doit plus contredire BH37.
 
 **Texte de la note** (120 cibles, lots 2 et 3 refusés ; puis lot unique de 12 refusé) :
 ```
@@ -29307,11 +29309,11 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 - **I1004 — un lot refusé n'est ni sondé ni expiré** (vrai garde) : 120 cibles, fenêtre fermée après le 1er lot ⇒ 1 lancement, 3 `check_launch`, 1re note ci-dessus. Fermée d'emblée ⇒ 0 lancement, `targets probed: 0/120, …, refused: 3, not probed (refused): 120`.
 - **I1005 — un lot unique refusé est visible** (vrai garde ; fenêtre fermée, puis `ACTIVE_SCANNING` interdite) : 12 cibles ⇒ 2e note ci-dessus, `ran is True`, 0 lancement.
 - **I1006 — tout mélange tombe juste** : les 27 suites de 3 lots (50, 50, 20) parmi sondé, expiré, refusé ⇒ note ENTIÈRE attendue. Un lot sondé reste sondé, un lot expiré reste expiré, la somme vaut 120.
-- **I1007 — sans refus, l'étape est celle de 47e86af** : `run_httpx` de 47e86af exécuté par `git show` dans un module jetable (saut propre si absent). 12 et 120 cibles, dernier lot = sondé, expiré, ou un des 5 faux refus : 126 avec `sh: httpx: Permission denied` ; 126 sans `stderr` ; 126 avec `proxy refused [x]` ; 1 avec `refused [OUTSIDE_TIME_WINDOW]` ; 1 sans sortie. `ReconStep` égal, note et octets bruts compris ; `refused` absent de la note.
-- **I1008 — le scan est celui de 47e86af, refus compris** (vrai garde) : fenêtre jamais fermée, fermée d'emblée, après le 1er, le 2e, le 3e lot ⇒ mêmes lancements (argv, stdin, timeout, noms des variables d'environnement), 3 `check_launch("ACTIVE_SCANNING")`, `ReconStep` égal hors `note`, mêmes octets bruts. `test_i1008_b_…` : avec `window_halts=True`, `Halt("OUTSIDE_WINDOW")` toujours levé après 1 lancement.
+- **I1007 — sans refus, l'étape est celle de 47e86af** : `run_httpx` de 47e86af exécuté par `git show` dans un module jetable (saut propre si absent). 12 et 120 cibles, dernier lot = sondé, expiré, ou un des 7 faux refus (5 en v1.108) : 126 avec `sh: httpx: Permission denied` ; 126 sans `stderr` ; 126 avec `proxy refused [x]` ; 1 avec `refused [OUTSIDE_TIME_WINDOW]` ; 1 sans sortie ; **(v1.108.1)** 126 à `stdout` VIDE avec `sh: httpx: Permission denied` ; 126 à `stdout` vide avec `refused: x`. Ces deux-là parce que tous les 126 de v1.108 portaient une URL en `stdout` : la règle « 126 et `stdout` vide » survivait. `ReconStep` égal, note et octets bruts compris ; `refused` absent de la note.
+- **I1008 — le scan est celui de 47e86af, refus compris** (vrai garde) : fenêtre jamais fermée, fermée d'emblée, après le 1er, le 2e, le 3e lot ⇒ mêmes lancements (argv, stdin, timeout, noms des variables d'environnement), 3 `check_launch("ACTIVE_SCANNING")`, `ReconStep` égal hors `note`, mêmes octets bruts. `test_i1008_b_…` : avec `window_halts=True`, `Halt("OUTSIDE_WINDOW")` toujours levé après 1 lancement. **(v1.108.1)** `test_i1008_c_…` : 120 cibles, 1er lot refusé, puis la fenêtre s'ouvre ⇒ 2 lancements, 3 `check_launch`, mêmes lancements et même `ReconStep` (hors `note`) qu'à 47e86af ; note littérale : `targets probed: 70/120, not probed (timeout): 0, refused: 1, not probed (refused): 50`.
 - **I1009 — les deux passes d'une vraie recon le disent** (`run_recon_pipeline`, `h.test` et `192.0.2.10`, nmap 8443) : fenêtre fermée d'emblée ⇒ la ligne httpx entière de `tool_lines()`, avec `refused: 1, not probed (refused): 1` ; fermée après nmap ⇒ 1re ligne sans résumé, 2e ligne avec `targets probed: 0/1` et le refus.
 
-**Mutants** (liste CLOSE ; MESURÉ : 19/19 tués par le prototype) :
+**Mutants** (liste CLOSE, 22 ; MESURÉ sur le prototype : M1–M19 tués avec les tests de v1.108, M20–M22 avec ceux de v1.108.1) :
 
 | Mutant | Tué par |
 |---|---|
@@ -29334,15 +29336,18 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 | M17 lot refusé relancé | I1004, I1006, I1008 |
 | M18 lot expiré compté aussi comme refusé | I1006, I1007, I703, I705 |
 | M19 lots et cibles refusés inversés | I1004, I1005, I1006 |
+| M20 (revue) `returncode == 126 and not res.stdout` | I1007 |
+| M21 (revue) préfixe `refused` sans ` [` | I1007 |
+| M22 (revue) `timeout` changé pour les lots qui suivent un refus | I1008 (`_c_`) |
 
 ÉQUIVALENT (mesuré, attendu survivant) : `continue` après le comptage d'un refus ; la sortie d'un refus est toujours vide.
 
 ### BH37.5 Fichiers, fils-pièges, gate
-- **Tests existants à amender : AUCUN.** MESURÉ, tout commité dans le clone, suite complète : patch `src/` seul ⇒ 20506 passed, 2 skipped, comme à 47e86af ; patch + 51 cas ajoutés à `tests/test_multihost_fanout.py` + `PLAN.md` touché ⇒ **20557 passed, 2 skipped, 0 rouge**. Les gardes qui visent `external.py` sont déjà bornées à leurs commits.
+- **Tests existants à amender : AUCUN.** MESURÉ, tout commité dans le clone, suite complète : patch `src/` seul ⇒ 20506 passed, 2 skipped, comme à 47e86af ; patch + 51 cas ajoutés à `tests/test_multihost_fanout.py` + `PLAN.md` touché ⇒ **20557 passed, 2 skipped, 0 rouge**. **(v1.108.1)** 56 cas au lieu de 51 : **20562 passed, 2 skipped ATTENDUS**. 20557 est la mesure du prototype ; 20562 est un calcul (20506 + 56), tant que la gate ne l'a pas confirmé. Les gardes qui visent `external.py` sont déjà bornées à leurs commits.
 - Un fichier de test NEUF ferait rougir I669 (MESURÉ), qu'il faudrait élargir : d'où l'ajout au fichier de MH1, déjà dans sa liste (comme hyp. 1242).
 - **core-engineer** — liste CLOSE : `src/bughunter/tools/recon/external.py` (§BH37.3) et `tests/test_multihost_fanout.py` (imports, aides, I1004–I1009 à la fin ; tests existants intacts). Tout autre fichier, ou un rouge inattendu ⇒ STOP et signaler. Commit seulement sur PASS du reviewer ; ni merge, ni push, jamais `--no-verify`.
-- **Gate** : `./scripts/check.sh` VERTE, 2 skipped, compte en hausse vs 20506 ; `git diff --name-only 47e86af` == {`PLAN.md`, les deux fichiers ci-dessus}.
-- **reviewer** — comptage, note identique sans refus, aucun changement de scan ; joue les 19 mutants.
+- **Gate** : `./scripts/check.sh` VERTE, 20562 passed attendus (v1.108.1), 2 skipped ; `git diff --name-only 47e86af` == {`PLAN.md`, les deux fichiers ci-dessus}.
+- **reviewer** — comptage, note identique sans refus, aucun changement de scan ; joue les 22 mutants.
 - **verifier**, contexte frais — refait l'Étape 0 EN AVEUGLE avant de lire §BH37.1 ; fabrique son propre lot refusé ; retire le correctif et montre qu'un test rougit ; restaure.
 
 ### BH37.6 Limites et hypothèses prises (BH37)
@@ -29353,3 +29358,4 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 - **hyp. 1265** — SUIVI, préexistant : un lot httpx qui échoue autrement (programme qui ne démarre pas, code 1 ; script en 126) reste compté « sondé ». Hors de la demande, qui laisse les autres cas inchangés ; I1007 fige cet état, il ne l'approuve pas.
 - **hyp. 1266** — SUIVI, MESURÉ : un refus est tout aussi invisible pour les six autres outils. subfinder, katana, gau et nuclei notent `0 …` ; nmap `nmap XML unparsable` ; ffuf `no ffuf JSON report`. Hors périmètre.
 - **hyp. 1267** — version v1.108 (PLAN seul) ; I1004–I1009 et hyp. 1261–1267, libres sur toutes les branches locales et distantes connues.
+- **hyp. 1268** — (v1.108.1) M20–M22 viennent de la revue : le code est correct, seuls les tests laissaient passer ces trois variantes. Aucun nouvel I-number, I1007 et I1008 sont étendus.
