@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.109.1 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80 ; amendé une fois avant tout commit de code : la note OpenAPI ne compte plus comme regardées des origines jamais interrogées) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (dépassement ≤ 600 s, §BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1023, hyp. 1269–1286.**
+> **Statut : v1.109.2 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80 ; amendé deux fois avant tout commit de code : la note OpenAPI ne compte plus comme regardées des origines jamais interrogées, et un hôte que rien n'a contacté avant la coupe n'est plus dit muet) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (dépassement ≤ 600 s, §BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1023, hyp. 1269–1290.**
 >
 > **Historique — v1.108.1 — BH37 (httpx-refused-count, §BH37, CONTRAT ; base 47e86af ; amendé une fois après revue PASS, avant tout commit de code) : dans la note httpx de la recon, un lot REFUSÉ par `check_launch` (code 126, hors fenêtre horaire ou catégorie interdite, sans arrêt) était compté « probed », et un lot unique refusé ne laissait aucune trace. Il est maintenant compté à part (`refused: 2, not probed (refused): 70`), et les totaux tombent juste. Sans refus, la note est identique octet pour octet. COMPTAGE SEUL : lancements, débit, scope, résultats et `check_launch` inchangés. SEUL fichier `src/` : `tools/recon/external.py` (`run_httpx`) ; aucun test existant à amender (MESURÉ). I1004–I1009, hyp. 1261–1267.**
 >
@@ -724,6 +724,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.109.2 (2026-12-26, BH38 — amendement après revue, avant commit de code : un hôte jamais contacté était dit `no-response`)** : base 84a6028. Défaut REPRODUIT par le reviewer : httpx absent, coupe pendant katana ; le second hôte lisait `unknown: no-response` alors que rien ne l'avait contacté. CONTRAT CHANGÉ : (1) `assets.json`, une entrée de `truncated` gagne `never_asked`, seule source du verdict `not-reached` (la liste de phases disparaît) ; (2) `_TimeCap` gagne `asked`, `launched(result)`, et `_OutputTap` le nourrit (§BH38.3, §BH38.5) ; (3) `partial |= known`, sans les IP résolues, moitié sans effet sur un verdict ; (4) README, une phrase : une recon coupée remplace un inventaire plus complet. Sans coupe, sortie identique octet pour octet. AUCUN fichier ni re-borne de plus. I1015, I1017, I1020, I1021, I1023 étendus ; M41–M49 ; hyp. 1276 corrigée, hyp. 1287–1290. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.1 (2026-12-26, BH38 — amendement avant commit de code : deux étapes coupées disaient plus que ce qui a été fait)** : base 0cc9846. TEXTES CHANGÉS, seulement quand la recon est coupée : (1) étape `openapi`, `from N origin(s)` ne compte que les origines qui ont reçu au moins une requête, et le nombre de requêtes non envoyées devient `up to N` ; (2) étape httpx passe 1 sans aucune cible connue parce que subfinder a été coupé : `[skip] httpx: not reached (recon time cap)`, plus `[ran ] httpx: no in-scope hosts to probe`. js-extract, redirects et ligne finale relus, inchangés (§BH38.4). SEUL fichier `src/` touché de plus : aucun (`recon_pipeline.py`) ; aucune re-borne de plus. I1015, I1016 étendus ; tueur de M5 corrigé ; M35–M40 ; hyp. 1285–1286. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109 (2026-12-26, BH38 recon-time-cap — plafond de durée global de la recon, configurable, avec troncature notée)** : contrat architect, base e332c80, branche `feat/bh38-recon-deadline`. CONTRATS AJOUTÉS : `config.recon_max_seconds()` et `ReconMaxSecondsEnvError` ; `run_recon_pipeline(max_seconds=None)` ; `run_httpx(skip=None)` ; `ReconReport.truncated` ; clé OPTIONNELLE `truncated` de `assets.json` (schéma @2 inchangé, clé absente sans troncature) ; section `## Truncated at the recon time cap` de `recon.md` ; verdict de triage `unknown: not-reached` ; étape synthétique `time-cap`. Voir §BH38 (fin du fichier). Re-bornes : I636, I654, I665, I669, I673, I984. I1010–I1023, hyp. 1269–1284. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.108.1 (2026-12-26, BH37 — amendement après revue : la règle de reconnaissance et les lots qui suivent un refus sont mieux testés)** : base 2ea8f7d, avant le commit `feat`. Revue PASS, rien de bloquant. Aucun contrat de code changé, sauf une phrase de docstring ; mêmes deux fichiers. I1007 passe à 7 faux refus, `test_i1008_c_…` ajouté, mutants M20–M22 ; 51 cas deviennent 56. hyp. 1268. Débloque core-engineer, puis reviewer, puis verifier.
@@ -29400,16 +29401,30 @@ Notes comparées à des LITTÉRAUX, jamais dérivées de `HTTPX_REFUSED_NOTE`. �
 class _TimeCap:
     def __init__(self, seconds: float | None) -> None: ...  # None => _monotonic JAMAIS lu
     missed: dict[str, list[str]]                 # phase -> hôte de chaque chose non lancée
+    asked: set[str]                              # (v1.109.2) hôtes contre qui un outil a été lancé
     def enter(self, phase: str) -> None: ...     # phase courante ; inscrite si `missed` non vide
     def skip(self, items: Sequence[str]) -> bool: ...  # True => ne pas lancer ; items inscrits
+    def launched(self, result: CommandResult) -> None: ...  # (v1.109.2) un lancement est revenu
     def count(self) -> int: ...                  # non-lancements de la phase courante
-    def requests_note(self) -> str: ...
+    def requests_note(self, bound: str = "") -> str: ...
     def phases(self) -> list[dict[str, object]]: ...
     def note(self) -> str: ...
 ```
 - Créé en PREMIÈRE instruction de `run_recon_pipeline` ; horloge = le joint existant `_monotonic`, lu par son nom global à l'appel. Atteint quand `_monotonic() >= départ + max_seconds`. Sans plafond : zéro lecture d'horloge.
 - `skip([])` rend False tant que rien n'a été coupé : une recon dont il ne restait rien à faire n'est PAS tronquée, même finie après le plafond. Une fois quelque chose coupé, toute phase suivante est inscrite, même sans cible connue : ses cibles dépendaient de ce qui manque.
 - Étiquette inscrite : l'HÔTE seul, `_host_of(i if "://" in i else f"http://{i}") or i`. Jamais une URL (une requête peut porter un secret).
+
+- **(v1.109.2) Qui a été interrogé.** `skip` qui rend False retient les hôtes du lancement à venir (`_next`). `_OutputTap(runner, time_cap)` (second paramètre optionnel, `None` par défaut : les tests existants le construisent avec un seul) appelle `time_cap.launched(result)` au RETOUR de chaque lancement :
+```python
+if self._phase not in ("subfinder", "gau") and not _launch_refused(result):
+    self.asked.update(self._next)
+```
+  Un outil absent ou un home indisponible n'arrive jamais au runner, donc n'interroge personne ; un refus de `check_launch` non plus (`_launch_refused`, BH37, importé) ; subfinder et gau n'interrogent que des tiers. Un lot expiré compte comme interrogé, comme avant. Les requêtes natives ne sont pas suivies : elles ne partent que vers un hôte qui a déjà répondu à httpx, donc jamais `no-response`. Sans plafond, `skip` sort avant de rien retenir.
+- **(v1.109.2) Une adresse scannée qui a un port web, et pas encore de réponse, n'est pas interrogée** : seul httpx peut l'interroger. Juste avant la passe 2 :
+```python
+cap.asked -= {t.rpartition(":")[0] for t in targets} - {str(r["host"]) for r in pass1}
+```
+  Le lancement du lot la rajoute. Un hôte qui a répondu en passe 1 n'est pas retiré : seul son autre port manque.
 
 **Les points de contrôle** (liste CLOSE) :
 
@@ -29473,14 +29488,28 @@ Au plafond, le pipeline continue tout droit jusqu'à (9) et (10) : ledger, `asse
 - **`assets.json`** : clé `truncated`, présente UNIQUEMENT si la recon (ou, en campagne, une recon antérieure) a été coupée. Schéma @2 inchangé, lecteurs existants inchangés :
 ```json
 "truncated": [{"assets": ["*.ex.com"], "cap_seconds": 900.0,
-               "not_reached": [{"phase": "httpx", "hosts": ["a.ex.com"]}, {"phase": "ffuf", "hosts": []}]}]
+               "not_reached": [{"phase": "httpx", "hosts": ["a.ex.com"]}, {"phase": "ffuf", "hosts": []}],
+               "never_asked": ["a.ex.com"]}]
 ```
-  `assets` : actifs couverts par cette recon (`normalized`, triés). `cap_seconds` : le flottant reçu, donc `900.0 s` dans `recon.md` et `900 s` (`:g`) dans la ligne finale. `not_reached` : ordre du pipeline, hôtes distincts dans l'ordre de lancement.
+  `assets` : actifs couverts par cette recon (`normalized`, triés). `cap_seconds` : le flottant reçu, donc `900.0 s` dans `recon.md` et `900 s` (`:g`) dans la ligne finale. `not_reached` : ordre du pipeline, hôtes distincts dans l'ordre de lancement. **(v1.109.2)** `never_asked` : `sorted({str(x["host"]) for x in [*assets, *records.values()]} - cap.asked)`, les hôtes de l'inventaire et du ledger de CETTE recon que rien n'a interrogés ; toujours présente dans une entrée, liste vide comprise ; non rendue dans `recon.md`, où le groupe `not-reached` du triage la montre.
 - **`recon.md`** : section `## Truncated at the recon time cap`, juste après `# Recon`, avant le triage, rendue depuis cette clé, avec TOUS les hôtes. Liste vide ⇒ `targets not known`. Rien d'autre dans la vue ne bouge.
 - **`refresh_parameters_view`** (notebook, import Burp) ne réécrit que `## Parameters` et `## Surface triage` : la section reste, et le triage relit la clé dans `assets.json`. Fichier identique octet pour octet après un rafraîchissement sans changement (MESURÉ).
 - **Triage** (BH65), deux règles :
-  1. coupée ⇒ TOUS les hôtes de cette recon ont `partial` : aucun `skip` ne peut en sortir ;
-  2. un hôte sans aucune réponse et inscrit sous `httpx`, `nmap` ou `httpx_ports` lit `unknown: not-reached`, plus `unknown: no-response`, qui dirait qu'on l'a interrogé. Calculé dans `_triage` après `triage_hosts`, groupe placé en dernier ; `notebook/scoring.py` NON touché.
+  1. coupée ⇒ `partial |= known` : aucun `skip` ne peut en sortir. **(v1.109.2)** La moitié `{ip résolues}` est RETIRÉE : un `skip` exige une réponse httpx de l'hôte lui-même, une IP hors de `known` n'est jamais une cible httpx, et une fusion pose `partial` d'office. Son `evidence.partial` peut donc rester faux ; aucun verdict n'en dépend (la remettre laisse verts les tests de recon et de triage, MESURÉ sur trois fichiers : mutant équivalent, à ne pas compter) ;
+  2. **(v1.109.2)** un hôte `unknown: no-response` présent dans `never_asked` lit `unknown: not-reached`. RIEN d'autre n'est lu : ni la phase, ni `not_reached`. Calculé dans `_unasked`, après `triage_hosts`, groupe placé en dernier ; `notebook/scoring.py` NON touché. Le notebook, qui n'a que `assets.json`, rend le même verdict.
+- **(v1.109.2) Pourquoi pas la liste de phases** : `("httpx", "nmap", "httpx_ports")` manque l'hôte que httpx n'a jamais essayé (absent, home indisponible, lots refusés) ; y ajouter `katana` rendrait `not-reached` un hôte que httpx a interrogé et qui s'est tu. « Non atteint par une phase » ne dit pas « jamais interrogé ». Cas MESURÉS sur le prototype, recon coupée :
+
+| Cas | Verdict |
+|---|---|
+| httpx absent, home httpx indisponible, ou lot httpx refusé ; katana sur a, coupe avant b | a `no-response`, b `not-reached` |
+| httpx a interrogé a et b, muets ; coupe avant katana sur b | tous deux `no-response` |
+| `--no-crawl`, httpx absent, nmap sur une IP sans port web, coupe avant nuclei | IP `no-response`, a `not-reached` |
+| idem, nmap trouve 8080 sur l'IP, httpx ne peut pas l'interroger | IP `not-reached` |
+| coupe entre nmap et la passe 2, a a répondu en passe 1, l'IP non | `never_asked` == [IP], pas a |
+| hôte connu de gau seul, ou d'un apex passé à subfinder seul | `not-reached` |
+| campagne, A coupé puis B complet, puis A refait | A `not-reached`, puis plus |
+| rafraîchissement par le notebook | octets inchangés |
+| recon NON coupée, httpx absent | `no-response`, comme à e332c80 (hyp. 1287) |
 - **Fusion** (`merge_views`, campagne) : `_merge_truncated(prior, new, recon, guard)`. Une entrée antérieure perd les actifs que CETTE recon vient de refaire et ceux sortis du scope ; vide, elle disparaît ; puis celle de `new` s'ajoute. Donc A coupé puis B complet ⇒ A reste dit ; A refait en entier ⇒ il ne l'est plus. Un `truncated` écrit à la main ne lève jamais.
 - `bughunter recon` réécrit l'inventaire en entier, comme aujourd'hui : une recon complète efface la troncature ; une recon coupée remplace un inventaire complet (hyp. 1277).
 
@@ -29502,9 +29531,9 @@ Au plafond, le pipeline continue tout droit jusqu'à (9) et (10) : ledger, `asse
 | `cli.py` | amendées : `cmd_recon`, `_campaign_env`. AUCUN import ni nom neuf (`CLI_IMPORTS_SHA`, `CLI_NAMES_SHA` immobiles) |
 | `mcp/runtime.py` | amendée : `McpRuntime.run_recon`, UNE ligne `max_seconds=config.recon_max_seconds(),` |
 | `tools/recon/external.py` | ajoutée : `HTTPX_UNREACHED_NOTE` ; amendée : `run_httpx` |
-| `orchestrator/recon_pipeline.py` | ajoutées : `TIME_CAP_STEP_TOOL`, `TIME_CAP_NOTE`, `TIME_CAP_SKIPPED`, `TIME_CAP_REQUESTS`, `_MAX_NOTE_HOSTS`, `_MD_TRUNCATED_TITLE`, `_MD_TRUNCATED_LEGEND`, `_NOT_REACHED`, `_some`, `_TimeCap`, `_unasked`, `_md_truncated`, `_merge_truncated` ; amendées : `ReconReport`, `_ProbeLog`, `_triage`, `render_recon_md`, `run_recon_pipeline` ; import : `dataclasses.replace` |
+| `orchestrator/recon_pipeline.py` | ajoutées : `TIME_CAP_STEP_TOOL`, `TIME_CAP_NOTE`, `TIME_CAP_SKIPPED`, `TIME_CAP_REQUESTS`, `_MAX_NOTE_HOSTS`, `_MD_TRUNCATED_TITLE`, `_MD_TRUNCATED_LEGEND`, `_NOT_REACHED`, `_some`, `_TimeCap`, `_unasked`, `_md_truncated`, `_merge_truncated` ; amendées : `ReconReport`, `_OutputTap` (v1.109.2), `_ProbeLog`, `_triage`, `render_recon_md`, `run_recon_pipeline` ; imports : `dataclasses.replace`, `external._launch_refused` (v1.109.2) |
 
-`README.md` : un paragraphe « Time cap » avant « Every step's output is re-filtered » (réglage, une recon = un actif en campagne, dépassement, exit 0, pas de reprise). Ne pas écrire `recon.md` dans `cli.py` : `test_no_src_code_reads_recon_md` le refuse (MESURÉ).
+`README.md` : un paragraphe « Time cap » avant « Every step's output is re-filtered » (réglage, une recon = un actif en campagne, dépassement, exit 0, pas de reprise). **(v1.109.2)** Une phrase de plus, dans le même paragraphe : ``A truncated `bughunter recon` also replaces a fuller earlier `assets.json`; `endpoints.jsonl` loses nothing.`` Ne pas écrire `recon.md` dans `cli.py` : `test_no_src_code_reads_recon_md` le refuse (MESURÉ).
 
 **Re-bornes de tests, liste CLOSE.** MESURÉ : prototype complet, suite entière, ces 8 tests rouges et aucun autre.
 
@@ -29518,7 +29547,7 @@ Au plafond, le pipeline continue tout droit jusqu'à (9) et (10) : ledger, `asse
 | idem : `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | + `src/bughunter/mcp/runtime.py`, `tests/test_recon_time_cap.py` |
 | `test_campaign_recon_parity.py` : `test_i984_the_keywords_of_the_recon_and_the_request_bound` | + `max_seconds`, `None` pour tous les appels |
 
-Chaque re-borne porte `# BH38 (PLAN §BH38.7): per-FILE, compensated by I1023`. Avec elles et `PLAN.md` touché, tout commité : **20573 passed, 2 skipped** (20562 + 11 cas du prototype), 0 golden régénéré. I704, I887, I882, I885, I845, I929, I943, I957, I964, I985 ne rougissent pas : déjà bornées à leurs commits. **(v1.109.1)** Mesure de core-engineer sur le code de v1.109, tout commité : **20690 passed, 2 skipped** (20562 + 128 cas), n = 64 pour le monde de référence complet. Ces deux nombres BOUGENT avec cet amendement : la valeur finale est celle mesurée sur le code livré, pas une épingle. Tant que `tests/test_recon_time_cap.py` n'est PAS SUIVI par git, I824 et I845 rougissent, elles listent les fichiers non suivis (MESURÉ) : gate à jouer fichier commité ou indexé, sans rien re-borner.
+Chaque re-borne porte `# BH38 (PLAN §BH38.7): per-FILE, compensated by I1023`. Avec elles et `PLAN.md` touché, tout commité : **20573 passed, 2 skipped** (20562 + 11 cas du prototype), 0 golden régénéré. I704, I887, I882, I885, I845, I929, I943, I957, I964, I985 ne rougissent pas : déjà bornées à leurs commits. **(v1.109.1)** Mesure de core-engineer sur le code de v1.109, tout commité : **20690 passed, 2 skipped** (20562 + 128 cas), n = 64 pour le monde de référence complet. Ces deux nombres BOUGENT avec cet amendement : la valeur finale est celle mesurée sur le code livré, pas une épingle. Tant que `tests/test_recon_time_cap.py` n'est PAS SUIVI par git, I824 et I845 rougissent, elles listent les fichiers non suivis (MESURÉ) : gate à jouer fichier commité ou indexé, sans rien re-borner. **(v1.109.2)** Prototype de l'amendement sur l'implémentation en cours, tout commité dans un worktree jetable : **20705 passed, 2 skipped**, aucune re-borne de plus.
 
 **Tests neufs** : `tests/test_recon_time_cap.py`, NOUVEAU. BH37 avait évité un fichier neuf pour ne pas élargir I669 ; ici I669 doit l'être de toute façon (`mcp/runtime.py`).
 
@@ -29534,15 +29563,15 @@ Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_r
 - **I1012 — (c) plafond non atteint** : au-delà de la durée totale, et EXACTEMENT égal à elle ⇒ mêmes sorties qu'en I1011, aucune ligne `time-cap`.
 - **I1013 — (b)(d) balayage** : pour CHAQUE k de 1 à n-1 (n = lancements + requêtes de la recon entière), plafond k ⇒ la suite lancements + requêtes est exactement le PRÉFIXE de longueur k de la recon entière (argv, stdin, délais compris), `truncated` vrai, aucun `skip`, ledger, `assets.json` et `recon.md` relisibles, aucun fichier temporaire. MESURÉ sur le prototype (monde sans 3xx, n = 32) : vrai pour tout k.
 - **I1014 — la note httpx tombe juste** : les 64 suites de 3 lots (50, 50, 20) parmi sondé, expiré, refusé, non atteint ⇒ note ENTIÈRE attendue, somme 120. Sans non-atteint, note de e332c80.
-- **I1015 — la ligne finale** : littéral du §BH38.4 ; 5 hôtes puis `+N more` ; `targets not known` ; dernière des étapes ; `oos_drops` inchangé ; exit 0 de `bughunter recon`. Trois apex, subfinder coupé après le 1er. **(v1.109.1)** Deux apex, coupe après le 1er, aucun hôte trouvé ⇒ `  [skip] httpx: not reached (recon time cap)`, et `no in-scope hosts to probe` nulle part ; un seul apex, sans hôte, plafond franchi ensuite ⇒ `no in-scope hosts to probe` conservé, c'est vrai.
+- **I1015 — la ligne finale** : littéral du §BH38.4 ; 5 hôtes puis `+N more` ; `targets not known` ; dernière des étapes ; `oos_drops` inchangé ; exit 0 de `bughunter recon` ; le littéral de `truncated` porte `"never_asked": []` (v1.109.2). Trois apex, subfinder coupé après le 1er. **(v1.109.1)** Deux apex, coupe après le 1er, aucun hôte trouvé ⇒ `  [skip] httpx: not reached (recon time cap)`, et `no in-scope hosts to probe` nulle part ; un seul apex, sans hôte, plafond franchi ensuite ⇒ `no in-scope hosts to probe` conservé, c'est vrai.
 - **I1016 — non atteint ≠ sondé, phases natives** : coupe au milieu des favicons, des sauts, des specs, des `.js` ⇒ requêtes non envoyées absentes de `evidence.probes`, comptées `not sent`, `redirects` n'annonce que les sauts envoyés. **(v1.109.1)** Specs : les trois littéraux du §BH38.4, dont la coupe AU MILIEU d'une origine (juste avant `http://ex.org:8080/swagger.json`), hôte toujours listé sous `openapi`.
-- **I1017 — triage** : un mur 403 `skip` sur recon entière ne l'est plus coupé ; hôte jamais interrogé ⇒ `unknown: not-reached` ; hôte interrogé et muet, non inscrit ⇒ `no-response`.
+- **I1017 — triage** : un mur 403 `skip` sur recon entière ne l'est plus coupé ; hôte jamais interrogé ⇒ `unknown: not-reached` ; hôte interrogé et muet ⇒ `no-response`, même inscrit sous `katana`. **(v1.109.2)** Chaque ligne coupée de la table du §BH38.5, dont httpx absent, home indisponible et refusé, avec `recon.md` et un rafraîchissement ; `_unasked` seul : `never_asked` fait foi, un hôte inscrit sous une phase mais absent de `never_asked` garde son verdict, un hôte avec réponse aussi.
 - **I1018 — pas de fausse conclusion** : passe 1 coupée et vide ⇒ pas de racines de repli sous `katana` ; passe 1 complète et muette, coupée ensuite ⇒ repli conservé ; favicons coupés ⇒ pas de groupe de clones pour ces hôtes, et ils sont inscrits sous les phases suivantes ; notes MH1 inchangées.
 - **I1019 — un outil en cours n'est pas interrompu** : plafond franchi pendant un lancement ⇒ sa sortie est gardée et exploitée ; délais passés à `run` et `-maxtime` identiques à ceux de e332c80 ; nmap sans NSE : la relance a lieu.
-- **I1020 — fusion** : A coupé, B complet, B coupé, A complet, B complet ⇒ `[A]`, `[A]`, `[A, B]`, `[B]`, rien ; entrée à deux actifs réduite ; actif sorti du scope retiré ; `truncated` antérieur invalide (chaîne, nombre, liste de nombres) ⇒ aucune exception.
-- **I1021 — rafraîchissement** : `refresh_parameters_view` garde la section et le verdict `not-reached`.
+- **I1020 — fusion** : A coupé, B complet, B coupé, A complet, B complet ⇒ `[A]`, `[A]`, `[A, B]`, `[B]`, rien ; entrée à deux actifs réduite ; actif sorti du scope retiré ; `truncated` antérieur invalide (chaîne, nombre, liste de nombres) ⇒ aucune exception. **(v1.109.2)** A coupé d'emblée, B complet, A complet ⇒ A `not-reached`, `not-reached`, puis plus.
+- **I1021 — rafraîchissement** : `refresh_parameters_view` garde la section et le verdict `not-reached`, lu dans `never_asked` (v1.109.2).
 - **I1022 — campagne et arrêt** : un plafond NEUF par actif ; actif coupé ⇒ `RECON_DONE`, une seule recon, une note sans actif ni hôte ; après le plafond, 0 appel à `check_launch` ; AVANT, un kill lève toujours `Halt`.
-- **I1023 — périmètre compensé** (borné au commit qui ajoute ce fichier, modèle `_head()` d'I985 ; saut propre sans e332c80) : `mcp/runtime.py` == e332c80 plus sa seule ligne ; dans `cli.py`, seules `cmd_recon` et `_campaign_env` changent, imports égaux ; fichiers `src/` changés == les 5.
+- **I1023 — périmètre compensé** (borné au commit qui ajoute ce fichier, modèle `_head()` d'I985 ; saut propre sans e332c80) : `mcp/runtime.py` == e332c80 plus sa seule ligne ; dans `cli.py`, seules `cmd_recon` et `_campaign_env` changent, imports égaux ; dans `recon_pipeline.py`, `_OutputTap` amendée et `_launch_refused` importé (v1.109.2) ; fichiers `src/` changés == les 5.
 
 **Mutants à tuer** (M1–M34 MESURÉS par core-engineer sur le code de v1.109, non commité : 52 variantes, toutes tuées ; à rejouer avec M35–M40 sur le code amendé) :
 
@@ -29565,7 +29594,7 @@ Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_r
 | M20 `enter` inscrit toujours la phase | I1011, I1012 |
 | M21 `skip([])` vrai après le plafond sans rien de coupé | I1012 |
 | M22 `partial` non étendu à tous les hôtes | I1017 |
-| M23 `not-reached` appliqué à un hôte non inscrit, ou jamais | I1017 |
+| M23 `not-reached` appliqué à un hôte absent de `never_asked`, ou jamais | I1017 |
 | M24 repli sans la condition `"httpx" not in cap.missed` | I1018 |
 | M25 hôtes sans favicon demandé gardés dans les clones | I1018 |
 | M26 délai de l'outil réduit au temps restant | I1013, I1019 |
@@ -29583,6 +29612,15 @@ Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_r
 | M38 (v1.109.1) `up to ` retiré, ou ajouté aux autres phases | I1015, I1016 |
 | M39 (v1.109.1) étape httpx sans cible : condition retirée, `no in-scope hosts to probe` revient | I1015 |
 | M40 (v1.109.1) `not targets` retiré : toute passe 1 coupée d'emblée perd sa note de lots | I1015, MESURÉ |
+| M41 (v1.109.2) règle de v1.109.1 : phases `httpx`, `nmap`, `httpx_ports` | I1017, MESURÉ |
+| M42 (v1.109.2) la même plus `katana` | I1017 (interrogé et muet), MESURÉ |
+| M43 (v1.109.2) lancement refusé compté comme interrogé | I1017 (refusé), MESURÉ |
+| M44 (v1.109.2) `subfinder` ou `gau` compté comme interrogeant (2 mutants) | I1017 (source passive), MESURÉ |
+| M45 (v1.109.2) `asked` rempli dans `skip`, avant le lancement | I1017 (home indisponible, refusé, source passive), MESURÉ |
+| M46 (v1.109.2) `cap.asked -= …` retiré | I1017, I1019, MESURÉ |
+| M47 (v1.109.2) sans `- {hôtes de pass1}` | I1017 (hôte qui a répondu), MESURÉ |
+| M48 (v1.109.2) `never_asked` sans `assets`, ou sans `records` (2 mutants) | I1017, MESURÉ |
+| M49 (v1.109.2) `_OutputTap` n'appelle pas `launched` | I1015, I1017, I1021, MESURÉ |
 
 ### BH38.9 Limites et hypothèses prises (BH38)
 - **hyp. 1269** — désactivé par défaut (§BH38.2).
@@ -29592,7 +29630,7 @@ Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_r
 - **hyp. 1273** — un plafond par actif en campagne, pas un budget de campagne : celle-ci a déjà `max_iterations`, plafond horaire et fenêtres.
 - **hyp. 1274** — exit 0 (§BH38.6).
 - **hyp. 1275** — clé optionnelle dans `assets.json` @2 plutôt que @3 : additive, et la vue doit pouvoir être re-rendue après une fusion.
-- **hyp. 1276** — `unknown: not-reached` est prudent : une IP d'actif URL interrogée par httpx sans réponse, puis non scannée par nmap, le reçoit aussi.
+- **hyp. 1276** — (corrigée v1.109.2) une IP d'actif URL interrogée par httpx sans réponse, puis non scannée par nmap, lit désormais `no-response`, ce qui est exact. Reste prudent : la même IP, si nmap lui trouve un autre port web non interrogé, lit `not-reached`.
 - **hyp. 1277** — pas de reprise : la recon suivante repart du début, et avec le même plafond coupe à peu près au même endroit. Une recon CLI coupée remplace un inventaire complet antérieur, comme le fait déjà une recon dont des lots expirent ; le ledger, lui, ne perd rien. SUIVI possible.
 - **hyp. 1278** — un outil absent peut figurer dans `not reached` : après le plafond, on n'a pas cherché s'il était installé. Vrai dans les deux cas.
 - **hyp. 1279** — sans client HTTP (`http=None`, tests seulement), les phases natives sont inscrites quand même après une coupe ; les trois appelants réels passent un client.
@@ -29603,3 +29641,7 @@ Notes et sections comparées à des LITTÉRAUX. Monde de référence : `_world_r
 - **hyp. 1284** — version v1.109 (PLAN seul) ; I1010–I1023 et hyp. 1269–1284 vérifiés libres sur toutes les branches locales et distantes connues.
 - **hyp. 1285** — (v1.109.1) on compte les origines interrogées et on borne les requêtes par `up to`, plutôt que d'annoncer un nombre d'origines non atteintes : une origine coupée au milieu serait dans les deux comptes, et la somme ne tomberait plus juste. Les hôtes sont déjà nommés dans la ligne `time-cap`.
 - **hyp. 1286** — (v1.109.1) une phase native entièrement coupée garde `[ran ]`, comme un httpx entièrement refusé (BH37) : c'est sa note qui dit que rien n'est parti.
+- **hyp. 1287** — (v1.109.2) SUIVI, préexistant : recon NON coupée où httpx est absent ou refusé, ou hôte connu de gau seul ⇒ `no-response` sans avoir été interrogé. Le corriger changerait la sortie sans plafond, interdit ici.
+- **hyp. 1288** — (v1.109.2) `never_asked` ne connaît que CETTE recon : un hôte que seul un ledger antérieur ou un import Burp connaît garde `no-response` ; en campagne, un hôte de l'entrée coupée de A interrogé depuis par la recon de B reste `not-reached` jusqu'à ce que A soit refait (comme hyp. 1280).
+- **hyp. 1289** — (v1.109.2) « interrogé » = lancé : un outil qui échoue au démarrage (rc 1) ou un httpx qui plante compte comme ayant interrogé son lot. Suite d'hyp. 1265, que `CommandResult` ne permet pas de distinguer sans toucher I704.
+- **hyp. 1290** — (v1.109.2) tous les lots httpx coupés laissent un fichier brut httpx vide sous `raw/`, comme un httpx entièrement refusé. Laissé tel quel : la note dit `targets probed: 0/N`.
