@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import itertools
 import json
 import re
 import subprocess
@@ -20,6 +21,7 @@ import types
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +49,15 @@ from bughunter.orchestrator.recon_pipeline import (
     ReconReport,
     run_recon_pipeline,
 )
-from bughunter.security import Scope, ScopeGuard, detect_scope_asset
+from bughunter.security import (
+    Halt,
+    HaltSource,
+    KillSwitch,
+    Scope,
+    ScopeGuard,
+    TimeWindow,
+    detect_scope_asset,
+)
 from bughunter.security.policy import ExecutionPolicy
 from bughunter.tools.base import RunCtx
 from bughunter.tools.http import HttpClient
@@ -68,6 +78,7 @@ from bughunter.tools.recon.external import (
 )
 from bughunter.tools.recon.jsextract import MAX_JS_FILES
 from bughunter.tools.recon.openapi import MAX_SPEC_ORIGINS
+from test_recon_orchestration import _nmap_xml, _scope
 
 REPO = Path(__file__).resolve().parent.parent
 MH1_BASE = "746662f"
@@ -1116,3 +1127,261 @@ def test_i715_tripwire_excludes_are_the_declared_multiset() -> None:
         # a re-punctuated existing line ("]" -> ",") shows as -/+: compare as multisets
         assert excludes(added) - excludes(removed) == Counter(expected), rel
         assert excludes(removed) - excludes(added) == Counter(), rel
+
+
+# === BH37 (PLAN §BH37.4): a batch the launch gate refuses is not "probed" - I1004-I1009 ========
+
+BH37_BASE = "47e86af"
+SEEN = "0 live in-scope URL(s), 0 dropped out of scope"
+OK, TIMEOUT, REFUSED = "ok", "timeout", "refused"
+
+
+def _epoch(hour: int) -> float:
+    return datetime(2023, 11, 14, hour, tzinfo=UTC).timestamp()
+
+
+@dataclass
+class Tool:
+    """Fake tools below the gate; ``close_after`` = the launch that ends the time window."""
+
+    close_after: int | None = None
+    now: float = _epoch(10)
+    launches: list[tuple[Any, ...]] = field(default_factory=list)
+    nmap: str = ""
+
+    def available(self, tool: str) -> bool:
+        return tool in ("httpx", "nmap")
+
+    def run(self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
+            env: Mapping[str, str] | None = None, cwd: str | None = None) -> CommandResult:
+        self.launches.append((tuple(argv), stdin, timeout, sorted(env or {}), cwd is None))
+        if len(self.launches) == self.close_after:
+            self.now = _epoch(20)
+        if argv[0] == "nmap":
+            return CommandResult(True, 0, self.nmap, "")
+        out = "".join(json.dumps({"url": u if "://" in u else f"https://{u}/",
+                                  "status_code": 200}) + "\n"
+                      for u in (stdin or "").split("\n"))
+        return CommandResult(True, 0, out, "")
+
+
+@dataclass
+class Gate:
+    guard: ScopeGuard
+    tool: Tool
+    runner: Any
+    checks: list[str]
+
+
+def _gate(tool: Tool, monkeypatch: pytest.MonkeyPatch, *, forbidden: tuple[str, ...] = (),
+          halts: HaltSource | None = None) -> Gate:
+    guard = ScopeGuard(
+        [detect_scope_asset("*.host-a.test")],
+        ExecutionPolicy(required_user_agent="bh/1.0", requests_per_second=7,
+                        time_windows=[TimeWindow("09:00", "17:00", "UTC")],
+                        forbidden_categories=list(forbidden)),  # type: ignore[arg-type]
+        clock=lambda: tool.now, halts=halts)
+    checks: list[str] = []
+    real = guard.check_launch
+
+    def spy(category: Any) -> Any:
+        checks.append(category)
+        return real(category)
+
+    monkeypatch.setattr(guard, "check_launch", spy)
+    return Gate(guard, tool, rp._GuardedRunner(tool, guard, 7), checks)
+
+
+def _run(gate: Gate, root: Path, n: int, fn: Callable[..., Any] = run_httpx) -> Any:
+    return fn(gate.runner, gate.guard, _hx_ctx(root), _hosts(n),
+              ReconIdentity.from_guard(gate.guard), timeout=33.0)
+
+
+def test_i1004_a_batch_refused_by_the_real_gate_is_neither_probed_nor_timed_out(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = _gate(Tool(close_after=1), monkeypatch)
+    step = _run(gate, tmp_path / "a", 120)
+    assert len(gate.tool.launches) == 1 and len(gate.checks) == 3
+    assert step.note == (
+        "50 live in-scope URL(s), 0 dropped out of scope; batches: 3, timed out: 0, "
+        "targets probed: 50/120, not probed (timeout): 0, refused: 2, not probed (refused): 70")
+    gate = _gate(Tool(now=_epoch(20)), monkeypatch)
+    assert _run(gate, tmp_path / "b", 120).note == (
+        f"{SEEN}; batches: 3, timed out: 0, targets probed: 0/120, not probed (timeout): 0, "
+        "refused: 3, not probed (refused): 120")
+    assert gate.tool.launches == []
+
+
+@pytest.mark.parametrize("case", ["window", "category"])
+def test_i1005_a_single_refused_batch_is_visible(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    gate = (_gate(Tool(now=_epoch(20)), monkeypatch) if case == "window"
+            else _gate(Tool(), monkeypatch, forbidden=("ACTIVE_SCANNING",)))
+    step = _run(gate, tmp_path, 12)
+    assert gate.tool.launches == [] and step.ran is True
+    assert step.note == (f"{SEEN}; batches: 1, timed out: 0, targets probed: 0/12, "
+                         "not probed (timeout): 0, refused: 1, not probed (refused): 12")
+
+
+@dataclass
+class Canned:
+    """One canned result per batch, in order."""
+
+    results: list[CommandResult]
+    sent: list[str | None] = field(default_factory=list)
+
+    def available(self, tool: str) -> bool:
+        return True
+
+    def run(self, argv: list[str], *, stdin: str | None = None, timeout: float = 120.0,
+            env: Mapping[str, str] | None = None, cwd: str | None = None) -> CommandResult:
+        self.sent.append(stdin)
+        return self.results[len(self.sent) - 1]
+
+
+CANNED = {
+    OK: CommandResult(True, 0, "", ""),
+    TIMEOUT: CommandResult(True, 1, "", "t/o", timed_out=True),
+    REFUSED: CommandResult(True, 126, "", "refused [OUTSIDE_TIME_WINDOW]"),
+}
+
+
+def _canned(root: Path, monkeypatch: pytest.MonkeyPatch, n: int, results: list[CommandResult],
+            fn: Callable[..., Any] = run_httpx) -> Any:
+    gate = _gate(Tool(), monkeypatch)
+    gate.runner = Canned(results)
+    return _run(gate, root, n, fn)
+
+
+@pytest.mark.parametrize("kinds", list(itertools.product((OK, TIMEOUT, REFUSED), repeat=3)),
+                         ids="-".join)
+def test_i1006_every_mix_adds_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                 kinds: tuple[str, ...]) -> None:
+    size = {k: sum(s for s, x in zip((50, 50, 20), kinds, strict=True) if x == k)
+            for k in (OK, TIMEOUT, REFUSED)}
+    assert sum(size.values()) == 120
+    want = (f"{SEEN}; batches: 3, timed out: {kinds.count(TIMEOUT)}, targets probed: "
+            f"{size[OK]}/120, not probed (timeout): {size[TIMEOUT]}")
+    if REFUSED in kinds:
+        want += f", refused: {kinds.count(REFUSED)}, not probed (refused): {size[REFUSED]}"
+    assert _canned(tmp_path, monkeypatch, 120, [CANNED[k] for k in kinds]).note == want
+
+
+def _bh37_base_run_httpx(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
+    probe = _git("cat-file", "-e", f"{BH37_BASE}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip(f"git history unavailable: {BH37_BASE} is absent")
+    name = "bughunter.tools.recon._bh37_base_external"
+    module = types.ModuleType(name)
+    module.__package__ = "bughunter.tools.recon"
+    monkeypatch.setitem(sys.modules, name, module)
+    exec(compile(_show("src/bughunter/tools/recon/external.py", BH37_BASE), name, "exec"),
+         module.__dict__)
+    fn: Callable[..., Any] = module.run_httpx
+    return fn
+
+
+def _view(step: Any, *, note: bool) -> dict[str, Any]:
+    view = asdict(step)
+    view["raw"] = Path(view.pop("raw_ref")).read_bytes()
+    if not note:
+        del view["note"]
+    return view
+
+
+LIVE = json.dumps({"url": "https://h000.host-a.test/", "status_code": 200}) + "\n"
+NOT_A_REFUSAL = {
+    "wrapper-126": CommandResult(True, 126, LIVE, "sh: httpx: Permission denied"),
+    "126-no-stderr": CommandResult(True, 126, LIVE, ""),
+    "126-quoting": CommandResult(True, 126, LIVE, "proxy refused [x]"),
+    "wrapper-126-silent": CommandResult(True, 126, "", "sh: httpx: Permission denied"),
+    "126-no-bracket": CommandResult(True, 126, "", "refused: x"),
+    "other-code": CommandResult(True, 1, LIVE, "refused [OUTSIDE_TIME_WINDOW]"),
+    "not-started": CommandResult(True, 1, "", "[Errno 13] Permission denied"),
+}
+
+
+@pytest.mark.parametrize("n", [12, 120])
+@pytest.mark.parametrize("last", [*NOT_A_REFUSAL, OK, TIMEOUT])
+def test_i1007_without_a_refusal_the_step_is_the_base_one(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, n: int, last: str) -> None:
+    base = _bh37_base_run_httpx(monkeypatch)
+    result = {**CANNED, **NOT_A_REFUSAL}[last]
+    results = [CANNED[TIMEOUT], CANNED[OK]][: 0 if n == 12 else 2] + [result]
+    new = _canned(tmp_path / "new", monkeypatch, n, results)
+    old = _canned(tmp_path / "old", monkeypatch, n, results, base)
+    assert _view(new, note=True) == _view(old, note=True)
+    assert "refused" not in new.note
+
+
+@pytest.mark.parametrize("close_after", [None, 0, 1, 2, 3])
+def test_i1008_the_scan_is_the_base_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                        close_after: int | None) -> None:
+    base = _bh37_base_run_httpx(monkeypatch)
+    seen = []
+    for name, fn in (("new", run_httpx), ("old", base)):
+        gate = _gate(Tool(close_after=close_after, now=_epoch(20 if close_after == 0 else 10)),
+                     monkeypatch)
+        step = _run(gate, tmp_path / name, 120, fn)
+        assert len(gate.tool.launches) == (3 if close_after is None else close_after)
+        assert gate.checks == ["ACTIVE_SCANNING"] * 3
+        seen.append((gate.tool.launches, _view(step, note=False)))
+    assert seen[0] == seen[1]
+
+
+def test_i1008_b_a_refusal_that_halts_still_halts(tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    halts = HaltSource(kill=KillSwitch((tmp_path / "KILL",)), window_halts=True)
+    gate = _gate(Tool(close_after=1), monkeypatch, halts=halts)
+    with pytest.raises(Halt) as info:
+        _run(gate, tmp_path, 120)
+    assert info.value.kind == "OUTSIDE_WINDOW" and len(gate.tool.launches) == 1
+
+
+def test_i1008_c_batches_after_a_refused_one_are_launched_as_before(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = _bh37_base_run_httpx(monkeypatch)
+    seen, notes = [], []
+    for name, fn in (("new", run_httpx), ("old", base)):
+        gate = _gate(Tool(now=_epoch(20)), monkeypatch)
+        check = gate.guard.check_launch
+
+        def then_open(category: Any, check: Any = check, tool: Tool = gate.tool) -> Any:
+            decision = check(category)
+            tool.now = _epoch(10)  # the window opens right after the first (refused) check
+            return decision
+
+        monkeypatch.setattr(gate.guard, "check_launch", then_open)
+        step = _run(gate, tmp_path / name, 120, fn)
+        assert [stdin for _, stdin, *_ in gate.tool.launches] == [
+            "\n".join(_hosts(120)[50:100]), "\n".join(_hosts(120)[100:])]
+        assert gate.checks == ["ACTIVE_SCANNING"] * 3
+        seen.append((gate.tool.launches, _view(step, note=False)))
+        notes.append(step.note)
+    assert seen[0] == seen[1]
+    assert notes[0] == (
+        "70 live in-scope URL(s), 0 dropped out of scope; batches: 3, timed out: 0, "
+        "targets probed: 70/120, not probed (timeout): 0, refused: 1, not probed (refused): 50")
+
+
+def test_i1009_both_httpx_passes_of_a_recon_report_their_refusals(tmp_path: Path) -> None:
+    ip = "192.0.2.10"
+    window = [TimeWindow("09:00", "17:00", "UTC")]
+    notes = {}
+    for close_after in (0, 2):
+        tool = Tool(close_after=close_after, now=_epoch(10 if close_after else 20),
+                    nmap=_nmap_xml({ip: [(8443, "https")]}))
+        scope = _scope(["h.test", ip])
+        guard = ScopeGuard(scope.assets, ExecutionPolicy(
+            required_user_agent="t/1.0", requests_per_second=5, time_windows=window),
+            clock=lambda t=tool: t.now)
+        root = tmp_path / str(close_after)
+        report = rp.run_recon_pipeline(
+            scope=scope, guard=guard, ctx=_hx_ctx(root), memory=Memory(root / "state"),
+            runner=tool)
+        notes[close_after] = [ln for ln in report.tool_lines() if "] httpx" in ln]
+    tail = "not probed (timeout): 0, refused: 1, not probed (refused): 1 [oos: 0 dropped]"
+    assert notes[0] == [f"  [ran ] httpx: {SEEN}; batches: 1, timed out: 0, "
+                        f"targets probed: 0/1, {tail}"]
+    assert len(notes[2]) == 2 and "batches" not in notes[2][0]
+    assert notes[2][1].endswith(f"targets probed: 0/1, {tail}")

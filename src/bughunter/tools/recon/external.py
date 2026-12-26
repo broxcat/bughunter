@@ -941,6 +941,15 @@ def _parse_httpx(stdout: str, guard: ScopeGuard) -> tuple[list[dict[str, object]
 HTTPX_BATCH_SIZE: Final = 50
 HTTPX_BATCH_NOTE: Final = ("; batches: {batches}, timed out: {timed_out}, targets probed: "
                            "{probed}/{total}, not probed (timeout): {unprobed}")
+# BH37 (PLAN §BH37.3): appended after HTTPX_BATCH_NOTE only when a batch was refused.
+HTTPX_REFUSED_NOTE: Final = ", refused: {refused}, not probed (refused): {unlaunched}"
+
+
+def _launch_refused(res: CommandResult) -> bool:
+    """True for the result the recon launch gate returns INSTEAD of launching the tool
+    (``refused [<reason>]`` with code 126). The code alone is not enough: a tool that really
+    ran can exit 126 too. PURE."""
+    return res.returncode == 126 and res.stderr.startswith("refused [")
 
 
 def _join_outputs(chunks: list[str]) -> str:
@@ -982,9 +991,13 @@ def run_httpx(
     (``CommandResult.timed_out``) has its output ignored and its targets counted as not
     probed; every other batch is kept. A private HOME that cannot be created for ANY batch
     fails the whole step closed. The batch summary is appended to the note only when there
-    is more than one batch or at least one timeout.
+    is more than one batch, at least one timeout or at least one refused batch (BH37).
 
-    HL1 (PLAN §HL1.3): the argv ends with :func:`_httpx_accept_args`."""
+    HL1 (PLAN §HL1.3): the argv ends with :func:`_httpx_accept_args`.
+
+    BH37 (PLAN §BH37.3): a batch refused by the launch gate (:func:`_launch_refused`) was
+    never sent: its targets are counted as refused, neither probed nor timed out. Counting
+    only, nothing else changes."""
     if not runner.available(HTTPX):
         return _skipped(HTTPX, "httpx not installed")
     if not hosts:
@@ -999,6 +1012,8 @@ def run_httpx(
     outputs: list[str] = []
     timed_out = 0
     unprobed = 0
+    refused = 0
+    unlaunched = 0
     for batch in batches:
         res = launch_isolated(runner, HTTPX, argv, source=source, stdin="\n".join(batch),
                               timeout=timeout)
@@ -1008,6 +1023,9 @@ def run_httpx(
             timed_out += 1
             unprobed += len(batch)
             continue
+        if _launch_refused(res):
+            refused += 1
+            unlaunched += len(batch)
         outputs.append(res.stdout)
     stdout = _join_outputs(outputs)
     raw_ref = write_raw(ctx, HTTPX, stdout, "jsonl")
@@ -1015,11 +1033,13 @@ def run_httpx(
     live_hosts = sorted({str(e["host"]) for e in endpoints if e["host"]})
     live_urls = _dedupe(str(e["url"]) for e in endpoints)
     note = f"{len(live_urls)} live in-scope URL(s), {dropped} dropped out of scope"
-    if len(batches) > 1 or timed_out > 0:
+    if len(batches) > 1 or timed_out > 0 or refused > 0:
         note += HTTPX_BATCH_NOTE.format(
-            batches=len(batches), timed_out=timed_out, probed=len(hosts) - unprobed,
-            total=len(hosts), unprobed=unprobed,
+            batches=len(batches), timed_out=timed_out,
+            probed=len(hosts) - unprobed - unlaunched, total=len(hosts), unprobed=unprobed,
         )
+    if refused > 0:
+        note += HTTPX_REFUSED_NOTE.format(refused=refused, unlaunched=unlaunched)
     return ReconStep(
         tool=HTTPX, ran=True, hosts=live_hosts, urls=live_urls, endpoints=endpoints,
         raw_ref=raw_ref, dropped_out_of_scope=dropped, note=note,
