@@ -618,6 +618,10 @@ BH72_HTTP_NAMES = {"_REQUEST", "_left", "_check_time", "_BoundedStream", "_Bound
                    "_bounded"}
 BH72_HTTP_IMPORTS = {"bughunter.config", "collections.abc.Iterable", "httpcore", "socket", "ssl",
                      "threading", "typing.Any"}
+# BH72 part B (PLAN §BH72.15): the TLS trust of single origins, given beside the client
+BH72_TLS_NAMES = {"_NO_CHECK_TIME", "_PinnedContext", "_trusting", "_ByOrigin", "_by_origin"}
+BH72_TLS_IMPORTS = {"bughunter.security.scope.TlsTrust", "ipaddress"}
+BH72_TRUSTS = "(a.tls for a in guard.assets) if client is None else ()"
 
 
 def _expr(source: str) -> ast.expr:
@@ -696,6 +700,12 @@ def _stripped_http(source: str) -> dict[str, str]:
              if _dump(n) == _dump(ast.parse(BH72_LIMIT).body[0])]
     built_client = init.body[at + 1]
     assert isinstance(built_client, ast.Assign) and isinstance(built_client.value, ast.Call)
+    # BH72 part B (PLAN §BH72.15): the usual client goes FIRST to ``_by_origin``, whole
+    assert _dump(built_client.value.func) == _dump(_expr("_by_origin"))
+    assert not built_client.value.keywords
+    built_client.value, trusts, wait = built_client.value.args
+    assert (_dump(trusts), _dump(wait)) == (_dump(_expr(BH72_TRUSTS)), _dump(_expr("timeout")))
+    assert isinstance(built_client.value, ast.Call)
     assert _dump(built_client.value.func) == _dump(_expr("_bounded"))
     (built_client.value,) = built_client.value.args
     del init.body[at]
@@ -730,9 +740,11 @@ def test_i629_d_http_py_is_the_base_plus_the_three_additions() -> None:
     assert _stripped_http(source) == HTTP_AST_PINS
     defs, names, imports = _http_parts(source)
     # S18-E (PLAN §S18E.11(A)1): + exactly the S18-E names, imports and methods.
-    assert names == BASE_HTTP_NAMES | ADDED_HTTP_NAMES | S18E_HTTP_NAMES | BH72_HTTP_NAMES
+    assert names == BASE_HTTP_NAMES | ADDED_HTTP_NAMES | S18E_HTTP_NAMES | (
+        BH72_HTTP_NAMES | BH72_TLS_NAMES)
     assert imports == BASE_HTTP_IMPORTS | ADDED_HTTP_IMPORTS | S18E_HTTP_IMPORTS | {
-        ".base.SentRequest"} | BH72_HTTP_IMPORTS  # RE1 (PLAN §RE1.9), BH72 (PLAN §BH72.6)
+        ".base.SentRequest"} | BH72_HTTP_IMPORTS | (  # RE1 (PLAN §RE1.9), BH72 (PLAN §BH72.6)
+            BH72_TLS_IMPORTS)
     methods = {n.split(".", 1)[1] for n in defs if n.startswith("HttpClient.")}
     base_methods = {n.split(".", 1)[1] for n in HTTP_AST_PINS if n.startswith("HttpClient.")}
     assert methods == base_methods | {"availability_signals"} | S18E_HTTP_METHODS

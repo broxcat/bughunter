@@ -36,10 +36,15 @@ BH72 (§BH72.3): one request, from its connection to the last byte of its body, 
 wait only). Past it httpcore raises ITS OWN timeout, an ordinary transport error. The pacing and
 the RATE_LIMITED waits are not counted; name resolution is not bounded, nor is a TLS exchange that
 drips behind an ``https://`` proxy.
+
+BH72 (§BH72.13): the certificate of every server is verified as usual, except for the https
+origins whose asset has a ``tls`` in ``scope.json``: each has a client of its own, which no request
+to another host or port ever uses. Nothing here turns the verification off for all origins.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import os
 import socket
@@ -58,6 +63,7 @@ import httpx
 from bughunter import config
 from bughunter.security import Decision, ScopeGuard, halt_for
 from bughunter.security.policy import TestCategory
+from bughunter.security.scope import TlsTrust
 from bughunter.security.scope_guard import RateLimiter
 
 from .base import ScopeViolation, SentRequest
@@ -224,7 +230,14 @@ class _BoundedStream(httpcore.NetworkStream):
 
     def start_tls(self, ssl_context: ssl.SSLContext, server_hostname: str | None = None,
                   timeout: float | None = None) -> httpcore.NetworkStream:
-        return _BoundedStream(self._own.start_tls(ssl_context, server_hostname, _left(timeout)))
+        stream = self._own.start_tls(ssl_context, server_hostname, _left(timeout))
+        if isinstance(ssl_context, _PinnedContext):  # before the first byte of the request
+            shown = stream.get_extra_info("ssl_object")
+            if shown is None or shown.getpeercert(True) != ssl_context.certificate:
+                stream.close()
+                raise httpcore.ConnectError(
+                    "the server's certificate is not the one scope.json gives")
+        return _BoundedStream(stream)
 
     def get_extra_info(self, info: str) -> Any:
         return self._own.get_extra_info(info)
@@ -265,6 +278,64 @@ def _bounded(client: httpx.Client) -> httpx.Client:
     return client
 
 
+# --- BH72 (§BH72.13): the TLS trust the operator gives to ONE origin ----------------------------
+_NO_CHECK_TIME: Final = 0x200000  # OpenSSL X509_V_FLAG_NO_CHECK_TIME, which ``ssl`` does not name
+
+
+class _PinnedContext(ssl.SSLContext):
+    """Trusts ONE certificate, the one the server must present: neither its name nor its dates
+    are read, the operator vouches for that very certificate (``_BoundedStream.start_tls``)."""
+
+    certificate: bytes = b""
+
+
+def _trusting(trust: TlsTrust, timeout: float) -> httpx.Client:
+    """A client that judges certificates by ``trust``, for the one origin it is given to."""
+    verify: ssl.SSLContext | bool
+    if trust.kind == "insecure":
+        verify = False
+    else:  # these certificates only, never the usual authorities; an empty set raises here
+        verify = (_PinnedContext if trust.kind == "cert" else ssl.SSLContext)(
+            ssl.PROTOCOL_TLS_CLIENT)  # chain, name and dates verified
+        verify.load_verify_locations(cadata=b"".join(trust.certificates))
+        if isinstance(verify, _PinnedContext):
+            (verify.certificate,) = trust.certificates
+            verify.check_hostname = False
+            verify.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN | _NO_CHECK_TIME
+    return _bounded(httpx.Client(follow_redirects=False, timeout=timeout, verify=verify))
+
+
+class _ByOrigin:
+    """``own`` for every request, except to the https origins of ``trusted``: each has its own
+    client, so its own connections and cookies. The origin is read as httpx reads it to connect."""
+
+    def __init__(self, own: httpx.Client, trusted: dict[tuple[str, int], httpx.Client]) -> None:
+        self._own = own
+        self._trusted = trusted
+
+    def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        target = httpx.URL(url)
+        host = target.raw_host.decode("ascii")
+        if ":" in host:
+            host = str(ipaddress.ip_address(host))
+        client = self._own
+        if target.scheme == "https":
+            port = 443 if target.port is None else target.port
+            client = self._trusted.get((host, port), self._own)
+        return client.request(method, url, **kwargs)
+
+    def close(self) -> None:
+        for client in (self._own, *self._trusted.values()):
+            client.close()
+
+
+def _by_origin(own: httpx.Client, trusts: Iterable[TlsTrust | None],
+               timeout: float) -> httpx.Client | _ByOrigin:
+    """``own`` itself when no origin has a trust of its own."""
+    trusted = {(t.host, t.port): _trusting(t, timeout) for t in trusts if t is not None}
+    return _ByOrigin(own, trusted) if trusted else own
+
+
 class HttpClient:
     """Minimal HTTP client that cannot send an un-checked request."""
 
@@ -283,8 +354,9 @@ class HttpClient:
         self._guard = guard
         self._owned = client is None
         self._max_seconds = config.http_timeout_seconds()  # BH72: refused before any request
-        self._client = _bounded(
-            client or httpx.Client(follow_redirects=False, timeout=timeout))
+        self._client = _by_origin(
+            _bounded(client or httpx.Client(follow_redirects=False, timeout=timeout)),
+            (a.tls for a in guard.assets) if client is None else (), timeout)
         self._sent = 0
         # S-RATE-1: self-pace under the SAME budget the guard's RateLimiter enforces, so this
         # client never presents a request the guard would DENY with RATE_LIMITED. Reuse the

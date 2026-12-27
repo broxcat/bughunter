@@ -13,6 +13,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import ssl
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, get_args
@@ -49,6 +50,18 @@ class ScopeError(ValueError):
 
 
 @dataclass(frozen=True)
+class TlsTrust:
+    """How the certificate of ONE https origin is judged, by the operator's choice (BH72, PLAN
+    §BH72.13). It authorises nothing: the asset that carries it does, as any other."""
+
+    host: str
+    port: int
+    kind: Literal["cert", "ca", "insecure"]
+    file: str | None = None  # as written; None iff ``insecure``
+    certificates: tuple[bytes, ...] = ()  # DER: what ``file`` held when the scope was loaded
+
+
+@dataclass(frozen=True)
 class ScopeAsset:
     """A single authorised scope entry, after deterministic classification (+ T2: the
     scope.json ``type`` / ``value`` of a typed entry; ``None`` for a bare string)."""
@@ -60,6 +73,7 @@ class ScopeAsset:
     executable: bool
     asset_type: str | None = field(default=None, repr=False)
     value: str | None = field(default=None, repr=False)
+    tls: TlsTrust | None = field(default=None, repr=False)  # BH72: None => verified as usual
 
 
 def _detect_ip(value: str) -> str | None:
@@ -572,18 +586,39 @@ ASSET_TYPES_NOT_SCANNABLE: Final[frozenset[str]] = frozenset({"mobile-ios", "mob
 ASSET_VALUES: Final[tuple[str, ...]] = ("critical", "high", "medium", "low")  # highest first
 ASSET_TEXT_MAX: Final = 2048
 _ASSET_TYPE_RE: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")  # FULLMATCH only
-_ASSET_KEYS: Final[frozenset[str]] = frozenset({"asset", "type", "value"})
+_ASSET_KEYS: Final[frozenset[str]] = frozenset({"asset", "type", "value", "tls"})
 DROP_TYPE_NOT_SCANNABLE: Final = "type-not-scannable"
 DROP_TYPE_UNKNOWN: Final = "type-unknown"
 SCOPE_ASSET_ENTRY_ERROR: Final = "scope.json 'assets' entries must be strings or objects"
 SCOPE_ASSET_OBJECT_ERROR: Final = (
-    "scope.json 'assets' objects must have the keys 'asset' and 'type', optionally 'value', "
-    "and nothing else; 'asset' must be a non-blank printable string of at most 2048 characters")
+    "scope.json 'assets' objects must have the keys 'asset' and 'type', optionally 'value' and "
+    "'tls', and nothing else; 'asset' must be a non-blank printable string of at most 2048 "
+    "characters")
 SCOPE_ASSET_TYPE_ERROR: Final = (
     "scope.json 'assets' object 'type' must be a lower-case token of 1 to 32 characters "
     "(a-z, 0-9, '-', starting with a letter); only 'web' and 'api' are scanned")
 SCOPE_ASSET_VALUE_ERROR: Final = (
     "scope.json 'assets' object 'value' must be 'critical', 'high', 'medium' or 'low' when set")
+# BH72 (PLAN §BH72.13): fixed messages too, never the value nor the path of the file.
+CERTIFICATE_FILE_MAX: Final = 64 * 1024
+_PEM_CERTIFICATE_RE: Final = re.compile(
+    r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL)
+SCOPE_TLS_ERROR: Final = (
+    "scope.json 'assets' object 'tls' must be an object with exactly one key: 'cert' or 'ca' (the "
+    "path of a PEM file), or 'insecure' (true)")
+SCOPE_TLS_ASSET_ERROR: Final = (
+    "scope.json 'assets' object 'tls' is only for a 'web' or 'api' asset that is an https:// URL "
+    "without wildcard")
+SCOPE_TLS_DUPLICATE_ERROR: Final = (
+    "scope.json 'assets' must not give 'tls' twice for the same host and port")
+SCOPE_TLS_FILE_ERROR: Final = (
+    "a certificate file of scope.json 'tls' is absent, unreadable, not a regular file or over "
+    "64 KiB")
+SCOPE_TLS_KEY_ERROR: Final = (
+    "a certificate file of scope.json 'tls' holds a private key: give the certificate alone")
+SCOPE_TLS_PEM_ERROR: Final = (
+    "a certificate file of scope.json 'tls' must hold valid PEM certificates: exactly one for "
+    "'cert', at least one for 'ca'")
 
 
 @dataclass(frozen=True)
@@ -633,15 +668,22 @@ def load_scope(path: str | Path) -> Scope:
     """Load and validate ``scope.json`` ({"assets": [...], "exclusions": [...]}, optional
     ``time_windows`` and ``user_agent``: absent / ``null`` => ``None``, invalid =>
     ``ScopeError(SCOPE_UA_ERROR)``; optional ``identity`` = {"headers": {name: value}}:
-    absent / ``null`` / empty => ``None``, invalid => ``ScopeError``, T1)."""
-    return parse_scope(Path(path).read_text(encoding="utf-8"))
+    absent / ``null`` / empty => ``None``, invalid => ``ScopeError``, T1; the certificate files
+    of the assets' ``tls`` are read here, once, BH72)."""
+    scope = parse_scope(Path(path).read_text(encoding="utf-8"))
+    folder = Path(path).parent  # a relative file is next to scope.json, never in the CWD
+    return replace(scope, assets=[
+        a if a.tls is None or a.tls.file is None else replace(a, tls=replace(
+            a.tls, certificates=_read_certificates(folder / a.tls.file, a.tls.kind)))
+        for a in scope.assets])
 
 
 def parse_scope(raw: str) -> Scope:
     """The FULL validation of :func:`load_scope` on a ``scope.json`` text (a candidate is
     checked by it before it is ever written, S9.4(3)). Invalid JSON => ``ValueError``.
     Each ``assets`` entry is a bare string (scanned as before) or an object
-    ``{"asset": str, "type": str, "value"?: "critical"|"high"|"medium"|"low"}`` of which only
+    ``{"asset": str, "type": str, "value"?: "critical"|"high"|"medium"|"low", "tls"?: {"cert":
+    file} | {"ca": file} | {"insecure": true}}`` (``tls``: BH72, files NOT read here) of which only
     the types ``web`` / ``api`` are scanned, every other type being recorded in ``dropped`` (T2)."""
     data = json.loads(raw)
     if not isinstance(data, dict):
@@ -656,6 +698,9 @@ def parse_scope(raw: str) -> Scope:
     loaded = [_load_asset_entry(a) for a in assets_raw]
     assets = [a for a in loaded if isinstance(a, ScopeAsset)]
     dropped = tuple(a for a in loaded if isinstance(a, DroppedAsset))
+    trusted = [(a.tls.host, a.tls.port) for a in assets if a.tls is not None]
+    if len(set(trusted)) != len(trusted):
+        raise ScopeError(SCOPE_TLS_DUPLICATE_ERROR)
     exclusions = [str(e) for e in exclusions_raw]
     user_agent = data.get("user_agent")
     if user_agent is not None and not is_valid_user_agent(user_agent):
@@ -687,11 +732,58 @@ def _load_asset_entry(raw: object) -> ScopeAsset | DroppedAsset:
     value = raw.get("value")
     if value is not None and (not isinstance(value, str) or value not in ASSET_VALUES):
         raise ScopeError(SCOPE_ASSET_VALUE_ERROR)
+    if "tls" in raw and kind not in ASSET_TYPES_SCANNABLE:
+        raise ScopeError(SCOPE_TLS_ASSET_ERROR)
     if kind in ASSET_TYPES_SCANNABLE:
-        return replace(detect_scope_asset(asset), asset_type=kind, value=value)
+        found = replace(detect_scope_asset(asset), asset_type=kind, value=value)
+        return found if "tls" not in raw else replace(found, tls=_load_tls(raw["tls"], found))
     return DroppedAsset(asset, kind, value,
                         DROP_TYPE_NOT_SCANNABLE if kind in ASSET_TYPES_NOT_SCANNABLE
                         else DROP_TYPE_UNKNOWN)
+
+
+def _load_tls(raw: object, asset: ScopeAsset) -> TlsTrust:
+    """The ``tls`` of one typed asset (BH72, PLAN §BH72.13). Its key present and anything but one
+    explicit choice, or an asset that is not ONE https origin => ``ScopeError``: a trust is never
+    guessed nor ignored."""
+    if not isinstance(raw, dict) or len(raw) != 1:
+        raise ScopeError(SCOPE_TLS_ERROR)
+    ((kind, given),) = raw.items()
+    named = isinstance(given, str) and bool(given.strip()) and given.isprintable()
+    if not (named if kind in ("cert", "ca") else kind == "insecure" and given is True):
+        raise ScopeError(SCOPE_TLS_ERROR)
+    url = _asset_url(asset) if asset.fmt == "URL" else None
+    # httpcore connects to 443 when it is given port 0: not the origin the operator wrote
+    if url is None or url.scheme != "https" or "*" in url.hostname or url.port == 0:
+        raise ScopeError(SCOPE_TLS_ASSET_ERROR)
+    host = str(_ip_literal(url.hostname) or url.hostname)  # one text per IPv6 address
+    port = 443 if url.port is None else url.port
+    if given is True:
+        return TlsTrust(host, port, "insecure")
+    return TlsTrust(host, port, "cert" if kind == "cert" else "ca", given)
+
+
+def _read_certificates(path: Path, kind: str) -> tuple[bytes, ...]:
+    """The certificates (DER) of the PEM file ``path``: exactly one for ``cert``, at least one
+    for ``ca``; anything else, or a private key => ``ScopeError`` (BH72)."""
+    try:
+        if not path.is_file() or path.stat().st_size > CERTIFICATE_FILE_MAX:
+            raise ScopeError(SCOPE_TLS_FILE_ERROR)
+        data = path.read_bytes()
+    except OSError:
+        raise ScopeError(SCOPE_TLS_FILE_ERROR) from None
+    if b"PRIVATE KEY" in data:
+        raise ScopeError(SCOPE_TLS_KEY_ERROR)
+    try:
+        found = tuple(ssl.PEM_cert_to_DER_cert(pem)
+                      for pem in _PEM_CERTIFICATE_RE.findall(data.decode("latin-1")))
+        for der in found:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=der)
+    except (ValueError, ssl.SSLError):
+        raise ScopeError(SCOPE_TLS_PEM_ERROR) from None
+    if not found or (kind == "cert" and len(found) != 1):
+        raise ScopeError(SCOPE_TLS_PEM_ERROR)
+    return found
 
 
 _WINDOW_KEYS = frozenset({"start", "end", "tz"})

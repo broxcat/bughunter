@@ -206,7 +206,8 @@ def test_only_tools_http_reaches_httpx() -> None:
                  and p != _SRC / "tools" / "http.py"}
     assert offenders == {}
     own = _httpx_egress(ast.parse((_SRC / "tools" / "http.py").read_text(encoding="utf-8")))
-    assert [h.split(" line")[0] for h in own] == ["httpx.Client()"]   # the default client
+    # the default client, and BH72 (PLAN §BH72.15) the client of one declared TLS origin
+    assert [h.split(" line")[0] for h in own] == ["httpx.Client()"] * 2
 
 
 def _client_uses(tree: ast.Module) -> list[tuple[str, str, str]]:

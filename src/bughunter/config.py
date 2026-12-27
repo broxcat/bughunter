@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import math
 import os
 import re
@@ -53,7 +54,7 @@ from bughunter.security.policy import (
     ExecutionPolicy,
     is_valid_user_agent,
 )
-from bughunter.security.scope import host_port_rule, is_valid_identity_value
+from bughunter.security.scope import ScopeAsset, host_port_rule, is_valid_identity_value
 
 # A target name becomes a directory ``bughunter_<name>/``; keep it to a safe charset so a scope
 # like "*.example.com" cannot smuggle path separators or globs into a filesystem path.
@@ -589,6 +590,15 @@ def dropped_notes(target: str, scope: Scope) -> list[str]:
     return notes
 
 
+def _tls_shown(asset: ScopeAsset) -> str:
+    """BH72: what follows an asset of the view when it has a TLS trust of its own; else ``""``."""
+    if asset.tls is None:
+        return ""
+    if asset.tls.file is None:
+        return " tls=INSECURE (its certificate is not verified)"
+    return f" tls={asset.tls.kind} {json.dumps(asset.tls.file)}"
+
+
 def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
     """The Markdown view of ``scope`` — PURE: no date, time, path, target or local host name.
 
@@ -598,7 +608,7 @@ def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
     ``scope.identity`` headers (T1.10) listed read-only before the User-Agent, ONLY when set.
     ``scope.dropped`` entries (BH31) listed with their reason, ONLY when there are any."""
     lines = [_SCOPE_VIEW_HEADER, "# Scope", "", f"## Assets ({len(scope.assets)})", "~~~text"]
-    lines += [f"{a.fmt} {json.dumps(a.normalized)}" for a in scope.assets]
+    lines += [f"{a.fmt} {json.dumps(a.normalized)}{_tls_shown(a)}" for a in scope.assets]
     lines += ["~~~", "", f"## Exclusions ({len(scope.exclusions)})"]
     if scope.exclusions:
         lines += ["~~~text", *(json.dumps(e) for e in scope.exclusions), "~~~"]
@@ -872,6 +882,10 @@ def build_guard(scope: Scope, target: str, *, halts: HaltSource | None = None) -
     from bughunter.security import RateLimiter
 
     policy = build_policy(scope)
+    unverified = sum(a.tls is not None and a.tls.kind == "insecure" for a in scope.assets)
+    if unverified:  # BH72: a count, never a host (S4-10b)
+        logging.getLogger("bughunter").warning(
+            "TLS certificates are NOT verified for %d origin(s), as scope.json asks", unverified)
     limiter = RateLimiter.from_policy(policy, path=target_dir(target) / ".ratelimit")
     return ScopeGuard(scope.assets, policy, limiter=limiter,
                       halts=halts if halts is not None else default_halts(target))

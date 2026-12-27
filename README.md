@@ -1012,6 +1012,8 @@ discovers is re-checked against the scope before it is probed. Optional keys:
 - `type` (required): a lower-case token (`a-z`, `0-9`, `-`, first a letter, at most 32
   characters). Only `web` and `api` are scanned; any other type is dropped at load.
 - `value` (optional): `critical`, `high`, `medium` or `low`, recorded only: it changes nothing yet.
+- `tls` (optional): how the certificate of this one target is judged (see "Self-signed
+  certificates" below).
 
 bughunter does not translate the labels of a program page: write the `type` yourself. For
 YesWeHack labels:
@@ -1045,6 +1047,34 @@ On a same-name header `scope.json` wins over `BUGHUNTER_HUNTER_USERNAME`
 client-IP headers (`Host`, `Via`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `X-Client-IP`, …),
 conditionals (`If-*`), per-request headers and `X-Bughunter-*` other than
 `X-Bughunter-Researcher`. `scope.md` lists them read-only.
+
+**Self-signed certificates.** bughunter's own HTTP client (`hunt`, `validate`, the MCP server, the
+requests `recon` makes itself) verifies the certificate of every target; an invalid one is refused.
+For one target you are allowed to test, say in its asset what to trust instead:
+
+```json
+{ "assets": [
+    "192.0.2.0/24",
+    { "asset": "https://192.0.2.10:8443/", "type": "web", "tls": { "cert": "router.pem" } }
+  ],
+  "exclusions": [] }
+```
+
+- `{"cert": "router.pem"}` (preferred): the server must present exactly this certificate. Its name
+  and its dates are not read, so it works for a device whose certificate does not name its address;
+  a certificate that changed is refused. To get it, then compare its fingerprint with the device's:
+  `openssl s_client -connect 192.0.2.10:8443 </dev/null | openssl x509 > router.pem`.
+- `{"ca": "lab-ca.pem"}`: any certificate this authority signed, its name and dates verified.
+- `{"insecure": true}`: last resort, nothing is verified and anyone on the path can read and change
+  the exchange, cookies and tokens included. Each command that may send requests says on stderr how
+  many such origins there are, and `scope.md` marks them.
+
+The choice holds for that exact host and port, whatever the path of the asset, and authorizes
+nothing by itself: exclusions, rate and the rest of the scope are unchanged. The asset must be an
+`https://` URL without wildcard; there is no option for a wildcard, a CIDR or all targets. The file is
+PEM, without its private key; a relative path starts at the folder of `scope.json`. A file that is
+missing or unusable stops `recon`, `hunt`, `validate`, `campaign run` and `mcp serve` (exit 2)
+before any request.
 
 - **IP / CIDR assets** (`203.0.113.7`, `203.0.113.0/24`, IPv6 too) admit only IP literals
   inside them, with no DNS resolution in the guard; a name asset never admits an IP literal.

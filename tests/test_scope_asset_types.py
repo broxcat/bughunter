@@ -409,8 +409,9 @@ def test_i697_frozen_constants_are_literal() -> None:
 
 ENTRY_MESSAGE = "scope.json 'assets' entries must be strings or objects"
 OBJECT_MESSAGE = (
-    "scope.json 'assets' objects must have the keys 'asset' and 'type', optionally 'value', "
-    "and nothing else; 'asset' must be a non-blank printable string of at most 2048 characters")
+    "scope.json 'assets' objects must have the keys 'asset' and 'type', optionally 'value' and "
+    "'tls', and nothing else; 'asset' must be a non-blank printable string of at most 2048 "
+    "characters")  # 'tls': BH72 (PLAN §BH72.15)
 TYPE_MESSAGE = (
     "scope.json 'assets' object 'type' must be a lower-case token of 1 to 32 characters "
     "(a-z, 0-9, '-', starting with a letter); only 'web' and 'api' are scanned")
@@ -640,10 +641,11 @@ def test_i699_ast_detect_appears_only_at_the_two_frozen_sites() -> None:
 def test_i700_field_shape() -> None:
     asset_fields = dataclasses.fields(ScopeAsset)
     assert [f.name for f in asset_fields] == [
-        "original", "normalized", "fmt", "hostname", "executable", "asset_type", "value"]
-    for f in asset_fields[-2:]:
+        "original", "normalized", "fmt", "hostname", "executable", "asset_type", "value",
+        "tls"]  # BH72 (PLAN §BH72.15)
+    for f in asset_fields[-3:]:
         assert f.default is None and f.repr is False and f.compare is True
-    assert all(f.repr for f in asset_fields[:-2])
+    assert all(f.repr for f in asset_fields[:-3])
     scope_fields = dataclasses.fields(Scope)
     assert [f.name for f in scope_fields][-1] == "dropped"
     assert scope_fields[-1].default == () and scope_fields[-1].repr is False

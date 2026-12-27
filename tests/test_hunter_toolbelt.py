@@ -833,6 +833,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_scope_dropped_visibility.py",
         # BH72 (PLAN §BH72.6): per-FILE, compensated by I1044
         "tests/test_http_total_time.py",
+        # BH72 (PLAN §BH72.15): per-FILE, compensated by I1053
+        "tests/test_http_tls_trust.py", "tests/test_http_sent_count.py",
     }
     assert changed <= allowed, changed - allowed
 

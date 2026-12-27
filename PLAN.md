@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.111 — BH72 partie A (http-total-time, §BH72, CONTRAT ; base 0401d52) : un serveur qui répond au compte-gouttes pouvait pendre une requête sans fin dans recon, hunt et validate, car le délai de 30 s de `HttpClient` vaut par attente. Une requête, de la connexion au dernier octet du corps, dure maintenant au plus `BUGHUNTER_HTTP_TIMEOUT_SECONDS`, 120 s par défaut ; valeur invalide = refus (exit 2). Au-delà, httpcore lève SON délai, une erreur de transport ordinaire : aucun appelant ne change. L'attente de débit n'est pas comptée. Débit, scope, compteurs, journal, délai par attente INCHANGÉS. Non borné : la résolution DNS. Diff `src/` = `config.py`, `tools/http.py` ; 2 fichiers de test amendés, un neuf. Ferme hyp. 1298. I1036–I1044, hyp. 1319–1328.**
+> **Statut : v1.112 — BH72 partie B (tls-trust-per-origin, §BH72.10, CONTRAT ; base = le commit de la partie A) : une cible HTTPS au certificat auto-signé ne pouvait être sondée par hunt ni validate. L'opérateur peut maintenant dire, DANS L'ACTIF de `scope.json`, à quoi se fier pour cette cible : `"tls": {"cert": "router.pem"}` (ce certificat exact, préféré), `{"ca": …}` (cette autorité, nom vérifié) ou `{"insecure": true}` (dernier recours, signalé). Le choix vaut pour UN hôte et UN port exacts, servis par un client à part ; toute autre origine reste vérifiée, et il n'existe aucun réglage global. Sans `tls`, comportement et objets INCHANGÉS. Scope, débit, compteurs, journal inchangés. Déclaration inutilisable = refus (exit 2) avant toute requête. Diff `src/` = `security/scope.py`, `tools/http.py`, `config.py` ; 4 fichiers de test amendés, un neuf. I1045–I1053, hyp. 1331–1346.**
+>
+> **Historique — v1.111 — BH72 partie A (http-total-time, §BH72, CONTRAT ; base 0401d52) : un serveur qui répond au compte-gouttes pouvait pendre une requête sans fin dans recon, hunt et validate, car le délai de 30 s de `HttpClient` vaut par attente. Une requête, de la connexion au dernier octet du corps, dure maintenant au plus `BUGHUNTER_HTTP_TIMEOUT_SECONDS`, 120 s par défaut ; valeur invalide = refus (exit 2). Au-delà, httpcore lève SON délai, une erreur de transport ordinaire : aucun appelant ne change. L'attente de débit n'est pas comptée. Débit, scope, compteurs, journal, délai par attente INCHANGÉS. Non borné : la résolution DNS. Diff `src/` = `config.py`, `tools/http.py` ; 2 fichiers de test amendés, un neuf. Ferme hyp. 1298. I1036–I1044, hyp. 1319–1328.**
 >
 > **Historique — v1.110.1 — BH31 (scope-dropped-visibility, §BH31, CONTRAT ; base 318b596 ; amendé une fois après BLOCK du reviewer, avant tout commit de code) : les entrées typées de `scope.json` que T2 écarte (mobile, type inconnu) partaient sans un mot dans `Scope.dropped`. Elles sont maintenant AFFICHÉES avec leur raison : une section `## Entries dropped by type: they authorize nothing (N)` dans `scope.md`, et des lignes dans la sortie de `bughunter recon` au chargement du scope, toujours en ASCII pour ne jamais arrêter une recon. Sans entrée écartée, vue et sortie sont identiques octet pour octet. Le README documente `{asset, type, value}` et le `type` à écrire pour chaque libellé YesWeHack ; le code ne traduit AUCUN libellé. AFFICHAGE ET DOC SEULS : `security/scope.py` non touché ; cibles, débit, scope effectif et refus inchangés. Diff `src/` = `config.py`, `cli.py` ; 3 fichiers de test amendés, un neuf. Ferme hyp. 884, sauf notebook et ré-export. I1026–I1035, hyp. 1308–1318.**
 >
@@ -728,6 +730,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.112 (2026-12-27, BH72 partie B tls-trust-per-origin — confiance TLS d'une seule origine, déclarée dans son actif)** : contrat architect, base = le commit de la partie A (70d6364, ou son amendement), branche `feat/bh72-http-hardening`. CONTRATS AJOUTÉS : clé optionnelle `tls` d'un actif typé de `scope.json`, `scope.TlsTrust`, `ScopeAsset.tls`. Signatures de `HttpClient`, `ScopeGuard`, `ExecutionPolicy` et tous les appelants INCHANGÉS. Voir §BH72.10 à §BH72.18 (fin du fichier). Tests amendés : I629 (d), I669, I698 (un message), I700 (forme), `test_only_tools_http_reaches_httpx`. I1045–I1053, hyp. 1331–1346. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.111 (2026-12-27, BH72 partie A http-total-time — durée totale bornée pour chaque requête du client HTTP partagé)** : contrat architect, base 0401d52, branche `feat/bh72-http-hardening`. CONTRATS AJOUTÉS : `config.http_timeout_seconds()`, `HttpTimeoutSecondsEnvError`, variable `BUGHUNTER_HTTP_TIMEOUT_SECONDS`. Signature de `HttpClient` et tous ses appelants INCHANGÉS ; aucun schéma changé. Voir §BH72 (fin du fichier). Tests amendés : I629 (d), I669. I1036–I1044, hyp. 1319–1328. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.110.1 (2026-12-27, BH31 — amendement après BLOCK du reviewer, avant commit de code : un titre faux, et un affichage qui pouvait arrêter la recon)** : base 819873d ; les deux défauts venaient du contrat, tous deux REPRODUITS. (1) B1 : « not scanned, dropped by type: N » était faux quand un hôte est aussi couvert par une autre entrée, car `recon` l'interrogeait juste après. Le titre CLI parle maintenant des ENTRÉES et le dit ; celui de la vue est aligné. (2) B2 : `full list:` imprimait le chemin brut ; un dossier d'état que stdout ne sait pas encoder levait `UnicodeEncodeError` AVANT tout lancement, alors que 318b596 scannait. Le chemin passe par `json.dumps`. SEUL code touché : `dropped_notes` et un titre dans `render_scope_md` ; README, `cli.py`, épingles et liste close INCHANGÉS. I1026–I1030 et I1032 suivent les nouveaux textes ; I1034, I1035 et M15–M20 neufs ; hyp. 1316–1318. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.110 (2026-12-26, BH31 scope-dropped-visibility — l'opérateur voit les assets écartés et leur raison ; le schéma d'asset typé est documenté)** : contrat architect, base 318b596, branche `feat/bh31-scope-dropped-visibility`. CONTRATS AJOUTÉS : `config.dropped_notes(target, scope)`, section optionnelle de `scope.md`, lignes optionnelles de `bughunter recon`. AUCUN schéma changé, `security/scope.py` intact. Voir §BH31 (fin du fichier). Tests amendés : I696, I700 (×2), I636 (une épingle), I669. I943 n'est PAS réécrite : I1033 prend sa suite, de `e756378` au commit de BH31, sur les mêmes 5 fichiers. I1026–I1033, hyp. 1308–1315. Débloque core-engineer, puis reviewer, puis verifier.
@@ -30266,3 +30269,416 @@ Suite complète, plan, code et tests en UN commit : **20917 passed, 2 skipped** 
 - **hyp. 1328** — les autres clients (`llm/`, `runner/channels.py`, `burp_mcp/`, `doctor`) ne parlent pas à la cible : hors périmètre. v1.111, I1036–I1044 et hyp. 1319–1330 vérifiés libres sur toutes les branches connues.
 - **hyp. 1329** — (revue) une adresse IPv6 de lien local (`fe80::…`) donnée par un NOM perd son interface : `getaddrinfo` la rend à part et seule l'adresse est passée. Un tel nom, joignable avant, ne l'est plus. Très rare ; BH38 fait de même sous plafond. LU et constaté sur l'argument, pas sur une vraie connexion.
 - **hyp. 1330** — (revue) SUIVI : le docstring de `_TimeCap.bounded` (`recon_pipeline.py`) dit encore qu'une réponse qui goutte « would never end » ; c'est faux depuis BH72. Fichier hors de la liste close.
+
+## Incrément BH72 (http-hardening) — partie B : la confiance TLS d'UNE origine, déclarée par l'opérateur dans son actif (CONTRAT v1.112, 2026-12-27 ; base = le commit de la partie A)
+
+> MESURÉ = sur un prototype complet, dans des clones jetables de 70d6364, boucle locale seule. Aucun blocage de garde-fou rencontré pendant le contrat.
+
+### BH72.10 Prémisse — **Verdict : VRAIE**
+`HttpClient` n'a aucune option par cible : un certificat auto-signé finit en `ConnectError: … CERTIFICATE_VERIFY_FAILED`, dans `hunt`, `validate`, l'outil MCP et les requêtes natives de `recon`. Les outils externes de recon, eux, atteignent ces cibles (Étape 0, non remesuré ici). httpx 0.28.1 lit `SSL_CERT_FILE` et `SSL_CERT_DIR` : global, change les autorités et ne coupe pas la vérification ; LAISSÉ TEL QUEL.
+
+### BH72.11 Usage
+```json
+{ "assets": [
+    "192.168.0.0/24",
+    { "asset": "https://192.168.0.128:8443/", "type": "web", "tls": { "cert": "router.pem" } }
+  ], "exclusions": [] }
+```
+`router.pem` est à côté de `scope.json`. `bughunter hunt` et `validate` atteignent `192.168.0.128:8443`, et rien d'autre ne change.
+
+### BH72.12 Décisions
+1. **UNE seule place : l'actif typé (T2) qui déclare la cible.** Ni variable, ni option, ni `context.md`, ni `config.toml`. Une URL `https://` EST une origine exacte : ni syntaxe d'origine nouvelle, ni contrôle « hors scope », ni joker possible. Et le garde transporte déjà `scope.assets` jusqu'à chaque `HttpClient` : aucun appelant à changer, donc aucun où l'opt-in se perdrait.
+   - Écarté, prototypé et MESURÉ : une liste `tls` en tête de `scope.json`, portée par `ExecutionPolicy`. Il fallait une syntaxe d'origine, un contrôle de couverture, et toucher `security/policy.py`, que cinq gardes gèlent.
+   - Un scope en joker ou en CIDR AJOUTE l'URL comme actif. Elle est déjà couverte, elle n'élargit rien.
+2. **Granularité : hôte ET port exacts, https.** Le chemin de l'actif ne compte pas pour la confiance, il compte toujours pour le scope. `h`, `h:8443`, un sous-domaine, un autre nom de la même machine : autant d'origines distinctes. Casse et écritures d'une même IPv6 sont ramenées à une seule ; `h.` (point final) n'est PAS `h` : au doute, vérification usuelle ; `h:0` avec `tls` est refusé au chargement, httpcore y remplaçant 0 par 443.
+3. **`cert` = CE certificat.** Le serveur doit présenter exactement ces octets, comparés après la négociation et AVANT le premier octet de la requête. Ni le nom ni les dates ne sont lus : en labo, le certificat nomme rarement l'adresse, et l'identité exacte est plus forte que le nom. Certificat changé ⇒ refus, même avec la même clé, ou signé par elle.
+   - Deux verrous : `CERT_REQUIRED` sur ce seul certificat, PUIS la comparaison. Sans elle, donner une autorité dans `cert` ferait accepter, sans nom, tout ce qu'elle signe (MESURÉ).
+4. **`ca` = cette autorité seule**, chaîne, nom et dates vérifiés. Deux clés et non une : un certificat auto-signé fait par `openssl req -x509` se dit lui-même autorité, le contenu du fichier ne dit donc pas ce que l'opérateur veut.
+5. **`insecure`** : seulement `true`, le booléen. Refusé hors d'une URL https sans joker.
+6. **Un client httpx par origine déclarée**, choisi par un dictionnaire exact, sur l'URL telle que httpx la lit pour se connecter. Pools et cookies séparés, mandataires de l'environnement conservés, `_bounded` (partie A) appliqué, `follow_redirects=False` : un 3xx est une nouvelle requête, donc un nouveau choix.
+   - **`mounts` de httpx ÉCARTÉ : il déborde.** Il lit `https://h:443` comme « `h`, tout port » : MESURÉ, un transport non vérifié monté sur `h:443` sert `h:8443`. Il masque aussi le mandataire de l'environnement.
+   - La vérification d'un mandataire `https://` n'est jamais touchée, même en `insecure`.
+   - Sans `tls`, `self._client` est le même `httpx.Client` nu qu'avant.
+   - Client INJECTÉ : laissé tel quel, `tls` ignoré, donc jamais moins vérifié. Aucun appelant de `src/` n'injecte.
+7. **Échec fermé, dans `load_scope`**, seul à lire les fichiers, une fois. `ScopeError` à message FIXE, sans valeur ni chemin (S4-10b). Lire dans `build_policy` avec `ConfigFileError` a été essayé et ÉCARTÉ : le fichier absent d'UNE cible aurait empêché `runner run` de démarrer pour toutes, et le chemin de son dossier serait parti dans journald. `parse_scope` ne lit aucun fichier ; un client construit sur son résultat lève.
+8. **Visibilité.** `build_guard` écrit UNE ligne sur stderr quand il y a au moins un `insecure` : un nombre, jamais un hôte (S4-10b). `scope.md` marque chaque actif concerné. Rien pour `cert` et `ca` hors de la vue, rien du tout pour les autres ; stdout n'est pas touché (MCP).
+9. **Chemins MESURÉS** : `recon` (requêtes natives), `hunt`, `validate`, la recon de `campaign`, le client MCP : la cible déclarée est jointe, l'autre cible auto-signée du même scope ne reçoit rien. `eval/` construit ses propres actifs, sans `tls` : toujours vérifié.
+
+### BH72.13 Contrat — `src/`, exactement (contexte réduit à une ligne)
+```diff
+--- a/src/bughunter/config.py
++++ b/src/bughunter/config.py
+@@ -14,2 +14,3 @@ import errno
+ import json
++import logging
+ import math
+@@ -55,3 +56,3 @@ from bughunter.security.policy import (
+ )
+-from bughunter.security.scope import host_port_rule, is_valid_identity_value
++from bughunter.security.scope import ScopeAsset, host_port_rule, is_valid_identity_value
+ 
+@@ -591,2 +592,11 @@ def dropped_notes(target: str, scope: Scope) -> list[str]:
+ 
++def _tls_shown(asset: ScopeAsset) -> str:
++    """BH72: what follows an asset of the view when it has a TLS trust of its own; else ``""``."""
++    if asset.tls is None:
++        return ""
++    if asset.tls.file is None:
++        return " tls=INSECURE (its certificate is not verified)"
++    return f" tls={asset.tls.kind} {json.dumps(asset.tls.file)}"
++
++
+ def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
+@@ -600,3 +610,3 @@ def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
+     lines = [_SCOPE_VIEW_HEADER, "# Scope", "", f"## Assets ({len(scope.assets)})", "~~~text"]
+-    lines += [f"{a.fmt} {json.dumps(a.normalized)}" for a in scope.assets]
++    lines += [f"{a.fmt} {json.dumps(a.normalized)}{_tls_shown(a)}" for a in scope.assets]
+     lines += ["~~~", "", f"## Exclusions ({len(scope.exclusions)})"]
+@@ -874,2 +884,6 @@ def build_guard(scope: Scope, target: str, *, halts: HaltSource | None = None) -
+     policy = build_policy(scope)
++    unverified = sum(a.tls is not None and a.tls.kind == "insecure" for a in scope.assets)
++    if unverified:  # BH72: a count, never a host (S4-10b)
++        logging.getLogger("bughunter").warning(
++            "TLS certificates are NOT verified for %d origin(s), as scope.json asks", unverified)
+     limiter = RateLimiter.from_policy(policy, path=target_dir(target) / ".ratelimit")
+--- a/src/bughunter/security/scope.py
++++ b/src/bughunter/security/scope.py
+@@ -15,2 +15,3 @@ import json
+ import re
++import ssl
+ from dataclasses import dataclass, field, replace
+@@ -50,2 +51,14 @@ class ScopeError(ValueError):
+ 
++@dataclass(frozen=True)
++class TlsTrust:
++    """How the certificate of ONE https origin is judged, by the operator's choice (BH72, PLAN
++    §BH72.13). It authorises nothing: the asset that carries it does, as any other."""
++
++    host: str
++    port: int
++    kind: Literal["cert", "ca", "insecure"]
++    file: str | None = None  # as written; None iff ``insecure``
++    certificates: tuple[bytes, ...] = ()  # DER: what ``file`` held when the scope was loaded
++
++
+ @dataclass(frozen=True)
+@@ -62,2 +75,3 @@ class ScopeAsset:
+     value: str | None = field(default=None, repr=False)
++    tls: TlsTrust | None = field(default=None, repr=False)  # BH72: None => verified as usual
+ 
+@@ -574,3 +588,3 @@ ASSET_TEXT_MAX: Final = 2048
+ _ASSET_TYPE_RE: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")  # FULLMATCH only
+-_ASSET_KEYS: Final[frozenset[str]] = frozenset({"asset", "type", "value"})
++_ASSET_KEYS: Final[frozenset[str]] = frozenset({"asset", "type", "value", "tls"})
+ DROP_TYPE_NOT_SCANNABLE: Final = "type-not-scannable"
+@@ -579,4 +593,5 @@ SCOPE_ASSET_ENTRY_ERROR: Final = "scope.json 'assets' entries must be strings or
+ SCOPE_ASSET_OBJECT_ERROR: Final = (
+-    "scope.json 'assets' objects must have the keys 'asset' and 'type', optionally 'value', "
+-    "and nothing else; 'asset' must be a non-blank printable string of at most 2048 characters")
++    "scope.json 'assets' objects must have the keys 'asset' and 'type', optionally 'value' and "
++    "'tls', and nothing else; 'asset' must be a non-blank printable string of at most 2048 "
++    "characters")
+ SCOPE_ASSET_TYPE_ERROR: Final = (
+@@ -586,2 +601,22 @@ SCOPE_ASSET_VALUE_ERROR: Final = (
+     "scope.json 'assets' object 'value' must be 'critical', 'high', 'medium' or 'low' when set")
++# BH72 (PLAN §BH72.13): fixed messages too, never the value nor the path of the file.
++CERTIFICATE_FILE_MAX: Final = 64 * 1024
++_PEM_CERTIFICATE_RE: Final = re.compile(
++    r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL)
++SCOPE_TLS_ERROR: Final = (
++    "scope.json 'assets' object 'tls' must be an object with exactly one key: 'cert' or 'ca' (the "
++    "path of a PEM file), or 'insecure' (true)")
++SCOPE_TLS_ASSET_ERROR: Final = (
++    "scope.json 'assets' object 'tls' is only for a 'web' or 'api' asset that is an https:// URL "
++    "without wildcard")
++SCOPE_TLS_DUPLICATE_ERROR: Final = (
++    "scope.json 'assets' must not give 'tls' twice for the same host and port")
++SCOPE_TLS_FILE_ERROR: Final = (
++    "a certificate file of scope.json 'tls' is absent, unreadable, not a regular file or over "
++    "64 KiB")
++SCOPE_TLS_KEY_ERROR: Final = (
++    "a certificate file of scope.json 'tls' holds a private key: give the certificate alone")
++SCOPE_TLS_PEM_ERROR: Final = (
++    "a certificate file of scope.json 'tls' must hold valid PEM certificates: exactly one for "
++    "'cert', at least one for 'ca'")
+ 
+@@ -635,4 +670,10 @@ def load_scope(path: str | Path) -> Scope:
+     ``ScopeError(SCOPE_UA_ERROR)``; optional ``identity`` = {"headers": {name: value}}:
+-    absent / ``null`` / empty => ``None``, invalid => ``ScopeError``, T1)."""
+-    return parse_scope(Path(path).read_text(encoding="utf-8"))
++    absent / ``null`` / empty => ``None``, invalid => ``ScopeError``, T1; the certificate files
++    of the assets' ``tls`` are read here, once, BH72)."""
++    scope = parse_scope(Path(path).read_text(encoding="utf-8"))
++    folder = Path(path).parent  # a relative file is next to scope.json, never in the CWD
++    return replace(scope, assets=[
++        a if a.tls is None or a.tls.file is None else replace(a, tls=replace(
++            a.tls, certificates=_read_certificates(folder / a.tls.file, a.tls.kind)))
++        for a in scope.assets])
+ 
+@@ -643,3 +684,4 @@ def parse_scope(raw: str) -> Scope:
+     Each ``assets`` entry is a bare string (scanned as before) or an object
+-    ``{"asset": str, "type": str, "value"?: "critical"|"high"|"medium"|"low"}`` of which only
++    ``{"asset": str, "type": str, "value"?: "critical"|"high"|"medium"|"low", "tls"?: {"cert":
++    file} | {"ca": file} | {"insecure": true}}`` (``tls``: BH72, files NOT read here) of which only
+     the types ``web`` / ``api`` are scanned, every other type being recorded in ``dropped`` (T2)."""
+@@ -658,2 +700,5 @@ def parse_scope(raw: str) -> Scope:
+     dropped = tuple(a for a in loaded if isinstance(a, DroppedAsset))
++    trusted = [(a.tls.host, a.tls.port) for a in assets if a.tls is not None]
++    if len(set(trusted)) != len(trusted):
++        raise ScopeError(SCOPE_TLS_DUPLICATE_ERROR)
+     exclusions = [str(e) for e in exclusions_raw]
+@@ -689,4 +734,7 @@ def _load_asset_entry(raw: object) -> ScopeAsset | DroppedAsset:
+         raise ScopeError(SCOPE_ASSET_VALUE_ERROR)
++    if "tls" in raw and kind not in ASSET_TYPES_SCANNABLE:
++        raise ScopeError(SCOPE_TLS_ASSET_ERROR)
+     if kind in ASSET_TYPES_SCANNABLE:
+-        return replace(detect_scope_asset(asset), asset_type=kind, value=value)
++        found = replace(detect_scope_asset(asset), asset_type=kind, value=value)
++        return found if "tls" not in raw else replace(found, tls=_load_tls(raw["tls"], found))
+     return DroppedAsset(asset, kind, value,
+@@ -696,2 +744,46 @@ def _load_asset_entry(raw: object) -> ScopeAsset | DroppedAsset:
+ 
++def _load_tls(raw: object, asset: ScopeAsset) -> TlsTrust:
++    """The ``tls`` of one typed asset (BH72, PLAN §BH72.13). Its key present and anything but one
++    explicit choice, or an asset that is not ONE https origin => ``ScopeError``: a trust is never
++    guessed nor ignored."""
++    if not isinstance(raw, dict) or len(raw) != 1:
++        raise ScopeError(SCOPE_TLS_ERROR)
++    ((kind, given),) = raw.items()
++    named = isinstance(given, str) and bool(given.strip()) and given.isprintable()
++    if not (named if kind in ("cert", "ca") else kind == "insecure" and given is True):
++        raise ScopeError(SCOPE_TLS_ERROR)
++    url = _asset_url(asset) if asset.fmt == "URL" else None
++    # httpcore connects to 443 when it is given port 0: not the origin the operator wrote
++    if url is None or url.scheme != "https" or "*" in url.hostname or url.port == 0:
++        raise ScopeError(SCOPE_TLS_ASSET_ERROR)
++    host = str(_ip_literal(url.hostname) or url.hostname)  # one text per IPv6 address
++    port = 443 if url.port is None else url.port
++    if given is True:
++        return TlsTrust(host, port, "insecure")
++    return TlsTrust(host, port, "cert" if kind == "cert" else "ca", given)
++
++
++def _read_certificates(path: Path, kind: str) -> tuple[bytes, ...]:
++    """The certificates (DER) of the PEM file ``path``: exactly one for ``cert``, at least one
++    for ``ca``; anything else, or a private key => ``ScopeError`` (BH72)."""
++    try:
++        if not path.is_file() or path.stat().st_size > CERTIFICATE_FILE_MAX:
++            raise ScopeError(SCOPE_TLS_FILE_ERROR)
++        data = path.read_bytes()
++    except OSError:
++        raise ScopeError(SCOPE_TLS_FILE_ERROR) from None
++    if b"PRIVATE KEY" in data:
++        raise ScopeError(SCOPE_TLS_KEY_ERROR)
++    try:
++        found = tuple(ssl.PEM_cert_to_DER_cert(pem)
++                      for pem in _PEM_CERTIFICATE_RE.findall(data.decode("latin-1")))
++        for der in found:
++            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=der)
++    except (ValueError, ssl.SSLError):
++        raise ScopeError(SCOPE_TLS_PEM_ERROR) from None
++    if not found or (kind == "cert" and len(found) != 1):
++        raise ScopeError(SCOPE_TLS_PEM_ERROR)
++    return found
++
++
+ _WINDOW_KEYS = frozenset({"start", "end", "tz"})
+--- a/src/bughunter/tools/http.py
++++ b/src/bughunter/tools/http.py
+@@ -38,2 +38,6 @@ the RATE_LIMITED waits are not counted; name resolution is not bounded, nor is a
+ drips behind an ``https://`` proxy.
++
++BH72 (§BH72.13): the certificate of every server is verified as usual, except for the https
++origins whose asset has a ``tls`` in ``scope.json``: each has a client of its own, which no request
++to another host or port ever uses. Nothing here turns the verification off for all origins.
+ """
+@@ -42,2 +46,3 @@ from __future__ import annotations
+ 
++import ipaddress
+ import math
+@@ -60,2 +65,3 @@ from bughunter.security import Decision, ScopeGuard, halt_for
+ from bughunter.security.policy import TestCategory
++from bughunter.security.scope import TlsTrust
+ from bughunter.security.scope_guard import RateLimiter
+@@ -226,3 +232,10 @@ class _BoundedStream(httpcore.NetworkStream):
+                   timeout: float | None = None) -> httpcore.NetworkStream:
+-        return _BoundedStream(self._own.start_tls(ssl_context, server_hostname, _left(timeout)))
++        stream = self._own.start_tls(ssl_context, server_hostname, _left(timeout))
++        if isinstance(ssl_context, _PinnedContext):  # before the first byte of the request
++            shown = stream.get_extra_info("ssl_object")
++            if shown is None or shown.getpeercert(True) != ssl_context.certificate:
++                stream.close()
++                raise httpcore.ConnectError(
++                    "the server's certificate is not the one scope.json gives")
++        return _BoundedStream(stream)
+ 
+@@ -267,2 +280,60 @@ def _bounded(client: httpx.Client) -> httpx.Client:
+ 
++# --- BH72 (§BH72.13): the TLS trust the operator gives to ONE origin ----------------------------
++_NO_CHECK_TIME: Final = 0x200000  # OpenSSL X509_V_FLAG_NO_CHECK_TIME, which ``ssl`` does not name
++
++
++class _PinnedContext(ssl.SSLContext):
++    """Trusts ONE certificate, the one the server must present: neither its name nor its dates
++    are read, the operator vouches for that very certificate (``_BoundedStream.start_tls``)."""
++
++    certificate: bytes = b""
++
++
++def _trusting(trust: TlsTrust, timeout: float) -> httpx.Client:
++    """A client that judges certificates by ``trust``, for the one origin it is given to."""
++    verify: ssl.SSLContext | bool
++    if trust.kind == "insecure":
++        verify = False
++    else:  # these certificates only, never the usual authorities; an empty set raises here
++        verify = (_PinnedContext if trust.kind == "cert" else ssl.SSLContext)(
++            ssl.PROTOCOL_TLS_CLIENT)  # chain, name and dates verified
++        verify.load_verify_locations(cadata=b"".join(trust.certificates))
++        if isinstance(verify, _PinnedContext):
++            (verify.certificate,) = trust.certificates
++            verify.check_hostname = False
++            verify.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN | _NO_CHECK_TIME
++    return _bounded(httpx.Client(follow_redirects=False, timeout=timeout, verify=verify))
++
++
++class _ByOrigin:
++    """``own`` for every request, except to the https origins of ``trusted``: each has its own
++    client, so its own connections and cookies. The origin is read as httpx reads it to connect."""
++
++    def __init__(self, own: httpx.Client, trusted: dict[tuple[str, int], httpx.Client]) -> None:
++        self._own = own
++        self._trusted = trusted
++
++    def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
++        target = httpx.URL(url)
++        host = target.raw_host.decode("ascii")
++        if ":" in host:
++            host = str(ipaddress.ip_address(host))
++        client = self._own
++        if target.scheme == "https":
++            port = 443 if target.port is None else target.port
++            client = self._trusted.get((host, port), self._own)
++        return client.request(method, url, **kwargs)
++
++    def close(self) -> None:
++        for client in (self._own, *self._trusted.values()):
++            client.close()
++
++
++def _by_origin(own: httpx.Client, trusts: Iterable[TlsTrust | None],
++               timeout: float) -> httpx.Client | _ByOrigin:
++    """``own`` itself when no origin has a trust of its own."""
++    trusted = {(t.host, t.port): _trusting(t, timeout) for t in trusts if t is not None}
++    return _ByOrigin(own, trusted) if trusted else own
++
++
+ class HttpClient:
+@@ -285,4 +356,5 @@ class HttpClient:
+         self._max_seconds = config.http_timeout_seconds()  # BH72: refused before any request
+-        self._client = _bounded(
+-            client or httpx.Client(follow_redirects=False, timeout=timeout))
++        self._client = _by_origin(
++            _bounded(client or httpx.Client(follow_redirects=False, timeout=timeout)),
++            (a.tls for a in guard.assets) if client is None else (), timeout)
+         self._sent = 0
+```
+
+### BH72.14 README — deux ajouts dans « Scope », exactement ; rien d'autre
+```diff
+--- a/README.md
++++ b/README.md
+@@ -1014,2 +1014,4 @@ discovers is re-checked against the scope before it is probed. Optional keys:
+ - `value` (optional): `critical`, `high`, `medium` or `low`, recorded only: it changes nothing yet.
++- `tls` (optional): how the certificate of this one target is judged (see "Self-signed
++  certificates" below).
+ 
+@@ -1048,2 +1050,29 @@ conditionals (`If-*`), per-request headers and `X-Bughunter-*` other than
+ 
++**Self-signed certificates.** bughunter's own HTTP client (`hunt`, `validate`, the MCP server, the
++requests `recon` makes itself) verifies the certificate of every target; an invalid one is refused.
++For one target you are allowed to test, say in its asset what to trust instead:
++
++```json
++{ "assets": [
++    "192.0.2.0/24",
++    { "asset": "https://192.0.2.10:8443/", "type": "web", "tls": { "cert": "router.pem" } }
++  ],
++  "exclusions": [] }
++```
++
++- `{"cert": "router.pem"}` (preferred): the server must present exactly this certificate. Its name
++  and its dates are not read, so it works for a device whose certificate does not name its address;
++  a certificate that changed is refused. To get it, then compare its fingerprint with the device's:
++  `openssl s_client -connect 192.0.2.10:8443 </dev/null | openssl x509 > router.pem`.
++- `{"ca": "lab-ca.pem"}`: any certificate this authority signed, its name and dates verified.
++- `{"insecure": true}`: last resort, nothing is verified and anyone on the path can read and change
++  the exchange, cookies and tokens included. Each command that may send requests says on stderr how
++  many such origins there are, and `scope.md` marks them.
++
++The choice holds for that exact host and port, whatever the path of the asset, and authorizes
++nothing by itself: exclusions, rate and the rest of the scope are unchanged. The asset must be an
++`https://` URL without wildcard; there is no option for a wildcard, a CIDR or all targets. The file is
++PEM, without its private key; a relative path starts at the folder of `scope.json`. A file that is
++missing or unusable stops `recon`, `hunt`, `validate`, `campaign run` and `mcp serve` (exit 2)
++before any request.
++
+ - **IP / CIDR assets** (`203.0.113.7`, `203.0.113.0/24`, IPv6 too) admit only IP literals
+```
+
+### BH72.15 Mesures et gardes
+| Exigence | Mesure |
+|---|---|
+| (a) sans opt-in | auto-signé, expiré, autorité privée ⇒ `CERTIFICATE_VERIFY_FAILED`, aucune requête reçue |
+| (b) épinglage | cible jointe ; même certificat sur un autre port, autre certificat, même serveur sous `localhost` ⇒ refusés, avant et après l'ouverture de connexions |
+| (c) `insecure` | idem ; deux origines déclarées ne se mélangent pas ; 100 requêtes dans quatre fils, zéro mauvais choix |
+| (d) rien de global | aucune forme acceptée ne couvre plus d'une origine ; `h:443` ne sert pas `h:8443` |
+
+Aussi : mandataire `http://`, `NO_PROXY`, mandataire `https://` (non fiable ⇒ refusé, même pour une cible `insecure`), TLS dans TLS avec comparaison exacte ; négociation qui goutte ⇒ coupée à la limite de la partie A pour les trois modes ; `SSL_CERT_FILE` ne rend pas fiable une origine épinglée.
+
+Suite complète et gate sur le prototype : **`./scripts/check.sh` VERTE, 21123 passed, 2 skipped**, plan, code et tests en UN commit, sans I1053. Livré, I1053, les cas IDN et les correctifs de la revue compris : **21157 passed, 2 skipped**. Aucun golden. I1044 et les gardes auto-bornées tiennent. Amendements, liste CLOSE, marqués `BH72 (PLAN §BH72.15)` :
+
+| Fichier | Définition | Amendement |
+|---|---|---|
+| `tests/test_escalation_availability.py` | `_stripped_http`, `test_i629_d_…`, constantes `BH72_TLS_*`, `BH72_TRUSTS` | `_by_origin` est retiré avant l'empreinte, ses trois arguments vérifiés ; `HTTP_AST_PINS` INCHANGÉ ; 5 noms, 2 imports |
+| `tests/test_http_sent_count.py` | `test_only_tools_http_reaches_httpx` | deux `httpx.Client()` dans `http.py` au lieu d'un ; `request` et `test_only_http_client_request_calls_the_transport` INCHANGÉS |
+| `tests/test_scope_asset_types.py` | `OBJECT_MESSAGE`, `test_i700_field_shape` | le message nomme `tls` ; `ScopeAsset.tls` en dernier, `None`, hors `repr` |
+| `tests/test_hunter_toolbelt.py` | `test_i669_…` | `allowed` += le fichier neuf et `tests/test_http_sent_count.py` |
+
+### BH72.16 INVARIANTS (fichier NEUF `tests/test_http_tls_trust.py`)
+**Certificats** : faits à chaque lancement, en Python pur (P-256, ECDSA et DER, environ 70 lignes, 0,12 s pour neuf). Aucune clé dans le dépôt, aucune dépendance, pas de programme `openssl`. La clé ne touche le disque que dans `tmp_path`, `load_cert_chain` exigeant un fichier.
+- **I1045 sans opt-in** — certificat invalide refusé, aucun octet de requête reçu ; `self._client` est un `httpx.Client` nu.
+- **I1046 une origine, aucune autre** — autre port, autre certificat, autre nom ⇒ refusés, connexions déjà ouvertes ou non ; `h:443` ≠ `h:8443` ; casse et IPv6 ; table URL ⇒ client. Un 302 vers une autre origine est rendu tel quel, l'autre serveur ne reçoit rien ; un POST arrive entier : User-Agent, en-têtes d'identité et de l'appelant, corps.
+- **I1047 ce qu'une confiance accepte** — `cert` : ce certificat, expiré ou mal nommé ; changé, même clé, signé par lui ⇒ refusés. `ca` : nom et dates vérifiés. Ni l'un ni l'autre ne se fie aux autorités usuelles.
+- **I1048 pas de mélange** — deux origines déclarées, fils, cookies.
+- **I1049 rien de global** — joker, CIDR, IP, hôte nu, `http://`, port 0, type écarté, doublon ⇒ `ScopeError` ; `api` accepté comme `web` ; `tls` n'autorise aucune URL ; client injecté intact ; fichier jamais lu ⇒ pas de client.
+- **I1050 déclaration inutilisable** — toute valeur autre qu'un choix explicite ; fichier absent, vide, trop gros, dossier, tube, DER, illisible (nom trop long, chemin à travers un fichier, lecture refusée), deux certificats pour `cert`, clé privée ⇒ `ScopeError`, ni nom ni chemin affichés. Texte autour du PEM et CRLF acceptés.
+- **I1051 mandataires et partie A** — mandataire employé, et vérifié ; comparaison exacte aussi en TLS dans TLS ; limite totale tenue, et `timeout=` de l'appelant par attente ; flux sans certificat lisible ⇒ refusé et fermé.
+- **I1052 commandes** — `hunt` et `validate` en sous-processus : cible jointe, finding validé, l'autre cible jamais, UN avis sur stderr pour `insecure` seul, `scope.md` exact ; fichier absent ⇒ `recon`, `hunt`, `validate`, `campaign run`, `mcp serve` sortent en 2, zéro requête ; `_runner_check_endpoints` et `_in_window` ne lèvent pas.
+- **I1053 périmètre** (modèle I1044 ; suppose A et B en DEUX commits : fusionnés en un seul, il rougit) — base = le commit qui a AJOUTÉ `tests/test_http_total_time.py` (cherché par `git log --diff-filter=A`, jamais écrit en dur : la partie A peut être amendée) ; tête = celui qui ajoute le fichier neuf, sinon l'arbre de travail. `PLAN.md` à part, fichiers changés == les 9 de §BH72.17. Définitions changées == celles de §BH72.13 et du tableau ci-dessus ; dans `HttpClient`, `__init__` seul. README : ses deux ajouts seuls. Un seul `insecure`, un seul `verify=` et aucun `CERT_NONE` dans `tools/http.py`. Aucun `:(exclude)` ajouté.
+
+**Mutants : 35 joués, 35 tués** (hors I1053), à rejouer par le reviewer. Cinq ajoutés par core-engineer, tués : X1 `ca` ajoute aussi les autorités usuelles (survivait aux tests du prototype) ; X2 tube nommé lu ; X3 `h.` ramené à `h` ; X4 refus sans fermer le flux ; X5 repli non vérifié après un refus. Six après la revue, tués : X6 redirections suivies dans `_ByOrigin.request` ; X7 en-têtes et corps supprimés ; X8 `timeout` non transmis au client de confiance ; X9 `OSError` non traduite ; X10 `tls` refusé sur `api` ; X11 port 0 accepté.
+- *Élargissent l'opt-in ou le rendent global* : M18 clé sans le port ; M19 sans l'hôte ; M20 client de confiance pour tous ; M21 repli sur un client de confiance ; M22 `mounts` de httpx ; M33 cookies partagés ; M34 client injecté remplacé ; M36 `http` traité comme `https` ; M37 joker accepté ; M38 `http://` accepté ; M39 `insecure` vrai au sens large ; M40 doublon accepté ; M46 type écarté accepté.
+- *Affaiblissent un épinglage* : M23 comparaison retirée ; M24 certificat illisible accepté ; M25 nom non vérifié pour `ca` ; M26 autorités usuelles ajoutées ; M27, M28 `cert` ou `ca` traité comme `insecure` ; M45 fichier absent ⇒ vide ; M50 ensemble vide ⇒ autorités du système.
+- *Autres* : M29 dates lues ; M30 chaîne partielle retirée ; M31 client non borné ; M32 environnement ignoré ; M35 IPv6 comparée en texte ; M41 port 443 oublié ; M42 clé privée acceptée ; M43 plusieurs certificats ; M44 chemin relatif au CWD ; M47 avis muet ; M48 avis pour tous ; M49 vue muette ; M51 taille non bornée ; M52 clients non fermés.
+
+### BH72.17 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : `src/bughunter/security/scope.py`, `src/bughunter/tools/http.py`, `src/bughunter/config.py`, `README.md`, `tests/test_http_tls_trust.py` (NEUF), `tests/test_escalation_availability.py`, `tests/test_http_sent_count.py`, `tests/test_scope_asset_types.py`, `tests/test_hunter_toolbelt.py`. Tout autre fichier, ou un rouge hors de §BH72.15 ⇒ STOP et signaler. Un blocage d'un classifieur ou d'un garde-fou ⇒ arrêt et rapport, sans contournement : la partie A reste livrable seule. UN SEUL commit, APRÈS celui de A, ce PLAN compris, sur PASS du reviewer. `git add` du fichier neuf AVANT la gate. Ni merge, ni push, jamais `--no-verify`.
+- **Gate** : `./scripts/check.sh` VERTE, 2 skipped. **reviewer** joue les mutants. **verifier**, contexte frais : cherche une fuite d'une origine à l'autre, avec ses propres certificats.
+
+### BH72.18 Limites et hypothèses prises (partie B)
+- **hyp. 1331** — `cert` ne lit ni le nom ni les dates (§BH72.12, 3) : c'est le but, l'opérateur répond de CE certificat. Il doit l'obtenir par un canal sûr : copié du réseau sans comparer l'empreinte, il ne vaut que ce que valait le réseau ce jour-là. Le README le dit.
+- **hyp. 1332** — `0x200000` est `X509_V_FLAG_NO_CHECK_TIME` d'OpenSSL, que `ssl` ne nomme pas. S'il devenait sans effet, un certificat épinglé expiré serait refusé : échec fermé, et I1047 rougit.
+- **hyp. 1333** — clés faibles et vieux TLS, MESURÉ par le reviewer : une clé RSA de 1024 bits est refusée avec `cert`, ACCEPTÉE avec `insecure` ; TLS 1.0 et 1.1 sont refusés dans les deux modes. Aucun réglage d'OpenSSL n'est abaissé ici.
+- **hyp. 1334** — cookies séparés par origine déclarée : une session ouverte sur `h:443` n'est plus renvoyée d'elle-même à `h:8443` déclarée. Voulu : une origine `insecure` ne reçoit pas les cookies d'une origine vérifiée. Les en-têtes de `accounts.json`, eux, partent vers toute URL sondée, comme avant.
+- **hyp. 1335** — une exclusion gagne toujours : `tls` sur un hôte exclu est accepté et ne sert à rien, le garde refuse avant.
+- **hyp. 1336** — le certificat est lu au chargement : le changer pendant une commande, ou un `mcp serve` en cours, est sans effet jusqu'au prochain lancement.
+- **hyp. 1337** — fichier inutilisable : `notebook`, hors ligne, continue et n'écrit aucun lead, comme pour tout `scope.json` invalide. L'aide générale qui suit l'erreur (« create scope.json… ») n'est pas adaptée à ce cas ; laissée.
+- **hyp. 1338** — l'avis `insecure` sort aussi pour une commande qui construit le garde sans requête (`burp import`). Rien n'est écrit dans les findings ni dans le journal des requêtes.
+- **hyp. 1339** — les outils externes de recon ne changent pas : ils ignoraient déjà les certificats et ne lisent pas `tls`.
+- **hyp. 1340** — un actif `tls` ajouté à un scope en CIDR devient une graine de recon, comme toute URL : une origine de plus sondée, déjà autorisée.
+- **hyp. 1341** — les tests emploient `HTTPS_PROXY` et des serveurs locaux ; `openssl` n'est cité que dans le README, comme aide à l'opérateur. Python 3.12.3 et OpenSSL 3.0.13 seuls mesurés ; `pyproject.toml` admet 3.11 à 3.14.
+- **hyp. 1342** — v1.112, I1045–I1053 et hyp. 1331–1346 vérifiés libres sur toutes les branches connues.
+- **hyp. 1343** — nom non ASCII : un actif Unicode est refusé au chargement, avec ou sans `tls`, comme avant BH72 ; en punycode, la clé de l'origine est celle que httpx lit pour se connecter (MESURÉ, I1046).
+- **hyp. 1344** — SUIVI, défaut ANTÉRIEUR à BH72, mesuré sur 70d6364 : le port 0 contourne une exclusion de port (`is_port_excluded`) ; avec l'exclusion `127.0.0.77:80`, `http://127.0.0.77:0/` atteint le port 80. Tranche à part ; ici, seul `tls` sur le port 0 est refusé.
+- **hyp. 1345** — (verifier) SUIVI, antérieur à BH72, reproduit sur 70d6364 : sur un hôte à plusieurs ports, le hunt auto ne sonde qu'UNE origine, sans le dire. `reconstruct_url` (`orchestrator/autohunt.py`) prend la première origine connue de l'hôte, le lead ne garde pas le port. Une cible `tls` sur 8443 d'un hôte qui a aussi un port 80 connu peut donc recevoir 0 requête (MESURÉ : 318 et 0). Tranche à part.
+- **hyp. 1346** — (verifier) `cert` lit l'USAGE du certificat : fait pour autre chose qu'un serveur (`extendedKeyUsage=clientAuth` seul, `keyUsage=keyCertSign` seul), il est refusé (`unsuitable certificate purpose`) même s'il est celui fourni. Échec fermé.
