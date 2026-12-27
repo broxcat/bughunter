@@ -30,21 +30,32 @@ or sent, every request to an origin the observer has signalled, until the end of
 lives in memory in that one client: a new command starts clean. Opt-out:
 ``BUGHUNTER_AVAIL_BREAKER=0`` (exact value) leaves the client unarmed — observation unchanged.
 Nothing is written.
+
+BH72 (§BH72.3): one request, from its connection to the last byte of its body, lasts at most
+``config.http_timeout_seconds()``, however slowly the server answers (``timeout`` bounds each
+wait only). Past it httpcore raises ITS OWN timeout, an ordinary transport error. The pacing and
+the RATE_LIMITED waits are not counted; name resolution is not bounded, nor is a TLS exchange that
+drips behind an ``https://`` proxy.
 """
 
 from __future__ import annotations
 
 import math
 import os
+import socket
+import ssl
+import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Final, NamedTuple
+from typing import Any, Final, NamedTuple
 from urllib.parse import urlsplit
 
+import httpcore
 import httpx
 
+from bughunter import config
 from bughunter.security import Decision, ScopeGuard, halt_for
 from bughunter.security.policy import TestCategory
 from bughunter.security.scope_guard import RateLimiter
@@ -178,6 +189,82 @@ class OriginQuarantined(ScopeViolation):
             "spike; request not sent"))
 
 
+# --- BH72 (§BH72.3): the total time of one request ---------------------------------------------
+_REQUEST = threading.local()  # .ends: when THIS thread's current request must be over
+
+
+def _left(timeout: float | None) -> float:
+    """``timeout`` (one wait), cut to what the current request has left; never 0: "do not wait"."""
+    ends: float = getattr(_REQUEST, "ends", math.inf)
+    return min(1e6 if timeout is None else timeout, max(ends - time.monotonic(), 0.001))
+
+
+def _check_time(late: type[httpcore.TimeoutException]) -> None:
+    """Data that is always ready never times out: the limit is also read before every wait."""
+    if time.monotonic() >= getattr(_REQUEST, "ends", math.inf):
+        raise late("total time of one request exceeded")
+
+
+class _BoundedStream(httpcore.NetworkStream):
+    """A connection whose waits end with the request that uses it."""
+
+    def __init__(self, own: httpcore.NetworkStream) -> None:
+        self._own = own
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        _check_time(httpcore.ReadTimeout)
+        return self._own.read(max_bytes, _left(timeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        _check_time(httpcore.WriteTimeout)
+        self._own.write(buffer, _left(timeout))
+
+    def close(self) -> None:
+        self._own.close()
+
+    def start_tls(self, ssl_context: ssl.SSLContext, server_hostname: str | None = None,
+                  timeout: float | None = None) -> httpcore.NetworkStream:
+        return _BoundedStream(self._own.start_tls(ssl_context, server_hostname, _left(timeout)))
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._own.get_extra_info(info)
+
+
+class _BoundedBackend(httpcore.SyncBackend):
+    """httpcore's own backend, its connections bounded."""
+
+    def connect_tcp(self, host: str, port: int, timeout: float | None = None,
+                    local_address: str | None = None,
+                    socket_options: Iterable[Any] | None = None) -> httpcore.NetworkStream:
+        """httpcore gives ``timeout`` to EACH address of ``host``: here one address at a time."""
+        try:
+            found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(str(exc)) from exc
+        failed: Exception = httpcore.ConnectError("getaddrinfo returned no address")
+        for *_, address in found:
+            try:
+                return _BoundedStream(super().connect_tcp(
+                    str(address[0]), port, timeout=_left(timeout),
+                    local_address=local_address, socket_options=socket_options))
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                failed = exc
+            _check_time(httpcore.ConnectTimeout)
+        raise failed
+
+
+def _bounded(client: httpx.Client) -> httpx.Client:
+    """``client`` with the bounded backend. PRIVATE names of httpx and httpcore, on this one
+    client (httpx has no public way to pass a backend and keep the proxies of the environment);
+    one that is gone raises here, before any request. A transport that is not httpx's own (tests)
+    waits for no network."""
+    for transport in (client._transport, *client._mounts.values()):
+        if (isinstance(transport, httpx.HTTPTransport)
+                and type(transport._pool._network_backend) is httpcore.SyncBackend):
+            transport._pool._network_backend = _BoundedBackend()
+    return client
+
+
 class HttpClient:
     """Minimal HTTP client that cannot send an un-checked request."""
 
@@ -195,7 +282,9 @@ class HttpClient:
     ) -> None:
         self._guard = guard
         self._owned = client is None
-        self._client = client or httpx.Client(follow_redirects=False, timeout=timeout)
+        self._max_seconds = config.http_timeout_seconds()  # BH72: refused before any request
+        self._client = _bounded(
+            client or httpx.Client(follow_redirects=False, timeout=timeout))
         self._sent = 0
         # S-RATE-1: self-pace under the SAME budget the guard's RateLimiter enforces, so this
         # client never presents a request the guard would DENY with RATE_LIMITED. Reuse the
@@ -379,6 +468,7 @@ class HttpClient:
         started = time.monotonic()
         # S2.5-2: counted BEFORE the transport call (a transport error = "maybe sent").
         self._sent += 1
+        _REQUEST.ends = started + self._max_seconds  # BH72: connection and whole answer
         try:
             # follow_redirects forced False per-request, regardless of how the client was built.
             resp = self._client.request(
@@ -404,6 +494,8 @@ class HttpClient:
                 audit.after_send(seq, status=None, error=type(exc).__name__,
                                  elapsed_ms=_elapsed_ms(started))
             raise
+        finally:
+            _REQUEST.ends = math.inf
         if audit is not None:
             audit.after_send(seq, status=response.status, error=None,
                              elapsed_ms=max(0, elapsed_ms))

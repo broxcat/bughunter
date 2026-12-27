@@ -831,6 +831,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/mcp/runtime.py", "tests/test_recon_time_cap.py",
         # BH31 (PLAN §BH31.5): per-FILE, compensated by I1033
         "tests/test_scope_dropped_visibility.py",
+        # BH72 (PLAN §BH72.6): per-FILE, compensated by I1044
+        "tests/test_http_total_time.py",
     }
     assert changed <= allowed, changed - allowed
 

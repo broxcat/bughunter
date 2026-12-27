@@ -1071,6 +1071,14 @@ conditionals (`If-*`), per-request headers and `X-Bughunter-*` other than
   User-Agent it resolved at start. subfinder and gau only query third-party sources, never
   the target. An optional researcher tag: `BUGHUNTER_HUNTER_USERNAME`.
 - Rate limit defaults are conservative; recon tools inherit the same rate + headers.
+- One request of bughunter's own HTTP client lasts at most 120 s in all, connection and whole
+  answer included, so a server that drips its answer cannot hang `recon`, `hunt` or `validate`.
+  `BUGHUNTER_HTTP_TIMEOUT_SECONDS=300` (environment or `./.env`; a number of seconds greater than
+  0, anything else is refused, exit 2) changes it. Past it the request fails like any other
+  timeout. A single wait still ends after 30 s; waiting for the rate limit is not counted. Only name
+  resolution, which keeps the system's own delays, and a TLS exchange that drips behind an
+  `https://` proxy can make it last longer. Below about 10 s, slow but healthy answers and
+  time-based checks can be cut.
 - **No captured raw evidence ⇒ no finding.** A finding requires on-disk request/response
   bytes and is re-tested by an independent validator.
 

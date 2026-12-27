@@ -610,6 +610,14 @@ S18E_HTTP_IMPORTS = {"os", "bughunter.security.Decision"}
 # S18-E (PLAN §S18E.15.4): + the quarantine_exempt() scope (review round 1).
 S18E_HTTP_METHODS = {"arm_availability_breaker", "quarantined_origins", "_quarantine_gate",
                      "quarantine_exempt"}
+# BH72 (PLAN §BH72.6): the total time of one request; taken out like the rest, pins UNCHANGED
+BH72_LIMIT = "self._max_seconds = config.http_timeout_seconds()"
+BH72_START = "_REQUEST.ends = started + self._max_seconds"
+BH72_STOP = "_REQUEST.ends = math.inf"
+BH72_HTTP_NAMES = {"_REQUEST", "_left", "_check_time", "_BoundedStream", "_BoundedBackend",
+                   "_bounded"}
+BH72_HTTP_IMPORTS = {"bughunter.config", "collections.abc.Iterable", "httpcore", "socket", "ssl",
+                     "threading", "typing.Any"}
 
 
 def _expr(source: str) -> ast.expr:
@@ -676,6 +684,21 @@ def _stripped_http(source: str) -> dict[str, str]:
     assert isinstance(init, ast.FunctionDef)
     assert _dump(init.body[-1]) == _dump(ast.parse(OBSERVER_INIT).body[0])
     del init.body[-1]
+    # BH72 (PLAN §BH72.6): the start just before the ONLY ``try``, the stop its only ``finally``;
+    # the limit read just before the client, the client given to ``_bounded``
+    (sending,) = [n for n in request.body if isinstance(n, ast.Try)]
+    at = request.body.index(sending)
+    assert _dump(request.body[at - 1]) == _dump(ast.parse(BH72_START).body[0])
+    del request.body[at - 1]
+    assert [_dump(n) for n in sending.finalbody] == [_dump(ast.parse(BH72_STOP).body[0])]
+    sending.finalbody = []
+    (at,) = [i for i, n in enumerate(init.body)
+             if _dump(n) == _dump(ast.parse(BH72_LIMIT).body[0])]
+    built_client = init.body[at + 1]
+    assert isinstance(built_client, ast.Assign) and isinstance(built_client.value, ast.Call)
+    assert _dump(built_client.value.func) == _dump(_expr("_bounded"))
+    (built_client.value,) = built_client.value.args
+    del init.body[at]
     out = {name: _sha(defs[name]) for name in HTTP_AST_PINS}
     out["HttpResponse"] = _sha(record)
     out["HttpClient.request"], out["HttpClient.__init__"] = _sha(request), _sha(init)
@@ -707,9 +730,9 @@ def test_i629_d_http_py_is_the_base_plus_the_three_additions() -> None:
     assert _stripped_http(source) == HTTP_AST_PINS
     defs, names, imports = _http_parts(source)
     # S18-E (PLAN §S18E.11(A)1): + exactly the S18-E names, imports and methods.
-    assert names == BASE_HTTP_NAMES | ADDED_HTTP_NAMES | S18E_HTTP_NAMES
+    assert names == BASE_HTTP_NAMES | ADDED_HTTP_NAMES | S18E_HTTP_NAMES | BH72_HTTP_NAMES
     assert imports == BASE_HTTP_IMPORTS | ADDED_HTTP_IMPORTS | S18E_HTTP_IMPORTS | {
-        ".base.SentRequest"}  # RE1 (PLAN §RE1.9)
+        ".base.SentRequest"} | BH72_HTTP_IMPORTS  # RE1 (PLAN §RE1.9), BH72 (PLAN §BH72.6)
     methods = {n.split(".", 1)[1] for n in defs if n.startswith("HttpClient.")}
     base_methods = {n.split(".", 1)[1] for n in HTTP_AST_PINS if n.startswith("HttpClient.")}
     assert methods == base_methods | {"availability_signals"} | S18E_HTTP_METHODS

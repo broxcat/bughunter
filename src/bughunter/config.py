@@ -386,6 +386,18 @@ class ReconMaxSecondsEnvError(ConfigFileError):
         super().__init__(RECON_MAX_SECONDS_ENV_PATH, RECON_MAX_SECONDS_ENV_REASON)
 
 
+HTTP_TIMEOUT_SECONDS_ENV_PATH: Final = Path("$BUGHUNTER_HTTP_TIMEOUT_SECONDS")  # NEVER opened
+DEFAULT_HTTP_TIMEOUT_SECONDS: Final = 120.0  # connection, TLS, sending, first byte: 30 s each
+
+
+class HttpTimeoutSecondsEnvError(ConfigFileError):
+    """``$BUGHUNTER_HTTP_TIMEOUT_SECONDS`` is non-empty and is no usable limit (BH72); as
+    :class:`ReconMaxSecondsEnvError`, the value is never shown."""
+
+    def __init__(self) -> None:
+        super().__init__(HTTP_TIMEOUT_SECONDS_ENV_PATH, RECON_MAX_SECONDS_ENV_REASON)
+
+
 @dataclass(frozen=True)
 class UserConfig:
     """The user config file as read. ``model``/``routing``: a card NAME as written, or an
@@ -740,6 +752,23 @@ def recon_max_seconds() -> float | None:
         raise ReconMaxSecondsEnvError from None
     if not (math.isfinite(value) and value > 0):
         raise ReconMaxSecondsEnvError
+    return value
+
+
+def http_timeout_seconds() -> float:
+    """The total time of ONE request of ``HttpClient`` (BH72, PLAN §BH72.2):
+    ``BUGHUNTER_HTTP_TIMEOUT_SECONDS``; unset or empty => :data:`DEFAULT_HTTP_TIMEOUT_SECONDS`.
+    Anything but a finite number of seconds greater than 0 => :class:`HttpTimeoutSecondsEnvError`:
+    there is no way to turn the limit off."""
+    raw = os.environ.get("BUGHUNTER_HTTP_TIMEOUT_SECONDS")
+    if not raw:
+        return DEFAULT_HTTP_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        raise HttpTimeoutSecondsEnvError from None
+    if not (math.isfinite(value) and value > 0):
+        raise HttpTimeoutSecondsEnvError
     return value
 
 

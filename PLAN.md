@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.110.1 — BH31 (scope-dropped-visibility, §BH31, CONTRAT ; base 318b596 ; amendé une fois après BLOCK du reviewer, avant tout commit de code) : les entrées typées de `scope.json` que T2 écarte (mobile, type inconnu) partaient sans un mot dans `Scope.dropped`. Elles sont maintenant AFFICHÉES avec leur raison : une section `## Entries dropped by type: they authorize nothing (N)` dans `scope.md`, et des lignes dans la sortie de `bughunter recon` au chargement du scope, toujours en ASCII pour ne jamais arrêter une recon. Sans entrée écartée, vue et sortie sont identiques octet pour octet. Le README documente `{asset, type, value}` et le `type` à écrire pour chaque libellé YesWeHack ; le code ne traduit AUCUN libellé. AFFICHAGE ET DOC SEULS : `security/scope.py` non touché ; cibles, débit, scope effectif et refus inchangés. Diff `src/` = `config.py`, `cli.py` ; 3 fichiers de test amendés, un neuf. Ferme hyp. 884, sauf notebook et ré-export. I1026–I1035, hyp. 1308–1318.**
+> **Statut : v1.111 — BH72 partie A (http-total-time, §BH72, CONTRAT ; base 0401d52) : un serveur qui répond au compte-gouttes pouvait pendre une requête sans fin dans recon, hunt et validate, car le délai de 30 s de `HttpClient` vaut par attente. Une requête, de la connexion au dernier octet du corps, dure maintenant au plus `BUGHUNTER_HTTP_TIMEOUT_SECONDS`, 120 s par défaut ; valeur invalide = refus (exit 2). Au-delà, httpcore lève SON délai, une erreur de transport ordinaire : aucun appelant ne change. L'attente de débit n'est pas comptée. Débit, scope, compteurs, journal, délai par attente INCHANGÉS. Non borné : la résolution DNS. Diff `src/` = `config.py`, `tools/http.py` ; 2 fichiers de test amendés, un neuf. Ferme hyp. 1298. I1036–I1044, hyp. 1319–1328.**
+>
+> **Historique — v1.110.1 — BH31 (scope-dropped-visibility, §BH31, CONTRAT ; base 318b596 ; amendé une fois après BLOCK du reviewer, avant tout commit de code) : les entrées typées de `scope.json` que T2 écarte (mobile, type inconnu) partaient sans un mot dans `Scope.dropped`. Elles sont maintenant AFFICHÉES avec leur raison : une section `## Entries dropped by type: they authorize nothing (N)` dans `scope.md`, et des lignes dans la sortie de `bughunter recon` au chargement du scope, toujours en ASCII pour ne jamais arrêter une recon. Sans entrée écartée, vue et sortie sont identiques octet pour octet. Le README documente `{asset, type, value}` et le `type` à écrire pour chaque libellé YesWeHack ; le code ne traduit AUCUN libellé. AFFICHAGE ET DOC SEULS : `security/scope.py` non touché ; cibles, débit, scope effectif et refus inchangés. Diff `src/` = `config.py`, `cli.py` ; 3 fichiers de test amendés, un neuf. Ferme hyp. 884, sauf notebook et ré-export. I1026–I1035, hyp. 1308–1318.**
 >
 > **Historique — v1.109.8 — BH38 (recon-time-cap, §BH38, CONTRAT ; base e332c80 ; amendé quatre fois avant le premier commit de code, une fois après FAIL du verifier, deux fois après des mesures de core-engineer, une fois après PASS du reviewer : la note OpenAPI ne compte plus comme regardées des origines jamais interrogées, et un hôte que rien n'a contacté avant la coupe n'est plus dit muet, quelle que soit l'écriture de son nom, et d'une recon à la suivante ; une requête native qui goutte est abandonnée, par les délais de httpcore et non plus par un signal) : rien ne bornait la durée d'une recon. `BUGHUNTER_RECON_MAX_SECONDS` (non défini = pas de plafond, comportement et octets INCHANGÉS, horloge jamais lue) borne le temps mural d'UNE recon : `bughunter recon`, l'outil `recon` du serveur MCP, et la recon de chaque actif d'une `campaign`. Au plafond, plus rien n'est lancé ; l'outil en cours finit (≤ 600 s) et une requête native est abandonnée après 30 s plus l'attente de débit (§BH38.3) ; tout ce qui a été collecté est écrit. Ce qui n'a pas été atteint est DIT, par phase et par hôte, dans la sortie, `recon.md` et `assets.json`, jamais compté sondé. Débit, scope, arguments des outils et `check_launch` inchangés. Valeur invalide = refus (exit 2). Diff `src/` = 5 fichiers ; 4 fichiers de test re-bornés, un neuf. I1010–I1025, hyp. 1269–1307.**
 >
@@ -726,6 +728,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.111 (2026-12-27, BH72 partie A http-total-time — durée totale bornée pour chaque requête du client HTTP partagé)** : contrat architect, base 0401d52, branche `feat/bh72-http-hardening`. CONTRATS AJOUTÉS : `config.http_timeout_seconds()`, `HttpTimeoutSecondsEnvError`, variable `BUGHUNTER_HTTP_TIMEOUT_SECONDS`. Signature de `HttpClient` et tous ses appelants INCHANGÉS ; aucun schéma changé. Voir §BH72 (fin du fichier). Tests amendés : I629 (d), I669. I1036–I1044, hyp. 1319–1328. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.110.1 (2026-12-27, BH31 — amendement après BLOCK du reviewer, avant commit de code : un titre faux, et un affichage qui pouvait arrêter la recon)** : base 819873d ; les deux défauts venaient du contrat, tous deux REPRODUITS. (1) B1 : « not scanned, dropped by type: N » était faux quand un hôte est aussi couvert par une autre entrée, car `recon` l'interrogeait juste après. Le titre CLI parle maintenant des ENTRÉES et le dit ; celui de la vue est aligné. (2) B2 : `full list:` imprimait le chemin brut ; un dossier d'état que stdout ne sait pas encoder levait `UnicodeEncodeError` AVANT tout lancement, alors que 318b596 scannait. Le chemin passe par `json.dumps`. SEUL code touché : `dropped_notes` et un titre dans `render_scope_md` ; README, `cli.py`, épingles et liste close INCHANGÉS. I1026–I1030 et I1032 suivent les nouveaux textes ; I1034, I1035 et M15–M20 neufs ; hyp. 1316–1318. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.110 (2026-12-26, BH31 scope-dropped-visibility — l'opérateur voit les assets écartés et leur raison ; le schéma d'asset typé est documenté)** : contrat architect, base 318b596, branche `feat/bh31-scope-dropped-visibility`. CONTRATS AJOUTÉS : `config.dropped_notes(target, scope)`, section optionnelle de `scope.md`, lignes optionnelles de `bughunter recon`. AUCUN schéma changé, `security/scope.py` intact. Voir §BH31 (fin du fichier). Tests amendés : I696, I700 (×2), I636 (une épingle), I669. I943 n'est PAS réécrite : I1033 prend sa suite, de `e756378` au commit de BH31, sur les mêmes 5 fichiers. I1026–I1033, hyp. 1308–1315. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.109.8 (2026-12-26, BH38 — amendement après PASS du reviewer sur v1.109.7 : constats N1, N2, N6)** : base d42baa6 (code v1.109.4, non poussé). (1) N1 : l'enveloppe de `read` et `write` transmet les arguments comme ils viennent, par position ou par nom ; httpcore appelle `read(max_bytes=4096)` derrière un mandataire SOCKS, et sous plafond chaque requête y échouait. (2) N2 : la limite passée entre deux adresses refusées sortait en `ConnectError`, un échec ordinaire ; si c'était la dernière requête, la recon passait pour complète. C'est maintenant un délai, donc un abandon. DÉCIDÉ : la DERNIÈRE adresse refusée, même après la limite, reste un refus ordinaire, le nom a été essayé en entier. (3) N6 : le README dit ce qui échappe aux 30 s. N3 et N4 : limites, hyp. 1306 et 1307, sans code. AUCUN fichier ni re-borne de plus. I1025 étendu ; M94–M101 neufs ; aucun résultat attendu ne change, M82 s'écrit sur les nouvelles lignes. Débloque core-engineer, puis reviewer, puis verifier.
@@ -30052,3 +30055,214 @@ Avec ces amendements et un prototype du fichier neuf (12 cas), tout commité, `P
 - **hyp. 1316** — (v1.110.1, N1 du reviewer) `write_scope_view` avale ses erreurs d'écriture (S5.3) : `full list:` peut donc nommer une vue absente ou périmée. Accepté, sans code : le nombre d'entrées est toujours affiché, et `scope.json` fait foi.
 - **hyp. 1317** — (v1.110.1) préexistant, non touché : avec le même dossier d'état et le même stdout, la DERNIÈRE ligne de `recon`, `endpoints recorded: … -> <chemin brut>`, lève `UnicodeEncodeError`, avec ou sans entrée écartée, comme à 318b596 (MESURÉ). Tout est alors déjà scanné et écrit ; seuls la ligne et le code de sortie sont perdus. SUIVI possible.
 - **hyp. 1318** — (v1.110.1) « can still be scanned » plutôt que « is still scanned », proposé par le reviewer : une exclusion, une fenêtre horaire ou un plafond peuvent encore l'empêcher. L'avertissement reste entier.
+
+## Incrément BH72 (http-hardening) — partie A : chaque requête du client HTTP partagé a une durée totale bornée, connexion et réponse comprises (CONTRAT v1.111, 2026-12-27 ; base 0401d52)
+
+> MESURÉ = sur un prototype complet, dans un worktree et un clone jetables de 0401d52, boucle locale seule. Une partie B (TLS, option par cible) sera contractée à part, après le commit de A ; rien ici ne la prépare.
+
+### BH72.1 Prémisse (Étape 0, faite par l'orchestrateur) — **Verdict : VRAIE** (0401d52)
+`httpx.Client(timeout=30.0)` borne chaque ATTENTE, pas la requête : délai de 1 s, réponse à 1 octet toutes les 0,2 s ⇒ toujours en cours après 12 s. BH38 borne une requête native, mais seulement sous plafond et dans la recon (hyp. 1298).
+
+### BH72.2 Décisions
+1. **Mécanisme : un backend réseau httpcore à nous**, posé sur le client de CHAQUE `HttpClient`. Il enveloppe les connexions : avant chaque attente la limite est relue, et le délai passé à httpcore est réduit au temps restant. L'exception naît là où naît un délai ordinaire : pool et connexion sont nettoyés par httpcore lui-même.
+   - Public : `httpcore.SyncBackend`, `NetworkStream`, exceptions. **Privé, 4 noms** : `Client._transport`, `Client._mounts`, `HTTPTransport._pool`, `ConnectionPool._network_backend`. Il le faut : httpx n'offre aucun moyen public de donner un backend. Un transport écrit par nous sur `httpcore.ConnectionPool` serait public, mais perdrait les mandataires de l'environnement (Burp) et la traduction des exceptions.
+   - Un de ces noms disparaît ⇒ `AttributeError` à la CONSTRUCTION du client, donc aucune requête. Gardé mais plus lu ⇒ I1037 rougit.
+   - Écartés : `_ends_by` de BH38 (remplace des méthodes au niveau de la CLASSE : la borne d'un fil vaudrait pour les autres) ; SIGALRM (abandonné par BH38) ; lecture en flux et contrôle entre morceaux (ne couvre ni statut ni en-têtes) ; extension `trace` (publique, mais aucun événement entre deux adresses) ; minuterie qui ferme la socket depuis un autre fil.
+2. **La limite est propre au FIL** (`threading.local`), posée et retirée par `request()`. Deux clients dans deux fils, ou un client injecté partagé, ne se gênent pas. Avec BH38, la plus courte des deux bornes gagne.
+3. **Départ** : `started`, lu après la porte S18-E, `_pace`, les attentes `RATE_LIMITED` et l'écriture du journal. Aucune lecture d'horloge de plus dans `request()` (I629 b).
+4. **Exception** : `httpx.ReadTimeout`, `WriteTimeout` ou `ConnectTimeout`, donc `TimeoutException` ⊂ `TransportError` ⊂ `HTTPError`, que les appelants traitent déjà. Pas de type neuf.
+5. **Défaut : 120 s.** Une requête sans goutte peut déjà prendre 30 s de connexion, 30 de TLS, 30 d'envoi et 30 avant le premier octet : 120 s laisse passer ce pire cas. Les sondes temporelles dorment 3 s au plus (`_MAX_SLEEP_SECONDS`) : 40 fois moins. Le délai de 30 s par attente RESTE : une valeur plus haute ne l'allonge pas.
+6. **Valeur invalide : refusée**, comme `BUGHUNTER_RECON_MAX_SECONDS` et avec la même raison fixe ; la valeur n'est jamais affichée. Vide ou absente ⇒ 120. `0` et `inf` sont refusés : la borne ne se désactive pas.
+7. **Lue par le constructeur de `HttpClient`**, seul point commun à tous les appelants : `cli.py`, `mcp/` et `eval/` ne changent pas. MESURÉ avec `10s` : `recon`, `hunt`, `surface`, `campaign run` ⇒ exit 2, aucune requête, aucune campagne écrite. `recon` a déjà créé le dossier de la cible et sa vue : accepté. Une commande qui ne construit pas de client ignore la variable.
+
+### BH72.3 Contrat — `src/bughunter/tools/http.py`
+Imports ajoutés : `socket`, `ssl`, `threading`, `Iterable` (`collections.abc`), `Any` (`typing`), `httpcore`, `from bughunter import config`. `httpcore` est déjà là par httpx ; `pyproject.toml` et `uv.lock` ne bougent pas. Pas de cycle : `config` n'importe que `security`.
+
+Fin du docstring du module :
+```text
+BH72 (§BH72.3): one request, from its connection to the last byte of its body, lasts at most
+``config.http_timeout_seconds()``, however slowly the server answers (``timeout`` bounds each
+wait only). Past it httpcore raises ITS OWN timeout, an ordinary transport error. The pacing and
+the RATE_LIMITED waits are not counted; name resolution is not bounded, nor is a TLS exchange that
+drips behind an ``https://`` proxy.
+```
+Entre `OriginQuarantined` et `HttpClient`, exactement :
+```python
+# --- BH72 (§BH72.3): the total time of one request ---------------------------------------------
+_REQUEST = threading.local()  # .ends: when THIS thread's current request must be over
+
+
+def _left(timeout: float | None) -> float:
+    """``timeout`` (one wait), cut to what the current request has left; never 0: "do not wait"."""
+    ends: float = getattr(_REQUEST, "ends", math.inf)
+    return min(1e6 if timeout is None else timeout, max(ends - time.monotonic(), 0.001))
+
+
+def _check_time(late: type[httpcore.TimeoutException]) -> None:
+    """Data that is always ready never times out: the limit is also read before every wait."""
+    if time.monotonic() >= getattr(_REQUEST, "ends", math.inf):
+        raise late("total time of one request exceeded")
+
+
+class _BoundedStream(httpcore.NetworkStream):
+    """A connection whose waits end with the request that uses it."""
+
+    def __init__(self, own: httpcore.NetworkStream) -> None:
+        self._own = own
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        _check_time(httpcore.ReadTimeout)
+        return self._own.read(max_bytes, _left(timeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        _check_time(httpcore.WriteTimeout)
+        self._own.write(buffer, _left(timeout))
+
+    def close(self) -> None:
+        self._own.close()
+
+    def start_tls(self, ssl_context: ssl.SSLContext, server_hostname: str | None = None,
+                  timeout: float | None = None) -> httpcore.NetworkStream:
+        return _BoundedStream(self._own.start_tls(ssl_context, server_hostname, _left(timeout)))
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._own.get_extra_info(info)
+
+
+class _BoundedBackend(httpcore.SyncBackend):
+    """httpcore's own backend, its connections bounded."""
+
+    def connect_tcp(self, host: str, port: int, timeout: float | None = None,
+                    local_address: str | None = None,
+                    socket_options: Iterable[Any] | None = None) -> httpcore.NetworkStream:
+        """httpcore gives ``timeout`` to EACH address of ``host``: here one address at a time."""
+        try:
+            found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise httpcore.ConnectError(str(exc)) from exc
+        failed: Exception = httpcore.ConnectError("getaddrinfo returned no address")
+        for *_, address in found:
+            try:
+                return _BoundedStream(super().connect_tcp(
+                    str(address[0]), port, timeout=_left(timeout),
+                    local_address=local_address, socket_options=socket_options))
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                failed = exc
+            _check_time(httpcore.ConnectTimeout)
+        raise failed
+
+
+def _bounded(client: httpx.Client) -> httpx.Client:
+    """``client`` with the bounded backend. PRIVATE names of httpx and httpcore, on this one
+    client (httpx has no public way to pass a backend and keep the proxies of the environment);
+    one that is gone raises here, before any request. A transport that is not httpx's own (tests)
+    waits for no network."""
+    for transport in (client._transport, *client._mounts.values()):
+        if (isinstance(transport, httpx.HTTPTransport)
+                and type(transport._pool._network_backend) is httpcore.SyncBackend):
+            transport._pool._network_backend = _BoundedBackend()
+    return client
+```
+`HttpClient.__init__` : signature inchangée ; la ligne `self._client = …` devient
+```python
+        self._max_seconds = config.http_timeout_seconds()  # BH72: refused before any request
+        self._client = _bounded(
+            client or httpx.Client(follow_redirects=False, timeout=timeout))
+```
+`HttpClient.request` : juste après `self._sent += 1`, puis en `finally` du SEUL `try` existant :
+```python
+        _REQUEST.ends = started + self._max_seconds  # BH72: connection and whole answer
+        try:
+            ...  # unchanged, its ``except BaseException`` too
+        finally:
+            _REQUEST.ends = math.inf
+```
+- Les arguments de `super().connect_tcp` passent PAR NOM : par position, l'enveloppe de BH38 lève `TypeError` (MESURÉ, 24 cas de I1025 rouges).
+- `self._client` n'est écrit qu'une fois et jamais passé à une fonction après coup : `test_only_http_client_request_calls_the_transport` l'exige (MESURÉ), sans amendement.
+
+### BH72.4 Contrat — `src/bughunter/config.py` ; imports inchangés
+Avant `class UserConfig` :
+```python
+HTTP_TIMEOUT_SECONDS_ENV_PATH: Final = Path("$BUGHUNTER_HTTP_TIMEOUT_SECONDS")  # NEVER opened
+DEFAULT_HTTP_TIMEOUT_SECONDS: Final = 120.0  # connection, TLS, sending, first byte: 30 s each
+
+
+class HttpTimeoutSecondsEnvError(ConfigFileError):
+    """``$BUGHUNTER_HTTP_TIMEOUT_SECONDS`` is non-empty and is no usable limit (BH72); as
+    :class:`ReconMaxSecondsEnvError`, the value is never shown."""
+
+    def __init__(self) -> None:
+        super().__init__(HTTP_TIMEOUT_SECONDS_ENV_PATH, RECON_MAX_SECONDS_ENV_REASON)
+```
+Après `recon_max_seconds` :
+```python
+def http_timeout_seconds() -> float:
+    """The total time of ONE request of ``HttpClient`` (BH72, PLAN §BH72.2):
+    ``BUGHUNTER_HTTP_TIMEOUT_SECONDS``; unset or empty => :data:`DEFAULT_HTTP_TIMEOUT_SECONDS`.
+    Anything but a finite number of seconds greater than 0 => :class:`HttpTimeoutSecondsEnvError`:
+    there is no way to turn the limit off."""
+    raw = os.environ.get("BUGHUNTER_HTTP_TIMEOUT_SECONDS")
+    if not raw:
+        return DEFAULT_HTTP_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except ValueError:
+        raise HttpTimeoutSecondsEnvError from None
+    if not (math.isfinite(value) and value > 0):
+        raise HttpTimeoutSecondsEnvError
+    return value
+```
+
+### BH72.5 README — une puce, dans « Rules of engagement & rate limiting », juste après « Rate limit defaults are conservative… » ; rien d'autre
+```markdown
+- One request of bughunter's own HTTP client lasts at most 120 s in all, connection and whole
+  answer included, so a server that drips its answer cannot hang `recon`, `hunt` or `validate`.
+  `BUGHUNTER_HTTP_TIMEOUT_SECONDS=300` (environment or `./.env`; a number of seconds greater than
+  0, anything else is refused, exit 2) changes it. Past it the request fails like any other
+  timeout. A single wait still ends after 30 s; waiting for the rate limit is not counted. Only name
+  resolution, which keeps the system's own delays, and a TLS exchange that drips behind an
+  `https://` proxy can make it last longer. Below about 10 s, slow but healthy answers and
+  time-based checks can be cut.
+```
+
+### BH72.6 Mesures et gardes
+Limite 0,5 s, client réel : statut, en-têtes et corps au compte-gouttes, connexion neuve ou réutilisée, en clair et en TLS ⇒ coupés à 0,50 s ; flot sans fin toujours prêt, clair et TLS : 0,50 s ; négociation TLS qui goutte : 0,50 s ; nom à 5 adresses muettes : 0,50 s, et sans limite proche 5 × le délai, comme avant ; mandataire CONNECT dont la réponse, ou celle de la cible, goutte : 0,50 s. Après chaque coupure la requête suivante du même client aboutit. À 1 requête/s, 1 s de débit attendue et limite 0,5 s : aucune coupure. Cinq requêtes dans cinq fils, limites 0,3 à 5 s, dont un client partagé : chacune finit à SA limite. Avec `_ends_by` : 0,2 s puis 0,5 s, la plus courte. Coupures à des instants au hasard : 746 en TCP, 124 en TLS, 0 requête suivante en échec, 0 blocage.
+
+Suite complète, plan, code et tests en UN commit : **20917 passed, 2 skipped** (base 20916 + un cas factice), ruff et mypy verts, aucun golden. Les gardes auto-bornées (I957, I964, I1023, I1033) tiennent. DEUX amendements, liste CLOSE, marqués `BH72 (PLAN §BH72.6)` :
+
+| Fichier | Définition | Amendement |
+|---|---|---|
+| `tests/test_escalation_availability.py` | `_stripped_http`, `test_i629_d_http_py_is_the_base_plus_the_three_additions`, constantes `BH72_*` | les instructions de §BH72.3 sont retirées avant l'empreinte, chacune vérifiée à SA place (départ juste avant le seul `try`, arrêt seul dans son `finally`, limite juste avant le client, client donné à `_bounded`) ; `HTTP_AST_PINS` INCHANGÉ ; 6 noms et 7 imports ajoutés aux ensembles exacts |
+| `tests/test_hunter_toolbelt.py` | `test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set` | `allowed` += `"tests/test_http_total_time.py"` |
+
+### BH72.7 INVARIANTS (fichier NEUF `tests/test_http_total_time.py` ; serveurs sur 127.0.0.1, limites de 0,3 à 0,6 s, marges larges)
+- **I1036 configuration** — absente, vide ⇒ 120 ; `300`, `0.5`, `1e3` ; `0`, négatif, `nan`, `inf`, espace, `10s` ⇒ `HttpTimeoutSecondsEnvError`, valeur jamais affichée. Par `main` : `recon` et `campaign run` ⇒ 2, 0 requête, aucune campagne ; outil MCP ⇒ erreur, serveur vivant ; `./.env` lu, l'environnement gagne.
+- **I1037 compte-gouttes** — statut, en-têtes, corps ; connexion neuve et réutilisée ; client possédé ET injecté ⇒ `httpx.ReadTimeout` à la limite, pas avant.
+- **I1038 flot sans fin toujours prêt** — coupé à la limite.
+- **I1039 connexion** — négociation TLS qui goutte ⇒ `ConnectTimeout` ; nom à plusieurs adresses muettes ⇒ UNE limite en tout ; première adresse refusée, seconde bonne ⇒ servi ; toutes refusées, nom inconnu ⇒ `ConnectError`, même texte qu'un `httpx.Client` nu.
+- **I1040 après une coupure** — même client : requête suivante servie ; `sent_count` +1 par requête ; une ligne de journal, `error="ReadTimeout"` ; observateur S18-D non nourri ; `close()` rend la main. Coupures au hasard, 2 s : aucun blocage.
+- **I1041 une cible normale ne change pas** — sans réglage : réponse lente mais finie, corps de 1 Mio, 3xx non suivi, `Set-Cookie` multiples ⇒ mêmes `HttpResponse` et mêmes octets reçus par le serveur qu'avec un `httpx.Client` nu ; `timeout=` toujours par attente, même sous une limite plus longue ; ni `_pace` ni l'attente `RATE_LIMITED` ne consomment la limite ; `MockTransport` intact.
+- **I1042 fils et BH38** — deux clients, puis un client partagé, dans deux fils : chacun sa limite ; sous `_ends_by`, la plus courte gagne dans les deux sens ; après `request()`, réussie ou non, un client injecté utilisé seul n'est plus borné.
+- **I1043 de bout en bout** — cible qui goutte : `recon` sans plafond finit, exit 0 ; `hunt` auto passe au lead suivant ; `validate` finit, sans confirmer. Mandataire `http://` de l'environnement : toujours employé, et borné. Nom privé retiré ⇒ erreur à la construction, 0 requête.
+- **I1044 périmètre** — tête = le commit qui AJOUTE le fichier neuf, sinon l'arbre de travail (modèle I1033). Depuis 0401d52, `PLAN.md` à part, fichiers changés == les 6 de §BH72.8. `config.py` : rien d'amendé, ajoutés {`HTTP_TIMEOUT_SECONDS_ENV_PATH`, `DEFAULT_HTTP_TIMEOUT_SECONDS`, `HttpTimeoutSecondsEnvError`, `http_timeout_seconds`}, imports identiques. `tools/http.py` : amendé {docstring du module, `HttpClient`}, dont `__init__` et `request` seuls ; ajoutés {`_REQUEST`, `_left`, `_check_time`, `_BoundedStream`, `_BoundedBackend`, `_bounded`} ; imports de §BH72.3 seuls. README : sa puce seule. Aucun `:(exclude)` ajouté.
+
+**Mutants** (chacun ⇒ ≥ 1 test de COMPORTEMENT rouge, hors I1044 et I629) : M1 `_check_time` retiré de `read` ; M2 `_left` rend `timeout` ; M3 flux de `connect_tcp` non enveloppé ; M4 `start_tls` sans `_left` ; M5 flux de `start_tls` non enveloppé (tué par un test sur un faux flux, hyp. 1326) ; M6 boucle d'adresses remplacée par `super().connect_tcp(host, …)` ; M7 `_check_time` retiré de la boucle ; M8 départ avant `_pace` ; M9 `finally` retiré ; M10 `threading.local` remplacé par un objet partagé ; M11 client injecté non borné ; M12 `_mounts` oublié ; M13 défaut infini ; M14 valeur invalide ⇒ défaut ; M15 arguments de `connect_tcp` par position ; M16 `_network_backend` posé sans lire l'ancien ; M17 (revue) `start_tls` donne à httpcore un autre contexte TLS ou un autre nom que ceux reçus : I1038 exige qu'ils passent tels quels.
+
+### BH72.8 Rôles, fichiers, gate
+- **core-engineer** — liste CLOSE : `src/bughunter/tools/http.py`, `src/bughunter/config.py`, `README.md`, `tests/test_http_total_time.py` (NEUF), `tests/test_escalation_availability.py`, `tests/test_hunter_toolbelt.py`. Tout autre fichier, ou un rouge hors de §BH72.6 ⇒ STOP et signaler. UN SEUL commit, ce PLAN compris, sur PASS du reviewer ; un correctif l'AMENDE tant que la partie B n'est pas commitée. `git add` du fichier neuf AVANT la gate. Ni merge, ni push, jamais `--no-verify`.
+- **Partie B** : ses tests vont dans un AUTRE fichier neuf ; I1044 reste lié au commit de A.
+- **Gate** : `./scripts/check.sh` VERTE, 2 skipped. **reviewer** joue les mutants. **verifier**, contexte frais : son propre serveur qui goutte, avant et après.
+
+### BH72.9 Limites et hypothèses prises (partie A)
+- **hyp. 1319** — 120 s (§BH72.2, 5). Seule perte : une réponse SAINE qui aurait pris plus de 120 s en tout, par exemple un très gros fichier sur un lien lent. L'opérateur peut monter la valeur.
+- **hyp. 1320** — résolution DNS non bornée : `getaddrinfo` ne s'interrompt pas (hyp. 1296). Son temps compte, mais la coupure attend son retour.
+- **hyp. 1321** — la borne vaut par REQUÊTE : une cible qui goutte coûte jusqu'à 120 s à chacune, et une commande en envoie beaucoup. Le disjoncteur S18-E ne compte que des réponses. SUIVI possible.
+- **hyp. 1322** — mandataire `https://` (TLS dans TLS), une négociation ou un enregistrement qui goutte garde un délai par paquet (hyp. 1303) : MESURÉ par le reviewer, 5,07 s pour une limite de 0,5 s, déclaré au README. LU, non mesuré : envoi d'un corps à un serveur qui lit très lentement, un délai par `send`, mais nos corps tiennent dans le tampon du système ; SOCKS, `socksio` n'étant pas installé.
+- **hyp. 1323** — hyp. 1304 réduite : un corps sans fin est gardé en mémoire 120 s au plus, mais n'a toujours aucun plafond en octets.
+- **hyp. 1324** — SUIVI : `_ends_by` de BH38 pourrait poser cette même limite au lieu de remplacer des méthodes de httpcore. Pas ici : plus petit changement, et I1025 l'épingle.
+- **hyp. 1325** — une connexion ouverte par un client injecté AVANT sa remise à `HttpClient` n'est pas bornée. Aucun appelant de `src/` n'injecte.
+- **hyp. 1326** — les enregistrements TLS au compte-gouttes sont MESURÉS ici avec un certificat jetable de confiance, pas testés dans la suite : ni clé dans le dépôt, ni dépendance à `openssl`. La négociation est testée sans certificat, et un faux flux vérifie que `start_tls` rend un flux borné.
+- **hyp. 1327** — ni option de ligne de commande, ni clé `config.toml`, comme hyp. 1270. Le texte d'une coupure est le plus souvent celui d'un délai ordinaire (`timed out`), et ne nomme jamais la variable.
+- **hyp. 1328** — les autres clients (`llm/`, `runner/channels.py`, `burp_mcp/`, `doctor`) ne parlent pas à la cible : hors périmètre. v1.111, I1036–I1044 et hyp. 1319–1330 vérifiés libres sur toutes les branches connues.
+- **hyp. 1329** — (revue) une adresse IPv6 de lien local (`fe80::…`) donnée par un NOM perd son interface : `getaddrinfo` la rend à part et seule l'adresse est passée. Un tel nom, joignable avant, ne l'est plus. Très rare ; BH38 fait de même sous plafond. LU et constaté sur l'argument, pas sur une vraie connexion.
+- **hyp. 1330** — (revue) SUIVI : le docstring de `_TimeCap.bounded` (`recon_pipeline.py`) dit encore qu'une réponse qui goutte « would never end » ; c'est faux depuis BH72. Fichier hors de la liste close.
