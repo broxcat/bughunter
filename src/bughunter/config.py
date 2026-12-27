@@ -546,13 +546,45 @@ _SCOPE_VIEW_HEADER = ("<!-- Generated from scope.json by bughunter. "
                       "Do not edit: scope.json is authoritative. -->")
 
 
+# BH31 (PLAN §BH31.3): what `bughunter recon` prints of Scope.dropped; the scope view has it all.
+_DROPPED_SHOWN = 10  # entries
+_DROPPED_TEXT_SHOWN = 120  # characters of one entry, before escaping
+
+
+def _dropped_lines(scope: Scope, text_max: int | None = None) -> list[str]:
+    """BH31: one ASCII line per ``scope.dropped`` entry, in file order; its text goes through
+    ``json.dumps`` (as in :func:`render_scope_md`), cut to ``text_max`` characters + ``...``."""
+    lines = []
+    for entry in scope.dropped:
+        shown = entry.asset[:text_max]
+        cut = "..." if len(shown) < len(entry.asset) else ""
+        lines.append(f"{json.dumps(shown)}{cut} type={entry.asset_type} reason={entry.reason}")
+    return lines
+
+
+def dropped_notes(target: str, scope: Scope) -> list[str]:
+    """BH31: the lines ``bughunter recon`` prints at scope load; ``[]`` when nothing was
+    dropped. DISPLAY ONLY, bounded; when it hides anything, the last line names the view. EVERY
+    line is ASCII, the path too (``json.dumps``): no stdout refuses it, so it stops no recon."""
+    if not scope.dropped:
+        return []
+    lines = _dropped_lines(scope, _DROPPED_TEXT_SHOWN)[:_DROPPED_SHOWN]
+    notes = [f"entries dropped by type: {len(scope.dropped)} "
+             "(a host that another entry covers can still be scanned)",
+             *(f"  {ln}" for ln in lines)]
+    if lines != _dropped_lines(scope):
+        notes.append(f"  full list: {json.dumps(str(scope_view_path(target)))}")
+    return notes
+
+
 def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
     """The Markdown view of ``scope`` — PURE: no date, time, path, target or local host name.
 
     Values go through ``json.dumps`` (ASCII-escaped) so none can start a ``~~~`` line or carry
     a control / bidi character; the file's order is kept. ``user_agent`` is the RESOLVED
     ``(value, source)`` (the caller resolves, S9.5(1)): shown last, read-only.
-    ``scope.identity`` headers (T1.10) listed read-only before the User-Agent, ONLY when set."""
+    ``scope.identity`` headers (T1.10) listed read-only before the User-Agent, ONLY when set.
+    ``scope.dropped`` entries (BH31) listed with their reason, ONLY when there are any."""
     lines = [_SCOPE_VIEW_HEADER, "# Scope", "", f"## Assets ({len(scope.assets)})", "~~~text"]
     lines += [f"{a.fmt} {json.dumps(a.normalized)}" for a in scope.assets]
     lines += ["~~~", "", f"## Exclusions ({len(scope.exclusions)})"]
@@ -560,6 +592,12 @@ def render_scope_md(scope: Scope, user_agent: tuple[str, UaSource]) -> str:
         lines += ["~~~text", *(json.dumps(e) for e in scope.exclusions), "~~~"]
     else:
         lines.append("(none)")
+    if scope.dropped:  # BH31: absent => the view is byte-identical to v1.109.8
+        lines += ["", f"## Entries dropped by type: they authorize nothing ({len(scope.dropped)})",
+                  "~~~text", *_dropped_lines(scope), "~~~",
+                  "a typed entry that is neither `web` nor `api` is dropped: it authorizes no "
+                  "request. It is not an exclusion either: `Assets` and `Exclusions` above alone "
+                  "decide what is in scope"]
     if scope.time_windows:
         lines += ["", f"## Time windows ({len(scope.time_windows)})", "~~~text"]
         lines += [f"{w.start_hhmm}-{w.end_hhmm} {w.tz}" for w in scope.time_windows]

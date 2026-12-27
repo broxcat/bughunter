@@ -1882,7 +1882,9 @@ S18D_CLI_PINS = {
     "cmd_report": "65b1772807b97128be81d8011397bf746b7b343ce83d733067e53ed88bcdd406",
     # BH38 (PLAN §BH38.7): RECALCULATED LIVE, compensated by I1023 (was
     # 3f967d0adc24d7e1e3992fcd741f5c725f37857039c34d3db3fd978631f68bfa at e332c80).
-    "cmd_recon": "363b3cf065af8d7d2b736db4f8d9950300d2c1bfe079da0206cad07a866fca5c",
+    # BH31 (PLAN §BH31.5): RECALCULATED LIVE, compensated by I1033 (was
+    # 363b3cf065af8d7d2b736db4f8d9950300d2c1bfe079da0206cad07a866fca5c at 318b596).
+    "cmd_recon": "fe6961660731c495cf69b575cbdd12e410af7bde6916d0d29f3d46767f173ba4",
     "cmd_surface": "dc54df8a16e276343b859f153a3f5db6ea46f9d2cc4314be38cc3d6d78bea968",
     "_shared_runtime": "8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11",
     "_build_deps": "fc3301283cebd7fd8a590638f25f2d8dc774ffcb06b71ab1cc886e272113f441",

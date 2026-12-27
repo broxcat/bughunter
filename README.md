@@ -995,6 +995,41 @@ A bare `recon acme.com` auto-creates it from the target. A wildcard `*.acme.com`
 discovers is re-checked against the scope before it is probed. Optional keys:
 `time_windows`, and `user_agent` (set with `bughunter user-agent`, see above).
 
+**Typed assets.** An entry of `assets` is a bare string, scanned, or an object
+`{asset, type, value}`:
+
+```json
+{ "assets": [
+    "*.acme.com",
+    { "asset": "https://api.acme.com", "type": "api", "value": "critical" },
+    { "asset": "com.acme.app", "type": "mobile-android", "value": "high" }
+  ],
+  "exclusions": [] }
+```
+
+- `asset` (required): the asset as the program writes it. With the type `web` or `api` it must be
+  a host, a wildcard, a URL, an IP or a CIDR.
+- `type` (required): a lower-case token (`a-z`, `0-9`, `-`, first a letter, at most 32
+  characters). Only `web` and `api` are scanned; any other type is dropped at load.
+- `value` (optional): `critical`, `high`, `medium` or `low`, recorded only: it changes nothing yet.
+
+bughunter does not translate the labels of a program page: write the `type` yourself. For
+YesWeHack labels:
+
+| Label on the program page | `type` to write | Result |
+|---|---|---|
+| `Web Application` | `web` | scanned |
+| `API` | `api` | scanned |
+| `Mobile Application iOS` | `mobile-ios` | dropped: `type-not-scannable` |
+| `Mobile Application Android` | `mobile-android` | dropped: `type-not-scannable` |
+| anything else | a token of your own, such as `other` | dropped: `type-unknown` |
+
+A label copied as is (`"type": "Web Application"`, `"type": "API"`) is refused: the whole file is
+rejected and nothing is scanned. Give a mobile app its type: the bare string `com.acme.app` reads
+as a host name and would be scanned. `scope.md` lists every dropped entry with its reason, and
+`bughunter recon` prints them (the first 10) when it loads the scope. A dropped entry is not an
+exclusion: a host that another entry covers stays in scope.
+
 Optional key `identity`: per-program attribution headers, forced on every request like the
 User-Agent. Headers only: the User-Agent stays the top-level `user_agent`.
 

@@ -829,6 +829,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/golden/s4_state_files.json",
         # BH38 (PLAN §BH38.7): per-FILE, compensated by I1023
         "src/bughunter/mcp/runtime.py", "tests/test_recon_time_cap.py",
+        # BH31 (PLAN §BH31.5): per-FILE, compensated by I1033
+        "tests/test_scope_dropped_visibility.py",
     }
     assert changed <= allowed, changed - allowed
 

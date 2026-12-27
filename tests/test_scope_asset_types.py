@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import inspect
 import json
 import os
 import subprocess
@@ -343,8 +344,12 @@ def test_i696_host_like_mobile_is_never_a_host(kind: str, text: str) -> None:
     assert not guard.covers_url("https://a.acme.example/")
     assert config.seed_urls(scope) == []
     rendered = config.render_scope_md(scope, (FALLBACK_USER_AGENT, "fallback"))
-    assert BUNDLE not in rendered
-    assert text not in rendered
+    # BH31 (PLAN §BH31.5): shown ONCE, as a dropped entry, and nowhere else in the view
+    line = f"{json.dumps(text)} type={kind} reason=type-not-scannable"
+    assert rendered.split("\n").count(line) == 1
+    elsewhere = rendered.replace(line, "")
+    assert BUNDLE not in elsewhere
+    assert text not in elsewhere
 
 
 def test_i696_contrast_the_same_bare_string_is_a_host() -> None:
@@ -676,7 +681,13 @@ def test_i700_value_is_stored_but_not_wired() -> None:
                         [guard.covers_url(u) for u in probes_u], config.seed_urls(scope),
                         config.render_scope_md(scope, (FALLBACK_USER_AGENT, "fallback"))))
     assert outputs[0] == outputs[1] == outputs[2]
-    assert "critical" not in outputs[0][4] and "mobile-ios" not in outputs[0][4]
+    # BH31 (PLAN §BH31.5): the dropped entry is shown ONCE, its `value` never
+    line = f'"{BUNDLE}" type=mobile-ios reason=type-not-scannable'
+    view = outputs[0][4]
+    assert view.split("\n").count(line) == 1
+    elsewhere = view.replace(line, "")
+    assert BUNDLE not in elsewhere and "mobile-ios" not in elsewhere
+    assert "critical" not in view
 
 
 NOT_WIRED_NAMES = {"DroppedAsset", "ASSET_VALUES", "ASSET_TYPES_SCANNABLE",
@@ -698,7 +709,12 @@ def test_i700_ast_no_consumer_reads_the_new_fields() -> None:
                     node.name.rsplit(".", 1)[-1] in NOT_WIRED_NAMES
                     or node.asname in NOT_WIRED_NAMES):
                 offenders.append(f"{rel}: import {node.name}")
-    assert offenders == []
+    # BH31 (PLAN §BH31.5): ONE reader, named: the display line of a dropped entry
+    assert offenders == ["src/bughunter/config.py: .asset_type"]
+    reads = [ast.unparse(node) for node in ast.walk(ast.parse(
+                 inspect.getsource(config._dropped_lines)))
+             if isinstance(node, ast.Attribute) and node.attr == "asset_type"]
+    assert reads == ["entry.asset_type"]
 
 
 # === I701 perimeter / compensation (git; skipped without the base) ===========================

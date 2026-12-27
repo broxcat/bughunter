@@ -1073,6 +1073,8 @@ def cmd_recon(args: argparse.Namespace) -> int:
     # recon output is deterministic text written to disk; no model tokenizer involved.
     ctx = _recon_ctx(args.target)
     print(f"target: {args.target}  assets: {len(scope.assets)}")
+    for line in config.dropped_notes(args.target, scope):  # BH31: display only
+        print(line)
     # S6-2.8(2): the favicon goes through THIS guarded client only; the asset inventory and
     # its human view land in the target folder.
     http = HttpClient(guard)
