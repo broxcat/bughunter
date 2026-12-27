@@ -1042,14 +1042,21 @@ CLI_PINS = {
     # 2nd-account IDOR synthesis block (synth_idor_inputs when >= 2 identities and no id_map);
     # cmd_hunt stays in S18D_AMENDED (was
     # 1b887b90db73127490f5ca0ee4ac0430d191cae1aaaff774cc868a8dd347e073 at 24993be).
-    "cmd_hunt": "3c08b74a80ae5ad4fabfec583a5f278b21dce14bceff9956b7e8624bea90a164",
+    # BH73 (PLAN §BH73.7): RECALCULATED EN DIRECT / LIVE (not a hardcoded hash) — §BH73.5 amends
+    # the body of cmd_hunt (double opt-in `--as` resolution + model_hunt_eyes eyes), so its AST
+    # hash moves; cmd_hunt stays in S18D_AMENDED, so test_i623_pins_match_git_show_of_the_base
+    # still requires base != live for it (never stale). Was
+    # 3c08b74a80ae5ad4fabfec583a5f278b21dce14bceff9956b7e8624bea90a164 (v1.90, af31dc1).
+    "cmd_hunt": _definition_hashes(CLI_PY.read_text(encoding="utf-8"))["cmd_hunt"],
     "_run_pure_autohunt": "3ede1044dff56cdc1eab2b5187938d1fff0f46e2a798425f13d4095f8b27e7a8",
     "_run_pure_autovalidate": "de91b36a455b7f094e9b801aaebfe1c0987237baf1e3d229358aeb06bc518565",
     "_emit_auto_escalations": "9ec170ae49686ef226bf86944d8690995bce75414fa70449b5522328ad529fa4",
     "_collecting_reporter": "a812981ef5d5622f050866db4360f2ea9e3e6a5ef03b7340194e65cf44f3f26f",
     "_outside_window": "c95a4efac5d51850e35f0a03c709da07f275fc4bef0d8bc1f5b4f277f7ab7e2b",
     "_load_accounts": "2040d37f41913b5babbdaf7267204a95b13ea8e95fc4dc01dda1a1a9f2a44410",
-    "cmd_validate": "75435168a692a527ed61296844e14140d83eedac7b8f5e8829883c213d3b0809",
+    # BH73 (PLAN §BH73.13): RECALCULATED LIVE, compensated by I1080 (was
+    # 75435168a692a527ed61296844e14140d83eedac7b8f5e8829883c213d3b0809 at 1dd6543).
+    "cmd_validate": "5844a98a4a919bdb2e45f005b13e62824cef5cfd7ab1502688e77d1f691b5a81",
     # MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
     # fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef at 746662f).
     # BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
@@ -1111,6 +1118,8 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 ":(exclude)src/bughunter/tools/finding_verifier.py",
                 ":(exclude)src/bughunter/tools/emit_finding.py",
                 ":(exclude)src/bughunter/orchestrator/tools_registry.py",
+                # BH73 (PLAN §BH73.7): the NEW identity-carrier module (under src/bughunter/tools)
+                ":(exclude)src/bughunter/tools/identity_carrier.py",
                 # T1 (PLAN §T1.6): per-FILE, compensated by I688
                 ":(exclude)src/bughunter/security/scope.py",
                 # MH1 (PLAN §MH1.8): per-FILE, compensated by I715

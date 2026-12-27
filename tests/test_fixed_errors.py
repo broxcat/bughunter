@@ -1729,6 +1729,8 @@ def test_an_unattended_hunt_with_canaries_everywhere(
     write(rig.tdir / "accounts.json", json.dumps({
         "attacker": "alice", "victim": "bob",
         "identities": {"alice": {"X-T": MARK}, "bob": {f"X-{MARK}": MARK}},
+        "model_hunt_identities": {who: [f"https://{_unattended_rig.HOST}"]
+                                  for who in ("alice", "bob")},
         "id_map": {"/c/{id}": [1, 2]}}))
     seen = outcome(capsys, resume(rig, make_config(rig.tmp)))
     assert seen.code in (0, 10, 11)

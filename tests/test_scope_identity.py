@@ -597,8 +597,10 @@ def test_i688_only_scope_and_config_changed_under_src() -> None:
     new = _names("diff", "--name-only", "--diff-filter=AR", BASE, "--", "src/") | _names(
         "ls-files", "--others", "--exclude-standard", "--", "src/")
     # RE1 (PLAN §RE1.9): + exactly three modules, compensated by I814
+    # BH73 (PLAN §BH73.7): + the NEW identity-carrier module (the free-hunt eyes' opt-in carrier)
     assert new <= {"src/bughunter/orchestrator/run_control.py", "src/bughunter/memory/replay.py",
-                   "src/bughunter/tools/proof.py", "src/bughunter/tools/replay.py"}
+                   "src/bughunter/tools/proof.py", "src/bughunter/tools/replay.py",
+                   "src/bughunter/tools/identity_carrier.py"}
 
 
 def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_names() -> None:

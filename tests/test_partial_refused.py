@@ -82,6 +82,7 @@ from bughunter.security import ExecutionPolicy, ScopeGuard, detect_scope_asset
 from bughunter.tools import ScopeViolation
 from bughunter.tools.base import Identity, RunCtx, SessionStore, ToolResult
 from bughunter.tools.http import HttpClient
+from bughunter.tools.vuln.idor_probe import IdorProbe
 from bughunter.training import export_dataset
 from test_campaign_step_budget import _forge_reason, cfg, reasons
 from test_campaign_transitions import DRAFT, LEGAL, _item, _kwargs
@@ -750,6 +751,7 @@ def test_cli_campaign_partial_refused_exit_11(
     (tdir / "accounts.json").write_text(json.dumps({
         "attacker": "alice", "victim": "bob",
         "identities": {"alice": {"X-Test-User": "alice"}, "bob": {"X-Test-User": "bob"}},
+        "model_hunt_identities": {"alice": [f"https://{TARGET}"], "bob": [f"https://{TARGET}"]},
         "id_map": {"/c/{id}": [1, 2]}}), encoding="utf-8")
     code = main(["--model", _CARD, "campaign", "run", TARGET, "--skip-recon", "--no-surface",
                  "--gates", "none", "--max-steps", "2", "--max-attempts", "1"])
@@ -789,12 +791,20 @@ def test_cli_hunt_seeds_branch_passes_the_counter(
     monkeypatch.setattr(config, "build_guard", lambda scope, target: ScopeGuard(
         scope.assets, ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=2),
         clock=lambda: FROZEN))
+    # BH73 (PLAN §BH73.13): the free hunt no longer runs a tool it does not advertise (I1083);
+    # the subject here is the counter, so the probe is served explicitly.
+    eyes, held = cli.model_hunt_eyes, SessionStore()
+    for who in ("alice", "bob"):
+        held.set(Identity(who, {"X-Test-User": who}))
+    monkeypatch.setattr(cli, "model_hunt_eyes", lambda http, inner, carrier: {
+        **eyes(http, inner, carrier), "idor_probe": IdorProbe(http, held)})
     tdir = config.target_dir(TARGET)
     tdir.mkdir(parents=True)
     (tdir / "scope.json").write_text(json.dumps({"assets": [TARGET], "exclusions": []}),
                                      encoding="utf-8")
     (tdir / "accounts.json").write_text(json.dumps({
-        "identities": {"alice": {"X-Test-User": "alice"}, "bob": {"X-Test-User": "bob"}}}),
+        "identities": {"alice": {"X-Test-User": "alice"}, "bob": {"X-Test-User": "bob"}},
+        "model_hunt_identities": {"alice": [f"https://{TARGET}"], "bob": [f"https://{TARGET}"]}}),
         encoding="utf-8")
     code = main(["--model", _CARD, "hunt", TARGET, "--goal", "probe the object",
                  "--max-steps", "2"])

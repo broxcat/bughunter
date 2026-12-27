@@ -160,6 +160,7 @@ def _write_scope_and_accounts() -> None:
     scope_file.write_text(json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8")
     accounts = {
         "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+        "model_hunt_identities": {"alice": [TARGET]},
         "csrf": {
             "identity": "alice",
             "points": [
@@ -266,6 +267,7 @@ def test_cli_csrf_requires_restore_for_reversibility(
     scope_file.write_text(json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8")
     accounts = {
         "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+        "model_hunt_identities": {"alice": [TARGET]},
         "csrf": {
             "identity": "alice",
             "points": [{

@@ -1019,6 +1019,7 @@ def test_canaries_never_reach_the_journal_e2e(rig: URig, monkeypatch: pytest.Mon
         "attacker": "alice", "victim": "bob",
         "identities": {"alice": {"Authorization": AUTH, "Cookie": COOKIE},
                        "bob": {"Authorization": AUTH + "b", "Cookie": COOKIE + "b"}},
+        "model_hunt_identities": {"alice": [IN], "bob": [IN]},
         "id_map": {"/c/{id}": [1, 2]}}), encoding="utf-8")
     monkeypatch.setattr(test_halt_engine, "TEMPLATE", f"{IN}/c/{{id}}?tok={QUERY}")
 

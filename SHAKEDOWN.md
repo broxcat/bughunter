@@ -58,9 +58,13 @@ the folder; `mkdir -p` it if you write this file first):
     "A": {"Authorization": "Bearer <A's token>"},
     "B": {"Authorization": "Bearer <B's token>"}
   },
+  "model_hunt_identities": { "A": ["http://localhost:3000"], "B": ["http://localhost:3000"] },
   "id_map": { "/rest/basket/{id}": [<A's basket id>, <B's basket id>] }
 }
 ```
+`model_hunt_identities` lists where each identity may be sent; without it none is sent, and
+`validate` stops.
+
 (The workspace is local and `workspaces/` (and the legacy `bughunter_*/`) is gitignored in the repo; tokens never leave
 your disk.)
 

@@ -146,6 +146,7 @@ def _write_scope_and_accounts() -> None:
             "alice": {"Authorization": "Bearer TOK-alice"},
             "bob": {"Authorization": "Bearer TOK-bob"},
         },
+        "model_hunt_identities": {"alice": [TARGET], "bob": [TARGET]},
         "id_map": {"/rest/basket/{id}": [10, 11]},
     }
     (config.target_dir(TARGET) / "accounts.json").write_text(

@@ -36,8 +36,16 @@ from bughunter.orchestrator.recon_pipeline import run_recon_pipeline
 from bughunter.orchestrator.tools_registry import build_runtime_tools, tool_specs
 from bughunter.security import Scope, ScopeGuard
 from bughunter.tools.auth import AuthError, login_juiceshop
-from bughunter.tools.base import Identity, RunCtx, SessionStore, whitespace_token_count
+from bughunter.tools.base import Identity, RunCtx, whitespace_token_count
 from bughunter.tools.http import HttpClient
+from bughunter.tools.identity_carrier import (
+    IdentityGate,
+    IdentityNotDeclared,
+    close_cookie_jars,
+    identity_gate,
+    stop_on_withheld,
+    withhold_error_text,
+)
 from bughunter.tools.recon.http_probe import HttpProbe
 from bughunter.tools.vuln.idor_probe import IdorProbe
 
@@ -78,7 +86,7 @@ class McpRuntime:
     provider_factory: ProviderFactory = make_provider
     counter_factory: CounterFactory = make_counter
     _http: HttpClient | None = field(default=None, init=False, repr=False)
-    _sessions: SessionStore = field(default_factory=SessionStore, init=False, repr=False)
+    _sessions: IdentityGate = field(init=False, repr=False)
     _memory: Memory | None = field(default=None, init=False, repr=False)
     _provider: Provider | None = field(default=None, init=False, repr=False)
     _counter: TokenCounter | None = field(default=None, init=False, repr=False)
@@ -86,15 +94,9 @@ class McpRuntime:
     # -- lifecycle ------------------------------------------------------------
 
     def __post_init__(self) -> None:
-        # Preload any configured identities (gitignored accounts.json) as LABELS.
-        accounts = self._accounts()
-        identities = accounts.get("identities", {})
-        if isinstance(identities, dict):
-            for label, headers in identities.items():
-                if isinstance(headers, dict):
-                    self._sessions.set(
-                        Identity(str(label), {str(k): str(v) for k, v in headers.items()})
-                    )
+        # Preload any configured identities (gitignored accounts.json) as LABELS, each with the
+        # origins it is declared for (BH73, PLAN §BH73.13).
+        self._sessions = identity_gate(self._accounts(), self.guard)
 
     @property
     def http(self) -> HttpClient:
@@ -217,7 +219,7 @@ class McpRuntime:
         return ToolOutcome(result.summary, structured={"facts": result.facts})
 
     def probe_idor(self, args: dict[str, Any]) -> ToolOutcome:
-        probe = IdorProbe(self.http, self._sessions)
+        probe = self._sessions.confine(IdorProbe, self.http)
         result = probe.run(args, self.guard, self._probe_ctx())
         return ToolOutcome(result.summary, structured={"facts": result.facts})
 
@@ -252,7 +254,8 @@ class McpRuntime:
         with deps.logger:
             steps = run_react(
                 task, card=card, provider=deps.provider, template=deps.template,
-                budget=deps.budget, guard=deps.guard, tools=deps.tools, tool_specs=tool_specs(),
+                budget=deps.budget, guard=deps.guard,  # BH73: serve what is advertised, no more
+                tools={s.name: deps.tools[s.name] for s in tool_specs()}, tool_specs=tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
                 skill_md=load_skill_md(skills, task.skill), reasoning=card.reasoning,
                 skills_root=skills,
@@ -283,10 +286,14 @@ class McpRuntime:
                 return ToolOutcome(f"id_map['{key}'] must be [id_self, id_other]", True)
             id_map[str(key)] = (int(seq[0]), int(seq[1]))
         deps, _ = self._deps(self.card)
+        deps.tools = stop_on_withheld(deps.tools)  # BH73: a refusal must not retract a draft
         with deps.logger:
-            validated = run_validate(
-                deps, attacker=str(attacker), victim=str(victim), id_map=id_map
-            )
+            try:
+                validated = run_validate(
+                    deps, attacker=str(attacker), victim=str(victim), id_map=id_map
+                )
+            except IdentityNotDeclared as exc:
+                return ToolOutcome(f"validate stopped: {exc}", True)
         lines = [
             f"{f.id}: {f.title} -> {f.validator.verdict if f.validator else '?'} "
             f"(status={f.status})"
@@ -297,8 +304,9 @@ class McpRuntime:
     def auth_login(self, args: dict[str, Any]) -> ToolOutcome:
         """MUTATING: log in against the in-scope test target; store identity by LABEL.
 
-        The bearer NEVER leaves the server: it is kept in the SessionStore under
-        ``label`` and only non-secret facts (label, basket id, status) are returned.
+        The bearer NEVER leaves the server: it is kept in the identity gate under
+        ``label``, for the origin of ``base`` alone (BH73), and only non-secret facts (label,
+        basket id, status) are returned.
         """
         base = str(args.get("base", "")).rstrip("/")
         email = str(args.get("email", ""))
@@ -306,11 +314,15 @@ class McpRuntime:
         label = str(args.get("label") or email or "session")
         if not base or not email or not password:
             return ToolOutcome("auth_login requires base, email and password", True)
+        close_cookie_jars(self.http)  # BEFORE the login: its answer may set a session cookie
         try:
-            identity, basket_id = login_juiceshop(self.http, base, email, password)
+            with withhold_error_text(lambda: True):  # it could quote the new session
+                identity, basket_id = login_juiceshop(self.http, base, email, password)
         except AuthError as exc:
             return ToolOutcome(f"login failed: {exc}", True)
-        self._sessions.set(Identity(label=label, headers=dict(identity.headers)))
+        # The origin of the login URL itself: the scope just accepted it, ``base`` alone may be out
+        self._sessions.admit(Identity(label=label, headers=dict(identity.headers)),
+                             [f"{base}/rest/user/login"])
         return ToolOutcome(
             f"logged in as label={label} (basket_id={basket_id}); credential kept server-side",
             structured={"label": label, "basket_id": basket_id},

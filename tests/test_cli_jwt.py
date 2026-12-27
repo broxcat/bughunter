@@ -148,6 +148,7 @@ def _write_scope_and_accounts() -> None:
     scope_file.write_text(json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8")
     accounts = {
         "identities": {"alice": {"Authorization": f"Bearer {ORIGINAL}"}},
+        "model_hunt_identities": {"alice": [TARGET]},
         "jwt": {"points": [{"endpoint": PATH, "identity": "alice", "method": "GET"}]},
     }
     (config.target_dir(TARGET) / "accounts.json").write_text(

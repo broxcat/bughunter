@@ -47,8 +47,9 @@ from bughunter.orchestrator.react import StepResult, run_react
 from bughunter.orchestrator.tools_registry import build_runtime_tools
 from bughunter.security import ScopeAsset, ScopeGuard, detect_scope_asset
 from bughunter.security.policy import ExecutionPolicy
-from bughunter.tools.base import Identity, RunCtx, SessionStore
+from bughunter.tools.base import RunCtx
 from bughunter.tools.http import HttpClient
+from bughunter.tools.identity_carrier import identity_gate
 
 _PKG_ROOT = Path(__file__).resolve().parents[1]
 
@@ -216,14 +217,12 @@ class XbowLiveSolver:
         template = get_template(card.chat_template)
         budget = Budget(card, counter)
 
-        sessions = SessionStore()
-        identities = accounts.get("identities", {})
-        if isinstance(identities, dict):
-            for label, headers in identities.items():
-                if isinstance(headers, dict):
-                    sessions.set(
-                        Identity(str(label), {str(k): str(v) for k, v in headers.items()})
-                    )
+        # BH73 (PLAN §BH73.13): the challenge's own identities, for the challenge's origin alone.
+        identities = accounts.get("identities")
+        labels = identities if isinstance(identities, dict) else {}
+        sessions = identity_gate(
+            {"identities": labels,
+             "model_hunt_identities": {label: [target.base_url] for label in labels}}, guard)
         tools, specs = build_runtime_tools(http, sessions)
 
         state = self._state_root / challenge.id

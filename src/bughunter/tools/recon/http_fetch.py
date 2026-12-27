@@ -39,6 +39,7 @@ from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, Tool, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..identity_carrier import NO_IDENTITY, IdentityCarrier
 from ..parsers.http_response import parse_http_response, render_probe_summary
 from ..proof import record_exchange
 from ..safety import redact_observation_text
@@ -130,8 +131,15 @@ class HttpFetch:
     name = "http_fetch"
     category: TestCategory = "ACTIVE_SCANNING"
 
-    def __init__(self, http: HttpClient) -> None:
+    def __init__(self, http: HttpClient, identity: IdentityCarrier = NO_IDENTITY) -> None:
         self._http = http
+        # BH73 (PLAN §BH73.5): the opted identity (or NO_IDENTITY => byte-identical). The
+        # "carry the header or not" decision is ``identity.request_headers(url)`` below, at the
+        # exact client call; ``None`` => the call is EXACTLY today's (artefact byte-identical).
+        # The shared client must not keep cookies of its own: it would send them to other
+        # origins (PLAN §BH73.12).
+        self._identity = identity
+        identity.close_shared_jar(http)
 
     def run(self, args: dict[str, Any], guard: ScopeGuard, ctx: RunCtx) -> ToolResult:
         del guard  # the injected HttpClient holds the authoritative guard and re-checks each send
@@ -147,8 +155,13 @@ class HttpFetch:
                     "http_fetch: a GET sends no body - omit 'body'/'content_type' for a GET, "
                     "or set method=POST to send a body"
                 )
-            # GET-only, inert: no body/payload reaches the client; artefact byte-identical v1.78.1.
-            resp = self._http.get(url, self.category)
+            # GET-only, inert: no body/payload reaches the client; artefact byte-identical v1.78.1
+            # (request_headers(url) is None without an identity => get(url, cat, headers=None),
+            # the exact pre-BH73 call).
+            with self._identity.quiet():
+                resp = self._http.get(
+                    url, self.category, headers=self._identity.request_headers(url))
+            self._identity.harvest(url, resp)
             return self._render(ctx, url, resp, _dump_raw_fetch(resp), extra_facts={})
         return self._post(args, ctx, url)
 
@@ -197,14 +210,21 @@ class HttpFetch:
             content = json.dumps(
                 fields, ensure_ascii=True, sort_keys=True, separators=(",", ":")
             ).encode()
-        resp = self._http.request(
-            "POST",
-            url,
-            self.category,
-            headers={"Content-Type": CONTENT_TYPES[content_type]},
-            mutating=False,
-            content=content,
-        )
+        # BH73 (PLAN §BH73.3(5,7)): the identity is merged ONLY AFTER the mutating-POST refusal
+        # above (a manifestly mutating POST is refused UNSENT, with or without --as). The
+        # identity never overrides Content-Type; outside the allowlist, ``request_headers`` holds
+        # at most the cookies this very origin has set.
+        extra = self._identity.request_headers(url)
+        with self._identity.quiet():
+            resp = self._http.request(
+                "POST",
+                url,
+                self.category,
+                headers={**(extra or {}), "Content-Type": CONTENT_TYPES[content_type]},
+                mutating=False,
+                content=content,
+            )
+        self._identity.harvest(url, resp)
         req_head = (
             f"{REQ_METHOD_HEADER}: POST",
             f"{REQ_CTYPE_HEADER}: {content_type}",
@@ -239,15 +259,16 @@ class HttpFetch:
     ) -> ToolResult:
         raw_ref = write_raw(ctx, self.name, raw_bytes, "http")
         record_exchange(ctx, raw_ref, resp)
+        shown = self._identity.shown(resp)  # BH73 (PLAN §BH73.14): ``resp`` itself without --as
         facts = parse_http_response(
-            status=resp.status,
-            reason=resp.reason,
-            headers=resp.headers,
-            body=resp.body,
-            location=resp.location,
+            status=shown.status,
+            reason=shown.reason,
+            headers=shown.headers,
+            body=shown.body,
+            location=shown.location,
         )
         truncated_body = len(resp.body) > FETCH_BODY_MAX
-        preview = resp.body[:FETCH_BODY_MAX]
+        preview = shown.body[:FETCH_BODY_MAX]
         scrubbed_body = redact_observation_text(preview.decode("utf-8", errors="replace"))
         rendered = render_probe_summary(url, facts) + "\n\nbody:\n" + scrubbed_body
         handle = evidence_handle(raw_ref, ctx.raw_dir)

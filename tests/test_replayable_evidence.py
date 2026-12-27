@@ -1663,7 +1663,8 @@ def test_i805_the_mcp_output_of_idor_probe_is_unchanged(tmp_path: Path) -> None:
     workspace = tmp_path / "state" / "bughunter_shop.test"
     workspace.mkdir(parents=True)
     (workspace / "accounts.json").write_text(json.dumps({"identities": {
-        "A": {"Authorization": "Bearer tokA"}, "B": {"Authorization": "Bearer tokB"}}}))
+        "A": {"Authorization": "Bearer tokA"}, "B": {"Authorization": "Bearer tokB"}},
+        "model_hunt_identities": {"A": ["https://shop.test"], "B": ["https://shop.test"]}}))
     with mcp_runtime() as runtime:
         result = mcp_call(McpServer(runtime), "idor_probe", {
             "url_template": "https://shop.test/rest/basket/{id}", "id_self": 1, "id_other": 2,

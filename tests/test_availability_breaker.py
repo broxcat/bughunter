@@ -85,6 +85,7 @@ from bughunter.tools.vuln import cmdi_probe as cmdi_probe_mod
 from bughunter.tools.vuln import sqli_probe as sqli_probe_mod
 from bughunter.tools.vuln import xss_probe as xss_probe_mod
 from bughunter.tools.vuln.csrf_probe import CsrfProbe
+from bughunter.tools.vuln.ssti_probe import SstiProbe
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "bughunter"
@@ -304,8 +305,9 @@ def test_i639_a_the_exception_the_reason_and_the_journal(tmp_path: Path) -> None
     assert exc.origin == "h.test"
     assert exc.decision == Decision(False, "ORIGIN_QUARANTINED", DETAIL.format("h.test"))
     assert str(exc) == VECTOR
-    assert get_args(DecisionReason)[-1] == "ORIGIN_QUARANTINED"
-    assert get_args(DecisionReason)[:-1] == D78_REASONS
+    # BH73 (PLAN §BH73.13): one reason after it, raised by identity_carrier only
+    assert get_args(DecisionReason)[-2:] == ("ORIGIN_QUARANTINED", "IDENTITY_NOT_DECLARED")
+    assert get_args(DecisionReason)[:-2] == D78_REASONS
     assert "ORIGIN_QUARANTINED" not in HALT_REASONS
     source, _ = halts(tmp_path, window_halts=True)
     for guard in (Rig().guard, Rig(halts=source).guard):
@@ -814,6 +816,7 @@ SSTI_A = lead("ssti", HOST)
 IDOR_A = lead("idor", HOST, "/api/users/12", None, signal="idor-objpath", confidence="medium")
 NO_AUTO = [IDOR_A, bl(), lead("jwt")]  # idor + advisory + non-pilotable: NO auto-eligible lead
 SSTI_CONFIG = {"identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+               "model_hunt_identities": {"alice": [TARGET, f"http://{ORIGIN_A}", f"https://{HOST}"]},
                "ssti": {"identity": "alice",
                         "points": [{"endpoint": "/page", "param": "name", "method": "GET"}]}}
 MODEL_HUNT = ["--model", CARD, "hunt", TARGET]
@@ -1302,6 +1305,14 @@ def _traj() -> list[dict[str, Any]]:
     return [json.loads(x) for x in config.trajectories_path(TARGET).read_text().splitlines()]
 
 
+# BH73 (PLAN §BH73.13): the free hunt no longer runs a tool it does not advertise (I1083). The two
+# tests whose subject is the refusal of a PROBE under run_react serve it explicitly.
+def serve_also(monkeypatch: pytest.MonkeyPatch, name: str, probe: Any) -> None:
+    eyes = cli.model_hunt_eyes
+    monkeypatch.setattr(cli, "model_hunt_eyes", lambda http, inner, carrier: {
+        **eyes(http, inner, carrier), name: probe(http, SessionStore())})
+
+
 def _react_actions() -> list[tuple[str, dict[str, Any]]]:
     actions = [probe(f"http://{ORIGIN_A}/p{i}") for i in range(7)]  # 7 x 429
     actions += [("ssti_probe", {"url": f"http://{ORIGIN_A}/page", "param": "name"}),  # 8th, cut
@@ -1316,6 +1327,7 @@ def test_i646_ab_the_real_react_loop_observes_the_refusal_and_finishes(
     net = Net(status={ORIGIN_A: 429})
     brain = Script(_react_actions())
     clients = wire(monkeypatch, net, brain=brain)
+    serve_also(monkeypatch, "ssti_probe", SstiProbe)
     argv = [*MODEL_HUNT, "--max-steps", "12", *(["--goal", "probe"] if goal else [])]
     leads = [SSTI_A, IDOR_A, bl()] if goal else NO_AUTO
     run, built, traj = play("armed", lambda: write_ws(leads), argv, capsys, monkeypatch, autos,
@@ -1334,6 +1346,7 @@ def test_i646_ab_the_real_react_loop_observes_the_refusal_and_finishes(
 
 XSS_SSTI_CONFIG = {
     "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+    "model_hunt_identities": {"alice": [TARGET, f"http://{ORIGIN_A}", f"https://{HOST}"]},
     "xss": {"identity": "alice",
             "points": [{"endpoint": "/search", "param": "q", "method": "GET"}]},
     "ssti": {"identity": "alice",
@@ -1953,6 +1966,8 @@ def test_i652_b_where_every_s18e_name_lives() -> None:
     assert _src_files_with(r"\b_breaker\b") == {"tools/http.py"}
     # tour de revue 1 (PLAN §S18E.15.4): the scope lives in http.py and its ONE user, csrf_probe
     assert _src_files_with(r"\bquarantine_exempt\b") == {"tools/http.py",
+                                                         # BH73 (PLAN §BH73.13)
+                                                         "tools/identity_carrier.py",
                                                          "tools/vuln/csrf_probe.py"}
     assert _src_files_with(r"\b_quarantine_exempt\b") == {"tools/http.py"}
     checked = 0
@@ -2251,6 +2266,9 @@ GUIDE1_AUTOHUNT_IMPORTS = ("collections.abc.Mapping",
                            "bughunter.notebook.scoring.FAMILY_SEVERITY",
                            "bughunter.notebook.scoring.lead_priority",
                            "bughunter.notebook.scoring.score_assets")
+# BH73 (PLAN §BH73.13): _shared_runtime builds the identity gate, compensated by I1075-I1085
+BH73_CLI_PRE = {"_shared_runtime":
+                "8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11"}
 GUIDE1_CLI_PRE = {"_card_deps":
                   "d01e0cb37e6733ef83681a43a32b1721a5fcbb330215a5a5f8c8dc9d1cc62029"}
 # BH65 (PLAN §BH65.6): cmd_burp_import hands memory + guard to the view refresh, always
@@ -2316,9 +2334,11 @@ def test_i654_a_tranche_pins() -> None:
     assert cli["_campaign_env"] != BH33_CLI_PRE["_campaign_env"]
     # BH38 (PLAN §BH38.7): cmd_recon, compensated by I1023
     assert cli["cmd_recon"] != BH38_CLI_PRE["cmd_recon"]
+    # BH73 (PLAN §BH73.13): _shared_runtime, compensated by I1075-I1085
+    assert cli["_shared_runtime"] != BH73_CLI_PRE["_shared_runtime"]
     # CC1 (PLAN §CC1.8): build_parser gained the hunt flags, compensated by I798
     assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE, **GUIDE1_CLI_PRE, **BH65_CLI_PRE,
-                    **BH33_CLI_PRE, **BH38_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
+                    **BH33_CLI_PRE, **BH38_CLI_PRE, **BH73_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
     if not _git_base():  # BH68 (PLAN §BH68.7): last, so a missing history skips nothing else
         pytest.skip("git history unavailable: the tranche base is absent")
     guard = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
@@ -2387,7 +2407,8 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     cli_skip = (CLI_AMENDED | MH1_CLI_AMENDED | set(CC1_CLI_PRE)     # CC1 (PLAN §CC1.8)
                 | set(GUIDE1_CLI_PRE) | set(BH65_CLI_PRE)                # BH65 (PLAN §BH65.6)
                 | set(BH33_CLI_PRE)                                      # BH33 (PLAN §BH33.6)
-                | set(BH38_CLI_PRE))                                     # BH38 (PLAN §BH38.7)
+                | set(BH38_CLI_PRE)                                      # BH38 (PLAN §BH38.7)
+                | set(BH73_CLI_PRE))                                     # BH73 (PLAN §BH73.13)
     assert {k: v for k, v in now_cli.items() if k not in cli_skip} == {
         k: v for k, v in base_cli.items() if k not in cli_skip}
     assert all(now_cli[k] != base_cli[k] for k in CLI_AMENDED)
@@ -2408,6 +2429,10 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     frozen += ["src/bughunter/orchestrator", ":(exclude)src/bughunter/orchestrator/autohunt.py",
                "src/bughunter/security", ":(exclude)src/bughunter/security/scope_guard.py",
                "src/bughunter/tools", ":(exclude)src/bughunter/tools/http.py",
+               # BH73 (PLAN §BH73.7): the NEW identity-carrier module (under src/bughunter/tools)
+               ":(exclude)src/bughunter/tools/identity_carrier.py",
+               # BH73 (PLAN §BH73.13): per FILE, compensated by I1082
+               ":(exclude)src/bughunter/eval/xbow_solver.py",
                # S18-E (PLAN §S18E.15.4): per FILE, never per directory; compensated by I659
                ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
                # S19 (PLAN §S19.13(2)): per-FILE excludes of the model-path toolbelt — the 3 new
@@ -2493,6 +2518,8 @@ def test_i652_f_campaign_run_never_arms(monkeypatch: pytest.MonkeyPatch,
     write_ws(NO_AUTO, accounts={
         "attacker": "alice", "victim": "bob",
         "identities": {"alice": {"X-Test-User": "alice"}, "bob": {"X-Test-User": "bob"}},
+        "model_hunt_identities": {"alice": [TARGET, f"http://{ORIGIN_A}", f"https://{HOST}"],
+            "bob": [TARGET, f"http://{ORIGIN_A}", f"https://{HOST}"]},
         "id_map": {"/c/{id}": [1, 2]}})
     code = cli.main(["--model", CARD, "campaign", "run", TARGET, "--skip-recon", "--no-surface",
                      "--gates", "none", "--max-steps", "1"])
@@ -3163,6 +3190,8 @@ def _csrf_unwrapped(source: str) -> str:
 
 def test_i659_a_one_use_of_the_scope_around_the_restore_send_only() -> None:
     assert _src_files_with(r"\bquarantine_exempt\b") == {"tools/http.py",
+                                                         # BH73 (PLAN §BH73.13)
+                                                         "tools/identity_carrier.py",
                                                          "tools/vuln/csrf_probe.py"}
     assert _src_files_with(r"\b_quarantine_exempt\b") == {"tools/http.py"}
     source = CSRF_PY.read_text(encoding="utf-8")
@@ -3285,11 +3314,18 @@ def test_i660_c_cli_enable_mutation_without_a_spike_is_byte_for_byte(
     assert [c.quarantined_origins for c in a_clients] == [()]
 
 
+# BH73 (PLAN §BH73.13): the ONE line added, twice, to the fixtures of test_cli_csrf.py
+CSRF_DECLARED = '        "model_hunt_identities": {"alice": [TARGET]},\n'
+
+
 def test_i660_d_the_existing_csrf_tests_are_untouched() -> None:
     if not _git_base():
         pytest.skip("git history unavailable")
     quiet = _git("diff", "--quiet", BASE, "--", "tests/test_csrf_probe.py",
-                 "tests/test_cli_csrf.py", "tests/test_verticals_csrf.py")
+                 "tests/test_verticals_csrf.py")
+    now = (REPO / "tests/test_cli_csrf.py").read_text(encoding="utf-8")
+    assert now.count(CSRF_DECLARED) == 2
+    assert now.replace(CSRF_DECLARED, "") == _show("tests/test_cli_csrf.py")
     assert quiet is not None and quiet.returncode == 0
     # BH25 (PLAN §BH25.9): RE-BOUNDED to the delivered range, compensated by I755
     quiet = _git("diff", "--quiet", BASE, "d0bb99b", "--", "tests/test_equiv_csrf.py")

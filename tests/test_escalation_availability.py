@@ -1005,6 +1005,7 @@ SSTI_A = lead("ssti", HOST)
 IDOR_A = lead("idor", HOST, "/api/users/12", None, signal="idor-objpath", confidence="medium")
 NO_AUTO = [IDOR_A, bl(), lead("jwt")]  # idor + advisory + non-pilotable: NO auto-eligible lead
 SSTI_CONFIG = {"identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+               "model_hunt_identities": {"alice": [TARGET, f"https://{HOST}"]},
                "ssti": {"identity": "alice",
                         "points": [{"endpoint": "/page", "param": "name", "method": "GET"}]}}
 MODEL_HUNT = ["--model", CARD, "hunt", TARGET]
@@ -1921,7 +1922,9 @@ S18D_CLI_PINS = {
     # 363b3cf065af8d7d2b736db4f8d9950300d2c1bfe079da0206cad07a866fca5c at 318b596).
     "cmd_recon": "fe6961660731c495cf69b575cbdd12e410af7bde6916d0d29f3d46767f173ba4",
     "cmd_surface": "dc54df8a16e276343b859f153a3f5db6ea46f9d2cc4314be38cc3d6d78bea968",
-    "_shared_runtime": "8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11",
+    # BH73 (PLAN §BH73.13): RECALCULATED LIVE, compensated by I1075-I1085 (was
+    # 8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11 at 1dd6543).
+    "_shared_runtime": "97654957b36ca5b9305003f708954feb272048491d7cef0c64cde321f435111f",
     "_build_deps": "fc3301283cebd7fd8a590638f25f2d8dc774ffcb06b71ab1cc886e272113f441",
     # GUIDE1 (PLAN §GUIDE1.7): RECALCULATED LIVE (compensated by I824) — _card_deps now sets
     # operator_context=load_operator_context(config.target_dir(target)) on the RuntimeDeps.
@@ -1978,7 +1981,9 @@ S18D_EMIT_PINS = {
 # MH1 (PLAN §MH1.8): + cmd_report, per-FILE, compensated by I715.
 # GUIDE1 (PLAN §GUIDE1.7): + _card_deps (operator_context wiring) differs from the base now.
 # BH38 (PLAN §BH38.7): + cmd_recon, per-FILE, compensated by I1023.
-S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report", "_card_deps", "cmd_recon"})
+# BH73 (PLAN §BH73.13): + _shared_runtime (its store is the identity gate), compensated by I1075.
+S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report", "_card_deps", "cmd_recon",
+                          "_shared_runtime"})
 CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d33202"
 # S19 (PLAN §S19.13(1)): CLI_IMPORTS_SHA RECALCULATED on the live cli.py — the free-hunt wiring
 # adds the HttpFetch / EmitFinding / hunter_tool_specs imports and drops the now-unused
@@ -2001,7 +2006,14 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # (orchestrator.verticals). No module-level NAME added, so CLI_NAMES_SHA is UNCHANGED; the base
 # imports are untouched, so CLI_IMPORTS_SHA_BASE stays its exact pin. Was
 # 9a633d9aeacbadc2e068028a449184e8d0dcae870eb8f2d9a7df8806c0cc73ad (v1.89).
-CLI_IMPORTS_SHA = "840613720598af0224ebe00d1de4b642e3967e02f83ed26ab3ad2f8734a95b72"
+# BH73 (PLAN §BH73.7): RECALCULATED LIVE — cli.py gains the import of NO_IDENTITY /
+# IdentityOptInError / model_hunt_eyes / resolve_identity_carrier (tools.identity_carrier) and
+# drops the now-unused HttpFetch import (the free-hunt eyes are built by model_hunt_eyes). No
+# module-level NAME added, so CLI_NAMES_SHA is UNCHANGED; CLI_IMPORTS_SHA_BASE (base untouched)
+# stays its exact pin. Was 840613720598af0224ebe00d1de4b642e3967e02f83ed26ab3ad2f8734a95b72.
+# BH73 (PLAN §BH73.13): RECALCULATED LIVE for identity_gate + stop_on_withheld (was
+# ce3d1a25bab6ba4f5719c4d45e734cd6e8aef7f224b94e2800e04a57f7f61bc3 at 1dd6543); no new NAME.
+CLI_IMPORTS_SHA = "895be42987ceb248048beb3c2b67032de0efc80694e8b80d36a3f097382f84f4"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
@@ -2021,6 +2033,10 @@ FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/to
                 ":(exclude)src/bughunter/tools/finding_verifier.py",
                 ":(exclude)src/bughunter/tools/emit_finding.py",
                 ":(exclude)src/bughunter/orchestrator/tools_registry.py",
+                # BH73 (PLAN §BH73.7): the NEW identity-carrier module (under src/bughunter/tools)
+                ":(exclude)src/bughunter/tools/identity_carrier.py",
+                # BH73 (PLAN §BH73.13): per-FILE, compensated by I1082
+                ":(exclude)src/bughunter/eval/xbow_solver.py",
                 # T1 (PLAN §T1.6): per-FILE, compensated by I688
                 ":(exclude)src/bughunter/security/scope.py",
                 ":(exclude)src/bughunter/config.py",

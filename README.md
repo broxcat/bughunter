@@ -1121,6 +1121,7 @@ evidence. Put the config in `workspaces/bughunter_<target>/accounts.json` (gitig
 {
   "attacker": "A", "victim": "B",
   "identities": { "A": {"Authorization": "Bearer ..."}, "B": {"Authorization": "Bearer ..."} },
+  "model_hunt_identities": { "A": ["https://shop.example"], "B": ["https://shop.example"] },
   "id_map": { "/rest/basket/{id}": [6, 7] },
 
   "cmdi": {
@@ -1153,6 +1154,11 @@ evidence. Put the config in `workspaces/bughunter_<target>/accounts.json` (gitig
   }
 }
 ```
+
+`model_hunt_identities` lists the origins (scheme, host, port) each identity may be sent to.
+Without it no identity is sent at all, with or without `--as`: `hunt` tests nothing with it and
+`validate` stops. An origin outside the scope never counts; when the scope covers only
+a path (`https://h/app/`), declare that path.
 
 - **IDOR** (CWE-639) — cross-user object access; needs `attacker`/`victim`/`id_map`.
 - **cmdi** (CWE-78) — OS command injection; benign computed-arithmetic confirmation.

@@ -492,6 +492,8 @@ def _setup_target(target: str, assets: Sequence[str]) -> None:
         "attacker": ATTACKER, "victim": VICTIM,
         "identities": {ATTACKER: {"Authorization": f"Bearer TOK-{ATTACKER}"},
                        VICTIM: {"Authorization": f"Bearer TOK-{VICTIM}"}},
+        "model_hunt_identities": {who: [f"https://{a.replace('*', 'app')}" for a in assets]
+                                  for who in (ATTACKER, VICTIM)},
         "id_map": ID_MAP,
     }
     (config.target_dir(target) / "accounts.json").write_text(json.dumps(accounts),

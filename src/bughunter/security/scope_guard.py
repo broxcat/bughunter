@@ -67,6 +67,7 @@ DecisionReason = Literal[
     "STOP_REQUESTED",
     "HOURLY_CAP",
     "ORIGIN_QUARANTINED",  # S18-E: raised by HttpClient only, never by the guard
+    "IDENTITY_NOT_DECLARED",  # BH73: raised by identity_carrier only, never by the guard
 ]
 
 # Reasons that are a HALT (stop everything, never a scope refusal); OUTSIDE_TIME_WINDOW is

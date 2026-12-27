@@ -140,6 +140,7 @@ def _write_scope_and_accounts() -> None:
     scope_file.write_text(json.dumps({"assets": [TARGET], "exclusions": []}), encoding="utf-8")
     accounts = {
         "identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+        "model_hunt_identities": {"alice": [TARGET]},
         "ssti": {
             "identity": "alice",
             "points": [{"endpoint": PATH, "param": "name", "method": "GET"}],

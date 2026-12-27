@@ -602,6 +602,7 @@ def cli_rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, brain: Brain,
     (tdir / "accounts.json").write_text(json.dumps({
         "attacker": "alice", "victim": "bob",
         "identities": {"alice": {"X-Test-User": "alice"}, "bob": {"X-Test-User": "bob"}},
+        "model_hunt_identities": {"alice": [f"https://{HOST}"], "bob": [f"https://{HOST}"]},
         "id_map": {"/c/{id}": [1, 2]}}), encoding="utf-8")
     return tdir
 

@@ -564,6 +564,14 @@ def test_i665_registry_frozen_functions_are_ast_identical_to_the_base() -> None:
     if base_src is None:
         pytest.skip("git history unavailable: the content checks above are the guard")
     now_src = REGISTRY_PY.read_text(encoding="utf-8")
+    # BH73 (PLAN §BH73.13): the 11 probes are built by the local ``probe``, which confines them;
+    # everything else is still AST-identical, and their number is exact (behaviour: I1075).
+    (local,) = [n for n in ast.walk(ast.parse(now_src))
+                if isinstance(n, ast.FunctionDef) and n.name == "probe"]
+    lines = now_src.splitlines(keepends=True)
+    now_src = "".join(lines[:local.lineno - 1] + lines[local.end_lineno:])
+    now_src, probes = re.subn(r"\bprobe\((\w+Probe)\)", r"\1(http, sessions)", now_src)
+    assert probes == 11
     for name in ("tool_specs", "all_tool_specs", "build_runtime_tools", "build_tools"):
         assert ast.dump(_top_def(now_src, name)) == ast.dump(_top_def(base_src, name)), name
 
@@ -573,8 +581,8 @@ def test_i665_mcp_and_xbow_untouched() -> None:
         pytest.skip("git history unavailable")
     diff = subprocess.run(["git", "diff", "--quiet", BASE, "--", "src/bughunter/mcp",
                            # BH38 (PLAN §BH38.7): per-FILE, compensated by I1023
-                           ":(exclude)src/bughunter/mcp/runtime.py",
-                           "src/bughunter/eval/xbow_solver.py"],  # CC1 (PLAN §CC1.8): I798
+                           # BH73 (PLAN §BH73.13): xbow_solver.py too, compensated by I1082
+                           ":(exclude)src/bughunter/mcp/runtime.py"],  # CC1 (PLAN §CC1.8): I798
                           cwd=REPO, capture_output=True, check=False)
     assert diff.returncode == 0
 
@@ -597,23 +605,27 @@ def test_i666_free_fallback_serves_both_tools_and_advertises_hunter_catalog() ->
     specs = kw["tool_specs"]
     assert isinstance(specs, ast.Call) and isinstance(specs.func, ast.Name)
     assert specs.func.id == "hunter_tool_specs"
-    # the served tools dict carries http_fetch (HttpFetch) + emit_finding (EmitFinding)
+    # BH73 (PLAN §BH73.7): the two http eyes are now built by ``model_hunt_eyes`` (so the opted
+    # identity can be carried), **-unpacked into the tools dict; the ONLY literal key left is
+    # emit_finding -> EmitFinding. The model_hunt_eyes call pins the exact eye wiring
+    # (http, deps.tools['http_probe'], carrier); no capability is removed.
     tools = kw["tools"]
     assert isinstance(tools, ast.Dict)
     served = {ast.literal_eval(k): v for k, v in zip(tools.keys, tools.values, strict=True)
               if isinstance(k, ast.Constant)}
-    # S19-FIX-EVIDENCE-HANDLE (PLAN v1.78.1, I671): http_probe is ALSO served, wrapped by
-    # HttpFetch.with_evidence_ref around the shared deps.tools["http_probe"] (HttpProbe itself is
-    # untouched; the MCP surface keeps the bare tool).
-    assert set(served) == {"http_probe", "http_fetch", "emit_finding"}
     ctors = {name: v.func.id for name, v in served.items()
              if isinstance(v, ast.Call) and isinstance(v.func, ast.Name)}
-    assert ctors == {"http_fetch": "HttpFetch", "emit_finding": "EmitFinding"}
-    wrap = served["http_probe"]
-    assert isinstance(wrap, ast.Call) and isinstance(wrap.func, ast.Attribute)
-    assert isinstance(wrap.func.value, ast.Name) and wrap.func.value.id == "HttpFetch"
-    assert wrap.func.attr == "with_evidence_ref"
-    assert ast.unparse(wrap.args[0]) == "deps.tools['http_probe']" and len(wrap.args) == 1
+    assert ctors == {"emit_finding": "EmitFinding"}  # the only literal-keyed tool
+    assert len(tools.keys) == 2  # BH73 (PLAN §BH73.13): no ``**deps.tools`` any more
+    # the eyes come from a single **-unpack of model_hunt_eyes(http, deps.tools['http_probe'],
+    # carrier); the ** entries are the dict values whose key is None.
+    unpacked = [v for k, v in zip(tools.keys, tools.values, strict=True) if k is None]
+    eyes = [v for v in unpacked
+            if isinstance(v, ast.Call) and isinstance(v.func, ast.Name)
+            and v.func.id == "model_hunt_eyes"]
+    assert len(eyes) == 1
+    assert [ast.unparse(a) for a in eyes[0].args] == [
+        "http", "deps.tools['http_probe']", "carrier"]
 
 
 def _all_imports(source: str) -> list[str]:
@@ -628,7 +640,13 @@ def _all_imports(source: str) -> list[str]:
 
 def test_i666_cli_imports_the_tools_and_drops_the_bare_tool_specs() -> None:
     imports = _all_imports(CLI_PY.read_text(encoding="utf-8"))
-    assert "bughunter.tools.recon.http_fetch.HttpFetch" in imports
+    # BH73 (PLAN §BH73.7): the eyes are built by model_hunt_eyes, so cli.py imports it (+ its
+    # opt-in resolver / sentinel / error) instead of HttpFetch directly (HttpFetch now lives
+    # only inside identity_carrier.model_hunt_eyes, §BH73.5).
+    assert "bughunter.tools.identity_carrier.model_hunt_eyes" in imports
+    assert "bughunter.tools.identity_carrier.resolve_identity_carrier" in imports
+    assert "bughunter.tools.identity_carrier.NO_IDENTITY" in imports
+    assert "bughunter.tools.identity_carrier.IdentityOptInError" in imports
     assert "bughunter.tools.emit_finding.EmitFinding" in imports
     assert "bughunter.orchestrator.tools_registry.hunter_tool_specs" in imports
     assert "bughunter.orchestrator.tools_registry.tool_specs" not in imports  # free hunt only
@@ -835,6 +853,17 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_http_total_time.py",
         # BH72 (PLAN §BH72.15): per-FILE, compensated by I1053
         "tests/test_http_tls_trust.py", "tests/test_http_sent_count.py",
+        # BH73 (PLAN §BH73.7): the two NEW files; http_fetch.py/http_probe.py/cli.py/README.md
+        # are already allowed above. The identity carrier adds no vuln/escalation coupling.
+        "src/bughunter/tools/identity_carrier.py", "tests/test_model_hunt_identity.py",
+        # BH73 (PLAN §BH73.13): per-FILE, compensated by I1063 (exact list) and I1075-I1087
+        "src/bughunter/eval/xbow_solver.py", "tests/_unattended_rig.py", "SHAKEDOWN.md",
+        "tests/test_cli_cmdi.py", "tests/test_cli_cors.py", "tests/test_cli_csrf.py",
+        "tests/test_cli_idor.py", "tests/test_cli_jwt.py", "tests/test_cli_nosqli.py",
+        "tests/test_cli_open_redirect.py", "tests/test_cli_path_traversal.py",
+        "tests/test_cli_sqli.py", "tests/test_cli_sqli_second_order.py",
+        "tests/test_cli_ssti.py", "tests/test_cli_xss.py", "tests/test_fixed_errors.py",
+        "tests/test_halt_engine.py", "tests/test_mcp_server.py", "tests/test_request_journal.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -2298,8 +2327,10 @@ def test_i683_no_new_source_file_since_base() -> None:
     # CC1 (PLAN §CC1.8): run_control.py is the ONLY admitted addition, compensated by I798
     # (absent from this list as long as it is untracked)
     # RE1 (PLAN §RE1.9): + exactly three modules, compensated by I814
+    # BH73 (PLAN §BH73.7): + the NEW identity-carrier module (the free-hunt eyes' opt-in carrier)
     assert set(added) <= {"A\tsrc/bughunter/orchestrator/run_control.py",
                           "A\tsrc/bughunter/memory/replay.py",
                           "A\tsrc/bughunter/tools/proof.py",
-                          "A\tsrc/bughunter/tools/replay.py"}, (
+                          "A\tsrc/bughunter/tools/replay.py",
+                          "A\tsrc/bughunter/tools/identity_carrier.py"}, (
         f"unexpected new src files: {added}")

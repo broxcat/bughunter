@@ -236,6 +236,7 @@ SSTI_B = lead("ssti", HOST_B)
 XSS_A = lead("xss", HOST, "/search", "q")
 IDOR_A = lead("idor", HOST, "/api/users/12", None, signal="idor-objpath", confidence="medium")
 SSTI_CONFIG = {"identities": {"alice": {"Cookie": "PHPSESSID=TOK-alice"}},
+               "model_hunt_identities": {"alice": [TARGET, f"https://{HOST}"]},
                "ssti": {"identity": "alice",
                         "points": [{"endpoint": PATH, "param": "name", "method": "GET"}]}}
 

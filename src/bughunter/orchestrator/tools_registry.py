@@ -6,6 +6,7 @@ from bughunter.llm import ToolSpec
 from bughunter.tools import Tool
 from bughunter.tools.base import SessionStore
 from bughunter.tools.http import HttpClient
+from bughunter.tools.identity_carrier import IdentityGate, ProbeFactory
 from bughunter.tools.recon.enumerate import ReconProbe
 from bughunter.tools.recon.http_probe import HttpProbe
 from bughunter.tools.vuln.cmdi_probe import CmdiProbe
@@ -384,40 +385,47 @@ def build_runtime_tools(
     calls this positionally so none ever reaches the MCP surface. ``csrf`` is mutating and is
     only enabled by the CLI behind ``--enable-mutation``.
     """
+    def probe(factory: ProbeFactory) -> Tool:
+        # BH73 (PLAN §BH73.13): every probe that reads an identity is built HERE. A bare
+        # SessionStore (unit tests) is not confined; src builds none for this call (I1085).
+        if isinstance(sessions, IdentityGate):
+            return sessions.confine(factory, http)
+        return factory(http, sessions)
+
     tools: dict[str, Tool] = {
         "http_probe": HttpProbe(http),
         "recon_probe": ReconProbe(http),
-        "idor_probe": IdorProbe(http, sessions),
+        "idor_probe": probe(IdorProbe),
     }
     specs = [_HTTP_PROBE, _RECON_PROBE, _IDOR_PROBE]
     if include_cmdi:
-        tools["cmdi_probe"] = CmdiProbe(http, sessions)
+        tools["cmdi_probe"] = probe(CmdiProbe)
         specs.append(_CMDI_PROBE)
     if include_xss:
-        tools["xss_probe"] = XssProbe(http, sessions)
+        tools["xss_probe"] = probe(XssProbe)
         specs.append(_XSS_PROBE)
     if include_sqli:
-        tools["sqli_probe"] = SqliProbe(http, sessions)
+        tools["sqli_probe"] = probe(SqliProbe)
         specs.append(_SQLI_PROBE)
     if include_ssti:
-        tools["ssti_probe"] = SstiProbe(http, sessions)
+        tools["ssti_probe"] = probe(SstiProbe)
         specs.append(_SSTI_PROBE)
     if include_open_redirect:
-        tools["open_redirect_probe"] = OpenRedirectProbe(http, sessions)
+        tools["open_redirect_probe"] = probe(OpenRedirectProbe)
         specs.append(_OPEN_REDIRECT_PROBE)
     if include_cors:
-        tools["cors_probe"] = CorsProbe(http, sessions)
+        tools["cors_probe"] = probe(CorsProbe)
         specs.append(_CORS_PROBE)
     if include_path_traversal:
-        tools["path_traversal_probe"] = PathTraversalProbe(http, sessions)
+        tools["path_traversal_probe"] = probe(PathTraversalProbe)
         specs.append(_PATH_TRAVERSAL_PROBE)
     if include_nosqli:
-        tools["nosqli_probe"] = NosqliProbe(http, sessions)
+        tools["nosqli_probe"] = probe(NosqliProbe)
         specs.append(_NOSQLI_PROBE)
     if include_jwt:
-        tools["jwt_probe"] = JwtProbe(http, sessions)
+        tools["jwt_probe"] = probe(JwtProbe)
         specs.append(_JWT_PROBE)
     if include_csrf:
-        tools["csrf_probe"] = CsrfProbe(http, sessions)
+        tools["csrf_probe"] = probe(CsrfProbe)
         specs.append(_CSRF_PROBE)
     return tools, specs

@@ -96,7 +96,7 @@ def test_http_probe_out_of_scope_is_refused() -> None:
 def test_idor_probe_confirms_cross_user_access_from_captured_evidence() -> None:
     accounts = {"identities": {
         "A": {"Authorization": "Bearer tokA"}, "B": {"Authorization": "Bearer tokB"},
-    }}
+    }, "model_hunt_identities": {"A": [f"https://{HOST}"], "B": [f"https://{HOST}"]}}
     import os
 
     target_dir = Path(os.environ["BUGHUNTER_STATE_DIR"]) / f"bughunter_{HOST}"

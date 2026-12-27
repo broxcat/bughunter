@@ -297,7 +297,14 @@ from bughunter.tools import Tool
 from bughunter.tools.base import Identity, RunCtx, ScopeViolation, SessionStore
 from bughunter.tools.emit_finding import EmitFinding
 from bughunter.tools.http import HttpClient
-from bughunter.tools.recon.http_fetch import HttpFetch
+from bughunter.tools.identity_carrier import (
+    NO_IDENTITY,
+    IdentityOptInError,
+    identity_gate,
+    model_hunt_eyes,
+    resolve_identity_carrier,
+    stop_on_withheld,
+)
 from bughunter.tools.requestlog import (
     REQUEST_LAST_MAX,
     RequestJournal,
@@ -426,13 +433,7 @@ def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime:
     guard = (config.build_guard(scope, args.target) if halts is None
              else config.build_guard(scope, args.target, halts=halts))
     http = HttpClient(guard)
-    sessions = SessionStore()
-    accounts = _load_accounts(args.target) or {}
-    identities = accounts.get("identities", {})
-    if isinstance(identities, dict):
-        for label, headers in identities.items():
-            if isinstance(headers, dict):
-                sessions.set(Identity(str(label), {str(k): str(v) for k, v in headers.items()}))
+    sessions = identity_gate(_load_accounts(args.target), guard)
     # CSRF is a MUTATING family: only wire it when --enable-mutation was explicitly passed
     # (and it never reaches the MCP surface, which calls build_runtime_tools positionally).
     include_csrf = bool(getattr(args, "enable_mutation", False))
@@ -1590,15 +1591,35 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         f"target={args.target} model={card.id} {thinking_label(card)} endpoint={card.endpoint} "
         f"tool_calling={card.tool_calling}"
     )
+    # BH73 (PLAN §BH73.5): DOUBLE opt-in. Without --as the carrier is NO_IDENTITY and the eyes
+    # are byte-identical to the pre-BH73 build. With --as, accounts.json is re-read FOR THE
+    # IDENTITY ALONE (independent of ``accounts`` which drives the verticals; hyp. 1355): a fresh
+    # SessionStore holds its labelled identities, and ``resolve_identity_carrier`` carries it ONLY
+    # to the declared origins that are in scope (the scope always wins).
+    label = getattr(args, "as_identity", None)
+    carrier = NO_IDENTITY
+    if label is not None:
+        id_accounts = _load_accounts(args.target)
+        id_sessions = SessionStore()
+        id_identities = (id_accounts or {}).get("identities", {})
+        if isinstance(id_identities, dict):
+            for lbl, hdrs in id_identities.items():
+                if isinstance(hdrs, dict):
+                    id_sessions.set(Identity(str(lbl), {str(k): str(v) for k, v in hdrs.items()}))
+        try:
+            carrier = resolve_identity_carrier(
+                label, id_sessions, id_accounts, deps.guard.covers_url)
+        except IdentityOptInError as exc:
+            http.close()
+            deps.logger.close()
+            return _fail(str(exc))  # exit 2
     skills = assets.skills_root()
     try:
         with http, deps.logger:
             steps = run_react(
                 task, card=card, provider=deps.provider, template=deps.template,
                 budget=deps.budget, guard=deps.guard,
-                tools={**deps.tools,
-                       "http_probe": HttpFetch.with_evidence_ref(deps.tools["http_probe"]),
-                       "http_fetch": HttpFetch(http),
+                tools={**model_hunt_eyes(http, deps.tools["http_probe"], carrier),
                        "emit_finding": EmitFinding(deps.memory)},
                 tool_specs=hunter_tool_specs(),
                 ctx=deps.ctx, logger=deps.logger, agents_md=load_agents_md(_PKG_ROOT),
@@ -1721,6 +1742,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
             "vertical:\n"
             '  IDOR: {"attacker":"A","victim":"B","identities":{"A":{"Authorization":'
             '"Bearer .."},"B":{...}},"id_map":{"/rest/basket/{id}":[6,7]}}\n'
+            '  every identity: + "model_hunt_identities":{"A":["https://target"]}, the origins it '
+            'may be sent to\n'
             '  cmdi: {"identities":{"A":{"Cookie":"session=.."}},"cmdi":{"identity":"A",'
             '"points":[{"endpoint":"/api/ping","param":"host","method":"GET"}]}}\n'
             '  xss:  {"xss":{"identity":"A","points":[{"endpoint":"/search","param":"q",'
@@ -1749,6 +1772,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         return 2
     deps, http = _build_deps(args, scope, card)
     http.arm_availability_breaker()  # S18-E (§S18E.6): this command's client only
+    deps.tools = stop_on_withheld(deps.tools)
     print(f"target={args.target} model={card.id} {thinking_label(card)}")
     validated: list[Finding] = []
     try:
@@ -4921,6 +4945,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-per-class", type=int, default=DEFAULT_MAX_PER_CLASS, dest="max_per_class",
         help=f"auto-hunt: max leads probed per class (default {DEFAULT_MAX_PER_CLASS})",
     )
+    p_hunt.add_argument(  # BH73 (PLAN §BH73.5)
+        "--as", dest="as_identity", default=None, metavar="LABEL",
+        help="carry this accounts.json identity on the model's http_fetch/http_probe, "
+             "to the origins it declares in model_hunt_identities that are in scope "
+             "(opt-in; off by default)")
     p_hunt.set_defaults(func=cmd_hunt)
 
     p_validate = sub.add_parser("validate", aliases=["v"], help="independent re-test of findings")
