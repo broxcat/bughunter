@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.114.1 — BH75 (accounts-identity-shape, §BH75, CONTRAT ; base d4c20a0 ; amendé une fois après CHANGES du reviewer et FAIL du verifier : des cas restaient muets) : une identité mal formée d'`accounts.json` (`{"opA":{"headers":{"Cookie":…}}}` au lieu de `{"opA":{"Cookie":…}}`) faisait partir toutes les requêtes sans cookie, donc 401, sans aucun avertissement ; dans une verticale, `validate` rétractait même un vrai draft. Un point de parsing unique, `parse_identities`, partagé par `--as`, les verticales, `validate`, les campagnes, le MCP et xbow, déplie un `headers` seul et le dit ; `--as` sur une identité sans en-tête utilisable, une structure inattendue ou un fichier illisible donnent chacun un avertissement sur stderr, une fois par commande, sans arrêter le pipeline ; de même, depuis v1.114.1, `--as` sur un hunt à verticales, une identité vide sans `--as`, une clé `identities` manquante et un nom d'en-tête improbable. Jamais une valeur dans un message : seulement le label et des noms de clés d'une liste fermée. Un fichier bien formé se comporte octet pour octet comme avant ; `--as` sur un hunt automatique, sans effet, le dit désormais. ZONE GELÉE non touchée. Liste close : huit fichiers. I1092–I1103, hyp. 1392–1409.**
+> **Statut : v1.115.2 — BH77 (validate-untestable, §BH77, CONTRAT ; base 734c3b0 ; v1.115.2 = phrases et limites précisées après le PASS des deux revues, règles inchangées ; amendé une fois après CHANGES du reviewer et FAIL du verifier : « portée » était jugé sur n'importe quel en-tête à valeur, d'où de vrais drafts encore perdus et des faux positifs gardés) : `validate` rétractait un vrai draft quand le re-test n'avait pas pu porter l'identité (`{}`, en-tête retiré ou impossible à envoyer, fichier manquant en validate automatique). Réfuté et non testable sont désormais deux issues : identité portée et signal absent ⇒ `retracted`, inchangé ; identité inutilisable et signal absent ⇒ le draft reste `draft`, marqué `INCONCLUSIVE:<raison>`, raison prise dans une liste fermée, sans valeur, label ni origine. Un seul point de décision, `pipeline._settle`, remplace onze copies. CHANGEMENT VISIBLE : label manquant et identité non déclarée n'arrêtent plus `validate` (exit 1), le draft est marqué et les suivants sont testés (exit 0). ZONE GELÉE non touchée, aucun schéma changé. Liste close : neuf fichiers. I1104–I1112, hyp. 1410–1432.**
+>
+> **Historique — v1.114.1 — BH75 (accounts-identity-shape, §BH75, CONTRAT ; base d4c20a0 ; amendé une fois après CHANGES du reviewer et FAIL du verifier : des cas restaient muets) : une identité mal formée d'`accounts.json` (`{"opA":{"headers":{"Cookie":…}}}` au lieu de `{"opA":{"Cookie":…}}`) faisait partir toutes les requêtes sans cookie, donc 401, sans aucun avertissement ; dans une verticale, `validate` rétractait même un vrai draft. Un point de parsing unique, `parse_identities`, partagé par `--as`, les verticales, `validate`, les campagnes, le MCP et xbow, déplie un `headers` seul et le dit ; `--as` sur une identité sans en-tête utilisable, une structure inattendue ou un fichier illisible donnent chacun un avertissement sur stderr, une fois par commande, sans arrêter le pipeline ; de même, depuis v1.114.1, `--as` sur un hunt à verticales, une identité vide sans `--as`, une clé `identities` manquante et un nom d'en-tête improbable. Jamais une valeur dans un message : seulement le label et des noms de clés d'une liste fermée. Un fichier bien formé se comporte octet pour octet comme avant ; `--as` sur un hunt automatique, sans effet, le dit désormais. ZONE GELÉE non touchée. Liste close : huit fichiers. I1092–I1103, hyp. 1392–1409.**
 >
 > **Historique — v1.113.4 — BH73 (authenticated-model-hunt, §BH73, CONTRAT ; POINT UNIQUE de rattachement des identités : TOUTE requête portant une identité, quel que soit l'outil, avec ou sans `--as`, passe par `model_hunt_identities[label]` ∩ scope, sinon elle est refusée AVANT l'envoi, et le hunt libre n'exécute que les outils annoncés, §BH73.13 ; sous `--as`, une page qui RÉAFFICHE la valeur de l'identité ne l'apprend plus au modèle, §BH73.14 ; isolation des cookies par origine sous `--as` : un cookie posé par une origine ne repart que vers cette même origine, §BH73.12 ; durcissement anti-fuite de `_origin_key` : toute URL portant un caractère de contrôle ASCII ne reçoit jamais d'identité, §BH73.11 ; base = main `c6cf298`, branche `feat/bh73-authenticated-model-hunt` ; amendé deux fois en phase pré-livraison après retour du core-engineer et vérifications indépendantes de l'orchestrateur — §BH73.7 gagne les gardes de périmètre que le câblage gelé puis la gate complète faisaient rougir, liste close portée à DIX fichiers ; §BH73.6 README REPORTÉ ; écarts ratifiés : stderr dans le résolveur, SessionStore local, test de périmètre `test_i1063`) : les « yeux » du hunt MODÈLE (`http_fetch` / `http_probe`, chemin free hunter) n'emportaient jamais l'identité d'`accounts.json` ⇒ tout `/api/*` répondait 401 ⇒ 0 sonde sur la surface authentifiée. VERDICT d'ÉTAPE 0 : prémisse VRAIE, c'est un OUBLI de capacité, PAS une restriction délibérée — aucun garde-fou ne retire l'identité au modèle ; la plomberie `headers=` + `ScopeGuard.identify` la PRÉSERVE déjà, et les sondes vuln l'emploient par LABEL. L'opérateur peut désormais, en OPT-IN EXPLICITE, dire `--as <label>` : l'identité (déclarée dans `accounts.json`) est portée par les yeux UNIQUEMENT vers les origines que ce label déclare ET qui sont en scope. Jamais hors scope, jamais vers une autre origine (le client ne suit aucun 3xx : `follow_redirects=False`), jamais une AUTRE identité (UNE seule active par commande). Le POST manifestement mutant reste refusé non envoyé. Sans `--as`, les yeux restent BYTE-IDENTIQUES (GET v1.78.1 compris) ; **les sondes, elles, n'envoient plus une identité qu'aux origines déclarées (v1.113.4) : un `accounts.json` sans `model_hunt_identities` n'envoie plus aucune identité**. Scope, débit, agressivité INCHANGÉS. ZONE GELÉE `tools/http.py` NON touchée : l'injection vit dans la couche tools/orchestrateur. Diff `src/` = {`tools/identity_carrier.py` (NEUF), `tools/recon/http_fetch.py`, `tools/recon/http_probe.py`, `cli.py`, `orchestrator/tools_registry.py`, `mcp/runtime.py`, `eval/xbow_solver.py`, `security/scope_guard.py`} ; README : l'exemple d'`accounts.json` seul. I1054–I1091, hyp. 1347–1388. BH-64 reste ouverte (hyp. 1379).**
 >
@@ -734,6 +736,9 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.115.2 (2026-12-28, BH77 — limites complétées)** : reviewer PASS, verifier PASS sur `562af6d`. AUCUNE règle ni ligne de `src` ne change. Corrigé : « capable » dans un objet `headers` retiré (§BH77.2), arrêt encore possible pour idor (§BH77.2), hyp. 1424, 1426 et 1428 élargies, hyp. 1433–1435 ajoutées. Deux trous de test fermés dans I1112.
+- **v1.115.1 (2026-12-28, BH77 — « portée » veut dire : un en-tête qui peut tenir une session est parti)** : le commit de contrat est AMENDÉ, le commit `feat` le sera ensuite. Reviewer CHANGES, verifier FAIL, tout reproduit de bout en bout. (1) Un `User-Agent` ou un `email` à valeur suffisait à dire l'identité portée ⇒ de vrais drafts encore rétractés, sur les onze familles. (2) À l'inverse, une clé `"note": null` à côté d'un bon `Cookie` suffisait à la dire cassée ⇒ onze faux positifs gardés, que `734c3b0` rétractait. (3) Un jwt dont un AUTRE en-tête est impossible à envoyer n'était plus confirmé. (4) Une campagne perdait la cause `SCOPE_REFUSED` d'un draft marqué. CONTRATS AMENDÉS : règle de `Identity.defect` (§BH77.2) ; `identity_empty` et `identity_unlikely` FUSIONNÉES en `identity_no_session` ; `identity_unsendable` SORT de `_NOT_SENT` ; `scope_refused` conservé dans `_settle`. Signatures, avertissements BH75, zone gelée, liste close de neuf fichiers : INCHANGÉS. I1112 ajouté, I1107, I1110 et mutants amendés, hyp. 1418–1419 réécrites, hyp. 1424–1432. Débloque core-engineer, puis reviewer, puis verifier.
+- **v1.115 (2026-12-28, BH77 validate-untestable — réfuté n'est pas non testable)** : contrat architect, base `734c3b0`, branche `feat/bh77-validate-untestable-not-retracted`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, par exécution (§BH77.1). CONTRATS AJOUTÉS : `Identity.defect` ; `IdentityGate.unusable` ; `RuntimeDeps.identities` ; `pipeline._untestable`, `_settle`, `proven_labels` ; paramètre `untestable` des huit `decide_validate_*`. CONTRATS AMENDÉS : I1080 et §BH73.13 point 6 (une identité non déclarée ne stoppe plus `validate`, elle marque le draft). Signatures de `parse_identities`, `announce_identities` et `identity_gate`, schéma `finding@2`, `autohunt.py`, moteur de campagne : INCHANGÉS. Tests amendés : I636, I669, I1080. hyp. 1397 CLOSE. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.114.1 (2026-12-28, BH75 — les cas restés muets)** : le commit de contrat est AMENDÉ, le commit `feat` le sera ensuite. Reviewer CHANGES, verifier FAIL, tout reproduit par la CLI : `hunt --as` avec des verticales n'était ni résolu ni signalé, même pour un label inconnu ; une identité `{}` nommée par une verticale restait muette et `validate` rétractait un vrai draft ; `Identities` au lieu d'`identities`, `cookies` ou `bearer` au lieu de `Cookie` ou `Authorization`, et `validate` sur un fichier tronqué ne disaient rien ; un lien symbolique cassé non plus. CONTRAT AJOUTÉ : `announce_idle_label` ; textes A11 à A13, N2, N3. `parse_identities`, `announce_identities`, `identity_gate` : signatures inchangées. Aucun code de sortie, aucune requête ne change. Liste close : les mêmes huit fichiers. I1100–I1103, mutants M18–M29, hyp. 1403–1409 ; hyp. 1395, 1396 et 1401 récrites. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.114 (2026-12-28, BH75 accounts-identity-shape — une identité mal formée d'`accounts.json` ne passe plus en silence)** : contrat architect, base `d4c20a0`, branche `feat/bh75-accounts-identity-shape`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, par exécution (§BH75.1). CONTRATS AJOUTÉS dans `tools/identity_carrier.py` : `parse_identities`, `announce_identities`. CONTRAT AMENDÉ : `identity_gate` gagne `source` et `used`, nommés et optionnels. Schéma d'`accounts.json` inchangé ; `{"headers": {…}}` seul est accepté comme forme dépréciée. `_load_accounts`, `resolve_identity_carrier`, `Identity`, `SessionStore` et la sémantique de BH73 INCHANGÉS. Un en-tête impossible à envoyer est gardé et signalé, pas retiré : le retirer rendrait la requête anonyme et marquerait l'endpoint testé (§BH75.4). Tests amendés : I623, I636, I669, I1084, I1085. hyp. 1389 CLOSE. I1092–I1099, mutants M1–M17, hyp. 1392–1402. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.113.4 (2026-12-27, BH73 — point unique de rattachement des identités)** : base = commit feat BH73 `1dd6543`, qui est AMENDÉ. Les 11 sondes vuln lisaient l'identité dans le `SessionStore` et l'envoyaient sans consulter l'allowlist : appelées vers une origine en scope NON déclarée, elles y portaient l'identité, avec ou sans `--as`, et le modèle pouvait les invoquer même hors du catalogue annoncé. CONTRAT : `IdentityGate`, sous-type de `SessionStore` et seul magasin peuplé que reçoivent les outils, ne prête une identité que pendant l'exécution d'un outil CONFINÉ ; dès qu'un label est lu, chaque requête de cette exécution vise une origine déclarée pour TOUS les labels lus, ou est refusée avant l'envoi (`IDENTITY_NOT_DECLARED`, chemin `ScopeViolation`). Le premier prêt vide et ferme le jar partagé. Le hunt libre (CLI et MCP) ne sert que les outils annoncés. `validate` s'arrête (exit 1) sur un tel refus au lieu de rétracter le draft. RUPTURE ASSUMÉE : sans `model_hunt_identities`, plus aucune identité ne part ; une ligne stderr le dit. Fichiers : liste close I1063 portée de DIX à TRENTE-SEPT (§BH73.13), dont 12 `test_cli_*` et 7 autres fichiers de tests qui ne gagnent qu'une déclaration ; aucun golden ; `tools/http.py` et `tools/vuln` zéro delta. §BH73.13, I1075–I1087, mutants M37–M60, hyp. 1371–1384. Après vérification adverse, §BH73.14 : sous `--as`, les yeux masquent dans ce qu'ils rendent la valeur de l'identité et des cookies reçus, que le modèle pouvait recopier dans une URL vers une origine non déclarée ; avec ou sans `--as`, une erreur de transport ne cite plus la réponse à une requête qui portait une identité ; I1088–I1091, mutants M61–M87, hyp. 1385–1388. BH-64 reste OUVERTE pour les exécutions anonymes (hyp. 1379). Débloque core-engineer, puis reviewer, puis verifier.
@@ -31037,7 +31042,7 @@ def stop_on_withheld(tools: Mapping[str, Tool]) -> dict[str, Tool]:
 3. **Avant chaque requête** : aucun label lu, ou `_allows(url, permises)` ⇒ l'appel part tel quel. Sinon rien ne part avec l'identité, et `IdentityWithheld` est levée. Aucun en-tête n'est inspecté : jetons dérivés (jwt), jar propre de sqli, en-têtes recomposés, `setter` et `url_template` à hôte variable sont couverts d'office.
 4. **Le refus dit vrai.** Halte engagée ou `covers_url(url)` faux ⇒ la requête est d'abord soumise au client réel SANS en-tête ni corps, qui la refuse avec ses mots et son journal d'avant (`Halt`, `OUT_OF_SCOPE`, `EXCLUDED`, `BAD_URL`). Sinon le journal d'audit, s'il existe, reçoit `refused` / `IDENTITY_NOT_DECLARED`. Un refus ne consomme aucun débit.
 5. **Refuser, pas anonymiser** : une sonde anonyme conclurait à tort « pas vulnérable » et marquerait l'endpoint testé. Le refus suit `scope_denied` / `partial_refused` : l'endpoint reste non testé, sans finding ni hypothèse ; en campagne, raison `SCOPE_REFUSED` / `PARTIAL_REFUSED`.
-6. **`validate` autonome (CLI) et `run_validate` (MCP) s'arrêtent.** Avec `persist_unprobed=True`, un re-test entièrement refusé s'écrit `REJECTED` / `retracted` : sans cette règle, une déclaration oubliée rétracterait TOUS les drafts. `deps.tools = stop_on_withheld(deps.tools)` ⇒ CLI : `validate aborted: IdentityNotDeclared: …`, exit 1 ; MCP : résultat `isError`. Le draft en cours reste `draft`, ceux déjà jugés sont gardés. Campagnes inchangées (`persist_unprobed=False`).
+6. **(AMENDÉ en v1.115, §BH77.4 : le draft est marqué et `validate` continue ; l'arrêt ne reste que pour une requête que le MODÈLE détourne vers une origine non déclarée)** **`validate` autonome (CLI) et `run_validate` (MCP) s'arrêtent.** Avec `persist_unprobed=True`, un re-test entièrement refusé s'écrit `REJECTED` / `retracted` : sans cette règle, une déclaration oubliée rétracterait TOUS les drafts. `deps.tools = stop_on_withheld(deps.tools)` ⇒ CLI : `validate aborted: IdentityNotDeclared: …`, exit 1 ; MCP : résultat `isError`. Le draft en cours reste `draft`, ceux déjà jugés sont gardés. Campagnes inchangées (`persist_unprobed=False`).
 7. **Origine déclarée « en scope »** (`_in_scope`, commun à `admit` et à `resolve_identity_carrier`) : `covers_url` de sa racine, OU de son propre chemin. Juger la seule racine écartait toute identité quand l'actif est limité à un chemin (`https://h/app/`), même déclarée : la porte étant désormais universelle, l'usage légitime y disparaissait. On déclare alors `https://h/app/`. L'identité reste liée à l'ORIGINE, et le scope juge toujours le chemin de chaque requête. Ajout de l'orchestrateur après relecture du diff.
 
 **Câblage.**
@@ -31079,7 +31084,7 @@ def stop_on_withheld(tools: Mapping[str, Tool]) -> dict[str, Tool]:
 - **I1077 jugement par REQUÊTE** — `url_template` `https://{id}.…` : A part, B est refusée. idor avec deux labels ⇒ intersection. sqli dont le `setter` vise B, jetons dérivés de jwt : rien n'atteint B.
 - **I1078 prêt borné** — `gate.get` lève, label connu ou non ; `set()` ⇒ jamais envoyée ; label inconnu dans une sonde ⇒ `KeyError` d'avant ; sonde non confinée recevant la porte ⇒ 0 requête ; après un `run` prêté, réussi ou en exception, un `run` ANONYME vers B part. `replay_proof(sessions=porte)` ⇒ `identity_unavailable`, 0 requête.
 - **I1079 refus exact** — type, raison, `detail` sans origine, label ni valeur ; enregistrement de journal valide ; halte ⇒ `Halt` ; hors scope, exclu ou URL invalide ⇒ raison d'avant ; aucun débit consommé. Verticale : outcome `scope_denied`, famille absente de `tested_for`, ni hypothèse ni finding.
-- **I1080 `validate` ne rétracte pas** — draft existant puis déclaration retirée : exit 1, draft toujours `draft` ; MCP : `isError`. Déclaration remise ⇒ `validated`.
+- **I1080 (AMENDÉ en v1.115, §BH77.7) `validate` ne rétracte pas** — draft existant puis déclaration retirée : exit 1, draft toujours `draft` ; MCP : `isError`. Déclaration remise ⇒ `validated`.
 - **I1081 jar** — premier prêt ⇒ jar vidé et fermé, y compris `_ByOrigin._trusted` ; commande sans prêt ⇒ même suite de cookies qu'un `HttpClient` nu ; `auth_login` ⇒ le cookie de sa réponse ne repart jamais, ni vers `base` ni ailleurs.
 - **I1082 autres magasins** — `auth_login` : utilisable sur l'origine de `base` seule, l'allowlist d'accounts.json du même label ne survit pas. xbow : l'origine de `target.base_url`.
 - **I1083 hunt libre = catalogue** — CLI : `set(tools) == {s.name for s in hunter_tool_specs()}` ; MCP : idem avec `tool_specs()`. `idor_probe` ou `recon_probe` demandé ⇒ `unknown_tool`, 0 requête, avec et sans `--as`.
@@ -31375,7 +31380,7 @@ MESURÉ sur le prototype : 11 160 formes, trois secrets placés en valeur, en cl
 - **hyp. 1394** — LIMITE : un label d'au plus 20 caractères est affiché même si c'est un secret. Un label est public par contrat (AGENTS.md) et figure déjà dans les trajectoires.
 - **hyp. 1395** — **(récrite, v1.114.1)** LIMITE : une faute hors de `_UNLIKELY` qui reste un en-tête valide n'est pas vue : `{"token":"…"}` au lieu d'`Authorization`, `{"sess":"…"}`. La signaler ferait du bruit sur des en-têtes légitimes. De même, un cookie expiré ou faux donne un 401 sans que la FORME soit en cause.
 - **hyp. 1396** — **(CLOSE en v1.114.1)** `{}` sans `--as` restait muet. L'argument, un compte anonyme voulu, ne tenait pas : omettre `identity` le dit mieux. A11.
-- **hyp. 1397** — SUIVI, préexistant : `validate` rétracte un draft quand l'identité est inutilisable (requête anonyme, ou qui échoue avant l'envoi). C'est désormais toujours annoncé, mais pas empêché. L'arrêter comme `IdentityNotDeclared` est un autre contrat.
+- **hyp. 1397** — **(CLOSE en v1.115, §BH77)** SUIVI, préexistant : `validate` rétracte un draft quand l'identité est inutilisable (requête anonyme, ou qui échoue avant l'envoi). C'est désormais toujours annoncé, mais pas empêché. L'arrêter comme `IdentityNotDeclared` est un autre contrat.
 - **hyp. 1398** — SUIVI, préexistant : un JSON imbriqué à l'extrême lève `RecursionError` dans `_load_accounts` et arrête la commande. Sans fuite, irréaliste à la main ; `test_hyp793_deeply_nested_accounts_is_read_as_absent` épingle ce comportement du lecteur.
 - **hyp. 1399** — `notebook` compte une identité mal formée comme second compte (`second_identity_present`) et n'avertit pas : il n'envoie rien.
 - **hyp. 1400** — `{}` comme fichier entier déclenche A10 : `McpRuntime._accounts` ne distingue pas vide et illisible, et un tel fichier ne sert à rien.
@@ -31388,3 +31393,220 @@ MESURÉ sur le prototype : 11 160 formes, trois secrets placés en valeur, en cl
 - **hyp. 1407** — (v1.114.1) nombres et booléens : le booléen `true` part `True`, sans avertissement. Comportement d'avant, gardé.
 - **hyp. 1408** — (v1.114.1) LIMITE : stderr fermé ou jeté (`2>/dev/null`, client MCP qui ne le montre pas) ⇒ l'avertissement n'est pas lu. Le protocole MCP n'en porte pas la trace.
 - **hyp. 1409** — version v1.114.1 ; I1100–I1103 et hyp. 1403–1409 vérifiés libres sur toutes les branches locales et distantes le 2026-12-28.
+
+## Incrément BH77 (validate-untestable) — un draft que le re-test n'a pas pu tester n'est pas rétracté (CONTRAT v1.115.2, 2026-12-28)
+
+> Base `734c3b0`, branche `feat/bh77-validate-untestable-not-retracted`. Reprend hyp. 1397. ZONE GELÉE non touchée : `tools/http.py`, `tools/proof.py`, `tools/emit_finding.py`, `tools/replay.py`, `memory/ledger.py` (dont `Evidence`), scrub.
+>
+> Les décisions marquées **[lead]** sont celles du responsable de session, PAS de l'utilisateur : à lui montrer au rapport final.
+
+### BH77.1 Prémisse (ÉTAPE 0) — **Verdict : VRAIE**
+
+Mesuré à `734c3b0` par la vraie CLI, serveur local, verticales idor et xss (même résultat) : `hunt` crée un vrai draft, `accounts.json` est modifié, `validate` est lancé, la faille est toujours là.
+
+| Identité au re-test | Statut | Requêtes |
+|---|---|---|
+| portée | `validated` | avec session |
+| `{}` ; `Cookie` vide ; valeur liste ; `{"headers":{…},"role":"x"}` ; nom improbable (`cookies`) | **`retracted`** | sans cette session |
+| saut de ligne au bord, non ASCII, nom d'en-tête invalide | **`retracted`** | 0 |
+| idor, victime seule inutilisable | **`retracted`** | une partie |
+| fichier absent ou tronqué, avec un lead éligible (validate automatique) | **`retracted`** | anonymes |
+| fichier absent ou tronqué, sans lead | `draft`, rc 2 | 0 |
+| label manquant, identité non-objet, `identities` absente | `draft`, `aborted: KeyError`, rc 1 | 0 |
+| non déclarée pour l'origine (BH73) | `draft`, `aborted: IdentityNotDeclared`, rc 1 | 0 |
+| témoin : portée, faille corrigée | `retracted`, juste | avec session |
+
+MCP et campagne (idor) : même rétractation pour `{}`. En campagne, l'item finit même `discarded`.
+
+**Points de décision** : onze copies de `"validated" if confirmed else "retracted"`, toutes dans `orchestrator/pipeline.py` : `validate_{idor,jwt,csrf}_one` et `decide_validate_{cmdi,xss,ssti,open_redirect,cors,path_traversal,nosqli,sqli}`. Couche d'orchestration, HORS zone gelée. Appelants : `cli.cmd_validate`, `McpRuntime.run_validate`, `autohunt.run_autovalidate`, `campaign.engine.validate`. `replay_proof` n'a aucun appelant dans `src`.
+
+**Signal BH75** : le diagnostic existe pendant `parse_identities`, mais n'en sort qu'en texte. L'identité rendue ne suffit pas à le retrouver : après `{"headers":{…},"role":"x"}`, il reste un en-tête `role` d'apparence saine. Il faut donc le noter pendant le parsing.
+
+### BH77.2 Contrat
+
+```python
+# tools/base.py
+@dataclass(frozen=True)
+class Identity:
+    label: str
+    headers: dict[str, str]
+    defect: str = field(default="", compare=False)   # "" : portable ; sinon une raison ci-dessous
+
+# tools/identity_carrier.py
+class IdentityGate(SessionStore):
+    def unusable(self, label: str, url: str) -> str:
+        """Pourquoi l'identité de ``label`` n'irait pas à ``url`` ; "" si elle y va. Pur."""
+
+# orchestrator/pipeline.py
+class RuntimeDeps:
+    identities: IdentityGate | None = None   # juste AVANT sent_count (un test fixe les trois derniers champs)
+
+_NOT_SENT: Final = frozenset({"identity_missing", "identity_withheld"})   # v1.115.1
+
+def proven_labels(finding: Finding) -> tuple[str, ...]:
+    """Les labels des étapes de ``finding.evidence.replay`` ; () sans preuve."""
+
+def _untestable(deps: RuntimeDeps, ep: Endpoint, labels: Sequence[str | None]) -> str:
+    """La raison pour les labels que la CONFIGURATION nomme ; "" si tous sont portables, si aucun
+    n'est nommé, ou si ``deps.identities`` est None. Une raison de _NOT_SENT passe avant une autre."""
+
+def _settle(
+    memory: Memory, model_id: str, finding: Finding, family: Family,
+    facts: dict[str, Any] | None, confirmed: bool, *, untestable: str | None,
+    persist_unprobed: bool, scope_refused: bool, partial_refused: bool,
+    step_budget_exhausted: bool,
+) -> ValidateOutcome:
+    """LE point de décision des onze familles : validated, retracted, ou draft marqué."""
+```
+- Les huit `decide_validate_*` gagnent `untestable: str | None = None`, nommé. `None` veut dire : l'appelant n'avait AUCUNE identité chargée. Seul `run_autovalidate` est dans ce cas ; il n'est pas modifié. Les onze `validate_*_one` passent toujours une chaîne, vide ou non.
+- `cli._card_deps` passe `shared.sessions` s'il est une `IdentityGate`, sinon `None` ; `McpRuntime._deps` passe `self._sessions`.
+
+**Raisons, liste FERMÉE (v1.115.1 : cinq).** `parse_identities` pose `defect` dans ses branches existantes ; aucun second parsing, aucun texte ni avertissement modifié.
+
+| Raison | Vraie quand | Source |
+|---|---|---|
+| `identity_missing` | le label n'est pas chargé | porte |
+| `identity_withheld` | l'origine de l'URL est en scope et n'est pas déclarée pour ce label (`_allows`) | porte |
+| `identity_unsendable` | un en-tête ne peut pas être envoyé (A6, A7) | `defect` |
+| `identity_incomplete` | une clé NON VIDE a été retirée (A4, A5), et soit elle portait un identifiant de session, soit aucun en-tête restant ne peut tenir une session | `defect` |
+| `identity_no_session` | aucun en-tête restant à valeur ne peut tenir une session, et aucune clé non vide n'a été retirée | `defect` |
+
+`unusable` les juge dans cet ordre.
+
+**(v1.115.1) [lead] Quel en-tête peut tenir une session.** Jugé sur le NOM seul, casse ignorée, et seulement si l'en-tête est envoyable et a une valeur (`_has_value`). Tout nom le peut, SAUF :
+- ceux d'`_ORDINARY`, en `fullmatch` : liste existante du masquage, réutilisée, non modifiée ;
+- ceux d'`_UNLIKELY` et les préfixes de `_COOKIE_PREFIXES` (A13), par un même prédicat partagé avec l'avertissement ;
+- ceux d'une liste fermée nouvelle : `comment`, `csrf-token`, `description`, `email`, `id`, `label`, `login`, `name`, `note`, `pass`, `passwd`, `pwd`, `role`, `type`, `user`, `username`, `x-csrf-token`, `x-csrftoken`, `x-xsrf-token`.
+
+Un nom INCONNU (`X-Api-Key`, `token`, `X-Tenant`) le peut donc : une vraie clé d'API conclut.
+
+**(v1.115.1) [lead] Quelle clé retirée fait perdre la session**, même si un autre en-tête la tiendrait :
+- valeur non vide, et nom parmi `api-key`, `apikey`, `authorization`, `cookie`, `x-access-token`, `x-api-key`, `x-auth-token` ;
+- ou clé `headers` dont la valeur est un objet contenant au moins un en-tête à valeur capable de tenir une session. **(v1.115.2)** Ici, « capable » se juge sur le nom et la présence d'une valeur, PAS sur le fait qu'elle soit envoyable : `{"headers": {"Cookie": "x\n"}, "X-Tenant": "a"}` est `identity_incomplete`, l'identifiant est bien perdu.
+
+Une valeur `null`, `[]` ou `{}` n'a rien fait perdre : elle compte comme un en-tête sans valeur. `session` et `token` ne sont pas dans la liste : ce sont aussi des métadonnées courantes (`"session": {"expires": …}`).
+
+```python
+defect = ("identity_unsendable" if unsendable else
+          "identity_incomplete" if lost or (dropped and not able) else
+          "" if able else "identity_no_session")
+```
+
+**Table de vérité** (`bon` = un `Cookie` et un `Authorization` valides ; chaque ligne est un test, I1112). Colonnes : résultat faille présente / faille absente. « marqué » = `draft` + la raison.
+
+| Identité | Raison | Présente | Absente |
+|---|---|---|---|
+| `bon` ; `{"headers": bon}` ; `bon` + `User-Agent` ; `bon` + `email` | `""` | `validated` | `retracted` |
+| `X-Api-Key` seul, valide | `""` | `validated` | `retracted` |
+| `bon` + `"note": null`, `"meta": {…}`, `"roles": […]` ou `"session": {…}` | `""` | `validated` | `retracted` |
+| `bon` + `X-Auth-Token` vide, ou `X-Api-Key: null` | `""` | `validated` | `retracted` |
+| `Cookie` valide + `Authorization` vide ou `null` | `""` | `validated` | `retracted` |
+| `bon` + `"headers": {}` ou `{"User-Agent": …}` | `""` | `validated` | `retracted` |
+| `bon` + `"X-Api-Key": […]` | `identity_incomplete` | `validated` | marqué |
+| `{"headers": bon, "role": "x"}` ; `{"headers": bon, "X-Tenant": "a"}` | `identity_incomplete` | marqué | marqué |
+| `{"Cookie": […]}`, seul ou avec `X-Tenant` ; `{"roles": […]}` seul | `identity_incomplete` | marqué | marqué |
+| `{}` ; `Cookie: null` ; `User-Agent` seul ; `X-CSRF-Token` seul | `identity_no_session` | marqué | marqué |
+| `Cookie` vide + `User-Agent` ; `Cookie: "sid="` + `Accept` ; `Authorization` vide + `X-Requested-With` | `identity_no_session` | marqué | marqué |
+| `cookies` + `User-Agent` ; `email` + `password` ; `username` + `password` ; `name` + `value` | `identity_no_session` | marqué | marqué |
+| `Cookie` avec saut de ligne ; `Cookie` valide + `Authorization` non ASCII | `identity_unsendable` | marqué | marqué |
+| `bon` + un en-tête impossible à envoyer | `identity_unsendable` | jwt `validated`, les dix autres marqués | marqué (jwt : hyp. 1427) |
+| LIMITES : `Cookie` vide + `X-Tenant` ; `Cookie: false` ; `Authorization: "Bearer"` ; cookie expiré | `""` | **`retracted`** (hyp. 1412, 1424, 1428) | `retracted` |
+
+MESURÉ par la CLI sur un prototype, les onze familles à chaque ligne et de chaque côté (dix, sans jwt, pour `X-Api-Key` valide, `Authorization` vide ou `null`, et `headers` avec `X-Tenant`), et comparé à `734c3b0`.
+
+**`_settle`**, dans cet ordre :
+1. `untestable is None` ⇒ `identity_missing` si `proven_labels(finding)` n'est pas vide, sinon `""`.
+2. `confirmed` ⇒ `validated` / `CONFIRMED`, comme avant, même si une raison existe.
+3. Raison non vide ⇒ `status="draft"`, `verdict="INCONCLUSIVE:<raison>"`, écrit même avec `persist_unprobed=False`. `probed=False`. **(v1.115.1)** `scope_refused = scope_refused or untestable == "identity_withheld"` : un vrai refus du scope n'est jamais effacé, une campagne garde sa cause `SCOPE_REFUSED`. Les autres drapeaux passent tels quels.
+4. Sinon : le code d'avant. `facts is None` et `persist_unprobed=False` ⇒ rien d'écrit ; tout autre cas ⇒ `retracted` / `REJECTED`.
+
+L'expression `confirmed` de chaque famille n'est PAS touchée.
+
+**Chaque site `validate_*_one`** gagne `untestable = _untestable(deps, ep, (attacker, victim))` pour idor, `(identity,)` ailleurs, puis `steps = [] if untestable in _NOT_SENT else _subtask(…)`. Pour ces deux raisons, `validate` s'arrêterait net : ni modèle, ni requête. Pour les trois autres, la sonde tourne.
+
+**(v1.115.1) [lead] `identity_unsendable` laisse tourner la sonde.** `jwt_probe` n'envoie que le jeton qu'il extrait : un autre en-tête cassé ne le gêne pas, et `734c3b0` confirmait. Pour les dix autres familles, la requête qui porte l'en-tête lève avant l'envoi, `run_react` en fait un `tool_error`, il n'y a aucun fait, le draft est marqué. MESURÉ : aucun arrêt, les drafts suivants sont tranchés, 0 requête (sauf jwt, et idor dont seule la victime est cassée : les 2 de l'attaquant) ; csrf n'envoie rien, donc ne change aucun état. Coût : les appels au modèle d'avant BH77, au pire tout le budget d'étapes s'il s'obstine ; la campagne dit alors `EXHAUSTED_STEP_BUDGET`. Un modèle qui réessaie SANS identité reçoit une réponse anonyme : le draft reste marqué. **(v1.115.2)** SAUF idor : sa sonde EXIGE ses deux identités, un appel qui les omet lève `KeyError`, `validate` s'arrête (exit 1), le draft reste `draft` sans marque et les suivants ne sont pas testés. MESURÉ par le reviewer, identique à `734c3b0` ; aucun draft n'est perdu.
+
+### BH77.3 Marquage
+- Aucun schéma ne change : `ValidatorVerdict.verdict` est déjà une chaîne libre. `status` reste `draft`. `evidence_ref` garde l'artefact du re-test s'il existe.
+- Le marquage est un texte FIXE plus une raison de la liste. Jamais une valeur, un nom d'en-tête, un label ni une origine. Le détail reste dans les avertissements BH75, sur stderr.
+- Lecteurs, vérifié à la lecture : `draft_findings` le reprend au `validate` suivant ; `report` affiche `validator=INCONCLUSIVE:…` ; l'export le classe `draft` ; `is_confirmable` reste faux, donc jamais dans un rapport de campagne ; campagne ⇒ `VALIDATE_UNPROBED`, puis `needs_human`, jamais `VALIDATE_REJECTED`.
+- Chaque `validate` ajoute une ligne au ledger, comme toute transition.
+
+### BH77.4 Changements visibles
+1. **[lead] Label manquant et identité non déclarée** : avant, `validate aborted: …`, exit 1, drafts et verticales suivants jamais testés. Désormais, ce draft est marqué, les autres sont testés, **exit 0**. Un script qui comptait sur l'exit 1 doit lire `INCONCLUSIVE` dans la sortie.
+2. **MCP** : `validate stopped: …` avec `isError` devient la liste ordinaire des findings, avec `INCONCLUSIVE:identity_withheld (status=draft)`, sans `isError`. Un label manquant ne lève plus `KeyError`.
+3. **Campagne** : un label manquant ne termine plus la campagne (rc 1) ; l'item va en `needs_human` (rc 11).
+4. `stop_on_withheld` et `IdentityNotDeclared` RESTENT, comme filet : si le modèle détourne la sonde vers une origine non déclarée, ou nomme un label inconnu, alors que l'identité configurée est saine, `validate` s'arrête encore, exit 1, sans rétracter.
+
+### BH77.5 Points tranchés
+1. **Validate automatique.** Il est anonyme et n'a lieu que si `_load_accounts` rend `None` : `cmd_validate` ne l'appelle que sous `accounts is None`. Aucun label n'y est donc chargé, et `identity_missing` y est toujours vrai. Le cas « la preuve nomme une identité chargée et saine » ne peut pas s'y produire. Il se produit ailleurs : `accounts.json` sain, dont la verticale ne nomme plus d'`identity`. L'opérateur demande alors un re-test anonyme : la preuve n'est PAS consultée, `retracted` comme avant. MESURÉ.
+2. **Faux positif ordinaire du chemin automatique.** L'auto-hunt sonde sans identité, sa preuve ne nomme personne : `retracted` comme avant. MESURÉ. Seul un draft PROUVÉ avec une identité, re-testé sans `accounts.json` lisible, est marqué. Fichier remis et identité nommée ⇒ il est re-testé et tranché.
+3. **Aucun faux positif gardé quand `unusable` rend `""`** : c'est l'ancien code. **(v1.115.1)** La première version gardait à tort ceux d'une session bien portée à côté d'une clé retirée sans importance ; ce qui en reste est en hyp. 1418, 1419, 1426 et 1427. Cycle MESURÉ : faux positif, identité `{}` ⇒ marqué ; identité réparée ⇒ `retracted`.
+4. **CONFIRMED l'emporte.** `confirmed` est calculé par la même expression sur les mêmes faits : l'ensemble des confirmations est celui d'avant. **(v1.115.1)** Vrai aussi pour `identity_unsendable` depuis que la sonde tourne ; pour les deux raisons de `_NOT_SENT`, `734c3b0` s'arrêtait sans confirmer. idor avec un côté anonyme : la requête de ce côté est identique au contrôle anonyme, qui doit rendre 401/403, alors que ce même côté doit rendre 200 (`cross_user_read`). Contradiction ⇒ pas de confirmation, sauf serveur instable, et alors comme aujourd'hui.
+5. **Le modèle ne peut pas se protéger par un label.** Avec un `accounts.json` lisible, seuls les labels de la CONFIGURATION comptent ; ni la preuve, ni les arguments du modèle ne sont lus pour cette décision. **(v1.115.1)** Exception MCP : l'APPELANT de l'outil `validate` peut choisir `attacker` et `victim` ; ce sont alors ces labels qui comptent (hyp. 1430). En automatique, `proven_labels` lit la preuve typée, jamais un titre ni une étape de reproduction. Un draft d'`emit_finding` n'y a jamais de label : `proof.py` construit ses étapes sans `identity`. Celle d'une sonde vient d'un argument du modèle, mais une sonde qui nomme un label non chargé lève avant tout envoi : elle ne produit ni faits ni preuve. Reste un ledger édité à la main, hors modèle de menace.
+6. **Session expirée [lead]** : l'identité a été portée ⇒ `retracted`, inchangé.
+7. **Faux positif re-testé avec une identité cassée [lead]** : il reste un draft non confirmé jusqu'à réparation. Accepté.
+8. **Pas de fonction `_retest`** : elle factorisait onze blocs de contexte sans servir la décision. Seuls `_untestable`, `proven_labels` et `_settle` sont ajoutés ; les onze sites gardent leur contexte et leur `_subtask`.
+
+### BH77.6 Périmètre — liste close, NEUF fichiers (`PLAN.md` à part)
+
+| Fichier | Changement (marque `BH77 (PLAN §BH77.6)` dans les gardes) |
+|---|---|
+| `src/bughunter/tools/base.py` | `Identity.defect` |
+| `src/bughunter/tools/identity_carrier.py` | `defect` posé par `parse_identities` ; `IdentityGate.unusable` ; docstring d'`IdentityNotDeclared` |
+| `src/bughunter/orchestrator/pipeline.py` | §BH77.2 |
+| `src/bughunter/cli.py` | `_card_deps` et un import, rien d'autre |
+| `src/bughunter/mcp/runtime.py` | `_deps` : `identities=self._sessions` |
+| `tests/test_validate_untestable.py` | NEUF, I1104–I1112 |
+| `tests/test_model_hunt_identity.py` | I1080, §BH77.7 |
+| `tests/test_escalation_availability.py` | I636 : `S18D_CLI_PINS["_card_deps"]` et `CLI_IMPORTS_SHA` recalculées, ancienne valeur citée ; `CLI_NAMES_SHA` et `CLI_IMPORTS_SHA_BASE` immobiles |
+| `tests/test_hunter_toolbelt.py` | I669 : + le fichier de test neuf, par son nom |
+
+`cmd_validate`, `autohunt.py`, `campaign/`, goldens, fixtures, README : zéro delta. MESURÉ sur un prototype committé dans un clone jetable : ruff et mypy verts ; suite complète sans un rouge, ces neuf fichiers amendés ainsi (test neuf réduit à un bouchon). Sans les amendements, deux rouges seulement : I636 et I1080. Un autre rouge ou un fichier hors liste ⇒ STOP et signaler. **(v1.115.1)** Règles amendées rejouées sur `72ed65b` : ruff et mypy verts, tests BH75 inchangés et verts, suite complète 21666 verts et 12 rouges, tous `test_i1107_a_real_draft_outlives_a_broken_identity` avec un en-tête impossible à envoyer : ils exigent encore l'ancien comportement (I1107).
+
+### BH77.7 INVARIANTS (`tests/test_validate_untestable.py` ; serveur local, aucune cible réelle)
+- **I1104 (a) portée, faille présente** — idor et xss par la CLI, idor par MCP et campagne ⇒ `validated`.
+- **I1105 (b, d) portée, faille absente : enregistrements FIGÉS** — onze familles × faits {négatifs, positifs, non capturés, absents} × `persist_unprobed` {vrai, faux} = 88 cas. `run_react` est remplacé par des faits fixes, horloge et ids fixes, et `deps.identities` est une VRAIE `identity_gate` aux identités saines (à `None`, le test ne prouverait rien). La ligne de `findings.jsonl` et le `ValidateOutcome` sont comparés octet pour octet à des valeurs ÉCRITES EN DUR dans le test, produites en exécutant `734c3b0`. Jamais recalculées avec le code neuf, jamais dans `tests/golden` (une garde de `test_availability_breaker.py` y exige zéro delta). Provenance : un second test charge `git show 734c3b0:src/bughunter/orchestrator/pipeline.py` dans un module jetable et retrouve ces mêmes valeurs ; `skip` si l'historique manque, le premier restant la garde. MESURÉ : les 88 cas sont identiques, et le module jetable fonctionne.
+- **I1106 lot de faux positifs réels** — les onze sondes, construites par `build_runtime_tools`, contre un serveur corrigé et des identités saines ⇒ 11/11 `retracted`. Même lot, aucune identité nommée, `accounts.json` par ailleurs cassé ⇒ `retracted` (jwt et idor, qui en exigent une, exceptés).
+- **I1107 (c) non testable** — chaque raison par la CLI, MCP et campagne ⇒ `draft` + la raison exacte ; en automatique, `identity_missing` seule. idor : chaque côté seul, et `{}` d'un côté avec un label manquant de l'autre ⇒ `identity_missing`, 0 requête. Raisons de `_NOT_SENT` ⇒ 0 requête et 0 appel au modèle. **(v1.115.1)** `identity_unsendable` ⇒ le modèle EST appelé, et 0 requête pour xss et pour l'attaquant d'idor. Puis identité réparée ⇒ `validated` si la faille est là, `retracted` sinon.
+- **I1108 les autres drafts avancent** — deux verticales, deux labels, dont un manquant ou non déclaré : l'un marqué, l'autre tranché, exit 0. Filet de §BH77.4 point 4 : sonde détournée par le modèle ⇒ exit 1, ledger inchangé.
+- **I1109 pas d'immunité** — point 1 de §BH77.5, `accounts.json` sain ⇒ `retracted` ; preuve nommant un label arbitraire, `accounts.json` sain ⇒ `retracted` ; draft d'`emit_finding` : aucune étape n'a d'`identity` ; automatique, preuve sans label ⇒ `retracted` ; `CONFIRMED` anonyme ⇒ `validated` ; idor avec un côté vide ⇒ jamais `CONFIRMED`.
+- **I1110 (e) anti-fuite** — secrets en valeur, en nom d'en-tête, en label, pour chaque raison : absents du verdict, de stdout, de stderr, des trajectoires, du ledger et des fichiers de campagne, hors `raw/` et hors les labels, publics par contrat (hyp. 1394). Le verdict correspond en `fullmatch` à `INCONCLUSIVE:identity_(missing|withheld|unsendable|incomplete|no_session)`. TÉMOIN : le test voit un verdict qui citerait la valeur.
+- **I1111 point unique et périmètre** — AST de `src` : `"retracted"` n'est écrit comme statut d'un finding que dans `_settle` ; `Identity(` toujours construite aux seuls endroits d'I1085 ; `run_autovalidate` n'est appelée que par `_run_pure_autovalidate`, elle-même que sous `accounts is None`. Raisons produites == liste fermée. Fichiers changés de `734c3b0` au commit qui ajoute ce test == liste close ; zone gelée : zéro delta.
+- **I1112 (v1.115.1) la table de vérité** — chaque ligne de §BH77.2, limites comprises : raison exacte de `parse_identities` ; puis, par la CLI sur xss, faille présente ET faille absente. Les onze familles, des deux côtés, pour quatre lignes : `Cookie` vide + `User-Agent`, `bon` + `"note": null`, `{"headers": bon, "role": "x"}`, `bon` + un en-tête impossible à envoyer (là, jwt `validated` et les dix autres marqués). `Cookie` vide + `User-Agent` et `bon` + `"note": null` aussi par MCP et campagne, sur idor : jamais `discarded` pour la première, toujours pour la seconde, faille absente. En-tête impossible à envoyer : une seconde verticale saine est tranchée dans la même commande ; un modèle qui réessaie sans identité ⇒ toujours marqué. **Cause de campagne** : draft marqué d'une raison autre que `identity_withheld` (`{}`), sonde du modèle détournée hors scope et refusée ⇒ `needs_human`, cause `EXHAUSTED_SCOPE_REFUSED`, comme à `734c3b0`.
+- **I1080 amendé** — déclaration retirée : exit 0, une ligne AJOUTÉE au ledger (les octets d'avant restent en préfixe), `draft`, `INCONCLUSIVE:identity_withheld` ; MCP : même marque, sans `isError`. La partie « une vraie erreur n'est pas un tel arrêt » et « déclaration remise ⇒ `validated` » ne changent pas. L'arrêt lui-même est désormais gardé par I1108.
+
+**Mutants** (chacun ⇒ ≥ 1 test rouge) : M1 `defect` jamais posé ; M2 à M6 chaque raison supprimée ; M7 **(v1.115.1)** `_ORDINARY` non consulté ; M8 A3 pris pour un défaut ; M9 A8 ou A13 à côté d'un en-tête capable pris pour un défaut ; M10 raison du premier label au lieu de la priorité `_NOT_SENT` ; M11 seconde identité d'idor ignorée ; M12 toujours marquer ; M13 marquer malgré `confirmed` ; M14 `proven_labels` consulté quand un fichier est chargé ; M15 `proven_labels` ignoré en automatique ; M16 marquer en automatique sans label dans la preuve ; M17 modèle appelé pour une raison de `_NOT_SENT` ; M18 statut `retracted` avec un verdict `INCONCLUSIVE` ; M19 label ou valeur dans le verdict ; M20 `probed=True` pour un draft marqué ; M21 `scope_refused` oublié pour `identity_withheld` ; M22 `stop_on_withheld` retiré ; M23 porte non transmise par la CLI, ou par MCP. **(v1.115.1)** M24 liste des noms sans session non consultée ; M25 nom improbable tenu pour capable ; M26 toute clé retirée prise pour une perte ; M27 clé d'identifiant retirée ignorée quand un autre en-tête est capable ; M28 objet `headers` non vide ignoré dans ce même cas ; M29 objet `headers` sans identifiant pris pour une perte ; M30 `null` sur un nom d'identifiant pris pour une perte ; M31 nom inconnu tenu pour incapable ; M32 `identity_unsendable` remis dans `_NOT_SENT` ; M33 `scope_refused` écrasé par `untestable == "identity_withheld"` (il survivait). M7, M24 à M31 : tués au parsing par la table, MESURÉ.
+
+### BH77.8 Rôles et gate
+- **core-engineer** : un seul commit `feat` au-dessus de celui-ci ; toute reprise l'AMENDE. `./scripts/check.sh` vert, `BUGHUNTER_STATE_DIR` non défini. Ni merge, ni push, ni `--no-verify`.
+- **reviewer** : §BH77.2 et sa table, liste close, I1104–I1112, provenance des valeurs figées, M1–M33, zone gelée.
+- **verifier**, contexte frais, sans commande destructive : faire rétracter un vrai draft par une identité cassée, faire garder un faux positif avec des identités saines, faire fuir un secret dans la marque.
+
+### BH77.9 Hypothèses et limites
+- **hyp. 1410** — hyp. 1397 CLOSE : l'échec d'identité est empêché de rétracter, plus seulement annoncé.
+- **hyp. 1411** — **[lead]** exit 0 (§BH77.4). Alternative écartée : exit 1 dès qu'un draft est marqué.
+- **hyp. 1412** — **[lead]** SUIVI OUVERT, session expirée : le serveur répond 401 à un cookie bien formé, `validate` rétracte. **Un vrai draft peut encore être perdu ainsi.** BH75 n'a pas de signal pour ce cas.
+- **hyp. 1413** — **[lead]** SUIVI OUVERT, le modèle omet `identity` dans son appel, identité saine : requête anonyme, `retracted`. MESURÉ. **Un vrai draft peut encore être perdu ainsi.**
+- **hyp. 1414** — **[lead]** SUIVI OUVERT, le modèle ne lance jamais la sonde : aucun fait, `retracted`. MESURÉ. **Un vrai draft peut encore être perdu ainsi.** Par la CLI et MCP, il en va de même de TOUTE absence de fait (refus du scope, débit, panne réseau), à la lecture ; une campagne, elle, garde le draft.
+- **hyp. 1415** — **[lead]** SUIVI OUVERT, jwt dont l'identité est saine mais ne contient aucun JWT : la sonde ne tourne pas et rend `accepted: False`, `retracted`. À la lecture. **Un vrai draft peut encore être perdu ainsi.**
+- **hyp. 1416** — SUIVI OUVERT, trouvé en écrivant ce contrat : un draft du hunt LIBRE obtenu avec `--as` n'a aucun label dans sa preuve. Si le validate automatique le re-teste, il part anonyme et est rétracté. **Un vrai draft peut encore être perdu ainsi.** Le corriger demande de toucher la zone gelée (`emit_finding`, `proof.py`).
+- **hyp. 1417** — SUIVI OUVERT : un draft d'avant RE1 n'a pas de preuve typée ⇒ même limite, en automatique seulement.
+- **hyp. 1418** — **(réécrite en v1.115.1) [lead]** LIMITE : une API qui s'authentifie vraiment, et seulement, par un nom des listes « sans session » (`username` et `password`, `bearer`, `X-CSRF-Token`…) voit ses faux positifs rester `draft`. Ses vrais drafts sont confirmés comme avant. Préféré à la perte de vrais drafts pour des formes bien plus courantes : un formulaire de connexion recopié, `cookies` au lieu de `Cookie`.
+- **hyp. 1419** — LIMITE d'`identity_no_session` : `{}` écrit exprès pour un compte anonyme garde les drafts en attente. L'écriture prévue est d'omettre `identity` (§BH75.4 point 12) ; le re-test est alors anonyme et tranche.
+- **hyp. 1420** — `retracted` à la suite d'un re-test anonyme VOULU (point 1 de §BH77.5) est gardé : la configuration de l'opérateur prime sur la preuve.
+- **hyp. 1421** — Les drafts rétractés à tort AVANT cette version ne sont pas ressuscités.
+- **hyp. 1422** — Mesures de bout en bout : idor et xss par la CLI, idor par MCP et campagne, xss en automatique. Les neuf autres familles : faits fixes (I1105) ; I1106 comble ce manque.
+- **hyp. 1423** — version v1.115 ; I1104–I1111 et hyp. 1410–1423 vérifiés libres sur toutes les branches locales et distantes le 2026-12-28. **(v1.115.1)** De même pour I1112 et hyp. 1424–1432.
+- **hyp. 1424** — **(v1.115.1) [lead]** LIMITE, nom inconnu : `{"Cookie": "", "X-Tenant": "a"}`, ou un secret sous un mauvais nom plausible (`sid`, `session`, `token`), passe pour porté ⇒ `retracted`. MESURÉ pour `X-Tenant`. **Un vrai draft peut encore être perdu ainsi.** Exiger un nom connu garderait les faux positifs de toute API à en-tête propre. **(v1.115.2)** Conséquence MESURÉE par le verifier, onze familles : UN champ de plus au nom inconnu ramène à ce cas les formes que v1.115.1 sauve, dont le cookie exporté d'un navigateur (`name`, `value`, `domain`, `path`), un formulaire recopié avec `first_name`, `phone` ou `otp`, ou `cookies` à côté de `_comment`. Correction proposée : hyp. 1434.
+- **hyp. 1425** — **(v1.115.1)** LIMITE, clé retirée sous un nom inconnu (`"X-Session-Key": […]`, ou `headers` écrit en liste) à côté d'un en-tête capable qui ne tient pas la session (`X-Tenant`) : `""` ⇒ `retracted`. **Un vrai draft peut encore être perdu ainsi.** A4 ou A5 l'annonce sur stderr.
+- **hyp. 1426** — **(v1.115.1) [lead]** LIMITE, inverse : bon `Cookie`, et un identifiant connu retiré dont le serveur n'a pas besoin (`"X-Api-Key": […]`) : un faux positif reste `draft` jusqu'à correction de la clé, alors que `734c3b0` le rétractait. Rien ne dit lequel des deux tenait la session. **(v1.115.2)** Même effet pour une clé `headers` superflue à côté de bons identifiants, si elle contient un en-tête à valeur de nom capable, même inconnu : `bon` + `"headers": {"X-Tenant": "a"}`. MESURÉ par les deux revues, onze familles.
+- **hyp. 1427** — **(v1.115.1)** LIMITE, jwt : bon jeton à côté d'un en-tête impossible à envoyer, faille corrigée ⇒ marqué, alors que le jeton est parti et que `734c3b0` rétractait. MESURÉ. Conclure dès que la sonde rend des faits est ÉCARTÉ : un modèle qui, après l'erreur, réessaie sans identité obtient aussi des faits, anonymes, et de vrais drafts des autres familles seraient perdus (MESURÉ, xss et csrf à `734c3b0`). Une exception propre à jwt n'est pas retenue : elle ne sert qu'un fichier déjà signalé sur stderr, et réparé il tranche.
+- **hyp. 1428** — **(v1.115.1)** LIMITE, valeur sans contenu utile : `"Cookie": false` ou `0` part en texte (`False`), `"Authorization": "Bearer"` part sans jeton ⇒ portée ⇒ `retracted`. MESURÉ pour `false` et `Bearer`. **Un vrai draft peut encore être perdu ainsi.** Juger les valeurs demanderait de connaître chaque schéma d'authentification. **(v1.115.2)** De même, MESURÉ, pour un cookie vidé en partie : `"sid=; theme=dark"`.
+- **hyp. 1429** — **(v1.115.1)** SUIVI OUVERT : `"identity"` d'une verticale valant `""`, un nombre ou une liste est lu comme l'absence d'identité ⇒ re-test anonyme, `retracted`. MESURÉ. **Un vrai draft peut encore être perdu ainsi.** La correction est dans la lecture des verticales.
+- **hyp. 1430** — **(v1.115.1)** LIMITE MCP, relevée par la revue : l'appelant de `validate` choisit `attacker` et `victim`. Il peut nommer un label cassé et laisser un draft en attente, ou un label sain mais inadapté et le faire rétracter, comme avant BH77.
+- **hyp. 1431** — **(v1.115.1) [lead]** CONSÉQUENCE de §BH77.4 point 1 : `validate` ne s'arrêtant plus à un draft non déclaré, les suivants sont re-testés dans la même commande ; si leur session a expiré, ils sont rétractés (hyp. 1412), alors que l'arrêt les laissait intacts. **Un vrai draft peut être perdu ainsi.**
+- **hyp. 1432** — **(v1.115.1)** `_ORDINARY` sert au masquage ET à cette règle : y ajouter un nom change les deux. Il n'est pas étendu ici ; un en-tête de transport absent de la liste (`X-Forwarded-For`, `X-Request-Id`) passe donc pour capable (hyp. 1424).
+- **hyp. 1433** — **(v1.115.2)** LIMITE, deux noms connus : `{"Cookie": "lang=fr", "Authorization": ""}` passe pour porté, le cookie ne tient pourtant pas la session ⇒ `retracted`, comme à `734c3b0`. MESURÉ par le verifier. **Un vrai draft peut encore être perdu ainsi.** C'est l'envers de la ligne « bon `Cookie`, `Authorization` vide », qui doit conclure : le nom seul ne les distingue pas.
+- **hyp. 1434** — **(v1.115.2)** SUIVI OUVERT, correction de hyp. 1424, NON TESTÉE : ne plus tenir un nom INCONNU pour capable quand le même fichier montre un identifiant abîmé (nom improbable, ou nom de `_CREDENTIAL` sans valeur) et qu'aucun nom de `_CREDENTIAL` n'a de valeur. Prix : une API à en-tête propre, à côté d'un `Cookie` vide, garderait ses faux positifs en `draft`.
+- **hyp. 1435** — **(v1.115.2)** SUIVI OUVERT, préexistant, hors BH77, relevé par le verifier : idor `CONFIRMED` à tort sur un serveur corrigé si le modèle passe le label de la victime comme `identity_self` ; les deux côtés sont alors le même utilisateur. Identique à `734c3b0`. Numéros 1433–1435 vérifiés libres sur toutes les branches le 2026-12-28.
