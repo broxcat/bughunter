@@ -2237,13 +2237,22 @@ def test_i1084_the_operator_is_told_how_many_labels_go_nowhere(
 
     one = {"opA": {"X-Id": SECRET}}
     assert said(one, {"opA": [A]}) == said(one, {"opA": ["ftp://h/", 7, A + "/x"]}) == ""
-    assert said({}, {}) == said(None, None) == said(["opA"], {"opA": [A]}) == ""
-    assert said({"opA": "not headers"}, {}) == ""
+    assert said({}, {}) == ""
+    # BH75 (PLAN §BH75.6): what is not loaded is said, and is still not counted
+    for shape in (None, ["opA"]):
+        assert said(shape, {"opA": [A]}) == (
+            "accounts.json: 'identities' ignoré : un objet {label: {en-tête: valeur}} est "
+            "attendu\n")
+    assert said({"opA": "not headers"}, {}) == (
+        "accounts.json: identité 'opA' ignorée : un objet {en-tête: valeur} est attendu\n")
     for useless in (None, [], A, {"0": A}, 7, [7, None], ["nonsense", A + "\t"], ["https://out/"]):
         assert said(one, {"opA": useless}) == line(1), useless
     for table in (None, [A], "opA", {"opB": [A]}):
         assert said(one, table) == line(1), table
-    assert said({**one, "opB": {}, "opC": {}}, {"opB": [A]}) == line(2)
+    # BH75 (PLAN §BH75.6): an identity without a header is said, before the count
+    assert said({**one, "opB": {}, "opC": {}}, {"opB": [A]}) == "".join(
+        f"accounts.json: identité '{label}' sans en-tête utilisable : une requête qui la porte "
+        "est anonyme\n" for label in ("opB", "opC")) + line(2)
     identity_gate(None, guard)
     assert capsys.readouterr() == ("", "")
 
@@ -2308,8 +2317,9 @@ def test_i1085_there_is_one_door() -> None:
         # nothing at module level either
         assert sum(n in made for n, _ in _calls(tree)) == sum(
             c for t in made.values() for w, c in t.items() if w.startswith(file + ":")), file
+    # BH75 (PLAN §BH75.6): one parser makes them, for the gate AND for --as
     assert made["Identity"] == {
-        "tools/identity_carrier.py:identity_gate": 1, "cli.py:cmd_hunt": 1,
+        "tools/identity_carrier.py:parse_identities": 1,
         "tools/auth.py:login_juiceshop": 1, "mcp/runtime.py:auth_login": 1}
     # cmd_hunt: the local store of --as, handed to no tool, and the empty one of the auto pass
     assert made["SessionStore"] == {

@@ -294,14 +294,17 @@ from bughunter.security.cost import MICRO_PER_UNIT, PICO_PER_MICRO, micro_ceil
 from bughunter.security.halt import flag_label
 from bughunter.security.policy import is_valid_user_agent
 from bughunter.tools import Tool
-from bughunter.tools.base import Identity, RunCtx, ScopeViolation, SessionStore
+from bughunter.tools.base import RunCtx, ScopeViolation, SessionStore
 from bughunter.tools.emit_finding import EmitFinding
 from bughunter.tools.http import HttpClient
 from bughunter.tools.identity_carrier import (
     NO_IDENTITY,
     IdentityOptInError,
+    announce_identities,
+    announce_idle_label,
     identity_gate,
     model_hunt_eyes,
+    parse_identities,
     resolve_identity_carrier,
     stop_on_withheld,
 )
@@ -433,7 +436,9 @@ def _shared_runtime(args: argparse.Namespace, scope: Scope) -> _SharedRuntime:
     guard = (config.build_guard(scope, args.target) if halts is None
              else config.build_guard(scope, args.target, halts=halts))
     http = HttpClient(guard)
-    sessions = identity_gate(_load_accounts(args.target), guard)
+    sessions = identity_gate(_load_accounts(args.target), guard,
+                             source=config.target_dir(args.target) / "accounts.json",
+                             used=getattr(args, "as_identity", None))
     # CSRF is a MUTATING family: only wire it when --enable-mutation was explicitly passed
     # (and it never reaches the MCP surface, which calls build_runtime_tools positionally).
     include_csrf = bool(getattr(args, "enable_mutation", False))
@@ -1370,6 +1375,10 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         scope = _resolve_scope(args.target, create=False)
         if scope is None:
             return 2
+        label = getattr(args, "as_identity", None)
+        announce_identities(accounts, source=config.target_dir(args.target) / "accounts.json",
+                            used=label)
+        announce_idle_label(accounts, label, verticals=False)
         return _run_pure_autohunt(args, scope, configured_families, leads=raw_leads,
                                   accounts=accounts)
     # MODEL PATH (card required): preserve today's card->scope order byte-for-byte.
@@ -1418,6 +1427,7 @@ def cmd_hunt(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     if has_configured:
+        announce_idle_label(accounts, getattr(args, "as_identity", None), verticals=True)
         findings = []
         auto: AutoResult | None = None
         origins: list[str] = []
@@ -1601,11 +1611,8 @@ def cmd_hunt(args: argparse.Namespace) -> int:
     if label is not None:
         id_accounts = _load_accounts(args.target)
         id_sessions = SessionStore()
-        id_identities = (id_accounts or {}).get("identities", {})
-        if isinstance(id_identities, dict):
-            for lbl, hdrs in id_identities.items():
-                if isinstance(hdrs, dict):
-                    id_sessions.set(Identity(str(lbl), {str(k): str(v) for k, v in hdrs.items()}))
+        for one in parse_identities(id_accounts)[0]:  # _shared_runtime said what was wrong
+            id_sessions.set(one)
         try:
             carrier = resolve_identity_carrier(
                 label, id_sessions, id_accounts, deps.guard.covers_url)
@@ -1719,6 +1726,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         scope = _resolve_scope(args.target, create=False)
         if scope is None:
             return 2
+        announce_identities(None, source=config.target_dir(args.target) / "accounts.json")
         return _run_pure_autovalidate(args, scope)
     # MODEL PATH: preserve today's card->scope order byte-for-byte.
     chosen = _command_card(args, "validate")
@@ -1735,6 +1743,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     if not has_config:
+        announce_identities(accounts, source=config.target_dir(args.target) / "accounts.json")
         print(
             "validate needs a test-account config. Create "
             f"{config.target_dir(args.target) / 'accounts.json'} with an IDOR, cmdi, xss, "

@@ -96,7 +96,8 @@ class McpRuntime:
     def __post_init__(self) -> None:
         # Preload any configured identities (gitignored accounts.json) as LABELS, each with the
         # origins it is declared for (BH73, PLAN §BH73.13).
-        self._sessions = identity_gate(self._accounts(), self.guard)
+        self._sessions = identity_gate(
+            self._accounts(), self.guard, source=config.target_dir(self.target) / "accounts.json")
 
     @property
     def http(self) -> HttpClient:

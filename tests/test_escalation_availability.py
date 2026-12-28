@@ -1924,7 +1924,9 @@ S18D_CLI_PINS = {
     "cmd_surface": "dc54df8a16e276343b859f153a3f5db6ea46f9d2cc4314be38cc3d6d78bea968",
     # BH73 (PLAN §BH73.13): RECALCULATED LIVE, compensated by I1075-I1085 (was
     # 8b5077fd12e45f688fee85115c118d85465b6f461484c6f40e95b2d4270b0b11 at 1dd6543).
-    "_shared_runtime": "97654957b36ca5b9305003f708954feb272048491d7cef0c64cde321f435111f",
+    # BH75 (PLAN §BH75.6): RECALCULATED LIVE, compensated by I1092-I1097 (was
+    # 97654957b36ca5b9305003f708954feb272048491d7cef0c64cde321f435111f at d4c20a0).
+    "_shared_runtime": "b9bac2be3542141935a5dc615ed1d923e7ae0a207365cf0e9dccf48978384bcf",
     "_build_deps": "fc3301283cebd7fd8a590638f25f2d8dc774ffcb06b71ab1cc886e272113f441",
     # GUIDE1 (PLAN §GUIDE1.7): RECALCULATED LIVE (compensated by I824) — _card_deps now sets
     # operator_context=load_operator_context(config.target_dir(target)) on the RuntimeDeps.
@@ -2013,7 +2015,11 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # stays its exact pin. Was 840613720598af0224ebe00d1de4b642e3967e02f83ed26ab3ad2f8734a95b72.
 # BH73 (PLAN §BH73.13): RECALCULATED LIVE for identity_gate + stop_on_withheld (was
 # ce3d1a25bab6ba4f5719c4d45e734cd6e8aef7f224b94e2800e04a57f7f61bc3 at 1dd6543); no new NAME.
-CLI_IMPORTS_SHA = "895be42987ceb248048beb3c2b67032de0efc80694e8b80d36a3f097382f84f4"
+# BH75 (PLAN §BH75.6): RECALCULATED LIVE for announce_identities + announce_idle_label +
+# parse_identities, minus the now-unused Identity (was
+# 895be42987ceb248048beb3c2b67032de0efc80694e8b80d36a3f097382f84f4 at d4c20a0); no new NAME,
+# CLI_IMPORTS_SHA_BASE untouched.
+CLI_IMPORTS_SHA = "8d11369965f30b250ce920c6e95387099c5ce35a0685ec8747b92cba1bae88a0"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",

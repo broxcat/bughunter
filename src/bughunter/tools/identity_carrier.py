@@ -27,6 +27,10 @@ store and a client in one: once a label is read, every request of that run is ju
 ``_allows``, whatever headers it has, and refused (:class:`IdentityWithheld`) when the origin is
 not declared for ALL the labels read.
 
+``parse_identities`` is the ONE place where ``accounts.json`` becomes identities (PLAN §BH75):
+``--as``, the verticals, ``validate``, the campaigns, MCP and xbow all read the same headers. What
+is wrong with their shape is said on stderr by ``announce_identities``, once per command.
+
 This module is low-level: it imports the tool contract from ``tools.base``, the guard's types from
 ``bughunter.security``, ``urlsplit``, and, for cookies only, ``httpx`` and ``DefaultCookiePolicy``.
 It opens no connection: a lease hands its requests to the ``HttpClient`` it was given. It does NOT
@@ -48,6 +52,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from http.cookiejar import DefaultCookiePolicy
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from urllib.parse import unquote, urlsplit
 
@@ -619,20 +624,162 @@ class _Confined:
         return self._fresh().run(args, guard, ctx)
 
 
-def identity_gate(accounts: Mapping[str, object] | None, guard: ScopeGuard) -> IdentityGate:
+# --- BH75 (PLAN §BH75.2): the ONE parser of accounts.json 'identities' --------------------------
+
+# What the HTTP client can send, no more, no less (h11): anything else loses the whole request.
+_HEADER_NAME: Final = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_HEADER_VALUE: Final = re.compile(r"[^\x00\t-\r ]+(?:[\t ]+[^\x00\t-\r ]+)*")
+_LABEL_SHOWN: Final = re.compile(r"[\w.@-](?:[\w.@ -]{0,18}[\w.@-])?")
+# Almost never the name of a REQUEST header: the identity is there, but no server reads it.
+_UNLIKELY: Final = frozenset({
+    "asp.net_sessionid", "authorisation", "bearer", "connect.sid", "cookies", "header",
+    "jsessionid", "password", "phpsessid", "set-cookie", "value"})
+_COOKIE_PREFIXES: Final = ("__host-", "__secure-")  # RFC 6265bis: the name of a cookie
+# The only KEY names ever printed: a secret typed in the place of a name is not one of them.
+_KEYS_SHOWN: Final = _UNLIKELY | {
+    "accept", "api-key", "apikey", "authorization", "cookie", "email", "headers", "host", "name",
+    "origin", "referer", "role", "session", "token", "type", "user-agent", "username",
+    "x-access-token", "x-api-key", "x-auth-token", "x-csrf-token", "x-forwarded-for",
+    "x-requested-with", "x-xsrf-token"}
+# What the root of the file may hold. Any other object there hints at a lost 'identities'.
+_ROOT_KEYS: Final = frozenset({
+    "attacker", "victim", "id_map", "identities", "model_hunt_identities", "cmdi", "xss", "sqli",
+    "ssti", "open_redirect", "cors", "path_traversal", "nosqli", "jwt", "csrf"})
+_NEAR_IDENTITIES: Final = frozenset({"identities", "identity", "identites"})
+_LOST: Final = "toute requête portant cette identité échouera"
+_JSON_TYPES: Final = {dict: "objet", list: "liste", type(None): "null"}
+
+
+def _label_shown(label: str, rank: int) -> str:
+    return f"'{label}'" if _LABEL_SHOWN.fullmatch(label) else f"n° {rank}"
+
+
+def _key_shown(key: str, rank: int) -> str:
+    return f"'{key}'" if key.isascii() and key.lower() in _KEYS_SHOWN else f"n° {rank}"
+
+
+def _has_value(name: str, value: str) -> bool:
+    if name.lower() != "cookie":
+        return bool(value)
+    return any(_cookie_value(pair) if "=" in pair else pair.strip() for pair in value.split(";"))
+
+
+def _means_identities(accounts: Mapping[str, object]) -> bool:
+    """Does a file WITHOUT ``identities`` look like one that wanted it? A hint, not a proof."""
+    return "model_hunt_identities" in accounts or any(
+        str(key).strip().lower() in _NEAR_IDENTITIES
+        or (isinstance(value, Mapping) and key not in _ROOT_KEYS and not str(key).startswith("_"))
+        for key, value in accounts.items())
+
+
+def parse_identities(
+    accounts: Mapping[str, object] | None, used: str | None = None,
+) -> tuple[list[Identity], list[str]]:
+    """Every identity of ``accounts['identities']``, and what is wrong with their shape. Pure;
+    never raises on a shape. A header that cannot be sent is KEPT, and said. ``used`` is the label
+    of ``--as``. A note holds fixed text, a label and names of ``_KEYS_SHOWN``, or their rank:
+    never a value, never another text of the file (PLAN §BH75.3)."""
+    if not accounts:
+        return [], []
+    if "identities" not in accounts:
+        return [], (["aucune clé 'identities' à la racine, alors que le fichier semble en vouloir "
+                     "une : aucune identité chargée"] if _means_identities(accounts) else [])
+    table = accounts["identities"]
+    if not isinstance(table, Mapping):
+        return [], ["'identities' ignoré : un objet {label: {en-tête: valeur}} est attendu"]
+    found: list[Identity] = []
+    notes: list[str] = []
+    for rank, (label, raw) in enumerate(table.items(), 1):
+        label = str(label)
+        who = f"identité {_label_shown(label, rank)}"
+        if not isinstance(raw, Mapping):
+            notes.append(f"{who} ignorée : un objet {{en-tête: valeur}} est attendu")
+            continue
+        if set(raw) == {"headers"} and isinstance(raw["headers"], Mapping):
+            raw = raw["headers"]
+            notes.append(f"{who} : clé 'headers' dépliée (forme dépréciée)")
+        headers: dict[str, str] = {}
+        anonymous = True
+        for at, (key, value) in enumerate(raw.items(), 1):
+            name = str(key)
+            what = f"{who} : clé {_key_shown(name, at)}"
+            if name.lower() == "headers":
+                notes.append(f"{what} ignorée : elle n'est dépliée que seule, et si sa valeur est "
+                             "un objet")
+                continue
+            if type(value) in _JSON_TYPES:
+                notes.append(f"{what} ignorée : valeur de type {_JSON_TYPES[type(value)]}, une "
+                             "chaîne est attendue")
+                continue
+            headers[name] = text = str(value)
+            # Kept: without it the request would go anonymous, and conclude (PLAN §BH75.4).
+            if not _HEADER_NAME.fullmatch(name):
+                notes.append(f"{what} : nom d'en-tête invalide, {_LOST}")
+                anonymous = False
+            elif text and not (text.isascii() and _HEADER_VALUE.fullmatch(text)):
+                notes.append(f"{what} : valeur avec espace ou saut de ligne au bord, caractère de "
+                             f"contrôle ou non ASCII, {_LOST}")
+                anonymous = False
+            elif _has_value(name, text):
+                anonymous = False
+                if name.lower() in _UNLIKELY or name.lower().startswith(_COOKIE_PREFIXES):
+                    notes.append(f"{what} : nom d'en-tête improbable, envoyé tel quel ; un cookie "
+                                 "va dans 'Cookie', un jeton dans 'Authorization'")
+            else:
+                notes.append(f"{what} sans valeur")
+        if anonymous:
+            notes.append(f"{who} ne porte aucun en-tête ; les requêtes seront anonymes"
+                         if label == used else
+                         f"{who} sans en-tête utilisable : une requête qui la porte est anonyme")
+        found.append(Identity(label, headers))
+    return found, notes
+
+
+def announce_identities(
+    accounts: Mapping[str, object] | None, *, source: Path | None = None, used: str | None = None,
+) -> list[Identity]:
+    """``parse_identities``, its notes printed on stderr: to be called ONCE per command. ``source``
+    is the file ``accounts`` was read from, ``used`` the label of ``--as``."""
+    found, notes = parse_identities(accounts, used)
+    # a broken link does not exist(), and is no less a file the operator meant to be read
+    if not accounts and source is not None and (source.exists() or source.is_symlink()):
+        notes.append("fichier illisible, vide, ou qui n'est pas un objet JSON : "
+                     "aucune identité chargée")
+    for note in notes:
+        print(f"accounts.json: {note}", file=sys.stderr)
+    return found
+
+
+def announce_idle_label(
+    accounts: Mapping[str, object] | None, used: str | None, *, verticals: bool,
+) -> None:
+    """For a hunt that does NOT use ``--as``: says so on stderr, and says when ``used`` is not the
+    label of a loaded identity. Neither the label nor the file is quoted. ``None``: nothing."""
+    if used is None:
+        return
+    print("note: --as est sans effet quand des verticales sont configurées : chacune porte "
+          "l'identité que sa configuration nomme, ou aucune ; la passe automatique est anonyme"
+          if verticals else
+          "note: --as est sans effet sur le hunt automatique : ses requêtes sont anonymes",
+          file=sys.stderr)
+    if all(one.label != used for one in parse_identities(accounts)[0]):
+        print("note: --as : ce label n'est pas une identité chargée d'accounts.json",
+              file=sys.stderr)
+
+
+def identity_gate(
+    accounts: Mapping[str, object] | None, guard: ScopeGuard, *,
+    source: Path | None = None, used: str | None = None,
+) -> IdentityGate:
     """Each label of ``accounts['identities']``, admitted with the origins it declares in
     ``accounts['model_hunt_identities']``. When labels are left without a usable origin, ONE
     stderr line gives their NUMBER and the name of the key, never a label nor a host."""
     gate = IdentityGate(guard)
-    accounts = accounts or {}
-    identities = accounts.get("identities")
-    declared = accounts.get("model_hunt_identities")
+    declared = (accounts or {}).get("model_hunt_identities")
     table = declared if isinstance(declared, Mapping) else {}
     stranded = 0
-    for label, headers in (identities.items() if isinstance(identities, Mapping) else ()):
-        if isinstance(headers, Mapping):
-            identity = Identity(str(label), {str(k): str(v) for k, v in headers.items()})
-            stranded += not gate.admit(identity, table.get(label))
+    for identity in announce_identities(accounts, source=source, used=used):
+        stranded += not gate.admit(identity, table.get(identity.label))
     if stranded:
         print(f"accounts.json: {stranded} identity label(s) without a usable in-scope origin in "
               "'model_hunt_identities': never sent", file=sys.stderr)

@@ -1056,7 +1056,9 @@ CLI_PINS = {
     "_load_accounts": "2040d37f41913b5babbdaf7267204a95b13ea8e95fc4dc01dda1a1a9f2a44410",
     # BH73 (PLAN §BH73.13): RECALCULATED LIVE, compensated by I1080 (was
     # 75435168a692a527ed61296844e14140d83eedac7b8f5e8829883c213d3b0809 at 1dd6543).
-    "cmd_validate": "5844a98a4a919bdb2e45f005b13e62824cef5cfd7ab1502688e77d1f691b5a81",
+    # BH75 (PLAN §BH75.6): RECALCULATED LIVE, compensated by I1097 (was
+    # 5844a98a4a919bdb2e45f005b13e62824cef5cfd7ab1502688e77d1f691b5a81 at d4c20a0).
+    "cmd_validate": "dc584eb9fcdfec2df692d4db27c00d6782d6c267e68ab3795fc6da6002084dcc",
     # MH1 (PLAN §MH1.8): RECALCULATED LIVE, compensated by I715 (was
     # fdbbd86a85eb9dc4a8e7dd4bdcfbd380a6111a85273091c4955ddf19382582ef at 746662f).
     # BH24 (PLAN §BH24.9): RECALCULATED LIVE, compensated by I743 (was
