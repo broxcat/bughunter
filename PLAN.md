@@ -31139,3 +31139,51 @@ def withhold_error_text(when: Callable[[], bool]) -> AbstractContextManager[None
 - **hyp. 1386** — COÛT : sous `--as`, une page qui affiche l'identifiant porté par un en-tête (`X-User: alice@…`), ou la valeur d'un cookie ordinaire d'au moins 8 caractères (`theme=bootstrap`, `last=/account/orders`), le montre masqué au modèle.
 - **hyp. 1387** — MESURÉ, une réponse, 256 valeurs reçues d'une origine : 0,05 s sur du texte ; de 0,4 à 0,8 s sur les pages hostiles essayées (échappements empilés, valeurs qui correspondent partout ou presque, valeurs de 3 700 caractères), 75 Mo au plus. Ce n'est pas une borne prouvée. 300 cookies et 5 000 en-têtes : 0,15 s.
 - **hyp. 1388** — I1088–I1091 et hyp. 1385–1388 vérifiés libres sur toutes les branches locales et distantes le 2026-12-27.
+
+## BH74 — ÉTAPE 0 : rattachement d'identité sur « vraie origine » (AnimeForge 192.168.0.128:8443)
+
+**Mandat.** Reproduire le faux négatif rapporté sur cible réelle : cookie prouvé valide au curl
+(`/api/session → 200`) mais `hunt --as opA → 401 partout`. Trancher entre (1) MISMATCH d'origine
+(l'intersection allowlist ∩ scope compare des chaînes non normalisées — slash final, casse, port —
+→ `headers_for` rend `None` à tort) et (2) CÂBLAGE (les yeux `http_fetch`/`http_probe` du modèle ne
+passent pas par le carrier). Si l'attach marche déjà sur vraie origine → prémisse fausse → STOP.
+
+**VERDICT : PRÉMISSE FAUSSE — ni cause (1) ni cause (2).** Le faux négatif n'est pas dans
+bughunter ; c'est un `accounts.json` MAL FORMÉ. STOP, aucun correctif de code.
+
+- **Cause (1) RÉFUTÉE.** `_origin_key` normalise déjà les DEUX côtés (scheme/host en minuscules,
+  port explicite 443/80, IPv6 canonique, chemin/query/fragment/userinfo ignorés). Repro pur +
+  repro à ÉGRESSION RÉELLE (serveur mock exigeant le cookie) sur la forme EXACTE du brief —
+  asset `ORIGIN/` (slash final) + `model_hunt_identities: ["ORIGIN"]` (sans slash) — : la requête
+  repart AVEC le cookie, `status=200`. Variantes port explicite 8443, casse de l'hôte : idem 200.
+- **Cause (2) RÉFUTÉE.** `model_hunt_eyes` câble les DEUX yeux sur le carrier : `http_fetch =
+  HttpFetch(http, carrier)` et `http_probe = EvidenceRefTool(HttpProbe(http, carrier))` ; chacun
+  appelle `self._identity.request_headers(url)` au point d'étranglement. Sans `--as`, `NO_IDENTITY`
+  ⇒ byte-identique. Aucune divergence sonde / œil.
+- **CAUSE RÉELLE du 401 AnimeForge.** Le `accounts.json` réel déclare l'identité avec un niveau
+  `"headers"` IMBRIQUÉ : `{"opA":{"headers":{"Cookie":"…"}}}`. Or le schéma des `identities` de
+  `accounts.json` est PLAT (cf. `hunt --help` : `{"A":{"Cookie":"session=.."}}`). Le chargeur
+  (`cli.py` chemin `--as`, et `identity_gate`) fait `{str(k):str(v) for k,v in hdrs.items()}` : il
+  construit donc UN en-tête nommé littéralement `headers` dont la valeur est le dict sérialisé
+  `"{'Cookie': '…'}"`, et n'envoie JAMAIS d'en-tête `Cookie` → 401 sur tout ce qui exige l'auth
+  (21 réponses 401 dans le workspace réel ; escalade `ACCESS_ENV_OR_SECRET_MISSING` auto-levée).
+  La forme `{"headers":{…}}` est celle de l'`identity` de SCOPE.JSON (`scope.py` `SCOPE_IDENTITY_ERROR`),
+  pas des `identities` d'`accounts.json` : confusion de schéma côté opérateur. (La valeur du cookie
+  réel est en outre vide : `__Host-animeforge=` sans rien après `=`.)
+
+**Conséquence.** Aucune modification de `identity_carrier.py` ni de `cli.py` n'est justifiée par le
+symptôme rapporté : le gate est correct, la normalisation est correcte, le câblage est correct.
+Correctif opérateur : écrire `{"opA":{"Cookie":"__Host-animeforge=<valeur réelle>"}}` (schéma plat),
+puis relancer `hunt --as opA`.
+
+**Pistes (décision opérateur, hors de ce mandat) :**
+- **hyp. 1389** — DURCISSEMENT : bughunter accepte silencieusement un `identities.<label>` mal formé
+  et émet un en-tête poubelle `headers`. Un garde-fou pourrait (a) déballer une clé `headers`
+  solitaire, ou (b) refuser/avertir fort quand une valeur d'en-tête n'est pas une chaîne. Aurait
+  évité la session cible gâchée.
+- **hyp. 1390** — SECONDAIRE (indépendant du 401 AnimeForge) : `_in_scope` juge l'origine déclarée
+  par sa RACINE (et racine+chemin déclaré) ; une déclaration d'origine NUE (`ORIGIN`) contre un
+  scope restreint à un chemin (`ORIGIN/app/`) est DROPPÉE en entier alors que des requêtes en scope
+  existent sous elle — vrai faux négatif reproduit (`PATH'`), mais déclencheur différent du mandat.
+- **hyp. 1391** — I-numbers BH74 : aucun (prémisse fausse, zéro code). Verdict ÉTAPE 0 consigné ;
+  branche `feat/bh74-identity-attach-real-origin`, non mergée, non poussée.
