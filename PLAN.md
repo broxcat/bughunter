@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.113.4 — BH73 (authenticated-model-hunt, §BH73, CONTRAT ; POINT UNIQUE de rattachement des identités : TOUTE requête portant une identité, quel que soit l'outil, avec ou sans `--as`, passe par `model_hunt_identities[label]` ∩ scope, sinon elle est refusée AVANT l'envoi, et le hunt libre n'exécute que les outils annoncés, §BH73.13 ; sous `--as`, une page qui RÉAFFICHE la valeur de l'identité ne l'apprend plus au modèle, §BH73.14 ; isolation des cookies par origine sous `--as` : un cookie posé par une origine ne repart que vers cette même origine, §BH73.12 ; durcissement anti-fuite de `_origin_key` : toute URL portant un caractère de contrôle ASCII ne reçoit jamais d'identité, §BH73.11 ; base = main `c6cf298`, branche `feat/bh73-authenticated-model-hunt` ; amendé deux fois en phase pré-livraison après retour du core-engineer et vérifications indépendantes de l'orchestrateur — §BH73.7 gagne les gardes de périmètre que le câblage gelé puis la gate complète faisaient rougir, liste close portée à DIX fichiers ; §BH73.6 README REPORTÉ ; écarts ratifiés : stderr dans le résolveur, SessionStore local, test de périmètre `test_i1063`) : les « yeux » du hunt MODÈLE (`http_fetch` / `http_probe`, chemin free hunter) n'emportaient jamais l'identité d'`accounts.json` ⇒ tout `/api/*` répondait 401 ⇒ 0 sonde sur la surface authentifiée. VERDICT d'ÉTAPE 0 : prémisse VRAIE, c'est un OUBLI de capacité, PAS une restriction délibérée — aucun garde-fou ne retire l'identité au modèle ; la plomberie `headers=` + `ScopeGuard.identify` la PRÉSERVE déjà, et les sondes vuln l'emploient par LABEL. L'opérateur peut désormais, en OPT-IN EXPLICITE, dire `--as <label>` : l'identité (déclarée dans `accounts.json`) est portée par les yeux UNIQUEMENT vers les origines que ce label déclare ET qui sont en scope. Jamais hors scope, jamais vers une autre origine (le client ne suit aucun 3xx : `follow_redirects=False`), jamais une AUTRE identité (UNE seule active par commande). Le POST manifestement mutant reste refusé non envoyé. Sans `--as`, les yeux restent BYTE-IDENTIQUES (GET v1.78.1 compris) ; **les sondes, elles, n'envoient plus une identité qu'aux origines déclarées (v1.113.4) : un `accounts.json` sans `model_hunt_identities` n'envoie plus aucune identité**. Scope, débit, agressivité INCHANGÉS. ZONE GELÉE `tools/http.py` NON touchée : l'injection vit dans la couche tools/orchestrateur. Diff `src/` = {`tools/identity_carrier.py` (NEUF), `tools/recon/http_fetch.py`, `tools/recon/http_probe.py`, `cli.py`, `orchestrator/tools_registry.py`, `mcp/runtime.py`, `eval/xbow_solver.py`, `security/scope_guard.py`} ; README : l'exemple d'`accounts.json` seul. I1054–I1091, hyp. 1347–1388. BH-64 reste ouverte (hyp. 1379).**
+> **Statut : v1.114.1 — BH75 (accounts-identity-shape, §BH75, CONTRAT ; base d4c20a0 ; amendé une fois après CHANGES du reviewer et FAIL du verifier : des cas restaient muets) : une identité mal formée d'`accounts.json` (`{"opA":{"headers":{"Cookie":…}}}` au lieu de `{"opA":{"Cookie":…}}`) faisait partir toutes les requêtes sans cookie, donc 401, sans aucun avertissement ; dans une verticale, `validate` rétractait même un vrai draft. Un point de parsing unique, `parse_identities`, partagé par `--as`, les verticales, `validate`, les campagnes, le MCP et xbow, déplie un `headers` seul et le dit ; `--as` sur une identité sans en-tête utilisable, une structure inattendue ou un fichier illisible donnent chacun un avertissement sur stderr, une fois par commande, sans arrêter le pipeline ; de même, depuis v1.114.1, `--as` sur un hunt à verticales, une identité vide sans `--as`, une clé `identities` manquante et un nom d'en-tête improbable. Jamais une valeur dans un message : seulement le label et des noms de clés d'une liste fermée. Un fichier bien formé se comporte octet pour octet comme avant ; `--as` sur un hunt automatique, sans effet, le dit désormais. ZONE GELÉE non touchée. Liste close : huit fichiers. I1092–I1103, hyp. 1392–1409.**
+>
+> **Historique — v1.113.4 — BH73 (authenticated-model-hunt, §BH73, CONTRAT ; POINT UNIQUE de rattachement des identités : TOUTE requête portant une identité, quel que soit l'outil, avec ou sans `--as`, passe par `model_hunt_identities[label]` ∩ scope, sinon elle est refusée AVANT l'envoi, et le hunt libre n'exécute que les outils annoncés, §BH73.13 ; sous `--as`, une page qui RÉAFFICHE la valeur de l'identité ne l'apprend plus au modèle, §BH73.14 ; isolation des cookies par origine sous `--as` : un cookie posé par une origine ne repart que vers cette même origine, §BH73.12 ; durcissement anti-fuite de `_origin_key` : toute URL portant un caractère de contrôle ASCII ne reçoit jamais d'identité, §BH73.11 ; base = main `c6cf298`, branche `feat/bh73-authenticated-model-hunt` ; amendé deux fois en phase pré-livraison après retour du core-engineer et vérifications indépendantes de l'orchestrateur — §BH73.7 gagne les gardes de périmètre que le câblage gelé puis la gate complète faisaient rougir, liste close portée à DIX fichiers ; §BH73.6 README REPORTÉ ; écarts ratifiés : stderr dans le résolveur, SessionStore local, test de périmètre `test_i1063`) : les « yeux » du hunt MODÈLE (`http_fetch` / `http_probe`, chemin free hunter) n'emportaient jamais l'identité d'`accounts.json` ⇒ tout `/api/*` répondait 401 ⇒ 0 sonde sur la surface authentifiée. VERDICT d'ÉTAPE 0 : prémisse VRAIE, c'est un OUBLI de capacité, PAS une restriction délibérée — aucun garde-fou ne retire l'identité au modèle ; la plomberie `headers=` + `ScopeGuard.identify` la PRÉSERVE déjà, et les sondes vuln l'emploient par LABEL. L'opérateur peut désormais, en OPT-IN EXPLICITE, dire `--as <label>` : l'identité (déclarée dans `accounts.json`) est portée par les yeux UNIQUEMENT vers les origines que ce label déclare ET qui sont en scope. Jamais hors scope, jamais vers une autre origine (le client ne suit aucun 3xx : `follow_redirects=False`), jamais une AUTRE identité (UNE seule active par commande). Le POST manifestement mutant reste refusé non envoyé. Sans `--as`, les yeux restent BYTE-IDENTIQUES (GET v1.78.1 compris) ; **les sondes, elles, n'envoient plus une identité qu'aux origines déclarées (v1.113.4) : un `accounts.json` sans `model_hunt_identities` n'envoie plus aucune identité**. Scope, débit, agressivité INCHANGÉS. ZONE GELÉE `tools/http.py` NON touchée : l'injection vit dans la couche tools/orchestrateur. Diff `src/` = {`tools/identity_carrier.py` (NEUF), `tools/recon/http_fetch.py`, `tools/recon/http_probe.py`, `cli.py`, `orchestrator/tools_registry.py`, `mcp/runtime.py`, `eval/xbow_solver.py`, `security/scope_guard.py`} ; README : l'exemple d'`accounts.json` seul. I1054–I1091, hyp. 1347–1388. BH-64 reste ouverte (hyp. 1379).**
 >
 > **Historique — v1.112 — BH72 partie B (tls-trust-per-origin, §BH72.10, CONTRAT ; base = le commit de la partie A) : une cible HTTPS au certificat auto-signé ne pouvait être sondée par hunt ni validate. L'opérateur peut maintenant dire, DANS L'ACTIF de `scope.json`, à quoi se fier pour cette cible : `"tls": {"cert": "router.pem"}` (ce certificat exact, préféré), `{"ca": …}` (cette autorité, nom vérifié) ou `{"insecure": true}` (dernier recours, signalé). Le choix vaut pour UN hôte et UN port exacts, servis par un client à part ; toute autre origine reste vérifiée, et il n'existe aucun réglage global. Sans `tls`, comportement et objets INCHANGÉS. Scope, débit, compteurs, journal inchangés. Déclaration inutilisable = refus (exit 2) avant toute requête. Diff `src/` = `security/scope.py`, `tools/http.py`, `config.py` ; 4 fichiers de test amendés, un neuf. I1045–I1053, hyp. 1331–1346.**
 >
@@ -732,6 +734,8 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.114.1 (2026-12-28, BH75 — les cas restés muets)** : le commit de contrat est AMENDÉ, le commit `feat` le sera ensuite. Reviewer CHANGES, verifier FAIL, tout reproduit par la CLI : `hunt --as` avec des verticales n'était ni résolu ni signalé, même pour un label inconnu ; une identité `{}` nommée par une verticale restait muette et `validate` rétractait un vrai draft ; `Identities` au lieu d'`identities`, `cookies` ou `bearer` au lieu de `Cookie` ou `Authorization`, et `validate` sur un fichier tronqué ne disaient rien ; un lien symbolique cassé non plus. CONTRAT AJOUTÉ : `announce_idle_label` ; textes A11 à A13, N2, N3. `parse_identities`, `announce_identities`, `identity_gate` : signatures inchangées. Aucun code de sortie, aucune requête ne change. Liste close : les mêmes huit fichiers. I1100–I1103, mutants M18–M29, hyp. 1403–1409 ; hyp. 1395, 1396 et 1401 récrites. Débloque core-engineer, puis reviewer, puis verifier.
+- **v1.114 (2026-12-28, BH75 accounts-identity-shape — une identité mal formée d'`accounts.json` ne passe plus en silence)** : contrat architect, base `d4c20a0`, branche `feat/bh75-accounts-identity-shape`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, par exécution (§BH75.1). CONTRATS AJOUTÉS dans `tools/identity_carrier.py` : `parse_identities`, `announce_identities`. CONTRAT AMENDÉ : `identity_gate` gagne `source` et `used`, nommés et optionnels. Schéma d'`accounts.json` inchangé ; `{"headers": {…}}` seul est accepté comme forme dépréciée. `_load_accounts`, `resolve_identity_carrier`, `Identity`, `SessionStore` et la sémantique de BH73 INCHANGÉS. Un en-tête impossible à envoyer est gardé et signalé, pas retiré : le retirer rendrait la requête anonyme et marquerait l'endpoint testé (§BH75.4). Tests amendés : I623, I636, I669, I1084, I1085. hyp. 1389 CLOSE. I1092–I1099, mutants M1–M17, hyp. 1392–1402. Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.113.4 (2026-12-27, BH73 — point unique de rattachement des identités)** : base = commit feat BH73 `1dd6543`, qui est AMENDÉ. Les 11 sondes vuln lisaient l'identité dans le `SessionStore` et l'envoyaient sans consulter l'allowlist : appelées vers une origine en scope NON déclarée, elles y portaient l'identité, avec ou sans `--as`, et le modèle pouvait les invoquer même hors du catalogue annoncé. CONTRAT : `IdentityGate`, sous-type de `SessionStore` et seul magasin peuplé que reçoivent les outils, ne prête une identité que pendant l'exécution d'un outil CONFINÉ ; dès qu'un label est lu, chaque requête de cette exécution vise une origine déclarée pour TOUS les labels lus, ou est refusée avant l'envoi (`IDENTITY_NOT_DECLARED`, chemin `ScopeViolation`). Le premier prêt vide et ferme le jar partagé. Le hunt libre (CLI et MCP) ne sert que les outils annoncés. `validate` s'arrête (exit 1) sur un tel refus au lieu de rétracter le draft. RUPTURE ASSUMÉE : sans `model_hunt_identities`, plus aucune identité ne part ; une ligne stderr le dit. Fichiers : liste close I1063 portée de DIX à TRENTE-SEPT (§BH73.13), dont 12 `test_cli_*` et 7 autres fichiers de tests qui ne gagnent qu'une déclaration ; aucun golden ; `tools/http.py` et `tools/vuln` zéro delta. §BH73.13, I1075–I1087, mutants M37–M60, hyp. 1371–1384. Après vérification adverse, §BH73.14 : sous `--as`, les yeux masquent dans ce qu'ils rendent la valeur de l'identité et des cookies reçus, que le modèle pouvait recopier dans une URL vers une origine non déclarée ; avec ou sans `--as`, une erreur de transport ne cite plus la réponse à une requête qui portait une identité ; I1088–I1091, mutants M61–M87, hyp. 1385–1388. BH-64 reste OUVERTE pour les exécutions anonymes (hyp. 1379). Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.113.3 (2026-12-27, BH73 — isolation des cookies par origine sous `--as`)** : base = commit feat BH73 `e2f904a`, qui est AMENDÉ (pas de commit séparé). Le client httpx PARTAGÉ mémorisait un `Set-Cookie` posé par une origine autorisée et le renvoyait à une origine en scope NON déclarée (autre port, sous-domaine avec `Domain=`, https→http sans `Secure`), alors que `headers_for` y rend `None`. CONTRAT : sous un porteur actif, le jar du client partagé est vidé et fermé, et le porteur tient un jar PAR origine ; un cookie ne repart que vers l'origine exacte qui l'a posé. Sur l'origine autorisée, le cookie tourné par le serveur remplace désormais la valeur statique de même nom. Ajouts à `IdentityCarrier` : `carries`, `close_shared_jar`, `request_headers`, `harvest` ; `headers_for` et toutes les signatures existantes INCHANGÉS ; sans `--as`, byte-identique. Fichiers : `tools/identity_carrier.py`, `tools/recon/http_fetch.py`, `tools/recon/http_probe.py`, `tests/test_model_hunt_identity.py` ; liste close I1063 toujours à DIX ; `tools/http.py` et `cli.py` zéro delta par rapport à `e2f904a`. §BH73.12, I1067–I1074, mutants M21–M36, hyp. 1362–1370. BH-64 : racine fermée sur le chemin free-hunt sous `--as` SEULEMENT, la carte reste ouverte ailleurs (hyp. 1367). Débloque core-engineer, puis reviewer, puis verifier.
 - **v1.113.2 (2026-12-27, BH73 — durcissement anti-fuite de `_origin_key` : caractères de contrôle ASCII)** : base = commit feat BH73 `718d4e3`, qui est AMENDÉ (pas de commit séparé). `urlsplit` efface certains caractères de contrôle, donc `http://127.0.0.1\t:port/` obtenait la clé d'une origine autorisée. Non exploitable (scope et httpx refusent ces URL, 0 requête), mais la garde dépendait d'une autre couche. CONTRAT : `_origin_key` rend `None` dès que l'URL BRUTE contient U+0000–U+001F ou U+007F. Conséquence assumée : une origine DÉCLARÉE qui en contient donne exit 2. Signatures INCHANGÉES ; sans caractère de contrôle, comportement byte-identique. Fichiers : `tools/identity_carrier.py`, `tests/test_model_hunt_identity.py` ; liste close I1063 toujours à DIX, `tools/http.py` zéro delta. §BH73.11, I1064–I1066, mutants M16–M20, hyp. 1359–1361. Débloque core-engineer, puis reviewer, puis verifier.
@@ -31177,7 +31181,7 @@ Correctif opérateur : écrire `{"opA":{"Cookie":"__Host-animeforge=<valeur rée
 puis relancer `hunt --as opA`.
 
 **Pistes (décision opérateur, hors de ce mandat) :**
-- **hyp. 1389** — DURCISSEMENT : bughunter accepte silencieusement un `identities.<label>` mal formé
+- **hyp. 1389** — **(CLOSE en v1.114, §BH75)** DURCISSEMENT : bughunter accepte silencieusement un `identities.<label>` mal formé
   et émet un en-tête poubelle `headers`. Un garde-fou pourrait (a) déballer une clé `headers`
   solitaire, ou (b) refuser/avertir fort quand une valeur d'en-tête n'est pas une chaîne. Aurait
   évité la session cible gâchée.
@@ -31187,3 +31191,200 @@ puis relancer `hunt --as opA`.
   existent sous elle — vrai faux négatif reproduit (`PATH'`), mais déclencheur différent du mandat.
 - **hyp. 1391** — I-numbers BH74 : aucun (prémisse fausse, zéro code). Verdict ÉTAPE 0 consigné ;
   branche `feat/bh74-identity-attach-real-origin`, non mergée, non poussée.
+
+## Incrément BH75 (accounts-identity-shape) — une identité mal formée d'`accounts.json` ne passe plus en silence (CONTRAT v1.114.1, 2026-12-28)
+
+> Base `d4c20a0`, branche `feat/bh75-accounts-identity-shape`. Reprend hyp. 1389. Un `accounts.json` écrit `{"opA":{"headers":{"Cookie":…}}}` au lieu de `{"opA":{"Cookie":…}}` faisait partir toutes les requêtes sans cookie, sans un mot. ZONE GELÉE non touchée : `tools/http.py`, `tools/proof.py`, `emit_finding`, Evidence, scrub, `replay.py`, `ledger.py`.
+
+### BH75.1 Prémisse (ÉTAPE 0) — **Verdict : VRAIE**
+
+**Lecteurs d'`accounts.json`** (liste complète, `src/`) :
+
+| Point | Rôle | Identités ⇒ en-têtes ? |
+|---|---|---|
+| `cli._load_accounts` | lecture ; `None` si absent, illisible, JSON invalide ou pas un objet | non |
+| `McpRuntime._accounts` | idem, rend `{}` | non |
+| `identity_carrier.identity_gate` | magasin des outils, une fois par commande (`_shared_runtime`), par serveur MCP, par défi xbow | OUI, première boucle |
+| `cli.cmd_hunt`, bloc `--as` | magasin local de `--as` | OUI, seconde boucle, identique |
+| `verticals.py` (`_identity_labels`, `*_config`), `escalation/emit.second_identity_present` | labels, points, comptage | non |
+
+`resolve_identity_carrier` ne lit que `model_hunt_identities` et le magasin qu'on lui donne.
+
+**Mesuré à `d4c20a0`** : `bughunter hunt --as opA`, serveur local qui exige le cookie (200, sinon 401), un appel `http_fetch`. « rc » = code de sortie.
+
+| Cas (valeur d'`opA`) | Observé | Signal |
+|---|---|---|
+| (a) `{"Cookie":c}` | cookie porté, 200 | aucun, normal |
+| (b) `{"headers":{"Cookie":c}}` | en-tête `headers: {'Cookie': …}`, 401, rc 0 | **AUCUN** |
+| (c) `{}` ; `{"headers":{}}` ; `{"Cookie":""}` ; `{"Cookie":"nom="}` | 401, rc 0 | **AUCUN** |
+| (d) valeur liste, objet, `null` | sa représentation Python est envoyée, 401, rc 0 | **AUCUN** |
+| (d) valeur nombre, booléen | convertie (`12345`, `True`) | aucun |
+| (d) `{"headers":{…},"role":"x"}` ; `{"Headers":{…}}` | 401, rc 0 | **AUCUN** |
+| (d) valeur à espace ou saut de ligne au bord, blanche, non ASCII ; nom invalide (`Cookie:`) | le client échoue, 0 requête, rc 0 | **AUCUN** |
+| (d) identité non-objet ; `identities` non-objet ou absent ; label inconnu | 0 requête, rc 2 | `--as: unknown identity label`, sans la vraie cause |
+| (d) JSON invalide, BOM, pas un objet, avec `--as` | 0 requête, rc 2 | même message, trompeur |
+| (d) idem, sans `--as` | requêtes anonymes, rc 0 | **AUCUN** |
+| (e) hunt AUTOMATIQUE (leads éligibles, aucune verticale), `--as opA`, identité bien ou mal formée | anonyme, rc 0 | **AUCUN** |
+
+**Conséquence plus grave que le 401**, mesurée sur une verticale idor : avec l'identité (b), `hunt` marque l'endpoint `tested_for: ["idor"]` sans finding, et `validate` RÉTRACTE un draft réel, en silence.
+
+**(v1.114.1) Mesuré sur la première livraison (`052412e`)**, vraie CLI, une verticale cmdi (12 requêtes) : cas encore muets.
+
+| Cas | Observé |
+|---|---|
+| (f) verticale + `--as` : label inconnu ; label valide mais verticale sans `identity` ; `Identities` pour `identities` ; verticale + lead automatique | rc 0, stderr vide ; 12 requêtes anonymes dans les 2e et 3e cas, la passe automatique dans le 4e |
+| (g) identité `{}` nommée par une verticale, sans `--as` | 12 anonymes, stderr vide, stdout dit `identity=opA`, `validate` rétracte un vrai draft |
+| (h) `identities` manquante ou mal écrite, sans `--as` | muet |
+| (i) `{"cookies":…}`, `{"bearer":…}`, `{"Set-Cookie":…}` | en-tête sans effet, 401 muet |
+| (j) `validate`, fichier tronqué ou `{}`, sans lead | rc 2, « needs a test-account config », sans dire que le fichier est en cause |
+| (k) `accounts.json` est un lien symbolique cassé | muet |
+
+### BH75.2 Contrat — `tools/identity_carrier.py`
+
+```python
+def parse_identities(
+    accounts: Mapping[str, object] | None, used: str | None = None,
+) -> tuple[list[Identity], list[str]]:
+    """LE point de parsing d'``identities``. Pur ; ne lève sur aucune forme. Rend les identités et
+    les avertissements. ``used`` : le label de ``--as``."""
+
+def announce_identities(
+    accounts: Mapping[str, object] | None, *, source: Path | None = None, used: str | None = None,
+) -> list[Identity]:
+    """``parse_identities``, et ses avertissements sur stderr. UNE fois par commande. ``source`` :
+    le fichier lu, pour dire qu'il existe mais n'a rien donné."""
+
+def identity_gate(
+    accounts: Mapping[str, object] | None, guard: ScopeGuard, *,
+    source: Path | None = None, used: str | None = None,
+) -> IdentityGate: ...   # appelle announce_identities ; ligne de comptage (I1084) inchangée, après
+
+def announce_idle_label(                                                          # v1.114.1
+    accounts: Mapping[str, object] | None, used: str | None, *, verticals: bool,
+) -> None:
+    """Pour un hunt qui n'emploie PAS ``--as`` : le dit sur stderr (N1 ou N2), et dit si le label
+    n'est pas une identité chargée (N3). ``used`` à ``None`` ⇒ rien."""
+```
+`resolve_identity_carrier`, `IdentityCarrier`, `Identity`, `SessionStore`, `_load_accounts` et `McpRuntime._accounts` : inchangés.
+
+**Règles**, dans cet ordre :
+1. **(v1.114.1)** `identities` absente d'un fichier non vide ⇒ A12 si le fichier semble en vouloir une, sinon rien. « Semble en vouloir une » : `model_hunt_identities` présente ; OU une clé racine qui, sans espaces au bord et en minuscules, est `identities`, `identity` ou `identites` ; OU une clé racine INCONNUE, ne commençant pas par `_`, dont la valeur est un objet (`{"opA":{…}}`, `{"accounts":{…}}`). Clés racine connues, `_ROOT_KEYS` : attacker, victim, id_map, identities, model_hunt_identities et les familles de verticales hors idor. `identities` présente et pas un objet ⇒ A1, aucune identité.
+2. Identité pas un objet ⇒ A2, non chargée. `--as` sur ce label garde donc exit 2.
+3. Clé UNIQUE exactement `headers` ET valeur objet ⇒ le dict interne est l'identité, A3. Un seul niveau.
+4. Pour chaque clé, dans l'ordre :
+   - `headers`, casse ignorée, non dépliée ⇒ A4, RETIRÉE. Ce n'est le nom d'aucun en-tête réel ;
+   - valeur objet, liste ou `null` ⇒ A5, RETIRÉE ;
+   - sinon `str(clé)`, `str(valeur)` sont GARDÉS, comme avant, et l'on avertit si le nom n'est pas un jeton HTTP (A6), si la valeur ne peut pas être envoyée (A7), si elle est vide (A8), ou **(v1.114.1)** si le nom est improbable et la valeur non vide (A13). Un seul de ces quatre par clé, dans cet ordre.
+5. Aucune clé gardée ne porte de valeur ni ne relève d'A6/A7 ⇒ A9 si le label est `used`, sinon **(v1.114.1)** A11. Jamais les deux. Une clé A13 porte une valeur : ni A9, ni A11.
+6. `accounts` vide ou `None` alors que `source.exists() or source.is_symlink()` ⇒ A10 ; le second terme (v1.114.1) voit un lien cassé.
+
+« Valeur vide » : chaîne vide ; pour `Cookie`, aucune paire n'a de valeur (`a=; b=`). « Peut être envoyée » : `isascii()` et `[^\x00\t-\r ]+(?:[\t ]+[^\x00\t-\r ]+)*` ; nom : ``[!#$%&'*+.^_`|~0-9A-Za-z-]+``, en `fullmatch`. MESURÉ : exactement ce que httpx/h11 acceptent, U+0000 à U+012B, six positions.
+
+**Noms improbables (v1.114.1)**, `_UNLIKELY`, liste FERMÉE, casse ignorée : asp.net_sessionid, authorisation, bearer, connect.sid, cookies, header, jsessionid, password, phpsessid, set-cookie, value ; et les préfixes `__host-`, `__secure-`, que RFC 6265bis réserve aux cookies. La clé est GARDÉE et envoyée octet pour octet comme avant.
+
+**Textes FIXES**, sur stderr, A préfixés `accounts.json: `, N préfixés `note: `. `<L>` = label affiché, `<K>` = clé affichée (§BH75.3).
+
+| | Texte |
+|---|---|
+| A1 | `'identities' ignoré : un objet {label: {en-tête: valeur}} est attendu` |
+| A2 | `identité <L> ignorée : un objet {en-tête: valeur} est attendu` |
+| A3 | `identité <L> : clé 'headers' dépliée (forme dépréciée)` |
+| A4 | `identité <L> : clé <K> ignorée : elle n'est dépliée que seule, et si sa valeur est un objet` |
+| A5 | `identité <L> : clé <K> ignorée : valeur de type objet\|liste\|null, une chaîne est attendue` |
+| A6 | `identité <L> : clé <K> : nom d'en-tête invalide, toute requête portant cette identité échouera` |
+| A7 | `identité <L> : clé <K> : valeur avec espace ou saut de ligne au bord, caractère de contrôle ou non ASCII, toute requête portant cette identité échouera` |
+| A8 | `identité <L> : clé <K> sans valeur` |
+| A9 | `identité <L> ne porte aucun en-tête ; les requêtes seront anonymes` |
+| A10 | `fichier illisible, vide, ou qui n'est pas un objet JSON : aucune identité chargée` |
+| A11 | `identité <L> sans en-tête utilisable : une requête qui la porte est anonyme` |
+| A12 | `aucune clé 'identities' à la racine, alors que le fichier semble en vouloir une : aucune identité chargée` |
+| A13 | `identité <L> : clé <K> : nom d'en-tête improbable, envoyé tel quel ; un cookie va dans 'Cookie', un jeton dans 'Authorization'` |
+| N1 | `--as est sans effet sur le hunt automatique : ses requêtes sont anonymes` |
+| N2 | `--as est sans effet quand des verticales sont configurées : chacune porte l'identité que sa configuration nomme, ou aucune ; la passe automatique est anonyme` |
+| N3 | `--as : ce label n'est pas une identité chargée d'accounts.json` |
+
+A12 ne cite pas la clé trouvée ; N3 ne cite pas le label.
+
+### BH75.3 Aucun texte du fichier dans un avertissement, sauf un label plausible
+- **Valeur** : jamais, ni son contenu, ni sa longueur ; seulement son type JSON. A10 ne reprend pas l'exception JSON.
+- **Clé** : un secret peut être écrit à la place d'un nom (`{"Cookie: sess=…": ""}`, un JWT est un nom d'en-tête valide). `<K>` = `'<clé>'` seulement si la clé, en ASCII et casse ignorée, est dans une liste FERMÉE ; sinon son rang, `n° 2`. Liste (`_KEYS_SHOWN`), qui contient `_UNLIKELY` depuis v1.114.1 : accept, api-key, apikey, asp.net_sessionid, authorisation, authorization, bearer, connect.sid, cookie, cookies, email, header, headers, host, jsessionid, name, origin, password, phpsessid, referer, role, session, set-cookie, token, type, user-agent, username, value, x-access-token, x-api-key, x-auth-token, x-csrf-token, x-forwarded-for, x-requested-with, x-xsrf-token.
+- **Label** : `<L>` = `'<label>'` si `fullmatch` de `[\w.@-](?:[\w.@ -]{0,18}[\w.@-])?` (20 caractères au plus, ni contrôle, ni ESC, ni bidi, ni `=` `:` `;`) ; sinon `n° <rang>`. Rangs à partir de 1, dans l'ordre du fichier.
+
+MESURÉ sur le prototype : 11 160 formes, trois secrets placés en valeur, en clé, en label, imbriqués ⇒ 0 fuite, 0 caractère de contrôle.
+
+### BH75.4 Points tranchés
+1. **Pas de doublon** : seul `announce_identities` imprime, une fois par commande. Avec un runtime, c'est `identity_gate`, dans `_shared_runtime`, AVANT toute requête ; le bloc `--as` relit et reparse par `parse_identities(id_accounts)[0]`, sans rien imprimer. A9 vit donc dans la porte, qui reçoit `used`, et vaut aussi pour `--as` avec des verticales.
+2. **« Clé non reconnue »** : un nom d'en-tête est libre, aucun nom valide à valeur chaîne n'est signalé, sauf `headers` et, depuis v1.114.1, la liste `_UNLIKELY` (point 11). On signale la FORME : type, nom impossible, valeur impossible ou vide. `X-Api-Key`, `X-CSRF`, `role` : zéro bruit.
+3. **Nombres et booléens** : convertis comme avant, sans avertissement. Objet, liste, `null` : retirés ; leur représentation Python n'était jamais utile, et envoyait un secret dans un mauvais en-tête.
+4. **En-tête impossible à envoyer : GARDÉ, pas retiré.** Mesuré : aujourd'hui 0 requête et endpoint non testé ; le retirer envoie 4 requêtes ANONYMES et marque l'endpoint `tested_for: ["idor"]`, un faux négatif durable. « Refuser, pas anonymiser » (§BH73.13, point 5). A9 n'est alors pas émis : il serait faux.
+5. **Valeur vide** : gardée, donc envoyée octet pour octet comme avant, mais dite (A8), et elle ne compte pas comme en-tête utilisable (A9).
+6. **JSON invalide : DANS le périmètre** (A10). C'est la même panne, sans même l'exit 2 quand `--as` est absent.
+7. **Hunt automatique** : il ne passe pas par la porte. Sans traitement, `hunt --as opA` après `notebook` reste le 401 muet du constat. `cmd_hunt` y appelle `announce_identities`, puis `announce_idle_label(…, verticals=False)` : N1, et N3 si le label n'est pas chargé. La sémantique ne change pas (§BH73.2), elle est dite. Auto-validate : `announce_identities(None, source=…)`, pour A10 seul, car il n'a lieu que si rien n'est chargé.
+8. **MCP** : stderr uniquement, à la création du runtime ; stdout ne porte que le protocole.
+9. **§BH73 inchangée** : double opt-in, isolement par origine, exit 2 et ses messages fixes. Pour un fichier bien formé, tout est identique octet pour octet, avec ou sans `--as`, sauf les notes des points 7 et 10, et A11, A13 (points 11 et 12), qui ne changent que stderr.
+10. **(v1.114.1) `--as` avec des verticales** : N2, imprimée après les avertissements de la porte et avant la première requête, dès que `--as` est donné, même si la verticale porte ce label. Une phrase vraie dans tous les cas vaut mieux qu'une comparaison de onze configurations. Le code de sortie reste 0, label inconnu compris (N3) : `--as` n'y étant jamais résolu, l'exit 2 de §BH73.2 ne s'y applique pas, et refuser arrêterait des hunts dont les verticales sont justes. A9 garde le texte de l'utilisateur ; N2, juste après, le précise quand une verticale porte un autre label.
+11. **(v1.114.1) Noms improbables** : la liste ne contient que des noms qui ne servent presque jamais d'en-tête de REQUÊTE. DEHORS, car des API les emploient ou pourraient : `token`, `role`, `session`, `sessionid`, `apikey`, `jwt`, `auth`, `authentication`, `X-*`. Tranché : `password` et `value` DEDANS, `username` et `name` DEHORS. Les deux fautes naturelles, `{"username":…,"password":…}` et `{"name":"Cookie","value":…}`, sont donc dites, une fois chacune.
+12. **(v1.114.1) Identité vide sans `--as`** : A11, dans toutes les commandes, qu'une verticale nomme le label ou non ; le parsing ne connaît pas les verticales. Un compte anonyme voulu s'écrit en omettant `identity` ; pour idor, qui exige deux labels, `{}` marche toujours, avec cette ligne.
+13. **(v1.114.1) `identities` manquante** : A12 seulement sur un indice (règle 1). Muets, vérifié : verticales seules ; plus `_comment`, `_meta` (objet), `note` (texte), `version` (nombre). `attacker`/`victim` sans `identities` n'est PAS un indice : par MCP, `auth_login` fournit les identités.
+14. **(v1.114.1) `validate` sans verticale lisible** : `announce_identities(accounts, source=…)` juste avant le message « needs a test-account config ». La porte n'est pas construite sur ce chemin : pas de doublon. rc 2 et texte inchangés.
+
+### BH75.5 Câblage
+- `cli.py` : `_shared_runtime` ⇒ `identity_gate(_load_accounts(args.target), guard, source=config.target_dir(args.target) / "accounts.json", used=getattr(args, "as_identity", None))`. `cmd_hunt` : la boucle de `--as` devient `for one in parse_identities(id_accounts)[0]: id_sessions.set(one)` ; branche automatique, point 7, APRÈS la résolution du scope ; **(v1.114.1)** `if has_configured:` commence par `announce_idle_label(accounts, getattr(args, "as_identity", None), verticals=True)`. `cmd_validate` : branche automatique, point 7 ; **(v1.114.1)** `if not has_config:`, point 14. Imports : + `announce_identities`, + `announce_idle_label`, + `parse_identities`, − `Identity`. Aucun nom de tête neuf.
+- `mcp/runtime.py` : `__post_init__` passe `source=config.target_dir(self.target) / "accounts.json"`.
+- `eval/xbow_solver.py` : aucun changement, il hérite du parsing par `identity_gate`.
+
+### BH75.6 Périmètre — liste close, HUIT fichiers (`PLAN.md` à part)
+
+| Fichier | Changement (marque `BH75 (PLAN §BH75.6)` dans les gardes) |
+|---|---|
+| `src/bughunter/tools/identity_carrier.py` | §BH75.2 |
+| `src/bughunter/cli.py` | §BH75.5 : `_shared_runtime`, `cmd_hunt`, `cmd_validate`, imports |
+| `src/bughunter/mcp/runtime.py` | §BH75.5 |
+| `tests/test_accounts_identity_shape.py` | NEUF, I1092–I1103 |
+| `tests/test_model_hunt_identity.py` | I1084 : `identities` à `null` ou en liste ⇒ ligne A1 exacte, identité non-objet ⇒ ligne A2 exacte, au lieu de `""` ; **(v1.114.1)** identité `{}` ⇒ ligne A11 avant la ligne de comptage ; I1085 : `Identity(` construite dans `parse_identities` SEULE, au lieu de `identity_gate` et `cmd_hunt` (plus strict) |
+| `tests/test_escalation_availability.py` | I636 : `S18D_CLI_PINS["_shared_runtime"]` et `CLI_IMPORTS_SHA` recalculées, ancienne valeur citée ; `CLI_NAMES_SHA` et `CLI_IMPORTS_SHA_BASE` immobiles |
+| `tests/test_escalation_notebook.py` | I623 : `CLI_PINS["cmd_validate"]` recalculée, ancienne valeur citée ; `cmd_hunt` est calculée en direct |
+| `tests/test_hunter_toolbelt.py` | I669 : + le fichier de test neuf, par son nom |
+
+`README.md`, `SHAKEDOWN.md` et les goldens : zéro delta (leurs exemples sont déjà plats). MESURÉ, prototype committé dans un clone jetable, ces huit fichiers amendés ainsi (test neuf réduit à un bouchon) : ruff et mypy verts, suite complète sans un rouge. Sans les amendements : exactement quatre rouges, I636, I623, I1084, I1085. I1063 se lie déjà à une plage committée (`c6cf298`..commit d'ajout de son fichier) : aucune re-liaison. `test_i688`, `test_i654_a/b`, `test_i683` : verts sans amendement. **(v1.114.1) MESURÉ de nouveau**, prototype des amendements posé sur `052412e`, aucun test touché : hors du fichier de test de la tranche, trois rouges seulement, I636 (`CLI_IMPORTS_SHA`), I623 (`cmd_validate`) et I1084 ; aucun test d'une autre tranche ne rougit à cause des nouvelles lignes. Dans `test_accounts_identity_shape.py`, à mettre à jour : I1092 (verticale avec `--as`, `{}`), I1094, I1095 (label inconnu), I1096 (verticale avec `--as`), I1097 (hunt automatique), I1098 (liste affichable), I1099 (appelants de `parse_identities`). Un autre rouge ou un fichier hors liste ⇒ STOP et signaler.
+
+### BH75.7 INVARIANTS (`tests/test_accounts_identity_shape.py` ; serveur local, aucune cible réelle)
+- **I1092 forme plate** — en-têtes portés jusqu'à la requête ÉMISE, stderr vide, avec `--as` et par une verticale ; noms libres (`X-Api-Key`, `X-CSRF`, `role`), nombre et booléen compris ; mêmes `Identity` que l'ancienne boucle.
+- **I1093 forme wrappée** — `hunt --as` : le serveur reçoit le cookie, 200, A3 exactement une fois ; verticale idor : `draft`, puis `validate` ⇒ `validated` ; MCP : A3 sur stderr, stdout vide.
+- **I1094 `--as` sans en-tête** — `{}`, `{"headers":{}}`, `""`, `nom=`, liste, objet, `null` ⇒ A9 une fois, AVANT la première requête, exit 0, requêtes sans cookie ; vrai aussi avec une verticale configurée ; autre label vide ⇒ A11, pas d'A9.
+- **I1095 structure inconnue** — chaque ligne (d) du tableau ⇒ son avertissement exact, aucun crash, les AUTRES identités du fichier restent portées ; exit 2 et message de §BH73 inchangés pour label inconnu, identité non-objet, `identities` non-objet.
+- **I1096 en-tête impossible à envoyer** — gardé : 0 requête, endpoint non marqué testé, A6/A7 émis, A9 absent. Le prédicat est comparé à httpx/h11, caractère par caractère.
+- **I1097 fichier illisible** — JSON tronqué, BOM, liste, `{}` ⇒ A10 une fois ; fichier absent ⇒ rien ; lien symbolique cassé ⇒ A10 ; `validate` sans verticale lisible ni lead ⇒ A10 puis le message d'aide, rc 2, une seule fois ; par `hunt`, `hunt` automatique, `validate` automatique, MCP. Hunt automatique avec `--as` ⇒ N1, et N3 si le label n'est pas chargé ; sans `--as` ⇒ aucune note.
+- **I1098 anti-fuite** — secrets en valeur, clé, label, imbriqués, dans un JSON tronqué ; séquences ESC, saut de ligne, bidi dans un label ou une clé : ni secret ni caractère de contrôle dans stdout, stderr, ni les `notes`. TÉMOIN : le test voit bien une ligne qui citerait la clé brute.
+- **I1099 point unique et périmètre** — AST de `src` : `_ROOT_KEYS` contient chaque clé racine lue par `src` et chaque famille de `pipeline.Family` hors idor ; `_UNLIKELY` ⊂ `_KEYS_SHOWN` ; `parse_identities` est seule à itérer `identities` pour en faire des en-têtes ; `announce_identities` est appelée par `identity_gate`, `cmd_hunt` et `cmd_validate` seulement. Fichiers changés de `d4c20a0` au commit qui ajoute ce fichier de test == liste close ; zone gelée : zéro delta.
+- **I1100 (v1.114.1) `--as` avec des verticales** — label porté, label inconnu, verticale sans `identity`, `Identities`, verticale + lead automatique : N2 une fois, avant la première requête, rc 0, mêmes requêtes qu'à `052412e` ; N3 ssi le label n'est pas chargé (inconnu, ou identité non-objet) ; sans `--as` ⇒ ni N2 ni N3 ; hunt libre et `--goal` ⇒ ni l'une ni l'autre, exit 2 inchangé.
+- **I1101 (v1.114.1) identité vide** — `{}` et les formes d'I1094, nommées par une verticale, sans `--as` ⇒ A11 une fois, par `hunt`, `validate`, `campaign`, MCP ; jamais A9 et A11 pour le même label ; deux identités vides, dont celle de `--as` ⇒ un A9 et un A11.
+- **I1102 (v1.114.1) clé `identities` manquante** — chaque indice de la règle 1 ⇒ A12 une fois ; les fichiers légitimes du point 13 ⇒ rien ; la clé trouvée, secret compris, n'est jamais citée.
+- **I1103 (v1.114.1) noms improbables** — chaque nom de la liste et chaque préfixe, toute casse ⇒ A13, en-tête envoyé inchangé ; valeur vide ⇒ A8 seul ; `token`, `role`, `session`, `username`, `name`, `apikey`, `X-Auth-Token`, `X-Bearer` ⇒ rien.
+
+**Mutants** (chacun ⇒ ≥ 1 test de comportement rouge) : M1 pas de déballage ; M2 déballage muet ; M3 déballage quand `headers` n'est pas seule ; M4 déballage récursif ; M5 A9 émis pour un autre label ; M6 A9 omis si une verticale est configurée ; M7 valeur vide comptée comme en-tête ; M8 en-tête impossible retiré ; M9 objet, liste ou `null` convertis en texte ; M10 nombre retiré ; M11 clé affichée brute ; M12 label affiché brut ; M13 A10 omis, ou émis si le fichier est absent ; M14 avertissements imprimés aussi par le bloc `--as` (doublon) ; M15 impression sur stdout ; M16 branche automatique muette ; M17 `match` au lieu de `fullmatch` ; et, v1.114.1 : M18 N2 omise ; M19 N2 imprimée après les verticales ; M20 N2 imprimée sans `--as` ; M21 N3 omise, ou toujours imprimée ; M22 A11 omis ; M23 A9 et A11 ensemble ; M24 A12 omis pour une variante de casse ; M25 A12 sur un fichier légitime ; M26 clé improbable retirée ; M27 `token` ou `username` ajouté à la liste ; M28 `validate` muet sur un fichier illisible, ou avertissement doublé ; M29 lien cassé non vu.
+
+### BH75.8 Rôles et gate
+- **core-engineer** : un seul commit `feat` au-dessus de celui-ci ; toute reprise l'AMENDE, celle de v1.114.1 comprise. `./scripts/check.sh` vert, `BUGHUNTER_STATE_DIR` non défini. Ni merge, ni push, ni `--no-verify`.
+- **reviewer** : textes A1–A13 et N1–N3, liste close, I1092–I1103, M1–M29, zone gelée, parsing non dupliqué.
+- **verifier**, contexte frais, sans commande destructive : refait §BH75.1, tente une fuite et un 401 muet par chaque commande.
+
+### BH75.9 Hypothèses et limites
+- **hyp. 1392** — hyp. 1389 CLOSE : options (a) déballer et (b) avertir, sans refuser.
+- **hyp. 1393** — textes en français : ceux d'A3 et A9 sont donnés par l'utilisateur, les autres suivent. stderr échappe ce que le terminal ne sait pas écrire (`backslashreplace`) : aucun arrêt possible en `LANG=C`.
+- **hyp. 1394** — LIMITE : un label d'au plus 20 caractères est affiché même si c'est un secret. Un label est public par contrat (AGENTS.md) et figure déjà dans les trajectoires.
+- **hyp. 1395** — **(récrite, v1.114.1)** LIMITE : une faute hors de `_UNLIKELY` qui reste un en-tête valide n'est pas vue : `{"token":"…"}` au lieu d'`Authorization`, `{"sess":"…"}`. La signaler ferait du bruit sur des en-têtes légitimes. De même, un cookie expiré ou faux donne un 401 sans que la FORME soit en cause.
+- **hyp. 1396** — **(CLOSE en v1.114.1)** `{}` sans `--as` restait muet. L'argument, un compte anonyme voulu, ne tenait pas : omettre `identity` le dit mieux. A11.
+- **hyp. 1397** — SUIVI, préexistant : `validate` rétracte un draft quand l'identité est inutilisable (requête anonyme, ou qui échoue avant l'envoi). C'est désormais toujours annoncé, mais pas empêché. L'arrêter comme `IdentityNotDeclared` est un autre contrat.
+- **hyp. 1398** — SUIVI, préexistant : un JSON imbriqué à l'extrême lève `RecursionError` dans `_load_accounts` et arrête la commande. Sans fuite, irréaliste à la main ; `test_hyp793_deeply_nested_accounts_is_read_as_absent` épingle ce comportement du lecteur.
+- **hyp. 1399** — `notebook` compte une identité mal formée comme second compte (`second_identity_present`) et n'avertit pas : il n'envoie rien.
+- **hyp. 1400** — `{}` comme fichier entier déclenche A10 : `McpRuntime._accounts` ne distingue pas vide et illisible, et un tel fichier ne sert à rien.
+- **hyp. 1401** — N1, N2 et N3 dépassent la lettre du mandat, pas son but. Elles tiennent dans `announce_idle_label` et deux appels de `cmd_hunt`, et se retirent sans toucher au reste.
+- **hyp. 1402** — v1.114 ; I1092–I1099 et hyp. 1392–1402 vérifiés libres sur toutes les branches locales et distantes le 2026-12-28.
+- **hyp. 1403** — (v1.114.1) LIMITE : A12 est un indice, pas une preuve. Un fichier sans `identities` qui a un objet inconnu à la racine (`{"proxy":{…}}`) le déclenche à tort ; préfixer la clé de `_` le tait. Inversement, si `identities` est présente, une seconde clé `Identities` n'est pas vue.
+- **hyp. 1404** — (v1.114.1) N2 s'imprime aussi quand la verticale porte justement le label de `--as`. Bruit accepté : une ligne, et seulement si l'opérateur a tapé un drapeau sans effet.
+- **hyp. 1405** — (v1.114.1) A11 touche une identité `{}` que rien n'emploie, et les défis xbow qui en ont une : stderr seul, aucun résultat ne change.
+- **hyp. 1406** — (v1.114.1) SUIVI, préexistant, hors périmètre (`verticals.py`) : dans le bloc d'une verticale, `identity` d'un autre type que chaîne, ou écrite `Identity`, est lue comme absente ; seul stdout le montre, `identity=(anonymous)`. Un bloc mal formé fait disparaître toute la verticale, sans un mot.
+- **hyp. 1407** — (v1.114.1) nombres et booléens : le booléen `true` part `True`, sans avertissement. Comportement d'avant, gardé.
+- **hyp. 1408** — (v1.114.1) LIMITE : stderr fermé ou jeté (`2>/dev/null`, client MCP qui ne le montre pas) ⇒ l'avertissement n'est pas lu. Le protocole MCP n'en porte pas la trace.
+- **hyp. 1409** — version v1.114.1 ; I1100–I1103 et hyp. 1403–1409 vérifiés libres sur toutes les branches locales et distantes le 2026-12-28.
