@@ -39,6 +39,9 @@ class Identity:
 
     label: str
     headers: dict[str, str]
+    # BH77 (PLAN §BH77.2): "" when it can be carried as written, else why not: a reason of the
+    # closed list, never a value. Set by ``parse_identities``; not part of what it IS.
+    defect: str = field(default="", compare=False)
 
 
 class SessionStore:

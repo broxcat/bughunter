@@ -1,0 +1,1202 @@
+"""BH77 (PLAN §BH77.7): a draft whose re-test could not carry its identity is not retracted.
+
+``validate`` retracted a REAL draft when the identity of the re-test was unusable: the request
+went out without its session, the flaw was not seen, and "not testable" was written as "refuted".
+Such a draft now stays ``draft``, marked ``INCONCLUSIVE:<reason>``. The other half matters as
+much: with healthy identities, a draft whose flaw is gone is retracted exactly as before.
+
+The commands are the real ones (CLI, MCP, campaign), against a loopback server that has the
+eleven flaws behind a login, and can be repaired.
+
+Mutants killed (PLAN §BH77.7): M1 ``defect`` never set; M2-M6 one reason left out; M7 the ordinary
+headers not looked up; M8 the unwrapped ``headers`` taken for a defect; M9 an empty or unlikely
+header beside an able one taken for a defect; M10 the first label's reason, whatever it is; M11 the
+victim of idor not looked at; M12 always marked; M13 marked though confirmed; M14 the proof
+consulted when a file is loaded; M15 not consulted when none is; M16 marked without a label in the
+proof; M17 the model called for nothing; M18 retracted, yet ``INCONCLUSIVE``; M19 a label or a
+value in the verdict; M20 ``probed``; M21 ``scope_refused`` left out; M22 no ``stop_on_withheld``;
+M23 the gate not handed over (CLI, MCP); M24 the sessionless names not looked up; M25 an unlikely
+name taken for able; M26 any dropped key taken for a loss; M27 a dropped credential, M28 a dropped
+``headers`` with one, forgotten beside an able header; M29 a ``headers`` without one, M30 a
+``null`` credential, taken for a loss; M31 an unknown name taken for unable; M32 the model not
+called for an unsendable header; M33 a refusal of the scope erased.
+"""
+
+from __future__ import annotations
+
+import ast
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import types
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Final, get_args
+
+import httpx
+import pytest
+
+import test_accounts_identity_shape as shape
+import test_cli_idor as idor_cli
+import test_model_hunt_identity as bh73
+import test_replayable_evidence as evidence
+from bughunter import assets, cli, config
+from bughunter.llm import CompletionRequest, CompletionResult, ToolCall, get_template
+from bughunter.memory import Endpoint, Evidence, Finding, Hypothesis, Memory
+from bughunter.memory.replay import ReplayProof, ReplayStep
+from bughunter.orchestrator import pipeline
+from bughunter.orchestrator.react import StepResult
+from bughunter.tools import identity_carrier
+from bughunter.tools.base import Identity, ToolResult
+from bughunter.tools.identity_carrier import IdentityGate, identity_gate, parse_identities
+
+_REPO: Final = Path(__file__).resolve().parents[1]
+_SRC: Final = _REPO / "src" / "bughunter"
+_BASE: Final = "734c3b0"
+TARGET: Final = shape.TARGET
+SECRET: Final = shape.SECRET
+REASONS: Final = frozenset({
+    "identity_missing", "identity_withheld", "identity_unsendable", "identity_incomplete",
+    "identity_no_session"})
+NOT_SENT: Final = frozenset({"identity_missing", "identity_withheld"})
+MARK: Final = re.compile(
+    r"INCONCLUSIVE:identity_(missing|withheld|unsendable|incomplete|no_session)")
+FAMILIES: Final = tuple(name.removesuffix("_probe") for name in bh73.PROBES)
+A: Final[dict[str, object]] = {
+    "Cookie": shape.COOKIE, "Authorization": f"Bearer {bh73._JWT}"}
+B: Final[dict[str, object]] = {"Cookie": shape.OTHER}
+HEALTHY: Final[dict[str, object]] = {"opA": A, "opB": B}
+API_KEY: Final = "opA-key-DO-NOT-LEAK"  # the site takes it in X-Api-Key, as a login too
+
+# === the server, the model, the workspace =====================================================
+
+
+class Flaws(shape.Site):
+    """The flaws of ``bh73.Shop`` behind a login. ``fixed``: all are repaired, the pages still
+    answer. ``public``: nobody has to log in."""
+
+    def __init__(self) -> None:
+        self.asked: list[shape.Asked] = []
+        self.stderr = str
+        self.fixed = self.public = False
+        site, flawed = self, bh73.Shop()
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self) -> None:
+                sent = httpx.Request("GET", site.origin + self.path, headers=dict(self.headers))
+                status, body, headers = site.page(sent, flawed)
+                site.asked.append(shape.Asked(
+                    self.path, {k.lower(): v for k, v in self.headers.items()}, status,
+                    site.stderr()))
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body.encode())))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *_a: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+
+    def page(self, sent: httpx.Request, flawed: bh73.Shop
+             ) -> tuple[int, str, list[tuple[str, str]]]:
+        path, bearer = sent.url.path, sent.headers.get("authorization", "")
+        who = {shape.COOKIE: 1, shape.OTHER: 2}.get(sent.headers.get("cookie", ""), 0)
+        if bh73._CLAIMS in bearer and (not self.fixed or bearer == A["Authorization"]):
+            who = who or 1
+        if sent.headers.get("x-api-key") == API_KEY:
+            who = who or 1
+        if not who and not self.public:
+            return 401, "login first", []
+        if path.startswith("/o/"):
+            mine = not self.fixed or path == f"/o/{who}"
+            return (200, f"object {path}", []) if mine else (403, "not yours", [])
+        if self.fixed and path != "/robots.txt":
+            asked = html.escape(sent.url.params.get("q", ""))
+            return 200, f"<p>{asked}</p>", [("content-type", "text/html")]
+        return flawed._page(sent)
+
+
+class Model:
+    """Stand-in LLM: probes what its task names, with the identity its task names, then ends.
+    ``turned`` replaces arguments: a model that does NOT do as it is told. ``anonymous``: it tries
+    again after its first result, without the identity."""
+
+    def __init__(self, site: Flaws, *, anonymous: bool = False, **turned: object) -> None:
+        self.site, self.anonymous, self.turned, self.calls = site, anonymous, turned, 0
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        self.calls += 1
+        said = [m.content for m in req.messages if m.role == "user"]
+        action: dict[str, object] = {"tool": "final", "args": {}}
+        tried = sum(text.startswith("OBSERVATION:") for text in said)
+        if tried <= self.anonymous:
+            told = next(t for t in said if "STATE SLICE:" in t or "CLAIM:" in t)
+            task = (idor_cli._balanced(told, "STATE SLICE:")
+                    or idor_cli._balanced(told, "CLAIM:") or {})
+            tool = f"{task['family']}_probe"
+            args = bh73._aim(tool, self.site.origin)
+            for key in ("identity", "identity_self", "identity_other"):
+                if key in args and (task[key] is None or tried):
+                    del args[key]
+                elif key in args:
+                    args[key] = task[key]
+            action = {"tool": tool, "args": {**args, **self.turned}}
+        return CompletionResult(
+            text=json.dumps({"thought": "t", "action": action}), prompt_tokens=5,
+            completion_tokens=5, finish_reason="stop", tool_calls=None)
+
+
+def _vertical(family: str, label: str | None) -> dict[str, object]:
+    path, args, _ = bh73.PROBES[f"{family}_probe"]
+    if family == "idor":
+        return {"attacker": label, "victim": "opB", "id_map": {path: [1, 2]}}
+    named = {} if label is None else {"identity": label}
+    point = {"endpoint": path, "method": "GET",
+             **{k: v for k, v in args.items() if k != "identity"}}
+    if family == "jwt":
+        return {"jwt": {"points": [{**point, **named}]}}
+    return {family: {"points": [point], **named}}
+
+
+class Bench(shape.Lab):
+    site: Flaws
+
+    def config(self, *families: str, ids: object = HEALTHY, label: str | None = "opA",
+               declared: object = None, **more: object) -> None:
+        """accounts.json: ``ids``, and each family naming ``label``. Every label declares the
+        site, unless ``declared`` says otherwise."""
+        doc: dict[str, object] = {"identities": ids, "model_hunt_identities": {
+            one: [self.site.origin] for one in (*HEALTHY, "opZ")}, **more}
+        if declared is not None:
+            doc["model_hunt_identities"] = declared
+        for family in families:
+            doc.update(_vertical(family, label))
+        self.file(json.dumps(doc))
+
+    def go(self, command: str, model: Model | None = None) -> tuple[shape.Ran, Model]:
+        """``hunt``, ``validate``, ``mcp`` (its validate) or ``campaign``."""
+        model = model or Model(self.site)
+        if command == "mcp":
+            call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "validate", "arguments": {}}}
+            return self.run("mcp", "serve", TARGET, brain=model,
+                            stdin=json.dumps(call) + "\n"), model
+        if command == "campaign":
+            return self.run("campaign", "run", TARGET, "--skip-recon", "--no-surface", "--gates",
+                            "none", brain=model), model
+        return self.run(command, TARGET, "--enable-mutation", brain=model), model
+
+    def drafted(self, *families: str, ids: object = HEALTHY, label: str | None = "opA") -> None:
+        """One REAL draft for each family, found by ``hunt`` with a usable identity."""
+        self.config(*families, ids=ids, label=label)
+        ran, _ = self.go("hunt")
+        assert ran.code == 0 and self.findings() == ["draft"] * len(families), ran
+
+    def verdicts(self) -> dict[str, tuple[str, str | None]]:
+        """family -> (status, verdict) of its one finding."""
+        family = {h["id"]: h["family"] for h in self.rows("hypotheses.jsonl")}
+        last = {f["id"]: f for f in self.rows("findings.jsonl")}.values()
+        assert len({family[f["hypothesis_id"]] for f in last}) == len(last)
+        return {family[f["hypothesis_id"]]: (f["status"], (f["validator"] or {}).get("verdict"))
+                for f in last}
+
+    def ledger(self) -> bytes:
+        return (self.folder / "findings.jsonl").read_bytes()
+
+    def leads(self, family: str = "xss") -> None:
+        """What makes ``validate`` automatic, once accounts.json cannot be read."""
+        path = bh73.PROBES[f"{family}_probe"][0]
+        (self.folder / "leads.json").write_text(json.dumps({
+            "schema": "bughunter/leads@1", "leads": [{
+                "target": {"host": TARGET, "path": path, "param": "q"}, "vuln_class": family,
+                "signal": "reflected-param", "source": "endpoints.jsonl", "confidence": "high",
+                "endpoint_ids": []}]}), "utf-8")
+
+    def items(self) -> list[tuple[str, str, str | None]]:
+        """(status, event, reason) of each work item of the campaign."""
+        found: dict[str, tuple[str, str, str | None]] = {}
+        for path in sorted(self.folder.rglob("*.jsonl")):
+            for row in self.rows(str(path.relative_to(self.folder))):
+                if isinstance(last := row.get("last"), dict):
+                    found[row["id"]] = (row["status"], last["event"], last.get("reason"))
+        return list(found.values())
+
+
+@pytest.fixture
+def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bench]:
+    for name in list(os.environ):
+        if name.startswith("BUGHUNTER_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("BUGHUNTER_RPS", "1000")
+    monkeypatch.chdir(tmp_path)  # no .env of the developer
+    site = Flaws()
+    yield Bench(site, monkeypatch)
+    site.close()
+
+
+def _marked(reason: str) -> tuple[str, str]:
+    return "draft", f"INCONCLUSIVE:{reason}"
+
+
+CONFIRMED: Final = ("validated", "CONFIRMED")
+REJECTED: Final = ("retracted", "REJECTED")
+
+# --- the shapes of an identity: what the operator wrote -> the reason, "" when it is carried ----
+
+_ABSENT: Final = object()
+_COOKIE: Final = {"Cookie": shape.COOKIE}
+SHAPES: Final[dict[str, tuple[str, object]]] = {
+    "no such label": ("identity_missing", _ABSENT),
+    "not an object": ("identity_missing", "x"),
+    "newline": ("identity_unsendable", {"Cookie": shape.COOKIE + "\n"}),
+    "non ascii": ("identity_unsendable", {"Cookie": shape.COOKIE + "\u00e9"}),
+    "bad name": ("identity_unsendable", {"Cookie:": shape.COOKIE}),
+    "bad name, no value": ("identity_unsendable", {"Cookie:": ""}),
+    "bad name after a list": ("identity_unsendable", {"X-A": ["v"], "Cookie:": shape.COOKIE}),
+    "bad name before a list": ("identity_unsendable", {"Cookie:": shape.COOKIE, "X-A": ["v"]}),
+    "a list": ("identity_incomplete", {"Cookie": [shape.COOKIE]}),
+    "an object": ("identity_incomplete", {"Authorization": {"Bearer": SECRET}}),
+    "headers is not alone": ("identity_incomplete", {"headers": A, "role": "x"}),
+    "headers is a text": ("identity_incomplete", {"headers": "x"}),
+    "nothing": ("identity_no_session", {}),
+    "null": ("identity_no_session", {"Cookie": None}),
+    "nothing in headers": ("identity_no_session", {"headers": {}}),
+    "empty value": ("identity_no_session", {"Cookie": ""}),
+    "cookie without a value": ("identity_no_session", {"Cookie": "sid="}),
+    "empty values, one unlikely": ("identity_no_session", {"Cookie": "", "bearer": ""}),
+    "cookies": ("identity_no_session", {"cookies": shape.COOKIE}),
+    "the name of a cookie": ("identity_no_session", {"__Host-sid": SECRET}),
+    "unlikely, and an empty one": ("identity_no_session", {"Cookie": "", "bearer": SECRET}),
+}
+# one of each reason, for what is slow; ``None``: not declared for the site
+ONE_EACH: Final[dict[str, object]] = {
+    "identity_missing": _ABSENT, "identity_withheld": None,
+    **{reason: next(s for r, s in SHAPES.values() if r == reason) for reason in (
+        "identity_unsendable", "identity_incomplete", "identity_no_session")}}
+
+
+def _with(shaped: object, label: str = "opA") -> dict[str, object]:
+    """HEALTHY, but for ``label``."""
+    others = {k: v for k, v in HEALTHY.items() if k != label}
+    return others if shaped is _ABSENT else {**others, label: shaped}
+
+
+def _break(lab: Bench, *families: str, shaped: object, label: str = "opA") -> None:
+    if shaped is None:
+        lab.config(*families, declared={
+            one: [lab.site.origin] for one in HEALTHY if one != label})
+    else:
+        lab.config(*families, ids=_with(shaped, label))
+
+
+# === I1104 (a) carried, the flaw is there =====================================================
+
+
+@pytest.mark.parametrize("command", ["validate", "mcp", "campaign"])
+def test_i1104_a_real_draft_with_its_identity_is_validated(command: str, lab: Bench) -> None:
+    lab.drafted("idor")
+    ran, _ = lab.go(command)
+    assert ran.code == 0 and lab.verdicts() == {"idor": CONFIRMED}
+    assert "INCONCLUSIVE" not in ran.out
+
+
+def test_i1104_the_eleven_families_are_validated(lab: Bench) -> None:
+    lab.drafted(*FAMILIES)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == dict.fromkeys(FAMILIES, CONFIRMED)
+
+
+# === I1105 (b, d) carried, the flaw is gone: the FROZEN records ===============================
+
+# family -> (dedup_key, the fact that is its signal). WRITTEN here from a run of 734c3b0, as are
+# the two texts below. Never to be recomputed with newer code.
+FROZEN: Final = {
+    "idor": ("738e7a2c4a71322f7cade670", "cross_user_access"),
+    "cmdi": ("eb2267aa02e32c8d7e5508c9", "executed"),
+    "xss": ("459bb840041b7bb33fe96955", "reflected_unescaped"),
+    "sqli": ("cc13221e2140f986f8509b6a", "confirmed"),
+    "ssti": ("bb57912c9df8289b03548b46", "evaluated"),
+    "open_redirect": ("ffabefb26d4554a97fdd6c83", "redirected_offsite"),
+    "cors": ("02b3d343c2e4e53e7587e875", "reflected_with_credentials"),
+    "path_traversal": ("482c62c98b6af6d44f19bf6c", "traversed"),
+    "nosqli": ("2ae7b999531c5b3a945fa40e", "confirmed"),
+    "jwt": ("d8fbc45743ed333e767af0fa", "accepted"),
+    "csrf": ("60f76c49a2a8f921709921c0", "confirmed"),
+}
+FROZEN_LINE: Final = (
+    '{"cwe": ["CWE-1"], "dedup_key": "bh24:<KEY>", "evidence": {"captured": true, "diff": "d", '
+    '"request_ref": "rq", "response_ref": "rs"}, "hypothesis_id": "hy_1", "id": "fd_1", '
+    '"origin": "https://h.test", "repro_steps": ["step"], "schema": "bughunter/finding@2", '
+    '"severity": "HIGH", "status": "<STATUS>", "title": "<FAMILY> draft", '
+    '"ts": "2023-11-14T22:13:20.000Z", "validator": {"evidence_ref": "<REF>", '
+    '"independent": true, "model_id": "card-x", "verdict": "<VERDICT>"}, "wstg": ["W"]}\n')
+FROZEN_FINDING: Final = (
+    "Finding(id='fd_1', ts='2023-11-14T22:13:20.000Z', hypothesis_id='hy_1', "
+    "title='<FAMILY> draft', severity='HIGH', cwe=['CWE-1'], wstg=['W'], repro_steps=['step'], "
+    "evidence=Evidence(request_ref='rq', response_ref='rs', diff='d', captured=True, "
+    "replay=None, verifier=None), validator=ValidatorVerdict(verdict='<VERDICT>', "
+    "independent=True, model_id='card-x', evidence_ref='<REF>'), status='<STATUS>', "
+    "origin='https://h.test', dedup_key='bh24:<KEY>')")
+FROZEN_OUTCOME: Final = (
+    "ValidateOutcome(finding_id='fd_1', family='<FAMILY>', probed=<PROBED>, "
+    "confirmed=<CONFIRMED>, finding=<FINDING>, digest=FactsDigest(family='<FAMILY>', "
+    "probed=<PROBED>, signal=<SIGNAL>, fields=<FIELDS>), step_budget_exhausted=False, "
+    "scope_refused=False, partial_refused=False)")
+# facts -> (<STATUS>, <VERDICT>, <REF>, <PROBED>, <CONFIRMED>, <SIGNAL>, <FIELDS>)
+FROZEN_CASES: Final = {
+    "negative": ("retracted", "REJECTED", "rs2", "True", "False", "False",
+                 "(('<SIGNAL_KEY>', 'false'),)"),
+    "positive": ("validated", "CONFIRMED", "rs2", "True", "True", "True",
+                 "(('<SIGNAL_KEY>', 'true'),)"),
+    "uncaptured": ("retracted", "REJECTED", "rs2", "True", "False", "True",
+                   "(('<SIGNAL_KEY>', 'true'),)"),
+    "none": ("retracted", "REJECTED", "", "False", "False", "False", "()"),
+}
+CASES: Final = [(family, facts, persist) for family in FROZEN for facts in FROZEN_CASES
+                for persist in (True, False)]
+
+
+def _frozen(family: str, facts: str, persist: bool) -> tuple[str, str]:
+    key, signal_key = FROZEN[family]
+    status, verdict, ref, probed, confirmed, signal, fields = FROZEN_CASES[facts]
+    written = facts != "none" or persist
+    line, outcome = FROZEN_LINE if written else "", FROZEN_OUTCOME
+    for name, value in (("FINDING", FROZEN_FINDING if written else "None"), ("KEY", key),
+                        ("FAMILY", family), ("STATUS", status), ("VERDICT", verdict),
+                        ("REF", ref), ("PROBED", probed), ("CONFIRMED", confirmed),
+                        ("SIGNAL", signal), ("FIELDS", fields), ("SIGNAL_KEY", signal_key)):
+        line, outcome = (text.replace(f"<{name}>", value) for text in (line, outcome))
+    return line, outcome
+
+
+POINTS: Final = {
+    "cmdi": ("CmdiPoint", ("/p", "q")), "xss": ("XssPoint", ("/p", "q")),
+    "sqli": ("SqliPoint", ("/p", "q")), "ssti": ("SstiPoint", ("/p", "q")),
+    "open_redirect": ("OpenRedirectPoint", ("/p", "q")), "cors": ("CorsPoint", ("/p",)),
+    "path_traversal": ("PathTraversalPoint", ("/p", "q", "/robots.txt")),
+    "nosqli": ("NosqliPoint", ("/p", "q")), "jwt": ("JwtPoint", ("/p", "opA")),
+    "csrf": ("CsrfPoint", ("/p", "GET", {"a": "b"}, "ok", {"a": "c"})),
+}
+
+
+def _proof(*labels: str | None) -> ReplayProof:
+    return ReplayProof("markup_reflection", tuple(
+        ReplayStep("test", "GET", "https://h.test/p", identity=label) for label in labels))
+
+
+def _judge(module: Any, family: str, facts: str, persist: bool, folder: Path,
+           mp: pytest.MonkeyPatch, gate: IdentityGate | None, proof: ReplayProof | None = None,
+           failed: str = "tool_error") -> tuple[str, Any, int]:
+    """``validate_<family>_one`` of ``module`` on fixed facts, clock and ids: the line it wrote,
+    its outcome, and how many times the model's loop was entered."""
+    signal, entered = FROZEN[family][1], []
+    memory = Memory(folder, clock=lambda: 1_700_000_000.0)
+    ep = memory.add_endpoint(Endpoint("ep_1", "", "GET", "https://h.test/p", "h.test", "/p"))
+    memory.add_hypothesis(Hypothesis("hy_1", "", "ep_1", family))
+    draft = memory.add_finding(Finding(
+        "fd_1", "", "hy_1", f"{family} draft", "HIGH", ["CWE-1"], ["W"], ["step"],
+        Evidence("rq", "rs", "d", True, proof), None, "draft"))
+    before = (folder / "findings.jsonl").read_text("utf-8")
+    seen = None if facts == "none" else ToolResult(
+        tool=f"{family}_probe", summary="s", raw_ref="rs2", truncated=False, facts={
+            signal: facts != "negative", "captured": facts != "uncaptured",
+            "request_ref": "rq2", "response_ref": "rs2", "diff": "x"})
+
+    def run_react(*_a: object, **_kw: object) -> list[StepResult]:
+        entered.append(1)
+        return [StepResult(1, ToolCall(f"{family}_probe", {}), seen, None, False,
+                           outcome="observed" if seen else failed)]
+
+    mp.setattr(module, "run_react", run_react)
+    with_gate = {} if gate is None else {"identities": gate}
+    deps = module.RuntimeDeps(
+        card=types.SimpleNamespace(id="card-x", reasoning="never"), provider=None,
+        template=get_template("generic"), budget=None, guard=None, ctx=None, memory=memory,
+        logger=None, tools={}, tool_specs=[], pkg_root=_SRC, skills_root=assets.skills_root(),
+        **with_gate)
+    named: dict[str, Any] = ({"attacker": "opA", "victim": "opB", "id_pair": (1, 2)}
+                             if family == "idor" else {"identity": "opA"})
+    point = [] if family == "idor" else [
+        getattr(module, POINTS[family][0])(*POINTS[family][1])]
+    outcome = getattr(module, f"validate_{family}_one")(
+        deps, draft, ep, *point, persist_unprobed=persist, **named)
+    after = (folder / "findings.jsonl").read_text("utf-8")
+    assert after.startswith(before)
+    return after[len(before):], outcome, len(entered)
+
+
+def _gate(ids: object = HEALTHY, declared: object = None) -> IdentityGate:
+    return identity_gate({"identities": ids, "model_hunt_identities": {
+        "opA": ["https://h.test"], "opB": ["https://h.test"]} if declared is None else declared},
+        bh73._guard("https://h.test/"))
+
+
+def test_i1105_with_healthy_identities_the_records_are_those_of_before(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = _gate()
+    assert [gate.unusable(one, "https://h.test/p") for one in ("opA", "opB")] == ["", ""]
+    assert len(CASES) == 88 and set(FROZEN) == set(get_args(pipeline.Family))
+    for n, case in enumerate(CASES):
+        line, outcome, entered = _judge(pipeline, *case, tmp_path / str(n), monkeypatch, gate)
+        assert (line, repr(outcome)) == _frozen(*case), case
+        assert entered == 1
+
+
+def test_i1105_the_frozen_values_are_those_of_the_base_commit(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _git("show", f"{_BASE}:src/bughunter/orchestrator/pipeline.py")
+    if out is None or out.returncode != 0:
+        pytest.skip("git history unavailable")
+    before = types.ModuleType("bughunter.orchestrator._pipeline_734c3b0")
+    before.__package__, before.__file__ = "bughunter.orchestrator", pipeline.__file__
+    monkeypatch.setitem(sys.modules, before.__name__, before)  # dataclasses look it up
+    exec(compile(out.stdout, before.__name__, "exec"), before.__dict__)
+    assert not hasattr(before, "_settle") and hasattr(pipeline, "_settle")
+    for n, case in enumerate(CASES):
+        line, outcome, _ = _judge(before, *case, tmp_path / str(n), monkeypatch, None)
+        assert (line, repr(outcome)) == _frozen(*case), case
+
+
+# === I1106 a batch of real false positives ====================================================
+
+
+def test_i1106_eleven_false_positives_are_all_retracted(lab: Bench) -> None:
+    lab.drafted(*FAMILIES)
+    lab.site.fixed = True
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == dict.fromkeys(FAMILIES, REJECTED)
+    assert "INCONCLUSIVE" not in ran.out
+    assert shape.COOKIE in shape._cookies(ran)  # it was a re-test, not a refusal
+
+
+@pytest.mark.parametrize("shaped", [{}, "x", {"Cookie": ["v"]}, {"Cookie:": "v"}],
+                         ids=["empty", "missing", "incomplete", "unsendable"])
+def test_i1106_a_broken_identity_nobody_names_keeps_no_false_positive(
+        shaped: object, lab: Bench) -> None:
+    families = [f for f in FAMILIES if f not in ("idor", "jwt")]  # these two require one
+    lab.drafted(*families)
+    lab.site.fixed = lab.site.public = True
+    lab.config(*families, ids={"opA": shaped, "opB": shaped}, label=None)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == dict.fromkeys(families, REJECTED)
+
+
+# === I1107 (c) not testable ===================================================================
+
+
+@pytest.mark.parametrize("name", SHAPES)
+def test_i1107_the_reason_is_noted_while_parsing(name: str) -> None:
+    reason, shaped = SHAPES[name]
+    gate = _gate(_with(shaped))
+    assert gate.unusable("opA", "https://h.test/p") == reason
+    assert gate.unusable("opB", "https://h.test/p") == ""
+    if reason != "identity_missing":
+        (one,) = [i for i in parse_identities({"identities": _with(shaped)})[0]
+                  if i.label == "opA"]
+        assert one.defect == reason
+        assert one == Identity("opA", one.headers)  # what it is does not depend on it
+
+
+def test_i1107_the_gate_judges_in_a_fixed_order() -> None:
+    page = "https://h.test/p"
+    broken = _gate({"opA": {"Cookie:": "v"}}, declared={})
+    assert broken.unusable("opA", page) == "identity_withheld"
+    assert broken.unusable("opZ", page) == "identity_missing"
+    # out of scope: not the identity's fault, the client refuses it in its own words
+    assert _gate(declared={}).unusable("opA", "https://other.test/p") == ""
+    # the origin is what counts, port and scheme included
+    assert _gate(declared={"opA": ["https://h.test:8443"]}).unusable(
+        "opA", page) == "identity_withheld"
+    assert {reason for reason, _ in SHAPES.values()} | {"identity_withheld"} == REASONS
+
+
+def test_i1107_what_was_not_sent_wins_whichever_label_comes_first() -> None:
+    """M10, without a command: the reasons of two labels, in both orders."""
+    ep = Endpoint("ep_1", "", "GET", "https://h.test/p", "h.test", "/p")
+    gate = _gate({"empty": {}, "bad": {"Cookie:": "v"}, "far": A, "opA": A},
+                 {one: ["https://h.test"] for one in ("empty", "bad", "opA")})
+    for labels, reason in (
+            (("empty", "nobody"), "identity_missing"), (("nobody", "empty"), "identity_missing"),
+            (("bad", "far"), "identity_withheld"), (("far", "bad"), "identity_withheld"),
+            (("opA", "empty"), "identity_no_session"), (("empty", None), "identity_no_session"),
+            (("empty", "bad"), "identity_no_session"), (("bad", "empty"), "identity_unsendable"),
+            (("opA", "opA"), ""), ((None, None), "")):
+        deps: Any = types.SimpleNamespace(identities=gate)
+        assert pipeline._untestable(deps, ep, labels) == reason, labels
+    nothing: Any = types.SimpleNamespace(identities=None)
+    assert pipeline._untestable(nothing, ep, ("nobody",)) == ""
+
+
+@pytest.mark.parametrize("family", ["idor", "xss"])
+@pytest.mark.parametrize("name", [*SHAPES, "not declared"])
+def test_i1107_a_real_draft_outlives_a_broken_identity(
+        name: str, family: str, lab: Bench) -> None:
+    reason, shaped = SHAPES.get(name, ("identity_withheld", None))
+    lab.drafted(family)
+    before = lab.ledger()
+    _break(lab, family, shaped=shaped)
+    ran, model = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == {family: _marked(reason)}
+    assert f"-> INCONCLUSIVE:{reason} (status=draft)" in ran.out
+    assert lab.ledger().startswith(before) and lab.ledger().count(b"\n") == 2
+    if reason in NOT_SENT:
+        assert (ran.asked, model.calls) == ([], 0)  # M17
+    else:
+        assert model.calls  # M32
+        assert (ran.asked == []) == (reason == "identity_unsendable")
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+@pytest.mark.parametrize("reason", ONE_EACH)
+def test_i1107_once_repaired_it_is_settled(reason: str, fixed: bool, lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.site.fixed = fixed
+    for _ in range(2):  # the draft is taken up again each time
+        _break(lab, "xss", shaped=ONE_EACH[reason])
+        lab.go("validate")
+        assert lab.verdicts() == {"xss": _marked(reason)}
+    lab.config("xss")
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": REJECTED if fixed else CONFIRMED}
+
+
+@pytest.mark.parametrize("reason", [
+    "identity_no_session", "identity_missing", "identity_withheld"])
+def test_i1107_the_eleven_families_ask_the_same_question(reason: str, lab: Bench) -> None:
+    lab.drafted(*FAMILIES)
+    _break(lab, *FAMILIES, shaped=ONE_EACH[reason])
+    ran, model = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == dict.fromkeys(FAMILIES, _marked(reason))
+    assert (model.calls == 0) == (reason in NOT_SENT) == (ran.asked == [])
+
+
+@pytest.mark.parametrize("label", HEALTHY)
+@pytest.mark.parametrize("reason", ONE_EACH)
+@pytest.mark.parametrize("command", ["validate", "mcp", "campaign"])
+def test_i1107_either_side_of_idor_by_every_command(
+        command: str, reason: str, label: str, lab: Bench) -> None:
+    lab.drafted("idor")
+    _break(lab, "idor", shaped=ONE_EACH[reason], label=label)
+    ran, model = lab.go(command)
+    assert lab.verdicts() == {"idor": _marked(reason)}  # M11, M23
+    if reason in NOT_SENT:
+        assert (ran.asked, model.calls) == ([], 0)
+    else:
+        assert model.calls
+    if reason == "identity_unsendable" and command != "campaign":  # M32: what goes, goes
+        assert len(ran.asked) == (0 if label == "opA" else 2)
+    if command == "mcp":
+        answer = json.loads(ran.out)["result"]
+        assert answer["isError"] is False
+        assert f"INCONCLUSIVE:{reason} (status=draft)" in answer["content"][0]["text"]
+    if command == "campaign":
+        assert ran.code == 11
+        ((status, _event, cause),) = lab.items()
+        assert (status, cause) == ("needs_human", "EXHAUSTED_SCOPE_REFUSED"
+                                   if reason == "identity_withheld" else "EXHAUSTED_UNPROBED")
+        events = [row["last"]["event"] for path in lab.folder.rglob("*.jsonl")
+                  for row in lab.rows(str(path.relative_to(lab.folder)))
+                  if isinstance(row.get("last"), dict)]
+        assert "VALIDATE_UNPROBED" in events and "VALIDATE_REJECTED" not in events
+    else:
+        assert ran.code == 0
+
+
+@pytest.mark.parametrize("empty", HEALTHY)
+def test_i1107_what_was_not_sent_wins_over_the_other_side(empty: str, lab: Bench) -> None:
+    lab.drafted("idor")
+    lab.config("idor", ids={empty: {}})  # and the other label is missing
+    ran, model = lab.go("validate")
+    assert lab.verdicts() == {"idor": _marked("identity_missing")}  # M10
+    assert (ran.asked, model.calls) == ([], 0)
+
+
+@pytest.mark.parametrize("content", [None, '{"identities": {', "", "[]"],
+                         ids=["absent", "cut", "blank", "a list"])
+def test_i1107_the_automatic_validate_without_a_readable_file(
+        content: str | None, lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.leads()
+    lab.file(content)
+    ran, model = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == {"xss": _marked("identity_missing")}  # M15
+    assert ran.asked and model.calls == 0
+    lab.config("xss")
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": CONFIRMED}
+
+
+@pytest.mark.parametrize("facts", ["negative", "uncaptured", "none", "positive"])
+@pytest.mark.parametrize("reason", ONE_EACH)
+def test_i1107_the_outcome_of_each_family(
+        reason: str, facts: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shaped = ONE_EACH[reason]
+    gate = _gate(declared={"opB": ["https://h.test"]}) if shaped is None else _gate(_with(shaped))
+    for n, (family, persist) in enumerate((f, p) for f in FROZEN for p in (True, False)):
+        line, out, entered = _judge(
+            pipeline, family, facts, persist, tmp_path / str(n), monkeypatch, gate)
+        assert entered == (reason not in NOT_SENT)
+        if facts == "positive" and entered:  # M13: confirmed all the same
+            assert (line, repr(out)) == _frozen(family, facts, persist)
+            continue
+        said = json.loads(line)  # written even with persist_unprobed=False
+        assert (said["status"], said["validator"]["verdict"]) == _marked(reason)
+        assert said["validator"]["evidence_ref"] == (
+            "rs2" if entered and facts != "none" else "")
+        assert (out.probed, out.confirmed, out.finding.status) == (False, False, "draft")
+        assert (out.scope_refused, out.partial_refused, out.step_budget_exhausted) == (
+            reason == "identity_withheld", False, False)
+
+
+@pytest.mark.parametrize("reason", ["identity_no_session", "identity_unsendable"])
+def test_i1107_what_the_scope_refused_is_still_said(
+        reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M33: the flags of the re-test go through a mark untouched."""
+    gate = _gate(_with(ONE_EACH[reason]))
+    for n, (family, failed) in enumerate(
+            (f, x) for f in FROZEN for x in ("scope_denied", "partial_refused", "tool_error")):
+        line, out, _ = _judge(pipeline, family, "none", False, tmp_path / str(n), monkeypatch,
+                              gate, failed=failed)
+        assert _marked(reason)[1] in line and out.probed is False
+        assert (out.scope_refused, out.partial_refused) == (
+            failed == "scope_denied", failed == "partial_refused")
+
+
+# === I1108 the other drafts go on =============================================================
+
+
+@pytest.mark.parametrize("shaped", [_ABSENT, None], ids=["missing", "withheld"])
+@pytest.mark.parametrize("broken", ["xss", "ssti"])  # validate takes xss first
+def test_i1108_one_is_marked_the_other_is_settled(
+        broken: str, shaped: object, lab: Bench) -> None:
+    whose = {"xss": "opA", "ssti": "opB"}
+    more = {**_vertical("xss", "opA"), **_vertical("ssti", "opB")}
+    lab.config(**more)
+    assert lab.go("hunt")[0].code == 0 and lab.findings() == ["draft", "draft"]
+    label = whose[broken]
+    if shaped is None:
+        lab.config(declared={o: [lab.site.origin] for o in HEALTHY if o != label}, **more)
+    else:
+        lab.config(ids=_with(shaped, label), **more)
+    ran, _ = lab.go("validate")
+    reason = "identity_withheld" if shaped is None else "identity_missing"
+    other = next(f for f in whose if f != broken)
+    assert ran.code == 0 and not any("aborted" in line for line in ran.err)
+    assert lab.verdicts() == {broken: _marked(reason), other: CONFIRMED}
+
+
+@pytest.mark.parametrize("command", ["validate", "mcp"])
+def test_i1108_a_probe_the_model_turns_elsewhere_still_stops(command: str, lab: Bench) -> None:
+    """The net of BH73: the CONFIGURED identity is healthy, nothing is concluded. M22."""
+    lab.drafted("idor")
+    before, other = lab.ledger(), Flaws()
+    try:
+        config.scope_path(TARGET).write_text(json.dumps({
+            "assets": [lab.site.origin + "/", other.origin + "/"], "exclusions": []}), "utf-8")
+        ran, model = lab.go(command, Model(
+            lab.site, url_template=other.origin + "/o/{id}"))
+        assert model.calls == 1 and other.asked == [] == ran.asked
+    finally:
+        other.close()
+    assert lab.ledger() == before
+    _stopped(command, ran)
+
+
+def _stopped(command: str, ran: shape.Ran) -> None:
+    if command == "mcp":
+        answer = json.loads(ran.out)["result"]
+        assert answer["isError"] is True
+        assert answer["content"][0]["text"] == f"validate stopped: {bh73.WITHHELD}"
+    else:
+        assert ran.code == 1
+        assert f"error: validate aborted: IdentityNotDeclared: {bh73.WITHHELD}" in ran.err
+
+
+@pytest.mark.parametrize("command", ["validate", "mcp"])
+def test_i1108_a_label_the_model_picks_instead_still_stops(command: str, lab: Bench) -> None:
+    """M22 again: the right URL, with an identity that is loaded but not declared for it."""
+    lab.drafted("idor")
+    before = lab.ledger()
+    lab.config("idor", ids={**HEALTHY, "far": A},
+               declared={one: [lab.site.origin] for one in HEALTHY})
+    ran, _ = lab.go(command, Model(lab.site, identity_self="far"))
+    assert ran.asked == [] and lab.ledger() == before
+    _stopped(command, ran)
+
+
+def test_i1108_a_label_the_model_invents_still_stops(lab: Bench) -> None:
+    lab.drafted("xss")
+    before = lab.ledger()
+    ran, _ = lab.go("validate", Model(lab.site, identity="nobody"))
+    assert (ran.code, ran.asked, lab.ledger()) == (1, [], before)
+
+
+# === I1109 no immunity ========================================================================
+
+
+def test_i1109_an_anonymous_retest_the_operator_asked_for_concludes(lab: Bench) -> None:
+    """A healthy file whose vertical names nobody: the proof is NOT consulted. M14."""
+    lab.drafted("xss")
+    lab.site.fixed = True
+    lab.config("xss", label=None)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == {"xss": REJECTED}
+
+
+def test_i1109_a_label_in_the_proof_protects_nothing(
+        lab: Bench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lab.drafted("xss", ids={**HEALTHY, "opZ": A}, label="opZ")
+    lab.site.fixed = True
+    lab.config("xss")  # opZ is gone, the vertical names opA
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": REJECTED}
+    for n, family in enumerate(FROZEN):
+        line, _, _ = _judge(pipeline, family, "negative", True, tmp_path / str(n), monkeypatch,
+                            _gate(), _proof("opA", "nobody"))
+        assert '"verdict": "REJECTED"' in line and '"status": "retracted"' in line
+
+
+def test_i1109_the_automatic_path_reads_the_typed_proof_and_nothing_else(
+        lab: Bench, tmp_path: Path) -> None:
+    lab.site.public = True
+    lab.drafted("xss", label=None)  # nobody is named: an ordinary finding
+    lab.site.fixed = True
+    lab.leads()
+    lab.file(None)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == {"xss": REJECTED}  # M16
+    # neither a title nor a step of reproduction names an identity
+    told = Finding("fd_1", "", "hy_1", "XSS as opA", "HIGH", ["CWE-1"], ["W"],
+                   ["identity=opA"], Evidence("rq", "rs", "opA", True), None, "draft")
+    assert pipeline.proven_labels(told) == ()
+
+
+@pytest.mark.parametrize("labels,proven", [
+    ((), ()), ((None, None), ()), (("",), ()), ((None, "opA"), ("opA",)),
+    (("opA", "opB", "opA"), ("opA", "opB"))])
+def test_i1109_proven_labels(labels: tuple[str | None, ...], proven: tuple[str, ...]) -> None:
+    draft = Finding("fd_1", "", "hy_1", "t", "HIGH", [], [], [],
+                    Evidence("rq", "rs", "d", True, _proof(*labels)), None, "draft")
+    assert pipeline.proven_labels(draft) == proven
+
+
+def test_i1109_a_draft_of_the_free_hunt_names_no_identity(lab: Bench) -> None:
+    """Even under ``--as``: the model cannot buy its draft a protection. Hyp. 1416."""
+    lab.config()
+    page, marker = lab.site.origin + "/echo", "<bh77-zz>"
+    brain = evidence.Brain(page, [{"url": f"{page}?q=a"}, {"url": f"{page}?q={marker}"}],
+                           {"kind": "marker_raw_reflection", "marker": marker},
+                           ["baseline_ref", "response_ref"])
+    ran = lab.run("hunt", TARGET, "--as", "opA", "--goal", "look", "--max-steps", "5",
+                  brain=brain)
+    assert ran.code == 0 and shape.COOKIE in shape._cookies(ran)
+    (draft,) = cli._memory(TARGET).findings()
+    assert draft.status == "draft" and draft.evidence.replay is not None
+    assert [step.identity for step in draft.evidence.replay.steps] == [None, None]
+    assert pipeline.proven_labels(draft) == ()
+
+
+@pytest.mark.parametrize("reason", ["identity_incomplete", "identity_no_session"])
+def test_i1109_confirmed_wins_over_a_reason(reason: str, lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.site.public = True
+    _break(lab, "xss", shaped=ONE_EACH[reason])
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": CONFIRMED}  # M13
+
+
+def test_i1109_an_anonymous_confirmation_of_the_automatic_path(lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.site.public = True
+    lab.leads()
+    lab.file(None)
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": CONFIRMED}
+
+
+@pytest.mark.parametrize("public", [False, True])
+@pytest.mark.parametrize("label", HEALTHY)
+def test_i1109_idor_with_an_empty_side_is_never_confirmed(
+        label: str, public: bool, lab: Bench) -> None:
+    lab.drafted("idor")
+    lab.site.public = public
+    _break(lab, "idor", shaped={}, label=label)
+    ran, _ = lab.go("validate")
+    assert ran.asked and lab.verdicts() == {"idor": _marked("identity_no_session")}
+
+
+# === I1110 (e) no secret in what is said or written ===========================================
+
+NAMED: Final = "X-opA-name-DO-NOT-LEAK"
+LABEL: Final = "opA-label-DO-NOT-LEAK"
+SECRETIVE: Final[dict[str, tuple[str, object]]] = {
+    "missing": ("identity_missing", _ABSENT),
+    "withheld": ("identity_withheld", None),
+    "bad name": ("identity_unsendable", {f"{NAMED}:": SECRET}),
+    "bad value": ("identity_unsendable", {NAMED: SECRET + "\n"}),
+    "bad letter": ("identity_unsendable", {NAMED: SECRET + "\u00e9"}),
+    "dropped": ("identity_incomplete", {
+        NAMED: [SECRET], f"{NAMED}2": {SECRET: SECRET}, "headers": SECRET}),
+    "in headers": ("identity_incomplete", {"headers": {NAMED: SECRET}, "note": SECRET}),
+    "no value": ("identity_no_session", {NAMED: ""}),
+    "unlikely": ("identity_no_session", {f"__Host-{NAMED}": SECRET, "password": SECRET}),
+}
+
+
+def _spilt(lab: Bench, ran: shape.Ran) -> list[str]:
+    """Where a secret can be read: what the command said, what it wrote, and the verdicts."""
+    verdicts = [json.dumps(row["validator"]) for row in lab.rows("findings.jsonl")]
+    places = {"stdout": ran.out, "stderr": "\n".join(ran.err), "files": lab.written(),
+              "verdict": "\n".join(verdicts)}
+    found = [f"{place}: {what}" for place, text in places.items()
+             for what in (SECRET, NAMED, bh73._CLAIMS) if what.lower() in text.lower()]
+    # a label is public (hyp. 1394), but has no place in the mark nor in the line that shows it
+    return found + [f"{place}: label" for place in ("verdict", "stdout")
+                    if LABEL in places[place]]
+
+
+@pytest.mark.parametrize("command", ["validate", "mcp", "campaign"])
+@pytest.mark.parametrize("name", SECRETIVE)
+def test_i1110_nothing_secret_is_said_nor_written(
+        name: str, command: str, lab: Bench) -> None:
+    origins = {one: [lab.site.origin] for one in (LABEL, "opB")}
+    lab.config("idor", ids={LABEL: A, "opB": B}, label=LABEL, declared=origins)
+    assert lab.go("hunt")[0].code == 0 and lab.findings() == ["draft"]
+    reason, shaped = SECRETIVE[name]
+    ids = {"opB": B} if shaped is _ABSENT else {LABEL: A if shaped is None else shaped, "opB": B}
+    lab.config("idor", ids=ids, label=LABEL,
+               declared={"opB": origins["opB"]} if shaped is None else origins)
+    ran, _ = lab.go(command)
+    marks = [row["validator"]["verdict"] for row in lab.rows("findings.jsonl")
+             if row["validator"]]
+    assert marks and set(marks) == {f"INCONCLUSIVE:{reason}"}
+    assert all(MARK.fullmatch(mark) for mark in marks)  # M19
+    assert "trajectories.jsonl" in {p.name for p in lab.folder.rglob("*")}
+    assert _spilt(lab, ran) == []
+
+
+@pytest.mark.parametrize("leak", [SECRET, NAMED, LABEL])
+def test_i1110_witness_a_verdict_that_quotes_one_is_seen(
+        leak: str, lab: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    lab.drafted("xss")
+    monkeypatch.setattr(IdentityGate, "unusable", lambda *_a: f"identity_no_session {leak}")
+    lab.site.fixed = True
+    ran, _ = lab.go("validate")
+    ((_, verdict),) = lab.verdicts().values()
+    assert verdict and not MARK.fullmatch(verdict)
+    assert {"verdict", "stdout"} <= {place.split(":")[0] for place in _spilt(lab, ran)}
+
+
+# === I1112 the truth table of PLAN §BH77.2 ====================================================
+
+CARRIED: Final = ("", CONFIRMED, REJECTED)
+NO_SESSION: Final = ("identity_no_session",) + (_marked("identity_no_session"),) * 2
+INCOMPLETE: Final = ("identity_incomplete",) + (_marked("identity_incomplete"),) * 2
+UNSENDABLE: Final = ("identity_unsendable",) + (_marked("identity_unsendable"),) * 2
+LIMIT: Final = ("", REJECTED, REJECTED)  # hyp. 1412, 1424, 1428: a REAL draft is lost there
+_BEARER: Final = {"Authorization": A["Authorization"]}
+_UA: Final = {"User-Agent": "M"}
+# what is written -> (its reason, the draft when the flaw is there, when it is gone)
+TRUTH: Final[dict[str, tuple[object, tuple[str, Any, Any]]]] = {
+    "good": (A, CARRIED),
+    "good in headers": ({"headers": A}, CARRIED),
+    "good, User-Agent": ({**A, **_UA}, CARRIED),
+    "good, email": ({**A, "email": "a@b.test"}, CARRIED),
+    "X-Api-Key": ({"X-Api-Key": API_KEY}, CARRIED),
+    "good, note null": ({**A, "note": None}, CARRIED),
+    "good, meta object": ({**A, "meta": {"a": 1}}, CARRIED),
+    "good, roles list": ({**A, "roles": ["admin"]}, CARRIED),
+    "good, session object": ({**A, "session": {"expires": 1}}, CARRIED),
+    "good, X-Auth-Token empty": ({**A, "X-Auth-Token": ""}, CARRIED),
+    "good, X-Api-Key null": ({**A, "X-Api-Key": None}, CARRIED),
+    "Cookie, Authorization empty": ({**_COOKIE, "Authorization": ""}, CARRIED),
+    "Cookie, Authorization null": ({**_COOKIE, "Authorization": None}, CARRIED),
+    "good, headers {}": ({**A, "headers": {}}, CARRIED),
+    "good, headers without a session": ({**A, "headers": _UA}, CARRIED),
+    "good, X-Api-Key list": ({**A, "X-Api-Key": ["k"]},
+                             ("identity_incomplete", CONFIRMED, INCOMPLETE[2])),
+    "headers good, role": ({"headers": A, "role": "x"}, INCOMPLETE),
+    "headers good, X-Tenant": ({"headers": A, "X-Tenant": "a"}, INCOMPLETE),
+    "Cookie list": ({"Cookie": [shape.COOKIE]}, INCOMPLETE),
+    "Cookie list, X-Tenant": ({"Cookie": [shape.COOKIE], "X-Tenant": "a"}, INCOMPLETE),
+    "roles list alone": ({"roles": ["admin"]}, INCOMPLETE),
+    "{}": ({}, NO_SESSION),
+    "Cookie null": ({"Cookie": None}, NO_SESSION),
+    "User-Agent alone": (_UA, NO_SESSION),
+    "X-CSRF-Token alone": ({"X-CSRF-Token": "t"}, NO_SESSION),
+    "Cookie empty, User-Agent": ({"Cookie": "", **_UA}, NO_SESSION),
+    "Cookie sid=, Accept": ({"Cookie": "sid=", "Accept": "*/*"}, NO_SESSION),
+    "Authorization empty, X-Requested-With": (
+        {"Authorization": "", "X-Requested-With": "XMLHttpRequest"}, NO_SESSION),
+    "cookies, User-Agent": ({"cookies": shape.COOKIE, **_UA}, NO_SESSION),
+    "email, password": ({"email": "a@b.test", "password": "p"}, NO_SESSION),
+    "username, password": ({"username": "a", "password": "p"}, NO_SESSION),
+    "name, value": ({"name": "sid", "value": SECRET}, NO_SESSION),
+    "Cookie newline": ({"Cookie": shape.COOKIE + "\n"}, UNSENDABLE),
+    "Cookie, Authorization non ascii": (
+        {**_COOKIE, "Authorization": f"{A['Authorization']}\u00e9"}, UNSENDABLE),
+    "good, bad name": ({**A, "X-Bad:": "v"}, UNSENDABLE),
+    "good, bad value": ({**A, "X-Note": "caf\u00e9"}, UNSENDABLE),
+    "LIMIT Cookie empty, X-Tenant": ({"Cookie": "", "X-Tenant": "a"}, LIMIT),
+    "LIMIT Cookie false": ({"Cookie": False}, LIMIT),
+    "LIMIT Bearer without a token": ({"Authorization": "Bearer"}, LIMIT),
+    "LIMIT expired": ({"Cookie": "sid=expired"}, LIMIT),
+}
+
+
+@pytest.mark.parametrize("name", TRUTH)
+def test_i1112_each_row_by_the_command(name: str, lab: Bench) -> None:
+    shaped, (reason, there, gone) = TRUTH[name]
+    assert _gate(_with(shaped)).unusable("opA", "https://h.test/p") == reason
+    for fixed, wanted in ((False, there), (True, gone)):
+        lab.forget()
+        lab.site.fixed = False
+        lab.drafted("xss")
+        lab.site.fixed = fixed
+        _break(lab, "xss", shaped=shaped)
+        ran, _ = lab.go("validate")
+        assert ran.code == 0 and lab.verdicts() == {"xss": wanted}, fixed
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+@pytest.mark.parametrize("name", [
+    "Cookie empty, User-Agent", "good, note null", "headers good, role", "good, bad name"])
+def test_i1112_the_eleven_families(name: str, fixed: bool, lab: Bench) -> None:
+    shaped, (reason, there, gone) = TRUTH[name]
+    lab.drafted(*FAMILIES)
+    lab.site.fixed = fixed
+    _break(lab, *FAMILIES, shaped=shaped)
+    ran, model = lab.go("validate")
+    wanted = dict.fromkeys(FAMILIES, gone if fixed else there)
+    if reason == "identity_unsendable":  # only the token goes, and the other ten send nothing
+        assert {a.path for a in ran.asked} == {bh73.PROBES["jwt_probe"][0]}
+        if not fixed:
+            wanted["jwt"] = CONFIRMED
+    assert ran.code == 0 and model.calls and lab.verdicts() == wanted
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["empty Cookie", "note null"])
+@pytest.mark.parametrize("label", HEALTHY)
+@pytest.mark.parametrize("command", ["mcp", "campaign"])
+def test_i1112_by_mcp_and_campaign(command: str, label: str, kept: bool, lab: Bench) -> None:
+    """The flaw is gone. An empty session refutes nothing; a note beside a good one does not
+    keep the false positive."""
+    mine: Any = HEALTHY[label]
+    lab.drafted("idor")
+    lab.site.fixed = True
+    _break(lab, "idor", label=label,
+           shaped={"Cookie": "", **_UA} if kept else {**mine, "note": None})
+    lab.go(command)
+    assert lab.verdicts() == {"idor": _marked("identity_no_session") if kept else REJECTED}
+    if command == "campaign":
+        ((status, _, _),) = lab.items()
+        assert status == ("needs_human" if kept else "discarded")
+
+
+def test_i1112_a_header_that_cannot_be_sent_stops_nobody_else(lab: Bench) -> None:
+    more = {**_vertical("xss", "opA"), **_vertical("ssti", "opB")}
+    lab.config(**more)
+    assert lab.go("hunt")[0].code == 0 and lab.findings() == ["draft", "draft"]
+    lab.config(ids=_with({**A, "X-Bad:": "v"}), **more)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0
+    assert lab.verdicts() == {"xss": _marked("identity_unsendable"), "ssti": CONFIRMED}
+
+
+@pytest.mark.parametrize("family", ["xss", "csrf"])
+def test_i1112_an_anonymous_second_try_refutes_nothing(family: str, lab: Bench) -> None:
+    lab.drafted(family)
+    _break(lab, family, shaped={**A, "X-Bad:": "v"})
+    ran, model = lab.go("validate", Model(lab.site, anonymous=True))
+    assert model.calls == 3 and ran.asked and set(shape._cookies(ran)) == {None}
+    assert lab.verdicts() == {family: _marked("identity_unsendable")}
+
+
+def test_i1112_a_campaign_keeps_the_cause_of_a_refusal(lab: Bench) -> None:
+    """M33: the draft is marked for ITS reason, the item says that the scope refused."""
+    lab.drafted("idor")
+    _break(lab, "idor", shaped={})
+    ran, model = lab.go("campaign", Model(
+        lab.site, url_template="http://out-of-scope.invalid/o/{id}"))
+    assert model.calls and (ran.code, ran.asked) == (11, [])
+    assert lab.verdicts() == {"idor": _marked("identity_no_session")}
+    ((status, _, cause),) = lab.items()
+    assert (status, cause) == ("needs_human", "EXHAUSTED_SCOPE_REFUSED")
+
+
+# the closed lists, as PLAN §BH77.2 writes them
+SESSIONLESS: Final = (
+    "comment", "csrf-token", "description", "email", "id", "label", "login", "name", "note",
+    "pass", "passwd", "pwd", "role", "type", "user", "username", "x-csrf-token", "x-csrftoken",
+    "x-xsrf-token")
+CREDENTIAL: Final = (
+    "api-key", "apikey", "authorization", "cookie", "x-access-token", "x-api-key", "x-auth-token")
+
+
+def _reason(shaped: object) -> str:
+    return _gate({"opA": shaped}).unusable("opA", "https://h.test/p")
+
+
+def test_i1112_the_names_are_the_closed_lists() -> None:
+    assert (set(SESSIONLESS), set(CREDENTIAL)) == (
+        identity_carrier._SESSIONLESS, identity_carrier._CREDENTIAL)
+    unable = (*SESSIONLESS, *identity_carrier._UNLIKELY, "__Host-sid", "__Secure-sid", "Accept",
+              "Accept-Language", "Referer", "Sec-Fetch-Mode", "Origin", "User-Agent")
+    for name in (n for one in unable for n in (one, one.upper(), one.title())):
+        assert _reason({name: "v"}) == "identity_no_session", name
+        assert _reason({name: "v", "Cookie": "sid=1"}) == "", name
+        assert _reason({name: ["v"]}) == "identity_incomplete", name
+        assert _reason({name: ["v"], "Cookie": "sid=1"}) == "", name
+        assert _reason({"headers": {name: "v"}, "Cookie": "sid=1"}) == "", name
+    for name in (n for one in CREDENTIAL for n in (one, one.upper(), one.title())):
+        assert _reason({name: "v"}) == "", name
+        assert _reason({name: ["v"], "X-Tenant": "a"}) == "identity_incomplete", name  # M27
+        assert _reason({"X-Tenant": "a", name: {"k": "v"}}) == "identity_incomplete", name
+        for nothing in (None, [], {}):  # M30
+            assert _reason({name: nothing, "X-Tenant": "a"}) == "", name
+            assert _reason({name: nothing}) == "identity_no_session", name
+    for name in ("token", "session", "sid", "X-Tenant", "X-Session-Key", "X-Email", "Cookie2",
+                 "Tenant", "Origin-Key"):  # whole names: these only BEGIN like ordinary ones
+        assert _reason({name: "v"}) == "", name  # M31
+        assert _reason({name: ["v"], "X-Other": "v"}) == "", name  # M26, hyp. 1425
+        assert _reason({"headers": {name: "v"}, "X-Other": "v"}) == "identity_incomplete"  # M28
+
+
+@pytest.mark.parametrize("inner,reason", [
+    ({}, ""), (None, ""), ([], ""), ("", ""), ({"Cookie": ""}, ""), ({"Cookie": "sid="}, ""),
+    ({"Cookie": None}, ""), ({"role": "x", "User-Agent": "M"}, ""), ("text", ""),
+    (_COOKIE, "identity_incomplete"), ({"role": "x", **_BEARER}, "identity_incomplete"),
+    ({"Cookie": "x\n"}, "identity_incomplete")])  # lost, though it could not have been sent
+def test_i1112_a_headers_key_beside_an_able_header(inner: object, reason: str) -> None:
+    for name in ("headers", "Headers"):
+        assert _reason({name: inner, "X-Tenant": "a"}) == reason  # M28, M29
+        assert _reason({"X-Tenant": "a", name: inner}) == reason
+
+
+def test_i1112_every_dropped_key_counts_in_any_order() -> None:
+    key, note, inner = {"X-Api-Key": ["k"]}, {"note": ["n"]}, {"headers": _COOKIE}
+    for shaped, reason in (
+            ({**key, **note}, "identity_incomplete"), ({**inner, **note}, "identity_incomplete"),
+            ({**key, "headers": _UA}, "identity_incomplete"), ({**note}, "")):
+        for one in ({**shaped, "X-Tenant": "a"}, {"X-Tenant": "a", **shaped},
+                    dict(reversed([*shaped.items(), ("X-Tenant", "a")]))):
+            assert _reason(one) == reason, one
+    # nothing able is left: either a key that held something was dropped, or none was
+    for full, empty in (({"roles": ["a"]}, {"note": None}), ({"roles": ["a"]}, {"headers": {}}),
+                        ({"headers": _UA}, {"note": None}), ({"headers": _UA}, {"meta": {}})):
+        assert _reason({**full, **empty}) == "identity_incomplete"
+        assert _reason({**empty, **full}) == "identity_incomplete"
+        assert _reason({**empty, "role": "x"}) == "identity_no_session"
+
+
+# === I1111 one point, and the perimeter =======================================================
+
+
+def test_i1111_there_is_one_decision_point() -> None:
+    naming: set[str] = set()
+    callers: dict[str, set[str]] = {}
+    for where, node in shape._functions():
+        if any(isinstance(n, ast.Constant) and n.value == "retracted" for n in ast.walk(node)):
+            naming.add(where)
+        for name in shape._called(node):
+            callers.setdefault(name, set()).add(where)
+    assert naming == {
+        "orchestrator/pipeline.py:_settle",  # the only one that writes it
+        # these read the status of a finding: a NEW name here is to be looked at
+        "campaign/engine.py:reconcile",
+        "campaign/transitions.py:transition",
+        "memory/views.py:group_findings",
+        "training/export.py:label_episode",
+        "training/export.py:ledger_status",
+        "training/export.py:status"}
+    whole = (_SRC / "orchestrator" / "pipeline.py").read_text("utf-8")
+    assert whole.count('"retracted"') == 1
+    families = {f"orchestrator/pipeline.py:decide_validate_{f}" for f in FAMILIES}
+    ones = {f"orchestrator/pipeline.py:validate_{f}_one" for f in FAMILIES}
+    direct = {f"orchestrator/pipeline.py:validate_{f}_one" for f in ("idor", "jwt", "csrf")}
+    settling = {w for w in callers["_settle"] if w.startswith("orchestrator/")}
+    assert settling == direct | {f for f in families if f.split("validate_")[1] not in (
+        "idor", "jwt", "csrf")} and len(settling) == 11
+    assert callers["_untestable"] == ones
+    assert callers["proven_labels"] == {"orchestrator/pipeline.py:_settle"}
+    assert callers["unusable"] == {"orchestrator/pipeline.py:_untestable"}
+    # who has NO identity loaded, and when
+    assert callers["run_autovalidate"] == {"cli.py:_run_pure_autovalidate"}
+    assert callers["_run_pure_autovalidate"] == {"cli.py:cmd_validate"}
+
+
+def test_i1111_the_automatic_validate_runs_only_without_a_file() -> None:
+    command = next(n for w, n in shape._functions() if w == "cli.py:cmd_validate")
+    around = [n for n in ast.walk(command) if isinstance(n, ast.If)
+              and any("_run_pure_autovalidate" in shape._called(s) for s in n.body)]
+    assert [ast.unparse(n.test) for n in around] == [
+        "accounts is None and load_leads(args.target)"]
+
+
+def test_i1111_the_reasons_are_the_closed_list() -> None:
+    said = {n.value for where, node in shape._functions() for n in ast.walk(node)
+            if where in ("tools/identity_carrier.py:parse_identities",
+                         "tools/identity_carrier.py:unusable",
+                         "orchestrator/pipeline.py:_settle")
+            and isinstance(n, ast.Constant) and isinstance(n.value, str)
+            and n.value.startswith("identity_")}
+    assert said == REASONS and NOT_SENT == pipeline._NOT_SENT
+
+
+_CLOSE_SET: Final = {
+    "src/bughunter/tools/base.py",
+    "src/bughunter/tools/identity_carrier.py",
+    "src/bughunter/orchestrator/pipeline.py",
+    "src/bughunter/cli.py",
+    "src/bughunter/mcp/runtime.py",
+    "tests/test_validate_untestable.py",
+    "tests/test_model_hunt_identity.py",
+    "tests/test_escalation_availability.py",
+    "tests/test_hunter_toolbelt.py",
+}
+_FROZEN_ZONE: Final = tuple(f"src/bughunter/{name}" for name in (
+    "tools/http.py", "tools/proof.py", "tools/emit_finding.py", "tools/replay.py",
+    "tools/safety.py", "memory/ledger.py", "memory/replay.py", "orchestrator/autohunt.py",
+    "campaign", "tools/vuln"))
+
+
+def _git(*argv: str) -> subprocess.CompletedProcess[bytes] | None:
+    try:
+        return subprocess.run(["git", *argv], cwd=_REPO, capture_output=True, check=False)
+    except OSError:
+        return None
+
+
+def _lines(out: subprocess.CompletedProcess[bytes] | None) -> list[str]:
+    assert out is not None and out.returncode == 0
+    return [line for line in out.stdout.decode("utf-8").splitlines() if line.strip()]
+
+
+def test_i1111_changed_files_are_exactly_the_close_set() -> None:
+    probe = _git("cat-file", "-e", f"{_BASE}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable")
+    added = _lines(_git("log", "--no-renames", "--diff-filter=A", "--format=%H", "HEAD", "--",
+                        "tests/test_validate_untestable.py"))
+    rev = added[-1:]
+    changed = set(_lines(_git("diff", "--name-only", "--no-renames", _BASE, *rev)))
+    if not rev:  # working tree: git diff omits untracked new files
+        changed |= set(_lines(_git("ls-files", "--others", "--exclude-standard", "--",
+                                   "src", "tests")))
+    assert changed - {"PLAN.md"} == _CLOSE_SET
+    for path in _FROZEN_ZONE:
+        assert (_REPO / path).exists(), path
+        assert _lines(_git("diff", "--name-only", _BASE, *rev, "--", path)) == [], path

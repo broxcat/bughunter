@@ -866,6 +866,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_halt_engine.py", "tests/test_mcp_server.py", "tests/test_request_journal.py",
         # BH75 (PLAN §BH75.6): per-FILE, compensated by I1099 (exact list)
         "tests/test_accounts_identity_shape.py",
+        # BH77 (PLAN §BH77.6): per-FILE, compensated by I1111 (exact list)
+        "tests/test_validate_untestable.py",
     }
     assert changed <= allowed, changed - allowed
 

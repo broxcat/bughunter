@@ -2063,6 +2063,8 @@ def test_i1075_mcp_the_direct_probe_is_confined(
 def test_i1080_an_identity_that_was_not_sent_retracts_nothing(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
+    """BH77 (PLAN §BH77.6): an undeclared identity marks its draft, and no longer stops
+    ``validate``. The stop itself, for a probe the model turned elsewhere, is guarded by I1108."""
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
     idor_cli._wire(monkeypatch)
     idor_cli._write_scope_and_accounts()
@@ -2076,17 +2078,25 @@ def test_i1080_an_identity_that_was_not_sent_retracts_nothing(
         json.dumps({k: v for k, v in declared.items() if k != "model_hunt_identities"}), "utf-8")
     capsys.readouterr()
 
-    assert cli.main(["--model", CARD, "validate", target]) == 1
-    err = capsys.readouterr().err
-    assert f"validate aborted: IdentityNotDeclared: {WITHHELD}" in err
-    assert (folder / "findings.jsonl").read_bytes() == before
+    def marked(rows: int) -> None:
+        after = (folder / "findings.jsonl").read_bytes()
+        assert after.startswith(before) and after.count(b"\n") == rows
+        last = _rows(folder / "findings.jsonl")[-1]
+        assert (last["status"], last["validator"]["verdict"]) == (
+            "draft", "INCONCLUSIVE:identity_withheld")
+
+    assert cli.main(["--model", CARD, "validate", target]) == 0
+    said = capsys.readouterr()
+    assert "-> INCONCLUSIVE:identity_withheld (status=draft)" in said.out
+    assert "validate aborted" not in said.err
+    marked(2)
 
     net = Net()
     net.transport = idor_cli._mock_shop()
     with _mcp(net, idor_cli._Brain(), target) as runtime:
         error, text = _tool(runtime, "validate", {})
-    assert error and text == f"validate stopped: {WITHHELD}"
-    assert (folder / "findings.jsonl").read_bytes() == before
+    assert not error and "-> INCONCLUSIVE:identity_withheld (status=draft)" in text
+    marked(3)
 
     def broken(*_args: Any, **_kw: Any) -> Any:
         raise OSError("disk full")

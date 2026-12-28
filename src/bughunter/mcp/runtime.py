@@ -183,7 +183,7 @@ class McpRuntime:
         deps = RuntimeDeps(
             card=card, provider=provider, template=template, budget=budget, guard=self.guard,
             ctx=ctx, memory=self.memory, logger=logger, tools=tools, tool_specs=specs,
-            pkg_root=_PKG_ROOT, skills_root=assets.skills_root(),
+            pkg_root=_PKG_ROOT, skills_root=assets.skills_root(), identities=self._sessions,
         )
         return deps, provider
 

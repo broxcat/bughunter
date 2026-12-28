@@ -539,6 +539,17 @@ class IdentityGate(SessionStore):
         """Always ``KeyError``, known label or not, with a FIXED text."""
         raise KeyError("identities are lent to confined probes only")
 
+    def unusable(self, label: str, url: str) -> str:
+        """Why the identity of ``label`` would not travel to ``url``; "" when it would. Pure. One
+        of the fixed reasons of PLAN §BH77.2, which quotes nothing (BH77)."""
+        if label not in self._admitted:
+            return "identity_missing"
+        identity, allowed = self._admitted[label]
+        # Out of scope is not the identity's fault: the client refuses it in its own words.
+        if not _allows(url, allowed) and self._guard.covers_url(url):
+            return "identity_withheld"
+        return identity.defect
+
     def confine(self, probe: ProbeFactory, http: HttpClient) -> Tool:
         """The tool ``probe`` makes, with every ``run`` on a NEW probe and a NEW lease: nothing
         a run read or was allowed outlives it, and two simultaneous runs share nothing."""
@@ -635,6 +646,17 @@ _UNLIKELY: Final = frozenset({
     "asp.net_sessionid", "authorisation", "bearer", "connect.sid", "cookies", "header",
     "jsessionid", "password", "phpsessid", "set-cookie", "value"})
 _COOKIE_PREFIXES: Final = ("__host-", "__secure-")  # RFC 6265bis: the name of a cookie
+# Names that hold no session either: fields of a login form, notes on the account, anti-CSRF
+# tokens. With ``_ORDINARY`` and ``_UNLIKELY``, that is all: ANY other name may hold one, or an API
+# with a header of its own would never conclude (BH77, PLAN §BH77.2).
+_SESSIONLESS: Final = frozenset({
+    "comment", "csrf-token", "description", "email", "id", "label", "login", "name", "note",
+    "pass", "passwd", "pwd", "role", "type", "user", "username", "x-csrf-token", "x-csrftoken",
+    "x-xsrf-token"})
+# Names that hold nothing but a credential: one dropped is a session lost, whatever else is sent.
+_CREDENTIAL: Final = frozenset({
+    "api-key", "apikey", "authorization", "cookie", "x-access-token", "x-api-key",
+    "x-auth-token"})
 # The only KEY names ever printed: a secret typed in the place of a name is not one of them.
 _KEYS_SHOWN: Final = _UNLIKELY | {
     "accept", "api-key", "apikey", "authorization", "cookie", "email", "headers", "host", "name",
@@ -662,6 +684,24 @@ def _has_value(name: str, value: str) -> bool:
     if name.lower() != "cookie":
         return bool(value)
     return any(_cookie_value(pair) if "=" in pair else pair.strip() for pair in value.split(";"))
+
+
+def _improbable(name: str) -> bool:
+    return name.lower() in _UNLIKELY or name.lower().startswith(_COOKIE_PREFIXES)
+
+
+def _holds_session(name: str) -> bool:
+    """May a header of this name hold a session? On the name alone: its value is not judged."""
+    return not (_ORDINARY.fullmatch(name) or name.lower() in _SESSIONLESS or _improbable(name))
+
+
+def _loses_session(name: str, value: object) -> bool:
+    """Was a credential in this dropped key? Nothing was in ``null`` nor in an empty value."""
+    if name.lower() != "headers":
+        return bool(value) and name.lower() in _CREDENTIAL
+    return isinstance(value, Mapping) and any(
+        one and _has_value(str(key), str(one)) and _holds_session(str(key))
+        for key, one in value.items())
 
 
 def _means_identities(accounts: Mapping[str, object]) -> bool:
@@ -700,29 +740,35 @@ def parse_identities(
             notes.append(f"{who} : clé 'headers' dépliée (forme dépréciée)")
         headers: dict[str, str] = {}
         anonymous = True
+        # What decides ``defect`` (PLAN §BH77.2): a header that cannot be sent, a key that held
+        # something and is dropped, a session dropped for sure, a header that may hold one.
+        unsendable = dropped = lost = able = False
         for at, (key, value) in enumerate(raw.items(), 1):
             name = str(key)
             what = f"{who} : clé {_key_shown(name, at)}"
             if name.lower() == "headers":
                 notes.append(f"{what} ignorée : elle n'est dépliée que seule, et si sa valeur est "
                              "un objet")
+                dropped, lost = dropped or bool(value), lost or _loses_session(name, value)
                 continue
             if type(value) in _JSON_TYPES:
                 notes.append(f"{what} ignorée : valeur de type {_JSON_TYPES[type(value)]}, une "
                              "chaîne est attendue")
+                dropped, lost = dropped or bool(value), lost or _loses_session(name, value)
                 continue
             headers[name] = text = str(value)
             # Kept: without it the request would go anonymous, and conclude (PLAN §BH75.4).
             if not _HEADER_NAME.fullmatch(name):
                 notes.append(f"{what} : nom d'en-tête invalide, {_LOST}")
-                anonymous = False
+                anonymous, unsendable = False, True
             elif text and not (text.isascii() and _HEADER_VALUE.fullmatch(text)):
                 notes.append(f"{what} : valeur avec espace ou saut de ligne au bord, caractère de "
                              f"contrôle ou non ASCII, {_LOST}")
-                anonymous = False
+                anonymous, unsendable = False, True
             elif _has_value(name, text):
                 anonymous = False
-                if name.lower() in _UNLIKELY or name.lower().startswith(_COOKIE_PREFIXES):
+                able = able or _holds_session(name)
+                if _improbable(name):
                     notes.append(f"{what} : nom d'en-tête improbable, envoyé tel quel ; un cookie "
                                  "va dans 'Cookie', un jeton dans 'Authorization'")
             else:
@@ -731,7 +777,10 @@ def parse_identities(
             notes.append(f"{who} ne porte aucun en-tête ; les requêtes seront anonymes"
                          if label == used else
                          f"{who} sans en-tête utilisable : une requête qui la porte est anonyme")
-        found.append(Identity(label, headers))
+        defect = ("identity_unsendable" if unsendable else
+                  "identity_incomplete" if lost or (dropped and not able) else
+                  "" if able else "identity_no_session")
+        found.append(Identity(label, headers, defect))
     return found, notes
 
 
@@ -787,7 +836,9 @@ def identity_gate(
 
 
 class IdentityNotDeclared(Exception):
-    """Stops ``validate``: a re-test that could not be SENT must not retract its draft. Neither
+    """Stops ``validate``: a re-test that could not be SENT must not retract its draft. Since BH77
+    (PLAN §BH77.4) an identity the CONFIGURATION cannot send there marks its draft beforehand;
+    this is the net below, for a probe the MODEL turned to an origin not declared. Neither
     ``ValueError`` nor ``RuntimeError``, which ``run_react`` turns into an observation."""
 
 

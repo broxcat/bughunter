@@ -1930,7 +1930,9 @@ S18D_CLI_PINS = {
     "_build_deps": "fc3301283cebd7fd8a590638f25f2d8dc774ffcb06b71ab1cc886e272113f441",
     # GUIDE1 (PLAN §GUIDE1.7): RECALCULATED LIVE (compensated by I824) — _card_deps now sets
     # operator_context=load_operator_context(config.target_dir(target)) on the RuntimeDeps.
-    "_card_deps": "0886109a2f2fb734846133ecdd4513551829fe576909896439fc03131e2fc8aa",
+    # BH77 (PLAN §BH77.6): RECALCULATED LIVE, compensated by I1107 — it hands the identity gate to
+    # RuntimeDeps (was 0886109a2f2fb734846133ecdd4513551829fe576909896439fc03131e2fc8aa at 734c3b0).
+    "_card_deps": "66bd0f87d2b4b1872457cf2ae3c78793797ca582fa7e108ed7d9a8c03d265a70",
     "_collecting_reporter": "a812981ef5d5622f050866db4360f2ea9e3e6a5ef03b7340194e65cf44f3f26f",
     "_outside_window": "c95a4efac5d51850e35f0a03c709da07f275fc4bef0d8bc1f5b4f277f7ab7e2b",
     "_unreachable_reporter": "12d925993c9af586b38f2f5163951a109f47bca30ea18a7172239fcb3ca26744",
@@ -2019,7 +2021,10 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # parse_identities, minus the now-unused Identity (was
 # 895be42987ceb248048beb3c2b67032de0efc80694e8b80d36a3f097382f84f4 at d4c20a0); no new NAME,
 # CLI_IMPORTS_SHA_BASE untouched.
-CLI_IMPORTS_SHA = "8d11369965f30b250ce920c6e95387099c5ce35a0685ec8747b92cba1bae88a0"
+# BH77 (PLAN §BH77.6): RECALCULATED LIVE for IdentityGate (tools.identity_carrier), compensated by
+# I1107 (was 8d11369965f30b250ce920c6e95387099c5ce35a0685ec8747b92cba1bae88a0 at 734c3b0); no new
+# NAME, CLI_IMPORTS_SHA_BASE untouched.
+CLI_IMPORTS_SHA = "32b2f344f8f11e29d917fdfb9874805bbf7d9f7485075eea3cb52d91fd8d7b64"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",

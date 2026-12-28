@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 from bughunter.agents.base import (
@@ -39,6 +39,7 @@ from bughunter.memory.durable import atomic_write_text
 from bughunter.memory.replay import ReplayProof
 from bughunter.security import ScopeGuard
 from bughunter.tools.base import RunCtx, Tool
+from bughunter.tools.identity_carrier import IdentityGate
 from bughunter.tools.proof import unsent_proof
 from bughunter.tools.recon.params import config_params
 
@@ -332,7 +333,8 @@ class ValidateOutcome:
     family: Family
     probed: bool
     confirmed: bool
-    finding: Finding | None          # written (validated|retracted); None iff unprobed & dropped
+    # written (validated|retracted, or draft marked INCONCLUSIVE); None iff unprobed & dropped
+    finding: Finding | None
     digest: FactsDigest
     # v1.13 (S1.5-3): unprobed because the step budget ran out. ``finding`` may still be set
     # with persist_unprobed=True (the historical CLI path writes ``retracted`` as before).
@@ -380,6 +382,9 @@ class RuntimeDeps:
     tool_specs: list[ToolSpec]
     pkg_root: Path
     skills_root: Path
+    # BH77 (PLAN §BH77.2): the gate the tools borrow identities from, asked by ``validate`` whether
+    # the configured one would travel. None => never asked, every re-test concludes (as before).
+    identities: IdentityGate | None = None
     # S2.5-2 (§H.2(b)): the shared HttpClient's emission counter, passed to run_react by
     # _subtask. None => every scope refusal stays "scope_denied" (as before).
     sent_count: SentCounter | None = None
@@ -508,6 +513,65 @@ def _evidence(facts: Mapping[str, Any]) -> Evidence:
         diff=str(facts.get("diff", "")), captured=True,
         replay=replay if isinstance(replay, ReplayProof) else None,
     )
+
+
+# BH77 (PLAN §BH77.2): the reasons for which the re-test would stop ``validate`` dead: neither the
+# model nor the probe is run. ``identity_unsendable`` is not one: jwt sends its token alone.
+_NOT_SENT: Final = frozenset({"identity_missing", "identity_withheld"})
+
+
+def proven_labels(finding: Finding) -> tuple[str, ...]:
+    """The identity labels of the steps of ``finding.evidence.replay``; () without a proof."""
+    proof = finding.evidence.replay
+    if proof is None:
+        return ()
+    return tuple(dict.fromkeys(step.identity for step in proof.steps if step.identity))
+
+
+def _untestable(deps: RuntimeDeps, ep: Endpoint, labels: Sequence[str | None]) -> str:
+    """Why the identities the CONFIGURATION names could not re-test ``ep``; "" when all of them
+    travel, when none is named, or without a gate. A reason of ``_NOT_SENT`` wins over another.
+    Neither the proof of the draft nor what the model writes is read here."""
+    if deps.identities is None:
+        return ""
+    reasons = [deps.identities.unusable(label, ep.url) for label in labels if label]
+    return next((why for why in reasons if why in _NOT_SENT), next(filter(None, reasons), ""))
+
+
+def _settle(
+    memory: Memory, model_id: str, finding: Finding, family: Family,
+    facts: dict[str, Any] | None, confirmed: bool, *, untestable: str | None,
+    persist_unprobed: bool, scope_refused: bool, partial_refused: bool,
+    step_budget_exhausted: bool,
+) -> ValidateOutcome:
+    """THE decision point of the eleven families (PLAN §BH77.2): validated, retracted, or a draft
+    marked ``INCONCLUSIVE:<reason>`` when the vulnerability was not seen AND an identity could not
+    be carried. That is no refutation: the draft waits for a usable identity. ``untestable`` is a
+    reason, "" for none, or None when the caller had NO identity loaded: a draft proven with one
+    is then not testable either. The mark holds a reason of the closed list, nothing else."""
+    if untestable is None:
+        untestable = "identity_missing" if proven_labels(finding) else ""
+    marked = bool(untestable) and not confirmed
+    digest = digest_facts(family, facts)
+    if marked:
+        verdict, status = f"INCONCLUSIVE:{untestable}", "draft"
+        # the cause a campaign reports; a refusal of the scope itself is never erased
+        scope_refused = scope_refused or untestable == "identity_withheld"
+    elif facts is None and not persist_unprobed:
+        return ValidateOutcome(finding.id, family, probed=False, confirmed=False,
+                               finding=None, digest=digest, scope_refused=scope_refused,
+                               partial_refused=partial_refused,
+                               step_budget_exhausted=step_budget_exhausted)
+    else:
+        verdict, status = ("CONFIRMED", "validated") if confirmed else ("REJECTED", "retracted")
+    saved = memory.add_finding(replace(
+        finding, ts="", status=status, validator=ValidatorVerdict(
+            verdict=verdict, independent=True, model_id=model_id,
+            evidence_ref=str((facts or {}).get("response_ref", "")))))
+    return ValidateOutcome(finding.id, family, probed=facts is not None and not marked,
+                           confirmed=confirmed, finding=saved, digest=digest,
+                           scope_refused=scope_refused, partial_refused=partial_refused,
+                           step_budget_exhausted=step_budget_exhausted)
 
 
 def run_recon(deps: RuntimeDeps, base: str) -> list[Endpoint]:
@@ -664,34 +728,22 @@ def validate_idor_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (attacker, victim))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "idor_probe")
-    digest = digest_facts("idor", facts)
     confirmed = bool(facts and facts.get("cross_user_access") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "idor", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        deps.memory, deps.card.id, finding, "idor", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "idor", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt(
@@ -842,32 +894,20 @@ def decide_validate_cmdi(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_cmdi_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("cmdi", facts)
     confirmed = bool(facts and facts.get("executed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "cmdi", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "cmdi", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "cmdi", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_cmdi_one(
@@ -888,7 +928,8 @@ def validate_cmdi_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -897,7 +938,7 @@ def validate_cmdi_one(
     facts = _last_facts(steps, "cmdi_probe")
     return decide_validate_cmdi(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
@@ -1046,32 +1087,20 @@ def decide_validate_xss(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_xss_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("xss", facts)
     confirmed = bool(facts and facts.get("reflected_unescaped") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "xss", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "xss", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "xss", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_xss_one(
@@ -1092,7 +1121,8 @@ def validate_xss_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -1101,7 +1131,7 @@ def validate_xss_one(
     facts = _last_facts(steps, "xss_probe")
     return decide_validate_xss(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
@@ -1255,32 +1285,20 @@ def decide_validate_ssti(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_ssti_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("ssti", facts)
     confirmed = bool(facts and facts.get("evaluated") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "ssti", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "ssti", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "ssti", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_ssti_one(
@@ -1301,7 +1319,8 @@ def validate_ssti_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -1310,7 +1329,7 @@ def validate_ssti_one(
     facts = _last_facts(steps, "ssti_probe")
     return decide_validate_ssti(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
@@ -1462,32 +1481,20 @@ def decide_validate_open_redirect(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_open_redirect_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("open_redirect", facts)
     confirmed = bool(facts and facts.get("redirected_offsite") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "open_redirect", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "open_redirect", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "open_redirect", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_open_redirect_one(
@@ -1508,7 +1515,8 @@ def validate_open_redirect_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -1517,7 +1525,7 @@ def validate_open_redirect_one(
     facts = _last_facts(steps, "open_redirect_probe")
     return decide_validate_open_redirect(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
@@ -1664,32 +1672,20 @@ def decide_validate_cors(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_cors_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("cors", facts)
     confirmed = bool(facts and facts.get("reflected_with_credentials") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "cors", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "cors", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "cors", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_cors_one(
@@ -1709,7 +1705,8 @@ def validate_cors_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -1718,7 +1715,7 @@ def validate_cors_one(
     facts = _last_facts(steps, "cors_probe")
     return decide_validate_cors(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
@@ -1872,32 +1869,20 @@ def decide_validate_path_traversal(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_path_traversal_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("path_traversal", facts)
     confirmed = bool(facts and facts.get("traversed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "path_traversal", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "path_traversal", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "path_traversal", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_path_traversal_one(
@@ -1918,7 +1903,8 @@ def validate_path_traversal_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -1927,7 +1913,7 @@ def validate_path_traversal_one(
     facts = _last_facts(steps, "path_traversal_probe")
     return decide_validate_path_traversal(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
@@ -2108,32 +2094,20 @@ def decide_validate_nosqli(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_nosqli_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("nosqli", facts)
     confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "nosqli", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "nosqli", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "nosqli", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_nosqli_one(
@@ -2154,7 +2128,8 @@ def validate_nosqli_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -2163,7 +2138,7 @@ def validate_nosqli_one(
     facts = _last_facts(steps, "nosqli_probe")
     return decide_validate_nosqli(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
@@ -2309,34 +2284,22 @@ def validate_jwt_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "jwt_probe")
-    digest = digest_facts("jwt", facts)
     confirmed = bool(facts and facts.get("accepted") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "jwt", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        deps.memory, deps.card.id, finding, "jwt", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "jwt", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_jwt(
@@ -2492,34 +2455,22 @@ def validate_csrf_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "csrf_probe")
-    digest = digest_facts("csrf", facts)
     confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "csrf", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=_scope_refused(steps, facts),
-                               partial_refused=_partial_refused(steps, facts),
-                               step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=deps.card.id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        deps.memory, deps.card.id, finding, "csrf", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=_scope_refused(steps, facts),
+        partial_refused=_partial_refused(steps, facts),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
     )
-    saved = deps.memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "csrf", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=_scope_refused(steps, facts),
-                           partial_refused=_partial_refused(steps, facts),
-                           step_budget_exhausted=_budget_cause(steps, facts, max_steps))
 
 
 def run_hunt_csrf(
@@ -2737,32 +2688,20 @@ def decide_validate_sqli(
     facts: dict[str, Any] | None, *, persist_unprobed: bool = True,
     scope_refused: bool = False, partial_refused: bool = False,
     step_budget_exhausted: bool = False,
+    untestable: str | None = None,
 ) -> ValidateOutcome:
     """Decision tail of :func:`validate_sqli_one` (PURE; PLAN §S10-C3.5).
 
     Byte-identical move; ``model_id`` is the sole model/auto variation point.
+    ``untestable`` (PLAN §BH77.2): None when the caller had no identity loaded at all.
     """
-    digest = digest_facts("sqli", facts)
     confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
-    if facts is None and not persist_unprobed:
-        return ValidateOutcome(finding.id, "sqli", probed=False, confirmed=False,
-                               finding=None, digest=digest,
-                               scope_refused=scope_refused,
-                               partial_refused=partial_refused,
-                               step_budget_exhausted=step_budget_exhausted)
-    verdict = ValidatorVerdict(
-        verdict="CONFIRMED" if confirmed else "REJECTED", independent=True,
-        model_id=model_id, evidence_ref=str((facts or {}).get("response_ref", "")),
+    return _settle(
+        memory, model_id, finding, "sqli", facts, confirmed,
+        untestable=untestable, persist_unprobed=persist_unprobed,
+        scope_refused=scope_refused, partial_refused=partial_refused,
+        step_budget_exhausted=step_budget_exhausted,
     )
-    saved = memory.add_finding(
-        replace(finding, ts="", validator=verdict,
-                status="validated" if confirmed else "retracted")
-    )
-    return ValidateOutcome(finding.id, "sqli", probed=facts is not None,
-                           confirmed=confirmed, finding=saved, digest=digest,
-                           scope_refused=scope_refused,
-                           partial_refused=partial_refused,
-                           step_budget_exhausted=step_budget_exhausted)
 
 
 def validate_sqli_one(
@@ -2796,7 +2735,8 @@ def validate_sqli_one(
         claim, finding.repro_steps, load_skill_md(deps.skills_root, "validate"),
         deps.template, deps.card.reasoning, tool_specs=deps.tool_specs,
     )
-    steps = _subtask(
+    untestable = _untestable(deps, ep, (identity,))
+    steps = [] if untestable in _NOT_SENT else _subtask(
         deps, "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
@@ -2805,7 +2745,7 @@ def validate_sqli_one(
     facts = _last_facts(steps, "sqli_probe")
     return decide_validate_sqli(
         deps.memory, deps.card.id, finding, ep, point, facts,
-        persist_unprobed=persist_unprobed,
+        persist_unprobed=persist_unprobed, untestable=untestable,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),

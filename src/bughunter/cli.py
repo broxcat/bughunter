@@ -299,6 +299,7 @@ from bughunter.tools.emit_finding import EmitFinding
 from bughunter.tools.http import HttpClient
 from bughunter.tools.identity_carrier import (
     NO_IDENTITY,
+    IdentityGate,
     IdentityOptInError,
     announce_identities,
     announce_idle_label,
@@ -502,6 +503,7 @@ def _card_deps(shared: _SharedRuntime, card: ModelCard, target: str) -> RuntimeD
         card=card, provider=halting, template=template, budget=budget, guard=shared.guard,
         ctx=ctx, memory=shared.memory, logger=logger, tools=shared.tools,
         tool_specs=shared.tool_specs, pkg_root=_PKG_ROOT, skills_root=assets.skills_root(),
+        identities=shared.sessions if isinstance(shared.sessions, IdentityGate) else None,
         sent_count=lambda: shared.http.sent_count,
         # GUIDE1 (PLAN §GUIDE1.3): the ONE wiring point — surface AND hunt (model path) get the
         # operator steering of ``context.md``; "" when absent/defective (fail-closed). The
