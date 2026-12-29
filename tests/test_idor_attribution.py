@@ -23,6 +23,17 @@ word taken for a scheme; M26 no scheme in a cookie; M27 one of the closed list l
 M30 the new bystander cookies left out; M41 ``MASK_MIN`` off by one; M42 a cookie without ``=``
 dropped; M43 a default given to a ``url_template`` left out; M44 the URL of the model overwritten.
 (M18, M19 and M31 to M40 went to BH-80 with the comparison of URLs.)
+
+BH80 (PLAN §BH80.7): the model's URL must aim at the OBJECT of the lead. Mutants killed:
+M45 the binding no longer judges the URL (the catalogue is a false positive again); M46 R1 skipped
+(a URL without ``{id}`` retracts a real draft again, hyp. 1452); M47 ``object_mismatch`` absent from
+``_UNPROVEN`` (the hunt stderr line raises); M48 R2 origins not compared; M49 a different segment
+accepted; M50 a segment added/removed accepted; M51 a trailing extension tolerated; M52 a trailing/
+doubled slash or an encoding not normalised (a real lead form is lost); M53 a parameter added/
+repeated/re-valued accepted; M54 ``[…]`` dropped from a query name; M55 an id value not read via
+``templated_path``; M56 a named placeholder (``{orderId}``/``<int:id>``/``:id``) not recognised;
+M57 a plain word taken for an id. M58, M59 (TEST-ONLY, ``identity_carrier`` unchanged): the two
+surviving SUFFIX mutants on set-aside header/cookie names.
 """
 
 from __future__ import annotations
@@ -415,6 +426,27 @@ def test_i1115_a_bystander_cookie_counts_only_alone(name: str) -> None:
     assert _doubts(cookie(f"s=1; z{ones}"), cookie(f"s=1; z{twos}")) == {""}
 
 
+# BH80 (PLAN §BH80.6): TEST-ONLY completion of the two SUFFIX mutants left alive in BH78
+# (identity_carrier UNCHANGED). The names/patterns are matched by a SUFFIX, not by equality.
+@pytest.mark.parametrize(
+    "name", ["X-Forwarded-Gateway", "X-Forwarded-Client", "X-Forwarded-Region"])
+def test_i1115_an_unknown_forwarded_header_still_tells_two_users_apart(name: str) -> None:
+    # M58: an x-forwarded-<unknown>, OUT of the list (for/host/proto/port/server/scheme/prefix), is
+    # NOT a bystander; turning the list into a wildcard would set it aside by mistake.
+    assert _doubts({**_C, name: "1"}, {**_C, name: "2"}) == {""}
+
+
+@pytest.mark.parametrize("stem", ["_ga_X9", "_gatABC", "_hjFoo", "__RequestVerificationToken_Z9"])
+def test_i1115_a_bystander_cookie_keeps_its_suffix_set_aside(stem: str) -> None:
+    # M59: _ga_*, _gat*, _hj*, __RequestVerificationToken* are matched WITH their suffix; turning
+    # the ``*`` into equality would count the suffixed cookie as a distinguisher by mistake.
+    def cookie(text: str) -> Headers:
+        return {"Cookie": text}
+
+    assert _doubts(cookie(f"s=1; {stem}=1"), cookie(f"s=1; {stem}=2")) == {"identity_shared"}
+    assert _doubts(cookie(f"{stem}=1"), cookie(f"{stem}=2")) == {""}  # alone: a distinguisher
+
+
 # === I1113 (a) a real IDOR ====================================================================
 
 
@@ -470,14 +502,8 @@ def test_i1113_each_distinct_row_on_a_server_that_reads_it(
     assert lab.verdicts() == {"idor": CONFIRMED}
 
 
-@pytest.mark.parametrize("added", ["?format=json", "?a=1&b="])
-def test_i1113_a_parameter_the_model_adds_loses_nothing(added: str, lab: Bench) -> None:
-    lab.config("idor")
-    for command in ("hunt", "validate"):
-        ran, _ = lab.go(command, Model(
-            lab.site, url_template=lab.site.origin + "/o/{id}" + added))
-        assert ran.code == 0 and [a.path for a in ran.asked][1] == "/o/2" + added
-    assert lab.verdicts() == {"idor": CONFIRMED}
+# BH80 (PLAN §BH80.6): the clause "a parameter the model adds is confirmed as at 5d87d45" is
+# REMOVED — an added parameter is now object_mismatch (table URLS, "a parameter added").
 
 
 # === I1114 (b) a server that keeps its users apart ============================================
@@ -583,13 +609,18 @@ def test_i1115_validate_keeps_the_draft(
 
 @pytest.mark.parametrize("command", ["hunt", *VALIDATES])
 def test_i1115_whatever_the_url_of_the_model_is(command: str, lab: Bench) -> None:
-    """Every user may read this one: with one session on both sides it proves nothing either."""
-    if command != "hunt":
-        lab.drafted("idor")
+    """A catalogue the LEAD itself points at, read by every user: with one session on both sides it
+    still proves nothing (identity_shared). BH80: the model writes the lead's OWN object, so the
+    probe runs and the identity check (BH78) is what concludes."""
+    catalogue = {"/lib/{id}": [1, 2]}
+    url = lab.site.origin + "/lib/{id}"
     _serve(lab.site)
-    lab.config("idor", ids={"opA": B, "opB": B})
-    ran, _ = lab.go(command, Scripted(
-        lab.site, {"url_template": lab.site.origin + "/lib/{id}"}))
+    if command != "hunt":  # a real draft, found with two distinct sessions at the lead's object
+        lab.config(id_map=catalogue, attacker="opA", victim="opB")
+        assert lab.go("hunt", Scripted(lab.site, {"url_template": url}))[0].code == 0
+        assert lab.findings() == ["draft"]
+    lab.config(id_map=catalogue, attacker="opA", victim="opB", ids={"opA": B, "opB": B})
+    ran, _ = lab.go(command, Scripted(lab.site, {"url_template": url}))
     assert [a.status for a in ran.asked[:4]] == [200, 200, 200, 401]
     if command == "hunt":
         _left_alone(lab, ran, "identity_shared")
@@ -727,12 +758,6 @@ def test_i1116_a_side_without_a_session(lab: Bench) -> None:
 # === I1117 (d) nothing else changes ===========================================================
 
 
-def _this_commit() -> list[str]:
-    """The commit that adds this file; nothing while it is not committed."""
-    return bh77._lines(bh77._git("log", "--no-renames", "--diff-filter=A", "--format=%H", "HEAD",
-                                 "--", "tests/test_idor_attribution.py"))[-1:]
-
-
 def _former(name: str, path: str) -> str:
     out = bh77._git("show", f"{_BASE}:{path}")
     if out is None or out.returncode != 0:
@@ -840,7 +865,10 @@ def test_i1117_the_outcome_of_a_hunt_that_proved_nothing(
 
 
 def test_i1117_the_runtime_is_not_changed_by_the_binding() -> None:
-    claim = {"identity_self": "a", "identity_other": "b", "id_self": 1, "id_other": 2, "x": 3}
+    # BH80 (PLAN §BH80.6): the binding now JUDGES the model's URL; the lead comes from the claim.
+    lead = "http://h.test/o/{id}"
+    claim = {"identity_self": "a", "identity_other": "b", "id_self": 1, "id_other": 2,
+             "url_template": lead, "x": 3}
     ran: list[dict[str, Any]] = []
     result = ToolResult(tool="idor_probe", summary="s", raw_ref="r", truncated=False,
                         facts={"cross_user_access": True, "unproven": ""},
@@ -855,15 +883,26 @@ def test_i1117_the_runtime_is_not_changed_by_the_binding() -> None:
     assert deps.tools["idor_probe"] is probe and bound.tools["xss_probe"] is other
     tool = bound.tools["idor_probe"]
     assert (tool.name, tool.category) == ("idor_probe", "AUTHENTICATED_TESTING")
-    mine = {"id_self": 9, "note": "kept"}
-    nothing: Any = None
-    assert tool.run(mine, nothing, nothing) is result and mine == {"id_self": 9, "note": "kept"}
     fixed = {"identity_self": "a", "identity_other": "b", "id_self": 1, "id_other": 2}
-    assert ran == [{"note": "kept", **fixed}]  # M43: no URL given, none added
-    for url in ("http://h.test/x/{id}", "HTTP://H.test:80//%6F/{id}/?a=1&a=2;b#c", " /o/{id}\t",
-                "http://h.test/o/%7Bid%7D", "http://h.test/o/2", "/o/\u00e9{id}", "", None, 7):
-        assert tool.run({"url_template": url}, nothing, nothing) is result
-        assert ran[-1] == {"url_template": url, **fixed} and ran[-1]["url_template"] is url  # M44
+    nothing: Any = None
+    # the URL wholly LEFT OUT passes through unchanged, ids/identities added (M43 / M44)
+    mine = {"id_self": 9, "note": "kept"}
+    assert tool.run(mine, nothing, nothing) is result and mine == {"id_self": 9, "note": "kept"}
+    assert ran == [{"note": "kept", **fixed}]
+    # the EXACT lead object goes to the probe, URL untouched, nothing added (M44)
+    assert tool.run({"url_template": lead}, nothing, nothing) is result
+    assert ran[-1] == {"url_template": lead, **fixed} and ran[-1]["url_template"] is lead
+    # every DEVIATION is answered with object_mismatch and the probe is NOT run (M45)
+    before = len(ran)
+    for url in ("http://h.test/x/{id}", "http://h.test/o/{id}/avatar", "http://h.test/o/{id}.json",
+                "http://h.test/o/{id}?view=public", "https://h.test/o/{id}",
+                "http://h.test/o/%7Bid%7D", " /o/{id}\t", "http://h.test/o/2", "", 7):
+        out = tool.run({"url_template": url}, nothing, nothing)
+        assert out is not result and out.facts == {
+            "cross_user_access": False, "unproven": "object_mismatch", "captured": False}
+        assert (out.tool, out.raw_ref, out.replay) == ("idor_probe", "", None)
+        assert "INCONCLUSIVE:object_mismatch" in out.summary
+    assert len(ran) == before  # no deviation ever reached the probe
     without: Any = pipeline.RuntimeDeps(*[None] * 8, tools={},  # type: ignore[arg-type]
                                         tool_specs=[], pkg_root=_SRC, skills_root=_SRC)
     assert pipeline._bound_idor(without, claim) is without
@@ -899,14 +938,21 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
 
 
 PAGES: Final = "/index?page=order&id={id}"
-# WRITTEN here from a run of 5d87d45, never to be recomputed with newer code: what ``hunt``, then
-# each of VALIDATES on a real draft, gives as (exit code, status and verdict, endpoint tested?).
+# BH80 (PLAN §BH80.3): what ``hunt``, then each of VALIDATES on a real draft, gives as
+# (exit code, status and verdict, endpoint tested?). NOTHING/FOUND/STOPPED are WRITTEN from a run
+# of 5d87d45 and never recomputed; MISMATCH is the new issue BH80 adds.
 Row = tuple[int, tuple[str, str | None] | None, bool]
 FOUND: Final[tuple[Row, ...]] = ((0, ("draft", None), True), *[(0, CONFIRMED, True)] * 3)
 NOTHING: Final[tuple[Row, ...]] = ((0, None, True), *[(0, REJECTED, True)] * 3)
-# the probe refuses a URL without {id}; the command stops when there is no URL at all
-REFUSED: Final[tuple[Row, ...]] = (
-    (0, None, False), (0, REJECTED, True), (0, REJECTED, True), (11, ("draft", None), True))
+# the model's URL does not aim at the lead object: the probe is NOT run (no request). At ``hunt``
+# no finding, NO hypothesis, endpoint NOT tested, a stderr line; at ``validate`` (CLI and MCP) the
+# draft is kept, marked INCONCLUSIVE:object_mismatch, exit 0, NEVER retracted (hyp. 1449 and 1452
+# CLOSE). The campaign keeps it too but exits 11 — a draft is left inconclusive (as for every
+# unprobed draft, BH78), needs_human.
+MISMATCH: Final[tuple[Row, ...]] = (
+    (0, None, False), (0, _marked("object_mismatch"), True),
+    (0, _marked("object_mismatch"), True), (11, _marked("object_mismatch"), True))
+# the command stops when there is no URL at all (the probe raises KeyError); unchanged (hyp. 1456).
 STOPPED: Final[tuple[Row, ...]] = (
     (1, None, False), (1, ("draft", None), True), (0, ("draft", None), True),
     (1, ("draft", None), True))
@@ -915,20 +961,20 @@ _O: Final = "/o/{id}"
 # the outcome on a server that keeps its users apart, the one on a flawed server)
 URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[Row, ...]]]] = {
     "as told": (_O, None, _O, NOTHING, FOUND),
-    "a catalogue": (_O, None, "/lib/{id}", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
-    "a sub-path": (_O, None, "/o/{id}/avatar", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
-    "another path": (_O, None, "/other/{id}", NOTHING, NOTHING),  # flaw missed, as on main; BH-80
-    "a parameter added": (_O, None, "/o/{id}?format=json", NOTHING, FOUND),
+    "a catalogue": (_O, None, "/lib/{id}", MISMATCH, MISMATCH),  # FP removed; BH-80
+    "a sub-path": (_O, None, "/o/{id}/avatar", MISMATCH, MISMATCH),  # FP removed; BH-80
+    "another path": (_O, None, "/other/{id}", MISMATCH, MISMATCH),  # no FP, no silent loss; BH-80
+    "a parameter added": (_O, None, "/o/{id}?format=json", MISMATCH, MISMATCH),  # BH-80
     "a parameter that shows something else": (
-        _O, None, "/o/{id}?view=public", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
+        _O, None, "/o/{id}?view=public", MISMATCH, MISMATCH),  # FP removed; BH-80
     "{id} in the query": (PAGES, None, PAGES, NOTHING, FOUND),
     "a parameter given twice": (
-        PAGES, None, PAGES + "&page=book", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
-    "a representation": (_O, None, "/o/{id}.json", FOUND, FOUND),
-    "left out": (_O, None, None, STOPPED, STOPPED),  # as on main; BH-80
-    "without {id}": (_O, None, "/o/2", REFUSED, REFUSED),  # as on main; BH-80
+        PAGES, None, PAGES + "&page=book", MISMATCH, MISMATCH),  # FP removed; BH-80
+    "a representation": (_O, None, "/o/{id}.json", MISMATCH, MISMATCH),  # FP removed; BH-80
+    "left out": (_O, None, None, STOPPED, STOPPED),  # the URL is wholly absent; unchanged
+    "without {id}": (_O, None, "/o/2", MISMATCH, MISMATCH),  # present, no {id} (hyp. 1452); BH-80
     "a concrete record, {id} asked": (_O, "/o/7", _O, NOTHING, FOUND),
-    "a concrete record, as it is": (_O, "/o/7", "/o/7", REFUSED, REFUSED),  # as on main; BH-80
+    "a concrete record, as it is": (_O, "/o/7", "/o/7", MISMATCH, MISMATCH),  # FP removed; BH-80
 }
 
 
@@ -958,26 +1004,178 @@ def test_i1117_the_url_of_the_model_gives_what_it_gave(
     if command == "hunt":
         assert [h["state"] for h in lab.rows("hypotheses.jsonl")] == (
             [] if not tested else ["confirmed" if verdict else "rejected"])
-    wire = [] if asked is None or "{id}" not in asked else [
-        (asked.replace("{id}", str(n)), cookie) for n, cookie in (
-            (1, shape.COOKIE), (2, shape.COOKIE), (2, shape.OTHER), (2, None))]
+    # the probe sends its four requests ONLY when the model aims at the lead object (NOTHING/FOUND);
+    # a deviation (MISMATCH) or a wholly-absent URL (STOPPED) sends nothing.
+    sends = rows in (NOTHING, FOUND)
+    wire = [(asked.replace("{id}", str(n)), cookie) for n, cookie in (  # type: ignore[union-attr]
+        (1, shape.COOKIE), (2, shape.COOKIE), (2, shape.OTHER), (2, None))] if sends else []
     assert _wire(ran) == wire * (2 if command == "campaign" and rows is NOTHING else 1)
-    assert _told(ran) == []
+    # the object_mismatch stderr line is said by ``hunt`` only, and only on a deviation.
+    assert _told(ran) == ([_line("object_mismatch")] if command == "hunt" and rows is MISMATCH
+                          else [])
+
+
+# --- the pure predicate, R1-R6, both directions (PLAN §BH80.2 B, §BH80.7 (3)) -------------------
+_H: Final = "http://h.test"
+# name -> (what the model asks, the lead template/object, is it the lead's object?)
+TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
+    # R1: the LITERAL {id} hole is required; %7Bid%7D decodes to {id} but is NOT the hole
+    "as told": (f"{_H}/o/{{id}}", f"{_H}/o/{{id}}", True),
+    "no hole at all": (f"{_H}/o/2", f"{_H}/o/{{id}}", False),  # M46 / hyp. 1452
+    "an empty url": ("", f"{_H}/o/{{id}}", False),
+    "the hole, percent-encoded": (f"{_H}/o/%7Bid%7D", f"{_H}/o/{{id}}", False),
+    # R2: same origin, default ports normalised, host case-insensitive
+    "the default port, spelt out": (f"{_H}:80/o/{{id}}", f"{_H}/o/{{id}}", True),  # M48
+    "the host in upper case": ("http://H.TEST/o/{id}", f"{_H}/o/{{id}}", True),
+    "another scheme": ("https://h.test/o/{id}", f"{_H}/o/{{id}}", False),  # M48
+    "another host": ("http://other.test/o/{id}", f"{_H}/o/{{id}}", False),  # M48
+    "another port": (f"{_H}:8080/o/{{id}}", f"{_H}/o/{{id}}", False),
+    "a relative url": (" /o/{id}", f"{_H}/o/{{id}}", False),
+    # R3: strict path structure; NO suffix/representation/sub-path tolerance, against the LEAD
+    "a different segment": (f"{_H}/lib/{{id}}", f"{_H}/o/{{id}}", False),  # M49
+    "a sub-path": (f"{_H}/o/{{id}}/avatar", f"{_H}/o/{{id}}", False),  # M50
+    "a sub-path that IS the lead": (f"{_H}/o/{{id}}/export", f"{_H}/o/{{id}}/export", True),  # M50
+    "an extension": (f"{_H}/o/{{id}}.json", f"{_H}/o/{{id}}", False),  # M51
+    "an extension that IS the lead": (f"{_H}/o/{{id}}.json", f"{_H}/o/{{id}}.json", True),  # M51
+    "a trailing slash": (f"{_H}/o/{{id}}/", f"{_H}/o/{{id}}", True),  # M52
+    "a doubled slash": (f"{_H}/o//{{id}}", f"{_H}/o/{{id}}", True),  # M52
+    "a percent-encoded segment": (f"{_H}/%6F/{{id}}", f"{_H}/o/{{id}}", True),  # M52
+    "an encoded slash is not a separator": (f"{_H}/o%2Fx/{{id}}", f"{_H}/o/x/{{id}}", False),
+    "an id as a sub-part of a segment": (
+        f"{_H}/invoices/{{id}}.pdf", f"{_H}/invoices/{{invoiceId}}.pdf", True),
+    # R4: strict query; nothing added/removed/repeated/re-valued; brackets kept; ; not a separator
+    "the same query": (f"{_H}/i?page=order&id={{id}}", f"{_H}/i?page=order&id={{id}}", True),
+    "a parameter added": (f"{_H}/o/{{id}}?view=public", f"{_H}/o/{{id}}", False),  # M53
+    "a parameter repeated": (
+        f"{_H}/i?page=order&id={{id}}&page=book", f"{_H}/i?page=order&id={{id}}", False),  # M53
+    "a parameter re-valued": (f"{_H}/i?page=book&id={{id}}", f"{_H}/i?page=order&id={{id}}", False),
+    "a parameter removed": (f"{_H}/i?id={{id}}", f"{_H}/i?page=order&id={{id}}", False),  # M53
+    "a bracket sibling": (f"{_H}/i?page[size]={{id}}", f"{_H}/i?page[number]={{id}}", False),  # M54
+    "the same bracket name": (f"{_H}/i?page[size]={{id}}", f"{_H}/i?page[size]={{id}}", True),
+    "a semicolon is not a separator": (
+        f"{_H}/i?a=1;b=2&id={{id}}", f"{_H}/i?a=1;b=2&id={{id}}", True),
+    "a semicolon split in two": (f"{_H}/i?a=1&b=2&id={{id}}", f"{_H}/i?a=1;b=2&id={{id}}", False),
+    # R5 + R6: only the id may vary; id moved path<->query; renamed variable; a word is not an id
+    "the id moved to the query": (f"{_H}/o?id={{id}}", f"{_H}/o?id={{id}}", True),
+    "the id moved, lead keeps it in the path": (f"{_H}/o?id={{id}}", f"{_H}/o/{{id}}", False),
+    "a concrete id value is the object": (f"{_H}/o/{{id}}", f"{_H}/o/7", True),  # M55
+    "a renamed placeholder in the lead": (f"{_H}/o/{{id}}", f"{_H}/o/{{orderId}}", True),  # M56
+    "an angle placeholder in the lead": (f"{_H}/o/{{id}}", f"{_H}/o/<int:id>", True),  # M56
+    "a colon placeholder in the lead": (f"{_H}/o/{{id}}", f"{_H}/o/:id", True),  # M56
+    "two ids, hole on the first": (
+        f"{_H}/users/{{id}}/orders/7", f"{_H}/users/{{uid}}/orders/{{oid}}", True),
+    "two ids, hole on the second": (
+        f"{_H}/users/5/orders/{{id}}", f"{_H}/users/{{uid}}/orders/{{oid}}", True),
+    "a plain word is not an id": (f"{_H}/o/books?x={{id}}", f"{_H}/o/{{id}}", False),  # M57
+}
+
+
+@pytest.mark.parametrize("name", TARGETS)
+def test_i1117_targets_lead_object(name: str) -> None:
+    asked, lead, expected = TARGETS[name]
+    assert pipeline._targets_lead_object(asked, lead) is expected, name
+
+
+def _anywhere(site: Flaws, *, flawed: bool) -> None:
+    """Object ``n`` belongs to user ``n`` at WHATEVER path, representation or query; cloisonné
+    unless ``flawed``. The owner is the first numeric path segment, else ``?id``."""
+    def page(sent: httpx.Request, _shop: Any) -> tuple[int, str, list[tuple[str, str]]]:
+        user = _by_session(sent)
+        if not user:
+            return 401, "login first", []
+        nums = [tok for seg in sent.url.path.split("/")
+                for tok in (seg.split(".", 1)[0],) if tok.isdigit()]
+        number = nums[0] if nums else sent.url.params.get("id", "")
+        if flawed or number == str(user):
+            return 200, f"object {number}", []
+        return 403, "not yours", []
+
+    site.page = page  # type: ignore[method-assign]
+
+
+# the single-{id} shapes the FROZEN probe can actually run, each a legitimate lead object
+_LEGIT_SHAPES: Final = ["/o/{id}.json", "/o/{id}/export", "/o/{id}/", "/account/{id}",
+                        "/o?id={id}", "/o/{id}?ref=1"]
+# the same shapes, but written AGAINST a simple /o/{id} lead: each a deviation (a trailing slash is
+# the SAME object, so it is not a deviation and is left out)
+_DEVIATIONS: Final = [s for s in _LEGIT_SHAPES if s != "/o/{id}/"]
+
+
+@pytest.mark.parametrize("shape_url", _LEGIT_SHAPES)
+def test_i1117_a_legit_exotic_shape_is_not_lost(shape_url: str, lab: Bench) -> None:
+    """DIRECTION (i): the LEAD itself carries the shape and the model writes it — a real IDOR stays
+    confirmed, no true positive lost (PLAN §BH80.4). On a cloisonné server it concludes nothing."""
+    for flawed, found in ((True, ["draft"]), (False, [])):
+        lab.forget()
+        lab.config(id_map={shape_url: [1, 2]}, attacker="opA", victim="opB")
+        _anywhere(lab.site, flawed=flawed)
+        ran, _ = lab.go("hunt", Scripted(lab.site, {"url_template": lab.site.origin + shape_url}))
+        assert (ran.code, lab.findings(), lab.tested(), _told(ran)) == (0, found, ["idor"], [])
+
+
+@pytest.mark.parametrize("shape_url", _DEVIATIONS)
+def test_i1117_a_deviation_from_a_simple_lead_is_inconclusive(shape_url: str, lab: Bench) -> None:
+    """DIRECTION (ii): lead ``/o/{id}``, the model writes the shape — object_mismatch, never
+    confirmed, never a request, the endpoint left to be tested (PLAN §BH80.4)."""
+    lab.config(id_map={_O: [1, 2]}, attacker="opA", victim="opB")
+    _anywhere(lab.site, flawed=True)
+    ran, _ = lab.go("hunt", Scripted(lab.site, {"url_template": lab.site.origin + shape_url}))
+    assert (ran.code, lab.findings(), lab.tested()) == (0, [], [])
+    assert _wire(ran) == [] and _told(ran) == [_line("object_mismatch")]
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+def test_i1117_a_deviation_to_another_origin_is_inconclusive(command: str, lab: Bench) -> None:
+    """BH80 (PLAN §BH80.10, hyp. 1459): a model idor URL that deviates to ANOTHER origin (R2) is
+    object_mismatch — the probe is NEVER called, so no egress and the BH73 ``stop_on_withheld`` /
+    campaign ``SCOPE_REFUSED`` net no longer fires for an idor URL deviation (it is superseded; it
+    stays alive for NON-idor families, cf. test_validate_untestable.py). hunt: no finding, endpoint
+    untested, stderr line; validate/mcp: draft kept INCONCLUSIVE:object_mismatch, exit 0; campaign:
+    kept, exit 11 (needs_human, EXHAUSTED_UNPROBED)."""
+    other = "http://127.0.0.1:1/o/{id}"  # a different origin; never contacted (judged first)
+    lab.config(id_map={_O: [1, 2]}, attacker="opA", victim="opB")
+    if command != "hunt":  # a real draft, found at the lead's own object
+        _shop(lab.site, flawed=True)
+        lab.go("hunt", Scripted(lab.site, {"url_template": lab.site.origin + _O}))
+        assert lab.findings() == ["draft"]
+    _shop(lab.site, flawed=True)
+    ran, _ = lab.go(command, Scripted(lab.site, {"url_template": other}))
+    code, verdict, tested = MISMATCH[["hunt", *VALIDATES].index(command)]
+    assert (ran.code, lab.verdicts(), lab.tested()) == (
+        code, {} if verdict is None else {"idor": verdict}, ["idor"] * tested)
+    assert _wire(ran) == []  # object_mismatch judged before any egress
+    assert _told(ran) == ([_line("object_mismatch")] if command == "hunt" else [])
+
+
+@pytest.mark.parametrize("bad", ["/o/2", "/o/7", "", "/relative/no/host"])
+@pytest.mark.parametrize("command", ["validate", "mcp"])
+def test_i1117_a_validate_url_without_an_id_keeps_the_draft(
+        command: str, bad: str, lab: Bench) -> None:
+    """hyp. 1452 CLOSE (PLAN §BH80.5): at ``validate``, a url_template present but WITHOUT ``{id}``
+    is object_mismatch — the real draft is kept, marked INCONCLUSIVE, exit 0, NEVER retracted
+    (before BH80 the probe raised and the draft was retracted untested)."""
+    lab.config(id_map={_O: [1, 2]}, attacker="opA", victim="opB")
+    _shop(lab.site, flawed=True)
+    lab.go("hunt", Scripted(lab.site, {"url_template": lab.site.origin + _O}))
+    assert lab.findings() == ["draft"]
+    ran, _ = lab.go(command, Scripted(lab.site, {"url_template": lab.site.origin + bad}))
+    assert ran.code == 0, command
+    assert lab.verdicts() == {"idor": _marked("object_mismatch")}, command
+
+
+_POST_BH78: Final = "90028e7"  # pipeline.py post-BH78 (the docs commit does not touch it)
 
 
 def test_i1117_what_this_card_adds_to_the_pipeline() -> None:
-    """Nothing of the comparison of URLs (BH-80): neither an import nor a function for it, and no
-    other function changes. Bound to the commit that adds this file."""
+    """BH80 adds the judging of the model's URL: ``_targets_lead_object`` and its private helpers,
+    three imports, ``_UNPROVEN`` gains a reason, and ``_BoundIdor`` now judges. The three that ROUTE
+    the probe (``_bound_idor``, ``hunt_idor_one``, ``validate_idor_one``) do NOT change. Compared
+    against the COMMITTED post-BH78 base, never a canonical form (PLAN §BH80.6)."""
     path = "src/bughunter/orchestrator/pipeline.py"
-    out = bh77._git("show", f"{_BASE}:{path}")
+    out = bh77._git("show", f"{_POST_BH78}:{path}")
     if out is None or out.returncode != 0:
         pytest.skip("git history unavailable")
-    rev = _this_commit()
-    new = (bh77._REPO / path).read_text("utf-8")
-    if rev:
-        shown = bh77._git("show", f"{rev[0]}:{path}")
-        assert shown is not None and shown.returncode == 0
-        new = shown.stdout.decode("utf-8")
+    new = (bh77._REPO / path).read_text("utf-8")  # the head, read from disk (pre- or post-commit)
 
     def parts(source: str) -> tuple[set[str], dict[str, str], dict[str, str]]:
         tree = ast.parse(source)
@@ -992,13 +1190,20 @@ def test_i1117_what_this_card_adds_to_the_pipeline() -> None:
 
     (old_names, old_defs, old_rest), (names, defs, rest) = (
         parts(out.stdout.decode("utf-8")), parts(new))
-    assert len(old_defs) > 50 and "hunt_idor_one" in old_defs  # not empty
-    assert (names - old_names, old_names - names) == ({"sys", "ToolResult"}, set())
-    assert set(defs) - set(old_defs) == {"_BoundIdor", "_bound_idor"}
-    assert {n for n in old_defs if defs.get(n) != old_defs[n]} == {
-        "hunt_idor_one", "validate_idor_one"}
-    assert set(rest) - set(old_rest) == {"_UNPROVEN"}
-    assert {n for n in old_rest if rest.get(n) != old_rest[n]} == set()
+    assert len(old_defs) > 50 and "_BoundIdor" in old_defs  # the post-BH78 base is not empty
+    # the three imports the matching needs, and nothing removed
+    assert (names - old_names, old_names - names) == (
+        {"parse_qsl", "unquote", "templated_path"}, set())
+    # the pure predicate and its private helpers are new; every new def is private
+    added = set(defs) - set(old_defs)
+    assert "_targets_lead_object" in added and all(n.startswith("_") for n in added)
+    # _BoundIdor now judges the URL; the three that route the probe do NOT change
+    assert {n for n in old_defs if defs.get(n) != old_defs[n]} == {"_BoundIdor"}
+    for unchanged in ("_bound_idor", "hunt_idor_one", "validate_idor_one"):
+        assert defs[unchanged] == old_defs[unchanged], unchanged
+    # the matching's module constants are new; _UNPROVEN already exists post-BH78 and only grows
+    assert set(rest) - set(old_rest) == {"_ID_HOLE", "_PLACEHOLDER", "_DEFAULT_PORTS"}
+    assert {n for n in old_rest if rest.get(n) != old_rest[n]} == {"_UNPROVEN"}
     (bound,) = [n for n in ast.parse(new).body
                 if isinstance(n, ast.ClassDef) and n.name == "_BoundIdor"]
     assert [n.name for n in ast.walk(bound) if isinstance(n, ast.FunctionDef)] == [
@@ -1076,7 +1281,9 @@ def test_i1118_witness_a_line_that_quotes_one_is_seen(
 
 
 def test_i1118_the_reasons_are_the_closed_list() -> None:
-    assert set(pipeline._UNPROVEN) == REASONS
+    # BH80 (PLAN §BH80.6): object_mismatch is produced by the BINDING, so it is in _UNPROVEN but
+    # NOT among the identity_* constants the probe/carrier emit.
+    assert set(pipeline._UNPROVEN) == REASONS | {"object_mismatch"}
     assert not any(c in text for text in pipeline._UNPROVEN.values() for c in "{}%\n")
     said: set[str] = set()
     for where, node in shape._functions():
@@ -1094,6 +1301,11 @@ _CLOSE_SET: Final = {
     "tests/test_idor_attribution.py",
     "tests/test_validate_untestable.py",
     "tests/test_hunter_toolbelt.py",
+    # BH80 (PLAN §BH80.10): three pre-existing tests whose fixtures deviated the idor URL and that
+    # BH80 reclasses object_mismatch — test-side fixes only, no src change (hyp. 1459/1460).
+    "tests/test_scope_refused.py",
+    "tests/test_request_journal.py",
+    "tests/test_fixed_errors.py",
 }
 _FROZEN_ZONE: Final = tuple(f"src/bughunter/{name}" for name in (
     "tools/http.py", "tools/proof.py", "tools/emit_finding.py", "tools/replay.py",
@@ -1105,15 +1317,16 @@ def test_i1118_changed_files_are_exactly_the_close_set() -> None:
     probe = bh77._git("cat-file", "-e", f"{_BASE}^{{commit}}")
     if probe is None or probe.returncode != 0:
         pytest.skip("git history unavailable")
-    rev = _this_commit()
-    changed = set(bh77._lines(bh77._git("diff", "--name-only", "--no-renames", _BASE, *rev)))
-    if not rev:  # working tree: git diff omits untracked new files
-        changed |= set(bh77._lines(bh77._git(
-            "ls-files", "--others", "--exclude-standard", "--", "src", "tests")))
+    # BH80 (PLAN §BH80.6/§BH80.10): compare the BH77 base to the WORKING TREE (committed OR not),
+    # so BH80's change to tests/test_scope_refused.py is seen (``_this_commit`` pinned only the
+    # commit that ADDED this file, which predates BH80). The close set gains test_scope_refused.py.
+    changed = set(bh77._lines(bh77._git("diff", "--name-only", "--no-renames", _BASE)))
+    changed |= set(bh77._lines(bh77._git(  # git diff omits untracked new files
+        "ls-files", "--others", "--exclude-standard", "--", "src", "tests")))
     assert changed - {"PLAN.md"} == _CLOSE_SET
     for path in _FROZEN_ZONE:
         assert (bh77._REPO / path).exists(), path
-        assert bh77._lines(bh77._git("diff", "--name-only", _BASE, *rev, "--", path)) == [], path
+        assert bh77._lines(bh77._git("diff", "--name-only", _BASE, "--", path)) == [], path
 
 
 # === I1119 one place ==========================================================================

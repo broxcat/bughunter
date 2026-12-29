@@ -46,6 +46,7 @@ import yaml
 
 import _runner_rig
 import _unattended_rig
+import test_halt_engine
 from bughunter import cli, config, diagnostics
 from bughunter.campaign import CampaignConfig, CampaignStore, new_campaign
 from bughunter.campaign import store as store_mod
@@ -1250,6 +1251,10 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _unattended_rig.URig
     """The unattended rig, its target and its card carrying the canary."""
     monkeypatch.setattr(_unattended_rig, "HOST", TARGET)
     made = _unattended_rig.make_rig(tmp_path, monkeypatch)
+    # BH80 (PLAN §BH80.10): align the scripted model to the lead host. The shared Brain otherwise
+    # writes ``shop.example`` while the lead is ``TARGET`` (a latent fixture bug: a host never in
+    # scope) — under BH80 that deviation is object_mismatch (R2), which the probe reports to stderr.
+    monkeypatch.setattr(test_halt_engine, "TEMPLATE", f"https://{TARGET}/c/{{id}}")
     monkeypatch.setattr(_unattended_rig, "CARD", str(make_card(tmp_path)))
     return made
 

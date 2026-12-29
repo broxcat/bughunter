@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from bughunter.agents.base import (
     DEFAULT_MAX_STEPS,
@@ -37,6 +37,7 @@ from bughunter.memory import (
     untested_endpoints,
 )
 from bughunter.memory.durable import atomic_write_text
+from bughunter.memory.ledger import templated_path
 from bughunter.memory.replay import ReplayProof
 from bughunter.security import ScopeGuard
 from bughunter.tools.base import RunCtx, Tool, ToolResult
@@ -652,22 +653,119 @@ _UNPROVEN: Final = {
     "identity_no_session": "une des deux identités ne porte aucune session ; rien n'est conclu",
     "identity_not_owner": "le serveur refuse à l'attaquant l'objet donné comme le sien ; rien "
                           "n'est conclu, vérifier id_map et que les deux comptes sont différents",
+    # BH80 (PLAN §BH80.2): produced by the BINDING, not the probe. No label, no URL, no value.
+    "object_mismatch": "l'URL testée ne vise pas l'objet du lead ; rien n'est conclu, "
+                       "recommencer avec l'URL exacte du lead",
 }
 
 
+# BH80 (PLAN §BH80.2 B): the id-hole the FROZEN probe substitutes, a private sentinel that no URL
+# carries and that survives percent-decoding, so the LITERAL ``{id}`` is marked BEFORE any decode
+# (``%7Bid%7D``, which decodes to ``{id}``, is NOT the hole).
+_ID_HOLE: Final = "\ue000"
+# a named placeholder embedded in a segment or a value: ``{…}`` or ``<…>`` (``:name`` is handled by
+# ``_is_id_segment`` so it is only an id at the START of a segment).
+_PLACEHOLDER: Final = re.compile(r"\{[^{}/]*\}|<[^<>/]*>")
+_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """R2: (scheme, lower-case host, port with the default filled in); None when the scheme or the
+    host is missing, or the port is not a number — then it can never match a lead."""
+    split = urlsplit(url)
+    if not split.scheme or not split.hostname:
+        return None
+    try:
+        port = split.port
+    except ValueError:
+        return None
+    resolved = port if port is not None else _DEFAULT_PORTS.get(split.scheme)
+    return None if resolved is None else (split.scheme, split.hostname, resolved)
+
+
+def _is_id_segment(seg: str) -> bool:
+    """R6: ``seg`` is an identifier — a ``:name`` placeholder at the head, or a value that
+    ``memory.ledger.templated_path`` reads as ``{id}`` (a number, a uuid, a hex, a named ``{…}``).
+    A plain word (``books``, ``order``) never is."""
+    core = seg.split(";", 1)[0]
+    return bool(core) and (core.startswith(":") or templated_path(core) == "/{id}")
+
+
+def _seg_shape(seg: str) -> str:
+    """One raw path segment, normalised so every id-piece becomes ``_ID_HOLE`` while the literal
+    frame is kept (``{id}.json`` -> ``<hole>.json``, so a representation never matches a bare id).
+    Decoded ONCE; ``%2F`` stays inside the segment, ``..`` is never resolved (R3)."""
+    marked = _PLACEHOLDER.sub(_ID_HOLE, seg)  # named {…}/<…>; the hole is already the sentinel
+    decoded = unquote(marked)
+    if _ID_HOLE not in decoded and _is_id_segment(decoded):
+        return _ID_HOLE
+    return decoded
+
+
+def _path_shapes(path: str) -> list[str]:
+    """The ordered segment shapes; empty segments dropped (trailing/doubled slash cosmetic, R3)."""
+    return [_seg_shape(seg) for seg in path.split("/") if seg]
+
+
+def _val_shape(val: str) -> str:
+    """One query value, an id-piece becoming ``_ID_HOLE`` so a lead ``id={id}`` aligns on the
+    hole or on the same id value; a plain value is compared literally (R4)."""
+    marked = _PLACEHOLDER.sub(_ID_HOLE, val)
+    if _ID_HOLE in marked:
+        return marked
+    return _ID_HOLE if _is_id_segment(val) else val
+
+
+def _query_shape(query: str) -> list[tuple[str, str]]:
+    """The query as a MULTISET of (name, value-shape): ``;`` is NOT a separator, ``page[size]``
+    keeps its brackets (a name distinct from ``page[number]``), nothing may be added, removed,
+    repeated or re-valued (R4)."""
+    return sorted((name, _val_shape(val))
+                  for name, val in parse_qsl(query, separator="&", keep_blank_values=True))
+
+
+def _targets_lead_object(asked: str, lead: str) -> bool:
+    """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
+    id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
+    comparison is against ``lead`` itself, NEVER a canonical form. Any rule not proven TRUE ⇒ FALSE
+    ⇒ ``object_mismatch`` — never a false positive, never a silent loss. Pure; cites nothing
+    (PLAN §BH80.2 B, rules R1–R6)."""
+    if "{id}" not in asked:                       # R1: the literal hole is required
+        return False
+    marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding
+    origin = _origin(marked)
+    if origin is None or origin != _origin(lead):  # R2: same origin, default ports normalised
+        return False
+    a, lead_split = urlsplit(marked), urlsplit(lead)
+    if _path_shapes(a.path) != _path_shapes(lead_split.path):  # R3 + R5 + R6
+        return False
+    return _query_shape(a.query) == _query_shape(lead_split.query)  # R4
+
+
 class _BoundIdor:
-    """``idor_probe`` for ONE subtask (PLAN §BH78.2 A). WHO asks and for WHICH ids come from the
-    configuration, whatever the model wrote or left out. Its URL is not looked at: BH-80."""
+    """``idor_probe`` for ONE subtask (PLAN §BH78.2 A, §BH80.2 A). WHO asks and for WHICH ids come
+    from the configuration, whatever the model wrote or left out; and the model's URL is now JUDGED
+    before the probe runs — it must aim at the OBJECT of the lead (``_targets_lead_object``)."""
 
     def __init__(self, tool: Tool, claim: Mapping[str, Any]) -> None:
         self._tool = tool
         self._fixed = {key: claim[key] for key in (
             "identity_self", "identity_other", "id_self", "id_other")}
+        self._lead = str(claim["url_template"])  # the template/object OF THE LEAD (= ep.url)
         self.name = tool.name
         self.category = tool.category
 
     def run(self, args: dict[str, Any], guard: ScopeGuard, ctx: RunCtx) -> ToolResult:
-        return self._tool.run({**args, **self._fixed}, guard, ctx)
+        # "url_template" left out entirely: passed through unchanged (the probe raises KeyError ->
+        # STOPPED, hyp. 1456). Present but not aiming at the lead object -> object_mismatch, the
+        # probe is NOT run, so no request leaves and no evidence of a foreign object touches disk.
+        asked = args.get("url_template")
+        if "url_template" not in args or _targets_lead_object(str(asked), self._lead):
+            return self._tool.run({**args, **self._fixed}, guard, ctx)
+        return ToolResult(
+            tool=self.name, summary="idor_probe: INCONCLUSIVE:object_mismatch",
+            facts={"cross_user_access": False, "unproven": "object_mismatch", "captured": False},
+            raw_ref="", truncated=False, replay=None)
 
 
 def _bound_idor(deps: RuntimeDeps, claim: Mapping[str, Any]) -> RuntimeDeps:

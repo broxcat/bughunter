@@ -1020,7 +1020,10 @@ def test_canaries_never_reach_the_journal_e2e(rig: URig, monkeypatch: pytest.Mon
         "identities": {"alice": {"Authorization": AUTH, "Cookie": COOKIE},
                        "bob": {"Authorization": AUTH + "b", "Cookie": COOKIE + "b"}},
         "model_hunt_identities": {"alice": [IN], "bob": [IN]},
-        "id_map": {"/c/{id}": [1, 2]}}), encoding="utf-8")
+        # BH80 (PLAN §BH80.10): the LEAD itself carries ?tok=<canary>, so the model's URL (same
+        # value) targets the lead's object (R4 satisfied) — the probe runs and sends the query
+        # canary, instead of the added param reading as a deviation (object_mismatch).
+        "id_map": {f"/c/{{id}}?tok={QUERY}": [1, 2]}}), encoding="utf-8")
     monkeypatch.setattr(test_halt_engine, "TEMPLATE", f"{IN}/c/{{id}}?tok={QUERY}")
 
     sent_headers: list[str] = []

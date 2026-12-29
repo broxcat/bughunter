@@ -698,16 +698,20 @@ def test_i1108_one_is_marked_the_other_is_settled(
     assert lab.verdicts() == {broken: _marked(reason), other: CONFIRMED}
 
 
-@pytest.mark.parametrize("command", ["validate", "mcp"])
+# BH80 (PLAN §BH80.10): re-pointed to a NON-idor family (xss). MCP ``validate`` is idor-only (xss
+# is off the MCP surface), so the ``mcp`` command is dropped here; for idor a deviated URL is now
+# object_mismatch (soft) — covered end-to-end, incl. MCP, in test_idor_attribution.py
+# (test_i1117_a_deviation_to_another_origin_is_inconclusive).
+@pytest.mark.parametrize("command", ["validate"])
 def test_i1108_a_probe_the_model_turns_elsewhere_still_stops(command: str, lab: Bench) -> None:
-    """The net of BH73: the CONFIGURED identity is healthy, nothing is concluded. M22."""
-    lab.drafted("idor")
+    """The net of BH73 (M22): the CONFIGURED identity is healthy, nothing is concluded. On xss,
+    where the model picks the URL, a probe turned to an undeclared origin is HARD-STOPPED."""
+    lab.drafted("xss")
     before, other = lab.ledger(), Flaws()
     try:
         config.scope_path(TARGET).write_text(json.dumps({
             "assets": [lab.site.origin + "/", other.origin + "/"], "exclusions": []}), "utf-8")
-        ran, model = lab.go(command, Model(
-            lab.site, url_template=other.origin + "/o/{id}"))
+        ran, model = lab.go(command, Model(lab.site, url=other.origin + "/echo"))
         assert model.calls == 1 and other.asked == [] == ran.asked
     finally:
         other.close()
@@ -1028,13 +1032,16 @@ def test_i1112_an_anonymous_second_try_refutes_nothing(family: str, lab: Bench) 
 
 
 def test_i1112_a_campaign_keeps_the_cause_of_a_refusal(lab: Bench) -> None:
-    """M33: the draft is marked for ITS reason, the item says that the scope refused."""
-    lab.drafted("idor")
-    _break(lab, "idor", shaped={})
+    """M33: the draft is marked for ITS config reason AND the item says the scope refused. On a
+    NON-idor family (xss), the probe runs and hits the out-of-scope URL, so both points hold. For
+    idor a deviated URL is object_mismatch (probe not called) -> EXHAUSTED_UNPROBED (BH80, PLAN
+    §BH80.10, hyp. 1459)."""
+    lab.drafted("xss")
+    _break(lab, "xss", shaped={})
     ran, model = lab.go("campaign", Model(
-        lab.site, url_template="http://out-of-scope.invalid/o/{id}"))
+        lab.site, url="http://out-of-scope.invalid/echo"))
     assert model.calls and (ran.code, ran.asked) == (11, [])
-    assert lab.verdicts() == {"idor": _marked("identity_no_session")}
+    assert lab.verdicts() == {"xss": _marked("identity_no_session")}
     ((status, _, cause),) = lab.items()
     assert (status, cause) == ("needs_human", "EXHAUSTED_SCOPE_REFUSED")
 

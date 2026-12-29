@@ -546,9 +546,13 @@ class _Counter:
         return len(text.split())
 
 
-def test_cli_campaign_all_refused_is_scope_refused_exit_11(
+def test_cli_campaign_idor_deviation_is_unprobed_exit_11(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # BH80 (PLAN §BH80.10, hyp. 1459): for idor the object is judged BEFORE the probe, so a model
+    # URL that deviates to another origin is object_mismatch (the probe is never called) -> the
+    # campaign cause is EXHAUSTED_UNPROBED, not EXHAUSTED_SCOPE_REFUSED. Same exit 11 / needs_human,
+    # still no egress. End-to-end EXHAUSTED_SCOPE_REFUSED stays covered by the engine/status tests.
     monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
     brain, sent = OutOfScopeBrain(), list[str]()
 
@@ -580,12 +584,12 @@ def test_cli_campaign_all_refused_is_scope_refused_exit_11(
     assert meta is not None
     (item,) = store.items(meta.id)
     assert (item.status, item.attempts, item.last.reason if item.last else None) == (
-        "needs_human", 2, "EXHAUSTED_SCOPE_REFUSED")
+        "needs_human", 2, "EXHAUSTED_UNPROBED")
     assert item.feedback[0] == f"a1 HUNT_UNPROBED idor: ; hint: {HINT}"
     capsys.readouterr()
     assert main(["campaign", "status", TARGET]) == EXIT_DONE
     out = capsys.readouterr().out
-    assert f"needs_human: {item.id} (EXHAUSTED_SCOPE_REFUSED) — scope refused" in out
+    assert f"needs_human: {item.id} (EXHAUSTED_UNPROBED)" in out
     assert "step budget reached" not in out
 
 
