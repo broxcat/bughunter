@@ -872,6 +872,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_idor_attribution.py",
         # BH80 (PLAN §BH80.10): per-FILE, compensated by I1118 (exact list)
         "tests/test_scope_refused.py",
+        # BH83 (PLAN §BH83.5): per-FILE, the golden's own test
+        "tests/test_pipeline_item_equivalence.py",
     }
     assert changed <= allowed, changed - allowed
 

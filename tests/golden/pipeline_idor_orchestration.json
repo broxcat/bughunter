@@ -1316,13 +1316,13 @@
      ],
      "schema": "bughunter/finding@2",
      "severity": "HIGH",
-     "status": "retracted",
+     "status": "draft",
      "title": "IDOR on /api/files/{id}",
      "validator": {
       "evidence_ref": "",
       "independent": true,
       "model_id": "test-offline",
-      "verdict": "REJECTED"
+      "verdict": "INCONCLUSIVE:no_result"
      },
      "wstg": [
       "WSTG-ATHZ-04"
@@ -1729,13 +1729,13 @@
     ],
     "schema": "bughunter/finding@2",
     "severity": "HIGH",
-    "status": "retracted",
+    "status": "draft",
     "title": "IDOR on /api/files/{id}",
     "validator": {
      "evidence_ref": "",
      "independent": true,
      "model_id": "test-offline",
-     "verdict": "REJECTED"
+     "verdict": "INCONCLUSIVE:no_result"
     },
     "wstg": [
      "WSTG-ATHZ-04"

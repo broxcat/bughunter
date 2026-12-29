@@ -1159,6 +1159,13 @@ evidence. Put the config in `workspaces/bughunter_<target>/accounts.json` (gitig
 Without it no identity is sent at all, with or without `--as`: `hunt` tests nothing with it, and
 `validate` does not re-test a draft that needs one: it stays `draft`, marked
 `INCONCLUSIVE:identity_withheld` (exit 0). An origin outside the scope never counts.
+A draft whose recorded proof names an identity (both of them for IDOR) is retracted only by a
+re-test that got a result while carrying the same label or labels. Any other re-test that does not
+confirm it leaves it `draft`, and its mark says why: `INCONCLUSIVE:identity_not_carried` (a label
+was not used: check that the vertical names it and that it still holds its session, or its token
+for JWT), `INCONCLUSIVE:no_result` (the probe gave no result: server down, request refused, probe
+not run), or a more precise reason. Fix it, then re-run `validate`. An HTTP error answer (such as a
+500) counts as a result.
 **When the scope covers only a path (`https://h/app/`), declare that path**: the bare origin
 (`https://h`) is out of scope, and an identity that declares nothing else is not sent.
 

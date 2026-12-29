@@ -1176,7 +1176,9 @@ def test_i1117_what_this_card_adds_to_the_pipeline() -> None:
     out = bh77._git("show", f"{_POST_BH78}:{path}")
     if out is None or out.returncode != 0:
         pytest.skip("git history unavailable")
-    new = (bh77._REPO / path).read_text("utf-8")  # the head, read from disk (pre- or post-commit)
+    head = bh77._git("show", f"{_BH80_HEAD}:{path}")
+    assert head is not None and head.returncode == 0
+    new = head.stdout.decode("utf-8")  # the committed head of BH80: later cards may add (BH83)
 
     def parts(source: str) -> tuple[set[str], dict[str, str], dict[str, str]]:
         tree = ast.parse(source)

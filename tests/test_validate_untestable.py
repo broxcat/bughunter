@@ -11,8 +11,8 @@ eleven flaws behind a login, and can be repaired.
 Mutants killed (PLAN §BH77.7): M1 ``defect`` never set; M2-M6 one reason left out; M7 the ordinary
 headers not looked up; M8 the unwrapped ``headers`` taken for a defect; M9 an empty or unlikely
 header beside an able one taken for a defect; M10 the first label's reason, whatever it is; M11 the
-victim of idor not looked at; M12 always marked; M13 marked though confirmed; M14 the proof
-consulted when a file is loaded; M15 not consulted when none is; M16 marked without a label in the
+victim of idor not looked at; M12 always marked; M13 marked though confirmed; M14 withdrawn by
+BH83, which consults the proof; M15 not consulted when no file is; M16 marked without a label in the
 proof; M17 the model called for nothing; M18 retracted, yet ``INCONCLUSIVE``; M19 a label or a
 value in the verdict; M20 ``probed``; M21 ``scope_refused`` left out; M22 no ``stop_on_withheld``;
 M23 the gate not handed over (CLI, MCP); M24 the sessionless names not looked up; M25 an unlikely
@@ -20,6 +20,18 @@ name taken for able; M26 any dropped key taken for a loss; M27 a dropped credent
 ``headers`` with one, forgotten beside an able header; M29 a ``headers`` without one, M30 a
 ``null`` credential, taken for a loss; M31 an unknown name taken for unable; M32 the model not
 called for an unsendable header; M33 a refusal of the scope erased.
+
+BH83 (PLAN §BH83.4): a draft whose proof names an identity is refuted only by a re-test that gave
+facts AND carried each label of that proof; otherwise it is marked ``INCONCLUSIVE:no_result`` or
+``INCONCLUSIVE:identity_not_carried``. A draft proven by nobody is judged as before. Mutants
+killed: M1 ``identity_not_carried`` never said; M2 every draft proven with an identity marked; M3
+the configured label read, not the carried one; M4 one label in common is enough; M5 no reason
+without facts; M6 idor carries its labels without facts; M7 ``captured`` ignored; M8 an unusable
+label carried; M9 the first call, not the last; M10 before the reason of BH77; M11 equality, not
+inclusion; M12 one of the eleven sites left out; M13 marked though confirmed; M14 nothing sent when
+the vertical names nobody; M15 a label or a value in the mark; M21 a draft proven by nobody marked
+without facts; M22 one reason for both; M23 the proof of csrf names the configured label; M24 the
+last call read, though it gave no facts. (M16 to M20 went with the rule they tested.)
 """
 
 from __future__ import annotations
@@ -34,6 +46,7 @@ import sys
 import threading
 import types
 from collections.abc import Iterator
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Final, get_args
@@ -78,12 +91,13 @@ API_KEY: Final = "opA-key-DO-NOT-LEAK"  # the site takes it in X-Api-Key, as a l
 
 class Flaws(shape.Site):
     """The flaws of ``bh73.Shop`` behind a login. ``fixed``: all are repaired, the pages still
-    answer. ``public``: nobody has to log in."""
+    answer. ``public``: nobody has to log in. ``dead``: it hangs up without an answer, noted as
+    status 0. It is not closed: the freed port could go to the site of a parallel test."""
 
     def __init__(self) -> None:
         self.asked: list[shape.Asked] = []
         self.stderr = str
-        self.fixed = self.public = False
+        self.fixed = self.public = self.dead = False
         site, flawed = self, bh73.Shop()
 
         class Handler(BaseHTTPRequestHandler):
@@ -91,10 +105,13 @@ class Flaws(shape.Site):
 
             def do_GET(self) -> None:
                 sent = httpx.Request("GET", site.origin + self.path, headers=dict(self.headers))
-                status, body, headers = site.page(sent, flawed)
+                status, body, headers = (0, "", []) if site.dead else site.page(sent, flawed)
                 site.asked.append(shape.Asked(
                     self.path, {k.lower(): v for k, v in self.headers.items()}, status,
                     site.stderr()))
+                if site.dead:
+                    self.close_connection = True
+                    return
                 self.send_response(status)
                 for name, value in headers:
                     self.send_header(name, value)
@@ -399,9 +416,10 @@ def _proof(*labels: str | None) -> ReplayProof:
 
 def _judge(module: Any, family: str, facts: str, persist: bool, folder: Path,
            mp: pytest.MonkeyPatch, gate: IdentityGate | None, proof: ReplayProof | None = None,
-           failed: str = "tool_error") -> tuple[str, Any, int]:
+           failed: str = "tool_error", args: dict[str, Any] | None = None,
+           max_steps: int | None = None) -> tuple[str, Any, int]:
     """``validate_<family>_one`` of ``module`` on fixed facts, clock and ids: the line it wrote,
-    its outcome, and how many times the model's loop was entered."""
+    its outcome, and how many times the model's loop was entered. ``args``: those of its call."""
     signal, entered = FROZEN[family][1], []
     memory = Memory(folder, clock=lambda: 1_700_000_000.0)
     ep = memory.add_endpoint(Endpoint("ep_1", "", "GET", "https://h.test/p", "h.test", "/p"))
@@ -417,7 +435,7 @@ def _judge(module: Any, family: str, facts: str, persist: bool, folder: Path,
 
     def run_react(*_a: object, **_kw: object) -> list[StepResult]:
         entered.append(1)
-        return [StepResult(1, ToolCall(f"{family}_probe", {}), seen, None, False,
+        return [StepResult(1, ToolCall(f"{family}_probe", args or {}), seen, None, False,
                            outcome="observed" if seen else failed)]
 
     mp.setattr(module, "run_react", run_react)
@@ -432,7 +450,7 @@ def _judge(module: Any, family: str, facts: str, persist: bool, folder: Path,
     point = [] if family == "idor" else [
         getattr(module, POINTS[family][0])(*POINTS[family][1])]
     outcome = getattr(module, f"validate_{family}_one")(
-        deps, draft, ep, *point, persist_unprobed=persist, **named)
+        deps, draft, ep, *point, persist_unprobed=persist, max_steps=max_steps, **named)
     after = (folder / "findings.jsonl").read_text("utf-8")
     assert after.startswith(before)
     return after[len(before):], outcome, len(entered)
@@ -487,8 +505,9 @@ def test_i1106_eleven_false_positives_are_all_retracted(lab: Bench) -> None:
 def test_i1106_a_broken_identity_nobody_names_keeps_no_false_positive(
         shaped: object, lab: Bench) -> None:
     families = [f for f in FAMILIES if f not in ("idor", "jwt")]  # these two require one
-    lab.drafted(*families)
-    lab.site.fixed = lab.site.public = True
+    lab.site.public = True
+    lab.drafted(*families, label=None)  # nobody is in the proof either (BH83)
+    lab.site.fixed = True
     lab.config(*families, ids={"opA": shaped, "opB": shaped}, label=None)
     ran, _ = lab.go("validate")
     assert ran.code == 0 and lab.verdicts() == dict.fromkeys(families, REJECTED)
@@ -743,8 +762,9 @@ def test_i1108_a_label_the_model_picks_instead_is_never_used(command: str, lab: 
     assert far not in str(ran.asked)
 
 
-def test_i1108_a_label_the_model_invents_still_stops(lab: Bench) -> None:
-    lab.drafted("xss")
+@pytest.mark.parametrize("family", ["xss", "jwt"])
+def test_i1108_a_label_the_model_invents_still_stops(family: str, lab: Bench) -> None:
+    lab.drafted(family)
     before = lab.ledger()
     ran, _ = lab.go("validate", Model(lab.site, identity="nobody"))
     assert (ran.code, ran.asked, lab.ledger()) == (1, [], before)
@@ -754,8 +774,9 @@ def test_i1108_a_label_the_model_invents_still_stops(lab: Bench) -> None:
 
 
 def test_i1109_an_anonymous_retest_the_operator_asked_for_concludes(lab: Bench) -> None:
-    """A healthy file whose vertical names nobody: the proof is NOT consulted. M14."""
-    lab.drafted("xss")
+    """A healthy file whose vertical names nobody, a draft proven by nobody (BH83)."""
+    lab.site.public = True
+    lab.drafted("xss", label=None)
     lab.site.fixed = True
     lab.config("xss", label=None)
     ran, _ = lab.go("validate")
@@ -764,14 +785,14 @@ def test_i1109_an_anonymous_retest_the_operator_asked_for_concludes(lab: Bench) 
 
 def test_i1109_a_label_in_the_proof_protects_nothing(
         lab: Bench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    lab.drafted("xss", ids={**HEALTHY, "opZ": A}, label="opZ")
+    """The label of the proof is carried: it is an ordinary refutation (BH83)."""
+    lab.drafted("xss")
     lab.site.fixed = True
-    lab.config("xss")  # opZ is gone, the vertical names opA
     lab.go("validate")
     assert lab.verdicts() == {"xss": REJECTED}
     for n, family in enumerate(FROZEN):
         line, _, _ = _judge(pipeline, family, "negative", True, tmp_path / str(n), monkeypatch,
-                            _gate(), _proof("opA", "nobody"))
+                            _gate(), _proof("opA", None), args={"identity": "opA"})
         assert '"verdict": "REJECTED"' in line and '"status": "retracted"' in line
 
 
@@ -1111,6 +1132,466 @@ def test_i1112_every_dropped_key_counts_in_any_order() -> None:
         assert _reason({**empty, "role": "x"}) == "identity_no_session"
 
 
+# === BH83 (PLAN §BH83): a draft proven with an identity is refuted only under that identity =====
+
+NOT_CARRIED: Final = _marked("identity_not_carried")
+NO_RESULT: Final = _marked("no_result")
+NINE: Final = tuple(f for f in FAMILIES if f not in ("idor", "jwt"))  # these two require a label
+RENAMED: Final[dict[str, object]] = {"opZ": A, "opB": B}  # opA is gone, opZ has its session
+
+
+def _events(lab: Bench) -> list[str]:
+    return [row["last"]["event"] for path in lab.folder.rglob("*.jsonl")
+            for row in lab.rows(str(path.relative_to(lab.folder)))
+            if isinstance(row.get("last"), dict)]
+
+
+def _unanswered(ran: shape.Ran) -> bool:
+    return {a.status for a in ran.asked} == {0}
+
+
+# --- I1123 (a) proven with an identity, the vertical names nobody any more ---------------------
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+def test_i1123_a_draft_outlives_the_identity_it_was_proven_with(fixed: bool, lab: Bench) -> None:
+    lab.drafted(*NINE)
+    drafts, before = lab.rows("findings.jsonl"), lab.ledger()
+    assert all(any(step.get("identity") == "opA" for step in d["evidence"]["replay"]["steps"])
+               for d in drafts)
+    lab.site.fixed = fixed
+    lab.config(*NINE, label=None)
+    ran, model = lab.go("validate")
+    assert (ran.code, ran.err) == (0, []) and lab.verdicts() == dict.fromkeys(NINE, NOT_CARRIED)
+    assert ran.out.count("-> INCONCLUSIVE:identity_not_carried (status=draft)") == len(NINE)
+    # it was re-tested, and nobody's session was in it
+    assert model.calls and {bh73.PROBES[f"{f}_probe"][0] for f in NINE} <= {
+        a.path.split("?")[0] for a in ran.asked}
+    assert set(shape._cookies(ran)) == {None}
+    assert not any("authorization" in a.headers for a in ran.asked)
+    # one line more for each, and the proof is still the one of the hunt
+    assert lab.ledger().startswith(before)
+    marked = lab.rows("findings.jsonl")[len(drafts):]
+    assert {d["id"]: d["evidence"] for d in drafts} == {m["id"]: m["evidence"] for m in marked}
+    assert len(marked) == len(drafts) == len(NINE)
+    # the label is named again: the draft is settled, either way
+    lab.config(*NINE)
+    lab.go("validate")
+    assert lab.verdicts() == dict.fromkeys(NINE, REJECTED if fixed else CONFIRMED)
+
+
+def test_i1123_a_server_that_does_not_answer_refutes_nothing(lab: Bench) -> None:
+    lab.drafted(*NINE)
+    lab.config(*NINE, label=None)
+    lab.site.dead = True
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and _unanswered(ran) and set(shape._cookies(ran)) == {None}
+    assert lab.verdicts() == dict.fromkeys(NINE, NO_RESULT)
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+def test_i1123_by_a_campaign(fixed: bool, lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.site.fixed = fixed
+    lab.config("xss", label=None)
+    ran, _ = lab.go("campaign")
+    assert ran.code == 11 and ran.asked and lab.verdicts() == {"xss": NOT_CARRIED}
+    ((status, _event, cause),) = lab.items()
+    assert (status, cause) == ("needs_human", "EXHAUSTED_UNPROBED")
+    assert "VALIDATE_UNPROBED" in _events(lab) and "VALIDATE_REJECTED" not in _events(lab)
+
+
+# --- I1124 (a) the identity of the proof is not carried for another reason --------------------
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+def test_i1124_another_label_refutes_nothing_but_can_confirm(fixed: bool, lab: Bench) -> None:
+    lab.drafted(*FAMILIES)
+    lab.site.fixed = fixed
+    lab.config(*FAMILIES, ids=RENAMED, label="opZ")
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and shape.COOKIE in shape._cookies(ran)
+    assert lab.verdicts() == dict.fromkeys(FAMILIES, NOT_CARRIED if fixed else CONFIRMED)
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+@pytest.mark.parametrize("side", ["attacker", "victim"])
+@pytest.mark.parametrize("command", ["validate", "mcp", "mcp, asked by the caller", "campaign"])
+def test_i1124_either_label_of_idor_is_enough(
+        command: str, side: str, fixed: bool, lab: Bench) -> None:
+    """The other side is the one of the proof: ONE label in common does not make the condition."""
+    lab.drafted("idor")
+    lab.site.fixed = fixed
+    who = {"attacker": "opA", "victim": "opB", side: "opZ"}
+    ids = {**HEALTHY, "opZ": A if side == "attacker" else B}
+    id_map = {bh73.PROBES["idor_probe"][0]: [1, 2]}
+    if command in ("validate", "mcp", "campaign"):
+        lab.config(ids=ids, id_map=id_map, **who)
+        ran, _ = lab.go(command)
+    else:  # the file still names the labels of the proof, the caller names others
+        lab.config("idor", ids=ids)
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "validate", "arguments": {**who, "id_map": id_map}}}
+        ran = lab.run("mcp", "serve", TARGET, brain=Model(lab.site), stdin=json.dumps(call) + "\n")
+    assert ran.asked and lab.verdicts() == {"idor": NOT_CARRIED if fixed else CONFIRMED}
+    if command.startswith("mcp"):
+        answer = json.loads(ran.out)["result"]
+        assert answer["isError"] is False
+        assert (NOT_CARRIED[1] in answer["content"][0]["text"]) == fixed
+
+
+def test_i1124_a_more_precise_reason_comes_first(lab: Bench) -> None:
+    """Another label AND a reason of BH77 (it holds nothing) or of BH78 (it holds the session of
+    the victim): those tell the operator what to repair. M10."""
+    lab.drafted(*FAMILIES)
+    lab.config(*FAMILIES, ids={**HEALTHY, "opZ": {}}, label="opZ")
+    lab.go("validate")
+    assert lab.verdicts() == dict.fromkeys(FAMILIES, _marked("identity_no_session"))
+    lab.config("idor", ids={**HEALTHY, "opZ": B}, label="opZ")
+    lab.go("validate")
+    assert lab.verdicts()["idor"] == _marked("identity_shared")
+
+
+def test_i1124_the_model_leaves_the_identity_out(lab: Bench) -> None:
+    lab.drafted(*NINE)  # the flaws are there, the vertical names opA
+    ran, _ = lab.go("validate", Model(lab.site, identity=None))
+    assert ran.asked and set(shape._cookies(ran)) == {None}
+    assert lab.verdicts() == dict.fromkeys(NINE, NOT_CARRIED)
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+@pytest.mark.parametrize("command", ["validate", "campaign"])
+def test_i1124_jwt_without_its_identity_never_ran(command: str, fixed: bool, lab: Bench) -> None:
+    """The model leaves it out, the probe raises: no request, no facts, nothing refuted."""
+    lab.drafted("jwt")
+    before = lab.ledger()
+    lab.site.fixed = fixed
+    ran, model = lab.go(command, Model(lab.site, identity=None))
+    assert model.calls and ran.asked == [] and lab.verdicts() == {"jwt": NO_RESULT}
+    assert lab.ledger().startswith(before)
+    assert lab.ledger().count(b"\n") == (3 if command == "campaign" else 2)  # it tries twice
+    if command == "campaign":
+        assert ran.code == 11
+        assert "VALIDATE_UNPROBED" in _events(lab) and "VALIDATE_REJECTED" not in _events(lab)
+    else:
+        assert (ran.code, ran.err) == (0, [])
+    lab.config("jwt")
+    lab.go("validate")  # the model does as it is told: settled
+    assert lab.verdicts() == {"jwt": REJECTED if fixed else CONFIRMED}
+
+
+def test_i1124_the_call_that_decides() -> None:
+    """The label of the LAST call that gave facts, whatever failed around it."""
+    ep = Endpoint("ep_1", "", "GET", "https://h.test/p", "h.test", "/p")
+    deps: Any = types.SimpleNamespace(identities=_gate({**HEALTHY, "empty": {}}, {
+        one: ["https://h.test"] for one in ("opA", "opB", "empty")}))
+
+    def step(label: object, facts: dict[str, Any] | None) -> StepResult:
+        seen = None if facts is None else ToolResult(
+            tool="xss_probe", summary="s", raw_ref="r", truncated=False, facts=facts)
+        return StepResult(1, ToolCall("xss_probe", {} if label is None else {"identity": label}),
+                          seen, None, False, outcome="observed" if seen else "tool_error")
+
+    yes, no = {"captured": True}, {"captured": False}
+    other = replace(step("opA", yes), action=ToolCall("http_probe", {"identity": "opA"}))
+    table: list[tuple[list[StepResult], tuple[str, ...] | None]] = [
+        ([], None), ([step("opA", None)], None), ([other], None),
+        ([step("opA", yes)], ("opA",)), ([step(None, yes)], ()), ([step("", yes)], ()),
+        ([step("empty", yes)], ()), ([step("opA", no)], ()),
+        ([step("opA", yes), step(None, None)], ("opA",)),
+        ([step(None, yes), step("opA", None)], ()),
+        ([step("opA", yes), step("opB", yes)], ("opB",)),
+        ([step("opA", yes), other], ("opA",))]
+    for steps, carried in table:
+        facts = pipeline._last_facts(steps, "xss_probe")
+        assert pipeline._carried(deps, ep, steps, "xss_probe", facts) == carried, steps
+
+
+@pytest.mark.parametrize("proven,carried,reason", [
+    ((), None, ""), ((), (), ""), ((), ("opA",), ""), ((None, None), None, ""),
+    (("opA",), None, "no_result"), (("opA",), (), "identity_not_carried"),
+    (("opA",), ("opB",), "identity_not_carried"), (("opA", None), ("opA",), ""),
+    (("opA",), ("opA", "opB"), ""),  # M11: more than the proof needs is enough
+    (("opA", "opB"), ("opA",), "identity_not_carried"),
+    (("opA", "opB"), ("opB", "opA"), "")])
+def test_i1124_what_the_proof_requires(
+        proven: tuple[str | None, ...], carried: tuple[str, ...] | None, reason: str) -> None:
+    draft = Finding("fd_1", "", "hy_1", "t", "HIGH", [], [], [],
+                    Evidence("rq", "rs", "d", True, _proof(*proven)), None, "draft")
+    assert pipeline._unproven(draft, carried) == reason
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+def test_i1124_the_model_ends_without_the_identity(fixed: bool, lab: Bench) -> None:
+    """The last call decides, as its facts do."""
+    lab.drafted("xss")
+    lab.site.fixed = fixed
+    ran, _ = lab.go("validate", Model(lab.site, anonymous=True))
+    assert shape._cookies(ran)[0] == shape.COOKIE and shape._cookies(ran)[-1] is None
+    assert lab.verdicts() == {"xss": NOT_CARRIED}
+
+
+@pytest.mark.parametrize("shaped", [{}, _UA], ids=["nothing", "User-Agent"])
+def test_i1124_a_label_that_holds_no_session_is_not_carried(shaped: object, lab: Bench) -> None:
+    """The vertical names nobody; the model names the label of the proof, now empty."""
+    lab.drafted("xss")
+    lab.config("xss", ids=_with(shaped), label=None)
+    ran, _ = lab.go("validate", Model(lab.site, identity="opA"))
+    assert ran.asked and set(shape._cookies(ran)) == {None}
+    assert lab.verdicts() == {"xss": NOT_CARRIED}
+
+
+def test_i1124_jwt_whose_identity_lost_its_token(lab: Bench) -> None:
+    lab.drafted("jwt")
+    lab.config("jwt", ids=_with(_COOKIE))
+    ran, model = lab.go("validate")
+    assert (ran.code, ran.asked) == (0, []) and model.calls
+    assert lab.verdicts() == {"jwt": NOT_CARRIED}
+
+
+def test_i1124_what_is_seen_by_nobody_is_confirmed(lab: Bench) -> None:
+    lab.drafted(*NINE)
+    lab.site.public = True
+    lab.config(*NINE, label=None)
+    ran, _ = lab.go("validate")
+    assert set(shape._cookies(ran)) == {None}
+    assert lab.verdicts() == dict.fromkeys(NINE, CONFIRMED)
+
+
+@pytest.mark.parametrize("facts", ["negative", "uncaptured", "none", "positive"])
+def test_i1124_the_outcome_of_each_family(
+        facts: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The proof names a label more than the re-test, which carried those of the configuration."""
+    proof = _proof(None, "opA", "opB", "opZ")
+    for n, (family, persist) in enumerate((f, p) for f in FROZEN for p in (True, False)):
+        line, out, entered = _judge(pipeline, family, facts, persist, tmp_path / str(n),
+                                    monkeypatch, _gate(), proof, args={"identity": "opA"})
+        said = json.loads(line)  # written even with persist_unprobed=False
+        assert entered == 1 and len(said["evidence"]["replay"]["steps"]) == 4
+        if facts == "positive":
+            assert (said["status"], said["validator"]["verdict"]) == CONFIRMED
+            assert (out.probed, out.confirmed) == (True, True)
+            continue
+        assert (said["status"], said["validator"]["verdict"]) == (
+            NO_RESULT if facts == "none" else NOT_CARRIED), family
+        assert said["validator"]["evidence_ref"] == ("" if facts == "none" else "rs2")
+        assert (out.probed, out.confirmed, out.finding.status) == (False, False, "draft")
+        assert (out.scope_refused, out.partial_refused, out.step_budget_exhausted) == (
+            False, False, False)
+
+
+# --- I1125 (b, c) the condition of the proof is met, the flaw is gone: refuted ----------------
+
+
+def test_i1125_under_the_identity_of_the_proof(lab: Bench) -> None:
+    lab.drafted(*FAMILIES)
+    lab.site.fixed = True
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and "INCONCLUSIVE" not in ran.out
+    assert {a.path.split("?")[0] for a in ran.asked if a.headers.get("cookie") == shape.COOKIE} >= {
+        bh73.PROBES[f"{f}_probe"][0] for f in NINE}
+    assert lab.verdicts() == dict.fromkeys(FAMILIES, REJECTED)
+
+
+@pytest.mark.parametrize("label", [None, "opA"], ids=["by nobody", "by opA"])
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+def test_i1125_proven_by_nobody(fixed: bool, label: str | None, lab: Bench) -> None:
+    """A public page: re-tested by nobody, or with an identity the proof did not need."""
+    lab.site.public = True
+    lab.drafted(*NINE, label=None)
+    lab.site.fixed = fixed
+    lab.config(*NINE, label=label)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and set(shape._cookies(ran)) == {shape.COOKIE if label else None}
+    assert lab.verdicts() == dict.fromkeys(NINE, REJECTED if fixed else CONFIRMED)
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+def test_i1125_the_model_carries_what_the_vertical_does_not_name(fixed: bool, lab: Bench) -> None:
+    lab.drafted(*NINE)
+    lab.site.fixed = fixed
+    lab.config(*NINE, label=None)
+    ran, _ = lab.go("validate", Model(lab.site, identity="opA"))
+    assert set(shape._cookies(ran)) == {shape.COOKIE}
+    assert lab.verdicts() == dict.fromkeys(NINE, REJECTED if fixed else CONFIRMED)
+
+
+def test_i1125_a_draft_without_a_typed_proof(lab: Bench) -> None:
+    """Written before RE1: whom it was proven with is not known, and is not supposed."""
+    lab.drafted(*NINE)
+    rows = lab.rows("findings.jsonl")
+    for row in rows:
+        assert row["evidence"].pop("replay")
+        row["title"], row["repro_steps"] = "found as opA", ["identity=opA"]
+    (lab.folder / "findings.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), "utf-8")
+    lab.site.fixed = True
+    lab.config(*NINE, label=None)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == dict.fromkeys(NINE, REJECTED)
+
+
+# --- I1126 no secret in the new marks ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("command,family,named", [
+    ("validate", "xss", None), ("campaign", "xss", None),  # the vertical names nobody
+    ("validate", "idor", "opZ"), ("mcp", "idor", "opZ"), ("campaign", "idor", "opZ"),
+    ("validate", "idor", LABEL), ("mcp", "idor", LABEL), ("campaign", "idor", LABEL),
+    ("validate", "xss", LABEL)])  # the label of the proof, and a server that does not answer
+def test_i1126_nothing_secret_is_said_nor_written(
+        command: str, family: str, named: str | None, lab: Bench) -> None:
+    """The proof itself holds the label, in a workspace of its own; the mark and stdout do not."""
+    origins = {one: [lab.site.origin] for one in (LABEL, "opB", "opZ")}
+    mine = {**A, NAMED: SECRET}  # a secret in a value, in the name of a header, in the label
+    ids = {LABEL: mine, "opB": B, "opZ": mine}
+    lab.config(family, ids=ids, label=LABEL, declared=origins)
+    assert lab.go("hunt")[0].code == 0 and lab.findings() == ["draft"]
+    (draft,) = cli._memory(TARGET).findings()
+    assert LABEL in pipeline.proven_labels(draft)
+    lab.site.fixed = True
+    lab.config(family, ids=ids, label=named, declared=origins)
+    lab.site.dead = named == LABEL
+    ran, _ = lab.go(command)
+    marks = [row["validator"]["verdict"] for row in lab.rows("findings.jsonl")
+             if row["validator"]]
+    assert marks and set(marks) == {
+        "INCONCLUSIVE:no_result" if named == LABEL else "INCONCLUSIVE:identity_not_carried"}
+    assert ran.asked and _unanswered(ran) == (named == LABEL)
+    assert _spilt(lab, ran) == []
+
+
+# --- I1127 no result refutes nothing, whatever stopped the probe ------------------------------
+
+
+class Silent(Model):
+    """It ends at once: no probe is ever called."""
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        return replace(super().complete(req), text=json.dumps(
+            {"thought": "t", "action": {"tool": "final", "args": {}}}))
+
+
+@pytest.mark.parametrize("by", [None, "opA"], ids=["by nobody", "by opA"])
+@pytest.mark.parametrize("silent", [False, True], ids=["no answer", "never called"])
+def test_i1127_no_result_and_who_proved_it(silent: bool, by: str | None, lab: Bench) -> None:
+    """The proof names an identity: kept. It names none: as before (hyp. 1414)."""
+    families = FAMILIES if by else NINE
+    lab.site.public = by is None
+    lab.drafted(*families, label=by)
+    lab.site.dead = True
+    ran, _ = lab.go("validate", Silent(lab.site) if silent else None)
+    assert ran.code == 0 and (ran.asked == [] if silent else _unanswered(ran))
+    assert lab.verdicts() == dict.fromkeys(families, NO_RESULT if by else REJECTED)
+
+
+def test_i1127_a_family_without_a_vertical_is_not_touched(lab: Bench) -> None:
+    lab.drafted(*FAMILIES)
+    lab.config(*NINE, label=None)  # idor and jwt cannot be configured without a label
+    ran, model = lab.go("validate", Silent(lab.site))
+    assert (ran.code, ran.asked) == (0, []) and model.calls == len(NINE)
+    assert lab.verdicts() == {f: NO_RESULT if f in NINE else ("draft", None) for f in FAMILIES}
+
+
+@pytest.mark.parametrize("given", [None, "opA"])
+@pytest.mark.parametrize("configured", [None, "opA"])
+def test_i1127_whoever_was_named(
+        configured: str | None, given: str | None, lab: Bench) -> None:
+    lab.drafted(*NINE)
+    lab.config(*NINE, label=configured)
+    lab.site.dead = True
+    ran, _ = lab.go("validate", Model(lab.site, identity=given))
+    assert ran.code == 0 and _unanswered(ran)
+    assert set(shape._cookies(ran)) == {shape.COOKIE if given else None}
+    assert lab.verdicts() == dict.fromkeys(NINE, NO_RESULT)
+
+
+FLAGS: Final = ("scope_refused", "partial_refused", "step_budget_exhausted")
+
+
+@pytest.mark.parametrize("outcome,flag", [
+    ("scope_denied", FLAGS[0]), ("partial_refused", FLAGS[1]), ("tool_error", FLAGS[2])])
+@pytest.mark.parametrize("proof", [_proof("opA"), _proof(None)], ids=["by opA", "by nobody"])
+def test_i1127_the_cause_is_kept(proof: ReplayProof, outcome: str, flag: str, tmp_path: Path,
+                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    for n, (family, persist) in enumerate((f, p) for f in FROZEN for p in (True, False)):
+        line, out, _ = _judge(pipeline, family, "none", persist, tmp_path / str(n), monkeypatch,
+                              _gate(), proof, failed=outcome,
+                              max_steps=1 if outcome == "tool_error" else None)
+        assert {f: getattr(out, f) for f in FLAGS} == {f: f == flag for f in FLAGS}
+        assert out.probed is False and out.confirmed is False
+        if proof.steps[0].identity:
+            assert NO_RESULT[1] in line and out.finding.status == "draft"
+        else:
+            assert bool(line) == persist and ("REJECTED" in line) == persist
+
+
+def test_i1127_by_a_campaign(lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.site.dead = True
+    ran, _ = lab.go("campaign")
+    assert ran.code == 11 and _unanswered(ran) and lab.verdicts() == {"xss": NO_RESULT}
+    ((status, _event, cause),) = lab.items()
+    assert (status, cause) == ("needs_human", "EXHAUSTED_UNPROBED")
+
+
+def test_i1127_by_mcp(lab: Bench) -> None:
+    lab.drafted("idor")
+    lab.site.dead = True
+    ran, _ = lab.go("mcp")
+    assert _unanswered(ran)
+    assert json.loads(ran.out)["result"]["isError"] is False
+    assert lab.verdicts() == {"idor": NO_RESULT}
+
+
+# --- I1128 the proof names who the probe carried, csrf included -------------------------------
+
+
+@pytest.mark.parametrize("family,configured,given", [
+    (family, configured, given) for family in (*NINE, "jwt")
+    for configured, given in ((None, "opA"), ("opA", None), ("opZ", "opA"), ("opA", "opA"))
+    if family != "jwt" or (configured and given)])  # jwt requires both
+def test_i1128_the_proof_names_the_label_the_probe_was_given(
+        family: str, configured: str | None, given: str | None, lab: Bench) -> None:
+    lab.site.public = given is None
+    lab.config(family, ids={**HEALTHY, "opZ": A if family == "jwt" else B}, label=configured)
+    ran, _ = lab.go("hunt", Model(lab.site, identity=given))
+    assert ran.code == 0 and lab.findings() == ["draft"]
+    (row,) = lab.rows("findings.jsonl")
+    named = {step.get("identity") for step in row["evidence"]["replay"]["steps"]}
+    assert named - ({None} if given else set()) == {given}
+    if family != "jwt":
+        assert set(shape._cookies(ran)) == {shape.COOKIE if given else None}
+    if family == "csrf":
+        assert row["repro_steps"][0].startswith(f"Authenticate as {given or 'the test user'} ")
+
+
+def test_i1128_the_proof_of_idor_names_the_configured_pair(lab: Bench) -> None:
+    """What the model writes is overwritten before the probe, and so in the proof (BH78)."""
+    lab.config("idor", ids={**HEALTHY, "opZ": A})
+    ran, _ = lab.go("hunt", Model(lab.site, identity_self="opZ", identity_other="opZ"))
+    assert ran.code == 0
+    (draft,) = cli._memory(TARGET).findings()
+    assert set(pipeline.proven_labels(draft)) == {"opA", "opB"}
+
+
+def test_i1128_a_real_csrf_proven_under_a_label_of_the_model(lab: Bench) -> None:
+    lab.config("csrf", label=None)
+    lab.go("hunt", Model(lab.site, identity="opA"))
+    lab.go("validate")
+    assert lab.verdicts() == {"csrf": NOT_CARRIED}
+
+
+def test_i1128_a_false_csrf_nobody_proved_is_refuted(lab: Bench) -> None:
+    lab.site.public = True
+    lab.config("csrf")
+    lab.go("hunt", Model(lab.site, identity=None))
+    lab.site.fixed = True
+    lab.config("csrf", label=None)
+    lab.go("validate")
+    assert lab.verdicts() == {"csrf": REJECTED}
+
+
 # === I1111 one point, and the perimeter =======================================================
 
 
@@ -1139,8 +1620,13 @@ def test_i1111_there_is_one_decision_point() -> None:
     settling = {w for w in callers["_settle"] if w.startswith("orchestrator/")}
     assert settling == direct | {f for f in families if f.split("validate_")[1] not in (
         "idor", "jwt", "csrf")} and len(settling) == 11
-    assert callers["_untestable"] == ones
-    assert callers["proven_labels"] == {"orchestrator/pipeline.py:_settle"}
+    assert callers["_untestable"] == ones | {"orchestrator/pipeline.py:_carried"}
+    assert callers["proven_labels"] == {
+        "orchestrator/pipeline.py:_settle", "orchestrator/pipeline.py:_unproven"}
+    assert callers["_unproven"] == ones  # BH83, M12: none of the eleven is left out
+    assert callers["_carried"] == ones - {"orchestrator/pipeline.py:validate_idor_one"}
+    assert callers["_given"] == {f"orchestrator/pipeline.py:{f}" for f in (
+        "_carried", "hunt_csrf_one")}
     assert callers["unusable"] == {"orchestrator/pipeline.py:_untestable"}
     # who has NO identity loaded, and when
     assert callers["run_autovalidate"] == {"cli.py:_run_pure_autovalidate"}
@@ -1159,10 +1645,12 @@ def test_i1111_the_reasons_are_the_closed_list() -> None:
     said = {n.value for where, node in shape._functions() for n in ast.walk(node)
             if where in ("tools/identity_carrier.py:parse_identities",
                          "tools/identity_carrier.py:unusable",
-                         "orchestrator/pipeline.py:_settle")
+                         "orchestrator/pipeline.py:_settle",
+                         "orchestrator/pipeline.py:_unproven")
             and isinstance(n, ast.Constant) and isinstance(n.value, str)
-            and n.value.startswith("identity_")}
-    assert said == REASONS and NOT_SENT == pipeline._NOT_SENT
+            and (n.value.startswith("identity_") or n.value == "no_result")}
+    assert said == REASONS | {"identity_not_carried", "no_result"}
+    assert NOT_SENT == pipeline._NOT_SENT
 
 
 _CLOSE_SET: Final = {

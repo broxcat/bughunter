@@ -13,7 +13,7 @@ provider (``test_pipeline._Brain``). Seeded endpoints and what each one exercise
 * ``/api/notes/{id}``   — positive: cross-user read in hunt, CONFIRMED by the validator;
 * ``/api/profile/{id}`` — negative: owner-only (403) -> rejected hypothesis, no finding;
 * ``/api/orders/{id}``  — positive, then fixed before validate -> validator REJECTS;
-* ``/api/files/{id}``   — positive, then unreachable at validate (no facts) -> REJECTED;
+* ``/api/files/{id}``   — positive, then unreachable at validate (no facts) -> kept, no_result;
 * ``https://other.test/api/docs/{id}`` — scope-denied host: unprobed, no hypothesis, not frozen;
 * ``/api/misc/{id}`` (not in ``id_map``) and ``/api/open/{id}`` (``auth=False``) — never
   selected: zero provider request.
@@ -394,7 +394,7 @@ def test_scenarios_cover_positive_negative_fixed_and_unprobed(tmp_path: Path) ->
     assert verdicts == {
         "IDOR on /api/notes/{id}": ("validated", "CONFIRMED"),
         "IDOR on /api/orders/{id}": ("retracted", "REJECTED"),
-        "IDOR on /api/files/{id}": ("retracted", "REJECTED"),
+        "IDOR on /api/files/{id}": ("draft", "INCONCLUSIVE:no_result"),
     }
     hyps = [rec for kind, rec in run.writes if kind == "hypothesis"]
     assert sorted(h["state"] for h in hyps) == ["confirmed", "confirmed", "confirmed", "rejected"]

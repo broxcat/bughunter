@@ -65,6 +65,13 @@ the folder; `mkdir -p` it if you write this file first):
 `model_hunt_identities` lists where each identity may be sent; without it none is sent, and
 `validate` re-tests nothing: a draft that needs one stays `draft`, marked
 `INCONCLUSIVE:identity_withheld`.
+A draft whose recorded proof names an identity (both of them for IDOR) is retracted only by a
+re-test that got a result while carrying the same label or labels. Any other re-test that does not
+confirm it leaves it `draft`, and its mark says why: `INCONCLUSIVE:identity_not_carried` (a label
+was not used: check that the vertical names it and that it still holds its session, or its token
+for JWT), `INCONCLUSIVE:no_result` (the probe gave no result: server down, request refused, probe
+not run), or a more precise reason. Fix it, then re-run `validate`. An HTTP error answer (such as a
+500) counts as a result.
 When the scope covers only a path, declare that path.
 
 (The workspace is local and `workspaces/` (and the legacy `bughunter_*/`) is gitignored in the repo; tokens never leave
