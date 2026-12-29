@@ -4960,7 +4960,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--as", dest="as_identity", default=None, metavar="LABEL",
         help="carry this accounts.json identity on the model's http_fetch/http_probe, "
              "to the origins it declares in model_hunt_identities that are in scope "
-             "(opt-in; off by default)")
+             "(opt-in; off by default); when the scope covers only a path, a bare origin is "
+             "out of scope: declare the path, e.g. https://host:port/path/")
     p_hunt.set_defaults(func=cmd_hunt)
 
     p_validate = sub.add_parser("validate", aliases=["v"], help="independent re-test of findings")

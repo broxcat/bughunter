@@ -1156,9 +1156,11 @@ evidence. Put the config in `workspaces/bughunter_<target>/accounts.json` (gitig
 ```
 
 `model_hunt_identities` lists the origins (scheme, host, port) each identity may be sent to.
-Without it no identity is sent at all, with or without `--as`: `hunt` tests nothing with it and
-`validate` stops. An origin outside the scope never counts; when the scope covers only
-a path (`https://h/app/`), declare that path.
+Without it no identity is sent at all, with or without `--as`: `hunt` tests nothing with it, and
+`validate` does not re-test a draft that needs one: it stays `draft`, marked
+`INCONCLUSIVE:identity_withheld` (exit 0). An origin outside the scope never counts.
+**When the scope covers only a path (`https://h/app/`), declare that path**: the bare origin
+(`https://h`) is out of scope, and an identity that declares nothing else is not sent.
 
 - **IDOR** (CWE-639) — cross-user object access; needs `attacker`/`victim`/`id_map`.
 - **cmdi** (CWE-78) — OS command injection; benign computed-arithmetic confirmation.

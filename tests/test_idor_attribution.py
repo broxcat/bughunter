@@ -80,6 +80,7 @@ from test_validate_untestable import (
 __all__ = ["lab"]  # the fixture
 
 _BASE: Final = "5d87d45"
+_BH80_HEAD: Final = "ebfae62"
 _SRC: Final = bh77._SRC
 MINE: Final = shape.SECRET  # the session of user 1, the attacker
 THEIRS: Final = shape.OTHER.removeprefix("sid=")  # the session of user 2, the victim
@@ -1317,16 +1318,14 @@ def test_i1118_changed_files_are_exactly_the_close_set() -> None:
     probe = bh77._git("cat-file", "-e", f"{_BASE}^{{commit}}")
     if probe is None or probe.returncode != 0:
         pytest.skip("git history unavailable")
-    # BH80 (PLAN §BH80.6/§BH80.10): compare the BH77 base to the WORKING TREE (committed OR not),
-    # so BH80's change to tests/test_scope_refused.py is seen (``_this_commit`` pinned only the
-    # commit that ADDED this file, which predates BH80). The close set gains test_scope_refused.py.
-    changed = set(bh77._lines(bh77._git("diff", "--name-only", "--no-renames", _BASE)))
-    changed |= set(bh77._lines(bh77._git(  # git diff omits untracked new files
-        "ls-files", "--others", "--exclude-standard", "--", "src", "tests")))
+    # BH82 (PLAN §BH82.5): BH78 and BH80 are committed, the range ends at the BH80 commit.
+    changed = set(bh77._lines(bh77._git(
+        "diff", "--name-only", "--no-renames", _BASE, _BH80_HEAD)))
     assert changed - {"PLAN.md"} == _CLOSE_SET
     for path in _FROZEN_ZONE:
         assert (bh77._REPO / path).exists(), path
-        assert bh77._lines(bh77._git("diff", "--name-only", _BASE, "--", path)) == [], path
+        assert bh77._lines(bh77._git(
+            "diff", "--name-only", _BASE, _BH80_HEAD, "--", path)) == [], path
 
 
 # === I1119 one place ==========================================================================

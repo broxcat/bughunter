@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import html
 import json
 import os
@@ -2231,6 +2232,11 @@ def test_i1082_xbow_declares_the_origin_of_the_challenge(
 # --- what the operator sees, and the structure ------------------------------------------------
 
 
+HINT: Final = (
+    "hint: when the scope covers only a path, a bare origin is out of scope: declare the path, "
+    "e.g. https://host:port/path/\n")
+
+
 def test_i1084_the_operator_is_told_how_many_labels_go_nowhere(
         capsys: pytest.CaptureFixture[str]) -> None:
     guard = _guard(A + "/")
@@ -2255,8 +2261,9 @@ def test_i1084_the_operator_is_told_how_many_labels_go_nowhere(
             "attendu\n")
     assert said({"opA": "not headers"}, {}) == (
         "accounts.json: identité 'opA' ignorée : un objet {en-tête: valeur} est attendu\n")
-    for useless in (None, [], A, {"0": A}, 7, [7, None], ["nonsense", A + "\t"], ["https://out/"]):
+    for useless in (None, [], A, {"0": A}, 7, [7, None], ["nonsense", A + "\t"]):
         assert said(one, {"opA": useless}) == line(1), useless
+    assert said(one, {"opA": ["https://out/"]}) == line(1) + HINT  # BH82 (PLAN §BH82.4)
     for table in (None, [A], "opA", {"opB": [A]}):
         assert said(one, table) == line(1), table
     # BH75 (PLAN §BH75.6): an identity without a header is said, before the count
@@ -2302,6 +2309,67 @@ def test_i1087_a_scope_limited_to_a_path_keeps_its_identities(tmp_path: Path) ->
         with pytest.raises(ScopeViolation) as refused:
             idor.run({**args, "url_template": A + "/x/{id}"}, guard, _ctx(tmp_path))
         assert refused.value.decision.reason == "OUT_OF_SCOPE" and net.seen == []
+
+
+def test_i1120_a_dropped_origin_comes_with_the_remedy(capsys: pytest.CaptureFixture[str]) -> None:
+    covers = _guard(A + "/o/")
+    usable = ([A + "/o/"], [A + "/o"], [A + "/o/1"])
+    dropped = ([A], [A + "/"], [A + "/x/"], [B], ["nonsense", A])
+    count = ("accounts.json: 1 identity label(s) without a usable in-scope origin in "
+             "'model_hunt_identities': never sent\n")
+    for declared in (*usable, *dropped, None, [], ["nonsense"]):
+        accounts = {**_accounts("opA", declared), "identities": {"opA": {"X-Id": SECRET}}}
+        identity_gate(accounts, covers)
+        assert capsys.readouterr().err == ("" if declared in usable else count + (
+            HINT if declared in dropped else "")), declared
+        with contextlib.suppress(IdentityOptInError):
+            resolve_identity_carrier("opA", _sessions_opA(), accounts, covers.covers_url)
+        err = capsys.readouterr().err
+        assert err == ("" if declared not in dropped or "nonsense" in declared else
+                       "model-hunt identity: 1 declared origin(s) out of scope, not carried\n"
+                       + HINT), declared
+    # one label the scope stranded is enough, whatever the others declare and in any order
+    for table in ({"opA": [A]}, {"opB": [A]}):
+        identity_gate({"identities": {"opA": {"X-Id": SECRET}, "opB": {"X-Id": SECRET}},
+                       "model_hunt_identities": table}, covers)
+        assert capsys.readouterr().err == count.replace(" 1 ", " 2 ") + HINT, table
+    # one origin is enough for the gate; --as counts each of them
+    both = {**_accounts("opA", [A, B, A + "/o/"]), "identities": {"opA": {"X-Id": SECRET}}}
+    identity_gate(both, covers)
+    assert capsys.readouterr().err == ""
+    resolve_identity_carrier("opA", _sessions_opA(), both, covers.covers_url)
+    assert capsys.readouterr().err == (
+        "model-hunt identity: 2 declared origin(s) out of scope, not carried\n" + HINT)
+
+
+@pytest.mark.parametrize("path", ["", "/", "/api/"])
+def test_i1121_cli_the_remedy_changes_no_request(
+        path: str, site: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    here = site()
+    target = _workspace(tmp_path, monkeypatch, here, {"opA": [here.origin + path]})
+    config.scope_path(target).write_text(
+        json.dumps({"assets": [here.origin + "/api/"], "exclusions": []}), "utf-8")
+    assert cli.main(["--model", CARD, "hunt", target, "--as", "opA", "--goal", "look",
+                     "--max-steps", "2"]) == 0
+    carried = path == "/api/"
+    assert [a["cookie"] for a in here.asked] == [COOKIE if carried else None]
+    out, err = capsys.readouterr()
+    assert "hint" not in out and err == ("" if carried else (
+        "accounts.json: 1 identity label(s) without a usable in-scope origin in "
+        "'model_hunt_identities': never sent\n" + HINT
+        + "model-hunt identity: 1 declared origin(s) out of scope, not carried\n" + HINT))
+
+
+def test_i1122_the_help_and_the_docs_give_the_same_remedy(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["hunt", "--help"])
+    assert HINT.removeprefix("hint: ").strip() in " ".join(capsys.readouterr().out.split())
+    for name in ("README.md", "SHAKEDOWN.md"):
+        text = " ".join((_SRC.parents[1] / name).read_text("utf-8").split())
+        assert "`validate` stops" not in text and "INCONCLUSIVE:identity_withheld" in text, name
+        assert re.search(r"[Ww]hen the scope covers only a path[^.]*, declare that path", text)
 
 
 def test_i1085_there_is_one_door() -> None:

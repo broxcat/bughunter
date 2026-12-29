@@ -73,6 +73,10 @@ _NO_DECLARATION: Final = (
     "--as: this identity declares no origin in accounts.json 'model_hunt_identities'"
 )
 _BAD_ORIGIN: Final = "--as: a declared 'model_hunt_identities' origin is not an http(s) URL"
+# Printed after a count of declared origins the scope left out (PLAN §BH82.2): fixed too.
+_PATH_HINT: Final = (
+    "hint: when the scope covers only a path, a bare origin is out of scope: "
+    "declare the path, e.g. https://host:port/path/")
 
 
 class IdentityOptInError(ValueError):
@@ -456,9 +460,10 @@ def resolve_identity_carrier(
     is unknown to ``sessions``, declares no usable origin in
     ``accounts['model_hunt_identities']``, or declares an origin that is not an ``http(s)`` URL.
     A declared origin OUT of scope (``_in_scope``) is DROPPED, not raised: the
-    scope ALWAYS wins; a single stderr line reports the NUMBER dropped, never a host (PLAN
-    §BH73.2). When every declared origin is dropped, the carrier's ``allowed`` is empty and the
-    command continues carrying nothing (byte-identical behaviour)."""
+    scope ALWAYS wins; a stderr line reports the NUMBER dropped, never a host (PLAN §BH73.2),
+    and ``_PATH_HINT`` follows it (PLAN §BH82.2). When every declared origin is dropped, the
+    carrier's ``allowed`` is empty and the command continues carrying nothing (byte-identical
+    behaviour)."""
     try:
         identity = sessions.get(label)
     except KeyError:
@@ -490,6 +495,7 @@ def resolve_identity_carrier(
             f"model-hunt identity: {dropped} declared origin(s) out of scope, not carried",
             file=sys.stderr,
         )
+        print(_PATH_HINT, file=sys.stderr)
     return IdentityCarrier(identity=identity, allowed=frozenset(allowed))
 
 
@@ -816,22 +822,36 @@ def announce_idle_label(
               file=sys.stderr)
 
 
+def _names_an_origin(declared: object) -> bool:
+    """Is there a well-formed ``http(s)`` origin in what a label declares? For a label left with
+    none (``IdentityGate.admit``), it is then the scope that dropped it (PLAN §BH82.2)."""
+    return isinstance(declared, (list, tuple)) and any(
+        isinstance(one, str) and _origin_key(one) for one in declared)
+
+
 def identity_gate(
     accounts: Mapping[str, object] | None, guard: ScopeGuard, *,
     source: Path | None = None, used: str | None = None,
 ) -> IdentityGate:
     """Each label of ``accounts['identities']``, admitted with the origins it declares in
     ``accounts['model_hunt_identities']``. When labels are left without a usable origin, ONE
-    stderr line gives their NUMBER and the name of the key, never a label nor a host."""
+    stderr line gives their NUMBER and the name of the key, never a label nor a host;
+    ``_PATH_HINT`` follows when the scope dropped an origin one of them declares."""
     gate = IdentityGate(guard)
     declared = (accounts or {}).get("model_hunt_identities")
     table = declared if isinstance(declared, Mapping) else {}
     stranded = 0
+    dropped = False
     for identity in announce_identities(accounts, source=source, used=used):
-        stranded += not gate.admit(identity, table.get(identity.label))
+        origins = table.get(identity.label)
+        if not gate.admit(identity, origins):
+            stranded += 1
+            dropped = dropped or _names_an_origin(origins)
     if stranded:
         print(f"accounts.json: {stranded} identity label(s) without a usable in-scope origin in "
               "'model_hunt_identities': never sent", file=sys.stderr)
+    if dropped:
+        print(_PATH_HINT, file=sys.stderr)
     return gate
 
 

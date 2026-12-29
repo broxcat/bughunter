@@ -63,7 +63,9 @@ the folder; `mkdir -p` it if you write this file first):
 }
 ```
 `model_hunt_identities` lists where each identity may be sent; without it none is sent, and
-`validate` stops.
+`validate` re-tests nothing: a draft that needs one stays `draft`, marked
+`INCONCLUSIVE:identity_withheld`.
+When the scope covers only a path, declare that path.
 
 (The workspace is local and `workspaces/` (and the legacy `bughunter_*/`) is gitignored in the repo; tokens never leave
 your disk.)
