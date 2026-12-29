@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.119 — BH83 (validate-proof-identity, §BH83, CONTRAT ; base `af4171b` post-BH82, branche `fix/bh83-validate-proof-identity`) : `validate` rétractait un vrai draft prouvé AVEC une identité quand la verticale n'en nommait plus aucune : re-test anonyme, 401, « réfuté ». Désormais un draft n'est réfuté que si le re-test a porté les labels que sa PREUVE nomme ; sinon il reste `draft`, marqué `INCONCLUSIVE:identity_not_carried`, preuve d'origine intacte, exit 0. Un signal vu, même en anonyme, confirme toujours. Preuve sans identité, ou identité portée et signal absent : `retracted`, inchangé. Tout est dans `orchestrator/pipeline.py` ; `_settle`, `_untestable` et la zone gelée ne changent pas. DÉCISION DE L'UTILISATEUR, contraire au point 1 de §BH77.5 et à hyp. 1420. Ferme hyp. 1466, 1413 et 1415. I1123–I1126, hyp. 1467–1475. Débloque core-engineer, puis reviewer, puis verifier.**
+> **Statut : v1.119.1 — BH83 (validate-proof-identity, §BH83, CONTRAT ; v1.119.1 = un appel de sonde qui échoue sans avoir reçu l'identité ne réfute plus, règle 3 de `_carried` ; base `af4171b` post-BH82, branche `fix/bh83-validate-proof-identity`) : `validate` rétractait un vrai draft prouvé AVEC une identité quand la verticale n'en nommait plus aucune : re-test anonyme, 401, « réfuté ». Désormais un draft n'est réfuté que si le re-test a porté les labels que sa PREUVE nomme ; sinon il reste `draft`, marqué `INCONCLUSIVE:identity_not_carried`, preuve d'origine intacte, exit 0. Un signal vu, même en anonyme, confirme toujours. Preuve sans identité, ou identité portée et signal absent : `retracted`, inchangé. Tout est dans `orchestrator/pipeline.py` ; `_settle`, `_untestable` et la zone gelée ne changent pas. DÉCISION DE L'UTILISATEUR, contraire au point 1 de §BH77.5 et à hyp. 1420. Ferme hyp. 1466, 1413 et 1415. I1123–I1126, hyp. 1467–1476. Débloque core-engineer, puis reviewer, puis verifier.**
 >
 > **Historique — v1.118.1 — BH82 (origin-scope-hint, §BH82, CONTRAT ; v1.118.1 = phrases et tests précisés après le PASS des deux revues, règles et code inchangés ; base `ebfae62` post-BH80, branche `fix/bh82-origin-scope-hint`) : MESSAGE ET DOC SEULS. Une origine nue (`https://host:port`) déclarée dans `model_hunt_identities` sous un scope limité à un chemin est écartée, ce qui est voulu (I1087) ; mais stderr n'en donnait que le NOMBRE, sans le remède. Une ligne `hint:` fixe suit désormais les deux lignes de comptage, celle de `--as` et celle de la porte (toutes les commandes). L'aide de `--as`, `README.md` et `SHAKEDOWN.md` disent la même chose, et n'affirment plus que `validate` s'arrête (faux depuis BH77). Requêtes, portage, scope, codes de sortie INCHANGÉS. Ferme hyp. 1390. I1120–I1122, hyp. 1461–1466. Débloque core-engineer, puis reviewer, puis verifier.**
 >
@@ -744,6 +744,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.119.1 (2026-12-29, BH83 — un appel raté dit aussi quelle identité il a reçue)** : contradiction relevée par le core-engineer sur la première version du correctif, par exécution : jwt, `A` nommée, le modèle omet `identity`, la sonde lève avant tout envoi ⇒ aucun fait ⇒ label `configured` ⇒ `retracted`, contre le point 5 de §BH83.3. CONTRAT AMENDÉ : règle 3 de `_carried` seule. Signatures, `_unproven`, les onze sites, liste close et gardes INCHANGÉS. Tests I1124 et I1125 complétés, M16–M20 ajoutés, M5 corrigé, hyp. 1471 et 1475 précisées, hyp. 1476. Débloque core-engineer.
 - **v1.119 (2026-12-29, BH83 validate-proof-identity — réfuter exige la condition de la preuve)** : contrat architect, base `af4171b`, branche `fix/bh83-validate-proof-identity`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, par exécution (§BH83.1). CONTRATS AJOUTÉS dans `orchestrator/pipeline.py` : `_carried`, `_unproven`, la raison `identity_not_carried`. CONTRATS AMENDÉS : l'argument `untestable` des onze `validate_*_one` ; §BH77.5 points 1 et 5 ; I1106, I1109, I1111 ; I1117 (plage committée `90028e7..ebfae62`). INCHANGÉS : `_settle`, `_untestable`, `decide_validate_*`, `autohunt.py`, zone gelée, goldens. hyp. 1413, 1415 et 1466 CLOSES, hyp. 1420 RENVERSÉE. Débloque core-engineer.
 - **v1.118.1 (2026-12-29, BH82 — après le PASS du reviewer et du verifier)** : §BH82.1 disait à tort que `validate` ne s'arrête que sur une URL détournée ; `SHAKEDOWN.md` : seuls les drafts qui ont besoin d'une identité sont marqués ; I1120 vérifie le stderr exact de la porte et deux labels (M6). Suivis hyp. 1465, 1466. Aucun octet de `src/` ne change.
 - **v1.118 (2026-12-29, BH82 origin-scope-hint — le remède accompagne le comptage)** : contrat architect, base `ebfae62`, branche `fix/bh82-origin-scope-hint`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, par exécution (§BH82.1), avec une précision : sans `--as`, la seule trace est la ligne de la PORTE (I1084), donc elle reçoit le remède aussi. CONTRATS AJOUTÉS dans `tools/identity_carrier.py` : `_PATH_HINT` (texte fixe) et `_names_an_origin`. CONTRATS AMENDÉS : sortie stderr de `resolve_identity_carrier` et d'`identity_gate` (une ligne de plus, signatures et décisions inchangées), I1084, I1118 (plage committée `5d87d45..ebfae62`). hyp. 1390 CLOSE, hyp. 1371 corrigée. Débloque core-engineer.
@@ -32054,7 +32055,7 @@ When the scope covers only a path, declare that path.
 
 ## §BH83 — un draft prouvé avec une identité n'est réfuté que sous cette identité (validate-proof-identity)
 
-> CONTRAT v1.119, 2026-12-29. Base `af4171b`, branche `fix/bh83-validate-proof-identity`. Reprend hyp. 1466. ZONE GELÉE non touchée et non nécessaire : `tools/http.py`, `tools/proof.py`, `tools/emit_finding.py`, `tools/replay.py`, `memory/ledger.py`, `memory/replay.py`, scrub. Les choix marqués **[architect]** ne viennent pas de l'utilisateur : à lui montrer au rapport final.
+> CONTRAT v1.119.1, 2026-12-29. Base `af4171b`, branche `fix/bh83-validate-proof-identity`. Reprend hyp. 1466. ZONE GELÉE non touchée et non nécessaire : `tools/http.py`, `tools/proof.py`, `tools/emit_finding.py`, `tools/replay.py`, `memory/ledger.py`, `memory/replay.py`, scrub. Les choix marqués **[architect]** ne viennent pas de l'utilisateur : à lui montrer au rapport final.
 
 ### BH83.1 Prémisse (ÉTAPE 0) — **Verdict : VRAIE, par exécution**
 
@@ -32083,16 +32084,18 @@ def _carried(
     deps: RuntimeDeps, ep: Endpoint, steps: Sequence[StepResult], tool: str,
     configured: str | None,
 ) -> tuple[str, ...]:
-    """Le label porté par l'appel dont les faits décident (le même que `_last_facts`)."""
+    """Le label porté par l'appel qui décide : celui de `_last_facts`, sinon le dernier appel."""
 
 def _unproven(finding: Finding, carried: Sequence[str]) -> str:
     """"" si proven_labels(finding) est inclus dans `carried`, sinon "identity_not_carried"."""
 ```
 
-`_carried`, dans cet ordre :
-1. L'appel a rendu des faits avec `captured` vrai ⇒ son argument `identity`, lu comme la sonde le lit (`str`, vide ⇒ aucun).
-2. Des faits avec `captured` faux ⇒ `()` : la sonde n'a rien envoyé. Seul cas dans `src` : jwt sans jeton.
-3. Aucun fait ⇒ le label `configured`. L'échec n'est alors pas celui de l'identité : comportement d'avant si la configuration la nomme (hyp. 1414), marqué si elle ne la nomme pas.
+`_carried` lit les étapes de la sonde `tool`, dans cet ordre :
+1. Au moins un appel a rendu des faits : le DERNIER d'entre eux décide, comme pour `_last_facts`, même si un autre appel échoue ensuite. `captured` vrai ⇒ son argument `identity`, lu comme la sonde le lit (`str`, vide ⇒ aucun).
+2. Ce même appel, `captured` faux ⇒ `()` : la sonde n'a rien envoyé. Seul cas dans `src` : jwt sans jeton.
+3. **(AMENDÉ en v1.119.1)** Aucun fait :
+   - la sonde a été appelée : le DERNIER appel décide. Son argument `identity` est égal à `configured` ⇒ `configured` : l'échec n'est pas celui de l'identité, comportement d'avant (hyp. 1414, 1471). Sinon (omis, vide, autre label, ou configuration muette) ⇒ `()`.
+   - la sonde n'a jamais été appelée ⇒ `configured`, donc `()` si la configuration est muette.
 4. Un label que `_untestable` juge inutilisable n'est pas porté : le modèle peut nommer lui-même une identité vide.
 
 **Les onze sites**, rien d'autre ne change :
@@ -32100,6 +32103,10 @@ def _unproven(finding: Finding, carried: Sequence[str]) -> str:
 - idor : `untestable or str((facts or {}).get("unproven", "")) or _unproven(finding, (attacker, victim))`. `_BoundIdor` impose ces deux labels à la sonde, les arguments du modèle ne disent rien.
 
 La raison de BH77 ou de BH78 passe donc AVANT : elle est plus précise. `_settle` reçoit une chaîne, comme déjà pour `object_mismatch` (§BH80) : **`_settle` et `_untestable` ne changent pas**, ni `decide_validate_*`, ni `autohunt.py`.
+
+**(v1.119.1) Pourquoi la règle 3 exige AUSSI l'égalité avec `configured`** : lire le seul argument de l'appel raté corrigerait jwt, mais rouvrirait le cas (a). Verticale muette, le modèle nomme `A` de lui-même, serveur fermé : `A` compterait comme portée, et le draft serait rétracté sans un seul fait. MESURÉ. L'exception de hyp. 1414 ne vaut donc que si la configuration ET l'appel nomment la même identité. Marquer davantage ici ne protège aucun faux positif : sans fait, rien n'a été réfuté.
+
+**(v1.119.1) Ce que garde un appel raté** : `run_react` conserve l'appel, arguments compris, pour toute erreur qu'il rattrape (`tool_error` : `ValueError`, `RuntimeError`, `httpx.HTTPError`) et pour tout refus du scope (`scope_denied`, `partial_refused`) ; un budget d'étapes épuisé garde ses étapes. Une réponse du modèle illisible devient `<unparsed>` : aucun appel de sonde. Aucun schéma ne valide les arguments avant la sonde. Un label INCONNU lève `KeyError`, une origine non déclarée `IdentityNotDeclared` : `run_react` ne les rattrape pas, `validate` s'arrête (exit 1), le ledger ne change pas (I1108). Ce draft n'est donc NI rétracté NI marqué ; ce filet de §BH77.4 point 4 reste.
 
 **Pourquoi l'argument de l'appel est fiable** : `StepResult.action` est l'appel tel que la sonde l'a reçu ; un label inconnu lève avant tout envoi, donc ne rend aucun fait ; à la lecture, chaque sonde met les en-têtes de l'identité sur toutes ses requêtes, sauf ses contrôles anonymes voulus (idor, jwt). MESURÉ : neuf familles sans identité nommée ⇒ aucun cookie envoyé ; onze familles avec ⇒ seuls le contrôle d'idor et jwt (jeton seul) partent sans cookie. Le re-test négatif n'a pas de preuve `replay`, et `facts` ne cite aucune identité : rien d'autre ne le dit.
 
@@ -32109,7 +32116,7 @@ La raison de BH77 ou de BH78 passe donc AVANT : elle est plus précise. `_settle
 2. **Plusieurs identités (idor)** : attaquant ET victime. Un seul qui manque ⇒ marqué. idor et jwt EXIGENT leurs labels : sans eux, la configuration n'a pas de verticale ou de point, rien n'est re-testé, le draft reste tel quel. MESURÉ, exit 2 si c'est la seule verticale. **csrf, sqli de second ordre** : un seul label, règle commune.
 3. **Preuve à étapes mixtes** (`anon_other` d'idor, `no_token` de jwt) : les étapes anonymes sont des contrôles de la sonde, `proven_labels` les ignore déjà.
 4. **Configuration muette, le modèle porte `A` de lui-même, signal absent** ⇒ `retracted` : la condition est remplie. MESURÉ.
-5. **Configuration nommant `A`, le modèle l'omet** ⇒ marqué. Une requête anonyme ne dit rien d'un défaut prouvé sous `A`. Le prochain `validate` tranche. Ferme hyp. 1413.
+5. **Configuration nommant `A`, le modèle l'omet** ⇒ marqué. Une requête anonyme ne dit rien d'un défaut prouvé sous `A`. **(v1.119.1)** Vrai pour les dix familles hors idor, que la sonde réponde, échoue ou lève faute d'identité (jwt). Le prochain `validate` tranche. Ferme hyp. 1413.
 6. **Preuve sans identité re-testée AVEC une identité** ⇒ inchangé : inclusion, pas égalité.
 7. **Aucune preuve typée** (draft d'avant RE1, preuve impossible à construire) ou preuve qui ne nomme personne (`emit_finding`, même sous `--as`) ⇒ comme avant, `retracted`. La condition est inconnue : la supposer garderait tout faux positif ancien. Ni titre ni étape de reproduction ne sont lus. Limites : hyp. 1416, 1417.
 8. **Les requêtes partent toujours** : `identity_not_carried` n'est PAS dans `_NOT_SENT`. Avant l'appel, on ne sait pas ce que le modèle portera ; et un signal vu en anonyme est une confirmation, plus forte que la preuve d'origine. `CONFIRMED` l'emporte, comme dans BH77.
@@ -32124,7 +32131,7 @@ La raison de BH77 ou de BH78 passe donc AVANT : elle est plus précise. `_settle
 | `validate` automatique | inchangé : aucun `accounts.json`, `untestable=None`, `_settle` donne `identity_missing` |
 | `--as` | n'existe pas sur `validate` ; un draft de `hunt --as` ne nomme personne (point 7) |
 | MCP `validate` (idor) | la règle sur les labels de l'appelant : un autre label marque au lieu de rétracter (réduit hyp. 1430) |
-| campagne | `VALIDATE_UNPROBED` puis `needs_human`, exit 11, au lieu de `VALIDATE_REJECTED`. MESURÉ, xss |
+| campagne | `VALIDATE_UNPROBED` puis `needs_human`, exit 11, au lieu de `VALIDATE_REJECTED`. MESURÉ, xss. **(v1.119.1)** Même sans aucun fait (`persist_unprobed=False`), un draft ainsi marqué ajoute une ligne au ledger, comme pour une raison de BH77 ; sans raison, rien n'est écrit, comme avant |
 
 **Texte ajouté** à `README.md` et `SHAKEDOWN.md`, après la phrase sur `identity_withheld` (dans README, après « An origin outside the scope never counts. ») : « A draft proven with an identity is retracted only by a re-test that carried that same label: otherwise it stays `draft`, marked `INCONCLUSIVE:identity_not_carried`. Name the label again and re-run `validate`. » `.claude/commands` ne cite aucune raison : rien à y faire.
 
@@ -32135,10 +32142,30 @@ Dans `tests/test_validate_untestable.py`, avec `Bench` et `Model` (pas de fichie
 | Cas de l'utilisateur | Test | Attendu |
 |---|---|---|
 | (a) | **I1123** neuf familles (idor et jwt exigent un label) prouvées sous `opA`, verticale muette, faille présente puis absente ; plus serveur fermé ; plus campagne xss | marqué ; `evidence` identique au draft ; une ligne ajoutée au ledger ; requêtes parties, toutes sans cookie ; stderr vide ; exit 0. Label nommé de nouveau ensuite ⇒ `validated` ou `retracted` |
-| (a) « autrement non portée » | **I1124** autre label : onze familles, puis la seule victime d'idor, puis MCP ; modèle qui omet ; modèle qui rejoue sans identité en dernier ; modèle qui nomme une identité vide sous une verticale muette ; jwt dont l'identité a perdu son jeton (0 requête) | marqué. Même chose avec un signal vu (autre label portant la même session ; page devenue publique) ⇒ `CONFIRMED` |
+| (a) « autrement non portée » | **I1124** autre label : onze familles, puis la seule victime d'idor, puis MCP ; modèle qui omet ; modèle qui rejoue sans identité en dernier ; modèle qui nomme une identité vide sous une verticale muette ; jwt dont l'identité a perdu son jeton (0 requête) ; raison de BH77 ou de BH78 prioritaire (`test_i1124_a_more_precise_reason_comes_first`, ajouté par le core-engineer : sans lui, M10 survivait au site d'idor) | marqué, sauf ce dernier test : la raison plus précise. Même chose avec un signal vu (autre label portant la même session ; page devenue publique) ⇒ `CONFIRMED` |
 | (b), (c) | **I1125** faille corrigée : onze familles sous leur label ; neuf familles prouvées et re-testées en anonyme ; preuve anonyme re-testée avec identité ; verticale muette et modèle qui porte `opA` ; draft sans preuve typée ; `opA` nommée et serveur fermé (hyp. 1414) | `retracted` |
 | (d) | I1104–I1112 et golden `pipeline_idor_orchestration.json`, verts sans régénération ; raison de BH77 prioritaire quand `opA` est nommée et vide | inchangé |
 | fuite | **I1126** secret en valeur, en nom d'en-tête et en label, sur le cas (a) | absents de la marque et de stdout ; la marque vaut exactement le texte fixe |
+
+**(v1.119.1) Tests à ajouter**, mêmes fichier et outils :
+- **I1124**, `opA` nommée, le modèle OMET `identity` : jwt, faille présente et absente, par `validate` (exit 0) et par campagne (exit 11, `VALIDATE_UNPROBED`), 0 requête ; les dix familles hors idor, serveur fermé. ⇒ marqué.
+- **I1124**, verticale muette, serveur fermé, le modèle nomme `opA` : neuf familles ⇒ marqué.
+- **I1124**, le modèle n'appelle jamais la sonde : verticale muette ⇒ marqué ; `opA` nommée ⇒ `retracted` (hyp. 1414).
+- **I1124**, table de `_carried` sur des `StepResult` construits (`F` = appel sans fait, `R` = appel avec faits ; `opA` configurée sauf mention) :
+
+| Étapes | Porté |
+|---|---|
+| aucune ; ou l'appel d'un autre outil seulement | `opA` ; `()` si configuration muette |
+| `F(opA)`, pour `tool_error`, `scope_denied` et `partial_refused` | `opA` ; `()` si configuration muette |
+| `F(rien)`, mêmes trois issues ; `F(opB)` ; `F(inconnu)` | `()` |
+| `F(rien)`, `F(opA)` | `opA` |
+| `F(opA)`, `F(rien)` | `()` |
+| `R(opA)`, `F(rien)` | `opA` |
+| `R(rien)`, `F(opA)` | `()` |
+| `R(opA)` avec `captured` faux, `F(opA)` | `()` |
+
+- **I1125** `…a_server_that_does_not_answer_the_named_identity` reste vert, inchangé : onze familles, `opA` nommée et passée, serveur fermé ⇒ `retracted`. Golden idor et I1105 (`none`, `persist` vrai et faux) : verts sans changement.
+- **I1108** : label inconnu ⇒ exit 1, ledger intact, sur xss (existant) et jwt.
 
 **Tests amendés, et rien de plus** (les seuls rouges MESURÉS, suite complète, prototype committé dans un clone jetable ; ainsi amendés, ruff et mypy verts, 22417 tests verts, 2 ignorés, goldens intacts) :
 - **I1106** `…a_broken_identity_nobody_names_keeps_no_false_positive` : les drafts sont désormais prouvés en anonyme (site public, `label=None`), ce que le test voulait dire.
@@ -32146,7 +32173,7 @@ Dans `tests/test_validate_untestable.py`, avec `Bench` et `Model` (pas de fichie
 - **I1111** `…one_decision_point` : `_untestable` appelée aussi par `_carried` ; `proven_labels` aussi par `_unproven` ; `_unproven` par les onze sites, `_carried` par les dix hors idor. `…the_closed_list` : `_unproven` ajoutée aux fonctions lues, `identity_not_carried` à la liste.
 - **I1117** `test_i1117_what_this_card_adds_to_the_pipeline` : `new` lu dans `git show ebfae62:…` (`_BH80_HEAD`), donc plage committée `90028e7..ebfae62` ; assertions inchangées. `test_i1117_the_decisions_of_before_are_untouched` reste comparé à l'arbre de travail et DOIT rester vert : il prouve que `_settle`, `_untestable` et `cross_user_read` n'ont pas bougé.
 
-**Mutants** (chacun ⇒ au moins un test rouge ; M1–M12 et M14 MESURÉS sur le prototype) : M1 `_unproven` toujours vide ; M2 tout draft prouvé avec identité marqué ; M3 label configuré lu au lieu du label porté ; M4 un label commun suffit ; M5 sans fait, rien n'est porté (golden rouge) ; M6 sans fait, tout est porté ; M7 `captured` ignoré ; M8 label inutilisable compté comme porté ; M9 premier appel au lieu du dernier ; M10 `identity_not_carried` avant la raison de BH77 ; M11 égalité au lieu de l'inclusion ; M12 un des onze sites oublié, chacun ; M13 marquer malgré `confirmed` ; M14 ne rien envoyer quand la verticale est muette ; M15 label ou valeur dans la marque.
+**Mutants** (chacun ⇒ au moins un test rouge ; M1–M12, M14 et M16–M20 MESURÉS sur le prototype) : M1 `_unproven` toujours vide ; M2 tout draft prouvé avec identité marqué ; M3 label configuré lu au lieu du label porté ; M4 un label commun suffit ; M5 sans fait, rien n'est porté (**corrigé en v1.119.1** : tué par I1125 serveur fermé, pas par le golden, qui ne couvre qu'idor et n'appelle pas `_carried`) ; M6 sans fait, tout est porté ; M7 `captured` ignoré ; M8 label inutilisable compté comme porté ; M9 premier appel au lieu du dernier ; M10 `identity_not_carried` avant la raison de BH77 ; M11 égalité au lieu de l'inclusion ; M12 un des onze sites oublié, chacun ; M13 marquer malgré `confirmed` ; M14 ne rien envoyer quand la verticale est muette ; M15 label ou valeur dans la marque. **(v1.119.1)** M16 appel raté non lu, `configured` toujours (première version du correctif) ; M17 argument de l'appel raté lu seul, sans égalité avec `configured` ; M18 PREMIER appel raté au lieu du dernier ; M19 dernier appel, même raté, préféré à celui qui a des faits ; M20 un appel raté ne porte jamais rien.
 
 ### BH83.5 Liste close et gardes
 
@@ -32160,15 +32187,16 @@ Dans `tests/test_validate_untestable.py`, avec `Bench` et `Model` (pas de fichie
 - Aucune autre garde à re-lier : I1111 (périmètre) et I1118 sont déjà liées à des plages committées. Tout autre rouge, ou un fichier hors liste ⇒ STOP et signaler. Goldens : zéro delta.
 - **Aucune garde de périmètre neuve** (même raison qu'en §BH82.5) : le reviewer vérifie `git diff --name-only af4171b..HEAD` contre ce tableau plus `PLAN.md`.
 
-**Livraison** : core-engineer, un seul commit `fix`, que toute reprise AMENDE. `./scripts/check.sh` vert, `BUGHUNTER_STATE_DIR` non défini. Reviewer PASS puis verifier PASS (contexte frais, sans commande destructive). Ni merge, ni push, ni `--no-verify`.
+**Livraison** : core-engineer, un seul commit `fix`, que toute reprise AMENDE. **(v1.119.1)** Branche locale réordonnée : les deux commits de contrat, puis cet unique commit `fix`, amendé. `./scripts/check.sh` vert, `BUGHUNTER_STATE_DIR` non défini. Reviewer PASS puis verifier PASS (contexte frais, sans commande destructive). Ni merge, ni push, ni `--no-verify`.
 
 ### BH83.6 Hypothèses et limites
 - **hyp. 1467** — hyp. 1466, 1413 et 1415 CLOSES. hyp. 1420 RENVERSÉE par l'utilisateur.
 - **hyp. 1468** — CONSÉQUENCE : un faux positif prouvé sous un label que l'opérateur a supprimé ou renommé reste `draft`, jamais `validated`, tant que ce label n'est pas nommé avec une session qui marche. Omettre `identity` ne suffit plus à le trancher (contre §BH75.4 point 12 et hyp. 1419, pour ces drafts-là).
 - **hyp. 1469** — LIMITE : au `hunt`, le modèle peut nommer un autre label chargé que celui de la verticale ; son faux positif resterait alors marqué. Il faut encore que la sonde ait vu son signal, et il n'est jamais confirmé. De même, un modèle de `validate` qui omet toujours l'identité ne tranche jamais.
 - **hyp. 1470** — LIMITE : seul le DERNIER appel compte, comme pour les faits. Un modèle qui réfute sous `A` puis rejoue en anonyme laisse le draft marqué. L'inverse, compter tout appel, rétracterait un draft vu sous `A` puis non vu en anonyme.
-- **hyp. 1471** — hyp. 1414 reste OUVERTE quand la configuration nomme l'identité : sonde jamais lancée, réseau en panne ou refus du scope ⇒ `retracted` par la CLI. Le golden `pipeline_idor_orchestration.json` fige ce choix ; le lever concerne aussi les drafts anonymes, donc une autre carte. **Un vrai draft peut encore être perdu ainsi.**
+- **hyp. 1471** — hyp. 1414 reste OUVERTE quand la configuration nomme l'identité **(v1.119.1)** et que le dernier appel l'a reçue, ou que la sonde n'a jamais été appelée : réseau en panne, refus du scope, modèle qui conclut sans tester ⇒ `retracted` par la CLI. Le golden `pipeline_idor_orchestration.json` fige ce choix pour idor, I1125 pour les autres ; le lever concerne aussi les drafts anonymes, donc une autre carte. **Un vrai draft peut encore être perdu ainsi.**
 - **hyp. 1472** — INCHANGÉ : session expirée sous le même label (hyp. 1412), draft de `hunt --as` (hyp. 1416), draft sans preuve typée (hyp. 1417). **Un vrai draft peut encore être perdu ainsi.**
 - **hyp. 1473** — LIMITE : idor dont attaquant et victime sont ÉCHANGÉS dans la configuration porte les mêmes labels, donc conclut, alors que ce n'est plus le même test. À la lecture.
 - **hyp. 1474** — SUIVI : imposer à la sonde l'identité de la configuration, comme `_BoundIdor`, éviterait le re-test inutile du point 5 pour les dix autres familles. Écarté ici : il change ce que le modèle décide, pas la réfutation.
-- **hyp. 1475** — v1.119, I1123–I1126 et hyp. 1467–1475 vérifiés libres sur toutes les branches locales et distantes le 2026-12-29.
+- **hyp. 1475** — v1.119, I1123–I1126 et hyp. 1467–1475 vérifiés libres sur toutes les branches locales et distantes le 2026-12-29. **(v1.119.1)** De même pour hyp. 1476.
+- **hyp. 1476** — **(v1.119.1) [architect]** quand aucun appel n'a de fait, seul le DERNIER compte : `A` passée puis omise ⇒ marqué, omise puis passée ⇒ `retracted` si le réseau est en panne. Même choix qu'en hyp. 1470.
