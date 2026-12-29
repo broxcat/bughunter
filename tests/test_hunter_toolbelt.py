@@ -868,6 +868,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_accounts_identity_shape.py",
         # BH77 (PLAN §BH77.6): per-FILE, compensated by I1111 (exact list)
         "tests/test_validate_untestable.py",
+        # BH78 (PLAN §BH78.6): per-FILE, compensated by I1118 (exact list)
+        "tests/test_idor_attribution.py",
     }
     assert changed <= allowed, changed - allowed
 

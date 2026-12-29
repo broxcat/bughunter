@@ -15,6 +15,7 @@ from bughunter.security.policy import TestCategory
 
 from ..base import RunCtx, SessionStore, ToolResult, cap_summary, write_raw
 from ..http import HttpClient, HttpResponse
+from ..identity_carrier import attribution_doubt
 from ..proof import Sent, build_proof
 from ..safety import redact_observation_text
 
@@ -72,7 +73,16 @@ class IdorProbe:
         #  - the victim can legitimately read it (200);
         #  - what the attacker got equals the victim's own view (it IS the victim's data);
         #  - it is not merely the attacker's own object again (excludes shared/empties).
-        cross = cross_user_read(r_self_own, r_self_other, r_other_own, r_anon_other)
+        seen = cross_user_read(r_self_own, r_self_other, r_other_own, r_anon_other)
+        # BH78 (PLAN §BH78.2 C): what was seen proves nothing unless the attacker is not the
+        # victim. One identity on both sides tests nothing at all, whatever was seen.
+        doubt = attribution_doubt(actor, victim)
+        unproven = doubt if seen or doubt == "identity_shared" else ""
+        # A server that denies the attacker what is said to be its OWN object may well be a healthy
+        # one, facing two sessions of the same account (PLAN §BH78.3).
+        if seen and not unproven and r_self_own.status in (401, 403):
+            unproven = "identity_not_owner"
+        cross = seen and not unproven
 
         evidence = (
             _dump("attacker reads own object", url_self, r_self_own)
@@ -93,6 +103,7 @@ class IdorProbe:
         )
         facts: dict[str, Any] = {
             "cross_user_access": cross,
+            "unproven": unproven,
             "status_self_own": r_self_own.status,
             "status_self_other": r_self_other.status,
             "status_other_own": r_other_own.status,
@@ -102,7 +113,8 @@ class IdorProbe:
             "response_ref": response_ref,
             "diff": diff,
         }
-        verdict = "IDOR CONFIRMED" if cross else "no cross-user access"
+        verdict = ("IDOR CONFIRMED" if cross else
+                   f"INCONCLUSIVE:{unproven}" if unproven else "no cross-user access")
         in_query = "{id}" in str(template).partition("?")[2]
         proof = build_proof(
             "cross_user_read",

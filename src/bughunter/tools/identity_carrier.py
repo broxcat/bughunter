@@ -878,3 +878,64 @@ def model_hunt_eyes(
         "http_probe": HttpFetch.with_evidence_ref(probe),
         "http_fetch": HttpFetch(http, carrier),
     }
+
+
+# --- BH78 (PLAN §BH78.2): do two identities prove two sessions? ---------------------------------
+
+# Names that do not tell WHO is asking: tracing and network headers; cookies of display, audience,
+# load balancing, bot detection and anti-CSRF. With the names ``_holds_session`` refuses, they count
+# when nothing else is left.
+_BYSTANDER: Final = re.compile(
+    r"x-(request|correlation|trace|amzn-trace)-id|traceparent|tracestate|baggage|forwarded|via|"
+    r"x-forwarded-(for|host|proto|port|server|scheme|prefix)|x-real-ip|x-bughunter-.*",
+    re.IGNORECASE)
+_BYSTANDER_COOKIE: Final = re.compile(
+    r"_ga(_.*)?|_gid|_gat.*|_gcl_au|_fbp|_hj.*|theme|lang|language|locale|timezone|tz|currency|"
+    r"cookie_?consent|awsalb(tg)?(cors)?|__cf_bm|_?(csrf|xsrf)([-_]?token)?|"
+    r"(__(host|secure)-)?next-auth\.csrf-token|__requestverificationtoken.*", re.IGNORECASE)
+# How a header, or a cookie, says that a token follows. A CLOSED list: the first word of any other
+# value belongs to it (``X-User-Name: John Smith``).
+_SCHEME: Final = re.compile(r"(bearer|basic|token|jwt|oauth2?|api-?key)\s+", re.IGNORECASE)
+
+
+def _credentials(headers: Mapping[str, str]) -> frozenset[tuple[str, str]]:
+    """The effective identity: every credential ``headers`` carry, as (name, value)."""
+    firm: set[tuple[str, str]] = set()
+    aside: set[tuple[str, str]] = set()
+    for header, text in headers.items():
+        if _ORDINARY.fullmatch(header):
+            continue
+        if header.lower() == "cookie":
+            pairs = [pair if "=" in pair else f"={pair}" for pair in text.split(";")]
+            parts = [(name := _cookie_name(pair), _cookie_value(pair),
+                      _BYSTANDER_COOKIE.fullmatch(name) is not None) for pair in pairs]
+        else:
+            parts = [(header, text,
+                      not _holds_session(header) or _BYSTANDER.fullmatch(header) is not None)]
+        for name, value, bystander in parts:
+            value = _plain(value).strip().strip('"')
+            if scheme := _SCHEME.match(value):
+                value = value[scheme.end():].strip('"')
+            if value:
+                (aside if bystander else firm).add((name.lower(), value))
+    return frozenset(firm or aside)
+
+
+def _held(credential: tuple[str, str], by: frozenset[tuple[str, str]]) -> bool:
+    """Is it one of ``by``? A value of ``MASK_MIN`` characters or more is the same one under
+    another name, unless ``by`` has this very name for something else: a user whose id is the
+    number of a tenant is not that tenant."""
+    name, value = credential
+    return credential in by or (
+        len(value) >= MASK_MIN and name not in {n for n, _ in by} and value in {v for _, v in by})
+
+
+def attribution_doubt(one: Identity, other: Identity) -> str:
+    """Why the two identities do not prove two sessions: ``identity_no_session`` when a side
+    carries no credential, ``identity_shared`` unless EACH side has one that the other has not,
+    "" when they are distinct. Pure, symmetric, and quotes nothing (PLAN §BH78.2 C)."""
+    mine, theirs = _credentials(one.headers), _credentials(other.headers)
+    if not mine or not theirs:
+        return "identity_no_session"
+    return "identity_shared" if (all(_held(c, theirs) for c in mine)
+                                 or all(_held(c, mine) for c in theirs)) else ""

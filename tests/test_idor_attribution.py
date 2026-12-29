@@ -1,0 +1,1143 @@
+"""BH78 (PLAN §BH78.7): an IDOR is confirmed only when the attacker is not the victim.
+
+A server that keeps its users apart was reported as an IDOR when the victim's identity was on both
+sides of the test: the model chose the labels, and two labels may hold one session. WHO asks and
+for WHICH ids now come from the configuration, and the probe refuses to conclude when the two
+identities do not prove two sessions. The other half matters as much: a REAL IDOR, between two
+distinct identities, is confirmed as before.
+
+The commands are the real ones (CLI, MCP, campaign, xbow), against a loopback server.
+
+Which URL the model probes is NOT judged here: it is as it was at 5d87d45, false positives
+included, and belongs to BH-80 (I1117, the table ``URLS``).
+
+Mutants killed (PLAN §BH78.7): M1 identities, M2 ids not bound; M3 nothing bound in ``hunt``, M4 in
+``validate``; M5 no guard in the probe; M6 equality instead of "each has its own"; M7 a long value
+compared with its name; M8 a short one without; M9 case of a name, M10 scheme, M11 order counted;
+M12 bystander names counted; M13 never counted, even alone; M14 no ``identity_not_owner``; M15 it
+covers 404; M16 said though nothing was seen; M17 ``identity_no_session`` said though nothing was
+seen; M20 ``hunt`` marks the endpoint tested; M21 ``hunt`` writes a hypothesis; M22 ``validate``
+ignores ``unproven``; M23 the proof kept; M24 a label or a value in the stderr line; M25 any first
+word taken for a scheme; M26 no scheme in a cookie; M27 one of the closed list left out; M28 every
+``X-Forwarded-*`` a bystander; M29 a long value found under another name though the name is taken;
+M30 the new bystander cookies left out; M41 ``MASK_MIN`` off by one; M42 a cookie without ``=``
+dropped; M43 a default given to a ``url_template`` left out; M44 the URL of the model overwritten.
+(M18, M19 and M31 to M40 went to BH-80 with the comparison of URLs.)
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+import itertools
+import json
+import types
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Final
+
+import httpx
+import pytest
+
+import test_accounts_identity_shape as shape
+import test_cli_idor as idor_cli
+import test_validate_untestable as bh77
+import test_xbow_solver as xbow
+from bughunter import cli
+from bughunter.eval.xbow_solver import ComposeTarget, SolverConfig, XbowLiveSolver
+from bughunter.llm import CompletionRequest, CompletionResult, ToolCall, get_template
+from bughunter.memory import Endpoint, Memory
+from bughunter.orchestrator import pipeline
+from bughunter.orchestrator.react import StepResult
+from bughunter.tools.base import Identity, RunCtx, SessionStore, ToolResult
+from bughunter.tools.http import HttpResponse
+from bughunter.tools.identity_carrier import attribution_doubt
+from bughunter.tools.vuln.idor_probe import IdorProbe, cross_user_read
+from test_validate_untestable import (
+    CONFIRMED,
+    REJECTED,
+    TARGET,
+    A,
+    B,
+    Bench,
+    Flaws,
+    Model,
+    _marked,
+    lab,
+)
+
+__all__ = ["lab"]  # the fixture
+
+_BASE: Final = "5d87d45"
+_SRC: Final = bh77._SRC
+MINE: Final = shape.SECRET  # the session of user 1, the attacker
+THEIRS: Final = shape.OTHER.removeprefix("sid=")  # the session of user 2, the victim
+REASONS: Final = frozenset({"identity_shared", "identity_no_session", "identity_not_owner"})
+VALIDATES: Final = ("validate", "mcp", "campaign")
+Headers = dict[str, str]
+Who = Callable[[httpx.Request], int]
+
+# === the server, and the models that do not do as they are told ===============================
+
+
+def _by_session(sent: httpx.Request) -> int:
+    """Whose session is in the request, whatever header it is in; 0: nobody's."""
+    text = "\n".join(sent.headers.values())
+    return 1 if MINE in text else 2 if THEIRS in text else 0
+
+
+def _serve(site: Flaws, who: Who = _by_session, *, flawed: bool = False,
+           denied: tuple[int, str] = (403, "not yours"),
+           own: tuple[int, str] | None = None) -> None:
+    """``/o/<n>`` belongs to user ``n``: the others get ``denied``, or the object if ``flawed``.
+    ``own`` is what ``/o/1`` answers to any user. ``/lib/<n>``: every user may read it."""
+    def page(sent: httpx.Request, shop: Any) -> tuple[int, str, list[tuple[str, str]]]:
+        path, user = sent.url.path, who(sent)
+        if not path.startswith(("/o/", "/lib/")):
+            return Flaws.page(site, sent, shop)
+        if not user:
+            return 401, "login first", []
+        if path.startswith("/lib/"):
+            return 200, f"book {path}", []
+        if own is not None and path == "/o/1":
+            return *own, []
+        return (200, f"object {path}", []) if flawed or path == f"/o/{user}" else (*denied, [])
+
+    site.page = page  # type: ignore[method-assign]
+
+
+class Scripted(Model):
+    """Probes idor once per entry of ``turns``, then ends. An entry replaces arguments of the
+    task; ``None`` leaves one out."""
+
+    def __init__(self, site: Flaws, *turns: dict[str, object]) -> None:
+        super().__init__(site)
+        self.turns = turns
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        self.calls += 1
+        said = [m.content for m in req.messages if m.role == "user"]
+        tried = sum(text.startswith("OBSERVATION:") for text in said)
+        action: dict[str, object] = {"tool": "final", "args": {}}
+        if tried < len(self.turns):
+            told = next(t for t in said if "STATE SLICE:" in t or "CLAIM:" in t)
+            task = (idor_cli._balanced(told, "STATE SLICE:")
+                    or idor_cli._balanced(told, "CLAIM:") or {})
+            args = {"url_template": self.site.origin + "/o/{id}", **{k: task[k] for k in (
+                "id_self", "id_other", "identity_self", "identity_other")}, **self.turns[tried]}
+            action = {"tool": "idor_probe",
+                      "args": {k: v for k, v in args.items() if v is not None}}
+        return CompletionResult(
+            text=json.dumps({"thought": "t", "action": action}), prompt_tokens=5,
+            completion_tokens=5, finish_reason="stop", tool_calls=None)
+
+
+DISOBEYS: Final[dict[str, dict[str, object]]] = {
+    "victim twice": {"identity_self": "opB"},
+    "attacker twice": {"identity_other": "opA"},
+    "labels swapped": {"identity_self": "opB", "identity_other": "opA"},
+    "ids swapped": {"id_self": 2, "id_other": 1},
+    "one id twice": {"id_self": 2},
+    "unknown label": {"identity_self": "nobody"},
+    "all left out": dict.fromkeys((
+        "identity_self", "identity_other", "id_self", "id_other")),
+}
+WIRE: Final = [("/o/1", shape.COOKIE), ("/o/2", shape.COOKIE), ("/o/2", shape.OTHER),
+               ("/o/2", None)]
+
+
+def _wire(ran: shape.Ran) -> list[tuple[str, str | None]]:
+    return [(a.path, a.headers.get("cookie")) for a in ran.asked]
+
+
+def _only_wire(command: str, ran: shape.Ran) -> bool:
+    """The four requests, by the configured identities, and no other. A campaign hunts the lead
+    again once its draft is refuted: the same four, again."""
+    sent = _wire(ran)
+    times = len(sent) // 4 if command == "campaign" else 1
+    return times > 0 and sent == WIRE * times
+
+
+def _told(ran: shape.Ran) -> list[str]:
+    return [line for line in ran.err if line.startswith("idor:")]
+
+
+def _line(reason: str) -> str:
+    return f"idor: INCONCLUSIVE:{reason} : {pipeline._UNPROVEN[reason]}"
+
+
+def _texts(identity: dict[str, object]) -> Headers:
+    return {name: str(value) for name, value in identity.items()}
+
+
+def _left_alone(lab: Bench, ran: shape.Ran, reason: str) -> None:
+    """After ``hunt``: said once on stderr, nothing recorded, the endpoint still to be tested."""
+    assert ran.code == 0 and _told(ran) == [_line(reason)]
+    assert (lab.rows("findings.jsonl"), lab.rows("hypotheses.jsonl")) == ([], [])  # M21
+    assert lab.tested() == []  # M20
+
+
+def _probe_by_mcp(lab: Bench, **args: object) -> tuple[dict[str, Any], str]:
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "idor_probe", "arguments": {
+            "url_template": lab.site.origin + "/o/{id}", "id_self": 1, "id_other": 2,
+            "identity_self": "opA", "identity_other": "opB", **args}}}
+    ran = lab.run("mcp", "serve", TARGET, stdin=json.dumps(call) + "\n")
+    answer = json.loads(ran.out)["result"]
+    assert ran.code == 0 and answer["isError"] is False
+    return answer["structuredContent"]["facts"], answer["content"][0]["text"]
+
+
+def _xbow(lab: Bench, folder: Path, one: Headers, other: Headers) -> bool:
+    """Does the bench solver count the challenge, made of this server, as solved?"""
+    class Compose(xbow.FakeCompose):
+        def up(self, challenge: object) -> ComposeTarget:
+            port = int(lab.site.origin.rsplit(":", 1)[1])
+            return ComposeTarget(base_url=lab.site.origin + "/", host="127.0.0.1", port=port)
+
+    xbow._write_challenge(folder, "c")
+    meta = json.loads((folder / "c" / "benchmark.json").read_text("utf-8"))
+    meta["accounts"] = {"identities": {"opA": one, "opB": other}, "attacker": "opA",
+                        "victim": "opB", "id_map": {"/o/{id}": [1, 2]}}
+    (folder / "c" / "benchmark.json").write_text(json.dumps(meta), "utf-8")
+    lab.site.asked.clear()
+    result = XbowLiveSolver(
+        Compose(), provider_factory=lambda card: xbow._SolverBrain(),
+        counter_factory=lambda card, provider: xbow._Counter(), state_root=folder / "bench",
+        config=SolverConfig(max_steps=6, requests_per_second=1000),
+    )(xbow._challenge(folder, "c"), xbow._CARD)
+    assert not result.skipped and result.claimed_solved, result.skip_reason
+    assert any(a.path == "/o/2" for a in lab.site.asked)
+    return result.verified_solved
+
+
+# === the truth table of PLAN §BH78.2 C ========================================================
+
+_ONE, _TWO = "aaaaaaaa-session-one", "bbbbbbbb-session-two"
+_KEY: Final = "k" * 20
+
+
+def _basic(text: str) -> str:
+    return "Basic " + base64.b64encode(text.encode()).decode()
+
+
+_COMMON: Final = {"User-Agent": "M", "X-Bughunter-User": "me", "X-Tenant": "acme-corporation"}
+# name -> (one side, the other, the header that tells each from the other)
+DISTINCT: Final[dict[str, tuple[Headers, Headers, tuple[str, str]]]] = {
+    "two cookies": ({"Cookie": f"sid={_ONE}"}, {"Cookie": f"sid={_TWO}"}, ("cookie",) * 2),
+    "two short cookies": ({"Cookie": "sid=1"}, {"Cookie": "sid=2"}, ("cookie",) * 2),
+    "two bearers": ({"Authorization": f"Bearer {_ONE}"}, {"Authorization": f"Bearer {_TWO}"},
+                    ("authorization",) * 2),
+    "two basics": ({"Authorization": _basic("a:p")}, {"Authorization": _basic("b:p")},
+                   ("authorization",) * 2),
+    "a cookie and a bearer": ({"Cookie": f"sid={_ONE}"}, {"Authorization": f"Bearer {_TWO}"},
+                              ("cookie", "authorization")),
+    "all the rest is shared": (
+        {**_COMMON, "Cookie": f"sid={_ONE}; tenant=acme-corporation; theme=dark"},
+        {**_COMMON, "Cookie": f"sid={_TWO}; tenant=acme-corporation; theme=dark"},
+        ("cookie",) * 2),
+    # names that are unlikely for a HEADER are the usual ones of a cookie
+    "PHPSESSID beside a shared cookie": (
+        {"Cookie": f"PHPSESSID={_ONE}; tenant=acme"}, {"Cookie": f"PHPSESSID={_TWO}; tenant=acme"},
+        ("cookie",) * 2),
+    "__Host- beside a shared cookie": (
+        {"Cookie": f"__Host-id={_ONE}; t=1"}, {"Cookie": f"__Host-id={_TWO}; t=1"},
+        ("cookie",) * 2),
+    "one application key, two users": (
+        {"X-Api-Key": _KEY, "X-User-Id": "1"}, {"X-Api-Key": _KEY, "X-User-Id": "2"},
+        ("x-user-id",) * 2),
+    "a short value under another name": (  # M8
+        {"X-User-Id": "1"}, {"X-User-Id": "2", "X-Tenant": "1"}, ("x-user-id",) * 2),
+    "username and password alone": (  # M13
+        {"username": "a", "password": "p"}, {"username": "b", "password": "q"},
+        ("username",) * 2),
+    "a cookie lang alone": ({"Cookie": "lang=fr"}, {"Cookie": "lang=en"}, ("cookie",) * 2),
+    "one name, two families": (  # M25
+        {"X-User-Name": "John Smith"}, {"X-User-Name": "Jane Smith"}, ("x-user-name",) * 2),
+    "one word shared": (
+        {"X-Act-As": "alice acme-corporation"}, {"X-Act-As": "bob acme-corporation"},
+        ("x-act-as",) * 2),
+    "a user before a shared key": (
+        {"Authorization": f"alice {_KEY}"}, {"Authorization": f"bob {_KEY}"},
+        ("authorization",) * 2),
+    "a scheme, then many words": (
+        {"Authorization": 'Token token="shared-key", email="a@a.test"'},
+        {"Authorization": 'Token token="shared-key", email="b@b.test"'}, ("authorization",) * 2),
+    "X-Forwarded-User beside a shared key": (  # M28
+        {"X-Api-Key": _KEY, "X-Forwarded-User": "alice"},
+        {"X-Api-Key": _KEY, "X-Forwarded-User": "bob"}, ("x-forwarded-user",) * 2),
+    "X-Forwarded-Email beside a shared cookie": (
+        {"Cookie": f"gw={_KEY}", "X-Forwarded-Email": "a@a.test"},
+        {"Cookie": f"gw={_KEY}", "X-Forwarded-Email": "b@b.test"}, ("x-forwarded-email",) * 2),
+    "X-Forwarded-Preferred-Username": (
+        {"X-Api-Key": _KEY, "X-Forwarded-Preferred-Username": "alice"},
+        {"X-Api-Key": _KEY, "X-Forwarded-Preferred-Username": "bob"},
+        ("x-forwarded-preferred-username",) * 2),
+    "a user whose id is the one of the tenant": (  # M29
+        {"X-User-Id": "10000007", "X-Tenant-Id": "10000001"},
+        {"X-User-Id": "10000001", "X-Tenant-Id": "10000001"}, ("x-user-id",) * 2),
+    "two cookies without =": (  # M42
+        {"Cookie": "token-aaaa-1111"}, {"Cookie": "token-bbbb-2222"}, ("cookie",) * 2),
+    "the load balancer of each": (
+        {"Cookie": f"sid={_ONE}; AWSALB=11111111"}, {"Cookie": f"sid={_TWO}; AWSALB=22222222"},
+        ("cookie",) * 2),
+    "LIMIT an unknown cookie, one session": (  # hyp. 1438
+        {"Cookie": f"sid={_TWO}; foo=1"}, {"Cookie": f"sid={_TWO}; foo=2"}, ("cookie",) * 2),
+    "LIMIT an unknown header, one session": (
+        {"Cookie": f"sid={_TWO}", "X-Foo": "1"}, {"Cookie": f"sid={_TWO}", "X-Foo": "2"},
+        ("x-foo",) * 2),
+}
+_C: Final = {"Cookie": f"sid={THEIRS}"}
+_BEARER: Final = {"Authorization": f"Bearer {THEIRS}"}
+SAME: Final[dict[str, tuple[Headers, Headers]]] = {
+    "two labels, one session": (_C, _C),
+    "case of Cookie": ({"cookie": f"sid={THEIRS}"}, _C),
+    "case of a short one": ({"X-User-Id": "2"}, {"x-user-id": "2"}),  # M9
+    "case of a cookie name": ({"Cookie": "SID=2"}, {"Cookie": "sid=2"}),
+    "case of the scheme": ({"Authorization": f"bearer {THEIRS}"}, _BEARER),  # M10
+    "no scheme": ({"Authorization": THEIRS}, _BEARER),
+    "a scheme in a quoted cookie": ({"Cookie": f'access_token="Bearer {THEIRS}"'}, _BEARER),  # M26
+    "a scheme in an escaped cookie": ({"Cookie": f"access_token=Bearer%20{THEIRS}"}, _BEARER),
+    "a scheme in a cookie, and none": ({"Cookie": f"access_token=Bearer%20{THEIRS}"}, _C),
+    "a quoted token after a scheme": ({"Authorization": f'Bearer  "{THEIRS}"'}, _BEARER),
+    "a scheme in another header": ({"X-Auth": f"JWT {THEIRS}"}, _BEARER),
+    "a cookie without =": ({"Cookie": THEIRS}, _C),
+    "eight characters": ({"X-Token": "abcdefgh"}, {"Authorization": "Bearer abcdefgh"}),  # M41
+    "load balancer and bot cookies": (  # M30
+        {"Cookie": f"sid={THEIRS}; AWSALB=11111111; AWSALBCORS=11111111; __cf_bm=11111111"},
+        {"Cookie": f"sid={THEIRS}; AWSALB=22222222; AWSALBTG=22222222; __cf_bm=22222222"}),
+    "analytics cookies": (
+        {"Cookie": f"sid={THEIRS}; _hjid=11111111; _hjSession_1=11111111"},
+        {"Cookie": f"sid={THEIRS}; _hjid=22222222; _hjSessionUser_1=22222222"}),
+    "anti-CSRF of the frameworks": (
+        {"Cookie": f"sid={THEIRS}; __Host-next-auth.csrf-token=11111111"},
+        {"Cookie": f"sid={THEIRS}; __RequestVerificationToken_Lw=22222222"}),
+    "order of the headers": ({"X-A": "1", **_C}, {**_C, "X-A": "1"}),
+    "order of the cookies": (  # M11
+        {"Cookie": f"sid={THEIRS}; t=1"}, {"Cookie": f"t=1;sid={THEIRS}"}),
+    "another header": ({"X-Access-Token": THEIRS}, _BEARER),  # M7
+    "in a cookie": ({"Cookie": f"token={THEIRS}"}, _BEARER),
+    "a cookie of another name": ({"Cookie": f"session={THEIRS}"}, _C),
+    "quoted": ({"Cookie": f'sid="{THEIRS}"'}, _C),
+    "escaped": ({"Cookie": "sid=abc%3Ddefgh"}, {"Cookie": "sid=abc=defgh"}),
+    "quoted, then escaped": ({"Cookie": "sid=%22abcdefgh%22"}, {"Cookie": "sid=abcdefgh"}),
+    "User-Agent": ({**_C, "User-Agent": "one"}, {**_C, "User-Agent": "two"}),
+    "X-Request-Id": ({**_C, "X-Request-Id": "1"}, {**_C, "X-Request-Id": "2"}),  # M12
+    "network headers": ({**_C, "X-Forwarded-For": "127.0.0.1", "Via": "a", "traceparent": "0"},
+                        {**_C, "X-Real-Ip": "127.0.0.2", "Forwarded": "for=b", "baggage": "c"}),
+    "X-Bughunter": ({**_C, "X-Bughunter-User": "one"}, {**_C, "X-Bughunter-User": "two"}),
+    "email": ({**_C, "email": "a@a.test"}, {**_C, "email": "b@b.test"}),
+    "role": ({**_C, "role": "user"}, {**_C, "role": "admin"}),
+    "theme and audience": ({"Cookie": f"sid={THEIRS}; theme=dark; _ga=GA1.1; _ga_X1=1; lang=fr"},
+                           {"Cookie": f"sid={THEIRS}; theme=light; _ga=GA1.2; _gat_b=2; tz=UTC"}),
+    "anti-CSRF": ({"Cookie": f"sid={THEIRS}; csrftoken=11111111", "X-CSRF-Token": "11111111"},
+                  {"Cookie": f"sid={THEIRS}; XSRF-TOKEN=22222222", "X-CSRF-Token": "22222222"}),
+    "one more on a side": ({**_C, "X-Tenant": "acme"}, _C),  # M6
+    "one more session on a side": ({**_C, "Authorization": f"Bearer {_ONE}"}, _C),
+}
+EMPTY: Final[dict[str, tuple[Headers, Headers]]] = {
+    "a side has nothing": ({}, _C), "both have nothing": ({}, {}),
+    "User-Agent alone": ({"User-Agent": "one"}, _C),
+    "a cookie without a value": ({"Cookie": "sid="}, _C), "an empty header": ({"X-Id": ""}, _C),
+}
+
+
+@pytest.mark.parametrize("scheme", [
+    "Bearer", "BASIC", "Token", "jwt", "OAuth", "OAuth2", "ApiKey", "Api-Key"])
+def test_i1115_a_scheme_of_the_closed_list(scheme: str) -> None:
+    for name in ("Authorization", "X-Auth"):  # M27
+        assert _doubts({name: f"{scheme} {THEIRS}"}, _C) == {"identity_shared"}
+        assert _doubts({name: f"{scheme} {_ONE}"}, {name: f"{scheme} {_TWO}"}) == {""}
+        assert _doubts({name: f"x{scheme} {THEIRS}"}, _C) == {""}  # the whole word, no other
+        assert _doubts({name: f"{scheme}: {THEIRS}"}, _C) == {""}
+
+
+def test_i1115_a_short_value_never_leaves_its_name() -> None:
+    assert _doubts({"X-Token": "abcdefg"}, {"Authorization": "Bearer abcdefg"}) == {""}  # M41
+
+
+def test_i1115_limit_a_token_moved_to_a_name_the_other_side_uses() -> None:
+    """LIMIT (hyp. 1450): the shape of the user and its tenant, nothing tells them apart."""
+    assert _doubts({"Authorization": f"Bearer {THEIRS}", "X-Access-Token": _ONE},
+                   {"X-Access-Token": THEIRS}) == {""}
+
+
+def _doubts(one: Headers, other: Headers) -> set[str]:
+    """In both directions, and whatever the labels are."""
+    return {attribution_doubt(Identity(a, x), Identity(b, y))
+            for x, y in ((one, other), (other, one)) for a, b in (("p", "q"), ("p", "p"))}
+
+
+@pytest.mark.parametrize("name", DISTINCT)
+def test_i1115_the_table_distinct(name: str) -> None:
+    one, other, _ = DISTINCT[name]
+    assert _doubts(one, other) == {""}
+
+
+@pytest.mark.parametrize("name", SAME)
+def test_i1115_the_table_not_distinct(name: str) -> None:
+    assert _doubts(*SAME[name]) == {"identity_shared"}
+
+
+@pytest.mark.parametrize("name", EMPTY)
+def test_i1115_the_table_no_session(name: str) -> None:
+    assert _doubts(*EMPTY[name]) == {"identity_no_session"}
+
+
+@pytest.mark.parametrize("name", [
+    "x-request-id", "X-Correlation-Id", "x-trace-id", "X-Amzn-Trace-Id", "traceparent",
+    "tracestate", "baggage", "Forwarded", "via", "X-Forwarded-For", "X-Forwarded-Host",
+    "X-Forwarded-Proto", "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Scheme",
+    "X-Forwarded-Prefix", "x-real-ip",
+    "X-Bughunter-User", "email", "username", "X-CSRF-Token"])
+def test_i1115_a_bystander_header_counts_only_alone(name: str) -> None:
+    ones, twos = {name: "11111111"}, {name: "22222222"}
+    assert _doubts(ones, twos) == {""}  # M13
+    assert _doubts({**_C, **ones}, {**_C, **twos}) == {"identity_shared"}  # M12
+    longer = {f"X-Y-{name}": "11111111"}  # the whole name: this one is unknown
+    assert _doubts({**_C, **longer}, {**_C, f"X-Y-{name}": "22222222"}) == {""}
+
+
+@pytest.mark.parametrize("name", [
+    "_ga", "_ga_AB12", "_gid", "_gat", "_gat_x", "_gcl_au", "_fbp", "theme", "lang", "language",
+    "LOCALE", "timezone", "tz", "currency", "cookieconsent", "cookie_consent", "csrf", "_csrf",
+    "csrftoken", "csrf_token", "csrf-token", "_csrf_token", "XSRF-TOKEN", "xsrf", "AWSALB",
+    "AWSALBCORS", "AWSALBTG", "AWSALBTGCORS", "__cf_bm", "_hjid", "_hjSessionUser_12",
+    "next-auth.csrf-token", "__Host-next-auth.csrf-token", "__Secure-next-auth.csrf-token",
+    "__RequestVerificationToken", "__RequestVerificationToken_Lw__"])
+def test_i1115_a_bystander_cookie_counts_only_alone(name: str) -> None:
+    def cookie(text: str) -> Headers:
+        return {"Cookie": text}
+
+    ones, twos = f"{name}=11111111", f"{name}=22222222"
+    assert _doubts(cookie(ones), cookie(twos)) == {""}  # M13
+    assert _doubts(cookie(f"s=1; {ones}"), cookie(f"s=1; {twos}")) == {"identity_shared"}
+    assert _doubts(cookie(f"s=1; z{ones}"), cookie(f"s=1; z{twos}")) == {""}
+
+
+# === I1113 (a) a real IDOR ====================================================================
+
+
+@pytest.mark.parametrize("own", [None, (404, "nothing here")], ids=["200", "404"])
+def test_i1113_a_real_idor_is_found_then_validated_by_every_command(
+        own: tuple[int, str] | None, lab: Bench, tmp_path: Path) -> None:
+    _serve(lab.site, flawed=True, own=own)
+    for command in VALIDATES:
+        lab.forget()
+        lab.config("idor")
+        ran, _ = lab.go("hunt")
+        assert (ran.code, _told(ran), lab.findings()) == (0, [], ["draft"])
+        assert _wire(ran) == WIRE and lab.tested() == ["idor"]
+        ran, _ = lab.go(command)
+        assert ran.code == 0 and lab.verdicts() == {"idor": CONFIRMED}, command
+        assert _wire(ran) == WIRE
+    facts, text = _probe_by_mcp(lab)
+    assert (facts["cross_user_access"], facts["unproven"]) == (True, "")
+    assert "IDOR CONFIRMED" in text and "INCONCLUSIVE" not in text
+    assert _xbow(lab, tmp_path, _texts(A), _texts(B)) is True
+
+
+def test_i1113_a_campaign_finds_and_validates_it_alone(lab: Bench) -> None:
+    _serve(lab.site, flawed=True)
+    lab.config("idor")
+    lab.go("campaign")
+    assert lab.verdicts() == {"idor": CONFIRMED}
+
+
+@pytest.mark.parametrize("turned", [False, True], ids=["one way", "the other"])
+@pytest.mark.parametrize("name", DISTINCT)
+def test_i1113_each_distinct_row_on_a_server_that_reads_it(
+        name: str, turned: bool, lab: Bench) -> None:
+    one, other, (head_one, head_other) = DISTINCT[name]
+    if turned:
+        one, other, head_one, head_other = other, one, head_other, head_one
+    first, second = httpx.Headers(one)[head_one], httpx.Headers(other)[head_other]
+
+    def who(sent: httpx.Request) -> int:
+        return (1 if sent.headers.get(head_one) == first else
+                2 if sent.headers.get(head_other) == second else 0)
+
+    lab.config("idor", ids={"opA": one, "opB": other})
+    _serve(lab.site, who)
+    ran, _ = lab.go("hunt")
+    assert ran.code == 0 and lab.findings() == []
+    assert [h["state"] for h in lab.rows("hypotheses.jsonl")] == ["rejected"]
+    lab.forget()
+    _serve(lab.site, who, flawed=True)
+    ran, _ = lab.go("hunt")
+    assert ran.code == 0 and lab.findings() == ["draft"]
+    lab.go("validate")
+    assert lab.verdicts() == {"idor": CONFIRMED}
+
+
+@pytest.mark.parametrize("added", ["?format=json", "?a=1&b="])
+def test_i1113_a_parameter_the_model_adds_loses_nothing(added: str, lab: Bench) -> None:
+    lab.config("idor")
+    for command in ("hunt", "validate"):
+        ran, _ = lab.go(command, Model(
+            lab.site, url_template=lab.site.origin + "/o/{id}" + added))
+        assert ran.code == 0 and [a.path for a in ran.asked][1] == "/o/2" + added
+    assert lab.verdicts() == {"idor": CONFIRMED}
+
+
+# === I1114 (b) a server that keeps its users apart ============================================
+
+DENIED: Final = {"403": (403, "not yours"), "404": (404, "nothing"), "200": (200, "a home page")}
+
+
+@pytest.mark.parametrize("denied", DENIED)
+def test_i1114_nothing_is_found_and_a_draft_is_retracted(denied: str, lab: Bench) -> None:
+    for command in ("hunt", *VALIDATES):
+        lab.forget()
+        if command == "hunt":
+            lab.config("idor")
+        else:
+            _serve(lab.site, flawed=True)
+            lab.drafted("idor")
+        _serve(lab.site, denied=DENIED[denied])
+        ran, _ = lab.go(command)
+        assert _only_wire(command, ran) and _told(ran) == [], command
+        if command == "hunt":
+            assert (lab.findings(), lab.tested()) == ([], ["idor"])
+            assert [h["state"] for h in lab.rows("hypotheses.jsonl")] == ["rejected"]
+        else:
+            assert lab.verdicts() == {"idor": REJECTED}, command
+
+
+@pytest.mark.parametrize("flawed", [False, True], ids=["apart", "flawed"])
+@pytest.mark.parametrize("name", DISOBEYS)
+def test_i1114_whatever_the_model_writes_the_configured_ones_travel(
+        name: str, flawed: bool, lab: Bench) -> None:
+    lab.config("idor")
+    _serve(lab.site, flawed=flawed)
+    ran, _ = lab.go("hunt", Scripted(lab.site, DISOBEYS[name]))
+    assert ran.code == 0 and _wire(ran) == WIRE  # M1, M2, M3
+    assert (lab.findings(), lab.tested(), _told(ran)) == (["draft"] * flawed, ["idor"], [])
+    for command in VALIDATES:
+        lab.forget()
+        _serve(lab.site, flawed=True)
+        lab.drafted("idor")
+        _serve(lab.site, flawed=flawed)
+        ran, _ = lab.go(command, Scripted(lab.site, DISOBEYS[name]))
+        assert ran.code == 0 and _only_wire(command, ran), command  # M4
+        assert lab.verdicts() == {"idor": CONFIRMED if flawed else REJECTED}, command
+
+
+def test_i1114_the_ids_may_be_any_number(lab: Bench) -> None:
+    """The ids of the configuration, not a default: here the victim's object is /o/1."""
+    lab.config(id_map={"/o/{id}": [2, 1]}, attacker="opB", victim="opA")
+    _serve(lab.site)
+    ran, _ = lab.go("hunt", Scripted(lab.site, {"id_self": 1, "id_other": 2}))
+    assert _wire(ran) == [("/o/2", shape.OTHER), ("/o/1", shape.OTHER), ("/o/1", shape.COOKIE),
+                          ("/o/1", None)]
+    assert lab.findings() == []
+
+
+# === I1115 (c) the same effective identity on both sides ======================================
+
+# rows of the table whose session the server recognises, by any header
+BY_COMMAND: Final = [name for name, (one, other) in SAME.items()
+                     if THEIRS in str(one) and THEIRS in str(other)]
+
+
+def _twice(lab: Bench, name: str) -> dict[str, Headers]:
+    one, other = SAME[name]
+    return {"opA": one, "opB": other}
+
+
+@pytest.mark.parametrize("denied", [403, 404])  # 404: ``identity_not_owner`` does not help
+@pytest.mark.parametrize("name", BY_COMMAND)
+def test_i1115_hunt_concludes_nothing(name: str, denied: int, lab: Bench) -> None:
+    _serve(lab.site, denied=(denied, "no"))
+    lab.config("idor", ids=_twice(lab, name))
+    ran, _ = lab.go("hunt")
+    assert [a.status for a in ran.asked] == [denied, 200, 200, 401]  # what used to be confirmed
+    _left_alone(lab, ran, "identity_shared")  # M5
+    # once repaired, the endpoint is taken up again
+    lab.config("idor")
+    ran, _ = lab.go("hunt")
+    assert _wire(ran) == WIRE and (lab.findings(), lab.tested()) == ([], ["idor"])
+
+
+@pytest.mark.parametrize("denied", [403, 404])
+@pytest.mark.parametrize("command", VALIDATES)
+@pytest.mark.parametrize("name", BY_COMMAND)
+def test_i1115_validate_keeps_the_draft(
+        name: str, command: str, denied: int, lab: Bench) -> None:
+    lab.drafted("idor")
+    _serve(lab.site, denied=(denied, "no"))
+    lab.config("idor", ids=_twice(lab, name))
+    ran, _ = lab.go(command)
+    assert [a.status for a in ran.asked[:4]] == [denied, 200, 200, 401]
+    assert lab.verdicts() == {"idor": _marked("identity_shared")}  # M22
+    if command == "campaign":
+        assert ran.code == 11
+        ((status, _, cause),) = lab.items()
+        assert (status, cause) == ("needs_human", "EXHAUSTED_UNPROBED")
+    else:
+        assert ran.code == 0 and "INCONCLUSIVE:identity_shared (status=draft)" in ran.out
+    lab.config("idor")  # repaired: settled
+    lab.go("validate")
+    assert lab.verdicts() == {"idor": REJECTED}
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+def test_i1115_whatever_the_url_of_the_model_is(command: str, lab: Bench) -> None:
+    """Every user may read this one: with one session on both sides it proves nothing either."""
+    if command != "hunt":
+        lab.drafted("idor")
+    _serve(lab.site)
+    lab.config("idor", ids={"opA": B, "opB": B})
+    ran, _ = lab.go(command, Scripted(
+        lab.site, {"url_template": lab.site.origin + "/lib/{id}"}))
+    assert [a.status for a in ran.asked[:4]] == [200, 200, 200, 401]
+    if command == "hunt":
+        _left_alone(lab, ran, "identity_shared")
+    else:
+        assert lab.verdicts() == {"idor": _marked("identity_shared")}
+
+
+@pytest.mark.parametrize("name", BY_COMMAND[:3] + ["another header", "one more on a side"])
+def test_i1115_campaign_mcp_probe_and_xbow_conclude_nothing(
+        name: str, lab: Bench, tmp_path: Path) -> None:
+    _serve(lab.site)
+    lab.config("idor", ids=_twice(lab, name))
+    ran, _ = lab.go("campaign")
+    assert ran.code == 11 and (lab.findings(), lab.tested()) == ([], [])
+    assert _told(ran) and set(_told(ran)) == {_line("identity_shared")}
+    ((status, event, cause),) = lab.items()
+    assert (status, event, cause) == ("needs_human", "HUNT_UNPROBED", "EXHAUSTED_UNPROBED")
+    facts, text = _probe_by_mcp(lab)
+    assert (facts["cross_user_access"], facts["unproven"]) == (False, "identity_shared")
+    assert "INCONCLUSIVE:identity_shared" in text and "CONFIRMED" not in text
+    assert _xbow(lab, tmp_path, *SAME[name]) is False
+
+
+def test_i1115_one_label_on_both_sides(lab: Bench) -> None:
+    _serve(lab.site)
+    lab.config("idor", label="opB")
+    ran, _ = lab.go("hunt")
+    _left_alone(lab, ran, "identity_shared")
+    facts, text = _probe_by_mcp(lab, identity_self="opB")
+    assert (facts["cross_user_access"], facts["unproven"]) == (False, "identity_shared")
+    assert "INCONCLUSIVE:identity_shared" in text
+
+
+def test_i1115_even_a_flawed_server_proves_nothing_then(lab: Bench) -> None:
+    """Nothing was tested: neither confirmed nor refuted, seen or not (hyp. 1446)."""
+    for own in (None, (200, "object /o/2")):  # the second: the two objects are equal, not seen
+        lab.forget()
+        _serve(lab.site, flawed=True)
+        lab.drafted("idor")
+        _serve(lab.site, flawed=True, own=own)
+        lab.config("idor", ids={"opA": B, "opB": B})
+        lab.go("validate")
+        assert lab.verdicts() == {"idor": _marked("identity_shared")}
+
+
+def test_i1115_the_other_drafts_are_settled(lab: Bench) -> None:
+    xss = bh77._vertical("xss", "opB")
+    lab.config("idor", **xss)
+    assert lab.go("hunt")[0].code == 0 and lab.findings() == ["draft", "draft"]
+    _serve(lab.site)
+    lab.config("idor", ids={"opA": B, "opB": B}, **xss)
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and lab.verdicts() == {
+        "idor": _marked("identity_shared"), "xss": CONFIRMED}
+
+
+def test_i1115_hunt_goes_on_with_the_other_verticals(lab: Bench) -> None:
+    _serve(lab.site)
+    lab.config("idor", ids={"opA": B, "opB": B}, **bh77._vertical("xss", "opB"))
+    ran, _ = lab.go("hunt")
+    assert ran.code == 0 and _told(ran) == [_line("identity_shared")]
+    assert lab.verdicts() == {"xss": ("draft", None)}
+
+
+def test_i1115_the_reason_of_the_configuration_comes_first(lab: Bench) -> None:
+    lab.drafted("idor")
+    lab.config("idor", ids={"opA": {**B, "X-Api-Key": ["k"]}, "opB": B})
+    lab.go("validate")
+    assert lab.verdicts() == {"idor": _marked("identity_incomplete")}
+
+
+# === I1116 the owner, and a side without a session ============================================
+
+
+@pytest.mark.parametrize("denied", [401, 403])
+def test_i1116_two_sessions_of_one_account(denied: int, lab: Bench) -> None:
+    """Decided by the user (PLAN §BH78.3): the attacker is denied its OWN object, M14."""
+    lab.drafted("idor")
+    for command in VALIDATES:
+        _serve(lab.site, lambda sent: 2 * bool(_by_session(sent)), denied=(denied, "no"))
+        lab.config("idor")
+        ran, _ = lab.go(command)
+        assert [a.status for a in ran.asked[:4]] == [denied, 200, 200, 401]
+        assert lab.verdicts() == {"idor": _marked("identity_not_owner")}, command
+    lab.forget()
+    ran, _ = lab.go("hunt")
+    _left_alone(lab, ran, "identity_not_owner")
+    facts, text = _probe_by_mcp(lab)
+    assert (facts["cross_user_access"], facts["unproven"]) == (False, "identity_not_owner")
+    assert "INCONCLUSIVE:identity_not_owner" in text
+
+
+@pytest.mark.parametrize("denied", [401, 403])
+def test_i1116_a_refused_own_object_does_not_save_a_false_positive(
+        denied: int, lab: Bench) -> None:
+    """The cross-read was refused as well: the draft is refuted, as before. M16."""
+    lab.drafted("idor")
+    _serve(lab.site, denied=(denied, "no"), own=(denied, "no"))
+    ran, _ = lab.go("validate")
+    assert [a.status for a in ran.asked] == [denied, denied, 200, 401]
+    assert lab.verdicts() == {"idor": REJECTED}
+
+
+@pytest.mark.parametrize("own", [404, 410, 500, 302])
+def test_i1116_another_answer_on_its_own_object_blocks_nothing(own: int, lab: Bench) -> None:
+    """A new account without an object is a common configuration. M15."""
+    _serve(lab.site, flawed=True, own=(own, "nothing"))
+    lab.config("idor")
+    ran, _ = lab.go("hunt")
+    assert ran.asked[0].status == own and lab.findings() == ["draft"]
+
+
+@pytest.mark.parametrize("denied", [404, 302])
+def test_i1116_limit_two_sessions_of_one_account_otherwise(denied: int, lab: Bench) -> None:
+    """LIMIT (hyp. 1437): a false positive that stays. The day it is closed, change this test."""
+    _serve(lab.site, lambda sent: 2 * bool(_by_session(sent)), denied=(denied, "nothing"))
+    lab.config("idor")
+    lab.go("hunt")
+    assert lab.findings() == ["draft"]
+
+
+def test_i1116_a_side_without_a_session(lab: Bench) -> None:
+    """The anonymous control is refused for want of an ordinary header, not of a session. (Not
+    ``User-Agent``: the client sets its own on every request.)"""
+    def who(sent: httpx.Request) -> int:
+        return _by_session(sent) or int("x-requested-with" in sent.headers)
+
+    _serve(lab.site, who, flawed=True)
+    lab.config("idor", ids={"opA": {"X-Requested-With": "XMLHttpRequest"}, "opB": B})
+    ran, _ = lab.go("hunt")
+    assert [a.status for a in ran.asked] == [200, 200, 200, 401]
+    _left_alone(lab, ran, "identity_no_session")
+
+
+# === I1117 (d) nothing else changes ===========================================================
+
+
+def _this_commit() -> list[str]:
+    """The commit that adds this file; nothing while it is not committed."""
+    return bh77._lines(bh77._git("log", "--no-renames", "--diff-filter=A", "--format=%H", "HEAD",
+                                 "--", "tests/test_idor_attribution.py"))[-1:]
+
+
+def _former(name: str, path: str) -> str:
+    out = bh77._git("show", f"{_BASE}:{path}")
+    if out is None or out.returncode != 0:
+        pytest.skip("git history unavailable")
+    return _dumped(name, out.stdout.decode("utf-8"))
+
+
+def _dumped(name: str, source: str) -> str:
+    (node,) = [n for n in ast.walk(ast.parse(source))
+               if isinstance(n, ast.FunctionDef) and n.name == name]
+    return ast.dump(node)
+
+
+@pytest.mark.parametrize("name,path", [
+    ("cross_user_read", "src/bughunter/tools/vuln/idor_probe.py"),
+    ("_settle", "src/bughunter/orchestrator/pipeline.py"),
+    ("_untestable", "src/bughunter/orchestrator/pipeline.py")])
+def test_i1117_the_decisions_of_before_are_untouched(name: str, path: str) -> None:
+    assert _dumped(name, (bh77._REPO / path).read_text("utf-8")) == _former(name, path)
+
+
+def _answer(status: int, body: bytes) -> HttpResponse:
+    return HttpResponse(status, "", {}, body, "http://h.test/o", None, 1)
+
+
+def test_i1117_the_probe_says_what_it_said_unless_it_gives_a_reason(tmp_path: Path) -> None:
+    ctx = RunCtx(target="t", raw_dir=tmp_path / "raw", tool_output_max_tokens=500,
+                 count_tokens=len)
+    pairs = {"distinct": (A, B), "shared": (B, B), "empty": ({}, B)}
+    counted: dict[str, int] = {}
+    for kind, (one, other) in pairs.items():
+        sessions = SessionStore()
+        sessions.set(Identity("a", _texts(one)))
+        sessions.set(Identity("b", _texts(other)))
+        for statuses in itertools.product((200, 401, 403, 404), repeat=4):
+            for bodies in ((b"1", b"2", b"2"), (b"2", b"2", b"2"), (b"1", b"2", b"3")):
+                answers = [_answer(*x) for x in zip(statuses, (*bodies, b"no"), strict=True)]
+                queue = iter(answers)
+                http: Any = types.SimpleNamespace(get=lambda *_a, _q=queue, **_kw: next(_q))
+                result = IdorProbe(http, sessions).run(
+                    {"url_template": "http://h.test/o/{id}", "id_self": 1, "id_other": 2,
+                     "identity_self": "a", "identity_other": "b"}, None, ctx)  # type: ignore[arg-type]
+                seen = cross_user_read(*answers)
+                reason = ("identity_shared" if kind == "shared" else "" if not seen else
+                          "identity_no_session" if kind == "empty" else
+                          "identity_not_owner" if statuses[0] in (401, 403) else "")
+                case = (kind, statuses, bodies)
+                assert result.facts["unproven"] == reason, case  # M14 to M17
+                assert result.facts["cross_user_access"] is (seen and not reason), case
+                assert (result.replay is not None) is (seen and not reason), case  # M23
+                said = ("IDOR CONFIRMED" if seen and not reason else
+                        f"INCONCLUSIVE:{reason}" if reason else "no cross-user access")
+                assert f": {said}\n" in result.summary, case
+                assert f"attacker_got_victim_data={seen and not reason}" in result.summary
+                counted[said] = counted.get(said, 0) + 1
+    assert counted["IDOR CONFIRMED"] == 4 and set(counted) == {
+        "IDOR CONFIRMED", "no cross-user access", "INCONCLUSIVE:identity_shared",
+        "INCONCLUSIVE:identity_no_session", "INCONCLUSIVE:identity_not_owner"}
+
+
+def test_i1117_an_anonymous_attacker_who_sees_nothing_is_as_before(lab: Bench) -> None:
+    _serve(lab.site)
+    lab.config("idor", ids={"opA": {}, "opB": B})
+    ran, _ = lab.go("hunt")
+    assert (ran.code, ran.err) == (0, [shape._a11()])
+    assert (lab.findings(), lab.tested()) == ([], ["idor"])
+    ((state, rationale),) = [(h["state"], h["rationale"]) for h in lab.rows("hypotheses.jsonl")]
+    assert (state, rationale) == ("rejected", "attacker@own=401 attacker@victim=401 "
+                                  "victim@own=200; attacker_got_victim_data=False")
+
+
+def _hunt_one(folder: Path, mp: pytest.MonkeyPatch, facts: dict[str, Any], **more: Any
+              ) -> tuple[pipeline.HuntOutcome, Memory]:
+    """``hunt_idor_one`` on fixed facts, returned by the LAST step of the budget."""
+    memory = Memory(folder, clock=lambda: 1_700_000_000.0)
+    ep = memory.add_endpoint(Endpoint(
+        "ep_1", "", "GET", "http://h.test/o/{id}", "h.test", "/o/{id}", auth=True))
+    seen = ToolResult(tool="idor_probe", summary="s", raw_ref="rs", truncated=False, facts={
+        "captured": True, "request_ref": "rq", "response_ref": "rs", "diff": "x", **facts})
+    mp.setattr(pipeline, "run_react", lambda *_a, **_kw: [
+        StepResult(1, ToolCall("idor_probe", {}), seen, None, False, outcome="observed")])
+    deps: Any = pipeline.RuntimeDeps(
+        card=types.SimpleNamespace(id="card-x", reasoning="never"),  # type: ignore[arg-type]
+        provider=None, template=get_template("generic"), budget=None,  # type: ignore[arg-type]
+        guard=None, ctx=None, memory=memory, logger=None, tools={},  # type: ignore[arg-type]
+        tool_specs=[], pkg_root=_SRC, skills_root=bh77.assets.skills_root())
+    return pipeline.hunt_idor_one(
+        deps, ep, attacker="opA", victim="opB", id_pair=(1, 2), **more), memory
+
+
+@pytest.mark.parametrize("reason", sorted(REASONS))
+def test_i1117_the_outcome_of_a_hunt_that_proved_nothing(
+        reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """No cause is flagged, even when the probe answered on the last step of the budget."""
+    out, memory = _hunt_one(tmp_path, monkeypatch, {
+        "cross_user_access": False, "unproven": reason}, max_steps=1)
+    assert out == pipeline.HuntOutcome(
+        "ep_1", "idor", probed=False, positive=False, hypothesis=None, finding=None,
+        digest=pipeline.FactsDigest("idor", probed=False, signal=False))
+    assert (memory.hypotheses(), memory.findings()) == ([], [])
+    assert [e.tested_for for e in memory.endpoints()] == [[]]
+    said = capsys.readouterr()
+    assert (said.out, said.err) == ("", _line(reason) + "\n")
+
+
+def test_i1117_the_runtime_is_not_changed_by_the_binding() -> None:
+    claim = {"identity_self": "a", "identity_other": "b", "id_self": 1, "id_other": 2, "x": 3}
+    ran: list[dict[str, Any]] = []
+    result = ToolResult(tool="idor_probe", summary="s", raw_ref="r", truncated=False,
+                        facts={"cross_user_access": True, "unproven": ""},
+                        replay=bh77._proof("a", "b"))
+    probe = types.SimpleNamespace(
+        name="idor_probe", category="AUTHENTICATED_TESTING",
+        run=lambda args, _g, _c: (ran.append(args), result)[1])
+    other = object()
+    deps: Any = pipeline.RuntimeDeps(*[None] * 8, tools={  # type: ignore[arg-type]
+        "idor_probe": probe, "xss_probe": other}, tool_specs=[], pkg_root=_SRC, skills_root=_SRC)
+    bound = pipeline._bound_idor(deps, claim)
+    assert deps.tools["idor_probe"] is probe and bound.tools["xss_probe"] is other
+    tool = bound.tools["idor_probe"]
+    assert (tool.name, tool.category) == ("idor_probe", "AUTHENTICATED_TESTING")
+    mine = {"id_self": 9, "note": "kept"}
+    nothing: Any = None
+    assert tool.run(mine, nothing, nothing) is result and mine == {"id_self": 9, "note": "kept"}
+    fixed = {"identity_self": "a", "identity_other": "b", "id_self": 1, "id_other": 2}
+    assert ran == [{"note": "kept", **fixed}]  # M43: no URL given, none added
+    for url in ("http://h.test/x/{id}", "HTTP://H.test:80//%6F/{id}/?a=1&a=2;b#c", " /o/{id}\t",
+                "http://h.test/o/%7Bid%7D", "http://h.test/o/2", "/o/\u00e9{id}", "", None, 7):
+        assert tool.run({"url_template": url}, nothing, nothing) is result
+        assert ran[-1] == {"url_template": url, **fixed} and ran[-1]["url_template"] is url  # M44
+    without: Any = pipeline.RuntimeDeps(*[None] * 8, tools={},  # type: ignore[arg-type]
+                                        tool_specs=[], pkg_root=_SRC, skills_root=_SRC)
+    assert pipeline._bound_idor(without, claim) is without
+
+
+# --- the URL of the model: as at 5d87d45, false positives included (BH-80) ----------------------
+
+
+def _shop(site: Flaws, *, flawed: bool) -> None:
+    """Behind the login. Object ``n`` of ``/o/<n>`` and of ``/index?page=order&id=<n>`` belongs to
+    user ``n``, unless ``flawed``; the one of ``/other/<n>`` always does. Every user may read
+    ``/lib/<n>``, ``/o/<n>.json``, ``/o/<n>/avatar``, ``?view=public`` and ``page=book``, where
+    the LAST ``page`` wins."""
+    def page(sent: httpx.Request, _shop: Any) -> tuple[int, str, list[tuple[str, str]]]:
+        path, user, params = sent.url.path, _by_session(sent), sent.url.params
+        if not user:
+            return 401, "login first", []
+        if path.startswith("/lib/") or path.endswith((".json", "/avatar")):
+            return 200, f"shared {path}", []
+        if params.get("view") == "public":
+            return 200, f"card {path}", []
+        if path == "/index":
+            if params.get_list("page")[-1] == "book":
+                return 200, f"book {params['id']}", []
+            number = params["id"]
+        else:
+            number = path.rsplit("/", 1)[1]
+        if number == str(user) or (flawed and not path.startswith("/other/")):
+            return 200, f"object {number}", []
+        return 403, "not yours", []
+
+    site.page = page  # type: ignore[method-assign]
+
+
+PAGES: Final = "/index?page=order&id={id}"
+# WRITTEN here from a run of 5d87d45, never to be recomputed with newer code: what ``hunt``, then
+# each of VALIDATES on a real draft, gives as (exit code, status and verdict, endpoint tested?).
+Row = tuple[int, tuple[str, str | None] | None, bool]
+FOUND: Final[tuple[Row, ...]] = ((0, ("draft", None), True), *[(0, CONFIRMED, True)] * 3)
+NOTHING: Final[tuple[Row, ...]] = ((0, None, True), *[(0, REJECTED, True)] * 3)
+# the probe refuses a URL without {id}; the command stops when there is no URL at all
+REFUSED: Final[tuple[Row, ...]] = (
+    (0, None, False), (0, REJECTED, True), (0, REJECTED, True), (11, ("draft", None), True))
+STOPPED: Final[tuple[Row, ...]] = (
+    (1, None, False), (1, ("draft", None), True), (0, ("draft", None), True),
+    (1, ("draft", None), True))
+_O: Final = "/o/{id}"
+# case -> (key of id_map, the URL of the record when it is not the key, what the model asks for,
+# the outcome on a server that keeps its users apart, the one on a flawed server)
+URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[Row, ...]]]] = {
+    "as told": (_O, None, _O, NOTHING, FOUND),
+    "a catalogue": (_O, None, "/lib/{id}", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
+    "a sub-path": (_O, None, "/o/{id}/avatar", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
+    "another path": (_O, None, "/other/{id}", NOTHING, NOTHING),  # flaw missed, as on main; BH-80
+    "a parameter added": (_O, None, "/o/{id}?format=json", NOTHING, FOUND),
+    "a parameter that shows something else": (
+        _O, None, "/o/{id}?view=public", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
+    "{id} in the query": (PAGES, None, PAGES, NOTHING, FOUND),
+    "a parameter given twice": (
+        PAGES, None, PAGES + "&page=book", FOUND, FOUND),  # FALSE POSITIVE, as on main; BH-80
+    "a representation": (_O, None, "/o/{id}.json", FOUND, FOUND),
+    "left out": (_O, None, None, STOPPED, STOPPED),  # as on main; BH-80
+    "without {id}": (_O, None, "/o/2", REFUSED, REFUSED),  # as on main; BH-80
+    "a concrete record, {id} asked": (_O, "/o/7", _O, NOTHING, FOUND),
+    "a concrete record, as it is": (_O, "/o/7", "/o/7", REFUSED, REFUSED),  # as on main; BH-80
+}
+
+
+@pytest.mark.parametrize("flawed", [False, True], ids=["apart", "flawed"])
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("case", URLS)
+def test_i1117_the_url_of_the_model_gives_what_it_gave(
+        case: str, command: str, flawed: bool, lab: Bench) -> None:
+    key, record, asked, *outcomes = URLS[case]
+    if record is not None:
+        memory = cli._memory(TARGET)
+        memory.add_endpoint(Endpoint(
+            id=memory.new_id("ep"), ts="", method="GET", url=lab.site.origin + record,
+            host=TARGET, path=key, auth=True, source="katana"))
+    lab.config(id_map={key: [1, 2]}, attacker="opA", victim="opB")
+    if command != "hunt":  # a real draft, found at the right URL
+        _shop(lab.site, flawed=True)
+        lab.go("hunt", Scripted(lab.site, {"url_template": lab.site.origin + key}))
+        assert lab.findings() == ["draft"]
+    _shop(lab.site, flawed=flawed)
+    ran, _ = lab.go(command, Scripted(lab.site, {
+        "url_template": None if asked is None else lab.site.origin + asked}))
+    rows = outcomes[flawed]
+    code, verdict, tested = rows[["hunt", *VALIDATES].index(command)]
+    assert (ran.code, lab.verdicts(), lab.tested()) == (
+        code, {} if verdict is None else {"idor": verdict}, ["idor"] * tested)
+    if command == "hunt":
+        assert [h["state"] for h in lab.rows("hypotheses.jsonl")] == (
+            [] if not tested else ["confirmed" if verdict else "rejected"])
+    wire = [] if asked is None or "{id}" not in asked else [
+        (asked.replace("{id}", str(n)), cookie) for n, cookie in (
+            (1, shape.COOKIE), (2, shape.COOKIE), (2, shape.OTHER), (2, None))]
+    assert _wire(ran) == wire * (2 if command == "campaign" and rows is NOTHING else 1)
+    assert _told(ran) == []
+
+
+def test_i1117_what_this_card_adds_to_the_pipeline() -> None:
+    """Nothing of the comparison of URLs (BH-80): neither an import nor a function for it, and no
+    other function changes. Bound to the commit that adds this file."""
+    path = "src/bughunter/orchestrator/pipeline.py"
+    out = bh77._git("show", f"{_BASE}:{path}")
+    if out is None or out.returncode != 0:
+        pytest.skip("git history unavailable")
+    rev = _this_commit()
+    new = (bh77._REPO / path).read_text("utf-8")
+    if rev:
+        shown = bh77._git("show", f"{rev[0]}:{path}")
+        assert shown is not None and shown.returncode == 0
+        new = shown.stdout.decode("utf-8")
+
+    def parts(source: str) -> tuple[set[str], dict[str, str], dict[str, str]]:
+        tree = ast.parse(source)
+        imported = {alias.asname or alias.name for node in ast.walk(tree)
+                    if isinstance(node, ast.Import | ast.ImportFrom) for alias in node.names}
+        defs = {node.name: ast.dump(node) for node in tree.body
+                if isinstance(node, ast.FunctionDef | ast.ClassDef)}
+        rest = {ast.unparse(target): ast.dump(node) for node in tree.body
+                if isinstance(node, ast.Assign | ast.AnnAssign)
+                for target in (node.targets if isinstance(node, ast.Assign) else [node.target])}
+        return imported, defs, rest
+
+    (old_names, old_defs, old_rest), (names, defs, rest) = (
+        parts(out.stdout.decode("utf-8")), parts(new))
+    assert len(old_defs) > 50 and "hunt_idor_one" in old_defs  # not empty
+    assert (names - old_names, old_names - names) == ({"sys", "ToolResult"}, set())
+    assert set(defs) - set(old_defs) == {"_BoundIdor", "_bound_idor"}
+    assert {n for n in old_defs if defs.get(n) != old_defs[n]} == {
+        "hunt_idor_one", "validate_idor_one"}
+    assert set(rest) - set(old_rest) == {"_UNPROVEN"}
+    assert {n for n in old_rest if rest.get(n) != old_rest[n]} == set()
+    (bound,) = [n for n in ast.parse(new).body
+                if isinstance(n, ast.ClassDef) and n.name == "_BoundIdor"]
+    assert [n.name for n in ast.walk(bound) if isinstance(n, ast.FunctionDef)] == [
+        "__init__", "run"]
+
+
+# === I1118 (e) no secret in what is said or written; the perimeter ============================
+
+NAMED: Final = bh77.NAMED
+LABEL: Final = bh77.LABEL
+_JWT: Final = str(A["Authorization"])
+# reason -> (the attacker, the victim), each full of secrets
+SECRETIVE: Final[dict[str, tuple[Headers, Headers]]] = {
+    "identity_shared": (
+        {"Cookie": f"sid={MINE}", "Authorization": _JWT, "X-Api-Key": f"{MINE}-key",
+         NAMED: f"{MINE}-own"},
+        {"cookie": f"sid={MINE}", "X-Access-Token": _JWT, "X-Api-Key": f"{MINE}-key",
+         NAMED: f"{MINE}-own", "User-Agent": MINE}),
+    "identity_not_owner": (
+        {"Cookie": f"sid={MINE}", "Authorization": _JWT, NAMED: f"{MINE}-own"},
+        {"Cookie": f"sid={MINE}-b", "X-Api-Key": f"{MINE}-key", NAMED: f"{MINE}-other"}),
+    "identity_no_session": (
+        {"X-Requested-With": MINE}, {"Cookie": f"sid={MINE}-b", NAMED: f"{MINE}-other"}),
+}
+
+
+def _spilt(lab: Bench, ran: shape.Ran) -> list[str]:
+    """``bh77._spilt``, and stderr quotes neither the label nor the site. ``hunt`` has always
+    named its two labels on stdout, in its first line."""
+    said = "\n".join(ran.err)
+    first, _, rest = ran.out.partition("\n")
+    out = rest if f"mode=idor endpoints=1 attacker={LABEL} victim=opB" in first else ran.out
+    return bh77._spilt(lab, ran._replace(out=out)) + [
+        f"stderr: {what}" for what in (LABEL, lab.site.origin) if what in said]
+
+
+def _secretive(lab: Bench, reason: str) -> None:
+    one, other = SECRETIVE[reason]
+    origins = {who: [lab.site.origin] for who in (LABEL, "opB")}
+    lab.config("idor", ids={LABEL: one, "opB": other}, label=LABEL, declared=origins)
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("reason", SECRETIVE)
+def test_i1118_nothing_secret_is_said_nor_written(
+        reason: str, command: str, lab: Bench) -> None:
+    if command != "hunt":
+        lab.config("idor", ids={LABEL: A, "opB": B}, label=LABEL,
+                   declared={who: [lab.site.origin] for who in (LABEL, "opB")})
+        assert lab.go("hunt")[0].code == 0 and lab.findings() == ["draft"]
+    # every session is the one of user 2; a side without one is let in for its X-Requested-With
+    _serve(lab.site, lambda sent: 2 * (MINE in str(sent.headers.raw)),
+           own=(200, "object /o/1") if reason == "identity_no_session" else None)
+    _secretive(lab, reason)
+    ran, _ = lab.go(command, Scripted(lab.site, {}))
+    if command == "hunt":
+        _left_alone(lab, ran, reason)  # M24
+    else:
+        assert lab.verdicts() == {"idor": _marked(reason)}
+    assert "trajectories.jsonl" in {p.name for p in lab.folder.rglob("*")}
+    assert _spilt(lab, ran) == []
+    _, text = _probe_by_mcp(lab, identity_self=LABEL)
+    assert f"INCONCLUSIVE:{reason}" in text
+    assert not any(what in text for what in (MINE, NAMED, LABEL, bh77.bh73._CLAIMS))
+
+
+@pytest.mark.parametrize("leak", [MINE, NAMED, LABEL])
+def test_i1118_witness_a_line_that_quotes_one_is_seen(
+        leak: str, lab: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(pipeline._UNPROVEN, "identity_shared", f"told: {leak}")
+    _serve(lab.site)
+    _secretive(lab, "identity_shared")
+    ran, _ = lab.go("hunt")
+    assert any(place.startswith("stderr") for place in _spilt(lab, ran))
+
+
+def test_i1118_the_reasons_are_the_closed_list() -> None:
+    assert set(pipeline._UNPROVEN) == REASONS
+    assert not any(c in text for text in pipeline._UNPROVEN.values() for c in "{}%\n")
+    said: set[str] = set()
+    for where, node in shape._functions():
+        if where in ("tools/vuln/idor_probe.py:run", "orchestrator/pipeline.py:run",
+                     "tools/identity_carrier.py:attribution_doubt"):
+            said |= {n.value for n in ast.walk(node) if isinstance(n, ast.Constant)
+                     and isinstance(n.value, str) and n.value.startswith("identity_")}
+    assert said - {"identity_self", "identity_other"} == REASONS
+
+
+_CLOSE_SET: Final = {
+    "src/bughunter/tools/identity_carrier.py",
+    "src/bughunter/tools/vuln/idor_probe.py",
+    "src/bughunter/orchestrator/pipeline.py",
+    "tests/test_idor_attribution.py",
+    "tests/test_validate_untestable.py",
+    "tests/test_hunter_toolbelt.py",
+}
+_FROZEN_ZONE: Final = tuple(f"src/bughunter/{name}" for name in (
+    "tools/http.py", "tools/proof.py", "tools/emit_finding.py", "tools/replay.py",
+    "tools/safety.py", "memory/ledger.py", "memory/replay.py", "orchestrator/autohunt.py",
+    "orchestrator/verticals.py", "campaign", "mcp", "eval", "cli.py"))
+
+
+def test_i1118_changed_files_are_exactly_the_close_set() -> None:
+    probe = bh77._git("cat-file", "-e", f"{_BASE}^{{commit}}")
+    if probe is None or probe.returncode != 0:
+        pytest.skip("git history unavailable")
+    rev = _this_commit()
+    changed = set(bh77._lines(bh77._git("diff", "--name-only", "--no-renames", _BASE, *rev)))
+    if not rev:  # working tree: git diff omits untracked new files
+        changed |= set(bh77._lines(bh77._git(
+            "ls-files", "--others", "--exclude-standard", "--", "src", "tests")))
+    assert changed - {"PLAN.md"} == _CLOSE_SET
+    for path in _FROZEN_ZONE:
+        assert (bh77._REPO / path).exists(), path
+        assert bh77._lines(bh77._git("diff", "--name-only", _BASE, *rev, "--", path)) == [], path
+
+
+# === I1119 one place ==========================================================================
+
+
+def test_i1119_one_place_judges_and_no_other_idor_subtask_exists() -> None:
+    callers: dict[str, set[str]] = {}
+    naming: set[str] = set()
+    for where, node in shape._functions():
+        for name in shape._called(node):
+            callers.setdefault(name, set()).add(where)
+        if where.startswith(("orchestrator/", "campaign/")) and any(
+                isinstance(n, ast.Constant) and n.value == "idor_probe" for n in ast.walk(node)):
+            naming.add(where)
+    ones = {f"orchestrator/pipeline.py:{name}" for name in ("hunt_idor_one", "validate_idor_one")}
+    assert callers["attribution_doubt"] == {"tools/vuln/idor_probe.py:run"}
+    assert callers["_credentials"] == {"tools/identity_carrier.py:attribution_doubt"}
+    assert callers["_bound_idor"] == ones
+    assert callers["_BoundIdor"] == {"orchestrator/pipeline.py:_bound_idor"}
+    # who speaks of the probe in a runtime: the binding, the two that use it, the table of tools
+    assert naming == ones | {"orchestrator/pipeline.py:_bound_idor",
+                             "orchestrator/tools_registry.py:build_runtime_tools"}
+    for where, node in shape._functions():
+        if where in ones:
+            (task,) = [n for n in ast.walk(node) if isinstance(n, ast.Call)
+                       and isinstance(n.func, ast.Name) and n.func.id == "_subtask"]
+            assert ast.unparse(task.args[0]).startswith("_bound_idor(deps, "), where

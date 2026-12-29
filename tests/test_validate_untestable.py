@@ -726,15 +726,17 @@ def _stopped(command: str, ran: shape.Ran) -> None:
 
 
 @pytest.mark.parametrize("command", ["validate", "mcp"])
-def test_i1108_a_label_the_model_picks_instead_still_stops(command: str, lab: Bench) -> None:
-    """M22 again: the right URL, with an identity that is loaded but not declared for it."""
+def test_i1108_a_label_the_model_picks_instead_is_never_used(command: str, lab: Bench) -> None:
+    """BH78 (PLAN §BH78.6): who asks comes from the configuration. ``far`` is loaded, not declared
+    for the site: the draft is settled with the configured identities."""
+    far = "sid=far-value-DO-NOT-LEAK"
     lab.drafted("idor")
-    before = lab.ledger()
-    lab.config("idor", ids={**HEALTHY, "far": A},
+    lab.config("idor", ids={**HEALTHY, "far": {"Cookie": far}},
                declared={one: [lab.site.origin] for one in HEALTHY})
     ran, _ = lab.go(command, Model(lab.site, identity_self="far"))
-    assert ran.asked == [] and lab.ledger() == before
-    _stopped(command, ran)
+    assert ran.code == 0 and lab.verdicts() == {"idor": CONFIRMED}
+    assert shape._cookies(ran) == [shape.COOKIE, shape.COOKIE, shape.OTHER, None]
+    assert far not in str(ran.asked)
 
 
 def test_i1108_a_label_the_model_invents_still_stops(lab: Bench) -> None:

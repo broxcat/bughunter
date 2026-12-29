@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -38,7 +39,7 @@ from bughunter.memory import (
 from bughunter.memory.durable import atomic_write_text
 from bughunter.memory.replay import ReplayProof
 from bughunter.security import ScopeGuard
-from bughunter.tools.base import RunCtx, Tool
+from bughunter.tools.base import RunCtx, Tool, ToolResult
 from bughunter.tools.identity_carrier import IdentityGate
 from bughunter.tools.proof import unsent_proof
 from bughunter.tools.recon.params import config_params
@@ -643,6 +644,41 @@ def run_surface(deps: RuntimeDeps, *, limit: int = 50) -> list[dict[str, Any]]:
     return ranking
 
 
+# BH78 (PLAN §BH78.2): why an idor test proves nothing -> what the operator is told on stderr.
+# Fixed texts: no label, no URL, no value.
+_UNPROVEN: Final = {
+    "identity_shared": "les identités attacker et victim portent la même session ; rien n'est "
+                       "conclu, donner deux sessions distinctes dans accounts.json",
+    "identity_no_session": "une des deux identités ne porte aucune session ; rien n'est conclu",
+    "identity_not_owner": "le serveur refuse à l'attaquant l'objet donné comme le sien ; rien "
+                          "n'est conclu, vérifier id_map et que les deux comptes sont différents",
+}
+
+
+class _BoundIdor:
+    """``idor_probe`` for ONE subtask (PLAN §BH78.2 A). WHO asks and for WHICH ids come from the
+    configuration, whatever the model wrote or left out. Its URL is not looked at: BH-80."""
+
+    def __init__(self, tool: Tool, claim: Mapping[str, Any]) -> None:
+        self._tool = tool
+        self._fixed = {key: claim[key] for key in (
+            "identity_self", "identity_other", "id_self", "id_other")}
+        self.name = tool.name
+        self.category = tool.category
+
+    def run(self, args: dict[str, Any], guard: ScopeGuard, ctx: RunCtx) -> ToolResult:
+        return self._tool.run({**args, **self._fixed}, guard, ctx)
+
+
+def _bound_idor(deps: RuntimeDeps, claim: Mapping[str, Any]) -> RuntimeDeps:
+    """``deps`` whose ``idor_probe`` is bound to the identities and ids of ``claim``. ``deps``
+    itself does not change."""
+    tool = deps.tools.get("idor_probe")
+    if tool is None:
+        return deps
+    return replace(deps, tools={**deps.tools, "idor_probe": _BoundIdor(tool, claim)})
+
+
 def hunt_idor_one(
     deps: RuntimeDeps, ep: Endpoint, *, attacker: str, victim: str,
     id_pair: tuple[int, int], feedback: Sequence[str] = (), max_steps: int | None = None,
@@ -656,13 +692,20 @@ def hunt_idor_one(
         "identity_self": attacker, "identity_other": victim, "family": "idor",
     }
     steps = _subtask(
-        deps, "hunter", "idor",
+        _bound_idor(deps, state), "hunter", "idor",
         f"Test {ep.path} for IDOR (WSTG-ATHZ-04) with idor_probe using identities "
         f"{attacker} (self) and {victim} (other). Make one test, then finish.",
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
     facts = _last_facts(steps, "idor_probe")
+    if facts is not None and facts.get("unproven"):
+        # BH78 (PLAN §BH78.2 D): the probe ran and could prove nothing. No finding, no hypothesis,
+        # and the endpoint stays untested: a repaired configuration takes it up again.
+        print(f"idor: INCONCLUSIVE:{facts['unproven']} : {_UNPROVEN[facts['unproven']]}",
+              file=sys.stderr)
+        return HuntOutcome(ep.id, "idor", probed=False, positive=False,
+                           hypothesis=None, finding=None, digest=digest_facts("idor", None))
     digest = digest_facts("idor", facts)
     if facts is None:
         # The probe was scope-denied, errored, or never sent a request (no captured
@@ -730,7 +773,7 @@ def validate_idor_one(
     )
     untestable = _untestable(deps, ep, (attacker, victim))
     steps = [] if untestable in _NOT_SENT else _subtask(
-        deps, "validator", "validate",
+        _bound_idor(deps, claim), "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
         max_steps=max_steps,
@@ -739,7 +782,9 @@ def validate_idor_one(
     confirmed = bool(facts and facts.get("cross_user_access") and facts.get("captured"))
     return _settle(
         deps.memory, deps.card.id, finding, "idor", facts, confirmed,
-        untestable=untestable, persist_unprobed=persist_unprobed,
+        # a reason of the configuration comes before the one of the probe (PLAN §BH78.2 E)
+        untestable=untestable or str((facts or {}).get("unproven", "")),
+        persist_unprobed=persist_unprobed,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
         step_budget_exhausted=_budget_cause(steps, facts, max_steps),
