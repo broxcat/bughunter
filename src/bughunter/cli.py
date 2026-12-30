@@ -1389,26 +1389,41 @@ def _run_lanes_hunt(
     if chosen is None:
         return 2
     card, routing = chosen
-    deps, http = _build_deps(args, scope, card)
-    if idor is not None:
-        _seed_id_map_endpoints(deps.memory, scope, idor[2])
 
+    # DRIFT C (§BH85.3, I1141): per-lane ISOLATION. Each specialist builds its OWN HttpClient and
+    # Memory (+ SessionStore/RunCtx; the config-driven model lane its OWN full RuntimeDeps incl.
+    # provider/logger), so two specialists — INCLUDING a timed-out orphan the dispatcher abandoned
+    # (a daemon still alive after its semaphore slot was released) — NEVER touch the same client or
+    # ledger façade at the same time. Correctness across these independent in-process runtimes is
+    # preserved because every SHARED budget is FILE-locked already: the RPS budget via .ratelimit
+    # (S-RATE-1), the hourly cap via its cap file (S4-2), findings/endpoints via .ledger.lock
+    # (BH25), each trajectory via its own flock. The dispatcher stays GENERIC — its frozen contract
+    # is untouched; the isolation lives entirely in how this closure builds per-call resources.
     def run_specialist(dispatch: lanes_mod.LaneDispatch) -> tuple[Finding, ...]:
         lane = dispatch.lane
         if lane.scope == "config-driven":
             if idor is None:
                 return ()
             attacker, victim, id_map = idor
-            return tuple(run_hunt(deps, attacker=attacker, victim=victim, id_map=id_map))
+            deps, http = _build_deps(args, scope, card)  # fresh, isolated to THIS specialist
+            try:
+                with http, deps.logger:
+                    _seed_id_map_endpoints(deps.memory, scope, id_map)
+                    return tuple(run_hunt(deps, attacker=attacker, victim=victim, id_map=id_map))
+            finally:
+                _close_provider(deps.provider)
         family = LEAD_FAMILY_MAP.get(lane.lead_selector.vuln_classes[0])
         if family is None:  # not an auto-pilotable in-band class
             return ()
-        result = run_autohunt(
-            target=args.target, scope=scope, memory=deps.memory, http=http, guard=deps.guard,
-            sessions=SessionStore(), ctx=_recon_ctx(args.target),
-            configured_families=frozenset(AUTO_FAMILIES) - {family},
-            max_leads=args.max_leads, max_per_class=args.max_per_class,
-        )
+        guard = config.build_guard(scope, args.target)  # fresh guard (shared budgets file-locked)
+        http = HttpClient(guard)
+        with http:  # fresh client + fresh Memory, isolated to THIS specialist
+            result = run_autohunt(
+                target=args.target, scope=scope, memory=_memory(args.target), http=http,
+                guard=guard, sessions=SessionStore(), ctx=_recon_ctx(args.target),
+                configured_families=frozenset(AUTO_FAMILIES) - {family},
+                max_leads=args.max_leads, max_per_class=args.max_per_class,
+            )
         return tuple(result.findings)
 
     print(
@@ -1416,11 +1431,10 @@ def _run_lanes_hunt(
         f"concurrency={concurrency} timeout={timeout_seconds}s retries={max_retries}"
     )
     try:
-        with http, deps.logger:
-            results = lanes_mod.dispatch_lanes(
-                dispatches, run_specialist=run_specialist, concurrency=concurrency,
-                timeout_seconds=float(timeout_seconds), max_retries=max_retries,
-            )
+        results = lanes_mod.dispatch_lanes(
+            dispatches, run_specialist=run_specialist, concurrency=concurrency,
+            timeout_seconds=float(timeout_seconds), max_retries=max_retries,
+        )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         return _fail(f"lanes hunt aborted: {type(exc).__name__}: {exc}", 1)
     findings = 0
@@ -1430,7 +1444,7 @@ def _run_lanes_hunt(
             print(f"  draft {finding.id}: {finding.title} (status={finding.status})")
         print(f"  lane {result.lane}: {result.status} "
               f"(attempts={result.attempts} findings={len(result.findings)})")
-    print(f"draft findings: {findings} -> {deps.memory.findings_path}")
+    print(f"draft findings: {findings} -> {_memory(args.target).findings_path}")
     dispatched = [dispatch.lane.wstg_id for dispatch in dispatches]
     print(lanes_mod.render_coverage(lanes_mod.wstg_coverage(registry, dispatched)))
     if _given_routing_flags(args):

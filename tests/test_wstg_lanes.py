@@ -1,4 +1,4 @@
-"""BH85 — WSTG lanes architecture (PLAN §BH85). Invariants I1134–I1140.
+"""BH85 — WSTG lanes architecture (PLAN §BH85). Invariants I1134–I1141.
 
 Deterministic, no LLM, no real target: the router/coverage are pure, the dispatcher is driven
 with injected ``run_specialist`` stubs, and the flag-OFF non-regression is proven by wiring +
@@ -8,9 +8,11 @@ the truthiness table. ``BUGHUNTER_STATE_DIR`` is monkeypatched per test to an is
 from __future__ import annotations
 
 import ast
+import json
 import subprocess
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -376,3 +378,113 @@ def test_i1140_clean_room_no_cyberstrike_trace() -> None:
     pkg = REPO / "src" / "bughunter" / "orchestrator" / "lanes"
     for path in sorted(pkg.rglob("*.py")):
         assert "cyberstrike" not in path.read_text(encoding="utf-8").lower(), path
+
+
+# --- I1141 : DRIFT C — per-lane isolation (no shared client/memory, orphan-safe) --------------
+
+_LANES_TARGET = "http://localhost:3000"
+
+
+def _write_two_inband_leads() -> None:
+    """A workspace scope + a ``leads.json`` carrying one xss and one sqli lead so the router
+    dispatches TWO in-band lanes (INPV-01 then INPV-05, by wstg_id)."""
+    from bughunter import config
+
+    scope_file = config.scope_path(_LANES_TARGET)
+    scope_file.parent.mkdir(parents=True, exist_ok=True)
+    scope_file.write_text(
+        json.dumps({"assets": [_LANES_TARGET], "exclusions": []}), encoding="utf-8"
+    )
+    leads = {
+        "schema": "bughunter/leads@1",
+        "leads": [
+            {"vuln_class": "xss", "target": {"host": "localhost", "path": "/s", "param": "q"}},
+            {"vuln_class": "sqli", "target": {"host": "localhost", "path": "/i", "param": "id"}},
+        ],
+    }
+    (config.target_dir(_LANES_TARGET) / "leads.json").write_text(
+        json.dumps(leads), encoding="utf-8"
+    )
+
+
+def test_i1141_each_specialist_is_isolated_and_the_orphan_never_shares(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """DRIFT C (hard acceptance criterion): two specialists — INCLUDING a timed-out orphan the
+    dispatcher abandoned (daemon still alive after its semaphore slot released) — NEVER touch the
+    same ``HttpClient`` or ``Memory`` at once. Each ``run_specialist`` builds its OWN; the
+    dispatcher stays generic. Bounded, no LLM, no network (``run_autohunt`` is stubbed).
+
+    Mutation: the pre-fix code shared ONE ``http`` + ONE ``deps.memory`` across every in-band
+    specialist, so ``xss_h == sqli_h`` and ``xss_m == sqli_m`` — the distinctness asserts fail.
+    """
+    from bughunter import config
+    from bughunter.orchestrator.autohunt import AUTO_FAMILIES
+    from bughunter.security import ScopeGuard
+    from bughunter.security.policy import ExecutionPolicy
+    from bughunter.tools.http import HttpClient
+
+    monkeypatch.setenv("BUGHUNTER_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("BUGHUNTER_LANES_BETA", "1")
+    monkeypatch.setenv("BUGHUNTER_LANE_CONCURRENCY", "1")  # serialise to expose the orphan
+    monkeypatch.setenv("BUGHUNTER_LANE_TIMEOUT_SECONDS", "1")  # wall timeout (env minimum)
+    monkeypatch.setenv("BUGHUNTER_LANE_MAX_RETRIES", "0")  # one attempt => exactly one orphan
+    _write_two_inband_leads()
+
+    def _fast_guard(scope: object, target: str) -> ScopeGuard:
+        # A fresh guard per call (its .ratelimit/cap files are shared on disk); fast RPS so a
+        # real request would not block — though run_autohunt is stubbed, so none is sent.
+        return ScopeGuard(
+            scope.assets,  # type: ignore[attr-defined]
+            ExecutionPolicy(required_user_agent="t/1.0", requests_per_second=100),
+        )
+
+    monkeypatch.setattr(config, "build_guard", _fast_guard)  # cli.config is this same module
+
+    lane2_recorded = threading.Event()
+    orphan_done = threading.Event()
+    events: list[tuple[str, int, int]] = []
+    lock = threading.Lock()
+
+    def fake_autohunt(**kw: object) -> types.SimpleNamespace:
+        configured = set(kw["configured_families"])  # type: ignore[arg-type]
+        (family,) = set(AUTO_FAMILIES) - configured  # the ONE class this lane hunts
+        hid, mid = id(kw["http"]), id(kw["memory"])
+        if family == "xss":  # lane 1 — blocks past the wall timeout => abandoned as an orphan
+            with lock:
+                events.append(("xss-enter", hid, mid))
+            lane2_recorded.wait(5)  # released only AFTER lane 2 has recorded on its own runtime
+            with lock:
+                events.append(("xss-orphan", hid, mid))  # still using ITS OWN client post-release
+            orphan_done.set()
+        else:  # lane 2 (sqli) — runs on a fresh runtime WHILE the orphan is still alive
+            with lock:
+                events.append(("sqli", hid, mid))
+            lane2_recorded.set()
+        return types.SimpleNamespace(findings=())
+
+    monkeypatch.setattr(cli, "run_autohunt", fake_autohunt)
+    # the real HttpClient / _memory constructors are KEPT: the point is that each specialist
+    # gets a DISTINCT object; run_autohunt's stub keeps them off the network.
+    assert cli.HttpClient is HttpClient
+
+    start = time.monotonic()
+    code = cli.main(["--model", "tests/fixtures/offline-card.yaml", "hunt", _LANES_TARGET])
+    assert code == 0
+    assert orphan_done.wait(5), "orphan never resumed"
+    elapsed = time.monotonic() - start
+    assert elapsed < 10  # bounded
+
+    with lock:
+        by_phase = {phase: (hid, mid) for phase, hid, mid in events}
+    assert {"xss-enter", "xss-orphan", "sqli"} <= set(by_phase), by_phase
+    xss_h, xss_m = by_phase["xss-enter"]
+    orphan_h, orphan_m = by_phase["xss-orphan"]
+    sqli_h, sqli_m = by_phase["sqli"]
+    # the orphan keeps using ITS OWN client/memory before and after the timeout (never rebinds)
+    assert (xss_h, xss_m) == (orphan_h, orphan_m)
+    # per-lane isolation: each dispatch got a DISTINCT HttpClient AND a DISTINCT Memory
+    assert xss_h != sqli_h, "two specialists shared one HttpClient (DRIFT C)"
+    assert xss_m != sqli_m, "two specialists shared one Memory (DRIFT C)"
+    # and the still-alive orphan NEVER touches the next dispatch's client/memory
+    assert orphan_h != sqli_h and orphan_m != sqli_m
