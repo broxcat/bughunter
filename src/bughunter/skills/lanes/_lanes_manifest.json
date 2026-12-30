@@ -1,0 +1,38 @@
+[
+  {
+    "name": "reflected-xss",
+    "wstg_id": "WSTG-INPV-01",
+    "category": "INPV",
+    "description": "Reflected XSS lane (CWE-79): prove an inert benign marker is reflected UN-escaped in a rendered-HTML context.",
+    "signal": "marker_raw_reflection",
+    "scope": "in-band",
+    "tags": ["xss", "reflected", "search param", "echo", "html injection"],
+    "severity": "MEDIUM",
+    "path": "lanes/INPV-01/SKILL.md",
+    "budget_tokens": 2900
+  },
+  {
+    "name": "sql-injection",
+    "wstg_id": "WSTG-INPV-05",
+    "category": "INPV",
+    "description": "SQL injection lane (CWE-89): prove injectability with a benign boolean/error (optional timing) differential; never extract data.",
+    "signal": "boolean_differential",
+    "scope": "in-band",
+    "tags": ["sqli", "sql injection", "boolean", "error-based", "timing"],
+    "severity": "HIGH",
+    "path": "lanes/INPV-05/SKILL.md",
+    "budget_tokens": 2900
+  },
+  {
+    "name": "idor",
+    "wstg_id": "WSTG-ATHZ-04",
+    "category": "ATHZ",
+    "description": "IDOR lane (CWE-639): confirm cross-user access on an object-id endpoint via the config-driven IDOR vertical; routed only when an id_map is configured.",
+    "signal": "config_vertical",
+    "scope": "config-driven",
+    "tags": ["idor", "authz", "object id", "broken access control", "bola"],
+    "severity": "HIGH",
+    "path": "lanes/AUTHZ-04/SKILL.md",
+    "budget_tokens": 2800
+  }
+]

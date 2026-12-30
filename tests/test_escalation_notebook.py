@@ -1110,6 +1110,8 @@ FROZEN_PATHS = ["src/bughunter/orchestrator", "src/bughunter/notebook", "src/bug
                 "src/bughunter/security", "src/bughunter/escalation/record.py",
                 "src/bughunter/escalation/store.py", "tests/golden", "tests/fixtures",
                 ":(exclude)src/bughunter/tools/http.py",
+                # BH85 (PLAN §BH85.2): the NEW lanes package (under orchestrator)
+                ":(exclude)src/bughunter/orchestrator/lanes",
                 ":(exclude)src/bughunter/orchestrator/autohunt.py",
                 ":(exclude)src/bughunter/security/scope_guard.py",
                 # S18-E (PLAN §S18E.15.4): per-FILE exclusion of the csrf restore edit (I659).

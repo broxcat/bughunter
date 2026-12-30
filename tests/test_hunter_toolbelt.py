@@ -878,6 +878,20 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_pipeline_item_equivalence.py",
         # BH84 (PLAN §BH84.5): per-FILE, compensated by I1133
         "src/bughunter/tools/vuln/csrf_probe.py",
+        # BH85 (PLAN §BH85.2): the NEW WSTG-lanes package, the 3 lane skills + manifest, the
+        # two cli.py additions (cli.py already allowed above), and the tranche's own test.
+        "src/bughunter/orchestrator/lanes/__init__.py",
+        "src/bughunter/orchestrator/lanes/schema.py",
+        "src/bughunter/orchestrator/lanes/registry.py",
+        "src/bughunter/orchestrator/lanes/router.py",
+        "src/bughunter/orchestrator/lanes/specialist.py",
+        "src/bughunter/orchestrator/lanes/dispatcher.py",
+        "src/bughunter/orchestrator/lanes/coverage.py",
+        "src/bughunter/skills/lanes/_lanes_manifest.json",
+        "src/bughunter/skills/lanes/INPV-01/SKILL.md",
+        "src/bughunter/skills/lanes/INPV-05/SKILL.md",
+        "src/bughunter/skills/lanes/AUTHZ-04/SKILL.md",
+        "tests/test_wstg_lanes.py", "tests/test_vuln_class_skills.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -2350,5 +2364,17 @@ def test_i683_no_new_source_file_since_base() -> None:
                           "A\tsrc/bughunter/memory/replay.py",
                           "A\tsrc/bughunter/tools/proof.py",
                           "A\tsrc/bughunter/tools/replay.py",
-                          "A\tsrc/bughunter/tools/identity_carrier.py"}, (
+                          "A\tsrc/bughunter/tools/identity_carrier.py",
+                          # BH85 (PLAN §BH85.2): the NEW lanes package + 3 lane skills + manifest
+                          "A\tsrc/bughunter/orchestrator/lanes/__init__.py",
+                          "A\tsrc/bughunter/orchestrator/lanes/schema.py",
+                          "A\tsrc/bughunter/orchestrator/lanes/registry.py",
+                          "A\tsrc/bughunter/orchestrator/lanes/router.py",
+                          "A\tsrc/bughunter/orchestrator/lanes/specialist.py",
+                          "A\tsrc/bughunter/orchestrator/lanes/dispatcher.py",
+                          "A\tsrc/bughunter/orchestrator/lanes/coverage.py",
+                          "A\tsrc/bughunter/skills/lanes/_lanes_manifest.json",
+                          "A\tsrc/bughunter/skills/lanes/INPV-01/SKILL.md",
+                          "A\tsrc/bughunter/skills/lanes/INPV-05/SKILL.md",
+                          "A\tsrc/bughunter/skills/lanes/AUTHZ-04/SKILL.md"}, (
         f"unexpected new src files: {added}")

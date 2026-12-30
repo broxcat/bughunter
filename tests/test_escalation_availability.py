@@ -1988,7 +1988,11 @@ S18D_EMIT_PINS = {
 # BH73 (PLAN §BH73.13): + _shared_runtime (its store is the identity gate), compensated by I1075.
 S18E_AMENDED = frozenset({"_print_auto_summary", "cmd_report", "_card_deps", "cmd_recon",
                           "_shared_runtime"})
-CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d33202"
+# BH85 (PLAN §BH85.1/§BH85.2): cmd_hunt gains the guarded lanes BETA branch; cli.py gains the
+# two module-level names below (the ONLY additions). CLI_NAMES_SHA is RECALCULATED LIVE to the
+# set WITH them; the base provenance check adds exactly these two to the 73e4d50 name set.
+BH85_CLI_NAMES = frozenset({"_lanes_beta_enabled", "_run_lanes_hunt"})
+CLI_NAMES_SHA = "afdf39f97f7827d50de1f716a31283f5f70e1cfe6ad1af5c46e017adc6283886"
 # S19 (PLAN §S19.13(1)): CLI_IMPORTS_SHA RECALCULATED on the live cli.py — the free-hunt wiring
 # adds the HttpFetch / EmitFinding / hunter_tool_specs imports and drops the now-unused
 # tool_specs import; no module-level NAME is added, so CLI_NAMES_SHA above is UNCHANGED (live).
@@ -2024,7 +2028,10 @@ CLI_NAMES_SHA = "d60b7158e4c364ebc5510dd9ea28e74e4fdd67ef7f03dd49cab9a47fa7d3320
 # BH77 (PLAN §BH77.6): RECALCULATED LIVE for IdentityGate (tools.identity_carrier), compensated by
 # I1107 (was 8d11369965f30b250ce920c6e95387099c5ce35a0685ec8747b92cba1bae88a0 at 734c3b0); no new
 # NAME, CLI_IMPORTS_SHA_BASE untouched.
-CLI_IMPORTS_SHA = "32b2f344f8f11e29d917fdfb9874805bbf7d9f7485075eea3cb52d91fd8d7b64"
+# BH85 (PLAN §BH85.2): RECALCULATED LIVE — _run_lanes_hunt adds three lazy imports inside the
+# function (bughunter.orchestrator.lanes + autohunt.AUTO_FAMILIES/LEAD_FAMILY_MAP), counted by
+# _all_imports' ast.walk. CLI_IMPORTS_SHA_BASE (base 73e4d50 untouched) stays its exact pin.
+CLI_IMPORTS_SHA = "ba1016e29619a4455fbba3fb28e35b78609edf1ded81d1f9fe2c0d6bc12d61e9"
 CLI_IMPORTS_SHA_BASE = "491f15b968c14a299bc18248f1e815a32add2b3696d0d38cc2b603d77e98dba3"
 FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
     "orchestrator", "notebook", "campaign", "runner", "memory", "security", "agents", "mcp",
@@ -2034,6 +2041,9 @@ FROZEN_DIRS = [f"src/bughunter/{d}" for d in (
 FROZEN_PATHS = [*FROZEN_DIRS, "src/bughunter/tools", ":(exclude)src/bughunter/tools/http.py",
                 "src/bughunter/escalation/record.py", "src/bughunter/escalation/store.py",
                 "src/bughunter/config.py", "tests/golden", "tests/fixtures",
+                # BH85 (PLAN §BH85.2): the NEW lanes package (orchestrator) + lane skills (skills)
+                ":(exclude)src/bughunter/orchestrator/lanes",
+                ":(exclude)src/bughunter/skills/lanes",
                 ":(exclude)src/bughunter/orchestrator/autohunt.py",
                 ":(exclude)src/bughunter/security/scope_guard.py",
                 # S18-E (PLAN §S18E.15.4): per-FILE exclusion of the csrf restore edit (I659).
@@ -2143,7 +2153,9 @@ def test_i636_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
     assert {n: cli_base[n] for n in kept} == kept
     assert all(cli_base[n] != S18D_CLI_PINS[n] for n in S18E_AMENDED)  # never stale
     assert set(S18D_CLI_PINS) >= S18E_AMENDED
-    assert _sha_lines(sorted(cli_base)) == CLI_NAMES_SHA
+    # BH85 (PLAN §BH85.2): the live name set is the base set + exactly the two new names.
+    assert set(cli_base).isdisjoint(BH85_CLI_NAMES)
+    assert _sha_lines(sorted(set(cli_base) | BH85_CLI_NAMES)) == CLI_NAMES_SHA
     # S19 (PLAN §S19.13(1)): the base's imports are UNTOUCHED (491f15b…) — the live divergence is
     # exactly the toolbelt re-pin above; this provenance check keeps the base's own exact pin.
     assert _sha_lines(_all_imports(cli_src)) == CLI_IMPORTS_SHA_BASE

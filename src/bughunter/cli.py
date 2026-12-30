@@ -1320,6 +1320,127 @@ def _run_pure_autovalidate(args: argparse.Namespace, scope: Scope) -> int:
     return 0
 
 
+def _lanes_beta_enabled() -> bool:
+    """BH85 (§BH85.1): the WSTG-lanes BETA voie is armed iff ``BUGHUNTER_LANES_BETA`` is a
+    truthy token ({"1","true","yes","on"}, case-insensitive). Absent or any other value
+    (including ``"0"``) ⇒ ``False`` — OFF is the default and the existing hunt is unchanged."""
+    return os.environ.get("BUGHUNTER_LANES_BETA", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _run_lanes_hunt(
+    args: argparse.Namespace,
+    *,
+    accounts: dict[str, object] | None,
+    raw_leads: list[dict[str, object]],
+    configured_families: frozenset[Family],
+) -> int:
+    """BH85 (§BH85.2): the WSTG-lanes BETA hunt (router → dispatcher → filtered specialists →
+    coverage). It owns the WHOLE hunt when the flag is ON (hyp. 1495) and returns; the legacy
+    path is never entered. Lazy imports keep cli.py's module-level surface untouched."""
+    from bughunter.orchestrator import lanes as lanes_mod
+    from bughunter.orchestrator.autohunt import AUTO_FAMILIES, LEAD_FAMILY_MAP
+
+    def _env_int(name: str, default: int, *, minimum: int) -> int:
+        raw = os.environ.get(name)
+        if raw is None or raw.strip() == "":
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            raise ValueError(f"{name} must be an integer >= {minimum}, got {raw!r}") from None
+        if value < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}, got {raw!r}")
+        return value
+
+    try:  # §BH85.3: any invalid env value is refused BEFORE any request (exit 2)
+        concurrency = _env_int("BUGHUNTER_LANE_CONCURRENCY", 3, minimum=1)
+        timeout_seconds = _env_int("BUGHUNTER_LANE_TIMEOUT_SECONDS", 180, minimum=1)
+        max_retries = _env_int("BUGHUNTER_LANE_MAX_RETRIES", 1, minimum=0)
+    except ValueError as exc:
+        return _fail(str(exc))
+
+    registry = lanes_mod.load_lane_registry(assets.skills_root() / "lanes")
+    if not registry:
+        return _fail("lanes BETA: no lane registry under skills/lanes", 1)
+
+    idor = _idor_inputs(accounts) if accounts is not None else None
+    configured = frozenset({"idor"}) if idor is not None else frozenset()
+    inband = frozenset(AUTO_FAMILIES)
+    provable = lanes_mod.build_provability(
+        has_param_probe=lambda cls: cls in inband, configured=configured
+    )
+
+    leads = lanes_mod.normalize_leads(raw_leads)
+    grouped: dict[str, list[lanes_mod.LaneLead]] = {}
+    lane_of: dict[str, lanes_mod.Lane] = {}
+    for lead in leads:
+        for lane in lanes_mod.resolve(lead, registry, provable=provable):
+            grouped.setdefault(lane.wstg_id, []).append(lead)
+            lane_of[lane.wstg_id] = lane
+    dispatches = [
+        lanes_mod.LaneDispatch(lane=lane_of[wstg], leads=tuple(grouped[wstg]))
+        for wstg in sorted(grouped)
+    ]
+
+    scope = _resolve_scope(args.target, create=False)
+    if scope is None:
+        return 2
+    chosen = _command_card(args, "hunt")  # §BH85.6: the config-driven (model) lanes need a card
+    if chosen is None:
+        return 2
+    card, routing = chosen
+    deps, http = _build_deps(args, scope, card)
+    if idor is not None:
+        _seed_id_map_endpoints(deps.memory, scope, idor[2])
+
+    def run_specialist(dispatch: lanes_mod.LaneDispatch) -> tuple[Finding, ...]:
+        lane = dispatch.lane
+        if lane.scope == "config-driven":
+            if idor is None:
+                return ()
+            attacker, victim, id_map = idor
+            return tuple(run_hunt(deps, attacker=attacker, victim=victim, id_map=id_map))
+        family = LEAD_FAMILY_MAP.get(lane.lead_selector.vuln_classes[0])
+        if family is None:  # not an auto-pilotable in-band class
+            return ()
+        result = run_autohunt(
+            target=args.target, scope=scope, memory=deps.memory, http=http, guard=deps.guard,
+            sessions=SessionStore(), ctx=_recon_ctx(args.target),
+            configured_families=frozenset(AUTO_FAMILIES) - {family},
+            max_leads=args.max_leads, max_per_class=args.max_per_class,
+        )
+        return tuple(result.findings)
+
+    print(
+        f"target={args.target} mode=lanes lanes={len(dispatches)} "
+        f"concurrency={concurrency} timeout={timeout_seconds}s retries={max_retries}"
+    )
+    try:
+        with http, deps.logger:
+            results = lanes_mod.dispatch_lanes(
+                dispatches, run_specialist=run_specialist, concurrency=concurrency,
+                timeout_seconds=float(timeout_seconds), max_retries=max_retries,
+            )
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        return _fail(f"lanes hunt aborted: {type(exc).__name__}: {exc}", 1)
+    findings = 0
+    for result in results:
+        for finding in result.findings:
+            findings += 1
+            print(f"  draft {finding.id}: {finding.title} (status={finding.status})")
+        print(f"  lane {result.lane}: {result.status} "
+              f"(attempts={result.attempts} findings={len(result.findings)})")
+    print(f"draft findings: {findings} -> {deps.memory.findings_path}")
+    dispatched = [dispatch.lane.wstg_id for dispatch in dispatches]
+    print(lanes_mod.render_coverage(lanes_mod.wstg_coverage(registry, dispatched)))
+    if _given_routing_flags(args):
+        print(f"next: bughunter {_card_flags_for(args, 'validate', routing)} "
+              f"validate {args.target}")
+    else:
+        print(f"next: bughunter --model {args.model} validate {args.target}")
+    return 0
+
+
 def cmd_hunt(args: argparse.Namespace) -> int:
     """Hunt for IDOR via the model when accounts.json gives an id_map; else probe seeds.
 
@@ -1371,6 +1492,10 @@ def cmd_hunt(args: argparse.Namespace) -> int:
         eligible_leads(raw_leads, configured_families=configured_families)
         if args.goal is None else []
     )
+    # BH85 (§BH85.2): voie lanes BETA. OFF (défaut) ⇒ ce bloc est inerte, chemin existant intact.
+    if _lanes_beta_enabled():
+        return _run_lanes_hunt(args, accounts=accounts, raw_leads=raw_leads,
+                               configured_families=configured_families)
     # PURE AUTO: no configured vertical, no --goal, and eligible leads exist => recon-style, NO
     # ModelCard and NO Provider (I300). This REPLACES the generic model fallback only here.
     if not has_configured and args.goal is None and auto_eligibles:

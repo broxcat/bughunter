@@ -2202,6 +2202,10 @@ def test_i653_b_only_the_frozen_doc_lines_changed_since_the_base() -> None:
 AUTOHUNT_AMENDED = frozenset({"AutoResult", "run_autohunt", "run_autovalidate"})
 CLI_AMENDED = frozenset({"_run_pure_autohunt", "_run_pure_autovalidate", "cmd_hunt",
                          "cmd_validate", "_print_auto_summary"})
+# BH85 (PLAN §BH85.2): the two NEW cli.py module-level names (cmd_hunt itself stays in
+# CLI_AMENDED). Excluded from the d78 digest / live-vs-base def comparison like every prior
+# ADDED-name set; never put in CLI_AMENDED (base has no such key to compare "never stale").
+BH85_CLI_ADDED = frozenset({"_lanes_beta_enabled", "_run_lanes_hunt"})
 # sha256 over the sorted "name:sha256(get_source_segment)" lines of every module-level def /
 # class / assignment of the file at d78cf18, the amended names excluded.
 AUTOHUNT_DEFS_D78 = "175a35f0473944688c466f8705dc8a88293f30f829a0529081db2a87691c179c"
@@ -2340,7 +2344,8 @@ def test_i654_a_tranche_pins() -> None:
     assert cli["_shared_runtime"] != BH73_CLI_PRE["_shared_runtime"]
     # CC1 (PLAN §CC1.8): build_parser gained the hunt flags, compensated by I798
     assert _digest({**cli, **MH1_CLI_PRE, **CC1_CLI_PRE, **GUIDE1_CLI_PRE, **BH65_CLI_PRE,
-                    **BH33_CLI_PRE, **BH38_CLI_PRE, **BH73_CLI_PRE}, CLI_AMENDED) == CLI_DEFS_D78
+                    **BH33_CLI_PRE, **BH38_CLI_PRE, **BH73_CLI_PRE},
+                   CLI_AMENDED | BH85_CLI_ADDED) == CLI_DEFS_D78  # BH85: + 2 new names excluded
     if not _git_base():  # BH68 (PLAN §BH68.7): last, so a missing history skips nothing else
         pytest.skip("git history unavailable: the tranche base is absent")
     guard = _definition_hashes(_show("src/bughunter/security/scope_guard.py", BH68_BASE))
@@ -2410,7 +2415,8 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
                 | set(GUIDE1_CLI_PRE) | set(BH65_CLI_PRE)                # BH65 (PLAN §BH65.6)
                 | set(BH33_CLI_PRE)                                      # BH33 (PLAN §BH33.6)
                 | set(BH38_CLI_PRE)                                      # BH38 (PLAN §BH38.7)
-                | set(BH73_CLI_PRE))                                     # BH73 (PLAN §BH73.13)
+                | set(BH73_CLI_PRE)                                      # BH73 (PLAN §BH73.13)
+                | BH85_CLI_ADDED)                                        # BH85 (PLAN §BH85.2)
     assert {k: v for k, v in now_cli.items() if k not in cli_skip} == {
         k: v for k, v in base_cli.items() if k not in cli_skip}
     assert all(now_cli[k] != base_cli[k] for k in CLI_AMENDED)
@@ -2429,6 +2435,9 @@ def test_i654_b_pins_match_git_show_of_the_base_and_frozen_paths() -> None:
         "notebook", "campaign", "runner", "memory", "agents", "mcp", "llm", "skills", "eval",
         "integrations", "escalation")]
     frozen += ["src/bughunter/orchestrator", ":(exclude)src/bughunter/orchestrator/autohunt.py",
+               # BH85 (PLAN §BH85.2): the NEW lanes package + lane skills
+               ":(exclude)src/bughunter/orchestrator/lanes",
+               ":(exclude)src/bughunter/skills/lanes",
                "src/bughunter/security", ":(exclude)src/bughunter/security/scope_guard.py",
                "src/bughunter/tools", ":(exclude)src/bughunter/tools/http.py",
                # BH73 (PLAN §BH73.7): the NEW identity-carrier module (under src/bughunter/tools)

@@ -1574,7 +1574,9 @@ def test_i252_reference_semantics_ordered_union() -> None:
 WIRED = {"ssti", "open-redirect", "cors", "path-traversal", "nosqli", "jwt"}
 LOADER_NAMES = {"recon", "surface", "idor", "validate", "report", "cmdi", "xss", "csrf", "sqli",
                 *WIRED}
-DYNAMIC_OK = {"task.skill", "skill", "self.skill"}
+# BH85 (PLAN §BH85.2): ``build_lane_task`` passes the lane's OWN skill name (``lane.name``) as the
+# Task skill — a dynamic source, like ``task.skill``; it never names an inert/advisory class.
+DYNAMIC_OK = {"task.skill", "skill", "self.skill", "lane.name"}
 # Every call that can choose WHICH skill body is loaded: the loader itself, the pipeline's
 # subtask helper, the agent definitions, and the Task they build (keyword or position).
 _SKILL_ARG: dict[str, int | None] = {

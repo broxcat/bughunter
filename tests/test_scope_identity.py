@@ -598,9 +598,21 @@ def test_i688_only_scope_and_config_changed_under_src() -> None:
         "ls-files", "--others", "--exclude-standard", "--", "src/")
     # RE1 (PLAN §RE1.9): + exactly three modules, compensated by I814
     # BH73 (PLAN §BH73.7): + the NEW identity-carrier module (the free-hunt eyes' opt-in carrier)
+    # BH85 (PLAN §BH85.2): + the NEW lanes package + the 3 lane skills + manifest
     assert new <= {"src/bughunter/orchestrator/run_control.py", "src/bughunter/memory/replay.py",
                    "src/bughunter/tools/proof.py", "src/bughunter/tools/replay.py",
-                   "src/bughunter/tools/identity_carrier.py"}
+                   "src/bughunter/tools/identity_carrier.py",
+                   "src/bughunter/orchestrator/lanes/__init__.py",
+                   "src/bughunter/orchestrator/lanes/schema.py",
+                   "src/bughunter/orchestrator/lanes/registry.py",
+                   "src/bughunter/orchestrator/lanes/router.py",
+                   "src/bughunter/orchestrator/lanes/specialist.py",
+                   "src/bughunter/orchestrator/lanes/dispatcher.py",
+                   "src/bughunter/orchestrator/lanes/coverage.py",
+                   "src/bughunter/skills/lanes/_lanes_manifest.json",
+                   "src/bughunter/skills/lanes/INPV-01/SKILL.md",
+                   "src/bughunter/skills/lanes/INPV-05/SKILL.md",
+                   "src/bughunter/skills/lanes/AUTHZ-04/SKILL.md"}
 
 
 def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_names() -> None:

@@ -2399,9 +2399,11 @@ def test_i1085_there_is_one_door() -> None:
     assert made["Identity"] == {
         "tools/identity_carrier.py:parse_identities": 1,
         "tools/auth.py:login_juiceshop": 1, "mcp/runtime.py:auth_login": 1}
-    # cmd_hunt: the local store of --as, handed to no tool, and the empty one of the auto pass
+    # cmd_hunt: the local store of --as, handed to no tool, and the empty one of the auto pass.
+    # BH85 (PLAN §BH85.2): _run_lanes_hunt builds one identity-less store for its in-band pass.
     assert made["SessionStore"] == {
-        "cli.py:cmd_hunt": 2, "cli.py:_run_pure_autohunt": 1, "cli.py:_run_pure_autovalidate": 1}
+        "cli.py:cmd_hunt": 2, "cli.py:_run_pure_autohunt": 1, "cli.py:_run_pure_autovalidate": 1,
+        "cli.py:_run_lanes_hunt": 1}
     assert judged == ["tools/identity_carrier.py:_allows"]
     # every file that can name a store: a NEW one stops here, to go through the gate
     assert {f for f, t in trees.items() if any(
