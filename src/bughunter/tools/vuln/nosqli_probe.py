@@ -241,6 +241,8 @@ class NosqliProbe:
             "operator_used": "ne",
             "location": location,
             "captured": True,
+            # BH84: (role, status), judged by ``_settle``
+            "answers": [("baseline", r_base.status), *(("test", r.status) for _, r in pairs)],
             "status": last_status,
             "diff": diff,
             "request_ref": request_ref,

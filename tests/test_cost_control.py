@@ -1671,7 +1671,11 @@ def test_i797_without_control_the_loop_is_the_f0e7a4a_one(
                 ValueError("bad") if n == 2 else _scope_denied(n, a) if n == 4
                 else _error_page(n, a)))}, module=module)
         drop = {"ts", "latency_ms"}
-        return ([dataclasses.asdict(s) for s in steps],
+        # BH84 (PLAN §BH84.5): a refused call now says why, in ``error``; nothing else moved
+        for s in steps:
+            assert s.error == ("OUT_OF_SCOPE" if module is None and s.outcome == "scope_denied"
+                               else None)
+        return ([{**dataclasses.asdict(s), "error": None} for s in steps],
                 [{k: v for k, v in r.items() if k not in drop} for r in records])
 
     now = play(tmp_path / "now", None)

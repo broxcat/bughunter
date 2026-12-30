@@ -162,11 +162,14 @@ class PathTraversalProbe:
         traversed = False
         variant_used: str | None = None
         last_status = r_base.status
+        # BH84: (role, status), judged by ``_settle``
+        answers = [("reference", r_ref.status), ("baseline", r_base.status)]
         attempts: list[str] = []
 
         for label, value in build_variants(basename):
             resp = self._send(method, url, param, value, headers, extra, json_body=json_body)
             last_status = resp.status
+            answers.append(("test", resp.status))
             match = resp.body == reference
             attempts.append(f"{label}:{resp.status}:{'Y' if match else 'n'}")
             dumps.append(_dump(f"traverse [{label}]", method, url, param, value, extra, resp))
@@ -201,6 +204,7 @@ class PathTraversalProbe:
             "traversed": traversed,
             "variant_used": variant_used,
             "captured": True,
+            "answers": answers,
             "status": last_status,
             "diff": diff,
             "request_ref": request_ref,

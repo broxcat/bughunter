@@ -735,6 +735,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
                            ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
                            ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
                            ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
+                           # BH84 (PLAN §BH84.5): per-FILE, compensated by I1133
+                           ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
                            ],
                           cwd=REPO, capture_output=True, check=False)
     assert vuln.returncode == 0
@@ -874,6 +876,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "tests/test_scope_refused.py",
         # BH83 (PLAN §BH83.5): per-FILE, the golden's own test
         "tests/test_pipeline_item_equivalence.py",
+        # BH84 (PLAN §BH84.5): per-FILE, compensated by I1133
+        "src/bughunter/tools/vuln/csrf_probe.py",
     }
     assert changed <= allowed, changed - allowed
 
@@ -1199,6 +1203,8 @@ def test_i673_fix_perimeter_verifier_probe_react_mcp_vuln_untouched() -> None:
               ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
               ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
               ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
+              # BH84 (PLAN §BH84.5): per-FILE, compensated by I1133
+              ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
               # MH1 (PLAN §MH1.8): per-FILE, compensated by I715
               ":(exclude)src/bughunter/orchestrator/autohunt.py",
               # PC1 (PLAN §PC1.7): per-FILE, compensated by I783
@@ -2318,6 +2324,8 @@ def test_i683_escalation_and_vuln_trees_are_untouched_since_base() -> None:
                   ":(exclude)src/bughunter/tools/vuln/sqli_probe.py",
                   ":(exclude)src/bughunter/tools/vuln/ssti_probe.py",
                   ":(exclude)src/bughunter/tools/vuln/xss_probe.py",
+                  # BH84 (PLAN §BH84.5): per-FILE, compensated by I1133
+                  ":(exclude)src/bughunter/tools/vuln/csrf_probe.py",
                   ),
                  # T1 (PLAN §T1.6): per-FILE, compensated by I688
                  ("src/bughunter/security", ":(exclude)src/bughunter/security/scope.py",

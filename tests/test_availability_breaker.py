@@ -1264,10 +1264,9 @@ def test_i645_c_validate_leaves_the_skipped_drafts_as_drafts(
                            net, clients, inspect=statuses_by_title)
     assert armed.code == optout.code == 0
     assert armed.autos[0][V_QUARANTINED] == 1 and armed.autos[0][V_PROBED] == 2
-    assert sorted(st[-1] for st in a_st.values()) == ["draft", "retracted", "retracted"]
-    (kept,) = [st for st in a_st.values() if st[-1] == "draft"]
-    assert kept == ["draft"]  # its last (only) record is untouched: no decide, no retraction
-    assert sorted(st[-1] for st in o_st.values()) == ["retracted"] * 3
+    # BH84 (PLAN §BH84.2): the one that got the 429 is marked, no longer retracted
+    assert sorted(a_st.values()) == [["draft"], ["draft", "draft"], ["draft", "retracted"]]
+    assert sorted(o_st.values()) == [["draft", "draft"]] * 2 + [["draft", "retracted"]]
     retested = [f"on {p} [name] -> " in armed.out for p in ("/page", "/other", "/bpage")]
     assert sum(retested[:2]) == 1 and retested[2]  # ONE A draft re-tested (then cut), and B
     assert all(f"on {p} [name] -> " in optout.out for p in ("/page", "/other", "/bpage"))
@@ -1382,11 +1381,10 @@ def test_i646_c_a_config_vertical_on_a_quarantined_origin_is_unprobed_then_retri
     assert clients[-1].quarantined_origins == () and clients[-1] is not clients[-2]
 
 
-def test_i646_d_model_validate_fully_refused_retest_is_retracted_as_declared(
+def test_i646_d_model_validate_fully_refused_retest_refutes_nothing(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
         autos: list[AutoResult]) -> None:
-    """hyp. 821 (DECLARED residue, pinned AS IS): the model validate path persists an unprobed
-    re-test as ``retracted`` / ``REJECTED`` — the pre-existing "not probed" path."""
+    """hyp. 821, closed by BH84 (PLAN §BH84.2): a quarantine is no refutation."""
     net = Net(status={ORIGIN_A: 429})
     brain = Script([FINAL])
     clients = wire(monkeypatch, net, brain=brain)
@@ -1402,11 +1400,11 @@ def test_i646_d_model_validate_fully_refused_retest_is_retracted_as_declared(
     assert run.code == 0 and run.out.splitlines()[-1] == esc_line(1, 0)
     assert [r["outcome"] for r in _traj()][-4:] == [
         "observed", "partial_refused", "scope_denied", "done"]
-    assert findings_status()[draft_id] == "retracted"
+    assert findings_status()[draft_id] == "draft"
     last = [json.loads(x) for x in (ws() / "findings.jsonl").read_text().splitlines()][-1]
-    assert last["id"] == draft_id and last["validator"]["verdict"] == "REJECTED"
-    assert "<id>: Server-side template injection on /page [name] -> REJECTED " \
-           "(status=retracted)" in run.out
+    assert last["id"] == draft_id and last["validator"]["verdict"] == "INCONCLUSIVE:unavailable"
+    assert "<id>: Server-side template injection on /page [name] -> INCONCLUSIVE:unavailable " \
+           "(status=draft)" in run.out
     assert len(run.calls) == 8 and clients[-1]._breaker is True
 
 
@@ -1962,7 +1960,9 @@ def test_i652_b_where_every_s18e_name_lives() -> None:
     assert _src_files_with(r"\barm_availability_breaker\b") == {"tools/http.py", "cli.py"}
     assert _src_files_with(r"\bOriginQuarantined\b") == {"tools/http.py",
                                                           "orchestrator/autohunt.py"}
-    assert _src_files_with("ORIGIN_QUARANTINED") == {"tools/http.py", "security/scope_guard.py"}
+    assert _src_files_with("ORIGIN_QUARANTINED") == {
+        "tools/http.py", "security/scope_guard.py",
+        "orchestrator/pipeline.py"}  # BH84 (PLAN §BH84.2): ``_quarantined`` reads the reason
     assert _src_files_with(r"\b_breaker\b") == {"tools/http.py"}
     # tour de revue 1 (PLAN §S18E.15.4): the scope lives in http.py and its ONE user, csrf_probe
     assert _src_files_with(r"\bquarantine_exempt\b") == {"tools/http.py",
@@ -1979,8 +1979,10 @@ def test_i652_b_where_every_s18e_name_lives() -> None:
         if frozen:
             found = S18E_NAMES.findall(path.read_text(encoding="utf-8"))
             # csrf_probe.py is exempt for ``quarantine_exempt`` ONLY, exactly once (I659)
-            assert found == (["quarantine_exempt"] if rel == "tools/vuln/csrf_probe.py"
-                             else []), (rel, found)
+            assert found == {"tools/vuln/csrf_probe.py": ["quarantine_exempt"],
+                             # BH84 (PLAN §BH84.5): the reason, read once
+                             "orchestrator/pipeline.py": ["ORIGIN_QUARANTINED"],
+                             }.get(rel, []), (rel, found)
             checked += rel == "tools/vuln/csrf_probe.py"
     assert checked == 1
 
@@ -3215,8 +3217,8 @@ def test_i659_a_one_use_of_the_scope_around_the_restore_send_only() -> None:
     assert ast.unparse(body[i - 1]) == RESTORE_REQ
     assert ast.unparse(body[0]) == "restore_attempted = True"
     assert not any(isinstance(n, ast.Try) for n in ast.walk(tree))  # no try/finally added
-    # the module is d78cf18's once the With is replaced by its body (pin: no history needed)
-    assert hashlib.sha256(_csrf_unwrapped(source).encode()).hexdigest() == CSRF_AST_D78
+    # BH84 (PLAN §BH84.5): "d78cf18's once the With is replaced by its body" is I659(b)'s, on the
+    # committed 7999582; what BH84 adds since is compensated by I1133
     # the http.py side: the gate READS the flag, only the scope writes it (I652(a))
     http_tree = ast.parse(HTTP_PY.read_text(encoding="utf-8"))
     http_cls = _top_defs(http_tree)["HttpClient"]
@@ -3228,14 +3230,14 @@ def test_i659_a_one_use_of_the_scope_around_the_restore_send_only() -> None:
 
 def test_i659_b_csrf_probe_is_the_base_plus_the_frozen_edit() -> None:
     if not _git_base():
-        pytest.skip("git history unavailable: the CSRF_AST_D78 pin above is the guard")
-    rel = "src/bughunter/tools/vuln/csrf_probe.py"
+        pytest.skip("git history unavailable")
+    rel, head = "src/bughunter/tools/vuln/csrf_probe.py", "7999582"  # BH84 (PLAN §BH84.5)
     base = _show(rel)
     assert hashlib.sha256(_stable_dump(ast.parse(base)).encode()).hexdigest() == CSRF_AST_D78
-    assert _csrf_unwrapped(CSRF_PY.read_text(encoding="utf-8")) == _stable_dump(ast.parse(base))
-    numstat = _git("diff", "--numstat", BASE, "--", rel)
+    assert _csrf_unwrapped(_show(rel, head)) == _stable_dump(ast.parse(base))
+    numstat = _git("diff", "--numstat", BASE, head, "--", rel)
     assert numstat is not None and numstat.stdout.split()[:2] == [b"4", b"1"]
-    diff = _git("diff", "-U0", BASE, "--", rel)
+    diff = _git("diff", "-U0", BASE, head, "--", rel)
     assert diff is not None
     lines = diff.stdout.decode("utf-8").splitlines()
     assert [ln[1:] for ln in lines if ln.startswith("-") and not ln.startswith("---")] == \

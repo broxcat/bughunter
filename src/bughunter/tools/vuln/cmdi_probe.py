@@ -209,11 +209,13 @@ class CmdiProbe:
         separator_used: str | None = None
         marker_form: str | None = None
         last_status = r_base.status
+        answers = [("baseline", r_base.status)]  # BH84: (role, status), judged by ``_settle``
         attempts: list[str] = []
 
         for label, form, payload in candidates:
             resp = self._send(method, url, param, payload, headers, extra, json_body=json_body)
             last_status = resp.status
+            answers.append(("test", resp.status))
             body = _body_text(resp)
             marker_in_body = marker in body
             attempts.append(f"{label}/{form}:{resp.status}:{'Y' if marker_in_body else 'n'}")
@@ -252,6 +254,7 @@ class CmdiProbe:
             "executed": executed,
             "computed_marker_present": computed_marker_present,
             "captured": True,
+            "answers": answers,
             "status": last_status,
             "diff": diff,
             "separator_used": separator_used,

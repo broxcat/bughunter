@@ -53,7 +53,7 @@ class StepResult:
     step: int
     action: ToolCall
     observation: ToolResult | None
-    error: str | None
+    error: str | None  # BH84: the ``DecisionReason`` when the guard refused the call
     done: bool
     # S2-6 (PLAN §S2.7): the ``outcome`` already logged for this step ("observed",
     # "scope_denied", "partial_refused" (S2.5-2, §H.2), "unknown_tool", "tool_error", "done",
@@ -362,6 +362,7 @@ def run_react(
 
             _check_llm_stop(guard)  # P3 (S4-9c): no action (unknown tool included) once stopped
             observation: ToolResult | None = None
+            refused: str | None = None
             tool = tools.get(call.tool)
             if tool is None:
                 summary = f"unknown tool: {call.tool}"
@@ -373,6 +374,7 @@ def run_react(
                     summary, raw_ref = observation.summary, observation.raw_ref
                     result_str, outcome = "ok", "observed"
                 except ScopeViolation as sv:
+                    refused = sv.decision.reason
                     # Requests this call handed to the transport before the refusal (calls are
                     # sequential on the shared client, so the delta is this call's own).
                     sent = (sent_count() - before) if sent_count is not None else 0
@@ -405,7 +407,7 @@ def run_react(
             # History holds ONLY the canonical parsed action: never the raw completion,
             # never reasoning, and after a repair it is the CORRECTED action.
             history.append((canonical_action_json(call), summary))
-            results.append(StepResult(step, call, observation, None, False, outcome=outcome))
+            results.append(StepResult(step, call, observation, refused, False, outcome=outcome))
             if track is not None:
                 track.observe(call, summary, None if observation is None else observation.facts)
 

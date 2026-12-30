@@ -213,11 +213,13 @@ class OpenRedirectProbe:
         vector: str | None = None
         variant_used: str | None = None
         last_status = r_base.status
+        answers = [("baseline", r_base.status)]  # BH84: (role, status), judged by ``_settle``
         attempts: list[str] = []
 
         for label, value in variants:
             resp = self._send(method, url, param, value, headers, extra, json_body=json_body)
             last_status = resp.status
+            answers.append(("test", resp.status))
             hit_vector = offsite_vector(resp, own_host)
             attempts.append(f"{label}:{resp.status}:{hit_vector or 'n'}")
             dumps.append(_dump(f"inject [{label}]", method, url, param, value, extra, resp))
@@ -252,6 +254,7 @@ class OpenRedirectProbe:
             "vector": vector,
             "variant_used": variant_used,
             "captured": True,
+            "answers": answers,
             "status": last_status,
             "diff": diff,
             "request_ref": request_ref,

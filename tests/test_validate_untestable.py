@@ -45,7 +45,7 @@ import subprocess
 import sys
 import threading
 import types
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -64,9 +64,12 @@ from bughunter.memory import Endpoint, Evidence, Finding, Hypothesis, Memory
 from bughunter.memory.replay import ReplayProof, ReplayStep
 from bughunter.orchestrator import pipeline
 from bughunter.orchestrator.react import StepResult
+from bughunter.orchestrator.tools_registry import build_runtime_tools
 from bughunter.tools import identity_carrier
 from bughunter.tools.base import Identity, ToolResult
+from bughunter.tools.http import HttpResponse
 from bughunter.tools.identity_carrier import IdentityGate, identity_gate, parse_identities
+from bughunter.tools.vuln.sqli_probe import SqliProbe
 
 _REPO: Final = Path(__file__).resolve().parents[1]
 _SRC: Final = _REPO / "src" / "bughunter"
@@ -98,14 +101,21 @@ class Flaws(shape.Site):
         self.asked: list[shape.Asked] = []
         self.stderr = str
         self.fixed = self.public = self.dead = False
+        # BH84: (requests already received, this one) -> the code it gets instead, None to go on
+        self.fault: Callable[[int, httpx.Request], int | None] = lambda _n, _sent: None
+        # the same, for the code alone: the page stays (a flaw may show on a 403)
+        self.coded: Callable[[int, httpx.Request], int | None] = lambda _n, _sent: None
         site, flawed = self, bh73.Shop()
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
             def do_GET(self) -> None:
-                sent = httpx.Request("GET", site.origin + self.path, headers=dict(self.headers))
+                sent = httpx.Request(
+                    self.command, site.origin + self.path, headers=dict(self.headers),
+                    content=self.rfile.read(int(self.headers.get("content-length", 0))))
                 status, body, headers = (0, "", []) if site.dead else site.page(sent, flawed)
+                status = site.coded(len(site.asked), sent) or status
                 site.asked.append(shape.Asked(
                     self.path, {k.lower(): v for k, v in self.headers.items()}, status,
                     site.stderr()))
@@ -119,6 +129,8 @@ class Flaws(shape.Site):
                 self.end_headers()
                 self.wfile.write(body.encode())
 
+            do_POST = do_GET
+
             def log_message(self, *_a: Any) -> None:
                 pass
 
@@ -128,6 +140,8 @@ class Flaws(shape.Site):
 
     def page(self, sent: httpx.Request, flawed: bh73.Shop
              ) -> tuple[int, str, list[tuple[str, str]]]:
+        if (code := self.fault(len(self.asked), sent)) is not None:
+            return code, "error", []
         path, bearer = sent.url.path, sent.headers.get("authorization", "")
         who = {shape.COOKIE: 1, shape.OTHER: 2}.get(sent.headers.get("cookie", ""), 0)
         if bh73._CLAIMS in bearer and (not self.fixed or bearer == A["Authorization"]):
@@ -270,6 +284,7 @@ def _marked(reason: str) -> tuple[str, str]:
 
 CONFIRMED: Final = ("validated", "CONFIRMED")
 REJECTED: Final = ("retracted", "REJECTED")
+ANSWERS: Final = {"session_expired", "rate_limited", "unavailable", "server_error"}  # BH84
 
 # --- the shapes of an identity: what the operator wrote -> the reason, "" when it is carried ----
 
@@ -933,7 +948,8 @@ CARRIED: Final = ("", CONFIRMED, REJECTED)
 NO_SESSION: Final = ("identity_no_session",) + (_marked("identity_no_session"),) * 2
 INCOMPLETE: Final = ("identity_incomplete",) + (_marked("identity_incomplete"),) * 2
 UNSENDABLE: Final = ("identity_unsendable",) + (_marked("identity_unsendable"),) * 2
-LIMIT: Final = ("", REJECTED, REJECTED)  # hyp. 1412, 1424, 1428: a REAL draft is lost there
+# no reason beforehand, but the site answers 401: hyp. 1412, 1424, 1428, closed by BH84
+REFUSED: Final = ("",) + (_marked("session_expired"),) * 2
 _BEARER: Final = {"Authorization": A["Authorization"]}
 _UA: Final = {"User-Agent": "M"}
 # what is written -> (its reason, the draft when the flaw is there, when it is gone)
@@ -977,10 +993,10 @@ TRUTH: Final[dict[str, tuple[object, tuple[str, Any, Any]]]] = {
         {**_COOKIE, "Authorization": f"{A['Authorization']}\u00e9"}, UNSENDABLE),
     "good, bad name": ({**A, "X-Bad:": "v"}, UNSENDABLE),
     "good, bad value": ({**A, "X-Note": "caf\u00e9"}, UNSENDABLE),
-    "LIMIT Cookie empty, X-Tenant": ({"Cookie": "", "X-Tenant": "a"}, LIMIT),
-    "LIMIT Cookie false": ({"Cookie": False}, LIMIT),
-    "LIMIT Bearer without a token": ({"Authorization": "Bearer"}, LIMIT),
-    "LIMIT expired": ({"Cookie": "sid=expired"}, LIMIT),
+    "Cookie empty, X-Tenant": ({"Cookie": "", "X-Tenant": "a"}, REFUSED),
+    "Cookie false": ({"Cookie": False}, REFUSED),
+    "Bearer without a token": ({"Authorization": "Bearer"}, REFUSED),
+    "expired": ({"Cookie": "sid=expired"}, REFUSED),
 }
 
 
@@ -1592,6 +1608,527 @@ def test_i1128_a_false_csrf_nobody_proved_is_refuted(lab: Bench) -> None:
     assert lab.verdicts() == {"csrf": REJECTED}
 
 
+# === I1129 (BH84) an error is no refutation ====================================================
+
+NINE: Final = tuple(f for f in FAMILIES if f not in ("idor", "jwt"))  # these two require a label
+CODES: Final = {500: "server_error", 520: "server_error", 503: "unavailable", 429: "rate_limited"}
+# the first request of each family that carries its attack, and how many there are without a signal
+ATTACK: Final = {**dict.fromkeys(FAMILIES, 1), "path_traversal": 2, "jwt": 2}
+
+
+def _by_opa(sent: httpx.Request) -> bool:
+    return (sent.headers.get("cookie") == shape.COOKIE
+            or bh73._CLAIMS in sent.headers.get("authorization", ""))
+
+
+def _attacks(family: str, n: int) -> bool:
+    return n == 1 if family == "idor" else n >= ATTACK[family]
+
+
+@pytest.mark.parametrize("label", ["opA", None])
+@pytest.mark.parametrize("code", CODES)
+def test_i1129_an_error_refutes_nothing(
+        code: int, label: str | None, lab: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUGHUNTER_AVAIL_BREAKER", "0")  # with it: I1131
+    families = FAMILIES if label else NINE
+    lab.site.public = label is None
+    lab.drafted(*families, label=label)
+    drafts, before = lab.rows("findings.jsonl"), lab.ledger()
+    lab.site.fault = lambda _n, _sent: code
+    ran, _ = lab.go("validate")
+    assert ran.code == 0 and ran.asked and lab.verdicts() == dict.fromkeys(
+        families, _marked(CODES[code]))
+    assert lab.ledger().startswith(before)
+    marked = lab.rows("findings.jsonl")[len(drafts):]
+    assert [m["evidence"] for m in marked] == [d["evidence"] for d in drafts]
+    lab.site.fault = lambda _n, _sent: None  # the server is back
+    lab.go("validate")
+    assert lab.verdicts() == dict.fromkeys(families, CONFIRMED)
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+@pytest.mark.parametrize("code", [401, 403])
+def test_i1129_an_expired_session_refutes_nothing(code: int, fixed: bool, lab: Bench) -> None:
+    lab.drafted(*FAMILIES)
+    lab.site.fixed = fixed
+    lab.site.fault = lambda _n, sent: code if _by_opa(sent) else None
+    ran, _ = lab.go("validate")
+    assert ran.code == 0
+    assert lab.verdicts() == dict.fromkeys(FAMILIES, _marked("session_expired"))
+    lab.site.fault = lambda _n, _sent: None  # a new session under the same label
+    lab.go("validate")
+    assert lab.verdicts() == dict.fromkeys(FAMILIES, REJECTED if fixed else CONFIRMED)
+
+
+def test_i1129_the_session_of_the_victim_counts_too(lab: Bench) -> None:
+    lab.drafted("idor")
+    lab.site.fault = lambda _n, sent: 401 if sent.headers.get("cookie") == shape.OTHER else None
+    ran, _ = lab.go("validate")
+    assert [a.status for a in ran.asked] == [200, 200, 401, 401]
+    assert lab.verdicts() == {"idor": _marked("session_expired")}
+
+
+# the families whose flaw may show on a 401 or a 403, or under a control that gets one
+EIGHT: Final = tuple(f for f in NINE if f != "csrf")  # csrf: its proof holds no code
+
+
+def _payload(family: str, n: int, sent: httpx.Request) -> bool:
+    """sqli probes several times in one hunt: told by what is sent, not by its rank."""
+    return "'" in sent.url.params.get("q", "") if family == "sqli" else _attacks(family, n)
+
+
+@pytest.mark.parametrize("code", [401, 403])
+@pytest.mark.parametrize("family", EIGHT)
+def test_i1129_the_code_of_the_attack_excuses_no_control(
+        family: str, code: int, lab: Bench) -> None:
+    """The flaw showed on a 403 page, the baseline was a 200: a 403 to the baseline is news."""
+    lab.site.coded = lambda n, sent: code if _payload(family, n, sent) else None
+    lab.drafted(family)
+    lab.site.fault = lambda _n, sent: code if _by_opa(sent) else None
+    lab.go("validate")
+    assert lab.verdicts() == {family: _marked("session_expired")}
+
+
+@pytest.mark.parametrize("at", [0, 1], ids=["reference", "baseline"])
+@pytest.mark.parametrize("code", [401, 403])
+def test_i1129_nor_does_another_control(code: int, at: int, lab: Bench) -> None:
+    """path_traversal has two: the one that always got the code says nothing of the other."""
+    lab.site.coded = lambda n, _sent: code if n == at else None
+    lab.drafted("path_traversal")
+    draft = lab.ledger()
+    lab.site.fault = lambda _n, sent: code if _by_opa(sent) else None
+    lab.go("validate")
+    assert lab.verdicts() == {"path_traversal": _marked("session_expired")}
+    (lab.folder / "findings.jsonl").write_bytes(draft)
+    lab.site.fixed = True  # repaired, the session is healthy: that control still gets its code
+    lab.site.fault = lambda _n, _sent: None
+    lab.go("validate")
+    assert lab.verdicts() == {"path_traversal": REJECTED}
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_i1129_one_error_among_normal_answers_is_enough(family: str, lab: Bench) -> None:
+    """Whichever request it hits: it may be the one that would have shown the flaw."""
+    lab.drafted(family)
+    draft = lab.ledger()
+    lab.site.fixed = True
+    count = len(lab.go("validate")[0].asked)
+    for at in range(count):
+        (lab.folder / "findings.jsonl").write_bytes(draft)
+        lab.site.fault = lambda n, _sent, at=at: 429 if n == at else None
+        lab.go("validate")
+        # the anonymous request of jwt: any answer but a 2xx is the one it waits for
+        assert lab.verdicts() == {family: REJECTED if (family, at) == ("jwt", 1)
+                                  else _marked("rate_limited")}, at
+
+
+# === I1130 (BH84) a normal answer still refutes ================================================
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("code", [403, 404, 422])
+def test_i1130_what_a_healthy_server_says_to_the_attack_refutes(
+        code: int, family: str, lab: Bench) -> None:
+    lab.drafted(family)
+    lab.site.fixed = True
+    lab.site.fault = lambda n, _sent: code if _attacks(family, n) else None
+    ran, _ = lab.go("validate")
+    assert code in [a.status for a in ran.asked] and lab.verdicts() == {family: REJECTED}
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_i1130_a_401_to_the_attack_alone(family: str, lab: Bench) -> None:
+    """To what is FORGED it is the answer of a healthy server; to a mere parameter it is not: the
+    session went in the course of the test."""
+    lab.drafted(family)
+    lab.site.fixed = True
+    lab.site.fault = lambda n, _sent: 401 if _attacks(family, n) else None
+    lab.go("validate")
+    assert lab.verdicts() == {family: REJECTED if family in ("idor", "jwt", "csrf")
+                              else _marked("session_expired")}
+
+
+@pytest.mark.parametrize("code", [401, 403])
+@pytest.mark.parametrize("family", EIGHT)
+def test_i1130_what_the_control_always_got_refutes(family: str, code: int, lab: Bench) -> None:
+    """A login form: 401 to any wrong pair, 200 to the attack. Repaired, it says 401 to all."""
+    lab.site.coded = lambda n, sent: None if _payload(family, n, sent) else code
+    lab.drafted(family)
+    lab.site.fixed = True
+    lab.site.fault = lambda _n, sent: code if _by_opa(sent) else None
+    lab.go("validate")
+    assert lab.verdicts() == {family: REJECTED}
+
+
+@pytest.mark.parametrize("family", EIGHT)
+def test_i1130_the_401_the_attack_always_got_refutes(family: str, lab: Bench) -> None:
+    lab.site.coded = lambda n, sent: 401 if _payload(family, n, sent) else None
+    lab.drafted(family)
+    lab.site.fixed = True
+    lab.go("validate")
+    assert lab.verdicts() == {family: REJECTED}
+
+
+@pytest.mark.parametrize("code", [404, 410, 302, 200])
+def test_i1130_any_other_code_everywhere_refutes(code: int, lab: Bench) -> None:
+    """The object is gone (404). LIMIT (hyp. 1481): a session that expires in a 302 or a 200."""
+    lab.drafted(*FAMILIES)
+    lab.site.fixed = True
+    lab.site.fault = lambda _n, sent: code if _by_opa(sent) else None
+    lab.go("validate")
+    wanted = dict.fromkeys(FAMILIES, REJECTED)
+    if code == 200:  # hyp. 1482, older than this card
+        wanted["jwt"] = CONFIRMED
+    assert lab.verdicts() == wanted
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_i1130_without_an_identity_in_the_proof_it_refutes(code: int, lab: Bench) -> None:
+    lab.site.public = True
+    lab.drafted(*NINE, label=None)
+    lab.site.fault = lambda _n, _sent: code
+    lab.go("validate")
+    assert lab.verdicts() == dict.fromkeys(NINE, REJECTED)
+
+
+def _facts_of(tool: str, tmp_path: Path, answer: Callable[[str], int],
+              **more: object) -> dict[str, Any]:
+    """The facts of one call of a probe under opA; ``answer``: url -> code. No client, no pace."""
+    def request(_method: str, url: str, *_a: Any, **_kw: Any) -> HttpResponse:
+        return HttpResponse(answer(url), "", {}, b"x", url, None, 1)
+
+    http: Any = types.SimpleNamespace(request=request)
+    tools, _ = build_runtime_tools(http, bh73._bare(), **bh73.FLAGS)
+    args = {"url": "https://h.test/p", "param": "q", "identity": "opA", **more}
+    unused: Any = None
+    return dict(tools[tool].run(args, unused, bh73._ctx(tmp_path)).facts)
+
+
+def _seen(*steps: tuple[str | None, int | None], role: str = "test") -> Finding:
+    """A draft whose proof got these codes under these labels: its baseline, then its ``role``."""
+    proof = ReplayProof("k", tuple(
+        ReplayStep(role if n else "baseline", "GET", "https://h.test/p", identity=who, status=code)
+        for n, (who, code) in enumerate(steps)))
+    return Finding("fd_1", "", "hy_1", "t", "HIGH", [], [], [],
+                   Evidence("rq", "rs", "d", True, proof), None, "draft")
+
+
+def test_i1130_a_code_the_proof_already_saw_is_no_expiry(tmp_path: Path) -> None:
+    facts = _facts_of("nosqli_probe", tmp_path, lambda _r: 401)  # a login form
+    for proof, reason in ((_seen(("opA", 401), ("opA", 200)), ""),  # repaired
+                          (_seen(("opA", 200), ("opA", 401)), "session_expired"),
+                          (_seen(("opA", 200)), "session_expired"),
+                          (_seen(("opA", 403)), "session_expired"),
+                          (_seen(("opA", None)), "session_expired"),
+                          (_seen((None, 401), ("opA", 200)), "session_expired"),
+                          (_seen((None, 200)), "")):
+        assert pipeline._no_answer(proof, facts) == reason
+    # an error is one whatever the proof saw: a SQL error is often a 500
+    assert pipeline._no_answer(_seen(("opA", 500)), {"answers": [("test", 500)]}) == "server_error"
+
+
+def test_i1130_a_form_posted_bare_has_no_token_either(tmp_path: Path) -> None:
+    def said(method: str, code: int) -> str:
+        return pipeline._no_answer(_seen(("opA", None)), _facts_of(
+            "csrf_probe", tmp_path, lambda _r: code, method=method, fields={"pw": "n"},
+            success="Changed"))
+    assert said("POST", 403) == "" and said("POST", 401) == "session_expired"
+    assert said("GET", 403) == said("GET", 401) == "session_expired"  # LIMIT, hyp. 1485
+
+
+def test_i1130_the_setter_of_a_second_order_sqli_counts(tmp_path: Path) -> None:
+    def said(setter: int, reader: int = 200, proven: int = 200) -> str:
+        proof = _seen(("opA", 200), ("opA", proven), role="setter")
+        return pipeline._no_answer(proof, _facts_of(
+            "sqli_probe", tmp_path, lambda url: setter if url.endswith("/set") else reader,
+            setter={"url": "https://h.test/set", "param": "q"}))
+    assert (said(500), said(401), said(403), said(302)) == (
+        "server_error", "session_expired", "session_expired", "")
+    # the setter that always got this code is excused; the reader, a control, is not
+    for code in (401, 403):
+        assert said(code, proven=code) == ""
+        assert said(code, code, proven=code) == said(200, code, proven=code) == "session_expired"
+
+
+class SecondOrder:
+    """A write that asks who you are, a page anyone may read, and a flaw between the two.
+    ``written``: what is written -> the code of that write, which is done all the same."""
+
+    def __init__(self, lab: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.lab, self.stored = lab, "1"
+        self.written: Callable[[str], int] = lambda _value: 200
+        monkeypatch.setattr(lab.site, "page", self.page)
+        lab.config("sqli")
+        doc = json.loads((lab.folder / "accounts.json").read_text("utf-8"))
+        doc["sqli"]["points"][0]["setter"] = {"endpoint": "/save", "param": "q"}
+        lab.file(json.dumps(doc))
+
+    def page(self, sent: httpx.Request, _flawed: object) -> tuple[int, str, list[object]]:
+        if sent.method == "GET":
+            shown = "You have an error in your SQL syntax; MySQL" if (
+                "'" in self.stored and not self.lab.site.fixed) else "<p>hello</p>"
+            return 200, shown, []
+        if (code := self.lab.site.fault(0, sent)) is not None:
+            return code, "refused", []
+        self.stored = dict(httpx.QueryParams(sent.content.decode()))["q"]
+        return self.written(self.stored), "saved", []
+
+    def go(self, command: str) -> list[int]:
+        """The codes of the writes."""
+        self.lab.site.asked.clear()
+        model = Model(self.lab.site, setter={"url": self.lab.site.origin + "/save", "param": "q"})
+        ran = self.lab.run(command, TARGET, "--enable-mutation", "--enable-second-order",
+                           brain=model)
+        assert ran.code == 0
+        return [a.status for a in ran.asked if a.path == "/save"]
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+@pytest.mark.parametrize("code", [401, 403])
+def test_i1129_a_write_behind_a_login_and_a_public_page(
+        code: int, fixed: bool, lab: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    site = SecondOrder(lab, monkeypatch)
+    assert set(site.go("hunt")) == {200} and lab.findings() == ["draft"]
+    lab.site.fixed = fixed
+    lab.site.fault = lambda _n, _sent: code
+    assert set(site.go("validate")) == {code}
+    assert lab.verdicts() == {"sqli": _marked("session_expired")}
+    lab.site.fault = lambda _n, _sent: None
+    site.go("validate")
+    assert lab.verdicts() == {"sqli": REJECTED if fixed else CONFIRMED}
+
+
+@pytest.mark.parametrize("code", [401, 403])
+@pytest.mark.parametrize("case", ["healthy", "always", "filter", "attack", "harmless"])
+def test_i1130_a_repaired_second_order_sqli(
+        case: str, code: int, lab: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The write got that code from the start (``always``); a filter refuses the attacks. LIMIT
+    (hyp. 1490): the proof keeps the write of the ATTACK. When it alone got the code, it excuses a
+    session that expires with it; when the harmless write alone did, nothing excuses it."""
+    def refused(value: str) -> int:
+        return code if ("'" in value) != (case == "harmless") else 200
+
+    site = SecondOrder(lab, monkeypatch)
+    if case in ("attack", "harmless"):
+        site.written = refused
+    if case == "always":
+        site.written = lambda _value: code
+    site.go("hunt")
+    assert lab.findings() == ["draft"]
+    lab.site.fixed = case != "attack"
+    if case == "filter":
+        site.written = refused
+    if case == "attack":
+        lab.site.fault = lambda _n, _sent: code
+    assert (code in site.go("validate")) is (case != "healthy")
+    kept = case == "harmless" or (case, code) == ("filter", 401)  # §BH84.3, 2
+    assert lab.verdicts() == {"sqli": _marked("session_expired") if kept else REJECTED}
+
+
+# === I1131 (BH84) the quarantine, and the other ways to validate ================================
+
+
+@pytest.mark.parametrize("code", [429, 503])
+@pytest.mark.parametrize("label", ["opA", None])
+def test_i1131_a_quarantine_refutes_nothing(label: str | None, code: int, lab: Bench) -> None:
+    """Eight answers, then nothing is sent for the drafts that follow."""
+    families = [f for f in NINE if f != "xss"]
+    lab.site.public = label is None
+    lab.drafted(*families, label=label)
+    lab.site.fault = lambda n, _sent: code if n < 8 else None
+    ran, _ = lab.go("validate")
+    assert (ran.code, len(ran.asked)) == (0, 8)
+    assert lab.verdicts() == dict.fromkeys(families, _marked("unavailable"))
+    lab.site.fault = lambda _n, _sent: None
+    lab.go("validate")
+    assert lab.verdicts() == dict.fromkeys(families, CONFIRMED)
+
+
+def test_i1131_what_a_quarantine_is() -> None:
+    """Our own limit or scope says nothing of the server; a result, once there, is what counts."""
+    def step(error: str | None) -> StepResult:
+        return StepResult(1, ToolCall("xss_probe", {}), None, error, False)
+    cut = step("ORIGIN_QUARANTINED")
+    other = [step("RATE_LIMITED"), step("OUT_OF_SCOPE"), step(None)]
+    assert pipeline._quarantined([*other, cut], None) == "unavailable"
+    assert pipeline._quarantined([cut, *other], None) == "unavailable"
+    assert pipeline._quarantined(other, None) == pipeline._quarantined([], None) == ""
+    assert pipeline._quarantined([cut], {"captured": True}) == ""
+
+
+@pytest.mark.parametrize("command", ["mcp", "campaign"])
+@pytest.mark.parametrize("code", [500, 429, 503, 401])
+def test_i1131_by_mcp_and_campaign(code: int, command: str, lab: Bench) -> None:
+    lab.drafted("idor")
+    lab.site.fault = lambda _n, sent: code if code != 401 or _by_opa(sent) else None
+    ran, _ = lab.go(command)
+    reason = {**CODES, 401: "session_expired"}[code]
+    assert lab.verdicts() == {"idor": _marked(reason)}
+    if command == "mcp":
+        said = json.loads(ran.out)["result"]["content"][0]["text"]
+        assert f"INCONCLUSIVE:{reason} (status=draft)" in said
+    else:
+        assert ran.code == 11
+        assert lab.items() == [("needs_human", "VALIDATE_UNPROBED", "EXHAUSTED_UNPROBED")]
+
+
+@pytest.mark.parametrize("code", [500, 429, 503, 401, 200])
+def test_i1131_by_the_automatic_validate(code: int, lab: Bench) -> None:
+    lab.site.public = True
+    lab.drafted("xss", label=None)
+    lab.leads()
+    lab.file(None)
+    lab.site.fault = lambda _n, _sent: code
+    ran, model = lab.go("validate")
+    assert ran.asked and model.calls == 0
+    assert lab.verdicts() == {"xss": _marked(CODES[code]) if code in CODES else REJECTED}
+
+
+# === I1132 (BH84) order, confirmation, no secret ================================================
+
+
+@pytest.mark.parametrize("codes,reason", [
+    ((500, 503, 429, 401), "session_expired"), ((500, 503, 429), "rate_limited"),
+    ((500, 503), "unavailable"), ((200, 500), "server_error"), ((200, 404, 302), ""),
+    ((599,), "server_error"), ((499,), ""), ((600,), ""), ((408, 425), "")])
+def test_i1132_the_order_of_the_reasons(codes: tuple[int, ...], reason: str) -> None:
+    for some in (codes, codes[::-1]):
+        facts = {"answers": [("baseline", code) for code in some]}
+        assert pipeline._no_answer(_seen(("opA", 200)), facts) == reason
+
+
+def test_i1132_another_reason_comes_first(lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.site.fault = lambda _n, _sent: 500
+    lab.config("xss", label=None)
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": _marked("identity_not_carried")}
+    lab.config("xss", ids=_with({}))
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": _marked("identity_no_session")}
+
+
+@pytest.mark.parametrize("code", [500, 429, 401])
+def test_i1132_what_is_seen_is_confirmed(code: int, lab: Bench) -> None:
+    lab.drafted("xss")
+    lab.site.fault = lambda n, _sent: code if n == 0 else None
+    lab.go("validate")
+    assert lab.verdicts() == {"xss": CONFIRMED}
+
+
+@pytest.mark.parametrize("code", [500, 429, 401])
+@pytest.mark.parametrize("command", ["validate", "mcp", "campaign"])
+def test_i1132_nothing_secret_is_said_nor_written(command: str, code: int, lab: Bench) -> None:
+    origins = {one: [lab.site.origin] for one in (LABEL, "opB")}
+    lab.config("idor", ids={LABEL: A, "opB": B}, label=LABEL, declared=origins)
+    assert lab.go("hunt")[0].code == 0 and lab.findings() == ["draft"]
+    lab.site.fault = lambda _n, sent: code if code != 401 or _by_opa(sent) else None
+    ran, _ = lab.go(command)
+    marks = {row["validator"]["verdict"] for row in lab.rows("findings.jsonl") if row["validator"]}
+    assert marks == {f"INCONCLUSIVE:{ {**CODES, 401: 'session_expired'}[code]}"}
+    assert _spilt(lab, ran) == []
+
+
+# === I1133 (BH84) each probe reports what it was answered ======================================
+
+
+@pytest.mark.parametrize("fixed", [False, True], ids=["there", "gone"])
+@pytest.mark.parametrize("family", FAMILIES)
+def test_i1133_one_answer_for_each_request(
+        family: str, fixed: bool, lab: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In order, each with its own code. Left out: the anonymous request of jwt, the restore of
+    csrf. idor says it in the keys it already had."""
+    told: list[dict[str, Any]] = []
+    settle = pipeline._settle
+
+    def spy(*args: Any, **kw: Any) -> Any:
+        told.append(args[4])
+        return settle(*args, **kw)
+
+    monkeypatch.setattr(pipeline, "_settle", spy)
+    lab.drafted(family)
+    lab.site.fixed = fixed
+    lab.site.fault = lambda n, _sent: None if not fixed else 210 + n
+    ran, _ = lab.go("validate")
+    (facts,), sent = told, [a.status for a in ran.asked]
+    if family == "idor":
+        roles = ("self_own", "self_other", "other_own", "anon_other")
+        assert "answers" not in facts
+        assert [facts[f"status_{role}"] for role in roles] == sent
+        return
+    if family == "jwt":
+        del sent[1]
+    if family == "csrf" and not fixed:
+        assert facts["restore_attempted"] and sent.pop() == 200
+    assert [code for _, code in facts["answers"]] == sent
+    roles = [role for role, _ in facts["answers"]]
+    control = {"path_traversal": ["reference", "baseline"], "jwt": ["valid"]}.get(
+        family, ["baseline"])
+    attack = "forged" if family in ("jwt", "csrf") else "test"
+    assert roles == control + [attack] * (len(sent) - len(control))
+    assert set(control) <= pipeline._SIGNED_IN and attack not in pipeline._SIGNED_IN
+
+
+rig = evidence.rig  # the fixture
+
+
+@pytest.mark.parametrize("case", evidence.CASES, ids=evidence.CASE_IDS)
+def test_i1133_a_control_has_one_name(case: evidence.Case, rig: evidence.Rig) -> None:
+    """In the answers and in the proof, once in each: else its usual 401 would never be known."""
+    ran = evidence.run_probe(rig, case)
+    _same_controls(ran.facts, ran.replay)
+
+
+@pytest.mark.parametrize("reader", ["/reader-err", "/reader"])
+def test_i1133_a_control_has_one_name_second_order(reader: str, rig: evidence.Rig) -> None:
+    ran = SqliProbe(rig.http, rig.sessions).run(
+        {"url": evidence.BASE + reader, "param": "unused", "identity": "alice",
+         "setter": {"url": evidence.BASE + "/store", "param": "q"}}, rig.guard, rig.ctx)
+    _same_controls(ran.facts, ran.replay)
+    # by an error or by a boolean, the first write alone is harmless
+    assert ran.facts["signal_type"] == ("error" if reader == "/reader-err" else "boolean")
+    roles = [role for role, _ in ran.facts["answers"]]
+    assert roles == ["setter", "baseline"] + ["test"] * (len(roles) - 2) and len(roles) > 2
+
+
+def _same_controls(facts: dict[str, Any], proof: ReplayProof | None) -> None:
+    said = [role for role, _ in facts.get("answers", ())] or [
+        key.removeprefix("status_") for key in facts if key.startswith("status_")]
+    assert proof is not None
+    control, proven = (sorted(r for r in roles if r in pipeline._SIGNED_IN)
+                       for roles in (said, [s.role for s in proof.steps]))
+    assert control == proven and control and len(set(control)) == len(control)
+
+
+_BODY: Final = {"method": "POST", "json_body": True}
+_JSON: Final = {"method": "POST", "body": '{"q": "a", "r": "b"}'}
+
+
+@pytest.mark.parametrize("tool,more", [
+    *((f"{one}_probe", {**how, "known_file": "/robots.txt"})
+      for one in ("cmdi", "xss", "ssti", "open_redirect", "path_traversal", "sqli")
+      for how in ({"method": "POST"}, _BODY)),
+    ("sqli_probe", {"enable_timing": True}), ("sqli_probe", {**_BODY, "enable_timing": True}),
+    ("sqli_probe", {"setter": {"url": "https://h.test/set", "param": "q"}}),
+    ("nosqli_probe", _JSON), ("nosqli_probe", {**_JSON, "group_params": ["q", "r"]}),
+    ("csrf_probe", {"method": "POST", "fields": {"pw": "n"}, "success": "Changed"})])
+def test_i1133_whatever_the_way_it_is_sent(
+        tool: str, more: dict[str, object], tmp_path: Path) -> None:
+    """The branches the site of these tests does not reach: a body, a delay, a setter, a group."""
+    sent: list[int] = []
+
+    def answer(_url: str) -> int:
+        sent.append(210 + len(sent))
+        return sent[-1]
+
+    facts = _facts_of(tool, tmp_path, answer, **more)
+    assert [code for _, code in facts["answers"]] == sent and len(sent) > 2
+    assert facts.get("timing_attempted", False) is bool(more.get("enable_timing"))
+    assert facts.get("second_order", False) is ("setter" in more)
+    assert facts.get("group", False) is ("group_params" in more)
+    assert {role for role, _ in facts["answers"]} <= pipeline._SIGNED_IN | {"test", "forged"}
+
+
 # === I1111 one point, and the perimeter =======================================================
 
 
@@ -1622,7 +2159,10 @@ def test_i1111_there_is_one_decision_point() -> None:
         "idor", "jwt", "csrf")} and len(settling) == 11
     assert callers["_untestable"] == ones | {"orchestrator/pipeline.py:_carried"}
     assert callers["proven_labels"] == {
-        "orchestrator/pipeline.py:_settle", "orchestrator/pipeline.py:_unproven"}
+        "orchestrator/pipeline.py:_settle", "orchestrator/pipeline.py:_unproven",
+        "orchestrator/pipeline.py:_no_answer"}
+    assert callers["_no_answer"] == {"orchestrator/pipeline.py:_settle"}  # BH84: all paths
+    assert callers["_quarantined"] == ones
     assert callers["_unproven"] == ones  # BH83, M12: none of the eleven is left out
     assert callers["_carried"] == ones - {"orchestrator/pipeline.py:validate_idor_one"}
     assert callers["_given"] == {f"orchestrator/pipeline.py:{f}" for f in (
@@ -1650,6 +2190,14 @@ def test_i1111_the_reasons_are_the_closed_list() -> None:
             and isinstance(n, ast.Constant) and isinstance(n.value, str)
             and (n.value.startswith("identity_") or n.value == "no_result")}
     assert said == REASONS | {"identity_not_carried", "no_result"}
+    gives = {where: {r.value for n in ast.walk(node) if isinstance(n, ast.Return) and n.value
+                     for r in ast.walk(n.value) if isinstance(r, ast.Constant) and r.value
+                     and isinstance(r.value, str)}
+             for where, node in shape._functions()
+             if where.endswith((":_no_answer", ":_quarantined"))}
+    assert gives == {
+        "orchestrator/pipeline.py:_no_answer": ANSWERS,
+        "orchestrator/pipeline.py:_quarantined": {"unavailable"}}
     assert NOT_SENT == pipeline._NOT_SENT
 
 

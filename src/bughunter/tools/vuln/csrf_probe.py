@@ -225,6 +225,9 @@ class CsrfProbe:
         state_changed = False
         bypass_used: str | None = None
         last_status = r_form.status
+        # BH84: (role, status), judged by ``_settle``. A form POSTed bare has no token either: its
+        # 403 may be the answer of a fixed server, so it is no control.
+        answers = [("baseline" if method == "GET" else "test", r_form.status)]
 
         # 2. Attempt the state change WITHOUT a valid token. First with no Referer/Origin
         #    (catches the no-protection regime), then with a FORGED Referer/Origin that
@@ -245,6 +248,7 @@ class CsrfProbe:
             attempt_headers = {**headers, **extra}
             resp = self._send(method, url, req_fields, attempt_headers)
             last_status = resp.status
+            answers.append(("forged", resp.status))
             body = _body_text(resp)
             changed = success in body and not success_in_baseline
             attempt_log.append(f"{bypass}:{resp.status}:{'Y' if changed else 'n'}")
@@ -300,6 +304,7 @@ class CsrfProbe:
             "restore_attempted": restore_attempted,
             "restore_ok": restore_ok,
             "captured": True,
+            "answers": answers,
             "status": last_status,
             "form_status": r_form.status,
             "diff": diff,

@@ -214,11 +214,13 @@ class XssProbe:
         reflected_escaped = False  # the marker came back, but entity-encoded (NOT a finding)
         reflected_anywhere = False
         last_status = r_base.status
+        answers = [("baseline", r_base.status)]  # BH84: (role, status), judged by ``_settle``
         attempts: list[str] = []
 
         for label, payload, needle in variants:
             resp = self._send(method, url, param, payload, headers, extra, json_body=json_body)
             last_status = resp.status
+            answers.append(("test", resp.status))
             body = _body_text(resp)
             html = _is_html(resp)
             unescaped = contains_unescaped(body, needle) and needle not in base_body
@@ -265,6 +267,7 @@ class XssProbe:
             "reflected_escaped": reflected_escaped,
             "reflected_anywhere": reflected_anywhere,
             "captured": True,
+            "answers": answers,
             "status": last_status,
             "diff": diff,
             "request_ref": request_ref,

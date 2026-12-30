@@ -142,6 +142,8 @@ class CorsProbe:
             "acao_reflected": acao_reflected,
             "acac_true": acac_true,
             "captured": True,
+            # BH84: (role, status), judged by ``_settle``
+            "answers": [("baseline", r_base.status), ("test", r1.status), ("test", r2.status)],
             "status": r1.status,
             "diff": diff,
             "request_ref": request_ref,

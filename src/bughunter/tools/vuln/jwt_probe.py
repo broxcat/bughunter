@@ -183,10 +183,14 @@ class JwtProbe:
         ]
         variant_used: str | None = None
         attempts: list[str] = []
+        # BH84: (role, status), judged by ``_settle``. Not the request without a token: any answer
+        # but a 2xx is what it waits for.
+        answers = [("valid", r_valid.status)]
 
         for label, manip in variants:
             resp = self._send(method, url, manip)
             accepted_variant = _is_2xx(resp.status)
+            answers.append(("forged", resp.status))
             attempts.append(f"{label}:{resp.status}:{'Y' if accepted_variant else 'n'}")
             dumps.append(_dump(f"manipulated [{label}]", method, url, resp))
             if accepted_variant and variant_used is None:
@@ -217,6 +221,7 @@ class JwtProbe:
             "accepted": accepted,
             "variant_used": variant_used,
             "captured": True,
+            "answers": answers,
             "status": r_valid.status,
             "diff": diff,
             "request_ref": request_ref,

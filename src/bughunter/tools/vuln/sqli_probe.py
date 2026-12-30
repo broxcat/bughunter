@@ -585,6 +585,7 @@ class SqliProbe:
         injected = ""
         expect: dict[str, Scalar] = {}
         attempts: list[str] = []
+        answers: list[tuple[str, int]] = []  # BH84: (role, status), judged by ``_settle``
         # Redaction-safe self-verification: the NAMES (never the values) of the cookies actually
         # sent on the setter POST and the reader GET of the last setter→reader pair. A run shows
         # immediately whether the FULL identity travelled — e.g. that DVWA's ``security`` reached
@@ -605,6 +606,8 @@ class SqliProbe:
                     s_headers, setter["extra"],
                 )
                 setters[payload] = sresp
+                # BH84: the harmless write is a control, and not the same one as the reader
+                answers.append(("setter" if tag == "baseline" else "test", sresp.status))
                 # Continuity: carry any session cookie the setter set onto the reader GET.
                 jar.update_from_response(sresp)
                 r_headers = _headers_with_jar(headers, jar)
@@ -614,6 +617,7 @@ class SqliProbe:
                     payload, setter["extra"], sresp,
                 ))
                 rresp = self._read_reader(method, url, r_headers, extra)
+                answers.append(("baseline" if tag == "baseline" else "test", rresp.status))
                 dumps.append(_dump(
                     f"reader [{tag}]", method, url, "(reader)", "(reads stored value)",
                     extra, rresp,
@@ -621,6 +625,7 @@ class SqliProbe:
                 return rresp
             resp = self._send(method, url, param, payload, headers, extra, json_body=json_body)
             dumps.append(_dump(f"inject [{tag}]", method, url, param, payload, extra, resp))
+            answers.append(("test", resp.status))
             return resp
 
         # Baseline: a benign value. Every signal is measured against THIS response (the reader's,
@@ -633,6 +638,7 @@ class SqliProbe:
             r_base, base_ms = self._timed_send(
                 method, url, param, base_value, headers, extra, json_body=json_body,
             )
+            answers.append(("baseline", r_base.status))
             dumps.append(
                 _dump(f"baseline ({method})", method, url, param, base_value, extra, r_base)
             )
@@ -716,6 +722,7 @@ class SqliProbe:
                 method, url, param, sleep_payload, headers, extra, json_body=json_body,
             )
             last_status = r_sleep.status
+            answers += [("test", r_ctrl.status), ("test", r_sleep.status)]
             dumps.append(_dump("inject [timing/control SLEEP(0)]", method, url, param,
                                control_payload, extra, r_ctrl))
             dumps.append(_dump("inject [timing/sleep]", method, url, param,
@@ -774,6 +781,7 @@ class SqliProbe:
             "reader_cookie_names": reader_cookie_names,
             "timing_attempted": timing_attempted,
             "captured": True,
+            "answers": answers,
             "status": last_status,
             "diff": diff,
             "request_ref": request_ref,

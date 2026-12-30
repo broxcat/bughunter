@@ -1164,8 +1164,14 @@ re-test that got a result while carrying the same label or labels. Any other re-
 confirm it leaves it `draft`, and its mark says why: `INCONCLUSIVE:identity_not_carried` (a label
 was not used: check that the vertical names it and that it still holds its session, or its token
 for JWT), `INCONCLUSIVE:no_result` (the probe gave no result: server down, request refused, probe
-not run), or a more precise reason. Fix it, then re-run `validate`. An HTTP error answer (such as a
-500) counts as a result.
+not run), or a more precise reason. Fix it, then re-run `validate`.
+A 5xx, a 429 or a 503 that may have hidden the flaw never retracts a draft, whoever its proof names:
+the mark is `INCONCLUSIVE:server_error`, `INCONCLUSIVE:rate_limited` or `INCONCLUSIVE:unavailable`
+(also for an origin set aside after too many 429 or 503). Re-run `validate` later, with a lower
+`BUGHUNTER_RPS` after a 429. When the proof names an identity and the server now refuses that
+identity (401 or 403), the mark is `INCONCLUSIVE:session_expired`: renew the session, then re-run.
+Any other answer counts as a result: a 404, a 403 to the attack alone, and also a redirect to a
+login page or a login page sent as a 200. Renew a session you doubt before you re-run.
 **When the scope covers only a path (`https://h/app/`), declare that path**: the bare origin
 (`https://h`) is out of scope, and an identity that declares nothing else is not sent.
 

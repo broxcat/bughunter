@@ -715,14 +715,15 @@ def test_i1116_two_sessions_of_one_account(denied: int, lab: Bench) -> None:
 
 
 @pytest.mark.parametrize("denied", [401, 403])
-def test_i1116_a_refused_own_object_does_not_save_a_false_positive(
+def test_i1116_a_refused_own_object_is_an_expired_session(
         denied: int, lab: Bench) -> None:
-    """The cross-read was refused as well: the draft is refuted, as before. M16."""
+    """The cross-read was refused as well. The proof saw 200 on that own object: these four answers
+    are those of a session that expired, nothing is refuted (BH84, PLAN §BH84.3)."""
     lab.drafted("idor")
     _serve(lab.site, denied=(denied, "no"), own=(denied, "no"))
     ran, _ = lab.go("validate")
     assert [a.status for a in ran.asked] == [denied, denied, 200, 401]
-    assert lab.verdicts() == {"idor": REJECTED}
+    assert lab.verdicts() == {"idor": _marked("session_expired")}
 
 
 @pytest.mark.parametrize("own", [404, 410, 500, 302])
@@ -777,7 +778,17 @@ def _dumped(name: str, source: str) -> str:
     ("_settle", "src/bughunter/orchestrator/pipeline.py"),
     ("_untestable", "src/bughunter/orchestrator/pipeline.py")])
 def test_i1117_the_decisions_of_before_are_untouched(name: str, path: str) -> None:
-    assert _dumped(name, (bh77._REPO / path).read_text("utf-8")) == _former(name, path)
+    now = (bh77._REPO / path).read_text("utf-8")
+    if name == "_settle":  # BH84 (PLAN §BH84.5): ONE statement, and what its docstring says of it
+        for new, old in (
+                ("    untestable = untestable or _no_answer(finding, facts)\n", ""),
+                ("the re-test could not\n    tell: an identity was not carried, or the server gave "
+                 "an error (BH84). That is no refutation:\n    the draft waits for a re-test that "
+                 "can.", "an identity could not\n    be carried. That is no refutation: the draft "
+                 "waits for a usable identity.")):
+            assert now.count(new) == 1
+            now = now.replace(new, old)
+    assert _dumped(name, now) == _former(name, path)
 
 
 def _answer(status: int, body: bytes) -> HttpResponse:

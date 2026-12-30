@@ -216,7 +216,8 @@ def test_two_sent_then_rate_limited_is_partial_refused(tmp_path: Path) -> None:
     # The next call sends nothing (limiter still full under the frozen clock): its OWN delta.
     assert second["outcome"] == second["result"] == "scope_denied"
     assert second["observation_summary"] == "scope denied [RATE_LIMITED]: local rate limit reached"
-    assert steps[0].observation is None and steps[0].error is None
+    assert steps[0].observation is None
+    assert steps[0].error == steps[1].error == "RATE_LIMITED"  # BH84 (PLAN §BH84.2)
     assert not (tmp_path / "state" / "raw").exists() or not any(
         (tmp_path / "state" / "raw").iterdir())                 # responses lost: no evidence
 

@@ -575,6 +575,45 @@ def _unproven(finding: Finding, carried: Sequence[str] | None) -> str:
     return "" if needed <= set(carried) else "identity_not_carried"
 
 
+# BH84 (PLAN §BH84.2): the requests sent as the identity with nothing forged in them. A healthy
+# session is let in: a 401 or a 403 there says the session is gone. Each has the SAME role in the
+# recorded proof (I1133): that is how a code it always got is known. ``setter`` is the harmless
+# write of a second-order sqli; its proof keeps the write of the attack instead (hyp. 1490).
+_SIGNED_IN: Final = frozenset({
+    "baseline", "reference", "valid", "self_own", "other_own", "setter"})
+
+
+def _no_answer(finding: Finding, facts: Mapping[str, Any] | None) -> str:
+    """Why the answers of the deciding call refute nothing; "" when the server did answer (PLAN
+    §BH84.2). For a proof that names an identity, an expired session is a 401 / 403 to a signed-in
+    request, unless the SAME request of the proof got that code; or a 401 to a parameter, unless
+    any request of the proof sent with an identity got one."""
+    if facts is None:
+        return ""
+    answers = facts.get("answers") or [  # idor: one ``status_<role>`` for each of its requests
+        (key.removeprefix("status_"), n) for key, n in facts.items() if key.startswith("status_")]
+    if proven_labels(finding) and finding.evidence.replay is not None:
+        seen = {(step.role, step.status) for step in finding.evidence.replay.steps if step.identity}
+        usual = {code for _, code in seen}
+        if any((code in (401, 403) and (role, code) not in seen) if role in _SIGNED_IN
+               else role == "test" and code == 401 and code not in usual
+               for role, code in answers):
+            return "session_expired"
+    codes = {code for _, code in answers}
+    if 429 in codes:
+        return "rate_limited"
+    if 503 in codes:
+        return "unavailable"
+    return "server_error" if any(500 <= code <= 599 for code in codes) else ""
+
+
+def _quarantined(steps: Sequence[StepResult], facts: Mapping[str, Any] | None) -> str:
+    """Why a re-test without facts refutes nothing, whoever the proof names: "unavailable" when the
+    availability breaker (S18-E) cut a call, "" otherwise (PLAN §BH84.2)."""
+    cut = facts is None and any(step.error == "ORIGIN_QUARANTINED" for step in steps)
+    return "unavailable" if cut else ""
+
+
 def _settle(
     memory: Memory, model_id: str, finding: Finding, family: Family,
     facts: dict[str, Any] | None, confirmed: bool, *, untestable: str | None,
@@ -582,12 +621,15 @@ def _settle(
     step_budget_exhausted: bool,
 ) -> ValidateOutcome:
     """THE decision point of the eleven families (PLAN §BH77.2): validated, retracted, or a draft
-    marked ``INCONCLUSIVE:<reason>`` when the vulnerability was not seen AND an identity could not
-    be carried. That is no refutation: the draft waits for a usable identity. ``untestable`` is a
+    marked ``INCONCLUSIVE:<reason>`` when the vulnerability was not seen AND the re-test could not
+    tell: an identity was not carried, or the server gave an error (BH84). That is no refutation:
+    the draft waits for a re-test that can. ``untestable`` is a
     reason, "" for none, or None when the caller had NO identity loaded: a draft proven with one
     is then not testable either. The mark holds a reason of the closed list, nothing else."""
     if untestable is None:
         untestable = "identity_missing" if proven_labels(finding) else ""
+    # BH84: an error or an expired session refutes no more than an identity that did not travel
+    untestable = untestable or _no_answer(finding, facts)
     marked = bool(untestable) and not confirmed
     digest = digest_facts(family, facts)
     if marked:
@@ -916,7 +958,8 @@ def validate_idor_one(
     return _settle(
         deps.memory, deps.card.id, finding, "idor", facts, confirmed,
         # a reason of the configuration comes before the one of the probe (PLAN §BH78.2 E)
-        untestable=(untestable or str((facts or {}).get("unproven", ""))
+        untestable=(untestable or _quarantined(steps, facts)
+                    or str((facts or {}).get("unproven", ""))
                     or _unproven(finding, (attacker, victim) if facts is not None else None)),
         persist_unprobed=persist_unprobed,
         scope_refused=_scope_refused(steps, facts),
@@ -1118,7 +1161,7 @@ def validate_cmdi_one(
     return decide_validate_cmdi(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "cmdi_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
@@ -1313,7 +1356,7 @@ def validate_xss_one(
     return decide_validate_xss(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "xss_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
@@ -1513,7 +1556,7 @@ def validate_ssti_one(
     return decide_validate_ssti(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "ssti_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
@@ -1711,7 +1754,7 @@ def validate_open_redirect_one(
     return decide_validate_open_redirect(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "open_redirect_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
@@ -1903,7 +1946,7 @@ def validate_cors_one(
     return decide_validate_cors(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "cors_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
@@ -2103,7 +2146,7 @@ def validate_path_traversal_one(
     return decide_validate_path_traversal(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "path_traversal_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
@@ -2330,7 +2373,7 @@ def validate_nosqli_one(
     return decide_validate_nosqli(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "nosqli_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
@@ -2488,7 +2531,7 @@ def validate_jwt_one(
     confirmed = bool(facts and facts.get("accepted") and facts.get("captured"))
     return _settle(
         deps.memory, deps.card.id, finding, "jwt", facts, confirmed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "jwt_probe", facts)),
         persist_unprobed=persist_unprobed,
         scope_refused=_scope_refused(steps, facts),
@@ -2662,7 +2705,7 @@ def validate_csrf_one(
     confirmed = bool(facts and facts.get("confirmed") and facts.get("captured"))
     return _settle(
         deps.memory, deps.card.id, finding, "csrf", facts, confirmed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "csrf_probe", facts)),
         persist_unprobed=persist_unprobed,
         scope_refused=_scope_refused(steps, facts),
@@ -2944,7 +2987,7 @@ def validate_sqli_one(
     return decide_validate_sqli(
         deps.memory, deps.card.id, finding, ep, point, facts,
         persist_unprobed=persist_unprobed,
-        untestable=untestable or _unproven(
+        untestable=untestable or _quarantined(steps, facts) or _unproven(
             finding, _carried(deps, ep, steps, "sqli_probe", facts)),
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
