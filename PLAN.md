@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.120 — BH84 (validate-error-response, §BH84, CONTRAT ; base `7999582` post-BH83, branche `fix/bh84-validate-error-response`) : au `validate`, une réponse d'erreur (5xx, 429, 503) ou un 401/403 de session expirée réfutait un vrai draft. Désormais elle ne réfute rien : le draft reste `draft`, preuve d'origine intacte, marqué `INCONCLUSIVE:server_error`, `:rate_limited`, `:unavailable` ou `:session_expired`. Le 401/403 ne compte que si la preuve nomme une identité, et sur une requête où cette identité n'a rien falsifié : le refus d'un jeton forgé ou de l'objet d'autrui réfute toujours, comme un 404. Une quarantaine S18-E ne réfute plus non plus (hyp. 821 : le lead applique le texte de la carte, contre la décision du 2026-12-15 ; à remontrer à l'utilisateur). Dix sondes notent le code de chaque réponse ; `_settle` tranche. ZONE GELÉE non touchée, aucun golden. Ferme hyp. 1412 et 1478. I1129–I1133, hyp. 1480–1489. Débloque core-engineer, puis reviewer, puis verifier.**
+> **Statut : v1.120.1 — BH84 (validate-error-response, §BH84, CONTRAT ; v1.120.1 = un code déjà vu par la preuve n'excuse un contrôle que s'il vient du MÊME contrôle, défaut bloquant B1 de la revue ; base `7999582` post-BH83, branche `fix/bh84-validate-error-response`) : au `validate`, une réponse d'erreur (5xx, 429, 503) ou un 401/403 de session expirée réfutait un vrai draft. Désormais elle ne réfute rien : le draft reste `draft`, preuve d'origine intacte, marqué `INCONCLUSIVE:server_error`, `:rate_limited`, `:unavailable` ou `:session_expired`. Le 401/403 ne compte que si la preuve nomme une identité, et sur une requête où cette identité n'a rien falsifié : le refus d'un jeton forgé ou de l'objet d'autrui réfute toujours, comme un 404. Une quarantaine S18-E ne réfute plus non plus (hyp. 821 : le lead applique le texte de la carte, contre la décision du 2026-12-15 ; à remontrer à l'utilisateur). Dix sondes notent le code de chaque réponse ; `_settle` tranche. ZONE GELÉE non touchée, aucun golden. Ferme hyp. 1412 et 1478. I1129–I1133, hyp. 1480–1491. Débloque core-engineer, puis reviewer, puis verifier.**
 >
 > **Historique — v1.119.2 — BH83 (validate-proof-identity, §BH83, CONTRAT ; v1.119.2 = une ABSENCE de résultat ne réfute plus un draft prouvé avec une identité, idor compris, et la preuve de csrf nomme le label que la sonde a reçu ; base `af4171b` post-BH82, branche `fix/bh83-validate-proof-identity`) : `validate` rétractait un vrai draft prouvé AVEC une identité quand la verticale n'en nommait plus aucune : re-test anonyme, 401, « réfuté ». Désormais un draft dont la PREUVE nomme une identité n'est réfuté que par un appel de sonde qui a rendu un résultat ET porté ces labels ; sinon il reste `draft`, marqué `INCONCLUSIVE:identity_not_carried` ou `INCONCLUSIVE:no_result`, preuve d'origine intacte, exit 0. Un signal vu, même en anonyme, confirme toujours. Preuve sans identité : inchangé en tout. Tout est dans `orchestrator/pipeline.py` ; `_settle`, `_untestable` et la zone gelée ne changent pas. DÉCISION DE L'UTILISATEUR, contraire au point 1 de §BH77.5 et à hyp. 1420. Un golden change : deux entrées (§BH83.5). Ferme hyp. 1466, 1413, 1415 et 1471. I1123–I1128, hyp. 1467–1479. Débloque core-engineer, puis reviewer, puis verifier.**
 >
@@ -746,6 +746,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.120.1 (2026-12-30, BH84 — un contrôle n'est excusé que par lui-même)** : revue, tour 1, CHANGES. B1, bloquant, REPRODUIT par exécution : une faille montrée sur une page 403 ou 401 sous un contrôle à 200, puis la session expirée par ce même code ⇒ `retracted`, huit familles. AMENDÉ : règle A et point 3 (§BH84.2, §BH84.3), phrase sur les requêtes non rapportées, texte de README et SHAKEDOWN, docstring de `_settle` et I1117, codes de test 520, 599, 499 et 600, hyp. 1485 et 1489. AJOUTÉ : M33–M43, hyp. 1490 et 1491. Débloque core-engineer.
 - **v1.120 (2026-12-30, BH84 validate-error-response — une erreur n'est pas une réfutation)** : contrat architect, base `7999582`, branche `fix/bh84-validate-error-response`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, onze familles, vraie CLI, plus campagne, MCP et `validate` automatique. AJOUTÉ : `pipeline._no_answer` (lue par `_settle` seul) et `pipeline._quarantined` (les onze sites) ; `facts["answers"]` dans dix sondes ; `StepResult.error` = motif d'un refus de la garde (`None` avant). AMENDÉ : §BH83.3 (texte de README et SHAKEDOWN), I646(d), I645(c), I1112 (quatre lignes LIMIT), un cas d'I1116. I1129–I1133, M1–M32, hyp. 1480–1489. Débloque core-engineer.
 - **v1.119.2 (2026-12-29, BH83 — sans résultat, rien n'est réfuté ; csrf nomme qui a prouvé)** : deux défauts bloquants de la revue, par exécution. (1) `A` nommée et aucune requête envoyée (serveur fermé, sonde jamais appelée) ⇒ `retracted`, 11 familles sur 11, contre la phrase de README. DÉCISION DU LEAD : hyp. 1471 est FERMÉE pour toute preuve qui nomme une identité ; la règle 3 de v1.119.1 est RETIRÉE. (2) `hunt_csrf_one` écrivait dans la preuve le label de la CONFIGURATION. CONTRATS AMENDÉS : `_carried` (paramètre `facts` au lieu de `configured`), `_unproven` (seconde raison, `no_result`), les onze sites, `hunt_csrf_one`. AJOUTÉ : `_given`. Golden `pipeline_idor_orchestration.json` : deux entrées. Liste close : trois fichiers de plus. I1127, I1128, M21–M24 ; M16–M20 retirés ; hyp. 1477–1479. Débloque core-engineer.
 - **v1.119.1 (2026-12-29, BH83 — un appel raté dit aussi quelle identité il a reçue)** : contradiction relevée par le core-engineer sur la première version du correctif, par exécution : jwt, `A` nommée, le modèle omet `identity`, la sonde lève avant tout envoi ⇒ aucun fait ⇒ label `configured` ⇒ `retracted`, contre le point 5 de §BH83.3. CONTRAT AMENDÉ : règle 3 de `_carried` seule. Signatures, `_unproven`, les onze sites, liste close et gardes INCHANGÉS. Tests I1124 et I1125 complétés, M16–M20 ajoutés, M5 corrigé, hyp. 1471 et 1475 précisées, hyp. 1476. Débloque core-engineer.
@@ -32224,7 +32225,7 @@ Dans `tests/test_validate_untestable.py`, avec `Bench` et `Model` (pas de fichie
 
 ## §BH84 — une réponse d'erreur ou une session expirée ne réfute pas un draft (validate-error-response)
 
-> CONTRAT v1.120, 2026-12-30. Base `7999582`, branche `fix/bh84-validate-error-response`. Ferme hyp. 1412 et 1478. ZONE GELÉE non touchée et non nécessaire : `tools/http.py`, `tools/proof.py`, `tools/emit_finding.py`, `tools/replay.py`, `memory/ledger.py`, `memory/replay.py`, scrub. Les choix marqués **[architect]** ou **[lead]** ne viennent pas de l'utilisateur : à lui montrer au rapport final.
+> CONTRAT v1.120.1, 2026-12-30. Base `7999582`, branche `fix/bh84-validate-error-response`. Ferme hyp. 1412 et 1478. ZONE GELÉE non touchée et non nécessaire : `tools/http.py`, `tools/proof.py`, `tools/emit_finding.py`, `tools/replay.py`, `memory/ledger.py`, `memory/replay.py`, scrub. Les choix marqués **[architect]** ou **[lead]** ne viennent pas de l'utilisateur : à lui montrer au rapport final.
 
 ### BH84.1 Prémisse (ÉTAPE 0) — **Verdict : VRAIE, par exécution**
 
@@ -32252,7 +32253,7 @@ Autres chemins, MESURÉS, tous **`retracted`** : campagne (xss, idor ; 500, 429,
 
 | Raison | Condition, sur les réponses de l'appel qui décide |
 |---|---|
-| `session_expired` | la preuve nomme une identité, ET un **contrôle** a reçu 401 ou 403, ou un **paramètre** a reçu 401 ; un code que la preuve a déjà vu sous une identité ne compte pas |
+| `session_expired` | la preuve nomme une identité, ET un **contrôle** a reçu 401 ou 403 que la MÊME requête (même rôle) n'avait pas reçu dans la preuve, ou un **paramètre** a reçu 401 alors qu'aucune requête de la preuve portant une identité ne l'avait reçu |
 | `rate_limited` | au moins un 429 |
 | `unavailable` | au moins un 503 |
 | `server_error` | au moins un autre code de 500 à 599 |
@@ -32266,6 +32267,13 @@ _SIGNED_IN: Final = frozenset({"baseline", "reference", "valid", "self_own", "ot
 
 def _no_answer(finding: Finding, facts: Mapping[str, Any] | None) -> str:
     """Règle A ; "" sans faits ou quand le serveur a répondu. Appelée par `_settle` SEUL."""
+    ...  # v1.120.1, le test de session :
+    seen = {(step.role, step.status) for step in finding.evidence.replay.steps if step.identity}
+    usual = {code for _, code in seen}
+    if any((code in (401, 403) and (role, code) not in seen) if role in _SIGNED_IN
+           else role == "test" and code == 401 and code not in usual
+           for role, code in answers):
+        return "session_expired"
 
 def _quarantined(steps: Sequence[StepResult], facts: Mapping[str, Any] | None) -> str:
     """Règle B : "unavailable" ou "". Appelée par les onze `validate_*_one`."""
@@ -32286,13 +32294,38 @@ def _quarantined(steps: Sequence[StepResult], facts: Mapping[str, Any] | None) -
 | path_traversal | `reference`, `baseline` | valeurs `../` | — |
 | cmdi, xss, sqli, ssti, open_redirect, cors, nosqli | `baseline` | valeurs injectées ; setter de sqli ; `Origin` de cors | — |
 
-Non rapportées, car leur erreur n'empêche aucune confirmation : la requête sans jeton de jwt (tout code hors 2xx lui convient) et la restauration de csrf.
+**Le même nom dans la preuve**, VÉRIFIÉ sur les sondes réelles (v1.120.1) : chaque contrôle porte dans la preuve, une fois, le nom qu'il a dans `answers`. Sinon son 401 habituel ne serait jamais reconnu, et un faux positif resterait à jamais.
+
+| Preuve | Rôles, contrôles en gras |
+|---|---|
+| cmdi, ssti, xss, open_redirect, sqli erreur | **baseline**, test |
+| sqli booléen ; nosqli, seul ou en groupe | **baseline**, true, false, true, false |
+| sqli temps | **baseline**, control, slow |
+| sqli second ordre, erreur ; booléen | **baseline** (le lecteur), setter, puis test ; ou true, false, true, false |
+| cors | **baseline**, origin_1, origin_2 |
+| path_traversal | **reference**, **baseline**, test |
+| jwt | **valid**, no_token (anonyme), broken |
+| idor | **self_own**, self_other, **other_own**, anon_other (anonyme) |
+| csrf | test, sans code : rien n'est jamais excusé (hyp. 1485) |
+| signal du modèle (`emit_finding`), preuve non construite | aucune identité : la règle de session ne s'applique pas |
+
+Le `control` de sqli temps est un paramètre (`test` dans `answers`), pas un contrôle.
+
+Deux requêtes ne sont pas rapportées, car aucune erreur n'y cache la faille : celle sans jeton de jwt (tout code hors 2xx lui convient, hyp. 1491) et la restauration de csrf. Toutes les autres le sont, même celles dont l'erreur ne cacherait rien (`self_own` d'idor, `baseline` de cors et de nosqli) : elles portent le signal de session, et une règle sans exception par famille coûte au plus un re-test. `anon_other` d'idor, elle, compte : sans son 401 ou 403, pas de confirmation.
 
 ### BH84.3 Points tranchés
 
 1. **Le signal de session vient du contrôle, pas de l'attaque.** 401 ou 403 à l'objet d'autrui, à un jeton forgé ou à un envoi sans jeton csrf est la réponse d'un serveur CORRIGÉ. MESURÉ : marquer ces codes garderait idor, jwt et csrf à jamais.
 2. **403 au seul paramètre** (WAF, filtre) : le contrôle est passé, la session est saine ⇒ `retracted`, inchangé. **401 au seul paramètre** ⇒ marqué **[architect]** : un correctif ne répond pas « connectez-vous » à une session valide ; elle a expiré pendant la série.
-3. **Codes déjà vus par la preuve** **[architect]** : un formulaire de connexion répond 401 à tout mauvais couple. Si la preuve l'a vu sous l'identité, ce 401 est normal et réfute. Ne vaut PAS pour 5xx : une erreur SQL arrive souvent en 500, l'exempter perdrait le draft sur un serveur en panne. La preuve de csrf ne garde aucun code ; d'où la colonne POST : un formulaire envoyé nu n'a pas de jeton non plus, son 403 peut être celui d'un serveur corrigé.
+3. **Codes déjà vus par la preuve** **[architect]**, règle corrigée en v1.120.1 (B1 : **[lead]**) : un formulaire de connexion répond 401 à tout mauvais couple. Si la preuve l'a vu, ce 401 est normal et réfute. Un contrôle n'est excusé que par LUI-MÊME : le 403 de la page où la faille s'est montrée ne dit rien du contrôle, qui recevait 200. **[architect]**, plus strict que la variante de la revue (« un contrôle quelconque ») : path_traversal en a deux, et `baseline` à 403 excuserait `reference`, passée de 200 à 403. Un paramètre est excusé par toute requête : le formulaire réparé répond à l'attaque le 401 qu'il donnait au contrôle. MESURÉ, vraie CLI, huit familles (toutes sauf idor, jwt et csrf), 401 et 403 :
+
+   | | v1.120 | variante de la revue | v1.120.1 |
+   |---|---|---|---|
+   | faille là, attaque prouvée sur le code, contrôle à 200 ; session expirée | **`retracted` 16/16** | marqué 16/16 | marqué 16/16 |
+   | path_traversal, `baseline` seule au code ; session expirée | **`retracted` 2/2** | **`retracted` 2/2** | marqué 2/2 |
+   | faille corrigée, contrôle toujours au code, session saine | `retracted` 16/16 | `retracted` 16/16 | `retracted` 16/16 |
+
+   Ne vaut PAS pour 5xx : une erreur SQL arrive souvent en 500, l'exempter perdrait le draft sur un serveur en panne. La preuve de csrf ne garde aucun code ; d'où la colonne POST : un formulaire envoyé nu n'a pas de jeton non plus, son 403 peut être celui d'un serveur corrigé.
 4. **5xx à la seule attaque, contrôle sain** **[lead]** ⇒ `server_error`. Le texte de la carte, « 5xx ne réfute pas », est sans exception : le lead l'applique tel quel. L'utilisateur a vu le point et ne l'a ni confirmé ni refusé : à lui remontrer au rapport final. En outre, un plantage sur une apostrophe est aussi un indice de faille. PRIX : un correctif qui plante toujours sur l'attaque (`int()` non protégé) garde un faux positif en `draft`, jamais `validated`. L'inverse perdrait un vrai draft sur un incident passager.
 5. **La règle B va contre une décision de l'utilisateur** du 2026-12-15 (hyp. 821 et 832 : « aucun changement de validate ») **[lead]**. Le lead applique le texte de la carte, plus récent et sans exception : 429 et 503 ne réfutent pas, et la quarantaine est leur chemin PAR DÉFAUT. L'utilisateur a vu ce point aussi, sans le confirmer : à lui remontrer au rapport final. La retirer : `_quarantined`, ses onze appels, la ligne de `react.py`, I646(d).
 6. **Preuve anonyme** : 401 et 403 réfutent, 5xx, 429 et 503 non. Même si le re-test porte une identité (hyp. 1484).
@@ -32301,39 +32334,42 @@ Non rapportées, car leur erreur n'empêche aucune confirmation : la requête sa
 9. **`CONFIRMED` l'emporte** toujours.
 10. **Pourquoi pas lire `facts["diff"]`**, déjà écrit ? Aucune sonde à toucher, mais onze formats de texte libre, un en-tête du serveur au milieu de celui de cors, et le setter de sqli absent : un setter en 500 devant une lecture saine rétracterait encore. MESURÉ pour `answers` : aucun golden ne change, le résumé lu par le modèle non plus.
 11. **Rien de neuf sur stderr**, comme BH77 et BH83.
+12. **Docstring de `_settle`** (v1.120.1) : elle disait « AND an identity could not be carried ». La phrase devient : « AND the re-test could not tell: an identity was not carried, or the server gave an error (BH84). That is no refutation: the draft waits for a re-test that can. » I1117 défait DEUX remplacements exacts, l'instruction et cette phrase, chacun présent une seule fois, puis compare tout à `_BASE`, docstring comprise : la garde n'est pas affaiblie.
 
 **Chemins**, MESURÉS : campagne ⇒ `VALIDATE_UNPROBED`, `needs_human`, exit 11, au lieu de `discarded`, exit 0 ; MCP ⇒ la marque, pas d'`isError` ; automatique ⇒ la marque, compté `probed` ; exit 0 pour `validate`.
 
 **Texte** de `README.md` et `SHAKEDOWN.md`, à la place de la phrase « An HTTP error answer (such as a 500) counts as a result. » :
 
-> A 5xx, a 429 or a 503 never retracts a draft, whoever its proof names: the mark is `INCONCLUSIVE:server_error`, `INCONCLUSIVE:rate_limited` or `INCONCLUSIVE:unavailable` (also for an origin set aside after too many 429 or 503). Re-run `validate` later, with a lower `BUGHUNTER_RPS` after a 429. When the proof names an identity and the server now refuses that identity (401 or 403), the mark is `INCONCLUSIVE:session_expired`: renew the session, then re-run. Any other answer counts as a result: a 404, a 403 to the attack alone, and also a redirect to a login page or a login page sent as a 200. Renew a session you doubt before you re-run.
+> A 5xx, a 429 or a 503 that may have hidden the flaw never retracts a draft, whoever its proof names: the mark is `INCONCLUSIVE:server_error`, `INCONCLUSIVE:rate_limited` or `INCONCLUSIVE:unavailable` (also for an origin set aside after too many 429 or 503). Re-run `validate` later, with a lower `BUGHUNTER_RPS` after a 429. When the proof names an identity and the server now refuses that identity (401 or 403), the mark is `INCONCLUSIVE:session_expired`: renew the session, then re-run. Any other answer counts as a result: a 404, a 403 to the attack alone, and also a redirect to a login page or a login page sent as a 200. Renew a session you doubt before you re-run.
 
 ### BH84.4 Tests
 
-Dans `tests/test_validate_untestable.py` (`Bench`, `Model` ; `Flaws` gagne `fault`, qui remplace la réponse à la n-ième requête). Le prototype les contient : les reprendre.
+Dans `tests/test_validate_untestable.py` (`Bench`, `Model` ; `Flaws` gagne `fault`, qui remplace la réponse à la n-ième requête, et `coded`, v1.120.1, qui n'en change que le code). Le prototype les contient : les reprendre.
 
 | Cas de l'utilisateur | Test | Attendu |
 |---|---|---|
-| (i) à (iii) | **I1129** 500, 502, 503, 429 × preuve sous `opA` (onze) ou anonyme (neuf) ; puis serveur revenu | bonne raison ; `evidence` identique ; ledger seulement complété ; ensuite `CONFIRMED` |
+| (i) à (iii) | **I1129** 500, 520, 503, 429 × preuve sous `opA` (onze) ou anonyme (neuf) ; puis serveur revenu | bonne raison ; `evidence` identique ; ledger seulement complété ; ensuite `CONFIRMED` |
 | (iv) | **I1129** 401 et 403 à `opA`, faille là puis corrigée ; victime d'idor seule ; ensuite session renouvelée | `session_expired`, puis `CONFIRMED` ou `REJECTED` |
+| B1 | **I1129** `…the_code_of_the_attack_excuses_no_control` (huit familles, 401 et 403) ; `…nor_does_another_control` (path_traversal) | `session_expired` |
+| B1, sens inverse | **I1130** `…what_the_control_always_got_refutes` (401 et 403) ; `…the_401_the_attack_always_got_refutes` ; huit familles | `REJECTED` |
 | séries mixtes | **I1129** serveur corrigé, un seul 429, à CHAQUE position, onze familles | `rate_limited`, sauf la requête sans jeton de jwt |
 | (v) | **I1130** 403, 404, 422 à la seule attaque ; 401 à la seule attaque ; 404, 410, 302, 200 partout ; codes vus par la preuve ; csrf en POST ; setter | `REJECTED`, sauf 401 à un paramètre et 5xx/401 du setter |
 | (vi) | **I1130** preuve anonyme, 401 et 403 ; I1106 et I1125 pour le 2xx | `REJECTED` |
 | autres chemins | **I1131** quarantaine (8 requêtes, tous marqués, puis `CONFIRMED`), table de `_quarantined`, MCP, campagne, automatique | la marque |
-| ordre, fuite | **I1132** ordre des raisons dans les deux sens ; BH77 et BH83 d'abord ; signal vu ⇒ `CONFIRMED` ; `_spilt` vide | |
-| les sondes | **I1133** `answers` égale, dans l'ordre, les codes envoyés par le site ; rôles attendus | |
+| ordre, fuite | **I1132** ordre des raisons dans les deux sens ; bornes : 599 marqué, 499, 600, 408 et 425 non ; BH77 et BH83 d'abord ; signal vu ⇒ `CONFIRMED` ; `_spilt` vide | |
+| les sondes | **I1133** `answers` égale, dans l'ordre, les codes envoyés par le site ; rôles attendus ; `…a_control_has_one_name` : la table des rôles ci-dessus, sur les cas de RE1 et le second ordre | |
 | (vii) | I1104 à I1128 | inchangés, sauf ci-dessous |
 
 **Tests amendés, et rien de plus** (les seuls rouges MESURÉS) :
 - I1112 : les quatre lignes `LIMIT` deviennent `session_expired`.
 - I1111 : `_no_answer` lit `proven_labels` et n'est appelée que par `_settle` ; `_quarantined` par les onze ; raisons ajoutées à la liste close.
 - I1116 : le cas du point 8, renommé `…a_refused_own_object_is_an_expired_session`.
-- I1117 : `_settle` égale celle d'avant, MOINS l'instruction ajoutée ; `cross_user_read` et `_untestable` restent comparées à l'arbre de travail.
+- I1117 : `_settle` égale celle d'avant, MOINS l'instruction ajoutée et la phrase du point 12 ; `cross_user_read` et `_untestable` restent comparées à l'arbre de travail.
 - `test_availability_breaker.py` : I645(c) et I646(d), nouvelle issue ; I652(b), `ORIGIN_QUARANTINED` admis une fois dans `pipeline.py` ; I659(a) et (b), épingle de `csrf_probe.py` lue sur le commit `7999582`.
 - `test_hunter_toolbelt.py` : I669, I673, I683, `csrf_probe.py` exclu par fichier, compensé par I1133.
 - `test_cost_control.py` (I797) et `test_partial_refused.py` : `error` porte le motif du refus.
 
-**Mutants** (chacun ⇒ au moins un test rouge ; tous MESURÉS sur le prototype) : M1 `_no_answer` retirée ; M2 5xx réduit à 500 ; M3 503 rendu `server_error` ; M4 429 pris pour une réponse ; M5 codes de la preuve ignorés ; M6 rôle ignoré ; M7 401 à un paramètre pris pour une réponse ; M8 403 à un paramètre pris pour une expiration ; M9 403 au contrôle pris pour une réponse ; M10 expiration sans identité dans la preuve ; M11 codes avant session ; M12 BH84 avant BH77 et BH83 ; M13 marqué bien que confirmé ; M14 quarantaine ignorée ; M15 un site sur onze oublié (cors) ; M16 dernière réponse seule ; M17 première réponse seule ; M18 idor non lu ; M19 formulaire csrf en POST pris pour un contrôle ; M20 envoi csrf sans jeton pris pour un paramètre ; M21 setter non rapporté ; M22 requête sans jeton de jwt rapportée ; M23 motif du refus perdu ; M24 toutes les réponses doivent être en erreur ; M25 404 pris pour une erreur ; M26 session de la victime ignorée ; M27 une sonde oublie ses attaques (cmdi) ; M28 étapes anonymes de la preuve comptées ; M29 5xx déjà vu par la preuve exempté ; M30 quarantaine avant les faits ; M31 tout refus pris pour une quarantaine ; M32 jeton forgé pris pour un paramètre.
+**Mutants** (chacun ⇒ au moins un test rouge ; tous MESURÉS sur le prototype) : M1 `_no_answer` retirée ; M2 5xx réduit à 500 ; M3 503 rendu `server_error` ; M4 429 pris pour une réponse ; M5 codes de la preuve ignorés ; M6 rôle ignoré ; M7 401 à un paramètre pris pour une réponse ; M8 403 à un paramètre pris pour une expiration ; M9 403 au contrôle pris pour une réponse ; M10 expiration sans identité dans la preuve ; M11 codes avant session ; M12 BH84 avant BH77 et BH83 ; M13 marqué bien que confirmé ; M14 quarantaine ignorée ; M15 un site sur onze oublié (cors) ; M16 dernière réponse seule ; M17 première réponse seule ; M18 idor non lu ; M19 formulaire csrf en POST pris pour un contrôle ; M20 envoi csrf sans jeton pris pour un paramètre ; M21 setter non rapporté ; M22 requête sans jeton de jwt rapportée ; M23 motif du refus perdu ; M24 toutes les réponses doivent être en erreur ; M25 404 pris pour une erreur ; M26 session de la victime ignorée ; M27 une sonde oublie ses attaques (cmdi) ; M28 étapes anonymes de la preuve comptées ; M29 5xx déjà vu par la preuve exempté ; M30 quarantaine avant les faits ; M31 tout refus pris pour une quarantaine ; M32 jeton forgé pris pour un paramètre. **v1.120.1**, MESURÉS aussi : M33 contrôle excusé par toute requête (la règle de v1.120) ; M34 contrôle excusé par un autre contrôle ; M35 401 à un paramètre jamais excusé ; M36 excusé par un paramètre seul ; M37 et M38 borne basse à 501, à 499 ; M39 et M40 borne haute à 598, à 600 ; M41 plafond à 503 ; M42 contrôle renommé dans la preuve (ssti) ; M43 docstring de `_settle` changée ; M5 et M28 rejoués.
 
 ### BH84.5 Liste close
 
@@ -32346,18 +32382,20 @@ Dans `tests/test_validate_untestable.py` (`Bench`, `Model` ; `Flaws` gagne `faul
 
 Aucun golden, aucune fixture, ni `idor_probe.py`, ni `autohunt.py`, ni `cli.py`. Tout autre rouge, ou un fichier hors liste ⇒ STOP et signaler. Aucune garde de périmètre neuve (§BH82.5) : le reviewer vérifie `git diff --name-only 7999582..HEAD` contre ce tableau plus `PLAN.md`.
 
-**Prototype** (clone jetable, `README.md` et `SHAKEDOWN.md` compris) : `./scripts/check.sh` vert, 22679 passed, 2 skipped, 170 fichiers mypy, le 2026-12-30. Le lead en garde le correctif, à reprendre tel quel.
+**Prototype** de v1.120.1 (clone jetable de `2401ee6`, `README.md` et `SHAKEDOWN.md` compris) : `./scripts/check.sh` vert, 22772 passed, 2 skipped, le 2026-12-30. Correctif à reprendre tel quel.
 
 **Livraison** : core-engineer, un seul commit `fix`. `./scripts/check.sh` vert, `BUGHUNTER_STATE_DIR` non défini. Reviewer PASS puis verifier PASS (contexte frais, sans commande destructive). Ni merge, ni push, ni `--no-verify`.
 
 ### BH84.6 Hypothèses et limites
-- **hyp. 1480** — v1.120, I1129–I1133 et hyp. 1480–1489 vérifiés libres sur toutes les branches locales et distantes le 2026-12-30.
+- **hyp. 1480** — v1.120, I1129–I1133 et hyp. 1480–1491 vérifiés libres sur toutes les branches locales et distantes le 2026-12-30.
 - **hyp. 1481** — LIMITE, hors des codes de la carte : une session expirée dite par un 302 vers la connexion, ou par une page de connexion en 200, réfute encore. MESURÉ, onze familles pour 302, dix pour 200. **Un vrai draft peut encore être perdu ainsi.** Un 302 est aussi une réponse normale ; piste : le contrôle a changé de code depuis la preuve.
 - **hyp. 1482** — SUIVI, préexistant, hors carte : la onzième. jwt CONFIRME à tort quand tout porteur d'un jeton reçoit une page de connexion en 200 et l'anonyme un 401. MESURÉ avant et après.
 - **hyp. 1483** — CONSÉQUENCE du point 4 de §BH84.3 : faux positif gardé en `draft` si le correctif plante toujours sur l'attaque. MESURÉ, onze familles.
 - **hyp. 1484** — LIMITE : draft prouvé en anonyme, re-testé avec une identité expirée dont le 401 ferme une page publique ⇒ `retracted`. La preuve ne nomme personne, §BH83.3 point 6. MESURÉ (xss). **Un vrai draft peut encore être perdu ainsi.**
-- **hyp. 1485** — LIMITE : csrf en POST, session expirée dite par un 403 ⇒ `retracted` ; indiscernable d'un serveur corrigé.
+- **hyp. 1485** — LIMITE : csrf en POST, session expirée dite par un 403 ⇒ `retracted` ; indiscernable d'un serveur corrigé. **(v1.120.1)** En GET, l'inverse : si l'URL nue du formulaire répond 401 ou 403 à une session SAINE, un faux positif reste en `draft`, `session_expired`, à jamais. MESURÉ (401). La preuve de csrf ne garde aucun code, donc rien ne l'excuse ; y ajouter ce code toucherait `tools/proof.py` (gelé) et ne sauverait pas les drafts déjà écrits.
 - **hyp. 1486** — LIMITE : `session_expired` nomme la cause la plus probable. Un compte aux droits retirés, une IP bannie ou un WAF qui répond 401 donnent la même marque.
 - **hyp. 1487** — INCHANGÉ : serveur qui raccroche, limite de débit LOCALE, sonde jamais appelée, preuve anonyme ⇒ `retracted` (hyp. 1414). Aucune réponse n'existe : hors des codes de la carte, mais **un vrai draft peut encore être perdu ainsi.**
 - **hyp. 1488** — SUIVI, préexistant, hors carte : au `hunt`, les mêmes erreurs donnent « rien trouvé » et l'endpoint est noté testé. MESURÉ (xss) : `hunt` sous 500, puis serveur sain et vulnérable : le second `hunt` envoie ZÉRO requête, aucun finding. **Une vraie faille peut être manquée ainsi.** BH84 ne touche pas `hunt`.
-- **hyp. 1489** — LIMITE : 419 (Laravel) et 440 (IIS) disent une session expirée hors standard ; ils réfutent.
+- **hyp. 1489** — LIMITE : 419 (Laravel) et 440 (IIS) disent une session expirée hors standard ; ils réfutent. **(v1.120.1)** De même 408 (délai dépassé) et 425 (trop tôt), qui sont passagers mais hors des codes de la carte : **un vrai draft peut encore être perdu ainsi.**
+- **hyp. 1490** — **(v1.120.1)** LIMITE : si le contrôle recevait DÉJÀ ce 401 ou 403 au `hunt`, une session expirée par le même code réfute ; de même un 401 aux seuls paramètres quand la preuve l'avait vu. Les codes sont les mêmes qu'après un correctif. **Un vrai draft peut encore être perdu ainsi.**
+- **hyp. 1491** — **(v1.120.1)** SUIVI, préexistant, hors carte : jwt tient tout code hors 2xx de la requête sans jeton pour un refus. MESURÉ : endpoint qui répond 200 quel que soit le jeton, un seul 404, 429, 500 ou 503 à cette requête, au `hunt` puis au `validate` ⇒ **`CONFIRMED` à tort** ; témoin, 200 à cette requête : aucun draft. Piste : n'y accepter que 401 ou 403.
