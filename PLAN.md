@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.120.2 — BH84 (validate-error-response, §BH84, CONTRAT ; v1.120.2 = l'écriture inoffensive d'une sqli de second ordre est un contrôle, et limites ajoutées ; v1.120.1 = un code déjà vu par la preuve n'excuse un contrôle que s'il vient du MÊME contrôle, défaut bloquant B1 de la revue ; base `7999582` post-BH83, branche `fix/bh84-validate-error-response`) : au `validate`, une réponse d'erreur (5xx, 429, 503) ou un 401/403 de session expirée réfutait un vrai draft. Désormais elle ne réfute rien : le draft reste `draft`, preuve d'origine intacte, marqué `INCONCLUSIVE:server_error`, `:rate_limited`, `:unavailable` ou `:session_expired`. Le 401/403 ne compte que si la preuve nomme une identité, et sur une requête où cette identité n'a rien falsifié : le refus d'un jeton forgé ou de l'objet d'autrui réfute toujours, comme un 404. Une quarantaine S18-E ne réfute plus non plus (hyp. 821 : le lead applique le texte de la carte, contre la décision du 2026-12-15 ; à remontrer à l'utilisateur). Dix sondes notent le code de chaque réponse ; `_settle` tranche. ZONE GELÉE non touchée, aucun golden. Ferme hyp. 1412 et 1478. I1129–I1133, hyp. 1480–1494. Débloque core-engineer, puis reviewer, puis verifier.**
+> **Statut : v1.121 — BH85 (BETA — architecture en lanes WSTG, §BH85, CONTRAT / ÉTAPE 0 + interfaces GELÉES ; base `dbb2daa` post-BH84, branche `feat/bh85-wstg-lanes`) : le hunt généraliste CONVERGE trop tôt (un seul contexte, toutes classes mêlées). BH85 introduit des « lanes » par classe WSTG, DERRIÈRE un flag BETA `BUGHUNTER_LANES_BETA` (défaut OFF ⇒ hunt actuel strictement inchangé, octet pour octet). ON : les leads sont routés (`router.resolve`) vers les seules lanes dont le `signal` est PROUVABLE par bughunter ; un dispatcher à concurrence bornée (`BUGHUNTER_LANE_CONCURRENCY`, défaut 3 ; timeout/retry borné/give-up, aucune boucle infinie) exécute chaque lane via un spécialiste à CONTEXTE FILTRÉ (ne reçoit QUE les leads de sa lane + le SKILL.md de sa lane, jamais la vue globale) ; triage puis escalade réutilisent le `validate` existant ; le report gagne un INDEX DE COUVERTURE WSTG (12 catégories, statut testé / non-applicable / hors-périmètre). MVP = plomberie + 3 lanes de bout en bout : INPV-01 Reflected XSS (`marker_raw_reflection`, `xss_probe`), INPV-05 SQLi (`boolean_differential`/erreur/`timing_differential`, `sqli_probe`), AUTHZ-04 IDOR (`config_vertical`, vertical idor existant). Modèle configurable PAR LANE (jamais Opus en dur). CLEAN-ROOM (inspiration CyberStrike AGPL-3.0 : AUCUNE ligne/texte copié ; méthodo depuis OWASP WSTG 4.2 CC BY-SA / PortSwigger / CWE). ZONE GELÉE non touchée. CETTE carte GÈLE les interfaces (schémas + signatures + layout `orchestrator/lanes/` + flags env) ; ÉTAPE 0 : couture confirmée `cli.py::cmd_hunt`, flag faisable, aucune archi lane préexistante. Débloque core-engineer. I1134–I1140, hyp. 1495–1502. Ni merge, ni push.**
+>
+> **Historique — v1.120.2 — BH84 (validate-error-response, §BH84, CONTRAT ; v1.120.2 = l'écriture inoffensive d'une sqli de second ordre est un contrôle, et limites ajoutées ; v1.120.1 = un code déjà vu par la preuve n'excuse un contrôle que s'il vient du MÊME contrôle, défaut bloquant B1 de la revue ; base `7999582` post-BH83, branche `fix/bh84-validate-error-response`) : au `validate`, une réponse d'erreur (5xx, 429, 503) ou un 401/403 de session expirée réfutait un vrai draft. Désormais elle ne réfute rien : le draft reste `draft`, preuve d'origine intacte, marqué `INCONCLUSIVE:server_error`, `:rate_limited`, `:unavailable` ou `:session_expired`. Le 401/403 ne compte que si la preuve nomme une identité, et sur une requête où cette identité n'a rien falsifié : le refus d'un jeton forgé ou de l'objet d'autrui réfute toujours, comme un 404. Une quarantaine S18-E ne réfute plus non plus (hyp. 821 : le lead applique le texte de la carte, contre la décision du 2026-12-15 ; à remontrer à l'utilisateur). Dix sondes notent le code de chaque réponse ; `_settle` tranche. ZONE GELÉE non touchée, aucun golden. Ferme hyp. 1412 et 1478. I1129–I1133, hyp. 1480–1494. Débloque core-engineer, puis reviewer, puis verifier.**
 >
 > **Historique — v1.119.2 — BH83 (validate-proof-identity, §BH83, CONTRAT ; v1.119.2 = une ABSENCE de résultat ne réfute plus un draft prouvé avec une identité, idor compris, et la preuve de csrf nomme le label que la sonde a reçu ; base `af4171b` post-BH82, branche `fix/bh83-validate-proof-identity`) : `validate` rétractait un vrai draft prouvé AVEC une identité quand la verticale n'en nommait plus aucune : re-test anonyme, 401, « réfuté ». Désormais un draft dont la PREUVE nomme une identité n'est réfuté que par un appel de sonde qui a rendu un résultat ET porté ces labels ; sinon il reste `draft`, marqué `INCONCLUSIVE:identity_not_carried` ou `INCONCLUSIVE:no_result`, preuve d'origine intacte, exit 0. Un signal vu, même en anonyme, confirme toujours. Preuve sans identité : inchangé en tout. Tout est dans `orchestrator/pipeline.py` ; `_settle`, `_untestable` et la zone gelée ne changent pas. DÉCISION DE L'UTILISATEUR, contraire au point 1 de §BH77.5 et à hyp. 1420. Un golden change : deux entrées (§BH83.5). Ferme hyp. 1466, 1413, 1415 et 1471. I1123–I1128, hyp. 1467–1479. Débloque core-engineer, puis reviewer, puis verifier.**
 >
@@ -746,6 +748,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.121 (2026-12-30, BH85 — architecture en lanes WSTG, BETA ; ÉTAPE 0 + interfaces GELÉES)** : architect. PLAN SEUL (aucun code de feature). Couture confirmée (`cli.py::cmd_hunt`, entre le chargement des leads et la branche PURE AUTO), flag `BUGHUNTER_LANES_BETA` faisable (OFF = défaut = non-régression stricte), aucune archi lane préexistante (`grep lane` = 0). Gèle : layout `orchestrator/lanes/` (`schema/registry/router/specialist/dispatcher/coverage`), schéma de frontmatter de lane + `_lanes_manifest.json`, `resolve(lead) -> [Lane]` avec gate de prouvabilité, API dispatcher bornée (concurrence/timeout/retry/give-up, injectable sans LLM), spécialiste à contexte filtré, index de couverture WSTG (12 catégories), modèle par lane (jamais Opus en dur). 3 lanes MVP décrites (INPV-01, INPV-05, AUTHZ-04) + ~15 lanes de suivi listées. Clean-room, zone gelée intacte, benign. Débloque core-engineer. I1134–I1140, hyp. 1495–1502.
 - **v1.120.2 (2026-12-30, BH84 — l'écriture inoffensive est un contrôle)** : reviewer PASS, verifier PASS avec deux pertes non déclarées. D1, CORRIGÉ : sqli de second ordre, écriture derrière une connexion, lecteur public, session expirée en 403 ⇒ `retracted` ; rôle `setter` ajouté aux contrôles. D2, DÉCLARÉ : session morte au milieu de la série (hyp. 1492). Point 2 et hyp. 1485 rectifiés, hyp. 1487, 1489 et 1490 complétées. AJOUTÉ : M44–M47, hyp. 1492–1494. Débloque core-engineer.
 - **v1.120.1 (2026-12-30, BH84 — un contrôle n'est excusé que par lui-même)** : revue, tour 1, CHANGES. B1, bloquant, REPRODUIT par exécution : une faille montrée sur une page 403 ou 401 sous un contrôle à 200, puis la session expirée par ce même code ⇒ `retracted`, huit familles. AMENDÉ : règle A et point 3 (§BH84.2, §BH84.3), phrase sur les requêtes non rapportées, texte de README et SHAKEDOWN, docstring de `_settle` et I1117, codes de test 520, 599, 499 et 600, hyp. 1485 et 1489. AJOUTÉ : M33–M43, hyp. 1490 et 1491. Débloque core-engineer.
 - **v1.120 (2026-12-30, BH84 validate-error-response — une erreur n'est pas une réfutation)** : contrat architect, base `7999582`, branche `fix/bh84-validate-error-response`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, onze familles, vraie CLI, plus campagne, MCP et `validate` automatique. AJOUTÉ : `pipeline._no_answer` (lue par `_settle` seul) et `pipeline._quarantined` (les onze sites) ; `facts["answers"]` dans dix sondes ; `StepResult.error` = motif d'un refus de la garde (`None` avant). AMENDÉ : §BH83.3 (texte de README et SHAKEDOWN), I646(d), I645(c), I1112 (quatre lignes LIMIT), un cas d'I1116. I1129–I1133, M1–M32, hyp. 1480–1489. Débloque core-engineer.
@@ -32414,3 +32417,368 @@ Aucun golden, aucune fixture, ni `idor_probe.py`, ni `autohunt.py`, ni `cli.py`.
 - **hyp. 1492** — **(v1.120.2)** LIMITE, relevée par le verifier : session qui meurt au MILIEU de la série, après le contrôle, et répond 403 (toutes les familles), ou 401 aussi pour idor (sur la seule lecture croisée), jwt (dès les jetons altérés) et csrf (dès le premier envoi sans jeton) ⇒ `retracted`. Ce sont les codes d'un serveur corrigé (I1130). Au plus le draft en cours quand la session meurt ; les suivants ont un contrôle refusé. **Un vrai draft peut encore être perdu ainsi.** SUIVI : rejouer le contrôle à la fin de la série.
 - **hyp. 1493** — **(v1.120.2)** PRIX du point 2 de §BH84.3 : un serveur corrigé qui répond 401 à la seule attaque garde un faux positif en `draft`, tant qu'il répond ainsi. MESURÉ (I1130, huit familles).
 - **hyp. 1494** — **(v1.120.2)** CONSÉQUENCE du point 3 : une page déjà en 500 ou 503 dans la preuve, et qui l'est encore une fois corrigée, garde un faux positif en `draft` sans limite de temps : aucun code d'erreur n'est excusé.
+
+---
+
+## §BH85 — BETA : architecture en lanes WSTG (routeur + dispatcher + spécialistes à contexte filtré)
+
+> CONTRAT GELÉ par l'architect (ÉTAPE 0 + interfaces). Le core-engineer suit ces schémas/signatures
+> à l'octet. Clean-room : inspiration CyberStrike (AGPL-3.0) mais AUCUNE ligne ni fichier skill
+> copié ; toute méthodo vient d'OWASP WSTG 4.2 (CC BY-SA), PortSwigger, CWE. Si le classifier bloque
+> une action ⇒ RESPECTER, rapporter, s'arrêter.
+
+### BH85.0 Ce que BH85 fait, et ce qu'il NE touche pas
+- **But** : corriger la convergence précoce du hunt généraliste. Une « lane » = une classe WSTG
+  avec SA méthodo (SKILL.md) et SON signal prouvable. Un spécialiste par lane ne voit QUE sa
+  tranche de leads + son SKILL.md (contexte filtré), jamais la vue globale.
+- **Entièrement derrière un flag BETA.** OFF (défaut) ⇒ le hunt actuel est strictement inchangé
+  (requêtes, findings, codes de sortie, stdout/stderr identiques octet pour octet). ON ⇒ voie lanes.
+- **MVP** = plomberie (4 composants + index couverture) + 3 lanes de bout en bout. Les ~15 autres
+  lanes = cartes de suivi (§BH85.7).
+- **ZONE GELÉE, non touchée** : `tools/http.py`, `tools/proof.py`, `tools/emit_finding.py`,
+  `Evidence`, le scrub, `memory/replay.py`, `memory/ledger.py`. Les sondes (`xss_probe`,
+  `sqli_probe`, vertical idor) et `validate` sont RÉUTILISÉS tels quels, jamais modifiés.
+- **Benign-only** : aucune exfiltration, aucun état modifié ; seulement ce que bughunter sait
+  PROUVER (sonde inerte en bande, ou vertical config-driven). Au-delà ⇒ l'humain escalade.
+
+### BH85.1 ÉTAPE 0 — cadrage (VÉRIFIÉ)
+1. **Couture d'intégration** : `src/bughunter/cli.py::cmd_hunt`. Les leads sont chargés une fois
+   (`raw_leads = load_leads(args.target)`, L1369) et projetés (`auto_eligibles = eligible_leads(...)`,
+   L1370–1373), AVANT la branche PURE AUTO (L1376). La voie lanes s'insère comme une NOUVELLE
+   branche gardée, juste APRÈS L1373 et AVANT L1376 :
+   ```python
+   # BH85 (§BH85.2) : voie lanes BETA. OFF (défaut) ⇒ ce bloc est inerte, chemin existant intact.
+   if _lanes_beta_enabled():
+       return _run_lanes_hunt(args, accounts=accounts, raw_leads=raw_leads,
+                              configured_families=configured_families)
+   ```
+   `_lanes_beta_enabled()` lit `BUGHUNTER_LANES_BETA` ∈ {"1","true","yes","on"} (insensible à la
+   casse) ; tout le reste, y compris l'ABSENCE, ⇒ `False`. Flag OFF ⇒ `cmd_hunt` est octet pour
+   octet l'actuel (le `if` n'est jamais pris). `accounts`, `raw_leads`, `configured_families` sont
+   déjà calculés au-dessus : AUCUN read en double. C'est le SEUL point d'édition de `cmd_hunt`.
+2. **Faisabilité du flag** : OUI. Le flag est lu par `_lanes_beta_enabled()` (pur, sans effet de
+   bord). Quand ON, `_run_lanes_hunt` possède TOUTE la voie hunt (router → dispatcher →
+   spécialistes → triage via `validate` → escalade → report+couverture) et RETOURNE ; le chemin
+   legacy n'est pas emprunté. DÉCISION (hyp. 1495) : au MVP, ON fait que les lanes possèdent le
+   hunt entier (pas de coexistence partielle avec les verticals config) — contrat le plus net.
+3. **Aucune archi lane préexistante** : `grep -rin "\blane\b" src/bughunter` = 0 hit ; pas de
+   `skills/lanes/`, pas d'index de couverture WSTG. CHAMP LIBRE : rien à écraser.
+
+### BH85.2 Layout de module GELÉ (`src/bughunter/orchestrator/lanes/`)
+Nouveau paquet, aucun des fichiers n'existe encore :
+```
+src/bughunter/orchestrator/lanes/
+  __init__.py       # exporte Lane, Signal, LaneScope, LaneLead, load_lane_registry,
+                    #   resolve, build_lane_task, dispatch_lanes, wstg_coverage, render_coverage
+  schema.py         # dataclasses GELÉES + Literals (Signal, LaneScope) + LaneSelector
+  registry.py       # load_lane_registry : _lanes_manifest.json + frontmatter des SKILL de lane
+  router.py         # resolve(lead, lanes, provable) -> list[Lane] + gate de prouvabilité
+  specialist.py     # build_lane_task(lane, leads, ...) -> Task (contexte filtré)
+  dispatcher.py     # dispatch_lanes(...) : concurrence bornée, timeout, retry borné, give-up
+  coverage.py       # WSTG_CATEGORIES (12) + wstg_coverage(...) + render_coverage(...)
+```
+Les lanes (SKILL.md + manifest) vivent sous :
+```
+src/bughunter/skills/lanes/
+  _lanes_manifest.json           # la liste des lanes (progressive disclosure, headers seuls)
+  INPV-01/SKILL.md               # Reflected XSS (MVP)
+  INPV-05/SKILL.md               # SQLi (MVP)
+  AUTHZ-04/SKILL.md              # IDOR (MVP)
+```
+`cli.py` gagne SEULEMENT : `_lanes_beta_enabled()` (pur) et `_run_lanes_hunt(...)` (orchestration,
+qui n'appelle que des API publiques de `orchestrator/lanes/`, `validate` et l'API d'escalade
+existante). Aucun autre fichier `src/` n'est modifié (hors les 3 SKILL.md + le manifest neufs).
+
+### BH85.3 Flags d'environnement GELÉS
+| Env | Défaut | Rôle |
+|---|---|---|
+| `BUGHUNTER_LANES_BETA` | absent ⇒ OFF | arme la voie lanes ; OFF = non-régression stricte |
+| `BUGHUNTER_LANE_CONCURRENCY` | `3` | nombre MAX de spécialistes en vol (borne dure) |
+| `BUGHUNTER_LANE_TIMEOUT_SECONDS` | `180` | timeout mural PAR dispatch de lane |
+| `BUGHUNTER_LANE_MAX_RETRIES` | `1` | retries bornés par dispatch, puis give-up (fin) |
+Toute valeur invalide (non entière, ≤ 0 pour concurrency/timeout ; < 0 pour retries) ⇒ refus
+AVANT toute requête (exit 2), jamais un défaut silencieux. Le flag BETA n'est lu qu'une fois.
+
+### BH85.4 Schéma de frontmatter de lane + `_lanes_manifest.json` (GELÉ)
+Frontmatter YAML en tête de chaque `skills/lanes/<wstg_id>/SKILL.md` :
+```yaml
+---
+name: reflected-xss           # identifiant court, unique
+wstg_id: WSTG-INPV-01         # id WSTG complet (== dossier)
+category: INPV                # la lane = sa catégorie WSTG (l'une des 12)
+cwe: ["CWE-79"]               # liste, non vide
+owasp_wstg_ref: "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting"
+tags: ["xss", "reflected", "search param", "echo"]   # formes de lead qui activent la lane
+signal: marker_raw_reflection # l'un des 6 ci-dessous ; PROUVABLE par bughunter
+scope: in-band                # in-band | config-driven | passive
+lead_selector:                # §BH85.5 : comment un lead est reconnu pour la lane
+  vuln_classes: ["xss"]
+  require_param: true
+  require_path: false
+  require_config: false
+  param_hints: ["q", "search", "query", "message", "name"]
+prerequisites: ["recon"]      # phases/lanes requises avant (léger au MVP)
+chains_with: []               # lanes avec lesquelles chaîner (autorisation humaine requise)
+severity: MEDIUM              # CRITICAL|HIGH|MEDIUM|LOW|INFO
+benign: true                  # TOUJOURS true (invariant)
+model: null                   # §BH85.6 : tier/phase de routing ; null ⇒ carte `hunt`. JAMAIS un nom de modèle en dur
+budget_tokens: 2900
+version: 1
+source: ["https://owasp.org/...", "https://portswigger.net/..."]   # sources libres uniquement
+---
+```
+`signal` ∈ `{marker_raw_reflection, boolean_differential, timing_differential, operator_differential,
+config_vertical, passive_observation}`. `scope` ∈ `{in-band, config-driven, passive}`.
+`_lanes_manifest.json` = tableau JSON de headers (progressive disclosure, comme `skills/_manifest.json`
+qui n'expose que `name`+`description`+`triggers`) ; chaque entrée : `{name, wstg_id, category,
+description, signal, scope, tags, severity, path, budget_tokens}`. Le CORPS du SKILL.md (méthodo)
+n'est injecté QUE pour la lane active, via `load_skill_md`. Corps obligatoire (titres, dans l'ordre) :
+`Classe de vuln (générale)` / `Sélection de lead` / `Sonde INERTE` / `Signal de confirmation` /
+`Frontière — escalade humaine` / `Références`.
+
+### BH85.5 Signatures GELÉES (`schema.py`, `registry.py`, `router.py`, `specialist.py`, `dispatcher.py`, `coverage.py`)
+```python
+# schema.py
+from typing import Literal, Protocol, Callable
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+Signal = Literal["marker_raw_reflection", "boolean_differential", "timing_differential",
+                 "operator_differential", "config_vertical", "passive_observation"]
+LaneScope = Literal["in-band", "config-driven", "passive"]
+
+@dataclass(frozen=True)
+class LaneSelector:
+    vuln_classes: tuple[str, ...]      # vuln_class(es) de lead qui activent la lane
+    require_param: bool = False        # le lead DOIT porter un param
+    require_path: bool = False         # le lead DOIT porter un path
+    require_config: bool = False       # la lane a besoin d'une config (ex. idor id_map)
+    param_hints: tuple[str, ...] = ()  # noms de param à haut signal (additif, jamais exclusif)
+    tags: tuple[str, ...] = ()         # tags de lead additionnels
+
+@dataclass(frozen=True)
+class Lane:
+    name: str
+    wstg_id: str
+    category: str                      # l'une des 12 catégories WSTG
+    cwe: tuple[str, ...]
+    owasp_wstg_ref: str
+    tags: tuple[str, ...]
+    signal: Signal
+    scope: LaneScope
+    lead_selector: LaneSelector
+    prerequisites: tuple[str, ...]
+    chains_with: tuple[str, ...]
+    severity: str
+    benign: bool                       # invariant : toujours True (sinon la lane est refusée au chargement)
+    model: str | None                  # tier/phase de routing ; None ⇒ carte `hunt`
+    skill_path: str                    # chemin du SKILL.md de la lane (relatif à skills/)
+    budget_tokens: int
+
+@dataclass(frozen=True)
+class LaneLead:
+    """Normalisation d'UNE entrée leads.json / d'un point config-driven pour le routeur."""
+    host: str
+    path: str | None
+    param: str | None
+    vuln_class: str
+    signal: str
+    tags: tuple[str, ...]
+    endpoint_ids: tuple[str, ...]
+
+# registry.py
+from pathlib import Path
+LANES_MANIFEST: str = "_lanes_manifest.json"
+def load_lane_registry(lanes_root: Path) -> list[Lane]: ...
+    # lit _lanes_manifest.json + le frontmatter de chaque SKILL.md ; fail-closed, borné (mirror
+    # de context.load_manifest/autohunt.load_leads) ; une lane dont benign != true, au signal/scope
+    # inconnu, ou au frontmatter illisible est IGNORÉE (jamais une exception). Ordre déterministe (wstg_id).
+def lane_by_wstg(registry: Sequence[Lane], wstg_id: str) -> Lane | None: ...
+
+# router.py
+def resolve(lead: LaneLead, lanes: Sequence[Lane], *,
+            provable: Callable[[Lane], bool]) -> list[Lane]: ...
+    # Retourne, en ordre déterministe (wstg_id), les lanes dont le lead_selector MATCHE le lead ET
+    # dont provable(lane) est True. GATE DE PERTINENCE : une lane non prouvable (son signal n'est
+    # pas prouvable dans ce contexte) n'est JAMAIS routée, même si le selector matche (anti-bruit).
+    # Un lead peut toucher PLUSIEURS lanes. PUR : aucune I/O, aucune horloge, aucun modèle.
+
+class Provability(Protocol):
+    def __call__(self, lane: Lane) -> bool: ...
+
+def build_provability(*, has_param_probe: Callable[[str], bool],
+                      configured: frozenset[str]) -> Provability: ...
+    # in-band : prouvable ssi la sonde de la classe existe (has_param_probe).
+    # config-driven : prouvable ssi la config requise existe (lane.name/category ∈ configured,
+    #   ex. idor id_map d'accounts.json). passive : prouvable si l'observation est en bande.
+    # => AUTHZ-04 n'est routée QUE si accounts.json fournit l'id_map (exerce la gate).
+
+# specialist.py
+from bughunter.orchestrator.context import Task
+def build_lane_task(lane: Lane, leads: Sequence[LaneLead], *, max_steps: int,
+                    operator_context: str = "") -> Task: ...
+    # CONTEXTE FILTRÉ (invariant dur) : Task(agent=f"lane:{lane.name}", skill=lane.name,
+    #   goal=<but étroit à la classe>, state_slice={"wstg_id": lane.wstg_id,
+    #   "leads": [SEULEMENT les leads de CETTE lane]}, max_steps=..., operator_context=...).
+    # Le runner construit build_context avec skill_md = SEUL le SKILL.md de lane.name (jamais la
+    # vue globale, jamais le SKILL d'une autre lane). Le manifest headers reste progressive-disclosure.
+
+# dispatcher.py
+from bughunter.memory import Finding
+@dataclass(frozen=True)
+class LaneDispatch:
+    lane: Lane
+    leads: tuple[LaneLead, ...]        # déjà filtrés à cette lane
+
+@dataclass(frozen=True)
+class DispatchResult:
+    lane: str                          # wstg_id
+    status: Literal["done", "timeout", "gave_up", "skipped"]
+    findings: tuple[Finding, ...]
+    attempts: int                      # 1..(1+max_retries) ; borne dure, jamais infini
+    error: str | None                  # classe d'exception, jamais str(exc) (secret-free)
+
+class RunSpecialist(Protocol):
+    def __call__(self, dispatch: LaneDispatch) -> tuple[Finding, ...]: ...
+
+def dispatch_lanes(dispatches: Sequence[LaneDispatch], *, run_specialist: RunSpecialist,
+                   concurrency: int, timeout_seconds: float,
+                   max_retries: int) -> list[DispatchResult]: ...
+    # INVARIANTS : au plus `concurrency` spécialistes en vol à tout instant ; chaque dispatch a un
+    # timeout mural `timeout_seconds` ; en timeout/exception, retry jusqu'à `max_retries` puis
+    # status="gave_up" (jamais de boucle infinie : attempts <= 1+max_retries, TOTAL borné). Le
+    # dispatcher n'appelle JAMAIS un modèle lui-même : il n'appelle que `run_specialist`. En TEST,
+    # `run_specialist` est un stub déterministe (dry-run sans LLM) ; en prod il enveloppe la boucle
+    # ReAct avec la carte PAR LANE. Ordre de retour déterministe (wstg_id).
+
+# coverage.py
+@dataclass(frozen=True)
+class WstgCategory:
+    id: str        # ex. "INPV"
+    title: str
+
+WSTG_CATEGORIES: tuple[WstgCategory, ...] = (...)   # les 12, GELÉES (§BH85.8)
+
+@dataclass(frozen=True)
+class CoverageItem:
+    wstg_id: str                       # ex. "WSTG-INPV-01"
+    category: str                      # ex. "INPV"
+    status: Literal["tested", "not-applicable", "out-of-scope"]
+    lane: str | None                   # la lane qui couvre l'item, sinon None
+
+def wstg_coverage(lanes: Sequence[Lane], dispatched: Sequence[str]) -> list[CoverageItem]: ...
+    # énumère la taxonomie COMPLÈTE (12 catégories) ; un item est "tested" ssi une lane dispatchée
+    # le couvre ; sinon "not-applicable" (bughunter ne sait pas le prouver) ou "out-of-scope".
+def render_coverage(items: Sequence[CoverageItem]) -> str: ...
+    # bloc markdown pour le report : HONNÊTETÉ = dire explicitement ce qu'on NE teste PAS.
+```
+
+### BH85.6 Modèle PAR LANE (jamais Opus en dur)
+`Lane.model` est un nom de TIER ou de phase résolu via le routing EXISTANT (`llm/routing.py` :
+`PhaseRouting`/`ResolvedRouting`, phases routables `surface`/`hunt`/`validate`). `model: null`
+(défaut) ⇒ carte de la phase `hunt`. Le runner du spécialiste résout `lane.model` contre le
+`--routing` de l'opérateur ; absent du routing ⇒ retombe sur la carte `hunt`. AUCUN nom de modèle
+(Opus/Sonnet/…) n'est écrit dans le code, le frontmatter ou le manifest : défaut = petit modèle pour
+les lanes mécaniques, gros pour le triage, décidé par la carte/tier de l'opérateur. Prompt caching :
+le system-prompt + le SKILL.md partagés d'une lane sont mis en cache (mécanisme PC1 existant),
+rien figé.
+
+### BH85.7 Les 3 lanes MVP + les ~15 lanes de suivi
+**MVP (de bout en bout) :**
+| Lane | WSTG | signal | scope | sonde réutilisée | lead_selector (reconnaissance) |
+|---|---|---|---|---|---|
+| Reflected XSS | WSTG-INPV-01 | `marker_raw_reflection` | in-band | `xss_probe` | `vuln_classes=["xss"]`, `require_param`, `param_hints=[q,search,query,message,name,…]` |
+| SQLi | WSTG-INPV-05 | `boolean_differential` (+ erreur, `timing_differential` opt-in) | in-band | `sqli_probe` | `vuln_classes=["sqli"]`, `require_param`, `param_hints=[id,user,search,filter,sort,…]` |
+| IDOR | WSTG-ATHZ-04 | `config_vertical` | config-driven | vertical idor (`run_hunt`) | `vuln_classes=["idor"]`, `require_config` (id_map d'accounts.json) ; prouvable UNIQUEMENT si l'id_map existe |
+Gate de pertinence prouvée par les tests : un lead XSS-réfléchi route vers INPV-01 et PAS vers
+INPV-05 ; un lead SQL-paramétré vers INPV-05 ; un objet à id vers AUTHZ-04 — et AUTHZ-04 est
+REFUSÉE (non routée) si aucune id_map n'est configurée (signal non prouvable).
+
+**Suivi (~15 lanes, cartes à part — NON livrées au MVP) :** chaque lane = une classe + WSTG/CWE
+publiés, méthodo depuis OWASP WSTG 4.2 / PortSwigger / CWE, jamais box-tunée.
+1. WSTG-INPV-12 Command Injection (CWE-78, `xss`-like computed-marker ; sonde `cmdi_probe`).
+2. WSTG-INPV-18 SSTI (CWE-1336/94 ; sonde `ssti_probe` — marqueur arithmétique).
+3. WSTG-INPV-05 NoSQLi (CWE-943 ; `operator_differential`/`boolean_differential` ; sonde `nosqli_probe`).
+4. WSTG-ATHZ-01 Path Traversal (CWE-22 ; sonde `path_traversal_probe`).
+5. WSTG-CLNT-04 Open Redirect (CWE-601 ; sonde `open_redirect_probe`).
+6. WSTG-CLNT-07 CORS (CWE-942/346 ; `passive_observation` ; sonde `cors_probe`).
+7. WSTG-SESS-10 JWT (CWE-347 ; `operator_differential` ; sonde `jwt_probe`).
+8. WSTG-SESS-05 CSRF (CWE-352 ; MUTATING, `--enable-mutation`, humain opt-in ; sonde `csrf_probe`).
+9. WSTG-BUSL-* Business Logic (advisory ; jamais auto-prouvé, escalade humaine).
+10. WSTG-ATHN-* Authentication (passive/observation).
+11. WSTG-ATHZ-02 Privilege escalation (vertical config-driven, suivi d'AUTHZ-04).
+12. WSTG-SESS-* Session management (cookies flags — passive).
+13. WSTG-CONF-* Configuration (headers/méthodes — passive).
+14. WSTG-CRYP-* Weak TLS/crypto en transport (passive).
+15. WSTG-ERRH-* Error handling / fuite de stack (passive).
+Chacune n'est écrite QUE si son signal est prouvable par bughunter (sinon elle reste « non
+testée / non-applicable » dans l'index de couverture — honnêteté).
+
+### BH85.8 Index de couverture WSTG — les 12 catégories (GELÉES)
+`WSTG_CATEGORIES` (OWASP WSTG 4.2) : `INFO` (Information Gathering), `CONF` (Configuration & Deploy
+Mgmt), `IDNT` (Identity Mgmt), `ATHN` (Authentication), `ATHZ` (Authorization), `SESS` (Session
+Mgmt), `INPV` (Input Validation), `ERRH` (Error Handling), `CRYP` (Cryptography), `BUSL` (Business
+Logic), `CLNT` (Client-side), `APIT` (API Testing). Le report (ON) affiche la taxonomie COMPLÈTE,
+statut par item ∈ `{tested, not-applicable, out-of-scope}`, et nomme la lane qui teste chaque item
+testé. MVP : INPV-01, INPV-05 et ATHZ-04 = `tested` ; tout le reste = `not-applicable` ou
+`out-of-scope` (dire ce qu'on NE teste pas).
+
+### BH85.9 INVARIANTS (tests — serveur local, aucune cible réelle, injectables SANS LLM)
+- **I1134 — flag OFF = non-régression stricte** : `BUGHUNTER_LANES_BETA` absent/`0` ⇒ `cmd_hunt`
+  identique à `main` (mêmes requêtes, findings, stdout/stderr, codes de sortie). Test diff de
+  comportement avant/après sur les chemins PURE AUTO, verticals et free-hunt.
+- **I1135 — routeur correct et borné** : lead XSS-réfléchi ⇒ `[INPV-01]` (PAS INPV-05) ; lead
+  SQL-paramétré ⇒ `[INPV-05]` ; objet à id avec id_map ⇒ `[ATHZ-04]` ; SANS id_map ⇒ `[]` pour
+  AUTHZ-04 (gate de prouvabilité). Un lead peut toucher plusieurs lanes ; ordre déterministe.
+- **I1136 — contexte réellement filtré** : `build_lane_task(lane, leads).state_slice["leads"]` ne
+  contient QUE les leads de `lane` ; le runner charge SEUL `lane.name` comme skill_md ; aucun lead
+  ni SKILL d'une autre lane ne fuite (vérifié par inspection du Task et du contexte assemblé).
+- **I1137 — dispatcher borné/robuste SANS LLM** : `run_specialist` stub ⇒ au plus `concurrency`
+  en vol (compteur max observé) ; un stub qui pend ⇒ `timeout` ; qui lève ⇒ retry ≤ `max_retries`
+  puis `gave_up` ; `attempts` ∈ 1..(1+max_retries) ; AUCUNE boucle infinie (test borné en temps).
+- **I1138 — benign + preuve** : toute lane a `benign == true` ; aucun finding sans evidence capturé
+  (réutilise l'invariant memory existant) ; aucune valeur de secret dans `DispatchResult.error`
+  (classe d'exception seule).
+- **I1139 — index de couverture** : `wstg_coverage` énumère les 12 catégories ; les 3 lanes MVP
+  dispatchées sont `tested`, le reste `not-applicable`/`out-of-scope` ; `render_coverage` présent
+  et correct dans le report.
+- **I1140 — clean-room + zone gelée** : `git diff --name-only dbb2daa..HEAD` ⊆ {`PLAN.md`,
+  `src/bughunter/orchestrator/lanes/*`, `src/bughunter/skills/lanes/*`, `cli.py` (2 ajouts),
+  tests neufs} ; aucune trace de code/texte CyberStrike ; zone gelée (http.py, proof.py,
+  emit_finding.py, replay.py, ledger.py, Evidence, scrub) intacte.
+
+### BH85.10 Rôles et gate
+- **architect** (ici) : ÉTAPE 0 + interfaces GELÉES, PLAN SEUL.
+- **core-engineer** : implémente `orchestrator/lanes/*` + les 3 SKILL.md + `_lanes_manifest.json` +
+  les 2 ajouts de `cli.py`, suit §BH85.2–§BH85.8 à l'octet. Gate verte (ruff → mypy --strict →
+  pytest via `uv run`), `BUGHUNTER_STATE_DIR` non défini.
+- **reviewer** : flag OFF = zéro delta ; routeur borné et correct ; contexte réellement filtré ;
+  dispatcher borné/robuste ; benign ; zone gelée intacte ; clean-room. PASS/CHANGES.
+- **verifier** : passe adverse (sans commande destructive) — router un lead vers une lane non
+  prouvable (doit être refusé), faire fuiter la vue globale à un spécialiste, faire diverger
+  flag-OFF, faire tourner le dispatcher sans borne. PASS/FAIL.
+- Branche dédiée `feat/bh85-wstg-lanes`. NE PAS merger, NE PAS push, jamais `--no-verify`.
+
+### BH85.11 Hypothèses prises (ÉTAPE 0)
+- **hyp. 1495** — ON ⇒ `_run_lanes_hunt` possède le hunt ENTIER et retourne (pas de coexistence
+  partielle avec les verticals config au MVP). Rationale : contrat le plus net, non-régression
+  OFF triviale ; la coexistence fine est un suivi.
+- **hyp. 1496** — Les lanes réutilisent l'arbre `skills/` (`skills/lanes/`) et `context.load_skill_md`
+  / `load_manifest`, pas un nouveau mécanisme de disclosure. Rationale : un seul chemin de
+  progressive disclosure (contrainte 3).
+- **hyp. 1497** — `LaneLead` est une normalisation fine d'une entrée `leads.json` (+ un point
+  config-driven pour idor) ; `leads.json` reste `@1`, non touché. Rationale : zone de données
+  gelée, router PUR.
+- **hyp. 1498** — Dispatcher = `concurrency` bornée + timeout mural + retry borné, n'appelant que
+  `run_specialist` (injecté). Rationale : testable sans LLM = injecter un stub, pas un mode
+  « dry-run » caché dans la prod.
+- **hyp. 1499** — `Lane.model` résolu via le routing EXISTANT (tier/phase), `null` ⇒ carte `hunt`.
+  Rationale : model-agnostique, jamais Opus en dur (contrainte 2).
+- **hyp. 1500** — AUTHZ-04 (`config_vertical`) n'est prouvable que si l'id_map est configurée :
+  la gate de prouvabilité EST le mécanisme qui refuse une lane sans signal prouvable. Rationale :
+  anti-hallucination (contrainte 5) et exercice direct du test adverse du verifier.
+- **hyp. 1501** — `DispatchResult.error` = classe d'exception seule (jamais `str(exc)`), comme
+  `UnreachableSkip`. Rationale : secret-free par construction (contrainte 6).
+- **hyp. 1502** — Triage + escalade réutilisent `validate` et l'API d'escalade existants ; le
+  report gagne SEULEMENT le bloc de couverture. Rationale : zone gelée + un seul validateur
+  indépendant (contrainte 5).
