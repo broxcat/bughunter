@@ -746,13 +746,13 @@ _PLACEHOLDER: Final = re.compile(r"\{[^{}/]*\}|<[^<>/]*>")
 _DEFAULT_PORTS: Final = {"http": 80, "https": 443}
 # BH81 (PLAN §BH81.2 B): what some server cuts a query at; a ``;`` may be percent-encoded.
 _SEPARATOR: Final = re.compile("[;&]|%3b", re.IGNORECASE)
-# BH88 (PLAN §BH88.2): a placeholder of the LEAD, its braces percent-encoded or not. A ``"`` between
-# braces is JSON. Then a bare id, and what cuts a segment: the hole, and each character whose
-# percent-encoding changes the URL (RFC 3986 §2.2).
+# BH88 (PLAN §BH88.2): a placeholder the LEAD names, ``{uid}``, ``<int:id>`` or ``:id``, as written:
+# percent-encoded, it is text. Then a bare id, and what cuts a segment: the hole, each delimiter of
+# RFC 3986 §2.2, and ``|``, ``\``, ``^``, which httpx sends as written: none equals its encoding.
 _NAMED: Final = re.compile(
-    r"""(?:\{|%7B)[^{}/"]*?(?:\}|%7D)|<[^<>/]*>|(?<![^/=]):[\w-]+""", re.IGNORECASE)
+    r"[{<][*;+]?([^\W\d][\w. -]*)(?:[:=(][^{}<>/]*)?[}>]|(?<![^/=]):([^\W\d][\w-]*)")
 _PLAIN_ID: Final = re.compile("[0-9A-Za-z-]+")
-_FRAME: Final = re.compile(r"(\{id\}|[!$&'()*+,;=:@])")
+_FRAME: Final = re.compile(r"(\{id\}|[!$&'()*+,;=:@\[\]|\\^])")
 
 
 def _origin(url: str) -> tuple[str, str, int] | None:
@@ -837,19 +837,26 @@ def _frame(seg: str) -> list[str]:
     return [unquote(part, errors="surrogateescape") for part in _FRAME.split(seg)]
 
 
+def _with_holes(lead: str) -> str:
+    """``lead``, or a part of it, each placeholder it names written ``{id}``. A name that is itself
+    an id, as in a GUID between braces, names nothing: it is a value, left as it is."""
+    return _NAMED.sub(lambda m: m[0] if _is_id_segment(m[1] or m[2]) else "{id}", lead)
+
+
 def _same_path(asked: str, lead: str) -> bool:
     """R7 (PLAN §BH88.2), on two paths of as many segments: each segment of ``asked`` is the one
-    of ``lead``, except where the lead has an id. That is its ``{id}``; without any, its named
-    placeholders; without any of these either, ONE concrete id. A named placeholder may also be
-    pinned to a bare id: the lead gives no value to compare it with."""
-    concrete = not _NAMED.search(unquote(lead))
+    of ``lead``, except where the lead has an id. That is its ``{id}``, in the path or the query (a
+    fragment is never sent); without any, its named placeholders, where a bare id passes too, for
+    the lead gives no value to compare it with; without any of these either, ONE concrete id."""
+    sent = lead.partition("#")[0]
+    named, concrete = "{id}" not in sent, "{id}" not in _with_holes(sent)
     ours, theirs = ([seg for seg in urlsplit(url).path.split("/") if seg] for url in (asked, lead))
     for mine, its in zip(ours, theirs, strict=True):
         if _frame(mine) == _frame(its):
             continue
-        if "{id}" not in lead and _frame(mine) == _frame(_NAMED.sub("{id}", its)):
+        if named and _frame(mine) == _frame(_with_holes(its)):
             continue
-        if "{id}" not in its and _NAMED.fullmatch(its) and _PLAIN_ID.fullmatch(unquote(mine)):
+        if named and _with_holes(its) == "{id}" and _PLAIN_ID.fullmatch(unquote(mine)):
             continue
         if (concrete and mine == "{id}" and asked.count("{id}") == 1
                 and _PLAIN_ID.fullmatch(unquote(its))):

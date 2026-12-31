@@ -53,14 +53,18 @@ BH88 (PLAN §BH88.5): a CONCRETE segment of the path does not vary. Any id passe
 ``/shops/2/items/{id}`` passed for ``/shops/1/items/{id}``: when every user may read shop 2, an
 IDOR was confirmed on shop 1, which nobody had tested. I1152 is the rows BH88 of ``TARGETS``, I1153
 those of ``URLS``, I1154 "nothing else passes", I1155 "the exact copy". Mutants killed: M102 no
-rule on the path. The hole for a placeholder: M103 though the lead has its ``{id}``. A bare id for
-a placeholder: M104 for ``{id}`` too; M105 for a concrete segment too; M106 not checked to be bare.
-The hole for a concrete id: M107 not checked to be bare; M108 though the lead has a placeholder;
-M109 ``{id}`` the only placeholder known; M110 twice; M111 any text for the hole; M112 never. The
-same text: M113 no cut at ``;``; M114 no cut but at ``;`` and ``=``; M115 no cut at ``{id}``; M116
-decoded with a loss; M117 not decoded; M125 the case ignored. A placeholder of the lead: M118
-encoded braces forgotten, M119 in lower case; M120 JSON taken for one; M121 a ``:`` anywhere; M122
-``:id`` forgotten; M123 ``<…>`` forgotten. M124 only the first two segments read, or the last two.
+rule on the path. The hole for a placeholder: M103 though the lead has its ``{id}``. A bare id for a
+placeholder: M104 though the lead has its ``{id}``; M105 for a concrete segment too; M106 not
+checked to be bare. The hole for a concrete id: M107 not checked to be bare; M108 though the lead
+has a placeholder; M109 ``{id}`` the only placeholder known; M110 twice; M111 any text for the hole;
+M112 never. The same text: M113 no cut at ``;``; M114 no cut but at ``;`` and ``=``; M115 no cut at
+``{id}``; M116 decoded with a loss; M117 not decoded; M125 the case ignored. A placeholder of the
+lead: M118 encoded braces taken for one; M120 an empty content, or any; M121 a ``:`` anywhere; M122
+``:id`` forgotten; M123 ``<…>`` forgotten; M126 one in the fragment counted; M127 an id between
+braces, as a GUID, taken for one; M128 a name may start with a digit; M130 what follows ``:``, ``=``
+or ``(`` in it forgotten; M131 a space, ``.``, ``-`` or operator in it forgotten. M129 no cut at
+``[``, ``]``, ``|``, ``\\`` or ``^``. M132 ``{id}`` looked for in the path of the lead only, M133 in
+its fragment too. (M119 is retired.) M124 only the first two segments read, or the last two.
 """
 
 from __future__ import annotations
@@ -959,15 +963,16 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
     ``/lib/<n>``, ``/o/<n>.json``, ``/o/<n>/avatar``, ``?view=public`` and ``page=book``, where
     the LAST ``page`` wins. ``view`` and ``id`` are read as by a server that splits on ``&`` AND on
     ``;`` (PLAN §BH81.1); the card names its object, or the probe would see one page for all. Every
-    user may also read whatever is not under ``/shops/1/``, ``/a/1/b/2/`` or ``/users/5/``, the
-    parents of the leads of BH88: the RAW path is read, ``/shops/1;view=public/`` is not ``1``."""
+    user may also read whatever is not under ``/shops/1/``, ``/shops/%7B…``, ``/a/1/b/2/`` or
+    ``/users/5/``, the parents of the leads of BH88: the RAW path is read, ``/shops/1;view=public/``
+    is not ``1``."""
     def page(sent: httpx.Request, _shop: Any) -> tuple[int, str, list[tuple[str, str]]]:
         path, user, params = sent.url.path, _by_session(sent), sent.url.params
         if not user:
             return 401, "login first", []
         if path.startswith("/lib/") or path.endswith((".json", "/avatar")):
             return 200, f"shared {path}", []
-        if re.match(r"/shops/(?!1/)|/a/1/b/(?!2/)|/users/(?!5/)", sent.url.raw_path.decode()):
+        if re.match(r"/shops/(?!1/|%7B)|/a/1/b/(?!2/)|/users/(?!5/)", sent.url.raw_path.decode()):
             return 200, f"shared {path}", []
         if "view=public" in sent.url.query.decode().replace(";", "&").split("&"):
             return 200, f"card {path} {params.get('id')}", []
@@ -1005,6 +1010,8 @@ STOPPED: Final[tuple[Row, ...]] = (
     (1, None, False), (1, ("draft", None), True), (0, ("draft", None), True),
     (1, ("draft", None), True))
 _O: Final = "/o/{id}"
+_GUID: Final = "ABCDEF12-4F89-41D3-9A0C-0305E82C3301"
+_OTHER: Final = "9f2504e0-4f89-41d3-9a0c-0305e82c3302"
 # case -> (key of id_map, the URL of the record when it is not the key, what the model asks for,
 # the outcome on a server that keeps its users apart, the one on a flawed server)
 URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[Row, ...]]]] = {
@@ -1043,7 +1050,7 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
     "a lead with an encoded ;, as told": (
         TABS + "%3Bview=public&id={id}", None, TABS + "%3Bview=public&id={id}", NOTHING, FOUND),
     # BH88 (I1153): a concrete segment of the path does not vary
-    "another shop": (  # FP removed; M102, M105
+    "another shop": (  # FP removed; M102
         "/shops/1/items/{id}", None, "/shops/2/items/{id}", MISMATCH, MISMATCH),
     "the same shop, as told": (
         "/shops/1/items/{id}", None, "/shops/1/items/{id}", NOTHING, FOUND),
@@ -1055,8 +1062,12 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
         "/shops/1/items/{id}", None, "/shops/{id}/items/{id}", MISMATCH, MISMATCH),
     "the hole in the fragment": (  # a real draft was retracted (hyp. 1523); M104
         _O, None, "/o/7#{id}", MISMATCH, MISMATCH),
-    "the orders of another user": (  # FP removed; M102, M105
+    "the orders of another user": (  # FP removed; M102
         "/users/5/orders/{id}", None, "/users/6/orders/{id}", MISMATCH, MISMATCH),
+    "another site, for a GUID in braces": (  # FP removed; M104 with M118 and M127
+        f"/shops/%7B{_GUID}%7D/items/{{id}}", None, "/shops/2/items/{id}", MISMATCH, MISMATCH),
+    "the orders of any user, for a named one": (  # FP removed; M104
+        "/users/{uid}/orders/{id}", None, "/users/6/orders/{id}", MISMATCH, MISMATCH),
     "the orders of the same user, as told": (
         "/users/5/orders/{id}", None, "/users/5/orders/{id}", NOTHING, FOUND),
 }
@@ -1264,7 +1275,7 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
        for asked, lead, expected in (
            # a segment that is not the id: another value, at any depth, before or after the id
            ("/shops/1/items/{id}", "/shops/1/items/{id}", True),
-           ("/shops/2/items/{id}", "/shops/1/items/{id}", False),  # M102, M105
+           ("/shops/2/items/{id}", "/shops/1/items/{id}", False),  # M102
            ("/a/1/b/3/c/{id}", "/a/1/b/2/c/{id}", False),  # M124
            ("/o/{id}/v/2", "/o/{id}/v/1", False),  # M124
            ("/shops/01/items/{id}", "/shops/1/items/{id}", False),
@@ -1293,10 +1304,21 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("/shops/{id}/items/{id}", "/shops/1/items/{id}", False),
            ("/shops/{id}/items/7", "/shops/1/items/{id}", False),
            ("/shops/{id}/i?id={id}", "/shops/1/i?id={id}", False),
-           ("/users/{id}/orders/{id}", "/users/{uid}/orders/{id}", False),  # M103, M106
-           ("/users/5/orders/{id}", "/users/{id}/orders/{oid}", False),  # M104
+           ("/users/{id}/orders/{id}", "/users/{uid}/orders/{id}", False),  # M103
+           ("/users/5/orders/{id}", "/users/{id}/orders/{oid}", False),  # M102
            ("/o/7#{id}", "/o/{id}", False),  # hyp. 1523; M104
            ("/o/7?x={id}", "/o/{id}?x=1", False),  # hyp. 1523; M104
+           ("/users/5/orders/{id}", "/users/{uid}/orders/{id}", False),  # M104
+           ("/users/6/orders/{id}", "/users/{uid}/orders/{id}", False),  # M104
+           ("/users/{x}/orders/{id}", "/users/{uid}/orders/{id}", False),
+           ("/users/5;v=1/orders/{id}", "/users/{uid}/orders/{id}", False),
+           ("/users/5%3Fv=1/orders/{id}", "/users/{uid}/orders/{id}", False),
+           ("/users/6/orders?id={id}", "/users/{uid}/orders?id={id}", False),  # M104, M132
+           ("/users/{id}/orders?id={id}", "/users/{uid}/orders?id={id}", False),  # M103, M132
+           ("/s/2/i/{id}", "/s/:public/i/{id}", False),  # M104
+           ("/s/:public/i/{id}", "/s/:public/i/{id}", True),
+           # a {id} in the fragment is never sent: the lead does not have it
+           ("/users/5/orders/{id}#{id}", "/users/{uid}/orders/{oid}#{id}", True),  # M133
            # the lead has a named placeholder: its concrete ids do not vary
            ("/users/6/orders/{id}", "/users/5/orders/{oid}", False),  # M105
            ("/users/{id}/orders/7", "/users/5/orders/{oid}", False),  # M108, M109
@@ -1304,27 +1326,57 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("/shops/{id}/i?id=7", "/shops/1/i?id={oid}", False),  # M108, M109
            ("/shops/{id}/i/7", "/shops/1/i/:oid", False),  # M108, M109
            # a named placeholder is pinned to a bare id
-           ("/users/{x}/orders/{id}", "/users/{uid}/orders/{id}", False),  # M106
+           ("/users/{x}/orders/{id}", "/users/{uid}/orders/{oid}", False),  # M106
            ("/users/%7Bid%7D/orders/{id}", "/users/{uid}/orders/{oid}", False),  # M106, M115
-           ("/users/5;v=1/orders/{id}", "/users/{uid}/orders/{id}", False),  # M106
-           ("/users/5%3Fv=1/orders/{id}", "/users/{uid}/orders/{id}", False),  # M106
+           ("/users/5;v=1/orders/{id}", "/users/{uid}/orders/{oid}", False),  # M106
+           ("/users/5%3Fv=1/orders/{id}", "/users/{uid}/orders/{oid}", False),  # M106
            ("/n/{id}-{x}", "/n/{y}-{n}", False),
-           ("/o/{id}", "/o/%7BorderId%7D", True),  # M118
-           ("/o/{id}", "/o/%7borderId%7d", True),  # M118, M119
+           # what is a named placeholder: a raw one, whose content is a name
+           ("/o/{id}", "/o/{id:[0-9]+}", True),  # M130
+           ("/o/{id}", "/o/{id=5}", True),  # M130
+           ("/o/{id}", "/o/<int(min=1):id>", True),  # M130
+           ("/o/{id}", "/o/{order id}", True),  # M131
+           ("/o/{id}", "/o/{order.id}", True),  # M131
+           ("/o/{id}", "/o/{order-id}", True),  # M131
+           ("/o/{id}", "/o/{;id}", True),  # M131
+           ("/o/{id}", "/o/%7BorderId%7D", False),  # M118
+           ("/o/{id}", "/o/%3Aid", False),
+           ("/users/5/orders/{id}", "/users/%7Buid%7D/orders/{id}", False),
+           ("/users/5/orders/{id}", "/users/%7Buid%7D/orders/{oid}", False),  # M118
+           ("/s/2/i/{id}", f"/s/%7B{_GUID}%7D/i/{{id}}", False),  # F1
+           (f"/s/{_OTHER}/i/{{id}}", f"/s/%7B{_GUID}%7D/i/{{id}}", False),  # F1
+           (f"/s/%7B{_GUID}%7D/i/{{id}}", f"/s/%7B{_GUID}%7D/i/{{id}}", True),
+           (f"/s/%7B{_GUID}%7D/i/{{id}}", f"/s/%7B{_GUID}%7D/i/7", True),  # F2
+           ("/s/{id}/i/7", f"/s/%7B{_GUID}%7D/i/7", False),
+           ("/s/2/i/{id}", f"/s/{{{_GUID}}}/i/{{id}}", False),
+           ("/s/2/i/{id}", f"/s/{{{_GUID}}}/i/{{oid}}", False),  # M127
+           (f"/s/{{{_GUID}}}/i/{{id}}", f"/s/{{{_GUID}}}/i/7", True),  # M127
+           ("/s/2/i/{id}", "/s/{7}/i/{id}", False),
+           ("/s/2/i/{id}", "/s/{2026-12-31}/i/{id}", False),
+           ("/s/2/i/{id}", "/s/{2026-12-31}/i/{oid}", False),  # M128
+           ("/s/2/i/{id}", "/s/{}/i/{id}", False),  # M102
+           ("/a%5B1%5D/{id}", "/a[1]/{id}", False),  # M129
+           ("/a%7Cb/{id}", "/a|b/{id}", False),  # M129
+           ("/a%5Eb/{id}", "/a^b/{id}", False),  # M129
+           ("/a%5Cb/{id}", "/a\\b/{id}", False),  # M129
            # a lead that is concrete throughout: ONE hole, on a bare id
            ("/shops/1/items/{id}", "/shops/1/items/7", True),  # M112
            ("/shops/2/items/{id}", "/shops/1/items/7", False),  # M111
            ("/shops/{id}/items/{id}", "/shops/1/items/7", False),  # M110
            ("/shops/{id}/i?id={id}", "/shops/1/i?id=7", False),  # M110
-           ('/o/{id}?f={"a":1}', '/o/7?f={"a":1}', True),  # M120, M121
+           ('/o/{id}?f={"a":1}', '/o/7?f={"a":1}', True),  # M120
+           ("/o/{id}?f={}", "/o/7?f={}", True),  # M120
+           ("/o/{id}?t=a:b", "/o/7?t=a:b", True),  # M121
+           ("/o/{id}#/:tab", "/o/7#/:tab", True),  # M126
            ("/o/{id}", "/o/:id;v=1", False),
        )},
     # LIMITS, not wishes: true before BH88, true still (PLAN §BH88.7)
     **{f"LIMIT path: {asked} for {lead}": (_H + asked, _H + lead, True)
        for asked, lead in (
-           ("/users/5/orders/{id}", "/users/{uid}/orders/{id}"),  # hyp. 1527
+           ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}"),  # hyp. 1527; as a row of BH80
            ("/users/{id}/orders/{id}", "/users/{uid}/orders/{oid}"),  # hyp. 1527
            ("/users/{uid}/orders/{id}", "/users/{uid}/orders/{id}"),  # hyp. 1528
+           ("/users/{uid}/orders?id={id}", "/users/{uid}/orders?id={id}"),  # hyp. 1528
            ("/shops/{id}/items/7", "/shops/1/items/7"),  # hyp. 1530
        )},
     "the hole and a tail in a path segment": (f"{_H}/o/{{id}};v=1", f"{_H}/o/7;v=1", False),
@@ -1445,35 +1497,42 @@ _SEGMENTS: Final = (
     "7", "8", "07", "%37", "a", "A", "%61", ";", "7;v=1", "7;v=2", "7%3Bv=1", "7;v%3D1", "{id}",
     "{id};v=1", "{uid}", "%7Buid%7D", "%7Bid%7D", "<int:id>", ":id", ":id;v=1", "{x}", "7%3Fv",
     "7%2Fv", "%EE%80%80", "\ue000", "..", "{id}.json", "{n}.json", "7.json", "{{id}}", "", "%E8",
-    "%E9", "a@b", "a%40b", "1;a=1", "1%3Ba=1", "abcdef12", "ABCDEF12")
+    "%E9", "a@b", "a%40b", "1;a=1", "1%3Ba=1", "abcdef12", "ABCDEF12", f"%7B{_GUID}%7D",
+    f"{{{_GUID}}}", _OTHER, "{}", "{7}")
 # (what the model writes, the segment of the lead), when they differ and yet pass: one text written
-# two ways, and a bare id for a named placeholder. WRITTEN here, never read from the code
-_TWO_WAYS: Final = (("7", "%37"), ("a", "%61"), ("{uid}", "%7Buid%7D"), ("\ue000", "%EE%80%80"))
-_BARE: Final = ("7", "8", "07", "%37", "abcdef12", "ABCDEF12")
-_NAMES: Final = ("{uid}", "{x}", "<int:id>", ":id", "%7Buid%7D", "%7Bid%7D")
-_PASS: Final = {*_TWO_WAYS, *((its, mine) for mine, its in _TWO_WAYS),
-                *itertools.product(_BARE, _NAMES)}
+# two ways; and, when the lead has no {id}, a bare id or the hole for a named placeholder. WRITTEN
+# here, never read from the code
+_TWO_WAYS: Final = (("7", "%37"), ("a", "%61"), ("{uid}", "%7Buid%7D"), ("\ue000", "%EE%80%80"),
+                    (f"{{{_GUID}}}", f"%7B{_GUID}%7D"))
+_PASS: Final = {*_TWO_WAYS, *((its, mine) for mine, its in _TWO_WAYS)}
+_BARE: Final = ("7", "8", "07", "%37", "abcdef12", "ABCDEF12", _OTHER)
+_NAMES: Final = ("{uid}", "{x}", "<int:id>", ":id")
+# how the lead ends -> the pairs that pass
+_ENDS: Final = {"{id}": _PASS, "{oid}": _PASS | {("{id}.json", "{n}.json")} | set(
+    itertools.product((*_BARE, "{id}"), _NAMES))}
 
 
-def _passing() -> set[tuple[str, str]]:
+def _passing(end: str) -> set[tuple[str, str]]:
     return {(mine, its) for mine, its in itertools.permutations(_SEGMENTS, 2)
-            if pipeline._targets_lead_object(
-                f"{_H}/s/{mine}/i/{{id}}", f"{_H}/s/{its}/i/{{id}}")}
+            if pipeline._targets_lead_object(f"{_H}/s/{mine}/i/{{id}}", f"{_H}/s/{its}/i/{end}")}
 
 
-def test_i1154_no_other_segment_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The lead has its ``{id}``: whatever the model writes for another segment, only the pairs of
-    ``_PASS`` are accepted. Witness: more of them without the rule (PLAN §BH88.5)."""
-    assert _passing() == _PASS  # M102 to M106, M113 to M118, M122 to M125
+@pytest.mark.parametrize("end", _ENDS)
+def test_i1154_no_other_segment_passes(end: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lead has its ``{id}``, or a named placeholder instead: whatever the model writes for
+    another segment, only the pairs of ``_ENDS`` are accepted. Witness: more of them without the
+    rule (PLAN §BH88.5)."""
+    # M102 to M106, M113 to M118, M120, M122, M123, M125, M127, M130, M124 on the last two
+    assert _passing(end) == _ENDS[end]
     monkeypatch.setattr(pipeline, "_same_path", lambda _asked, _lead: True)
-    assert _passing() > _PASS
+    assert _passing(end) > _ENDS[end]
 
 
 def test_i1155_an_exact_copy_has_the_same_path() -> None:
     """The model asks the very URL of the lead: R7 never sets it aside (PLAN §BH88.5)."""
     urls = [f"{_H}/s/{one}/i/{other}{tail}" for one, other in itertools.product(
         _SEGMENTS, repeat=2) for tail in ("", "?k={id}", "#{id}")]
-    assert len(urls) == 4563
+    assert len(urls) == 5808
     assert [url for url in urls if not pipeline._same_path(url, url)] == []
 
 
