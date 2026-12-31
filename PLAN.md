@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.124.3 — BH88 (concrete-path-segment, §BH88, LIVRÉ, reviewer PASS et verifier PASS sur `6a56129`, gate verte, ni merge ni push ; v1.124.2 = si le lead porte `{id}`, un placeholder nommé n'accepte plus d'id nu, comme la carte le demande ; v1.124.1 = un GUID entre accolades est une valeur, pas un placeholder, défaut F1 du verifier sur `56b0efb`, et `[` ne vaut pas `%5B`, défaut B1 du reviewer ; base `2e933a2` post-BH81, branche `fix/bh88-idor-concrete-path-segment`) : le modèle pouvait changer un segment CONCRET du chemin du lead dès qu'il ressemble à un id. `/shops/2/items/{id}` passait pour `/shops/1/items/{id}` : si la boutique 2 est lisible par tout utilisateur connecté, IDOR `validated` à tort, mesuré par `hunt`, `validate`, MCP et campagne. Une condition de PLUS (R7) : segment par segment, le chemin est celui du lead, sauf là où le lead a un id. Aucune URL refusée hier n'est acceptée. CHEMIN seulement : la requête (`tab=2` pour `tab=1`) garde le défaut, hyp. 1517. Fermés : hyp. 1518, moitié chemin de 1517, 1523 (lead qui porte `{id}` dans son chemin) et 1525. SEUL fichier `src/` : `orchestrator/pipeline.py`. I1152–I1155, M102–M133, hyp. 1527–1532 ; points ouverts à décider, dans l'ordre : §BH88.8.**
+> **Statut : v1.125 — BH89 (concrete-query-param, §BH89, CONTRAT, à coder ; base `3b67e1d` post-BH88, branche `fix/bh89-idor-concrete-query-param`) : la moitié REQUÊTE du défaut de BH88. `/i?shop=2&id={id}` passait pour `/i?shop=1&id={id}` : si la boutique 2 est lisible par tout utilisateur connecté, IDOR `validated` à tort, mesuré par `hunt`, `validate`, MCP et campagne. Une condition de PLUS (R8) : chaque paramètre a la valeur du lead, sauf là où le lead a un id. Aucune URL refusée hier n'est acceptée. Le chemin ne change pas de réponse. UNE ligne de test de BH81 est inversée, `tab=2` pour `tab=1`. Deux autres lignes de BH81 imposent une exception, à trancher par l'utilisateur (hyp. 1533). Fermés : hyp. 1517 et 1525 ; réduites : 1522, 1523. SEUL fichier `src/` : `orchestrator/pipeline.py`. I1156–I1159, M134–M149, hyp. 1533–1536 ; points ouverts, dans l'ordre : §BH89.8. Débloque core-engineer.**
+>
+> **Historique — v1.124.3 — BH88 (concrete-path-segment, §BH88, LIVRÉ, reviewer PASS et verifier PASS sur `6a56129`, gate verte, ni merge ni push ; v1.124.2 = si le lead porte `{id}`, un placeholder nommé n'accepte plus d'id nu, comme la carte le demande ; v1.124.1 = un GUID entre accolades est une valeur, pas un placeholder, défaut F1 du verifier sur `56b0efb`, et `[` ne vaut pas `%5B`, défaut B1 du reviewer ; base `2e933a2` post-BH81, branche `fix/bh88-idor-concrete-path-segment`) : le modèle pouvait changer un segment CONCRET du chemin du lead dès qu'il ressemble à un id. `/shops/2/items/{id}` passait pour `/shops/1/items/{id}` : si la boutique 2 est lisible par tout utilisateur connecté, IDOR `validated` à tort, mesuré par `hunt`, `validate`, MCP et campagne. Une condition de PLUS (R7) : segment par segment, le chemin est celui du lead, sauf là où le lead a un id. Aucune URL refusée hier n'est acceptée. CHEMIN seulement : la requête (`tab=2` pour `tab=1`) garde le défaut, hyp. 1517. Fermés : hyp. 1518, moitié chemin de 1517, 1523 (lead qui porte `{id}` dans son chemin) et 1525. SEUL fichier `src/` : `orchestrator/pipeline.py`. I1152–I1155, M102–M133, hyp. 1527–1532 ; points ouverts à décider, dans l'ordre : §BH88.8.**
 >
 > **Historique — v1.123.3 — BH81 (query-value-semicolon, §BH81, LIVRÉ, reviewer PASS et verifier PASS sur `086fd29`, gate verte, ni merge ni push ; v1.123.2 = une requête qui contient un `;` doit reprendre celle du lead morceau par morceau, dans l'ordre, défauts G1 à G3 ; v1.123.1 = elle doit aussi correspondre coupée à chaque `;`, défauts F1 et F2 ; base `a2d385f` post-BH79, branche `fix/bh81-query-value-semicolon`) : dans la comparaison d'URL de BH80, une valeur de requête était jugée sur ce qui précède son premier `;`. `tab=1;view=public` passait donc pour `tab=1;view=mine`, et même pour `tab=1`. La carte disait cet état prouvé sûr : c'est FAUX, mesuré : un catalogue lisible par tout utilisateur connecté donne un IDOR `validated` sur un serveur cloisonné. Désormais une valeur qui contient un `;` est comparée EN ENTIER ; un placeholder y reste reconnu ; et `;` ne vaut plus `%3B`. Aucune paire d'URL refusée hier n'est acceptée aujourd'hui. `_val_shape`, `_query_shape` et `_piece_shape`, rien d'autre dans `src/`. Les chemins et l'id épinglé à une autre valeur gardent un défaut voisin, mesuré et NON corrigé ici (hyp. 1517, 1518) ; un `{id}` écrit seulement dans le fragment fait rétracter un vrai draft, NON corrigé non plus (hyp. 1523). I1148–I1151, M60–M79, hyp. 1516–1526 ; points ouverts à décider, dans l'ordre : §BH81.8.**
 >
@@ -754,6 +756,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.125 (2026-12-31, BH89 concrete-query-param — un paramètre concret de la requête ne varie pas)** : contrat architect, base `3b67e1d`, branche `fix/bh89-idor-concrete-query-param`. VERDICT étape 0 : prémisse VRAIE, faux `draft` puis faux `validated`. AJOUTÉ : R8 (§BH89.2), en ET avec R1 à R7 ; I1156–I1159, M134–M149, hyp. 1533–1536. AMENDÉ : §BH80.2 B (introduction, règles 4 et 5), hyp. 1449, §BH81.2 (principe), §BH81.3 (ligne `tab=2`, VRAI → FAUX), M60, M64 et M68 (équivalents), hyp. 1517, 1522, 1523, 1525, §BH81.8, §BH88.2 (a, d, interface : `_same_path` réécrite, réponses inchangées), hyp. 1527, 1528, 1530, §BH88.8. INCHANGÉS : le chemin, les gardes, la zone gelée. Débloque core-engineer.
 - **v1.124.3 (2026-12-31, BH88 — clôture)** : doc seule, aucun code. Reviewer PASS et verifier PASS sur `6a56129` ; gate 23360 passed, 2 skipped. CORRIGÉ : « D'où viennent les leads » se trompait sur Burp, gau et la sortie texte de katana ; donc hyp. 1528 ne vient pas que de clés écrites à la main, et un avertissement au chargement d'`id_map` ne suffirait pas ; hyp. 1529 (e) vaut aussi pour le chemin ; décision e, l'exception de `/users/{uid}/orders/{oid}` est dite ; M120. COMPLÉTÉ : hyp. 1529 (g), manques de test déclarés en §BH88.5.
 - **v1.124.2 (2026-12-31, BH88 — un lead qui porte `{id}` ne varie que là)** : décision e RETIRÉE pour ces leads : la carte dit que seules les positions `{id}` varient, et qu'un parent (uid) divergent interdit la confirmation. Cas 3 : exige désormais, comme le cas 2, que le lead ne porte pas `{id}`. « Porter `{id}` » se lit dans le chemin ET la requête, jamais dans le fragment. Hyp. 1527 ne reste ouverte que pour les leads SANS `{id}` à deux placeholders nommés. Coût dit : hyp. 1528 passe au rang 2 et 1529 (j) est ajoutée. Lignes de test : aucune de BH80 ni BH81 ; deux lignes « LIMIT » de BH88 passent VRAI → FAUX. AJOUTÉ : M132, M133. LE SHA DU CODE CHANGE. Débloque core-engineer.
 - **v1.124.1 (2026-12-31, BH88 — ce qu'est un placeholder du lead)** : verifier FAIL sur `56b0efb`. F1, bloquant : `/sites/%7BGUID%7D/items/{id}` accepte `/sites/2/items/{id}` ⇒ faux `validated`, comme à `2e933a2`, y compris sur un lead que `synth_idor_inputs` écrit seul. Cause : `_NAMED` tenait tout texte entre accolades pour un placeholder. CORRIGÉ : un placeholder est écrit BRUT et porte un NOM ; encodé, vide, commençant par un chiffre ou valant un id, c'est du texte. F2 fermé par le même changement ; F4 fermé pour `{}`, JSON et fragment ; F5 fermé (`[` `]` `|` `\` `^`) ; F3 déclaré. AMENDÉ : §BH88.2 à §BH88.8. Lignes de test : deux lignes BH88 passent VRAI → FAUX (`%7BorderId%7D`), aucune de BH80 ni BH81. CORRIGÉ : hyp. 1527 disait à tort que son remède perd deux lignes de BH80. M118, M120, M121 redéfinis, M119 retiré, M126–M131 ajoutés. Reviewer CHANGES sur `56b0efb` : B1 = F5 ; B2 et B3, hyp. 1529 et 1457 disaient trop, CORRIGÉES ; N1, décision d limitée au chemin ; N2 = F3. LE SHA DU CODE CHANGE : `56b0efb` est remplacé ou complété par le core-engineer.
@@ -31870,12 +31873,12 @@ def _targets_lead_object(asked: str, lead: str) -> bool:
 
 **A (amende §BH78.2 A). L'URL du modèle est désormais JUGÉE.** `_bound_idor(deps, claim)` reste à deux arguments ; `_BoundIdor` capte en plus `claim["url_template"]` (= `ep.url`, le lead), que `hunt_idor_one` (via `state`) et `validate_idor_one` (via `claim`) fournissent TOUS DEUX déjà. La décision est prise AVANT l'appel de la sonde : une URL qui ne vise pas l'objet du lead ne part PAS (aucune requête, aucune preuve d'un objet étranger ne touche le disque). Ce n'est pas un second juge de scope (I1085) ; le scope et BH73 restent enforced par la sonde/le client pour les URL retenues.
 
-**B. Règles de `_targets_lead_object`** **(AMENDÉ en v1.123, §BH81 : « jamais un faux positif » était faux pour une valeur à `;`, corrigé ; il le reste pour hyp. 1517, 1518, 1522, 1524 et 1525)** **(AMENDÉ en v1.124, §BH88 : une règle R7 s'ajoute pour le CHEMIN ; elle prime sur R3, R5 et R6 quand ils sont plus larges)** (toutes contre le TEMPLATE DU LEAD ; toute ligne non prouvée VRAIE ⇒ FAUX ⇒ `object_mismatch`. **(v1.123.2)** « donc jamais un faux positif ni une perte silencieuse » est RETIRÉ : limites en §BH81.7) :
+**B. Règles de `_targets_lead_object`** **(AMENDÉ en v1.123, §BH81 : « jamais un faux positif » était faux pour une valeur à `;`, corrigé ; il le reste pour hyp. 1517, 1518, 1522, 1524 et 1525)** **(AMENDÉ en v1.124, §BH88 : une règle R7 s'ajoute pour le CHEMIN ; elle prime sur R3, R5 et R6 quand ils sont plus larges)** **(AMENDÉ en v1.125, §BH89 : de même R8 pour la REQUÊTE, qui prime sur R4, R5 et R6)** (toutes contre le TEMPLATE DU LEAD ; toute ligne non prouvée VRAIE ⇒ FAUX ⇒ `object_mismatch`. **(v1.123.2)** « donc jamais un faux positif ni une perte silencieuse » est RETIRÉ : limites en §BH81.7) :
 1. **Trou requis (R1).** `asked` doit contenir le placeholder LITTÉRAL `{id}` (ce que la sonde gelée substitue) ; sans lui ⇒ FAUX (non testable : couvre `/o/2`, `/o/7`, relative, vide — hyp. 1452). `%7Bid%7D`, qui se décode EN `{id}`, n'est PAS le trou (marquer le trou par une sentinelle privée AVANT tout décodage).
 2. **Même origine (R2).** Schéma + hôte + port égaux, ports par défaut (80/443) normalisés, hôte insensible à la casse. Autre origine ⇒ FAUX.
 3. **Chemin, structure stricte (R3).** **(AMENDÉ en v1.124, §BH88.2 : le code acceptait TOUTE valeur d'id à la place d'une autre ; « la même valeur d'id » est désormais tenu.)** Décoder UNE fois ; segments vides ôtés (barre finale et barres doublées sans effet) ; `%2F` reste dans son segment, `..` jamais résolu. Même NOMBRE et même ORDRE de segments. Chaque segment non-trou de `asked` == le segment correspondant de `lead`, SAUF qu'un segment de `lead` qui est lui-même un identifiant (R6) s'aligne sur `{id}` ou sur la même valeur d'id. **AUCUNE tolérance de suffixe/représentation/sous-chemin** : `/o/{id}.json ≠ /o/{id}`, `/o/{id}/export ≠ /o/{id}`, `/o/{id}/avatar ≠ /o/{id}`. C'est la correction CLÉ contre la version rejetée (`d063803`), qui tolérait `.json`/`/print`/`/download` SANS regarder le lead, d'où à la fois des faux positifs (`.json` sur un lead `/o/{id}`) et des pertes (`/pdf` hors de sa liste codée en dur). Un id peut être une SOUS-PARTIE de segment, littéral autour gardé (`/invoices/{invoiceId}.pdf`, `/o/inv-{n}`).
-4. **Requête, égalité stricte (R4).** **(AMENDÉ en v1.123, §BH81 : une valeur qui contient un `;` est comparée EN ENTIER ; elle n'est jamais une valeur d'id, sauf par un placeholder ; en v1.123.2, une requête qui contient un `;` ou un `%3B` reprend en plus celle du lead morceau par morceau, dans l'ordre, avec les mêmes séparateurs.)** Chaque paramètre de `lead` est présent dans `asked` avec EXACTEMENT ses valeurs et sa multiplicité (un paramètre d'id du lead s'aligne sur `{id}`/une valeur d'id). `asked` ne peut RIEN ajouter, retirer, répéter ni re-caser : paramètre ajouté (`?view=public`, `?format=json`), répété (`&page=book`), de valeur changée (`page=order` → `page=book`), ou frère à crochets ⇒ FAUX. `page[size]` et `page[number]` sont des noms DISTINCTS (le `[…]` fait PARTIE du nom, jamais ôté). `;` n'est pas un séparateur de paramètres.
-5. **La variation, c'est l'id, et RIEN d'autre (R5).** **(AMENDÉ en v1.124, §BH88.2 : dans le chemin, `{id}` ne va que là où le lead a un id ; si le lead porte `{id}`, à cette place seulement. Deux placeholders nommés acceptent aussi `{id}` aux deux places.)** Seules les positions où `asked` porte `{id}` peuvent différer de `lead` ; tout le reste est figé. Un lead à DEUX ids exige que le modèle épingle l'id non variable à une valeur d'id concrète (R6) et place `{id}` sur l'autre ; `{id}` à l'une OU l'autre position est accepté (hyp. 1457).
+4. **Requête, égalité stricte (R4).** **(AMENDÉ en v1.125, §BH89.2 : « exactement ses valeurs » est désormais tenu aussi pour une valeur qui a l'air d'un id.)** **(AMENDÉ en v1.123, §BH81 : une valeur qui contient un `;` est comparée EN ENTIER ; elle n'est jamais une valeur d'id, sauf par un placeholder ; en v1.123.2, une requête qui contient un `;` ou un `%3B` reprend en plus celle du lead morceau par morceau, dans l'ordre, avec les mêmes séparateurs.)** Chaque paramètre de `lead` est présent dans `asked` avec EXACTEMENT ses valeurs et sa multiplicité (un paramètre d'id du lead s'aligne sur `{id}`/une valeur d'id). `asked` ne peut RIEN ajouter, retirer, répéter ni re-caser : paramètre ajouté (`?view=public`, `?format=json`), répété (`&page=book`), de valeur changée (`page=order` → `page=book`), ou frère à crochets ⇒ FAUX. `page[size]` et `page[number]` sont des noms DISTINCTS (le `[…]` fait PARTIE du nom, jamais ôté). `;` n'est pas un séparateur de paramètres.
+5. **La variation, c'est l'id, et RIEN d'autre (R5).** **(AMENDÉ en v1.124, §BH88.2 : dans le chemin, `{id}` ne va que là où le lead a un id ; si le lead porte `{id}`, à cette place seulement. Deux placeholders nommés acceptent aussi `{id}` aux deux places.)** **(v1.125, §BH89 : de même dans la requête.)** Seules les positions où `asked` porte `{id}` peuvent différer de `lead` ; tout le reste est figé. Un lead à DEUX ids exige que le modèle épingle l'id non variable à une valeur d'id concrète (R6) et place `{id}` sur l'autre ; `{id}` à l'une OU l'autre position est accepté (hyp. 1457).
 6. **Ce qu'est un identifiant (R6).** **(v1.124 : ne dit plus ce que le MODÈLE peut écrire dans le chemin, voir §BH88.2.)** Un placeholder nommé (`{…}`, `<…>`, `:nom` en tête de segment), OU un segment/une valeur que `memory.ledger.templated_path` (RÉEMPLOYÉE, cohérente avec le reste du code) templatise en `{id}`. JAMAIS un mot ordinaire : `/o/books` ne vise pas `/o/{id}`, `page=order` n'est pas une valeur d'id.
 
 **C. `hunt` (INCHANGÉ, routage BH78 D).** `_BoundIdor` rend `unproven="object_mismatch"` ⇒ `hunt_idor_one` prend sa branche existante : `HuntOutcome(probed=False, positive=False, hypothesis=None, finding=None)`, endpoint NON marqué testé, une ligne stderr `idor: INCONCLUSIVE:object_mismatch` (texte fixe, ni label ni URL ni valeur), exit 0. Le modèle peut recommencer avec l'URL du lead qu'on lui a donnée.
@@ -31967,7 +31970,7 @@ Avant BH80 : `url_template` sans `{id}` (`/o/2`, `/o/7`, relative, vide) ⇒ la 
 - **verifier**, contexte frais, sans commande destructive : tenter de faire CONFIRMER un IDOR sur un catalogue public / un objet dévié (doit être inconclusive), de faire PERDRE un vrai IDOR par une forme d'URL exotique mais légitime (doit rester confirmé), de faire fuiter un secret. PASS/FAIL.
 
 ### BH80.9 Hypothèses et limites
-- **hyp. 1449** — **CLOSE** (BH80) **(AMENDÉ en v1.123 : il restait des formes : celle du `;` en requête est fermée par §BH81, hyp. 1517, 1518, 1522, 1524 et 1525 non ; en v1.124, §BH88 ferme 1518 et la moitié chemin de 1517)** : le faux positif « le modèle vise un autre objet lu par tous » est corrigé au `hunt` comme au `validate`, par les quatre commandes. MESURÉ par la table `URLS`.
+- **hyp. 1449** — **CLOSE** (BH80) **(AMENDÉ en v1.123 : il restait des formes : celle du `;` en requête est fermée par §BH81, hyp. 1517, 1518, 1522, 1524 et 1525 non ; en v1.124, §BH88 ferme 1518 et la moitié chemin de 1517 ; en v1.125, §BH89 ferme le reste de 1517, et 1525)** : le faux positif « le modèle vise un autre objet lu par tous » est corrigé au `hunt` comme au `validate`, par les quatre commandes. MESURÉ par la table `URLS`.
 - **hyp. 1452** — **CLOSE** (BH80) : au `validate`, une `url_template` écrite mais sans `{id}` ne rétracte plus un vrai draft ; elle le marque `INCONCLUSIVE:object_mismatch` (§BH80.5).
 - **hyp. 1453** — RESTE OUVERTE, HORS PÉRIMÈTRE BH80 : elle concerne les IDS / le SENS du test (`id_other` inexistant, faille à sens unique), pas la correspondance d'URL. Remède inchangé : `id_map` exact, second essai labels/ids échangés.
 - **hyp. 1455** — **(BH80)** LIMITE, PAS une perte silencieuse : une ré-écriture AMBIGUË d'un vrai IDOR que `5d87d45` confirmait (id déplacé chemin↔requête alors que le lead ne l'est pas ; une autre représentation/sous-chemin que le lead ; un paramètre du lead laissé de côté) finit `object_mismatch` au lieu de `validated`. Aucun draft n'est rétracté, l'endpoint reste à tester, et le modèle peut recommencer avec l'URL EXACTE du lead qu'on lui donne. Choix assumé : `inconclusive` vaut mieux qu'un faux positif, et la direction LÉGITIME (le lead porte cette forme) reste confirmée.
@@ -33017,7 +33020,7 @@ MESURÉ sur `a2d385f`, vraie CLI, MCP et campagne, serveur loopback qui sépare 
 La carte est donc un correctif de faux positif, pas un simple alignement.
 
 ### BH81.2 Règle
-**Principe.** Une requête qui contient un `;`, brut ou encodé, n'est plus interprétée : le modèle doit reprendre celle du lead, mêmes morceaux, mêmes séparateurs, même ordre. Peuvent seuls différer : une position d'id (R6) ; l'encodage d'un caractère qui n'est pas un séparateur ; **(v1.123.3)** `y` écrit `y=` (hyp. 1524) ; deux octets UTF-8 invalides, qui se décodent en un même caractère (hyp. 1525). Tout ce qui reste en §BH81.7 vient de là : R6 est trop large, une requête sans `;` n'est pas touchée, un refus peut écarter une URL juste.
+**Principe.** Une requête qui contient un `;`, brut ou encodé, n'est plus interprétée : le modèle doit reprendre celle du lead, mêmes morceaux, mêmes séparateurs, même ordre. Peuvent seuls différer : une position d'id (R6) ; l'encodage d'un caractère qui n'est pas un séparateur ; **(v1.123.3)** `y` écrit `y=` (hyp. 1524) ; deux octets UTF-8 invalides, qui se décodent en un même caractère (hyp. 1525) **(plus depuis v1.125, §BH89)**. Tout ce qui reste en §BH81.7 vient de là : R6 est trop large, une requête sans `;` n'est pas touchée, un refus peut écarter une URL juste.
 
 **A. La valeur entière.** Le test du `;` porte sur la valeur décodée et vient APRÈS celui du placeholder. Il vit dans `_val_shape`, PAS dans `_is_id_segment`, que `_seg_shape` partage : les chemins ne bougent pas.
 
@@ -33081,7 +33084,7 @@ def _query_shape(query: str) -> tuple[
 | `/i?tab=1;view=mine&id={id}` | la même | VRAI | VRAI | VRAI |
 | `/i?id={id};v=1` | la même, ou `{orderId};v=1` | VRAI | VRAI | VRAI |
 | `/i?id={id}` | `/i?id=7` | VRAI | VRAI | VRAI |
-| `/i?tab=2&id={id}` | `/i?tab=1&id={id}` | VRAI | VRAI (hyp. 1517) | VRAI |
+| `/i?tab=2&id={id}` | `/i?tab=1&id={id}` | VRAI | VRAI (hyp. 1517) ; **FAUX en v1.125, §BH89** | VRAI |
 | `/7;a=1/{id}` | `/7;a=2/{id}` | VRAI | VRAI (hyp. 1518) ; **FAUX en v1.124, §BH88** | VRAI |
 | `/o/{id}` | `/o/7;v=1` | VRAI | VRAI (hyp. 1518) ; **FAUX en v1.124, §BH88** | VRAI |
 | `/o/{id};v=1` | `/o/7;v=1` | FAUX | FAUX | FAUX |
@@ -33151,15 +33154,15 @@ Contre V2, sont refusées en plus 44, 974, 78 172 et 32 269 paires ; la quatriè
 - **Alphabets d'I1150 et I1151** : les deux premiers de §BH81.3 à trois morceaux, plus `<` `>` `{{id}}` `;` `%3B` `b` et le vide à quatre morceaux (2 401 combinaisons), qui aurait attrapé G1 : MESURÉ, I1151 est rouge sur V2.
 
 **Mutants**, chacun ⇒ au moins un test rouge, MESURÉ sur les lignes de I1148. Ce que chacun laisse passer ou perd :
-- **M60** la règle A d'avant (préfixe jugé) ⇒ `tab=2;v=1` passe pour `tab=1;v=1`. Le catalogue, lui, est aussi refusé par B : il ne revient qu'avec M66.
+- **M60** la règle A d'avant (préfixe jugé) ⇒ `tab=2;v=1` passe pour `tab=1;v=1`. Le catalogue, lui, est aussi refusé par B : il ne revient qu'avec M66. **(v1.125 : ÉQUIVALENT depuis R8, qui refuse déjà ces requêtes ; RETIRÉ, MESURÉ.)**
 - **M61** la tête en trou, la suite gardée ⇒ `id={id};v=1` passe pour `id=7;v=1`.
 - **M62** la suite après `;` jetée dans `_val_shape` ⇒ comme M60.
 - **M63** le `;` cherché avant le placeholder ⇒ un lead `id={orderId};v=1` est perdu.
-- **M64** un `;` final toléré ⇒ `tab=2;` passe pour `tab=1;`.
+- **M64** un `;` final toléré ⇒ `tab=2;` passe pour `tab=1;`. **(v1.125 : ÉQUIVALENT depuis R8, qui refuse déjà ces requêtes ; RETIRÉ, MESURÉ.)**
 - **M65** la règle mise dans `_is_id_segment` ⇒ les chemins bougent. **(v1.124 : ÉQUIVALENT depuis R7, qui refuse déjà ces chemins ; RETIRÉ, MESURÉ.)**
 - **M66** pas de seconde lecture ⇒ F1, F2, G2 et G3 passent.
 - **M67** séparateurs non comparés, ou `%3B` tenu pour `;` ⇒ F2 et G3 passent.
-- **M68** `%3B` non coupé ⇒ `tab=<%3Bview=public%3B>&x=a;b` passe pour `tab=1&x=a;b`.
+- **M68** `%3B` non coupé ⇒ `tab=<%3Bview=public%3B>&x=a;b` passe pour `tab=1&x=a;b`. **(v1.125 : ÉQUIVALENT depuis R8, qui refuse déjà ces requêtes ; RETIRÉ, MESURÉ.)**
 - **M69** nom d'un morceau pris à la lettre ⇒ un lead `tab=1;{orderId}` est perdu.
 - **M70** morceaux triés ⇒ `view=mine&view=public&x=a;b` passe pour l'inverse.
 - **M71** seconde lecture faite aussi sans `;` ⇒ une requête ordinaire change de décision.
@@ -33179,19 +33182,19 @@ Contre V2, sont refusées en plus 44, 974, 78 172 et 32 269 paires ; la quatriè
 
 ### BH81.7 Hypothèses et limites
 - **hyp. 1516** — LIMITE OUVERTE, coût assumé du principe : une URL qui ne reprend pas la requête à `;` du lead n'est plus testée, même si la faille y est réelle. Au `validate`, le draft reste `INCONCLUSIVE` ; au `hunt`, aucun draft, l'endpoint reste non testé. Recopier l'URL suffit, sauf (e) et (f). Acceptées à `a2d385f`, refusées après : (a) la suite d'une valeur ôtée ou changée, `tab=1&id={id}` pour `tab=1;v=1&id={id}` ; (b) `;` ré-encodé en `%3B`, ce qui trouvait une vraie faille sur un serveur qui ne coupe pas sur `;` ; (c) paramètres déplacés, même de noms distincts ; (d) `&` final ou doublé, ajouté ou ôté ; (e) un lead CONCRET dont l'id est suivi d'un `;`, `/i?id=7;v=1` ou `:id;v=1` : `/i?id={id}` était accepté, et `{id};v=1`, l'URL juste, était DÉJÀ refusé. Il y faut une clé d'`id_map` SANS `{id}` et un record de recon en 401 ou 403 ; remède : la clé `/i?id={id};v=1`. Refusé avant comme après : (f) un lead à deux ids `uid={uid};v=1&id={oid}` dont le modèle épingle le premier ; remède : écrire l'id fixe dans la clé.
-- **hyp. 1517** — **(v1.124, §BH88) FERMÉE pour le CHEMIN, OUVERTE pour la REQUÊTE** (`tab=2` pour `tab=1`, `tab={x}`, `tab=:x`, `tab=7%3F…`, et **(v1.124.1)** `/o/{id}?shop={id}` pour `/o/{id}?shop=1`, MESURÉ) : la carte BH88 interdit de changer ces lignes. Texte d'origine : OUVERTE, hors carte, FAUX CONFIRMED MESURÉ (`hunt`, `validate`, MCP, campagne) : R6 est trop large. Un id du lead autre que celui qui varie peut être épinglé à une AUTRE valeur : `tab=2` passe pour `tab=1`, et `/shops/2/items/{id}` pour `/shops/1/items/{id}` ; si la boutique 2 est lisible par tous, l'IDOR est confirmé à tort. Contraire à R3 (« la même valeur d'id ») et à R5 (« tout le reste est figé »). `synth_idor_inputs` produit de tels leads quand un chemin a deux entiers, que le dernier a été vu avec deux valeurs, et que deux identités sont données. Même cause : un placeholder écrit par le modèle vaut un id quel que soit son contenu, donc `tab=<%26view=public%26>` passe pour `tab=1`, faux CONFIRMED MESURÉ sur un serveur qui décode avant de couper. **(v1.123.3)** De même `tab=:%26view=public` et `tab=7%3F%26view=public` pour `tab=1`, sans aucun placeholder : R6 prend pour un id tout ce qui commence par `:`, et `templated_path` coupe au `?`. Un `;` n'y change rien : `x;view=2` pour `x;view=1`, `{a;v=6;b}` pour `{a;v=5;b}`. `%EE%80%80`, qui se décode en la sentinelle, vaut aussi un id (prédicat seul). Piste : un id CONCRET du lead ne s'aligne que sur `{id}` ou sur lui-même ; seul un placeholder du lead accepte une autre valeur, qui doit être un id concret. À décider par l'utilisateur.
+- **hyp. 1517** — **CLOSE en v1.125 (§BH89)**, sauf l'exception d'hyp. 1533. **(v1.124, §BH88) FERMÉE pour le CHEMIN, OUVERTE pour la REQUÊTE** (`tab=2` pour `tab=1`, `tab={x}`, `tab=:x`, `tab=7%3F…`, et **(v1.124.1)** `/o/{id}?shop={id}` pour `/o/{id}?shop=1`, MESURÉ) : la carte BH88 interdit de changer ces lignes. Texte d'origine : OUVERTE, hors carte, FAUX CONFIRMED MESURÉ (`hunt`, `validate`, MCP, campagne) : R6 est trop large. Un id du lead autre que celui qui varie peut être épinglé à une AUTRE valeur : `tab=2` passe pour `tab=1`, et `/shops/2/items/{id}` pour `/shops/1/items/{id}` ; si la boutique 2 est lisible par tous, l'IDOR est confirmé à tort. Contraire à R3 (« la même valeur d'id ») et à R5 (« tout le reste est figé »). `synth_idor_inputs` produit de tels leads quand un chemin a deux entiers, que le dernier a été vu avec deux valeurs, et que deux identités sont données. Même cause : un placeholder écrit par le modèle vaut un id quel que soit son contenu, donc `tab=<%26view=public%26>` passe pour `tab=1`, faux CONFIRMED MESURÉ sur un serveur qui décode avant de couper. **(v1.123.3)** De même `tab=:%26view=public` et `tab=7%3F%26view=public` pour `tab=1`, sans aucun placeholder : R6 prend pour un id tout ce qui commence par `:`, et `templated_path` coupe au `?`. Un `;` n'y change rien : `x;view=2` pour `x;view=1`, `{a;v=6;b}` pour `{a;v=5;b}`. `%EE%80%80`, qui se décode en la sentinelle, vaut aussi un id (prédicat seul). Piste : un id CONCRET du lead ne s'aligne que sur `{id}` ou sur lui-même ; seul un placeholder du lead accepte une autre valeur, qui doit être un id concret. À décider par l'utilisateur.
 - **hyp. 1518** — **CLOSE en v1.124 (§BH88)**. Texte d'origine : FAUX CONFIRMED MESURÉ de même : dans un CHEMIN, `_seg_shape` juge encore ce qui précède le `;`. `/shops/1;view=public/items/{id}` passe pour `/shops/1/items/{id}`. Les paramètres de matrice existent (Java). À traiter avec hyp. 1517.
 - **hyp. 1519** — **CLOSE en v1.123.1** : `%3B` valait `;`. MESURÉ à `a2d385f` et avec la règle A seule, serveur qui coupe sur le `;` brut : lead `tab=1;view=mine`, modèle `tab=1%3Bview=mine` ⇒ faux `validated` si la fiche publique est montrée par défaut, vrai draft **`retracted`** si le serveur répond 404 sans `view=mine` ; lead `tab=1%3Bview=public`, modèle `tab=1;view=public` ⇒ faux `validated` sans condition. Après : `object_mismatch`. Son coût est ouvert, hyp. 1516 (b).
 - **hyp. 1520** — v1.123.3, I1148–I1151 et hyp. 1516–1526 vérifiés libres sur toutes les branches locales et distantes le 2026-12-31.
 - **hyp. 1521** — OUVERTE, hors carte, sans rapport avec le `;` : un id NU en requête, `/index?{id}`, n'est jamais accepté, même recopié. Le trou y est un NOM de paramètre, que R4 compare littéralement : `{id}` chez le lead, la sentinelle chez le modèle. Un vrai IDOR de cette forme est `object_mismatch` depuis BH80. MESURÉ sur le prédicat. Le corriger élargit : à décider avec hyp. 1517.
-- **hyp. 1522** — OUVERTE, hors carte, FAUX CONFIRMED MESURÉ (`hunt`, `validate`, MCP, campagne) : dans une requête SANS `;` ni `%3B`, l'ordre d'un paramètre répété est perdu, R4 comparant un multiset. Lead `view=public&view=mine`, modèle `view=mine&view=public` : le dernier gagne, la fiche publique est confirmée. Il faut un lead qui répète un paramètre. Avec un `;`, la règle B garde l'ordre ; sans, la carte interdit de changer la décision.
-- **hyp. 1523** — **(v1.124, §BH88) FERMÉE pour un lead qui porte `{id}` dans son chemin**, dont `/o/7#{id}` pour `/o/{id}`. RESTE OUVERTE : un lead sans `{id}` littéral (`/o/7#{id}` pour `/o/{orderId}` ou `/o/7`), et dans la requête (`tab={id}&id=2`). Texte d'origine : OUVERTE, hors carte, **VRAI DRAFT RÉTRACTÉ**, MESURÉ (`validate`, MCP, campagne), identique à `a2d385f` : R1 demande `{id}` n'importe où dans l'URL, pas à la place où le lead le met. Lead `/o/{id}`, modèle `/o/7#{id}` : accepté, le fragment n'est ni comparé ni envoyé, les quatre requêtes partent sur `/o/7`, rien ne diffère, la faille réelle est `retracted`. Au `hunt`, elle est manquée et l'endpoint marqué testé. De même `tab={id}&id=2` pour `tab=1&id={id}`. Si le serveur refuse l'objet demandé à l'attaquant, le draft est gardé (`session_expired`, BH84). Pas de faux CONFIRMED par le fragment : quatre requêtes identiques ne montrent aucun écart. `{id}` dans l'userinfo est accepté aussi, mais aucune requête ne part (`no_result`). La plus grave des limites ouvertes, car elle touche les leads les plus simples ; il faut toutefois un modèle qui écrit le trou ailleurs que dans l'URL donnée. Piste : ne chercher le trou que dans le chemin et la requête, et, si le lead porte `{id}`, l'exiger à la même place. À décider par l'utilisateur, avant hyp. 1517.
+- **hyp. 1522** — **(v1.125, §BH89) FERMÉE quand les valeurs répétées ont toutes l'air d'ids, `shop=1&shop=2` ; RESTE OUVERTE dès qu'elles n'ont pas la même forme ou sont des mots, `page=order&page=book`, qu'une ligne de BH81 épingle.** Texte d'origine : OUVERTE, hors carte, FAUX CONFIRMED MESURÉ (`hunt`, `validate`, MCP, campagne) : dans une requête SANS `;` ni `%3B`, l'ordre d'un paramètre répété est perdu, R4 comparant un multiset. Lead `view=public&view=mine`, modèle `view=mine&view=public` : le dernier gagne, la fiche publique est confirmée. Il faut un lead qui répète un paramètre. Avec un `;`, la règle B garde l'ordre ; sans, la carte interdit de changer la décision.
+- **hyp. 1523** — **(v1.125, §BH89) FERMÉE pour tout lead qui porte `{id}`, chemin ou requête, dont `tab={id}&id=2`. RESTE OUVERTE : un lead sans `{id}` et un trou dans le seul fragment, `/o/7#{id}` pour `/o/7`, `/i?id=7#{id}` pour `/i?id={oid}`.** **(v1.124, §BH88) FERMÉE pour un lead qui porte `{id}` dans son chemin**, dont `/o/7#{id}` pour `/o/{id}`. RESTE OUVERTE : un lead sans `{id}` littéral (`/o/7#{id}` pour `/o/{orderId}` ou `/o/7`), et dans la requête (`tab={id}&id=2`). Texte d'origine : OUVERTE, hors carte, **VRAI DRAFT RÉTRACTÉ**, MESURÉ (`validate`, MCP, campagne), identique à `a2d385f` : R1 demande `{id}` n'importe où dans l'URL, pas à la place où le lead le met. Lead `/o/{id}`, modèle `/o/7#{id}` : accepté, le fragment n'est ni comparé ni envoyé, les quatre requêtes partent sur `/o/7`, rien ne diffère, la faille réelle est `retracted`. Au `hunt`, elle est manquée et l'endpoint marqué testé. De même `tab={id}&id=2` pour `tab=1&id={id}`. Si le serveur refuse l'objet demandé à l'attaquant, le draft est gardé (`session_expired`, BH84). Pas de faux CONFIRMED par le fragment : quatre requêtes identiques ne montrent aucun écart. `{id}` dans l'userinfo est accepté aussi, mais aucune requête ne part (`no_result`). La plus grave des limites ouvertes, car elle touche les leads les plus simples ; il faut toutefois un modèle qui écrit le trou ailleurs que dans l'URL donnée. Piste : ne chercher le trou que dans le chemin et la requête, et, si le lead porte `{id}`, l'exiger à la même place. À décider par l'utilisateur, avant hyp. 1517.
 - **hyp. 1524** — (v1.123.3) OUVERTE, hors carte : `y` est accepté pour `y=`, et l'inverse, avec ou sans `;` : les deux lectures rendent une valeur vide. MESURÉ (`hunt`, `validate`, MCP, campagne), lead `view=`, modèle `view` : faux `validated` sur un serveur qui lit un nom nu comme nul et montre alors une fiche publique ; vrai draft `retracted` sur un serveur vulnérable qui répond 404 pour nul. De même `view%3Dmine=` pour `view%3Dmine`, ou `x%3Bview%3Dmine=`, sur un serveur qui décode avant de couper. Remède : comparer aussi la présence du `=` brut. Pas fait ici : sans `;`, la carte interdit de changer la décision, et ne fermer que le cas à `;` laisserait le même défaut à côté.
-- **hyp. 1525** — (v1.123.3) OUVERTE, hors carte **(v1.124 : fermée pour le chemin, prédicat seul ; ouverte pour la requête)** : deux octets UTF-8 invalides se décodent en le même caractère de remplacement, donc `view=%E8` passe pour `view=%E9`. Faux `validated` MESURÉ sur un serveur qui compare les octets bruts. Remède : décoder sans perte (`errors="surrogateescape"`).
+- **hyp. 1525** — **CLOSE en v1.125 (§BH89)**, requête comprise, de bout en bout. Texte d'origine : (v1.123.3) OUVERTE, hors carte **(v1.124 : fermée pour le chemin, prédicat seul ; ouverte pour la requête)** : deux octets UTF-8 invalides se décodent en le même caractère de remplacement, donc `view=%E8` passe pour `view=%E9`. Faux `validated` MESURÉ sur un serveur qui compare les octets bruts. Remède : décoder sans perte (`errors="surrogateescape"`).
 - **hyp. 1526** — (v1.123.3) OUVERTE, hors carte, générale depuis BH80 : `_last_facts` ne lit que le DERNIER appel de la sonde. Bonne URL, faille vue, puis second appel dévié ⇒ `object_mismatch` l'emporte. MESURÉ : au `hunt`, aucun draft, endpoint non testé ; au `validate`, draft gardé `INCONCLUSIVE` au lieu de `validated`. Rien n'est rétracté, un nouvel essai peut réussir. L'ordre inverse confirme.
 
 ### BH81.8 Points ouverts, dans l'ordre conseillé (à décider par l'utilisateur)
-Tous existaient à `a2d385f` ; aucun ne vient de BH81. **(AMENDÉ en v1.124 : liste à jour en §BH88.8.)**
+Tous existaient à `a2d385f` ; aucun ne vient de BH81. **(AMENDÉ en v1.124 : liste en §BH88.8 ; en v1.125, à jour en §BH89.8.)**
 
 | Rang | hyp. | Effet | Pourquoi ce rang |
 |---|---|---|---|
@@ -33262,13 +33265,13 @@ def _with_holes(lead: str) -> str: ...              # chaque placeholder nommé 
                                                     # _is_id_segment(nom) : alors laissé tel quel
 def _same_path(asked: str, lead: str) -> bool: ...  # URL entières et BRUTES, jamais la sentinelle
 ```
-`_targets_lead_object` : signature inchangée, un seul `if not _same_path(asked, lead): return False`, et sa docstring dit R7. **(v1.124.1)** `_with_holes` est la SEULE lecture de `_NAMED`, sur du texte brut : cas 2, `_frame(_with_holes(segment))` ; cas 3, `_with_holes(segment) == "{id}"` ; cas 4, `"{id}" not in _with_holes(sent)`. **(v1.124.2)** `sent = lead.partition("#")[0]` ; cas 2 et 3 exigent `"{id}" not in sent`. `_seg_shape`, `_path_shapes`, `_is_id_segment`, `_val_shape`, `_piece_shape`, `_query_shape`, `_BoundIdor` : octet pour octet inchangés.
+`_targets_lead_object` : signature inchangée, un seul `if not _same_path(asked, lead): return False`, et sa docstring dit R7. **(v1.124.1)** `_with_holes` est la SEULE lecture de `_NAMED`, sur du texte brut : cas 2, `_frame(_with_holes(segment))` ; cas 3, `_with_holes(segment) == "{id}"` ; cas 4, `"{id}" not in _with_holes(sent)`. **(v1.124.2)** `sent = lead.partition("#")[0]` ; cas 2 et 3 exigent `"{id}" not in sent`. `_seg_shape`, `_path_shapes`, `_is_id_segment`, `_val_shape`, `_piece_shape`, `_query_shape`, `_BoundIdor` : octet pour octet inchangés. **(v1.125, §BH89.2)** `_same_path` garde sa signature et ses réponses, mais ses quatre cas vivent dans `_same_piece`, et les conditions « le lead porte `{id}` », « aucun placeholder », « une seule fois » dans `_varies`, partagés avec la requête.
 
 **Décisions sur les points ambigus de la carte.**
-- **a. Chemin seulement.** `tab=2` pour `tab=1` est épinglé VRAI par un test de BH81 que la carte dit de garder : la moitié requête d'hyp. 1517 reste OUVERTE, faux CONFIRMED compris.
+- **a. Chemin seulement.** **(v1.125 : la moitié requête est faite par §BH89, cette ligne de test inversée.)** `tab=2` pour `tab=1` est épinglé VRAI par un test de BH81 que la carte dit de garder : la moitié requête d'hyp. 1517 reste OUVERTE, faux CONFIRMED compris.
 - **b. Deux lignes de test changent, et elles seules** : « LIMIT another tail in a path segment » et « LIMIT a concrete path segment with a tail », VRAI → FAUX. Toutes deux épinglaient le défaut d'hyp. 1518, pas un souhait. La première contredit la carte mot pour mot. Pour la seconde, `/o/{id}` pour `/o/7;v=1` ôte un texte concret du chemin ; faux `validated` MESURÉ avec un record `/o/7;view=mine` sur un serveur qui montre une fiche publique par défaut. C'est aussi la réponse de BH81 pour la requête (hyp. 1516 e).
 - **c.** « `/shops/1/items/<id-victime>` confirmé » se dit `/shops/1/items/{id}` : la sonde gelée remplit le trou. Une URL sans `{id}` reste `object_mismatch` (R1).
-- **d. Si le lead porte `{id}`, le trou va là et nulle part ailleurs DANS LE CHEMIN.** **(v1.124.1)** Pas dans la requête : `/o/{id}?shop={id}` passe encore pour `/o/{id}?shop=1`, faux `validated` MESURÉ (hyp. 1517). Refusés pour `/shops/1/items/{id}` : `/shops/{id}/items/{id}`, `/shops/{id}/items/7`. Cela ferme aussi `/o/7#{id}` pour `/o/{id}` (hyp. 1523), sans perdre aucune URL juste.
+- **d. Si le lead porte `{id}`, le trou va là et nulle part ailleurs DANS LE CHEMIN.** **(v1.124.1)** Pas dans la requête : `/o/{id}?shop={id}` passe encore pour `/o/{id}?shop=1`, faux `validated` MESURÉ (hyp. 1517) **(v1.125, §BH89 : refusé, la règle vaut aussi dans la requête)**. Refusés pour `/shops/1/items/{id}` : `/shops/{id}/items/{id}`, `/shops/{id}/items/7`. Cela ferme aussi `/o/7#{id}` pour `/o/{id}` (hyp. 1523), sans perdre aucune URL juste.
 - **e. (réécrite en v1.124.2) Placeholder nommé du lead.** Si le lead porte `{id}`, le placeholder se recopie tel quel, et rien d'autre : `/users/6/orders/{id}` et `/users/{id}/orders/{id}` sont refusés pour `/users/{uid}/orders/{id}`. La carte est tenue pour ces leads : « uid différent ⇒ non confirmé ». **(v1.124.3) EXCEPTION, sur le template même de la carte :** pour `/users/{uid}/orders/{oid}`, `/users/6/orders/{id}` est encore `validated`, MESURÉ (hyp. 1527). La ligne de BH80 exige que `/users/5/orders/{id}` passe, et rien dans le lead ne distingue 5 de 6. La copie, elle, garde sa réponse : `/s/:public/i/{id}` peut être un chemin littéral, et la carte veut que des segments identiques restent confirmés (coût : hyp. 1528). Si le lead ne porte PAS `{id}`, `/users/{uid}/orders/{oid}`, deux lignes de BH80 exigent qu'un id nu y passe ; `{id}` aux deux places aussi, seule façon de les faire varier ensemble vers la victime. Le lead ne dit alors pas quel uid est le bon (hyp. 1527).
 - **f. Lead entièrement concret** : un seul trou, tous les autres segments égaux. Lequel des ids varie reste inconnu (hyp. 1530).
 - **g. Ce que le modèle écrit ne vaut jamais un segment concret** : `{x}`, `<x>`, `:x`, `1%3Fview=public`, `%EE%80%80`, `1%2Fx`, `..`, `1;v=1` sont refusés pour `1`.
@@ -33387,16 +33390,17 @@ def _same_path(asked: str, lead: str) -> bool: ...  # URL entières et BRUTES, j
 - **verifier**, contexte frais, sans commande destructive : faire confirmer par un segment du CHEMIN qui diverge ; faire perdre l'URL recopiée d'un vrai IDOR ; faire bouger un cas BH80 ou BH81. Hyp. 1517 (requête) et 1527 à 1531 sont déjà déclarées ; 1527 ne couvre plus un lead qui porte `{id}`. PASS/FAIL.
 
 ### BH88.7 Hypothèses et limites
-- **hyp. 1527** — **(réécrite en v1.124.2) FERMÉE pour tout lead qui porte `{id}`**, dont tous ceux de `synth_idor_inputs` : ni `/users/6` pour `/users/{uid}`, ni `/s/2` pour `/s/:public`, `{Prod}` ou `<b>`. RESTE OUVERTE pour un lead SANS `{id}` : FAUX CONFIRMED MESURÉ, `/users/6/orders/{id}` pour `/users/{uid}/orders/{oid}` si le compte 6 est lisible par tout connecté, de même les deux trous de `/users/{id}/orders/{id}`. Le lead ne donne pas la valeur attendue, et deux lignes de BH80 exigent que ces URL passent. Un tel lead vient d'une clé d'`id_map` écrite à la main. Remède opérateur : une clé où seul l'objet testé est un placeholder, `/users/5/orders/{id}`.
-- **hyp. 1528** — OUVERTE, **VRAI DRAFT RÉTRACTÉ**, MESURÉ ; plus exposée depuis v1.124.2. Pour un lead `/users/{uid}/orders/{id}`, SEULE la copie passe désormais, et elle envoie `{uid}` tel quel : le serveur répond en général 404, `hunt` ne trouve rien et marque l'endpoint testé, `validate` RÉTRACTE un vrai draft. Toute autre URL est `object_mismatch`, le draft est alors gardé. Refuser la copie fermerait ce cas mais perdrait un chemin littéral, `/s/:public/i/{id}`, que la carte veut confirmé. **Remède opérateur : écrire la valeur dans la clé, `/users/5/orders/{id}`.** **(corrigé en v1.124.3)** Un tel lead n'est pas toujours écrit à la main : `synth_idor_inputs` l'écrit seul si gau, ou katana en texte, a rapporté `/users/{uid}/orders/1` et `/2`. Avertir au chargement d'une clé d'`id_map` ne couvrirait pas ceux-là. Pistes, non prises ici : avertir, ou ne pas rétracter, là où le lead est utilisé, quand il mêle `{id}` et un autre placeholder brut ; ou écarter ces URL à l'entrée du recon, comme le font déjà les autres sources.
+- **hyp. 1527** — **(v1.125 : vaut aussi dans la requête, et pour hyp. 1533.)** **(réécrite en v1.124.2) FERMÉE pour tout lead qui porte `{id}`**, dont tous ceux de `synth_idor_inputs` : ni `/users/6` pour `/users/{uid}`, ni `/s/2` pour `/s/:public`, `{Prod}` ou `<b>`. RESTE OUVERTE pour un lead SANS `{id}` : FAUX CONFIRMED MESURÉ, `/users/6/orders/{id}` pour `/users/{uid}/orders/{oid}` si le compte 6 est lisible par tout connecté, de même les deux trous de `/users/{id}/orders/{id}`. Le lead ne donne pas la valeur attendue, et deux lignes de BH80 exigent que ces URL passent. Un tel lead vient d'une clé d'`id_map` écrite à la main. Remède opérateur : une clé où seul l'objet testé est un placeholder, `/users/5/orders/{id}`.
+- **hyp. 1528** — **(v1.125 : vaut aussi dans la requête, `?uid={uid}&id={id}`.)** OUVERTE, **VRAI DRAFT RÉTRACTÉ**, MESURÉ ; plus exposée depuis v1.124.2. Pour un lead `/users/{uid}/orders/{id}`, SEULE la copie passe désormais, et elle envoie `{uid}` tel quel : le serveur répond en général 404, `hunt` ne trouve rien et marque l'endpoint testé, `validate` RÉTRACTE un vrai draft. Toute autre URL est `object_mismatch`, le draft est alors gardé. Refuser la copie fermerait ce cas mais perdrait un chemin littéral, `/s/:public/i/{id}`, que la carte veut confirmé. **Remède opérateur : écrire la valeur dans la clé, `/users/5/orders/{id}`.** **(corrigé en v1.124.3)** Un tel lead n'est pas toujours écrit à la main : `synth_idor_inputs` l'écrit seul si gau, ou katana en texte, a rapporté `/users/{uid}/orders/1` et `/2`. Avertir au chargement d'une clé d'`id_map` ne couvrirait pas ceux-là. Pistes, non prises ici : avertir, ou ne pas rétracter, là où le lead est utilisé, quand il mêle `{id}` et un autre placeholder brut ; ou écarter ces URL à l'entrée du recon, comme le font déjà les autres sources.
 - **hyp. 1529** — LIMITE, coût assumé : vrais positifs possibles, acceptés avant, refusés après. (a) Lead concret dont l'id est suivi d'un `;`, `/o/7;v=1`, `;jsessionid=` compris, ou `/o/:id;v=1` : `/o/{id}` était accepté ; `/o/{id};v=1`, l'URL juste, était DÉJÀ refusé, donc plus rien ne teste ce lead ; remède, la clé `/o/{id};v=1`. (b) De même `/o/:id.json`, `/o/:id(\d+)`, `/o/:id+`. (c) Un AUTRE id que celui du lead : `/users/5/orders/{id}` pour `/users/{id}/orders/{oid}`, `/shops/{id}/items/7` pour `/shops/1/items/{id}`, une faille réelle dans la boutique 2. (d) Un lead concret qui répète son id, `/u/7/x?u=7` : un seul trou est permis. (e) **(complété en v1.124.1, corrigé en v1.124.3)** Un lead concret dont le CHEMIN ou la requête contient un texte brut qui a la forme d'un placeholder. Chemin : `/s/:public/i/7` et `/s/{Prod}/i/7` perdent `/s/:public/i/{id}` et `/s/{Prod}/i/{id}` (draft avant, MESURÉ au `hunt`) ; remède, la clé `/s/:public/i/{id}`. Requête : `?q={user}` (MESURÉ au `hunt`), `?q=<b>`, `?sort=:asc`, `?tpl={{x}}`, `?next=/a/:b`, `?$filter=a%20eq%20{guid}`. Encodé (`%7Buser%7D`), il ne compte pas. `?f={}`, JSON et fragment ne sont plus touchés. (f) Un délimiteur encodé autrement, une autre casse, un zéro initial. (g) **(v1.124.1)** Un lead dont le placeholder n'est pas un nom brut : `/o/%7BorderId%7D`, `/o/%3Aid`, `/o/{}`, `/o/{0}`, `/o/{order%20id}`, `/o/{'id'}`, `/o/{"id"}` ; **(v1.124.3)** de même `{**slug}`, `{id*}`, `{.id}`, `{id,name}`, `{$id}`, `{ id }`, `{id<\d+>}`, `{id|slug}` ; remède, la clé `/o/{id}`. (h) **(v1.124.1)** Le trou à la place d'un GUID entre accolades, `/s/{id}/i/7` pour `/s/%7BGUID%7D/i/7` ; `id_map` ne porte que des entiers. (j) **(v1.124.2)** Un id nu pour le placeholder nommé d'un lead qui porte `{id}` : `/users/5/orders/{id}` pour `/users/{uid}/orders/{id}` trouvait une faille réelle ; remède, la clé `/users/5/orders/{id}`. (k) **(v1.124.2)** Lead concret et `{id}` répété dans le fragment, `/o/{id}#{id}` pour `/o/7` : déjà perdu en v1.124, non dit. **(corrigé en v1.124.1)** (i) `/users/5/orders/{id}` pour un lead `/users/{id}/orders/{id}`. Recopier le lead ne suffit pour (c), (f), (i) et (j) que si `{id}` y est le SEUL placeholder et n'y figure qu'une fois. Recopier `/users/{id}/orders/{oid}` envoie `{oid}` tel quel, 404, et un vrai draft est RÉTRACTÉ (hyp. 1528, MESURÉ) ; recopier `/users/{id}/orders/{id}` ne teste que les objets de même numéro que leur parent. Remède opérateur, celui d'hyp. 1527 : une clé où seul l'objet testé est un placeholder, `/users/5/orders/{id}`. (a), (b), (d), (e), (g) et (h) demandent un lead SANS `{id}` : ni une clé d'`id_map` avec `{id}`, ni `synth_idor_inputs` n'en produisent.
-- **hyp. 1530** — OUVERTE, FAUX CONFIRMED MESURÉ, inchangé : sur un lead entièrement concret, `/shops/{id}/items/7` pour `/shops/1/items/7` fait varier la boutique. Confirmé si l'attaquant lit l'objet 7 de la boutique 1 et si la boutique 2 est publique. Rien dans le lead ne dit quel id varie (hyp. 1457). Même portée rare que hyp. 1529 (a).
+- **hyp. 1530** — **(v1.125 : vaut aussi dans la requête, `?shop={id}&id=7` pour `?shop=1&id=7`.)** OUVERTE, FAUX CONFIRMED MESURÉ, inchangé : sur un lead entièrement concret, `/shops/{id}/items/7` pour `/shops/1/items/7` fait varier la boutique. Confirmé si l'attaquant lit l'objet 7 de la boutique 1 et si la boutique 2 est publique. Rien dans le lead ne dit quel id varie (hyp. 1457). Même portée rare que hyp. 1529 (a).
 - **hyp. 1531** — OUVERTE, FAUX CONFIRMED MESURÉ, inchangé : `/shops//1/items/{id}` pour `/shops/1/items/{id}` est accepté, comme une barre finale. Un serveur qui les distingue peut montrer autre chose. Épinglé VRAI par deux lignes de BH80.
 - **(v1.124.1) Encodages encore tenus pour égaux**, au sens de la RFC 3986 §6.2.2 : `%37` et `7`, `%7Ea` et `~a`, `a%2Eb` et `a.b`, `%2f` et `%2F`, `%c3` et `%C3` ; et `a%b` pour `a%25b`. Un serveur qui compare les octets bruts donne alors un faux `validated` : MESURÉ pour `%37`. Voulu : la ligne « a percent-encoded segment » de BH80 l'épingle. `%2e%2e` et `..` sont tenus pour égaux aussi, mais aucune requête ne part pour un tel chemin, MESURÉ au `hunt`.
 - **hyp. 1532** — v1.124.3, I1152–I1155, M102–M133 et hyp. 1527–1532 vérifiés libres sur toutes les branches locales et distantes le 2026-12-31.
 - Fermeture d'hyp. 1525 dans le chemin : vérifiée sur le prédicat seul ; de bout en bout, aucune requête à octet invalide n'est arrivée au serveur de test.
 
 ### BH88.8 Points ouverts, dans l'ordre conseillé (remplace §BH81.8, à décider par l'utilisateur)
+**(AMENDÉ en v1.125 : liste à jour en §BH89.8.)**
 
 | Rang | hyp. | Effet | Pourquoi ce rang |
 |---|---|---|---|
@@ -33409,3 +33413,250 @@ def _same_path(asked: str, lead: str) -> bool: ...  # URL entières et BRUTES, j
 | 7 | 1527, reste ; 1530, 1531 | faux CONFIRMED | clé à deux placeholders nommés sans `{id}` ; lead concret ; serveur qui distingue `//` |
 | 8 | 1521 | vrai IDOR jamais testé | id nu en requête |
 | 9 | 1525, requête | faux CONFIRMED | octets invalides |
+
+## §BH89 — un paramètre concret de la requête ne varie pas (concrete-query-param)
+
+> **Statut : v1.125 — CONTRAT, à coder.** Base `3b67e1d` (main post-BH88), branche `fix/bh89-idor-concrete-query-param`. SEUL fichier `src/` : `orchestrator/pipeline.py`. ZONE GELÉE : zéro delta ; `idor_probe.py` et `identity_carrier.py` non plus.
+
+### BH89.1 Prémisse (ÉTAPE 0) — **VRAIE**, par exécution
+MESURÉ sur `3b67e1d`, vraie CLI, serveur loopback CLOISONNÉ : lead `/i?shop=1&id={id}`, ids 1 et 2. La boutique 1 est privée ; toute autre se lit par tout utilisateur connecté.
+
+| URL du modèle | `hunt` | `validate` | Requêtes parties |
+|---|---|---|---|
+| `/i?shop=1&id={id}` | rien | — | 4 |
+| `/i?shop=2&id={id}` | **draft** | **`validated`** | 4, sur `shop=2` |
+| `/i?shop={id}&id={id}`, `shop={x}`, `shop=:x`, `shop=1%3F` | **draft** | **`validated`** | 4 |
+| `/i?shop=x&id={id}` | rien | `INCONCLUSIVE:object_mismatch` | 0 |
+
+```
+hunt     : /i?shop=2&id=1, /i?shop=2&id=2, /i?shop=2&id=2, /i?shop=2&id=2  -> draft
+validate : IDOR on /i?shop=1&id={id} -> CONFIRMED (status=validated)
+```
+Le finding cite la boutique 1, qui n'a pas été testée. MCP et campagne donnent la même chose, MESURÉ par les lignes d'I1157 jouées sur ce code.
+
+**La ligne en cause.** `_val_shape` rend `_ID_HOLE` pour toute valeur que `_is_id_segment` tient pour un id : `1`, `2`, `{x}`, `:x`, `1?` et `{id}` deviennent le MÊME trou. La dernière ligne de `_targets_lead_object`, `return _query_shape(a.query) == _query_shape(lead_split.query)`, compare ces formes : elles sont égales. Rien ne regarde plus la valeur. R7 ne lit que le chemin.
+
+### BH89.2 Règle R8
+**Une condition de PLUS**, après R4. Elle ne peut donc qu'ôter des acceptations.
+
+Chaque paramètre du modèle a la valeur que lui donne le lead, sauf là où le lead a un id. **Où le lead a un id : comme pour le chemin (R7, §BH88.2)**, par le même code. C'est son `{id}`, dans le chemin ou la requête ; à défaut, ses placeholders nommés, où passent `{id}` et un id nu ; à défaut, UN de ses ids concrets, où ne passe que `{id}`, écrit une seule fois.
+
+Ce qui est propre à la requête :
+- **« Le même » se lit comme un formulaire.** La valeur brute est coupée à `{id}`, puis décodée une fois, sans perte. `%31` vaut `1`, `+` vaut `%20`, `%40` vaut `@`, `%3D` vaut `=`. Mais `+` ne vaut pas `%2B`, `%7Bid%7D` n'est pas le trou, `%E8` ne vaut pas `%E9`. Casse et zéro initial comptent. Le nom se compare de même.
+- **Les paires.** Les morceaux entre `&`, vides ôtés, sont rangés par nom et par forme, comme dans R4 : l'ordre de paramètres différents reste libre. Deux morceaux de même nom et de même forme gardent l'ordre où ils sont écrits : `shop=1&shop=2` ne vaut plus `shop=2&shop=1`.
+- **Un nom n'est jamais un id.** `?{id}` reste refusé (hyp. 1521), rien n'est élargi.
+- **Requête à `;` ou `%3B`.** La règle B de §BH81.2 s'applique d'abord, puis R8 sur les morceaux entre `&`. Une valeur qui contient un `;` était déjà comparée en entier ; ce que R8 ajoute, ce sont ses placeholders, `{a;v=6;b}` pour `{a;v=5;b}`.
+- **EXCEPTION, imposée par deux lignes de BH81.** Dans une requête qui contient un `;` BRUT, un placeholder nommé accepte encore `{id}` ou un id nu, même si le lead porte `{id}`. Les lignes « `uid=5&x=a;b` pour `uid={uid}&x=a;b` » et « `tab=1;{id}` pour `tab=1;{u}` », suivies de `&id={id}`, l'exigent. Le `{id}` du lead, lui, ne varie pas. Faux CONFIRMED MESURÉ, hyp. 1533.
+
+**Interface gelée** (`orchestrator/pipeline.py`) :
+```python
+from collections.abc import Callable, Mapping, Sequence
+
+_HOLE_TEXT: Final = re.compile(r"(\{id\})")
+
+def _value(val: str) -> list[str]:                  # un nom ou une valeur BRUTS
+    return [unquote_plus(part, errors="surrogateescape") for part in _HOLE_TEXT.split(val)]
+
+def _varies(asked: str, lead: str) -> tuple[bool, bool]:     # URL entières et BRUTES
+    sent = lead.partition("#")[0]
+    return "{id}" not in sent, "{id}" not in _with_holes(sent) and asked.count("{id}") == 1
+
+def _same_piece(mine: str, its: str, read: Callable[[str], list[str]],
+                named: bool, concrete: bool) -> bool:        # les quatre cas de §BH88.2
+    def bare(text: str) -> bool:
+        return _PLAIN_ID.fullmatch("".join(read(text))) is not None
+
+    holes = _with_holes(its)
+    return (read(mine) == read(its)
+            or named and "{id}" not in its and (
+                read(mine) == read(holes) or holes == "{id}" and bare(mine))
+            or concrete and mine == "{id}" and bare(its))
+
+def _same_path(asked: str, lead: str) -> bool:      # signature et décisions inchangées
+    ours, theirs = ([seg for seg in urlsplit(url).path.split("/") if seg] for url in (asked, lead))
+    named, concrete = _varies(asked, lead)
+    return all(_same_piece(mine, its, _frame, named, concrete)
+               for mine, its in zip(ours, theirs, strict=True))
+
+def _same_query(asked: str, lead: str) -> bool:     # appelée seulement si R4 est vrai
+    ours, theirs = (sorted(
+        (tuple(piece.partition("=")[::2]) for piece in urlsplit(url).query.split("&") if piece),
+        key=lambda pair: (unquote_plus(pair[0]), _val_shape(unquote_plus(pair[1]))))
+        for url in (asked, lead))
+    named, concrete = _varies(asked, lead)
+    named = named or ";" in urlsplit(lead).query
+    return all(_value(name) == _value(its_name) and _same_piece(val, its, _value, named, concrete)
+               for (name, val), (its_name, its) in zip(ours, theirs, strict=True))
+```
+`_targets_lead_object` : signature inchangée ; sa dernière ligne devient `if _query_shape(…) != _query_shape(…): return False`, puis `return _same_query(asked, lead)`. Sa docstring dit R8 et ne dit plus « The query has no such rule (hyp. 1517) ». `_frame`, `_with_holes`, `_val_shape`, `_piece_shape`, `_query_shape`, `_seg_shape`, `_path_shapes`, `_is_id_segment`, `_BoundIdor` : octet pour octet inchangés.
+
+**Le chemin ne bouge pas.** `_same_path` est réécrite sur `_same_piece`. MESURÉ : ancienne et nouvelle version donnent la même réponse sur 8 712 000 paires de l'alphabet d'I1155.
+
+**Décisions sur les points ambigus.**
+- **a. Une seule ligne de test change** : « LIMIT another number in the query », `tab=2` pour `tab=1`, VRAI → FAUX. Elle épinglait le défaut d'hyp. 1517, pas un souhait. Elle devient « another number in the query ».
+- **b. « `?shop=1&id=<id-victime>` confirmé » se dit `?shop=1&id={id}`** : la sonde gelée remplit le trou. Une URL sans `{id}` reste `object_mismatch` (R1).
+- **c. Le paramètre templaté qui EST l'id testé varie toujours** : `{id}`, `{order}` ou `:order` seul placeholder du lead, ou un id concret d'un lead sans placeholder.
+- **d. Le lead porte `{id}` ET un placeholder nommé**, `?uid={uid}&id={id}` : `uid` se recopie, comme dans le chemin depuis v1.124.2. La carte le dit : « seule la position `{id}` peut varier ». `uid=6` y donnait un faux `validated`, MESURÉ.
+- **e. `y` et `y=` restent égaux** (hyp. 1524) : un serveur qui lit un formulaire y voit en général la même valeur vide, et c'est une autre carte.
+- **f. Hyp. 1525 est fermée ici** : `t=%E8` pour `t=%E9` est bien une valeur concrète qui diffère, faux `validated` MESURÉ.
+
+**D'où viennent les leads à requête.** `synth_idor_inputs` n'en écrit pas : `ep.path` n'a pas de requête et les ids en requête sont hors de sa portée (hyp. 1027). Restent deux sources :
+- **une clé d'`id_map` écrite à la main**, `/i?shop=1&id={id}`. C'est le cas ordinaire, et elle porte `{id}` ;
+- **une URL vue par le recon en 401 ou 403**, dont le CHEMIN est une clé. Clé `/o/{id}` : gau ou katana en texte ont rapporté `/o/{id}?shop=1` tel quel. Clé `/i` : le lead est alors concret, `/i?shop=1&id=7`.
+
+**Écarté.**
+- Couper aux délimiteurs, comme dans le chemin : perd `a%40b` pour `a@b`, qu'un formulaire lit pareil. Aucun faux CONFIRMED trouvé.
+- Comparer les textes bruts : perd `%31`, `a%20b` pour `a+b`.
+- Pairer dans l'ordre écrit : perd tout paramètre déplacé.
+- Garder l'ordre de tous les paramètres de même nom : fermerait hyp. 1522, mais renverse la ligne de BH81 `page=order&page=book`. À décider par l'utilisateur.
+- L'exception étendue à `%3B` : aucune ligne ne l'exige.
+- Pas d'exception : renverse deux lignes de BH81. À décider par l'utilisateur.
+
+### BH89.3 Avant / après de `_targets_lead_object`
+
+| URL du modèle | Lead | Avant | Après |
+|---|---|---|---|
+| `/i?shop=1&id={id}` | la même | VRAI | VRAI |
+| `/i?tab=2&id={id}` | `/i?tab=1&id={id}` | VRAI | **FAUX** (la ligne BH81) |
+| `/i?shop=2&id={id}` | `/i?shop=1&id={id}` | VRAI | **FAUX** |
+| `/i?a=1&b=3&c=3&id={id}` | `/i?a=1&b=2&c=3&id={id}` | VRAI | **FAUX** |
+| `/i?id={id}&shop=2` | `/i?id={id}&shop=1` | VRAI | **FAUX** |
+| `/o/{id}?shop=2` | `/o/{id}?shop=1` | VRAI | **FAUX** |
+| `/i?shop=01&id={id}` | `/i?shop=1&id={id}` | VRAI | **FAUX** |
+| `/i?shop=ABCDEF12&id={id}` | `/i?shop=abcdef12&id={id}` | VRAI | **FAUX** |
+| `/i?shop={x}&id={id}`, `<x>`, `<%26view=public%26>`, `:x`, `7%3F%26view=public`, `%EE%80%80` | `/i?shop=1&id={id}` | VRAI | **FAUX** |
+| `/i?shop=%EE%80%80&id={id}`, `shop=%7Bid%7D` | `/i?shop={id}&id={id}` | VRAI | **FAUX** |
+| `/i?{id}=1&id={id}` | `/i?%EE%80%80=1&id={id}` | VRAI | **FAUX** |
+| `/i?x={a;v=6;b}&id={id}` | `/i?x={a;v=5;b}&id={id}` | VRAI | **FAUX** |
+| `/i?shop={id}&id={id}` | `/i?shop=1&id={id}` | VRAI | **FAUX** |
+| `/i?shop={id}&id=2` | `/i?shop=1&id={id}` | VRAI | **FAUX** (hyp. 1523) |
+| `/o/{id}?shop={id}` | `/o/{id}?shop=1` | VRAI | **FAUX** |
+| `/i?uid=6&id={id}`, ou `uid={id}` | `/i?uid={uid}&id={id}` | VRAI | **FAUX** |
+| `/o/{id}?uid=6` | `/o/{id}?uid={uid}` | VRAI | **FAUX** |
+| `/i?uid={uid}&id={id}` | la même | VRAI | VRAI (hyp. 1528) |
+| `/i?uid={id}&id=7&x=a;b` | `/i?uid={uid}&id={id}&x=a;b` | VRAI | **FAUX** |
+| `/i?uid=6&id={id}&x=a%3Bb` | `/i?uid={uid}&id={id}&x=a%3Bb` | VRAI | **FAUX** |
+| `/i?shop=1&id={id}` | `/i?shop=1&id={order}`, `id=:order`, `id=7` | VRAI | VRAI |
+| `/i?shop=2&id={id}` | `/i?shop=1&id={order}`, `id=7` | VRAI | **FAUX** |
+| `/i?shop={id}&id=7` | `/i?shop=1&id={order}` | VRAI | **FAUX** |
+| `/i?uid={x}&id={id}` | `/i?uid={uid}&id={oid}` | VRAI | **FAUX** |
+| `/i?shop={id}&id={id}` | `/i?shop=1&id=7` | VRAI | **FAUX** |
+| `/i?id={id}` | `/i?id=%7Border%7D` | VRAI | **FAUX** (hyp. 1534) |
+| `/i?q={user}&id={id}` | `/i?q={user}&id=7` | VRAI | **FAUX** (hyp. 1534) |
+| `/i?shop=%31&id={id}` | `/i?shop=1&id={id}` | VRAI | VRAI |
+| `/i?t=a%20b&id={id}` | `/i?t=a+b&id={id}` | VRAI | VRAI |
+| `/i?t=7%20&id={id}` | `/i?t=7+&id={id}` | VRAI | VRAI |
+| `/i?t=a%40b,c&id={id}` | `/i?t=a@b%2Cc&id={id}` | VRAI | VRAI |
+| `/i?t=a%3Db&id={id}` | `/i?t=a=b&id={id}` | VRAI | VRAI |
+| `/i?t=%C3%A9&id={id}` | `/i?t=é&id={id}` | VRAI | VRAI |
+| `/i?t=%E8&id={id}`, `/i?%E8=1&id={id}` | `/i?t=%E9&id={id}`, `/i?%E9=1&id={id}` | VRAI | **FAUX** (hyp. 1525) |
+| `/i?id={id}&shop=1` | `/i?shop=1&id={id}` | VRAI | VRAI |
+| `/i?%62=1&a=2&id={id}` | `/i?a=2&b=1&id={id}` | VRAI | VRAI |
+| `/i?&shop=1&&id={id}&` | `/i?shop=1&id={id}` | VRAI | VRAI |
+| `/i?shop=1&id={id}&shop=2` | `/i?shop=1&shop=2&id={id}` | VRAI | VRAI |
+| `/i?shop=1&shop=2&id={id}` | `/i?shop=2&shop=1&id={id}` | VRAI | **FAUX** (hyp. 1522) |
+| `/i?id={id}&id=1` | `/i?id=1&id={id}` | VRAI | **FAUX** (hyp. 1522) |
+
+**Lignes « LIMIT »**, vraies avant, vraies encore :
+
+| URL du modèle | Lead | hyp. |
+|---|---|---|
+| `/i?uid=6&id={id}`, ou `uid={id}&id={id}` | `/i?uid={uid}&id={oid}` | 1527 |
+| `/i?shop={id}&id=7` | `/i?shop=1&id=7` | 1530 |
+| `/i?uid=6&id={id}&x=a;b` | `/i?uid={uid}&id={id}&x=a;b` | 1533 |
+| `/i?view&id={id}` | `/i?view=&id={id}` | 1524 |
+| `/i?id={id}&id=x` | `/i?id=x&id={id}` | 1522 |
+| `/i?b=1&a=1%26b=2&id={id}` | `/i?a=1%26b=2&b=1&id={id}` | 1535 |
+
+**Énumération**, toute URL contre toute URL du corpus :
+
+| Corpus | URL | `3b67e1d` | Après | Plus large | Copies dont la réponse change |
+|---|---|---|---|---|---|
+| 72 écritures d'une valeur, lead `id={id}` | 72 | 834 | 105 | **0** | **0** |
+| les mêmes, lead `id={oid}` | 144 | 1 790 | 287 | **0** | **0** |
+| les mêmes, lead `id=7` | 144 | 1 790 | 215 | **0** | **0** |
+| les mêmes, `&x=a;b` | 72 | 834 | 171 | **0** | **0** |
+| 21 paramètres, 1 à 3 morceaux | 9 723 | 302 589 | 80 689 | **0** | **0** |
+| 9 paramètres, 1 à 4 morceaux | 7 380 | 304 132 | 147 856 | **0** | **0** |
+| `/o/{id}`, `/o/7`, `/o/{oid}`, 1 ou 2 morceaux | 1 386 | 18 710 | 6 207 | **0** | **0** |
+| 13 paramètres dont `;`, 1 à 3 morceaux | 2 379 | 39 798 | 7 622 | **0** | **0** |
+
+**Ce qui passe encore sans être le même texte**, pour un lead qui porte `{id}`. Relevé en lisant les paires des quatre derniers corpus comme treize serveurs : décodage UTF-8, latin-1, ou octets bruts ; premier, dernier, liste, ou `y` nul ; et un serveur qui décode avant de couper.
+- **lu pareil par tous** : paramètres différents déplacés, `&` en trop ;
+- **une même valeur encodée autrement** : seul un serveur qui compare les octets bruts la distingue ;
+- **`y` pour `y=`** (hyp. 1524) ;
+- **un paramètre répété dont les formes diffèrent**, `a=x&a=1` (hyp. 1522) ;
+- **un `%26` déplacé**, serveur qui décode avant de couper (hyp. 1535) ;
+- **un placeholder nommé, dans une requête à `;` brut** (hyp. 1533).
+
+- **FAUX → VRAI : aucun**, par construction.
+- **VRAI → FAUX** : `object_mismatch`, aucune requête. Au `validate`, le draft est gardé, `INCONCLUSIVE`. Au `hunt`, aucun draft, une ligne stderr, l'endpoint reste non testé.
+
+### BH89.4 Périmètre — liste close
+
+| Fichier | Changement |
+|---|---|
+| `src/bughunter/orchestrator/pipeline.py` | l'import `Callable`, `_HOLE_TEXT`, `_value`, `_varies`, `_same_piece`, `_same_query` ; `_same_path` réécrite sur `_same_piece` ; les deux dernières lignes et la docstring de `_targets_lead_object` |
+| `tests/test_idor_attribution.py` | `TARGETS`, `URLS`, `OTHERWISE`, `_shop`, I1158, I1159, commentaires et docstring du module |
+
+**Gardes à re-lier : AUCUNE.** VÉRIFIÉ par exécution : la règle et ses lignes de test, committées dans un clone jetable, gate complète verte (23512 passed, 2 skipped) ; seules la docstring de `_targets_lead_object` et un commentaire de test ont changé ensuite, ruff, mypy et le fichier de test rejoués, verts. I1118 et `test_i1117_what_this_card_adds_to_the_pipeline` lisent `…ebfae62`, committé ; `test_i1117_the_decisions_of_before_are_untouched` compare des fonctions qui ne bougent pas ; I669 accepte l'import `Callable` et ne voit aucun fichier neuf. Aucune garde de périmètre neuve : reviewer et verifier lisent `git diff --stat 3b67e1d`.
+
+### BH89.5 INVARIANTS (`tests/test_idor_attribution.py`, serveur local)
+- **I1156 le prédicat** — chaque ligne de §BH89.3 est une ligne de `TARGETS`. Des 181 lignes d'avant, UNE change, celle de la décision a.
+- **I1157 de bout en bout** — `URLS`, par `hunt`, `validate`, MCP et campagne. `SHOPS = "/index?page=order&shop=1"`. `_shop` montre à tout connecté ce qui a un dernier `shop` autre que `1`, ou un `uid` autre que `5`.
+
+| Lead | URL du modèle | Cloisonné / vulnérable | Avant |
+|---|---|---|---|
+| `SHOPS&id={id}` | la même | NOTHING / FOUND | idem |
+| `SHOPS&id={id}` | `/index?id={id}&shop=1&page=order` | NOTHING / FOUND | idem |
+| `SHOPS&id={order}` (record) | `SHOPS&id={id}` | NOTHING / FOUND | idem |
+| `SHOPS&id=7` (record) | `SHOPS&id={id}` | NOTHING / FOUND | idem |
+| `SHOPS&id={id}` | `/index?page=order&shop=2&id={id}` | MISMATCH / MISMATCH | FOUND / FOUND |
+| `SHOPS&uid=5&tab=1&id={id}` | `SHOPS&uid=6&tab=1&id={id}` | MISMATCH / MISMATCH | FOUND / FOUND |
+| `SHOPS&id={id}` | `/index?page=order&shop={id}&id={id}` | MISMATCH / MISMATCH | FOUND / FOUND |
+| `/o/{id}?shop=1` | `/o/{id}?shop={id}` | MISMATCH / MISMATCH | FOUND / FOUND |
+| `SHOPS&id={id}` | `/index?page=order&shop={id}&id=2` | MISMATCH / MISMATCH | gardé `identity_not_owner` / FOUND |
+| `/index?page=order&shop=2&shop=1&id={id}` | `/index?page=order&shop=1&shop=2&id={id}` | MISMATCH / MISMATCH | FOUND / FOUND |
+| `/index?page=order&uid={uid}&id={id}` | `/index?page=order&uid=6&id={id}` | MISMATCH / MISMATCH | FOUND / FOUND |
+
+  Dans `OTHERWISE`, serveur qui lit les octets : lead `tab=%E9`, modèle `tab=%E8` ⇒ MISMATCH (hyp. 1525).
+- **I1158 rien d'autre ne passe** — `x` et `y` dans l'alphabet d'I1154 plus seize valeurs de requête, modèle `/i?k=<y>&id={id}`, leads `/i?k=<x>&id={id}` et `/i?k=<x>&id={oid}`. Les paires `x ≠ y` acceptées sont EXACTEMENT une liste écrite dans le test. Témoin : `_same_query` neutralisé, il en passe davantage.
+- **I1159 la copie exacte** — `_same_query(u, u)` est vrai pour toute URL du même alphabet, y compris un nom répété et `{id}` dans le fragment.
+
+**Mutants**, chacun ⇒ au moins un test rouge, MESURÉ sur le prototype :
+- **M134** pas de R8 ⇒ `shop=2`. **M135** morceaux de même nom et de même forme triés par leur texte ⇒ `shop=1&shop=2` pour l'inverse. **M136** pairés dans l'ordre écrit ⇒ `id={id}&shop=1` est perdu. **M137** noms non comparés ⇒ `%E8=1`. **M138** décodage avec perte ⇒ `t=%E8`. **M139** pas de décodage, ou `+` laissé tel quel (2 mutants) ⇒ `%31`, ou `a%20b` pour `a+b`, est perdu. **M140** pas de coupe à `{id}` ⇒ `%7Bid%7D`.
+- **M141** un placeholder nommé varie toujours ⇒ `uid=6`. **M142** pas d'exception pour `;` ⇒ les deux lignes de BH81 sont perdues. **M143** dans l'exception, `{id}` du lead varie aussi ⇒ `uid={id}&id=7&x=a;b`. **M144** coupe aux délimiteurs du chemin ⇒ `a%40b` est perdu. **M145** morceaux vides gardés ⇒ `a=1&` lève. **M146** coupe au dernier `=` ⇒ `a%3Db` est perdu. **M147** rangés par nom seul ⇒ `page=order&page=book` est perdu. **M148** l'exception vaut aussi pour `%3B` ⇒ `uid=6&x=a%3Bb`. **M149** rangés par nom non décodé ⇒ `%62=1&a=2` est perdu.
+- **Anciens mutants, REJOUÉS sur le prototype.** M102–M133 : tous rouges ; leur code a changé de place, M108 à M110, M126, M132 et M133 se font dans `_varies`, M103 à M107, M111 et M112 dans `_same_piece`. M61 à M79 : tous rouges, sauf M64 et M68. **M60, M64 et M68 sont RETIRÉS** : R8 refuse déjà ce qu'ils laissaient passer. MESURÉ : aucune réponse ne change sur 16 105 requêtes à quatre morceaux (lead `id={id}`), 2 928 à trois morceaux (leads `id={oid}` et `id=7`) et 13 304 requêtes entières. Corriger la docstring du module et les commentaires qui les citent.
+
+### BH89.6 Rôles et gate
+- **TOUS** : `BUGHUNTER_STATE_DIR` est DÉFINI dans le shell de l'utilisateur et vise ses vrais workspaces. Chaque test, script ou commande `bughunter` se lance avec `env -u BUGHUNTER_STATE_DIR …`, à CHAQUE appel : l'état du shell ne se garde pas de l'un à l'autre.
+- **core-engineer** : un seul commit `fix` ; toute reprise l'AMENDE. `env -u BUGHUNTER_STATE_DIR ./scripts/check.sh` vert. Ni merge, ni push, ni `--no-verify`. Un rouge hors des deux fichiers, ou un blocage de classifier ⇒ STOP et signaler.
+- **reviewer** : §BH89.3 rejoué ligne à ligne ; UNE ligne de test d'avant changée, pas une de plus ; décisions du chemin inchangées ; zone gelée intacte. PASS/CHANGES.
+- **verifier**, contexte frais, sans commande destructive : faire confirmer par un paramètre concret qui diverge ; faire perdre un IDOR sur le paramètre templaté testé ; faire bouger un cas BH80, BH81 ou BH88. Hyp. 1522, 1524, 1527, 1528, 1530 et 1533 à 1535 sont déjà déclarées. PASS/FAIL.
+
+### BH89.7 Hypothèses et limites
+- **hyp. 1533** — OUVERTE, **FAUX CONFIRMED MESURÉ** (`hunt`, `validate`), inchangé : lead `?uid={uid}&x=a;b&id={id}`, modèle `?uid=6&x=a;b&id={id}`. C'est l'exception de §BH89.2. Il faut une clé qui mêle `{id}`, un autre placeholder brut et un `;` brut. Remède opérateur : écrire la valeur, `uid=5`. Remède de code : ôter une ligne (M142) et renverser les deux lignes de BH81. À décider par l'utilisateur.
+- **hyp. 1534** — LIMITE, coût assumé : acceptées avant, refusées après, alors qu'une faille réelle a pu s'y voir. Au `validate`, le draft est gardé.
+  - (a) Une AUTRE valeur concrète : une vraie faille dans la boutique 2 n'est plus trouvée depuis un lead de la boutique 1. C'est la demande. Remède : une clé pour la boutique 2.
+  - (b) Un id nu ou `{id}` pour le placeholder nommé d'un lead qui porte `{id}`. Remède : la clé `?uid=5&id={id}`.
+  - (c) Lead sans `{id}`, dont un AUTRE paramètre a l'air d'un placeholder brut : `?q={user}&id=7`, `?sort=:asc&id=7`. `{id}` n'y remplace plus `7` ; perte MESURÉE. Remède : la clé `?q={user}&id={id}`. De même en §BH88.7, 1529 (e).
+  - (d) Lead sans `{id}`, dont le placeholder n'est pas un nom brut : `id=%7Border%7D`, `id={order+id}`, `id={}`, `id={0}` ; ou dont l'id n'est pas nu, `id=7%3Fx`. Remède : la clé `?id={id}`.
+  - (e) Lead concret qui répète son id, `?a=7&b=7` : un seul trou. Remède : la clé `?a={id}&b={id}`.
+  - (f) Deux ids d'un paramètre répété échangés, `ids=1&ids=2`, une autre casse, un zéro initial. Remède : recopier l'URL.
+- **hyp. 1535** — OUVERTE, **FAUX CONFIRMED MESURÉ** (`hunt`, `validate`), inchangé : deux paramètres DIFFÉRENTS sont déplacés et l'un contient un `%26`. Lead `a=1%26b=2&b=1`, modèle `b=1&a=1%26b=2` : un serveur qui décode avant de couper et garde le dernier lit `b=2`. Le pendant, pour `%26`, de G2 (§BH81.3). Rare. Remède de code : ne plus laisser déplacer quand la requête contient `%26`. Remède opérateur : ôter de la clé le paramètre au `%26`, si le serveur s'en passe.
+- **hyp. 1536** — v1.125, I1156–I1159, M134–M149 et hyp. 1533–1536 vérifiés libres sur toutes les branches locales et distantes le 2026-12-31.
+- **Étendues à la requête, inchangées** : hyp. 1527 (`?uid={uid}&id={oid}`, `uid=6` passe, MESURÉ), 1528 (la copie de `?uid={uid}&id={id}` envoie `{uid}` tel quel, et peut faire rétracter un vrai draft), 1530 (lead concret : lequel des ids varie).
+- **Sans requête, sans effet** : une tabulation ou un saut de ligne dans l'URL est ôté par `urlsplit`, donc `shop=1\t` passe pour `shop=1`. `httpx` refuse l'URL, rien ne part, MESURÉ : au `validate`, draft gardé, `INCONCLUSIVE:no_result`.
+
+### BH89.8 Points ouverts, dans l'ordre conseillé (remplace §BH88.8, à décider par l'utilisateur)
+
+| Rang | hyp. | Effet | Pourquoi ce rang |
+|---|---|---|---|
+| 1 | 1528 | vrai draft rétracté | lead qui mêle `{id}` et un autre placeholder : le modèle obéissant perd la faille |
+| 2 | 1526 | faille vue puis perdue au `hunt` | un second appel dévié suffit |
+| 3 | 1524 | faux CONFIRMED, vrai draft rétracté | serveur qui distingue `y` de `y=` ; remède court |
+| 4 | 1522, reste ; 1535 | faux CONFIRMED | lead qui répète un paramètre, ou qui contient un `%26` ; fermer 1522 renverse la ligne `page=order&page=book` |
+| 5 | 1533 | faux CONFIRMED | une ligne de code à ôter ; renverse deux lignes de BH81 |
+| 6 | 1523, reste | vrai draft rétracté | lead sans `{id}`, trou dans le seul fragment |
+| 7 | 1527, 1530, 1531 | faux CONFIRMED | clé à deux placeholders sans `{id}` ; lead concret ; serveur qui distingue `//` |
+| 8 | 1521 | vrai IDOR jamais testé | id nu en requête ; le corriger élargit |
