@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 
 from bughunter.agents.base import (
     DEFAULT_MAX_STEPS,
@@ -744,6 +744,8 @@ _ID_HOLE: Final = "\ue000"
 # ``_is_id_segment`` so it is only an id at the START of a segment).
 _PLACEHOLDER: Final = re.compile(r"\{[^{}/]*\}|<[^<>/]*>")
 _DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+# BH81 (PLAN §BH81.2 B): what some server cuts a query at; a ``;`` may be percent-encoded.
+_SEPARATOR: Final = re.compile("[;&]|%3b", re.IGNORECASE)
 
 
 def _origin(url: str) -> tuple[str, str, int] | None:
@@ -786,27 +788,49 @@ def _path_shapes(path: str) -> list[str]:
 
 def _val_shape(val: str) -> str:
     """One query value, an id-piece becoming ``_ID_HOLE`` so a lead ``id={id}`` aligns on the
-    hole or on the same id value; a plain value is compared literally (R4)."""
+    hole or on the same id value; a plain value is compared literally. A value that holds a ``;``
+    is never an id: ``7;view=mine`` is not the id ``7``, it is compared WHOLE. A placeholder is
+    read first: ``{orderId};v=1`` keeps its hole and what follows it, but a ``;`` INSIDE a
+    placeholder goes with it; ``_query_shape`` reads those (PLAN §BH81.2)."""
     marked = _PLACEHOLDER.sub(_ID_HOLE, val)
     if _ID_HOLE in marked:
         return marked
-    return _ID_HOLE if _is_id_segment(val) else val
+    return _ID_HOLE if ";" not in val and _is_id_segment(val) else val
 
 
-def _query_shape(query: str) -> list[tuple[str, str]]:
-    """The query as a MULTISET of (name, value-shape): ``;`` is NOT a separator, ``page[size]``
-    keeps its brackets (a name distinct from ``page[number]``), nothing may be added, removed,
-    repeated or re-valued (R4)."""
-    return sorted((name, _val_shape(val))
-                  for name, val in parse_qsl(query, separator="&", keep_blank_values=True))
+def _piece_shape(piece: str) -> tuple[str, str]:
+    """One piece of a cut query, split at its first RAW ``=``. The name may be an id-piece too: a
+    lead ``tab=1;{orderId}`` has its id there (PLAN §BH81.2)."""
+    name, _, val = piece.partition("=")
+    return _val_shape(unquote_plus(name)), _val_shape(unquote_plus(val))
+
+
+def _query_shape(query: str) -> tuple[
+        list[tuple[str, str]], tuple[list[tuple[str, str]], list[str]] | None]:
+    """The query read twice; two queries match when BOTH readings do (R4, PLAN §BH81.2).
+    (1) A MULTISET of (name, value-shape) where ``;`` is NOT a separator: ``page[size]`` keeps its
+    brackets (a name distinct from ``page[number]``), nothing is added, removed or repeated.
+    (2) None without a ``;``, raw or encoded. Else servers disagree on what the query means, so it
+    is not interpreted: the pieces between ``&``, ``;`` and ``%3B``, then these separators, IN
+    ORDER, empty pieces included. What may differ: an id-piece, how a character that separates
+    nothing is encoded, and ``y`` for ``y=`` between two ``&``. ``{id}`` is marked before the cut,
+    in the lead as in the model's URL, so an exact copy has the same second reading."""
+    whole = sorted((name, _val_shape(val))
+                   for name, val in parse_qsl(query, separator="&", keep_blank_values=True))
+    if ";" not in unquote(query):
+        return whole, None
+    marked = query.replace("{id}", _ID_HOLE)
+    return whole, ([_piece_shape(piece) for piece in _SEPARATOR.split(marked)],
+                   [mark.upper() for mark in _SEPARATOR.findall(marked)])
 
 
 def _targets_lead_object(asked: str, lead: str) -> bool:
     """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
     id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
     comparison is against ``lead`` itself, NEVER a canonical form. Any rule not proven TRUE ⇒ FALSE
-    ⇒ ``object_mismatch`` — never a false positive, never a silent loss. Pure; cites nothing
-    (PLAN §BH80.2 B, rules R1–R6)."""
+    ⇒ ``object_mismatch``. It compares two texts and knows nothing of the server: TRUE is not a
+    proof that the object is the same, FALSE may set a right URL aside; the known cases are in
+    PLAN §BH81.7. Pure; cites nothing (PLAN §BH80.2 B, rules R1–R6)."""
     if "{id}" not in asked:                       # R1: the literal hole is required
         return False
     marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding
