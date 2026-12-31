@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -752,6 +752,7 @@ _SEPARATOR: Final = re.compile("[;&]|%3b", re.IGNORECASE)
 _NAMED: Final = re.compile(
     r"[{<][*;+]?([^\W\d][\w. -]*)(?:[:=(][^{}<>/]*)?[}>]|(?<![^/=]):([^\W\d][\w-]*)")
 _PLAIN_ID: Final = re.compile("[0-9A-Za-z-]+")
+_HOLE_TEXT: Final = re.compile(r"(\{id\})")
 _FRAME: Final = re.compile(r"(\{id\}|[!$&'()*+,;=:@\[\]|\\^])")
 
 
@@ -843,38 +844,69 @@ def _with_holes(lead: str) -> str:
     return _NAMED.sub(lambda m: m[0] if _is_id_segment(m[1] or m[2]) else "{id}", lead)
 
 
+def _value(val: str) -> list[str]:
+    """One raw name or value of a query, cut at the literal ``{id}``, the pieces decoded as a form,
+    without loss: ``+`` is a space, ``%7Bid%7D`` is not the hole (PLAN §BH89.2)."""
+    return [unquote_plus(part, errors="surrogateescape") for part in _HOLE_TEXT.split(val)]
+
+
+def _varies(asked: str, lead: str) -> tuple[bool, bool]:
+    """Where the lead has its id, on whole raw URLs (PLAN §BH88.2). (1) At its named placeholders:
+    it has no ``{id}``, in the path or the query (a fragment is never sent). (2) At ONE of its
+    concrete ids: it has no placeholder at all, and ``asked`` has one hole."""
+    sent = lead.partition("#")[0]
+    return "{id}" not in sent, "{id}" not in _with_holes(sent) and asked.count("{id}") == 1
+
+
+def _same_piece(mine: str, its: str, read: Callable[[str], list[str]],
+                named: bool, concrete: bool) -> bool:
+    """Is ``mine`` the piece ``its`` of the lead, both raw: the same text once ``read``; the hole,
+    or a bare id, for a placeholder ``named`` by the lead; the hole for a ``concrete`` id."""
+    def bare(text: str) -> bool:
+        return _PLAIN_ID.fullmatch("".join(read(text))) is not None
+
+    holes = _with_holes(its)
+    return (read(mine) == read(its)
+            or named and "{id}" not in its and (
+                read(mine) == read(holes) or holes == "{id}" and bare(mine))
+            or concrete and mine == "{id}" and bare(its))
+
+
 def _same_path(asked: str, lead: str) -> bool:
     """R7 (PLAN §BH88.2), on two paths of as many segments: each segment of ``asked`` is the one
-    of ``lead``, except where the lead has an id. That is its ``{id}``, in the path or the query (a
-    fragment is never sent); without any, its named placeholders, where a bare id passes too, for
-    the lead gives no value to compare it with; without any of these either, ONE concrete id."""
-    sent = lead.partition("#")[0]
-    named, concrete = "{id}" not in sent, "{id}" not in _with_holes(sent)
+    of ``lead``, except where the lead has an id (``_varies``)."""
     ours, theirs = ([seg for seg in urlsplit(url).path.split("/") if seg] for url in (asked, lead))
-    for mine, its in zip(ours, theirs, strict=True):
-        if _frame(mine) == _frame(its):
-            continue
-        if named and _frame(mine) == _frame(_with_holes(its)):
-            continue
-        if named and _with_holes(its) == "{id}" and _PLAIN_ID.fullmatch(unquote(mine)):
-            continue
-        if (concrete and mine == "{id}" and asked.count("{id}") == 1
-                and _PLAIN_ID.fullmatch(unquote(its))):
-            continue
-        return False
-    return True
+    named, concrete = _varies(asked, lead)
+    return all(_same_piece(mine, its, _frame, named, concrete)
+               for mine, its in zip(ours, theirs, strict=True))
+
+
+def _same_query(asked: str, lead: str) -> bool:
+    """R8 (PLAN §BH89.2), on two queries that R4 holds for equal: each parameter of ``asked`` has
+    the value of ``lead``, except where the lead has an id (``_varies``). The parameters are paired
+    as in R4, by name and shape; those R4 cannot tell apart, in the order they are written. When the
+    lead's query holds a RAW ``;``, its named placeholders vary though it has its ``{id}``: two
+    decisions of BH81 need it, and it is a known hole (hyp. 1533)."""
+    ours, theirs = (sorted(
+        (tuple(piece.partition("=")[::2]) for piece in urlsplit(url).query.split("&") if piece),
+        key=lambda pair: (unquote_plus(pair[0]), _val_shape(unquote_plus(pair[1]))))
+        for url in (asked, lead))
+    named, concrete = _varies(asked, lead)
+    named = named or ";" in urlsplit(lead).query
+    return all(_value(name) == _value(its_name) and _same_piece(val, its, _value, named, concrete)
+               for (name, val), (its_name, its) in zip(ours, theirs, strict=True))
 
 
 def _targets_lead_object(asked: str, lead: str) -> bool:
     """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
     id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
     comparison is against ``lead`` itself, NEVER a canonical form. Any rule not proven TRUE ⇒ FALSE
-    ⇒ ``object_mismatch``. In the PATH, the shapes of R3, R5 and R6 take any id for any other, so R7
-    also compares the texts: ``/shops/2/items/{id}`` is not ``/shops/1/items/{id}``, a segment
-    varies only where the lead has its id (``_same_path``). The query has no such rule (hyp. 1517).
-    It compares two texts and knows nothing of the server: TRUE is not a proof that the object is
-    the same, FALSE may set a right URL aside; the known cases are in PLAN §BH81.7 and §BH88.7.
-    Pure; cites nothing (PLAN §BH80.2 B and §BH88.2, rules R1–R7)."""
+    ⇒ ``object_mismatch``. The shapes of R3 to R6 take any id for any other, so R7 and R8 also
+    compare the texts: ``/shops/2/items/{id}`` is not ``/shops/1/items/{id}``, ``?shop=2&id={id}``
+    is not ``?shop=1&id={id}``. A segment or a parameter varies only where the lead has its id
+    (``_same_path``, ``_same_query``). It compares two texts and knows nothing of the server: TRUE
+    is not a proof that the object is the same, FALSE may set a right URL aside; the known cases
+    are in PLAN §BH81.7, §BH88.7 and §BH89.7. Pure; cites nothing (rules R1–R8)."""
     if "{id}" not in asked:                       # R1: the literal hole is required
         return False
     marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding
@@ -886,7 +918,9 @@ def _targets_lead_object(asked: str, lead: str) -> bool:
         return False
     if not _same_path(asked, lead):               # R7
         return False
-    return _query_shape(a.query) == _query_shape(lead_split.query)  # R4
+    if _query_shape(a.query) != _query_shape(lead_split.query):  # R4
+        return False
+    return _same_query(asked, lead)               # R8
 
 
 class _BoundIdor:

@@ -40,14 +40,14 @@ same separators, same order. Only what comes before the ``;`` of a value was rea
 ``tab=1;view=public`` passed for ``tab=1``: on a server that also splits on ``;``, a page every
 user may read was confirmed as an IDOR, or a real draft was retracted. I1148 is the rows BH81 of
 ``TARGETS``, I1149 those of ``URLS`` and ``OTHERWISE``, I1150 "never wider", I1151 "an exact copy
-keeps its answer". Mutants killed, in a value: M60 the former rule; M61 the head made a hole, the
-rest kept; M62 the rest dropped; M63 the ``;`` looked for before the placeholder; M64 a final ``;``
-tolerated (M65 is retired: since BH88 it changes no answer). In the query: M66 no second
-reading; M67 separators not compared, or ``%3B`` taken for ``;``; M68 no cut at ``%3B``; M69 the
-name of a piece literal; M70 pieces sorted; M71 a second reading without any ``;``; M72 the ``;``
-looked for in the raw query only; M73 ``%3b`` forgotten; M74 ``{id}`` not marked in the lead; M75
-empty pieces dropped; M76 only the placeholders of a piece read; M77 ``+`` not a space; M78 a piece
-decoded before its ``=``; M79 the first reading dropped when there is a ``;``.
+keeps its answer". Mutants killed, in a value: M61 the head made a hole, the rest kept; M62 the
+rest dropped; M63 the ``;`` looked for before the placeholder. In the query: M66 no second reading;
+M67 separators not compared, or ``%3B`` taken for ``;``; M69 the name of a piece literal; M70
+pieces sorted; M71 a second reading without any ``;``; M72 the ``;`` looked for in the raw query
+only; M73 ``%3b`` forgotten; M74 ``{id}`` not marked in the lead; M75 empty pieces dropped; M76 only
+the placeholders of a piece read; M77 ``+`` not a space; M78 a piece decoded before its ``=``; M79
+the first reading dropped when there is a ``;``. (Retired, they change no answer any more: M65 since
+BH88; M60, M64 and M68 since BH89, whose rule refuses what they let through.)
 
 BH88 (PLAN §BH88.5): a CONCRETE segment of the path does not vary. Any id passed for any other, so
 ``/shops/2/items/{id}`` passed for ``/shops/1/items/{id}``: when every user may read shop 2, an
@@ -65,6 +65,18 @@ braces, as a GUID, taken for one; M128 a name may start with a digit; M130 what 
 or ``(`` in it forgotten; M131 a space, ``.``, ``-`` or operator in it forgotten. M129 no cut at
 ``[``, ``]``, ``|``, ``\\`` or ``^``. M132 ``{id}`` looked for in the path of the lead only, M133 in
 its fragment too. (M119 is retired.) M124 only the first two segments read, or the last two.
+
+BH89 (PLAN §BH89.5): a CONCRETE parameter of the query does not vary either. ``?shop=2&id={id}``
+passed for ``?shop=1&id={id}``: when every user may read shop 2, an IDOR was confirmed on shop 1,
+which nobody had tested. The parameter that IS the tested id still varies. I1156 is the rows BH89
+of ``TARGETS``, I1157 those of ``URLS`` and ``OTHERWISE``, I1158 "nothing else passes", I1159 "the
+exact copy". Mutants killed: M134 no rule on the query. The pairs: M135 those of one name and one
+shape sorted by their text; M136 taken in the order written; M145 empty pieces kept; M147 sorted by
+name only; M149 by the name not decoded. The same text: M137 names not compared; M138 decoded with
+a loss; M139 not decoded, or ``+`` left as it is; M140 no cut at ``{id}``; M144 cut at the
+delimiters of a path; M146 cut at the last ``=``. A named placeholder: M141 varies though the lead
+has its ``{id}``; M142 never does, even with a raw ``;``; M143 with a raw ``;``, the ``{id}`` of the
+lead varies too; M148 an encoded ``;`` is enough.
 """
 
 from __future__ import annotations
@@ -965,7 +977,8 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
     ``;`` (PLAN §BH81.1); the card names its object, or the probe would see one page for all. Every
     user may also read whatever is not under ``/shops/1/``, ``/shops/%7B…``, ``/a/1/b/2/`` or
     ``/users/5/``, the parents of the leads of BH88: the RAW path is read, ``/shops/1;view=public/``
-    is not ``1``."""
+    is not ``1``. So may they whatever has a last ``shop`` other than ``1``, or a ``uid`` other than
+    ``5`` (BH89)."""
     def page(sent: httpx.Request, _shop: Any) -> tuple[int, str, list[tuple[str, str]]]:
         path, user, params = sent.url.path, _by_session(sent), sent.url.params
         if not user:
@@ -974,6 +987,8 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
             return 200, f"shared {path}", []
         if re.match(r"/shops/(?!1/|%7B)|/a/1/b/(?!2/)|/users/(?!5/)", sent.url.raw_path.decode()):
             return 200, f"shared {path}", []
+        if params.get_list("shop")[-1:] not in ([], ["1"]) or params.get("uid", "5") != "5":
+            return 200, f"shared {path} {params.get('id')}", []
         if "view=public" in sent.url.query.decode().replace(";", "&").split("&"):
             return 200, f"card {path} {params.get('id')}", []
         if path == "/index":
@@ -991,6 +1006,7 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
 
 PAGES: Final = "/index?page=order&id={id}"
 TABS: Final = "/index?page=order&tab=1"
+SHOPS: Final = "/index?page=order&shop=1"
 # BH80 (PLAN §BH80.3): what ``hunt``, then each of VALIDATES on a real draft, gives as
 # (exit code, status and verdict, endpoint tested?). NOTHING/FOUND/STOPPED are WRITTEN from a run
 # of 5d87d45 and never recomputed; MISMATCH is the new issue BH80 adds.
@@ -1031,15 +1047,15 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
     "a concrete record, {id} asked": (_O, "/o/7", _O, NOTHING, FOUND),
     "a concrete record, as it is": (_O, "/o/7", "/o/7", MISMATCH, MISMATCH),  # FP removed; BH-80
     # BH81 (I1149): what follows a ; belongs to the value
-    "another view behind a ;": (  # FP removed; M60 with M66
+    "another view behind a ;": (  # FP removed; refused by both readings, and by R8
         TABS + ";view=mine&id={id}", None, TABS + ";view=public&id={id}", MISMATCH, MISMATCH),
-    "a view added behind a ;": (  # FP removed, the lead has no ; at all; M60 with M66
+    "a view added behind a ;": (  # FP removed, the lead has no ; at all; as above
         TABS + "&id={id}", None, TABS + ";view=public&id={id}", MISMATCH, MISMATCH),
     "a lead with a ;, as told": (
         TABS + ";view=mine&id={id}", None, TABS + ";view=mine&id={id}", NOTHING, FOUND),
     "a ; after {id}, as told": (
         "/index?page=order&id={id};v=1", None, "/index?page=order&id={id};v=1", NOTHING, FOUND),
-    "a view behind a ; in a placeholder": (  # F1, FP removed; M66
+    "a view behind a ; in a placeholder": (  # F1, FP removed; M66 with M134
         TABS + "&id={id}", None,
         "/index?page=order&tab=<;view=public;>&id={id}", MISMATCH, MISMATCH),
     "a raw ; for an encoded one": (  # F2, FP removed; M66, M67
@@ -1070,6 +1086,31 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
         "/users/{uid}/orders/{id}", None, "/users/6/orders/{id}", MISMATCH, MISMATCH),
     "the orders of the same user, as told": (
         "/users/5/orders/{id}", None, "/users/5/orders/{id}", NOTHING, FOUND),
+    # BH89 (I1157): a concrete parameter of the query does not vary
+    "query: another shop": (  # FP removed; M134
+        SHOPS + "&id={id}", None, "/index?page=order&shop=2&id={id}", MISMATCH, MISMATCH),
+    "query: the same shop, as told": (
+        SHOPS + "&id={id}", None, SHOPS + "&id={id}", NOTHING, FOUND),
+    "query: the same shop, the parameters moved": (  # M136
+        SHOPS + "&id={id}", None, "/index?id={id}&shop=1&page=order", NOTHING, FOUND),
+    "query: a named placeholder is the tested id": (
+        SHOPS + "&id={id}", SHOPS + "&id={order}", SHOPS + "&id={id}", NOTHING, FOUND),
+    "query: a concrete id is the tested one": (
+        SHOPS + "&id={id}", SHOPS + "&id=7", SHOPS + "&id={id}", NOTHING, FOUND),
+    "query: one of several": (  # FP removed; M134
+        SHOPS + "&uid=5&tab=1&id={id}", None, SHOPS + "&uid=6&tab=1&id={id}", MISMATCH, MISMATCH),
+    "query: the hole on the shop too": (  # FP removed; M134
+        SHOPS + "&id={id}", None, "/index?page=order&shop={id}&id={id}", MISMATCH, MISMATCH),
+    "query: the hole on the shop, the id in the path": (  # FP removed; M134
+        "/o/{id}?shop=1", None, "/o/{id}?shop={id}", MISMATCH, MISMATCH),
+    "query: the hole moved": (  # the hole tested the shop, not the id (hyp. 1523); M134
+        SHOPS + "&id={id}", None, "/index?page=order&shop={id}&id=2", MISMATCH, MISMATCH),
+    "query: two shops exchanged": (  # FP removed; M135
+        "/index?page=order&shop=2&shop=1&id={id}", None,
+        "/index?page=order&shop=1&shop=2&id={id}", MISMATCH, MISMATCH),
+    "query: any user, for a named one": (  # FP removed; M141
+        "/index?page=order&uid={uid}&id={id}", None, "/index?page=order&uid=6&id={id}",
+        MISMATCH, MISMATCH),
 }
 
 
@@ -1123,7 +1164,7 @@ def _last_view(query: str) -> str:
 # server have the flaw?, the answer it gives to a logged-in user instead of the one of ``_shop``)
 Instead = Callable[[str], tuple[int, str, list[tuple[str, str]]] | None]
 OTHERWISE: Final[dict[str, tuple[str, str, bool, Instead]]] = {
-    # it decodes the query BEFORE it splits it: a FALSE CONFIRMED with M66
+    # it decodes the query BEFORE it splits it: a FALSE CONFIRMED with M66 and M134
     "an encoded ; in a placeholder": (
         TABS + "&id={id}", "/index?page=order&tab=<%3Bview=public%3B>&id={id}", False,
         lambda query: (200, f"card {query}", []) if "view=public" in _parts(unquote(query))
@@ -1142,6 +1183,10 @@ OTHERWISE: Final[dict[str, tuple[str, str, bool, Instead]]] = {
         "/index?page=order&view=old&tab=1%3Bview=mine&id={id}",
         TABS + "%3Bview=mine&view=old&id={id}", True,
         lambda query: None if _last_view(query) == "view=mine" else (404, "no such view", [])),
+    # BH89: two bytes that are not UTF-8, on a server that reads bytes (hyp. 1525); M138
+    "another byte": (
+        "/index?page=order&tab=%E9&id={id}", "/index?page=order&tab=%E8&id={id}", False,
+        lambda query: (200, f"card {query}", []) if "%E8" in query else None),
 }
 
 
@@ -1169,7 +1214,7 @@ def test_i1149_an_encoded_semicolon_on_the_server_it_misleads(
         code, {} if verdict is None else {"idor": verdict}, ["idor"] * tested, [])
 
 
-# --- the pure predicate, R1-R7, both directions (PLAN §BH80.2 B, §BH88.2) ----------------------
+# --- the pure predicate, R1-R8, both directions (PLAN §BH80.2 B, §BH88.2, §BH89.2) ----------------
 _H: Final = "http://h.test"
 # name -> (what the model asks, the lead template/object, is it the lead's object?)
 TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
@@ -1222,7 +1267,8 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
         f"{_H}/users/5/orders/{{id}}", f"{_H}/users/{{uid}}/orders/{{oid}}", True),
     "a plain word is not an id": (f"{_H}/o/books?x={{id}}", f"{_H}/o/{{id}}", False),  # M57
     # BH81 (I1148, PLAN §BH81.3): a query value that holds a ; is compared WHOLE. True before
-    # (most are refused by BOTH readings of v1.123.1: red with M60 and M66 together)
+    # (most are refused by BOTH readings of v1.123.1, and by R8 since BH89: no mutant alone turns
+    # those red)
     "; another tail": (
         f"{_H}/i?tab=1;view=public&id={{id}}", f"{_H}/i?tab=1;view=mine&id={{id}}", False),
     "; a tail added": (
@@ -1232,24 +1278,24 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
     "; an empty tail added": (
         f"{_H}/i?tab=1;&id={{id}}", f"{_H}/i?tab=1&id={{id}}", False),
     "; another number before an empty tail": (
-        f"{_H}/i?tab=2;&id={{id}}", f"{_H}/i?tab=1;&id={{id}}", False),  # M60, M64
+        f"{_H}/i?tab=2;&id={{id}}", f"{_H}/i?tab=1;&id={{id}}", False),
     "; a tail added, percent-encoded": (
         f"{_H}/i?tab=1%3Bview=public&id={{id}}", f"{_H}/i?tab=1&id={{id}}", False),
     "; a tail added to the value of a placeholder": (
         f"{_H}/i?uid=5;view=public&id={{id}}", f"{_H}/i?uid={{uid}}&id={{oid}}", False),
     "; another number before the same tail": (
-        f"{_H}/i?tab=2;v=1&id={{id}}", f"{_H}/i?tab=1;v=1&id={{id}}", False),  # M60-M62
+        f"{_H}/i?tab=2;v=1&id={{id}}", f"{_H}/i?tab=1;v=1&id={{id}}", False),
     "; LIMIT a concrete lead, the hole alone": (  # hyp. 1516
         f"{_H}/i?id={{id}}", f"{_H}/i?id=7;v=1", False),
     "; LIMIT a colon lead, the hole alone": (  # hyp. 1516
         f"{_H}/i?id={{id}}", f"{_H}/i?id=:id;v=1", False),
     # false before, false still
-    "; LIMIT a concrete lead, its tail kept": (  # hyp. 1516; M61
+    "; LIMIT a concrete lead, its tail kept": (  # hyp. 1516
         f"{_H}/i?id={{id}};v=1", f"{_H}/i?id=7;v=1", False),
     "; LIMIT a colon lead, its tail kept": (  # hyp. 1516; M61
         f"{_H}/i?id={{id}};v=1", f"{_H}/i?id=:id;v=1", False),
     "; a number for a placeholder, before the same tail": (
-        f"{_H}/i?uid=5;v=1&id={{id}}", f"{_H}/i?uid={{uid}};v=1&id={{oid}}", False),  # M61
+        f"{_H}/i?uid=5;v=1&id={{id}}", f"{_H}/i?uid={{uid}};v=1&id={{oid}}", False),
     "; another tail after a word": (
         f"{_H}/i?tab=x;view=public&id={{id}}", f"{_H}/i?tab=x;view=mine&id={{id}}", False),
     "; a tail added after the hole": (f"{_H}/i?id={{id}};v=1", f"{_H}/i?id=7", False),
@@ -1262,10 +1308,10 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
     "; the same tail after a renamed placeholder": (
         f"{_H}/i?id={{id}};v=1", f"{_H}/i?id={{orderId}};v=1", True),  # M63
     "a concrete id value in the query": (f"{_H}/i?id={{id}}", f"{_H}/i?id=7", True),
-    # no ; in the query: nothing moved there. The first is a LIMIT, not a wish (hyp. 1517). The two
-    # next were one until BH88 (hyp. 1518): they are the only rows of BH81 it changed
-    "LIMIT another number in the query": (  # hyp. 1517
-        f"{_H}/i?tab=2&id={{id}}", f"{_H}/i?tab=1&id={{id}}", True),
+    # no ; in the query: BH81 moved nothing there. These three were LIMITS, not wishes, the first
+    # until BH89 (hyp. 1517), the two next until BH88 (hyp. 1518): no other row of BH81 changed
+    "another number in the query": (  # M134
+        f"{_H}/i?tab=2&id={{id}}", f"{_H}/i?tab=1&id={{id}}", False),
     "another tail in a path segment": (  # M102
         f"{_H}/7;a=1/{{id}}", f"{_H}/7;a=2/{{id}}", False),
     "a concrete path segment with a tail": (  # M107
@@ -1307,7 +1353,7 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("/users/{id}/orders/{id}", "/users/{uid}/orders/{id}", False),  # M103
            ("/users/5/orders/{id}", "/users/{id}/orders/{oid}", False),  # M102
            ("/o/7#{id}", "/o/{id}", False),  # hyp. 1523; M104
-           ("/o/7?x={id}", "/o/{id}?x=1", False),  # hyp. 1523; M104
+           ("/o/7?x={id}", "/o/{id}?x=1", False),  # hyp. 1523; by R7 and by R8
            ("/users/5/orders/{id}", "/users/{uid}/orders/{id}", False),  # M104
            ("/users/6/orders/{id}", "/users/{uid}/orders/{id}", False),  # M104
            ("/users/{x}/orders/{id}", "/users/{uid}/orders/{id}", False),
@@ -1385,11 +1431,11 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
         f"{_H}/i?{asked}&id={{id}}", f"{_H}/i?{lead}&id={{id}}", expected)
        for asked, lead, expected in (
            # F1: a ; inside a placeholder
-           ("tab=<;view=public;>", "tab=1", False),  # M66
+           ("tab=<;view=public;>", "tab=1", False),  # M66 with M134
            ("tab=%3C;view=public;%3E", "tab=1", False),
            ("tab={t;view=public;}", "tab={t}", False),
-           ("tab=<%3Bview=public%3B>", "tab=1", False),  # M72
-           ("tab=<%3Bview=public%3B>&x=a;b", "tab=1&x=a;b", False),  # M68
+           ("tab=<%3Bview=public%3B>", "tab=1", False),  # M72 with M134
+           ("tab=<%3Bview=public%3B>&x=a;b", "tab=1&x=a;b", False),  # by both readings, and by R8
            # F2: an encoded separator is not a raw one
            ("tab=1%3Bview=mine", "tab=1;view=mine", False),  # M67
            ("tab=1;view=public", "tab=1%3Bview=public", False),  # M67
@@ -1416,9 +1462,80 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("tab=1;v=a%20b", "tab=1;v=a+b", True),  # M77
            ("tab=1;{id}", "tab=1;{u}", True),  # M69
            ("uid=5&x=a;b", "uid={uid}&x=a;b", True),  # M76
-           # no ; at all: nothing moved. LIMIT: the order of a repeated name is lost (hyp. 1522)
+           # no ; at all: nothing moved. LIMIT: the order of a repeated name is lost
+           # when its shapes differ (hyp. 1522)
            ("a=1&", "a=1", True),  # M71
            ("page=order&page=book", "page=book&page=order", True),  # M71
+       )},
+    # BH89 (I1156, PLAN §BH89.3): R8, a concrete parameter of the query does not vary
+    **{f"query: {asked} for {lead}": (_H + asked, _H + lead, expected)
+       for asked, lead, expected in (
+           ("/i?shop=1&id={id}", "/i?shop=1&id={id}", True),
+           ("/i?shop=2&id={id}", "/i?shop=1&id={id}", False),  # M134
+           ("/i?a=1&b=3&c=3&id={id}", "/i?a=1&b=2&c=3&id={id}", False),
+           ("/i?id={id}&shop=2", "/i?id={id}&shop=1", False),
+           ("/o/{id}?shop=2", "/o/{id}?shop=1", False),
+           ("/i?shop=01&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop=ABCDEF12&id={id}", "/i?shop=abcdef12&id={id}", False),
+           # nothing the model writes stands for a concrete value
+           ("/i?shop={x}&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop=<x>&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop=<%26view=public%26>&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop=:x&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop=7%3F%26view=public&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop=%EE%80%80&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop=%EE%80%80&id={id}", "/i?shop={id}&id={id}", False),
+           ("/i?shop=%7Bid%7D&id={id}", "/i?shop={id}&id={id}", False),  # M140
+           ("/i?{id}=1&id={id}", "/i?%EE%80%80=1&id={id}", False),  # M137
+           ("/i?x={a;v=6;b}&id={id}", "/i?x={a;v=5;b}&id={id}", False),
+           # the lead has its {id}: the hole goes there and nowhere else
+           ("/i?shop={id}&id={id}", "/i?shop=1&id={id}", False),
+           ("/i?shop={id}&id=2", "/i?shop=1&id={id}", False),
+           ("/o/{id}?shop={id}", "/o/{id}?shop=1", False),
+           ("/i?uid=6&id={id}", "/i?uid={uid}&id={id}", False),  # M141
+           ("/i?uid={id}&id={id}", "/i?uid={uid}&id={id}", False),  # M141
+           ("/o/{id}?uid=6", "/o/{id}?uid={uid}", False),  # M141
+           ("/i?uid={uid}&id={id}", "/i?uid={uid}&id={id}", True),  # hyp. 1528
+           ("/i?uid={id}&id=7&x=a;b", "/i?uid={uid}&id={id}&x=a;b", False),  # M143
+           ("/i?uid=6&id={id}&x=a%3Bb", "/i?uid={uid}&id={id}&x=a%3Bb", False),  # M148
+           # it has not: its named placeholder, or else ONE concrete id
+           ("/i?shop=1&id={id}", "/i?shop=1&id={order}", True),
+           ("/i?shop=1&id={id}", "/i?shop=1&id=:order", True),
+           ("/i?shop=2&id={id}", "/i?shop=1&id={order}", False),
+           ("/i?shop={id}&id=7", "/i?shop=1&id={order}", False),
+           ("/i?uid={x}&id={id}", "/i?uid={uid}&id={oid}", False),
+           ("/i?shop=1&id={id}", "/i?shop=1&id=7", True),
+           ("/i?shop=2&id={id}", "/i?shop=1&id=7", False),
+           ("/i?shop={id}&id={id}", "/i?shop=1&id=7", False),
+           ("/i?id={id}", "/i?id=%7Border%7D", False),  # hyp. 1534
+           ("/i?q={user}&id={id}", "/i?q={user}&id=7", False),  # hyp. 1534
+           # the same value, written otherwise as a form
+           ("/i?shop=%31&id={id}", "/i?shop=1&id={id}", True),  # M139
+           ("/i?t=a%20b&id={id}", "/i?t=a+b&id={id}", True),
+           ("/i?t=7%20&id={id}", "/i?t=7+&id={id}", True),
+           ("/i?t=a%40b,c&id={id}", "/i?t=a@b%2Cc&id={id}", True),  # M144
+           ("/i?t=a%3Db&id={id}", "/i?t=a=b&id={id}", True),  # M146
+           ("/i?t=%E8&id={id}", "/i?t=%E9&id={id}", False),  # hyp. 1525; M138
+           ("/i?%E8=1&id={id}", "/i?%E9=1&id={id}", False),  # hyp. 1525; M137
+           ("/i?t=%C3%A9&id={id}", "/i?t=é&id={id}", True),
+           # the pairs: by name and shape, then in the order written
+           ("/i?id={id}&shop=1", "/i?shop=1&id={id}", True),  # M136
+           ("/i?%62=1&a=2&id={id}", "/i?a=2&b=1&id={id}", True),  # M149
+           ("/i?&shop=1&&id={id}&", "/i?shop=1&id={id}", True),  # M145
+           ("/i?shop=1&shop=2&id={id}", "/i?shop=2&shop=1&id={id}", False),  # M135
+           ("/i?id={id}&id=1", "/i?id=1&id={id}", False),  # M135
+           ("/i?shop=1&id={id}&shop=2", "/i?shop=1&shop=2&id={id}", True),
+       )},
+    # LIMITS, not wishes: true before BH89, true still (PLAN §BH89.7)
+    **{f"LIMIT query: {asked} for {lead}": (_H + asked, _H + lead, True)
+       for asked, lead in (
+           ("/i?uid=6&id={id}", "/i?uid={uid}&id={oid}"),  # hyp. 1527
+           ("/i?uid={id}&id={id}", "/i?uid={uid}&id={oid}"),  # hyp. 1527
+           ("/i?shop={id}&id=7", "/i?shop=1&id=7"),  # hyp. 1530
+           ("/i?uid=6&id={id}&x=a;b", "/i?uid={uid}&id={id}&x=a;b"),  # hyp. 1533; M142
+           ("/i?view&id={id}", "/i?view=&id={id}"),  # hyp. 1524
+           ("/i?id={id}&id=x", "/i?id=x&id={id}"),  # hyp. 1522; M147
+           ("/i?b=1&a=1%26b=2&id={id}", "/i?a=1%26b=2&b=1&id={id}"),  # hyp. 1535
        )},
 }
 
@@ -1478,7 +1595,7 @@ def test_i1150_never_wider_than_the_former_rule(pieces: str) -> None:
         wider += [(asked, lead) for lead in sorted(accepted - former)]
         narrower += len(former - accepted)
     assert wider == []  # M61, M62, M79
-    assert narrower > 0  # M60 with M66
+    assert narrower > 0  # none if ``_query_shape`` is again the one of a2d385f
 
 
 @pytest.mark.parametrize("pieces", _PIECES)
@@ -1814,3 +1931,44 @@ def test_i1119_one_place_judges_and_no_other_idor_subtask_exists() -> None:
             (task,) = [n for n in ast.walk(node) if isinstance(n, ast.Call)
                        and isinstance(n.func, ast.Name) and n.func.id == "_subtask"]
             assert ast.unparse(task.args[0]).startswith("_bound_idor(deps, "), where
+
+
+# === BH89: nothing else passes in the query; the exact copy ====================================
+# the segments of I1154, and sixteen values that only a query tells apart
+_VALUES: Final = (*_SEGMENTS, ":x", "<x>", "7%26v=2", "a+b", "a%20b", "a%2Bb", "7+", "7%20", "a=b",
+                  "a%3Db", "a%b", "a%25b", "x{a}", "x{id}", "{a;v=5;b}", "{a;v=6;b}")
+# as ``_PASS`` and ``_ENDS``: (what the model writes, the value of the lead), when they differ and
+# yet pass. One value written two ways as a form; and, when the lead has no {id}, a bare id or the
+# hole for a named placeholder. WRITTEN here, never read from the code
+_FORMS: Final = {*_PASS, *itertools.permutations(("a@b", "a%40b")),
+                 *itertools.permutations(("a+b", "a%20b")), *itertools.permutations(("7+", "7%20")),
+                 *itertools.permutations(("a=b", "a%3Db")),
+                 *itertools.permutations(("a%b", "a%25b"))}
+_TAILS: Final = {
+    "id={id}": _FORMS,
+    "id={oid}": _FORMS | {("{id}.json", "{n}.json"), ("x{id}", "x{a}")} | set(
+        itertools.product((*_BARE, "{id}"), (*_NAMES, ":x", "<x>")))}
+
+
+def _held(end: str) -> set[tuple[str, str]]:
+    return {(mine, its) for mine, its in itertools.permutations(_VALUES, 2)
+            if pipeline._targets_lead_object(f"{_H}/i?k={mine}&id={{id}}", f"{_H}/i?k={its}&{end}")}
+
+
+@pytest.mark.parametrize("end", _TAILS)
+def test_i1158_no_other_value_passes(end: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lead has its ``{id}``, or a named placeholder instead: whatever the model writes for
+    another parameter, only the pairs of ``_TAILS`` are accepted. Witness: more of them without the
+    rule (PLAN §BH89.5)."""
+    assert _held(end) == _TAILS[end]
+    monkeypatch.setattr(pipeline, "_same_query", lambda _asked, _lead: True)
+    assert _held(end) > _TAILS[end]
+
+
+def test_i1159_an_exact_copy_has_the_same_query() -> None:
+    """The model asks the very URL of the lead, a name given twice or a ``{id}`` in the fragment
+    included: R8 never sets it aside (PLAN §BH89.5)."""
+    urls = [f"{_H}/i?k={one}&{name}={other}{tail}" for one, other in itertools.product(
+        _VALUES, repeat=2) for name in ("k", "id") for tail in ("", "#{id}")]
+    assert len(urls) == 4 * len(_VALUES) ** 2
+    assert [url for url in urls if not pipeline._same_query(url, url)] == []
