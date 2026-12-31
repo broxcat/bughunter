@@ -674,6 +674,16 @@ _ROOT_KEYS: Final = frozenset({
     "attacker", "victim", "id_map", "identities", "model_hunt_identities", "cmdi", "xss", "sqli",
     "ssti", "open_redirect", "cors", "path_traversal", "nosqli", "jwt", "csrf"})
 _NEAR_IDENTITIES: Final = frozenset({"identities", "identity", "identites"})
+# BH79 (PLAN §BH79.3): the fields browsers' exports give a cookie, lowercased. Any other is said.
+_COOKIE_FIELDS: Final = frozenset({
+    "creationtime", "domain", "expirationdate", "expires", "expiry", "firstpartydomain",
+    "hostonly", "httponly", "id", "lastaccessed", "maxage", "name", "partitioned",
+    "partitionkey", "path", "priority", "sameparty", "samesite", "secure", "session", "size",
+    "sourceport", "sourcescheme", "storeid", "url", "value"})
+# What goes back as ONE cookie: printable ASCII, no ``;``, no ``=`` in the name, no space around.
+_COOKIE_NAME: Final = re.compile(r"[!-:<>-~]+")
+_COOKIE_TEXT: Final = re.compile(r"(?:[!-:<-~](?:[ -:<-~]*[!-:<-~])?)?")
+_FLAT_COOKIE: Final = 'forme attendue : {"Cookie":"name=value"}'
 _LOST: Final = "toute requête portant cette identité échouera"
 _JSON_TYPES: Final = {dict: "objet", list: "liste", type(None): "null"}
 
@@ -718,13 +728,107 @@ def _means_identities(accounts: Mapping[str, object]) -> bool:
         for key, value in accounts.items())
 
 
+def _is_exported(raw: object) -> bool:
+    """Is it a cookie as a browser exports it? ``name`` and ``value``, unless it holds a credential
+    header and no ``domain``: those are headers, as before (PLAN §BH79.3)."""
+    if not isinstance(raw, Mapping):
+        return False
+    keys = {str(key).lower() for key in raw}
+    return {"name", "value"} <= keys and (
+        "domain" in keys or not any(_loses_session(str(key), one) for key, one in raw.items()))
+
+
+def _reaches(cookie: Mapping[str, object], origin: str) -> bool:
+    """Would a browser send ``cookie`` to the declared ``origin``? (PLAN §BH79.4)"""
+    key = _origin_key(origin)
+    if key is None:
+        return False
+    scheme, host, _ = key
+    domain = str(cookie["domain"]).lower()
+    bare = domain.removeprefix(".")
+    with contextlib.suppress(ValueError):
+        bare = str(ipaddress.ip_address(bare.strip("[]")))
+    wide = cookie["hostonly"] is False if "hostonly" in cookie else domain.startswith(".")
+    if bare != host and not (wide and "." in bare and host.endswith("." + bare)
+                             and not host.rpartition(".")[2].isdigit()):
+        return False
+    secure = cookie.get("secure")  # compared by identity: 0 is not a "no"
+    if scheme != "https" and (not (secure is None or secure is False)
+                              or str(cookie["name"]).lower().startswith(_COOKIE_PREFIXES)):
+        return False
+    path, asked = str(cookie.get("path") or "/"), urlsplit(origin).path or "/"
+    return asked == path or asked.startswith(path if path.endswith("/") else path + "/")
+
+
+def _ranks(ranks: list[int]) -> str:
+    return "n° " + ", ".join(map(str, ranks[:10])) + (", …" if len(ranks) > 10 else "")
+
+
+def _from_export(
+    cookies: list[object], declared: object, who: str,
+) -> tuple[dict[str, str], list[str], bool]:
+    """The ``Cookie`` header the exported ``cookies`` make for EVERY origin ``declared``, what is
+    said of it, and whether something that may hold the session was left out."""
+    origins = [one for one in declared if isinstance(one, str) and _origin_key(one)] if isinstance(
+        declared, (list, tuple)) else []
+    pairs: list[str] = []
+    unusable: list[int] = []
+    foreign: list[int] = []
+    extra: list[int] = []
+    lost = False
+    for rank, one in enumerate(cookies, 1):
+        if not isinstance(one, Mapping) or not _is_exported(one):
+            unusable.append(rank)
+            lost = lost or bool(one)
+            continue
+        more = {str(k): v for k, v in one.items() if v and str(k).lower() not in _COOKIE_FIELDS}
+        known = [(low, v) for k, v in one.items() if (low := str(k).lower()) in _COOKIE_FIELDS]
+        cookie = dict(known)
+        if more:
+            extra.append(rank)
+            lost = lost or any(_loses_session(k, v) for k, v in more.items())
+        name, value = cookie["name"], cookie["value"]
+        if len(cookie) < len(known):  # the same field twice: which one is meant is not ours
+            unusable.append(rank)
+            lost = True
+            continue
+        if not (isinstance(name, str) and _COOKIE_NAME.fullmatch(name)
+                and isinstance(value, str) and _COOKIE_TEXT.fullmatch(value)
+                and isinstance(cookie.get("domain"), str) and cookie["domain"]
+                and isinstance(cookie.get("path"), (str, type(None)))):
+            unusable.append(rank)
+        elif not origins or not all(_reaches(cookie, origin) for origin in origins):
+            foreign.append(rank)
+        else:
+            pairs.append(f"{name}={value}")
+            continue
+        lost = lost or bool(value)
+    notes: list[str] = []
+    if pairs:
+        notes.append(f"{who} : cookie(s) exporté(s) converti(s) en en-tête Cookie "
+                     f"({len(pairs)} sur {len(cookies)})")
+    if foreign:
+        notes.append(f"{who} : cookie(s) {_ranks(foreign)} exclu(s) : domain, path ou secure ne "
+                     "convient pas à toutes les origines que 'model_hunt_identities' déclare pour "
+                     "ce label, ou aucune n'y est déclarée ; à retirer du fichier, ou "
+                     f"{_FLAT_COOKIE}")
+    if unusable:
+        notes.append(f"{who} : cookie(s) {_ranks(unusable)} exclu(s) : name, value, domain ou path "
+                     f"absent ou inutilisable, ou un champ écrit deux fois ; {_FLAT_COOKIE}")
+    if extra:
+        notes.append(f"{who} : cookie(s) {_ranks(extra)} : clé(s) en trop ignorée(s), un cookie "
+                     "exporté ne porte aucun en-tête")
+    return ({"Cookie": "; ".join(pairs)} if pairs else {}), notes, lost
+
+
 def parse_identities(
     accounts: Mapping[str, object] | None, used: str | None = None,
 ) -> tuple[list[Identity], list[str]]:
     """Every identity of ``accounts['identities']``, and what is wrong with their shape. Pure;
     never raises on a shape. A header that cannot be sent is KEPT, and said. ``used`` is the label
     of ``--as``. A note holds fixed text, a label and names of ``_KEYS_SHOWN``, or their rank:
-    never a value, never another text of the file (PLAN §BH75.3)."""
+    never a value, never another text of the file (PLAN §BH75.3). Cookies exported from a browser
+    become one ``Cookie``, made of those valid for every origin of the label (PLAN §BH79)."""
     if not accounts:
         return [], []
     if "identities" not in accounts:
@@ -733,22 +837,32 @@ def parse_identities(
     table = accounts["identities"]
     if not isinstance(table, Mapping):
         return [], ["'identities' ignoré : un objet {label: {en-tête: valeur}} est attendu"]
+    opted = accounts.get("model_hunt_identities")
     found: list[Identity] = []
     notes: list[str] = []
     for rank, (label, raw) in enumerate(table.items(), 1):
         label = str(label)
         who = f"identité {_label_shown(label, rank)}"
-        if not isinstance(raw, Mapping):
+        exported = raw if isinstance(raw, list) and any(map(_is_exported, raw)) else None
+        if exported is None and not isinstance(raw, Mapping):
             notes.append(f"{who} ignorée : un objet {{en-tête: valeur}} est attendu")
             continue
-        if set(raw) == {"headers"} and isinstance(raw["headers"], Mapping):
+        if exported is None and set(raw) == {"headers"} and isinstance(raw["headers"], Mapping):
             raw = raw["headers"]
             notes.append(f"{who} : clé 'headers' dépliée (forme dépréciée)")
+        left_out = False
+        if exported is None and _is_exported(raw):
+            exported = [raw]
+        if exported is not None:
+            raw, said, left_out = _from_export(
+                exported, opted.get(label) if isinstance(opted, Mapping) else None, who)
+            notes += said
         headers: dict[str, str] = {}
         anonymous = True
         # What decides ``defect`` (PLAN §BH77.2): a header that cannot be sent, a key that held
         # something and is dropped, a session dropped for sure, a header that may hold one.
-        unsendable = dropped = lost = able = False
+        unsendable = dropped = able = False
+        lost = left_out
         for at, (key, value) in enumerate(raw.items(), 1):
             name = str(key)
             what = f"{who} : clé {_key_shown(name, at)}"

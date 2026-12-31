@@ -16,6 +16,17 @@ M20 N2 without ``--as``; M21 no N3, or always; M22 no A11; M23 A9 and A11 togeth
 another case; M25 A12 on a legitimate file; M26 an unlikely key removed; M27 ``token`` or
 ``username`` called unlikely; M28 ``validate`` silent on an unreadable file, or heard twice; M29
 broken link not seen.
+
+BH79 (PLAN §BH79.9): a cookie exported from the browser becomes one ``Cookie`` header, for the
+origins the browser would send it to. Mutants killed: M1 ``any`` for ``all`` on the origins; M2
+suffix without its dot; M3 ``hostOnly: true`` ignored; M4 a domain without a dot taken for wide; M5
+a suffix of one label; M6 a suffix of an IP; M7 ``secure``, M8 the prefixes, M9 ``path`` ignored;
+M10 ``path`` without a boundary; M11 no domain, yet converted; M12 ``;`` in a value; M13 ``=`` in a
+name; M14 a partial exclusion taken for sound; M15 ``Authorization`` lost without A17; M16 or
+without a reason; M17 headers without a domain taken for a cookie; M18 no origin, yet converted;
+M19 no A14; M20 a name shown; M21 order of the list lost; M22 only ``name`` and ``value`` in
+lower case recognised; M23 ``Secure``, ``HostOnly`` or ``Path`` not read; M24 a field written
+twice, and the first or the last wins; M25 or, with an empty ``value``, taken for no loss.
 """
 
 from __future__ import annotations
@@ -27,7 +38,9 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
+import types
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -131,9 +144,12 @@ class Asked(NamedTuple):
 
 
 class Site:
-    """200 for a request with one of the two sessions, else 401; ``/greet`` is public."""
+    """200 for a request with one of the ``known`` sessions, else 401; ``/greet`` is public.
+    ``fixed``: a session reads its own object only."""
 
     def __init__(self) -> None:
+        self.known = {COOKIE: "10", OTHER: "11"}  # session -> its object
+        self.fixed = False
         self.asked: list[Asked] = []
         self.stderr: Callable[[], str] = str
         site = self
@@ -142,10 +158,13 @@ class Site:
             protocol_version = "HTTP/1.1"
 
             def do_GET(self) -> None:
-                headers = {k.lower(): v for k, v in self.headers.items()}
-                known = headers.get("cookie") in (COOKIE, OTHER)
+                # a header received twice is seen: its values are on two lines
+                headers = {k.lower(): "\n".join(self.headers.get_all(k, [])) for k in self.headers}
+                who = site.known.get(headers.get("cookie", ""))
                 public = self.path.startswith("/greet")
-                status = 200 if known or public else 401
+                status = 200 if who or public else 401
+                if status == 200 and site.fixed and not self.path.endswith(f"/{who}"):
+                    status = 403
                 body = json.dumps({"page": self.path.rsplit("/", 1)[-1]} if status == 200
                                   else {"error": "login first"}).encode()
                 site.asked.append(Asked(self.path, headers, status, site.stderr()))
@@ -1057,10 +1076,11 @@ def test_i1103_an_unlikely_name_is_said_and_sent_as_it_is(name: str, lab: Lab) -
 
 
 def test_i1103_the_two_natural_slips_are_said_once_each(lab: Lab) -> None:
-    for headers, key in (({"username": "u", "password": SECRET}, "'password'"),
-                         ({"name": "Cookie", "value": COOKIE}, "'value'")):
+    for headers, said in (({"username": "u", "password": SECRET}, [_a13("'password'")]),
+                          # an exported cookie since BH79, and it has no domain
+                          ({"name": "Cookie", "value": COOKIE}, [_a16(), _a9()])):
         lab.accounts({"opA": headers})
-        assert lab.look(*AS).err == [_a13(key)]
+        assert lab.look(*AS).err == said
 
 
 def test_i1103_a_name_an_api_may_use_is_not(lab: Lab) -> None:
@@ -1074,6 +1094,553 @@ def test_i1103_a_name_an_api_may_use_is_not(lab: Lab) -> None:
     assert (ran.code, ran.err) == (0, [])  # M27
     assert {n.lower() for n in names} <= set(ran.asked[0].headers)
     assert lab.cmdi().err == [] and lab.cmdi("validate").err == [] == _mcp_lines(lab.mcp())
+
+
+# === BH79 (PLAN §BH79): a cookie exported from the browser ====================================
+
+_GONE: Final = object()  # this field is not in the export
+FLAT_FORM: Final = 'forme attendue : {"Cookie":"name=value"}'
+APP: Final = "https://app.example.test"
+FOREIGN: Final = "other.test"
+
+
+def _a14(kept: int = 1, total: int = 1, who: str = "'opA'") -> str:
+    return (f"accounts.json: identité {who} : cookie(s) exporté(s) converti(s) en en-tête Cookie "
+            f"({kept} sur {total})")
+
+
+def _a15(ranks: str = "1", who: str = "'opA'") -> str:
+    return (f"accounts.json: identité {who} : cookie(s) n° {ranks} exclu(s) : domain, path ou "
+            "secure ne convient pas à toutes les origines que 'model_hunt_identities' déclare "
+            "pour ce label, ou aucune n'y est déclarée ; à retirer du fichier, ou " + FLAT_FORM)
+
+
+def _a16(ranks: str = "1", who: str = "'opA'") -> str:
+    return (f"accounts.json: identité {who} : cookie(s) n° {ranks} exclu(s) : name, value, domain "
+            "ou path absent ou inutilisable, ou un champ écrit deux fois ; " + FLAT_FORM)
+
+
+def _a17(ranks: str = "1", who: str = "'opA'") -> str:
+    return (f"accounts.json: identité {who} : cookie(s) n° {ranks} : clé(s) en trop ignorée(s), "
+            "un cookie exporté ne porte aucun en-tête")
+
+
+def _exported(name: object = "sid", value: object = SECRET, domain: object = TARGET,
+              **more: object) -> dict[str, object]:
+    """One cookie, with all that an extension writes of it."""
+    whole = {"name": name, "value": value, "domain": domain, "path": "/", "httpOnly": True,
+             "sameSite": "lax", "session": False, "expirationDate": 1.5, "storeId": "0", **more}
+    return {k: v for k, v in whole.items() if v is not _GONE}
+
+
+def _app(name: object = "sid", value: object = "v1", domain: object = "app.example.test",
+         **more: object) -> dict[str, object]:
+    return _exported(name, value, domain, **more)
+
+
+def _spelt(cookie: dict[str, object], spell: Callable[[str], str],
+           *fields: str) -> dict[str, object]:
+    """``cookie`` with these fields, or all, written another way."""
+    return {spell(k) if k in fields or not fields else k: v for k, v in cookie.items()}
+
+
+def _capital(field: str) -> str:
+    return field[:1].upper() + field[1:]
+
+
+def _read(shape: object, *origins: object, used: str | None = "opA",
+          ) -> tuple[dict[str, str] | None, list[str], str]:
+    """``(headers, notes, reason of the gate)`` of opA, which declares ``origins``."""
+    accounts = {"identities": {"opA": shape}, "model_hunt_identities": {"opA": list(origins)}}
+    found, notes = parse_identities(accounts, used)
+    gate = identity_carrier.identity_gate(accounts, bh73._guard(APP + "/"))
+    return (found[0].headers if found else None, [f"accounts.json: {n}" for n in notes],
+            gate.unusable("opA", APP + "/p"))
+
+
+# === I1142 converted and carried ==============================================================
+
+# neither this order nor its reverse is the one of the names
+THREE: Final = [_exported("m", "1"), _exported("z", SECRET), _exported("a", "3 4")]
+CONVERTED: Final[dict[str, tuple[object, str, list[str]]]] = {
+    "object": (_exported(), COOKIE, [_a14()]),
+    "list": (THREE, f"m=1; z={SECRET}; a=3 4", [_a14(3, 3)]),
+    "in headers": ({"headers": _exported()}, COOKIE, [_a3(), _a14()]),
+    "Name, Value, Domain": ({"Name": "sid", "Value": SECRET, "Domain": TARGET}, COOKIE, [_a14()]),
+    "every case": ([_spelt(_exported("b", "2"), str.upper), _spelt(_exported(), _capital)],
+                   f"b=2; {COOKIE}", [_a14(2, 2)]),
+}
+converted = pytest.mark.parametrize("name", CONVERTED)
+
+
+def _only_a_cookie(ran: Ran, worn: str) -> list[Asked]:
+    """The requests that carry ``worn``; no request holds a field of the export as a header."""
+    fields = {k.lower() for k in _exported()} | {"headers"}
+    assert ran.asked and not [a for a in ran.asked if fields & set(a.headers)]
+    return [a for a in ran.asked if a.headers.get("cookie") == worn]
+
+
+@converted
+def test_i1142_by_hunt_as(name: str, lab: Lab) -> None:
+    shape, worn, said = CONVERTED[name]
+    lab.site.known[worn] = "10"
+    lab.accounts({"opA": shape})
+    ran = lab.look(*AS)
+    assert (ran.code, ran.err) == (0, said)
+    assert [a.status for a in _only_a_cookie(ran, worn)] == [200] and len(ran.asked) == 1
+    assert ran.asked[0].said.splitlines() == said
+    assert _cookies(lab.look()) == [None]  # without --as, nothing goes
+
+
+@converted
+def test_i1142_by_a_vertical_then_validate(name: str, lab: Lab) -> None:
+    shape, worn, said = CONVERTED[name]
+    lab.site.known[worn] = "10"
+    lab.idor({"Cookie": worn})
+    flat = [_wire(lab.vertical(command)) for command in ("hunt", "validate")]
+    lab.forget()
+    lab.idor(shape)
+    for command, status, wire in zip(
+            ("hunt", "validate"), ("draft", "validated"), flat, strict=True):
+        ran = lab.vertical(command)
+        assert (ran.code, ran.err, lab.findings()) == (0, said, [status])
+        assert {a.status for a in _only_a_cookie(ran, worn)} == {200}
+        assert _wire(ran) == wire  # request for request, what the flat form sends
+        assert ran.asked[0].said.splitlines() == said
+
+
+@converted
+def test_i1142_by_mcp(name: str, lab: Lab) -> None:
+    shape, worn, said = CONVERTED[name]
+    lab.site.known[worn] = "10"
+    lab.idor(shape)
+    ran = lab.mcp({"name": "idor_probe", "arguments": {
+        "url_template": lab.site.origin + "/rest/basket/{id}", "id_self": 10, "id_other": 11,
+        "identity_self": "opA", "identity_other": "opB"}})
+    assert (ran.code, _mcp_lines(ran), _said_first(ran)) == (0, said, said)
+    assert {a.status for a in _only_a_cookie(ran, worn)} == {200}
+    assert SECRET not in ran.out
+
+
+# === I1143 never to another origin ============================================================
+
+# (cookie, declared origins) -> does the browser send it to ALL of them?
+REACHES: Final[list[tuple[dict[str, object], tuple[str, ...], bool]]] = [
+    # domain
+    (_app(), (APP,), True),
+    (_app(domain="APP.Example.TEST"), (APP,), True),
+    (_app(), ("https://APP.example.test",), True),
+    (_app(), (APP + ":8443",), True),  # a domain has no port
+    (_app(domain=".app.example.test"), (APP,), True),
+    (_app(domain=FOREIGN), (APP,), False),
+    (_app(domain="api.example.test"), (APP,), False),
+    (_app(domain="x.app.example.test"), (APP,), False),
+    # wide: hostOnly when it is there, else the leading dot
+    (_app(domain=".example.test"), (APP,), True),
+    (_app(domain=".example.test"), ("https://a.b.example.test",), True),
+    (_app(domain="example.test"), (APP,), False),
+    (_app(domain="example.test"), ("https://example.test",), True),
+    (_app(domain="example.test", hostOnly=False), (APP,), True),
+    (_app(domain=".example.test", hostOnly=False), (APP,), True),
+    (_app(domain="example.test", hostOnly=True), (APP,), False),
+    (_app(domain=".example.test", hostOnly=True), (APP,), False),
+    (_app(domain=".example.test", hostOnly=None), (APP,), False),
+    (_app(domain="example.test", hostOnly=0), (APP,), False),
+    (_app(hostOnly=True), (APP,), True),
+    # trapped suffixes and domains that are none
+    (_app(domain=".example.test"), ("https://evil-example.test",), False),
+    (_app(domain="ample.test", hostOnly=False), (APP,), False),
+    (_app(domain=".test"), (APP,), False),
+    (_app(domain="test", hostOnly=False), (APP,), False),
+    (_app(domain="."), (APP,), False),
+    (_app(domain="..example.test"), (APP,), False),
+    (_app(domain="app.example.test."), (APP,), False),
+    (_app(domain="app.example.test:443"), (APP,), False),
+    (_app(domain="x@app.example.test"), (APP,), False),
+    (_app(domain="https://app.example.test"), (APP,), False),
+    (_app(domain=" app.example.test"), (APP,), False),
+    # IP: the same address, never a suffix of it
+    (_app(domain="127.0.0.1"), ("http://127.0.0.1:81",), True),
+    (_app(domain="127.0.0.2"), ("http://127.0.0.1",), False),
+    (_app(domain=".0.0.1"), ("http://127.0.0.1",), False),
+    (_app(domain="0.0.1", hostOnly=False), ("http://127.0.0.1",), False),
+    (_app(domain="[::1]"), ("http://[::1]:81",), True),
+    (_app(domain="0:0::1"), ("http://[::1]",), True),
+    (_app(domain="::2"), ("http://[::1]",), False),
+    # secure
+    *((_app(secure=yes), (APP,), True) for yes in (True, False, None, "x")),
+    *((_app(secure=no), ("http://app.example.test",), True) for no in (False, None)),
+    *((_app(secure=yes), ("http://app.example.test",), False)
+      for yes in (True, 1, "true", "false", "", 0, [])),
+    # prefixes
+    *((_app(name), (APP,), True) for name in ("__Host-s", "__Secure-s", "__HOST-s")),
+    *((_app(name), ("http://app.example.test",), False)
+      for name in ("__Host-s", "__Secure-s", "__HOST-s", "__secure-s")),
+    (_app("__Hosts", secure=False), ("http://app.example.test",), True),
+    # path
+    *((_app(path=root), (APP,), True) for root in ("/", "", None, _GONE)),
+    *((_app(path=root), (APP + "/app/",), True) for root in ("/", "", None, _GONE)),
+    (_app(path="/app"), (APP,), False),
+    (_app(path="/app"), (APP + "/app",), True),
+    (_app(path="/app"), (APP + "/app/",), True),
+    (_app(path="/app"), (APP + "/app/x",), True),
+    (_app(path="/app/"), (APP + "/app/",), True),
+    (_app(path="/app/"), (APP + "/app",), False),
+    (_app(path="/app"), (APP + "/apple",), False),
+    (_app(path="/app"), (APP + "/App/",), False),
+    (_app(path="app"), (APP + "/app/",), False),
+    # every origin, not one of them
+    (_app(), (APP, "https://api.example.test"), False),
+    (_app(), ("https://api.example.test", APP), False),
+    (_app(domain=".example.test"), (APP, "https://api.example.test"), True),
+    (_app(secure=True), (APP, "http://app.example.test"), False),
+    (_app(path="/app"), (APP + "/app/", APP), False),
+]
+
+
+@pytest.mark.parametrize(("cookie", "origins", "sent"), REACHES,
+                         ids=[str(n) for n in range(len(REACHES))])
+def test_i1143_what_a_browser_would_send(
+        cookie: dict[str, object], origins: tuple[str, ...], sent: bool) -> None:
+    judged = ("secure", "hostOnly", "path")
+    for shape in (cookie, _spelt(cookie, _capital, *judged), _spelt(cookie, str.upper, *judged),
+                  _spelt(cookie, str.lower), _spelt(cookie, str.upper)):
+        headers, notes, _ = _read(shape, *origins)
+        assert (headers, notes) == (({"Cookie": f"{cookie['name']}=v1"}, [_a14()]) if sent
+                                    else ({}, [_a15(), _a9()])), shape
+
+
+@pytest.mark.parametrize("declared", [
+    None, {}, APP, {"opA": None}, {"opA": []}, {"opA": APP}, {"opA": [7, None]},
+    {"opA": ["ftp://app.example.test", "app.example.test", APP + "\n"]}, {"opB": [APP]}],
+    ids=[str(n) for n in range(9)])
+def test_i1143_no_declared_origin_no_cookie(declared: object) -> None:
+    accounts = {"identities": {"opA": _app()}, "model_hunt_identities": declared}
+    (identity,), notes = parse_identities(accounts, "opA")
+    assert identity.headers == {} and [f"accounts.json: {n}" for n in notes] == [_a15(), _a9()]
+    del accounts["model_hunt_identities"]
+    assert parse_identities(accounts)[0][0].headers == {}
+
+
+def test_i1143_a_malformed_origin_is_not_counted() -> None:
+    # as IdentityGate.admit, which sends nothing there
+    assert _read(_app(), "junk", 7, APP)[0] == {"Cookie": "sid=v1"}
+
+
+def test_i1143_two_origins_on_the_wire(lab: Lab) -> None:
+    """The cookie of one origin goes to NEITHER when both are declared, and to it alone when it
+    is the one declared."""
+    here = lab.site.origin
+    there = here.replace(TARGET, "localhost")
+    config.scope_path(TARGET).write_text(
+        json.dumps({"assets": [here + "/", there + "/"], "exclusions": []}), "utf-8")
+
+    def sent(shape: object, *origins: str) -> tuple[list[str], dict[str, str | None]]:
+        lab.file(json.dumps({"identities": {"opA": shape},
+                             "model_hunt_identities": {"opA": list(origins)}}))
+        ran = lab.run("hunt", TARGET, *AS, "--goal", "look", "--max-steps", "3", brain=bh73._Turned(
+            *(("http_fetch", {"url": f"{origin}/api/session"}) for origin in (here, there))))
+        assert ran.code == 0 and len(ran.asked) == 2
+        return ran.err, {"http://" + a.headers["host"]: a.headers.get("cookie")
+                         for a in ran.asked}
+
+    for host in (TARGET, "localhost"):
+        assert sent(_exported(domain=host), here, there) == (
+            [_a15(), _a9()], {here: None, there: None})
+    assert sent([_exported(), _exported("b", domain="localhost")], here, there) == (
+        [_a15("1, 2"), _a9()], {here: None, there: None})
+    assert sent(_exported(), here) == ([_a14()], {here: COOKIE, there: None})
+    assert sent(_exported(domain="localhost"), there) == ([_a14()], {here: None, there: COOKIE})
+    # WITNESS: a header that is no export does go to both
+    assert sent({"Cookie": COOKIE}, here, there) == ([], {here: COOKIE, there: COOKIE})
+
+
+# === I1144 a cookie that cannot be used =======================================================
+
+UNUSABLE: Final[list[dict[str, object]]] = [
+    *(_exported(value=bad) for bad in (
+        SECRET + "; admin=1", SECRET + ";", SECRET + "\r\nX-Two: 2", SECRET + "\n", SECRET + "\x00",
+        SECRET + "\t", "a\tb" + SECRET, SECRET + "\x7f", SECRET + "é", " " + SECRET, SECRET + " ",
+        " ", [SECRET], {"a": SECRET}, None, 7, True)),
+    *(_exported(name=bad) for bad in (
+        "", "a=b", "=", "a;b", "a b", " a", "a\n", "a\r\nX-Two: 2", "sidé", "a\x00", None, 7,
+        ["sid"])),
+    *(_exported(domain=bad) for bad in (_GONE, None, "", 7, [TARGET], {"a": TARGET})),
+    *(_exported(path=bad) for bad in (7, ["/"], {}, False)),
+    _exported(Value="x"), _exported(value="", Value=SECRET), _exported(secure=False, Secure=True),
+    {"Name": "sid", "Value": SECRET},
+]
+
+
+@pytest.mark.parametrize("cookie", UNUSABLE, ids=[str(n) for n in range(len(UNUSABLE))])
+def test_i1144_it_is_left_out_and_makes_no_header(cookie: dict[str, object], lab: Lab) -> None:
+    lab.accounts({"opA": {}})
+    anonymous = lab.look(*AS).asked
+    for shape in (cookie, [cookie]):
+        lab.accounts({"opA": shape})
+        ran = lab.look(*AS)
+        assert (ran.code, ran.err) == (0, [_a16(), _a9()])
+        assert [(a.path, a.headers) for a in ran.asked] == [
+            (a.path, a.headers) for a in anonymous]
+    # beside a good one, it changes nothing of it
+    lab.accounts({"opA": [cookie, _exported("ok", "1")]})
+    ran = lab.look(*AS)
+    assert (ran.err, _cookies(ran)) == ([_a14(1, 2), _a16()], ["ok=1"])
+
+
+@pytest.mark.parametrize("field", sorted(identity_carrier._COOKIE_FIELDS))
+def test_i1144_a_field_written_twice(field: str) -> None:
+    """Whichever comes first, and though both say the same: which one counts is not guessed."""
+    cookie = _spelt(_app(), str.lower)
+    good = cookie.get(field)
+    for one, two in ((good, good), (good, "x"), ("x", good), ("", good), (good, ""), ("", "")):
+        rest = {k: v for k, v in cookie.items() if k != field}
+        for pair in ({field: one, field.upper(): two}, {_capital(field): one, field: two}):
+            for shape in ({**pair, **rest}, {**rest, **pair}):
+                assert _read(shape, APP) == ({}, [_a16(), _a9()], INCOMPLETE), shape
+                assert _read([_app("ok"), shape], APP) == (
+                    {"Cookie": "ok=v1"}, [_a14(1, 2), _a16("2")], INCOMPLETE), shape
+
+
+def test_i1144_what_a_name_and_a_value_may_hold() -> None:
+    for ch in map(chr, range(0x120)):
+        name = "!" <= ch <= "~" and ch not in ";="
+        assert _read(_app(f"a{ch}b"), APP)[0] == ({"Cookie": f"a{ch}b=v1"} if name else {}), ch
+        inside, edge = " " <= ch <= "~" and ch != ";", "!" <= ch <= "~" and ch != ";"
+        for text, good in ((f"a{ch}b", inside), (ch, edge), (ch + "a", edge), ("a" + ch, edge)):
+            assert _read(_app(value=text), APP)[0] == ({"Cookie": f"sid={text}"} if good else {})
+
+
+# === I1145 the table of PLAN §BH79.6: headers, notes, reason, then validate ===================
+
+_BEARER: Final = {"Authorization": f"Bearer {SECRET}"}
+_FAR: Final = _app("far", "v9", FOREIGN)
+INCOMPLETE: Final = "identity_incomplete"
+NO_SESSION: Final = "identity_no_session"
+TABLE: Final[dict[str, tuple[object, dict[str, str] | None, list[str], str]]] = {
+    "alone": (_app(), {"Cookie": "sid=v1"}, [_a14()], ""),
+    "bare minimum": ({"name": "sid", "value": "v1", "domain": "app.example.test"},
+                     {"Cookie": "sid=v1"}, [_a14()], ""),
+    "list of one": ([_app()], {"Cookie": "sid=v1"}, [_a14()], ""),
+    "list": ([_app("b"), _app("a", "v=2")], {"Cookie": "b=v1; a=v=2"}, [_a14(2, 2)], ""),
+    "same name twice": ([_app(), _app(value="v2", domain=".example.test")],
+                        {"Cookie": "sid=v1; sid=v2"}, [_a14(2, 2)], ""),
+    "one foreign": ([_FAR, _app()], {"Cookie": "sid=v1"}, [_a14(1, 2), _a15()], INCOMPLETE),
+    "one unusable": ([_app(), _app(name="a=b")], {"Cookie": "sid=v1"}, [_a14(1, 2), _a16("2")],
+                     INCOMPLETE),
+    "foreign, unusable, extra": (
+        [_app(), _FAR, _app(domain=_GONE), _app("b", foo=1), _FAR],
+        {"Cookie": "sid=v1; b=v1"}, [_a14(2, 5), _a15("2, 5"), _a16("3"), _a17("4")], INCOMPLETE),
+    "one foreign, empty": ([_app(), _app("b", "", FOREIGN)], {"Cookie": "sid=v1"},
+                           [_a14(1, 2), _a15("2")], ""),
+    "foreign": (_FAR, {}, [_a15(), _a9()], INCOMPLETE),
+    "all foreign": ([_FAR] * 12, {}, [_a15("1, 2, 3, 4, 5, 6, 7, 8, 9, 10, …"), _a9()],
+                    INCOMPLETE),
+    "ten foreign": ([_FAR] * 10, {}, [_a15("1, 2, 3, 4, 5, 6, 7, 8, 9, 10"), _a9()], INCOMPLETE),
+    "no domain": (_app(domain=_GONE), {}, [_a16(), _a9()], INCOMPLETE),
+    "foreign and empty": (_app("b", "", FOREIGN), {}, [_a15(), _a9()], NO_SESSION),
+    "not a cookie in the list": ([_app(), "x"], {"Cookie": "sid=v1"}, [_a14(1, 2), _a16("2")],
+                                 INCOMPLETE),
+    "headers in the list": ([_BEARER, _app()], {"Cookie": "sid=v1"}, [_a14(1, 2), _a16()],
+                            INCOMPLETE),
+    "nothing in the list": ([_app(), {}, None], {"Cookie": "sid=v1"}, [_a14(1, 3), _a16("2, 3")],
+                            ""),
+    "Authorization, domain": (_app(**_BEARER), {"Cookie": "sid=v1"}, [_a14(), _a17()], INCOMPLETE),
+    "headers with a session, domain": (_app(headers=_BEARER), {"Cookie": "sid=v1"},
+                                       [_a14(), _a17()], INCOMPLETE),
+    "Authorization empty, domain": (_app(Authorization=""), {"Cookie": "sid=v1"}, [_a14()], ""),
+    "unknown field": (_app(foo="x"), {"Cookie": "sid=v1"}, [_a14(), _a17()], ""),
+    "unknown field, empty": (_app(foo=None), {"Cookie": "sid=v1"}, [_a14()], ""),
+    "no value": (_app(value=""), {"Cookie": "sid="}, [_a14(), _a8(), _a9()], NO_SESSION),
+    "one without a value": ([_app(), _app("b", "")], {"Cookie": "sid=v1; b="}, [_a14(2, 2)], ""),
+    "in headers": ({"headers": _app()}, {"Cookie": "sid=v1"}, [_a3(), _a14()], ""),
+    "Name, Value, Domain": ({"Name": "sid", "Value": "v1", "Domain": "app.example.test"},
+                            {"Cookie": "sid=v1"}, [_a14()], ""),
+    "Name, Value": ({"Name": "sid", "Value": "v1"}, {}, [_a16(), _a9()], INCOMPLETE),
+    "Name, Value, X-Tenant": ({"Name": "sid", "Value": "v1", "X-Tenant": "a"}, {},
+                              [_a16(), _a17(), _a9()], INCOMPLETE),
+    "Name, Value, Domain, Authorization": (
+        {"Name": "sid", "Value": "v1", "Domain": "app.example.test", **_BEARER},
+        {"Cookie": "sid=v1"}, [_a14(), _a17()], INCOMPLETE),
+    "secure twice": (_app(secure=False, Secure=False), {}, [_a16(), _a9()], INCOMPLETE),
+    "in headers, foreign": ({"headers": _FAR}, {}, [_a3(), _a15(), _a9()], INCOMPLETE),
+}
+
+
+@pytest.mark.parametrize("name", TABLE)
+def test_i1145_each_row(name: str) -> None:
+    shape, headers, notes, reason = TABLE[name]
+    assert _read(shape, APP) == (headers, notes, reason)
+    assert _read(shape, APP, used=None)[1] == [_a11() if n == _a9() else n for n in notes]
+
+
+def test_i1145_the_known_fields_are_said_by_nobody() -> None:
+    known = ("creationTime", "domain", "expirationDate", "expires", "expiry", "firstPartyDomain",
+             "hostOnly", "httpOnly", "id", "lastAccessed", "maxAge", "name", "partitioned",
+             "partitionKey", "path", "priority", "sameParty", "sameSite", "secure", "session",
+             "size", "sourcePort", "sourceScheme", "storeId", "url", "value")
+    assert {k.lower() for k in known} == identity_carrier._COOKIE_FIELDS
+    more: dict[str, Any] = {k: "x" for k in known if k not in ("name", "value", "domain", "path")}
+    assert _read(_app(**more), APP) == ({"Cookie": "sid=v1"}, [_a14()], "")
+
+
+@pytest.mark.parametrize(("shape", "wanted"), [
+    (_exported(), ("retracted", "REJECTED")),
+    ([_exported(), _exported("theme", "")], ("retracted", "REJECTED")),
+    (_exported(domain=FOREIGN), ("draft", f"INCONCLUSIVE:{INCOMPLETE}")),
+    (_exported(domain=_GONE), ("draft", f"INCONCLUSIVE:{INCOMPLETE}")),
+    ([_exported(), _exported("b", "2", FOREIGN)], ("draft", f"INCONCLUSIVE:{INCOMPLETE}")),
+    ([_exported(), "x"], ("draft", f"INCONCLUSIVE:{INCOMPLETE}")),
+    (_exported(**_BEARER), ("draft", f"INCONCLUSIVE:{INCOMPLETE}")),
+], ids=["converted", "two", "foreign", "no domain", "partly foreign", "partly no cookie",
+        "Authorization"])
+def test_i1145_validate_once_the_flaw_is_gone(
+        shape: object, wanted: tuple[str, str], lab: Lab) -> None:
+    lab.site.known[COOKIE + "; theme="] = "10"
+    lab.idor({"Cookie": COOKIE})
+    assert lab.vertical().code == 0 and lab.findings() == ["draft"]
+    lab.idor(shape)
+    lab.site.fixed = True
+    assert lab.vertical("validate").code == 0
+    last = lab.rows("findings.jsonl")[-1]
+    assert (last["status"], last["validator"]["verdict"]) == wanted
+
+
+def test_i1145_a_signal_that_is_seen_confirms(lab: Lab) -> None:
+    lab.idor([_exported(), _exported("b", "2", FOREIGN)])
+    assert (lab.vertical().code, lab.findings()) == (0, ["draft"])
+    ran = lab.vertical("validate")
+    assert (ran.err, lab.findings()) == ([_a14(1, 2), _a15("2")], ["validated"])
+
+
+# === I1146 no leak ============================================================================
+
+
+def _exports(secret: str) -> Iterator[object]:
+    """Exports with the secret, or hostile text, in each field; alone, listed, wrapped."""
+    texts: list[object] = [secret, "\x1b[31m" + secret, secret + "\n", secret + ";", [secret],
+                           {secret: secret}, None, 7, ""]
+    for name in ("sid", *texts):
+        for value in (secret, *texts[1:]):
+            for more in (*({"domain": x} for x in (_GONE, *texts)),
+                         *({"path": x} for x in texts), *({"secure": x} for x in texts),
+                         *({"hostOnly": x} for x in texts),
+                         {secret: secret}, {"\u202e" + secret: "x"}, {"Authorization": secret},
+                         {"headers": {"Cookie": secret}}):
+                one = _exported(name, value, **{"domain": "app.example.test", **more})
+                yield from (one, [one], [_FAR, one, secret], {"headers": one}, {"cookies": [one]})
+
+
+def _export_notes() -> tuple[int, list[str]]:
+    seen, notes = 0, []
+    for secret in SECRETS:
+        for shape in _exports(secret):
+            for origin in (APP, "http://app.example.test/app/"):
+                seen += 1
+                notes += parse_identities({"identities": {"opA": shape}, "model_hunt_identities": {
+                    "opA": [origin]}}, "opA")[1]
+    return seen, notes
+
+
+def _quoting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mutant whose A14 to A17 quote the names."""
+    real = identity_carrier._from_export
+
+    def quoting(cookies: list[Any], *rest: Any) -> tuple[dict[str, str], list[str], bool]:
+        headers, notes, lost = real(cookies, *rest)
+        names = ", ".join(str(c.get("name")) for c in cookies if isinstance(c, dict))
+        return headers, [f"{note} ({names})" for note in notes], lost
+
+    monkeypatch.setattr(identity_carrier, "_from_export", quoting)
+
+
+def test_i1146_no_note_holds_a_secret_nor_a_control_character(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    seen, notes = _export_notes()
+    assert seen > 10_000 and len(notes) > seen
+    assert _leaks(notes) == []
+    for text in ("converti(s)", "aucune n'y est", "inutilisable", "en trop"):  # A14 to A17
+        assert any(text in note for note in notes), text
+    _quoting(monkeypatch)  # WITNESS
+    _, notes = _export_notes()
+    assert any(s in line for line in _leaks(notes) for s in SECRETS)
+    assert any(_HOSTILE.search(line) for line in _leaks(notes))
+
+
+@pytest.mark.parametrize("secret", SECRETS)
+def test_i1146_no_command_prints_one(
+        secret: str, lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    shapes: list[object] = [
+        _exported(value=secret), _exported(secret, secret), [_exported("\x1b[2J" + secret)],
+        _exported(value=secret + "\n"), _exported(value=secret, domain=secret),
+        _exported(value=secret, path="/" + secret), _exported(value=secret, secure=secret),
+        _exported(value=secret, **{secret: secret, "Authorization": secret}),
+        {"headers": _exported(secret, secret, FOREIGN)}, {"cookies": [_exported(secret, secret)]},
+        [_exported(value=secret), _exported("b", secret, FOREIGN), secret]]
+
+    def spilt(shape: object) -> list[str]:
+        lab.accounts({"opA": shape, "opB": {"Cookie": OTHER}}, **ID_MAP)
+        found = []
+        for ran in (lab.look(*AS), lab.look(), lab.mcp(), lab.vertical("hunt", *AS),
+                    lab.vertical("validate")):
+            assert ran.code == 0
+            assert any(line.startswith("accounts.json: ") for line in ran.err)
+            found += _leaks([*ran.err, *ran.out.splitlines()])
+        return found
+
+    for shape in shapes:
+        assert spilt(shape) == [], shape
+        assert secret not in lab.written()
+    _quoting(monkeypatch)  # WITNESS
+    assert spilt(_exported(secret, secret))
+
+
+# === I1147 the other forms are those of before ================================================
+
+_BEFORE: Final = "8761aa3"
+_SAME: Final[list[object]] = [
+    FLAT, {"headers": FLAT}, _BEARER, {"headers": _BEARER}, *(shape for shape, _ in ANONYMOUS),
+    *({name: value} for name, value, _ in UNSENDABLE),
+    {"Cookie": COOKIE, "name": "Alice", "value": "v"}, {**_BEARER, "name": "sid", "value": SECRET},
+    {"headers": {"Cookie": COOKIE, "name": "Alice", "value": "v"}},
+    {"name": "a", "value": "b", "x-api-key": "k", "path": "/", "secure": True},
+    {"name": "a", "value": "b", "headers": {"Cookie": COOKIE}},
+    {"cookies": [_app()]}, {"cookies": _app()}, {"headers": [_app()]}, {"cookie": _app()},
+    {"headers": _app(), "X-Role": "user"}, {"name": "a"}, {"value": SECRET},
+    {"name": "a", "domain": "app.example.test"}, {"value": SECRET, "domain": "app.example.test"},
+    {**_BEARER, "Name": "a", "Value": SECRET, "Path": "/"},
+    [], ["a"], [{"Cookie": COOKIE}], [[_app()]], [{"name": "a"}], [None], COOKIE, None, 7, True]
+
+
+def test_i1147_nothing_is_said_of_an_export() -> None:
+    for shape in _SAME:
+        headers, notes, _ = _read(shape, APP)
+        assert not [n for n in notes if "cookie(s)" in n or FLAT_FORM in n], shape
+    for headers in ({"Cookie": COOKIE, "name": "Alice", "value": "v"},
+                    {**_BEARER, "name": "sid", "value": SECRET}):
+        assert _read(headers, APP) == (headers, [_a13("'value'")], "")
+        cased = _spelt(headers, _capital)
+        assert _read(cased, APP) == (cased, [_a13("'Value'")], "")
+
+
+def test_i1147_they_are_those_of_the_base_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = _git("show", f"{_BEFORE}:src/bughunter/tools/identity_carrier.py")
+    if out is None or out.returncode != 0:
+        pytest.skip("git history unavailable")
+    before = types.ModuleType("bughunter.tools._identity_carrier_8761aa3")
+    before.__package__ = "bughunter.tools"
+    monkeypatch.setitem(sys.modules, before.__name__, before)  # dataclasses look it up
+    exec(compile(out.stdout, before.__name__, "exec"), before.__dict__)
+    shapes = [*_SAME, *(shape for _, shape in _forms(SECRET))]
+    for shape in shapes:
+        for used in (None, "opA"):
+            for declared in ({"opA": [APP]}, None):
+                accounts = {"identities": {"opA": shape}, "model_hunt_identities": declared}
+                assert parse_identities(accounts, used) == before.parse_identities(
+                    accounts, used), shape
+    # WITNESS: an export is not what it was
+    accounts = {"identities": {"opA": _app()}, "model_hunt_identities": {"opA": [APP]}}
+    assert parse_identities(accounts) != before.parse_identities(accounts)
 
 
 _BASE: Final = "d4c20a0"

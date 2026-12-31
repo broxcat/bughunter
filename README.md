@@ -1175,6 +1175,13 @@ login page or a login page sent as a 200. Renew a session you doubt before you r
 **When the scope covers only a path (`https://h/app/`), declare that path**: the bare origin
 (`https://h`) is out of scope, and an identity that declares nothing else is not sent.
 
+An identity may also be a cookie exported from the browser (`{"name", "value", "domain", "path", …}`),
+or a list of them: it becomes one `Cookie` header, and stderr says so. Only a cookie the browser
+would send to **every** origin declared for that label is kept. The others are left out and said by
+their rank in the list, never by name or value; `validate` then retracts nothing with that identity,
+so remove the foreign cookies from the file. A cookie limited to `/app` needs `https://h/app/`
+declared. When in doubt, write `{"Cookie": "name=value"}`.
+
 - **IDOR** (CWE-639) — cross-user object access; needs `attacker`/`victim`/`id_map`.
 - **cmdi** (CWE-78) — OS command injection; benign computed-arithmetic confirmation.
 - **XSS** (CWE-79, WSTG-INPV-01) — **reflected** cross-site scripting; read-only. It injects a

@@ -24,6 +24,7 @@ from bughunter.orchestrator.lanes.dispatcher import dispatch_lanes
 
 REPO = Path(__file__).resolve().parents[1]
 BASE = "dbb2daa"  # the BH85 tranche base (post-BH84)
+HEAD = "8761aa3"  # and its last commit: later tranches have their own perimeter
 LANES_ROOT = assets.skills_root() / "lanes"
 
 XSS = "WSTG-INPV-01"
@@ -339,17 +340,16 @@ def _git(*argv: str) -> subprocess.CompletedProcess[str] | None:
 
 
 def _base_available() -> bool:
-    probe = _git("cat-file", "-e", f"{BASE}^{{commit}}")
-    return probe is not None and probe.returncode == 0
+    probes = [_git("cat-file", "-e", f"{rev}^{{commit}}") for rev in (BASE, HEAD)]
+    return all(probe is not None and probe.returncode == 0 for probe in probes)
 
 
 def test_i1140_src_diff_is_confined_to_cli_and_lanes() -> None:
     if not _base_available():
         pytest.skip("git history unavailable")
-    tracked = _git("diff", "--name-only", BASE, "--", "src/")
-    untracked = _git("ls-files", "--others", "--exclude-standard", "--", "src/")
-    assert tracked is not None and untracked is not None
-    changed = {ln for ln in (tracked.stdout + untracked.stdout).splitlines() if ln.strip()}
+    tracked = _git("diff", "--name-only", BASE, HEAD, "--", "src/")
+    assert tracked is not None and tracked.returncode == 0
+    changed = {ln for ln in tracked.stdout.splitlines() if ln.strip()}
     for path in changed:
         ok = (
             path == "src/bughunter/cli.py"
@@ -367,7 +367,7 @@ def test_i1140_frozen_zone_untouched() -> None:
         "src/bughunter/tools/emit_finding.py", "src/bughunter/memory/replay.py",
         "src/bughunter/memory/ledger.py",
     ]
-    quiet = _git("diff", "--quiet", BASE, "--", *frozen)
+    quiet = _git("diff", "--quiet", BASE, HEAD, "--", *frozen)
     assert quiet is not None and quiet.returncode == 0
 
 

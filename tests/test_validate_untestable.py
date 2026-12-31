@@ -987,7 +987,7 @@ TRUTH: Final[dict[str, tuple[object, tuple[str, Any, Any]]]] = {
     "cookies, User-Agent": ({"cookies": shape.COOKIE, **_UA}, NO_SESSION),
     "email, password": ({"email": "a@b.test", "password": "p"}, NO_SESSION),
     "username, password": ({"username": "a", "password": "p"}, NO_SESSION),
-    "name, value": ({"name": "sid", "value": SECRET}, NO_SESSION),
+    "name, value": ({"name": "sid", "value": SECRET}, INCOMPLETE),
     "Cookie newline": ({"Cookie": shape.COOKIE + "\n"}, UNSENDABLE),
     "Cookie, Authorization non ascii": (
         {**_COOKIE, "Authorization": f"{A['Authorization']}\u00e9"}, UNSENDABLE),
