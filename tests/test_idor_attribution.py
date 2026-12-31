@@ -1435,7 +1435,7 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("tab=%3C;view=public;%3E", "tab=1", False),
            ("tab={t;view=public;}", "tab={t}", False),
            ("tab=<%3Bview=public%3B>", "tab=1", False),  # M72 with M134
-           ("tab=<%3Bview=public%3B>&x=a;b", "tab=1&x=a;b", False),  # by both readings, and by R8
+           ("tab=<%3Bview=public%3B>&x=a;b", "tab=1&x=a;b", False),  # M66 or M68, with M134
            # F2: an encoded separator is not a raw one
            ("tab=1%3Bview=mine", "tab=1;view=mine", False),  # M67
            ("tab=1;view=public", "tab=1%3Bview=public", False),  # M67
