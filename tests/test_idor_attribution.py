@@ -42,12 +42,25 @@ user may read was confirmed as an IDOR, or a real draft was retracted. I1148 is 
 ``TARGETS``, I1149 those of ``URLS`` and ``OTHERWISE``, I1150 "never wider", I1151 "an exact copy
 keeps its answer". Mutants killed, in a value: M60 the former rule; M61 the head made a hole, the
 rest kept; M62 the rest dropped; M63 the ``;`` looked for before the placeholder; M64 a final ``;``
-tolerated; M65 the rule put in ``_is_id_segment`` (paths move). In the query: M66 no second
+tolerated (M65 is retired: since BH88 it changes no answer). In the query: M66 no second
 reading; M67 separators not compared, or ``%3B`` taken for ``;``; M68 no cut at ``%3B``; M69 the
 name of a piece literal; M70 pieces sorted; M71 a second reading without any ``;``; M72 the ``;``
 looked for in the raw query only; M73 ``%3b`` forgotten; M74 ``{id}`` not marked in the lead; M75
 empty pieces dropped; M76 only the placeholders of a piece read; M77 ``+`` not a space; M78 a piece
 decoded before its ``=``; M79 the first reading dropped when there is a ``;``.
+
+BH88 (PLAN §BH88.5): a CONCRETE segment of the path does not vary. Any id passed for any other, so
+``/shops/2/items/{id}`` passed for ``/shops/1/items/{id}``: when every user may read shop 2, an
+IDOR was confirmed on shop 1, which nobody had tested. I1152 is the rows BH88 of ``TARGETS``, I1153
+those of ``URLS``, I1154 "nothing else passes", I1155 "the exact copy". Mutants killed: M102 no
+rule on the path. The hole for a placeholder: M103 though the lead has its ``{id}``. A bare id for
+a placeholder: M104 for ``{id}`` too; M105 for a concrete segment too; M106 not checked to be bare.
+The hole for a concrete id: M107 not checked to be bare; M108 though the lead has a placeholder;
+M109 ``{id}`` the only placeholder known; M110 twice; M111 any text for the hole; M112 never. The
+same text: M113 no cut at ``;``; M114 no cut but at ``;`` and ``=``; M115 no cut at ``{id}``; M116
+decoded with a loss; M117 not decoded; M125 the case ignored. A placeholder of the lead: M118
+encoded braces forgotten, M119 in lower case; M120 JSON taken for one; M121 a ``:`` anywhere; M122
+``:id`` forgotten; M123 ``<…>`` forgotten. M124 only the first two segments read, or the last two.
 """
 
 from __future__ import annotations
@@ -945,12 +958,16 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
     user ``n``, unless ``flawed``; the one of ``/other/<n>`` always does. Every user may read
     ``/lib/<n>``, ``/o/<n>.json``, ``/o/<n>/avatar``, ``?view=public`` and ``page=book``, where
     the LAST ``page`` wins. ``view`` and ``id`` are read as by a server that splits on ``&`` AND on
-    ``;`` (PLAN §BH81.1); the card names its object, or the probe would see one page for all."""
+    ``;`` (PLAN §BH81.1); the card names its object, or the probe would see one page for all. Every
+    user may also read whatever is not under ``/shops/1/``, ``/a/1/b/2/`` or ``/users/5/``, the
+    parents of the leads of BH88: the RAW path is read, ``/shops/1;view=public/`` is not ``1``."""
     def page(sent: httpx.Request, _shop: Any) -> tuple[int, str, list[tuple[str, str]]]:
         path, user, params = sent.url.path, _by_session(sent), sent.url.params
         if not user:
             return 401, "login first", []
         if path.startswith("/lib/") or path.endswith((".json", "/avatar")):
+            return 200, f"shared {path}", []
+        if re.match(r"/shops/(?!1/)|/a/1/b/(?!2/)|/users/(?!5/)", sent.url.raw_path.decode()):
             return 200, f"shared {path}", []
         if "view=public" in sent.url.query.decode().replace(";", "&").split("&"):
             return 200, f"card {path} {params.get('id')}", []
@@ -1025,6 +1042,23 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
         "/index?page=order&x=%3B;view=public;&id={id}", MISMATCH, MISMATCH),
     "a lead with an encoded ;, as told": (
         TABS + "%3Bview=public&id={id}", None, TABS + "%3Bview=public&id={id}", NOTHING, FOUND),
+    # BH88 (I1153): a concrete segment of the path does not vary
+    "another shop": (  # FP removed; M102, M105
+        "/shops/1/items/{id}", None, "/shops/2/items/{id}", MISMATCH, MISMATCH),
+    "the same shop, as told": (
+        "/shops/1/items/{id}", None, "/shops/1/items/{id}", NOTHING, FOUND),
+    "another segment, deeper": (  # FP removed; M124
+        "/a/1/b/2/c/{id}", None, "/a/1/b/3/c/{id}", MISMATCH, MISMATCH),
+    "a view behind a ; in the path": (  # FP removed; M102
+        "/shops/1/items/{id}", None, "/shops/1;view=public/items/{id}", MISMATCH, MISMATCH),
+    "the hole on the shop too": (  # FP removed; M102
+        "/shops/1/items/{id}", None, "/shops/{id}/items/{id}", MISMATCH, MISMATCH),
+    "the hole in the fragment": (  # a real draft was retracted (hyp. 1523); M104
+        _O, None, "/o/7#{id}", MISMATCH, MISMATCH),
+    "the orders of another user": (  # FP removed; M102, M105
+        "/users/5/orders/{id}", None, "/users/6/orders/{id}", MISMATCH, MISMATCH),
+    "the orders of the same user, as told": (
+        "/users/5/orders/{id}", None, "/users/5/orders/{id}", NOTHING, FOUND),
 }
 
 
@@ -1124,7 +1158,7 @@ def test_i1149_an_encoded_semicolon_on_the_server_it_misleads(
         code, {} if verdict is None else {"idor": verdict}, ["idor"] * tested, [])
 
 
-# --- the pure predicate, R1-R6, both directions (PLAN §BH80.2 B, §BH80.7 (3)) -------------------
+# --- the pure predicate, R1-R7, both directions (PLAN §BH80.2 B, §BH88.2) ----------------------
 _H: Final = "http://h.test"
 # name -> (what the model asks, the lead template/object, is it the lead's object?)
 TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
@@ -1217,13 +1251,82 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
     "; the same tail after a renamed placeholder": (
         f"{_H}/i?id={{id}};v=1", f"{_H}/i?id={{orderId}};v=1", True),  # M63
     "a concrete id value in the query": (f"{_H}/i?id={{id}}", f"{_H}/i?id=7", True),
-    # no ; in the query: nothing moved. The first three are LIMITS, not wishes (hyp. 1517, 1518)
+    # no ; in the query: nothing moved there. The first is a LIMIT, not a wish (hyp. 1517). The two
+    # next were one until BH88 (hyp. 1518): they are the only rows of BH81 it changed
     "LIMIT another number in the query": (  # hyp. 1517
         f"{_H}/i?tab=2&id={{id}}", f"{_H}/i?tab=1&id={{id}}", True),
-    "LIMIT another tail in a path segment": (  # hyp. 1518; M65
-        f"{_H}/7;a=1/{{id}}", f"{_H}/7;a=2/{{id}}", True),
-    "LIMIT a concrete path segment with a tail": (  # hyp. 1518; M65
-        f"{_H}/o/{{id}}", f"{_H}/o/7;v=1", True),
+    "another tail in a path segment": (  # M102
+        f"{_H}/7;a=1/{{id}}", f"{_H}/7;a=2/{{id}}", False),
+    "a concrete path segment with a tail": (  # M107
+        f"{_H}/o/{{id}}", f"{_H}/o/7;v=1", False),
+    # BH88 (I1152, PLAN §BH88.3): R7, a concrete segment of the path does not vary
+    **{f"path: {asked} for {lead}": (_H + asked, _H + lead, expected)
+       for asked, lead, expected in (
+           # a segment that is not the id: another value, at any depth, before or after the id
+           ("/shops/1/items/{id}", "/shops/1/items/{id}", True),
+           ("/shops/2/items/{id}", "/shops/1/items/{id}", False),  # M102, M105
+           ("/a/1/b/3/c/{id}", "/a/1/b/2/c/{id}", False),  # M124
+           ("/o/{id}/v/2", "/o/{id}/v/1", False),  # M124
+           ("/shops/01/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/ABCDEF12/{id}", "/shops/abcdef12/{id}", False),  # M125
+           # the same text: what a ; brings, and how a character is encoded
+           ("/shops/1;view=public/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/1/items/{id}", "/shops/1;view=mine/items/{id}", False),
+           ("/shops/1%3Bview=mine/items/{id}", "/shops/1;view=mine/items/{id}", False),  # M113
+           ("/shops/1;view%3Dmine/items/{id}", "/shops/1;view=mine/items/{id}", False),
+           ("/shops/1;view=mine/items/{id}", "/shops/1;view=mine/items/{id}", True),
+           ("/shops/%31/items/{id}", "/shops/1/items/{id}", True),  # M117
+           ("/a%40b/{id}", "/a@b/{id}", False),  # M114
+           ("/a@b/{id}", "/a@b/{id}", True),
+           ("/caf%E8/{id}", "/caf%E9/{id}", False),  # M116
+           ("/caf%C3%A9/{id}", "/café/{id}", True),
+           # nothing the model writes stands for a concrete segment
+           ("/shops/{x}/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/<x>/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/:x/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/1%3Fview=public/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/1%2Fx/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/%EE%80%80/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/%EE%80%80/items/{id}", "/shops/{id}/items/{id}", False),
+           ("/shops/../items/{id}", "/shops/1/items/{id}", False),
+           # the lead has its {id}: the hole goes there and nowhere else
+           ("/shops/{id}/items/{id}", "/shops/1/items/{id}", False),
+           ("/shops/{id}/items/7", "/shops/1/items/{id}", False),
+           ("/shops/{id}/i?id={id}", "/shops/1/i?id={id}", False),
+           ("/users/{id}/orders/{id}", "/users/{uid}/orders/{id}", False),  # M103, M106
+           ("/users/5/orders/{id}", "/users/{id}/orders/{oid}", False),  # M104
+           ("/o/7#{id}", "/o/{id}", False),  # hyp. 1523; M104
+           ("/o/7?x={id}", "/o/{id}?x=1", False),  # hyp. 1523; M104
+           # the lead has a named placeholder: its concrete ids do not vary
+           ("/users/6/orders/{id}", "/users/5/orders/{oid}", False),  # M105
+           ("/users/{id}/orders/7", "/users/5/orders/{oid}", False),  # M108, M109
+           ("/users/5/orders/{id}", "/users/5/orders/{oid}", True),
+           ("/shops/{id}/i?id=7", "/shops/1/i?id={oid}", False),  # M108, M109
+           ("/shops/{id}/i/7", "/shops/1/i/:oid", False),  # M108, M109
+           # a named placeholder is pinned to a bare id
+           ("/users/{x}/orders/{id}", "/users/{uid}/orders/{id}", False),  # M106
+           ("/users/%7Bid%7D/orders/{id}", "/users/{uid}/orders/{oid}", False),  # M106, M115
+           ("/users/5;v=1/orders/{id}", "/users/{uid}/orders/{id}", False),  # M106
+           ("/users/5%3Fv=1/orders/{id}", "/users/{uid}/orders/{id}", False),  # M106
+           ("/n/{id}-{x}", "/n/{y}-{n}", False),
+           ("/o/{id}", "/o/%7BorderId%7D", True),  # M118
+           ("/o/{id}", "/o/%7borderId%7d", True),  # M118, M119
+           # a lead that is concrete throughout: ONE hole, on a bare id
+           ("/shops/1/items/{id}", "/shops/1/items/7", True),  # M112
+           ("/shops/2/items/{id}", "/shops/1/items/7", False),  # M111
+           ("/shops/{id}/items/{id}", "/shops/1/items/7", False),  # M110
+           ("/shops/{id}/i?id={id}", "/shops/1/i?id=7", False),  # M110
+           ('/o/{id}?f={"a":1}', '/o/7?f={"a":1}', True),  # M120, M121
+           ("/o/{id}", "/o/:id;v=1", False),
+       )},
+    # LIMITS, not wishes: true before BH88, true still (PLAN §BH88.7)
+    **{f"LIMIT path: {asked} for {lead}": (_H + asked, _H + lead, True)
+       for asked, lead in (
+           ("/users/5/orders/{id}", "/users/{uid}/orders/{id}"),  # hyp. 1527
+           ("/users/{id}/orders/{id}", "/users/{uid}/orders/{oid}"),  # hyp. 1527
+           ("/users/{uid}/orders/{id}", "/users/{uid}/orders/{id}"),  # hyp. 1528
+           ("/shops/{id}/items/7", "/shops/1/items/7"),  # hyp. 1530
+       )},
     "the hole and a tail in a path segment": (f"{_H}/o/{{id}};v=1", f"{_H}/o/7;v=1", False),
     # BH81 (I1148, second table of §BH81.3): with a ; in it, a query is taken up piece by piece
     **{f"cut: {asked} for {lead}": (
@@ -1335,6 +1438,43 @@ def test_i1151_an_exact_copy_keeps_its_answer(pieces: str) -> None:
     assert kept == {lead: _former_shape(asked) == _former_shape(lead)
                     for asked, lead in _queries(pieces)}  # M63, M74
     assert any(accepted and ";" in lead for lead, accepted in kept.items())
+
+
+# the segments of PLAN §BH88.3, "Énumération"
+_SEGMENTS: Final = (
+    "7", "8", "07", "%37", "a", "A", "%61", ";", "7;v=1", "7;v=2", "7%3Bv=1", "7;v%3D1", "{id}",
+    "{id};v=1", "{uid}", "%7Buid%7D", "%7Bid%7D", "<int:id>", ":id", ":id;v=1", "{x}", "7%3Fv",
+    "7%2Fv", "%EE%80%80", "\ue000", "..", "{id}.json", "{n}.json", "7.json", "{{id}}", "", "%E8",
+    "%E9", "a@b", "a%40b", "1;a=1", "1%3Ba=1", "abcdef12", "ABCDEF12")
+# (what the model writes, the segment of the lead), when they differ and yet pass: one text written
+# two ways, and a bare id for a named placeholder. WRITTEN here, never read from the code
+_TWO_WAYS: Final = (("7", "%37"), ("a", "%61"), ("{uid}", "%7Buid%7D"), ("\ue000", "%EE%80%80"))
+_BARE: Final = ("7", "8", "07", "%37", "abcdef12", "ABCDEF12")
+_NAMES: Final = ("{uid}", "{x}", "<int:id>", ":id", "%7Buid%7D", "%7Bid%7D")
+_PASS: Final = {*_TWO_WAYS, *((its, mine) for mine, its in _TWO_WAYS),
+                *itertools.product(_BARE, _NAMES)}
+
+
+def _passing() -> set[tuple[str, str]]:
+    return {(mine, its) for mine, its in itertools.permutations(_SEGMENTS, 2)
+            if pipeline._targets_lead_object(
+                f"{_H}/s/{mine}/i/{{id}}", f"{_H}/s/{its}/i/{{id}}")}
+
+
+def test_i1154_no_other_segment_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lead has its ``{id}``: whatever the model writes for another segment, only the pairs of
+    ``_PASS`` are accepted. Witness: more of them without the rule (PLAN §BH88.5)."""
+    assert _passing() == _PASS  # M102 to M106, M113 to M118, M122 to M125
+    monkeypatch.setattr(pipeline, "_same_path", lambda _asked, _lead: True)
+    assert _passing() > _PASS
+
+
+def test_i1155_an_exact_copy_has_the_same_path() -> None:
+    """The model asks the very URL of the lead: R7 never sets it aside (PLAN §BH88.5)."""
+    urls = [f"{_H}/s/{one}/i/{other}{tail}" for one, other in itertools.product(
+        _SEGMENTS, repeat=2) for tail in ("", "?k={id}", "#{id}")]
+    assert len(urls) == 4563
+    assert [url for url in urls if not pipeline._same_path(url, url)] == []
 
 
 def _anywhere(site: Flaws, *, flawed: bool) -> None:

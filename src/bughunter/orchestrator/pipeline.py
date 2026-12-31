@@ -746,6 +746,13 @@ _PLACEHOLDER: Final = re.compile(r"\{[^{}/]*\}|<[^<>/]*>")
 _DEFAULT_PORTS: Final = {"http": 80, "https": 443}
 # BH81 (PLAN §BH81.2 B): what some server cuts a query at; a ``;`` may be percent-encoded.
 _SEPARATOR: Final = re.compile("[;&]|%3b", re.IGNORECASE)
+# BH88 (PLAN §BH88.2): a placeholder of the LEAD, its braces percent-encoded or not. A ``"`` between
+# braces is JSON. Then a bare id, and what cuts a segment: the hole, and each character whose
+# percent-encoding changes the URL (RFC 3986 §2.2).
+_NAMED: Final = re.compile(
+    r"""(?:\{|%7B)[^{}/"]*?(?:\}|%7D)|<[^<>/]*>|(?<![^/=]):[\w-]+""", re.IGNORECASE)
+_PLAIN_ID: Final = re.compile("[0-9A-Za-z-]+")
+_FRAME: Final = re.compile(r"(\{id\}|[!$&'()*+,;=:@])")
 
 
 def _origin(url: str) -> tuple[str, str, int] | None:
@@ -824,13 +831,43 @@ def _query_shape(query: str) -> tuple[
                    [mark.upper() for mark in _SEPARATOR.findall(marked)])
 
 
+def _frame(seg: str) -> list[str]:
+    """One raw segment cut at the literal ``{id}`` and at each raw delimiter, the pieces decoded
+    without loss: ``%7Bid%7D`` is not the hole, ``%3B`` is not ``;`` (PLAN §BH88.2)."""
+    return [unquote(part, errors="surrogateescape") for part in _FRAME.split(seg)]
+
+
+def _same_path(asked: str, lead: str) -> bool:
+    """R7 (PLAN §BH88.2), on two paths of as many segments: each segment of ``asked`` is the one
+    of ``lead``, except where the lead has an id. That is its ``{id}``; without any, its named
+    placeholders; without any of these either, ONE concrete id. A named placeholder may also be
+    pinned to a bare id: the lead gives no value to compare it with."""
+    concrete = not _NAMED.search(unquote(lead))
+    ours, theirs = ([seg for seg in urlsplit(url).path.split("/") if seg] for url in (asked, lead))
+    for mine, its in zip(ours, theirs, strict=True):
+        if _frame(mine) == _frame(its):
+            continue
+        if "{id}" not in lead and _frame(mine) == _frame(_NAMED.sub("{id}", its)):
+            continue
+        if "{id}" not in its and _NAMED.fullmatch(its) and _PLAIN_ID.fullmatch(unquote(mine)):
+            continue
+        if (concrete and mine == "{id}" and asked.count("{id}") == 1
+                and _PLAIN_ID.fullmatch(unquote(its))):
+            continue
+        return False
+    return True
+
+
 def _targets_lead_object(asked: str, lead: str) -> bool:
     """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
     id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
     comparison is against ``lead`` itself, NEVER a canonical form. Any rule not proven TRUE ⇒ FALSE
-    ⇒ ``object_mismatch``. It compares two texts and knows nothing of the server: TRUE is not a
-    proof that the object is the same, FALSE may set a right URL aside; the known cases are in
-    PLAN §BH81.7. Pure; cites nothing (PLAN §BH80.2 B, rules R1–R6)."""
+    ⇒ ``object_mismatch``. In the PATH, the shapes of R3, R5 and R6 take any id for any other, so R7
+    also compares the texts: ``/shops/2/items/{id}`` is not ``/shops/1/items/{id}``, a segment
+    varies only where the lead has its id (``_same_path``). The query has no such rule (hyp. 1517).
+    It compares two texts and knows nothing of the server: TRUE is not a proof that the object is
+    the same, FALSE may set a right URL aside; the known cases are in PLAN §BH81.7 and §BH88.7.
+    Pure; cites nothing (PLAN §BH80.2 B and §BH88.2, rules R1–R7)."""
     if "{id}" not in asked:                       # R1: the literal hole is required
         return False
     marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding
@@ -839,6 +876,8 @@ def _targets_lead_object(asked: str, lead: str) -> bool:
         return False
     a, lead_split = urlsplit(marked), urlsplit(lead)
     if _path_shapes(a.path) != _path_shapes(lead_split.path):  # R3 + R5 + R6
+        return False
+    if not _same_path(asked, lead):               # R7
         return False
     return _query_shape(a.query) == _query_shape(lead_split.query)  # R4
 
