@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.121.1 — BH85 (BETA — architecture en lanes WSTG, §BH85 ; base `dbb2daa` post-BH84, branche `feat/bh85-wstg-lanes`) : review + passe adverse = PASS, gate verte. DÉCISIONS UTILISATEUR (§BH85.12) : MVP déterministe accepté ; dérives A/B en cartes de suivi (A = câbler le spécialiste MODÈLE par lane AVANT fin de BETA — cœur conceptuel ; B = rebrancher breaker + escalade auto) ; DRIFT C DURCI MAINTENANT = ISOLATION PAR LANE dans `_run_lanes_hunt` (chaque `run_specialist` construit son PROPRE `HttpClient`/guard/`Memory`/`SessionStore`/`RunCtx`, et sa propre `RuntimeDeps` pour la lane idor), `dispatch_lanes` reste générique/gelé ; budgets transverses corrects car tous verrouillés FICHIER (RPS `.ratelimit`, cap `flock`, ledger `.ledger.lock`, trajectoire `flock`) ; ferme le trou de l'orphelin timeouté. I1141 (critère d'acceptation dur, test sans LLM borné). Ni merge, ni push. — [HISTORIQUE v1.121] le hunt généraliste CONVERGE trop tôt (un seul contexte, toutes classes mêlées). BH85 introduit des « lanes » par classe WSTG, DERRIÈRE un flag BETA `BUGHUNTER_LANES_BETA` (défaut OFF ⇒ hunt actuel strictement inchangé, octet pour octet). ON : les leads sont routés (`router.resolve`) vers les seules lanes dont le `signal` est PROUVABLE par bughunter ; un dispatcher à concurrence bornée (`BUGHUNTER_LANE_CONCURRENCY`, défaut 3 ; timeout/retry borné/give-up, aucune boucle infinie) exécute chaque lane via un spécialiste à CONTEXTE FILTRÉ (ne reçoit QUE les leads de sa lane + le SKILL.md de sa lane, jamais la vue globale) ; triage puis escalade réutilisent le `validate` existant ; le report gagne un INDEX DE COUVERTURE WSTG (12 catégories, statut testé / non-applicable / hors-périmètre). MVP = plomberie + 3 lanes de bout en bout : INPV-01 Reflected XSS (`marker_raw_reflection`, `xss_probe`), INPV-05 SQLi (`boolean_differential`/erreur/`timing_differential`, `sqli_probe`), AUTHZ-04 IDOR (`config_vertical`, vertical idor existant). Modèle configurable PAR LANE (jamais Opus en dur). CLEAN-ROOM (inspiration CyberStrike AGPL-3.0 : AUCUNE ligne/texte copié ; méthodo depuis OWASP WSTG 4.2 CC BY-SA / PortSwigger / CWE). ZONE GELÉE non touchée. CETTE carte GÈLE les interfaces (schémas + signatures + layout `orchestrator/lanes/` + flags env) ; ÉTAPE 0 : couture confirmée `cli.py::cmd_hunt`, flag faisable, aucune archi lane préexistante. Débloque core-engineer. I1134–I1140, hyp. 1495–1502. Ni merge, ni push.**
+> **Statut : v1.122 — BH79 (browser-cookie-export, §BH79, CONTRAT ; base `8761aa3` post-BH85, branche `feat/bh79-browser-cookie-export`) : dans `accounts.json`, un cookie exporté du navigateur (`{name, value, domain, path, …}`, ou une liste) partait en en-têtes `name:` / `value:`, donc requête anonyme, et `validate` tenait l'identité pour saine. Il devient un seul en-tête `Cookie`, avec une note. Ne sont pris que les cookies que le navigateur enverrait à TOUTES les origines déclarées du label (`model_hunt_identities`) ; les autres sont exclus, dits par leur rang, et l'identité est `identity_incomplete` : `validate` garde le draft. Ni valeur ni nom de cookie dans une note. Formes plate, directe et wrappée INCHANGÉES. SEUL fichier `src/` : `tools/identity_carrier.py`. I1142–I1147, hyp. 1503–1511. Débloque core-engineer, puis reviewer, puis verifier.**
+>
+> **Historique — v1.121.1 — BH85 (BETA — architecture en lanes WSTG, §BH85 ; base `dbb2daa` post-BH84, branche `feat/bh85-wstg-lanes`) : review + passe adverse = PASS, gate verte. DÉCISIONS UTILISATEUR (§BH85.12) : MVP déterministe accepté ; dérives A/B en cartes de suivi (A = câbler le spécialiste MODÈLE par lane AVANT fin de BETA — cœur conceptuel ; B = rebrancher breaker + escalade auto) ; DRIFT C DURCI MAINTENANT = ISOLATION PAR LANE dans `_run_lanes_hunt` (chaque `run_specialist` construit son PROPRE `HttpClient`/guard/`Memory`/`SessionStore`/`RunCtx`, et sa propre `RuntimeDeps` pour la lane idor), `dispatch_lanes` reste générique/gelé ; budgets transverses corrects car tous verrouillés FICHIER (RPS `.ratelimit`, cap `flock`, ledger `.ledger.lock`, trajectoire `flock`) ; ferme le trou de l'orphelin timeouté. I1141 (critère d'acceptation dur, test sans LLM borné). Ni merge, ni push. — [HISTORIQUE v1.121] le hunt généraliste CONVERGE trop tôt (un seul contexte, toutes classes mêlées). BH85 introduit des « lanes » par classe WSTG, DERRIÈRE un flag BETA `BUGHUNTER_LANES_BETA` (défaut OFF ⇒ hunt actuel strictement inchangé, octet pour octet). ON : les leads sont routés (`router.resolve`) vers les seules lanes dont le `signal` est PROUVABLE par bughunter ; un dispatcher à concurrence bornée (`BUGHUNTER_LANE_CONCURRENCY`, défaut 3 ; timeout/retry borné/give-up, aucune boucle infinie) exécute chaque lane via un spécialiste à CONTEXTE FILTRÉ (ne reçoit QUE les leads de sa lane + le SKILL.md de sa lane, jamais la vue globale) ; triage puis escalade réutilisent le `validate` existant ; le report gagne un INDEX DE COUVERTURE WSTG (12 catégories, statut testé / non-applicable / hors-périmètre). MVP = plomberie + 3 lanes de bout en bout : INPV-01 Reflected XSS (`marker_raw_reflection`, `xss_probe`), INPV-05 SQLi (`boolean_differential`/erreur/`timing_differential`, `sqli_probe`), AUTHZ-04 IDOR (`config_vertical`, vertical idor existant). Modèle configurable PAR LANE (jamais Opus en dur). CLEAN-ROOM (inspiration CyberStrike AGPL-3.0 : AUCUNE ligne/texte copié ; méthodo depuis OWASP WSTG 4.2 CC BY-SA / PortSwigger / CWE). ZONE GELÉE non touchée. CETTE carte GÈLE les interfaces (schémas + signatures + layout `orchestrator/lanes/` + flags env) ; ÉTAPE 0 : couture confirmée `cli.py::cmd_hunt`, flag faisable, aucune archi lane préexistante. Débloque core-engineer. I1134–I1140, hyp. 1495–1502. Ni merge, ni push.**
 >
 > **Historique — v1.120.2 — BH84 (validate-error-response, §BH84, CONTRAT ; v1.120.2 = l'écriture inoffensive d'une sqli de second ordre est un contrôle, et limites ajoutées ; v1.120.1 = un code déjà vu par la preuve n'excuse un contrôle que s'il vient du MÊME contrôle, défaut bloquant B1 de la revue ; base `7999582` post-BH83, branche `fix/bh84-validate-error-response`) : au `validate`, une réponse d'erreur (5xx, 429, 503) ou un 401/403 de session expirée réfutait un vrai draft. Désormais elle ne réfute rien : le draft reste `draft`, preuve d'origine intacte, marqué `INCONCLUSIVE:server_error`, `:rate_limited`, `:unavailable` ou `:session_expired`. Le 401/403 ne compte que si la preuve nomme une identité, et sur une requête où cette identité n'a rien falsifié : le refus d'un jeton forgé ou de l'objet d'autrui réfute toujours, comme un 404. Une quarantaine S18-E ne réfute plus non plus (hyp. 821 : le lead applique le texte de la carte, contre la décision du 2026-12-15 ; à remontrer à l'utilisateur). Dix sondes notent le code de chaque réponse ; `_settle` tranche. ZONE GELÉE non touchée, aucun golden. Ferme hyp. 1412 et 1478. I1129–I1133, hyp. 1480–1494. Débloque core-engineer, puis reviewer, puis verifier.**
 >
@@ -748,6 +750,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.122 (2026-12-31, BH79 browser-cookie-export — un cookie exporté devient un en-tête `Cookie`)** : contrat architect, base `8761aa3`, branche `feat/bh79-browser-cookie-export`. VERDICT d'ÉTAPE 0 : prémisse VRAIE, avec une nuance (BH75 avertissait déjà, sans nommer la cause). DÉCISION : convertir, sauf doute. AJOUTÉ : `_is_exported`, `_reaches`, `_from_export`, `_COOKIE_FIELDS`, notes A14–A17. AMENDÉ : §BH75.2 règle 2 (une liste de cookies est chargée) et §BH75.4 point 11 (`{"name":…,"value":…}` ⇒ A16, plus A13) ; I1103, I1112 (une ligne), I1140 (re-liaison). INCHANGÉS : signature de `parse_identities`, raisons de §BH77.2, `IdentityGate`, `cli.py`, zone gelée. I1142–I1147, M1–M21, hyp. 1503–1511. Débloque core-engineer.
 - **v1.121.1 (2026-12-30, BH85 — durcissement DRIFT C + cartes de suivi A/B ; §BH85.12, I1141)** : core-engineer. Review + passe adverse PASS, gate verte ; décisions utilisateur appliquées. DRIFT C DURCI = isolation par lane dans `_run_lanes_hunt` : chaque `run_specialist` construit son PROPRE `HttpClient`/guard/`Memory`/`SessionStore`/`RunCtx` (et sa propre `RuntimeDeps` complète pour la lane config-driven idor, provider/logger fermés en `finally`) ; `dispatch_lanes` reste GÉNÉRIQUE (contrat gelé §BH85.5 intact). Correct vis-à-vis des budgets partagés car tous verrouillés FICHIER (RPS `.ratelimit` S-RATE-1, cap horaire S4-2, ledger `.ledger.lock` BH25, trajectoire `flock`) ; ferme le trou de l'orphelin timeouté (un orphelin n'utilise que SON propre client/`Memory`). I1141 = critère d'acceptation dur, prouvé SANS LLM, borné (test_i1141 : xss/sqli in-band, concurrence 1 + timeout 1 s ⇒ orphelin xss vivant pendant sqli ; objets distincts par dispatch). SEUL `cli.py::_run_lanes_hunt` modifié (aucun import ni nom module-level neuf ⇒ CLI_IMPORTS_SHA / CLI_NAMES_SHA inchangés, aucun re-pin). Suivis documentés : A (câbler le spécialiste MODÈLE par lane avant fin de BETA — cœur conceptuel), B (rebrancher breaker + escalade auto). Ni merge, ni push.
 - **v1.121 (2026-12-30, BH85 — architecture en lanes WSTG, BETA ; ÉTAPE 0 + interfaces GELÉES)** : architect. PLAN SEUL (aucun code de feature). Couture confirmée (`cli.py::cmd_hunt`, entre le chargement des leads et la branche PURE AUTO), flag `BUGHUNTER_LANES_BETA` faisable (OFF = défaut = non-régression stricte), aucune archi lane préexistante (`grep lane` = 0). Gèle : layout `orchestrator/lanes/` (`schema/registry/router/specialist/dispatcher/coverage`), schéma de frontmatter de lane + `_lanes_manifest.json`, `resolve(lead) -> [Lane]` avec gate de prouvabilité, API dispatcher bornée (concurrence/timeout/retry/give-up, injectable sans LLM), spécialiste à contexte filtré, index de couverture WSTG (12 catégories), modèle par lane (jamais Opus en dur). 3 lanes MVP décrites (INPV-01, INPV-05, AUTHZ-04) + ~15 lanes de suivi listées. Clean-room, zone gelée intacte, benign. Débloque core-engineer. I1134–I1140, hyp. 1495–1502.
 - **v1.120.2 (2026-12-30, BH84 — l'écriture inoffensive est un contrôle)** : reviewer PASS, verifier PASS avec deux pertes non déclarées. D1, CORRIGÉ : sqli de second ordre, écriture derrière une connexion, lecteur public, session expirée en 403 ⇒ `retracted` ; rôle `setter` ajouté aux contrôles. D2, DÉCLARÉ : session morte au milieu de la série (hyp. 1492). Point 2 et hyp. 1485 rectifiés, hyp. 1487, 1489 et 1490 complétées. AJOUTÉ : M44–M47, hyp. 1492–1494. Débloque core-engineer.
@@ -31634,7 +31637,7 @@ L'expression `confirmed` de chaque famille n'est PAS touchée.
 - **hyp. 1431** — **(v1.120, §BH84 : une session expirée ne rétracte plus, même réserve qu'en hyp. 1412)** **(v1.115.1) [lead]** CONSÉQUENCE de §BH77.4 point 1 : `validate` ne s'arrêtant plus à un draft non déclaré, les suivants sont re-testés dans la même commande ; si leur session a expiré, ils sont rétractés (hyp. 1412), alors que l'arrêt les laissait intacts. **Un vrai draft peut être perdu ainsi.**
 - **hyp. 1432** — **(v1.115.1)** `_ORDINARY` sert au masquage ET à cette règle : y ajouter un nom change les deux. Il n'est pas étendu ici ; un en-tête de transport absent de la liste (`X-Forwarded-For`, `X-Request-Id`) passe donc pour capable (hyp. 1424).
 - **hyp. 1433** — **(v1.115.2)** LIMITE, deux noms connus : `{"Cookie": "lang=fr", "Authorization": ""}` passe pour porté, le cookie ne tient pourtant pas la session ⇒ `retracted`, comme à `734c3b0`. MESURÉ par le verifier. **Un vrai draft peut encore être perdu ainsi.** C'est l'envers de la ligne « bon `Cookie`, `Authorization` vide », qui doit conclure : le nom seul ne les distingue pas.
-- **hyp. 1434** — **(v1.115.2)** SUIVI OUVERT, correction de hyp. 1424, NON TESTÉE : ne plus tenir un nom INCONNU pour capable quand le même fichier montre un identifiant abîmé (nom improbable, ou nom de `_CREDENTIAL` sans valeur) et qu'aucun nom de `_CREDENTIAL` n'a de valeur. Prix : une API à en-tête propre, à côté d'un `Cookie` vide, garderait ses faux positifs en `draft`.
+- **hyp. 1434** — **(v1.115.2)** SUIVI OUVERT, correction de hyp. 1424, NON TESTÉE : ne plus tenir un nom INCONNU pour capable quand le même fichier montre un identifiant abîmé (nom improbable, ou nom de `_CREDENTIAL` sans valeur) et qu'aucun nom de `_CREDENTIAL` n'a de valeur. Prix : une API à en-tête propre, à côté d'un `Cookie` vide, garderait ses faux positifs en `draft`. **(v1.122, §BH79 : le cas du cookie exporté, `name`/`value`, est traité ; le reste demeure OUVERT.)**
 - **hyp. 1435** — **(CLOSE en v1.116.2 pour l'identité, §BH78 ; l'URL reste ouverte, hyp. 1449)** **(v1.115.2)** SUIVI OUVERT, préexistant, hors BH77, relevé par le verifier : idor `CONFIRMED` à tort sur un serveur corrigé si le modèle passe le label de la victime comme `identity_self` ; les deux côtés sont alors le même utilisateur. Identique à `734c3b0`. Numéros 1433–1435 vérifiés libres sur toutes les branches le 2026-12-28.
 
 ## Incrément BH78 (idor-identity-attribution) — un IDOR n'est confirmé que si l'attaquant n'est pas la victime (CONTRAT v1.116.2, 2026-12-29, RE-CADRÉ)
@@ -32827,3 +32830,145 @@ déterministe**, documenter les dérives en cartes de suivi, **durcir DRIFT C ma
   propre `http`/`memory` avant et après le timeout, et ne touche JAMAIS ceux du dispatch suivant.
   Mutation : le code pré-correctif partageait un `http` + un `deps.memory` uniques ⇒ ids égaux ⇒
   les asserts de distinction échouent.
+
+---
+
+## §BH79 — un cookie exporté du navigateur devient un en-tête `Cookie` (browser-cookie-export)
+
+> **Statut : v1.122 — CONTRAT architect.** Base `8761aa3` (main post-BH85), branche `feat/bh79-browser-cookie-export`. SEUL fichier `src/` : `tools/identity_carrier.py`. ZONE GELÉE, zéro delta : `tools/http.py`, `tools/proof.py`, `emit_finding`, Evidence, scrub, `replay.py`, `ledger.py`. `cli.py` : zéro delta aussi.
+
+### BH79.0 Prémisse (ÉTAPE 0) — **Verdict : VRAIE, par exécution, avec une nuance**
+MESURÉ sur `8761aa3`, valeur de l'identité :
+
+| Forme | En-têtes envoyés | Note | `defect` |
+|---|---|---|---|
+| `{name,value,domain,path}` | `name:`, `value:`, `domain:`, `path:` | A13 sur `'value'` | `""` |
+| `{name,value}` | `name:`, `value:` | A13 | `identity_no_session` |
+| liste de cookies | identité non chargée | A2 | (`identity_missing`) |
+| `{"cookies":[…]}` | aucun | A5 + A9/A11 | `identity_incomplete` |
+
+La requête part anonyme et le secret voyage dans un en-tête `value:`. **Nuance** : ce n'est pas muet, A13 et A2 (BH75) sortent, mais aucune ne nomme la cause ni ne donne de cookie. Le pire est `defect=""` : `validate` tient l'identité pour saine et peut rétracter un vrai draft.
+
+### BH79.1 Décision : CONVERTIR, sauf doute
+Un cookie dont le navigateur enverrait la valeur à TOUTES les origines déclarées du label est converti, et c'est dit. Tout autre est exclu, dit, et rend l'identité `identity_incomplete`. Rien n'est deviné : ni domain absent, ni cookie valable pour une partie des origines.
+
+### BH79.2 Contre quoi juger : `model_hunt_identities[label]`
+`parse_identities` reste pure et garde sa signature : elle lit la déclaration dans `accounts`. Ne sont prises que les entrées `str` à clé `_origin_key`, comme `IdentityGate.admit`. La porte n'envoie qu'à (déclarées ∩ scope), donc valable pour toutes les déclarées ⇒ valable partout où l'identité peut partir. Une identité n'a qu'UN jeu d'en-têtes : un cookie valable pour une origine sur deux est exclu des deux. Une origine déclarée hors scope compte aussi : plus strict, jamais plus large. Aucune origine déclarée ⇒ tout exclu (rien ne partirait de toute façon). `--as` relit le même `accounts`, donc obtient les mêmes en-têtes.
+
+### BH79.3 Reconnaissance
+```python
+def _is_exported(raw: object) -> bool: ...
+    # Mapping avec les clés exactes "name" ET "value", et : soit "domain" est présent, soit aucune
+    # autre clé n'est un identifiant (_loses_session, liste _CREDENTIAL de BH77)
+def _reaches(cookie: Mapping[str, object], origin: str) -> bool: ...            # §BH79.4
+def _from_export(cookies: list[object], declared: object, who: str,
+                 ) -> tuple[dict[str, str], list[str], bool]: ...
+    # ({"Cookie": …} ou {}, notes, lost)
+```
+Dans `parse_identities`, par identité :
+1. liste dont au moins un élément est `_is_exported` ⇒ export ; toute autre non-Mapping, `[]` comprise ⇒ A2, inchangé ;
+2. sinon le déballage `headers` de BH75, inchangé, PUIS `_is_exported(raw)` ⇒ export d'un seul cookie ;
+3. un export est remplacé par le résultat de `_from_export`, et la boucle existante continue dessus : A8, A9, A11 et `defect` sortent d'elle, sans second calcul ; `lost` part de la valeur rendue au lieu de `False`.
+
+**Objet qui mêle `name`/`value` et un identifiant** (`Authorization`, `Cookie`…) :
+- sans `domain` ⇒ ce sont des en-têtes directs, INCHANGÉS octet pour octet, A13 comprise : `{"Cookie":…,"name":"Alice","value":…}` marche aujourd'hui ;
+- avec `domain` ⇒ c'est un cookie ; l'autre clé est ignorée, dite (A17), et l'identité est `identity_incomplete`.
+
+**Enveloppes** : `{"headers":{name,value,…}}` est reconnue (le déballage a déjà eu lieu ; la refuser laisserait `defect=""`). `{"cookies":[…]}` et `{"headers":[…]}` sont LAISSÉES : déjà ignorées, dites et `identity_incomplete`.
+
+`_COOKIE_FIELDS`, liste FERMÉE, casse ignorée : creationtime, domain, expirationdate, expires, expiry, firstpartydomain, hostonly, httponly, id, lastaccessed, maxage, name, partitioned, partitionkey, path, priority, sameparty, samesite, secure, session, size, sourceport, sourcescheme, storeid, url, value. Une clé non vide hors liste ⇒ A17 ; `identity_incomplete` seulement si `_loses_session`.
+
+### BH79.4 Correspondance
+**Utilisable**, sinon A16 : `name` chaîne en `fullmatch` de `[!-:<>-~]+` (ASCII imprimable sans espace, `;` ni `=`) ; `value` chaîne en `fullmatch` de `(?:[!-:<-~](?:[ -:<-~]*[!-:<-~])?)?` (ni `;`, ni contrôle, ni non-ASCII, ni espace au bord) ; `domain` chaîne non vide ; `path` chaîne, `null` ou absent.
+
+**`_reaches`**, pour CHAQUE origine déclarée, sinon A15 :
+- **domain** : en minuscules, un seul point initial retiré, IP canonique (crochets retirés). Égal à l'hôte ⇒ oui. Sinon seulement si le cookie est LARGE, que le domain nu contient un point, que l'hôte finit par `"." + domain`, et que le dernier label de l'hôte n'est pas tout en chiffres (jamais de suffixe d'IP).
+- **LARGE** : `hostOnly` présent ⇒ `hostOnly is False` ; absent ⇒ point initial. `domain: example.test` sans `hostOnly` ne vaut donc que pour `example.test`.
+- Refusés d'eux-mêmes : `evil-example.test`, `.test`, `h:443`, `x@h`, point final. Un port n'entre pas en compte dans un domain (RFC 6265).
+- **secure** : `secure` autre que `null`, absent ou `false`, ou préfixe `__Host-`/`__Secure-` (casse ignorée) ⇒ origine `https` exigée.
+- **path** : absent, `null` ou `""` vaut `/`. Le chemin de l'origine DÉCLARÉE (`/` si nue) doit être égal, ou commencer par `path` à une frontière `/`. Cookie `/app` : déclarer `https://h/app/`.
+
+**En-tête** : `n1=v1; n2=v2`, ordre de la liste. Valeur vide gardée (`n=`), comme le navigateur. Doublons de nom : tous envoyés, dans l'ordre, comme le navigateur.
+
+### BH79.5 Notes, textes FIXES (préfixe `accounts.json: `, à la suite d'A13)
+| | Texte |
+|---|---|
+| A14 | `identité <L> : cookie(s) exporté(s) converti(s) en en-tête Cookie (<n> sur <total>)` |
+| A15 | `identité <L> : cookie(s) <R> exclu(s) : domain, path ou secure ne convient pas à toutes les origines que 'model_hunt_identities' déclare pour ce label, ou aucune n'y est déclarée ; à retirer du fichier, ou forme attendue : {"Cookie":"name=value"}` |
+| A16 | `identité <L> : cookie(s) <R> exclu(s) : name, value, domain ou path absent ou inutilisable ; forme attendue : {"Cookie":"name=value"}` |
+| A17 | `identité <L> : cookie(s) <R> : clé(s) en trop ignorée(s), un cookie exporté ne porte aucun en-tête` |
+
+Au plus une ligne de chaque par identité, dans l'ordre A3, A14, A15, A16, A17, puis A8, A9/A11. `<R>` = `n° 1, 3` : rangs dans la liste, à partir de 1, dix au plus puis `, …`. Même canal que BH75 : `announce_identities`, avant la première requête.
+
+**Noms de cookies : NON affichés**, bien que la demande le permette. §BH75.3 reste sans exception : un secret tapé dans `name`, ou un caractère de contrôle, sortirait. Le rang désigne le cookie sans ambiguïté.
+
+### BH79.6 Forme ⇒ en-têtes, notes, `defect`
+Origine déclarée `https://app.example.test` ; label = `--as`. MESURÉ sur le prototype.
+
+| Forme | En-têtes | Notes | `defect` |
+|---|---|---|---|
+| cookie compatible, seul, en liste de un | `Cookie: n=v` | A14 | `""` |
+| liste, tous compatibles | `Cookie: n1=v1; n2=v2` | A14 | `""` |
+| liste, une partie exclue | les compatibles | A14 + A15 et/ou A16 | `identity_incomplete` |
+| tout exclu ; domain absent | aucun | A15 ou A16, A9 (A11 pour un autre label) | `identity_incomplete` |
+| liste avec un élément qui n'est pas un cookie | les cookies compatibles | A14 + A16 | `identity_incomplete` |
+| cookie + `Authorization`, avec `domain` | `Cookie` seul | A14 + A17 | `identity_incomplete` |
+| `name`+`value`+`Authorization`, sans `domain` | inchangés | A13, inchangée | inchangé |
+| cookie + champ inconnu non vide | `Cookie` | A14 + A17 | `""` |
+| valeur vide | `Cookie: n=` | A14, A8, A9/A11 | `identity_no_session` |
+| `{"headers":{cookie}}` | `Cookie: n=v` | A3, A14 | `""` |
+| `[]`, liste sans aucun cookie | non chargée | A2 | (`identity_missing`) |
+| `{"cookies":[…]}` ; plate ; directe ; wrappée | inchangés | inchangées | inchangé |
+
+`lost` : un élément exclu compte s'il a une valeur non vide (un élément non-cookie, s'il est non vide). Exclusion PARTIELLE ⇒ `identity_incomplete` aussi : le cookie exclu est peut-être la session, et une rétractation à tort coûte plus qu'un draft gardé. Un signal vu confirme toujours (BH77). Remède : retirer du fichier les cookies étrangers.
+
+### BH79.7 Autres lecteurs d'`identities`
+Aucun changement. `_identity_labels` et `second_identity_present` ne lisent que labels et nombre ; `cmd_hunt` (`--as`) et `announce_idle_label` passent par `parse_identities` ; `_means_identities` ne lit que la racine ; xbow déclare l'origine du défi pour chaque label. Seul effet : `--as` sur une liste de cookies n'est plus « unknown label » (exit 2) ; tout exclu ⇒ A9 et requêtes anonymes, exit 0, comme `{}`.
+
+### BH79.8 Doc
+`README.md`, section « Test accounts & vulnerability verticals », après le paragraphe « When the scope covers only a path » :
+```
+An identity may also be a cookie exported from the browser (`{"name", "value", "domain", "path", …}`),
+or a list of them: it becomes one `Cookie` header, and stderr says so. Only a cookie the browser
+would send to **every** origin declared for that label is kept. The others are left out and said by
+their rank in the list, never by name or value; `validate` then retracts nothing with that identity,
+so remove the foreign cookies from the file. A cookie limited to `/app` needs `https://h/app/`
+declared. When in doubt, write `{"Cookie": "name=value"}`.
+```
+`SHAKEDOWN.md` et le gabarit de `cmd_validate` : inchangés.
+
+### BH79.9 INVARIANTS (`tests/test_accounts_identity_shape.py` ; loopback et noms `.test`)
+- **I1142 converti et porté** — par `hunt --as`, une verticale et MCP : objet, liste, `{"headers":{…}}` ⇒ le serveur reçoit EXACTEMENT `n1=v1; n2=v2`, un seul en-tête, 200 ; ni `name:`, ni `value:`, ni `domain:` ; A14 une fois, avant la première requête ; verticale idor : `draft` puis `validated`.
+- **I1143 jamais hors origine** — table de §BH79.4 (domain, `hostOnly`, casse, IP, suffixe piégé, `.test`, port, `secure`, préfixes, `path`), oui ET non pour chaque règle. Deux origines déclarées, cookie d'une seule ⇒ aucune ne le reçoit, vérifié sur les requêtes émises (`127.0.0.1` et `localhost`).
+- **I1144 inutilisable** — chaque ligne A16, dont `;`, CR/LF, `=` dans `name`, non-ASCII ⇒ exclu, aucune requête ne porte la valeur, aucun autre en-tête créé.
+- **I1145 `defect` et `validate`** — chaque ligne de §BH79.6 par la porte (`unusable`) ; tout exclu et exclusion partielle, signal absent ⇒ draft gardé `INCONCLUSIVE:identity_incomplete` ; converti, signal absent ⇒ `retracted`.
+- **I1146 anti-fuite** — balayage de `name`, `value`, `domain`, `path`, `secure`, clés en trop, avec un secret et des caractères de contrôle, en objet, liste, enveloppe : ni secret, ni contrôle dans notes, stdout, stderr. TÉMOIN : une note citant `name` rougit.
+- **I1147 formes existantes** — plate, directe, wrappée, `name`+`value`+identifiant sans `domain`, `{"cookies":[…]}`, `[]`, `["a"]`, `[{"Cookie":…}]` : `Identity` (en-têtes, `defect`) et notes identiques à `8761aa3`.
+
+**Mutants** (chacun ⇒ ≥ 1 rouge) : M1 `any` au lieu de `all` sur les origines ; M2 suffixe sans le point ; M3 `hostOnly: true` ignoré ; M4 domain sans point initial pris pour LARGE ; M5 suffixe d'un seul label admis ; M6 suffixe d'IP admis ; M7 `secure` ignoré ; M8 préfixes ignorés ; M9 `path` ignoré ; M10 `path` sans frontière (`/app` et `/apple`) ; M11 domain absent converti ; M12 `;` admis dans `value` ; M13 `=` admis dans `name` ; M14 exclusion partielle ⇒ `""` ; M15 `Authorization` perdu sans A17 ; M16 `defect` vide avec un identifiant ignoré ; M17 identifiant sans `domain` traité en cookie ; M18 aucune origine ⇒ converti ; M19 A14 omise ; M20 nom affiché ; M21 ordre de la liste perdu.
+
+### BH79.10 Liste close et gardes
+| Fichier | Quoi |
+|---|---|
+| `src/bughunter/tools/identity_carrier.py` | §BH79.3 à §BH79.5, docstring de `parse_identities` |
+| `README.md` | §BH79.8 |
+| `tests/test_accounts_identity_shape.py` | I1142–I1147 ; I1103 « natural slips » : `{"name":"Cookie","value":…}` ⇒ A16 puis A9 au lieu d'A13 |
+| `tests/test_validate_untestable.py` | I1112, ligne `name, value` : `INCOMPLETE` au lieu de `NO_SESSION` |
+| `tests/test_wstg_lanes.py` | I1140 : re-liaison, rien d'autre |
+
+- **I1140** compare `dbb2daa` à l'ARBRE DE TRAVAIL : la lier à `dbb2daa..8761aa3` pour la liste ET la zone gelée ; le `ls-files` des fichiers neufs tombe ; règle inchangée.
+- **MESURÉ, prototype committé dans un clone jetable** : sans amendement, exactement trois rouges, I1140, I1103 (« natural slips ») et I1112 (`name, value`). Avec les amendements ci-dessus et le texte de README : ruff et mypy verts, suite complète 22825 passed, 2 skipped. Balayage anti-fuite de `parse_identities` : 97 200 formes, 0 secret, 0 caractère de contrôle dans les notes.
+- Toute autre garde (I1063, I1099, I1111, I1118, I1133) est déjà liée à une plage committée. I623, I636 et les pins de `cli.py` : immobiles, `cli.py` n'est pas touché. I669 admet déjà ces fichiers. Aucun fichier de test neuf, donc aucune garde neuve : le reviewer compare `git diff --name-only 8761aa3..HEAD` à ce tableau plus `PLAN.md`. Tout autre rouge ⇒ STOP et signaler.
+
+**Livraison** : core-engineer, un seul commit `feat`, que toute reprise AMENDE. `./scripts/check.sh` vert, `BUGHUNTER_STATE_DIR` non défini. Reviewer PASS puis verifier PASS (contexte frais, sans commande destructive). Ni merge, ni push, ni `--no-verify`.
+
+### BH79.11 Hypothèses et limites
+- **hyp. 1503** — À CONFIRMER par l'utilisateur : exclusion partielle ⇒ `identity_incomplete`. Un export qui traîne un cookie étranger ne rétracte plus rien tant qu'il n'est pas nettoyé.
+- **hyp. 1504** — À CONFIRMER : rangs et non noms de cookies (§BH79.5).
+- **hyp. 1505** — À CONFIRMER : `path` absent vaut `/`. L'hôte est jugé quand même ; le cookie ne quitte pas l'origine. `domain` absent n'est jamais deviné.
+- **hyp. 1506** — LIMITE : le `path` n'est jugé que sur l'origine déclarée. Une identité portée l'est sur toute l'origine en scope (§BH73), donc un cookie `/app` peut partir vers `/other` du même hôte.
+- **hyp. 1507** — LIMITE : clés exactes en minuscules. `{"Name":…,"Value":…,"Domain":…}` reste lu comme des en-têtes : A13 sur `'Value'`, mais `defect=""`.
+- **hyp. 1508** — LIMITE : sans liste des suffixes publics, `.co.uk` large vaudrait pour `shop.co.uk` ; aucun navigateur ne garde un tel cookie, et il n'irait qu'à une origine déclarée. IDN : comparé tel qu'écrit ; une écriture différente ⇒ exclu et dit.
+- **hyp. 1509** — LIMITE : l'expiration n'est pas lue (fonction pure, sans horloge) ; une session expirée relève de BH84. Un cookie `secure` pour `http://localhost`, que certains navigateurs envoient, est exclu.
+- **hyp. 1510** — LIMITE, préexistante (BH85) : en voie lanes, chaque lane idor construit son runtime, donc réimprime les notes. Hors BETA, une fois par commande.
+- **hyp. 1511** — v1.122, I1142–I1147 et hyp. 1503–1511 vérifiés libres sur toutes les branches locales et distantes le 2026-12-31.
