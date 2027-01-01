@@ -294,7 +294,8 @@ def digest_facts(family: Family, facts: Mapping[str, Any] | None) -> FactsDigest
 class HuntOutcome:
     endpoint_id: str
     family: Family
-    probed: bool                     # False => endpoint NOT frozen (current behaviour kept)
+    # False => endpoint NOT frozen; nor is it when ``finding`` is marked INCONCLUSIVE (BH94)
+    probed: bool
     positive: bool                   # the family signal
     hypothesis: Hypothesis | None    # written iff probed
     finding: Finding | None          # draft written iff positive AND facts.captured
@@ -1074,6 +1075,73 @@ def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
     return not said or _hole_of_key(asked, said)  # R10
 
 
+def _spared(
+    steps: list[StepResult], family: Family, state: Mapping[str, Any], model_id: str,
+) -> tuple[list[StepResult], ValidatorVerdict | None]:
+    """What a hunt is decided on, when the last call that PROVES the flaw is followed by an error:
+    the steps up to that proof, and the ``INCONCLUSIVE:<reason>`` its draft is marked with. An error
+    refutes a proof no more here than in ``validate`` (PLAN §BH94.2), and ``_no_answer`` is the
+    judge of both. ``(steps, None)``, nothing changes: no proof, a later call that refutes it or
+    could not tell for another reason, no error, or a proof that is not surely the one of
+    ``state``. Pure."""
+    tool, signal = f"{family}_probe", _DIGEST_FIELDS[family][0]
+    calls = [(end, step.action.args, step.observation.facts_with_proof())
+             for end, step in enumerate(steps, 1)
+             if step.action.tool == tool and step.observation is not None]
+    proofs = [n for n, (_, _, facts) in enumerate(calls)
+              if facts.get(signal) and facts.get("captured") and not facts.get("unproven")]
+    if not proofs or proofs[-1] == len(calls) - 1:
+        return steps, None
+    end, asked, proof = calls[proofs[-1]]
+    if family == "csrf":  # its probe gives no proof: the one its draft will hold
+        proof = {**proof, "replay": unsent_proof(
+            "csrf_state_change", str(state["method"]), str(state["url"]),
+            _given(steps[:end], tool))}
+    draft = Finding("", "", "", "", "", [], [], [], _evidence(proof), None, "draft")
+    why = ref = ""
+    aside: list[str] = []
+    failed: list[str] = []
+    for _, args, facts in calls[proofs[-1] + 1:]:
+        if facts.get("unproven") == "object_mismatch":  # nothing was sent
+            aside.append(str(args.get("url_template")))
+            continue
+        why = "" if facts.get("unproven") else _no_answer(draft, facts)
+        if not why:
+            return steps, None
+        ref = str(facts.get("response_ref", ""))
+        failed.append(str(args.get("url_template")))
+    if family == "idor":
+        # not surely the URL of the lead: the call in error, or the one set aside, may have been
+        # the right one, and nobody saw its answer (PLAN §BH95.2)
+        url, lead = str(asked.get("url_template")), str(state["url_template"])
+        aimed = _certain(url, lead, str(state["endpoint"]["path"])) or (
+            all(other == url for other in failed)
+            and not any(_reads_lead(other, lead) for other in aside))
+    else:
+        aimed = all(str(asked.get(name)) == str(state[name])
+                    for name in ("url", "param") if name in state) and (
+            # as the ten probes read it: GET by default, whatever its case
+            str(asked.get("method", "GET")).upper() == str(state["method"]).upper())
+    if not failed or not aimed:
+        return steps, None
+    # no validator ran: never independent, so never confirmable
+    return steps[:end], ValidatorVerdict(f"INCONCLUSIVE:{why}", False, model_id, ref)
+
+
+def _save_draft(
+    memory: Memory, family: Family, finding: Finding, held: ValidatorVerdict | None,
+) -> Finding:
+    """Write the draft of a hunt; with ``held``, mark it then, under the id it was GIVEN: BH25
+    merges no finding that holds a verdict, so each later hunt would add a twin (PLAN §BH94.2). A
+    finding already ``validated`` that BH25 gives back is left as it is."""
+    saved = memory.add_finding(finding)
+    if held is None or saved.status != "draft":
+        return saved
+    print(f"{family}: {held.verdict} : faille prouvée, puis une erreur qui ne la réfute pas ; "
+          "draft gardé, endpoint à tester de nouveau", file=sys.stderr)
+    return memory.add_finding(replace(saved, ts="", validator=held))
+
+
 class _BoundIdor:
     """``idor_probe`` for ONE subtask (PLAN §BH78.2 A, §BH80.2 A). WHO asks and for WHICH ids come
     from the configuration, whatever the model wrote or left out; and the model's URL is now JUDGED
@@ -1130,6 +1198,7 @@ def hunt_idor_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "idor", state, deps.card.id)
     facts = _deciding_facts(steps, "idor_probe", ep.url, ep.path)
     if facts is not None and facts.get("unproven"):
         # BH78 (PLAN §BH78.2 D): the probe ran and could prove nothing. No finding, no hypothesis,
@@ -1150,9 +1219,10 @@ def hunt_idor_one(
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
     # A real probe result (positive or negative) marks the endpoint tested for idor
     # (append-only update; folds last-wins).
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "idor"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "idor"}))
+        )
     cross = bool(facts.get("cross_user_access"))
     hyp = deps.memory.add_hypothesis(
         Hypothesis(
@@ -1180,7 +1250,7 @@ def hunt_idor_one(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = deps.memory.add_finding(finding)
+    saved = _save_draft(deps.memory, "idor", finding, held)
     return HuntOutcome(ep.id, "idor", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -1281,6 +1351,7 @@ def decide_hunt_cmdi(
     memory: Memory, model_id: str, ep: Endpoint, point: CmdiPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_cmdi_one` (PURE; PLAN §S10-C3.5).
 
@@ -1300,9 +1371,10 @@ def decide_hunt_cmdi(
                            step_budget_exhausted=step_budget_exhausted)
     # A real probe result (positive or negative) marks the endpoint tested for cmdi
     # (append-only update; folds last-wins).
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
+        )
     executed = bool(facts.get("executed"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -1334,7 +1406,7 @@ def decide_hunt_cmdi(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "cmdi", finding, held)
     return HuntOutcome(ep.id, "cmdi", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -1359,12 +1431,13 @@ def hunt_cmdi_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "cmdi", state, deps.card.id)
     facts = _last_facts(steps, "cmdi_probe")
     return decide_hunt_cmdi(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 
@@ -1479,6 +1552,7 @@ def decide_hunt_xss(
     memory: Memory, model_id: str, ep: Endpoint, point: XssPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_xss_one` (PURE; PLAN §S10-C3.5).
 
@@ -1495,9 +1569,10 @@ def decide_hunt_xss(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
+        )
     reflected = bool(facts.get("reflected_unescaped"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -1530,7 +1605,7 @@ def decide_hunt_xss(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "xss", finding, held)
     return HuntOutcome(ep.id, "xss", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -1554,12 +1629,13 @@ def hunt_xss_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "xss", state, deps.card.id)
     facts = _last_facts(steps, "xss_probe")
     return decide_hunt_xss(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 
@@ -1676,6 +1752,7 @@ def decide_hunt_ssti(
     memory: Memory, model_id: str, ep: Endpoint, point: SstiPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_ssti_one` (PURE; PLAN §S10-C3.5).
 
@@ -1692,9 +1769,10 @@ def decide_hunt_ssti(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "ssti"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "ssti"}))
+        )
     evaluated = bool(facts.get("evaluated"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -1726,7 +1804,7 @@ def decide_hunt_ssti(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "ssti", finding, held)
     return HuntOutcome(ep.id, "ssti", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -1754,12 +1832,13 @@ def hunt_ssti_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "ssti", state, deps.card.id)
     facts = _last_facts(steps, "ssti_probe")
     return decide_hunt_ssti(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 
@@ -1877,6 +1956,7 @@ def decide_hunt_open_redirect(
     memory: Memory, model_id: str, ep: Endpoint, point: OpenRedirectPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_open_redirect_one` (PURE; PLAN §S10-C3.5).
 
@@ -1893,9 +1973,10 @@ def decide_hunt_open_redirect(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "open_redirect"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "open_redirect"}))
+        )
     redirected = bool(facts.get("redirected_offsite"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -1927,7 +2008,7 @@ def decide_hunt_open_redirect(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "open_redirect", finding, held)
     return HuntOutcome(ep.id, "open_redirect", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -1952,12 +2033,13 @@ def hunt_open_redirect_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "open_redirect", state, deps.card.id)
     facts = _last_facts(steps, "open_redirect_probe")
     return decide_hunt_open_redirect(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 
@@ -2074,6 +2156,7 @@ def decide_hunt_cors(
     memory: Memory, model_id: str, ep: Endpoint, point: CorsPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_cors_one` (PURE; PLAN §S10-C3.5).
 
@@ -2089,9 +2172,10 @@ def decide_hunt_cors(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cors"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cors"}))
+        )
     reflected = bool(facts.get("reflected_with_credentials"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -2121,7 +2205,7 @@ def decide_hunt_cors(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "cors", finding, held)
     return HuntOutcome(ep.id, "cors", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -2145,12 +2229,13 @@ def hunt_cors_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "cors", state, deps.card.id)
     facts = _last_facts(steps, "cors_probe")
     return decide_hunt_cors(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 
@@ -2267,6 +2352,7 @@ def decide_hunt_path_traversal(
     memory: Memory, model_id: str, ep: Endpoint, point: PathTraversalPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_path_traversal_one` (PURE; PLAN §S10-C3.5).
 
@@ -2283,9 +2369,10 @@ def decide_hunt_path_traversal(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "path_traversal"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "path_traversal"}))
+        )
     traversed = bool(facts.get("traversed"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -2319,7 +2406,7 @@ def decide_hunt_path_traversal(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "path_traversal", finding, held)
     return HuntOutcome(ep.id, "path_traversal", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -2344,12 +2431,13 @@ def hunt_path_traversal_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "path_traversal", state, deps.card.id)
     facts = _last_facts(steps, "path_traversal_probe")
     return decide_hunt_path_traversal(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 
@@ -2466,6 +2554,7 @@ def decide_hunt_nosqli(
     memory: Memory, model_id: str, ep: Endpoint, point: NosqliPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_nosqli_one` (PURE; PLAN §S10-C3.5).
 
@@ -2482,9 +2571,10 @@ def decide_hunt_nosqli(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "nosqli"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "nosqli"}))
+        )
     confirmed_signal = bool(facts.get("confirmed"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -2537,7 +2627,7 @@ def decide_hunt_nosqli(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "nosqli", finding, held)
     return HuntOutcome(ep.id, "nosqli", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -2571,12 +2661,13 @@ def hunt_nosqli_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "nosqli", state, deps.card.id)
     facts = _last_facts(steps, "nosqli_probe")
     return decide_hunt_nosqli(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 
@@ -2710,6 +2801,7 @@ def hunt_jwt_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "jwt", state, deps.card.id)
     facts = _last_facts(steps, "jwt_probe")
     digest = digest_facts("jwt", facts)
     if facts is None:
@@ -2719,9 +2811,10 @@ def hunt_jwt_one(
                            scope_refused=_scope_refused(steps, facts),
                            partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "jwt"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "jwt"}))
+        )
     accepted = bool(facts.get("accepted"))
     hyp = deps.memory.add_hypothesis(
         Hypothesis(
@@ -2755,7 +2848,7 @@ def hunt_jwt_one(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = deps.memory.add_finding(finding)
+    saved = _save_draft(deps.memory, "jwt", finding, held)
     return HuntOutcome(ep.id, "jwt", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -2869,6 +2962,7 @@ def hunt_csrf_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
+    steps, held = _spared(steps, "csrf", state, deps.card.id)
     facts = _last_facts(steps, "csrf_probe")
     digest = digest_facts("csrf", facts)
     if facts is None:
@@ -2878,9 +2972,10 @@ def hunt_csrf_one(
                            scope_refused=_scope_refused(steps, facts),
                            partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    deps.memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "csrf"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        deps.memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "csrf"}))
+        )
     confirmed = bool(facts.get("confirmed"))
     hyp = deps.memory.add_hypothesis(
         Hypothesis(
@@ -2929,7 +3024,7 @@ def hunt_csrf_one(
             "csrf_state_change", point.method, ep.url, who)}),
         validator=None, status="draft",
     )
-    saved = deps.memory.add_finding(finding)
+    saved = _save_draft(deps.memory, "csrf", finding, held)
     return HuntOutcome(ep.id, "csrf", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -3037,6 +3132,7 @@ def decide_hunt_sqli(
     memory: Memory, model_id: str, ep: Endpoint, point: SqliPoint,
     facts: dict[str, Any] | None, *, scope_refused: bool = False,
     partial_refused: bool = False, step_budget_exhausted: bool = False,
+    held: ValidatorVerdict | None = None,
 ) -> HuntOutcome:
     """Decision tail of :func:`hunt_sqli_one` (PURE; PLAN §S10-C3.5).
 
@@ -3053,9 +3149,10 @@ def decide_hunt_sqli(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    memory.add_endpoint(
-        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
-    )
+    if held is None:  # BH94: an error after the proof leaves it to be tested again
+        memory.add_endpoint(
+            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
+        )
     confirmed = bool(facts.get("confirmed"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -3127,7 +3224,7 @@ def decide_hunt_sqli(
         evidence=_evidence(facts),
         validator=None, status="draft",
     )
-    saved = memory.add_finding(finding)
+    saved = _save_draft(memory, "sqli", finding, held)
     return HuntOutcome(ep.id, "sqli", probed=True, positive=True,
                        hypothesis=hyp, finding=saved, digest=digest)
 
@@ -3172,12 +3269,13 @@ def hunt_sqli_one(
     goal += " Make one test, then finish."
     steps = _subtask(deps, "hunter", "sqli", goal, _feedback_slice(state, feedback),
                      max_steps=max_steps)
+    steps, held = _spared(steps, "sqli", state, deps.card.id)
     facts = _last_facts(steps, "sqli_probe")
     return decide_hunt_sqli(
         deps.memory, deps.card.id, ep, point, facts,
         scope_refused=_scope_refused(steps, facts),
         partial_refused=_partial_refused(steps, facts),
-        step_budget_exhausted=_budget_cause(steps, facts, max_steps),
+        step_budget_exhausted=_budget_cause(steps, facts, max_steps), held=held,
     )
 
 

@@ -897,6 +897,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/skills/lanes/INPV-18/SKILL.md",
         "src/bughunter/skills/lanes/CLNT-07/SKILL.md",
         "src/bughunter/skills/lanes/INPV-05.6/SKILL.md",
+        # BH94 (PLAN §BH94.4): per-FILE, compensated by I1188
+        "tests/test_hunt_proof_then_error.py",
     }
     assert changed <= allowed, changed - allowed
 

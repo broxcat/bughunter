@@ -2208,13 +2208,14 @@ def test_i1159_an_exact_copy_has_the_same_query() -> None:
 _FRESH: Final = "campaign without a draft"
 EVERY: Final = ("hunt", *VALIDATES, _FRESH)
 _BROKEN: Final[tuple[Row, ...]] = (
-    (0, None, True), *[(0, _marked("server_error"), True)] * 2,
+    (0, _marked("server_error"), False),  # BH94: the proof is kept, the endpoint still to be tested
+    *[(0, _marked("server_error"), True)] * 2,
     (11, _marked("server_error"), True))
 # as FOUND, NOTHING and MISMATCH: ``hunt``, then each of VALIDATES on a real draft
 NOT_KEPT: Final[dict[str, tuple[Row, ...]]] = {
     "-": MISMATCH, "D-": MISMATCH, "D--": MISMATCH, "-D": NOTHING,  # M152
     "CD": NOTHING, "CD-": MISMATCH,  # M151
-    "CE": _BROKEN, "CE-": MISMATCH,  # M151
+    "CE": _BROKEN, "CE-": (_BROKEN[0], *MISMATCH[1:]),  # M151, BH94
     "N-": MISMATCH, "CN-": MISMATCH,
 }
 
@@ -2288,6 +2289,10 @@ def test_i1171_nothing_else_is_kept(calls: str, command: str, lab: Bench) -> Non
     ran = _in_turn(lab, command, calls)
     row = NOT_KEPT[calls][["hunt", *VALIDATES].index(command)]
     assert _gives(lab, ran) == row
+    if command == "hunt" and row[1]:  # BH94: kept, and said
+        (line,) = _told(ran)
+        assert line.startswith(f"idor: {row[1][1]} : ")
+        return
     assert _told(ran) == ([_line("object_mismatch")] if command == "hunt" and not row[2] else [])
 
 

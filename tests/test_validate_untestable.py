@@ -2161,12 +2161,13 @@ def test_i1111_there_is_one_decision_point() -> None:
     assert callers["proven_labels"] == {
         "orchestrator/pipeline.py:_settle", "orchestrator/pipeline.py:_unproven",
         "orchestrator/pipeline.py:_no_answer"}
-    assert callers["_no_answer"] == {"orchestrator/pipeline.py:_settle"}  # BH84: all paths
+    assert callers["_no_answer"] == {  # BH84: all paths; BH94: the hunt asks it too
+        "orchestrator/pipeline.py:_settle", "orchestrator/pipeline.py:_spared"}
     assert callers["_quarantined"] == ones
     assert callers["_unproven"] == ones  # BH83, M12: none of the eleven is left out
     assert callers["_carried"] == ones - {"orchestrator/pipeline.py:validate_idor_one"}
     assert callers["_given"] == {f"orchestrator/pipeline.py:{f}" for f in (
-        "_carried", "hunt_csrf_one")}
+        "_carried", "hunt_csrf_one", "_spared")}  # BH94: who proved it
     assert callers["unusable"] == {"orchestrator/pipeline.py:_untestable"}
     # who has NO identity loaded, and when
     assert callers["run_autovalidate"] == {"cli.py:_run_pure_autovalidate"}
