@@ -33964,7 +33964,7 @@ MESURÉ sur `785dbaf`, vraie CLI, serveur loopback CLOISONNÉ : l'objet du lead 
 ### BH93.2 Règles R9 et R10
 Après R8, donc en ET : elles ne peuvent qu'ôter des acceptations. Elles ne valent que pour un lead SANS `{id}` dans son chemin ou sa requête ; tout autre lead garde sa réponse.
 - **R9 un seul placeholder varie.** Les `{id}` du modèle tiennent tous la place d'un MÊME nom du lead. `/users/{id}/orders/{id}` est refusé pour `/users/{uid}/orders/{oid}` ; `/u/{id}/x?u={id}` passe pour `/u/{uid}/x?u={uid}`, un nom écrit deux fois. **(v1.128.1)** Le nom est tout ce qui est entre les accolades ou les chevrons, type compris : `<int:uid>` et `<int:oid>` sont deux noms.
-- **R10 la clé dit où est le trou. (v1.128.3)** La clé d'`id_map` est le chemin de l'endpoint, `ep.path` : `run_hunt` ne retient que ceux-là. Elle parle si elle porte `{id}` UNE fois, a l'origine du lead, et si le lead est une de ses URL : même nombre de segments, et dans chacun son texte, `{id}` et tout autre placeholder y tenant la place d'un texte quelconque, non vide (`{id}.json` pour `7.json`, `{lang}` pour `fr`). Un placeholder du LEAD vaut n'importe quel texte de la clé. Clé avec un `?` : de même pour chaque paramètre. Le trou du modèle est alors là où est son `{id}`, le reste est son texte, et un AUTRE placeholder qu'elle nomme ne dit rien, sauf que le trou n'y va pas : R7 et R8 ont déjà jugé ce qui est écrit là. Sinon (pas de `{id}`, plusieurs, un autre endpoint, pas une URL), elle ne dit rien.
+- **R10 la clé dit où est le trou. (v1.128.3)** La clé d'`id_map` est le chemin de l'endpoint, `ep.path` : `run_hunt` ne retient que ceux-là. Elle parle si elle porte `{id}` UNE fois, a l'origine du lead, et si le lead est une de ses URL : même nombre de segments, et dans chacun son texte, `{id}` et tout autre placeholder y tenant la place d'un texte quelconque, non vide (`{id}.json` pour `7.json`, `{lang}` pour `fr`). Un placeholder du LEAD vaut n'importe quel texte de la clé ; là où la clé a son `{id}`, le morceau entier doit être le même (`/o/{id}` ne parle pas pour `/o/{n}.json`, dont elle écarterait l'URL juste `/o/{id}.json`). Un délimiteur encodé n'est pas le même texte, comme en R7. Clé avec un `?` : de même pour chaque paramètre. Le trou du modèle est alors là où est son `{id}`, le reste est son texte, et un AUTRE placeholder qu'elle nomme ne dit rien, sauf que le trou n'y va pas : R7 et R8 ont déjà jugé ce qui est écrit là. Sinon (pas de `{id}`, plusieurs, un autre endpoint, pas une URL), elle ne dit rien.
 - **R11, RETIRÉE en v1.128.3** : à défaut de clé, le dernier nombre du chemin. Mesures ci-dessous.
 
 **Interface gelée** :
@@ -34041,6 +34041,8 @@ Le critère « FP ≤ 687 » de la carte n'est PAS tenu : il est incompatible av
 | `/fr/i?shop={id}&id=7` | `/fr/i?shop=1&id=7` | `/{lang}/i?shop=1&id={id}` | VRAI | **FAUX** (VRAI sur `c48943d`) |
 | `/fr/o/{id}/page/2` | `/fr/o/7/page/2` | `/{lang}/o/{id}/page/2` | VRAI | VRAI |
 | `/{id}/o/7` | `/{lang}/o/{oid}` | `/fr/o/{id}` | VRAI | **FAUX** |
+| `/o/{id}.json` | `/o/{n}.json` | `/o/{id}`, `/o/{id}.pdf` | VRAI | VRAI (la clé ne dit rien) |
+| `/a@b/{id}` | `/a@b/7` | `/a%40b/{id}` | VRAI | VRAI (la clé ne dit rien) |
 | `/s/1/i/{id}` | `/s/1/i/1` | `/s/7/i/{id}` | VRAI | VRAI (clé d'un autre endpoint ; FAUX sur `c48943d`) |
 
 - **FAUX → VRAI : aucun**, par construction.
