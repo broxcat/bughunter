@@ -77,6 +77,12 @@ a loss; M139 not decoded, or ``+`` left as it is; M140 no cut at ``{id}``; M144 
 delimiters of a path; M146 cut at the last ``=``. A named placeholder: M141 varies though the lead
 has its ``{id}``; M142 never does, even with a raw ``;``; M143 with a raw ``;``, the ``{id}`` of the
 lead varies too; M148 an encoded ``;`` is enough.
+
+BH91 (PLAN §BH91.4): a flaw proven by a call that aims at the lead is not lost when the model then
+asks another URL, which sends nothing (hyp. 1526). I1170 is what is kept, I1171 what is not, I1172
+"no new false CONFIRMED", I1173 the function alone. Mutants killed: M150 the last call decides, as
+before; M151 any call that confirms wins; M152 the last one that aims at the lead decides, even when
+it refutes; M153 ``captured`` not required; M154 the former function in ``hunt`` or in ``validate``.
 """
 
 from __future__ import annotations
@@ -1972,3 +1978,167 @@ def test_i1159_an_exact_copy_has_the_same_query() -> None:
         _VALUES, repeat=2) for name in ("k", "id") for tail in ("", "#{id}")]
     assert len(urls) == 4 * len(_VALUES) ** 2
     assert [url for url in urls if not pipeline._same_query(url, url)] == []
+
+
+# === BH91: a proven flaw outlives a URL set aside ==============================================
+# one call of the model by letter: "-" asks ``/lib/{id}``, set aside; the others ask for the lead,
+# which confirms (C), denies (D), answers 500 (E), hangs up (H), or refuses the attacker its OWN
+# object (N: the flaw is seen, identity_not_owner)
+_FRESH: Final = "campaign without a draft"
+EVERY: Final = ("hunt", *VALIDATES, _FRESH)
+_BROKEN: Final[tuple[Row, ...]] = (
+    (0, None, True), *[(0, _marked("server_error"), True)] * 2,
+    (11, _marked("server_error"), True))
+# as FOUND, NOTHING and MISMATCH: ``hunt``, then each of VALIDATES on a real draft
+NOT_KEPT: Final[dict[str, tuple[Row, ...]]] = {
+    "-": MISMATCH, "D-": MISMATCH, "D--": MISMATCH, "-D": NOTHING,  # M152
+    "CD": NOTHING, "CD-": MISMATCH,  # M151
+    "CE": _BROKEN, "CE-": MISMATCH,  # M151
+    "N-": MISMATCH, "CN-": MISMATCH,
+}
+
+
+class Turns(Scripted):
+    """``Scripted``, and the server is changed by ``set_up`` before each call, if given."""
+
+    def __init__(self, site: Flaws, asked: list[str],
+                 set_up: Callable[[int], None] = lambda _n: None) -> None:
+        super().__init__(site, *({"url_template": site.origin + url} for url in asked))
+        self.set_up = set_up
+
+    def complete(self, req: CompletionRequest) -> CompletionResult:
+        self.set_up(sum(m.content.startswith("OBSERVATION:") for m in req.messages))
+        return super().complete(req)
+
+
+def _in_turn(lab: Bench, command: str, calls: str) -> shape.Ran:
+    """``command`` on the lead ``/o/{id}``, whose model makes ``calls``; on a real draft, but for
+    ``hunt`` and ``_FRESH``."""
+    def set_up(n: int) -> None:
+        mood = calls[n] if n < len(calls) else "-"
+        lab.site.dead = mood == "H"
+        _shop(lab.site, flawed=mood in "CN")
+        if mood in "EN":
+            shop, hit, code = lab.site.page, "/o/" if mood == "E" else "/o/1", (
+                500 if mood == "E" else 403)
+            lab.site.page = lambda sent, _f: (  # type: ignore[method-assign]
+                (code, "no", []) if sent.url.path.startswith(hit) else shop(sent, _f))
+
+    lab.config(id_map={_O: [1, 2]}, attacker="opA", victim="opB")
+    if command not in ("hunt", _FRESH):
+        _shop(lab.site, flawed=True)
+        lab.go("hunt", Turns(lab.site, [_O]))
+        assert lab.findings() == ["draft"]
+    return lab.go(command.split()[0], Turns(
+        lab.site, ["/lib/{id}" if c == "-" else _O for c in calls], set_up))[0]
+
+
+def _gives(lab: Bench, ran: shape.Ran) -> tuple[int, tuple[str, str | None] | None, bool]:
+    return ran.code, lab.verdicts().get("idor"), lab.tested() == ["idor"]
+
+
+@pytest.mark.parametrize("command", EVERY)
+@pytest.mark.parametrize("calls", ["C-", "C--", "-C-", "DC-", "CH-"])
+def test_i1170_a_proven_flaw_outlives_a_url_set_aside(
+        calls: str, command: str, lab: Bench) -> None:
+    """What the same calls give without those set aside; the proof is the one of the right call,
+    and the other URL is neither on the wire nor among the raw evidence (M150, M154)."""
+    rows = []
+    for made in (calls.replace("-", ""), calls):
+        lab.forget()
+        ran = _in_turn(lab, command, made)
+        rows.append((_gives(lab, ran), _told(ran), _wire(ran)))
+        last = lab.rows("findings.jsonl")[-1]
+        shown = last["evidence"]["response_ref"], (last["validator"] or {}).get("evidence_ref")
+        assert all(re.search(r"IDOR attempt\): GET \S+/o/2 -> 200", Path(ref).read_text("utf-8"))
+                   for ref in shown if ref)
+        assert {step["url"] for step in last["evidence"]["replay"]["steps"]} == {
+            f"{lab.site.origin}/o/{n}" for n in (1, 2)}
+    assert rows[0] == rows[1]
+    assert rows[1][:2] == ((*FOUND, FOUND[1])[EVERY.index(command)], [])
+    raw = [p.read_text("utf-8") for p in (lab.folder / "raw").rglob("*") if p.is_file()]
+    assert raw and not any("/lib/" in text for text in raw)
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("calls", NOT_KEPT)
+def test_i1171_nothing_else_is_kept(calls: str, command: str, lab: Bench) -> None:
+    """What does not end on a proof is as it was: nothing more is confirmed, rejected or tested."""
+    ran = _in_turn(lab, command, calls)
+    row = NOT_KEPT[calls][["hunt", *VALIDATES].index(command)]
+    assert _gives(lab, ran) == row
+    assert _told(ran) == ([_line("object_mismatch")] if command == "hunt" and not row[2] else [])
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("then", ["", "-"])
+def test_i1172_no_new_false_confirmed(then: str, command: str, lab: Bench) -> None:
+    """A server that reads names without case, the last one wins: shop 1, the one of the lead, keeps
+    its users apart; every user may read shop 2. The model asks for shop 2 by moving two parameters
+    (hyp. 1535), then for the very URL of the lead: what it saw is not a flaw of the lead (M151)."""
+    lead = "/index?page=order&Shop=2&shop=1&id={id}"
+    lab.config(id_map={lead: [1, 2]}, attacker="opA", victim="opB")
+    if command != "hunt":
+        _shop(lab.site, flawed=True)
+        lab.go("hunt", Turns(lab.site, [lead]))
+        assert lab.findings() == ["draft"]
+    _shop(lab.site, flawed=False)
+    shop = lab.site.page
+
+    def page(sent: httpx.Request, _f: Any) -> tuple[int, str, list[tuple[str, str]]]:
+        last = [v for k, v in sent.url.params.multi_items() if k.lower() == "shop"][-1]
+        answer = shop(sent, _f)
+        return answer if answer[0] == 401 or last == "1" else (
+            200, f"shared {sent.url.params['id']}", [])
+
+    lab.site.page = page  # type: ignore[method-assign]
+    asked = ["/index?page=order&shop=1&Shop=2&id={id}", lead, *["/lib/{id}"] * len(then)]
+    ran, _ = lab.go(command, Turns(lab.site, asked))
+    rows = MISMATCH if then else NOTHING
+    assert _gives(lab, ran) == rows[["hunt", *VALIDATES].index(command)]
+    assert ("/index?page=order&shop=1&Shop=2&id=2", shape.COOKIE, 200) in [
+        (a.path, a.headers.get("cookie"), a.status) for a in ran.asked]  # it did see it
+
+
+_SEEN: Final = {"cross_user_access": True, "unproven": "", "captured": True}
+_DENIED: Final = {**_SEEN, "cross_user_access": False}
+_ASIDE: Final = {"cross_user_access": False, "unproven": "object_mismatch", "captured": False}
+# the facts of each call of the probe (None: it gave no observation) -> the one that decides
+DECIDES: Final[dict[str, tuple[list[dict[str, Any] | None], int | None]]] = {
+    "no call": ([], None),
+    "no observation": ([None], None),
+    "proven": ([_SEEN], 0),
+    "denied": ([_DENIED], 0),
+    "aside": ([_ASIDE], 0),
+    "the last aside": ([_ASIDE, _ASIDE], 1),
+    "proven, aside": ([_SEEN, _ASIDE], 0),  # M150
+    "proven, aside twice": ([_SEEN, _ASIDE, _ASIDE], 0),
+    "aside, proven, aside": ([_ASIDE, _SEEN, _ASIDE], 1),
+    "proven, none, aside, none": ([_SEEN, None, _ASIDE, None], 0),
+    "the last proof": ([_SEEN, _SEEN, _ASIDE], 1),
+    "aside, denied": ([_ASIDE, _DENIED], 1),
+    "denied, aside": ([_DENIED, _ASIDE], 1),  # M152
+    "proven, denied": ([_SEEN, _DENIED], 1),  # M151
+    "proven, denied, aside": ([_SEEN, _DENIED, _ASIDE], 2),  # M151
+    "seen but not captured, aside": ([{**_SEEN, "captured": False}, _ASIDE], 1),  # M153
+    "seen but unproven, aside": ([{**_SEEN, "unproven": "identity_shared"}, _ASIDE], 1),
+    "an identity in doubt, aside": ([_SEEN, {**_DENIED, "unproven": "identity_shared"}, _ASIDE], 2),
+    "aside, an identity in doubt": ([_ASIDE, {**_DENIED, "unproven": "identity_shared"}], 1),
+}
+
+
+@pytest.mark.parametrize("case", DECIDES)
+def test_i1173_the_call_that_decides(case: str) -> None:
+    def step(n: int, tool: str, facts: dict[str, Any] | None) -> StepResult:
+        return StepResult(n, ToolCall(tool, {}), None if facts is None else ToolResult(
+            tool=tool, summary="", facts=facts, raw_ref="", truncated=False), None, False)
+
+    facts, decides = DECIDES[case]
+    numbered = [None if f is None else {**f, "n": n} for n, f in enumerate(facts)]
+    steps = [step(n, "idor_probe", f) for n, f in enumerate(numbered)]
+    found = pipeline._deciding_facts(steps, "idor_probe")
+    assert found == (None if decides is None else numbered[decides])
+    # what another tool saw never decides, wherever it is
+    other = step(9, "http_probe", {**_SEEN, "n": 9})
+    for mixed in ([other, *steps], [*steps, other], [*steps[:-1], other, *steps[-1:]]):
+        assert pipeline._deciding_facts(mixed, "idor_probe") == found
