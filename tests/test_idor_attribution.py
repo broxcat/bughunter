@@ -88,7 +88,10 @@ says where the hole is: M163 not read; M164 the query compared though the key ha
 though the lead has its ``{id}``; M166 not given by ``hunt``, or by ``validate``; M167 another
 placeholder of the key is a text; M168 the hole may go there; M169 the key is read whatever its
 endpoint, its origin or how many ``{id}`` it has, or raises when it is no URL; M170 compared with
-the lead by the shapes of R3 and R4. (M159 to M162 are retired with their rule.)
+the lead by the shapes of R3 and R4; M171 its parameters paired as in R4, to know if it speaks or
+where the hole is; M172 a piece compared with backtracking; M173 a brace that no rule reads taken
+for the text of a placeholder of the lead. (M159 to M162 are retired with their
+rule.)
 """
 
 from __future__ import annotations
@@ -98,6 +101,7 @@ import base64
 import itertools
 import json
 import re
+import time
 import types
 from collections.abc import Callable
 from pathlib import Path
@@ -1166,10 +1170,11 @@ def test_i1117_the_url_of_the_model_gives_what_it_gave(
             id=memory.new_id("ep"), ts="", method="GET", url=lab.site.origin + record,
             host=TARGET, path=key, auth=True, source="katana"))
     lab.config(id_map={key: [1, 2]}, attacker="opA", victim="opB")
-    if command != "hunt":  # a real draft, found at the right URL, or at a wrong one before BH93
+    if command != "hunt":  # a real draft, found at the right URL
         _shop(lab.site, flawed=True)
         with monkeypatch.context() as before:
-            before.setattr(pipeline, "_hole_of_key", lambda _asked, _key: True)
+            if record == "/shops/1/items/7.json":  # no right URL passes: a draft from before BH93
+                before.setattr(pipeline, "_hole_of_key", lambda _asked, _key: True)
             lab.go("hunt", Scripted(lab.site, {
                 "url_template": lab.site.origin + DRAFTED.get(record or key, key)}))
         assert lab.findings() == ["draft"]
@@ -1647,6 +1652,13 @@ KEYED: Final[tuple[tuple[str, str, str, bool], ...]] = (
     ("/s/{id}/i/7;v=1", "/s/1/i/7;v=1", "/s/1/i/{id};v=1", False),
     ("/a%0Ab/{id}/i/7", "/a%0Ab/1/i/7", "/{x}/1/i/{id}", False),
     ("/o/{id}/x", "/o/7/x", "/o/7/x{id}", True),  # not an empty one
+    ("/1/x-y-z.q/i/{id}", "/1/x-y-z.q/i/7", "/1/{a}-{b}.{c}/i/{id}", True),
+    ("/{id}/x-y-z.q/i/7", "/1/x-y-z.q/i/7", "/1/{a}-{b}.{c}/i/{id}", False),
+    # the parameters of one name: in the order written
+    ("/i?k={id}&k=open", "/i?k=7&k=open", "/i?k={id}&k={status}", True),  # M171
+    ("/i?k={id}&k=5.json", "/i?k={oid}&k=5.json", "/i?k={id}&k={n}.json", True),  # M171
+    ("/i?k={id}&k=7.json", "/i?k=5&k=7.json", "/i?k=5&k={id}.json", False),  # M171
+    ("/i?k=open&k={id}", "/i?k=7&k=open", "/i?k={id}&k=open", False),  # LIMIT: moved by the model
     # a key that says nothing: several {id}, another endpoint or origin, no URL
     ("/users/5/orders/{id}", "/users/5/orders/7", "/users/{id}/orders/{id}", True),  # M169
     ("/users/{id}/orders/7", "/users/5/orders/7", "/users/{id}/orders/{id}", True),  # LIMIT
@@ -1655,6 +1667,12 @@ KEYED: Final[tuple[tuple[str, str, str, bool], ...]] = (
     ("/a@b/{id}", "/a@b/7", "/a%40b/{id}", True),  # M170
     ("/users/5/orders/{id}", "/users/5/orders/7", "/users/{}/orders/{id}", True),  # M170
     ("/users/5/orders/{id}", "/users/5/orders/7", "/users/%7Buid%7D/orders/{id}", True),
+    ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", "/users/{}/orders/{id}", True),  # M173
+    ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", "/users/%7Buid%7D/orders/{id}", True),
+    ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", "/users/{uid*}/orders/{id}", True),
+    ("/i?uid=5&id={id}", "/i?uid={uid}&id={oid}", "/i?uid={uid?}&id={id}", True),  # M173
+    ("/v1x2/{id}/i/7", "/v1x2/1/i/7", "/v1.2/{s}/i/{id}", True),  # a dot is a dot
+    ("/-x/{id}/i/7", "/-x/1/i/7", "/{a}-{b}/1/i/{id}", True),  # {a} would be empty
     # nor one whose {id} is not the whole placeholder of the lead: the right URL would be lost
     ("/o/{id}.json", "/o/{n}.json", "/o/{id}", True),
     ("/o/{id}.json", "/o/{n}.json", "/o/{id}.pdf", True),
@@ -1689,6 +1707,18 @@ def test_i1175_a_key_never_widens_and_a_lead_with_its_id_ignores_it() -> None:
             if given[row, key] is not judge(*row)] == []  # M165
     assert [(row, key) for (row, key), held in given.items() if held and not judge(*row)] == []
     assert any(judge(*row) and not held for (row, _), held in given.items())  # witness
+
+
+def test_i1175_a_key_of_many_placeholders_is_compared_at_once() -> None:
+    """Twelve placeholders side by side against 36 characters: under a second, whether the key is
+    the one of the lead, and says where the hole is, or not (M172)."""
+    lead, wrong = f"{_H}/1/{'a' * 36}/i/7", f"{_H}/{{id}}/{'a' * 36}/i/7"
+    many = "".join(f"{{{name}}}" for name in "bcdefghijklm")
+    start = time.process_time()
+    told = [pipeline._targets_lead_object(wrong, lead, f"/1/{many}{end}/i/{{id}}")
+            for end in ("", "a", "z")]
+    assert time.process_time() - start < 1
+    assert told == [False, False, True]
 
 
 # how many pieces of which alphabet fill each template (PLAN §BH93.5, I1177)

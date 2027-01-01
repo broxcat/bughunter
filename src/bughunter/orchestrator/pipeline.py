@@ -891,12 +891,17 @@ def _same_path(asked: str, lead: str) -> bool:
                for mine, its in zip(_segments(asked), _segments(lead), strict=True))
 
 
-def _params(query: str) -> list[tuple[str, str]]:
-    """The raw (name, value) of a query, in the order R4 pairs them: by name and shape, then those
-    it cannot tell apart as they are written."""
+def _written(query: str) -> list[tuple[str, str]]:
+    """The raw (name, value) of a query, by name; those of one name in the order written."""
     return sorted(((name, val) for name, _, val in (
         piece.partition("=") for piece in query.split("&") if piece)),
-        key=lambda pair: (unquote_plus(pair[0]), _val_shape(unquote_plus(pair[1]))))
+        key=lambda pair: unquote_plus(pair[0]))
+
+
+def _params(query: str) -> list[tuple[str, str]]:
+    """The same in the order R4 pairs them: by name and shape, then as they are written."""
+    return sorted(_written(query), key=lambda pair: (
+        unquote_plus(pair[0]), _val_shape(unquote_plus(pair[1]))))
 
 
 def _same_query(asked: str, lead: str) -> bool:
@@ -932,9 +937,15 @@ def _key_url(lead: str, key: str) -> str:
         if _names(text):  # the lead has a placeholder there: the hole is its own, or any value fits
             if "{id}" in its:
                 return read(_with_holes(its)) == read(_with_holes(text))
+            if not _names(its) and re.search("[{}]", unquote(its)):  # a placeholder no rule reads
+                return False
             its, text = text, its
-        fixed = (re.escape("\0".join(read(part))) for part in _with_holes(its).split("{id}"))
-        return re.fullmatch("(?s:.+)".join(fixed), "\0".join(read(text))) is not None
+        first, *rest = (
+            re.escape("\0".join(read(part))) for part in _with_holes(its).split("{id}"))
+        # each placeholder takes the least it can, once: no backtracking on a key of many
+        holes = "".join(f"(?>.+?{part})" for part in rest[:-1]) + "".join(
+            f".+{part}" for part in rest[-1:])
+        return re.fullmatch(first + holes, "\0".join(read(text)), re.DOTALL) is not None
 
     key = key.partition("#")[0]
     if not key.lower().startswith(("http://", "https://")):
@@ -948,7 +959,7 @@ def _key_url(lead: str, key: str) -> str:
     said = len(ours) == len(theirs) and all(
         covers(its, text, _frame) for its, text in zip(ours, theirs, strict=True))
     if said and "?" in key:
-        mine, its_own = (_params(urlsplit(url).query) for url in (key, lead))
+        mine, its_own = (_written(urlsplit(url).query) for url in (key, lead))
         said = len(mine) == len(its_own) and all(
             _value(name) == _value(own) and covers(its, text, _value)
             for (name, its), (own, text) in zip(mine, its_own, strict=True))
@@ -967,7 +978,7 @@ def _hole_of_key(asked: str, key: str) -> bool:
     return all(fits(mine, its, _frame) for mine, its in zip(
         _segments(asked), _segments(key), strict=True)) and ("?" not in key or all(
             fits(val, its, _value) for (_, val), (_, its) in zip(
-                _params(urlsplit(asked).query), _params(urlsplit(key).query), strict=True)))
+                _written(urlsplit(asked).query), _written(urlsplit(key).query), strict=True)))
 
 
 def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
