@@ -935,6 +935,39 @@ def _last_id(asked: str, lead: str) -> bool:
     return not any(seg.isascii() and seg.isdigit() for seg in after)
 
 
+def _key_url(lead: str, key: str) -> str:
+    """The whole URL of ``key``, the key of id_map, when it says which id of ``lead`` is the object:
+    it has one ``{id}`` and the shape of ``lead``, of its path alone if it has no ``?``. Else
+    ``""``."""
+    key = key.partition("#")[0]
+    if not key.lower().startswith(("http://", "https://")):
+        key = "{0.scheme}://{0.netloc}{1}".format(urlsplit(lead), key)
+    try:
+        ours, theirs = urlsplit(key), urlsplit(lead)
+        same = (_origin(key) == _origin(lead)
+                and _path_shapes(ours.path) == _path_shapes(theirs.path)
+                and ("?" not in key or _query_shape(ours.query) == _query_shape(theirs.query)))
+    except ValueError:  # a key that is no URL
+        return ""
+    return key if same and key.count("{id}") == 1 else ""
+
+
+def _hole_of_key(asked: str, key: str) -> bool:
+    """R10 (PLAN §BH93.2), on two URLs of one shape: ``asked`` has its hole where ``key`` has its
+    ``{id}``. A placeholder that ``key`` names elsewhere says nothing: R7 and R8 have judged what is
+    written there. Any other text is the one of ``key``. Without ``?``, its path alone is read."""
+    def fits(mine: str, its: str, read: Callable[[str], list[str]]) -> bool:
+        if "{id}" not in its and _names(its):
+            return "{id}" not in mine
+        return read(mine) == read(its)
+
+    return all(fits(mine, its, _frame) for mine, its in zip(
+        _segments(asked), _segments(key), strict=True)) and ("?" not in key or all(
+            _value(name) == _value(its_name) and fits(val, its, _value)
+            for (name, val), (its_name, its) in zip(
+                _params(urlsplit(asked).query), _params(urlsplit(key).query), strict=True)))
+
+
 def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
     """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
     id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
@@ -967,12 +1000,9 @@ def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
         return True
     if not _one_id(asked, lead):                  # R9
         return False
-    key = key.partition("#")[0]
-    if "{id}" not in key:                         # R11
-        return "{id}" in _with_holes(lead.partition("#")[0]) or _last_id(asked, lead)
-    if not key.lower().startswith(("http://", "https://")):
-        key = f"{lead_split.scheme}://{lead_split.netloc}{key}"
-    return _targets_lead_object(asked if "?" in key else asked.partition("?")[0], key)  # R10
+    if said := _key_url(lead, key):               # R10
+        return _hole_of_key(asked, said)
+    return "{id}" in _with_holes(lead.partition("#")[0]) or _last_id(asked, lead)  # R11
 
 
 class _BoundIdor:

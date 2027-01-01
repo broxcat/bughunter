@@ -84,9 +84,11 @@ may read the other shops, an IDOR was confirmed on an object nobody had tested. 
 BH93 of ``TARGETS``, I1175 those of ``KEYED``, I1176 those of ``URLS``, I1177 "never wider". Mutants
 killed. One name varies: M155 no such rule; M156 the holes counted, not the names; M157 in the path
 only; M158 in the fragment too. The last number of the path: M159 no such rule; M160 though the key
-has its ``{id}``; M161 any id counts, a GUID too; M162 not decoded, or its ``;`` left. The key of
-id_map: M163 not read; M164 the query compared though the key has none; M165 read though the lead
-has its ``{id}``; M166 not given by ``hunt``, or by ``validate``.
+says where the hole is; M161 any id counts, a GUID too; M162 not decoded, or its ``;`` left. The key
+of id_map says where the hole is: M163 not read; M164 the query compared though the key has none;
+M165 read though the lead has its ``{id}``; M166 not given by ``hunt``, or by ``validate``; M167
+another placeholder of the key is a text; M168 the hole may go there; M169 the key is read whatever
+its shape, its origin or how many ``{id}`` it has, or raises when it is no URL.
 """
 
 from __future__ import annotations
@@ -1122,7 +1124,7 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
     "query: any user, for a named one": (  # FP removed; M141
         "/index?page=order&uid={uid}&id={id}", None, "/index?page=order&uid=6&id={id}",
         MISMATCH, MISMATCH),
-    # BH93 (I1176): a lead without {id} varies at one place, where its key has its {id}
+    # BH93 (I1176): a lead without {id} varies at one place, the one of the {id} of its key
     "two names: the user and the order together": (  # FP removed; M155
         "/users/{uid}/orders/{oid}", None, "/users/{id}/orders/{id}", MISMATCH, MISMATCH),
     "two names: the orders of one user": (
@@ -1136,9 +1138,15 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
         MISMATCH, MISMATCH),
     "a concrete key: the hole on the shop": (  # FP removed; M159
         "/shops/1/items/7", None, "/shops/{id}/items/7", MISMATCH, MISMATCH),
+    "a key that names the user: the orders of the one of the record": (  # M167
+        "/users/{uid}/orders/{id}", "/users/5/orders/7", "/users/5/orders/{id}", NOTHING, FOUND),
+    "a key that names the user: the hole there": (  # FP removed; M163 with M159
+        "/users/{uid}/orders/{id}", "/users/5/orders/7", "/users/{id}/orders/7",
+        MISMATCH, MISMATCH),
 }
-# the URL that finds the draft, when it is not the key of id_map
+# the URL of the record, or the key -> the URL that finds the draft, when it is not the key
 DRAFTED: Final = {"/users/{uid}/orders/{oid}": "/users/5/orders/{id}",
+                  "/users/5/orders/7": "/users/5/orders/{id}",
                   "/shops/1/items/7": "/shops/1/items/{id}"}
 
 
@@ -1157,7 +1165,7 @@ def test_i1117_the_url_of_the_model_gives_what_it_gave(
     if command != "hunt":  # a real draft, found at the right URL
         _shop(lab.site, flawed=True)
         lab.go("hunt", Scripted(lab.site, {
-            "url_template": lab.site.origin + DRAFTED.get(key, key)}))
+            "url_template": lab.site.origin + DRAFTED.get(record or key, key)}))
         assert lab.findings() == ["draft"]
     _shop(lab.site, flawed=flawed)
     ran, _ = lab.go(command, Scripted(lab.site, {
@@ -1591,6 +1599,9 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("/o/{id}/page/2", "/o/7/page/2", False),  # hyp. 1553
            # LIMIT: the order of a query says nothing (hyp. 1530)
            ("/i?shop={id}&id=7", "/i?shop=1&id=7", True),
+           # LIMIT: an object that is not written in digits alone is no number (hyp. 1530)
+           ("/shops/{id}/items/7.json", "/shops/1/items/7.json", True),
+           ("/shops/{id}/items/7-blue", "/shops/1/items/7-blue", True),
        )},
 }
 
@@ -1601,7 +1612,7 @@ def test_i1117_targets_lead_object(name: str) -> None:
     assert pipeline._targets_lead_object(asked, lead) is expected, name
 
 
-# BH93 (I1175, PLAN §BH93.3): R10, the same with the key of id_map
+# BH93 (I1175, PLAN §BH93.3): R10, the key of id_map says where the hole is, or nothing: then R11
 # (what the model asks, the lead, the key, is it the lead's object?)
 KEYED: Final[tuple[tuple[str, str, str, bool], ...]] = (
     ("/o/{id}/page/2", "/o/7/page/2", "/o/{id}/page/2", True),  # M160
@@ -1616,7 +1627,27 @@ KEYED: Final[tuple[tuple[str, str, str, bool], ...]] = (
     ("/users/6/orders/{id}", "/users/{uid}/orders/{oid}", "/users/5/orders/{id}", False),  # M163
     ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", "/users/5/orders/{id}", True),
     ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", _H + "/users/5/orders/{id}", True),
+    ("/users/6/orders/{id}", "/users/{uid}/orders/{oid}", _H + "/users/5/orders/{id}", False),
+    ("/o/{id}/page/2", "/o/7/page/2", "/o/{id}/page/2#{id}", True),  # a fragment is never sent
+    ("/i?%E9=1&id={id}", "/i?%E9=1&id=7", "/i?%E8=1&id={id}", False),  # as hyp. 1525
     ("/o/{id}?shop=1", "/o/{id}?shop=1", "/o/{id}", True),
+    # another placeholder of the key: what is written there is judged by R7 and R8, no hole
+    ("/users/5/orders/{id}", "/users/5/orders/7", "/users/{uid}/orders/{id}", True),  # M167
+    ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", "/users/{uid}/orders/{id}", True),  # M167
+    ("/users/{id}/orders/7", "/users/5/orders/7", "/users/{uid}/orders/{id}", False),
+    ("/users/{id}/orders/7", "/users/{uid}/orders/{oid}", "/users/{uid}/orders/{id}", False),
+    ("/i?uid=5&id={id}", "/i?uid=5&id=7", "/i?uid={uid}&id={id}", True),  # M167
+    ("/i?uid={id}&id=7", "/i?uid=5&id=7", "/i?uid={uid}&id={id}", False),  # M163
+    ("/u/{id}/x/{id}", "/u/{uid}/x/{uid}", "/u/{uid}/x/{id}", False),  # M168
+    # a key that says nothing: several {id}, another shape, case or origin, no URL
+    ("/users/5/orders/{id}", "/users/5/orders/7", "/users/{id}/orders/{id}", True),  # M169
+    ("/users/{id}/orders/7", "/users/5/orders/7", "/users/{id}/orders/{id}", False),  # M159
+    ("/i?id={id}&page=2", "/i?id=7&page=2", "/i?id={id}", True),  # M169
+    ("/o/{id}", "/o/7", "/O/{id}", True),  # M169
+    ("/o/{id}", "/o/7", "o/{id}", True),  # M169
+    ("/s/1/i/{id}", "/s/1/i/7", "http://other.test/s/{id}/i/7", True),  # M169
+    ("/o/{id}", "/o/7", "http://[::1/o/{id}", True),  # M169
+    ("/o/{id}", "/o/7", "http://h.test:x/o/{id}", True),
 )
 
 
@@ -1628,8 +1659,9 @@ def test_i1175_the_key_says_which_id_is_the_object(
 
 def test_i1175_a_key_never_widens_and_a_lead_with_its_id_ignores_it(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """On every row of ``TARGETS``, whatever the key: nothing is accepted that R1 to R9 refuse, and
-    the answer for a lead that has its ``{id}`` is the one without a key."""
+    """On every row of ``TARGETS``, whatever the key, one that is no URL included: nothing raises,
+    nothing is accepted that R1 to R9 refuse, and the answer for a lead that has its ``{id}`` is the
+    one without a key. A key may accept what R11 refuses without it: it says where the hole is."""
     keys = {key for _, _, key, _ in KEYED} | {"/o/7", "/other/{id}", "{id}", "/users/{uid}/x"}
     judge = pipeline._targets_lead_object
     rows = [(asked, lead) for asked, lead, _ in TARGETS.values()]
