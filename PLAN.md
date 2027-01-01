@@ -34106,7 +34106,7 @@ Corpus ADVERSE de §BH91.7, modèle scripté, serveurs locaux, 73 906 cas par c�
 - NON couvert : vrai modèle, vraie cible, `--max-cost`, reprise d'une campagne.
 
 ### BH93.9 Clôture (2027-01-01) et points ouverts
-Quatre commits `fix` : `0c04912`, `c48943d`, `f8d414f`, `95a4a82`. Le reviewer et le verifier ont refusé les deux premières versions et la troisième, puis rendu PASS tous deux sur la quatrième. Mutants M155–M158 et M163–M173 tous tués.
+Quatre commits `fix` : `0c04912`, `c48943d`, `f8d414f`, `95a4a82`. Le reviewer a refusé la première et la troisième, le verifier les trois premières ; PASS des deux sur la quatrième. Mutants M155–M158 et M163–M173 tous tués.
 
 À décider par l'utilisateur, dans l'ordre conseillé :
 1. **Fusion avec BH91.** Jamais BH93 seule (§BH93.8). Le critère de la carte, FP ≤ 687, est manqué de 42. Hyp. 1556 n'existe que sur la pile. Conflits attendus : `PLAN.md`, et la docstring de module de `tests/test_idor_attribution.py` (garder les deux paragraphes) ; `pipeline.py` fusionne seul.
