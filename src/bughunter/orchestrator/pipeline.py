@@ -860,6 +860,12 @@ def _with_holes(lead: str) -> str:
     return _NAMED.sub(lambda m: m[0] if _is_id_segment(m[1] or m[2]) else "{id}", lead)
 
 
+def _names(lead: str) -> list[str]:
+    """The names of the placeholders that ``_with_holes`` writes ``{id}``, with their type if any:
+    ``<int:uid>`` and ``<int:oid>`` both begin with ``int``."""
+    return [m[2] or m[0][1:-1] for m in _NAMED.finditer(lead) if not _is_id_segment(m[1] or m[2])]
+
+
 def _value(val: str) -> list[str]:
     """One raw name or value of a query, cut at the literal ``{id}``, the pieces decoded as a form,
     without loss: ``+`` is a space, ``%7Bid%7D`` is not the hole (PLAN §BH89.2)."""
@@ -888,13 +894,30 @@ def _same_piece(mine: str, its: str, read: Callable[[str], list[str]],
             or concrete and mine == "{id}" and bare(its))
 
 
+def _segments(url: str) -> list[str]:
+    """The raw segments of a path, empty ones dropped."""
+    return [seg for seg in urlsplit(url).path.split("/") if seg]
+
+
 def _same_path(asked: str, lead: str) -> bool:
     """R7 (PLAN §BH88.2), on two paths of as many segments: each segment of ``asked`` is the one
     of ``lead``, except where the lead has an id (``_varies``)."""
-    ours, theirs = ([seg for seg in urlsplit(url).path.split("/") if seg] for url in (asked, lead))
     named, concrete = _varies(asked, lead)
     return all(_same_piece(mine, its, _frame, named, concrete)
-               for mine, its in zip(ours, theirs, strict=True))
+               for mine, its in zip(_segments(asked), _segments(lead), strict=True))
+
+
+def _written(query: str) -> list[tuple[str, str]]:
+    """The raw (name, value) of a query, by name; those of one name in the order written."""
+    return sorted(((name, val) for name, _, val in (
+        piece.partition("=") for piece in query.split("&") if piece)),
+        key=lambda pair: unquote_plus(pair[0]))
+
+
+def _params(query: str) -> list[tuple[str, str]]:
+    """The same in the order R4 pairs them: by name and shape, then as they are written."""
+    return sorted(_written(query), key=lambda pair: (
+        unquote_plus(pair[0]), _val_shape(unquote_plus(pair[1]))))
 
 
 def _same_query(asked: str, lead: str) -> bool:
@@ -903,26 +926,89 @@ def _same_query(asked: str, lead: str) -> bool:
     as in R4, by name and shape; those R4 cannot tell apart, in the order they are written. When the
     lead's query holds a RAW ``;``, its named placeholders vary though it has its ``{id}``: two
     decisions of BH81 need it, and it is a known hole (hyp. 1533)."""
-    ours, theirs = (sorted(
-        (tuple(piece.partition("=")[::2]) for piece in urlsplit(url).query.split("&") if piece),
-        key=lambda pair: (unquote_plus(pair[0]), _val_shape(unquote_plus(pair[1]))))
-        for url in (asked, lead))
+    ours, theirs = (_params(urlsplit(url).query) for url in (asked, lead))
     named, concrete = _varies(asked, lead)
     named = named or ";" in urlsplit(lead).query
     return all(_value(name) == _value(its_name) and _same_piece(val, its, _value, named, concrete)
                for (name, val), (its_name, its) in zip(ours, theirs, strict=True))
 
 
-def _targets_lead_object(asked: str, lead: str) -> bool:
+def _one_id(asked: str, lead: str) -> bool:
+    """R9 (PLAN §BH93.2), on two URLs that R3 to R8 hold for equal, ``lead`` without ``{id}``: the
+    holes of ``asked`` stand for ONE placeholder of ``lead``, however often it is written. Two that
+    vary together, ``/users/{id}/orders/{id}`` for ``/users/{uid}/orders/{oid}``, read another
+    user's orders."""
+    def parts(url: str) -> list[str]:
+        return [*_segments(url), *(val for _, val in _params(urlsplit(url).query))]
+
+    return len({name for mine, its in zip(parts(asked), parts(lead), strict=True) if "{id}" in mine
+                for name in _names(its)}) < 2
+
+
+def _key_url(lead: str, key: str) -> str:
+    """The whole URL of ``key``, the key of id_map, when it says which id of ``lead`` is the object:
+    it has one ``{id}``, and ``lead`` is one of its URLs, by its path alone if it has no ``?``. Else
+    ``""``."""
+    def covers(its: str, text: str, read: Callable[[str], list[str]]) -> bool:
+        if _names(text):  # the lead has a placeholder there: the hole is its own, or any value fits
+            if "{id}" in its:
+                return read(_with_holes(its)) == read(_with_holes(text))
+            if not _names(its) and re.search("[{}]", unquote(its)):  # a placeholder no rule reads
+                return False
+            its, text = text, its
+        first, *rest = (
+            re.escape("\0".join(read(part))) for part in _with_holes(its).split("{id}"))
+        # each placeholder takes the least it can, once: no backtracking on a key of many
+        holes = "".join(f"(?>.+?{part})" for part in rest[:-1]) + "".join(
+            f".+{part}" for part in rest[-1:])
+        return re.fullmatch(first + holes, "\0".join(read(text)), re.DOTALL) is not None
+
+    key = key.partition("#")[0]
+    if not key.lower().startswith(("http://", "https://")):
+        key = "{0.scheme}://{0.netloc}{1}".format(urlsplit(lead), key)
+    try:
+        if key.count("{id}") != 1 or _origin(key) != _origin(lead):
+            return ""
+    except ValueError:  # a key that is no URL
+        return ""
+    ours, theirs = _segments(key), _segments(lead)
+    said = len(ours) == len(theirs) and all(
+        covers(its, text, _frame) for its, text in zip(ours, theirs, strict=True))
+    if said and "?" in key:
+        mine, its_own = (_written(urlsplit(url).query) for url in (key, lead))
+        said = len(mine) == len(its_own) and all(
+            _value(name) == _value(own) and covers(its, text, _value)
+            for (name, its), (own, text) in zip(mine, its_own, strict=True))
+    return key if said else ""
+
+
+def _hole_of_key(asked: str, key: str) -> bool:
+    """R10 (PLAN §BH93.2), on two URLs of one lead: ``asked`` has its hole where ``key`` has its
+    ``{id}``. A placeholder that ``key`` names elsewhere says nothing: R7 and R8 have judged what is
+    written there. Any other text is the one of ``key``. Without ``?``, its path alone is read."""
+    def fits(mine: str, its: str, read: Callable[[str], list[str]]) -> bool:
+        if "{id}" not in its and _names(its):
+            return "{id}" not in mine
+        return read(mine) == read(its)
+
+    return all(fits(mine, its, _frame) for mine, its in zip(
+        _segments(asked), _segments(key), strict=True)) and ("?" not in key or all(
+            fits(val, its, _value) for (_, val), (_, its) in zip(
+                _written(urlsplit(asked).query), _written(urlsplit(key).query), strict=True)))
+
+
+def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
     """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
     id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
     comparison is against ``lead`` itself, NEVER a canonical form. Any rule not proven TRUE ⇒ FALSE
     ⇒ ``object_mismatch``. The shapes of R3 to R6 take any id for any other, so R7 and R8 also
     compare the texts: ``/shops/2/items/{id}`` is not ``/shops/1/items/{id}``, ``?shop=2&id={id}``
     is not ``?shop=1&id={id}``. A segment or a parameter varies only where the lead has its id
-    (``_same_path``, ``_same_query``). It compares two texts and knows nothing of the server: TRUE
-    is not a proof that the object is the same, FALSE may set a right URL aside; the known cases
-    are in PLAN §BH81.7, §BH88.7 and §BH89.7. Pure; cites nothing (rules R1–R8)."""
+    (``_same_path``, ``_same_query``). A lead without ``{id}`` may have several: one alone varies
+    (R9), the one where ``key``, its key in id_map, has its ``{id}`` (R10); when the key does not
+    say, any one of them. It compares two texts and knows nothing of the server: TRUE is not a
+    proof that the object is the same, FALSE may set a right URL aside; the known cases are in PLAN
+    §BH81.7, §BH88.7, §BH89.7 and §BH93.7. Pure; cites nothing (rules R1–R10)."""
     if "{id}" not in asked:                       # R1: the literal hole is required
         return False
     marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding
@@ -936,7 +1022,14 @@ def _targets_lead_object(asked: str, lead: str) -> bool:
         return False
     if _query_shape(a.query) != _query_shape(lead_split.query):  # R4
         return False
-    return _same_query(asked, lead)               # R8
+    if not _same_query(asked, lead):              # R8
+        return False
+    if "{id}" in lead.partition("#")[0]:
+        return True
+    if not _one_id(asked, lead):                  # R9
+        return False
+    said = _key_url(lead, key)
+    return not said or _hole_of_key(asked, said)  # R10
 
 
 class _BoundIdor:
@@ -944,11 +1037,12 @@ class _BoundIdor:
     from the configuration, whatever the model wrote or left out; and the model's URL is now JUDGED
     before the probe runs — it must aim at the OBJECT of the lead (``_targets_lead_object``)."""
 
-    def __init__(self, tool: Tool, claim: Mapping[str, Any]) -> None:
+    def __init__(self, tool: Tool, claim: Mapping[str, Any], key: str = "") -> None:
         self._tool = tool
-        self._fixed = {key: claim[key] for key in (
+        self._fixed = {name: claim[name] for name in (
             "identity_self", "identity_other", "id_self", "id_other")}
         self._lead = str(claim["url_template"])  # the template/object OF THE LEAD (= ep.url)
+        self._key = key  # the key of id_map (= ep.path)
         self.name = tool.name
         self.category = tool.category
 
@@ -957,7 +1051,8 @@ class _BoundIdor:
         # STOPPED, hyp. 1456). Present but not aiming at the lead object -> object_mismatch, the
         # probe is NOT run, so no request leaves and no evidence of a foreign object touches disk.
         asked = args.get("url_template")
-        if "url_template" not in args or _targets_lead_object(str(asked), self._lead):
+        if "url_template" not in args or _targets_lead_object(
+                str(asked), self._lead, self._key):
             return self._tool.run({**args, **self._fixed}, guard, ctx)
         return ToolResult(
             tool=self.name, summary="idor_probe: INCONCLUSIVE:object_mismatch",
@@ -965,13 +1060,13 @@ class _BoundIdor:
             raw_ref="", truncated=False, replay=None)
 
 
-def _bound_idor(deps: RuntimeDeps, claim: Mapping[str, Any]) -> RuntimeDeps:
+def _bound_idor(deps: RuntimeDeps, claim: Mapping[str, Any], key: str = "") -> RuntimeDeps:
     """``deps`` whose ``idor_probe`` is bound to the identities and ids of ``claim``. ``deps``
     itself does not change."""
     tool = deps.tools.get("idor_probe")
     if tool is None:
         return deps
-    return replace(deps, tools={**deps.tools, "idor_probe": _BoundIdor(tool, claim)})
+    return replace(deps, tools={**deps.tools, "idor_probe": _BoundIdor(tool, claim, key)})
 
 
 def hunt_idor_one(
@@ -987,7 +1082,7 @@ def hunt_idor_one(
         "identity_self": attacker, "identity_other": victim, "family": "idor",
     }
     steps = _subtask(
-        _bound_idor(deps, state), "hunter", "idor",
+        _bound_idor(deps, state, ep.path), "hunter", "idor",
         f"Test {ep.path} for IDOR (WSTG-ATHZ-04) with idor_probe using identities "
         f"{attacker} (self) and {victim} (other). Make one test, then finish.",
         _feedback_slice(state, feedback),
@@ -1068,7 +1163,7 @@ def validate_idor_one(
     )
     untestable = _untestable(deps, ep, (attacker, victim))
     steps = [] if untestable in _NOT_SENT else _subtask(
-        _bound_idor(deps, claim), "validator", "validate",
+        _bound_idor(deps, claim, ep.path), "validator", "validate",
         "Re-test this claim independently and emit a verdict.", {},
         base_messages=vctx,
         max_steps=max_steps,
