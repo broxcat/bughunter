@@ -924,36 +924,39 @@ def _one_id(asked: str, lead: str) -> bool:
                 for name in _names(its)}) < 2
 
 
-def _last_id(asked: str, lead: str) -> bool:
-    """R11 (PLAN §BH93.2), on two paths of as many segments, ``lead`` wholly concrete: no number of
-    ``lead`` follows the hole. The object is the last one, as where the tool itself writes the
-    ``{id}`` of a path it has seen (``verticals._templatise_last_int``)."""
-    ours = _segments(asked)
-    if "{id}" not in ours:
-        return True
-    after = (unquote(seg).partition(";")[0] for seg in _segments(lead)[ours.index("{id}") + 1:])
-    return not any(seg.isascii() and seg.isdigit() for seg in after)
-
-
 def _key_url(lead: str, key: str) -> str:
     """The whole URL of ``key``, the key of id_map, when it says which id of ``lead`` is the object:
-    it has one ``{id}`` and the shape of ``lead``, of its path alone if it has no ``?``. Else
+    it has one ``{id}``, and ``lead`` is one of its URLs, by its path alone if it has no ``?``. Else
     ``""``."""
+    def covers(its: str, text: str, read: Callable[[str], list[str]]) -> bool:
+        if _names(text):  # the lead has a placeholder there: the hole is its own, or any value fits
+            if "{id}" in its:
+                return read(_with_holes(its)) == read(_with_holes(text))
+            its, text = text, its
+        fixed = (re.escape("\0".join(read(part))) for part in _with_holes(its).split("{id}"))
+        return re.fullmatch("(?s:.+)".join(fixed), "\0".join(read(text))) is not None
+
     key = key.partition("#")[0]
     if not key.lower().startswith(("http://", "https://")):
         key = "{0.scheme}://{0.netloc}{1}".format(urlsplit(lead), key)
     try:
-        ours, theirs = urlsplit(key), urlsplit(lead)
-        same = (_origin(key) == _origin(lead)
-                and _path_shapes(ours.path) == _path_shapes(theirs.path)
-                and ("?" not in key or _query_shape(ours.query) == _query_shape(theirs.query)))
+        if key.count("{id}") != 1 or _origin(key) != _origin(lead):
+            return ""
     except ValueError:  # a key that is no URL
         return ""
-    return key if same and key.count("{id}") == 1 else ""
+    ours, theirs = _segments(key), _segments(lead)
+    said = len(ours) == len(theirs) and all(
+        covers(its, text, _frame) for its, text in zip(ours, theirs, strict=True))
+    if said and "?" in key:
+        mine, its_own = (_params(urlsplit(url).query) for url in (key, lead))
+        said = len(mine) == len(its_own) and all(
+            _value(name) == _value(own) and covers(its, text, _value)
+            for (name, its), (own, text) in zip(mine, its_own, strict=True))
+    return key if said else ""
 
 
 def _hole_of_key(asked: str, key: str) -> bool:
-    """R10 (PLAN §BH93.2), on two URLs of one shape: ``asked`` has its hole where ``key`` has its
+    """R10 (PLAN §BH93.2), on two URLs of one lead: ``asked`` has its hole where ``key`` has its
     ``{id}``. A placeholder that ``key`` names elsewhere says nothing: R7 and R8 have judged what is
     written there. Any other text is the one of ``key``. Without ``?``, its path alone is read."""
     def fits(mine: str, its: str, read: Callable[[str], list[str]]) -> bool:
@@ -963,8 +966,7 @@ def _hole_of_key(asked: str, key: str) -> bool:
 
     return all(fits(mine, its, _frame) for mine, its in zip(
         _segments(asked), _segments(key), strict=True)) and ("?" not in key or all(
-            _value(name) == _value(its_name) and fits(val, its, _value)
-            for (name, val), (its_name, its) in zip(
+            fits(val, its, _value) for (_, val), (_, its) in zip(
                 _params(urlsplit(asked).query), _params(urlsplit(key).query), strict=True)))
 
 
@@ -976,11 +978,10 @@ def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
     compare the texts: ``/shops/2/items/{id}`` is not ``/shops/1/items/{id}``, ``?shop=2&id={id}``
     is not ``?shop=1&id={id}``. A segment or a parameter varies only where the lead has its id
     (``_same_path``, ``_same_query``). A lead without ``{id}`` may have several: one alone varies
-    (R9), the one where ``key``, its key in id_map, has its ``{id}`` (R10), else, when they are all
-    concrete, the last number of the path (R11). It compares two texts and knows nothing of the
-    server: TRUE is not a proof that the object is the same, FALSE may set a right URL aside; the
-    known cases are in PLAN §BH81.7, §BH88.7, §BH89.7 and §BH93.7. Pure; cites nothing (rules
-    R1–R11)."""
+    (R9), the one where ``key``, its key in id_map, has its ``{id}`` (R10); when the key does not
+    say, any one of them. It compares two texts and knows nothing of the server: TRUE is not a
+    proof that the object is the same, FALSE may set a right URL aside; the known cases are in PLAN
+    §BH81.7, §BH88.7, §BH89.7 and §BH93.7. Pure; cites nothing (rules R1–R10)."""
     if "{id}" not in asked:                       # R1: the literal hole is required
         return False
     marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding
@@ -1000,9 +1001,8 @@ def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
         return True
     if not _one_id(asked, lead):                  # R9
         return False
-    if said := _key_url(lead, key):               # R10
-        return _hole_of_key(asked, said)
-    return "{id}" in _with_holes(lead.partition("#")[0]) or _last_id(asked, lead)  # R11
+    said = _key_url(lead, key)
+    return not said or _hole_of_key(asked, said)  # R10
 
 
 class _BoundIdor:
