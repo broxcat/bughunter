@@ -507,20 +507,31 @@ def _last_facts(steps: list[StepResult], tool: str) -> dict[str, Any] | None:
     return None
 
 
-def _deciding_facts(steps: list[StepResult], tool: str) -> dict[str, Any] | None:
+def _deciding_facts(
+        steps: list[StepResult], tool: str, lead: str, key: str) -> dict[str, Any] | None:
     """The facts an idor subtask is decided on: those of ``_last_facts``, unless that call was set
     aside for its URL (``object_mismatch``). It sent nothing, so it does not undo a flaw PROVEN by
     the last call that aimed at the lead. That call proves nothing ⇒ ``object_mismatch`` decides, as
     before: a refusal is not brought back, nor a proof that a later call at the lead contradicts
-    (PLAN §BH91.2)."""
+    (PLAN §BH91.2). Nor is a proof that a later call reads again, when its URL is not surely the one
+    of ``lead``: that call may have been the right one, and nobody saw its answer (PLAN §BH95.2)."""
     last = _last_facts(steps, tool)
     if last is None or last.get("unproven") != "object_mismatch":
         return last
-    aimed = _last_facts([step for step in steps if step.observation is not None
-                         and step.observation.facts.get("unproven") != "object_mismatch"], tool)
-    proven = (aimed is not None and aimed.get("cross_user_access") and aimed.get("captured")
+    calls = [(str(step.action.args.get("url_template")), step.observation)
+             for step in steps if step.action.tool == tool and step.observation is not None]
+    aside: list[str] = []
+    while calls and calls[-1][1].facts.get("unproven") == "object_mismatch":
+        aside.append(calls.pop()[0])
+    if not calls:
+        return last
+    asked, seen = calls[-1]
+    aimed = seen.facts_with_proof()
+    proven = (aimed.get("cross_user_access") and aimed.get("captured")
               and not aimed.get("unproven"))
-    return aimed if proven else last
+    kept = proven and (_certain(asked, lead, key)
+                       or not any(_reads_lead(other, lead) for other in aside))
+    return aimed if kept else last
 
 
 def _evidence(facts: Mapping[str, Any]) -> Evidence:
@@ -997,18 +1008,10 @@ def _hole_of_key(asked: str, key: str) -> bool:
                 _written(urlsplit(asked).query), _written(urlsplit(key).query), strict=True)))
 
 
-def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
-    """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
-    id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
-    comparison is against ``lead`` itself, NEVER a canonical form. Any rule not proven TRUE ⇒ FALSE
-    ⇒ ``object_mismatch``. The shapes of R3 to R6 take any id for any other, so R7 and R8 also
-    compare the texts: ``/shops/2/items/{id}`` is not ``/shops/1/items/{id}``, ``?shop=2&id={id}``
-    is not ``?shop=1&id={id}``. A segment or a parameter varies only where the lead has its id
-    (``_same_path``, ``_same_query``). A lead without ``{id}`` may have several: one alone varies
-    (R9), the one where ``key``, its key in id_map, has its ``{id}`` (R10); when the key does not
-    say, any one of them. It compares two texts and knows nothing of the server: TRUE is not a
-    proof that the object is the same, FALSE may set a right URL aside; the known cases are in PLAN
-    §BH81.7, §BH88.7, §BH89.7 and §BH93.7. Pure; cites nothing (rules R1–R10)."""
+def _reads_lead(asked: str, lead: str) -> bool:
+    """R1 to R8: is each piece of ``asked`` the one of ``lead``, or an id where the lead has one?
+    Not yet WHICH of its ids varies (R9, R10), nor in what order two parameters of one name are
+    (R12): a URL refused for that only still reads the lead (PLAN §BH95.2)."""
     if "{id}" not in asked:                       # R1: the literal hole is required
         return False
     marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding
@@ -1022,7 +1025,46 @@ def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
         return False
     if _query_shape(a.query) != _query_shape(lead_split.query):  # R4
         return False
-    if not _same_query(asked, lead):              # R8
+    return _same_query(asked, lead)               # R8
+
+
+def _in_order(asked: str, lead: str) -> bool:
+    """R12 (PLAN §BH95.2): the parameters of ONE name have the shapes of ``lead`` in the order
+    written. A server may keep the first or the last, so ``view=mine&view=public`` is not
+    ``view=public&view=mine``. Those of different names may move (hyp. 1535)."""
+    ours, theirs = ([(unquote_plus(name), _val_shape(unquote_plus(val)))
+                     for name, val in _written(urlsplit(url).query)] for url in (asked, lead))
+    return ours == theirs
+
+
+def _certain(asked: str, lead: str, key: str) -> bool:
+    """Is ``asked``, to the letter, the URL the operator wrote: ``lead`` when it has its ``{id}``,
+    else ``key`` when it speaks (``_key_url``), with the query of ``lead`` if it has none? Not if
+    another placeholder is left in it, even one no rule reads, ``{}`` or ``%7Buid%7D``: the operator
+    did not say what goes there. A fragment is never sent (PLAN §BH95.2)."""
+    sent = lead.partition("#")[0]
+    said = sent if "{id}" in sent else _key_url(sent, key)
+    if said and "?" not in said and "?" in sent:
+        said += "?" + sent.partition("?")[2]
+    rest = unquote(said.replace("{id}", "0"))
+    return (bool(said) and asked.partition("#")[0] == said
+            and not _names(rest) and not re.search("[{}<>]", rest))
+
+
+def _targets_lead_object(asked: str, lead: str, key: str = "") -> bool:
+    """Does the model's ``asked`` URL template (hole ``{id}``) aim at the OBJECT of ``lead`` (the
+    id_map key / record URL, from ``claim["url_template"]``), varying ONLY the identifier? The
+    comparison is against ``lead`` itself, NEVER a canonical form. Any rule not proven TRUE ⇒ FALSE
+    ⇒ ``object_mismatch``. The shapes of R3 to R6 take any id for any other, so R7 and R8 also
+    compare the texts: ``/shops/2/items/{id}`` is not ``/shops/1/items/{id}``, ``?shop=2&id={id}``
+    is not ``?shop=1&id={id}``. A segment or a parameter varies only where the lead has its id
+    (``_same_path``, ``_same_query``). A lead without ``{id}`` may have several: one alone varies
+    (R9), the one where ``key``, its key in id_map, has its ``{id}`` (R10); when the key does not
+    say, any one of them. Two parameters of one name keep their order (R12). It compares two texts
+    and knows nothing of the server: TRUE is not a proof that the object is the same, FALSE may set
+    a right URL aside; the known cases are in PLAN §BH81.7, §BH88.7, §BH89.7, §BH93.7 and §BH95.7.
+    Pure; cites nothing (rules R1–R10 and R12)."""
+    if not _reads_lead(asked, lead) or not _in_order(asked, lead):  # R1 to R8, R12
         return False
     if "{id}" in lead.partition("#")[0]:
         return True
@@ -1088,7 +1130,7 @@ def hunt_idor_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
-    facts = _deciding_facts(steps, "idor_probe")
+    facts = _deciding_facts(steps, "idor_probe", ep.url, ep.path)
     if facts is not None and facts.get("unproven"):
         # BH78 (PLAN §BH78.2 D): the probe ran and could prove nothing. No finding, no hypothesis,
         # and the endpoint stays untested: a repaired configuration takes it up again.
@@ -1168,7 +1210,7 @@ def validate_idor_one(
         base_messages=vctx,
         max_steps=max_steps,
     )
-    facts = _deciding_facts(steps, "idor_probe")
+    facts = _deciding_facts(steps, "idor_probe", ep.url, ep.path)
     confirmed = bool(facts and facts.get("cross_user_access") and facts.get("captured"))
     return _settle(
         deps.memory, deps.card.id, finding, "idor", facts, confirmed,

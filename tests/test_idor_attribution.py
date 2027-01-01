@@ -98,6 +98,18 @@ the lead by the shapes of R3 and R4; M171 its parameters paired as in R4, to kno
 where the hole is; M172 a piece compared with backtracking; M173 a brace that no rule reads taken
 for the text of a placeholder of the lead. (M159 to M162 are retired with their
 rule.)
+
+BH95 (PLAN §BH95.5), for BH91 and BH93 together. A false proof, ``/users/6/orders/{id}`` for
+``/users/{uid}/orders/{oid}``, was kept when the call that would have refuted it was now set aside,
+``/users/{id}/orders/{id}`` (hyp. 1556). And two parameters of ONE name keep their order:
+``page=order&page=book`` passed for ``page=book&page=order`` (hyp. 1522). I1178 is the rows BH95 of
+``TARGETS`` and ``URLS``, I1179 hyp. 1556 by every command, I1180 what is still kept, I1181 the
+functions alone, I1182 "never wider, nothing created". Mutants killed. The order: M174 no such rule;
+M175 that of ALL the parameters; M176 names not decoded, when compared or when sorted. The proof
+read again: M177 kept all the same; M178 whatever URL is set aside undoes it; M179 even a certain
+one; M181 only the LAST call set aside is read. A certain proof: M180 a copy that holds ``{uid}``;
+M182 whatever it is when the key says nothing. M183 ``ep.url`` or ``ep.path`` not given by ``hunt``,
+or by ``validate`` (4).
 """
 
 from __future__ import annotations
@@ -1156,6 +1168,10 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
     "a key that names the user: the hole there": (  # FP removed; M163
         "/users/{uid}/orders/{id}", "/users/5/orders/7", "/users/{id}/orders/7",
         MISMATCH, MISMATCH),
+    # BH95 (I1178): the parameters of one name keep their order, the last ``page`` wins here
+    "one name twice, the two values exchanged": (  # FP removed; M174
+        "/index?page=book&page=order&id={id}", None, "/index?page=order&page=book&id={id}",
+        MISMATCH, MISMATCH),
 }
 # the URL of the record, or the key -> the URL that finds the draft, when it is not the key. The
 # last is the wrong one: for that record the right one, ``{id}.json``, is refused (hyp. 1530)
@@ -1268,7 +1284,7 @@ def test_i1149_an_encoded_semicolon_on_the_server_it_misleads(
         code, {} if verdict is None else {"idor": verdict}, ["idor"] * tested, [])
 
 
-# --- the pure predicate, both directions (PLAN §BH80.2 B, §BH88.2, §BH89.2, §BH93.2) ------------
+# --- the pure predicate, both directions (PLAN §BH80.2 B, §BH88.2, §BH89.2, §BH93.2, §BH95.2)
 _H: Final = "http://h.test"
 # name -> (what the model asks, the lead template/object, is it the lead's object?)
 TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
@@ -1498,7 +1514,7 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("tab=<b;{{id}}>", "tab=<b;{{id}}>", True),  # M74
            # G2: the order, whatever separates
            ("view=mine&tab=x;view=public", "tab=x;view=public&view=mine", False),
-           ("view=mine&view=public&x=a;b", "view=public&view=mine&x=a;b", False),  # M70
+           ("view=mine&view=public&x=a;b", "view=public&view=mine&x=a;b", False),  # M70 with M174
            ("view=mine&tab=x%3Bview=public", "tab=x%3Bview=public&view=mine", False),
            ("tab=x%3Bview=mine&view=old", "view=old&tab=x%3Bview=mine", False),
            # G3: which separator is where
@@ -1507,7 +1523,7 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            # LIMIT: refused though most servers read the same (hyp. 1516)
            ("a=1&tab=x;view=mine", "tab=x;view=mine&a=1", False),
            ("tab=1;v=2&", "tab=1;v=2", False),
-           ("x=a;b&c=1&&d=2", "x=a;b&&c=1&d=2", False),  # M75
+           ("x=a;b&c=1&&d=2", "x=a;b&&c=1&d=2", False),  # M70, M75
            # the same query, written otherwise
            ("tab=1%3Bview=mine", "tab=1%3Bview=mine", True),
            ("tab=1%3bview=mine", "tab=1%3Bview=mine", True),  # M73
@@ -1515,10 +1531,9 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("tab=1;v=a%20b", "tab=1;v=a+b", True),  # M77
            ("tab=1;{id}", "tab=1;{u}", True),  # M69
            ("uid=5&x=a;b", "uid={uid}&x=a;b", True),  # M76
-           # no ; at all: nothing moved. LIMIT: the order of a repeated name is lost
-           # when its shapes differ (hyp. 1522)
+           # no ; at all: nothing moved, until BH95 for the order of a repeated name (hyp. 1522)
            ("a=1&", "a=1", True),  # M71
-           ("page=order&page=book", "page=book&page=order", True),  # M71
+           ("page=order&page=book", "page=book&page=order", False),  # M174
        )},
     # BH89 (I1156, PLAN §BH89.3): R8, a concrete parameter of the query does not vary
     **{f"query: {asked} for {lead}": (_H + asked, _H + lead, expected)
@@ -1586,7 +1601,6 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("/i?shop={id}&id=7", "/i?shop=1&id=7"),  # hyp. 1530
            ("/i?uid=6&id={id}&x=a;b", "/i?uid={uid}&id={id}&x=a;b"),  # hyp. 1533; M142
            ("/i?view&id={id}", "/i?view=&id={id}"),  # hyp. 1524
-           ("/i?id={id}&id=x", "/i?id=x&id={id}"),  # hyp. 1522; M147
            ("/i?b=1&a=1%26b=2&id={id}", "/i?a=1%26b=2&b=1&id={id}"),  # hyp. 1535
        )},
     # BH93 (I1174, PLAN §BH93.3): a lead without {id}, no key. R9, the holes stand for one name
@@ -1612,6 +1626,17 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
            ("/o/{id}/page/2", "/o/7/page/2", True),
            ("/shops/{id}/items/7.json", "/shops/1/items/7.json", True),  # LIMIT
            ("/shops/{id}/items/7-blue", "/shops/1/items/7-blue", True),  # LIMIT
+       )},
+    # BH95 (I1178, PLAN §BH95.3): R12, the parameters of ONE name keep their order (hyp. 1522)
+    **{f"order: {asked} for {lead}": (_H + asked, _H + lead, expected)
+       for asked, lead, expected in (
+           ("/i?id={id}&id=x", "/i?id=x&id={id}", False),  # M174; LIMIT of BH89
+           ("/i?view=mine&view=public&id={id}", "/i?view=public&view=mine&id={id}", False),
+           ("/i?a=x&%61=1&id={id}", "/i?a=1&a=x&id={id}", False),  # M176, sorted
+           ("/i?view=public&id={id}&view=mine", "/i?view=public&view=mine&id={id}", True),  # M175
+           ("/i?k={id}&k=open", "/i?k=7&k=open", True),
+           ("/i?k=open&k={id}", "/i?k=7&k=open", False),  # M174
+           ("/i?shop=1&Shop=2&id={id}", "/i?Shop=2&shop=1&id={id}", True),  # LIMIT, hyp. 1535
        )},
 }
 
@@ -2332,9 +2357,214 @@ def test_i1173_the_call_that_decides(case: str) -> None:
     facts, decides = DECIDES[case]
     numbered = [None if f is None else {**f, "n": n} for n, f in enumerate(facts)]
     steps = [step(n, "idor_probe", f) for n, f in enumerate(numbered)]
-    found = pipeline._deciding_facts(steps, "idor_probe")
+    found = pipeline._deciding_facts(steps, "idor_probe", f"{_H}/o/{{id}}", "/o/{id}")
     assert found == (None if decides is None else numbered[decides])
     # what another tool saw never decides, wherever it is
     other = step(9, "http_probe", {**_SEEN, "n": 9})
     for mixed in ([other, *steps], [*steps, other], [*steps[:-1], other, *steps[-1:]]):
-        assert pipeline._deciding_facts(mixed, "idor_probe") == found
+        assert pipeline._deciding_facts(
+            mixed, "idor_probe", f"{_H}/o/{{id}}", "/o/{id}") == found
+
+
+# === BH95: a proof read again is not kept ======================================================
+_TWO_NAMES: Final = "/users/{uid}/orders/{oid}"
+_WRONG: Final = "/users/6/orders/{id}"  # the orders of another user: every user may read them
+_AGAIN: Final = "/users/{id}/orders/{id}"  # R9 sets it aside
+_VIEWS: Final = "/i?view=public&view=mine&id={id}"
+_MOVED: Final = "/i?view=mine&view=public&id={id}"  # R12 sets it aside
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("lead,asked,rows", [
+    (_TWO_NAMES, [_WRONG, _AGAIN], MISMATCH),  # M177
+    (_TWO_NAMES, [_WRONG, _AGAIN, "/lib/{id}"], MISMATCH),  # M181
+    # the second is the right one, when the cart has the number of the user (hyp. 1554)
+    ("/users/{uid}/carts/{cid}", ["/users/6/carts/{id}", "/users/{id}/carts/{id}"], MISMATCH),
+    (_TWO_NAMES, [_WRONG], FOUND),  # witness: the false proof ALONE still confirms (hyp. 1527)
+], ids=["read again", "read again, then a catalogue", "the right one", "alone"])
+def test_i1179_a_false_proof_read_again_is_not_kept(
+        lead: str, asked: list[str], rows: tuple[Row, ...], command: str, lab: Bench) -> None:
+    """A server that keeps its users apart (hyp. 1556): the call that would refute the proof sends
+    nothing, so nothing is concluded (M177, M181, M182, M183 on ``ep.url``)."""
+    lab.config(id_map={lead: [1, 2]}, attacker="opA", victim="opB")
+    if command != "hunt":  # a real draft, found at the right URL
+        _shop(lab.site, flawed=True)
+        lab.go("hunt", Turns(lab.site, [asked[0].replace("6", "5")]))
+        assert lab.findings() == ["draft"]
+    _shop(lab.site, flawed=False)
+    ran, _ = lab.go(command, Turns(lab.site, asked))
+    assert _gives(lab, ran) == rows[["hunt", *VALIDATES].index(command)]
+    assert _told(ran) == (
+        [_line("object_mismatch")] if command == "hunt" and rows is MISMATCH else [])
+    # the first call did see what it took for the flaw, and no other was sent; a campaign takes up
+    # once more a draft left inconclusive
+    assert [(a.path, a.status) for a in ran.asked] == [
+        (asked[0].replace("{id}", str(n)), status)
+        for n, status in ((1, 200), (2, 200), (2, 200), (2, 401))] * (
+            2 if command == "campaign" and rows is MISMATCH else 1)
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("key,record,asked", [
+    (_TWO_NAMES, None, ["/users/5/orders/{id}", "/lib/{id}"]),  # M178
+    (_VIEWS, None, [_VIEWS, _MOVED]),  # M179
+    ("/shops/1/items/{id}", "/shops/1/items/7",  # M179, M183 on ``ep.path``
+     ["/shops/1/items/{id}", "/shops/{id}/items/7"]),
+], ids=["another page", "the very lead", "the very key"])
+def test_i1180_what_is_still_kept(
+        key: str, record: str | None, asked: list[str], command: str, lab: Bench) -> None:
+    """A server that has the flaw: another page says nothing of the proof, and the very URL the
+    operator wrote is not undone by one that only reads the lead again."""
+    if record is not None:
+        memory = cli._memory(TARGET)
+        memory.add_endpoint(Endpoint(
+            id=memory.new_id("ep"), ts="", method="GET", url=lab.site.origin + record,
+            host=TARGET, path=key, auth=True, source="katana"))
+    lab.config(id_map={key: [1, 2]}, attacker="opA", victim="opB")
+    (_anywhere if key == _VIEWS else _shop)(lab.site, flawed=True)
+    if command != "hunt":
+        lab.go("hunt", Turns(lab.site, asked[:1]))
+        assert lab.findings() == ["draft"]
+    ran, _ = lab.go(command, Turns(lab.site, asked))
+    assert _gives(lab, ran) == FOUND[["hunt", *VALIDATES].index(command)]
+    assert _told(ran) == [] and {a.path for a in ran.asked} == {
+        asked[0].replace("{id}", str(n)) for n in (1, 2)}
+
+
+# (what the model asks, the lead, the key, is it to the letter what the operator wrote?)
+CERTAIN: Final[tuple[tuple[str, str, str, bool], ...]] = (
+    # the lead has its {id}: the lead, whatever the key
+    ("/o/{id}", "/o/{id}", "", True),
+    ("/o/{id}", "/o/{id}", "/other/{id}", True),
+    ("/o/{id}#a", "/o/{id}#{b}", "", True),  # a fragment is never sent
+    ("/o/{id}/", "/o/{id}", "", False),
+    ("/%6F/{id}", "/o/{id}", "", False),
+    ("/i?id={id}&shop=1", "/i?shop=1&id={id}", "", False),
+    (_VIEWS, _VIEWS, "", True),
+    (_MOVED, _VIEWS, "", False),
+    # it has not: the key, if it speaks
+    ("/o/{id}", "/o/7", "/o/{id}", True),
+    ("/o/{id}", "/o/7", _H + "/o/{id}", True),
+    ("/users/5/orders/{id}", _TWO_NAMES, "/users/5/orders/{id}", True),
+    ("/o/{id}", "/o/7#{id}", "", False),
+    ("/o/{id}", "/o/7", "/o/7", False),  # M182
+    (_WRONG, _TWO_NAMES, _TWO_NAMES, False),  # M182
+    ("/s/{id}", "/o/7", "/s/{id}", False),  # M182; the key of another endpoint
+    ("/shops/{id}/items/7", "/shops/1/items/7", "/shops/1/items/{id}", False),
+    # with the query of the lead, when the key has none
+    ("/o/{id}?page=2", "/o/7?page=2", "/o/{id}", True),
+    ("/o/{id}", "/o/7?page=2", "/o/{id}", False),
+    ("/o/{id}?page=3", "/o/7?page=2", "/o/{id}", False),
+    ("/i?shop=1&id={id}", "/i?shop=1&id=7", "/i?shop=1&id={id}", True),
+    # another placeholder is left: the operator did not say what goes there
+    *((asked, asked, "", False) for asked in (
+        "/users/{uid}/orders/{id}", "/users/:uid/orders/{id}", "/users/<int:uid>/orders/{id}",
+        "/users/{}/orders/{id}", "/users/%7Buid%7D/orders/{id}", "/users/%3Auid/orders/{id}",
+        "/i?uid={uid}&id={id}", "/i?uid=<uid?>&id={id}", "/o/{{id}}")),  # M180
+    ("/users/{uid}/orders/{id}", "/users/5/orders/7", "/users/{uid}/orders/{id}", False),  # M180
+    ("/o/{id}?uid={uid}", "/o/{oid}?uid={uid}", "/o/{id}", False),  # M180
+)
+
+
+@pytest.mark.parametrize("asked,lead,key,expected", CERTAIN)
+def test_i1181_a_certain_url_is_the_one_the_operator_wrote(
+        asked: str, lead: str, key: str, expected: bool) -> None:
+    assert pipeline._certain(_H + asked, _H + lead, key) is expected
+
+
+def _calls(*made: tuple[str | None, dict[str, Any]]) -> list[StepResult]:
+    """One call of the probe per (URL, facts), numbered; no URL: the argument is left out."""
+    return [StepResult(n, ToolCall("idor_probe", {} if url is None else {"url_template": _H + url}),
+                       ToolResult(tool="idor_probe", summary="", facts={**facts, "n": n},
+                                  raw_ref="", truncated=False), None, False)
+            for n, (url, facts) in enumerate(made)]
+
+
+_ONE_NAME: Final = "/i?uid={uid}&view=public&view=mine&id={id}"
+_ONE_MOVED: Final = "/i?uid={uid}&view=mine&view=public&id={id}"
+# case -> (the lead, the key, the calls, the one that decides)
+AGAIN: Final[dict[str, tuple[str, str, list[tuple[str | None, dict[str, Any]]], int]]] = {
+    "after": (_TWO_NAMES, "", [(_WRONG, _SEEN), (_AGAIN, _ASIDE)], 1),  # M177
+    "after, not the last": (  # M181
+        _TWO_NAMES, "", [(_WRONG, _SEEN), (_AGAIN, _ASIDE), ("/lib/{id}", _ASIDE)], 2),
+    "after, the last": (
+        _TWO_NAMES, "", [(_WRONG, _SEEN), ("/lib/{id}", _ASIDE), (_AGAIN, _ASIDE)], 2),
+    "before": (  # only what follows the proof counts
+        _TWO_NAMES, "", [(_AGAIN, _ASIDE), (_WRONG, _SEEN), ("/lib/{id}", _ASIDE)], 1),
+    "between two proofs": (_TWO_NAMES, "", [
+        (_WRONG, _SEEN), (_AGAIN, _ASIDE), (_WRONG, _SEEN), ("/lib/{id}", _ASIDE)], 2),
+    "another page": (_TWO_NAMES, "", [(_WRONG, _SEEN), ("/lib/{id}", _ASIDE)], 0),  # M178
+    "no URL": (_TWO_NAMES, "", [(_WRONG, _SEEN), (None, _ASIDE)], 0),
+    "a proof without its URL": (_O, "", [(None, _SEEN), (_O, _ASIDE)], 1),
+    "the very lead": (_VIEWS, "", [(_VIEWS, _SEEN), (_MOVED, _ASIDE)], 0),  # M179
+    "the lead written otherwise": (  # M147: the one moved reads the lead, whatever its shapes
+        _VIEWS, "", [("/i?id={id}&view=public&view=mine", _SEEN), (_MOVED, _ASIDE)], 1),
+    "the very lead, with another placeholder": (  # M180
+        _ONE_NAME, "", [(_ONE_NAME, _SEEN), (_ONE_MOVED, _ASIDE)], 1),
+    "the very key": ("/shops/1/items/7", "/shops/1/items/{id}", [
+        ("/shops/1/items/{id}", _SEEN), ("/shops/{id}/items/7", _ASIDE)], 0),  # M179
+    "a key that says nothing": (  # M182
+        _TWO_NAMES, _TWO_NAMES, [("/users/5/orders/{id}", _SEEN), (_AGAIN, _ASIDE)], 1),
+}
+
+
+@pytest.mark.parametrize("case", AGAIN)
+def test_i1181_the_call_that_decides_when_the_lead_is_read_again(case: str) -> None:
+    lead, key, made, decides = AGAIN[case]
+    found = pipeline._deciding_facts(_calls(*made), "idor_probe", _H + lead, key)
+    assert found is not None and found["n"] == decides
+
+
+def test_i1182_never_wider_than_without_the_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every URL of a model against every lead, a name given twice: a pair accepted today is
+    accepted without R12. Witness: some pair is refused by it."""
+    urls = [_H + template.format(*some)
+            for template in ("/i?k={}&k={}", "/i?k={}&%6B={}", "/i?k={}&j=1&k={}")
+            for some in itertools.product((*_FEW, "7;v=1"), repeat=2)]
+    pairs = [(asked, lead) for asked in urls if "{id}" in asked for lead in urls]
+    now = {pair for pair in pairs if pipeline._targets_lead_object(*pair)}
+    monkeypatch.setattr(pipeline, "_in_order", lambda _asked, _lead: True)
+    assert now < {pair for pair in pairs if pipeline._targets_lead_object(*pair)}
+
+
+# (the lead, the key, what the model may ask)
+_PLAYED: Final[tuple[tuple[str, str, tuple[str, ...]], ...]] = (
+    (_TWO_NAMES, "", (_WRONG, "/users/5/orders/{id}", _AGAIN, "/lib/{id}")),
+    (_TWO_NAMES, "/users/5/orders/{id}", (_WRONG, "/users/5/orders/{id}", _AGAIN, "/lib/{id}")),
+    (_VIEWS, "", (_VIEWS, _MOVED, "/i?id={id}&view=public&view=mine", "/lib/{id}")),
+    (_ONE_NAME, "", (_ONE_NAME, _ONE_MOVED, _VIEWS)),
+    ("/shops/1/items/7", "/shops/1/items/{id}",
+     ("/shops/1/items/{id}", "/shops/%31/items/{id}", "/shops/{id}/items/7", "/lib/{id}")),
+)
+
+
+def test_i1182_no_confirmation_is_created() -> None:
+    """Every suite of one to three calls: one confirmed by a proof that is not certain is confirmed
+    too when the URLs are judged by R1 to R8 alone, and the last call that is not set aside decides,
+    as with BH91 on main. That rule is WRITTEN here, never read from the code. Witnesses: some suite
+    is confirmed by a certain proof only, some is no longer confirmed (M177)."""
+    def last(made: tuple[tuple[str, dict[str, Any]], ...], held: dict[str, bool]) -> bool:
+        kept = [facts for url, facts in made if held[url]]
+        return bool(kept) and kept[-1] is _SEEN
+
+    doubt = {**_SEEN, "unproven": "identity_shared"}
+    created, by_certain, undone = [], 0, 0
+    for lead, key, urls in _PLAYED:
+        reads = {url: pipeline._reads_lead(_H + url, _H + lead) for url in urls}
+        aims = {url: pipeline._targets_lead_object(_H + url, _H + lead, key) for url in urls}
+        some = [*itertools.product(urls, (_SEEN, _DENIED, doubt))]
+        for made in itertools.chain.from_iterable(
+                itertools.product(some, repeat=n) for n in (1, 2, 3)):
+            found = pipeline._deciding_facts(_calls(*(
+                (url, facts if aims[url] else _ASIDE) for url, facts in made)),
+                "idor_probe", _H + lead, key)
+            assert found is not None
+            confirmed = found["cross_user_access"] and not found["unproven"]
+            undone += last(made, aims) and not confirmed
+            if confirmed and not last(made, reads):
+                if pipeline._certain(_H + made[found["n"]][0], _H + lead, key):
+                    by_certain += 1
+                else:
+                    created.append((lead, key, made))
+            assert not confirmed or last(made, aims)  # nor anything BH91 would not keep
+    assert created == [] and by_certain > 0 and undone > 0
