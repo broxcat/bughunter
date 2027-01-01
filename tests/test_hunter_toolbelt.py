@@ -899,6 +899,9 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/skills/lanes/INPV-05.6/SKILL.md",
         # BH94 (PLAN §BH94.4): per-FILE, compensated by I1188
         "tests/test_hunt_proof_then_error.py",
+        # BH97 (PLAN §BH97.4): the NEW facts-None unit assert; pipeline.py/
+        # test_hunt_proof_then_error.py/test_idor_attribution.py already allowed above
+        "tests/test_pipeline_decide.py",
     }
     assert changed <= allowed, changed - allowed
 

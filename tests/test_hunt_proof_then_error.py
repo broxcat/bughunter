@@ -3,18 +3,24 @@
 A hunt was decided on the facts of its last call, where a 429, a 500, a 503 or an expired session
 read as a refusal: the hypothesis was rejected, the draft never written, and the endpoint marked
 tested, so that no later hunt took it up. The proof is now kept, in a draft marked
-``INCONCLUSIVE:<reason>``, and the endpoint stays to be tested. The judge of what an error is is the
+``INCONCLUSIVE:<reason>``, and (BH97, hyp. 1562) the endpoint is marked tested: a kept proof is a
+real probe result, so a later hunt does not re-open it and no campaign omits the confirmed flaw.
+The judge of what an error is is the
 one of ``validate`` (BH84): I1187 holds the two side by side. The other half matters as much: what
 no proof precedes, and what a real answer refutes, is as it was at 3cf40e8 (I1185, I1186).
 
 The commands are the real ones, against the loopback server of BH77 and its eleven flaws.
 
-Mutants killed (PLAN §BH94.5): M184 no such rule; M185 the endpoint marked tested; M186 the draft
+Mutants killed (PLAN §BH94.5, BH97): M184 no such rule; M185 the spared confirmation leaves the
+endpoint untested (the old ``if held is None`` guard kept), so a later hunt re-drafts
+it (hyp. 1562); M186 the draft
 not marked; M187 marked as it is written, so each later hunt adds a twin; M188 a refutation taken
 for an error; M189 the last call alone read; M190 ``captured``, M191 ``unproven`` ignored; M192 the
 ``url``, the ``param`` or the ``method`` of the proof not compared; M193 idor: ``_certain``, or the
 URL of the error, ignored; M194 the reason of the first error; M195 ``evidence_ref`` of the proof;
-M196 ``independent``; M197 no label for csrf, whose expired session is then not seen.
+M196 ``independent``; M197 no label for csrf, whose expired session is then not seen; M198 the
+endpoint marked tested when no probe ran (the ``facts is None`` branch), so a transient no-facts
+error (scope/rate-limit/hang-up) suppresses re-testing forever (BH97, hyp. 1488/1563).
 """
 
 from __future__ import annotations
@@ -126,7 +132,7 @@ def _told(ran: Any, family: str) -> list[str]:
 
 def _line(family: str, reason: str) -> str:
     return (f"{family}: INCONCLUSIVE:{reason} : faille prouvée, puis une erreur qui ne la réfute "
-            "pas ; draft gardé, endpoint à tester de nouveau")
+            "pas ; draft gardé, endpoint marqué testé")
 
 
 # === I1183 kept ===============================================================================
@@ -140,7 +146,7 @@ ERRORS: Final[dict[Mood, str]] = {**bh77.CODES, "S401": "session_expired",
 def test_i1183_a_proven_flaw_outlives_an_error(family: str, error: Mood, bench: Bench) -> None:
     bench.config(family)
     ran, model = _hunt(bench, "C", error)
-    assert _after(bench) == (["confirmed"], [_marked(ERRORS[error])], [])
+    assert _after(bench) == (["confirmed"], [_marked(ERRORS[error])], [family])
     assert _told(ran, family) == [_line(family, ERRORS[error])]
     first, last = bench.rows("findings.jsonl")
     assert first["validator"] is None and last["id"] == first["id"]
@@ -165,35 +171,29 @@ def test_i1183_the_last_proof_and_the_last_error(
         bench.forget()
         bench.config(family)
         ran, model = _hunt(bench, *turns)
-        assert _after(bench) == (["confirmed"], [_marked(reason)], [])
+        assert _after(bench) == (["confirmed"], [_marked(reason)], [family])
         assert _told(ran, family) == [_line(family, reason)]
         last = bench.rows("findings.jsonl")[-1]
         proof = max(n for n, mood in enumerate(turns) if mood == "C")
         assert Path(last["evidence"]["response_ref"]) in model.raw[proof + 1] - model.raw[proof]
 
 
-# === I1184 the endpoint is taken up again =====================================================
+# === I1184 the kept proof marks the endpoint tested (BH97, hyp. 1562) =========================
 
 
 @pytest.mark.parametrize("family", FAMILIES)
 def test_i1184_the_next_hunt_concludes(family: str, bench: Bench) -> None:
+    """BH97: a proof kept despite a trailing error marks the endpoint tested, so a later hunt does
+    not re-open it — the INCONCLUSIVE draft is not re-drafted and no twin appears (M185, M187)."""
     bench.config(family)
-    _hunt(bench, "C", 500)
-    _hunt(bench, "C", 429)  # again in error: no twin (M187)
+    _hunt(bench, "C", 500)  # a proof, then an error: the draft is kept INCONCLUSIVE...
     (one,) = {f["id"] for f in bench.rows("findings.jsonl")}
-    assert _after(bench) == (["confirmed"] * 2, [_marked("rate_limited")], [])
-    held = bench.ledger()
-    endpoints = (bench.folder / "endpoints.jsonl").read_bytes()
-    _hunt(bench, "C")  # the server is back
-    assert {f["id"] for f in bench.rows("findings.jsonl")} == {one}
-    assert _after(bench)[1:] == ([("draft", None)], [family])
-    (bench.folder / "findings.jsonl").write_bytes(held)
-    (bench.folder / "endpoints.jsonl").write_bytes(endpoints)
-    _hunt(bench, "D")  # it is back, and repaired: a refusal withdraws no draft, ``validate`` does
-    assert _after(bench)[0][-1] == "rejected"
-    assert _after(bench)[1:] == ([_marked("rate_limited")], [family])
-    _hunt(bench, "D", command="validate")
-    assert bench.verdicts() == {family: REJECTED}
+    assert _after(bench) == (["confirmed"], [_marked("server_error")], [family])
+    kept = bench.ledger()
+    _hunt(bench, "C")  # ...and the endpoint is tested: a later hunt, healthy server, skips it
+    assert {f["id"] for f in bench.rows("findings.jsonl")} == {one}  # no twin (M187)
+    assert bench.ledger() == kept  # nothing re-drafted nor overwritten (M185)
+    assert _after(bench) == (["confirmed"], [_marked("server_error")], [family])
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -213,6 +213,22 @@ def test_i1184_a_new_campaign_goes_through(family: str, bench: Bench) -> None:
     bench.config(family)
     _hunt(bench, "C", 500, ".", "C", command="campaign")
     assert bench.verdicts() == {family: CONFIRMED}
+
+
+# === I1189 a hunt that never probes leaves the endpoint open (BH97 mutant M198) ===============
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_i1189_no_facts_leaves_the_endpoint_open(family: str, bench: Bench) -> None:
+    """M198: the model finishes without a probe, so the hunt has no facts (``_deciding_facts``
+    yields None). The endpoint is NOT marked tested — nothing is confirmed, drafted or frozen —
+    and a later proof-then-error hunt on the SAME endpoint still drafts, is kept INCONCLUSIVE, and
+    only THEN marks it tested: the no-proof error case stays genuinely re-openable (BH97)."""
+    bench.config(family)
+    _hunt(bench, ".")  # straight to final: no probe is ever called -> facts is None
+    assert _after(bench) == ([], [], [])  # no hypothesis, no finding, endpoint still untested
+    _hunt(bench, "C", 500)  # the same endpoint is still open: a kept proof now marks it tested
+    assert _after(bench) == (["confirmed"], [_marked("server_error")], [family])
 
 
 # === I1185 nothing is kept without a proof, nor after a refutation ============================
@@ -273,18 +289,18 @@ def test_i1186_a_proof_of_something_else_is_not_kept(
     assert _after(bench) == (["rejected"], [], [family]) and _told(ran, family) == []
     bench.forget()
     _hunt(bench, "C", (500, {name: other}))  # it is the proof that must be the one of the target
-    assert _after(bench) == (["confirmed"], [_marked("server_error")], [])
+    assert _after(bench) == (["confirmed"], [_marked("server_error")], [family])
 
 
 @pytest.mark.parametrize("family", TEN)
 def test_i1186_a_method_in_lower_case_is_the_same_request(family: str, bench: Bench) -> None:
     bench.config(family)
     _hunt(bench, ("C", {"method": "get"}), 500)
-    assert _after(bench) == (["confirmed"], [_marked("server_error")], [])
+    assert _after(bench) == (["confirmed"], [_marked("server_error")], [family])
 
 
 _ORDERS: Final = "/users/5/orders/{id}"
-_KEPT: Final = (["confirmed"], [_marked("server_error")], False)
+_KEPT: Final = (["confirmed"], [_marked("server_error")], True)  # BH97: the kept proof marks tested
 _ASIDE: Final[tuple[list[str], list[Any], bool]] = ([], [], False)  # object_mismatch decides
 # key of id_map, url of the record when it is another, the calls, what is left
 AIMED: Final[dict[str, tuple[str, str | None, list[tuple[Mood, str]], Any]]] = {
@@ -428,7 +444,7 @@ def test_i1188_the_function_alone(family: str) -> None:
 def test_i1188_a_csrf_names_who_proved_it(proven: str, then: str, bench: Bench) -> None:
     bench.config("csrf")
     _hunt(bench, ("C", {"identity": proven}), (500, {"identity": then}))
-    assert _after(bench) == (["confirmed"], [_marked("server_error")], [])
+    assert _after(bench) == (["confirmed"], [_marked("server_error")], ["csrf"])
     (draft,) = cli._memory(bh77.TARGET).findings()
     assert pipeline.proven_labels(draft) == (proven,)
     assert draft.repro_steps[0].startswith(f"Authenticate as {proven} ")

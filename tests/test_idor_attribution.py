@@ -2208,8 +2208,9 @@ def test_i1159_an_exact_copy_has_the_same_query() -> None:
 _FRESH: Final = "campaign without a draft"
 EVERY: Final = ("hunt", *VALIDATES, _FRESH)
 _BROKEN: Final[tuple[Row, ...]] = (
-    (0, _marked("server_error"), False),  # BH94: the proof is kept, the endpoint still to be tested
-    *[(0, _marked("server_error"), True)] * 2,
+    # BH97 (hyp. 1562): the proof is kept AND the endpoint is marked tested, so a later hunt
+    # does not re-open it; validate still promotes/holds the kept draft.
+    *[(0, _marked("server_error"), True)] * 3,
     (11, _marked("server_error"), True))
 # as FOUND, NOTHING and MISMATCH: ``hunt``, then each of VALIDATES on a real draft
 NOT_KEPT: Final[dict[str, tuple[Row, ...]]] = {

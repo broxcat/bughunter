@@ -294,7 +294,8 @@ def digest_facts(family: Family, facts: Mapping[str, Any] | None) -> FactsDigest
 class HuntOutcome:
     endpoint_id: str
     family: Family
-    # False => endpoint NOT frozen; nor is it when ``finding`` is marked INCONCLUSIVE (BH94)
+    # False => endpoint NOT frozen (no probe result). A kept INCONCLUSIVE proof DOES
+    # freeze the endpoint: it is a real probe result (BH97).
     probed: bool
     positive: bool                   # the family signal
     hypothesis: Hypothesis | None    # written iff probed
@@ -1138,7 +1139,7 @@ def _save_draft(
     if held is None or saved.status != "draft":
         return saved
     print(f"{family}: {held.verdict} : faille prouvée, puis une erreur qui ne la réfute pas ; "
-          "draft gardé, endpoint à tester de nouveau", file=sys.stderr)
+          "draft gardé, endpoint marqué testé", file=sys.stderr)
     return memory.add_finding(replace(saved, ts="", validator=held))
 
 
@@ -1217,12 +1218,13 @@ def hunt_idor_one(
                            scope_refused=_scope_refused(steps, facts),
                            partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    # A real probe result (positive or negative) marks the endpoint tested for idor
-    # (append-only update; folds last-wins).
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        deps.memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "idor"}))
-        )
+    # Append-only update of ``tested_for`` (folds last-wins).
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "idor"}))
+    )
     cross = bool(facts.get("cross_user_access"))
     hyp = deps.memory.add_hypothesis(
         Hypothesis(
@@ -1369,12 +1371,13 @@ def decide_hunt_cmdi(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    # A real probe result (positive or negative) marks the endpoint tested for cmdi
-    # (append-only update; folds last-wins).
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
-        )
+    # Append-only update of ``tested_for`` (folds last-wins).
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cmdi"}))
+    )
     executed = bool(facts.get("executed"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -1569,10 +1572,12 @@ def decide_hunt_xss(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "xss"}))
+    )
     reflected = bool(facts.get("reflected_unescaped"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -1769,10 +1774,12 @@ def decide_hunt_ssti(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "ssti"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "ssti"}))
+    )
     evaluated = bool(facts.get("evaluated"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -1973,10 +1980,12 @@ def decide_hunt_open_redirect(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "open_redirect"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "open_redirect"}))
+    )
     redirected = bool(facts.get("redirected_offsite"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -2172,10 +2181,12 @@ def decide_hunt_cors(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cors"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "cors"}))
+    )
     reflected = bool(facts.get("reflected_with_credentials"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -2369,10 +2380,12 @@ def decide_hunt_path_traversal(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "path_traversal"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "path_traversal"}))
+    )
     traversed = bool(facts.get("traversed"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -2571,10 +2584,12 @@ def decide_hunt_nosqli(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "nosqli"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "nosqli"}))
+    )
     confirmed_signal = bool(facts.get("confirmed"))
     hyp = memory.add_hypothesis(
         Hypothesis(
@@ -2811,10 +2826,12 @@ def hunt_jwt_one(
                            scope_refused=_scope_refused(steps, facts),
                            partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        deps.memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "jwt"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "jwt"}))
+    )
     accepted = bool(facts.get("accepted"))
     hyp = deps.memory.add_hypothesis(
         Hypothesis(
@@ -2972,10 +2989,12 @@ def hunt_csrf_one(
                            scope_refused=_scope_refused(steps, facts),
                            partial_refused=_partial_refused(steps, facts),
                            step_budget_exhausted=_budget_cause(steps, facts, max_steps))
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        deps.memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "csrf"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    deps.memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "csrf"}))
+    )
     confirmed = bool(facts.get("confirmed"))
     hyp = deps.memory.add_hypothesis(
         Hypothesis(
@@ -3149,10 +3168,12 @@ def decide_hunt_sqli(
                            scope_refused=scope_refused,
                            partial_refused=partial_refused,
                            step_budget_exhausted=step_budget_exhausted)
-    if held is None:  # BH94: an error after the proof leaves it to be tested again
-        memory.add_endpoint(
-            replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
-        )
+    # BH97: a real probe result — a positive, a negative, or a proof kept despite a
+    # trailing error (INCONCLUSIVE) — marks the endpoint tested (terminal). Only an
+    # absent-facts outcome (scope/rate-limit/error with no proof) stays untested.
+    memory.add_endpoint(
+        replace(ep, ts="", tested_for=sorted({*ep.tested_for, "sqli"}))
+    )
     confirmed = bool(facts.get("confirmed"))
     hyp = memory.add_hypothesis(
         Hypothesis(

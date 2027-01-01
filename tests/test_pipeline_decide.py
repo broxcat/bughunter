@@ -148,6 +148,10 @@ def test_decide_hunt_none_facts_leaves_endpoint_unprobed(family: str, tmp_path: 
     out = _DECIDE_HUNT[family](memory, MODEL_ID, ep, point, None, scope_refused=True)
     assert out.probed is False and out.finding is None and out.hypothesis is None
     assert out.scope_refused is True
+    # BH97 mutant (c): a no-facts hunt must NOT mark the endpoint tested, so a later run
+    # (once the cause clears) can re-open it. Folded last-wins, ``tested_for`` stays empty.
+    (folded,) = [e for e in memory.endpoints() if e.id == ep.id]
+    assert folded.tested_for == []
 
 
 @pytest.mark.parametrize("family", sorted(FAMILIES))
