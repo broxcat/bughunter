@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.125.1 — BH89 (concrete-query-param, §BH89, LIVRÉ, reviewer PASS et verifier PASS sur `25c2555`, gate verte, ni merge ni push ; base `3b67e1d` post-BH88, branche `fix/bh89-idor-concrete-query-param`) : la moitié REQUÊTE du défaut de BH88. `/i?shop=2&id={id}` passait pour `/i?shop=1&id={id}` : si la boutique 2 est lisible par tout utilisateur connecté, IDOR `validated` à tort, mesuré par `hunt`, `validate`, MCP et campagne. Une condition de PLUS (R8) : chaque paramètre a la valeur du lead, sauf là où le lead a un id. Aucune URL refusée hier n'est acceptée. Le chemin ne change pas de réponse, sauf pour un `{id}` du lead coupé par une tabulation ou un saut de ligne bruts : refusé. UNE ligne de test de BH81 est inversée, `tab=2` pour `tab=1`. Deux autres lignes de BH81 imposent une exception, à trancher par l'utilisateur (hyp. 1533). Fermés : hyp. 1517 et 1525 ; réduites : 1522, 1523. SEUL fichier `src/` : `orchestrator/pipeline.py`. I1156–I1159, M134–M149, hyp. 1533–1537 ; points ouverts à décider, dans l'ordre : §BH89.8.**
+> **Statut : v1.126 — BH90 (premier lot de lanes WSTG déterministes, §BH90, CONTRAT architect FIGÉ, aucun code de feature ; base `0535309` = HEAD de main post-BH89, branche `feat/bh90-wstg-lanes-batch1`) : étend le socle BH85 de 4 lanes déterministes (zéro-LLM, read-only) derrière `BUGHUNTER_LANES_BETA`, SANS toucher `cli.py` ni la zone gelée. VERDICT étape 0 : prémisse VRAIE — un lane s'ajoute par UN `SKILL.md` + UNE entrée de `_lanes_manifest.json` ; `router`/`dispatcher`/`coverage`/`run_specialist` sont GÉNÉRIQUES (aucun détecteur Python neuf : le détecteur est la sonde auto-hunt existante de la famille). LIVRÉS (à coder par skill-author + tooling-engineer) : `WSTG-INPV-12` cmdi (CWE-78, `marker_raw_reflection`), `WSTG-INPV-18` ssti (CWE-1336/CWE-94, `marker_raw_reflection`), `WSTG-CLNT-07` cors (CWE-942/CWE-346, `passive_observation`), `WSTG-INPV-05.6` nosqli (CWE-943, `operator_differential`) — tous `in-band`, `vuln_class` à orthographe unique (hyphen==underscore), signal + sonde DÉJÀ supportés, zéro zone gelée. DÉFÉRÉS (doc, pas code) : open-redirect (`WSTG-CLNT-04`) et path-traversal (`WSTG-ATHZ-01`), piège de nommage double-orthographe (pas un signal manquant) ; BFLA (`WSTG-ATHZ-02`), exigerait un NOUVEAU détecteur/signal = zone gelée, AVERTISSEMENT classifier ; jwt/csrf, hors `AUTO_FAMILIES` (non routables sans câblage). nosqli prend un `wstg_id` DISTINCT de SQLi, sinon collision de dédup du registre. I1160–I1169 ; re-pin `BASE=0535309`/`HEAD=<final>`. Ni merge, ni push. Débloque skill-author + tooling-engineer.**
+>
+> **Historique — v1.125.1 — BH89 (concrete-query-param, §BH89, LIVRÉ, reviewer PASS et verifier PASS sur `25c2555`, gate verte, ni merge ni push ; base `3b67e1d` post-BH88, branche `fix/bh89-idor-concrete-query-param`) : la moitié REQUÊTE du défaut de BH88. `/i?shop=2&id={id}` passait pour `/i?shop=1&id={id}` : si la boutique 2 est lisible par tout utilisateur connecté, IDOR `validated` à tort, mesuré par `hunt`, `validate`, MCP et campagne. Une condition de PLUS (R8) : chaque paramètre a la valeur du lead, sauf là où le lead a un id. Aucune URL refusée hier n'est acceptée. Le chemin ne change pas de réponse, sauf pour un `{id}` du lead coupé par une tabulation ou un saut de ligne bruts : refusé. UNE ligne de test de BH81 est inversée, `tab=2` pour `tab=1`. Deux autres lignes de BH81 imposent une exception, à trancher par l'utilisateur (hyp. 1533). Fermés : hyp. 1517 et 1525 ; réduites : 1522, 1523. SEUL fichier `src/` : `orchestrator/pipeline.py`. I1156–I1159, M134–M149, hyp. 1533–1537 ; points ouverts à décider, dans l'ordre : §BH89.8.**
 >
 > **Historique — v1.124.3 — BH88 (concrete-path-segment, §BH88, LIVRÉ, reviewer PASS et verifier PASS sur `6a56129`, gate verte, ni merge ni push ; v1.124.2 = si le lead porte `{id}`, un placeholder nommé n'accepte plus d'id nu, comme la carte le demande ; v1.124.1 = un GUID entre accolades est une valeur, pas un placeholder, défaut F1 du verifier sur `56b0efb`, et `[` ne vaut pas `%5B`, défaut B1 du reviewer ; base `2e933a2` post-BH81, branche `fix/bh88-idor-concrete-path-segment`) : le modèle pouvait changer un segment CONCRET du chemin du lead dès qu'il ressemble à un id. `/shops/2/items/{id}` passait pour `/shops/1/items/{id}` : si la boutique 2 est lisible par tout utilisateur connecté, IDOR `validated` à tort, mesuré par `hunt`, `validate`, MCP et campagne. Une condition de PLUS (R7) : segment par segment, le chemin est celui du lead, sauf là où le lead a un id. Aucune URL refusée hier n'est acceptée. CHEMIN seulement : la requête (`tab=2` pour `tab=1`) garde le défaut, hyp. 1517. Fermés : hyp. 1518, moitié chemin de 1517, 1523 (lead qui porte `{id}` dans son chemin) et 1525. SEUL fichier `src/` : `orchestrator/pipeline.py`. I1152–I1155, M102–M133, hyp. 1527–1532 ; points ouverts à décider, dans l'ordre : §BH88.8.**
 >
@@ -756,6 +758,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.126 (2027-01-01, BH90 premier lot de lanes WSTG déterministes — contrat)** : contrat architect, PLAN SEUL (aucun code de feature : ni SKILL.md, ni manifest, ni test), base `0535309` = HEAD de main post-BH89, branche `feat/bh90-wstg-lanes-batch1`. VERDICT étape 0 : prémisse VRAIE — le socle BH85 ajoute un lane par UN `SKILL.md` + UNE entrée de `_lanes_manifest.json`, sans édition de `cli.py`, `router`, `dispatcher`, `coverage`, `specialist` ni zone gelée (`run_specialist` route TOUT lane in-band via `LEAD_FAMILY_MAP[vuln_classes[0]]` → `run_autohunt(configured_families=AUTO_FAMILIES-{family})` ; le détecteur EST la sonde auto-hunt existante). AJOUTÉ : §BH90 (inventaire, verdict, identité frontmatter figée des 4 lanes retenus, nuance CORS/`passive_observation`, liste DÉFÉRÉS avec raison + signal manquant, ripple de tests) ; I1160–I1169 ; hyp. 1538–1546. RETENUS : `WSTG-INPV-12` cmdi, `WSTG-INPV-18` ssti, `WSTG-CLNT-07` cors, `WSTG-INPV-05.6` nosqli. DÉFÉRÉS : open-redirect/path-traversal (piège de nommage), BFLA `WSTG-ATHZ-02` (nouveau détecteur = zone gelée), jwt/csrf (hors `AUTO_FAMILIES`). Re-pin `BASE=0535309`/`HEAD=<final>` à la charge de l'implémenteur. Clean-room, zone gelée intacte, benign, flag OFF==main. Débloque skill-author + tooling-engineer. Ni merge, ni push.
 - **v1.125.1 (2026-12-31, BH89 — clôture)** : aucun code, aucune valeur attendue ; un commentaire de test. Reviewer PASS et verifier PASS sur `25c2555` ; gate 23512 passed, 2 skipped. CORRIGÉ : « le chemin ne bouge pas » (une exception, qui refuse) ; « lu pareil par tous » (faux si le serveur confond deux noms) ; `+` pour `%20` (distingué par plus de serveurs que dit). ÉLARGI : hyp. 1534 (c), hyp. 1535 et son remède. AJOUTÉ : hyp. 1537. AMENDÉ : hyp. 1526, plus exposée, qui passe au premier rang de §BH89.8 ; M62.
 - **v1.125 (2026-12-31, BH89 concrete-query-param — un paramètre concret de la requête ne varie pas)** : contrat architect, base `3b67e1d`, branche `fix/bh89-idor-concrete-query-param`. VERDICT étape 0 : prémisse VRAIE, faux `draft` puis faux `validated`. AJOUTÉ : R8 (§BH89.2), en ET avec R1 à R7 ; I1156–I1159, M134–M149, hyp. 1533–1536. AMENDÉ : §BH80.2 B (introduction, règles 4 et 5), hyp. 1449, §BH81.2 (principe), §BH81.3 (ligne `tab=2`, VRAI → FAUX), M60, M64 et M68 (équivalents), hyp. 1517, 1522, 1523, 1525, §BH81.8, §BH88.2 (a, d, interface : `_same_path` réécrite, réponses inchangées), hyp. 1527, 1528, 1530, §BH88.8. INCHANGÉS : le chemin, les gardes, la zone gelée. Débloque core-engineer.
 - **v1.124.3 (2026-12-31, BH88 — clôture)** : doc seule, aucun code. Reviewer PASS et verifier PASS sur `6a56129` ; gate 23360 passed, 2 skipped. CORRIGÉ : « D'où viennent les leads » se trompait sur Burp, gau et la sortie texte de katana ; donc hyp. 1528 ne vient pas que de clés écrites à la main, et un avertissement au chargement d'`id_map` ne suffirait pas ; hyp. 1529 (e) vaut aussi pour le chemin ; décision e, l'exception de `/users/{uid}/orders/{oid}` est dite ; M120. COMPLÉTÉ : hyp. 1529 (g), manques de test déclarés en §BH88.5.
@@ -33668,3 +33671,223 @@ def _same_query(asked: str, lead: str) -> bool:     # appelée seulement si R4 e
 | 7 | 1527, 1530, 1531 | faux CONFIRMED | clé à deux placeholders sans `{id}` ; lead concret ; serveur qui distingue `//` |
 | 8 | 1537 | faux CONFIRMED | valeur à espace, serveur qui laisse `+` ; renverse une ligne de BH81 |
 | 9 | 1521 | vrai IDOR jamais testé | id nu en requête ; le corriger élargit |
+
+## §BH90 — premier lot de lanes WSTG déterministes sur le socle BH85 (zéro-LLM, read-only, BETA)
+
+> CONTRAT GELÉ par l'architect (ÉTAPE 0 : inventaire + prémisse). skill-author et tooling-engineer
+> suivent ces identités de frontmatter à l'octet ; reviewer et verifier s'y adossent. Clean-room :
+> inspiration CyberStrike (AGPL-3.0) mais AUCUNE ligne ni fichier skill copié ; toute méthodo vient
+> d'OWASP WSTG 4.2 (CC BY-SA), PortSwigger, CWE. Strictement GÉNÉRAL, jamais réglé pour une cible.
+> Si le classifier bloque une action ⇒ RESPECTER, rapporter, s'arrêter (recours = `/feedback`).
+
+### BH90.0 But et périmètre
+- **But** : étendre BH85 d'un PREMIER LOT de lanes WSTG **déterministes** (aucun appel modèle,
+  read-only), derrière le flag `BUGHUNTER_LANES_BETA`. Chantier 100 % déterministe, INDÉPENDANT de
+  BH86 (spécialiste modèle, resté halté).
+- **RÈGLE D'OR** : n'implémenter QUE les lanes dont le détecteur réutilise un signal DÉJÀ supporté
+  et une sonde DÉJÀ présente. Tout lane exigeant un NOUVEAU signal (donc un edit de `emit_finding` /
+  `Evidence` / `proof.py` / scrub / `replay.py` / `ledger.py` / `tools/http.py` = ZONE GELÉE) est
+  **DÉFÉRÉ** (carte future documentée, PAS codée).
+- **Incrémental** : livrer 4 lanes SOLIDES, pas 15 fragiles. Flag OFF ⇒ comportement identique à
+  `main`, octet pour octet (prouvé par test, §BH90.7).
+
+### BH90.1 ÉTAPE 0 — contrat d'ajout d'un lane (VÉRIFIÉ sur le socle `0535309`)
+Relecture du socle BH85 (registry/router/dispatcher/coverage + `cli._run_lanes_hunt`). Un lane =
+**UN** `src/bughunter/skills/lanes/<DIR>/SKILL.md` (frontmatter autoritaire) + **UNE** entrée dans
+`src/bughunter/skills/lanes/_lanes_manifest.json` (headers, progressive disclosure). Vérifié :
+1. **`registry.load_lane_registry`** (`orchestrator/lanes/registry.py`) lit le manifest puis le
+   frontmatter, fail-closed ; il **dédoublonne par `wstg_id`** (set `seen`, L200) — deux lanes de
+   même `wstg_id` ⇒ le second est IGNORÉ silencieusement. Clés frontmatter obligatoires (cf.
+   INPV-05) : `name, wstg_id, category, cwe(list non vide), owasp_wstg_ref, tags, signal, scope,
+   lead_selector{vuln_classes, require_param, require_path, require_config, param_hints, tags},
+   prerequisites, chains_with, severity, benign:true, model:null, budget_tokens(int>0)`.
+   `signal ∈ SIGNALS` (`schema.py` : `marker_raw_reflection, boolean_differential,
+   timing_differential, operator_differential, config_vertical, passive_observation`) ;
+   `scope ∈ {in-band, config-driven, passive}`.
+2. **router/dispatcher/coverage/specialist sont GÉNÉRIQUES** : AUCUNE édition pour ajouter un lane.
+   `router.build_provability` in-band : provable ssi `any(has_param_probe(cls) for cls in
+   lane.lead_selector.vuln_classes)`, et `cli._run_lanes_hunt` construit
+   `has_param_probe = lambda cls: cls in AUTO_FAMILIES` (L1368–1371). passive : toujours provable.
+   config-driven : `lane.name in configured or lane.category in configured` (`configured={"idor"}`
+   ssi `accounts.json` donne un id_map).
+3. **`cli._run_lanes_hunt.run_specialist` (L1402–1427) route TOUT lane in-band GÉNÉRIQUEMENT**,
+   AUCUN détecteur Python neuf : `family = LEAD_FAMILY_MAP.get(lane.lead_selector.vuln_classes[0])`
+   puis `run_autohunt(configured_families=frozenset(AUTO_FAMILIES)-{family})` (auto-hunt ne chasse
+   alors QUE `family`). Le détecteur déterministe EST la sonde auto-hunt existante de la classe.
+   ⇒ **ZÉRO édition de `cli.py`** pour ce lot.
+4. **Tables (vérifiées `orchestrator/autohunt.py`)** : `LEAD_FAMILY_MAP` (clé HYPHÉNÉE = vuln_class
+   du lead → Family SOUS-TIRET) = `{cmdi→cmdi, xss→xss, sqli→sqli, ssti→ssti,
+   open-redirect→open_redirect, cors→cors, path-traversal→path_traversal, nosqli→nosqli}` ;
+   `AUTO_FAMILIES` (SOUS-TIRET) = `{ssti, open_redirect, cors, path_traversal, nosqli, sqli, xss,
+   cmdi}` ; `PARAM_FAMILIES` = `{ssti, open_redirect, xss, cmdi, sqli, nosqli, path_traversal}`
+   (cors en est ABSENT : il analyse des en-têtes, il lui faut un PATH, pas un param).
+   **PIÈGE NOMMAGE** : `run_specialist` lit `vuln_classes[0]` comme clé de `LEAD_FAMILY_MAP`
+   (forme HYPHÉNÉE), la provabilité teste `cls in AUTO_FAMILIES` (forme SOUS-TIRET). Pour les
+   familles où hyphen==underscore (`cmdi, ssti, cors, nosqli, sqli, xss`) AUCUN souci ; pour
+   `open-redirect`/`path-traversal` (hyphen≠underscore) il faudrait un selector à DEUX orthographes
+   — d'où leur report (§BH90.6).
+5. **Sondes déterministes existantes (docstrings = WSTG id + CWE, `tools/vuln/`)** :
+   `cmdi_probe.py` (WSTG-INPV-12, CWE-78 ; preuve = marqueur arithmétique COMPUTÉ par le shell, pas
+   de timing ⇒ signal honnête `marker_raw_reflection`), `ssti_probe.py` (WSTG-INPV-18, CWE-1336/94 ;
+   produit COMPUTÉ par le moteur de template ⇒ `marker_raw_reflection`), `cors_probe.py`
+   (WSTG-CLNT-07, CWE-942/346 ; Origin arbitraire reflété en ACAO + ACAC:true, GET read-only,
+   lecture d'en-têtes ⇒ `passive_observation`), `nosqli_probe.py` (CWE-943 ; différentiel booléen
+   d'opérateur `$ne`/`$eq` reproductible ⇒ `operator_differential`).
+
+### BH90.2 Tableau d'inventaire des ids WSTG candidats
+| WSTG id | Classe | Signal requis | Signal déjà supporté ? | Sonde existe ? | Read-only ? | Touche zone gelée ? | run_hunt vs run_autohunt | Décision + raison |
+|---|---|---|---|---|---|---|---|---|
+| WSTG-INPV-12 | cmdi | `marker_raw_reflection` | oui | `cmdi_probe` | oui (payload arithmétique inerte) | non | run_autohunt (cmdi) | **RETENU** — hyphen==underscore, sonde+signal présents |
+| WSTG-INPV-18 | ssti | `marker_raw_reflection` | oui | `ssti_probe` | oui (arithmétique entière seule) | non | run_autohunt (ssti) | **RETENU** — idem |
+| WSTG-CLNT-07 | cors | `passive_observation` | oui (dans `SIGNALS`) | `cors_probe` | oui (GET + Origin, aucune requête créditée) | non | run_autohunt (cors) | **RETENU** — nuance §BH90.5 (hors liste stricte de la RÈGLE D'OR mais dans `SIGNALS` + nommé candidat) |
+| WSTG-INPV-05.6 | nosqli | `operator_differential` | oui (explicitement autorisé) | `nosqli_probe` | oui (opérateur varié, rien d'extrait) | non | run_autohunt (nosqli) | **RETENU** — `wstg_id` DISTINCT de SQLi obligatoire (sinon dédup) |
+| WSTG-CLNT-04 | open-redirect | `passive_observation`/`marker_raw_reflection` | oui | `open_redirect_probe` | oui (3xx jamais suivi) | non | run_autohunt (open_redirect) | **DÉFÉRÉ** — piège de nommage (hyphen≠underscore), pas un signal manquant |
+| WSTG-ATHZ-01 | path-traversal | `marker_raw_reflection` | oui | `path_traversal_probe` | oui (seul fichier PUBLIC déclaré) | non | run_autohunt (path_traversal) | **DÉFÉRÉ** — piège de nommage (hyphen≠underscore), pas un signal manquant |
+| WSTG-ATHZ-02 | BFLA / authz fonctionnelle | détecteur function-level (NOUVEAU) | NON | aucune | — | **OUI** (exigerait `emit_finding`/`proof`) | ni l'un ni l'autre | **DÉFÉRÉ** — `run_hunt` est la verticale IDOR OBJET seule ; nouveau signal = zone gelée, AVERTISSEMENT classifier |
+| WSTG-SESS-10 | jwt | `passive_observation` | oui | `jwt_probe` | oui | non, MAIS | non routable | **DÉFÉRÉ** — `jwt` hors `AUTO_FAMILIES`/`LEAD_FAMILY_MAP` ⇒ jamais routé sans câblage autohunt |
+| WSTG-SESS-05 | csrf | — | — | `csrf_probe` (MUTANT) | NON (mute l'état, `--enable-mutation`) | non | non routable | **DÉFÉRÉ** — mutant + hors `AUTO_FAMILIES` ; contraire au « read-only » du lot |
+| WSTG-INPV-01 | xss | `marker_raw_reflection` | oui | `xss_probe` | oui | non | run_autohunt (xss) | DÉJÀ LIVRÉ (lane MVP BH85) — pas de doublon |
+| WSTG-INPV-05 | sqli | `boolean_differential` | oui | `sqli_probe` | oui | non | run_autohunt (sqli) | DÉJÀ LIVRÉ (lane MVP BH85) |
+| WSTG-ATHZ-04 | idor | `config_vertical` | oui | vertical idor | oui | non | run_hunt | DÉJÀ LIVRÉ (lane MVP BH85) |
+
+### BH90.3 VERDICT — prémisse VRAIE
+Le socle BH85 permet d'ajouter les 4 lanes RETENUS **sans toucher la zone gelée ni `cli.py`** :
+chaque lane = UN `SKILL.md` + UNE entrée de manifest ; provabilité, routage et détection sont
+couverts par l'infra générique et les sondes existantes. Aucune famille de signal nouvelle.
+⇒ on procède. (Si un lane retenu s'avérait exiger un edit zone gelée en cours de route ⇒ le
+DÉFÉRER, ne pas contourner.)
+
+### BH90.4 Identité de frontmatter FIGÉE de chaque lane RETENU
+Mêmes clés fail-closed que les lanes MVP (BH85.4). `model: null` (déterministe), `benign: true`,
+`budget_tokens` un `int > 0`. Le CORPS du SKILL.md suit les 6 titres obligatoires de §BH85.4
+(`Classe de vuln (générale)` / `Sélection de lead` / `Sonde INERTE` / `Signal de confirmation` /
+`Frontière — escalade humaine` / `Références`), rédigé clean-room. Chaque entrée de manifest
+reprend `{name, wstg_id, category, description, signal, scope, tags, severity, path, budget_tokens}`.
+
+- **cmdi** — dir `INPV-12` : `name: command-injection`, `wstg_id: WSTG-INPV-12`, `category: INPV`,
+  `cwe: ["CWE-78"]`, `signal: marker_raw_reflection`, `scope: in-band`, `severity: HIGH`,
+  `lead_selector: {vuln_classes: ["cmdi"], require_param: true, require_path: false,
+  require_config: false, param_hints: [...noms généraux...], tags: [...]}`,
+  `owasp_wstg_ref: ".../07-Input_Validation_Testing/12-Testing_for_Command_Injection"`.
+- **ssti** — dir `INPV-18` : `name: server-side-template-injection`, `wstg_id: WSTG-INPV-18`,
+  `category: INPV`, `cwe: ["CWE-1336","CWE-94"]`, `signal: marker_raw_reflection`,
+  `scope: in-band`, `severity: HIGH`, `lead_selector: {vuln_classes: ["ssti"],
+  require_param: true, require_path: false, require_config: false, param_hints: [...], tags: [...]}`,
+  `owasp_wstg_ref: ".../07-Input_Validation_Testing/18-Testing_for_Server-side_Template_Injection"`.
+- **cors** — dir `CLNT-07` : `name: cors-misconfiguration`, `wstg_id: WSTG-CLNT-07`,
+  `category: CLNT`, `cwe: ["CWE-942","CWE-346"]`, `signal: passive_observation`,
+  `scope: in-band` (voir §BH90.5), `severity: MEDIUM`, `lead_selector: {vuln_classes: ["cors"],
+  require_param: false, require_path: true, require_config: false, param_hints: [], tags: [...]}`,
+  `owasp_wstg_ref: ".../11-Client-side_Testing/07-Testing_Cross_Origin_Resource_Sharing"`.
+- **nosqli** — dir `INPV-05.6` : `name: nosql-injection`, `wstg_id: WSTG-INPV-05.6` (DISTINCT de
+  SQLi pour ne pas être avalé par la dédup `seen` du registre ; la page WSTG 4.2 NoSQL est la
+  sous-section `05.6-Testing_for_NoSQL_Injection` ; `coverage` groupe par `category` = `INPV` de
+  toute façon), `category: INPV`, `cwe: ["CWE-943"]`, `signal: operator_differential`,
+  `scope: in-band`, `severity: HIGH`, `lead_selector: {vuln_classes: ["nosqli"],
+  require_param: true, require_path: false, require_config: false, param_hints: [...], tags: [...]}`,
+  `owasp_wstg_ref: ".../07-Input_Validation_Testing/05.6-Testing_for_NoSQL_Injection"`.
+
+Toutes les URLs `owasp_wstg_ref` portent le préfixe
+`https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/`
+(même style que les lanes MVP). `param_hints` et `tags` restent GÉNÉRAUX (jamais box-tunés).
+
+### BH90.5 Nuance CORS / `passive_observation` (HYPOTHÈSE PRISE, tranchée)
+La RÈGLE D'OR du brief énumère explicitement `marker_raw_reflection, boolean_differential,
+timing_differential, operator_differential, config_vertical`. `passive_observation` n'y figure PAS,
+MAIS il EST dans l'enum `SIGNALS` (donc « déjà supporté »), la sonde `cors_probe` EXISTE et est
+read-only, et CORS est NOMMÉ comme candidat dans le brief. **DÉCISION : INCLURE cors**, en signalant
+la nuance. `scope: in-band` (et non `passive`) parce que la sonde émet une requête GET active avec
+un en-tête `Origin` arbitraire : en `in-band`, la provabilité est alors GATÉE par la présence de la
+sonde (`cors in AUTO_FAMILIES`), plus honnête que `passive` qui serait provable inconditionnellement.
+`passive_observation` décrit la NATURE de la confirmation (lecture d'en-têtes reflétés, pas de
+différentiel). Si l'utilisateur préfère une lecture stricte de la RÈGLE D'OR, retirer CORS du lot
+est un simple retrait d'1 SKILL.md + 1 entrée de manifest (hyp. 1538).
+
+### BH90.6 DÉFÉRÉS — raison + signal manquant
+- **open-redirect (WSTG-CLNT-04, CWE-601)** et **path-traversal (WSTG-ATHZ-01, CWE-22)** : détecteur
+  + signal EXISTENT (sondes `open_redirect_probe` / `path_traversal_probe`, read-only). DÉFÉRÉS pour
+  la NETTETÉ du premier lot : leur `vuln_class` a une orthographe HYPHÉNÉE (`open-redirect`,
+  `path-traversal`) ≠ leur `Family` SOUS-TIRET (`open_redirect`, `path_traversal`), d'où le selector
+  à DEUX orthographes (`vuln_classes: ["open-redirect","open_redirect"]` : `[0]` hyphen pour
+  `LEAD_FAMILY_MAP`, l'autre underscore pour la provabilité). **Raison = piège de nommage, PAS un
+  signal manquant NI la zone gelée** ; livrable en suivi focalisé (hyp. 1539).
+- **BFLA / WSTG-ATHZ-02 (autorisation fonctionnelle)** : `run_hunt` est la verticale IDOR OBJET
+  uniquement ; il n'existe AUCUN détecteur déterministe function-level. En coder un exigerait un
+  NOUVEAU signal/détecteur et un edit de `emit_finding`/`proof.py` = **ZONE GELÉE**. DÉFÉRÉ avec
+  **AVERTISSEMENT classifier** (le décrire = méthodo générale ; ne pas l'armer).
+- **jwt (WSTG-SESS-10)** et **csrf (WSTG-SESS-05)** : sondes présentes mais `jwt`/`csrf` sont HORS
+  `AUTO_FAMILIES` et `LEAD_FAMILY_MAP` ⇒ `run_specialist` renverrait `family is None` et ne
+  router­ait rien ; csrf est de plus MUTANT (`--enable-mutation`), contraire au lot read-only. Les
+  câbler = édition de `autohunt.py` (hors zone gelée mais hors périmètre « signal existant + zéro
+  edit ») ⇒ DÉFÉRÉS (hyp. 1540). **Signal manquant = aucun** pour jwt/csrf (câblage de famille, pas
+  de nouveau signal) ; pour BFLA = un détecteur function-level + son signal.
+
+### BH90.7 Ripple de tests à satisfaire + invariants attribués (I1160–I1169)
+L'implémenteur (tooling-engineer/eval-engineer) doit faire passer le gate entier ; les guards
+ci-dessous calculent un `git diff` de `BASE` vers l'arbre de travail et couvrent `src/` ET `tests/`.
+- **I1160 — fixture `registry` élargie** : `tests/test_wstg_lanes.py` L38 asserte aujourd'hui
+  `{XSS, SQLI, IDOR}` ; l'ÉLARGIR à `{XSS, SQLI, IDOR, WSTG-INPV-12, WSTG-INPV-18, WSTG-CLNT-07,
+  WSTG-INPV-05.6}`. Les tests `i1139` (L302/307/315/318/325/327–328) qui énumèrent `[XSS,SQLI,IDOR]`
+  sont mis à jour en conséquence (§BH90 / I1165).
+- **I1161 — routage POSITIF par lane** : pour CHAQUE lane retenu, un lead synthétique (fixture
+  locale) de sa `vuln_class`, provable, route vers CE lane et lui SEUL parmi les 4 ; le spécialiste
+  déclenche la sonde de sa famille.
+- **I1162 — cas NÉGATIF par lane** : un lead non concordant ou non prouvable ⇒ 0 dispatch, **0
+  finding fabriqué** (anti-hallucination : pas de preuve capturée ⇒ pas de finding).
+- **I1163 — isolation par lane (DRIFT C)** : chaque lane ne reçoit QUE ses propres leads + son
+  propre SKILL.md (étendre la garde d'isolation BH85 aux 4 nouveaux) ; aucune fuite de lead ni de
+  corps de skill entre lanes.
+- **I1164 — `wstg_id` nosqli DISTINCT** : le registre charge À LA FOIS `WSTG-INPV-05` (SQLi) et
+  `WSTG-INPV-05.6` (NoSQLi) ; aucune collision de dédup (`seen`) ne fait disparaître l'un des deux.
+- **I1165 — index de couverture** : `coverage.wstg_coverage` fait apparaître les 4 nouveaux ids
+  (trio INPV `tested` + CLNT cors) quand dispatchés ; les lanes DÉFÉRÉS restent documentés
+  (doc §BH90.6, PAS code).
+- **I1166 — flag OFF == main (parité)** : étendre la garde de non-régression (type I1134) aux 4
+  nouveaux modules/chemins : flag OFF ⇒ AUCUN chemin actif, imports lazy, aucun module lane importé ;
+  la croissance du manifest + des SKILL.md (données) ne crée aucun chemin actif.
+- **I1167 — re-pin du périmètre** : `tests/test_wstg_lanes.py` L26–27 (`BASE="dbb2daa"`,
+  `HEAD="8761aa3"`) → `BASE="0535309"`, `HEAD=<commit final de la tranche>` ; la garde
+  `test_i1140_src_diff_is_confined_to_cli_and_lanes` autorise déjà `src/bughunter/cli.py`,
+  `src/bughunter/orchestrator/lanes/` et `src/bughunter/skills/lanes/` (les 4 SKILL.md + le manifest
+  y tombent) ; `test_i1140_frozen_zone_untouched` doit rester VERT. Liaison BASE/HEAD par amend
+  (piège worktree-diff, cf. I845/I887/I929/I943 : la garde diffe vers l'arbre de travail).
+- **I1168 — allow-lists de périmètre CUMULATIF d'autres tranches** : elles énumèrent les SKILL.md de
+  lane et diffent `BASE` vers l'arbre ; ÉTENDRE aux 4 nouveaux chemins
+  `src/bughunter/skills/lanes/{INPV-12,INPV-18,CLNT-07,INPV-05.6}/SKILL.md` (+ le manifest si listé) :
+  `tests/test_hunter_toolbelt.py` (set `allowed` ~L891 ET set `{"A\t..."}` de `test_i683` ~L2377),
+  `tests/test_scope_identity.py` (set `new` ~L613). L'implémenteur ITÈRE le gate pour tous les
+  débusquer (tout fichier touché hors allow-list casse).
+- **I1169 — clean-room** : `test_i1140_clean_room_no_cyberstrike_trace` (qui balaie
+  `skills/lanes/**`) reste VERT sur les 4 nouveaux SKILL.md ; méthodo sourcée WSTG/PortSwigger/CWE,
+  aucun emprunt CyberStrike, aucun détail box-tuné.
+
+### BH90.8 Ce que l'implémenteur NE fait PAS
+- N'édite PAS `cli.py`, `router.py`, `dispatcher.py`, `coverage.py`, `specialist.py`, `schema.py`,
+  `registry.py` ni aucune sonde : le lot est 100 % données (SKILL.md + manifest) + ripple de tests.
+- Ne touche PAS la zone gelée (`tools/http.py`, `tools/proof.py`, `tools/emit_finding.py`,
+  `memory/replay.py`, `memory/ledger.py`, scrub, `Evidence`). Si un lane retenu s'avère l'exiger ⇒
+  le DÉFÉRER (ne pas contourner), rapporter.
+- Ne câble PAS de nouvelle famille dans `autohunt.py` (ce serait open-redirect/path-traversal/jwt/
+  csrf/BFLA = hors lot).
+- Livre sur `feat/bh90-wstg-lanes-batch1`. NE PAS merger, NE PAS push. Gate : ruff → mypy --strict →
+  pytest (via `uv run`) VERT, reviewer PASS + verifier PASS.
+
+### BH90.9 Hypothèses prises (rationales d'une ligne)
+- **hyp. 1538** — CORS inclus malgré `passive_observation` hors liste stricte de la RÈGLE D'OR (dans
+  `SIGNALS` + sonde read-only + candidat nommé) ; retrait = −1 SKILL.md/−1 manifest si lecture stricte.
+- **hyp. 1539** — open-redirect/path-traversal DÉFÉRÉS pour la netteté (piège de nommage
+  double-orthographe), PAS faute de signal ni de zone gelée ; suivi focalisé à selector bi-orthographe.
+- **hyp. 1540** — jwt/csrf DÉFÉRÉS car hors `AUTO_FAMILIES`/`LEAD_FAMILY_MAP` (non routables sans
+  édition d'`autohunt.py`) ; csrf de plus mutant, contraire au lot read-only.
+- **hyp. 1541** — BFLA (WSTG-ATHZ-02) DÉFÉRÉ car il exigerait un détecteur function-level + un
+  NOUVEAU signal = zone gelée ; AVERTISSEMENT classifier à porter sur sa carte future.
+- **hyp. 1542** — `wstg_id` nosqli = `WSTG-INPV-05.6` (honnête : sous-section WSTG 4.2 NoSQL ;
+  DISTINCT de `WSTG-INPV-05` pour contourner la dédup `seen` du registre, pas un id inventé).
+- **hyp. 1543** — cors `scope: in-band` (non `passive`) pour GATER la provabilité sur la présence de
+  la sonde (`cors in AUTO_FAMILIES`), plus honnête qu'un `passive` inconditionnellement provable.
+- **hyp. 1544** — cmdi `signal: marker_raw_reflection` (non `timing_differential`) : la sonde prouve
+  par un marqueur arithmétique COMPUTÉ reflété, jamais par le temps.
+- **hyp. 1545** — 4 lanes (pas davantage) pour rester incrémental et sous gate vert ; XSS/SQLi/IDOR
+  déjà livrés (pas de doublon), variants XSS/SQLi inutiles (leur classe est déjà une lane).
+- **hyp. 1546** — I1160–I1169, M (mutants) et hyp. 1538–1546 vérifiés libres sur les branches locales
+  au 2027-01-01 (l'implémenteur revérifie avant de committer le code).
