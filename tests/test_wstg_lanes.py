@@ -23,19 +23,29 @@ from bughunter.orchestrator.lanes import LaneDispatch, LaneLead
 from bughunter.orchestrator.lanes.dispatcher import dispatch_lanes
 
 REPO = Path(__file__).resolve().parents[1]
-BASE = "dbb2daa"  # the BH85 tranche base (post-BH84)
-HEAD = "8761aa3"  # and its last commit: later tranches have their own perimeter
+# BH90 (PLAN §BH90): the src/ of this tranche is the last lane-skills commit; later tranches
+# have their own perimeter. ``git diff 0535309 39b2504 -- src/`` is exactly the 4 NEW SKILL.md
+# + the manifest, all under ``src/bughunter/skills/lanes/`` (proven by I1140 below). This test
+# file's own edits live in a commit POSTERIOR to 39b2504, outside this range.
+BASE = "0535309"  # the BH90 tranche base (post-BH89 close)
+HEAD = "39b2504"  # and its last src/ commit: the 4 lane skills + manifest
 LANES_ROOT = assets.skills_root() / "lanes"
 
 XSS = "WSTG-INPV-01"
 SQLI = "WSTG-INPV-05"
 IDOR = "WSTG-ATHZ-04"
+CMDI = "WSTG-INPV-12"
+SSTI = "WSTG-INPV-18"
+CORS = "WSTG-CLNT-07"
+NOSQLI = "WSTG-INPV-05.6"
+
+ALL_IDS = {XSS, SQLI, IDOR, CMDI, SSTI, CORS, NOSQLI}
 
 
 @pytest.fixture
 def registry() -> list[lanes.Lane]:
     reg = lanes.load_lane_registry(LANES_ROOT)
-    assert {lane.wstg_id for lane in reg} == {XSS, SQLI, IDOR}
+    assert {lane.wstg_id for lane in reg} == ALL_IDS
     return reg
 
 
@@ -201,6 +211,149 @@ def test_i1136_skill_body_is_only_this_lane_never_the_global_view(
     assert "SQL Injection" in sqli_body and "Insecure Direct Object" in idor_body
 
 
+# --- BH90 : the 4 NEW WSTG lanes (PLAN §BH90) — routing / negative / isolation / collision ----
+# These tests reuse the EXISTING signals only; the real probe behaviour is proven elsewhere
+# (test_cli_cmdi/ssti/nosqli/cors). Here we prove routing, the provability gate, the shape gates
+# (require_param/require_path), per-lane isolation (DRIFT C) and that nosqli does not collide
+# with sqli in the registry. PURE: no network, no model.
+
+
+def _auto_provable(configured: frozenset[str] = frozenset()) -> lanes.Provability:
+    """Mirror ``cli._run_lanes_hunt``'s gate: an in-band lane is provable iff every one of its
+    selector classes has an inert auto-hunt probe (``cls in AUTO_FAMILIES``)."""
+    from bughunter.orchestrator.autohunt import AUTO_FAMILIES
+
+    inband = frozenset(AUTO_FAMILIES)
+    return lanes.build_provability(
+        has_param_probe=lambda cls: cls in inband, configured=configured
+    )
+
+
+# --- I1161 : POSITIVE routing — each new lead routes to exactly ITS lane ----------------------
+
+
+@pytest.mark.parametrize(
+    "vuln_class, wstg_id", [("cmdi", CMDI), ("ssti", SSTI), ("nosqli", NOSQLI)]
+)
+def test_i1161_param_lead_routes_only_to_its_lane(
+    registry: list[lanes.Lane], vuln_class: str, wstg_id: str
+) -> None:
+    lead = _lead(vuln_class=vuln_class, param="q", path="/x")
+    routed = [lane.wstg_id for lane in lanes.resolve(lead, registry, provable=_auto_provable())]
+    assert routed == [wstg_id]  # exactly one lane, the matching class, and it is provable
+
+
+def test_i1161_cors_lead_with_path_routes_only_to_clnt07(registry: list[lanes.Lane]) -> None:
+    lead = _lead(vuln_class="cors", path="/api/data", param=None)  # require_path, no param
+    routed = [lane.wstg_id for lane in lanes.resolve(lead, registry, provable=_auto_provable())]
+    assert routed == [CORS]
+
+
+# --- I1162 : NEGATIVE — nothing is fabricated ------------------------------------------------
+
+
+@pytest.mark.parametrize("vuln_class", ["ssrf", "jwt", "open_redirect", "path_traversal"])
+def test_i1162_uncovered_class_routes_to_no_new_lane(
+    registry: list[lanes.Lane], vuln_class: str
+) -> None:
+    """A lead of a class no BH90 lane covers routes nowhere — even when its class happens to be
+    in AUTO_FAMILIES (open_redirect/path_traversal), since no lane selector declares it."""
+    lead = _lead(vuln_class=vuln_class, param="q", path="/x")
+    assert lanes.resolve(lead, registry, provable=_auto_provable(frozenset({"idor"}))) == []
+
+
+@pytest.mark.parametrize("vuln_class", ["cmdi", "ssti", "nosqli"])
+def test_i1162_param_lane_without_param_does_not_match(
+    registry: list[lanes.Lane], vuln_class: str
+) -> None:
+    lead = _lead(vuln_class=vuln_class, param=None, path="/x")  # require_param gate fails
+    assert lanes.resolve(lead, registry, provable=_auto_provable()) == []
+
+
+def test_i1162_cors_lane_without_path_does_not_match(registry: list[lanes.Lane]) -> None:
+    lead = _lead(vuln_class="cors", path=None, param=None)  # require_path gate fails
+    assert lanes.resolve(lead, registry, provable=_auto_provable()) == []
+
+
+def test_i1162_dispatch_with_empty_specialist_fabricates_no_finding(
+    registry: list[lanes.Lane],
+) -> None:
+    """At the dispatch level, a specialist that returns ``()`` yields ZERO findings and a clean
+    ``done`` — the dispatcher never synthesises a finding of its own."""
+    by = {lane.wstg_id: lane for lane in registry}
+    dispatches = [
+        LaneDispatch(lane=by[CMDI], leads=()),
+        LaneDispatch(lane=by[SSTI], leads=()),
+        LaneDispatch(lane=by[NOSQLI], leads=()),
+        LaneDispatch(lane=by[CORS], leads=()),
+    ]
+    results = dispatch_lanes(
+        dispatches, run_specialist=lambda _d: (), concurrency=2, timeout_seconds=2.0,
+        max_retries=0,
+    )
+    assert all(r.status == "done" for r in results)
+    assert all(r.findings == () for r in results)
+    assert {r.lane for r in results} == {CMDI, SSTI, NOSQLI, CORS}
+
+
+# --- I1163 : DRIFT C — per-lane isolation of the filtered slice -------------------------------
+
+
+def test_i1163_build_lane_task_slice_is_per_lane_for_the_new_lanes(
+    registry: list[lanes.Lane],
+) -> None:
+    """A mixed lead list (cmdi + cors) yields a cmdi slice holding ONLY the cmdi lead and a cors
+    slice holding ONLY the cors lead — no lead leaks across lanes (DRIFT C)."""
+    by = {lane.wstg_id: lane for lane in registry}
+    mixed = [
+        _lead(vuln_class="cmdi", param="host", path="/ping"),
+        _lead(vuln_class="cors", param=None, path="/api/data"),
+    ]
+    cmdi_task = lanes.build_lane_task(by[CMDI], mixed, max_steps=4)
+    cors_task = lanes.build_lane_task(by[CORS], mixed, max_steps=4)
+    cmdi_leads = cmdi_task.state_slice["leads"]
+    cors_leads = cors_task.state_slice["leads"]
+    assert isinstance(cmdi_leads, list) and isinstance(cors_leads, list)
+    assert {lead["vuln_class"] for lead in cmdi_leads} == {"cmdi"}
+    assert {lead["vuln_class"] for lead in cors_leads} == {"cors"}
+    assert cmdi_task.state_slice["wstg_id"] == CMDI
+    assert cors_task.state_slice["wstg_id"] == CORS
+    assert cmdi_task.agent == f"lane:{by[CMDI].name}"
+    assert cors_task.agent == f"lane:{by[CORS].name}"
+
+
+def test_i1163_skill_body_is_only_this_lanes_methodology(registry: list[lanes.Lane]) -> None:
+    """``load_lane_skill_md`` renders ONE lane's SKILL body; no other lane's methodology leaks."""
+    skills_root = assets.skills_root()
+    by = {lane.wstg_id: lane for lane in registry}
+    cmdi_body = lanes.load_lane_skill_md(skills_root, by[CMDI])
+    cors_body = lanes.load_lane_skill_md(skills_root, by[CORS])
+    nosqli_body = lanes.load_lane_skill_md(skills_root, by[NOSQLI])
+    ssti_body = lanes.load_lane_skill_md(skills_root, by[SSTI])
+    assert cmdi_body and cors_body and nosqli_body and ssti_body  # each non-empty
+    # each body is ONLY its own lane's frontmatter/methodology
+    assert "WSTG-INPV-12" in cmdi_body and "WSTG-CLNT-07" not in cmdi_body
+    assert "WSTG-CLNT-07" in cors_body and "WSTG-INPV-12" not in cors_body
+    assert "WSTG-INPV-05.6" in nosqli_body and "WSTG-INPV-18" not in nosqli_body
+
+
+# --- I1164 : nosqli does NOT collide with sqli in the registry --------------------------------
+
+
+def test_i1164_sqli_and_nosqli_are_two_distinct_lanes(registry: list[lanes.Lane]) -> None:
+    """WSTG-INPV-05 (sqli) and WSTG-INPV-05.6 (nosqli) share a WSTG prefix but are two separate
+    lanes — no dedup swallows one, their names and signals differ."""
+    by = {lane.wstg_id: lane for lane in registry}
+    assert SQLI in by and NOSQLI in by
+    sqli_lane, nosqli_lane = by[SQLI], by[NOSQLI]
+    assert sqli_lane.wstg_id != nosqli_lane.wstg_id
+    assert sqli_lane.name != nosqli_lane.name
+    assert sqli_lane.signal == "boolean_differential"
+    assert nosqli_lane.signal == "operator_differential"
+    # both present in the full 7-lane registry, neither elided
+    assert len(registry) == 7
+
+
 # --- I1137 : dispatcher bounded / robust WITHOUT an LLM ---------------------------------------
 
 
@@ -299,23 +452,36 @@ def test_i1138_dispatch_error_is_class_name_only(registry: list[lanes.Lane]) -> 
 
 
 def test_i1139_coverage_enumerates_all_twelve_categories(registry: list[lanes.Lane]) -> None:
-    items = lanes.wstg_coverage(registry, [XSS, SQLI, IDOR])
+    items = lanes.wstg_coverage(registry, sorted(ALL_IDS))  # every lane dispatched
     categories = {item.category for item in items}
     assert categories == {cat.id for cat in lanes.WSTG_CATEGORIES}
     assert len(lanes.WSTG_CATEGORIES) == 12
     tested = {item.wstg_id for item in items if item.status == "tested"}
-    assert tested == {XSS, SQLI, IDOR}
+    assert tested == ALL_IDS  # the 7 lanes all dispatched ⇒ all tested
     for item in items:
         if item.status != "tested":
             assert item.status in {"not-applicable", "out-of-scope"}
             assert item.lane is None
+    # BH90: only categories that own a lane lose their ``WSTG-<cat>-*`` placeholder.
+    covered = {lane.category for lane in registry}
+    assert covered == {"INPV", "ATHZ", "CLNT"}  # CLNT is now covered by the cors lane
+    inpv = {lane.wstg_id for lane in registry if lane.category == "INPV"}
+    assert inpv == {XSS, SQLI, CMDI, SSTI, NOSQLI}  # 5 INPV lanes
+    assert {lane.wstg_id for lane in registry if lane.category == "ATHZ"} == {IDOR}  # 1 ATHZ
+    assert {lane.wstg_id for lane in registry if lane.category == "CLNT"} == {CORS}  # 1 CLNT
+    placeholders = {item.wstg_id for item in items if item.lane is None}
+    expected = {f"WSTG-{cat.id}-*" for cat in lanes.WSTG_CATEGORIES if cat.id not in covered}
+    assert placeholders == expected and len(expected) == 9  # 12 - 3 covered
+    assert "WSTG-CLNT-*" not in placeholders  # no longer a placeholder: CLNT has a lane
 
 
 def test_i1139_render_coverage_is_honest(registry: list[lanes.Lane]) -> None:
-    items = lanes.wstg_coverage(registry, [XSS, SQLI, IDOR])
+    items = lanes.wstg_coverage(registry, [XSS, SQLI, IDOR])  # 3 of 7 lanes dispatched
     rendered = lanes.render_coverage(items)
     assert "WSTG coverage index" in rendered
     assert XSS in rendered and SQLI in rendered and IDOR in rendered
+    # the 4 BH90 lanes appear as rows too, even though undispatched this run
+    assert CMDI in rendered and SSTI in rendered and CORS in rendered and NOSQLI in rendered
     assert "not applicable" in rendered  # says what is NOT tested
     for cat in lanes.WSTG_CATEGORIES:
         assert cat.id in rendered
@@ -325,7 +491,9 @@ def test_i1139_undispatched_lane_is_not_tested(registry: list[lanes.Lane]) -> No
     items = lanes.wstg_coverage(registry, [XSS])  # only xss dispatched
     status = {item.wstg_id: item.status for item in items}
     assert status[XSS] == "tested"
-    assert status[SQLI] == "not-applicable" and status[IDOR] == "not-applicable"
+    # every other lane (including the 4 BH90 lanes) is not-applicable this run
+    for other in (SQLI, IDOR, CMDI, SSTI, CORS, NOSQLI):
+        assert status[other] == "not-applicable"
 
 
 # --- I1140 : clean-room + frozen zone ---------------------------------------------------------

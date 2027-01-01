@@ -612,7 +612,12 @@ def test_i688_only_scope_and_config_changed_under_src() -> None:
                    "src/bughunter/skills/lanes/_lanes_manifest.json",
                    "src/bughunter/skills/lanes/INPV-01/SKILL.md",
                    "src/bughunter/skills/lanes/INPV-05/SKILL.md",
-                   "src/bughunter/skills/lanes/AUTHZ-04/SKILL.md"}
+                   "src/bughunter/skills/lanes/AUTHZ-04/SKILL.md",
+                   # BH90 (PLAN §BH90.x): + the 4 NEW lane skills
+                   "src/bughunter/skills/lanes/INPV-12/SKILL.md",
+                   "src/bughunter/skills/lanes/INPV-18/SKILL.md",
+                   "src/bughunter/skills/lanes/CLNT-07/SKILL.md",
+                   "src/bughunter/skills/lanes/INPV-05.6/SKILL.md"}
 
 
 def test_i688_scope_py_amends_exactly_three_definitions_and_adds_the_frozen_names() -> None:

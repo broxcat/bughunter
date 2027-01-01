@@ -892,6 +892,11 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         "src/bughunter/skills/lanes/INPV-05/SKILL.md",
         "src/bughunter/skills/lanes/AUTHZ-04/SKILL.md",
         "tests/test_wstg_lanes.py", "tests/test_vuln_class_skills.py",
+        # BH90 (PLAN §BH90.x): the 4 NEW lane skills + manifest (manifest already listed above)
+        "src/bughunter/skills/lanes/INPV-12/SKILL.md",
+        "src/bughunter/skills/lanes/INPV-18/SKILL.md",
+        "src/bughunter/skills/lanes/CLNT-07/SKILL.md",
+        "src/bughunter/skills/lanes/INPV-05.6/SKILL.md",
     }
     assert changed <= allowed, changed - allowed
 
@@ -2376,5 +2381,10 @@ def test_i683_no_new_source_file_since_base() -> None:
                           "A\tsrc/bughunter/skills/lanes/_lanes_manifest.json",
                           "A\tsrc/bughunter/skills/lanes/INPV-01/SKILL.md",
                           "A\tsrc/bughunter/skills/lanes/INPV-05/SKILL.md",
-                          "A\tsrc/bughunter/skills/lanes/AUTHZ-04/SKILL.md"}, (
+                          "A\tsrc/bughunter/skills/lanes/AUTHZ-04/SKILL.md",
+                          # BH90 (PLAN §BH90.x): the 4 NEW lane skills + manifest
+                          "A\tsrc/bughunter/skills/lanes/INPV-12/SKILL.md",
+                          "A\tsrc/bughunter/skills/lanes/INPV-18/SKILL.md",
+                          "A\tsrc/bughunter/skills/lanes/CLNT-07/SKILL.md",
+                          "A\tsrc/bughunter/skills/lanes/INPV-05.6/SKILL.md"}, (
         f"unexpected new src files: {added}")
