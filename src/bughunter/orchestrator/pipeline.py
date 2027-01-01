@@ -1010,8 +1010,8 @@ def _hole_of_key(asked: str, key: str) -> bool:
 
 def _reads_lead(asked: str, lead: str) -> bool:
     """R1 to R8: is each piece of ``asked`` the one of ``lead``, or an id where the lead has one?
-    Not yet WHICH of its ids varies (R9, R10), nor in what order two parameters of one name are
-    (R12): a URL refused for that only still reads the lead (PLAN §BH95.2)."""
+    Not yet WHICH of its ids varies (R9, R10), nor in what order two parameters of one name are when
+    their shapes differ (R12): a URL refused for that only still reads the lead (PLAN §BH95.2)."""
     if "{id}" not in asked:                       # R1: the literal hole is required
         return False
     marked = asked.replace("{id}", _ID_HOLE)      # mark it BEFORE any decoding

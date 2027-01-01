@@ -2541,8 +2541,9 @@ _PLAYED: Final[tuple[tuple[str, str, tuple[str, ...]], ...]] = (
 def test_i1182_no_confirmation_is_created() -> None:
     """Every suite of one to three calls: one confirmed by a proof that is not certain is confirmed
     too when the URLs are judged by R1 to R8 alone, and the last call that is not set aside decides,
-    as with BH91 on main. That rule is WRITTEN here, never read from the code. Witnesses: some suite
-    is confirmed by a certain proof only, some is no longer confirmed (M177)."""
+    as with BH91 on main. Which call decides is WRITTEN here; R1 to R8 and what is certain are read
+    from the code (``TARGETS`` and I1181 pin them). Witnesses: some suite is confirmed by a certain
+    proof only, some is no longer confirmed (M177)."""
     def last(made: tuple[tuple[str, dict[str, Any]], ...], held: dict[str, bool]) -> bool:
         kept = [facts for url, facts in made if held[url]]
         return bool(kept) and kept[-1] is _SEEN
