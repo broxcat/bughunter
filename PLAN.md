@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.130 — BH94 (hunt-proof-then-error, §BH94, CONTRAT ; base `3cf40e8` = main, branche `fix/bh94-hunt-proof-then-error`, ni fusionnée ni poussée) : au `hunt`, une faille prouvée puis un 429, un 500, un 503 ou une session expirée n'est plus rejetée ; le draft est gardé, marqué `INCONCLUSIVE:<motif>`, et l'endpoint reste à tester. Onze familles. Ferme hyp. 1549.**
+> **Statut : v1.130.1 — BH94 (hunt-proof-then-error, §BH94, CONTRAT ; base `3cf40e8` = main, branche `fix/bh94-hunt-proof-then-error`, ni fusionnée ni poussée) : au `hunt`, une faille prouvée puis un 429, un 500, un 503 ou une session expirée n'est plus rejetée ; le draft est gardé, marqué `INCONCLUSIVE:<motif>`, et l'endpoint reste à tester. Onze familles. Ferme hyp. 1549.**
 >
 > **Historique — v1.129.1 — BH95 (pile BH91 + BH93, §BH95, LIVRÉ, code `92eaa40`, reviewer PASS + verifier PASS ; FP 527 pour 687 sur main, TP 9 768 ; base `785dbaf` = main, branche d'intégration `fix/bh95-idor-stack`, ni fusionnée à main ni poussée) : une preuve obtenue par un trou du prédicat n'est plus gardée quand le modèle relit ensuite le lead par une URL écartée (hyp. 1556) ; deux paramètres de même nom gardent leur ordre (hyp. 1522). Hyp. 1533 et 1535 restent OUVERTES, décision de l'utilisateur.**
 >
@@ -768,6 +768,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.130.1 (2027-01-01, BH94 — liste close)** : deux gardes à élargir, forcées par §BH94.2 : I1111 (qui appelle `_no_answer` et `_given`) et I669 (fichiers ajoutés). PRÉCISÉ : un finding déjà `validated` que BH25 rend n'est pas marqué ; la campagne d'I1184 couvre dix familles (csrf y exige une approbation humaine). Aucune règle ne change.
 - **v1.130 (2027-01-01, BH94 hunt-proof-then-error — contrat)** : base `3cf40e8`. VERDICT étape 0 : prémisse VRAIE, 33 cas sur 33 (onze familles, 429, 500, 503), par la vraie CLI ; la carte ne la connaissait que pour idor. AJOUTÉ : `_spared`, `_save_draft` (§BH94.2), I1183–I1188, M184–M197, hyp. 1562–1566. AMENDÉ : hyp. 1549 FERMÉE, hyp. 1551 réduite (reste : une vraie réponse négative après une preuve) ; I1171, lignes « CE » et « CE- » au `hunt` ; `HuntOutcome.probed` n'implique plus « endpoint marqué testé ». CONSTATÉ, NON TRAITÉ : une erreur SANS preuve est aujourd'hui un rejet qui marque l'endpoint testé (hyp. 1488), et non un « inconclusive » comme la carte le dit.
 - **v1.129.1 (2027-01-01, BH95 — LIVRÉ)** : clôture, §BH95.8 (mesures) et §BH95.9. Aucune règle ne change. CORRIGÉ : « la pile ne crée plus de CONFIRMED » (faux pour une preuve certaine) ; première ligne de §BH95.3 (il manquait `&id={id}`) ; M176, M178 ; hyp. 1557, §BH89.2 et §BH89.8, qui disaient encore hyp. 1522 ouverte. ÉLARGI : hyp. 1558, 1559. AJOUTÉ : hyp. 1561.
 - **v1.129 (2027-01-01, BH95 idor-stack — contrat)** : base `785dbaf` + BH91 (`e4b64cd`) + BH93 (`1ec7648`), fusionnées. VERDICT étape 0 : hyp. 1556 et 1533 VRAIES, par `hunt`, `validate`, MCP et campagne. AJOUTÉ : R12, `_certain`, la relecture du lead dans `_deciding_facts` (§BH95.2), I1178–I1182, M174–M183, hyp. 1558–1560. AMENDÉ : hyp. 1522 et 1556 FERMÉES. DÉCISION DE L'UTILISATEUR (2027-01-01) : fermer 1522 et non 1533, à l'inverse de la carte, après mesure des coûts (§BH95.1).
@@ -34360,7 +34361,7 @@ Après la sous-tâche, `_spared` regarde la dernière étape qui PROUVE : signal
    - idor : `_certain` ; ou bien chaque erreur porte la MÊME URL que la preuve et aucun appel écarté ne relit le lead (`_reads_lead`) : sinon l'appel en erreur était peut-être le bon, et personne n'a vu sa réponse (principe de §BH95.2).
 4. Alors on décide sur les étapes jusqu'à la preuve incluse. L'hypothèse est `confirmed`, le draft est écrit avec SA preuve, puis marqué `INCONCLUSIVE:<motif>`, motif de la DERNIÈRE erreur ; l'endpoint n'est PAS marqué testé. Une ligne sur stderr.
 
-La marque est un `ValidatorVerdict` avec `independent=False` : aucun validateur n'a tourné, et `is_confirmable` la refuse deux fois. `evidence_ref` cite la réponse en erreur, comme BH84. Le draft est d'abord écrit SANS marque, puis marqué sous l'id rendu : une émission marquée ne serait plus fusionnée par BH25, et chaque reprise ferait un doublon.
+La marque est un `ValidatorVerdict` avec `independent=False` : aucun validateur n'a tourné, et `is_confirmable` la refuse deux fois. `evidence_ref` cite la réponse en erreur, comme BH84. Le draft est d'abord écrit SANS marque, puis marqué sous l'id rendu : une émission marquée ne serait plus fusionnée par BH25, et chaque reprise ferait un doublon. **(v1.130.1)** Un finding déjà `validated` que BH25 rend tel quel n'est pas marqué.
 
 **Interface gelée** :
 ```python
@@ -34394,12 +34395,12 @@ Dans les onze `hunt_*_one`, UNE ligne après `_subtask` : `steps, held = _spared
 | `src/bughunter/orchestrator/pipeline.py` | §BH94.2 ; le commentaire de `HuntOutcome.probed` |
 | `tests/test_hunt_proof_then_error.py` | NOUVEAU, I1183–I1188 |
 | `tests/test_idor_attribution.py` | I1171 : « CE » et « CE- » au `hunt`, seulement |
-
-Gardes à re-lier : à VÉRIFIER par la gate sur le changement committé.
+| `tests/test_validate_untestable.py` | **(v1.130.1)** I1111 : `_spared` appelle aussi `_no_answer` et `_given` |
+| `tests/test_hunter_toolbelt.py` | **(v1.130.1)** I669 : le nouveau fichier de tests, par nom |
 
 ### BH94.5 INVARIANTS (`tests/test_hunt_proof_then_error.py`, serveur local)
 - **I1183 gardée** — onze familles × 429, 500, 503, 520 : draft marqué du motif de BH84, hypothèse `confirmed`, endpoint non testé, code 0, une ligne stderr. `evidence` est celle de l'appel qui prouve, `validator.evidence_ref` la réponse en erreur, `independent` faux. Session expirée (401 et 403 au contrôle), onze familles.
-- **I1184 reprise** — serveur rétabli : le `hunt` suivant reprend l'endpoint, MÊME id de finding, draft sans marque, testé ; réparé : rejeté, testé, le draft marqué reste et `validate` le rétracte. `validate` juste après : `validated` ou `retracted`. Une campagne neuve va jusqu'à `validated`.
+- **I1184 reprise** — serveur rétabli : le `hunt` suivant reprend l'endpoint, MÊME id de finding, draft sans marque, testé ; réparé : rejeté, testé, le draft marqué reste et `validate` le rétracte. `validate` juste après : `validated` ou `retracted`. Une campagne neuve va jusqu'à `validated`, dix familles : csrf y demande une approbation humaine.
 - **I1185 rien sans preuve** — onze familles : erreur seule, `D,500`, `C,D,500`, `C,500,D`, `C,D` : comme à `3cf40e8`, aucun draft. Preuve sans `captured`, avec `unproven` : idem.
 - **I1186 sur la cible** — dix familles : autre `url`, `param` ou `method` ⇒ inchangé. idor : preuve par `/users/6/orders/{id}` du lead `/users/{uid}/orders/{oid}` puis 500 sur `/users/5/orders/{id}` ⇒ inchangé ; 500 sur la même URL ⇒ gardée ; écart qui relit le lead ⇒ inchangé.
 - **I1187 parité BH84** — pour une même suite de réponses au second appel (codes 200, 401, 403, 404, 422, 429, 500, 503 à chaque requête de la sonde tour à tour), onze familles : le `hunt` garde la preuve avec le motif M si et seulement si `validate` marque le draft `INCONCLUSIVE:M`.
