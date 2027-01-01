@@ -507,6 +507,22 @@ def _last_facts(steps: list[StepResult], tool: str) -> dict[str, Any] | None:
     return None
 
 
+def _deciding_facts(steps: list[StepResult], tool: str) -> dict[str, Any] | None:
+    """The facts an idor subtask is decided on: those of ``_last_facts``, unless that call was set
+    aside for its URL (``object_mismatch``). It sent nothing, so it does not undo a flaw PROVEN by
+    the last call that aimed at the lead. That call proves nothing ⇒ ``object_mismatch`` decides, as
+    before: a refusal is not brought back, nor a proof that a later call at the lead contradicts
+    (PLAN §BH91.2)."""
+    last = _last_facts(steps, tool)
+    if last is None or last.get("unproven") != "object_mismatch":
+        return last
+    aimed = _last_facts([step for step in steps if step.observation is not None
+                         and step.observation.facts.get("unproven") != "object_mismatch"], tool)
+    proven = (aimed is not None and aimed.get("cross_user_access") and aimed.get("captured")
+              and not aimed.get("unproven"))
+    return aimed if proven else last
+
+
 def _evidence(facts: Mapping[str, Any]) -> Evidence:
     """The evidence of a probe finding, with its replayable proof (PLAN §RE1)."""
     replay = facts.get("replay")
@@ -977,7 +993,7 @@ def hunt_idor_one(
         _feedback_slice(state, feedback),
         max_steps=max_steps,
     )
-    facts = _last_facts(steps, "idor_probe")
+    facts = _deciding_facts(steps, "idor_probe")
     if facts is not None and facts.get("unproven"):
         # BH78 (PLAN §BH78.2 D): the probe ran and could prove nothing. No finding, no hypothesis,
         # and the endpoint stays untested: a repaired configuration takes it up again.
@@ -1057,7 +1073,7 @@ def validate_idor_one(
         base_messages=vctx,
         max_steps=max_steps,
     )
-    facts = _last_facts(steps, "idor_probe")
+    facts = _deciding_facts(steps, "idor_probe")
     confirmed = bool(facts and facts.get("cross_user_access") and facts.get("captured"))
     return _settle(
         deps.memory, deps.card.id, finding, "idor", facts, confirmed,
