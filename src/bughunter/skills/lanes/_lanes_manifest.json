@@ -34,5 +34,53 @@
     "severity": "HIGH",
     "path": "lanes/AUTHZ-04/SKILL.md",
     "budget_tokens": 2800
+  },
+  {
+    "name": "command-injection",
+    "wstg_id": "WSTG-INPV-12",
+    "category": "INPV",
+    "description": "OS command-injection lane (CWE-78): prove the server EXECUTES injected input via a benign computed-product marker across shell separators; never an armed command.",
+    "signal": "marker_raw_reflection",
+    "scope": "in-band",
+    "tags": ["cmdi", "command injection", "os command", "shell", "rce"],
+    "severity": "HIGH",
+    "path": "lanes/INPV-12/SKILL.md",
+    "budget_tokens": 2900
+  },
+  {
+    "name": "ssti",
+    "wstg_id": "WSTG-INPV-18",
+    "category": "INPV",
+    "description": "Server-side template-injection lane (CWE-1336/CWE-94): prove engine EVALUATION via a benign integer-arithmetic product across engine delimiters; never a code gadget.",
+    "signal": "marker_raw_reflection",
+    "scope": "in-band",
+    "tags": ["ssti", "template injection", "jinja", "freemarker", "expression language"],
+    "severity": "HIGH",
+    "path": "lanes/INPV-18/SKILL.md",
+    "budget_tokens": 2900
+  },
+  {
+    "name": "cors",
+    "wstg_id": "WSTG-CLNT-07",
+    "category": "CLNT",
+    "description": "CORS misconfiguration lane (CWE-942/CWE-346): observe an arbitrary reserved Origin reflected in ACAO AND coupled with credentials; a bare wildcard is not a finding.",
+    "signal": "passive_observation",
+    "scope": "in-band",
+    "tags": ["cors", "access-control-allow-origin", "credentials", "same-origin"],
+    "severity": "MEDIUM",
+    "path": "lanes/CLNT-07/SKILL.md",
+    "budget_tokens": 2600
+  },
+  {
+    "name": "nosql-injection",
+    "wstg_id": "WSTG-INPV-05.6",
+    "category": "INPV",
+    "description": "NoSQL operator-injection lane (CWE-943): prove injectability via a reproducible $ne/$eq boolean differential on a read-only filter param; never extract data.",
+    "signal": "operator_differential",
+    "scope": "in-band",
+    "tags": ["nosqli", "nosql injection", "mongodb", "operator", "$ne", "$eq"],
+    "severity": "HIGH",
+    "path": "lanes/INPV-05.6/SKILL.md",
+    "budget_tokens": 2900
   }
 ]
