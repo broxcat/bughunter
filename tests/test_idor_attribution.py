@@ -77,6 +77,16 @@ a loss; M139 not decoded, or ``+`` left as it is; M140 no cut at ``{id}``; M144 
 delimiters of a path; M146 cut at the last ``=``. A named placeholder: M141 varies though the lead
 has its ``{id}``; M142 never does, even with a raw ``;``; M143 with a raw ``;``, the ``{id}`` of the
 lead varies too; M148 an encoded ``;`` is enough.
+
+BH93 (PLAN §BH93.5): a lead WITHOUT ``{id}`` varies at one place. ``/users/{id}/orders/{id}`` passed
+for ``/users/{uid}/orders/{oid}``, ``/shops/{id}/items/7`` for ``/shops/1/items/7``: when every user
+may read the other shops, an IDOR was confirmed on an object nobody had tested. I1174 is the rows
+BH93 of ``TARGETS``, I1175 those of ``KEYED``, I1176 those of ``URLS``, I1177 "never wider". Mutants
+killed. One name varies: M155 no such rule; M156 the holes counted, not the names; M157 in the path
+only; M158 in the fragment too. The last number of the path: M159 no such rule; M160 though the key
+has its ``{id}``; M161 any id counts, a GUID too; M162 not decoded, or its ``;`` left. The key of
+id_map: M163 not read; M164 the query compared though the key has none; M165 read though the lead
+has its ``{id}``; M166 not given by ``hunt``, or by ``validate``.
 """
 
 from __future__ import annotations
@@ -978,7 +988,7 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
     user may also read whatever is not under ``/shops/1/``, ``/shops/%7B…``, ``/a/1/b/2/`` or
     ``/users/5/``, the parents of the leads of BH88: the RAW path is read, ``/shops/1;view=public/``
     is not ``1``. So may they whatever has a last ``shop`` other than ``1``, or a ``uid`` other than
-    ``5`` (BH89)."""
+    ``5`` (BH89). Object 7, the one of the concrete records, belongs to user 1 (BH93)."""
     def page(sent: httpx.Request, _shop: Any) -> tuple[int, str, list[tuple[str, str]]]:
         path, user, params = sent.url.path, _by_session(sent), sent.url.params
         if not user:
@@ -997,7 +1007,8 @@ def _shop(site: Flaws, *, flawed: bool) -> None:
             number = params["id"].split(";", 1)[0]
         else:
             number = path.rsplit("/", 1)[1]
-        if number == str(user) or (flawed and not path.startswith("/other/")):
+        if number == str(user) or (number, user) == ("7", 1) or (
+                flawed and not path.startswith("/other/")):
             return 200, f"object {number}", []
         return 403, "not yours", []
 
@@ -1111,7 +1122,24 @@ URLS: Final[dict[str, tuple[str, str | None, str | None, tuple[Row, ...], tuple[
     "query: any user, for a named one": (  # FP removed; M141
         "/index?page=order&uid={uid}&id={id}", None, "/index?page=order&uid=6&id={id}",
         MISMATCH, MISMATCH),
+    # BH93 (I1176): a lead without {id} varies at one place, where its key has its {id}
+    "two names: the user and the order together": (  # FP removed; M155
+        "/users/{uid}/orders/{oid}", None, "/users/{id}/orders/{id}", MISMATCH, MISMATCH),
+    "two names: the orders of one user": (
+        "/users/{uid}/orders/{oid}", None, "/users/5/orders/{id}", NOTHING, FOUND),
+    "a concrete record: the hole on the shop": (  # FP removed; M163 with M159
+        "/shops/1/items/{id}", "/shops/1/items/7", "/shops/{id}/items/7", MISMATCH, MISMATCH),
+    "a concrete record: the hole on the item": (
+        "/shops/1/items/{id}", "/shops/1/items/7", "/shops/1/items/{id}", NOTHING, FOUND),
+    "a concrete record: the hole on the shop, in the query": (  # FP removed; M163, M166
+        SHOPS + "&id={id}", SHOPS + "&id=7", "/index?page=order&shop={id}&id=7",
+        MISMATCH, MISMATCH),
+    "a concrete key: the hole on the shop": (  # FP removed; M159
+        "/shops/1/items/7", None, "/shops/{id}/items/7", MISMATCH, MISMATCH),
 }
+# the URL that finds the draft, when it is not the key of id_map
+DRAFTED: Final = {"/users/{uid}/orders/{oid}": "/users/5/orders/{id}",
+                  "/shops/1/items/7": "/shops/1/items/{id}"}
 
 
 @pytest.mark.parametrize("flawed", [False, True], ids=["apart", "flawed"])
@@ -1128,7 +1156,8 @@ def test_i1117_the_url_of_the_model_gives_what_it_gave(
     lab.config(id_map={key: [1, 2]}, attacker="opA", victim="opB")
     if command != "hunt":  # a real draft, found at the right URL
         _shop(lab.site, flawed=True)
-        lab.go("hunt", Scripted(lab.site, {"url_template": lab.site.origin + key}))
+        lab.go("hunt", Scripted(lab.site, {
+            "url_template": lab.site.origin + DRAFTED.get(key, key)}))
         assert lab.findings() == ["draft"]
     _shop(lab.site, flawed=flawed)
     ran, _ = lab.go(command, Scripted(lab.site, {
@@ -1214,7 +1243,7 @@ def test_i1149_an_encoded_semicolon_on_the_server_it_misleads(
         code, {} if verdict is None else {"idor": verdict}, ["idor"] * tested, [])
 
 
-# --- the pure predicate, R1-R8, both directions (PLAN §BH80.2 B, §BH88.2, §BH89.2) ----------------
+# --- the pure predicate, both directions (PLAN §BH80.2 B, §BH88.2, §BH89.2, §BH93.2) ------------
 _H: Final = "http://h.test"
 # name -> (what the model asks, the lead template/object, is it the lead's object?)
 TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
@@ -1420,10 +1449,8 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
     **{f"LIMIT path: {asked} for {lead}": (_H + asked, _H + lead, True)
        for asked, lead in (
            ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}"),  # hyp. 1527; as a row of BH80
-           ("/users/{id}/orders/{id}", "/users/{uid}/orders/{oid}"),  # hyp. 1527
            ("/users/{uid}/orders/{id}", "/users/{uid}/orders/{id}"),  # hyp. 1528
            ("/users/{uid}/orders?id={id}", "/users/{uid}/orders?id={id}"),  # hyp. 1528
-           ("/shops/{id}/items/7", "/shops/1/items/7"),  # hyp. 1530
        )},
     "the hole and a tail in a path segment": (f"{_H}/o/{{id}};v=1", f"{_H}/o/7;v=1", False),
     # BH81 (I1148, second table of §BH81.3): with a ; in it, a query is taken up piece by piece
@@ -1530,12 +1557,40 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
     **{f"LIMIT query: {asked} for {lead}": (_H + asked, _H + lead, True)
        for asked, lead in (
            ("/i?uid=6&id={id}", "/i?uid={uid}&id={oid}"),  # hyp. 1527
-           ("/i?uid={id}&id={id}", "/i?uid={uid}&id={oid}"),  # hyp. 1527
            ("/i?shop={id}&id=7", "/i?shop=1&id=7"),  # hyp. 1530
            ("/i?uid=6&id={id}&x=a;b", "/i?uid={uid}&id={id}&x=a;b"),  # hyp. 1533; M142
            ("/i?view&id={id}", "/i?view=&id={id}"),  # hyp. 1524
            ("/i?id={id}&id=x", "/i?id=x&id={id}"),  # hyp. 1522; M147
            ("/i?b=1&a=1%26b=2&id={id}", "/i?a=1%26b=2&b=1&id={id}"),  # hyp. 1535
+       )},
+    # BH93 (I1174, PLAN §BH93.3): a lead without {id}, no key. R9, the holes stand for one name
+    **{f"one: {asked} for {lead}": (_H + asked, _H + lead, expected)
+       for asked, lead, expected in (
+           ("/users/{id}/orders/{id}", "/users/{uid}/orders/{oid}", False),  # M155; LIMIT of BH88
+           ("/i?uid={id}&id={id}", "/i?uid={uid}&id={oid}", False),  # M157; LIMIT of BH89
+           ("/users/{id}/o?id={id}", "/users/{uid}/o?id={oid}", False),  # M157
+           ("/n/{id}-{id}", "/n/{y}-{n}", False),  # M155
+           # a type is not a name
+           ("/users/{id}/orders/{id}", "/users/<int:uid>/orders/<int:oid>", False),
+           ("/u/{id}/x?u={id}", "/u/<int:uid>/x?u=<int:uid>", True),
+           ("/u/{id}/x?u={id}", "/u/{uid}/x?u={uid}", True),  # M156
+           ("/u/{id}/x?u={id}", "/u/:uid/x?u={uid}", True),
+           ("/u/{id}/x/{id}/y/5", "/u/{a}/x/{a}/y/{b}", True),  # M156
+           ("/u/5/x/{id}/y/{id}", "/u/{a}/x/{a}/y/{b}", False),  # M155
+           ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", True),
+           ("/users/{id}/orders/7", "/users/{uid}/orders/{oid}", True),
+           ("/users/5/orders/{id}#{id}", "/users/{uid}/orders/{oid}#{id}", True),  # M158
+           # R11, a lead that is concrete throughout: no number of the path after the hole
+           ("/shops/{id}/items/7", "/shops/1/items/7", False),  # M159; LIMIT of BH88
+           ("/shops/1/items/{id}", "/shops/1/items/7", True),
+           ("/shops/{id}/items/%37", "/shops/1/items/%37", False),  # M162
+           ("/shops/{id}/items/7;v=1", "/shops/1/items/7;v=1", False),  # M162
+           (f"/o/{{id}}/f/{_GUID}", f"/o/7/f/{_GUID}", True),  # M161
+           ("/o/{id}/f/%D9%A7", "/o/7/f/%D9%A7", True),  # a digit, not an ASCII one
+           ("/o/{id}?page=2", "/o/7?page=2", True),
+           ("/o/{id}/page/2", "/o/7/page/2", False),  # hyp. 1553
+           # LIMIT: the order of a query says nothing (hyp. 1530)
+           ("/i?shop={id}&id=7", "/i?shop=1&id=7", True),
        )},
 }
 
@@ -1544,6 +1599,71 @@ TARGETS: Final[dict[str, tuple[str, str, bool]]] = {
 def test_i1117_targets_lead_object(name: str) -> None:
     asked, lead, expected = TARGETS[name]
     assert pipeline._targets_lead_object(asked, lead) is expected, name
+
+
+# BH93 (I1175, PLAN §BH93.3): R10, the same with the key of id_map
+# (what the model asks, the lead, the key, is it the lead's object?)
+KEYED: Final[tuple[tuple[str, str, str, bool], ...]] = (
+    ("/o/{id}/page/2", "/o/7/page/2", "/o/{id}/page/2", True),  # M160
+    ("/o/7/page/{id}", "/o/7/page/2", "/o/{id}/page/2", False),  # M163
+    ("/shops/{id}/items/7", "/shops/1/items/7", "/shops/1/items/{id}", False),
+    ("/i?shop={id}&id=7", "/i?shop=1&id=7", "/i?shop=1&id={id}", False),  # M163
+    ("/i?shop=1&id={id}", "/i?shop=1&id=7", "/i?shop=1&id={id}", True),
+    ("/i?shop=1&id={id}", "/i?shop=1&id={order}", "/i?shop=1&id={id}", True),
+    ("/i?shop={id}&id=7", "/i?shop=1&id=7", "/i", True),  # LIMIT, hyp. 1530
+    ("/o/{id}?page=2", "/o/7?page=2", "/o/{id}", True),  # M164
+    ("/o/7?page={id}", "/o/7?page=2", "/o/{id}", False),  # M163
+    ("/users/6/orders/{id}", "/users/{uid}/orders/{oid}", "/users/5/orders/{id}", False),  # M163
+    ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", "/users/5/orders/{id}", True),
+    ("/users/5/orders/{id}", "/users/{uid}/orders/{oid}", _H + "/users/5/orders/{id}", True),
+    ("/o/{id}?shop=1", "/o/{id}?shop=1", "/o/{id}", True),
+)
+
+
+@pytest.mark.parametrize("asked,lead,key,expected", KEYED)
+def test_i1175_the_key_says_which_id_is_the_object(
+        asked: str, lead: str, key: str, expected: bool) -> None:
+    assert pipeline._targets_lead_object(_H + asked, _H + lead, key) is expected
+
+
+def test_i1175_a_key_never_widens_and_a_lead_with_its_id_ignores_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """On every row of ``TARGETS``, whatever the key: nothing is accepted that R1 to R9 refuse, and
+    the answer for a lead that has its ``{id}`` is the one without a key."""
+    keys = {key for _, _, key, _ in KEYED} | {"/o/7", "/other/{id}", "{id}", "/users/{uid}/x"}
+    judge = pipeline._targets_lead_object
+    rows = [(asked, lead) for asked, lead, _ in TARGETS.values()]
+    given = {(row, key): judge(*row, key) for row in rows for key in keys}
+    own = [row for row in rows if "{id}" in row[1].partition("#")[0]]
+    assert [(row, key) for row in own for key in keys
+            if given[row, key] is not judge(*row)] == []  # M165
+    monkeypatch.setattr(pipeline, "_last_id", lambda _asked, _lead: True)  # R1 to R9 alone
+    assert [(row, key) for (row, key), held in given.items() if held and not judge(*row)] == []
+    assert any(judge(*row) and not held for (row, _), held in given.items())  # witness
+
+
+# how many pieces of which alphabet fill each template (PLAN §BH93.5, I1177)
+_FEW: Final = ("1", "7", "{id}", "{a}", "{b}", "x")
+_MANY: Final = (*_FEW, ":c", "7;v=1", "%37")
+_PLACES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("/{}/{}/{}", _FEW), ("/{}/{}?k={}", _FEW), ("/s/{}/i/{}", _MANY), ("/{}?k={}", _MANY),
+    ("/i?j={}&k={}", _MANY))
+
+
+def test_i1177_never_wider_than_without_the_three_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every URL of a model against every lead: a pair accepted today is accepted without R9 to R11,
+    and a lead that has its ``{id}`` has the same answer. Witness: some pair is refused by them."""
+    pairs = []
+    for template, alphabet in _PLACES:
+        urls = [_H + template.format(*some)
+                for some in itertools.product(alphabet, repeat=template.count("{}"))]
+        pairs += [(asked, lead) for asked in urls if "{id}" in asked for lead in urls]
+    now = {pair for pair in pairs if pipeline._targets_lead_object(*pair)}
+    for rule in ("_one_id", "_last_id"):
+        monkeypatch.setattr(pipeline, rule, lambda _asked, _lead: True)
+    without = {pair for pair in pairs if pipeline._targets_lead_object(*pair)}
+    assert now < without
+    assert [pair for pair in without - now if "{id}" in pair[1]] == []
 
 
 def _former_shape(query: str) -> list[tuple[str, str]]:
@@ -1617,16 +1737,15 @@ _SEGMENTS: Final = (
     "%E9", "a@b", "a%40b", "1;a=1", "1%3Ba=1", "abcdef12", "ABCDEF12", f"%7B{_GUID}%7D",
     f"{{{_GUID}}}", _OTHER, "{}", "{7}")
 # (what the model writes, the segment of the lead), when they differ and yet pass: one text written
-# two ways; and, when the lead has no {id}, a bare id or the hole for a named placeholder. WRITTEN
-# here, never read from the code
+# two ways; and, when the lead has no {id}, a bare id for a named placeholder: not the hole, it
+# stands for {oid} (M155). WRITTEN here, never read from the code
 _TWO_WAYS: Final = (("7", "%37"), ("a", "%61"), ("{uid}", "%7Buid%7D"), ("\ue000", "%EE%80%80"),
                     (f"{{{_GUID}}}", f"%7B{_GUID}%7D"))
 _PASS: Final = {*_TWO_WAYS, *((its, mine) for mine, its in _TWO_WAYS)}
 _BARE: Final = ("7", "8", "07", "%37", "abcdef12", "ABCDEF12", _OTHER)
 _NAMES: Final = ("{uid}", "{x}", "<int:id>", ":id")
 # how the lead ends -> the pairs that pass
-_ENDS: Final = {"{id}": _PASS, "{oid}": _PASS | {("{id}.json", "{n}.json")} | set(
-    itertools.product((*_BARE, "{id}"), _NAMES))}
+_ENDS: Final = {"{id}": _PASS, "{oid}": _PASS | set(itertools.product(_BARE, _NAMES))}
 
 
 def _passing(end: str) -> set[tuple[str, str]]:
@@ -1938,16 +2057,15 @@ def test_i1119_one_place_judges_and_no_other_idor_subtask_exists() -> None:
 _VALUES: Final = (*_SEGMENTS, ":x", "<x>", "7%26v=2", "a+b", "a%20b", "a%2Bb", "7+", "7%20", "a=b",
                   "a%3Db", "a%b", "a%25b", "x{a}", "x{id}", "{a;v=5;b}", "{a;v=6;b}")
 # as ``_PASS`` and ``_ENDS``: (what the model writes, the value of the lead), when they differ and
-# yet pass. One value written two ways as a form; and, when the lead has no {id}, a bare id or the
-# hole for a named placeholder. WRITTEN here, never read from the code
+# yet pass. One value written two ways as a form; and, when the lead has no {id}, a bare id for a
+# named placeholder. WRITTEN here, never read from the code
 _FORMS: Final = {*_PASS, *itertools.permutations(("a@b", "a%40b")),
                  *itertools.permutations(("a+b", "a%20b")), *itertools.permutations(("7+", "7%20")),
                  *itertools.permutations(("a=b", "a%3Db")),
                  *itertools.permutations(("a%b", "a%25b"))}
 _TAILS: Final = {
     "id={id}": _FORMS,
-    "id={oid}": _FORMS | {("{id}.json", "{n}.json"), ("x{id}", "x{a}")} | set(
-        itertools.product((*_BARE, "{id}"), (*_NAMES, ":x", "<x>")))}
+    "id={oid}": _FORMS | set(itertools.product(_BARE, (*_NAMES, ":x", "<x>")))}
 
 
 def _held(end: str) -> set[tuple[str, str]]:
