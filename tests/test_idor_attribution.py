@@ -110,6 +110,17 @@ read again: M177 kept all the same; M178 whatever URL is set aside undoes it; M1
 one; M181 only the LAST call set aside is read. A certain proof: M180 a copy that holds ``{uid}``;
 M182 whatever it is when the key says nothing. M183 ``ep.url`` or ``ep.path`` not given by ``hunt``,
 or by ``validate`` (4).
+
+BH96 (PLAN §BH96.5): the same false proof was kept when the model read the lead again by a relative
+URL, or on ``localhost`` or any other host (hyp. 1561). I1190 is every command, I1191 the function
+alone, I1192 "it only refuses". Mutants killed: M199 the former rule, where a proof decides or where
+an error follows it (2; the second in ``test_hunt_proof_then_error``); M200 the authority kept; M201
+a relative URL not resolved, or at the root only, or against the lead only (3); M202 a host without
+``//`` kept; M203 the URL of the proof, made relative, undoes it; M204 on another host it does not;
+M205 blanks or quotes kept (2); M206 whatever another origin serves reads the lead; M207 a last
+``;`` dropped; M208 an error after the URL set aside decides (in ``test_hunt_proof_then_error``);
+M209 ``//users/5`` read as a host only; M210 a lead of one placeholder, proven, is not surely it;
+M211 or is when it was proven by two holes.
 """
 
 from __future__ import annotations
@@ -121,7 +132,7 @@ import json
 import re
 import time
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import parse_qsl, unquote
@@ -2222,11 +2233,13 @@ NOT_KEPT: Final[dict[str, tuple[Row, ...]]] = {
 
 
 class Turns(Scripted):
-    """``Scripted``, and the server is changed by ``set_up`` before each call, if given."""
+    """``Scripted``, and the server is changed by ``set_up`` before each call, if given. The URLs of
+    ``raw`` are asked last, as they are written."""
 
     def __init__(self, site: Flaws, asked: list[str],
-                 set_up: Callable[[int], None] = lambda _n: None) -> None:
-        super().__init__(site, *({"url_template": site.origin + url} for url in asked))
+                 set_up: Callable[[int], None] = lambda _n: None, raw: Sequence[str] = ()) -> None:
+        super().__init__(site, *({"url_template": url} for url in (
+            *(site.origin + url for url in asked), *raw)))
         self.set_up = set_up
 
     def complete(self, req: CompletionRequest) -> CompletionResult:
@@ -2478,9 +2491,10 @@ def test_i1181_a_certain_url_is_the_one_the_operator_wrote(
     assert pipeline._certain(_H + asked, _H + lead, key) is expected
 
 
-def _calls(*made: tuple[str | None, dict[str, Any]]) -> list[StepResult]:
+def _calls(*made: tuple[str | None, dict[str, Any]], origin: str = _H) -> list[StepResult]:
     """One call of the probe per (URL, facts), numbered; no URL: the argument is left out."""
-    return [StepResult(n, ToolCall("idor_probe", {} if url is None else {"url_template": _H + url}),
+    return [StepResult(n, ToolCall("idor_probe",
+                                   {} if url is None else {"url_template": origin + url}),
                        ToolResult(tool="idor_probe", summary="", facts={**facts, "n": n},
                                   raw_ref="", truncated=False), None, False)
             for n, (url, facts) in enumerate(made)]
@@ -2575,3 +2589,201 @@ def test_i1182_no_confirmation_is_created() -> None:
                     created.append((lead, key, made))
             assert not confirmed or last(made, aims)  # nor anything BH91 would not keep
     assert created == [] and by_certain > 0 and undone > 0
+
+
+# === BH96: nor one read again by another origin ================================================
+_RIGHT: Final = "/users/5/orders/{id}"
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("again", [
+    _AGAIN, _RIGHT, f"http://localhost:PORT{_AGAIN}", f"http://127.0.0.1:1{_AGAIN}",
+    f"http://[::1]:1{_AGAIN}"])
+def test_i1190_a_false_proof_read_again_by_another_origin_is_not_kept(
+        again: str, command: str, lab: Bench) -> None:
+    """A server that keeps its users apart: nothing is concluded, and nothing is sent to the URL
+    resolved, nor to the other host (M199, M200, M201)."""
+    lab.config(id_map={_TWO_NAMES: [1, 2]}, attacker="opA", victim="opB")
+    if command != "hunt":  # a real draft, found at the right URL
+        _shop(lab.site, flawed=True)
+        lab.go("hunt", Turns(lab.site, [_RIGHT]))
+        assert lab.findings() == ["draft"]
+    _shop(lab.site, flawed=False)
+    again = again.replace("PORT", lab.site.origin.rpartition(":")[2])
+    ran, _ = lab.go(command, Turns(lab.site, [_WRONG], raw=[again]))
+    assert _gives(lab, ran) == MISMATCH[["hunt", *VALIDATES].index(command)]
+    assert _told(ran) == ([_line("object_mismatch")] if command == "hunt" else [])
+    # the requests of the proof alone; a campaign takes up once more a draft left inconclusive
+    assert [(a.path, a.status) for a in ran.asked] == [
+        (_WRONG.replace("{id}", str(n)), status)
+        for n, status in ((1, 200), (2, 200), (2, 200), (2, 401))] * (
+            2 if command == "campaign" else 1)
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("key,asked,raw", [
+    (_O, [_O], []),
+    (_O, [_O], [_O, f"http://localhost:1{_O}"]),  # a certain proof
+    (_TWO_NAMES, [_RIGHT], [_RIGHT]),  # M203
+    (_TWO_NAMES, [_RIGHT], ["/lib/{id}", "http://localhost:1/lib/{id}"]),  # M206
+    ("/o/{oid}", [_O], [f"http://localhost:1{_O}", _O]),  # M210
+], ids=["alone", "the very lead", "the url of the proof", "another page", "one placeholder"])
+def test_i1190_a_real_flaw_is_still_confirmed(
+        key: str, asked: list[str], raw: list[str], command: str, lab: Bench) -> None:
+    """A server that has the flaw, an absolute URL in scope, then the ones that send nothing."""
+    lab.config(id_map={key: [1, 2]}, attacker="opA", victim="opB")
+    _shop(lab.site, flawed=True)
+    if command != "hunt":
+        lab.go("hunt", Turns(lab.site, asked))
+        assert lab.findings() == ["draft"]
+    ran, _ = lab.go(command, Turns(lab.site, asked, raw=raw))
+    assert _gives(lab, ran) == FOUND[["hunt", *VALIDATES].index(command)]
+    assert _told(ran) == [] and {a.path for a in ran.asked} == {
+        asked[0].replace("{id}", str(n)) for n in (1, 2)}
+
+
+@pytest.mark.parametrize("command", ["hunt", *VALIDATES])
+@pytest.mark.parametrize("raw", [_O, f"http://localhost:PORT{_O}"])
+def test_i1190_alone_it_is_refused_as_before(raw: str, command: str, lab: Bench) -> None:
+    """The right object of a server that has the flaw: still set aside, and nothing is sent."""
+    lab.config(id_map={_O: [1, 2]}, attacker="opA", victim="opB")
+    _shop(lab.site, flawed=True)
+    if command != "hunt":
+        lab.go("hunt", Turns(lab.site, [_O]))
+        assert lab.findings() == ["draft"]
+    raw = raw.replace("PORT", lab.site.origin.rpartition(":")[2])
+    ran, _ = lab.go(command, Turns(lab.site, [], raw=[raw]))
+    assert _gives(lab, ran) == MISMATCH[["hunt", *VALIDATES].index(command)] and ran.asked == []
+
+
+_QUERY: Final = "/i?uid={uid}&id={oid}"
+# the lead, the path of the proof, then what is set aside, as it is written -> does it read again?
+REREAD: Final[tuple[tuple[str, str, dict[str, bool]], ...]] = (
+    (_TWO_NAMES, _WRONG, {
+        _H + _AGAIN: True,  # R1 to R8 say it, as before
+        # no authority: against the lead, or at the root (M201)
+        _AGAIN: True, _RIGHT: True, _AGAIN[1:]: True, "." + _AGAIN: True, "{id}": True,
+        "../../5/orders/{id}": True, "/a/.." + _AGAIN: True, _AGAIN + "#a": True,
+        # a host without ``//`` (M202)
+        "h.test" + _AGAIN: True, "h.test:80" + _AGAIN: True, "localhost" + _AGAIN: True,
+        "LOCALHOST" + _RIGHT: True, "localhost:80" + _AGAIN: True, "[::1]:80" + _AGAIN: True,
+        "{host}" + _AGAIN: True, "<host>" + _AGAIN: True,
+        # an authority, whatever it is (M200)
+        **{f"{where}{path}": True for path in (_AGAIN, _RIGHT) for where in (
+            "http://localhost", "http://localhost:8080", "http://127.0.0.1", "http://[::1]:1",
+            "https://h.test", "HTTP://h.test:81", "http://evil.test", "http://u:p@h.test",
+            "//h.test", "//localhost", "//", "http://", "ftp://h.test")},
+        "/" + _AGAIN: True, "/" + _RIGHT: True, "http:/" + _RIGHT: True,  # no host (M209)
+        # blanks and quotes (M205)
+        f" {_H}{_AGAIN} ": True, f"{_H}{_AGAIN}\n": True, f'"{_H}{_AGAIN}"': True,
+        f"'{_AGAIN}'": True, f"`{_RIGHT}`": True, f'\t" {_AGAIN}': True,
+        # the URL of the proof asks nothing new (M203), unless it is on another host (M204)
+        _WRONG: False, _WRONG[1:]: False, "." + _WRONG: False, _WRONG + "#a": False,
+        "/" + _WRONG: False, "http:/" + _WRONG: True,
+        f" {_H}{_WRONG} ": False, f'"{_H}{_WRONG}"': False, f"`{_WRONG}`": False,
+        "http://localhost" + _WRONG: True, "https://h.test" + _WRONG: True,
+        "//h.test" + _WRONG: True, "h.test" + _WRONG: True, "localhost" + _WRONG: True,
+        # another page, wherever it is (M206)
+        _H + "/lib/{id}": False, "/lib/{id}": False, "lib/{id}": False, "h.test/lib/{id}": False,
+        "http://localhost/lib/{id}": False, "//evil.test/lib/{id}": False,
+        # LIMIT (hyp. 1574): no ``{id}``, or something before the path
+        "/users/5/orders/2": False, "http://localhost/users/5/orders/2": False,
+        "/api" + _AGAIN: False, "None": False, "": False,
+        "GET " + _AGAIN: False, "app" + _AGAIN: False, f"<{_H}{_AGAIN}>": False,
+        # a tab hides an authority that is none: nobody can say, so it is refused
+        "/\t/[x/5": True, '"/\t/[x/{id}"': True,
+    }),
+    ("/o/{oid}", _O, {  # the lead has one placeholder: the proof is of its object (M210)
+        _H + _O: True, _O: False, "http://localhost" + _O: False, "h.test" + _O: False,
+    }),
+    # two holes: another object was possible (M211)
+    ("/users/{n}/orders/{n}", _AGAIN, {_RIGHT: True, "http://localhost" + _RIGHT: True}),
+    ("/users/:id/orders/:id", _AGAIN, {"http://localhost" + _RIGHT: True}),
+    ("/i?uid={uid}&id={id}&x=a;b", "/i?uid={id}&id={id}&x=a;b", {
+        "/i?uid=5&id={id}&x=a;b": True, "http://localhost/i?uid=5&id={id}&x=a;b": True}),
+    ("/o/{oid}", "/%6F/{id}", {"http://localhost" + _O: True}),
+    ("/o/{oid}?u={uid}", "/o/{id}?u=6", {"http://localhost/o/{id}?u=5": True}),
+    (_QUERY, "/i?uid=6&id={id}", {
+        "/i?uid=5&id={id}": True, "i?uid=5&id={id}": True, "?uid=5&id={id}": True,
+        "?id={id}&uid=5": True, "http://localhost/i?uid=5&id={id}": True,
+        "h.test/i?uid=5&id={id}": True, "http://localhost/i?uid=6&id={id}": True,
+        "/i?uid=6&id={id}": False, "?uid=6&id={id}": False,
+        "/i?id={id}": False, "/j?uid=5&id={id}": False, "http://localhost?uid=5&id={id}": False,
+        "http://localhost/i?uid=5&id={id}&view=public": False,
+    }),
+    (_QUERY + "&x=a;b", "/i?uid=6&id={id}&x=a;b", {
+        "/i?uid=5&id={id}&x=a;b": True, "http://localhost/i?uid=5&id={id}&x=a;b": True,
+        "/i?uid=6&id={id}&x=a;b": False, "/i?uid=5&id={id}&x=b;a": False,
+    }),
+    ("/o/{oid};v=1", "/o/{id};v=1#a", {
+        "http://localhost/o/{id};v=1": False, "/o/{id};v=1": False, "/o/{id};v=2": False,
+    }),
+    (_TWO_NAMES + ";", _WRONG + ";", {  # ``urljoin`` drops a last ``;`` (M207)
+        _AGAIN + ";": True, f"http://localhost{_AGAIN};": True, f"h.test{_AGAIN};": True,
+        _WRONG + ";": False, _AGAIN: False, f".{_WRONG};": False, f"/a/..{_WRONG};": False,
+        f".{_RIGHT};": True, f"/a/..{_RIGHT};": True, f"http://localhost/a/..{_AGAIN};": True,
+    }),
+)
+
+
+@pytest.mark.parametrize("lead,proof,other,expected", [
+    (lead, proof, other, expected)
+    for lead, proof, rows in REREAD for other, expected in rows.items()])
+def test_i1191_what_reads_the_lead_again(
+        lead: str, proof: str, other: str, expected: bool) -> None:
+    assert pipeline._reads_again(other, _H + proof, _H + lead) is expected
+
+
+def test_i1191_a_long_host_is_read_at_once() -> None:
+    """No backtracking on what looks like a host and is none."""
+    start = time.perf_counter()
+    for text in ("." * 100_000, "a" * 100_000, "/" * 100_000, "a:" * 50_000):
+        assert not pipeline._reads_again(text, _H + _WRONG, _H + _TWO_NAMES)
+    assert time.perf_counter() - start < 2
+
+
+def test_i1192_it_only_refuses_and_never_raises() -> None:
+    """Whatever the URL set aside is made of: no exception, and TRUE wherever R1 to R8 say it. A URL
+    on which the binding itself raises gives no observation: it is never set aside."""
+    pieces = ("/", "//", "\t", "[", "]", ":", "http:", "{id}", "\u2100", '"', "?", ";", "..",
+              "localhost", "/users/5/orders/")
+    lead, asked, read = _H + _TWO_NAMES, _H + _WRONG, 0
+    for some in itertools.chain.from_iterable(
+            itertools.product(pieces, repeat=n) for n in range(5)):
+        other = "".join(some)
+        try:
+            pipeline._targets_lead_object(other, lead)
+        except ValueError:
+            continue
+        read += pipeline._reads_again(other, asked, lead)
+    assert read > 0
+    for lead, _, urls in _PLAYED:
+        for made, proof in itertools.product(urls, repeat=2):
+            assert pipeline._reads_again(_H + made, _H + proof, _H + lead) or (
+                not pipeline._reads_lead(_H + made, _H + lead))
+
+
+def test_i1192_no_confirmation_is_created(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every suite of one to three calls, each URL absolute, relative and on ``localhost``: one that
+    is confirmed is confirmed by the same proof under the rule of BH95. Witness: some suite no
+    longer is."""
+    suites = []
+    for lead, key, urls in _PLAYED:
+        some: list[tuple[str | None, dict[str, Any]]] = []
+        for url in (where + url for where in (_H, "", "http://localhost") for url in urls):
+            aims = pipeline._targets_lead_object(url, _H + lead, key)
+            some += [(url, facts) for facts in ((_SEEN, _DENIED) if aims else (_ASIDE,))]
+        suites += [(_H + lead, key, _calls(*made, origin="")) for n in (1, 2, 3)
+                   for made in itertools.product(some, repeat=n)]
+
+    def confirmed() -> list[int | None]:
+        found = [pipeline._deciding_facts(steps, "idor_probe", lead, key) or {}
+                 for lead, key, steps in suites]
+        return [f["n"] if f["cross_user_access"] else None for f in found]
+
+    now = confirmed()
+    monkeypatch.setattr(
+        pipeline, "_reads_again", lambda other, _asked, lead: pipeline._reads_lead(other, lead))
+    before = confirmed()
+    assert all(n is None or n == was for n, was in zip(now, before, strict=True))
+    assert now != before and any(n is not None for n in now)

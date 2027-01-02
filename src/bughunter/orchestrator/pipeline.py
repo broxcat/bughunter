@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal
-from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urljoin, urlsplit
 
 from bughunter.agents.base import (
     DEFAULT_MAX_STEPS,
@@ -515,8 +515,9 @@ def _deciding_facts(
     aside for its URL (``object_mismatch``). It sent nothing, so it does not undo a flaw PROVEN by
     the last call that aimed at the lead. That call proves nothing ⇒ ``object_mismatch`` decides, as
     before: a refusal is not brought back, nor a proof that a later call at the lead contradicts
-    (PLAN §BH91.2). Nor is a proof that a later call reads again, when its URL is not surely the one
-    of ``lead``: that call may have been the right one, and nobody saw its answer (PLAN §BH95.2)."""
+    (PLAN §BH91.2). Nor is a proof that a later call reads again, be it by another origin
+    (``_reads_again``), when its URL is not surely the one of ``lead``: that call may have been the
+    right one, and nobody saw its answer (PLAN §BH95.2, §BH96.2)."""
     last = _last_facts(steps, tool)
     if last is None or last.get("unproven") != "object_mismatch":
         return last
@@ -532,7 +533,7 @@ def _deciding_facts(
     proven = (aimed.get("cross_user_access") and aimed.get("captured")
               and not aimed.get("unproven"))
     kept = proven and (_certain(asked, lead, key)
-                       or not any(_reads_lead(other, lead) for other in aside))
+                       or not any(_reads_again(other, asked, lead) for other in aside))
     return aimed if kept else last
 
 
@@ -783,6 +784,10 @@ _NAMED: Final = re.compile(
 _PLAIN_ID: Final = re.compile("[0-9A-Za-z-]+")
 _HOLE_TEXT: Final = re.compile(r"(\{id\})")
 _FRAME: Final = re.compile(r"(\{id\}|[!$&'()*+,;=:@\[\]|\\^])")
+# BH96 (PLAN §BH96.2): an authority, with its scheme or without; a first segment that looks like a
+# host, written without ``//``.
+_AUTHORITY: Final = re.compile("(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*", re.I)
+_HOST_LIKE: Final = re.compile("(?=[^/?#]*[.:{<]|localhost/)[^/?#]*(?=/)", re.I)
 
 
 def _origin(url: str) -> tuple[str, str, int] | None:
@@ -1030,6 +1035,46 @@ def _reads_lead(asked: str, lead: str) -> bool:
     return _same_query(asked, lead)               # R8
 
 
+def _reads_again(other: str, asked: str, lead: str) -> bool:
+    """Does ``other``, a URL set aside, read ``lead`` again: as it is, or once resolved and brought
+    to the origin of ``lead`` (PLAN §BH96.2)? The same path on ``localhost`` or elsewhere is not
+    another page, it is the lead badly written. A URL without an authority is read against ``lead``,
+    at the root, and without its first segment when that looks like a host: one reading is enough.
+    Nor is an authority always one: ``//users/5`` may be a path. Not when it is ``asked``, the URL
+    of the proof, only made relative or put between quotes: it asks nothing new. Nor, but for a URL
+    that R1 to R8 take as it is, when ``asked`` is ``lead`` with its only placeholder written
+    ``{id}``: no other object was possible. Only ever used to drop a proof: nothing is sent to what
+    is resolved here."""
+    if _reads_lead(other, lead):
+        return True
+    if asked.partition("#")[0].count("{id}") == 1 and _certain(asked, _with_holes(lead), ""):
+        return False
+    text = other.strip(" \t\r\n\"'`")
+    root = "{0.scheme}://{0.netloc}".format(urlsplit(lead))
+
+    def resolved(base: str, rest: str) -> str:  # ``urljoin`` drops a last ``;`` if it sees it
+        return urljoin(base.replace(";", "\ue001"), rest.replace(";", "\ue001")).replace(
+            "\ue001", ";")
+
+    def at_root(rest: str) -> str:
+        return resolved(root, "/" + rest.lstrip("/"))
+
+    try:
+        if elsewhere := _AUTHORITY.match(text):
+            path = at_root(text.partition("//")[2])
+            same = [text, path] if text.startswith("//") else [text]
+            read = [at_root(text[elsewhere.end():]), path]
+        else:
+            same = read = [resolved(lead, text), at_root(text)]
+            if host := _HOST_LIKE.match(text):
+                read = [*read, at_root(text[host.end():])]
+    except ValueError:  # a tab inside hides an authority that is none: undecidable, so refused
+        return True
+    if asked.partition("#")[0] in [url.partition("#")[0] for url in same]:
+        return False
+    return any(_reads_lead(url, lead) for url in read)
+
+
 def _in_order(asked: str, lead: str) -> bool:
     """R12 (PLAN §BH95.2): the parameters of ONE name have the shapes of ``lead`` in the order
     written. A server may keep the first or the last, so ``view=mine&view=public`` is not
@@ -1084,7 +1129,9 @@ def _spared(
     refutes a proof no more here than in ``validate`` (PLAN §BH94.2), and ``_no_answer`` is the
     judge of both. ``(steps, None)``, nothing changes: no proof, a later call that refutes it or
     could not tell for another reason, no error, or a proof that is not surely the one of
-    ``state``. Pure."""
+    ``state``. ``(fewer steps, None)``: an idor proof that an error alone would have spared, but
+    that a URL set aside reads again; they end on that URL, for ``_deciding_facts`` (PLAN §BH96.2).
+    Pure."""
     tool, signal = f"{family}_probe", _DIGEST_FIELDS[family][0]
     calls = [(end, step.action.args, step.observation.facts_with_proof())
              for end, step in enumerate(steps, 1)
@@ -1100,11 +1147,11 @@ def _spared(
             _given(steps[:end], tool))}
     draft = Finding("", "", "", "", "", [], [], [], _evidence(proof), None, "draft")
     why = ref = ""
-    aside: list[str] = []
+    aside: list[tuple[int, str]] = []
     failed: list[str] = []
-    for _, args, facts in calls[proofs[-1] + 1:]:
+    for at, args, facts in calls[proofs[-1] + 1:]:
         if facts.get("unproven") == "object_mismatch":  # nothing was sent
-            aside.append(str(args.get("url_template")))
+            aside.append((at, str(args.get("url_template"))))
             continue
         why = "" if facts.get("unproven") else _no_answer(draft, facts)
         if not why:
@@ -1113,11 +1160,14 @@ def _spared(
         failed.append(str(args.get("url_template")))
     if family == "idor":
         # not surely the URL of the lead: the call in error, or the one set aside, may have been
-        # the right one, and nobody saw its answer (PLAN §BH95.2)
+        # the right one, and nobody saw its answer (PLAN §BH95.2, §BH96.2)
         url, lead = str(asked.get("url_template")), str(state["url_template"])
-        aimed = _certain(url, lead, str(state["endpoint"]["path"])) or (
-            all(other == url for other in failed)
-            and not any(_reads_lead(other, lead) for other in aside))
+        sure = _certain(url, lead, str(state["endpoint"]["path"]))
+        aimed = sure or all(other == url for other in failed)
+        again = [] if sure else [at for at, other in aside if _reads_again(other, url, lead)]
+        if failed and aimed and again:
+            # the last URL that reads the lead again decides, not the error: nothing is concluded
+            return steps[:again[-1]], None
     else:
         aimed = all(str(asked.get(name)) == str(state[name])
                     for name in ("url", "param") if name in state) and (

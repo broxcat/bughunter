@@ -302,7 +302,8 @@ def test_i1186_a_method_in_lower_case_is_the_same_request(family: str, bench: Be
 _ORDERS: Final = "/users/5/orders/{id}"
 _KEPT: Final = (["confirmed"], [_marked("server_error")], True)  # BH97: the kept proof marks tested
 _ASIDE: Final[tuple[list[str], list[Any], bool]] = ([], [], False)  # object_mismatch decides
-# key of id_map, url of the record when it is another, the calls, what is left
+# key of id_map, url of the record when it is another, the calls, what is left. A URL that does not
+# begin with ``/`` is asked as it is written.
 AIMED: Final[dict[str, tuple[str, str | None, list[tuple[Mood, str]], Any]]] = {
     "a hole, error at the right one": (  # M193
         bh78._TWO_NAMES, None, [("C", bh78._WRONG), (500, _ORDERS)], REFUTED),
@@ -312,7 +313,16 @@ AIMED: Final[dict[str, tuple[str, str | None, list[tuple[Mood, str]], Any]]] = {
         bh78._TWO_NAMES, None, [("C", bh78._WRONG), (500, bh78._WRONG)], _KEPT),  # hyp. 1565
     "a hole, read again": (
         bh78._TWO_NAMES, None,
-        [("C", bh78._WRONG), ("C", bh78._AGAIN), (500, bh78._WRONG)], REFUTED),
+        [("C", bh78._WRONG), ("C", bh78._AGAIN), (500, bh78._WRONG)], _ASIDE),  # M208
+    "a hole, read again between two errors": (
+        bh78._TWO_NAMES, None, [("C", bh78._WRONG), (500, bh78._WRONG), ("C", bh78._AGAIN),
+                                ("C", "/lib/{id}"), (500, bh78._WRONG)], _ASIDE),
+    "a hole, read again, error at the right one": (  # LIMIT: as without it (hyp. 1488)
+        bh78._TWO_NAMES, None,
+        [("C", bh78._WRONG), ("C", bh78._AGAIN), (500, _ORDERS)], REFUTED),
+    "a hole, read again, refuted": (
+        bh78._TWO_NAMES, None,
+        [("C", bh78._WRONG), ("C", bh78._AGAIN), ("D", _ORDERS)], REFUTED),
     "a hole, read again last": (
         bh78._TWO_NAMES, None,
         [("C", bh78._WRONG), (500, bh78._WRONG), ("C", bh78._AGAIN)], _ASIDE),
@@ -329,6 +339,25 @@ AIMED: Final[dict[str, tuple[str, str | None, list[tuple[Mood, str]], Any]]] = {
         "/shops/1/items/{id}", "/shops/1/items/7",
         [("C", "/shops/1/items/{id}"), ("C", "/shops/{id}/items/7"),
          (500, "/shops/1/items/{id}")], _KEPT),
+    # BH96 (PLAN §BH96.2), M199: read again by a relative URL, or on another host
+    "a hole, read again relative": (
+        bh78._TWO_NAMES, None,
+        [("C", bh78._WRONG), ("C", bh78._AGAIN[1:]), (500, bh78._WRONG)], _ASIDE),  # M208
+    "a hole, read again relative last": (
+        bh78._TWO_NAMES, None,
+        [("C", bh78._WRONG), (500, bh78._WRONG), ("C", bh78._AGAIN[1:])], _ASIDE),
+    "a hole, read again on localhost": (
+        bh78._TWO_NAMES, None,
+        [("C", bh78._WRONG), (500, bh78._WRONG), ("C", "http://localhost" + _ORDERS)], _ASIDE),
+    "a hole, same url relative": (  # M203
+        bh78._TWO_NAMES, None,
+        [("C", bh78._WRONG), (500, bh78._WRONG), ("C", bh78._WRONG[1:])], _KEPT),
+    "a hole, another page on localhost": (  # M206
+        bh78._TWO_NAMES, None,
+        [("C", bh78._WRONG), ("C", "http://localhost/lib/{id}"), (500, bh78._WRONG)], _KEPT),
+    "the very lead, read again on localhost": (
+        bh78._O, None,
+        [("C", bh78._O), (500, bh78._O), ("C", "http://localhost" + bh78._O)], _KEPT),
 }
 
 
@@ -343,7 +372,8 @@ def test_i1186_the_url_of_an_idor(case: str, bench: Bench) -> None:
     bench.config(id_map={key: [1, 2]}, attacker="opA", victim="opB")
     bh78._shop(bench.site, flawed=key != bh78._TWO_NAMES)
     ran, _ = _hunt(bench, *(
-        (mood, {"url_template": bench.site.origin + url}) for mood, url in calls))
+        (mood, {"url_template": bench.site.origin + url if url.startswith("/") else url})
+        for mood, url in calls))
     assert _after(bench) == (states, found, ["idor"] if tested else [])
     assert _told(ran, "idor") == ([_line("idor", "server_error")] if found else
                                   [] if tested else [bh78._line("object_mismatch")])
