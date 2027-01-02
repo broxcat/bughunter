@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.134 — BH92 (agents-roster, §AGENTS, CODE PRÊT, revue et gate à venir ; base `4b7a6bf` = main après BH96, branche `chore/bh92-verifier-agent`, ni fusionnée ni poussée ; v1.133.x est prise par BH98, non fusionnée) : `verifier` devient un agent de BUILD suivi par git, la liste des agents est figée à sept, et la matrice « quelle équipe par chantier » est écrite. Aucun fichier de `src/` ne change.**
+> **Statut : v1.134.1 — BH92 (agents-roster, §AGENTS, LIVRÉ, reviewer PASS et gate complète verte sur `e955e87` (24457 passed, 2 skipped) ; base `4b7a6bf` = main après BH96, branche `chore/bh92-verifier-agent`, ni fusionnée ni poussée ; v1.133.x est prise par BH98, non fusionnée) : `verifier` devient un agent de BUILD suivi par git, la liste des agents est figée à sept, et la matrice « quelle équipe par chantier » est écrite. Aucun fichier de `src/` ne change.**
 >
 > **Historique — v1.132.4 — BH96 (relative-reread, §BH96, LIVRÉ, reviewer PASS + verifier PASS ; base `87240fe` = main après BH97, branche `fix/bh96-relative-reread`, ni fusionnée ni poussée) : une preuve idor qui n'est pas certaine n'est plus gardée quand le modèle relit ensuite le lead par une URL relative, sur `localhost` ou sur tout autre hôte. Ferme hyp. 1561.**
 >
@@ -774,6 +774,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.134.1 (2027-01-02, BH92 — clôture)** : PLAN seul. Reviewer PASS et gate complète verte sur `e955e87`. Ferme hyp. 1547.
 - **v1.134 (2027-01-02, BH92 agents-roster)** : base `4b7a6bf`. AJOUTÉ : `.claude/agents/verifier.md` (suivi), §AGENTS, I1198 (`tests/test_agent_roster.py`). AMENDÉ : trois gardes de périmètre, I653_b, I669 et I701, pour les seuls fichiers de BH92. Aucun fichier de `src/`, aucun comportement du runtime. v1.133.x et I1193–I1197 sont pris par BH98, non fusionnée.
 - **v1.132.4 (2027-01-02, BH96 — LIVRÉ)** : clôture, §BH96.8 (mesures) et §BH96.9. Aucune règle ne change. PRÉCISÉ : hyp. 1573 (un autre doute intercalé rejette encore), hyp. 1574 (tabulation), interface de §BH94.2.
 - **v1.132.3 (2027-01-02, BH96)** : §BH96.2 point 0 exige que la preuve n'ait qu'UN `{id}` : sans cela, `/users/{id}/orders/{id}` pour `/users/{n}/orders/{n}`, ou deux trous sur un lead à `;`, gardait une fausse preuve (verifier G1). Point 3 : `//users/5/…`, l'URL même de la preuve avec un `/` de trop, ne demande rien de neuf (eval N1). AJOUTÉ : M211.
@@ -33928,7 +33929,9 @@ ci-dessous calculent un `git diff` de `BASE` vers l'arbre de travail et couvrent
   déjà livrés (pas de doublon), variants XSS/SQLi inutiles (leur classe est déjà une lane).
 - **hyp. 1546** — I1160–I1169, M (mutants) et hyp. 1538–1546 vérifiés libres sur les branches locales
   au 2027-01-01 (l'implémenteur revérifie avant de committer le code).
-- **hyp. 1547** — OUVERTE, artéfact d'ENVIRONNEMENT hors BH90 : le fichier NON-SUIVI
+- **hyp. 1547** — FERMÉE par BH92 (2027-01-02) : l'utilisateur a choisi de SUIVRE le fichier, donc
+  l'option (b), et les gardes de périmètre sont amendées (§AGENTS). Texte d'origine, pour
+  mémoire : artéfact d'ENVIRONNEMENT hors BH90 : le fichier NON-SUIVI
   `.claude/agents/verifier.md` (créé par le mode Agent-Teams de la session) fait tomber
   `test_recon_katana_accept.py::test_i845`, qui échoue AUSSI sur `main` sans BH90 ; son retrait a été
   REFUSÉ par le classifier auto-mode (jugé destructif) et n'a PAS été contourné. Remède à trancher
