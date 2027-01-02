@@ -1,6 +1,6 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.132 — BH96 (relative-reread, §BH96, CONTRAT ; base `87240fe` = main après BH97, branche `fix/bh96-relative-reread`, ni fusionnée ni poussée) : une preuve idor qui n'est pas certaine n'est plus gardée quand le modèle relit ensuite le lead par une URL relative, sur `localhost` ou sur tout autre hôte. Ferme hyp. 1561.**
+> **Statut : v1.132.4 — BH96 (relative-reread, §BH96, LIVRÉ, reviewer PASS + verifier PASS ; base `87240fe` = main après BH97, branche `fix/bh96-relative-reread`, ni fusionnée ni poussée) : une preuve idor qui n'est pas certaine n'est plus gardée quand le modèle relit ensuite le lead par une URL relative, sur `localhost` ou sur tout autre hôte. Ferme hyp. 1561.**
 >
 > **Historique — v1.131 — BH97 (confirmation-marks-tested, §BH97, code `6aaad6e`, reviewer PASS + verifier PASS + gate complète verte (24263 passed) ; base `f48521f` = main après BH94, branche `fix/bh97-confirmation-marks-tested`, ni fusionnée ni poussée) : au `hunt`, une confirmation à preuve capturée SUR LA CIBLE marque l'endpoint testé (terminal), même suivie d'une erreur transitoire ; le draft reste `INCONCLUSIVE:<motif>` et `validate` le reprend. Seul le cas SANS facts (scope / rate-limit / erreur sans preuve) reste ré-ouvrable. Onze familles. Ferme hyp. 1562.**
 >
@@ -772,6 +772,10 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.132.4 (2027-01-02, BH96 — LIVRÉ)** : clôture, §BH96.8 (mesures) et §BH96.9. Aucune règle ne change. PRÉCISÉ : hyp. 1573 (un autre doute intercalé rejette encore), hyp. 1574 (tabulation), interface de §BH94.2.
+- **v1.132.3 (2027-01-02, BH96)** : §BH96.2 point 0 exige que la preuve n'ait qu'UN `{id}` : sans cela, `/users/{id}/orders/{id}` pour `/users/{n}/orders/{n}`, ou deux trous sur un lead à `;`, gardait une fausse preuve (verifier G1). Point 3 : `//users/5/…`, l'URL même de la preuve avec un `/` de trop, ne demande rien de neuf (eval N1). AJOUTÉ : M211.
+- **v1.132.2 (2027-01-02, BH96 — après mesures et revues)** : AJOUTÉ à §BH96.2 : une preuve relue puis suivie d'une erreur ne conclut rien, au lieu d'un rejet qui ferme l'endpoint (reviewer B1, eval A1, verifier F1) ; une preuve sur un lead à UN placeholder est gardée (verifier F2) ; `//users/5/…` est lu aussi comme un chemin (F3). CORRIGÉ : la lecture « telle qu'écrite » de v1.132.1 manquait `./` et `../` (eval A3). AMENDÉ : §BH94.2 règle 3, §BH95.2 point 1, I1186 « a hole, read again » (rejeté ⇒ inconclusif). M207 redéfini, M208–M210, hyp. 1573 et 1574 réécrites.
+- **v1.132.1 (2027-01-02, BH96)** : §BH96.2, un `;` final n'échappe plus à la relecture (trouvé par core-engineer) ; une URL illisible est refusée. AJOUTÉ : M207.
 - **v1.132 (2027-01-02, BH96 relative-reread — contrat)** : base `87240fe`. VERDICT étape 0 : prémisse VRAIE, par la vraie CLI, `hunt` et `validate`. AJOUTÉ : §BH96, `_reads_again`, I1190–I1192, M199–M206, hyp. 1573–1575. AMENDÉ : hyp. 1561 FERMÉE ; §BH95.2 règle « une preuve relue », point 1, et §BH94.2 pour idor (l'appel écarté est jugé sans son origine). ÉCARTÉ : envoyer l'URL relative une fois résolue (accepterait une paire refusée).
 - **v1.131 (2027-01-02, BH97 confirmation-marks-tested — LIVRÉ)** : base `f48521f`. Fast-follow de BH94, ferme hyp. 1562. AJOUTÉ : §BH97, I1189, M198. AMENDÉ : §BH94.2 règle 4 et §BH94.3 (une confirmation sur la cible marque désormais l'endpoint testé, même suivie d'une erreur) ; hyp. 1562 FERMÉE ; §BH94.9 point 2 LIVRÉ ; I1183/I1184/I1186/I1188 (colonne « testé » du cas gardé : `[]` → `[famille]`), I1184 `the_next_hunt_concludes` réécrit (plus de reprise), stderr « endpoint à tester de nouveau » → « endpoint marqué testé ». Zone gelée ZÉRO delta. Reviewer PASS + verifier PASS.
 - **v1.130.2 (2027-01-01, BH94 — clôture)** : AJOUTÉ : §BH94.8 (mesures), §BH94.9 (points ouverts), hyp. 1567–1571. CORRIGÉ : hyp. 1562 disait « rien n'est perdu », faux pour le rapport d'une campagne, et oubliait les doublons des preuves non rejouables ; hyp. 1564, `method` comparée sans casse (reviewer) ; I1187, parité à identité égale ; §BH94.3, disjoncteur.
@@ -34242,7 +34246,7 @@ Les 69 vrais positifs que coûte 1556 sont inévitables pour la même raison : `
 **R12 : les paramètres de même nom gardent leur ordre.** En ET avec R1 à R10, donc jamais plus large. Les paramètres sont rangés par nom, ceux d'un même nom dans l'ordre écrit ; leurs noms et leurs formes doivent se suivre comme dans le lead. Des paramètres de noms DIFFÉRENTS restent libres (hyp. 1535). Un nom se compare décodé, comme en R4.
 
 **Une preuve relue (hyp. 1556).** `_deciding_facts` garde la preuve d'un appel suivi d'appels écartés, SAUF si :
-1. un de ces appels écartés RELIT le lead : R1 à R8 l'acceptent, chaque morceau de son URL est celui du lead, et seul le choix de l'id ou l'ordre le fait refuser (R9, R10, R12) ;
+1. **(v1.132 : jugé aussi sans son origine, §BH96.2)** un de ces appels écartés RELIT le lead : R1 à R8 l'acceptent, chaque morceau de son URL est celui du lead, et seul le choix de l'id ou l'ordre le fait refuser (R9, R10, R12) ;
 2. et la preuve n'est pas CERTAINE. Elle l'est si l'URL prouvée est, au caractère près, celle que l'opérateur a écrite : le lead s'il porte `{id}`, sinon la clé si elle parle (`_key_url`), avec la requête du lead si la clé n'a pas de `?` ; et sans aucun autre placeholder, `:id` et les formes qu'aucune règle ne lit (`{}`, `%7Buid%7D`) comprises. Le fragment ne compte pas.
 
 Alors l'`object_mismatch` décide : rien n'est conclu. Un appel qui vise une AUTRE page (`/lib/{id}`, `shop=2`) ne remet rien en cause, comme depuis BH91.
@@ -34365,7 +34369,7 @@ Après la sous-tâche, `_spared` regarde la dernière étape qui PROUVE : signal
 2. Au moins un de ces appels est une erreur. Sinon rien ne change : BH91 et BH95 décident.
 3. La preuve est **sur la cible** :
    - dix familles : `url`, `param` et `method` de l'appel sont ceux de la tâche (`state`) ; **(v1.130.2)** `method` est lue comme par les sondes, `GET` par défaut et sans casse ;
-   - idor : `_certain` ; ou bien chaque erreur porte la MÊME URL que la preuve et aucun appel écarté ne relit le lead (`_reads_lead`) : sinon l'appel en erreur était peut-être le bon, et personne n'a vu sa réponse (principe de §BH95.2).
+   - idor : `_certain` ; ou bien chaque erreur porte la MÊME URL que la preuve et aucun appel écarté ne relit le lead (`_reads_lead` ; **v1.132.2** : `_reads_again`, et cet appel décide alors, pas l'erreur, §BH96.2) : sinon l'appel en erreur était peut-être le bon, et personne n'a vu sa réponse (principe de §BH95.2).
 4. Alors on décide sur les étapes jusqu'à la preuve incluse. L'hypothèse est `confirmed`, le draft est écrit avec SA preuve, puis marqué `INCONCLUSIVE:<motif>`, motif de la DERNIÈRE erreur ; l'endpoint n'est PAS marqué testé. Une ligne sur stderr.
 
 La marque est un `ValidatorVerdict` avec `independent=False` : aucun validateur n'a tourné, et `is_confirmable` la refuse deux fois. `evidence_ref` cite la réponse en erreur, comme BH84. Le draft est d'abord écrit SANS marque, puis marqué sous l'id rendu : une émission marquée ne serait plus fusionnée par BH25, et chaque reprise ferait un doublon. **(v1.130.1)** Un finding déjà `validated` que BH25 rend tel quel n'est pas marqué.
@@ -34373,7 +34377,7 @@ La marque est un `ValidatorVerdict` avec `independent=False` : aucun validateur 
 **Interface gelée** :
 ```python
 def _spared(steps: list[StepResult], family: Family, state: Mapping[str, Any], model_id: str
-            ) -> tuple[list[StepResult], ValidatorVerdict | None]: ...   # pure ; (steps, None) = rien ne change
+            ) -> tuple[list[StepResult], ValidatorVerdict | None]: ...   # pure ; (steps, None) = rien ne change ; (v1.132.2) (moins d'étapes, None) = §BH96.2
 def _save_draft(memory: Memory, family: Family, finding: Finding, held: ValidatorVerdict | None) -> Finding: ...
 # decide_hunt_* (huit) : un dernier paramètre nommé, held: ValidatorVerdict | None = None
 ```
@@ -34543,11 +34547,16 @@ Un appel écarté RELIT le lead si `_reads_lead` le dit, ou s'il le dit de cette
 def _reads_again(other: str, asked: str, lead: str) -> bool: ...   # remplace _reads_lead(other, lead) aux DEUX sites
 ```
 `other` : l'URL écartée ; `asked` : celle de la preuve. Blancs et guillemets (`"`, `'`, `` ` ``) retirés aux deux bouts, puis :
-1. **Une autorité** (`schéma://…` ou `//…`) : elle est remplacée par l'origine du lead, quelle qu'elle soit. `localhost`, `127.0.0.1`, `[::1]`, un autre domaine, schéma ou port : le même chemin ailleurs n'est pas une autre page, c'est le lead mal écrit.
+0. **(v1.132.2)** Si la preuve est le lead lui-même, son SEUL placeholder écrit `{id}` (`/orders/{id}` pour `/orders/{orderId}`, `_certain` sur `_with_holes(lead)`, et un seul `{id}` dans la preuve), aucun autre objet n'était possible : rien de ce qui suit ne l'ôte. L'appel que `_reads_lead` accepte tel quel l'ôte toujours, comme depuis BH95.
+1. **Une autorité** (`schéma://…` ou `//…`) : elle est remplacée par l'origine du lead, quelle qu'elle soit. `localhost`, `127.0.0.1`, `[::1]`, un autre domaine, schéma ou port : le même chemin ailleurs n'est pas une autre page, c'est le lead mal écrit. **(v1.132.2)** Et elle est lue aussi comme un début de chemin : `//users/5/…` est souvent `/users/5/…`.
 2. **Aucune** : résolue contre le lead (RFC 3986), ET à la racine de son origine, `users/…` valant `/users/…` ; et, si son premier segment ressemble à un hôte (`.`, `:`, `{`, `<`, ou `localhost`), sans lui. Une seule lecture qui relit le lead suffit.
-3. **Exception** : une URL SANS autorité dont une lecture du point 2, hôte non retiré, est au caractère près celle de la preuve ne demande rien de neuf ; elle a déjà eu sa réponse. De même la preuve entourée de blancs ou de guillemets. Le fragment ne compte pas. Une URL à autre autorité n'a jamais cette exception.
+3. **Exception** : une URL SANS autorité dont une lecture du point 2, hôte non retiré, est au caractère près celle de la preuve ne demande rien de neuf ; elle a déjà eu sa réponse. De même la preuve entourée de blancs ou de guillemets, ou avec un `/` de plus devant son chemin (`//users/6/…`). Le fragment ne compte pas. Une URL à autre autorité n'a jamais cette exception.
+
+**(v1.132.2)** `urljoin` ôte un `;` final : il est mis à l'abri, puis rendu. Une URL que `urljoin` ne sait pas lire (`/<TAB>/[x/5`) relit le lead : indécidable ⇒ refuser.
 
 Les segments `.` et `..` sont résolus ici, pas en R3 : cette lecture ne sert qu'à refuser.
+
+**(v1.132.2) Une erreur après la relecture.** `hunt`, preuve non certaine, relecture écartée, puis 429, 500 ou 503 sur l'URL de la preuve : `_spared` ne garde pas la preuve, et l'erreur décidait seule, donc un REJET et un endpoint fermé (hyp. 1488), sur une vraie faille aussi. `_spared` rend maintenant les étapes jusqu'à la DERNIÈRE relecture, `held` nul : `_deciding_facts` conclut `object_mismatch`, rien n'est écrit, l'endpoint reste à tester. Vaut aussi pour une relecture absolue, que BH94 rejetait. Une erreur sur une AUTRE URL que la preuve, ou une vraie réfutation, décide comme avant.
 
 **Conséquence, par construction** : `_reads_again` est VRAI partout où `_reads_lead` l'est, et n'est lu que pour ôter une preuve. Donc aucune suite inconclusive ne devient confirmée, aucune URL refusée n'est envoyée, et toute suite sans appel écarté garde sa réponse.
 
@@ -34567,6 +34576,8 @@ Les segments `.` et `..` sont résolus ici, pas en R3 : cette lecture ne sert qu
 | `/users/6/orders/{id}` sur `localhost` | confirmé | **inconclusif** |
 | `/lib/{id}`, absolue, relative ou sur `localhost` | confirmé | confirmé |
 | n'importe lequel, preuve CERTAINE | confirmé | confirmé |
+| `localhost` ou relative, lead `/orders/{orderId}`, preuve `/orders/{id}` | confirmé | confirmé |
+| une relecture, même absolue, puis 500 sur l'URL de la preuve, au `hunt` | draft gardé, ou rejeté si absolue | **inconclusif, à tester** |
 
 ### BH96.4 Périmètre — liste close
 
@@ -34574,7 +34585,7 @@ Les segments `.` et `..` sont résolus ici, pas en R3 : cette lecture ne sert qu
 |---|---|
 | `src/bughunter/orchestrator/pipeline.py` | `_reads_again` et ses constantes ; un appel dans `_deciding_facts`, un dans `_spared` ; leurs docstrings et commentaires ; l'import `urljoin` |
 | `tests/test_idor_attribution.py` | I1190–I1192, docstring du module |
-| `tests/test_hunt_proof_then_error.py` | lignes de plus pour `_spared` |
+| `tests/test_hunt_proof_then_error.py` | lignes de plus pour `_spared` ; **(v1.132.2)** « a hole, read again » : `REFUTED` ⇒ `_ASIDE` |
 
 Gardes à re-lier : AUCUNE attendue ; à VÉRIFIER par la gate sur le changement committé.
 
@@ -34583,13 +34594,39 @@ Gardes à re-lier : AUCUNE attendue ; à VÉRIFIER par la gate sur le changement
 - **I1191 la fonction seule** — table de `_reads_again`, chaque forme de §BH96.2 et chaque ligne de §BH96.3, requêtes comprises (`?id={id}`, `;`) ; `_spared`, preuve puis erreur puis relecture relative ⇒ inchangé.
 - **I1192 ne fait que refuser** — énumération : `_reads_lead(o, l)` ⇒ `_reads_again(o, a, l)` ; pour toute suite de un à trois appels, une confirmation est aussi celle de la règle de BH95 ; quelque suite n'est plus confirmée ; aucune exception sur des URL tordues. Moins de 5 s.
 
-**Mutants**, chacun ⇒ au moins un test rouge : **M199** `_reads_lead` remis, à chacun des deux sites (2). **M200** l'autorité gardée. **M201** la relative non résolue, ou à la racine seulement, ou contre le lead seulement (3). **M202** l'hôte sans schéma non retiré. **M203** pas d'exception. **M204** l'exception étendue à une autre autorité. **M205** blancs ou guillemets non retirés. **M206** toute URL d'une autre origine relit le lead.
+**Mutants**, chacun ⇒ au moins un test rouge : **M199** `_reads_lead` remis, à chacun des deux sites (2). **M200** l'autorité gardée. **M201** la relative non résolue, ou à la racine seulement, ou contre le lead seulement (3). **M202** l'hôte sans schéma non retiré. **M203** pas d'exception. **M204** l'exception étendue à une autre autorité. **M205** blancs ou guillemets non retirés. **M206** toute URL d'une autre origine relit le lead. **(v1.132.2)** **M207** `urljoin` ôte le `;` final. **M208** l'erreur après la relecture décide, ou la preuve reste gardée (2). **M209** `//users/5` lu comme un hôte seulement. **M210** le lead à un placeholder, prouvé, tenu pour incertain. **M211** ou pour certain malgré deux `{id}` dans la preuve.
 
 ### BH96.6 Rôles et gate
 `env -u BUGHUNTER_STATE_DIR` devant CHAQUE commande. core-engineer : un commit `fix`, toute reprise l'amende. eval-engineer : FP et pertes, `87240fe` contre branche, sans fichier suivi, charge bornée. reviewer et verifier : PASS exigé des deux. `.claude/agents/verifier.md`, non suivi, est RETIRÉ avant la gate finale. Ni fusion, ni push. Blocage de classifier ⇒ STOP et signaler.
 
 ### BH96.7 Hypothèses et limites
-- **hyp. 1573** — LIMITE, coût assumé, même forme qu'hyp. 1559 : une VRAIE preuve non certaine, suivie d'une relecture du lead par une autre origine, devient inconclusive. Rien n'est rétracté. Remède : une clé où seul l'objet testé est un placeholder, `/users/5/orders/{id}`.
-- **hyp. 1574** — LIMITE, hors carte : un appel écarté SANS `{id}`, `/users/5/orders/2`, ne relit pas le lead (R1), absolu ou relatif ; la fausse preuve reste. De même un préfixe ajouté au chemin, `/api/users/…`.
-- **hyp. 1575** — v1.132, I1190–I1192, M199–M206 et hyp. 1573–1575 vérifiés libres sur toutes les branches locales et distantes le 2027-01-02.
+- **hyp. 1573** — LIMITE, coût assumé, même forme qu'hyp. 1559 : une VRAIE preuve non certaine, suivie d'une relecture du lead par une autre origine, devient inconclusive. Rien n'est rétracté ni rejeté (v1.132.2) : au `hunt`, aucun draft et l'endpoint reste à tester ; au `validate`, draft gardé. Une campagne reprend une fois ce draft : 4 requêtes de plus. Remède : une clé où seul l'objet testé est un placeholder, `/users/5/orders/{id}`. Il ne reste le rejet, comme avant (hyp. 1488), que si l'erreur porte une AUTRE URL que la preuve, ou **(v1.132.4)** si un autre doute, `identity_shared` par exemple, s'intercale.
+- **hyp. 1574** — LIMITE, hors carte : un appel écarté SANS `{id}`, `/users/5/orders/2`, ne relit pas le lead (R1), absolu ou relatif ; la fausse preuve reste. De même le lead recopié avec ses noms, `/users/{uid}/orders/{oid}`, l'erreur la plus plausible. **(v1.132.2)** MESURÉ, comme sur la base : restent aussi un préfixe ajouté ou ôté (`/api/users/…`, `/orders/{id}`), `GET /users/…`, `$BASE/users/…`, `{scheme}://{host}/…`, un hôte d'un seul mot sans schéma (`app/users/…`), `<http://…>`, des parenthèses, un point ou une virgule à la fin, un paramètre de plus ; et `http://[::1/…`, mal fermé, sur lequel la liaison lève : l'appel n'a pas d'observation et ne compte pas. Aucune n'est une régression. **(v1.132.4)** De même, sans vraisemblance, une tabulation juste après `///`.
+- **hyp. 1575** — v1.132, I1190–I1192, M199–M211 et hyp. 1573–1575 vérifiés libres sur toutes les branches locales et distantes le 2027-01-02.
 - **OUVERTES, inchangées** : hyp. 1527, 1533, 1535. La fausse preuve SEULE confirme encore : « dernier résidu de fabrication », dit par la carte, n'est donc pas exact.
+
+### BH96.8 Mesures (eval-engineer ; `87240fe` contre `0c9bc24`, avant v1.132.3)
+Corpus ADVERSE fait pour déclencher le trou, vraie CLI, modèle scripté : ce ne sont PAS des taux de terrain. Suites avec une relecture de §BH96.2 :
+
+| CLI | Cas | Faux CONFIRMED | Vrais, sur l'objet du lead | Vrais, prouvés sur un autre objet |
+|---|---|---|---|---|
+| `hunt`, et de même `validate` | 1 766 | 223 → **66** | 497 → 272 | 228 → 78 |
+| MCP, et de même campagne | 353 | 44 → **13** | 101 → 61 | 45 → 17 |
+| fonctions seules | 1 869 210 | 21 416 → **12 314** | 84 952 → 58 092 | 21 416 → 12 314 |
+
+- **Le coût est réel** : toutes les vraies failles perdues ont une preuve NON certaine (hyp. 1573), et aucune n'est rejetée ni rétractée. Preuve certaine : 0 perdue, sur 23 060 (fonctions) et 367 (CLI). Lead à un placeholder, preuve `/orders/{id}` : 0 perdue.
+- Non confirmé → confirmé : 0. Requête de plus : 0, sauf une campagne qui reprend son draft inconclusif, 4 de plus.
+- Draft gardé → rejeté : 618 cas avec la première version, **0** depuis v1.132.2.
+- Sans relecture d'une autre origine : 28 suites sur 10 539 changent au `hunt` (fonctions), toutes de rejeté à inconclusif, relecture absolue puis 500.
+- Verifier, sur la version finale : 188 248 suites contre la base, quatre sortes de changement, toutes vers l'inconclusif ; 1 351 000 URL tordues, aucune exception.
+- Faux CONFIRMED restants (fonctions) : 8 518 sur 12 314 sont la fausse preuve en DERNIER appel, hyp. 1527.
+- NON couvert : vrai modèle, vraie cible, `--max-cost`, reprise d'une campagne, 429 et 503 par la CLI chez l'eval-engineer (faits par le verifier, au `hunt`).
+
+### BH96.9 Clôture (2027-01-02) et points ouverts
+Deux tours bloqués, et fondés : une vraie faille rejetée quand une erreur suit la relecture (reviewer, verifier) ; une exemption trop large qui gardait une fausse preuve à deux trous (verifier). Mutants M199 à M211 tous tués.
+
+À décider par l'utilisateur, dans l'ordre conseillé :
+1. **Fusion** de `fix/bh96-relative-reread`.
+2. **hyp. 1488** — une erreur SANS preuve rejette encore et ferme l'endpoint ; c'est la racine du premier défaut ci-dessus.
+3. **hyp. 1527** — la fausse preuve seule ; c'est le plus gros reste.
+4. **hyp. 1574** — le lead recopié avec ses noms, `/users/{uid}/orders/{oid}`, ne compte pas comme une relecture.
