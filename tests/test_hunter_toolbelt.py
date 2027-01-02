@@ -902,6 +902,8 @@ def test_i669_tools_vuln_is_untouched_and_diff_stat_is_the_declared_set() -> Non
         # BH97 (PLAN §BH97.4): the NEW facts-None unit assert; pipeline.py/
         # test_hunt_proof_then_error.py/test_idor_attribution.py already allowed above
         "tests/test_pipeline_decide.py",
+        # BH92 (PLAN §AGENTS): per-FILE, compensated by I1198
+        ".claude/agents/verifier.md", "tests/test_agent_roster.py",
     }
     assert changed <= allowed, changed - allowed
 

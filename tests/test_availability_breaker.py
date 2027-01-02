@@ -2191,7 +2191,9 @@ def test_i653_b_only_the_frozen_doc_lines_changed_since_the_base() -> None:
     diff = _git("diff", "--quiet", BASE, "--", ".claude/README.md", ".claude/agents",
                 "packaging",
                 # CC1 (PLAN §CC1.8): per-FILE, compensated by I798
-                ":(exclude)packaging/systemd/README.md")
+                ":(exclude)packaging/systemd/README.md",
+                # BH92 (PLAN §AGENTS): per-FILE, compensated by I1198
+                ":(exclude).claude/agents/verifier.md")
     assert diff is not None and diff.returncode == 0
 
 

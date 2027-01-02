@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.132.4 — BH96 (relative-reread, §BH96, LIVRÉ, reviewer PASS + verifier PASS ; base `87240fe` = main après BH97, branche `fix/bh96-relative-reread`, ni fusionnée ni poussée) : une preuve idor qui n'est pas certaine n'est plus gardée quand le modèle relit ensuite le lead par une URL relative, sur `localhost` ou sur tout autre hôte. Ferme hyp. 1561.**
+> **Statut : v1.134 — BH92 (agents-roster, §AGENTS, CODE PRÊT, revue et gate à venir ; base `4b7a6bf` = main après BH96, branche `chore/bh92-verifier-agent`, ni fusionnée ni poussée ; v1.133.x est prise par BH98, non fusionnée) : `verifier` devient un agent de BUILD suivi par git, la liste des agents est figée à sept, et la matrice « quelle équipe par chantier » est écrite. Aucun fichier de `src/` ne change.**
+>
+> **Historique — v1.132.4 — BH96 (relative-reread, §BH96, LIVRÉ, reviewer PASS + verifier PASS ; base `87240fe` = main après BH97, branche `fix/bh96-relative-reread`, ni fusionnée ni poussée) : une preuve idor qui n'est pas certaine n'est plus gardée quand le modèle relit ensuite le lead par une URL relative, sur `localhost` ou sur tout autre hôte. Ferme hyp. 1561.**
 >
 > **Historique — v1.131 — BH97 (confirmation-marks-tested, §BH97, code `6aaad6e`, reviewer PASS + verifier PASS + gate complète verte (24263 passed) ; base `f48521f` = main après BH94, branche `fix/bh97-confirmation-marks-tested`, ni fusionnée ni poussée) : au `hunt`, une confirmation à preuve capturée SUR LA CIBLE marque l'endpoint testé (terminal), même suivie d'une erreur transitoire ; le draft reste `INCONCLUSIVE:<motif>` et `validate` le reprend. Seul le cas SANS facts (scope / rate-limit / erreur sans preuve) reste ré-ouvrable. Onze familles. Ferme hyp. 1562.**
 >
@@ -772,6 +774,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.134 (2027-01-02, BH92 agents-roster)** : base `4b7a6bf`. AJOUTÉ : `.claude/agents/verifier.md` (suivi), §AGENTS, I1198 (`tests/test_agent_roster.py`). AMENDÉ : trois gardes de périmètre, I653_b, I669 et I701, pour les seuls fichiers de BH92. Aucun fichier de `src/`, aucun comportement du runtime. v1.133.x et I1193–I1197 sont pris par BH98, non fusionnée.
 - **v1.132.4 (2027-01-02, BH96 — LIVRÉ)** : clôture, §BH96.8 (mesures) et §BH96.9. Aucune règle ne change. PRÉCISÉ : hyp. 1573 (un autre doute intercalé rejette encore), hyp. 1574 (tabulation), interface de §BH94.2.
 - **v1.132.3 (2027-01-02, BH96)** : §BH96.2 point 0 exige que la preuve n'ait qu'UN `{id}` : sans cela, `/users/{id}/orders/{id}` pour `/users/{n}/orders/{n}`, ou deux trous sur un lead à `;`, gardait une fausse preuve (verifier G1). Point 3 : `//users/5/…`, l'URL même de la preuve avec un `/` de trop, ne demande rien de neuf (eval N1). AJOUTÉ : M211.
 - **v1.132.2 (2027-01-02, BH96 — après mesures et revues)** : AJOUTÉ à §BH96.2 : une preuve relue puis suivie d'une erreur ne conclut rien, au lieu d'un rejet qui ferme l'endpoint (reviewer B1, eval A1, verifier F1) ; une preuve sur un lead à UN placeholder est gardée (verifier F2) ; `//users/5/…` est lu aussi comme un chemin (F3). CORRIGÉ : la lecture « telle qu'écrite » de v1.132.1 manquait `./` et `../` (eval A3). AMENDÉ : §BH94.2 règle 3, §BH95.2 point 1, I1186 « a hole, read again » (rejeté ⇒ inconclusif). M207 redéfini, M208–M210, hyp. 1573 et 1574 réécrites.
@@ -34630,3 +34633,37 @@ Deux tours bloqués, et fondés : une vraie faille rejetée quand une erreur sui
 2. **hyp. 1488** — une erreur SANS preuve rejette encore et ferme l'endpoint ; c'est la racine du premier défaut ci-dessus.
 3. **hyp. 1527** — la fausse preuve seule ; c'est le plus gros reste.
 4. **hyp. 1574** — le lead recopié avec ses noms, `/users/{uid}/orders/{oid}`, ne compte pas comme une relecture.
+
+## §AGENTS — quelle équipe par chantier (BH92)
+
+Ces agents CONSTRUISENT bughunter. Ils vivent dans `.claude/agents/`, un fichier suivi par git chacun. Ils n'ont rien à voir avec les agents du runtime (`src/bughunter/agents/`).
+
+### Les sept rôles
+- **architect** : conçoit, tient `PLAN.md`, fige les interfaces avant le code.
+- **core-engineer** : le cœur du runtime, LLM, orchestrateur, mémoire, câblage de `scope_guard`.
+- **tooling-engineer** : les outils et leurs parseurs déterministes.
+- **skill-author** : `src/bughunter/AGENTS.md` et les `SKILL.md`.
+- **eval-engineer** : mesures, benchmarks, FP et FN.
+- **reviewer** : juge la politique et les contraintes. Lecture seule sur les sources.
+- **verifier** : attaque le comportement, sans lire le raisonnement de l'auteur. Lecture seule sur les sources.
+
+### La matrice
+
+| Chantier | Équipe | En plus, si besoin |
+|---|---|---|
+| Lanes WSTG | skill-author · tooling-engineer · reviewer · verifier | architect si le contrat de lane bouge ; eval-engineer pour FP/FN |
+| Correctness pipeline | core-engineer · reviewer · eval-engineer · verifier | |
+| Éval / métriques | eval-engineer (lead) · reviewer | |
+| Chore / infra | core-engineer · reviewer | |
+
+### Ce que les tests gardent
+- **I845** (`tests/test_recon_katana_accept.py`) n'a PAS de liste d'agents. Il refuse tout fichier NON SUIVI sous `.claude` et quelques autres chemins. C'est pour cela qu'un `verifier.md` ajouté le temps d'un run le faisait échouer. Une fois le fichier suivi, il passe sans changement : il n'est pas modifié.
+- **I1198** (`tests/test_agent_roster.py`) fige la liste : les `.md` suivis et ceux du disque sont exactement les sept ; chacun a un `name` égal au nom du fichier, une `description` et des `tools` ; reviewer et verifier n'ont ni `Write` ni `Edit`. Limite : ils gardent `Bash`, qui peut écrire ; la lecture seule reste aussi une consigne de leur texte.
+- **Trois gardes de périmètre amendées**, chacune par fichier : I653_b et I701 excluent le seul `.claude/agents/verifier.md`, les six autres agents restent gelés à l'octet ; I669 admet ce fichier et `tests/test_agent_roster.py`. Le texte de `verifier.md`, hors frontmatter, n'est donc gelé par aucun test.
+
+### Ajouter un agent
+1. Écrire `.claude/agents/<nom>.md`, puis `git add` : non suivi, I845 échoue.
+2. Ajouter `<nom>` à `ROSTER` dans `tests/test_agent_roster.py`, et ici, aux rôles et à la matrice.
+3. Ajouter le fichier, lui seul, aux gardes I653_b, I669 et I701.
+
+`src/bughunter/AGENTS.md` n'est PAS touché : c'est le routeur du runtime, injecté dans chaque prompt, pas un document de convention de BUILD. La matrice n'est donc écrite qu'ici.
