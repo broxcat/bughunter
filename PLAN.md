@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.130.2 — BH94 (hunt-proof-then-error, §BH94, code `81d0d61`, reviewer PASS + verifier PASS ; gate complète verte sur `99d7078`, À REFAIRE sur le commit final ; base `3cf40e8` = main, branche `fix/bh94-hunt-proof-then-error`, ni fusionnée ni poussée) : au `hunt`, une faille prouvée puis un 429, un 500, un 503 ou une session expirée n'est plus rejetée ; le draft est gardé, marqué `INCONCLUSIVE:<motif>`, et l'endpoint reste à tester. Onze familles. Ferme hyp. 1549.**
+> **Statut : v1.131 — BH97 (confirmation-marks-tested, §BH97, code `6aaad6e`, reviewer PASS + verifier PASS + gate complète verte (24263 passed) ; base `f48521f` = main après BH94, branche `fix/bh97-confirmation-marks-tested`, ni fusionnée ni poussée) : au `hunt`, une confirmation à preuve capturée SUR LA CIBLE marque l'endpoint testé (terminal), même suivie d'une erreur transitoire ; le draft reste `INCONCLUSIVE:<motif>` et `validate` le reprend. Seul le cas SANS facts (scope / rate-limit / erreur sans preuve) reste ré-ouvrable. Onze familles. Ferme hyp. 1562.**
+>
+> **Historique — v1.130.2 — BH94 (hunt-proof-then-error, §BH94, code `81d0d61`, reviewer PASS + verifier PASS ; gate complète verte sur `99d7078`, À REFAIRE sur le commit final ; base `3cf40e8` = main, branche `fix/bh94-hunt-proof-then-error`, ni fusionnée ni poussée) : au `hunt`, une faille prouvée puis un 429, un 500, un 503 ou une session expirée n'est plus rejetée ; le draft est gardé, marqué `INCONCLUSIVE:<motif>`, et l'endpoint reste à tester. Onze familles. Ferme hyp. 1549.**
 >
 > **Historique — v1.129.1 — BH95 (pile BH91 + BH93, §BH95, LIVRÉ, code `92eaa40`, reviewer PASS + verifier PASS ; FP 527 pour 687 sur main, TP 9 768 ; base `785dbaf` = main, branche d'intégration `fix/bh95-idor-stack`, ni fusionnée à main ni poussée) : une preuve obtenue par un trou du prédicat n'est plus gardée quand le modèle relit ensuite le lead par une URL écartée (hyp. 1556) ; deux paramètres de même nom gardent leur ordre (hyp. 1522). Hyp. 1533 et 1535 restent OUVERTES, décision de l'utilisateur.**
 >
@@ -768,6 +770,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.131 (2027-01-02, BH97 confirmation-marks-tested — LIVRÉ)** : base `f48521f`. Fast-follow de BH94, ferme hyp. 1562. AJOUTÉ : §BH97, I1189, M198. AMENDÉ : §BH94.2 règle 4 et §BH94.3 (une confirmation sur la cible marque désormais l'endpoint testé, même suivie d'une erreur) ; hyp. 1562 FERMÉE ; §BH94.9 point 2 LIVRÉ ; I1183/I1184/I1186/I1188 (colonne « testé » du cas gardé : `[]` → `[famille]`), I1184 `the_next_hunt_concludes` réécrit (plus de reprise), stderr « endpoint à tester de nouveau » → « endpoint marqué testé ». Zone gelée ZÉRO delta. Reviewer PASS + verifier PASS.
 - **v1.130.2 (2027-01-01, BH94 — clôture)** : AJOUTÉ : §BH94.8 (mesures), §BH94.9 (points ouverts), hyp. 1567–1571. CORRIGÉ : hyp. 1562 disait « rien n'est perdu », faux pour le rapport d'une campagne, et oubliait les doublons des preuves non rejouables ; hyp. 1564, `method` comparée sans casse (reviewer) ; I1187, parité à identité égale ; §BH94.3, disjoncteur.
 - **v1.130.1 (2027-01-01, BH94 — liste close)** : deux gardes à élargir, forcées par §BH94.2 : I1111 (qui appelle `_no_answer` et `_given`) et I669 (fichiers ajoutés). PRÉCISÉ : un finding déjà `validated` que BH25 rend n'est pas marqué ; la campagne d'I1184 couvre dix familles (csrf y exige une approbation humaine). Aucune règle ne change.
 - **v1.130 (2027-01-01, BH94 hunt-proof-then-error — contrat)** : base `3cf40e8`. VERDICT étape 0 : prémisse VRAIE, 33 cas sur 33 (onze familles, 429, 500, 503), par la vraie CLI ; la carte ne la connaissait que pour idor. AJOUTÉ : `_spared`, `_save_draft` (§BH94.2), I1183–I1188, M184–M197, hyp. 1562–1566. AMENDÉ : hyp. 1549 FERMÉE, hyp. 1551 réduite (reste : une vraie réponse négative après une preuve) ; I1171, lignes « CE » et « CE- » au `hunt` ; `HuntOutcome.probed` n'implique plus « endpoint marqué testé ». CONSTATÉ, NON TRAITÉ : une erreur SANS preuve est aujourd'hui un rejet qui marque l'endpoint testé (hyp. 1488), et non un « inconclusive » comme la carte le dit.
@@ -34415,7 +34418,7 @@ Dans les onze `hunt_*_one`, UNE ligne après `_subtask` : `steps, held = _spared
 `env -u BUGHUNTER_STATE_DIR` devant CHAQUE commande. core-engineer : un commit `fix`, toute reprise l'amende. eval-engineer : FP et pertes, `3cf40e8` contre branche, sans fichier suivi. reviewer et verifier : PASS exigé des deux. `.claude/agents/verifier.md`, non suivi, est RETIRÉ avant la gate finale. Ni fusion, ni push. Blocage de classifier ⇒ STOP et signaler.
 
 ### BH94.7 Hypothèses et limites
-- **hyp. 1562** — LIMITE, **(v1.130.2)** MESURÉE, plus large que dit d'abord. L'endpoint restant à tester, tout ce qui suit un `validate` qui a CONFIRMÉ le draft le reprend :
+- **hyp. 1562** — FERMÉE par BH97 (§BH97, code `6aaad6e`) : la confirmation sur la cible marque l'endpoint testé, donc plus de reprise, de ré-écriture en draft ni de doublon, et plus d'omission au rapport d'une campagne. Était LIMITE, **(v1.130.2)** MESURÉE, plus large que dit d'abord. L'endpoint restant à tester, tout ce qui suit un `validate` qui a CONFIRMÉ le draft le reprend :
   - un `hunt` qui prouve de nouveau réécrit le finding `validated` en draft ; si une erreur suit encore, en `INCONCLUSIVE`, tant que les erreurs durent ;
   - une preuve NON rejouable (csrf, sqli de second ordre, paramètre d'allure secrète) n'est pas fusionnée par BH25 : un finding de plus à chaque tour, trois `validated` pour une faille après trois tours ;
   - une campagne sous 500 finit `discarded / EXHAUSTED_NEGATIVE`, code 0, et son rapport OMET le finding confirmé, qui reste `validated` au registre et dans `bughunter report`. Après `hunt C`, `validate C`, elle l'importe et le rapporte.
@@ -34454,6 +34457,62 @@ Corpus ADVERSE, modèle scripté, disjoncteur coupé, 60 185 suites par version 
 
 ### BH94.9 Points ouverts, dans l'ordre conseillé (à décider par l'utilisateur)
 1. **Gate complète** sur le commit final : non lancée, les scripts parallèles de la carte ayant saturé la machine.
-2. **hyp. 1562** — que la confirmation marque l'endpoint testé. Petite carte ; ferme l'omission au rapport, les retours en draft et les doublons.
+2. **hyp. 1562** — LIVRÉ par BH97 (§BH97, code `6aaad6e`) : la confirmation marque l'endpoint testé. Ferme l'omission au rapport, les retours en draft et les doublons.
 3. **hyp. 1488** — une erreur SANS preuve ferme encore l'endpoint.
 4. **hyp. 1570**, puis 1569.
+
+## §BH97 — une confirmation prouvée marque l'endpoint testé (confirmation-marks-tested)
+
+> Base `f48521f` (= main, BH94 fusionné). Fast-follow de BH94, ferme hyp. 1562. Zone gelée (`emit_finding`, `Evidence`, `proof.py`, scrub, `replay.py`, `ledger.py`, `tools/http.py`), sondes, prédicat d'URL (R1 à R12), `_spared`, `_save_draft` (sauf la fin de sa ligne stderr), `_no_answer`, `_settle`, `_deciding_facts`, `_last_facts`, et TOUT `validate_*` : ZÉRO delta. Le runtime de `pipeline.py` ne fait que retirer une garde ; le reste du commit est des tests.
+
+### BH97.1 Prémisse (ÉTAPE 0) — **VRAIE**, déjà encodée par BH94
+BH94 laisse l'endpoint NON testé quand une preuve capturée sur la cible est suivie d'une erreur transitoire (`held` non nul ⇒ garde `if held is None:` autour de `add_endpoint`, onze familles). `test_i1184_the_next_hunt_concludes` (avant BH97) le documentait : après `C,500` l'endpoint reste à tester, et un `hunt` suivant le REPREND et réécrit le finding. Conséquences mesurées en §BH94.7 (hyp. 1562) : un finding déjà `validated` ré-écrit en draft, des doublons pour une preuve non rejouable, et une campagne sous 5xx qui OMET la faille confirmée de son rapport. Atteinte à l'intégrité du reporting. Une confirmation SIMPLE (`C` sans erreur) marquait déjà l'endpoint testé : la prémisse ne porte donc QUE sur le cas « preuve puis erreur » (gardé par BH94).
+
+### BH97.2 Règle
+Une confirmation à preuve capturée **sur la cible** marque l'endpoint testé (terminal), que la preuve soit seule ou suivie d'une erreur transitoire. Concrètement : dans les onze décisions de `hunt`, la garde `if held is None:` autour de `memory.add_endpoint(replace(ep, ts="", tested_for=...))` est RETIRÉE ; dès que `facts is not None`, l'endpoint est marqué testé — positif, négatif, ou preuve gardée (`held`). La branche `facts is None` est INCHANGÉE : sans preuve (scope, rate-limit, hang-up, erreur seule), l'endpoint reste ré-ouvrable (hyp. 1488 / 1563).
+
+Le draft d'une preuve gardée reste marqué `INCONCLUSIVE:<motif>` par `_save_draft` (aucun validateur n'a tourné : `independent=False`, `is_confirmable` le refuse ; `evidence_ref` cite la réponse en erreur) ; `validate` le reprend et le confirme ou le rétracte. SEUL le gel de l'endpoint change. La signature `held: ValidatorVerdict | None` de chaque fonction est conservée (pas de dérive d'interface). La fin de la ligne stderr passe de « draft gardé, endpoint à tester de nouveau » à « draft gardé, endpoint marqué testé ».
+
+**Écarté.** Laisser l'endpoint ré-ouvrable « pour qu'un `hunt` propre réécrive un draft net » (BH94) : c'est précisément ce qui cause hyp. 1562 ; une fois la preuve capturée, l'endpoint EST testé, et `validate` — pas un nouveau `hunt` — promeut le draft. Aussi écarté : retirer la marque `INCONCLUSIVE` du draft (hors périmètre ; le draft a une vraie preuve mais aucun validateur indépendant, il doit passer par `validate`).
+
+### BH97.3 Avant / après (`hunt`)
+
+| Suite | BH94 (avant) | BH97 (après) |
+|---|---|---|
+| `C,429` ; `C,500` ; `C,503` ; `C,session morte` | draft `INCONCLUSIVE`, NON testé | draft `INCONCLUSIVE`, **testé** |
+| `C,500` puis `hunt C` (serveur rétabli) | reprise : finding ré-écrit en draft, testé | endpoint déjà testé : **pas de reprise**, pas de doublon, draft inchangé |
+| `C` (preuve seule) ; `C,500,C` ; `500,C` | draft, testé | inchangé |
+| `C,D` ; `C,500,D` ; `D` ; `500` ; `429` ; `503` | rejeté/inconclusif selon le cas | inchangé |
+| AUCUNE sonde (`facts is None`) : scope, rate-limit, hang-up | non testé, ré-ouvrable | inchangé (hyp. 1488 / 1563) |
+| preuve hors cible puis erreur ; idor preuve par un trou puis erreur ailleurs | inchangé | inchangé |
+| `validate`, MCP, campagne, auto-hunt | — | inchangé (gel ignoré par `validate`) |
+
+### BH97.4 Périmètre — liste close
+
+| Fichier | Changement |
+|---|---|
+| `src/bughunter/orchestrator/pipeline.py` | les 11 gardes `if held is None:` retirées ; fin de la ligne stderr de `_save_draft` ; commentaires (dont `HuntOutcome.probed`) |
+| `tests/test_hunt_proof_then_error.py` | I1189 NOUVEAU + M198 ; I1183/I1184/I1186/I1188 (colonne testé `[]`→`[famille]`), I1184 `the_next_hunt_concludes` réécrit, `_line` |
+| `tests/test_pipeline_decide.py` | `test_decide_hunt_none_facts_leaves_endpoint_unprobed` : `assert folded.tested_for == []` (8 familles `_DECIDE_HUNT`) |
+| `tests/test_idor_attribution.py` | I1170/I1171 `_BROKEN` : la ligne `hunt` gardée passe à testé |
+| `tests/test_hunter_toolbelt.py` | I669 : `test_pipeline_decide.py` ajouté à la liste autorisée |
+
+### BH97.5 INVARIANTS (serveur local)
+- **I1189 sans facts, ré-ouvrable** (`tests/test_hunt_proof_then_error.py`) — onze familles : un `hunt` qui ne sonde jamais (`.`) n'écrit rien et ne marque pas testé (`lab.tested() == []`) ; un `hunt C,500` suivant sur le MÊME endpoint draft, garde `INCONCLUSIVE:server_error`, et MARQUE testé — le cas sans preuve reste donc genuinement ré-ouvrable.
+- **I1183 / I1186 / I1188 amendés** — la preuve gardée marque désormais l'endpoint : la 3ᵉ composante (`lab.tested()`) passe de `[]` à `[famille]`.
+- **I1184 `the_next_hunt_concludes` réécrit** — après `C,500` l'endpoint est déjà testé ; un `hunt C` sain ne le reprend pas : AUCUN doublon (`{one}`), registre des findings byte-identique (`bench.ledger()` inchangé). Tue M185 et M187.
+- **`test_decide_hunt_none_facts_leaves_endpoint_unprobed`** — au niveau unité, les 8 `decide_hunt_*` laissent `tested_for` vide quand `facts is None`.
+- **Intacts** — I1185 (erreur seule / réfutation : rejeté, non testé), I1187 (parité des motifs `hunt`/`validate`), les `validate_*_one` et `_save_draft` (hors fin stderr) byte-identiques à `3cf40e8` ; zone gelée intacte.
+
+**Mutant** : **M198** l'endpoint marqué testé dans la branche `facts is None` (une erreur sans preuve gèlerait l'endpoint pour toujours) ⇒ I1189 / le test unité rouge. L'ancien **M185** de BH94 (« endpoint marqué testé ») est INVERSÉ : sous BH97 marquer testé est correct ; le mutant est désormais « la garde `if held is None:` conservée » (reprise) ⇒ I1184 rouge.
+
+### BH97.6 Rôles et gate
+`env -u BUGHUNTER_STATE_DIR` devant CHAQUE commande. core-engineer : un commit `fix`, amendé à la reprise (coverage M198 ajoutée). reviewer et verifier : PASS des deux (obtenus). `.claude/agents/verifier.md`, non suivi, RETIRÉ avant la gate finale. Gate complète VERTE (ruff + mypy + `pytest -n auto` : 24263 passed, 2 skipped) sur le commit final, code `6aaad6e`. Ni fusion, ni push.
+
+### BH97.7 Hypothèses et limites
+- **hyp. 1562** — FERMÉE (voir §BH94.7). La confirmation sur la cible est terminale ; `validate` reste le seul chemin du draft `INCONCLUSIVE` vers `validated`.
+- **hyp. 1572** — LIMITE, voulue : si une preuve gardée n'est JAMAIS passée à `validate` (aucune campagne, aucun `validate` manuel), le draft reste `INCONCLUSIVE` et l'endpoint ne sera plus re-huntté — plus de « draft net » par un `hunt` ultérieur. C'est le compromis de hyp. 1562 : une preuve capturée vaut un endpoint testé ; le `hunt` ne doit pas réécrire une faille déjà prouvée. Le draft porte une vraie preuve ; `validate` le promeut.
+- **hyp. 1488 / 1563 / 1570 / 1569** — INCHANGÉES : une erreur SANS preuve ferme encore l'endpoint ; un serveur 5xx à chaque sonde n'a jamais de verdict ; jwt/identité restent comme en BH94.
+
+### BH97.8 Mesures
+Démonstration au niveau invariant, onze familles, serveur local de BH77 : I1183/I1184/I1189 capturent l'avant/après exact (preuve-puis-erreur ⇒ testé ; reprise supprimée ; sans-facts ré-ouvrable). Une quantification sur corpus ADVERSE à la §BH94.8 (combien de findings `validated` sauvés de la ré-écriture, des doublons et de l'omission d'un rapport de campagne) est un point ouvert : lourde (sweep ~60 k suites × 2 versions), elle sature la machine et attend le feu vert de l'utilisateur.
