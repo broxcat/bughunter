@@ -31,6 +31,11 @@ def cross_user_read(
     self_own: HttpResponse, self_other: HttpResponse, other_own: HttpResponse,
     anon_other: HttpResponse,
 ) -> bool:
+    # KNOWN LIMIT (PLAN §BH99 / §BH100; frozen-zone fix deferred to §BH101): a MEMBER-PUBLIC
+    # resource (any authenticated identity may read it, anon denied) whose body echoes the URL
+    # passes every clause below and yields a false CONFIRMED. The four statuses are identical to
+    # a real IDOR; only the body distinguishes member-public from private-to-victim. Closing it
+    # needs a NEW access-control control here (frozen zone), not a matcher change in pipeline.py.
     return (
         anon_other.status in (401, 403)
         and self_other.status == 200

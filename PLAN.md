@@ -1,6 +1,8 @@
 # PLAN.md — `bughunter` (CLI)
 
-> **Statut : v1.134.1 — BH92 (agents-roster, §AGENTS, LIVRÉ, reviewer PASS et gate complète verte sur `e955e87` (24457 passed, 2 skipped) ; base `4b7a6bf` = main après BH96, branche `chore/bh92-verifier-agent`, ni fusionnée ni poussée ; v1.133.x est prise par BH98, non fusionnée) : `verifier` devient un agent de BUILD suivi par git, la liste des agents est figée à sept, et la matrice « quelle équipe par chantier » est écrite. Aucun fichier de `src/` ne change.**
+> **Statut : v1.135 — BH100 (doc, limite connue « membre-public + écho d'URL », §BH99, LIVRÉ, reviewer PASS ; base `eae3fe3` = main, branche `doc/bh100-known-limit-member-public`, ni fusionnée ni poussée) : consigne le verdict cas B de l'ÉTAPE 0 de BH-99 (hyp. 1527 résiduelle) comme limite connue du DÉTECTEUR idor, et renvoie son correctif ZONE GELÉE à BH-101. DOC seule : `PLAN.md` (§BH99 + Changelog) et AU PLUS un commentaire `#` dans `tools/vuln/idor_probe.py` (aucune docstring — elle casserait I1117 ; aucune logique ne change). Zone gelée INTACTE, zéro golden régénéré.**
+>
+> **Historique — v1.134.1 — BH92 (agents-roster, §AGENTS, LIVRÉ, reviewer PASS et gate complète verte sur `e955e87` (24457 passed, 2 skipped) ; base `4b7a6bf` = main après BH96, branche `chore/bh92-verifier-agent`, ni fusionnée ni poussée ; v1.133.x est prise par BH98, non fusionnée) : `verifier` devient un agent de BUILD suivi par git, la liste des agents est figée à sept, et la matrice « quelle équipe par chantier » est écrite. Aucun fichier de `src/` ne change.**
 >
 > **Historique — v1.132.4 — BH96 (relative-reread, §BH96, LIVRÉ, reviewer PASS + verifier PASS ; base `87240fe` = main après BH97, branche `fix/bh96-relative-reread`, ni fusionnée ni poussée) : une preuve idor qui n'est pas certaine n'est plus gardée quand le modèle relit ensuite le lead par une URL relative, sur `localhost` ou sur tout autre hôte. Ferme hyp. 1561.**
 >
@@ -774,6 +776,7 @@
 > toute dérive d'interface se corrige ICI d'abord (rôle `architect`), puis dans le code.
 
 ### Changelog
+- **v1.135 (2027-01-02, BH100 doc — limite connue « membre-public + écho d'URL », §BH99)** : base `eae3fe3`. DOC seule, suite du verdict cas B de l'ÉTAPE 0 de BH-99. AJOUTÉ : §BH99 (prémisse en partie fausse, artefact reproduit sur `/o/{id}`, pourquoi le pipeline ne peut pas fermer, renvoi du correctif zone-gelée à BH-101) ; entrée de Changelog. AU PLUS un commentaire `#` dans `src/bughunter/tools/vuln/idor_probe.py::cross_user_read` — jamais une docstring, qui casserait I1117 (garde qui fige l'AST de `cross_user_read`). Aucune logique, aucun golden, aucune règle de routage : zone gelée INTACTE. hyp. 1527 reste OUVERTE.
 - **v1.134.1 (2027-01-02, BH92 — clôture)** : PLAN seul. Reviewer PASS et gate complète verte sur `e955e87`. Ferme hyp. 1547.
 - **v1.134 (2027-01-02, BH92 agents-roster)** : base `4b7a6bf`. AJOUTÉ : `.claude/agents/verifier.md` (suivi), §AGENTS, I1198 (`tests/test_agent_roster.py`). AMENDÉ : trois gardes de périmètre, I653_b, I669 et I701, pour les seuls fichiers de BH92. Aucun fichier de `src/`, aucun comportement du runtime. v1.133.x et I1193–I1197 sont pris par BH98, non fusionnée.
 - **v1.132.4 (2027-01-02, BH96 — LIVRÉ)** : clôture, §BH96.8 (mesures) et §BH96.9. Aucune règle ne change. PRÉCISÉ : hyp. 1573 (un autre doute intercalé rejette encore), hyp. 1574 (tabulation), interface de §BH94.2.
@@ -34636,6 +34639,43 @@ Deux tours bloqués, et fondés : une vraie faille rejetée quand une erreur sui
 2. **hyp. 1488** — une erreur SANS preuve rejette encore et ferme l'endpoint ; c'est la racine du premier défaut ci-dessus.
 3. **hyp. 1527** — la fausse preuve seule ; c'est le plus gros reste.
 4. **hyp. 1574** — le lead recopié avec ses noms, `/users/{uid}/orders/{oid}`, ne compte pas comme une relecture.
+
+## §BH99 — limite connue : la fausse preuve « membre-public + écho d'URL » (cas B, correctif BH-101)
+
+> Verdict ÉTAPE 0 de BH-99 : **cas B**. Le seul correctif qui fermerait le résidu de hyp. 1527 touche la ZONE GELÉE (`tools/vuln/idor_probe.py::cross_user_read`, schéma de preuve `proof.py`) ; aucun code n'a été écrit en BH-99. BH-100 (doc seule) consigne la limite ; le correctif zone-gelée est renvoyé à BH-101. Zone gelée INTACTE, zéro golden régénéré.
+
+### BH99.1 Prémisse (ÉTAPE 0) — la carte littérale est en partie FAUSSE
+La carte BH-99 supposait qu'« une preuve SEULE confirme faute de différentiel exigé ». Or le différentiel EST déjà exigé, dans la sonde gelée `cross_user_read` : anon refusé (401/403), `self_other == other_own` (c'est bien la donnée de la victime), `self_own.body != self_other.body` (différente de la base de l'attaquant). Vérifié sur `eae3fe3`, par la vraie sonde : un serveur strictement cloisonné (attaquant 403 sur l'objet de la victime), un même corps pour tous, ou un écho sans contrôle anon ⇒ `cross_user_read` = False. Le résidu n'est donc PAS un différentiel manquant, et « exiger un différentiel » (remède prescrit) serait un no-op ici.
+
+### BH99.2 L'artefact reproduit (vraie sonde, serveur qui garde les vrais utilisateurs APART)
+Une ressource MEMBRE-PUBLIC — lisible par TOUT utilisateur connecté, refusée à l'anonyme — dont le corps RECOPIE l'URL satisfait chaque clause de `cross_user_read` et donne un faux CONFIRMED. Cas minimal, lead NON ambigu `/o/{id}` (le matcher `_targets_lead_object` n'y joue AUCUN rôle) :
+
+| Appel | Requête | Statut | Corps |
+|---|---|---|---|
+| self_own | GET /o/1 (attaquant) | 200 | `shared /o/1` |
+| self_other | GET /o/2 (attaquant) | 200 | `shared /o/2` |
+| other_own | GET /o/2 (victime) | 200 | `shared /o/2` |
+| anon_other | GET /o/2 (anonyme) | 401 | `login first` |
+
+`cross_user_read` = True ⇒ pipeline `confirmed = True`. Les QUATRE statuts (200/200/200/401) sont IDENTIQUES à ceux d'un vrai IDOR ; `self_other == other_own` (même ressource partagée vue des deux) et `self_own.body != self_other.body` (trivialement, l'URL est recopiée) sont vrais sans qu'il y ait fuite. `anon` refusé prouve « auth requise », PAS « privé à la victime ».
+
+### BH99.3 Pourquoi le pipeline ne peut pas fermer (cas A impossible)
+`facts` n'expose au pipeline que les quatre statuts (identiques au vrai positif) et des refs — jamais les corps. Seul le contenu au niveau du corps distingue membre-public de privé-victime, et ce contenu vit DANS la sonde (zone gelée). Pour un lead à deux placeholders (`/users/{uid}/orders/{oid}`), rien dans le lead ne dit quel uid est la victime (hyp. 1457/1527) ; refuser l'interprétation à uid concret perdrait le vrai positif apparié (`/users/5/orders/{id}`, FOUND sur serveur défaillant), et v1.128 a DÉJÀ écarté de rendre ces leads inconclusifs. Le matcher accepte donc tout uid concret : c'est voulu, pas le bug.
+
+### BH99.4 Ce qui fermerait la limite (renvoi BH-101, ZONE GELÉE)
+Prouver que l'objet est PRIVÉ À LA VICTIME et non public aux membres : un contrôle de cloisonnement dans `cross_user_read` — p. ex. l'attaquant refusé sur un objet du même espace, ou une 3e identité non-propriétaire refusée sur l'objet de la victime —, la preuve n'étant gardée que si ce contrôle établit que l'objet n'est pas lisible par tout connecté. C'est un changement du CONTRAT DE CAPTURE de preuve (`idor_probe.py` + schéma `proof.py` + `build_proof`), avec régénération des goldens de preuve et ré-examen de tous les vrais positifs IDOR. À cadrer par l'architect, hors BH-100.
+
+### BH99.5 Périmètre BH-100 (doc seule)
+
+| Fichier | Changement |
+|---|---|
+| `PLAN.md` | cette section §BH99 ; le Statut et l'entrée de Changelog |
+| `src/bughunter/tools/vuln/idor_probe.py` | AU PLUS un commentaire `#` dans `cross_user_read` pointant §BH99/§BH101. JAMAIS de docstring : une docstring change l'AST de `cross_user_read` et casse I1117 (`test_i1117_the_decisions_of_before_are_untouched`), garde de zone gelée ; un `#` est invisible à cet AST |
+
+Zéro changement de logique, zéro golden régénéré. Le `SKILL.md` idor général (clean-room WSTG) n'est PAS touché : c'est une limite du DÉTECTEUR, pas de la méthodologie.
+
+### BH99.6 Hypothèses et limites
+- **hyp. 1527** — reste OUVERTE, consignée ici comme limite connue (artefact « membre-public + écho d'URL »). Sa fermeture exige la zone gelée ⇒ BH-101. Cohérent avec §BH96.7 (« la fausse preuve SEULE confirme encore ») et §BH96.8 (8 518 faux CONFIRMED restants sur les fonctions sont la fausse preuve en dernier appel).
 
 ## §AGENTS — quelle équipe par chantier (BH92)
 
